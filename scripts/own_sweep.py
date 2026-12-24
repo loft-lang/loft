@@ -187,6 +187,9 @@ def run(loft, cell, switch, timeout):
         limit = STORE_LIMIT.search(src)
         if limit:
             env["LOFT_STORE_LIMIT"] = limit.group(1)
+            # The ceiling counts LIVE stores only where a freed number is reused; strict stores
+            # never reuse one, so a clean loop would cross it and read as a leak.
+            env.pop("LOFT_STRICT_STORES", None)
     except OSError:
         pass
     # `LOFT_NO_A+LOFT_NO_B`: a pairing that names two cures (`catches_records.py`) sets both.

@@ -8715,12 +8715,13 @@ impl FnWriter<'_> {
             .iter()
             .enumerate()
             .rposition(|(i, o)| {
+                // The place of a release the take-over after it decides.
+                let released_after =
+                    matches!(o.unspan(), Value::Null) && ops.get(i + 1).is_some_and(is_takeover);
                 !matches!(o.unspan(), Value::Line(_) | Value::Set(..))
                     && !self.is_free(o)
                     && !self.yields_nothing(o)
-                    // The place of a release the take-over after it decides.
-                    && !(matches!(o.unspan(), Value::Null)
-                        && ops.get(i + 1).is_some_and(is_takeover))
+                    && !released_after
             })
             .ok_or("a value block with no value")?;
         // The statements before the value are a statement list like any other, walked by the

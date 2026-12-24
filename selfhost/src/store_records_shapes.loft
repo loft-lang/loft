@@ -2478,10 +2478,18 @@ pub fn shapes_return(r: Run, st: State) {
         continue;
       }
       site = g.nodes[nxt]!.site;
-      if iset_has(seen, nxt) || site == UMAX || cascade_frees(r, skey(site, false)) == null {
+      if iset_has(seen, nxt) {
         continue;
       }
       seen = iset_add(seen, nxt);
+      if site == UMAX || cascade_frees(r, skey(site, false)) == null {
+        // Not looked into: an answer that hosts a record, or a capture that holds more, is no
+        // evidence about what it reaches.
+        if nxt == t || len(g.nodes[nxt]!.slots) > 0 {
+          shape_event(r, g, TGT_UNKNOWN);
+        }
+        continue;
+      }
       for s in g.nodes[nxt]!.slots {
         shape_event(r, g, s.tgt);
         if g_freed(g, s.tgt) {

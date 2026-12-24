@@ -2070,10 +2070,10 @@ fn answers_param_whole_in(
     // that way.  Asked for a fn-ref parameter only, so a record's decision is unchanged.
     let uncaptured = fn_ref && !def.variables.is_captured(p);
     if def.code.any_node(&mut |n| {
-        !(uncaptured && matches!(n, Value::CallRef(..)))
-            // Reading which function a parameter names writes nothing: a closure's build does.
-            && !(fn_ref && matches!(n, Value::FnRefDnr(_)))
-            && crate::use_analysis::writes_slot_here(n, p, data, false)
+        // Reading which function a parameter names writes nothing: a closure's build does.
+        let writes_nothing = (uncaptured && matches!(n, Value::CallRef(..)))
+            || (fn_ref && matches!(n, Value::FnRefDnr(_)));
+        !writes_nothing && crate::use_analysis::writes_slot_here(n, p, data, false)
     }) {
         return Err("the callee writes the parameter's slot");
     }
@@ -2118,16 +2118,16 @@ fn answers_param_whole_in(
 /// Which local `n`, a statement of a closure's build, puts the closure of in the record, with
 /// that record's local: `OpSetDbRef(record, at, OpFnRefClosure(local))`.
 fn closure_captured(n: &Value, set_slot: u32, closure_of: u32) -> Option<(u16, u16)> {
-    let Value::Call(d, args) = n.unspan() else {
+    let Value::Call(op, args) = n.unspan() else {
         return None;
     };
     let [record, _, value] = args.as_slice() else {
         return None;
     };
     match (record.unspan(), value.unspan()) {
-        (Value::Var(r), Value::Call(c, of)) if *d == set_slot && *c == closure_of => {
+        (Value::Var(holder), Value::Call(read, of)) if *op == set_slot && *read == closure_of => {
             match of.first()?.unspan() {
-                Value::Var(x) => Some((*r, *x)),
+                Value::Var(local) => Some((*holder, *local)),
                 _ => None,
             }
         }

@@ -384,7 +384,7 @@ impl Walk<'_> {
 
 /// Does `n` read fn local `x`, or leave the statement it stands in?
 fn reads_or_exits(n: &Value, x: u16) -> bool {
-    match n {
+    match n.unspan() {
         Value::Var(y) | Value::FnRefDnr(y) | Value::CallRef(y, _) => *y == x,
         Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
         _ => false,

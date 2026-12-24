@@ -2603,10 +2603,15 @@ impl Run<'_> {
                 };
                 // A closure record's captures only: a stored reference in a field owns nothing.
                 let site = g.nodes[n as usize].site;
-                if !seen.insert(n)
-                    || site == u32::MAX
-                    || run.cascade_frees(SKey { site, older: false }).is_none()
-                {
+                if !seen.insert(n) {
+                    continue;
+                }
+                if site == u32::MAX || run.cascade_frees(SKey { site, older: false }).is_none() {
+                    // Not looked into: an answer that hosts a record, or a capture that holds
+                    // more, is no evidence about what it reaches.
+                    if next == t || !g.nodes[n as usize].slots.is_empty() {
+                        run.event(&g, Tgt::Unknown);
+                    }
                     continue;
                 }
                 for s in g.nodes[n as usize].slots.values() {
