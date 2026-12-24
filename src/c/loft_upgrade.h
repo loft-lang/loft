@@ -1444,7 +1444,7 @@ static int loft_um_how(loft_cx *cx, loft_upmap *m, uint32_t at, uint16_t old, ui
         uint16_t oe = loft_um_holder(cx, m->od, old, &was), ne = loft_um_holder(cx, m->nd, nw, &now);
         if (oe != LOFT_LD_NONE && ne != LOFT_LD_NONE && loft_um_one_type(loft_um_name_of(cx, m, 0, oe), loft_um_name_of(cx, m, 1, ne)) &&
             !loft_um_closure_name(loft_um_name_of(cx, m, 0, oe))) {
-            int64_t e = loft_um_pair(cx, m, oe, ne, path);
+            loft_word e = loft_um_pair(cx, m, oe, ne, path);
             if (e < 0) return 0;
             m->p[at].how = LOFT_HOW_CHILD;
             m->p[at].elem = (uint32_t) e;
