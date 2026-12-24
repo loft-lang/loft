@@ -520,7 +520,7 @@ pub fn displaced_buffer_witness(b: ir::Bundle, f: ir::Function, v: integer, valu
   buffer_witness_of_call(b, f, v, delivering_node(value))
 }
 
-// src/variables/mod.rs fn delivering_node — the node whose answer `value` delivers: an insert's
+// The node whose answer `value` delivers: an insert's
 // or a block's last operator, and, where that reads a local the same block binds, the value it
 // is bound to (`f()!` checks the call's answer in a temp and hands the temp on).
 fn delivering_node(value: ir::Node) -> ir::Node {
