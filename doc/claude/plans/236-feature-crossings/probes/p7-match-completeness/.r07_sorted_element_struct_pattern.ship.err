@@ -1,0 +1,7 @@
+warning[never-read]: Variable k is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/r07_sorted_element_struct_pattern.loft:7:188
+  |
+7 | fn main() { h: sorted<R[k]> = [R { k: 2, s: Dot }, R { k: 1, s: Circle { r: 3 } }, R { k: 3, s: Circle { r: 5 } }]; o = ""; for row in h { if o != "" { o += " "; } o += match row { R { k, s: Circle { r } } => "{r}", _ => "0" }; } println(o); }
+  |                                                                                                                                                                                            ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

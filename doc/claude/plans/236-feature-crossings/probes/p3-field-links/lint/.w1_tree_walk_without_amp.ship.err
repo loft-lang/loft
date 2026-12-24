@@ -1,0 +1,7 @@
+warning[walk-or-write]: to step down, write `slot = &slot.left` — `slot = slot.left` writes the field `slot` names and drops `slot.right` with the node; to drop it on purpose, write `slot.right = null;` first
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/lint/w1_tree_walk_without_amp.loft:7:82
+  |
+7 | fn bad_min(slot: &Tree?) -> integer { while slot.left != null { slot = slot.left; } slot.key! }
+  |                                                                                  ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

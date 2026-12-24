@@ -1,0 +1,5 @@
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is `vector<integer>?`: test it first (`if v == null { … }` makes it `vector<integer>` after), or write `v!` when it cannot be null here
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/q1/n2_len_warns.loft:6:40
+  |
+6 | fn main() { v = pick(0); println("{len(v)}"); }
+  |                                        ^

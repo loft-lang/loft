@@ -1,0 +1,13 @@
+warning[never-read]: Variable a is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/c1_cursor_remove_after_move.loft:9:51
+  |
+9 | fn main() { v = mk(); it = v as iterator<Rec>; a = it.next(); b = it.next(); v.remove(0); it#remove; println(names(v)); }
+  |                                                   ^
+
+warning[never-read]: Variable b is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/c1_cursor_remove_after_move.loft:9:66
+  |
+9 | fn main() { v = mk(); it = v as iterator<Rec>; a = it.next(); b = it.next(); v.remove(0); it#remove; println(names(v)); }
+  |                                                                  ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`

@@ -1,0 +1,5 @@
+error: assertion failed: the element this link names was removed
+  --> g1_halt_by_hand.loft:9:1
+  |
+9 | fn main() { v = mk(); i = 1; j = 1; assert(j != i, "the element this link names was removed"); v.remove(j); v[i].n = 20; println(names(v)); }
+  | ^

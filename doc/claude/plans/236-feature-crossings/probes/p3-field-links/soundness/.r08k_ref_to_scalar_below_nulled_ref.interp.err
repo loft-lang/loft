@@ -1,0 +1,13 @@
+warning: the element handed to parameter 2 of `zap` may not exist, and the parameter is the non-null `&integer` — a link to an absent element reads null; guard the index (`if i < len(v)`) or declare the parameter `&integer?`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r08k_ref_to_scalar_below_nulled_ref.loft:8:108
+  |
+8 | fn main() { t = Tree { key: 1, left: Tree { key: 2, left: Tree { key: 3 } } }; r = zap(t.left, t.left.left.key); println("{r} {sh(t)}"); }
+  |                                                                                                            ^
+
+error: cannot pass `zap` a place inside `t` and a place inside that one — `zap` writes `slot` whole, which ends the place `k` names, so a write through `k` after it would be lost. Pass the inner place in a call of its own
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r08k_ref_to_scalar_below_nulled_ref.loft:8:1
+  |
+8 | fn main() { t = Tree { key: 1, left: Tree { key: 2, left: Tree { key: 3 } } }; r = zap(t.left, t.left.left.key); println("{r} {sh(t)}"); }
+  | ^
+
+error: aborting due to 1 previous error

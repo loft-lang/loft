@@ -384,6 +384,26 @@ impl Parser {
         let mut promoted = 0;
         let trace = crate::keys::trace_work_buffer();
         let ops = Ops::new(&self.data);
+        // A variable's number follows what the build parsed before it, and the promoted locals
+        // become parameters in that order.  Under `LOFT_RENUMBER_VARS` they are put in the
+        // order the body first names them, once all are promoted (`order_promoted`).
+        let by_use: Vec<String> = if crate::keys::renumber_vars_enabled() {
+            let mut seen: Vec<u16> = Vec::new();
+            code.walk(&mut |n| {
+                if let Some(w) = n.var_named_here()
+                    && w < self.vars.count()
+                    && !seen.contains(&w)
+                {
+                    seen.push(w);
+                }
+            });
+            seen.iter()
+                .map(|&w| self.vars.name(w).to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut taken: Vec<String> = Vec::new();
         for v in 0..self.vars.count() {
             let Some(db) = self.work_buffer_candidate(v) else {
                 continue;
@@ -415,6 +435,7 @@ impl Parser {
                         }
                         continue;
                     };
+                    taken.push(self.vars.name(v).to_string());
                     self.promote_one(&mut code, v, db, &ops);
                     crate::rewrite_census::fired("R-WorkBuffer", 1);
                     promoted += 1;
@@ -443,6 +464,10 @@ impl Parser {
                 }
             }
         }
+        if taken.len() > 1 && !by_use.is_empty() {
+            self.order_promoted(&mut code, d, &taken, &by_use);
+            self.order_entry_stashes(&mut code, &taken, &by_use);
+        }
         self.data.definitions[d as usize].code = code;
         std::mem::swap(
             &mut self.vars,
@@ -450,6 +475,123 @@ impl Parser {
         );
         self.context = saved_ctx;
         promoted
+    }
+
+    /// Put the locals this pass promoted (`taken`) in the order the body first names them
+    /// (`by_use`): the variable numbers and the hidden attributes they hold are permuted
+    /// together, so attribute order stays variable order (`move_after_arguments`).  @PLN253.
+    fn order_promoted(&mut self, code: &mut Value, d: u32, taken: &[String], by_use: &[String]) {
+        let var_of = |vars: &Function, name: &str| {
+            (0..vars.count()).find(|&u| vars.is_argument(u) && vars.name(u) == name)
+        };
+        let attr_of = |data: &Data, name: &str| {
+            data.def(d)
+                .attributes
+                .iter()
+                .position(|a| a.work_buffer && a.name == name)
+        };
+        let mut slots: Vec<u16> = Vec::new();
+        let mut attrs: Vec<usize> = Vec::new();
+        for name in taken {
+            let (Some(v), Some(a)) = (var_of(&self.vars, name), attr_of(&self.data, name)) else {
+                return;
+            };
+            slots.push(v);
+            attrs.push(a);
+        }
+        slots.sort_unstable();
+        attrs.sort_unstable();
+        let mut wanted: Vec<&String> = taken.iter().collect();
+        wanted.sort_by_key(|n| by_use.iter().position(|b| b == *n).unwrap_or(usize::MAX));
+        for (i, name) in wanted.iter().enumerate() {
+            let (Some(v), Some(a)) = (var_of(&self.vars, name), attr_of(&self.data, name)) else {
+                return;
+            };
+            if v != slots[i] {
+                let (x, y) = (slots[i], v);
+                let tmp = self.vars.count();
+                Self::renumber_frame_var(code, y, tmp);
+                Self::renumber_frame_var(code, x, y);
+                Self::renumber_frame_var(code, tmp, x);
+                self.vars.renumber_frame_in_types(y, tmp);
+                self.vars.renumber_frame_in_types(x, y);
+                self.vars.renumber_frame_in_types(tmp, x);
+                self.vars.swap_variables(x, y);
+            }
+            if a != attrs[i] {
+                self.data.definitions[d as usize]
+                    .attributes
+                    .swap(a, attrs[i]);
+            }
+        }
+    }
+
+    /// The entry stashes `promote_one` wrote for `taken` (`OpPutRef(witness, local)`) and
+    /// their witnesses' null inits, each kind in the places it holds now, in the order the
+    /// body first names the locals (`by_use`): they stood in the order of promotion, which is
+    /// the order of the variable numbers.  @PLN253.
+    fn order_entry_stashes(&mut self, code: &mut Value, taken: &[String], by_use: &[String]) {
+        let put = self.data.def_nr("OpPutRef");
+        let rank = |vars: &Function, v: u16| {
+            let name = vars.name(v);
+            taken
+                .iter()
+                .any(|t| t == name)
+                .then(|| by_use.iter().position(|b| b == name).unwrap_or(usize::MAX))
+        };
+        let Value::Block(bl) = code.unspan_mut() else {
+            return;
+        };
+        let vars = &self.vars;
+        // (place, rank, witness) of each stash.
+        let mut stashes: Vec<(usize, usize, u16)> = Vec::new();
+        for (at, op) in bl.operators.iter().enumerate() {
+            if let Value::Call(f, args) = op.unspan()
+                && *f == put
+                && let [Value::Var(w), Value::Var(v)] = args.as_slice()
+                && vars.is_argument(*v)
+                && let Some(r) = rank(vars, *v)
+            {
+                stashes.push((at, r, *w));
+            }
+        }
+        let mut inits: Vec<(usize, usize)> = Vec::new();
+        for (at, op) in bl.operators.iter().enumerate() {
+            if let Value::Set(w, rhs) = op.unspan()
+                && matches!(rhs.unspan(), Value::Null)
+                && let Some(&(_, r, _)) = stashes.iter().find(|s| s.2 == *w)
+            {
+                inits.push((at, r));
+            }
+        }
+        // The inits are put at the front one by one, so they stand latest first.
+        let pairs: Vec<(usize, usize)> = stashes.iter().map(|&(at, r, _)| (at, r)).collect();
+        // And the witnesses' claims, which place their inits once the head is ordered
+        // (`order_head_work_inits`), follow the same order.
+        let mut by_rank: Vec<(usize, u16)> = stashes.iter().map(|&(_, r, w)| (r, w)).collect();
+        by_rank.sort_unstable();
+        let mut claims: Vec<(u16, u16)> = Vec::new();
+        for pair in by_rank.windows(2) {
+            claims.push((pair[1].1, pair[0].1));
+        }
+        for (list, latest_first) in [(pairs, false), (inits, true)] {
+            let places: Vec<usize> = list.iter().map(|&(at, _)| at).collect();
+            let mut by_rank = list.clone();
+            by_rank.sort_by_key(|&(_, r)| r);
+            if latest_first {
+                by_rank.reverse();
+            }
+            let moved: Vec<Value> = by_rank
+                .iter()
+                .map(|&(at, _)| bl.operators[at].clone())
+                .collect();
+            for (at, op) in places.into_iter().zip(moved) {
+                bl.operators[at] = op;
+            }
+        }
+        for (w, after) in claims {
+            self.vars.reclaim_after(w, Some(after));
+        }
     }
 
     /// The shape test on the variable table alone: a plain local `v: vector<τ> = []` with a
@@ -722,9 +864,28 @@ pub(crate) fn order_head_work_inits(vars: &Function, ops: &mut [Value], fn_name:
         .take_while(|op| matches!(op, Value::Set(r, _) if refs.contains(r)))
         .count();
     // The preamble inserts each init at the front, so it stands in reverse claim order.
+    // A ref this pass never claimed stands by where the body first names it: its number is
+    // pass 1's, which follows what the build parsed before.
+    let unclaimed = ops[..run]
+        .iter()
+        .any(|op| matches!(op, Value::Set(r, _) if vars.work_claim(*r).is_none()));
+    let mut first = Vec::new();
+    if unclaimed {
+        let mut seen = Vec::new();
+        for op in ops.iter() {
+            op.frame_vars_by_use(&mut seen, &mut first, &[]);
+        }
+    }
+    let place = |r: u16| match vars.work_claim(r) {
+        Some(c) => (c, 0),
+        None => (
+            usize::MAX,
+            first.iter().position(|&u| u == r).unwrap_or(usize::MAX),
+        ),
+    };
     ops[..run].sort_by_key(|op| match op {
-        Value::Set(r, _) => std::cmp::Reverse((vars.work_claim(*r).unwrap_or(usize::MAX), *r)),
-        _ => std::cmp::Reverse((usize::MAX, u16::MAX)),
+        Value::Set(r, _) => std::cmp::Reverse((place(*r), *r)),
+        _ => std::cmp::Reverse(((usize::MAX, usize::MAX), u16::MAX)),
     });
 }
 

@@ -1,0 +1,7 @@
+error: the base after `..` is a `Node`, which may hold any of its variants — name the variant: `..(base as Bin)` inside `if base is Bin`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cross/c03_variant_enum_base.loft:10:21
+   |
+10 |   c = Bin { l: 7, ..n };
+   |                     ^
+
+error: aborting due to 1 previous error

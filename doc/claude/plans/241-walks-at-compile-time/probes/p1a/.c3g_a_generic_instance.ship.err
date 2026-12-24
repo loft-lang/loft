@@ -1,0 +1,7 @@
+warning[never-read]: Variable n is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/241-walks-at-compile-time/probes/p1a/c3g_a_generic_instance.loft:11:20
+   |
+11 |   for n in walked { k += 1; if k == 2 { drop_one(c); } }
+   |                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

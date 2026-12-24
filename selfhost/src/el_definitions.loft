@@ -559,22 +559,22 @@ fn rewrite_adopted_stubs(e: el::El) {
 // becomes `target`.
 fn rewrite_stub(e: el::El, st: integer, target: ir::TypeT) {
   for d in 0..len(e.b.data.definitions) {
-    for a in 0..len(el::def(e, d).attributes) {
-      r = rewrite_unknown(el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, st, target);
+    for a in 0..len(e.b.data.definitions[d]!.attributes) {
+      r = rewrite_unknown(e.b.data.definitions[d]!.attributes[a]!.typedef[0] ?? ir::TyVoid, st, target);
       if r != null {
         e.b.data.definitions[d].attributes[a].typedef = [r!];
       }
     }
-    for v in 0..len(el::def(e, d).variables.variables) {
-      r = rewrite_unknown(el::def(e, d).variables.variables[v]!.type_def[0] ?? ir::TyVoid, st, target);
+    for v in 0..len(e.b.data.definitions[d]!.variables.variables) {
+      r = rewrite_unknown(e.b.data.definitions[d]!.variables.variables[v]!.type_def[0] ?? ir::TyVoid, st, target);
       if r != null {
         e.b.data.definitions[d].variables.variables[v].type_def = [r!];
       }
     }
-    if el::def(e, d).def_type == el::DT_FUNCTION || el::def(e, d).def_type == el::DT_TYPE {
-      ret0 = el::def(e, d).returned[0] ?? ir::TyVoid;
+    if e.b.data.definitions[d]!.def_type == el::DT_FUNCTION || e.b.data.definitions[d]!.def_type == el::DT_TYPE {
+      ret0 = e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid;
       rb0 = el_types::base(ret0);
-      if (!(rb0 is TyUnknown) || el::def(e, d).def_type == el::DT_TYPE || el::def(e, d).synthetic == "enum_dispatcher") && !(rb0 is TyTuple) {
+      if (!(rb0 is TyUnknown) || e.b.data.definitions[d]!.def_type == el::DT_TYPE || e.b.data.definitions[d]!.synthetic == "enum_dispatcher") && !(rb0 is TyTuple) {
         rr = rewrite_unknown(ret0, st, target);
         if rr != null {
           e.b.data.definitions[d].returned = [rr!];
@@ -589,12 +589,12 @@ fn rewrite_stub(e: el::El, st: integer, target: ir::TypeT) {
 fn rewrite_unknown_refs(e: el::El, stub: integer, target: integer) {
   tt = el_schema::named_type(e, target);
   for d in 0..len(e.b.data.definitions) {
-    rr = rewrite_unknown(el::def(e, d).returned[0] ?? ir::TyVoid, stub, tt);
+    rr = rewrite_unknown(e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid, stub, tt);
     if rr != null {
       e.b.data.definitions[d].returned = [rr!];
     }
-    for a in 0..len(el::def(e, d).attributes) {
-      r = rewrite_unknown(el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, stub, tt);
+    for a in 0..len(e.b.data.definitions[d]!.attributes) {
+      r = rewrite_unknown(e.b.data.definitions[d]!.attributes[a]!.typedef[0] ?? ir::TyVoid, stub, tt);
       if r != null {
         e.b.data.definitions[d].attributes[a].typedef = [r!];
       }

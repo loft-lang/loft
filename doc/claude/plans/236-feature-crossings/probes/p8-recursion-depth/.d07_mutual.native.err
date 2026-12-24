@@ -1,0 +1,12 @@
+error: call stack overflow — exceeded 10000 stack frames
+  --> d07_mutual.loft:5:1
+  |
+5 | fn even(n: integer) -> boolean { if n == 0 { true } else { odd(n - 1) } }
+  | ^
+  in fn even() ← called from
+        fn odd()
+        fn even()
+        fn odd()
+        fn even()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it

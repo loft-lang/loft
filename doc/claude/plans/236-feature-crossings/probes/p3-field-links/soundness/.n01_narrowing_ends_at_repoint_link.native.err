@@ -1,0 +1,5 @@
+warning: a nullable `integer?` is stored into parameter 1 of `need` of the non-null type `integer` — it becomes null there; `cur` is `Tree?`, and so is its field: test it first (`if cur == null { … }` makes it `Tree` after), or write `cur!` when it cannot be null here
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/n01_narrowing_ends_at_repoint_link.loft:9:125
+  |
+9 | fn main() { t = Tree { key: 1, left: Tree { key: 2 } }; cur = &t.left; if cur != null { cur = &cur.left; println("{need(cur.key)}"); } }
+  |                                                                                                                             ^

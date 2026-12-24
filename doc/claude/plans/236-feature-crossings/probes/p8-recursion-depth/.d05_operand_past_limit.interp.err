@@ -1,0 +1,12 @@
+error: call stack overflow — exceeded 10000 stack frames
+  --> d05_operand_past_limit.loft:5:1
+  |
+5 | fn up(n: integer) -> integer { if n == 0 { 0 } else { 1 + up(n - 1) } }
+  | ^
+  in fn up() ← called from
+        fn up()
+        fn up()
+        fn up()
+        fn up()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it

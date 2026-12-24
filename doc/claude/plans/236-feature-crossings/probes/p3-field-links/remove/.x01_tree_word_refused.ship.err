@@ -1,0 +1,7 @@
+error: `slot#remove` removes a node of a list, and `T` links to its own kind more than once, so which child takes its place is the program's to say: write `slot = slot.left` or `slot = slot.right`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/remove/x01_tree_word_refused.loft:9:39
+  |
+9 | fn drop_root(slot: &T?) { slot#remove; }
+  |                                       ^
+
+error: aborting due to 1 previous error

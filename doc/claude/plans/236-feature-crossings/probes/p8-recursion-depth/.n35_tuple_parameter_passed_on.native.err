@@ -1,0 +1,7 @@
+warning[tail-call-not-jumped]: `f` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: parameter `t` (a `(integer, vector<integer>)`) is copied into this frame, and the jump cannot yet hand that copy on.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth/n35_tuple_parameter_passed_on.loft:6:101
+  |
+6 | fn f(n: integer, t: (integer, vector<integer>)) -> integer { if n == 0 { t.0 + len(t.1) } else { f(n - 1, t) } }
+  |                                                                                                     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

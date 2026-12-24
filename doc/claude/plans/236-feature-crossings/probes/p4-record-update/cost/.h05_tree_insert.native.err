@@ -1,0 +1,7 @@
+warning[tail-call-not-jumped]: `ins` calls itself in tail position, but this call stays an ordinary call, which stops at 10 000 frames: parameter `slot` (a `&Tree?`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/h05_tree_insert.loft:9:29
+  |
+9 |   if k < slot.key { ins(slot.left, k); } else { ins(slot.right, k); }
+  |                             ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

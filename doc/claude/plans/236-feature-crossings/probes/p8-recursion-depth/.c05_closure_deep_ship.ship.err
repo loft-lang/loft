@@ -1,0 +1,9 @@
+warning[tail-call-not-jumped]: `f` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: the body holds a generator, a `parallel` block or a closure.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth/c05_closure_deep_ship.loft:6:100
+  |
+6 | fn f(n: integer, acc: integer) -> integer { g = fn() -> integer { n }; if n == 0 { acc } else { f(n - 1, acc + g() - g() + 1) } }
+  |                                                                                                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+loft: store table exhausted: 65535 stores live at once
+error: the program crashed: an abort (SIGABRT)

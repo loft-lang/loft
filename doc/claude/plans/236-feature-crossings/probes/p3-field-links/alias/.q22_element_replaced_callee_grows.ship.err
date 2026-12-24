@@ -1,0 +1,7 @@
+error: cannot pass both `v` and a reference into it to `f` — `f` grows `v`, and a container that outgrows its allocation moves every element while `x` still references one, so a write through `x` would be lost. Pass the INDEX instead and read the element again after the growth
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/alias/q22_element_replaced_callee_grows.loft:9:1
+  |
+9 | fn main() { v = [Rec { n: 1, t: "one" }]; f(v[0], v); println("{v[0].n} {len(v)}"); }
+  | ^
+
+error: aborting due to 1 previous error

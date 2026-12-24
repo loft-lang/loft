@@ -1,0 +1,7 @@
+error: cannot pass `zap` a place inside `t` and a place inside that one — `zap` writes `slot` whole, which ends the place `other` names, so a write through `other` after it would be lost. Pass the inner place in a call of its own
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r08b_two_params_nested_reuse.loft:9:1
+  |
+9 | fn main() { t = mk(); k = zap(t.left, t.left.left, t); println("{k} {sh(t)}"); }
+  | ^
+
+error: aborting due to 1 previous error
