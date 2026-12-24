@@ -20,7 +20,7 @@
 //! discards the new store and leaves the old one as it was.
 
 use crate::database::{
-    BaseKind, Field, FieldFrom, How, Iterated, LayoutDesc, LayoutNode, Parts, Stores, Type,
+    BaseKind, Field, FieldFrom, Held, How, Iterated, LayoutDesc, LayoutNode, Parts, Stores, Type,
     UpgradeMap,
 };
 use crate::keys::DbRef;
@@ -550,6 +550,7 @@ impl Stores {
                 Ok(())
             }
             How::Elements { elem } => self.convert_elements(run, *elem, from, old_tp, into),
+            How::Child { .. } => self.convert_child(run, &p.how, from, to, into),
         }
     }
 
@@ -576,6 +577,85 @@ impl Stores {
             self.allocations[to.store_nr as usize].set_byte(to.rec, to.pos, 0, 0);
         }
         Ok(())
+    }
+
+    /// `@FR-L-OutOfLine` — the value the field at `from` holds, out of line or inline, converted
+    /// to where the new layout holds it: a fresh record of the new store that the field at `to`
+    /// names, or the field itself.  An absent child, and one whose variant is gone, is absent in
+    /// the new store.  One call per nested child: the image was verified to nest no deeper than
+    /// a load reads (`image_sound::MAX_DEPTH`).
+    fn convert_child(
+        &mut self,
+        run: &mut Run,
+        how: &How,
+        from: &DbRef,
+        to: &DbRef,
+        into: Container,
+    ) -> Result<(), String> {
+        let How::Child { elem, was, now } = *how else {
+            return Err("not the plan of an out-of-line value".to_string());
+        };
+        let st = &self.allocations[from.store_nr as usize];
+        let tag = |r: &DbRef| st.get_byte(r.rec, r.pos, 0);
+        let src = match was {
+            Held::Out => DbRef {
+                store_nr: from.store_nr,
+                rec: st.get_u32_raw(from.rec, from.pos),
+                pos: 8,
+            },
+            Held::Inline => *from,
+            Held::Tagged { at, some } if tag(from) == i32::from(some) => DbRef {
+                pos: from.pos + u32::from(at),
+                ..*from
+            },
+            Held::Tagged { .. } => DbRef::NULL,
+        };
+        let absent = src.rec == 0
+            || src.rec == DbRef::ABSENT_REC
+            || match &run.map.pairs[elem].how {
+                How::Variants { to: map, .. } => usize::try_from(tag(&src) - 1)
+                    .ok()
+                    .and_then(|i| map.get(i).copied().flatten())
+                    .is_none(),
+                _ => false,
+            };
+        let tp = run.map.pairs[elem].new;
+        let words = self.child_rec_words(tp);
+        let st = &mut self.allocations[to.store_nr as usize];
+        let (dst, into) = match now {
+            Held::Out if absent => {
+                st.set_u32_raw(to.rec, to.pos, 0);
+                return Ok(());
+            }
+            Held::Inline | Held::Tagged { .. } if absent => {
+                st.set_byte(to.rec, to.pos, 0, 0);
+                return Ok(());
+            }
+            Held::Out => {
+                let rec = st.claim(words);
+                st.zero_fill(rec);
+                st.set_u32_raw(to.rec, to.pos, rec);
+                let child = DbRef {
+                    store_nr: to.store_nr,
+                    rec,
+                    pos: 8,
+                };
+                (child, Container::At(child, tp))
+            }
+            Held::Inline => (*to, into),
+            Held::Tagged { at, some } => {
+                st.set_byte(to.rec, to.pos, 0, i32::from(some));
+                let payload = DbRef {
+                    pos: to.pos + u32::from(at),
+                    ..*to
+                };
+                (payload, Container::At(payload, tp))
+            }
+        };
+        if was == Held::Out && !run.projecting {
+            run.rec_map.insert(src.rec, dst);
+        }
+        self.convert(run, elem, &src, &dst, into)
     }
 
     /// A stored reference: null stays null; any other is set aside until every record it can

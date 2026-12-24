@@ -16,6 +16,12 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A method named `map`, `filter` or `reduce` on a generator or a keyed collection is refused.**
+The standard library answers those calls, as it does `filter` on a vector, which was refused
+already.  A library with such a method on the path changed what `g.filter(p)` did in a program
+that never named it.  The same holds for `len` on an `index`.  Give yours another name, such as
+`lazy_filter`.  No library or game we checked declares one.
+
 **A plain bind of a field reached through a reference is a copy.**  `dev = self.win.dev`,
 where `win` is a `reference<Window>`, gives `dev` its own copy of the field, as a plain bind of
 any field does: a write through `dev` no longer reaches `self.win.dev`.  Where the field owns a
@@ -505,6 +511,12 @@ missing item.  They now give the item, and a yielded or returned item is a copy 
 interpreter answered `-0` or `false`, so `g#next ?? break` never left its loop.
 **A vector taken from a generator is always released.**  Used directly in a text, as an
 argument or in an `if` arm, it stayed in memory until the program ended.
+**A generator's step in one arm of a branch is taken once.**  `if b { g#next } else { peek(g) }`
+as a function's answer stepped twice and skipped an item; bound to a variable, in a `match` or
+before `??`, it kept the item in memory until the program ended.
+**A saved store converts when a type that holds itself changes.**  A list (`next: N?`) or a tree
+whose struct or enum gained, lost or widened a field was refused as a changed kind.  It now
+converts, also when the change makes a type start or stop holding itself.
 **Stopping a generator early no longer crashes a compiled program.**  This happened when an item
 was read with `?? break` inside an `if` and the loop over the generator stopped at a later
 `yield`.

@@ -147,6 +147,9 @@ unchanged is copied raw.
 | number widened (narrow to wide integer, single to double float) | converted; a null stays null (`@FR-L-Null`) |
 | number narrowed, a field's kind changed | **refused**, naming the field and both types |
 | a field now holds a type of another name | **refused**, naming both types; a library qualifier one side lacks (`assets::Scene` / `Scene`) is the same name — the qualifier only tells two libraries' same-named types apart in one program, so a store written beside a second `Scene` names it differently from a program that loads one, and the fields decide |
+| a type that holds itself (`next: N?`) changes | each value held in a record of its own is converted, chain by chain |
+| a type starts to hold itself, or no longer does | the value moves into a record of its own, or back into the field (`@FR-L-OutOfLine`); absent stays absent |
+| a stored closure whose captures changed | **refused**: its record belongs to a function named by number, which only the program that wrote it can read |
 | enum variant added / removed | nothing to do / a value of the removed variant becomes null |
 | a field removed and one added in the same type | **refused** as a rename: do it in two steps (below) |
 | key of a keyed collection changed | rebuilt by insertion under the new key |
