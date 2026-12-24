@@ -375,4 +375,114 @@ The emitted loop is the hand loop's: the vector's header held before the loop, a
 index, the `filter` test and the `map` expression in the body.  A cursor that stays a value
 (named again, or over a vector its loop's body names) is as slow as the table above says.
 
+### Where the lazy form still loses (2026-12-23)
 
+C at `-O3`, best of three, 20 million numbers unless said; each lazy shape beside the loop a
+programmer would write by hand, after the field clause, the named cursor, the body that
+names its vector and the narrowed copy landed:
+
+| shape | hand loop | lazy | before that day |
+|---|---|---|---|
+| `map(filter(v as iterator<T>, p), f)` in a `for` | 0.094 s | 0.092 s | 0.94 s |
+| the same over a field, `d.items as iterator<T>` | 0.094 s | 0.093 s | 1.0 s |
+| the chain bound to a name, then walked | 0.094 s | 0.086 s | 1.03 s |
+| the loop's body reads `len(v)` | 0.094 s | 0.113 s | 0.91 s |
+| over a call's result, `f(v) as iterator<T>` | 0.171 s | 0.99 s | |
+| the chain handed to a function that walks it | 0.094 s | 0.93 s | |
+| a generator of the program walking a vector, two `yield`s | | 0.42 s | |
+| a generator of the program walking a range, two `yield`s | 0.022 s | 0.14 s | |
+| `filter` over 2 million texts | 0.117 s | 0.30 s (eager 0.21 s) | |
+| `filter` over 5 million records | 0.081 s | 0.77 s (eager 0.17 s) | |
+| `filter` over the characters of a 4 MB text | 0.018 s | 0.058 s | |
+
+What a stepped item costs, from those rows and a profile of the chain handed on (300 000
+numbers, 310 instructions an item after the two notes were removed by hand):
+
+- A step of a generator that walks a range: 7 ns.  This is the floor of a step.
+- A generator that walks a vector pays 12 ns more: its walk is registered, since a `yield`
+  hands control to code that may move the vector's elements (`(R-WalkPlain)`).
+- The standard library's vector cursor pays 25 ns more again: on every item it notes the
+  position (`OpCursorSetPos`) and stages the remainder for `#remove`
+  (`OpCursorStageVecRemove`, which registers a second walk), whether or not the cursor's
+  type keeps `#index` or `#remove`.  Removing both notes from the emitted C by hand took the
+  chain handed on from 0.98 s to 0.53 s; without the remainder alone it ran in 0.63 s.
+- Items that are texts or records are never inlined: the pass after the scope pass refuses
+  a generator that holds a store, and the vector clause takes numbers only.
+
+The copy of a cursor's source was also narrowed that day: a cursor made in a loop copied its
+source on every write to it in the function, the first assignment before the loop included.
+A write now reaches a cursor only where it follows the cursor in the text or stands with it
+in one loop (`LOFT_NO_WALK_LOOP_REACH=1` brings the old answer back); the guard's program
+emits 15 copies with it and 49 without.
+
+### A cursor over a call's answer (2026-12-24)
+
+The vector clause of `(R-GenInline)` over `f(x) as iterator<T>`.  C at `-O3`, best of three,
+20 million numbers, `for x in map(filter(same(v) as iterator<integer>, p), f)`: 0.99 s on
+2026-12-23, 0.42 s once its cursor noted nothing (`(R-CursorPlain)`), 0.215 s with the
+clause; the hand loop over `same(v)` runs in 0.214 s.
+
+What the clause had to learn of the compiler: a function that answers a vector has a hidden
+parameter, the buffer of the caller it delivers into, and its return type's dependencies
+are positions among its ATTRIBUTES, not variable numbers (`Parser::call_dependencies`).  The
+local the clause binds is typed as a view of that buffer.  Typed as the vector's owner on a
+build made for it, the guard's program freed a store twice on both backends.
+
+### A cursor that notes nothing (2026-12-24)
+
+`(R-CursorPlain)`.  C at `-O3`, best of three, one machine, one run; the hand loop of the
+first row runs in 0.094 s:
+
+| shape | notes kept | notes dropped |
+|---|---|---|
+| `sum_all(map(filter(v as iterator<integer>, p), f))`, 20 million numbers | 0.69 s | 0.36 s |
+| `count_all(filter(t as iterator<character>, p))`, a 4 MB text | 0.063 s | 0.038 s |
+| `sum_all(filter(ps as iterator<P>, p))`, 5 million records | 0.60 s | 0.53 s |
+
+The record row is held by the copy each `yield` places, which the view clause removes only
+where one `for` owns the chain.
+
+Before it was built, every route by which a parameter typed `iterator<T>` could get a note
+back was tried and is refused by the compiler: `x#remove` and `x#index` in a `for` over it,
+`c#remove`, `c#index`, handing it to a parameter that keeps either, a cast or a declared
+variable that keeps either, a function value's parameter, a field, and a generator that
+answers a cursor keeping `#remove`.
+
+The guard's condition was switched off on a build made for it (every receiver taken to keep
+nothing): five cases answered wrong on both backends (`n06_remove_param 5/150`,
+`n07_index_param null`, `n08_text_index null`, `n09_remove_named 5/150`,
+`n20_two_cursors 150/150`).  Taking a variable the compiler made for a receiver as well
+changed no case: each such variable's type kept `#remove` where its cursor did.
+
+Found beside it and not changed: a cursor answered by a generic identity function,
+`rm(pass(ps as iterator<P>))` with `fn pass<C>(c: C) -> C { c }`, walks no item, on both
+backends and with this rule off.
+
+### Records and texts read in place (2026-12-24)
+
+The view clause of `(R-GenInline)`.  What the early pass saw of a chain over records: each
+generator's `yield` placed the copy `(G-Own)` asks for — a store minted, the record copied
+into it, the store freed at the end of the turn — so `filter` over a cursor made two copies
+of every record it passed and one of every record it dropped.  C at `-O3`, best of three,
+one machine, one run:
+
+| shape | hand loop | lazy, rule on | lazy, rule off |
+|---|---|---|---|
+| `filter` over 5 million records | 0.073 s | 0.080 s | 0.60 s |
+| `filter(filter(…))` over 5 million records | 0.082 s | 0.090 s | 0.67 s |
+| `filter` over 2 million texts | 0.096 s | 0.093 s | 0.23 s |
+
+A chain that names one generator twice was kept before that day, numbers included: the plan
+refused a generator already on the chain, which an argument chain cannot make endless.
+
+Measured beside it, and not changed: a loop that binds its element by hand,
+`for e in ps { x = e; if keep(x) { r = x; total += r.b } }`, ran in 0.33 s where the loop
+without the binds ran in 0.073 s.  `(R-CopyView)` keeps both copies — "a source that is not a
+view of the caller's records" — because `ps` is a local of the frame and the rule admits a
+source that views PARAMETERS only.
+
+The guard's two conditions were switched off in turn on a build made for it.  Without the
+turn's disturbance test, four cells answered what a view answers (`r04_write_elem 35/35`,
+`r21_yield_between 5015`, `r34_field_write 145/145`, `r35_fn_on_vec 140/140`).  Without the
+read-only test no cell changed: every cell it declines also writes a record of the item's
+type, and a bind of the item (`q = r`) is a copy by `(B-Copy)` whatever `r` is.

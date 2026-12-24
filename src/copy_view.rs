@@ -404,17 +404,17 @@ fn live_range<'a>(code: &'a Value, t: u16, frees: &[u32]) -> Option<Vec<&'a Valu
 }
 
 /// Which types can hold a record of type `rd`, through fields and elements.
-struct Reach<'a> {
+pub(crate) struct Reach<'a> {
     data: &'a Data,
     rd: u32,
 }
 
 impl<'a> Reach<'a> {
-    fn new(data: &'a Data, rd: u32) -> Self {
+    pub(crate) fn new(data: &'a Data, rd: u32) -> Self {
         Reach { data, rd }
     }
 
-    fn reaches(&self, tp: &Type) -> bool {
+    pub(crate) fn reaches(&self, tp: &Type) -> bool {
         self.reaches_in(tp, &mut HashSet::new())
     }
 
@@ -445,6 +445,24 @@ impl<'a> Reach<'a> {
     }
 }
 
+/// An operation that reads the heap value it is handed and writes none: a getter, a length,
+/// a size, a test.  Every other operation is taken to write what its operands can reach.
+pub(crate) fn reads_store(name: &str) -> bool {
+    name.starts_with("OpGet")
+        || name.starts_with("OpLength")
+        || name.starts_with("OpSize")
+        || matches!(
+            name,
+            "OpVectorRef"
+                | "OpVectorRefNullable"
+                | "OpVectorIsNull"
+                | "OpRefIsNull"
+                | "OpConvBoolFromRef"
+                | "OpEqRef"
+                | "OpNeRef"
+        )
+}
+
 /// Why statement `s` may disturb a record of the source type, or `None`.
 fn disturbs(s: &Value, vars: &Function, data: &Data, reach: &Reach) -> Option<&'static str> {
     let mut why = None;
@@ -456,20 +474,7 @@ fn disturbs(s: &Value, vars: &Function, data: &Data, reach: &Reach) -> Option<&'
             Value::Call(op, args) => {
                 let def = data.def(*op);
                 let name = def.name();
-                let reader = name.starts_with("OpGet")
-                    || name.starts_with("OpLength")
-                    || name.starts_with("OpSize")
-                    || matches!(
-                        name,
-                        "OpVectorRef"
-                            | "OpVectorRefNullable"
-                            | "OpVectorIsNull"
-                            | "OpRefIsNull"
-                            | "OpConvBoolFromRef"
-                            | "OpEqRef"
-                            | "OpNeRef"
-                    );
-                if reader {
+                if reads_store(name) {
                     return;
                 }
                 let loft_fn = def.is_loft_defined() && !name.starts_with("Op");
@@ -967,7 +972,7 @@ fn operand_root(a: &Value, data: &Data) -> Option<u16> {
 /// Can operand `a` name a record of the reach?  A computed heap operand's precise type is not
 /// known here, so a call answering one counts; a choice (`if tag { payload } else { sentinel }`,
 /// the read of a linked tagged child, `@C182`) reaches what either arm reaches.
-fn operand_reaches(a: &Value, vars: &Function, data: &Data, reach: &Reach) -> bool {
+pub(crate) fn operand_reaches(a: &Value, vars: &Function, data: &Data, reach: &Reach) -> bool {
     match a.unspan() {
         Value::Var(x) => reach.reaches(vars.tp(*x)),
         Value::Call(f, _) => data.def(*f).returned().heap_dep().is_some(),

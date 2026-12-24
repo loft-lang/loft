@@ -1,7 +1,7 @@
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -12059,36 +12059,13 @@ impl Parser {
+diff --git a/src/parser/vector_return.rs b/src/parser/vector_return.rs
+--- a/src/parser/vector_return.rs
++++ b/src/parser/vector_return.rs
+@@ -404,36 +404,13 @@ impl Parser {
                  consumed.append(&mut cf);
                  a || b2
              }

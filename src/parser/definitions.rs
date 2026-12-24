@@ -1075,8 +1075,8 @@ impl Parser {
                     // @PLN35 — `#lexeme` marks the field carrying this token variant's surface
                     // text, so a bare literal in a slice pattern (`[ "fn", … ]`) matches against
                     // it.  It precedes the field name: `Keyword { #lexeme name: text }`.
-                    let is_lexeme = if self.lexer.has_token("#") {
-                        match self.lexer.has_identifier().as_deref() {
+                    let is_lexeme = self.lexer.has_token("#")
+                        && match self.lexer.has_identifier().as_deref() {
                             Some("lexeme") => true,
                             other => {
                                 if !self.first_pass {
@@ -1089,10 +1089,7 @@ impl Parser {
                                 }
                                 false
                             }
-                        }
-                    } else {
-                        false
-                    };
+                        };
                     // @PLN187 (C140) — a variant field is private to its file, as a struct's is.
                     let is_pub = self.lexer.has_token("pub");
                     // @PLN40 — a variant field may also be `const` (write-once).
@@ -9661,7 +9658,11 @@ impl Parser {
         // function of its own (`default_value_fn`).
         let value_start = self.lexer.link();
         let unresolved_before = (self.unresolved_names, self.unresolved_types);
+        let loops_before = self.vars.loops_opened();
         let tp = self.expression(value);
+        // A loop holds its counters in variables, and pass 1 lowers a comprehension to nothing
+        // `default_replayable_in_place` could read them off.
+        let loops = self.vars.loops_opened() != loops_before;
         // A bare call to a function declared below moves neither counter: its name resolves
         // and only its type is missing.
         let forward_reference = self.first_pass
@@ -9670,7 +9671,8 @@ impl Parser {
         self.expected = Type::Unknown(0);
         self.init_field_tracking = false;
         self.record_default_sources(d_nr, a_name);
-        if a_type.is_unknown() {
+        // (A named type declared below is unknown yet, and stays the field's.)
+        if matches!(a_type, Type::Unknown(0)) {
             *a_type = tp.clone();
         }
         // A field default is a store into the field, so it meets the field's conversion
@@ -9738,6 +9740,11 @@ impl Parser {
         let checked_narrow = self.first_pass
             && (Self::takes_checked_narrow(&tp, a_type)
                 || (forward_reference && Self::takes_checked_narrow(&crate::data::I32, a_type)));
+        // `@FR-F-Order` — what a function declared below needs from its caller, such as a buffer
+        // for the value it answers, is known on pass 2 alone, and pass 2 would then hold it in a
+        // variable of the STRUCT's table: the construction's local of that number was written
+        // over.  Lowered, it is a variable of the default's own function.
+        let calls_below = forward_reference && !matches!(a_type.base(), Type::Unknown(0));
         // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a function
         // OF THE RECORD: its one parameter `self` is what `$` names inside it.
         let record = Argument {
@@ -9764,6 +9771,8 @@ impl Parser {
         // minted, which left the struct unread from the call on (`@FR-F-Order`).
         let mint = if self.declares() {
             checked_narrow
+                || calls_below
+                || loops
                 || !default_replayable_in_place(value, site)
                 || self.calls_an_unread_text_body(value)
         } else {

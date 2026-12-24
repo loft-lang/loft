@@ -286,28 +286,39 @@ fn tail_return(body: ir::Node) -> ir::Node {
 NO_DEF = 4294967295;
 
 // Each variable's live interval, `[first_def, last_use]` in the walk's sequence numbers, and the
-// sequence range of each loop (`compute_intervals`).
+// sequence range of each loop scope (`compute_intervals`).  The loop scopes are the ones the
+// scope pass marks (`Function::mark_loop_scope`): every loop of the code a fresh walk meets.  A
+// walk seeded from earlier intervals — after a pass that rewrote the code — updates the ranges of
+// those scopes and adds none: a loop such a pass makes under a block's scope leaves that scope a
+// block's, as the slot assigner reads it.
 pub struct Intervals {
   pub first_def: vector<integer>,
   pub last_use: vector<integer>,
   seq: integer,
   pub loop_scope: vector<integer>,
   pub loop_start: vector<integer>,
-  pub loop_end: vector<integer>
+  pub loop_end: vector<integer>,
+  // A fresh walk: each loop's scope is a loop scope.
+  marks: boolean
 }
 
 pub fn intervals(code: ir::Node, f: ir::Function, ops: Ops) -> Intervals {
-  intervals_seeded(code, f, ops, [], [], [])
+  walked(code, f, ops, [], [], [], true)
 }
 
 pub fn intervals_seeded(code: ir::Node, f: ir::Function, ops: Ops, prev_scope: vector<integer>, prev_start: vector<integer>, prev_end: vector<integer>) -> Intervals {
+  walked(code, f, ops, prev_scope, prev_start, prev_end, false)
+}
+
+fn walked(code: ir::Node, f: ir::Function, ops: Ops, prev_scope: vector<integer>, prev_start: vector<integer>, prev_end: vector<integer>, marks: boolean) -> Intervals {
   iv = Intervals {
     first_def: [for _ in f.variables { NO_DEF }],
     last_use: [for _ in f.variables { 0 }],
     seq: 0,
     loop_scope: [for x in prev_scope { x }],
     loop_start: [for x in prev_start { x }],
-    loop_end: [for x in prev_end { x }]
+    loop_end: [for x in prev_end { x }],
+    marks: marks
   };
   walk(code, f, ops, iv);
   extend_links_to_their_targets(code, f, ops, iv);
@@ -530,7 +541,7 @@ fn walk(n: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
         if found_ls >= 0 {
           iv.loop_start[found_ls] = start;
           iv.loop_end[found_ls] = end;
-        } else {
+        } else if iv.marks {
           iv.loop_scope += [block[0].scope];
           iv.loop_start += [start];
           iv.loop_end += [end];

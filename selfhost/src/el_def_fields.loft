@@ -203,20 +203,25 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           // `parse_stored_default`: a vector literal is no default a construction site can
           // replay, so it is hoisted into a function of its own, `n___dflt_<Struct>_<field>`,
           // minted here on the first pass and re-read into it on the second; the stored default
-          // is the call (`default_value_fn`).  A template's field is not hoisted.
+          // is the call (`default_value_fn`).  A template's field whose type names its type
+          // variable is not hoisted.
           // (A default reading `$` that no construction site can replay — anything but plain
           // arithmetic over the record's fields — is a function OF THE RECORD
           // (`@FR-F-Default-Field`) in Rust,
           // `t_<n><S>___dflt_<S>_<field>` (its `self` is `$`): registered here on the first pass,
           // the default itself not carried.)
-          if reads_dollar(e, fi!) && dollar_hoists(e, fi!, t!) && len(e.type_vars) == 0 {
-            sn = el::def(e, d).name;
+          // (`calls_below`, `@FR-F-Order`: a default calling a function declared below is hoisted
+          // on the first pass, whatever it answers, and the second pass follows that decision.)
+          sn = el::def(e, d).name;
+          own_body = len(e.type_vars) == 0 || !el_types::names_type_var(e, t!);
+          below = if e.first_pass { calls_undeclared(e, fi!, []) } else { el::made_nr(e, "n___dflt_{sn}_{fname}") >= 0 || el::made_nr(e, "t_{len(sn)}{sn}___dflt_{sn}_{fname}") >= 0 };
+          if reads_dollar(e, fi!) && (below || dollar_hoists(e, fi!, t!)) && own_body {
             prev_dr = e.dollar_record;
             e.dollar_record = d;
             dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!, pre_args: [el_definitions::Argument { name: "self", typedef: ir::TyReference { n: d, dep: [] }, constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
             e.dollar_record = prev_dr;
-          } else if hoists_default(e, fi!, t!) && len(e.type_vars) == 0 {
-            dv = hoisted_default(e, "__dflt_{el::def(e, d).name}_{fname}", tn!, fi!);
+          } else if (below || hoists_default(e, fi!, t!) || builds_nullable_record(e, fi!, t!)) && !reads_dollar(e, fi!) && own_body {
+            dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!);
           } else {
             dv = field_default_value(e, fi!, t!);
           }
@@ -685,6 +690,10 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
       _ => true
     };
   }
+  // (A nullable record field, `p: P? = mk(6)`, takes the record a call answers.)
+  if el_ex_base::is_nullable_wrapper(e, t) && e.p.nodes[init] is SCall {
+    return true;
+  }
   match t {
     TyReference { n: sd, dep } => len(dep) == 0 && el::def(e, sd).def_type == el::DT_STRUCT && (e.p.nodes[init] is SStructLit || e.p.nodes[init] is SCall),
     // (A struct enum's variant literal WITH fields builds at the variant's offsets, so it is
@@ -705,12 +714,20 @@ pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean 
       if f != null {
         match e.p.nodes[f!] {
           SName { name: cn, member } => {
-            if member == "" && !params.contains(cn) && el::def_nr(e, "n_{cn}") < 0 {
-              return true;
+            if member == "" && !params.contains(cn) {
+              cdn = el::def_nr(e, "n_{cn}");
+              if cdn < 0 || el_types::is_unknown(el::def(e, cdn).returned[0] ?? ir::TyVoid) {
+                return true;
+              }
             }
           },
           _ => {}
         }
+      }
+    },
+    SName { name: nm, member } => {
+      if member == "" && !params.contains(nm) && el::def_nr(e, nm) < 0 && el::def_nr(e, "n_{nm}") < 0 {
+        return true;
       }
     },
     _ => {}
@@ -749,11 +766,24 @@ pub fn leftmost_token(e: el::El, n: integer) -> integer {
   }
 }
 
+// A nullable record field (`p: P? = P { n: 6 }`, `p: P? = mk(6)`) takes the record its default
+// builds or a call answers, through the slot's tagged write (`@FR-F-Default-Field`).
+fn builds_nullable_record(e: el::El, init: integer, t: ir::TypeT) -> boolean {
+  t is TyOptional && match el_types::base(t) {
+    TyReference { n: sd } => el::def(e, sd).def_type == el::DT_STRUCT && (e.p.nodes[init] is SStructLit || e.p.nodes[init] is SCall),
+    _ => false
+  }
+}
+
 // Does a `$`-reading default build a value no construction site replays in place?  A text
 // (other than a field read), a vector, a record literal, a branch, a match or a `??` does; plain
 // arithmetic, a scalar call (`len($.name)`) and a tuple of plain values (`($.n, 2)`) do not.
 fn dollar_hoists(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   if builds_value(e, init) || has_coalesce(e, init) {
+    return true;
+  }
+  // (A call that answers a record or a collection answers into a buffer: `p: P? = some($.x)`.)
+  if e.p.nodes[init] is SCall && match el_types::base(t) { TyReference { } => true, TyVector { } => true, TyEnum { is_ref } => is_ref, _ => el_ex_base::keyed_kind(el_types::base(t)) } {
     return true;
   }
   el_types::base(t) is TyText && !(e.p.nodes[init] is SMember || e.p.nodes[init] is SName || e.p.nodes[init] is SDollar)
@@ -1010,7 +1040,9 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
     return tuple_default_value(e, vars, init, ft, x);
   }
   if !plain || (slot && !unit_variant) {
-    el::refuse(e, "a field default of this kind: {el_ex_base::type_kind(x.tp)}");
+    if !e.first_pass {
+      el::refuse(e, "a field default of this kind: {el_ex_base::type_kind(x.tp)}");
+    }
     // (The first pass still registers the field: a refused default is no reason to drop it.)
     return if e.first_pass { ir::NdNull } else { null };
   }
@@ -1138,7 +1170,7 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
     return x.code;
   }
   // A text default is the text itself (`convert` of text to text is no conversion).
-  if el_types::base(x.tp) is TyText && el_types::base(pt) is TyText {
+  if el_types::base(x.tp) is TyText && el_types::base(el_types::peel_link(pt)) is TyText {
     return x.code;
   }
   if el_types::base(x.tp) is TyFunction && el_types::base(pt) is TyFunction && el_types::is_equal(e, el_types::base(x.tp), el_types::base(pt)) {

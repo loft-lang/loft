@@ -7,12 +7,12 @@
 //! backend asks.
 
 use crate::data::{Data, Type, Value};
-use crate::ir_shape::{as_var, call_named};
+use crate::ir_shape::{as_var, call_named, text_escapes_with};
 use std::collections::{HashMap, HashSet};
 
 use crate::opt::attrs::retbuf_var;
 use crate::opt::loop_records::{IN_PLACE_SET_OPS, is_scalar};
-use crate::opt::text_borrow::{TextBorrow, text_escapes_with};
+use crate::opt::text_borrow::TextBorrow;
 use crate::opt::writes::{
     call_writes_store, in_place_only_writer, native_op_is_store_free, text_stack_ref,
 };

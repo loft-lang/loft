@@ -21,6 +21,7 @@ use el_walk_rec;
 use el_walk_replace;
 use own;
 use ir_pass_tree;
+use el_ex_substitute;
 
 struct WalkOpIds {
   valid: boolean,
@@ -329,7 +330,7 @@ fn cursor_elem_db_tp(e: el::El, d_nr: integer, is_coroutine: boolean, def_name: 
   if ct >= 0 && ct < 65535 {
     return ct;
   }
-  vec_tp = el_ex_base::type_def_nr(e, vtp);
+  vec_tp = el_ex_substitute::type_def_nr(e, vtp);
   if vec_tp < 0 { 65535 } else { el::def(e, vec_tp).known_type }
 }
 

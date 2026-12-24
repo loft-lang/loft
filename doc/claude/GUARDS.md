@@ -241,18 +241,16 @@ debug build of its commit, and one per fix adds up to hours on a loaded box.
 
 ### The patch receipt — `@falsified-by:`
 
-The durable form carries the defect instead of pointing at it, and it stays durable only while
-it APPLIES.  A receipt the code moved out from under is cured nightly on `main`, on a runner,
-not on each join or PR: `.github/workflows/receipts.yml` (`scripts/receipts_ci.py`) re-applies every stale
-patch by a clean three-way merge, re-scores it with `falsify.sh --patch` — under every
-`LOFT_X=value` its receipt's **ARMED** label names, so a receipt that needs a switch is scored
-the way it was recorded (`FALSIFY_NATIVE=rust` there is refused: the rustc writer is gone, and
-such a guard is falsified again on the C leg or the interpreter) — and then runs
-`doc_hygiene::every_patch_receipt_still_applies` (ignored per commit for that reason).  A
-dispatch on the branch commits the refreshed patches back (`scripts/derive-ci.sh --workflow
-receipts.yml`); the nightly run fails only on a WILD SWING — a guard its patch fails to
-falsify, or a patch whose own lines changed, which is re-derived by hand at the current tree.
-`tests/falsified_patches.baseline` lists the known-stale receipts, and it only shrinks.
+The durable form carries the defect instead of pointing at it, and it scores something only
+while it APPLIES.  Nothing checks that on a schedule or before a push: a receipt the code
+moved out from under still records the defect, and it is refreshed when its guard is in
+question.  `scripts/receipts_ci.py --only "<guard>.patch"` re-applies the stale patch by a
+clean three-way merge and re-scores it with `falsify.sh --patch`, under every `LOFT_X=value`
+its receipt's **ARMED** label names, so a receipt that needs a switch is scored the way it was
+recorded (`FALSIFY_NATIVE=rust` there is refused: the rustc writer is gone, and such a guard is
+falsified again on the C leg or the interpreter).  It fails on a WILD SWING — a guard its patch
+fails to falsify, or a patch whose own lines changed, which is re-derived by hand at the
+current tree.  `tests/falsified_patches.baseline` lists receipts known to be stale.
 **`// @falsified-by: tests/falsified/<guard>.patch`** names a patch that reintroduces the fault
 on top of HEAD, and `scripts/falsify.sh <guard> --patch <file>` scores it exactly as a ref
 control is scored.  Nothing outside the repository has to survive for it to be re-run.
@@ -274,9 +272,8 @@ control is scored.  Nothing outside the repository has to survive for it to be r
   still resembles the fix, and `falsify.sh` exits 3 when it no longer applies — detected, where
   a dangling sha reports nothing.  A patch that no longer applies still RECORDS the defect.
 - **A hunk of retired source is skipped.**  `tests/falsified_retired_paths.txt` lists the source
-  that is gone (the generated compiled stdlib, the rustc writer); all three readers leave those
-  hunks out (`falsify.sh --patch`, `receipts_ci.py`,
-  `doc_hygiene::every_patch_receipt_still_applies`).  A receipt whose EVERY hunk is retired would
+  that is gone (the generated compiled stdlib, the rustc writer); both readers leave those
+  hunks out (`falsify.sh --patch`, `receipts_ci.py`).  A receipt whose EVERY hunk is retired would
   apply as nothing and score nothing, so it is not kept: the patch and its guard's
   `@falsified-by:` block are deleted, and the `@falsified-at:` control stays as the record.  The
   guard itself still runs on the backends it names.

@@ -1,10 +1,10 @@
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -14701,12 +14701,7 @@ impl Parser {
+diff --git a/src/parser/return_promotion.rs b/src/parser/return_promotion.rs
+--- a/src/parser/return_promotion.rs
++++ b/src/parser/return_promotion.rs
+@@ -2307,12 +2307,7 @@ impl Parser {
                                  // which the raw literal is right and the caller frees it.
                                  || (!dep.is_empty()
-                                     && dep.iter().all(|&d| self.vars.name(d).starts_with("__vdb_"))
+                                     && dep.iter().all(|&d| self.vars.label(d).starts_with("__vdb_"))
 -                                    && r_type.deps_ref().is_some_and(|d| !d.is_empty()))
 -                                // A top-level CONSTANT's view (`return NUMS`): the write-locked
 -                                // constant store, which `(F-Ret)` must not hand out — a caller

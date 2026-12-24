@@ -5,7 +5,7 @@
 //! slice elements read by position, the rest of a slice, and literal-value matches.
 //! A part of the match subject split out of `control.rs`; the others are listed there (`@F29`).
 
-use super::control::{SliceGroupKind, max_lookahead};
+use super::match_arms::{SliceGroupKind, max_lookahead};
 use super::{
     DefType, Level, LexItem, Parser, Type, Value, diagnostic_format, v_block, v_if, v_loop, v_set,
 };
@@ -667,25 +667,15 @@ impl Parser {
         // `text` element — the null-value bug).  The comprehension avoids this via a buffer-db dep.
         self.vars.set_skip_free(elm);
 
-        // `OpCoroutineNext` value_size: packed `(channel_tag << 8) | byte_size` of the yield type
-        // (same encoding `next(gen)` computes — collections.rs `iterator`).
-        let byte_size = i32::from(crate::variables::size(
-            elm_tp,
-            &crate::data::Context::Argument,
-        ));
-        let channel_tag = crate::coroutine_layout::channel_tag(elm_tp);
-        let value_size = (channel_tag << 8) | byte_size;
-
         // `vector_db` takes the ELEMENT type: handed `vec_tp`, the buffer's store was typed
         // `vector<vector<E>>`, and its release could not see the records it holds.
         let mut setup: Vec<Value> = self.vector_db(elm_tp, buf);
         setup.push(v_set(gen_var, subject));
         setup.push(v_set(done, Value::Boolean(false)));
 
-        let next_call = self.cl(
-            "OpCoroutineNext",
-            &[Value::Var(gen_var), Value::Int(value_size)],
-        );
+        let mut next_args = vec![Value::Var(gen_var)];
+        next_args.extend(self.step_operands(elm_tp));
+        let next_call = self.cl("OpCoroutineNext", &next_args);
         let exhausted = self.cl("OpCoroutineExhausted", &[Value::Var(gen_var)]);
         // The append a `[for x in <iter> { x }]` comprehension emits, through its one home:
         // this buffer carried its own copy, which wrote a `vector<T>` element as a scalar and

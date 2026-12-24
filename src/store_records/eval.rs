@@ -534,7 +534,11 @@ impl Run<'_> {
             }
             Value::Return(val) => {
                 let (mut s, value) = self.eval(val, st)?;
-                self.shapes_return(&mut s);
+                let named = match val.unspan() {
+                    Value::Var(x) => Some(*x),
+                    _ => None,
+                };
+                self.shapes_return(&mut s, named);
                 if let Value::Var(x) = val.unspan() {
                     self.use_var(&s, *x, "the return");
                 }
@@ -620,11 +624,19 @@ impl Run<'_> {
                 Some((st, val))
             }
             Value::TuplePut(t, i, x) => {
-                let (mut s, value) = self.eval(x, st)?;
                 // A put into a local tuple's member assigns that member, followed or not: the
                 // member's earlier store, where it was the only name, is lost by the put.
                 let local =
                     !self.params.contains(t) && *t < self.data.def(self.d_nr).variables.count();
+                // A whole inner tuple put there (`t.0 = (x, 4)`) stays the local's: its members
+                // are joined as a nested literal's are, not handed on.
+                let nested = matches!(x.unspan(), Value::Tuple(_)) || Self::tail_is_tuple(x);
+                let (mut s, value) = if local && nested {
+                    let (s, mut parts) = self.tuple_elems(std::slice::from_ref(&**x), st)?;
+                    (s, parts.pop()?)
+                } else {
+                    self.eval(x, st)?
+                };
                 match member_key(*t, *i).filter(|k| local || s.vars.contains_key(k)) {
                     Some(k) => self.bind(&mut s, k, &value),
                     None => Self::hand_on(&mut s, &value),
@@ -2323,11 +2335,14 @@ impl Run<'_> {
         crate::op_sets::is_release_statement(self.data, op)
     }
 
+    /// A call that answers nothing.  A step and a look declare no result, as the item's type is
+    /// the generator's, and answer one all the same (`@FR-G-Next`, `@FR-I-Peek`).
     pub(super) fn is_void_call(&self, op: &Value) -> bool {
         let Value::Call(d, _) = op.unspan() else {
             return false;
         };
         (*d as usize) < self.data.definitions.len()
+            && !matches!(self.data.def(*d).name(), "OpCoroutineNext" | "OpCursorPeek")
             && matches!(self.data.def(*d).returned().base(), crate::data::Type::Void)
     }
 

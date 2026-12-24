@@ -50,6 +50,7 @@ use el_vp_census;
 use diagnostics;
 use el_ex_into;
 use el_walk_replace;
+use el_ex_substitute;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it
@@ -342,7 +343,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   uset = e.unhinted_set;
   e.unhinted_set = "";
   match e.p.nodes[n] {
-    SLambda { at, params, ret, ret_amp, ret_const, body, short, names } => {
+    SLambda { at, params, ret, ret_amp, ret_const, body, short, names, own_name } => {
       if body == null && !short && len(names) == 1 {
         if !e.first_pass {
           el::diag_error(e, at, "Use the function name directly, without 'fn' prefix");
@@ -392,6 +393,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
       own: vector<text> = names;
+      if own_name != "" {
+        own += [own_name];
+      }
       for pn in params {
         match e.p.nodes[pn] {
           SParam { name: pname } => { own += [pname]; },
@@ -530,6 +534,14 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             caps += [el::Capture { name: c, tp: if e.first_pass { ir::TyUnknown { n: 0 } } else { el_types::without_deps(ct) } }];
             continue;
           }
+          if vars.vars[cv].argument && !withdrawn && !hidden_param(e, vars, cv) && !(el_vars::tp(vars, cv) is TyRefVar) && vars.vars[cv].value_const {
+            if e.first_pass {
+              el::diag_error(e, at, "Cannot modify const parameter '{c}' from a closure; remove 'const' or capture a local copy");
+              el_cell::box_in(e, e.context, c);
+            }
+            caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
+            continue;
+          }
           if vars.vars[cv].argument && !withdrawn && (vars.vars[cv].value_const || el_vars::tp(vars, cv) is TyRefVar || hidden_param(e, vars, cv)) {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a parameter written by it", ret_at: ret);
           }
@@ -548,7 +560,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         scalar_cap = el_convert::plain_scalar(el_types::base(ct)) || el_convert::plain_enum(el_types::base(ct)) || el_types::base(ct) is TyText || el_types::base(ct) is TyIterator;
         fn_cap = el_types::base(ct) is TyFunction;
         tuple_cap = match ct {
-          TyTuple { elems: tce } => !written.contains(c) && len([for tcm in tce if !(el_convert::plain_scalar(tcm) || tcm is TyText || (tcm is TyReference && struct_ref(e, tcm) >= 0 && el_ex_object::literal_def(e, struct_ref(e, tcm)))) { 1 }]) == 0,
+          TyTuple { elems: _ } => !written.contains(c) && tuple_cap_elem(e, ct),
           _ => false
         };
         if !heap && !scalar_cap && !fn_cap && !tuple_cap {
@@ -633,7 +645,15 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       e.closure_var = -1;
       // A lambda's by-value parameters are its own, as a function's are (`@FR-F-ParamValue`,
       // `@FR-F-ParamTuple`, `@FR-F-ParamScalar`): its definition is read as one.
+      // (Inside a nested `fn` its name is the function itself, so a lambda in the body may capture
+      // it: the bind it stands for, `@FR-L-CapSelf`, is none of the body's.)
+      saved_targets = e.lambda_self_targets;
+      if own_name != "" {
+        e.lambda_self_targets = [for st in saved_targets if st.name != own_name { st }];
+      }
+      e.own_fn_name = own_name;
       key = el_definitions::parse_function(e, at, nm, params, ret, body, made: true, ret_const: ret_const, short_names: if short { names } else { [] }, hint: hint, short: short, ret_amp: ret_amp);
+      e.lambda_self_targets = saved_targets;
       e.captures = saved_caps;
       e.capture_reads = saved_reads;
       e.closure_rec = saved_rec;
@@ -1566,13 +1586,13 @@ fn type_elm(e: el::El, t: ir::TypeT) -> integer {
     TyOptional { inner } => type_elm(e, inner),
     TyRewritten { inner } => type_elm(e, inner),
     TyRefVar { inner } => type_elm(e, inner),
-    TyVector { inner } => match inner { TyReference { n } => n, _ => type_def_nr(e, inner) },
+    TyVector { inner } => match inner { TyReference { n } => n, _ => el_ex_substitute::type_def_nr(e, inner) },
     TySorted { n: _ } => el::source_nr(e, 0, "reference"),
     TyIndex { n: _ } => el::source_nr(e, 0, "reference"),
     TyHash { n: _ } => el::source_nr(e, 0, "reference"),
     TyRadix { n: _ } => el::source_nr(e, 0, "reference"),
     TyTrie { n: _ } => el::source_nr(e, 0, "reference"),
-    _ => type_def_nr(e, t)
+    _ => el_ex_substitute::type_def_nr(e, t)
   }
 }
 
@@ -2148,11 +2168,14 @@ pub fn captured_names(e: el::El, vars: el_vars::Vars, n: integer, own: vector<te
         r += [avar];
       }
     },
-    SLambda { params: lps, names: lns, body: lb } => {
+    SLambda { params: lps, names: lns, body: lb, own_name: lown } => {
       if lb == null {
         return r;
       }
       inner_own = own + lns;
+      if lown != "" {
+        inner_own += [lown];
+      }
       for lpn in lps {
         match e.p.nodes[lpn] {
           SParam { name: lpname } => { inner_own += [lpname]; },
@@ -2256,10 +2279,10 @@ pub fn writes_a_name(e: el::El, n: integer, caps: vector<el::Capture>) -> boolea
     SUnary { op, e: ue } => if op == "&" { ue ?? -1 } else { -1 },
     _ => -1
   };
-  // (A tuple member write, `x.0 = v` or `n.0.1 = v`, writes the tuple — P17-D1.)
-  #ends "each step goes one syntax node down the member chain"
-  while target >= 0 && e.p.nodes[target] is STupleGet {
-    target = match e.p.nodes[target] { STupleGet { e: te } => te ?? -1, _ => -1 };
+  // (A tuple member write, `x.0 = v` or `n.0.1 = v`, or a discharged `? op=` write, writes the variable — P17-D1, loft#1205.)
+  #ends "each step goes one syntax node down the member or postfix chain"
+  while target >= 0 && (e.p.nodes[target] is STupleGet || match e.p.nodes[target] { SPostfix { op: pw_op } => pw_op == "?", _ => false }) {
+    target = match e.p.nodes[target] { STupleGet { e: te } => te ?? -1, SPostfix { e: pe } => pe ?? -1, _ => -1 };
   }
   if target >= 0 {
     match e.p.nodes[target] {
@@ -2369,6 +2392,19 @@ pub fn null_local_slot(e: el::El, vars: el_vars::Vars, v_nr: integer) -> vector<
         el::cl(e, "OpSetInt4", [ir::NdVar { n: v_nr }, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }])
       ] }, ir::NdNull)];
     }
+  }
+}
+
+fn tuple_cap_elem(e: el::El, t: ir::TypeT) -> boolean {
+  b = el_types::base(t);
+  match b {
+    TyTuple { elems: te } => len([for tm in te if !tuple_cap_elem(e, tm) { 1 }]) == 0,
+    TyReference { n: rn } => !(t is TyOptional) && ((struct_ref(e, b) >= 0 && el_ex_object::literal_def(e, struct_ref(e, b))) || (rn >= 0 && el::def(e, rn).def_type == el::DT_ENUM_VALUE)),
+    TyEnum { n: _ } => true,
+    TyVector { inner: _ } => true,
+    TyFunction { args: _ } => true,
+    TyIterator { step: _ } => true,
+    _ => el_convert::plain_scalar(b) || b is TyText || keyed_kind(b)
   }
 }
 

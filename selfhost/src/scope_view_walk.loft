@@ -4582,6 +4582,15 @@ fn shake_written_inline_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
           if off != null {
             p = opt_vr_disturb::Place { v: p.v, f: opt_vr_disturb::add_offset(p.f, off!), depth: 0 };
           }
+        } else if nm == "OpNewRecord" && len(args) >= 3 && p.depth == 0 {
+          fld_nr = int_arg(args, 2);
+          if fld_nr != null && fld_nr! != 65535 {
+            off_nr = new_record_offset(b, w.f, args, fld_nr!);
+            if off_nr >= 0 {
+              p = opt_vr_disturb::Place { v: p.v, f: opt_vr_disturb::add_offset(p.f, off_nr), depth: 0 };
+              span = 4;
+            }
+          }
         }
       } else if nm == "OpRemove" && len(args) >= 2 {
         p = arg_place(b, args, 1);

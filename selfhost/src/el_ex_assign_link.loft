@@ -1,0 +1,518 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): its loft twin
+//
+// Expression elaboration, part: what `=` does to a name that is a link: a `&` parameter, a
+// `&` local, a slot a walk re-points.  Whether the value is a place the link is aimed at, or a
+// value written through it, is asked here; `el_ex_assign` elaborates every other assignment.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_schema;
+use el_convert;
+use binds;
+use el_ex_place;
+use el_ex_object;
+use el_ex_null;
+use el_keyed_assign;
+use el_ex_link;
+use el_ex_loop;
+use el_ex_literal;
+use el_ex_vector;
+use el_ex_closure;
+use el_ex_bind;
+use el_ex_into;
+use el_ex_assign;
+
+fn has_child_rec_read(e: el::El, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  if calls(e, u, "OpRefFromChildRec") {
+    return true;
+  }
+  for c in el_ir::children(u) {
+    if has_child_rec_read(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Parser::amp_rhs_is_place` (`@FR-B-Copy`, `@FR-B-Ref-Write`): whether a `&` write-through's
+// right-hand side reads a field or element of another record (`OpGetField`, `OpGetVector`,
+// `OpGetVectorNullable`, `OpVectorRef`, `OpGetRecord`), bare, inside an `"ncr"`/`"ncc"` block, or
+// inside a variant-guarded inline optional read.
+pub fn amp_rhs_is_place(e: el::El, view: ir::Node) -> boolean {
+  cur = el_ir::unspan(view);
+  #ends "each round steps into the first operator of an `ncr`/`ncc` block or the true branch of an inline guarded read: the IR is a finite tree"
+  while true {
+    match cur {
+      NdBlock { block } => {
+        if (block[0].name == "ncr" || block[0].name == "ncc") && len(block[0].operators) > 0 {
+          op0 = el_ir::unspan(block[0].operators[0]!);
+          cur = match op0 { NdSet { inner } => el_ir::unspan(inner), _ => op0 };
+        } else {
+          return false;
+        }
+      },
+      NdIf { t: true_br, f: false_br } => {
+        if calls(e, el_ir::unspan(false_br), "OpNullRefSentinel") && !has_child_rec_read(e, true_br) {
+          cur = el_ir::unspan(true_br);
+        } else {
+          return false;
+        }
+      },
+      _ => { break; }
+    }
+  }
+  calls(e, cur, "OpGetField") || calls(e, cur, "OpGetVector") || calls(e, cur, "OpGetVectorNullable") || calls(e, cur, "OpVectorRef") || calls(e, cur, "OpGetRecord")
+}
+
+pub fn amp_rhs_syntax_is_place(e: el::El, vars: el_vars::Vars, v: integer, node: integer) -> boolean {
+  cur = node;
+  #ends "each step peels one syntax wrapper (paren, postfix `!`, or `??` left arm) down a finite AST"
+  while cur >= 0 {
+    match e.p.nodes[cur] {
+      SParen { e: inner } => { cur = inner ?? -1; },
+      SPostfix { op: pop, e: inner } => {
+        if pop == "!" {
+          cur = inner ?? -1;
+        } else {
+          break;
+        }
+      },
+      SBin { op: bop, l: left } => {
+        if bop == "??" {
+          cur = left;
+        } else {
+          break;
+        }
+      },
+      _ => { break; }
+    }
+  }
+  if cur < 0 {
+    return false;
+  }
+  match e.p.nodes[cur] {
+    SIndex => true,
+    SMember { e: recv, call: mc } => !mc && recv != null && match e.p.nodes[recv!] { SName => true, SIndex => true, SMember => true, SPostfix => true, SParen => true, _ => false },
+    SName { name: sn, member: sm } => sm == "" && el_vars::var(vars, sn) >= 0 && el_vars::var(vars, sn) != v,
+    _ => false
+  }
+}
+
+pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integer, rhs: integer) -> Ex? {
+  vt = el_vars::tp(vars, v);
+  // (A `&S?` link whose `S` is held out of line names a link word — a `&S?` parameter,
+  // the `_plink_N` of a `-> &S?` call: `t = S {…}` and `t = null` are the variable's own write,
+  // which lands in the slot it links.  Only a dense `&S` copies into its record.)
+  if binds::slot_link_def(e.b, vt) != null && struct_ref(e, el_types::base(el_types::peel_link(vt))) >= 0 && match el_types::base(vt) { TyRefVar { inner: li } => li is TyOptional, _ => false } {
+    return null;
+  }
+  vb = el_types::base(el_types::peel_link(vt));
+  if op == "=" && is_nullable_wrapper(e, vb) {
+    return assign_nullable_link_var(e, vars, v, vb, rhs);
+  }
+  if op == "=" && el_convert::struct_enum(vb) && !is_nullable_wrapper(e, vb) {
+    return assign_struct_enum_link_var(e, vars, v, vt, vb, rhs);
+  }
+  if struct_ref(e, vb) >= 0 && op == "=" {
+    // `@FR-B-Copy`, `parse_object_update` with the link as its destination: an update whose
+    // named fields do not read the link is `l = base; l.f = v;` through it — the base copied
+    // into the place (nothing, when the base is the link itself), each field written there.
+    upd = match e.p.nodes[rhs] {
+      SStructLit { name: un, member: um, fields: ufs, base: ub } => if ub != null && !e.first_pass && el::qualified_def(e, un, um) == struct_ref(e, vb) { ufs } else { null },
+      _ => null
+    };
+    if upd != null {
+      ub = match e.p.nodes[rhs] { SStructLit { base: ub0 } => ub0!, _ => -1 };
+      lname = el_vars::name_of(vars, v);
+      lname = if lname.contains("#b") { lname[0..lname.find("#b") ?? len(lname)] } else { lname };
+      reads_link = false;
+      for uf in upd! {
+        if el_ex_closure::mentions_name(e, uf, lname) { reads_link = true; }
+      }
+      if !reads_link {
+        uw = el_ex_into::update_writes(e, vars, ir::NdVar { n: v }, struct_ref(e, vb), upd!, dest_var: v);
+        if uw == null {
+          return ex(ir::NdNull, ir::TyNever);
+        }
+        bx = el_ex_assign::expression(e, vars, ub);
+        bat = el_ex_null::node_start(e, ub);
+        if el_ex_into::judge_update_base(e, struct_ref(e, vb), bx.tp, if bat > 0 { bat } else { e.p.nodes[ub].at }) == null {
+          return ex(ir::NdNull, ir::TyNever);
+        }
+        same = match el_ir::unspan(bx.code) { NdVar { n: bn } => bn == v, _ => false };
+        kt0 = el::def(e, struct_ref(e, vb)).known_type;
+        cp = if same { [] } else { [el::cl(e, "OpCopyRecord", [bx.code, ir::NdVar { n: v }, ir::NdInt { n: kt0 + (if el_ex_link::gives_away_its_store(e, bx.code) { 32768 } else { 0 }) }])] };
+        return ex(ir::NdInsert { items: cp + uw! }, ir::TyVoid);
+      }
+    }
+    plain_lit_fields = if !e.first_pass && el_ex_base::literal_matches_struct(e, rhs, struct_ref(e, vb)) {
+      match e.p.nodes[rhs] {
+        SStructLit { fields: pfs, base: pb } => if pb == null { pfs } else { null },
+        _ => null
+      }
+    } else {
+      null
+    };
+    wx = if plain_lit_fields != null {
+      el_ex_literal::name_fields(e, struct_ref(e, vb), plain_lit_fields!);
+      el_ex_object::object_fresh(e, vars, struct_ref(e, vb), plain_lit_fields!, el_types::without_deps(vb), rebind_dest: v)
+    } else {
+      el_ex_assign::expression(e, vars, rhs)
+    };
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    if !(wx.tp is TyOptional) && struct_ref(e, el_types::base(wx.tp)) == struct_ref(e, vb) {
+      kt = el::def(e, struct_ref(e, vb)).known_type;
+      // (An update literal is a literal: its record is a work reference this frame frees, as
+      // `call_return_frees_source` answers for any value that is no call.)
+      lit = e.p.nodes[rhs] is SStructLit && (el_ex_base::literal_matches_struct(e, rhs, struct_ref(e, vb)) || upd != null);
+      cp_node = el::cl(e, "OpCopyRecord", [wx.code, ir::NdVar { n: v }, ir::NdInt { n: kt + (if !lit && el_ex_link::gives_away_its_store(e, wx.code) { 32768 } else { 0 }) }]);
+      if vars.keyed_links.contains(v) && env_variable("LOFT_NO_KEYED_LINK_WRITE") == null {
+        return ex(el_keyed_assign::keyed_link_write(e, vars, v, vb, cp_node), ir::TyVoid);
+      }
+      return ex(cp_node, ir::TyVoid);
+    }
+    el::refuse(e, "a whole-value write through a `&` link to a record place");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  null
+}
+
+fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: ir::TypeT, vb: ir::TypeT, rhs: integer) -> Ex {
+  sed = el_types::struct_enum_def(vb);
+  if e.p.nodes[rhs] is SNull {
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    return ex(el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), ir::TyVoid);
+  }
+  el_ex_place::unqualify_literal(e, rhs);
+  x = el_ex_assign::expression(e, vars, rhs);
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  sed_kt = el::def(e, sed).known_type;
+  if x.tp is TyNull {
+    return ex(el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), ir::TyVoid);
+  }
+  xbase = el_types::base(x.tp);
+  is_var_rec = match xbase { TyReference { n: fvn } => fvn >= 0 && el::def(e, fvn).def_type == el::DT_ENUM_VALUE && el::def(e, fvn).parent == sed, _ => false };
+  if x.tp is TyOptional && ((el_types::unlink(vt) is TyOptional) || vars.amp_places.contains(v)) {
+    src = x.code;
+    pre: vector<ir::Node> = [];
+    if !(el_ir::unspan(x.code) is NdVar) {
+      sw = el_vars::work_ref(vars, el_types::without_deps(xbase));
+      if !el_ex_link::gives_away_its_store(e, x.code) {
+        el_vars::set_skip_free(vars, sw, "assign_struct_enum_link_var");
+      }
+      pre += [el_ir::v_set(sw, x.code)];
+      src = ir::NdVar { n: sw };
+    }
+    absent = if is_var_rec { el::cl(e, "OpRefIsNull", [src]) } else { el_ir::v_if(el::cl(e, "OpRefIsNull", [src]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [src, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }])) };
+    step = el_ir::v_if(absent, el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [src, ir::NdVar { n: v }, ir::NdInt { n: sed_kt }]));
+    return ex(if len(pre) == 0 { step } else { ir::NdInsert { items: pre + [step] } }, ir::TyVoid);
+  }
+  lit = e.p.nodes[rhs] is SStructLit || match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "Object" || ub[0].name == "EnumUnitLit", _ => false };
+  bit = if !lit && el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 };
+  ex(el::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: v }, ir::NdInt { n: sed_kt + bit }]), ir::TyVoid)
+}
+
+pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_vec: boolean, vec_link: boolean, rhs: integer) -> Ex? {
+  reads_vec_place = el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v));
+  if !reads_vec_place {
+    for vlp in vars.vec_link_pairs {
+      if vlp.a == v && el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, vlp.b)) {
+        reads_vec_place = true;
+      }
+    }
+  }
+  if e.p.nodes[rhs] is SVecLit && !reads_vec_place && !(starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
+    el_vars::drop_use(vars, v);
+    app = el_ex_literal::vector_append(e, vars, v, rhs);
+    if e.first_pass {
+      return app;
+    }
+    items: vector<ir::Node> = [el::cl(e, "OpClearVector", [ir::NdVar { n: v }])];
+    if el_vars::tp(vars, v) is TyOptional {
+      items += [el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+    }
+    if is_refvar_vec && vars.vars[v].argument {
+      items += [app.code];
+    } else {
+      match app.code {
+        NdInsert { items: its } => { items += its; },
+        _ => { items += [app.code]; }
+      }
+    }
+    return ex(ir::NdInsert { items: items }, ir::TyVoid);
+  }
+  if !(match e.p.nodes[rhs] { SUnary { op: ro } => ro == "&", _ => false }) && !(e.p.nodes[rhs] is SNull) {
+    vt0 = match el_vars::tp(vars, v) { TyRefVar { inner: rvih } => el_types::base(rvih), _ => el_types::base(el_vars::tp(vars, v)) };
+    if e.p.nodes[rhs] is SComprehension && is_refvar_vec {
+      vinner_c = match vt0 { TyVector { inner: vic } => vic, _ => ir::TyVoid };
+      if e.first_pass {
+        _ = el_ex_loop::comprehension_into(e, vars, v, rhs, declared: vinner_c, append: true);
+        _ = el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: vinner_c, dep: [] });
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [v] });
+    }
+    // `@FR-F-ParamRef`, `@FR-Slice-Value` (loft#2900): a slice written whole through a `&vector`
+    // (`v = o[1..3]`, `v = v[1..]`) is materialised into a `__slice_tmp` first — which reads a
+    // slice of `v` itself before the clear — then `v` is emptied and refilled in place.
+    sl = if is_refvar_vec && !(e.p.nodes[rhs] is SBlock) { el_ex_vector::slice_target(e, rhs) } else { -1 };
+    if sl >= 0 {
+      outer_sl = vars.slice_node;
+      vars.slice_node = sl;
+      xs = el_ex_assign::expression(e, vars, rhs);
+      vars.slice_node = outer_sl;
+      selm = match xs.tp { TyIterator { step: sst } => sst, _ => ir::TyVoid };
+      if el_ir::unspan(xs.code) is NdIter && !(selm is TyVoid) {
+        if e.first_pass {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        stmp = el_vars::create_unique(vars, "__slice_tmp", ir::TyVector { inner: selm, dep: [] });
+        el_vars::set_defined(vars, stmp);
+        scopy = el_ex_vector::slice_copy(e, vars, stmp, ex(el_ir::unspan(xs.code), xs.tp));
+        if scopy == null {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        srec = el_ex_vector::append_row(e, selm);
+        return ex(ir::NdInsert { items: [scopy!, el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, ir::NdVar { n: stmp }, ir::NdInt { n: srec }])] }, ir::TyVoid);
+      }
+      el::refuse(e, "a slice written through a `&vector` that is not a vector slice: {type_kind(xs.tp)}");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    saved_en = vars.expect_node;
+    saved_et = ex(ir::NdNull, vars.expect);
+    vars.expect_node = rhs;
+    vars.expect = el_types::without_deps(vt0);
+    x = el_ex_assign::expression(e, vars, rhs);
+    vars.expect_node = saved_en;
+    vars.expect = saved_et.tp;
+    if el_types::base(el_types::peel_link(x.tp)) is TyVector {
+      vinner = match vt0 { TyVector { inner: vi } => vi, _ => ir::TyVoid };
+      src = match el_ir::unspan(x.code) { NdVar { n: sv } => sv, _ => -1 };
+      if vec_link && src >= 0 && !starts_with(el_vars::label(vars, v), "__vplace_") {
+        snt = el_types::with_deps(el_types::without_deps(vt0), [src]);
+        el_vars::set_var_type(vars, v, if el_vars::tp(vars, v) is TyOptional { ir::TyOptional { inner: snt } } else { snt });
+      }
+      if e.first_pass {
+        if src != v && (src < 0 || len(el_types::deps(el_vars::tp(vars, src))) > 0) {
+          _ = el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: vinner, dep: [] });
+        }
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      if src == v {
+        return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+      }
+      rec = el_ex_vector::append_row(e, vinner);
+      clear_ops: vector<ir::Node> = [el::cl(e, "OpClearVector", [ir::NdVar { n: v }])];
+      if el_vars::tp(vars, v) is TyOptional {
+        clear_ops += [el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      }
+      if src >= 0 && len(el_types::deps(el_vars::tp(vars, src))) == 0 {
+        return ex(ir::NdInsert { items: clear_ops + [el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, x.code, ir::NdInt { n: rec }])] }, ir::TyVoid);
+      }
+      tmp = el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: vinner, dep: [] });
+      el_vars::set_defined(vars, tmp);
+      rows = vector_rows(e, vinner, 0, true);
+      if rows == null || rec < 0 {
+        el::refuse(e, "a vector written through a `&` link of this element type");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      ls = el_ex_literal::literal_store(e, vars, tmp, rows!);
+      ls += [el::cl(e, "OpAppendVector", [ir::NdVar { n: tmp }, x.code, ir::NdInt { n: rec }])] + clear_ops + [el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, ir::NdVar { n: tmp }, ir::NdInt { n: rec }])];
+      return ex(ir::NdInsert { items: ls }, ir::TyVoid);
+    }
+  }
+  null
+}
+
+pub fn assign_amp_keyed_lit(e: el::El, vars: el_vars::Vars, v: integer, kcur: ir::TypeT, kbase: ir::TypeT, rhs: integer) -> Ex {
+  kops = el_ex_vector::keyed_items(e, vars, v, rhs);
+  if kops == null {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  el_vars::drop_use(vars, v);
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  kdb = el_schema::keyed_type(e, el_types::without_deps(kbase));
+  kclear = el::cl(e, "OpClearKeyed", [ir::NdVar { n: v }, ir::NdInt { n: kdb }]);
+  if len(kops!) == 0 {
+    if kcur is TyOptional {
+      kreset = el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
+      return ex(el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), ir::NdNull, ir::NdInsert { items: [kclear, kreset] }), ir::TyVoid);
+    }
+    return ex(ir::NdInsert { items: [kclear] }, ir::TyVoid);
+  }
+  head: vector<ir::Node> = [kclear];
+  if kcur is TyOptional {
+    head += [el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+  }
+  ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, head, kops!) }, ir::TyVoid)
+}
+
+// The first-pass read of a record literal of `d` written through link `v`: its fields read with
+// the link as their holder, answering the record's type as `object_fresh` does.
+pub fn link_literal_first_pass(e: el::El, vars: el_vars::Vars, v: integer, d: integer, n: integer) -> Ex {
+  match e.p.nodes[n] {
+    SStructLit { fields: lfs } => {
+      el_ex_literal::name_fields(e, d, lfs);
+      el_ex_literal::first_pass_fields(e, vars, d, lfs, holder: v);
+    },
+    _ => {}
+  }
+  ex(ir::NdNull, ir::TyReference { n: d, dep: [] })
+}
+
+fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::TypeT, rhs: integer) -> Ex {
+  syn = el_types::struct_enum_def(vb);
+  sd = el_ex_into::nullable_payload(e, syn);
+  if e.first_pass {
+    match e.p.nodes[rhs] {
+      SStructLit { fields: nlf } => if el_ex_into::literal_of(e, rhs, sd) {
+        el_ex_literal::first_pass_fields(e, vars, sd, nlf);
+      } else {
+        _ = el_ex_assign::expression(e, vars, rhs);
+      },
+      _ => { _ = el_ex_assign::expression(e, vars, rhs); }
+    }
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  if e.p.nodes[rhs] is SNull {
+    return ex(el_ex_into::nullable_set_null(e, syn, ir::NdVar { n: v }), ir::TyVoid);
+  }
+  if el_ex_into::literal_of(e, rhs, sd) {
+    nb = el_ex_into::nullable_some_literal(e, vars, syn, rhs);
+    if nb == null {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    rx = el_ex_into::read_through_tag(e, vars, ex(nb!, ir::TyEnum { n: syn, is_ref: true, dep: [] }));
+    if rx == null {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    return ex(el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, ir::NdVar { n: v }, rx!.code), ir::TyVoid, "nullable_link_write"), ir::TyVoid);
+  }
+  nx_nl = el_ex_assign::expression(e, vars, rhs);
+  if nx_nl.tp is TyNull {
+    return ex(el_ex_into::nullable_set_null(e, syn, ir::NdVar { n: v }), ir::TyVoid);
+  }
+  ex(el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, ir::NdVar { n: v }, nx_nl.code), ir::TyVoid, "nullable_link_write"), ir::TyVoid)
+}
+
+pub fn is_store_text_link_rhs(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
+  u = el_ir::unspan(code);
+  match u {
+    NdBlock { block } => if (block[0].name == "place_ref_call" || block[0].name == "place_ref_ret") && len(block[0].operators) > 0 {
+      u = el_ir::unspan(block[0].operators[-1]!);
+    },
+    _ => {}
+  }
+  match u {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      (nm == "OpGetField" && len(args) == 2) || nm == "OpGetVector" || (nm == "OpVarRef" && len(args) == 1 && match el_ir::unspan(args[0]) { NdVar { n: s } => el_ex_vector::store_text_link(vars, s), _ => false })
+    },
+    NdVar { n: sv } => el_ex_vector::store_text_link(vars, sv),
+    _ => false
+  }
+}
+
+// referenced_record_write (`@FR-H-RefHome`, `@FR-H-Removed`).
+pub fn referenced_record_write(e: el::El, vars: el_vars::Vars, v: integer, d: integer, f_type: ir::TypeT, rhs: integer) -> Ex {
+  tmp_tp = el_types::without_deps(f_type);
+  tmp = el_vars::create_unique(vars, "__home_val", tmp_tp);
+  el_vars::set_defined(vars, tmp);
+  assign_code = ir::NdNull;
+  if e.p.nodes[rhs] is SStructLit && struct_literal_def(e, rhs) == d {
+    vars.bind_declares = true;
+    assign_code = el_ex_into::object_into(e, vars, tmp, rhs).code;
+    vars.bind_declares = false;
+  } else {
+    outer_t = vars.assign_target;
+    outer_en = vars.expect_node;
+    outer_ex = ex(ir::NdNull, vars.expect);
+    vars.assign_target = tmp;
+    vars.expect_node = rhs;
+    vars.expect = tmp_tp;
+    rx = el_ex_assign::expression(e, vars, rhs);
+    vars.expect_node = outer_en;
+    vars.expect = outer_ex.tp;
+    vars.assign_target = outer_t;
+    cval = if rx.tp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { rx.code };
+    el_ex_bind::rebuild_call_deps(e, vars, tmp, "=", rx);
+    if !(rx.tp is TyNull) {
+      _ = el_vars::change_var_type(e, vars, tmp, if f_type is TyOptional && !(rx.tp is TyOptional) { ir::TyOptional { inner: rx.tp } } else { rx.tp });
+    }
+    el_vars::drop_use(vars, tmp);
+    assign_code = el_ir::v_set(tmp, cval);
+  }
+  kt = ir::NdInt { n: el::def(e, d).known_type };
+  pv = ir::NdVar { n: v };
+  tv = ir::NdVar { n: tmp };
+  p_absent = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [pv])]);
+  mint = el::cl(e, "OpDatabase", [pv, kt]);
+  write_blk = el_ir::v_block([el_ir::v_if(p_absent, mint, ir::NdNull), el::cl(e, "OpCopyRecord", [tv, pv, kt])], ir::TyVoid, "home_write");
+  stmt = if f_type is TyOptional {
+    rem_blk = el_ir::v_block([el_ir::v_set(v, el::cl(e, "OpNullRefSentinel", []))], ir::TyVoid, "home_remove");
+    el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [tv]), write_blk, rem_blk)
+  } else {
+    write_blk
+  };
+  ex(ir::NdInsert { items: [assign_code, stmt] }, ir::TyVoid)
+}
+
+// pending_link_slot + peel_place_ref_call (`@FR-B-RefType-Return`, `@FR-B-Ref-Repoint`):
+// splice `_plink_N` / `_pslot_N` setup ahead of `Set(v, OpVarRef(_plink_N))` so `_plink_N` lives in
+// `v`'s enclosing block scope and `Set(v, …)` is seen directly as a repoint rather than a deref write.
+pub fn peel_place_ref_set(v: integer, code: ir::Node) -> ir::Node {
+  match el_ir::unspan(code) {
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if block[0].name == "place_ref_call" && len(ops) >= 2 {
+        return ir::NdInsert { items: ops[0..len(ops) - 1] + [el_ir::v_set(v, ops[-1]!)] };
+      }
+    },
+    _ => {}
+  }
+  el_ir::v_set(v, code)
+}
+
+// repoint_slot_param (`@FR-B-Ref-Repoint`, `@FR-F-ParamRef`, `@FR-B-OutOfLine`).
+pub fn try_repoint_slot_param(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node) -> Ex? {
+  if e.first_pass || (!vars.vars[v].argument && !(el_types::base(el_vars::tp(vars, v)) is TyRefVar)) {
+    return null;
+  }
+  sd = binds::slot_link_def(e.b, el_vars::tp(vars, v));
+  if sd == null {
+    return null;
+  }
+  rfield = el_ex_assign::repoint_place(e, code);
+  if rfield == null {
+    return null;
+  }
+  cell = -1;
+  for ro in vars.repoint_of {
+    if ro == v {
+      cell = vars.repoint_cells[ro#index] ?? -1;
+    }
+  }
+  if cell < 0 {
+    cell = el_vars::create_unique(vars, "slot_{el_vars::name_of(vars, v)}", ir::TyReference { n: sd!, dep: [] });
+    el_vars::set_skip_free(vars, cell, "repoint_slot_param");
+    vars.repoint_cells += [cell];
+    vars.repoint_of += [v];
+  }
+  el_vars::set_defined(vars, cell);
+  ex(ir::NdInsert { items: [el_ir::v_set(cell, el::cl(e, "OpSlotTag", [rfield!])), el_ir::v_set(v, el::cl(e, "OpCreateStack", [ir::NdVar { n: cell }]))] }, ir::TyVoid)
+}

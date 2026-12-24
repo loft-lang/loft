@@ -203,7 +203,10 @@ impl Parser {
     /// `___cursor_slice`) walks, read off its first argument; `None` for any other function.
     fn cursor_elem_db_tp(&mut self, d_nr: u32, is_coroutine: bool, def_name: &str) -> Option<u16> {
         let def = self.data.def(d_nr);
+        // `@FR-R-CursorPlain` — the plain twin notes nothing: no holder of its cursor can
+        // remove an item.
         if !is_coroutine
+            || def_name.ends_with("_plain")
             || !(def_name.contains("___cursor_vector") || def_name.contains("___cursor_slice"))
         {
             return None;

@@ -435,17 +435,7 @@ impl Parser {
             return;
         }
         let seq = self.next_walk_replace_seq();
-        // `@FR-I-For` — a `for` evaluates its source once, before its first turn: a cursor
-        // made there is made in the loop AROUND that `for`, so a write before the `for` is
-        // no replacement under it.  A write in the body still is: it names the `for`'s loop.
-        let loop_nr = if self.vars.current_loop != u16::MAX
-            && self.vars.current_loop == self.for_source_loop
-            && !crate::env_once!(std::env::var_os("LOFT_NO_WALK_HEADER_CURSOR").is_some())
-        {
-            self.vars.loop_around(self.vars.current_loop)
-        } else {
-            self.vars.current_loop
-        };
+        let loop_nr = self.vars.current_loop;
         let line = self.lexer.pos().line;
         let wr = self.walk_replace_mut();
         let occurrence = wr
@@ -951,8 +941,20 @@ impl Parser {
             for cur in &wr.cursors {
                 let src_places = resolved_src_places(&cur.src_places, links, view_aliases);
                 let in_loop = cur.loop_nr != u16::MAX;
+                let loops = &self.data.def(d_nr).variables;
+                // `@FR-I-Replace` — a write reaches a cursor it follows in the text, or one
+                // it shares a loop with, whose next turn runs it again.  One that stands
+                // before the cursor and outside every loop around it has run for the last
+                // time: a `for` evaluates its source once (`@FR-I-For`), so the write
+                // before `for x in v as iterator<T>` is no replacement under that walk.
+                let reaches = |ev_loop: u16, ev_seq| {
+                    if crate::env_once!(std::env::var_os("LOFT_NO_WALK_LOOP_REACH").is_some()) {
+                        return in_loop || ev_loop != u16::MAX || ev_seq > cur.seq;
+                    }
+                    ev_seq > cur.seq || loops.loops_meet(cur.loop_nr, ev_loop)
+                };
                 let direct_hit = wr.writes.iter().any(|ev| {
-                    (in_loop || ev.loop_nr != u16::MAX || ev.seq > cur.seq) && {
+                    reaches(ev.loop_nr, ev.seq) && {
                         let rw = resolve_place_links(&ev.place, links);
                         src_places.iter().any(|sp| rw.replaces(sp, &self.database))
                     }
@@ -1533,7 +1535,7 @@ impl Parser {
         };
         inside
             .into_iter()
-            .filter(|&k| marks.get(k).is_some_and(&reaches))
+            .filter(|&k| marks.get(k).is_some_and(reaches))
             .collect()
     }
 

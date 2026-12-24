@@ -33,6 +33,7 @@ enum Seg<'a> {
     Inline,
     Child,
     Target,
+    Deeper,
 }
 
 /// The places stored references name, each with the type the reference reads it as: walked
@@ -42,6 +43,10 @@ enum Seg<'a> {
 struct Targets {
     queue: Vec<(DbRef, u16)>,
     seen: std::collections::HashSet<(u16, u32, u32, u16)>,
+    /// The values [`MAX_DEPTH`] levels down, each with its type and the records entered on the
+    /// way to it: walked from here, the last one first, so a list of any length is followed
+    /// without a stack as deep as it.
+    deeper: Vec<(DbRef, u16, u32)>,
     /// `(store, table)` of each inline hash table written with its entries at their buckets
     /// (`hash::DENSE` absent): sound as written, and converted by the loader that adopts it.
     older_inline: Vec<(u16, u32)>,
@@ -60,6 +65,7 @@ impl std::fmt::Display for Path<'_> {
             Seg::Inline => f.write_str("{inline}"),
             Seg::Child => f.write_str("->child"),
             Seg::Target => f.write_str("->target"),
+            Seg::Deeper => f.write_str("->…"),
         }
     }
 }
@@ -88,8 +94,28 @@ impl Own {
     }
 }
 
-/// A nest this deep is a ring of records naming each other, or as good as one.
+/// How many levels the walk follows on its own stack; what lies deeper goes on
+/// [`Targets::deeper`].  No nest is refused for its depth.
 const MAX_DEPTH: u32 = 4096;
+
+/// How far down the walk is: the levels on this stack, and the records entered since the root.
+/// A path that enters more records than the store has words enters one twice: a ring of
+/// records naming each other.
+#[derive(Clone, Copy, Default)]
+struct Nest {
+    depth: u32,
+    records: u32,
+}
+
+impl Nest {
+    /// One level down, into another record (or the same one again) where `enters`.
+    fn below(self, enters: bool) -> Nest {
+        Nest {
+            depth: self.depth + 1,
+            records: self.records.saturating_add(u32::from(enters)),
+        }
+    }
+}
 
 /// The words of the claimed block that starts at `rec`, or `None` when `rec` names no
 /// record: past the store, inside a block, or a free block's.
@@ -121,7 +147,8 @@ impl Stores {
             at: Seg::Root(path),
         };
         let targets = std::cell::RefCell::new(Targets::default());
-        self.claims_walk(rec, tp, &root, problems, 0, own, &targets);
+        self.claims_walk(rec, tp, &root, problems, Nest::default(), own, &targets);
+        self.claims_walk_deeper(&root, problems, own, &targets);
         // What a stored reference names is walked as the type the reference reads it as: the
         // bytes there may also be another value's (a vector's numbers), and only this walk
         // makes a read through the reference safe.
@@ -133,9 +160,31 @@ impl Stores {
             let Some((to, t)) = targets.borrow_mut().queue.pop() else {
                 break;
             };
-            self.claims_walk(&to, t, &target, problems, 0, own, &targets);
+            self.claims_walk(&to, t, &target, problems, Nest::default(), own, &targets);
+            self.claims_walk_deeper(&target, problems, own, &targets);
         }
         targets.into_inner().older_inline
+    }
+
+    /// Walk what [`Self::claims_walk`] left for later, with a stack of its own each.
+    fn claims_walk_deeper(
+        &self,
+        path: &Path,
+        problems: &mut u32,
+        own: Own,
+        targets: &std::cell::RefCell<Targets>,
+    ) {
+        let path = Path {
+            up: Some(path),
+            at: Seg::Deeper,
+        };
+        while *problems <= 8 {
+            let Some((at, tp, records)) = targets.borrow_mut().deeper.pop() else {
+                break;
+            };
+            let nest = Nest { depth: 0, records };
+            self.claims_walk(&at, tp, &path, problems, nest, own, targets);
+        }
     }
 
     /// Whether a value of `tp` holds anything the walk reads: a vector of plain numbers is
@@ -216,7 +265,7 @@ impl Stores {
         tp: u16,
         path: &Path,
         problems: &mut u32,
-        depth: u32,
+        nest: Nest,
         own: Own,
         targets: &std::cell::RefCell<Targets>,
     ) {
@@ -227,11 +276,9 @@ impl Stores {
             crate::loft_eprintln!("[cr-check] {path}: {why}");
             *problems += 1;
         };
-        if depth > MAX_DEPTH {
-            bad(
-                problems,
-                format!("nested more than {MAX_DEPTH} deep — records that name each other"),
-            );
+        if nest.depth > MAX_DEPTH {
+            let later = (*rec, tp, nest.records);
+            targets.borrow_mut().deeper.push(later);
             return;
         }
         if rec.store_nr as usize >= self.allocations.len() {
@@ -256,6 +303,10 @@ impl Stores {
             return;
         }
         let cap = store.capacity_words();
+        if nest.records > cap {
+            bad(problems, "records that name each other".to_string());
+            return;
+        }
         if (tp as usize) >= self.types.len() {
             bad(problems, format!("type {tp} out of range"));
             return;
@@ -279,11 +330,12 @@ impl Stores {
             pos,
         };
         let step = |seg: Seg<'_>, to: &DbRef, tp: u16, problems: &mut u32| {
-            let next = Path {
+            let below = Path {
                 up: Some(path),
                 at: seg,
             };
-            self.claims_walk(to, tp, &next, problems, depth + 1, own, targets);
+            let nest = nest.below(!matches!(seg, Seg::Field(_)));
+            self.claims_walk(to, tp, &below, problems, nest, own, targets);
         };
         match &self.types[tp as usize].parts {
             Parts::Base if tp == 5 => {
@@ -378,7 +430,7 @@ impl Stores {
                 if e_nr >= 0 && (e_nr as usize) < values.len() {
                     let etp = values[e_nr as usize].0;
                     if etp != u16::MAX {
-                        self.claims_walk(rec, etp, path, problems, depth + 1, own, targets);
+                        self.claims_walk(rec, etp, path, problems, nest.below(false), own, targets);
                     }
                 } else if byte != 0 && byte != 255 {
                     bad(

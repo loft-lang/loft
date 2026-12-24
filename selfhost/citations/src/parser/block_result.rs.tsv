@@ -1,0 +1,11 @@
+uncarried	0
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_ex_assign.loft
+port	selfhost/src/el_ex_deliver.loft
+port	selfhost/src/el_ex_if.loft
+port	selfhost/src/el_ex_return.loft
+port	selfhost/src/el_ex_tuple.loft
+port	selfhost/src/el_retpromo.loft
+port	selfhost/src/el_tret.loft
+registered	@FR-I-Widen	the same gap as in if_expr.rs, whose register line names the holdout that shows it
+registered	loft#1094	the port owes it: a missing error wording (`expected A, got B on else` for `if` arms that disagree, telling same-named definitions apart); the program's answer is the same — loft-in-loft parity, @PLN91

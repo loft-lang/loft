@@ -64,6 +64,16 @@ fn __cursor_vector_rev<T>(v: const vector<T>) -> iterator<T> {
   for e in rev(v) { OpCursorSetPos(e#index, e#index - 1); yield e; }
 }
 
+// `@FR-R-CursorPlain` — the same cursors for a receiver whose type keeps neither `#index` nor
+// `#remove` (`@FR-I-Keep`): no holder can read a position or remove an item, so none is noted.
+fn __cursor_vector_plain<T>(v: const vector<T>) -> iterator<T> {
+  for e in v { yield e; }
+}
+
+fn __cursor_vector_rev_plain<T>(v: const vector<T>) -> iterator<T> {
+  for e in rev(v) { yield e; }
+}
+
 fn __cursor_slice<T>(
   v: const vector<T>,
   from: integer?,
@@ -95,6 +105,10 @@ fn __cursor_slice<T>(
 
 fn __cursor_text(t: const text) -> iterator<character> {
   for c in t { OpCursorSetPos(c#index, c#after); yield c; }
+}
+
+fn __cursor_text_plain(t: const text) -> iterator<character> {
+  for c in t { yield c; }
 }
 
 fn __cursor_text_slice(t: const text, from: i32, till: i32) -> iterator<character> {

@@ -213,8 +213,8 @@ waits on them, and none touches their trees):
    Cancel the runs a push made obsolete (`gh run cancel`).  **Push with `scripts/pr_push.py
    <N>`**: it refuses while any check is still running, without a fast-forward, or off current
    main, and runs `scripts/after.py fix --pr` over everything since the PR's head first.
-   That is the dev loop's checks plus what only the PR's run otherwise makes (the patch
-   receipts' merge, the allocation pins, the platform census).  A miss there costs a whole
+   That is the dev loop's checks plus what only the PR's run otherwise makes (the
+   allocation pins, the platform census).  A miss there costs a whole
    run, where `find_problems.sh --changed`, the debugging loop, runs only tests.
    **Before it pushes, it reruns the last run's failures — and only those**: one per failure
    SIGNATURE (the first line of the panic or the refusal), read from each failed job's log
@@ -412,11 +412,11 @@ into the main conversation is paid again on every later turn.
 1. **Read narrow and act in parallel.**  Find exact lines with `grep -n`, then read 30–60-line
    windows rather than hundreds of lines of a large module.  Issue independent reads — and
    independent edits — in one parallel turn rather than one tool call per turn.
-2. **Delegate broad reads to a read-only subagent.**  When a task needs a cross-module survey
-   or a side-by-side comparison across large files (such as porting a pass or comparing two
-   implementations), run the reading in a read-only subagent and have it return only the sites,
-   the invariant, and the exact diff specification.  The source text stays in the subagent's
-   disposable context.
+2. **Hand off a read only when it is large and its answer is short.**  A cross-module survey, or
+   a side-by-side comparison across large files (porting a pass, comparing two implementations),
+   can run in a read-only subagent that returns the sites, the invariant and the exact diff
+   specification; the source text stays in its context.  A subagent starts with nothing and reads
+   again what it needs, so read a few known files directly.
 3. **Batch compatible changes per slow build, and pre-flight with `--timeout <secs> --check`.**
    Where verification compiles a heavy target (a release binary, a full front-end image, or a
    corpus survey), group independent edits into one build-and-measure pass.  Audit every touched
@@ -427,9 +427,9 @@ into the main conversation is paid again on every later turn.
 4. **Keep command output quiet.**  Pass `-q` to `cargo` when crate progress adds no signal, and
    trim verbose command output to what answers the question so routine build logs do not live
    in the transcript.
-5. **Compact between committed batches.**  Once a batch is verified, committed, and pushed,
-   compact the conversation (`/compact`) or start a fresh session so the next batch starts from
-   the repository state rather than carrying finished diffs.
+5. **Commit and push each batch, so that compacting is safe.**  `/compact` and a fresh session
+   are the owner's to start; a batch that is verified, committed and pushed lets the next one
+   start from the repository state rather than carry finished diffs.
 
 ### Splitting a large change
 

@@ -792,6 +792,7 @@ static int loft_ld_read_sidecar(loft_cx *cx, loft_ld *d, const char *text, const
 #define LOFT_HOW_VARIANTS 3
 #define LOFT_HOW_REFERENCE 4
 #define LOFT_HOW_ELEMENTS 5
+#define LOFT_HOW_CHILD 6
 
 #define LOFT_FF_OLD 0
 #define LOFT_FF_DEFAULT 1
@@ -800,6 +801,14 @@ static int loft_ld_read_sidecar(loft_cx *cx, loft_ld *d, const char *text, const
 
 /* `FieldFrom`. */
 typedef struct { uint8_t from; uint16_t field, source; uint32_t pair; } loft_ff;
+
+/* `Held`: where a layout holds a value that may be absent — a record of its own the field names,
+ * the enum in the field, or a nullable struct in the field (tag `some` and the struct `at` bytes
+ * in).  Record 0 and tag 0 are absent. */
+#define LOFT_HELD_OUT 0
+#define LOFT_HELD_INLINE 1
+#define LOFT_HELD_TAGGED 2
+typedef struct { uint8_t kind, some; uint16_t at; } loft_held;
 
 /* `Pair`: an (old, new) pair of description ids and how a value crosses it. */
 typedef struct {
@@ -811,6 +820,7 @@ typedef struct {
     int64_t *vpair; /* per old variant the pair of its fields, -1 for none */
     uint16_t nv;
     uint32_t elem;
+    loft_held was, now; /* LOFT_HOW_CHILD: where each layout holds the value */
 } loft_upair;
 
 typedef struct { uint16_t old, nw; uint32_t at; } loft_umemo;
@@ -1320,6 +1330,38 @@ static int loft_um_one_type(const char *a, const char *b) {
     }
 }
 
+/* `upgrade_map::is_closure`: the record of a captured closure, whose fields name functions by a
+ * number only the program that wrote the store can read. */
+static int loft_um_closure_name(const char *s) {
+    const char *at = s;
+    for (const char *q = s; (q = strstr(q, "::")) != 0; q += 2) at = q + 2;
+    return strncmp(at, "__closure_", 10) == 0;
+}
+
+/* `upgrade_map::holder`: the value node `id` holds and how, or LOFT_LD_NONE for a node whose value
+ * is never held out of line. */
+static uint16_t loft_um_holder(loft_cx *cx, const loft_ld *d, uint16_t id, loft_held *h) {
+    const loft_ln *n = &d->n[id];
+    memset(h, 0, sizeof *h);
+    if (n->kind == LOFT_LN_CHILD) { h->kind = LOFT_HELD_OUT; return n->elem; }
+    if (n->kind != LOFT_LN_CHOICES) return LOFT_LD_NONE;
+    h->kind = LOFT_HELD_INLINE;
+    if (strncmp(n->name, "__nullable<", 11) != 0) return id;
+    h->kind = LOFT_HELD_TAGGED;
+    uint16_t held = LOFT_LD_NONE;
+    for (uint16_t k = 0; k < n->nv; k++) {
+        if (n->vt[k] == LOFT_LD_NONE || !loft_um_has_node(cx, d, n->vt[k])) continue;
+        const loft_ln *v = &d->n[n->vt[k]];
+        uint16_t f = 0;
+        while (f < v->nf && strcmp(v->f[f].name, "payload") != 0) f++;
+        if (f == v->nf) continue;
+        h->some = v->tag;
+        h->at = v->f[f].pos;
+        held = v->f[f].content;
+    }
+    return held;
+}
+
 /* `Deriver::how`: how a value of old node `on` becomes one of new node `nn`, written into pair
  * `at`; 0 when refused. */
 static int loft_um_how(loft_cx *cx, loft_upmap *m, uint32_t at, uint16_t old, uint16_t nw, const char *path) {
@@ -1396,6 +1438,21 @@ static int loft_um_how(loft_cx *cx, loft_upmap *m, uint32_t at, uint16_t old, ui
         m->p[at].elem = (uint32_t) e;
         return 1;
     }
+    if (on->kind == LOFT_LN_CHILD || nn->kind == LOFT_LN_CHILD) {
+        /* `Deriver::held_out`: both hold one type, and it is no captured closure. */
+        loft_held was, now;
+        uint16_t oe = loft_um_holder(cx, m->od, old, &was), ne = loft_um_holder(cx, m->nd, nw, &now);
+        if (oe != LOFT_LD_NONE && ne != LOFT_LD_NONE && loft_um_one_type(loft_um_name_of(cx, m, 0, oe), loft_um_name_of(cx, m, 1, ne)) &&
+            !loft_um_closure_name(loft_um_name_of(cx, m, 0, oe))) {
+            loft_word e = loft_um_pair(cx, m, oe, ne, path);
+            if (e < 0) return 0;
+            m->p[at].how = LOFT_HOW_CHILD;
+            m->p[at].elem = (uint32_t) e;
+            m->p[at].was = was;
+            m->p[at].now = now;
+            return 1;
+        }
+    }
     if (on->kind == LOFT_LN_REF && nn->kind == LOFT_LN_REF) {
         m->p[at].how = LOFT_HOW_REFERENCE;
         return 1;
@@ -1417,7 +1474,9 @@ static int loft_um_how(loft_cx *cx, loft_upmap *m, uint32_t at, uint16_t old, ui
         return 1;
     }
     loft_ub why = { 0, 0, 0 };
-    loft_um_change_why(cx, &why, on, nn);
+    if (on->kind == LOFT_LN_CHILD && nn->kind == LOFT_LN_CHILD && loft_um_closure_name(loft_um_name_of(cx, m, 0, on->elem)))
+        loft_ub_printf(cx, &why, "the variables this function captures changed, so it can no longer be read back");
+    else loft_um_change_why(cx, &why, on, nn);
     loft_um_refuse(cx, m, path, loft_ub_str(cx, &why));
     loft_ub_free(cx, &why);
     return 0;
@@ -1571,6 +1630,10 @@ typedef struct { loft_ref rec; uint16_t tp, f; } loft_ucont;
 
 typedef struct { uint32_t old; loft_ref nw; } loft_urec;
 typedef struct { loft_ref holder; uint32_t sn, rec, pos; } loft_ufix;
+/* A conversion put off: `loft_uc_convert`'s arguments, and whether it fills a routine's `old`. */
+typedef struct { uint32_t pair; loft_ref from, to; loft_ucont into; int projecting; } loft_ulater;
+/* How many nested values the conversion follows on its own stack. */
+#define LOFT_UC_MAX_DEPTH 1000
 
 typedef struct {
     const loft_upmap *m;
@@ -1586,6 +1649,11 @@ typedef struct {
     loft_ufix *fix;
     size_t nfix, fcap;
     int projecting;
+    /* How many values deep the conversion is, and the collections and children put off because
+     * they lie `LOFT_UC_MAX_DEPTH` down (`loft_uc_later`). */
+    uint32_t depth;
+    loft_ulater *later;
+    size_t nlater, lcap;
     const char *from; /* the release the store records */
     loft_ub err;
 } loft_urun;
@@ -1819,7 +1887,7 @@ static int loft_uc_elements(loft_cx *cx, loft_urun *r, uint32_t elem, loft_ref f
         if (rec.rec == 0) { loft_uc_fail(cx, r, "a collection of the new store could not take an element"); ok = 0; break; }
         if (esize) memset(loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos), 0, esize);
         if (src.pos == 8 && !r->projecting) loft_uc_rec_put(cx, r, src.rec, rec);
-        size_t owed_from = cx->uo_n, fix_from = r->nfix;
+        size_t owed_from = cx->uo_n, fix_from = r->nfix, later_from = r->nlater;
         loft_ucont at = { rec, elem_tp, 0xFFFF };
         if (!loft_uc_convert(cx, r, elem, src, rec, at)) { ok = 0; break; }
         /* The key, copied before filing: an inline table moves the staged entry into itself. */
@@ -1848,6 +1916,10 @@ static int loft_uc_elements(loft_cx *cx, loft_urun *r, uint32_t elem, loft_ref f
                 loft_uc_moved(cx, &cx->uo[k].old, rec, filed);
             }
             for (size_t k = fix_from; k < r->nfix; k++) loft_uc_moved(cx, &r->fix[k].holder, rec, filed);
+            for (size_t k = later_from; k < r->nlater; k++) {
+                loft_uc_moved(cx, &r->later[k].to, rec, filed);
+                loft_uc_moved(cx, &r->later[k].into.rec, rec, filed);
+            }
             loft_urec *m = src.pos == 8 ? loft_uc_rec_get(cx, r, src.rec) : 0;
             if (m) loft_uc_moved(cx, &m->nw, rec, filed);
         }
@@ -1924,8 +1996,68 @@ static int loft_uc_owe_routine(loft_cx *cx, loft_urun *r, uint32_t proj, loft_re
     return 1;
 }
 
-/* `convert`: the value at `from` (old layout) through pair `pair` into `to` (new layout). */
+static int loft_uc_convert_at(loft_cx *cx, loft_urun *r, uint32_t pair, loft_ref from, loft_ref to, loft_ucont into);
+
+/* `convert`: the value at `from` (old layout) through pair `pair` into `to` (new layout), or put
+ * off (`r->later`) where it lies deep and is a collection or a child: no key is either, so the
+ * record that holds it is filed the same without it. */
 static int loft_uc_convert(loft_cx *cx, loft_urun *r, uint32_t pair, loft_ref from, loft_ref to, loft_ucont into) {
+    uint8_t how = r->m->p[pair].how;
+    if (r->depth >= LOFT_UC_MAX_DEPTH && (how == LOFT_HOW_ELEMENTS || how == LOFT_HOW_CHILD)) {
+        if (r->nlater == r->lcap) {
+            r->lcap = r->lcap ? r->lcap * 2 : 16;
+            r->later = (loft_ulater *) realloc(r->later, r->lcap * sizeof *r->later);
+            if (!r->later) { fputs("loft: out of memory\n", stderr); abort(); }
+        }
+        loft_ulater l = { pair, from, to, into, r->projecting };
+        r->later[r->nlater++] = l;
+        return 1;
+    }
+    r->depth++;
+    int ok = loft_uc_convert_at(cx, r, pair, from, to, into);
+    r->depth--;
+    return ok;
+}
+
+/* `convert_later`: everything put off, and what that puts off in turn.  What a value put off
+ * owes goes BEFORE what is owed already, from `owed_from` on: a record's routine runs after
+ * everything below it is filled (`@FR-L-Upgrade-Old`).  So the blocks are turned round. */
+static int loft_uc_later(loft_cx *cx, loft_urun *r, size_t owed_from) {
+    if (r->nlater == 0) return 1;
+    size_t nends = 0, cap = 0, *ends = 0;
+    int ok = 1;
+    for (;;) {
+        if (nends == cap) {
+            cap = cap ? cap * 2 : 16;
+            ends = (size_t *) realloc(ends, cap * sizeof *ends);
+            if (!ends) { fputs("loft: out of memory\n", stderr); abort(); }
+        }
+        ends[nends++] = cx->uo_n;
+        if (!ok || r->nlater == 0) break;
+        loft_ulater l = r->later[--r->nlater];
+        r->projecting = l.projecting;
+        ok = loft_uc_convert(cx, r, l.pair, l.from, l.to, l.into);
+    }
+    r->projecting = 0;
+    size_t n = cx->uo_n - owed_from;
+    if (ok && n) {
+        loft_uowe *turned = (loft_uowe *) malloc(n * sizeof *turned);
+        if (!turned) { fputs("loft: out of memory\n", stderr); abort(); }
+        size_t at = 0;
+        for (size_t b = nends; b-- > 0;) {
+            size_t start = b ? ends[b - 1] : owed_from;
+            memcpy(turned + at, cx->uo + start, (ends[b] - start) * sizeof *turned);
+            at += ends[b] - start;
+        }
+        memcpy(cx->uo + owed_from, turned, n * sizeof *turned);
+        free(turned);
+    }
+    free(ends);
+    return ok;
+}
+
+/* `convert_at`: `loft_uc_convert` of a value that is converted now. */
+static int loft_uc_convert_at(loft_cx *cx, loft_urun *r, uint32_t pair, loft_ref from, loft_ref to, loft_ucont into) {
     const loft_upair *p = &r->m->p[pair];
     const loft_ln *on = &r->od->n[p->old], *nn = &r->nd->n[p->nw];
     uint16_t new_tp = loft_uc_prog(cx, r, p->nw);
@@ -2000,6 +2132,46 @@ static int loft_uc_convert(loft_cx *cx, loft_urun *r, uint32_t pair, loft_ref fr
         return 1;
     }
     case LOFT_HOW_ELEMENTS: return loft_uc_elements(cx, r, p->elem, from, on, into);
+    case LOFT_HOW_CHILD: {
+        /* `convert_child`: from where the old layout holds the value to where the new one does. */
+        const loft_upair *ep = &r->m->p[p->elem];
+        loft_store_t *os = &cx->stores[from.store_nr], *t = loft_store_of(cx, to);
+        loft_ref src = from, dst = to;
+        int absent = 0;
+        if (p->was.kind == LOFT_HELD_OUT) {
+            src.rec = loft_u32(cx, os, from.rec, from.pos);
+            src.pos = 8;
+            absent = src.rec == 0 || src.rec == 0xFFFFFFFFu;
+        } else if (p->was.kind == LOFT_HELD_TAGGED) {
+            absent = *loft_at(cx, os, from.rec, from.pos) != p->was.some;
+            src.pos += p->was.at;
+        }
+        if (!absent && ep->how == LOFT_HOW_VARIANTS) {
+            int i = (int) *loft_at(cx, os, src.rec, src.pos) - 1;
+            absent = i < 0 || i >= (int) ep->nv || ep->vto[i] < 0;
+        }
+        if (absent) {
+            if (p->now.kind == LOFT_HELD_OUT) loft_set_u32(cx, t, to.rec, to.pos, 0);
+            else *loft_at(cx, t, to.rec, to.pos) = 0;
+            return 1;
+        }
+        uint16_t tp = loft_uc_prog(cx, r, ep->nw);
+        if (tp == 0xFFFF) { loft_uc_fail(cx, r, "the program's layout names a type this build did not describe"); return 0; }
+        if (p->now.kind == LOFT_HELD_OUT) {
+            uint32_t size = r->T[tp].size;
+            dst.rec = loft_claim(cx, t, 1 + (size + 7) / 8);
+            dst.pos = 8;
+            t = loft_store_of(cx, to);
+            if (size) memset(loft_at(cx, t, dst.rec, dst.pos), 0, size);
+            loft_set_u32(cx, t, to.rec, to.pos, dst.rec);
+        } else if (p->now.kind == LOFT_HELD_TAGGED) {
+            *loft_at(cx, t, to.rec, to.pos) = p->now.some;
+            dst.pos += p->now.at;
+        }
+        if (p->now.kind != LOFT_HELD_INLINE) { loft_ucont at = { dst, tp, 0xFFFF }; into = at; }
+        if (p->was.kind == LOFT_HELD_OUT && !r->projecting) loft_uc_rec_put(cx, r, src.rec, dst);
+        return loft_uc_convert(cx, r, p->elem, src, dst, into);
+    }
     default: return 0;
     }
 }
@@ -2073,7 +2245,8 @@ static uint16_t loft_up_convert(loft_cx *cx, loft_urun *run, const loft_upmap *m
     run->from = from;
     loft_ref src = { old_nr, LOFT_ST_PRIMARY, 8, 0 }, to = { dst_nr, LOFT_ST_PRIMARY, 8, 0 };
     loft_ucont at = { to, tp, 0xFFFF };
-    int ok = loft_uc_convert(cx, run, 0, src, to, at);
+    size_t owed_from = cx->uo_n;
+    int ok = loft_uc_convert(cx, run, 0, src, to, at) && loft_uc_later(cx, run, owed_from);
     if (!ok) loft_ub_puts(cx, why, run->err.n ? loft_ub_str(cx, &run->err) : "the conversion did not finish");
     /* Each converted reference must name a record the new store holds. */
     for (size_t i = 0; ok && i < run->nfix; i++) {
@@ -2119,6 +2292,7 @@ static void loft_up_repoint(loft_cx *cx, loft_urun *run, uint16_t built, uint16_
 static void loft_up_run_free(loft_cx *cx, loft_urun *run) {
     free(run->recs);
     free(run->fix);
+    free(run->later);
     loft_ub_free(cx, &run->err);
     memset(run, 0, sizeof *run);
 }

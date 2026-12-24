@@ -1434,6 +1434,18 @@ impl Parser {
             && self.data.def(d).label().starts_with("n___lambda_")
     }
 
+    /// Is the function being filled an instance of the template lambda `d`?
+    pub(crate) fn is_instance_of_lambda(&self, d: u32) -> bool {
+        self.is_template_lambda(d)
+            && self.context != u32::MAX
+            && self
+                .data
+                .def(self.context)
+                .name()
+                .strip_prefix(self.data.def(d).name())
+                .is_some_and(|rest| rest.starts_with("_in_"))
+    }
+
     /// The instance of the template lambda `d` that belongs to the instance being filled
     /// (`self.context`), bound with that instance's bindings — `(G-Mono)` for a lambda: an
     /// instance's lambda is the lambda its concrete twin would have written.  Named after the
@@ -2439,9 +2451,13 @@ impl Parser {
         // interpreter.  The instance takes the twin's answer.  A payload binding is named
         // `_mv_<field>` and marked `skip_free` when it is a view — the pair
         // `Function::is_overwritten_view` reads — and the template's `mv_field_origin` is gone
-        // by now (it is per pass, cleared when the parse hands the table back).
+        // by now (it is per pass, cleared when the parse hands the table back).  A slice
+        // binding (`[.., z]`) keeps the name the program gave it, which has no label: the mark
+        // on it is the view's too, set while the template held the element as a record.
         for v in 0..vars.count() {
-            if vars.label(v).starts_with("_mv_")
+            let label = vars.label(v);
+            if (label.starts_with("_mv_")
+                || (label.is_empty() && !matches!(tmpl_vars.tp(v).base(), Type::Text(_))))
                 && matches!(vars.tp(v).base(), Type::Text(_))
                 && vars.is_skip_free(v)
             {
@@ -2537,6 +2553,7 @@ impl Parser {
         }
         self.settle_boxed_callback_calls(&mut code, d_nr);
         self.settle_parametric_yield_copies(&mut code);
+        self.settle_returned_looks(&mut code, d_nr);
         self.stage_text_self_reads(&mut code, tmpl_vars);
         let set_call_refs = std::mem::replace(&mut self.set_call_refs, outer_set_call_refs);
         self.boxed_fn_vars = outer_boxed_fn_vars;
@@ -2596,7 +2613,7 @@ impl Parser {
         // could see, which is a vector over the type variable's own storage.  Substitution
         // replaces the type and leaves that row behind, so the dump walked a
         // `vector<integer>` through the wrong schema and printed `{}`.
-        self.retarget_parametric_coroutine_next(d_nr);
+        self.retarget_parametric_steps(d_nr);
         self.retarget_parametric_vector_format(d_nr);
         // And any TYPE ROW the template baked as a constant.  Substitution
         // rewrites types, never the `const u16` schema id an op already carries, so a site
@@ -2612,6 +2629,104 @@ impl Parser {
         self.expand_deferred_par(d_nr, bindings);
     }
 
+    /// `@FR-F-Ret`, `@FR-I-Peek` — a monomorph that returns an item a cursor keeps (`peek(c)`,
+    /// or a local bound to one) returns a copy of it.
+    ///
+    /// The item lies in a store of the cursor's, which is neither this frame's nor an
+    /// argument's, so the caller cannot tell it is borrowed and would release it beside the
+    /// step that hands it over.  A concrete function copies it into its return buffer; an
+    /// instance has none (its template could not know it returns a record), and what the copy
+    /// is turns on the bound type: a scalar or a text needs none.
+    fn settle_returned_looks(&mut self, code: &mut Value, d_nr: u32) {
+        let def = self.data.def(d_nr);
+        let ret = def.returned().clone();
+        if def.returned_ref
+            || matches!(ret.base(), Type::Tuple(_))
+            || !crate::coroutine_layout::yield_handed_over(&ret)
+        {
+            return;
+        }
+        let peek = self.data.def_nr("OpCursorPeek");
+        if !code.any_node(&mut |n| matches!(n, Value::Call(d, _) if *d == peek)) {
+            return;
+        }
+        let mut looks: std::collections::HashSet<u16> = std::collections::HashSet::new();
+        loop {
+            let before = looks.len();
+            code.walk(&mut |n| {
+                if let Value::Set(v, rhs) = n
+                    && Self::any_result(rhs, &|r| Self::is_look(r, peek, &looks))
+                {
+                    looks.insert(*v);
+                }
+            });
+            if looks.len() == before {
+                break;
+            }
+        }
+        let first = self.vars.count();
+        code.map_nodes(&mut |n| {
+            if let Value::Return(inner) = n {
+                self.copy_looks(inner, &ret, peek, &looks);
+            }
+        });
+        self.copy_looks(code, &ret, peek, &looks);
+        for r in first..self.vars.count() {
+            if self.work_ref_takes_preamble(r) {
+                self.set_call_refs.push(r);
+            }
+        }
+    }
+
+    fn is_look(v: &Value, peek: u32, looks: &std::collections::HashSet<u16>) -> bool {
+        match v.unspan() {
+            Value::Call(d, _) => *d == peek,
+            Value::Var(v) => looks.contains(v),
+            _ => false,
+        }
+    }
+
+    /// Does any value `v` can result in — through its blocks and arms — satisfy `test`?
+    fn any_result(v: &Value, test: &dyn Fn(&Value) -> bool) -> bool {
+        match v.unspan() {
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|l| Self::any_result(l, test)),
+            Value::Insert(ops) => ops.last().is_some_and(|l| Self::any_result(l, test)),
+            Value::If(_, t, f) => Self::any_result(t, test) || Self::any_result(f, test),
+            other => test(other),
+        }
+    }
+
+    /// Replace each result of `v` that is a look by the copy its type needs.
+    fn copy_looks(
+        &mut self,
+        v: &mut Value,
+        tp: &Type,
+        peek: u32,
+        looks: &std::collections::HashSet<u16>,
+    ) {
+        match v.unspan_mut() {
+            Value::Block(bl) if bl.name != "yield_copy" => {
+                if let Some(last) = bl.operators.last_mut() {
+                    self.copy_looks(last, tp, peek, looks);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.copy_looks(last, tp, peek, looks);
+                }
+            }
+            Value::If(_, t, f) => {
+                self.copy_looks(t, tp, peek, looks);
+                self.copy_looks(f, tp, peek, looks);
+            }
+            other if Self::is_look(other, peek, looks) => self.yield_copied_value(other, tp),
+            _ => {}
+        }
+    }
+
     /// `(G-Own)`, @FR-G-Own — decide every `yield` copy the TEMPLATE made again, now that this
     /// monomorph knows the type it yields.
     ///
@@ -2619,8 +2734,8 @@ impl Parser {
     /// the copy was built for a record and named the variable's own row.  Substitution rewrites
     /// the types and leaves that choice behind: at `T = integer` the copy allocated a record for
     /// a scalar (`OpDatabase` of an `i64`).  So each copy is rebuilt from its source against the
-    /// concrete type, through the one decision a non-generic yield takes
-    /// ([`Self::yield_owned_value`]): a scalar or text yield keeps the source, a record or a
+    /// concrete type, through the copy a non-generic yield makes
+    /// ([`Self::yield_copied_value`]): a scalar or text yield keeps the source, a record or a
     /// vector gets the copy its kind needs, and a type that owns a droppable is refused.  Runs in
     /// the monomorph's frame; a work ref the rebuild mints takes the top-level declaration every
     /// other late work ref takes (`set_call_refs`).
@@ -2637,7 +2752,7 @@ impl Parser {
             let Some(mut src) = self.tuple_member_copy_source(v) else {
                 return;
             };
-            self.yield_owned_value(&mut src, &tp);
+            self.yield_copied_value(&mut src, &tp);
             *v = src;
         });
         for r in first..self.vars.count() {

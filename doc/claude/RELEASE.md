@@ -168,17 +168,15 @@ right and globally inconsistent is what that produces.
     shrinks.  A fix never has to carve a Rust file first.
   - **A file that cannot be split without fallout says so in its header**,
     `@no-split: <why>` — a generated file whose bulk is one function the split would turn
-    into calls on a hot path, say (`selfhost/src/fill.loft`: its `run` is the interpreter's
+    into calls on a hot path, say (`lib/loft_vm/src/fill.loft`: its `run` is the interpreter's
     inlined loop).  The guard, the pick and the weekly count skip it; `file-sizes.py` lists it
     with its reason, so a mark is a stated decision that stays visible, never a way to stop
     counting.  A generated file carries the mark in its GENERATOR's header text, or the next
     regeneration drops it.
-  - **A split ships with the branches it moves under, at once (owner).**  A move of thousands
-    of lines conflicts with every branch that touches the file on each rebase until it is on
-    `main`.  So a split is followed straight away by a gather of the active branches into one
-    PR with it (`scripts/join.py survey`, each agent's cut, join, open, auto-merge) — a
-    standing ask, not one to wait for — and is timed right after a merge, when the stack is
-    otherwise empty.
+  - **A split travels in a PR the owner has asked for (owner).**  It is no reason to open one.
+    A move of thousands of lines conflicts with every branch that touches the file until it is
+    on `main`, so it is made as the last step before such a PR opens, over the active branches
+    already joined there (`scripts/join.py survey` names one that still touches the file).
 - **Payoff check**, read in `M-file-sizes`: did last release's split land, and did the
   file it came from stay down?  A split whose parts have regrown had its seam chosen
   wrong.  Re-open that seam; do not add a third part.

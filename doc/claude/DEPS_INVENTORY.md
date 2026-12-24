@@ -29,7 +29,7 @@ boundary.  The TWO legitimate converters:
   — at a call site, maps the callee's attr indices through the actual
   argument types into caller var numbers.  `filter_hidden` (same fn)
   strips hidden-buffer attrs for Reference returns first.
-- **frame → def**: `ref_return` (`parser/control.rs`) — promotion maps a
+- **frame → def**: `ref_return` (`parser/return_promotion.rs`) — promotion maps a
   returned local to an attr index through `attr_names`; only attr
   indices are pushed into the def-space dep list (#306 made
   transitively-reached vars merge-only for exactly this reason).

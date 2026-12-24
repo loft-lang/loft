@@ -5,7 +5,7 @@
 //! matches, and sub-rule (grammar) patterns with their well-formedness checks.
 //! A part of the match subject split out of `control.rs`; the others are listed there.
 
-use super::control::{SepSpec, SliceSubject, SubruleGroup, match_arm_types_unify};
+use super::match_arms::{SepSpec, SliceSubject, SubruleGroup, match_arm_types_unify};
 use super::{
     DefType, Level, LexItem, Parser, Type, Value, diagnostic_format, v_block, v_if, v_loop, v_set,
 };

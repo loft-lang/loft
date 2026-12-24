@@ -21,6 +21,17 @@ impl Parser {
         self.vars.add_variable(name, var_type, &mut self.lexer)
     }
 
+    /// The variable a loop counts with, `<name>#<suffix>`: it lives in the frame its loop
+    /// variable does ([`Self::create_loop_var`]).
+    pub(super) fn create_loop_counter(&mut self, name: &str, suffix: &str) -> u16 {
+        let tp = self.count_type();
+        self.vars.add_variable(
+            crate::variables::VarName::written(&format!("{name}#{suffix}")),
+            &tp,
+            &mut self.lexer,
+        )
+    }
+
     pub(crate) fn create_unique(&mut self, name: &str, var_type: &Type) -> u16 {
         self.vars.unique(name, var_type, &mut self.lexer)
     }
@@ -41,11 +52,10 @@ impl Parser {
 
     /// Create the variable a `for` loop binds — keyed by the LOOP, not by the name, so a
     /// second loop over one name is a second variable (loft#915).  `name` comes from
-    /// [`crate::variables::Function::loop_binding`].
+    /// [`crate::variables::Function::loop_binding`].  A loop in a file-scope initialiser binds in
+    /// the initialiser's own frame, so the declaration refuses it as any value a constant cannot
+    /// hold (`@FR-H-ConstRecord`).
     pub(super) fn create_loop_var(&mut self, name: &str, var_type: &Type) -> u16 {
-        if self.context == u32::MAX {
-            return u16::MAX;
-        }
         let name = self.vars.loop_name(name);
         self.vars.loop_variable(name, var_type, &mut self.lexer)
     }

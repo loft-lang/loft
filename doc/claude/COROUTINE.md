@@ -848,30 +848,44 @@ and that nothing else names, runs as that loop (`@FR-R-GenInline`): its body sta
 loop stood and the loop's body runs at the `yield`.  A chain of such generators — the standard
 library's `map` and `filter` over a cursor among them — is one loop that builds nothing, at
 the speed of the loop written by hand.  A cursor over a vector is such a generator too:
-`for x in map(filter(v as iterator<T>, p), f)` is the counted loop over `v`, as long as the
-loop's body does not name `v`.  `LOFT_TRACE_GEN_INLINE=1` names each site inlined or kept,
-and why.
+`for x in map(filter(v as iterator<T>, p), f)` is the counted loop over `v`, and so is the
+chain over a field of a record (`d.items as iterator<T>`) or over the vector a call answers
+(`f(x) as iterator<T>`, the call made once).  The loop's body may append to the
+vector, remove from it or replace it: the loop follows that as any `for` over the vector
+does.  A cursor bound to a name that one loop walks (`c = map(...); for x in c`) is the same
+loop, as long as nothing else names `c`.
+
+**A vector of records or of texts is read in place.**  A step hands its consumer a copy of a
+record (`@FR-G-Own`).  Where the loop only reads its item and nothing a turn runs can write a
+record of that type, no program can tell the copy from the record in the vector, so none is
+made: `for r in filter(ps as iterator<P>, keep) { total += r.b }` runs as
+`for r in ps { if keep(r) { total += r.b } }` does.  A loop that writes its item, keeps it,
+hands it to a function that writes it, or writes the vector while it holds the item gets its
+copy, and stays a generator.  A text item is the value the walk read at its step, as in a
+`for` over the vector.  `LOFT_TRACE_GEN_INLINE=1` names each site inlined or kept, and why;
+of a site that keeps its copy it says which of these the loop does.
 
 **A suspend and a resume, where the cursor is a value.**  A cursor a program names again
 (stepped by hand, peeked, walked by two loops, handed on) stays a generator, and so does one
 the rule does not reach: a generator that holds a store of its own (a text or a vector
-local), a cursor over a vector its loop's body names or over a field (`d.items as
-iterator<T>`), one that yields at two statements, one whose item is not a number.  Each step
+local), a cursor over a vector literal (`[..] as iterator<T>`), one that yields at two
+statements, one whose item the generator builds (`map` to a record or a text).  Each step
 is then a call through the generator table:
 
 - **C backend:** the cursor's slot is found once a turn (`loft_gen_step`, `@FR-R-GenStep`),
   the resume function is called through it, and the generator reads from its frame and writes
   back only the locals a later step reads (`@FR-R-GenFrame`).  The bookkeeping of `#count`,
-  `#index`, `#remove` and a peek runs only on a cursor that uses them.
+  `#index`, `#remove` and a peek runs only on a cursor that uses them, and a cursor handed
+  to a parameter typed without `#index` and `#remove` notes neither (`@FR-R-CursorPlain`).
 - **Interpreter:** a yield copies the generator's stack span into the frame's buffer and a
   resume copies it back; nothing is allocated per step.
 
 A stepped chain is slower than the eager chain over a vector — about 2.5 times on both
 backends for a chain of three over numbers — because every item crosses one suspend and one
 resume per stage, where the eager chain runs one tight loop per stage.  A stepped cursor over
-a VECTOR costs several times more again: on every item it steps a registered walk, so that it
-follows what its holders do to the vector between two steps, and notes its position for
-`#index` and `#remove`.  Where speed matters and the whole chain is wanted, let one `for` own
+a VECTOR costs more again: on every item it steps a registered walk, so that it follows what
+its holders do to the vector between two steps, and — where its receiver's type keeps
+`#index` or `#remove` — notes its position for them.  Where speed matters and the whole chain is wanted, let one `for` own
 it.
 
 What the forms measure, where each backend spends a step, and the floor a stepped chain has:

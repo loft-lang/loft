@@ -1949,6 +1949,9 @@ impl Parser {
     /// include found nothing.
     pub(super) fn build_pending_shims(&mut self, every: bool) {
         let here = self.lexer.pos().file.to_string();
+        if every {
+            self.find_shim_dependencies(&here);
+        }
         let mut i = 0;
         while i < self.pending_shims.len() {
             let (pkg_dir, _, wanted) = &self.pending_shims[i];
@@ -1979,6 +1982,26 @@ impl Parser {
             if let Some((lib, shim)) = self.built_shim(&pkg_dir, &sources) {
                 self.push_c_library(lib, &pkg_dir, shim, false);
             }
+        }
+    }
+
+    /// @C165 — register the dependencies the waiting shim of the package holding file `here`
+    /// includes a header of and no `use` has loaded.  A per-file job opens its library by its
+    /// path, which queues no manifest dependency, and a library may name one for its headers
+    /// alone.
+    fn find_shim_dependencies(&mut self, here: &str) {
+        let missing: Vec<String> = self
+            .pending_shims
+            .iter()
+            .filter(|(pkg_dir, _, _)| crate::file_access::is_under(here, pkg_dir))
+            .flat_map(|(_, _, wanted)| wanted.iter())
+            .filter(|dep| !self.c_header_dirs.iter().any(|(name, _, _)| name == *dep))
+            .cloned()
+            .collect();
+        for dep in missing {
+            // Resolving a package registers its headers, and builds the shims that waited for
+            // them.
+            let _ = self.lib_path(&dep);
         }
     }
 

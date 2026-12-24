@@ -50,7 +50,7 @@ cure is the complete `deps` analysis, not the test net.
 The fresh motivation is **[#448](https://github.com/loft-lang/loft/issues/448)**: fixing
 ONE NRVO multi-return leak required adding THREE more per-site conditions
 (`returned_uses_buffer` + `body_has_buffer_return` + `tail_terminal_fresh_local_vec`) and a
-special case to `block_result` (`src/parser/control.rs`), which already carries dozens of
+special case to `block_result` (`src/parser/block_result.rs`), which already carries dozens of
 tail-shape cases. That is the thicket the beacon exists to delete: each leak closed by
 another condition rather than by completing the fact. ([[evolve-data-structures-when-burdened]]
 — the condition-count IS the signal the structure, not the logic, is the burden.)
@@ -62,7 +62,7 @@ named constructors, space-checked queries (`frame_vars` / `as_attr_indices`), an
 *typed and readable*; what remains is **D-own-1 — every store-lifetime decision should READ
 that fact, not re-derive it per site.**
 
-**Entry point: the `block_result` return-delivery thicket** (`src/parser/control.rs`, the
+**Entry point: the `block_result` return-delivery thicket** (`src/parser/block_result.rs`, the
 heart of D-own-1). Measured: **459 lines, 45 special-case helper calls, 15 distinct
 tail-shape decision helpers** — each re-deriving "which store does this return deliver / who
 frees `__retbuf`" from the parse-tree SHAPE rather than reading one deps fact. #448 was a

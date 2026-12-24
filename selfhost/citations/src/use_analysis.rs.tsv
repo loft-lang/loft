@@ -4,6 +4,8 @@ port	lib/loft_ir/src/lower.loft
 port	lib/loft_ir/src/own.loft
 port	selfhost/src/ir_buffer_guards.loft
 port	selfhost/src/post_scope_dead_stores.loft
+port	selfhost/src/post_scope_double_move.loft
+port	selfhost/src/post_scope_linked_group.loft
 port	selfhost/src/post_scope_lints.loft
 port	selfhost/src/scope_args.loft
 port	selfhost/src/scope_call_writes.loft
@@ -39,7 +41,6 @@ registered	loft#1190	Inside `survival_class`, the copy survival split, which the
 registered	loft#1460	`root_element_index`'s literal-index sparing is left out of the port's view walk, which answers a superset of the Rust as its header says.	selfhost/src/scope_view_walk.loft
 registered	@C182	the port owes it: a missing warning (`lost-write`, the dead-after-write half); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@F126	the port owes it: a missing warning (`lost-write`, the dead-store half); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	@FR-F-ParamTuple	the port owes it: a missing warning (`double-move`, with its tuple-shadow exemption); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1227	the port owes it: a missing warning (`linked-group-double-fill`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1397	the port owes it: a missing warning (`variant-overwritten-binding`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#2026	the port owes it: a missing warning (`lost-write`, with its bound-only-to-null exemption); the program's answer is the same — loft-in-loft parity, @PLN91

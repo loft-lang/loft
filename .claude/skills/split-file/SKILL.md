@@ -99,12 +99,12 @@ A plain `grep -c '^[+-]'` over the diff counts every moved line twice and says n
 the non-move count is more than the `mod` lines and part headers account for, something
 changed that should not have; find it and undo it with the inverse edit.
 
-## Then gather and open the PR — at once
+## When to make it — inside a PR the owner has asked for
 
-A split left on a branch keeps every sibling that edits the file conflicting until it is on
-`main` (owner).  So right after the commit: survey the active branches
-(`scripts/join.py survey`), take each agent's cut, join them over the split, open the PR and arm
-auto-merge — a standing ask after a split (RELEASE.md § File split).
+A split is no reason to open a PR (owner).  Left on a branch, though, it keeps every sibling that
+edits the file conflicting until it is on `main`.  So make it as the last step before a PR the
+owner has asked for opens, over the active branches already joined there; `scripts/join.py survey`
+names a branch that still touches the file (RELEASE.md § File split).
 
 ## The commit
 

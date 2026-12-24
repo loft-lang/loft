@@ -2761,8 +2761,16 @@ fn push_null_value(self: State, at: integer, packed: integer) {
   }
   step = (vs + 7) / 8 * 8;
   self.ensure_stack(step);
-  if vs == 4 {
-    crt::stack_put(crt::SW_I64, self.stk, at, 2147483648);
+  // `@FR-L-Null` — a `float`, a `single` and a `boolean` have a null of their own, which
+  // neither the integer sentinel of their width nor zero bytes is.
+  if (tag == 3 && vs == 8) || (tag == 4 && vs == 4) {
+    crt::stack_put_float(self.stk, at, null, tag == 4);
+  } else if tag == 0 && vs == 1 {
+    crt::stack_put(crt::SW_U8, self.stk, at, 255);
+  } else if vs == 4 {
+    // A `character`, the one untagged item four bytes wide: its null is the zero every read of
+    // one tests for (Rust's reads turn any other invalid value into it).
+    crt::stack_zero(self.stk, at, step);
   } else if vs == 8 {
     crt::stack_put(crt::SW_I64, self.stk, at, null);
   } else if vs == 16 {

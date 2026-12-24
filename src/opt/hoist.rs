@@ -2764,7 +2764,7 @@ pub use crate::loop_shape::{RangeCounters, plain_for_body, range_counters};
 
 pub use crate::opt::iteration::{VectorIteration, element_binding, iteration_head};
 
-pub(crate) use crate::opt::text_borrow::text_escapes_with;
+pub(crate) use crate::ir_shape::text_escapes_with;
 pub use crate::opt::text_borrow::{SplitTable, TextBorrow, borrowed_text_walks, text_walk_head};
 
 pub use crate::opt::char_walk::{CharWalk, char_walks, text_written};

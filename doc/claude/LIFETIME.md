@@ -299,7 +299,7 @@ from freeing a store it does not own:
    exit, so deps cannot help the caller.  `block_result` / `parse_return`
    rewrite the return value into a deep copy of the view into a fresh
    work-ref, which NRVO-promotes into the caller-provided buffer
-   (`materialize_view_return`, `src/parser/control.rs`).
+   (`materialize_view_return`, `src/parser/return_copy.rs`).
 
 **A `?` on the return does not change rule 1 (loft#974).**  `fn get(b: Bag, k: text)
 -> Item? { b.items[k] }` is the same view of the same parameter as its non-nullable
@@ -891,8 +891,8 @@ deps into the declared return type:
 
 | Helper | File | Fires on |
 |---|---|---|
-| `text_return(ls)` | `parser/control.rs:2264` | `Type::Text` returns, in both `parse_return` (mid-body) and `block_result` (tail) |
-| `ref_return(ls)` | `parser/control.rs:2351` | `Type::Reference` / `Type::Enum(_, true, _)` returns, in both `parse_return` (mid-body) and `block_result` (tail) |
+| `text_return(ls)` | `parser/text_return.rs` | `Type::Text` returns, in both `parse_return` (mid-body) and `block_result` (tail) |
+| `ref_return(ls)` | `parser/return_promotion.rs` | `Type::Reference` / `Type::Enum(_, true, _)` returns, in both `parse_return` (mid-body) and `block_result` (tail) |
 
 The Vector arm of `ref_return` fires only from `block_result` (tail), not
 from `parse_return` (mid-body) — promoting mid-body Vector deps would

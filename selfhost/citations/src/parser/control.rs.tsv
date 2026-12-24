@@ -1,29 +1,18 @@
 uncarried	0
 port	lib/loft_syntax/src/syntax.loft
-port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_def_fields.loft
 port	selfhost/src/el_def_types.loft
 port	selfhost/src/el_def_place_return.loft
-port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_ex_assign.loft
-port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_binary.loft
-port	selfhost/src/el_ex_call.loft
-port	selfhost/src/el_ex_cast.loft
-port	selfhost/src/el_ex_copy.loft
 port	selfhost/src/el_ex_deliver.loft
 port	selfhost/src/el_ex_for.loft
-port	selfhost/src/el_ex_generic.loft
 port	selfhost/src/el_ex_if.loft
 port	selfhost/src/el_ex_instance.loft
-port	selfhost/src/el_ex_instance_rewrite.loft
 port	selfhost/src/el_ex_literal.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_match.loft
-port	selfhost/src/el_ex_member.loft
-port	selfhost/src/el_ex_name.loft
-port	selfhost/src/el_ex_null.loft
 port	selfhost/src/el_ex_object.loft
 port	selfhost/src/el_ex_operator.loft
 port	selfhost/src/el_ex_pattern.loft
@@ -32,37 +21,12 @@ port	selfhost/src/el_ex_store.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_expressions.loft
 port	selfhost/src/el_materialize.loft
-port	selfhost/src/el_retpromo.loft
-port	selfhost/src/el_trace.loft
-port	selfhost/src/el_tret.loft
-port	selfhost/src/scope_free_vars.loft
-port	selfhost/src/scope_place_result.loft
-port	selfhost/src/el_ex_frame_release.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
-registered	@FR-E-Assert	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
-registered	loft#2090	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
-registered	@FR-G-Call	the refusal of a valued return in a generator is ported in el_diag.loft (walk_fn_syn_diags)	selfhost/src/el_diag.loft
-registered	@FR-G-Done	the refusal of a valued return in a generator is ported in el_diag.loft (walk_fn_syn_diags)	selfhost/src/el_diag.loft
-registered	@FR-I-Widen	the port owes it: the loft-in-loft holdout loft-suite/rules/types/I-Widen/an-arm-join-widens-whichever-arm-comes-first.loft shows it
-registered	@FR-R-ValueRecord	the rewrite is ported in ir_value_record.loft; this line only keeps a dead null arm from blocking it	selfhost/src/ir_value_record.loft
-registered	@PLN130	the copy manifest the line records into is host tooling the port does not replace (NONE.tsv: src/copy_manifest.rs)
-registered	@C161	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/P-Cap/a-capture-in-or-of-a-group-binds-what-the-group-matched.loft shows it
-registered	@C182	a call through a function value steps a link-slot return to its record in el_ex_link.loft's wrap_place_call_ref, which cites it	selfhost/src/el_ex_link.loft
 registered	@C63	the port owes it: the loft-in-loft holdout tests/scripts/36-parse-errors.loft shows it
-registered	loft#1742	the port owes it: the loft-in-loft holdout loft-suite/rules/types/C-Tuple/a-heap-tuple-returned-from-a-call-widens-its-members.loft shows it
-registered	loft#2545	the port owes it: the loft-in-loft holdout loft-suite/rules/types/I-Join/2545-an-empty-literal-arm-beside-a-late-typed-arm-takes-its-type.loft shows it
-registered	@PLN196	the types a store call hands over are recorded only for the layout baseline (`Data::surviving`, `loft layout`), host tooling the port does not replace
-registered	STORE_RECORDS.md	both sites document cure-off switches of the store-records checker, which the port does not have
-registered	loft#1098	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-as-its-dense-twin-does.loft shows it
 registered	@C67	the port owes it: a missing named refusal (`try`/`catch`, with both blocks skipped); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1094	the port owes it: a missing error wording (`expected A, got B on else` for `if` arms that disagree, telling same-named definitions apart); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1828	the port owes it: a missing named refusal (`{ … }` after `is V` is the field-capture list, not the body); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1919	the port owes it: a missing warning (`constant-condition`, with its vector-slice exemption); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1922	the port owes it: a missing warning (`constant-condition`, with its untyped-`[]` exemption); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#757	the port owes it: a missing advice (`persist-through-field`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#989	the port owes it: a missing error recovery (a capture list that took the body cascades into `Expect token` errors); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#2850	the port answers as Rust on a `for` over a user `next` answering `boolean?` or `vector<integer>?` (measured); no single function carries the rule
-registered	loft#1888	the port owes it: the declared deps of a function whose mid-body `return` hands back one parameter beside a store it made (the buffer alone declared); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	@FR-R-Switch	cited on a `LOFT_*` switch's function, which the port does not have: it reads the switch at its default, so it owes no citation for it
 registered	@C208	the port keeps exit's end of the program in its proof walk	selfhost/src/el_ex_proof.loft
 registered	@FR-F-Exit	the port keeps exit's end of the program in its proof walk	selfhost/src/el_ex_proof.loft

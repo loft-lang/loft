@@ -1,7 +1,7 @@
 diff --git a/src/parser/builtins.rs b/src/parser/builtins.rs
 --- a/src/parser/builtins.rs
 +++ b/src/parser/builtins.rs
-@@ -1066,7 +1066,7 @@ impl Parser {
+@@ -1116,7 +1116,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -10,7 +10,7 @@ diff --git a/src/parser/builtins.rs b/src/parser/builtins.rs
              );
              return Type::Unknown(0);
          }
-@@ -1078,7 +1078,7 @@ impl Parser {
+@@ -1128,7 +1128,7 @@ impl Parser {
                      "parallel_for: first argument",
                      list.first(),
                      false,
@@ -19,7 +19,7 @@ diff --git a/src/parser/builtins.rs b/src/parser/builtins.rs
                  );
                  return Type::Unknown(0);
              };
-@@ -1228,7 +1228,7 @@ impl Parser {
+@@ -1278,7 +1278,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -28,7 +28,7 @@ diff --git a/src/parser/builtins.rs b/src/parser/builtins.rs
              );
              return Type::Unknown(0);
          }
-@@ -1273,7 +1273,7 @@ impl Parser {
+@@ -1323,7 +1323,7 @@ impl Parser {
                  "par_fold: third argument",
                  list.get(2),
                  false,
@@ -37,67 +37,10 @@ diff --git a/src/parser/builtins.rs b/src/parser/builtins.rs
              );
              return Type::Unknown(0);
          };
-diff --git a/src/parser/collections.rs b/src/parser/collections.rs
---- a/src/parser/collections.rs
-+++ b/src/parser/collections.rs
-@@ -7634,7 +7634,7 @@ use #count instead"
-             diagnostic!(
-                 self.lexer,
-                 Level::Error,
--                "map requires 2 arguments: map(vector, f)"
-+                "map requires 2 arguments: map(vector, fn f)"
-             );
-             return placeholder;
-         }
-@@ -7675,7 +7675,7 @@ use #count instead"
-                 "map: second argument",
-                 list.get(1),
-                 true,
--                "map: second argument must be a function — pass its name, or a lambda `|x| { … }`",
-+                "map: second argument must be a function reference (use fn <name>)",
-             );
-             return placeholder;
-         };
-@@ -7842,7 +7842,7 @@ use #count instead"
-             diagnostic!(
-                 self.lexer,
-                 Level::Error,
--                "filter requires 2 arguments: filter(vector, pred)"
-+                "filter requires 2 arguments: filter(vector, fn pred)"
-             );
-             return Err(placeholder);
-         }
-@@ -7864,7 +7864,7 @@ use #count instead"
-                 "filter: second argument",
-                 list.get(1),
-                 true,
--                "filter: second argument must be a function — pass its name, or a lambda `|x| { … }`",
-+                "filter: second argument must be a function reference (use fn <name>)",
-             );
-             return Err(placeholder);
-         };
-@@ -8954,7 +8954,7 @@ use #count instead"
-                 diagnostic!(
-                     self.lexer,
-                     Level::Error,
--                    "{name} requires 2 arguments: {name}(vector, pred)"
-+                    "{name} requires 2 arguments: {name}(vector, fn pred)"
-                 );
-             }
-             return None;
-@@ -8998,7 +8998,7 @@ use #count instead"
-                 &format!("{name}: second argument"),
-                 list.get(1),
-                 true,
--                &format!("{name}: second argument must be a function — pass its name, or a lambda `|x| {{ … }}`"),
-+                &format!("{name}: second argument must be a function reference (use fn <name>)"),
-             );
-             return None;
-         }
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -16384,7 +16384,7 @@ impl Parser {
+diff --git a/src/parser/call_forms.rs b/src/parser/call_forms.rs
+--- a/src/parser/call_forms.rs
++++ b/src/parser/call_forms.rs
+@@ -1763,7 +1763,7 @@ impl Parser {
      //
      // The parser intercepts calls by name "parallel_for" before normal overload
      // resolution.  Compile-time checks performed here:
@@ -106,7 +49,7 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
      // - Second arg must be `Type::Vector(T, _)`.
      // - Worker's first parameter must be a reference to T (type checked by name).
      // - Return type must be a primitive: integer, long, float, or boolean.
-@@ -16491,7 +16491,7 @@ impl Parser {
+@@ -1873,7 +1873,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -115,7 +58,7 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
              );
              return Type::Unknown(0);
          }
-@@ -16512,7 +16512,7 @@ impl Parser {
+@@ -1894,7 +1894,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -124,3 +67,60 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
              );
              return Type::Unknown(0);
          };
+diff --git a/src/parser/collections.rs b/src/parser/collections.rs
+--- a/src/parser/collections.rs
++++ b/src/parser/collections.rs
+@@ -8695,7 +8695,7 @@ use #count instead"
+             diagnostic!(
+                 self.lexer,
+                 Level::Error,
+-                "map requires 2 arguments: map(vector, f)"
++                "map requires 2 arguments: map(vector, fn f)"
+             );
+             return placeholder;
+         }
+@@ -8736,7 +8736,7 @@ use #count instead"
+                 "map: second argument",
+                 list.get(1),
+                 true,
+-                "map: second argument must be a function — pass its name, or a lambda `|x| { … }`",
++                "map: second argument must be a function reference (use fn <name>)",
+             );
+             return placeholder;
+         };
+@@ -8925,7 +8925,7 @@ use #count instead"
+             diagnostic!(
+                 self.lexer,
+                 Level::Error,
+-                "filter requires 2 arguments: filter(vector, pred)"
++                "filter requires 2 arguments: filter(vector, fn pred)"
+             );
+             return Err(placeholder);
+         }
+@@ -8947,7 +8947,7 @@ use #count instead"
+                 "filter: second argument",
+                 list.get(1),
+                 true,
+-                "filter: second argument must be a function — pass its name, or a lambda `|x| { … }`",
++                "filter: second argument must be a function reference (use fn <name>)",
+             );
+             return Err(placeholder);
+         };
+@@ -10072,7 +10072,7 @@ use #count instead"
+                 diagnostic!(
+                     self.lexer,
+                     Level::Error,
+-                    "{name} requires 2 arguments: {name}(vector, pred)"
++                    "{name} requires 2 arguments: {name}(vector, fn pred)"
+                 );
+             }
+             return None;
+@@ -10116,7 +10116,7 @@ use #count instead"
+                 &format!("{name}: second argument"),
+                 list.get(1),
+                 true,
+-                &format!("{name}: second argument must be a function — pass its name, or a lambda `|x| {{ … }}`"),
++                &format!("{name}: second argument must be a function reference (use fn <name>)"),
+             );
+             return None;
+         }

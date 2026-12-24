@@ -11,14 +11,16 @@
 //! `r = h; if d { r = g; } r` is the same choice with one arm written first.
 //!
 //! A lambda in an arm got a name for the lambdas that capture the choice to hold it under
-//! (`Parser::name_arm_closures`).  Where none did, the name goes, and the arm is its lambda.
+//! (`Parser::name_arm_closures`).  Where none did, the name goes, and the arm is its lambda.  A
+//! call's closure keeps its name in a loop: the next pass releases it under that name.
 
-use crate::data::{Data, DefType, Type, Value, v_block, v_if};
+use crate::data::{Data, DefType, Type, Value, v_block, v_if, v_set};
 use crate::variables::Function;
 
 /// Write every held answer of the functions of `fresh` where it is given.
 pub(super) fn answer_in_place(data: &mut Data, fresh: &[u32]) {
     for &d_nr in fresh {
+        bind_first_closures(data, d_nr);
         let def = data.def(d_nr);
         if matches!(def.def_type, DefType::Function) {
             let names = unread_arm_names(&def.code, def.variables());
@@ -47,11 +49,74 @@ pub(super) fn answer_in_place(data: &mut Data, fresh: &[u32]) {
         let vars = def.variables();
         let mut held = Vec::new();
         find(&def.code, true, vars, &mut held);
-        held.retain(|&r| mentions(&def.code, r) == 2);
+        held.retain(|&r| {
+            mentions(&def.code, r) == 2 && !may_answer_a_locals_closure(&def.code, r, vars, data)
+        });
         if held.is_empty() {
             continue;
         }
         write(&mut data.definitions[d_nr as usize].code, &held);
+    }
+}
+
+/// `@FR-L-CapOwn` — `f = made(1); r = same(f); r`: may what `r` is given be the closure a local of
+/// this frame still names, handed back by a call?  Then `r` stays: it is the name the release of
+/// `f` stands down for, and the call alone at the exit has none.
+fn may_answer_a_locals_closure(code: &Value, r: u16, vars: &Function, data: &Data) -> bool {
+    let lends = |a: &Value| {
+        super::value_may_carry_fnref(a, vars, data)
+            && a.any_node(&mut |n| matches!(n, Value::Var(x) if !vars.is_argument(*x)))
+    };
+    code.any_node(&mut |n| match n {
+        Value::Set(v, value) if *v == r => value.any_node(&mut |c| match c {
+            Value::Call(f, args) => {
+                matches!(data.def(*f).def_type, DefType::Function)
+                    && !data.def(*f).is_operator()
+                    && matches!(data.def(*f).returned().base(), Type::Function(..))
+                    && args.iter().enumerate().any(|(i, a)| {
+                        !super::displaced_closure::takes_closure(data, *f, i) && lends(a)
+                    })
+            }
+            Value::CallRef(_, args) => args.iter().any(lends),
+            _ => false,
+        }),
+        _ => false,
+    })
+}
+
+/// `fwd = made(1); if c { fwd = oth; }`: where a lambda captures the first closure under the name
+/// the parser gave it (`Parser::name_displaced_closure`), `fwd = made(1)` binds that name, and
+/// `fwd` from it.
+fn bind_first_closures(data: &mut Data, d_nr: u32) {
+    fn bind(n: &mut Value, x: u16, name: u16, tp: &Type) -> bool {
+        if let Value::Set(v, value) = n
+            && *v == x
+            && !matches!(value.unspan(), Value::Null)
+        {
+            let first = std::mem::replace(&mut **value, Value::Null);
+            **value = v_block(
+                vec![v_set(name, first), Value::Var(name)],
+                tp.clone(),
+                "arm closure",
+            );
+            return true;
+        }
+        let mut done = false;
+        n.for_each_child_mut(&mut |c| done = done || bind(c, x, name, tp));
+        done
+    }
+    let def = &mut data.definitions[d_nr as usize];
+    if !matches!(def.def_type, DefType::Function) {
+        return;
+    }
+    let pairs: Vec<(u16, u16)> = def.variables.first_closures().to_vec();
+    for (x, name) in pairs {
+        if mentions(&def.code, name) > 0
+            && bind(&mut def.code, x, name, def.variables.tp(x))
+            && let Value::Block(body) = def.code.unspan_mut()
+        {
+            body.operators.insert(0, v_set(name, Value::Null));
+        }
     }
 }
 
@@ -69,13 +134,27 @@ fn named_value(n: &Value) -> Option<u16> {
     }
 }
 
-/// The names that hold an arm's lambda for no one: set to null ahead of the branch, bound and
+/// The names that hold an arm's closure for no one: set to null ahead of the branch, bound and
 /// answered in the arm, and mentioned nowhere else.
 fn unread_arm_names(code: &Value, vars: &Function) -> Vec<u16> {
     let mut names = Vec::new();
+    let mut kept = Vec::new();
+    code.walk(&mut |n| {
+        if let Value::Loop(_) = n {
+            n.walk(&mut |c| {
+                if !matches!(c, Value::Span(..))
+                    && let Some(v) = named_value(c)
+                    && !gives_lambda(c)
+                {
+                    kept.push(v);
+                }
+            });
+        }
+    });
     code.walk(&mut |n| {
         if !matches!(n, Value::Span(..))
             && let Some(v) = named_value(n)
+            && !kept.contains(&v)
             && !vars.is_argument(v)
             && matches!(vars.tp(v).base(), Type::Function(..))
         {
@@ -90,6 +169,13 @@ fn unread_arm_names(code: &Value, vars: &Function) -> Vec<u16> {
         nulls == 1 && mentions(code, v) == 3
     });
     names
+}
+
+/// Is the value the block `n` names a lambda?
+fn gives_lambda(n: &Value) -> bool {
+    matches!(n.unspan(), Value::Block(body)
+        if matches!(body.operators[0].unspan(), Value::Set(_, value)
+            if super::capture_copy::built(value).is_some()))
 }
 
 fn sets_null(n: &Value, names: &[u16]) -> bool {

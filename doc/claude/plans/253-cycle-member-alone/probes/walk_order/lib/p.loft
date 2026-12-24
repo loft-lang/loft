@@ -1,0 +1,22 @@
+use q;
+pub fn pu(n: integer) -> text {
+  seen: vector<integer> = [];
+  pin(n, seen)
+}
+fn pin(n: integer, seen: &vector<integer>) -> text {
+  if n <= 0 {
+    return "";
+  }
+  if seen.contains(n) {
+    return "";
+  }
+  seen += [n];
+  why = pin(n - 1, seen);
+  if why != "" {
+    return why;
+  }
+  if n == 2 {
+    return "p{n}{q::qu(n - 1)}";
+  }
+  ""
+}

@@ -131,7 +131,7 @@ fn quiet_functions(data: &Data) -> HashSet<u32> {
                 let callable =
                     quiet_op(data, *d, args) || name.starts_with("OpFree") || quiet.contains(d);
                 let target_own = crate::pure_reuse::text_write_target(name)
-                    .is_none_or(|t| args.get(t).is_some_and(&own));
+                    .is_none_or(|t| args.get(t).is_some_and(own));
                 let buffers_own =
                     callee.attributes().iter().zip(args).all(|(a, v)| {
                         !a.hidden || buffer_var(v).is_some_and(|x| !params.contains(&x))

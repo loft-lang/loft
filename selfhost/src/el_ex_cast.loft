@@ -390,7 +390,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
         return ex(b.code, if el_types::is_unknown(b.tp) { b.tp } else { to });
       } else if checked_narrowing(src, inner) && !(x.tp is TyOptional) && (e.first_pass || !el_convert::value_fits(e, vars, x.code, inner)) {
         // Pass 1 converts nothing: the cast is typed `τ?` there and built on pass 2.
-        return if e.first_pass { ex(ir::NdNull, to) } else { dn4_cast(e, vars, x, inner) };
+        return if e.first_pass { first_pass_narrowing(x, to) } else { dn4_cast(e, vars, x, inner) };
       } else if checked_narrowing(src, inner) && !(x.tp is TyOptional) {
         // (A value that provably fits — `1 as u8?` — is the value itself, typed `τ?`.)
         return ex(if e.first_pass { ir::NdNull } else { x.code }, to);
@@ -627,6 +627,13 @@ pub fn format_as_text(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   ex(el_ir::v_block(ops, wt, "Formatted string"), wt)
 }
 
+// A narrowing integer cast on pass 1: its subject as it is, typed as the target — a variable
+// stays the variable, so a `??` over the cast holds nothing on pass 1 (`a as u8 ?? 9`) and
+// numbers its `__ncc_N` after the second pass's `__dn4_N`, as Rust's does.
+fn first_pass_narrowing(x: Ex, to: ir::TypeT) -> Ex {
+  ex(if x.code is NdVar { x.code } else { ir::NdNull }, to)
+}
+
 pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_at: integer = -1) -> Ex {
   at_pos = if cast_at >= 0 { cast_at } else { e.at };
   if el_types::base(to) is TyText {
@@ -662,7 +669,7 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_a
     return ex(ir::NdNull, to);
   }
   if e.first_pass {
-    return ex(ir::NdNull, to);
+    return if el_convert::narrowing_int(x.tp, to) { first_pass_narrowing(x, to) } else { ex(ir::NdNull, to) };
   }
   if el_convert::narrowing_int(x.tp, to) && !el_convert::value_fits(e, vars, x.code, to) {
     // `@FR-I-Narrow-U32`: `as u32` is the same guarded narrowing as the implicit one — 0 where
@@ -671,8 +678,8 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_a
     if u != null {
       return ex(u!, to);
     }
-    src_nm = el_convert::int_alias_name(x.tp);
-    dst_nm = el_convert::int_alias_name(to);
+    src_nm = el_convert::int_alias_name(e, x.tp);
+    dst_nm = el_convert::int_alias_name(e, to);
     mask_cure = el_convert::narrowing_mask_cure(e, to);
     el::diag_error(e, at_pos, "narrowing cast from {src_nm} to {dst_nm} may not fit at runtime; use `{dst_nm}?` for a checked cast (value or null), give it a fallback with `as {dst_nm} ?? <value>`{mask_cure}");
     return ex(ir::NdNull, to);
@@ -1279,4 +1286,4 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
   ex(vcode, vto)
 }
 
-// ── match (src/parser/control.rs `parse_match`, `parse_scalar_match`) ──────────────────────────
+// ── match (src/parser/match_expr.rs `parse_match`, `parse_scalar_match`) ──────────────────────────

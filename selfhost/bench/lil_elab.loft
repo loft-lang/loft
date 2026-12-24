@@ -24,6 +24,7 @@ use el_drop;
 use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
+use ir_gen_inline;
 use el_refhome;
 use el_closure_flow;
 use el_contract;
@@ -155,7 +156,7 @@ fn leading_use_region(source: text) -> text {
   region
 }
 
-fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
+fn finish_elab_passes(e: el::El, tree: integer, upto: integer, observes: boolean) {
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
   el_rows::start_unit(e);
@@ -178,6 +179,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
+  _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count, observes_entries: observes); // `@FR-R-GenInline`, the vector clause
   el_walk_position::register_moved_vector_walks(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
@@ -190,7 +192,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_headers::refuse_lone_cycles(e);
 }
 
-fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs) -> el::El? {
+fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs, observes: boolean) -> el::El? {
   p = syntax::prepare(lex::lex(region));
   tree = syntax::parse_file(p);
   if tree == null {
@@ -203,7 +205,7 @@ fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base
     e.lines += [ln];
   }
   el::load_base(e, base, upto, types_upto);
-  finish_elab_passes(e, tree ?? 0, upto);
+  finish_elab_passes(e, tree ?? 0, upto, observes);
   if len(e.refused) > 0 || diagnostics::has_errors(e.diags) {
     return null;
   }
@@ -211,7 +213,7 @@ fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base
   e
 }
 
-fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f: text, active_src: text, libs: ResolvedLibs, bases: &vector<TestBaseSlot>) -> el::El? {
+fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f: text, active_src: text, libs: ResolvedLibs, bases: &vector<TestBaseSlot>, observes: boolean) -> el::El? {
   if lil_stage_wire::env_flag_on("LOFT_NO_TEST_BASE") {
     return null;
   }
@@ -234,7 +236,7 @@ fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f:
   }
   if bases[idx]!.seen == 1 {
     base_file = if dir == "" { "__loft_test_base.loft" } else { "{dir}/__loft_test_base.loft" };
-    built = build_test_base_el(base, upto, types_upto, base_file, region, libs);
+    built = build_test_base_el(base, upto, types_upto, base_file, region, libs, observes);
     if lil_stage_wire::env_flag_on("LOFT_TEST_BASE_REPORT") {
       one_line = region.replace("\n", " ").trim();
       if built != null {
@@ -265,7 +267,9 @@ fn elaborate_one_spec(
   cli_project: text,
   no_warnings: boolean,
   deny_warnings: boolean,
-  bases: &vector<TestBaseSlot>
+  bases: &vector<TestBaseSlot>,
+  // A test run counts the functions it enters (`@FR-R-GenInline` keeps every generator then).
+  observes: boolean
 ) -> lil_stage_wire::StageRow {
   sel = lil_test_ann::parse_selector(spec);
   display_f = sel.path;
@@ -312,7 +316,7 @@ fn elaborate_one_spec(
 
   depth = 0;
   while depth <= lil_test_diag::MAX_PEEL {
-    seeded = if sb_cfg.active { null } else { maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases) };
+    seeded = if sb_cfg.active { null } else { maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases, observes) };
     p = syntax::prepare(lex::lex(active_src));
     tree = syntax::parse_file(p);
     if tree == null {
@@ -355,7 +359,7 @@ fn elaborate_one_spec(
     if ann.width == 32 && !e.width32_files.contains(f) {
       e.width32_files += [f];
     }
-    finish_elab_passes(e, tree ?? 0, upto);
+    finish_elab_passes(e, tree ?? 0, upto, observes);
     cap_info = sandbox::collect_syntax_caps(e, tree ?? 0);
     el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0, upto);
     // @C106 — the `#c` arity gate, between the parse and the scope pass (`main`, `loft --tests`).
@@ -574,6 +578,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_buffers::promote_work_buffers(e);
     el_store_text::mint_store_text_instances(e);
     el_walk_replace::isolate_replaced_walk_sources(e);
+    _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count); // `@FR-R-GenInline`, the vector clause
     el_walk_position::register_moved_vector_walks(e);
     scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
     el_refhome::check_stored_reference_homes(e);
@@ -680,7 +685,7 @@ fn run_legacy_raw(out_raw: text, f: text, image: text, std_image: text) {
     e.lines += [ln];
   }
   el::load_base(e, base!, upto, types_upto);
-  finish_elab_passes(e, tree ?? 0, upto);
+  finish_elab_passes(e, tree ?? 0, upto, false);
   if len(e.refused) > 0 {
     for r in e.refused {
       eprintln("refused: {r}");
@@ -772,7 +777,7 @@ fn main() {
       exit(2);
     }
     bases: vector<TestBaseSlot> = [];
-    row = elaborate_one_spec(std!, std!, spec, out_raw, cli_libs, cli_project, no_warn, deny_warn, bases);
+    row = elaborate_one_spec(std!, std!, spec, out_raw, cli_libs, cli_project, no_warn, deny_warn, bases, false);
     if mode == "pure" {
       if row.raw_store == "" {
         if row.diag_done {
@@ -880,7 +885,7 @@ fn main() {
         cur_dir = d;
       }
       raw_out = "{out_dir}/s_{sp#index}.raw.store";
-      rows += [elaborate_one_spec(base!, std!, sp, raw_out, cli_libs, cli_project, no_warn, deny_warn, bases)];
+      rows += [elaborate_one_spec(base!, std!, sp, raw_out, cli_libs, cli_project, no_warn, deny_warn, bases, true)];
     }
     if !lil_stage_wire::write_manifest(manifest_out, rows) {
       eprintln("stopped: cannot write manifest {manifest_out}");

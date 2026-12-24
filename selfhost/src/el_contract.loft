@@ -22,6 +22,7 @@ use el_ir;
 use el_ex_base;
 use el_buffer_exits;
 use param_walk;
+use el_ex_text_return;
 
 // One `[contract]` line per function from definition `from` on.
 pub fn report(e: el::El, from: integer) -> text {
@@ -54,7 +55,7 @@ pub fn report(e: el::El, from: integer) -> text {
 // `Parser::callee_forwards_foreign_store`: the body's tail is a call that answers a heap value
 // (a record, a vector, a struct enum — the declared type itself, no `?`) and is handed no hidden
 // heap buffer: the store it answers is the callee's, not one this function fills.  (Not the
-// port's `el_expressions::forwards_foreign_store`, which follows a tail chain to a native.)
+// port's `el_ex_text_return::forwards_foreign_store`, which follows a tail chain to a native.)
 fn callee_forwards_foreign_store(e: el::El, d: ir::Definition) -> boolean {
   code = d.code[0] ?? ir::NdNull;
   if code is NdNull {

@@ -154,7 +154,7 @@ fn arm_block(arm: ir::Node) -> ir::Node {
   }
 }
 
-fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
+pub fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   cur = dest;
   #ends "cur steps into the first argument of a field or element read each round; the IR is a finite tree"
   while true {
@@ -183,7 +183,7 @@ fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
 
 // `_elm_N` of a record type that owns a droppable
 // (`Data::owns_droppable`): the collection's cascade releases it.
-fn appends_to_element(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
+pub fn appends_to_element(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(dest) {
     NdVar { n: dv } => {
       if !scope_fn::fn_label(f, dv).starts_with("_elm_") {

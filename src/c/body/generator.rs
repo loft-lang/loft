@@ -410,68 +410,9 @@ impl FnWriter<'_> {
         }
     }
 
-    /// The static type of `v` where a handle is held: a variable, a field of a record (an
-    /// `OpGetDbRef` at a field's position) or an element of a vector (`OpGetVector`, whose
-    /// type is the element's) — `(G-Hold)`: a handle is a value in any of them.
+    /// [`crate::coroutine_layout::held_type`] of a place in this function.
     fn held_type(&self, v: &Value) -> Option<Type> {
-        let data = self.cx.data;
-        let peel = |t: Type| match t {
-            Type::RefVar(inner) | Type::Optional(inner) => *inner,
-            t => t,
-        };
-        match v.unspan() {
-            Value::Var(x) => Some(peel(self.vars.tp(*x).clone())),
-            Value::TupleGet(x, i) => match self.vars.tp(*x).base() {
-                Type::Tuple(elems) => elems.get(*i as usize).cloned(),
-                _ => None,
-            },
-            Value::Call(d, args) => match (data.def(*d).name(), &args[..]) {
-                ("OpGetVector", [vec, ..]) => match self.held_type(vec)?.base() {
-                    Type::Vector(elem, _) => Some((**elem).clone()),
-                    _ => None,
-                },
-                // A keyed lookup: the collection's record.
-                ("OpGetRecord", [coll, ..]) => match self.held_type(coll)?.base() {
-                    Type::Hash(r, ..)
-                    | Type::Sorted(r, ..)
-                    | Type::Index(r, ..)
-                    | Type::Radix(r, ..)
-                    | Type::Trie(r, ..) => Some(Type::Reference(*r, crate::data::Deps::default())),
-                    _ => None,
-                },
-                ("OpGetDbRef" | "OpGetField", [rec, pos, ..]) => {
-                    let Value::Int(pos) = pos.unspan() else {
-                        return None;
-                    };
-                    let tp = self.held_type(rec)?;
-                    match tp.base() {
-                        Type::Reference(r, _) => {
-                            let def = data.def(*r);
-                            let known = def.known_type();
-                            def.attributes()
-                                .iter()
-                                .find(|a| {
-                                    i32::from(self.cx.stores.position(known, &a.name)) == *pos
-                                })
-                                .map(|a| peel(a.typedef.clone()))
-                        }
-                        // A stored tuple: the member at that offset of its `__tuple<…>` record.
-                        Type::Tuple(elems) => {
-                            let at =
-                                crate::data::stored_tuple_offsets(data, self.cx.stores, elems)?;
-                            at.iter()
-                                .position(|o| i32::from(*o) == *pos)
-                                .map(|i| elems[i].clone())
-                        }
-                        // An element that is no record is the value at its start.
-                        _ if *pos == 0 => Some(tp),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-            _ => None,
-        }
+        crate::coroutine_layout::held_type(self.cx.data, self.vars, self.cx.stores, v)
     }
 
     /// `@FR-R-GenFrame` — what a `yield` writes to the frame: the locals whose field a later

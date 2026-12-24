@@ -99,7 +99,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C210](DESIGN_DECISIONS_VALUES.md#c210--an-absent-subject-matches-null-and-_-only-for-every-kind-of-subject) — An absent subject matches `null` and `_` only, for every kind of subject
 
 - [C62](DESIGN_DECISIONS_SYNTAX.md#c62--no-type-annotations-in-x-shorthand-lambdas) — No type annotations in `|x|` shorthand lambdas
-- [C63](DESIGN_DECISIONS_SYNTAX.md#c63--no-nested-fn-definitions-inside-fn-bodies) — No nested `fn` definitions inside fn bodies
+- [C63](DESIGN_DECISIONS_SYNTAX.md#c63--a-nested-fn-is-a-named-lambda-that-may-call-itself) — A nested `fn` is a named lambda that may call itself
 - [C76](DESIGN_DECISIONS_SYNTAX.md#c76--selective-imports-group-with--not-rust-style--flat-comma-list-dropped) — Selective imports group with `()`, not Rust-style `{}`; flat comma list dropped
 - [C81](DESIGN_DECISIONS_SYNTAX.md#c81---stays-one-token-disambiguated-by-position-bitwise-and-vs-reference) — `&` stays one token, disambiguated by position (bitwise-and vs reference)
 - [C82](DESIGN_DECISIONS_SYNTAX.md#c82--lofts-surface-is-deliberately-not-context-free) — loft's surface is deliberately not context-free

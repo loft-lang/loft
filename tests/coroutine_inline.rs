@@ -173,4 +173,6 @@ const VERDICTS: &[&str] = &[
     "n_f_same_names n_twice inlined",
     "n_first_big i_15integer#integer_t_8iterator_map inlined",
     "n_k_left_over_two_yields i_15integer#integer_t_8iterator_map kept: a cursor argument stays a cursor, and the loop can be left early or the cursor is shared",
+    "n_k_resumed n_up kept: the generator is named beyond its one loop",
+    "n_k_stepped_by_hand n_up kept: the generator is named beyond its one loop",
 ];

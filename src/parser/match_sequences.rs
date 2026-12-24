@@ -5,9 +5,10 @@
 //! the scalar condition chains a pattern lowers to.
 //! A part of the match subject split out of `control.rs`; the others are listed there (`@F29`, `@F99`).
 
-use super::control::{
+use super::control::mark_forward_call;
+use super::match_arms::{
     PatternArm, SliceGroupKind, SliceShape, SliceSubject, SubruleGroup, chain_pattern_arms,
-    guarded_arm, mark_forward_call, match_subject_borrows_off, slice_arms_cover_every_length,
+    guarded_arm, match_subject_borrows_off, slice_arms_cover_every_length,
 };
 use super::{Level, Parser, Type, Value, diagnostic_format, v_block, v_if, v_set};
 use crate::data::Deps;

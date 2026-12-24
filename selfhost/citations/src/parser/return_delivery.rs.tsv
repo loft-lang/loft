@@ -1,0 +1,13 @@
+uncarried	0
+port	selfhost/src/el_ex_assign.loft
+port	selfhost/src/el_ex_assign_link.loft
+port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_copy.loft
+port	selfhost/src/el_ex_deliver.loft
+port	selfhost/src/el_ex_deliver_exit.loft
+port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_ex_tail_view.loft
+port	selfhost/src/el_retpromo.loft
+port	selfhost/src/el_tret.loft
+port	selfhost/src/scope_place_result.loft
+registered	@C182	a call through a function value steps a link-slot return to its record in el_ex_link.loft's wrap_place_call_ref, which cites it	selfhost/src/el_ex_link.loft

@@ -430,9 +430,6 @@ pub struct Parser {
     /// answered `Expect token {` where the useful message is `Unknown variable 'b'`.
     /// Saved and restored around the head, like `in_loop`.
     in_control_head: bool,
-    /// The loop whose SOURCE is being parsed (`for x in <source>`), or `u16::MAX`: the source
-    /// is evaluated once, before the loop's first turn (`@FR-I-For`).
-    for_source_loop: u16,
     /// Cognitive complexity per definition — `context` → score, accumulated AS THE SOURCE IS
     /// PARSED.
     ///
@@ -700,7 +697,7 @@ pub struct Parser {
     /// so it answers null: the `(N-Store)` report there names the subject's cure (a `null` arm,
     /// or `!` after the subject), not a branch's (`Parser::null_cure`).
     pub(crate) absent_subject_matches: Vec<crate::lexer::Position>,
-    pub(crate) guard_checks: Vec<control::GuardCheck>,
+    pub(crate) guard_checks: Vec<match_arms::GuardCheck>,
     /// loft#2492 — every call argument pass 2 parsed that may carry a closure record, to be
     /// judged once every body is final (`check_closure_keeps`).
     pub(crate) closure_arguments: Vec<closure_flow::ClosureArgument>,
@@ -754,6 +751,10 @@ pub struct Parser {
     /// value (`bound` true), each with the function context the assignment is parsed in, so a
     /// use inside a lambda built there is told apart from one in the statement itself.
     pub(crate) lambda_self_targets: Vec<(String, u32, bool)>,
+    /// `@FR-L-FnNested` — the name of each `fn` written inside a body, by where its parameter
+    /// list opens: the lambda it is reads its own name there.  With it, whether the name was
+    /// refused as already taken, so it binds nothing.
+    pub(crate) nested_fns: std::collections::HashMap<(String, u32, u32), (String, bool)>,
     /// Where each variable is first bound: pass 1 records `(function, variable)` → the
     /// position of the statement whose left-hand side CREATED the variable, and both passes
     /// read it back to tell a first binding from a rebinding.
@@ -1231,6 +1232,10 @@ pub struct Parser {
     pub(crate) work_buffer_pool: Option<std::collections::HashMap<(u32, String, usize), u16>>,
     /// The pool between patching rounds, while `work_buffer_pool` is closed.
     pub(crate) work_buffer_pool_kept: std::collections::HashMap<(u32, String, usize), u16>,
+    /// Phase B's group of each definition that is on a cycle of calls, `u32::MAX` for one that
+    /// is not: a call of a callee in the caller's own group takes its work buffers from a pool
+    /// of their own (`pooled_work_buffer`, `@FR-R-WorkBuffer`).
+    pub(crate) work_buffer_group: Vec<u32>,
     /// @PLN167 C3 — some call handed a text field or element to a `&text` parameter, so
     /// `after_pass2` owes the store instances (`store_text.rs`).
     store_text_args: bool,
@@ -2544,6 +2549,8 @@ mod closures;
 pub(crate) use closures::FN_FIELD_REPLACE;
 pub(crate) use closures::{ParamWalk, callee_param_whole_writes};
 mod binder_assign;
+mod block_result;
+mod call_forms;
 mod compare;
 mod compound_place;
 mod condition_facts;
@@ -2551,14 +2558,17 @@ mod contract;
 mod convert;
 pub(super) mod exposed_write;
 mod forward_links;
+mod generic_return;
 mod generic_writes;
 mod generics;
 mod head_cells;
 mod header_sweep;
 mod hints;
+mod if_expr;
 mod imports;
 pub(crate) mod length_locals;
 mod list_unlink;
+mod match_arms;
 mod match_captures;
 mod match_expr;
 mod match_fields;
@@ -2571,10 +2581,15 @@ mod nullable_slots;
 mod packages;
 mod parallel;
 mod passes;
+mod place_return;
 mod place_values;
 mod places;
 mod qualifier_reach;
 mod read_values;
+mod return_collapse;
+mod return_copy;
+mod return_delivery;
+mod return_promotion;
 mod rows;
 mod sandbox;
 mod ship_assertions;
@@ -2583,7 +2598,10 @@ mod store_check;
 pub(super) mod store_else;
 pub(super) mod store_text;
 mod suggest;
+mod text_return;
+mod tuple_return;
 mod type_intrinsics;
+mod vector_return;
 pub(super) mod vectors;
 mod visibility;
 mod vp_census;
@@ -2720,7 +2738,6 @@ impl Parser {
             lexer: Lexer::default(),
             in_loop: false,
             in_control_head: false,
-            for_source_loop: u16::MAX,
             complexity: HashMap::new(),
             cc_deepest: HashMap::new(),
             fn_name_at: HashMap::new(),
@@ -2790,6 +2807,7 @@ impl Parser {
             amp_present: None,
             first_bind_targets: Vec::new(),
             lambda_self_targets: Vec::new(),
+            nested_fns: std::collections::HashMap::new(),
             first_bind_at: HashMap::new(),
             earlier_views: HashMap::new(),
             update_literals: HashSet::new(),
@@ -2843,6 +2861,7 @@ impl Parser {
             filling_work_buffers: false,
             work_buffer_pool: None,
             work_buffer_pool_kept: std::collections::HashMap::new(),
+            work_buffer_group: Vec::new(),
             store_text_args: false,
             par_worker_defs: std::collections::HashSet::new(),
             par_deferred: Vec::new(),
@@ -3219,6 +3238,10 @@ impl Parser {
     /// substitution cannot mint the unboxing temp (it has no frame), so it stamps the read and
     /// the monomorph lowers it through `unbox_tuple_from_dbref`.
     pub(crate) const TV_TUPLE_READ: &'static str = "tvtupleread";
+    /// The empty block a template's generator step carries as its last operand, typed as the
+    /// item it gives: substitution rewrites that type with every other, and the instance reads
+    /// its step's size and channel off it (`retarget_parametric_steps`).
+    pub(crate) const TV_STEP_ITEM: &'static str = "tvstepitem";
     /// A struct field of tuple type read while a `&` link parses: `[Drop(OpGetField(record,
     /// pos, kt)), Tuple(member reads)]`, the address a link to the field names (loft#1883).
     pub(crate) const TUPLE_FIELD_PLACE: &'static str = "tuple_field_place";

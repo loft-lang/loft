@@ -1,7 +1,7 @@
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -2729,11 +2729,6 @@ impl Parser {
+diff --git a/src/parser/block_result.rs b/src/parser/block_result.rs
+--- a/src/parser/block_result.rs
++++ b/src/parser/block_result.rs
+@@ -342,11 +342,6 @@ impl Parser {
              {
                  unboxed_tail = tt;
                  &unboxed_tail
@@ -13,7 +13,10 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
              } else {
                  t
              };
-@@ -14310,8 +14305,7 @@ impl Parser {
+diff --git a/src/parser/return_promotion.rs b/src/parser/return_promotion.rs
+--- a/src/parser/return_promotion.rs
++++ b/src/parser/return_promotion.rs
+@@ -1910,8 +1910,7 @@ impl Parser {
              {
                  tt
              } else {
@@ -26,7 +29,7 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
 diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
 --- a/src/parser/vectors.rs
 +++ b/src/parser/vectors.rs
-@@ -8639,16 +8639,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+@@ -10027,16 +10027,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                      && !self.vars.work_texts().contains(&d)
                      && !self.vars.is_argument(d)
              });

@@ -2574,13 +2574,23 @@ impl Run<'_> {
     }
 
     /// A return: it hands out the value it returns, which must not be freed (the value
-    /// register holds it, whatever the expression).
-    pub(super) fn shapes_return(&mut self, st: &mut State) {
+    /// register holds it, whatever the expression).  `named`: the local it is, where the return is
+    /// of a plain one, whose store at the return is then known too (`Shapes::vetoes`).
+    pub(super) fn shapes_return(&mut self, st: &mut State, named: Option<u16>) {
         if !st.shapes.active() {
             return;
         }
+        // What the answer reaches is judged here, target by target: evidence under no name, for the
+        // records' finding about a capture that leaves (`Run::leaving_captures`).
+        let subject = self.shape.subject.replace(String::new());
         self.shapes_map(st, |run, g| {
             let t = g.get(RESULT);
+            run.event(&g, t);
+            if let Some(x) = named {
+                let under = run.shape.subject.replace(run.var_name(x));
+                run.event(&g, t);
+                run.shape.subject = under;
+            }
             run.shape_use(&g, t, "the return");
             run.shape_buffer_left(&g, t);
             if facts_on()
@@ -2599,13 +2609,19 @@ impl Run<'_> {
                 };
                 // A closure record's captures only: a stored reference in a field owns nothing.
                 let site = g.nodes[n as usize].site;
-                if !seen.insert(n)
-                    || site == u32::MAX
-                    || run.cascade_frees(SKey { site, older: false }).is_none()
-                {
+                if !seen.insert(n) {
+                    continue;
+                }
+                if site == u32::MAX || run.cascade_frees(SKey { site, older: false }).is_none() {
+                    // Not looked into: an answer that hosts a record, or a capture that holds
+                    // more, is no evidence about what it reaches.
+                    if next == t || !g.nodes[n as usize].slots.is_empty() {
+                        run.event(&g, Tgt::Unknown);
+                    }
                     continue;
                 }
                 for s in g.nodes[n as usize].slots.values() {
+                    run.event(&g, *s);
                     if g.freed(*s) {
                         run.shape_use(&g, *s, "the return hands out a record whose capture");
                     } else {
@@ -2615,6 +2631,7 @@ impl Run<'_> {
             }
             vec![g]
         });
+        self.shape.subject = subject;
     }
 
     /// An exit (a return, the function's end): every store of this frame still live that the
@@ -3179,7 +3196,7 @@ impl Run<'_> {
                 _ => format!("({} ? {} : {})", r(c), r(t), r(e)),
             },
             Value::Call(d, a) => {
-                let arg = |i: usize| a.get(i).map_or_else(String::new, &r);
+                let arg = |i: usize| a.get(i).map_or_else(String::new, r);
                 match self.op_name(*d) {
                     "OpDistinctStore" => format!("{} is not {}", arg(0), arg(1)),
                     "OpRefIsNull" => format!("{} is null", arg(0)),

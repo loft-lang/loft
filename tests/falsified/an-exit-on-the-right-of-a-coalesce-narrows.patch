@@ -1,9 +1,8 @@
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index f487b23892..1c2096f6ff 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -438,7 +438,7 @@ pub(super) fn is_block_divergent(ops: &[Value]) -> bool {
- /// as never returning (`operators.rs`, `(C-Never)`, `@FR-F-Exit`)?  One list for both readers,
+@@ -100,7 +100,7 @@ pub(super) fn is_block_divergent(ops: &[Value]) -> bool {
+ /// as never returning (`operators.rs`, `(C-Never)`, `@FR-F-Exit`, @C208)?  One list for both readers,
  /// so a guard and a coalesce cannot disagree about which calls end the program.
  pub(crate) fn is_halt_call(data: &crate::data::Data, v: &Value) -> bool {
 -    matches!(v.unspan(), Value::Call(d, _) if matches!(data.def(*d).name(), "n_exit" | "n_panic"))

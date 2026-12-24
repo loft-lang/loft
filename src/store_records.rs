@@ -2033,16 +2033,24 @@ fn run_fn<'a>(
             }
         }
     });
-    if !handed.is_empty() {
-        body.walk(&mut |n| {
-            if let Value::Set(x, val) = n
-                && handed.contains(x)
-                && let call @ Value::Call(..) = val.unspan()
+    // And every call whose closure is the caller's, bound, called through or handed
+    // on: the assignment that displaces it, or the frame, releases it
+    // (`scopes::displaced_closure`).  `LOFT_RECORDS_NO_DISPLACED_FN=1` follows none of them.
+    let follow_own = !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DISPLACED_FN").is_some());
+    body.walk(&mut |n| {
+        let own = match n {
+            Value::Set(x, val) if handed.contains(x) => val.unspan(),
+            Value::Call(..)
+                if follow_own && crate::scopes::answers_own_closure(n, &def.variables, data) =>
             {
-                run.fn_fresh_calls.insert(std::ptr::from_ref(call) as usize);
+                n
             }
-        });
-    }
+            _ => return,
+        };
+        if let Value::Call(..) = own {
+            run.fn_fresh_calls.insert(std::ptr::from_ref(own) as usize);
+        }
+    });
     // One pass in emission order: which assignments are first, each reassignment's lowering,
     // and the frees the code generator follows with a reset to null.
     let mut seen: BTreeSet<u16> = run.params.iter().copied().collect();

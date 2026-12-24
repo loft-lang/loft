@@ -1,7 +1,7 @@
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -12296,22 +12296,20 @@ impl Parser {
+diff --git a/src/parser/vector_return.rs b/src/parser/vector_return.rs
+--- a/src/parser/vector_return.rs
++++ b/src/parser/vector_return.rs
+@@ -644,22 +644,20 @@ impl Parser {
                          return false;
                      }
                      return match args.first().map(Value::unspan) {
@@ -32,7 +32,7 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
                          None => false,
                      };
                  }
-@@ -12446,48 +12444,15 @@ impl Parser {
+@@ -794,48 +792,15 @@ impl Parser {
          // explicit `return <borrow>` path in `parse_return`, which appends inline
          // and frees nothing.
          let orig = std::mem::replace(last, Value::Null);

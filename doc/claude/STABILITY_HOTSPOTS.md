@@ -55,7 +55,7 @@ H4 (backend unification)  continuous discipline now; structural fix is 1.1+ scal
 
 **The violated invariant**: *a function's signature should be a pure
 function of its declaration.*  Today `ref_return`
-(`src/parser/control.rs`) GROWS a fn's attribute list during parsing,
+(`src/parser/return_promotion.rs`) GROWS a fn's attribute list during parsing,
 based on NRVO analysis of its body — which depends on its callees'
 (also growing) signatures.  That is a call-graph fixpoint being
 approximated by "two passes + cross-pass name stability + a retro-patch".

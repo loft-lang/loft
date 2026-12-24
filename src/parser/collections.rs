@@ -739,27 +739,8 @@ impl Parser {
             *code = setup;
             let op = self.data.def_nr("OpCoroutineNext");
             let yield_tp = (**inner).clone();
-            // Native yield-channel dispatch via packed
-            // `value_size` (low byte = byte size, high byte = channel
-            // tag).  Tag 0 = legacy per-type channel (next_i64 /
-            // next_text / next_dbref dispatched by byte size).  Tag 1 =
-            // unified `next_into` with tuple-of-(integer|float) rebuild.
-            // Tag 2 = unified `next_into` with fn-ref rebuild
-            // (`(u32, DbRef)` from `[i64; 2]`).  Interp masks the high
-            // byte off in `fill.rs::coroutine_next` and `state/codegen.rs`'s
-            // `OpCoroutineNext` arm; only native inspects it.  See
-            // `plans/16-coroutine-validation/01-unified-channel.md`.
-            // A tuple whose every element classifies into a
-            // transport slot rides channel 1 (the layout-driven flatten-walk);
-            // the per-slot kind codes ride as extra args so the native consumer
-            // reconstructs the tuple.  `tuple_kinds` is the SAME decision the
-            // producer's `is_tuple_into` makes, so the two ends agree.
-            // #401 — one shared home for the channel decision (float/single/enum
-            // need their own tags), and it is the home a monomorph
-            // re-asks: see `coroutine_layout::next_operands`.
-            let (value_size, kinds) = crate::coroutine_layout::next_operands(&yield_tp);
-            let mut call_args = vec![Value::Var(gen_var), Value::Int(value_size)];
-            call_args.extend(kinds.into_iter().map(Value::Int));
+            let mut call_args = vec![Value::Var(gen_var)];
+            call_args.extend(self.step_operands(&yield_tp));
             return Value::Call(op, call_args);
         }
         if is_type == should {
@@ -3008,10 +2989,8 @@ impl Parser {
             return Err("looks one item ahead, and a tuple has no null to show the end");
         }
         let item = (**item).clone();
-        let byte_size = i32::from(crate::variables::size(&item, &Context::Argument));
-        let value_size = (crate::coroutine_layout::channel_tag(&item) << 8) | byte_size;
         // A record looked at is a view of the one the cursor keeps (`peek`'s own rule).
-        let seen_tp = if matches!(item.base(), Type::Reference(..) | Type::Enum(_, true, _)) {
+        let seen_tp = if crate::coroutine_layout::yield_handed_over(&item) {
             item.depending(c)
         } else {
             item.clone()
@@ -3027,10 +3006,9 @@ impl Parser {
             self.change_var_type(seen, &seen_tp);
         }
         self.vars.defined(seen);
-        let look = Value::Call(
-            self.data.def_nr("OpCursorPeek"),
-            vec![Value::Var(c), Value::Int(value_size)],
-        );
+        let mut look = vec![Value::Var(c)];
+        look.extend(self.step_operands(&item));
+        let look = Value::Call(self.data.def_nr("OpCursorPeek"), look);
         let absent = self.item_absent(seen, &item);
         Ok(crate::data::v_block(
             vec![v_set(seen, look), absent],
@@ -4982,15 +4960,13 @@ use #count instead"
         let var_tp = self.struct_value_loop_type(in_type, &expr, var_tp);
         // For text loops: {id}#next drives the loop; {id}#index is saved per-iteration.
         let (iter_var, pre_var) = if walks_text(in_type) {
-            let pos_var =
-                self.create_var(VarName::written(&format!("{id}#next")), &self.count_type());
+            let pos_var = self.create_loop_counter(id, "next");
             self.vars.defined(pos_var);
-            let index_var =
-                self.create_var(VarName::written(&format!("{id}#index")), &self.count_type());
+            let index_var = self.create_loop_counter(id, "index");
             self.vars.defined(index_var);
             (pos_var, Some(index_var))
         } else {
-            let iv = self.create_var(VarName::written(&format!("{id}#index")), &self.count_type());
+            let iv = self.create_loop_counter(id, "index");
             self.vars.defined(iv);
             (iv, None)
         };
@@ -5152,7 +5128,7 @@ use #count instead"
         let ivar = if id == "_" {
             self.create_unique("index", &self.count_type())
         } else {
-            self.create_var(VarName::written(&format!("{id}#index")), &self.count_type())
+            self.create_loop_counter(id, "index")
         };
         self.vars.defined(ivar);
         prelude.push(v_set(ivar, Value::Int(-1)));
@@ -5727,9 +5703,7 @@ use #count instead"
             self.last_range_till = None;
             self.last_range_open = None;
             let in_from = *self.lexer.peek_pos();
-            let outer_source = std::mem::replace(&mut self.for_source_loop, loop_nr);
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
-            self.for_source_loop = outer_source;
             let in_spelling = self.lexer.text_between(&in_from, self.lexer.peek_pos());
             // `@FR-I-Break` — the loop over a VARIABLE records it as its cursor here, on
             // both passes and for every source kind, so `c#break` in the body names this loop.

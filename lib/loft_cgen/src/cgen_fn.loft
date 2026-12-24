@@ -2865,7 +2865,9 @@ fn is_free(b: ir::Bundle, v: ir::Node) -> boolean {
 // by its declared result too; anything else is taken as a value.
 fn yields_nothing(b: ir::Bundle, v: ir::Node) -> boolean {
   match loop_shape::unspan(v) {
-    NdCall { def_nr, args: _ } => def_nr >= 0 && def_nr < len(b.data.definitions) && (b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyVoid,
+    // A generator's step and look are declared with no result, since what they answer is the
+    // item's type: both are values.
+    NdCall { def_nr, args: _ } => def_nr >= 0 && def_nr < len(b.data.definitions) && (b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyVoid && b.data.definitions[def_nr]!.name != "OpCoroutineNext" && b.data.definitions[def_nr]!.name != "OpCursorPeek",
     NdIf { cond: _, t, f } => loop_shape::unspan(f) is NdNull && (yields_nothing(b, t) || loop_shape::unspan(t) is NdSet),
     NdInsert { items } => {
       for i in items {
@@ -2880,8 +2882,15 @@ fn yields_nothing(b: ir::Bundle, v: ir::Node) -> boolean {
       }
       true
     },
+    NdBlock => is_takeover(v),
     _ => false,
   }
+}
+
+// Is `v` the block that settles who releases what a returned closure captured
+// (`scope_capture_takeover`)?
+fn is_takeover(v: ir::Node) -> boolean {
+  match loop_shape::unspan(v) { NdBlock { block } => block[0]!.name == "capture takeover", _ => false }
 }
 
 // `target = null` for a value of `shape` (`null_into`).
@@ -3108,6 +3117,8 @@ fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind
     value = match loop_shape::unspan(o) {
       NdLine { n: _ } => false,
       NdSet { var: _, inner: _ } => false,
+      // The place of a release the take-over after it decides.
+      NdNull => o#index + 1 >= len(ops) || !is_takeover(ops[o#index + 1]!),
       _ => !is_free(x.b, o) && !yields_nothing(x.b, o),
     };
     if value {
@@ -3448,6 +3459,8 @@ fn stmt(x: Cx, w: W, v: ir::Node, ind: integer) {
   if len(w.nk_skip) > 0 && loop_shape::unspan(v) == w.nk_skip[0] {
     return;
   }
+  // `@FR-R-GenStep`: count the statement and note whether it opens a `for` over a cursor.
+  cgen_gen::note_stmt(x, w, v);
   // Written as a statement of a list (`stmts_upto`), not as a part of another statement.
   listed = w.list_stmt;
   w.list_stmt = false;
@@ -4494,6 +4507,14 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     group_members: [],
     gen_elem: gen_elem,
     yields: 0,
+    scratch: [],
+    step_pairs: [],
+    step_found: false,
+    step_first: -1,
+    step_second: -1,
+    stmt_seq: 0,
+    step_at: -1,
+    step_at_seq: -1,
     filed: -1,
     filed_next: -1,
     filed_path: "",
@@ -4751,7 +4772,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   }
   if gen_elem != "" {
     stmt(x, w, code, 1);
-    return cgen_gen::write_gen(x, w, cgen_names::twin_name(x.b, x.dups, twin), cx_params(params));
+    return cgen_gen::write_gen(x, w, code, cgen_names::twin_name(x.b, x.dups, twin), cx_params(params));
   }
   if cold_on {
     planned = cgen_cold::cold_plan(x, w);

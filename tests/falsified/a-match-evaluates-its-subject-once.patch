@@ -1,8 +1,8 @@
 diff --git a/src/parser/control.rs b/src/parser/control.rs
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -801,6 +801,7 @@ pub(super) fn match_arm_types_unify(a: &Type, b: &Type) -> bool {
-     strip(a).is_same(&strip(b))
+@@ -262,6 +262,7 @@ pub(crate) fn definitely_returns(val: &Value) -> bool {
+     }
  }
  
 +#[allow(dead_code)]
@@ -12,7 +12,7 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
 diff --git a/src/parser/match_expr.rs b/src/parser/match_expr.rs
 --- a/src/parser/match_expr.rs
 +++ b/src/parser/match_expr.rs
-@@ -364,15 +364,8 @@ impl Parser {
+@@ -426,15 +426,8 @@ impl Parser {
              }
          };
  

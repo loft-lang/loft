@@ -21,6 +21,7 @@ use ir_zero_count;
 use ir_exp_pow;
 use ir_ctor_literal;
 use ir_stream;
+use ir_gen_inline;
 use ir_quiet_log;
 use scope_loop_kernel;
 use ir_forward_walk;
@@ -114,6 +115,7 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
   ir_arg_copy::rewrite_program(b);
   ir_param_value_copy::rewrite_program(b);
   s0 = snap_codes(b, upto); refused += ir_value_record::rewrite_program(b); refresh_live(b, upto, sops, s0, non_node, false, ivs);
+  sg = snap_codes(b, upto); ng = snap_nodes(b, upto); _ = ir_gen_inline::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, sg, ng, true, ivs);
   s1 = snap_codes(b, upto); _ = ir_leaf_inline::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, s1, non_node, false, ivs);
   s2 = snap_codes(b, upto); refused += ir_tail_self::rewrite_program(b); refresh_live(b, upto, sops, s2, non_node, false, ivs);
   _ = ir_buffer_guards::rewrite_program(b);
@@ -166,7 +168,7 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
 pub fn close_program(b: ir::Bundle, observes_entries: boolean = false) -> vector<text> {
   refused: vector<text> = [];
   // Transcribed passes are called here, in `close_program`'s order: sync_capture_ownership,
-  // ledger_sites, arg_copy, value_record, leaf_inline, tail_self, zero_count, exp_pow,
+  // ledger_sites, arg_copy, value_record, gen_inline, leaf_inline, tail_self, zero_count, exp_pow,
   // ctor_literal, stream, quiet_log, forward_walk, same_read, self_replace, in_range, single_use, discharge_into,
   // fill_loop, keyed_entry, elem_first, text_len, loop_buffer, complete_write, loop_record,
   // rebind_buffer, viewer_let_go, witness_null, lift_reuse.
@@ -181,6 +183,10 @@ pub fn close_program(b: ir::Bundle, observes_entries: boolean = false) -> vector
   // `@FR-R-ValueRecord`, `@FR-R-ValueLocal` — a small record that only travels between loft
   // functions is carried as a tuple.
   refused += ir_value_record::rewrite_program(b);
+  // `@FR-R-GenInline` — a generator one `for` makes and walks runs as that loop.  Before the
+  // leaf inliner, so a function the generator was handed by number, and now calls directly, is
+  // inlined with every other scalar leaf.
+  _ = ir_gen_inline::rewrite_program(b, observes_entries: observes_entries);
   // `@FR-R-InlineLeaf` (with `R-MaskRange`, `R-SingleUse`, `R-ScaleFold` inside the inlined
   // bodies) — after the value records, so a leaf it inlines is final.
   _ = ir_leaf_inline::rewrite_program(b, observes_entries: observes_entries);

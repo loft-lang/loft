@@ -1,0 +1,21 @@
+uncarried	0
+port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_dispatch.loft
+port	selfhost/src/el_ex_assign.loft
+port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_substitute.loft
+port	selfhost/src/el_ex_copy.loft
+port	selfhost/src/el_ex_deliver.loft
+port	selfhost/src/el_ex_deliver_exit.loft
+port	selfhost/src/el_ex_return.loft
+port	selfhost/src/el_ex_tuple.loft
+port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_ex_text_return.loft
+port	selfhost/src/el_retpromo.loft
+port	selfhost/src/el_trace.loft
+port	selfhost/src/scope_free_vars.loft
+port	selfhost/src/scope_place_result.loft
+registered	@FR-G-Call	the refusal of a valued return in a generator is ported in el_diag.loft (walk_fn_syn_diags)	selfhost/src/el_diag.loft
+registered	@FR-G-Done	the refusal of a valued return in a generator is ported in el_diag.loft (walk_fn_syn_diags)	selfhost/src/el_diag.loft
+registered	loft#1888	the port owes it: the declared deps of a function whose mid-body `return` hands back one parameter beside a store it made (the buffer alone declared); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

@@ -7,6 +7,7 @@ use syntax::*;
 use el;
 use el_schema;
 use narrow;
+use el_ex_substitute;
 
 // The `Deps` entry that names no variable: a `reference<T>` field's pointer marker, a share
 // marker (`Deps::is_pointer_marker`).
@@ -646,7 +647,7 @@ pub fn nullable_enum_for(e: el::El, sd: integer, at: ir::Position) -> integer {
 pub fn nullable_scalar_elem(e: el::El, t: ir::TypeT) -> text {
   match t {
     TyOptional { inner } => match inner {
-      TyInteger { spec: _ } => if elem_name(e, inner) == "integer" { "integer" } else { "" },
+      TyInteger { spec } => if elem_name(e, inner) == "integer" && spec.forced_size == 0 { "integer" } else { "" },
       TyFloat => "float",
       TySingle => "single",
       TyBoolean => "boolean",
@@ -865,7 +866,15 @@ pub fn key_bearing_def(e: el::El, c: integer) -> integer {
 #long "inherited"
 fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
   match e.p.nodes[n] {
-    STy { at, name: ty_name, member, args, elem_null, keys, deps, limit, inline_size, not_null, assoc, nullable, keyed } => {
+    STy { at, name: ty_name, member: raw_member, args, elem_null, keys, deps, limit, inline_size, not_null, assoc, nullable, keyed } => {
+      csep = -1;
+      for ci in 0..len(raw_member) - 1 {
+        if csep < 0 && raw_member[ci..ci + 2] == "::" {
+          csep = ci;
+        }
+      }
+      member = if csep >= 0 { raw_member[0..csep] } else { raw_member };
+      variant = if csep >= 0 { raw_member[csep + 2..len(raw_member)] } else { "" };
       if inline_size != null && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_TYPE) {
         sz_tok = match e.p.nodes[inline_size!] { SInt { at: sat } => sat, _ => at };
         sz_pos = el::pos_at(e, sz_tok);
@@ -1106,7 +1115,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         field = ctx == el::DT_STRUCT || ctx == el::DT_ENUM_VALUE || ctx == el::DT_TYPE_TEMPLATE;
         r = ir::TyReference { n: rd, dep: if field { [MARKER] } else { [] } };
         // (A reference to a struct enum links the enum's records: a vector of them is held by
-        // id and read through `OpVectorRef`, `el_ex_base::linked_record`.)
+        // id and read through `OpVectorRef`, `el_ex_substitute::linked_record`.)
         return if nullable { ir::TyOptional { inner: r } } else { r };
       }
       // `parse_type_inner`'s `integer` arm: `limit(lo, hi)` names the range, and `not null`
@@ -1186,8 +1195,24 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               }
             }
             if inst >= 0 && len(keys) == 0 && assoc == "" {
+              if variant != "" {
+                vd = el::variant_of(e, inst, variant);
+                if vd < 0 {
+                  if !e.first_pass {
+                    tnm_v = el::def(e, tpl).name;
+                    el::diag_error(e, at, "`{tnm_v}` has no variant `{variant}`");
+                  }
+                  return ir::TyNever;
+                }
+                vt = ir::TyReference { n: vd, dep: [] };
+                return if nullable { ir::TyOptional { inner: vt } } else { vt };
+              }
               it = el::def(e, inst).returned[0] ?? ir::TyVoid;
               return if nullable { ir::TyOptional { inner: it } } else { it };
+            }
+            if inst < 0 {
+              u0 = ir::TyUnknown { n: 0 };
+              return if nullable { ir::TyOptional { inner: u0 } } else { u0 };
             }
           }
         } else if e.first_pass && member == "" && (tpl < 0 || el::def(e, tpl).def_type == el::DT_UNKNOWN) {
@@ -1339,8 +1364,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         },
         _ => {}
       }
-      // `T?`: the optional former over the base.
-      if nullable { ir::TyOptional { inner: t } } else { t }
+      // `T?`: the optional former over the base (`@FR-N-Idem`: a nullable alias stays one `?`).
+      if nullable && !(t is TyOptional) { ir::TyOptional { inner: t } } else { t }
     },
     // `parse_type_full`'s tuple arm (P189): the members read as types, and the shape's
     // `__tuple<…>` struct registered once the `)` is read (the lexer then stands at the end of

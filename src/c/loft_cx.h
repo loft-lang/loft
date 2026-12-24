@@ -329,7 +329,11 @@ struct loft_cx {
     loft_vc_field *vc_fields;
     uint32_t *vc_field_at;
     uint32_t vc_words;
-    uint32_t vc_depth;
+    /* How deep the walk is on its stack, the records it entered since its root, and the values
+     * it left for later (`loft_vc_walk`). */
+    uint32_t vc_depth, vc_records;
+    struct loft_vc_deeper_s *vc_deep;
+    uint32_t vc_deep_n, vc_deep_cap;
     /* `(S-Sound)`: the places stored references name, each with the type the reference reads
      * it as (`loft_vc_target_push`), walked after the value that holds them; `vc_th` is the
      * open-addressed set that keeps each place and type once. */

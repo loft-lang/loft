@@ -46,7 +46,6 @@ src/build_phase.rs	host
 src/build_times.rs	host
 src/c/bodies.rs	not ported
 src/c/body/apart_value.rs	not ported
-src/c/body/gen_live.rs	not ported
 src/c/component.rs	host
 src/c/hosted.rs	host
 src/c/tls.rs	host
@@ -65,6 +64,7 @@ src/copy_manifest.rs	host
 src/coroutine_host.rs	host
 src/crash_report.rs	host
 src/ctor_shape.rs	not ported
+src/cursor_plain.rs	not ported
 src/data_ref.rs	runtime
 src/data_store.rs	runtime
 src/database/field_groups.rs	runtime
@@ -160,7 +160,6 @@ src/op_census.rs	host
 src/op_layout.rs	not ported
 src/ops/number_text.rs	runtime
 src/opt/attrs.rs	not ported
-src/gen_inline.rs	not ported
 src/opt/laps.rs	not ported
 src/opt/ledger_sites.rs	not ported
 src/opt/mod.rs	not ported

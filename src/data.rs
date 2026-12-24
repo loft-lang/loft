@@ -576,6 +576,94 @@ impl Value {
     /// `CallRef`, tuple and iterator variable, and the frame deps of every block's result type.
     /// A `Call`'s first field is a definition, not a variable, and is left alone.  The caller
     /// renumbers the variable table's own type deps in tandem.
+    /// The frame variables this IR names, each once, in the order a walk of it meets them —
+    /// the nodes [`Self::renumber_frame_var`] renumbers.  A function's variables in this order are
+    /// numbered by its code alone, whatever order its passes created them in (@PLN253 B7).
+    pub fn frame_vars_in_order(&self, seen: &mut Vec<bool>, out: &mut Vec<u16>) {
+        self.frame_vars_walk(seen, out, false, &[]);
+    }
+
+    /// [`Self::frame_vars_in_order`] passing over a `Set` of a value that names no variable —
+    /// the null inits the scope pass puts at a body's head in variable-number order, which would
+    /// number every variable by that order again: such a variable is met where the body first
+    /// uses it.  A call of one of `frees` (the releases, `scopes::buffers::free_ops`) names no
+    /// use either: the releases stand in an order of their own.
+    pub fn frame_vars_by_use(&self, seen: &mut Vec<bool>, out: &mut Vec<u16>, frees: &[u32]) {
+        self.frame_vars_walk(seen, out, true, frees);
+    }
+
+    fn names_no_var(&self) -> bool {
+        let mut seen = Vec::new();
+        let mut out = Vec::new();
+        self.frame_vars_walk(&mut seen, &mut out, false, &[]);
+        out.is_empty()
+    }
+
+    fn frame_vars_walk(
+        &self,
+        seen: &mut Vec<bool>,
+        out: &mut Vec<u16>,
+        skip_inits: bool,
+        frees: &[u32],
+    ) {
+        let mut note = |v: u16| {
+            let i = v as usize;
+            if i >= seen.len() {
+                seen.resize(i + 1, false);
+            }
+            if !seen[i] {
+                seen[i] = true;
+                out.push(v);
+            }
+        };
+        match self {
+            Value::Var(n) => note(*n),
+            Value::Set(_, inner) if skip_inits && inner.names_no_var() => {}
+            Value::Call(d, _) if frees.contains(d) => {}
+            Value::Set(v, inner) => {
+                note(*v);
+                inner.frame_vars_walk(seen, out, skip_inits, frees);
+            }
+            Value::CallRef(v, xs) => {
+                note(*v);
+                for x in xs {
+                    x.frame_vars_walk(seen, out, skip_inits, frees);
+                }
+            }
+            Value::Call(_, xs) | Value::Insert(xs) | Value::Tuple(xs) | Value::Parallel(xs) => {
+                for x in xs {
+                    x.frame_vars_walk(seen, out, skip_inits, frees);
+                }
+            }
+            Value::Block(bl) | Value::Loop(bl) => {
+                for op in &bl.operators {
+                    op.frame_vars_walk(seen, out, skip_inits, frees);
+                }
+            }
+            Value::If(c, t, e) => {
+                c.frame_vars_walk(seen, out, skip_inits, frees);
+                t.frame_vars_walk(seen, out, skip_inits, frees);
+                e.frame_vars_walk(seen, out, skip_inits, frees);
+            }
+            Value::Return(inner) | Value::Drop(inner) | Value::Yield(inner) => {
+                inner.frame_vars_walk(seen, out, skip_inits, frees);
+            }
+            Value::Span(b) => b.1.frame_vars_walk(seen, out, skip_inits, frees),
+            Value::Iter(v, a, b, c) => {
+                note(*v);
+                a.frame_vars_walk(seen, out, skip_inits, frees);
+                b.frame_vars_walk(seen, out, skip_inits, frees);
+                c.frame_vars_walk(seen, out, skip_inits, frees);
+            }
+            Value::TupleGet(v, _) | Value::FnRef(_, v, _) => note(*v),
+            Value::TuplePut(v, _, inner) => {
+                note(*v);
+                inner.frame_vars_walk(seen, out, skip_inits, frees);
+            }
+            _ => {}
+        }
+    }
+
     pub fn renumber_frame_var(&mut self, from: u16, to: u16) {
         match self {
             Value::Var(n) if *n == from => *n = to,
@@ -12384,6 +12472,19 @@ impl Data {
                 // `parse_function` answer "not a function" with the lexer before `->`, and the
                 // top level reported `Syntax error: unexpected '->'` (loft#2086).
                 return d_nr;
+            } else if self.def(d_nr).source != STD_SOURCE
+                && Self::answered_by_form(fn_name, &arguments[0].typedef)
+            {
+                // A standard method no declaration carries: the parser answers it by its form, so
+                // it left no member to collide with.  Accepted, the program that merely had this
+                // library on its path called this one instead (loft#2972).
+                let tname = self.def(type_nr).name.clone();
+                diagnostic!(
+                    lexer,
+                    Level::Error,
+                    "`{fn_name}` is a stdlib method on `{tname}` — a type's methods are global, so `x.{fn_name}(…)` can't be two things; rename yours, or drop it (the stdlib already provides it)",
+                );
+                return d_nr;
             } else {
                 let a_nr = self.add_attribute(lexer, type_nr, fn_name, Type::Routine(d_nr));
                 self.definitions[type_nr as usize].attributes[a_nr].mutable = false;
@@ -16390,6 +16491,21 @@ impl Data {
             }
         }
         out
+    }
+
+    /// Is `x.name(…)` on this receiver a standard method the parser answers by its form
+    /// (`Parser::field`): `map`, `filter` and `reduce` on a generator or a keyed collection
+    /// (`@FR-I-Map`, `@FR-I-Filter`, `@FR-I-Reduce`), whose stdlib declarations are over
+    /// `vector<T>`, and `len` on an `index`?
+    fn answered_by_form(name: &str, receiver: &Type) -> bool {
+        let keyed = is_keyed(receiver.peel_link().base());
+        match name {
+            "map" | "filter" | "reduce" => {
+                keyed || matches!(receiver.peel_link().base(), Type::Iterator(..))
+            }
+            "len" => matches!(receiver.peel_link().base(), Type::Index(..)),
+            _ => false,
+        }
     }
 
     /// `@FR-F-Reach` — file `into_source` reaches `lib_source` directly: it wrote a `use` of

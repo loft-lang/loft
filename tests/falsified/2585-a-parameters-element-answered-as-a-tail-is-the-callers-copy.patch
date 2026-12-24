@@ -1,7 +1,7 @@
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -12311,7 +12311,7 @@ impl Parser {
+diff --git a/src/parser/vector_return.rs b/src/parser/vector_return.rs
+--- a/src/parser/vector_return.rs
++++ b/src/parser/vector_return.rs
+@@ -659,7 +659,7 @@ impl Parser {
                          // A NULLABLE answer (`-> vector<T>? { v[i] }`) is copied only where the
                          // element is present (`copy_borrow_tail_into_retbuf`'s guarded form):
                          // `(L-Null)` keeps a copy of an absent value absent.

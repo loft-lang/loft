@@ -634,10 +634,10 @@ impl<'a> Lit<'a> {
                 self.alias.get(&x) == Some(&r) && var_of(a.get(1)) == Some(r)
             } else if name == "OpCopyRecord" {
                 self.alias.get(&x) == Some(&r)
-            } else if SCALAR_GETTERS.contains(&name) {
-                self.view.get(&x) == Some(&r) && int_of(a.get(1)).is_some()
             } else {
-                false
+                SCALAR_GETTERS.contains(&name)
+                    && self.view.get(&x) == Some(&r)
+                    && int_of(a.get(1)).is_some()
             };
             if !ok {
                 self.declined.insert(r);

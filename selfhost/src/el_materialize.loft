@@ -17,6 +17,7 @@ use el_trace;
 use el_ex_return;
 use el_ex_copy;
 use el_ex_deliver;
+use el_ex_if;
 use el_expressions;
 
 // `materialize_view_return` per arm of a `vector_match` tail: an arm that answers a variable it
@@ -61,7 +62,7 @@ pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
   // below: 1990's `if i == 99 { S { a: 5 } } else { e }` under `-> S?`.)
   // (A record's the same where an arm yields null; one with no null arm keeps the road below.)
   if_arms = el_ir::unspan(el_ir::last(bl.operators));
-  arms: ir::Node? = if result is TyOptional && (el_convert::struct_enum(el_types::base(result)) || el_expressions::branch_yields_null(e, if_arms) || match if_arms { NdBlock { block: ncb } => ncb[0].name == "ncc", _ => false }) { el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned) } else { null };
+  arms: ir::Node? = if el_expressions::branch_yields_null(e, if_arms) || (result is TyOptional && (el_convert::struct_enum(el_types::base(result)) || match if_arms { NdBlock { block: ncb } => ncb[0].name == "ncc", _ => false })) { el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned) } else { null };
   if arms == null {
     arms = materialize_arm(e, vars, el_ir::unspan(el_ir::last(bl.operators)), rb, kt, owned, any_block: true);
   }
@@ -145,7 +146,9 @@ pub fn arm_hands_back(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
     },
     // (A `??` or `!` holder viewing a parameter hands that parameter back — `["h"]`; a user
     // local viewing one is its own value, copied.)
-    NdVar { n: v } => (vars.vars[v].argument && !hidden_param(e, vars, v)) || ((starts_with(el_vars::label(vars, v), "__ncc_") || starts_with(el_vars::label(vars, v), "_ncr_")) && len([for hd in el_types::deps(el_vars::tp(vars, v)) if hd < len(vars.vars) && vars.vars[hd].argument && !hidden_param(e, vars, hd) { hd }]) > 0),
+    NdVar { n: v } => (vars.vars[v].argument && !hidden_param(e, vars, v)) || ((starts_with(el_vars::label(vars, v), "__ncc_") || starts_with(el_vars::label(vars, v), "_ncr_")) && len([for hd in el_types::deps(el_vars::tp(vars, v)) if hd < len(vars.vars) && vars.vars[hd].argument && !hidden_param(e, vars, hd) && !(el_types::base(el_types::peel_link(el_vars::tp(vars, hd))) is TyIterator) { hd }]) > 0),
+    // (An item a cursor keeps, `peek(g)`, is no parameter's: a view of a generator is copied out,
+    // `@FR-I-Peek`.)
     NdCall { def_nr, args: _ } => {
       nm = el::def(e, def_nr).name;
       if starts_with(nm, "n_") || starts_with(nm, "t_") {
@@ -363,4 +366,114 @@ fn materialize_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, kt:
     _ => {}
   }
   null
+}
+
+// Does the value `n` of a return take a generator's item beside another arm, or show one the
+// cursor keeps: a look (`@FR-I-Peek`), a local that views a generator, or a step (`@FR-G-Own`)
+// where not every arm is a step or `null`?  Such an answer is copied out once it is chosen
+// (`cursor_value_copied`); every other value is delivered as its own kind is.
+pub fn shows_cursor_item(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  leaves = cursor_leaves(e, vars, n);
+  (leaves & LEAF_LOOK) != 0 || ((leaves & LEAF_STEP) != 0 && (leaves & LEAF_OTHER) != 0)
+}
+
+LEAF_LOOK = 1;
+LEAF_STEP = 2;
+LEAF_OTHER = 4;
+
+// What the arms of `n` answer, as a set of `LEAF_…`; a `null` arm is none of them.  (A look and a
+// step answer null once the generator has ended, `@FR-G-Next`: the copy asks before it reads.)
+fn cursor_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => cursor_leaves(e, vars, inner),
+    NdIf { cond: _, t, f } => cursor_leaves(e, vars, t) | cursor_leaves(e, vars, f),
+    NdNull => 0,
+    NdBlock { block } => {
+      if block[0].name == "Object" || len(block[0].operators) == 0 {
+        return LEAF_OTHER;
+      }
+      if block[0].name == "join-arm-owner" && el_ex_base::calls(e, match el_ir::unspan(block[0].operators[0]!) { NdSet { inner } => inner, _ => ir::NdNull }, "OpCoroutineNext") {
+        return LEAF_STEP;
+      }
+      cursor_leaves(e, vars, block[0].operators[-1]!)
+    },
+    NdCall { def_nr } => match el::def(e, def_nr).name {
+      "OpCursorPeek" => LEAF_LOOK,
+      "OpCoroutineNext" => LEAF_STEP,
+      "OpNullRefSentinel" => 0,
+      _ => LEAF_OTHER
+    },
+    // (A `??` or `!` holder: what it was bound from is the cursor's item where it views one.)
+    NdVar { n: v } => if (starts_with(el_vars::label(vars, v), "__ncc_") || starts_with(el_vars::label(vars, v), "_ncr_")) && len([for d in el_types::deps(el_vars::tp(vars, v)) if d >= 0 && d < len(vars.vars) && (el_types::base(el_vars::tp(vars, d)) is TyIterator) { d }]) > 0 { LEAF_LOOK } else { LEAF_OTHER },
+    _ => LEAF_OTHER
+  }
+}
+
+// The value `n` of a record return read ONCE into `__ret_src_N` and copied into the return buffer
+// where it is present, the null sentinel where it is not (`bind_return_source`,
+// `@FR-N-Road`): an owned arm's store stays its work ref's, released at the exit.  Null for a
+// value that takes no cursor's item, or a result that is no record.  The result borrows the
+// buffer, on either pass.
+pub fn cursor_value_copied(e: el::El, vars: el_vars::Vars, n: ir::Node, result: ir::TypeT) -> ir::Node? {
+  td = struct_ref(e, el_types::base(result));
+  // (`__retbuf`, or what an earlier exit renamed it onto.)
+  rb = el_ex_return::return_buffer(e, vars);
+  rba = if rb >= 0 { attr_nr(el::def(e, e.context), el_vars::name_of(vars, rb)) } else { -1 };
+  if td < 0 || rb < 0 || rba < 0 || el::def(e, e.context).def_type == el::DT_GENERIC || !shows_cursor_item(e, vars, n) {
+    return null;
+  }
+  ret = el::def(e, e.context).returned[0] ?? result;
+  if !el_types::deps(ret).contains(rba) {
+    e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, el_types::deps(ret) + [rba])];
+  }
+  if e.first_pass {
+    return n;
+  }
+  src = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } });
+  el_vars::set_defined(vars, src);
+  el_vars::set_skip_free(vars, src, "bind_return_source");
+  copy = el_ex_return::copy_into_buffer(e, vars, ir::NdVar { n: src }, src, rb, result);
+  if copy == null {
+    return null;
+  }
+  owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+  el_ir::v_block([el_ir::v_set(src, steps_homed(e, vars, n, el_types::base(result))), copy!], owned, "return_source")
+}
+
+// Every step among the arms of `n` given a home in this frame, which releases it at the exit
+// (`own_join_arm`); one that has a home keeps it.
+fn steps_homed(e: el::El, vars: el_vars::Vars, n: ir::Node, tp: ir::TypeT) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: steps_homed(e, vars, inner, tp) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: steps_homed(e, vars, t, tp), f: steps_homed(e, vars, f, tp) },
+    NdNull => el::cl(e, "OpNullRefSentinel", []),
+    NdBlock { block } => {
+      bl = block[0];
+      if bl.name != "Object" && bl.name != "join-arm-owner" && len(bl.operators) > 0 {
+        bl.operators[-1] = steps_homed(e, vars, bl.operators[-1]!, tp);
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    NdCall { def_nr } => if el::def(e, def_nr).name == "OpCoroutineNext" { el_ex_if::own_join_arm(e, vars, n, tp) } else { n },
+    _ => n
+  }
+}
+
+// The body `code` with its tail answered by `cursor_value_copied`; null where that takes none.  (A
+// branch with an arm that owns its record is a `return` of its value already.)
+pub fn cursor_tail_copied(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> ir::Node? {
+  bl = match code { NdBlock { block } => block[0], _ => return null };
+  if len(bl.operators) == 0 {
+    return null;
+  }
+  last = el_ir::last(bl.operators);
+  value = match el_ir::unspan(last) { NdReturn { inner } => inner, _ => last };
+  copied = cursor_value_copied(e, vars, value, result);
+  if copied == null {
+    return null;
+  }
+  bl.operators[-1] = if el_ir::unspan(last) is NdReturn { el_ir::respan(last, ir::NdReturn { inner: copied! }) } else { copied! };
+  owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [el_ex_return::return_buffer(e, vars)]);
+  bl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
+  ir::NdBlock { block: [bl] }
 }

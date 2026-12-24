@@ -87,8 +87,8 @@ pub fn cursor_last(e: el::El, vars: el_vars::Vars, c: integer) -> Ex? {
   if e.first_pass {
     return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
-  // (A record looked at is a view of the one the cursor keeps: `peek`'s own rule.)
-  seen_tp = match el_types::base(item) { TyReference { n: _ } => el_types::with_deps(item, [c]), TyEnum { is_ref } => if is_ref { el_types::with_deps(item, [c]) } else { item }, _ => item };
+  // (A record or a vector looked at is a view of the one the cursor keeps: `peek`'s own rule.)
+  seen_tp = if el_ex_loop::handed_over(item) { el_types::with_deps(item, [c]) } else { item };
   // (One temporary per cursor, named by its variable number: two passes give it one type.)
   name = "__peek{c}";
   seen = el_vars::var(vars, name);
@@ -99,7 +99,7 @@ pub fn cursor_last(e: el::El, vars: el_vars::Vars, c: integer) -> Ex? {
   }
   el_vars::set_defined(vars, seen);
   el_vars::in_use(vars, c, true);
-  look = el::cl(e, "OpCursorPeek", [ir::NdVar { n: c }] + el_ex_loop::next_operands(item));
+  look = el::cl(e, "OpCursorPeek", [ir::NdVar { n: c }] + el_ex_loop::step_operands(e, item));
   ex(el_ir::v_block([el_ir::v_set(seen, look), el_ex_walk::item_absent_node(e, seen, item)], ir::TyBoolean, "cursor last"), ir::TyBoolean)
 }
 

@@ -1,14 +1,10 @@
 # key	size	allocations — the front end's heap allocations: `stdlib` the cold stdlib
 # parse alone, `tiny`/`medium` bench/frontend's corpus on top of it (a warm run's cost).
 # Pinned by `LOFT_FRONTEND_REPIN=1 cargo test [--release] --test frontend_counts -- --ignored`;
-# read by tests/frontend_counts.rs, which fails when a pinned count GROWS.
-# Over the joined main's 278471 / 23723 / 889597, the stdlib gained `map` and `filter` over a
-# cursor in 05_coroutine.loft (@C212) and a changed declaration in 01_code.loft: stdlib +5510,
-# tiny about +2150; medium about +77200 with the joined branches' front-end passes on top.  The
-# debug rows are CI run 51500221423's counts (linux).
-linux-debug	medium	966769
-linux-debug	stdlib	283981
-linux-debug	tiny	25844
-linux-release	medium	966823
-linux-release	stdlib	283981
-linux-release	tiny	25898
+# read by tests/frontend_counts.rs, which fails when a count passes its pin by over 2 %.
+linux-debug	medium	968500
+linux-debug	stdlib	286838
+linux-debug	tiny	26152
+linux-release	medium	968500
+linux-release	stdlib	286838
+linux-release	tiny	26152

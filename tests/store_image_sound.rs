@@ -1040,3 +1040,143 @@ fn an_image_under_another_layout_is_walked_before_it_is_converted() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+const LIST_WRITER: &str = r#"struct N { v: integer, next: N? }
+struct W { t: N }
+struct K { v: integer, kids: vector<K> }
+
+fn main() {
+  for n in [3, 20000] {
+    l = N { v: 0, next: null };
+    for i in 1..n { l = N { v: i, next: l }; }
+    w = W { t: l };
+    println("wrote {store_persist_copy(w, "list{n}.store")}");
+  }
+  k = K { v: 0, kids: [] };
+  for i in 1..20000 { k = K { v: i, kids: [k] }; }
+  println("wrote {store_persist_copy(k, "nest.store")}");
+}
+"#;
+
+const LIST_READER: &str = r#"struct N { v: integer, next: N? }
+struct W { t: N }
+struct K { v: integer, kids: vector<K> }
+
+fn main() {
+  p = env_variable("IMG") ?? "";
+  if (env_variable("MODE") ?? "") == "nest" {
+    k = K { v: 0, kids: [] };
+    println("loaded {store_load(k, p)} v {k.v}");
+    return;
+  }
+  w = W { t: N { v: -1, next: null } };
+  if !store_load(w, p) { println("loaded false"); return; }
+  s = 0;
+  n = 0;
+  c: N? = w.t;
+  #ends "the list ends"
+  while c != null { s += c!.v; n += 1; c = c!.next; }
+  println("loaded true len {n} sum {s}");
+}
+"#;
+
+// The same list under a program that added a field to its node and to the nest's: every node is
+// converted, and each new field's default is computed from the node it is in.
+const LIST_UPGRADER: &str = r#"struct N { v: integer, twice: integer = $.v * 2, next: N? }
+struct W { t: N }
+struct K { v: integer, kids: vector<K>, name: text = "k{$.v}" }
+
+fn main() {
+  p = env_variable("IMG") ?? "";
+  if (env_variable("MODE") ?? "") == "nest" {
+    k = K { v: 0, kids: [] };
+    ok = store_load(k, p);
+    d = 0;
+    at: K? = k;
+    #ends "the nest ends"
+    while at != null { if at!.name == "k{at!.v}" { d += 1; } at = if len(at!.kids) > 0 { at!.kids[0] } else { null }; }
+    println("loaded {ok} named {d}");
+    return;
+  }
+  w = W { t: N { v: -1, next: null } };
+  if !store_load(w, p) { println("loaded false"); return; }
+  s = 0;
+  n = 0;
+  c: N? = w.t;
+  #ends "the list ends"
+  while c != null { s += c!.twice; n += 1; c = c!.next; }
+  println("loaded true len {n} sum {s}");
+}
+"#;
+
+/// `@FR-S-Sound`, loft#2973 — a value is as sound as its numbers, however deep it nests: what a
+/// save wrote, a load reads back.  A ring of records that own each other is still refused.
+///
+/// `W`'s root payload is at byte 16: `t` inline, its `v` and then the record of its `next` at
+/// byte 24; a node of its own holds `v` at byte 8 and `next` at byte 16.
+///
+/// Expected, fixed in advance, on both backends: the list of 20000 loads as
+/// `sum 199990000` (0 + … + 19999) and the nest of 20000 vectors with `v 19999`; converted by
+/// a program with a new field each, the list sums `399980000` and every one of the 20000 nest
+/// records has the name made from its own number.  The list of 3 whose last node names the
+/// first one's `next` again is refused as `records that name each other`.
+///
+/// @falsified-at: 4f8ea80fb8 — `--interpret list20000.store` answered `loaded false`
+///   (`nested more than 4096 deep`), as did the nest, on both backends.
+#[test]
+fn a_value_is_loaded_however_deep_it_nests() {
+    let dir = std::env::temp_dir().join(format!("loft_image_deep_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("write.loft"), LIST_WRITER).expect("writer");
+    fa::write(dir.join("read.loft"), LIST_READER).expect("reader");
+    fa::write(dir.join("upgrade.loft"), LIST_UPGRADER).expect("upgrader");
+    let (wrote, err) = loft(&dir, "--interpret", "write.loft", "", "");
+    assert_eq!(wrote, "wrote true\nwrote true\nwrote true", "{err}");
+    let mut ring = fa::read(dir.join("list3.store")).expect("the image");
+    let second = u32_at(&ring, 24);
+    let third = u32_at(&ring, second as usize * 8 + 16) as usize;
+    ring[third * 8 + 16..third * 8 + 20].copy_from_slice(&second.to_le_bytes());
+    fa::write(dir.join("ring.store"), &ring).expect("the ring");
+    let sidecar = fa::read(dir.join("list3.store.dschema")).expect("its sidecar");
+    fa::write(dir.join("ring.store.dschema"), &sidecar).expect("a sidecar");
+    let mut backends = vec!["--interpret"];
+    if loft::platform::c_runtime_posix_host() {
+        backends.push("--native-c");
+    }
+    let cells = [
+        ("read.loft", "list3.store", "", "loaded true len 3 sum 3"),
+        (
+            "read.loft",
+            "list20000.store",
+            "",
+            "loaded true len 20000 sum 199990000",
+        ),
+        ("read.loft", "nest.store", "nest", "loaded true v 19999"),
+        (
+            "upgrade.loft",
+            "list20000.store",
+            "",
+            "loaded true len 20000 sum 399980000",
+        ),
+        (
+            "upgrade.loft",
+            "nest.store",
+            "nest",
+            "loaded true named 20000",
+        ),
+        ("read.loft", "ring.store", "", "loaded false"),
+        ("upgrade.loft", "ring.store", "", "loaded false"),
+    ];
+    for backend in backends {
+        for (program, image, mode, want) in cells {
+            let (out, err) = loft(&dir, backend, program, image, mode);
+            assert_eq!(out, want, "{backend} {program} {image}\n{err}");
+            assert!(
+                image != "ring.store" || err.contains("records that name each other"),
+                "{backend} {program}: the ring is refused as one\n{err}"
+            );
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

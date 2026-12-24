@@ -15,6 +15,7 @@
 // `@STORE_LIMIT` — or saving the closed `ir::Bundle` (`emit_closed_image`) for `cgen`.
 
 use lex;
+use ir_gen_inline;
 use syntax;
 use el;
 use el_rows;
@@ -264,6 +265,10 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
+  // `@FR-R-GenInline`, the vector clause — after a replaced source has its copy and before the
+  // walks are decided, so the generator's walk is judged with the body of the loop it now
+  // stands in.
+  _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count);
   el_walk_position::register_moved_vector_walks(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
@@ -577,13 +582,13 @@ pub fn compile_bundle_with_placed(
 
     sb_errs: vector<text> = [];
     cur_bundle: ir::Bundle? = null;
+    b_for_lint = front_bundle::graft(base, e.b);
+    if open_world || e.placed.per_file {
+      b_for_lint.open_world = true;
+    }
+    post_scope_lints::run_post_scope_lints(e, front_bundle::lint_snapshot(b_for_lint), tree ?? 0);
     if !diagnostics::has_errors(e.diags) {
-      b = front_bundle::graft(base, e.b);
-      if open_world || e.placed.per_file {
-        b.open_world = true;
-      }
-      b_lint = front_bundle::lint_snapshot(b);
-      post_scope_lints::run_post_scope_lints(e, b_lint, tree ?? 0);
+      b = b_for_lint;
       if !diagnostics::has_errors(e.diags) {
         port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
         sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
@@ -1627,7 +1632,7 @@ pub fn diagnose_source_in_memory(
   finish_elab_passes(e, tree!, upto);
   el_diag::scan_syntax_diagnostics(e, e.b, tree!, upto);
   post_scope_lints::c_binding_call_unsupported(e, e.b);
-  if !diagnostics::has_errors(e.diags) && len(e.refused) == 0 {
+  if len(e.refused) == 0 {
     b = front_bundle::graft(std, e.b);
     b_lint = front_bundle::lint_snapshot(b);
     post_scope_lints::run_post_scope_lints(e, b_lint, tree!);

@@ -9,11 +9,14 @@ rules/binding/B-Copy/an-update-whose-base-is-a-link-reads-and-writes-the-record-
 rules/binding/B-Disturb/2358-a-view-of-a-ref-parameter-materialises-when-the-parameter-is-reassigned.loft	LOFT_NO_CALLEE_DISTURB+LOFT_NO_COPY_RULE	MISS
 rules/binding/B-Disturb/a-callee-that-clears-its-container-is-refused-without-the-index-cure.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
 rules/binding/B-Disturb/a-growth-ends-the-places-one-element-read-below-its-container.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
+rules/binding/B-Disturb/a-variant-payload-capture-keeps-what-it-bound-when-the-enum-is-overwritten.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Disturb/a-variant-payload-capture-keeps-what-it-bound-when-the-enum-is-overwritten.loft	LOFT_NO_VARIANT_VIEW_END	MISS
+rules/binding/B-Disturb/a-variant-payload-capture-keeps-what-it-bound-when-the-enum-is-written-through-a-link.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Disturb/a-variant-payload-capture-keeps-what-it-bound-when-the-enum-is-written-through-a-link.loft	LOFT_NO_VARIANT_VIEW_END	MISS
 rules/binding/B-Disturb/a-view-is-copied-only-where-it-is-live-across-a-disturbance.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Disturb/a-view-of-an-element-outlives-a-removal.loft	LOFT_NO_CALLEE_DISTURB+LOFT_NO_COPY_RULE	MISS
 rules/binding/B-Disturb/a-whole-write-through-a-ref-parameter-ends-what-the-record-owned-for-a-view-beside-it.loft	LOFT_NO_CALLEE_DISTURB	MISS
+rules/binding/B-Disturb/an-element-a-callee-found-in-the-grown-field-stays-refused.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-OutOfLine/a-call-handed-a-holder-and-the-payload-it-nulls-is-refused.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Ref-Alias/a-link-bind-of-a-binding-that-holds-a-copy-refused.loft	LOFT_NO_BIND_SPELLING_REFUSE	MISS
 rules/binding/B-Ref-Reshape/167-a-scalar-or-text-link-refuses-a-disturbance-of-its-container.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
@@ -73,6 +76,7 @@ rules/iteration/I-Position/a-walk-follows-a-removal-through-a-function-value-tha
 rules/iteration/I-Replace/a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/iteration/I-Replace/a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector.loft	LOFT_NO_LEADING_VALUE_WALK	MISS
 rules/iteration/I-Write/2733-a-removal-through-another-name-for-the-walked-vector-keeps-the-item.loft	LOFT_NO_CALLEE_DISTURB	MISS
+rules/operational/E-Asgn/a-keyed-literal-that-reads-the-collection-it-replaces-reads-it-before-the-clear.loft	LOFT_NO_APPEND_STAGING	MISS
 rules/operational/E-Record/an-update-in-a-generic-function-copies-its-base-in-every-instance.loft	LOFT_NO_UPDATE_THROUGH_LINK	MISS
 rules/operational/E-Record/an-update-whose-fields-name-no-type-variable-takes-its-bases-instance.loft	LOFT_NO_UPDATE_THROUGH_LINK	MISS
 rules/ownership/O-Buffer/164-a-chain-of-chains-adopts-its-callees-answer.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
@@ -81,8 +85,6 @@ rules/ownership/O-Buffer/a-returned-adopter-of-a-delivered-literal-releases-it-o
 rules/ownership/O-Buffer/an-explicit-return-through-a-fn-ref-parameter-is-copied-into-the-buffer.loft	LOFT_NO_RETURN_FNREF_COPY	MISS
 rules/ownership/O-Detach/2397-a-literal-reads-its-field-under-another-name.loft	LOFT_NO_APPEND_STAGING	MISS
 rules/ownership/O-Detach/a-rebind-or-a-build-reads-its-destination-through-any-view-first.loft	LOFT_NO_TRANSITIVE_VIEW_READ+LOFT_NO_COPY_RULE	MISS
-rules/rewrites/R-DeferredCopy/a-deferred-copy-is-taken-before-every-disturbance-of-its-place.loft	LOFT_NO_OWNER_WITNESS	MISS
-rules/rewrites/R-DeferredCopy/a-reference-derived-from-a-deferred-copy-moves-with-the-copy.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/rewrites/R-DeferredCopy/no-deferred-copy-is-taken-in-an-exit-release-after-the-local-is-dead.loft	LOFT_NO_SCAFFOLD_SITE	CLEAN
 rules/rewrites/R-RefillText/a-kept-elements-text-write-blocks-the-mint-hoist-and-reads-stay-right.loft	LOFT_NO_WORK_BUFFER_POOL	MISS
 rules/types/N-Join/2478-an-inferred-local-bound-from-a-function-declared-below-joins-its-null.loft	LOFT_NO_LATE_CALL_JOIN	MISS

@@ -26,6 +26,7 @@ use opt_length;
 use el_vp_census;
 use el_ex_closure;
 use el_ex_walk;
+use el_ex_substitute;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -467,7 +468,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   el_vars::set_defined(vars, bv);
   prior = el_vars::var(vars, result);
   el_vars::set_name(vars, result, bv);
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [x.code];
   prev_par_b = vars.in_par_body;
   vars.in_par_body = true;
@@ -716,6 +717,18 @@ fn var_field_holds_function(e: el::El, vars: el_vars::Vars, var_nm: text, field:
 
 fn report_bad_worker_head(e: el::El, vars: el_vars::Vars, worker: integer, elem_var: text, elem: ir::TypeT, d: integer, w_at: integer) {
   if d == -2 {
+    match e.p.nodes[worker] {
+      SMember { name: mname, call: mcall } => {
+        if mcall {
+          sd_w = match el_types::base(elem) { TyReference { n: srn } => srn, TyEnum { n: sen } => sen, _ => -1 };
+          if sd_w >= 0 && sd_w < len(e.b.data.definitions) {
+            el::diag_error(e, w_at, "Unknown method '{mname}' on type '{el::def(e, sd_w).name}'");
+            return;
+          }
+        }
+      },
+      _ => {}
+    }
     el::refuse(e, "a `par` method worker on an element of this kind: {el_ex_base::type_kind(elem)}");
     return;
   }
@@ -926,7 +939,7 @@ fn element_size(e: el::El, elem: ir::TypeT) -> integer {
     TyInteger { spec: _ } => el_ex_base::elem_size(elem),
     TyFunction => 4,
     // (A tuple element is its record's store size: `(integer, integer)` strides 16.)
-    TyTuple { elems: _ } => if e.first_pass { 4 } else { el_ex_base::element_stride(e, elem) },
+    TyTuple { elems: _ } => if e.first_pass { 4 } else { el_ex_substitute::element_stride(e, elem) },
     TyOptional { inner } => if el_ex_base::elem_size(elem) > 0 { el_ex_base::elem_size(elem) } else { element_size(e, inner) },
     // (A record declared below is a stub on the first pass, whose IR is thrown away: pass 2
     // sizes it, loft#2497.)

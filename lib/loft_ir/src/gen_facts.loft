@@ -46,6 +46,10 @@ pub fn owns_store(f: ir::Function, v: integer) -> boolean {
 // One the body frees only guarded is the frame's where it owns its store and no closure
 // adopted it (`@FR-L-CapOwn`, loft#1676); one the body never frees is not (P17-D8).
 // `LOFT_NO_STOPPED_FRAME_CASCADE=1` reads the ownership flags alone.
+//
+// `@FR-H-FreeTwice` — a local whose block holds no `yield` has ended wherever the frame can stop:
+// its scope's end released it or handed its store on, so the frame releases nothing for it.
+// `LOFT_NO_STOP_ENDED_LOCALS=1` releases such a local too.
 pub fn owned_store_locals(data: ir::Data, d: integer) -> vector<integer> {
   def = data.definitions[d]!;
   f = def.variables;
@@ -55,8 +59,16 @@ pub fn owned_store_locals(data: ir::Data, d: integer) -> vector<integer> {
   if by_body {
     body_released(data, def.code[0] ?? ir::NdNull, released);
   }
+  // Per block scope, 1 where no `yield` lies inside it and 2 where one does.
+  stops: vector<integer> = [];
+  if (env_variable("LOFT_NO_STOP_ENDED_LOCALS") ?? "") == "" {
+    yields_by_scope(def.code[0] ?? ir::NdNull, stops);
+  }
   for v in f.variables {
     i = v#index;
+    if !v.argument && (stops[v.scope] ?? 0) == 1 {
+      continue;
+    }
     t = v.type_def[0] ?? ir::TyVoid;
     iterator = peel(t) is TyIterator;
     if !(own::is_dbref(t) || iterator) {
@@ -69,6 +81,36 @@ pub fn owned_store_locals(data: ir::Data, d: integer) -> vector<integer> {
     }
   }
   out
+}
+
+// `yields_by_scope`: does a `yield` lie under `n0`, each block's answer kept in `out` under its
+// scope.  A scope no block carries (one flattened into its parent) stays 0.
+fn yields_by_scope(n0: ir::Node, out: vector<integer>) -> boolean {
+  n = loop_shape::unspan(n0);
+  any = n is NdYield;
+  scope = -1;
+  match n {
+    NdBlock { block } => { scope = block[0]!.scope; },
+    NdLoop { block } => { scope = block[0]!.scope; },
+    _ => {}
+  }
+  for c in binds::children(n) {
+    if yields_by_scope(c, out) {
+      any = true;
+    }
+  }
+  if scope >= 0 {
+    #ends "each round adds one entry until the list holds this scope"
+    while len(out) <= scope {
+      out += [0];
+    }
+    if any {
+      out[scope] = 2;
+    } else if out[scope]! == 0 {
+      out[scope] = 1;
+    }
+  }
+  any
 }
 
 // How the body releases each local (`owned_store_locals`' `released`): 2 a plain

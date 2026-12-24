@@ -251,13 +251,9 @@ pub(super) fn emit_fn_ref_field_write(
             // source carries a null closure sentinel and the target has no
             // `__closure_rec` companion field (including closure-record-internal
             // fn-ref fields capturing an outer non-capturing fn-ref).
-            let target_is_4b = if (d_nr as usize) < p.data.definitions.len()
+            let target_is_4b = (d_nr as usize) < p.data.definitions.len()
                 && f_nr < p.data.def(d_nr).attributes().len()
-            {
-                !p.fn_ref_field_is_split(d_nr, f_nr)
-            } else {
-                false
-            };
+                && !p.fn_ref_field_is_split(d_nr, f_nr);
             let source_is_noncapturing =
                 matches!(p.vars.tp(v), Type::Function(..)) && !p.fn_local_captures(v);
             if target_is_4b && source_is_noncapturing {

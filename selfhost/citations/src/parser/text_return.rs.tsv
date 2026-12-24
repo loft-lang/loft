@@ -1,0 +1,10 @@
+uncarried	0
+port	selfhost/src/el_dispatch.loft
+port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_instance.loft
+port	selfhost/src/el_ex_instance_rewrite.loft
+port	selfhost/src/el_ex_member.loft
+port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_ex_text_return.loft
+port	selfhost/src/el_tret.loft
+port	selfhost/src/scope_free_vars.loft

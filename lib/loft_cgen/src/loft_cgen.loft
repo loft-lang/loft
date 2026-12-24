@@ -24,6 +24,7 @@ use cgen_fn;
 use cgen_fnref;
 use cgen_fnval;
 use cgen_gen;
+use cgen_gen_live;
 use cgen_hoist;
 use cgen_inputs;
 use cgen_keyed;

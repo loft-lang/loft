@@ -186,6 +186,19 @@ pub struct FnSources {
   pub unnamed: boolean = false
 }
 
+// A plain write of local `nr`: how often the local was read by then, and the token after it.
+pub struct PlainWrite {
+  pub nr: integer,
+  pub reads: integer,
+  pub past: integer
+}
+
+// The pending writes at a branch or a loop, and how many locals there were.
+pub struct WriteState {
+  pub writes: vector<PlainWrite>,
+  pub count: integer
+}
+
 pub struct Vars {
   pub name: text,
   pub file: text,
@@ -196,12 +209,21 @@ pub struct Vars {
   // its route counted the mention (`parse_var` on the target, `binding_var` here) and whether
   // the route took it back itself (`assign_target_taken`).
   pub target_mentions: vector<integer> = [],
+  // Per local, the writes that read it (`el_ex_bind::note_place_read`): asked by the lints only,
+  // as code generation reads `uses`.
+  pub place_reads: vector<integer> = [],
   pub assign_discounted: text = "",
   pub assign_counted: boolean = false,
   pub assign_taken: boolean = false,
   pub in_par_body: boolean = false,
   // The local whose use the target's route counted: the one the mention is taken back from.
   pub assign_counted_var: integer = -1,
+  // The token after the assignment being lowered; -1 outside one.
+  pub past: integer = -1,
+  // `Variable::write_source`, `uses_at_write`: the plain writes nothing has read yet, and the
+  // ones each open loop set aside (`Function::loop_writes`).
+  pub writes: vector<PlainWrite> = [],
+  pub loop_writes: vector<WriteState> = [],
   // `@FR-B-Scope`: the open blocks' ordinals, the last one given, the bindings' blocks and the
   // split bindings each open block restores.
   pub block_path: vector<integer>,
@@ -585,6 +607,7 @@ pub struct Vars {
   // loft#1540 — the value-const variable the `for` being read walks the elements of, or -1:
   // the loop variable it binds is a view of it, read-only too (`mark_const_view`).
   pub const_loop_root: integer = -1,
+  pub const_loop_place: text = "",
   // `Parser::foreign_bound` (`@FR-Const-Foreign`, @C139): the locals whose first binding is a
   // `-> const T` producer's value — value-const, and foreign to any later bind of them.
   pub foreign_bound: vector<integer>,
@@ -1253,7 +1276,28 @@ pub fn drop_use(v: Vars, nr: integer) {
 pub fn reads(v: Vars, nr: integer) -> integer {
   u = v.vars[nr]!.uses;
   m = v.target_mentions[nr] ?? 0;
-  if u > m { u - m } else { 0 }
+  (if u > m { u - m } else { 0 }) + (v.place_reads[nr] ?? 0)
+}
+
+pub fn add_place_read(v: Vars, nr: integer) {
+  #decreases nr + 1 - len(v.place_reads)
+  while len(v.place_reads) <= nr {
+    v.place_reads += [0];
+  }
+  v.place_reads[nr] += 1;
+}
+
+// `Function::save_and_clear_write_state` and `clear_write_state`: a body that may not run neither
+// sees the writes before it as unread nor shows one dead.
+pub fn set_writes_aside(v: Vars) -> WriteState {
+  st = WriteState { writes: v.writes, count: len(v.vars) };
+  v.writes = [];
+  st
+}
+
+// `Function::restore_write_state`: a local made since keeps the write it has.
+pub fn put_writes_back(v: Vars, st: WriteState) {
+  v.writes = st.writes + [for w in v.writes if w.nr >= st.count { w }];
 }
 
 // `Function::add_target_mention`.
@@ -1417,10 +1461,22 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
     return true;
   }
   if el_types::is_unknown(t) || el_types::is_equal(e, cur, t) {
-    // `depend_all`: the local borrows what the value borrows.
+    // `depend_all`: the local borrows what the value borrows; an unannotated fn-ref local keeps
+    // only parameter `const` promises every function bound to it honours (loft#1540).
+    next_cur = cur;
+    if !v.annotated.contains(nr) && el_types::base(cur) is TyFunction && el_types::base(t) is TyFunction {
+      tc_m = match el_types::base(t) { TyFunction { consts: tc0 } => tc0, _ => 0 };
+      jf = match el_types::base(cur) {
+        TyFunction { args: ca0, result: cr0, dep: cd0, consts: cc0 } => ir::TyFunction { args: ca0, result: cr0, dep: cd0, consts: cc0 & tc_m },
+        _ => el_types::base(cur)
+      };
+      next_cur = if (cur is TyOptional) || (t is TyOptional) { ir::TyOptional { inner: jf } } else { jf };
+    }
     ds = el_types::deps(t);
     if len(ds) > 0 {
-      set_type(v, nr, el_types::with_deps(cur, ds));
+      set_type(v, nr, el_types::with_deps(next_cur, ds));
+    } else if next_cur != cur {
+      set_type(v, nr, next_cur);
     }
     return true;
   }
@@ -1643,6 +1699,7 @@ fn variant_enum(e: el::El, t: ir::TypeT) -> integer {
 pub fn take_over(v: Vars, kept: ir::Function) {
   v.vars = [];
   v.target_mentions = [];
+  v.place_reads = [];
   v.defined = [];
   v.pass1_deps = [];
   for x in kept.variables {
@@ -2458,10 +2515,20 @@ pub fn is_unknown(t: ir::TypeT) -> boolean {
   }
 }
 
+// A loop over `lv` opens (`Function::start_loop`).
+pub fn push_loop(v: Vars, lv: integer) {
+  v.active_loops += [lv];
+  v.loop_writes += [set_writes_aside(v)];
+}
+
 // The innermost open loop closed: its `x#count` counter, or -1 where its body asked for none.
 pub fn pop_loop(v: Vars) -> integer {
   lv = v.active_loops[-1] ?? -1;
   v.active_loops = v.active_loops[..-1];
+  if len(v.loop_writes) > 0 {
+    put_writes_back(v, v.loop_writes[-1]!);
+    v.loop_writes = v.loop_writes[..-1];
+  }
   // (The closed loop's ordinal is kept by its variable: a later split registers the binding it
   // splits from under it.)
   od = len(v.active_loops);
