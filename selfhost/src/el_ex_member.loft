@@ -1408,13 +1408,15 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   list: vector<ir::Node> = [];
   types: vector<ir::TypeT> = [];
   rfi = "";
-  pre_hd = if source >= 0 { look(e, source, "n_{name}") } else if el_dispatch::own_set(e, name) < 0 {
+  fset = if source >= 0 { el_dispatch::source_set(e, source, name) } else { el_dispatch::own_set(e, name) };
+  named_set_hd = set_named_arg_hint(e, fset, 0, args);
+  pre_hd = if source >= 0 && fset < 0 { look(e, source, "n_{name}") } else if fset < 0 {
     phd0 = el::def_nr(e, "n_{name}");
     if phd0 >= 0 { phd0 } else {
       pposs = el::possible(e, name);
       if len(pposs) == 1 { pposs[0]! } else { -1 }
     }
-  } else { -1 };
+  } else { named_set_hd };
   for a in reorder_named_args(e, pre_hd, 0, args) {
     match e.p.nodes[a] {
       SArg { at: aat, name: an, e: ae } => {
@@ -1438,8 +1440,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         // default) is refused by name.
         if an != "" {
           // (A qualified call names its library's one function of that name.)
-          np = if hd >= 0 && (if source >= 0 { el_dispatch::source_set(e, source, name) < 0 } else { el_dispatch::own_set(e, name) < 0 }) { attr_nr(el::def(e, hd), an) } else { -1 };
-          if !fill_named_gap(e, vars, hd, np, list, types, built) {
+          nhd = if hd >= 0 && fset < 0 { hd } else { named_set_hd };
+          np = if nhd >= 0 { attr_nr(el::def(e, nhd), an) } else { -1 };
+          if !fill_named_gap(e, vars, nhd, np, list, types, built) {
             el::refuse(e, "a named argument");
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
@@ -2113,7 +2116,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     }
   }
   mrfi = "";
-  for a in reorder_named_args(e, if el_dispatch::own_set(e, name) < 0 { hint_nr } else { -1 }, 1, args) {
+  mset = el_dispatch::own_set(e, name);
+  mnamed_hd = if mset < 0 { hint_nr } else { set_named_arg_hint(e, mset, 1, args) };
+  for a in reorder_named_args(e, mnamed_hd, 1, args) {
     match e.p.nodes[a] {
       SArg { at: aat, name: an, e: ae } => {
         if ae == null {
@@ -2123,8 +2128,8 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         // A named argument of a method the name alone selects, as a free call's: at or after
         // the position reached, the parameters it skips taking their constant defaults.
         if an != "" {
-          mnp = if hint_nr >= 0 && el_dispatch::own_set(e, name) < 0 { attr_nr(el::def(e, hint_nr), an) } else { -1 };
-          if !fill_named_gap(e, vars, hint_nr, mnp, list, types, built) {
+          mnp = if mnamed_hd >= 0 { attr_nr(el::def(e, mnamed_hd), an) } else { -1 };
+          if !fill_named_gap(e, vars, mnamed_hd, mnp, list, types, built) {
             el::refuse(e, "a named argument");
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
@@ -2736,6 +2741,90 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
     return ex(el_ir::v_block([el_ir::v_set(handle, recv_node), el_ir::v_set(got, adv), el_ir::v_if(done, ir::NdTuple { items: nulls }, ir::NdVar { n: got })], step, "next_tuple"), step);
   }
   ex(el::cl(e, "OpCoroutineNext", [recv_node] + ops), step)
+}
+
+fn set_named_arg_hint(e: el::El, set_nr: integer, pos_base: integer, args: vector<integer>) -> integer {
+  if set_nr < 0 || len(args) == 0 {
+    return -1;
+  }
+  anames: vector<text> = [];
+  n_pos = 0;
+  seen_named = false;
+  for a in args {
+    match e.p.nodes[a] {
+      SArg { name: an, e: ae } => {
+        if ae == null {
+          return -1;
+        }
+        if an == "" {
+          if seen_named {
+            return -1;
+          }
+          n_pos += 1;
+        } else {
+          seen_named = true;
+          if anames.contains(an) {
+            return -1;
+          }
+          anames += [an];
+        }
+      },
+      _ => {
+        if seen_named {
+          return -1;
+        }
+        n_pos += 1;
+      }
+    }
+  }
+  if len(anames) == 0 {
+    return -1;
+  }
+  chosen = -1;
+  chosen_slots: vector<integer> = [];
+  max_slot = -1;
+  for sa in el::def(e, set_nr).attributes {
+    r = match sa.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => rn, _ => -1 };
+    if r < 0 {
+      continue;
+    }
+    rslots: vector<integer> = [];
+    fits = true;
+    rmax = -1;
+    for nm in anames {
+      np = attr_nr(el::def(e, r), nm);
+      if np < pos_base + n_pos {
+        fits = false;
+        break;
+      }
+      rslots += [np];
+      if np > rmax {
+        rmax = np;
+      }
+    }
+    if !fits {
+      continue;
+    }
+    if chosen < 0 {
+      chosen = r;
+      chosen_slots = rslots;
+      max_slot = rmax;
+    } else {
+      if rslots != chosen_slots {
+        return -1;
+      }
+      for g in (pos_base + n_pos)..max_slot {
+        if !chosen_slots.contains(g) {
+          dv0 = el_ir::unspan(el::def(e, chosen).attributes[g]!.value[0] ?? ir::NdNull);
+          dv1 = el_ir::unspan(el::def(e, r).attributes[g]!.value[0] ?? ir::NdNull);
+          if dv0 != dv1 {
+            return -1;
+          }
+        }
+      }
+    }
+  }
+  chosen
 }
 
 pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, list: &vector<ir::Node>, types: &vector<ir::TypeT>, built: &vector<ir::TypeT>) -> boolean {

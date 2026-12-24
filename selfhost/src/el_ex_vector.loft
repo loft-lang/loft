@@ -1776,55 +1776,11 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
     // values, each converted to its member's type, counted one by one — `OpGetRecord(c, tp, 2,
     // 2i32, "b")`.  A tuple held elsewhere is refused by name.)
     if kt is TyTuple {
-      tms = match kt { TyTuple { elems: tme } => tme, _ => [] };
-      titems = match e.p.nodes[k] { STupleLit { elems: tis } => tis, _ => [] };
-      // (A tuple VALUE as the key: a local's members read in place, `k.0, k.1`; any other value
-      // held first in a `___key_t_N`, the lookup then a `keyed_tuple_lookup` block.)
-      if len(titems) == 0 {
-        tvx = el_ex_assign::expression(e, vars, k);
-        if !(el_types::base(tvx.tp) is TyTuple) && !(el_types::is_unknown(tvx.tp) && e.first_pass) {
-          el::refuse(e, "a tuple key");
-          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-        }
-        tsrc = match el_ir::unspan(tvx.code) { NdVar { n: tvn } => tvn, _ => -1 };
-        if tsrc < 0 {
-          tsrc = el_vars::create_unique(vars, "__key_t", el_types::without_deps(tvx.tp));
-          el_vars::set_defined(vars, tsrc);
-          key_pre += [el_ir::v_set(tsrc, tvx.code)];
-        }
-        for tmi in 0..len(tms) {
-          args += [ir::NdTupleGet { var: tsrc, idx: tmi }];
-          kcount += 1;
-        }
-        continue;
-      }
-      if len(titems) != len(tms) {
-        for bti in titems {
-          _ = el_ex_assign::expression(e, vars, bti);
-        }
-        if !e.first_pass {
-          el::diag_error(e, at, "this collection keys on {el_convert::source_type_name(e, kt)} — a {len(tms)}-element tuple, but {len(titems)} were given");
-        }
-        return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
-      }
-      for ti in titems {
-        sv_en2 = vars.expect_node;
-        sv_et2 = ex(ir::NdNull, vars.expect);
-        vars.expect_node = ti;
-        vars.expect = tms[ti#index]!;
-        tx = el_ex_assign::expression(e, vars, ti);
-        vars.expect_node = sv_en2;
-        vars.expect = sv_et2.tp;
-        tv = stored(e, vars, tx, tms[ti#index]!);
-        if tv == null && e.first_pass {
-          tv = tx.code;
-        }
-        if tv == null {
-          refuse_known(e, tx.tp, "a key its field's type converts: {type_kind(tx.tp)} to {type_kind(tms[ti#index]!)}");
-          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-        }
-        args += [tv!];
-        kcount += 1;
+      kbox = [kcount];
+      kter = append_tuple_key(e, vars, at, k, kt, el_d, ct, args, key_pre, kbox);
+      kcount = kbox[0]!;
+      if kter != null {
+        return kter!;
       }
       continue;
     }
@@ -1873,6 +1829,93 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
     code = ir::NdSpan { pos: el::pos_at(e, at - 1), inner: code };
   }
   ex(code, if tagged { t } else { ir::TyOptional { inner: t } })
+}
+
+fn append_tuple_var_keys(vars: el_vars::Vars, tsrc: integer, tms: vector<ir::TypeT>, args: &vector<ir::Node>, key_pre: &vector<ir::Node>, kbox: &vector<integer>) {
+  for tmi in 0..len(tms) {
+    mt = tms[tmi]!;
+    mget = ir::NdTupleGet { var: tsrc, idx: tmi };
+    match mt {
+      TyTuple { elems: sub_tms } => {
+        sub_src = el_vars::create_unique(vars, "__key_t", el_types::without_deps(mt));
+        el_vars::set_defined(vars, sub_src);
+        key_pre += [el_ir::v_set(sub_src, mget)];
+        append_tuple_var_keys(vars, sub_src, sub_tms, args, key_pre, kbox);
+      },
+      _ => {
+        args += [mget];
+        kbox[0] = kbox[0]! + 1;
+      }
+    }
+  }
+}
+
+fn append_tuple_key(e: el::El, vars: el_vars::Vars, at: integer, k: integer, kt: ir::TypeT, el_d: integer, ct: ir::TypeT, args: &vector<ir::Node>, key_pre: &vector<ir::Node>, kbox: &vector<integer>) -> Ex? {
+  tms = match kt { TyTuple { elems: tme } => tme, _ => [] };
+  titems = match e.p.nodes[k] { STupleLit { elems: tis } => tis, _ => [] };
+  if len(titems) == 0 {
+    tvx = el_ex_assign::expression(e, vars, k);
+    ubk = match el_types::base(el_types::peel_link(tvx.tp)) {
+      TyReference { n: btd } => if btd >= 0 && starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 },
+      _ => -1
+    };
+    if ubk >= 0 {
+      ub = el_ex_tuple::unbox_tuple_dbref(e, vars, tvx.code, ubk, tms);
+      if ub != null {
+        tvx = ub!;
+      }
+    }
+    if !(el_types::base(tvx.tp) is TyTuple) && !(el_types::is_unknown(tvx.tp) && e.first_pass) {
+      el::refuse(e, "a tuple key");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    tsrc = match el_ir::unspan(tvx.code) { NdVar { n: tvn } => if (el_types::base(el_vars::tp(vars, tvn)) is TyTuple) { tvn } else { -1 }, _ => -1 };
+    if tsrc < 0 {
+      tsrc_tp = if (el_types::base(tvx.tp) is TyTuple) { el_types::without_deps(el_types::base(tvx.tp)) } else { el_types::without_deps(kt) };
+      tsrc = el_vars::create_unique(vars, "__key_t", tsrc_tp);
+      el_vars::set_defined(vars, tsrc);
+      key_pre += [el_ir::v_set(tsrc, tvx.code)];
+    }
+    append_tuple_var_keys(vars, tsrc, tms, args, key_pre, kbox);
+    return null;
+  }
+  if len(titems) != len(tms) {
+    for bti in titems {
+      _ = el_ex_assign::expression(e, vars, bti);
+    }
+    if !e.first_pass {
+      el::diag_error(e, at, "this collection keys on {el_convert::source_type_name(e, kt)} — a {len(tms)}-element tuple, but {len(titems)} were given");
+    }
+    return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
+  }
+  for ti in titems {
+    mti = tms[ti#index]!;
+    if mti is TyTuple {
+      sub_er = append_tuple_key(e, vars, at, ti, mti, el_d, ct, args, key_pre, kbox);
+      if sub_er != null {
+        return sub_er;
+      }
+      continue;
+    }
+    sv_en2 = vars.expect_node;
+    sv_et2 = ex(ir::NdNull, vars.expect);
+    vars.expect_node = ti;
+    vars.expect = mti;
+    tx = el_ex_assign::expression(e, vars, ti);
+    vars.expect_node = sv_en2;
+    vars.expect = sv_et2.tp;
+    tv = stored(e, vars, tx, mti);
+    if tv == null && e.first_pass {
+      tv = tx.code;
+    }
+    if tv == null {
+      refuse_known(e, tx.tp, "a key its field's type converts: {type_kind(tx.tp)} to {type_kind(mti)}");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    args += [tv!];
+    kbox[0] = kbox[0]! + 1;
+  }
+  null
 }
 
 // `index_provably_fit` without the `if i < len(v)` proof (`index_arith_trusted`): a constant,

@@ -1108,8 +1108,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         if el::declares(e) && an != "_" && len([for da in arguments if da.name == an { 1 }]) > 0 {
           el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "Double attribute '{name}.{an}'");
         }
-        if e.first_pass && len(arguments) == 300 {
-          el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "`{name}` takes more than 300 parameters — pass a struct instead");
+        if e.first_pass && len(arguments) == limit_count(e) {
+          el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "`{name}` takes more than {limit_count(e)} parameters — pass a struct instead");
         }
         arguments += [Argument { name: an, typedef: t!, constant: fixed, dflt: dv }];
       },
@@ -1618,7 +1618,12 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       el_vars::set_defined(vars, own_v);
       el_vars::in_use(vars, own_v, true);
     }
-    code = el_cell::seed_cells(el_expressions::parse_code(e, vars, body ?? 0), seeds);
+    lim_d = limit_count(e);
+    too_deep_at = if !made && body != null { check_fn_body_depth(e.p, body!, lim_d) } else { -1 };
+    if too_deep_at >= 0 && e.first_pass {
+      el::diag_error(e, too_deep_at, "expression nesting too deep: more than {lim_d} levels — split it with locals or a function (each bracket, call argument, block, branch, element, chained operator and postfix step is one level)");
+    }
+    code = if too_deep_at >= 0 { ir::NdNull } else { el_cell::seed_cells(el_expressions::parse_code(e, vars, body ?? 0), seeds) };
     if own_v >= 0 && el_ir::reads_var(code, own_v) {
       code = with_own_name(code, el_ir::v_set(own_v, ir::NdFnRef { def_nr: e.context, var: if e.closure_var >= 0 { e.closure_var } else { 65535 }, t: [el_vars::tp(vars, own_v)] }));
     }
@@ -1759,8 +1764,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       user_vcnt = 0;
       for uvv in vars.vars {
         if !uvv.argument && !starts_with(el_vars::label(vars, uvv#index), "_") && !uvv.name.contains("#") {
-          if user_vcnt == 300 {
-            el::diag_error(e, at, "`{name}` binds more than 300 variables — `{uvv.name}` is one more; move part of the work into a function of its own");
+          if user_vcnt == limit_count(e) {
+            el::diag_error(e, at, "`{name}` binds more than {limit_count(e)} variables — `{uvv.name}` is one more; move part of the work into a function of its own");
           }
           user_vcnt += 1;
         }
@@ -2970,4 +2975,381 @@ fn note_name(names: vector<text>, name: text) -> vector<text> {
     names += [name];
   }
   names
+}
+
+pub fn limit_count(e: el::El) -> integer {
+  if e.default || e.source == el::STD_SOURCE {
+    return 300;
+  }
+  raw = (env_variable("LOFT_LIMIT") ?? "").trim();
+  if raw == "" {
+    return 300;
+  }
+  n = raw as integer ?? 0;
+  if n <= 0 || n >= 300 { 300 } else { n }
+}
+
+fn syn_op_prec(nd: Syn) -> integer {
+  match nd {
+    SBin { op } => {
+      if op == "??" { return 1; }
+      if op == "||" || op == "or" { return 2; }
+      if op == "&&" || op == "and" { return 3; }
+      if op == "==" || op == "!=" || op == "<=" || op == "<=>" || op == "<" || op == ">=" || op == ">" { return 4; }
+      if op == "|" { return 5; }
+      if op == "^" { return 6; }
+      if op == "&" { return 7; }
+      if op == "<<" || op == ">>" { return 8; }
+      if op == "++" || op == "+" || op == "-" { return 9; }
+      if op == "*" || op == "/" || op == "%" { return 10; }
+      if op == "**" { return 11; }
+      0
+    },
+    SIs => 4,
+    SAs => 12,
+    _ => 0
+  }
+}
+
+fn syn_postfix_base(p: Syntax, n: integer) -> integer {
+  match p.nodes[n]! {
+    SMember { e } => e ?? -1,
+    STupleGet { e } => e ?? -1,
+    SIndex { e } => e ?? -1,
+    SPostfix { e } => e ?? -1,
+    SCall { f } => if f != null && !(p.nodes[f!]! is SName) { f! } else { -1 },
+    _ => -1
+  }
+}
+
+fn check_arg_list_depth(p: Syntax, args: vector<integer>, d: integer, lim: integer) -> integer {
+  for a in args {
+    ae = match p.nodes[a]! { SArg { e } => e ?? -1, _ => a };
+    if ae >= 0 {
+      r = check_expr_depth(p, ae, d, lim);
+      if r >= 0 {
+        return r;
+      }
+    }
+  }
+  -1
+}
+
+#long "syntax depth walk matching enter_depth rules"
+fn check_expr_depth(p: Syntax, n: integer, d: integer, lim: integer) -> integer {
+  if n < 0 || n >= len(p.nodes) {
+    return -1;
+  }
+  nd = p.nodes[n]!;
+  if d > lim {
+    return nd.at;
+  }
+  pr = syn_op_prec(nd);
+  if pr == 1 || pr == 11 {
+    cur_r = n;
+    rd = d;
+    for _ in 0..len(p.nodes) {
+      match p.nodes[cur_r]! {
+        SBin { op, l, r } => if (pr == 1 && op == "??") || (pr == 11 && op == "**") {
+          rl = check_expr_depth(p, l, rd, lim);
+          if rl >= 0 {
+            return rl;
+          }
+          rd += 1;
+          if rd > lim {
+            return p.nodes[r]!.at;
+          }
+          cur_r = r;
+          continue;
+        },
+        _ => {}
+      }
+      return check_expr_depth(p, cur_r, rd, lim);
+    }
+    return -1;
+  }
+  if pr > 0 {
+    steps: vector<integer> = [];
+    cur_l = n;
+    for _ in 0..len(p.nodes) {
+      if syn_op_prec(p.nodes[cur_l]!) != pr {
+        break;
+      }
+      steps += [cur_l];
+      cur_l = match p.nodes[cur_l]! {
+        SBin { l } => l,
+        SIs { e } => e ?? -1,
+        SAs { e } => e ?? -1,
+        _ => -1
+      };
+      if cur_l < 0 {
+        break;
+      }
+    }
+    rb = check_expr_depth(p, cur_l, d, lim);
+    if rb >= 0 {
+      return rb;
+    }
+    k = len(steps);
+    for idx in 0..k {
+      sn = steps[k - 1 - idx]!;
+      sd = d + idx + 1;
+      if sd > lim {
+        return match p.nodes[sn]! { SBin { r: sr } => p.nodes[sr]!.at, _ => p.nodes[sn]!.at };
+      }
+      match p.nodes[sn]! {
+        SBin { r: sr } => {
+          rr = check_expr_depth(p, sr, sd, lim);
+          if rr >= 0 {
+            return rr;
+          }
+        },
+        _ => {}
+      }
+    }
+    return -1;
+  }
+  if syn_postfix_base(p, n) >= 0 {
+    psteps: vector<integer> = [];
+    pcur = n;
+    for _ in 0..len(p.nodes) {
+      pb = syn_postfix_base(p, pcur);
+      if pb < 0 {
+        break;
+      }
+      psteps += [pcur];
+      pcur = pb;
+    }
+    pr0 = check_expr_depth(p, pcur, d, lim);
+    if pr0 >= 0 {
+      return pr0;
+    }
+    pk = len(psteps);
+    for pidx in 0..pk {
+      pn = psteps[pk - 1 - pidx]!;
+      psd = d + pidx + 1;
+      if psd > lim {
+        return p.nodes[pn]!.at;
+      }
+      match p.nodes[pn]! {
+        SMember { args } => {
+          ra = check_arg_list_depth(p, args, psd + 1, lim);
+          if ra >= 0 {
+            return ra;
+          }
+        },
+        SCall { args } => {
+          ra2 = check_arg_list_depth(p, args, psd + 1, lim);
+          if ra2 >= 0 {
+            return ra2;
+          }
+        },
+        SIndex { keys, hi, limit: lim_e } => {
+          for ek in keys {
+            rk = check_expr_depth(p, ek, psd + 1, lim);
+            if rk >= 0 { return rk; }
+          }
+          for eh in hi {
+            rh = check_expr_depth(p, eh, psd + 1, lim);
+            if rh >= 0 { return rh; }
+          }
+          if lim_e != null {
+            rl2 = check_expr_depth(p, lim_e!, psd + 1, lim);
+            if rl2 >= 0 { return rl2; }
+          }
+        },
+        _ => {}
+      }
+    }
+    return -1;
+  }
+  match nd {
+    SBlock { stmts } => check_stmts_depth(p, stmts, d + 1, lim),
+    SLet { e } => if e != null { check_expr_depth(p, e!, d, lim) } else { -1 },
+    SAssign { target, e } => {
+      rt = check_expr_depth(p, target, d, lim);
+      if rt >= 0 { rt } else if e != null { check_expr_depth(p, e!, d, lim) } else { -1 }
+    },
+    SChained { e } => check_expr_depth(p, e, d, lim),
+    SDestructure { places, e } => {
+      for pl in places {
+        rp = check_expr_depth(p, pl, d, lim);
+        if rp >= 0 { return rp; }
+      }
+      if e != null { check_expr_depth(p, e!, d, lim) } else { -1 }
+    },
+    SParen { e } => if e != null { check_expr_depth(p, e!, d + 1, lim) } else { -1 },
+    STupleLit { elems } => {
+      for el_n in elems {
+        re = check_expr_depth(p, el_n, d + 1, lim);
+        if re >= 0 { return re; }
+      }
+      -1
+    },
+    SCall { args } => check_arg_list_depth(p, args, d + 1, lim),
+    SIntrinsic { args } => check_arg_list_depth(p, args, d + 1, lim),
+    SVectorParse { args } => check_arg_list_depth(p, args, d + 1, lim),
+    SSizeof { e } => if e != null { check_expr_depth(p, e!, d + 1, lim) } else { -1 },
+    SVarAttr { arg: e } => if e != null { check_expr_depth(p, e!, d + 1, lim) } else { -1 },
+    SJump { e } => if e != null { check_expr_depth(p, e!, d + 1, lim) } else { -1 },
+    SYield { e } => if e != null { check_expr_depth(p, e!, d + 1, lim) } else { -1 },
+    SUnary { e } => if e != null { check_expr_depth(p, e!, d, lim) } else { -1 },
+    SIterWrap { e } => if e != null { check_expr_depth(p, e!, d, lim) } else { -1 },
+    SRange { lo, hi } => {
+      rlo = if lo != null { check_expr_depth(p, lo!, d, lim) } else { -1 };
+      if rlo >= 0 { rlo } else if hi != null { check_expr_depth(p, hi!, d, lim) } else { -1 }
+    },
+    SVecLit { at: vat, items } => {
+      if d + 1 > lim {
+        return vat;
+      }
+      for it in items {
+        ri = match p.nodes[it]! {
+          SRepeat { e: re, n: rn } => {
+            r1 = if re != null { check_expr_depth(p, re!, d + 1, lim) } else { -1 };
+            if r1 >= 0 { r1 } else { check_expr_depth(p, rn, d + 1, lim) }
+          },
+          _ => check_expr_depth(p, it, d + 1, lim)
+        };
+        if ri >= 0 { return ri; }
+      }
+      -1
+    },
+    SComprehension { at: cat, source, filter, body } => {
+      if d + 1 > lim {
+        return cat;
+      }
+      rs = check_expr_depth(p, source, d + 1, lim);
+      if rs >= 0 { return rs; }
+      if filter != null {
+        rf = check_expr_depth(p, filter!, d + 2, lim);
+        if rf >= 0 { return rf; }
+      }
+      if body != null { check_expr_depth(p, body!, d + 1, lim) } else { -1 }
+    },
+    SStructLit { at: sat, fields, base } => {
+      if d + 1 > lim {
+        return sat;
+      }
+      for fi in fields {
+        match p.nodes[fi]! {
+          SFieldInit { e: fe } => if fe != null {
+            rfi = check_expr_depth(p, fe!, d + 1, lim);
+            if rfi >= 0 { return rfi; }
+          },
+          _ => {}
+        }
+      }
+      if base != null { check_expr_depth(p, base!, d + 2, lim) } else { -1 }
+    },
+    SIf { cond, then, other } => {
+      rc = check_expr_depth(p, cond, d + 1, lim);
+      if rc >= 0 { return rc; }
+      rt2 = check_expr_depth(p, then, d, lim);
+      if rt2 >= 0 { return rt2; }
+      if other != null { check_expr_depth(p, other!, d, lim) } else { -1 }
+    },
+    SWhile { cond, body } => {
+      rc = check_expr_depth(p, cond, d + 1, lim);
+      if rc >= 0 { rc } else if body != null { check_expr_depth(p, body!, d, lim) } else { -1 }
+    },
+    SFor { source, par, filter, body } => {
+      rs = check_expr_depth(p, source, d + 1, lim);
+      if rs >= 0 { return rs; }
+      if par != null {
+        match p.nodes[par!]! {
+          SPar { worker, threads } => {
+            if worker != null {
+              rw = check_expr_depth(p, worker!, d + 1, lim);
+              if rw >= 0 { return rw; }
+            }
+            if threads != null {
+              rth = check_expr_depth(p, threads!, d + 1, lim);
+              if rth >= 0 { return rth; }
+            }
+          },
+          _ => {}
+        }
+      }
+      if filter != null {
+        rf = check_expr_depth(p, filter!, d + 1, lim);
+        if rf >= 0 { return rf; }
+      }
+      if body != null { check_expr_depth(p, body!, d, lim) } else { -1 }
+    },
+    SMatch { subject, arms } => {
+      rs = check_expr_depth(p, subject, d + 1, lim);
+      if rs >= 0 { return rs; }
+      for arm in arms {
+        match p.nodes[arm]! {
+          SArm { guard, body } => {
+            if guard != null {
+              rg = check_expr_depth(p, guard!, d + 1, lim);
+              if rg >= 0 { return rg; }
+            }
+            if body != null {
+              ab_d = if (p.nodes[body!]! is SBlock) { d } else { d + 1 };
+              rb2 = check_expr_depth(p, body!, ab_d, lim);
+              if rb2 >= 0 { return rb2; }
+            }
+          },
+          _ => {}
+        }
+      }
+      -1
+    },
+    SParallel { items } => {
+      for pi in items {
+        rp = check_expr_depth(p, pi, d + 1, lim);
+        if rp >= 0 { return rp; }
+      }
+      -1
+    },
+    SLambda { body } => if body != null { check_expr_depth(p, body!, d, lim) } else { -1 },
+    SString { parts } => {
+      for pt in parts {
+        match p.nodes[pt]! {
+          SHole { e: he } => if he != null {
+            rh = check_expr_depth(p, he!, d + 1, lim);
+            if rh >= 0 { return rh; }
+          },
+          _ => {}
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+fn check_stmts_depth(p: Syntax, stmts: vector<integer>, d: integer, lim: integer) -> integer {
+  for st in stmts {
+    match p.nodes[st]! {
+      SStmt { e, orelse } => {
+        if e != null {
+          re = check_expr_depth(p, e!, d, lim);
+          if re >= 0 { return re; }
+        }
+        if orelse != null {
+          ro = check_expr_depth(p, orelse!, d, lim);
+          if ro >= 0 { return ro; }
+        }
+      },
+      _ => {
+        r = check_expr_depth(p, st, d, lim);
+        if r >= 0 { return r; }
+      }
+    }
+  }
+  -1
+}
+
+fn check_fn_body_depth(p: Syntax, body: integer, lim: integer) -> integer {
+  if body < 0 || body >= len(p.nodes) {
+    return -1;
+  }
+  match p.nodes[body]! {
+    SBlock { stmts } => check_stmts_depth(p, stmts, 0, lim),
+    _ => check_expr_depth(p, body, 0, lim)
+  }
 }

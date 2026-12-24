@@ -2044,6 +2044,220 @@ fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
   }
 }
 
+struct VariantHit {
+  binding: integer,
+  base: integer,
+  line: integer,
+  col: integer,
+}
+
+struct VariantArmCond {
+  v: integer,
+  f: integer,
+  tag: integer,
+}
+
+struct VariantWatch {
+  f: ir::Function,
+  place_v: integer,
+  place_f: integer,
+  tag: integer,
+  bound: vector<integer>,
+  stale: boolean,
+  line: integer,
+  col: integer,
+  has_written: boolean,
+  w_line: integer,
+  w_col: integer,
+  hits: vector<VariantHit>,
+}
+
+fn variant_check_cond(b: ir::Bundle, cond: ir::Node) -> VariantArmCond? {
+  u = el_ir::unspan(cond);
+  tail = u;
+  match u {
+    NdBlock { block } => if len(block[0]!.operators) > 0 { tail = el_ir::unspan(block[0]!.operators[-1]!); } else { tail = ir::NdNull; },
+    NdLoop { block } => if len(block[0]!.operators) > 0 { tail = el_ir::unspan(block[0]!.operators[-1]!); } else { tail = ir::NdNull; },
+    NdInsert { items } => if len(items) > 0 { tail = el_ir::unspan(items[-1]!); } else { tail = ir::NdNull; },
+    _ => {}
+  }
+  match tail {
+    NdCall { def_nr: eq_d, args: eq_args } => {
+      if eq_d < 0 || eq_d >= len(b.data.definitions) || b.data.definitions[eq_d]!.name != "OpEqInt" || len(eq_args) != 2 {
+        return null;
+      }
+      tag = match el_ir::unspan(eq_args[1]!) { NdInt { n: tn } => tn, _ => { return null; } };
+      match el_ir::unspan(eq_args[0]!) {
+        NdCall { def_nr: cv_d, args: cv_args } => {
+          if cv_d < 0 || cv_d >= len(b.data.definitions) || b.data.definitions[cv_d]!.name != "OpConvIntFromEnum" || len(cv_args) == 0 {
+            return null;
+          }
+          subj = cv_args[0]!;
+          match el_ir::unspan(cv_args[0]!) {
+            NdCall { def_nr: ge_d, args: ge_args } => if ge_d >= 0 && ge_d < len(b.data.definitions) && b.data.definitions[ge_d]!.name == "OpGetEnum" && len(ge_args) > 0 {
+              subj = ge_args[0]!;
+            },
+            _ => {}
+          }
+          vp = scope_view_walk::view_source_place_depth(b, subj);
+          if vp == null {
+            return null;
+          }
+          return VariantArmCond { v: vp!.v, f: vp!.f, tag: tag };
+        },
+        _ => { return null; }
+      }
+    },
+    _ => { return null; }
+  }
+}
+
+fn variant_watch_walk(b: ir::Bundle, node: ir::Node, w: VariantWatch) {
+  u = el_ir::unspan(node);
+  match u {
+    NdLine { n } => {
+      if n != w.line {
+        w.line = n;
+        w.col = 1;
+      }
+      return;
+    },
+    _ => {}
+  }
+  outer_line = w.line;
+  outer_col = w.col;
+  match node {
+    NdSpan { pos } => if pos.line > 0 {
+      w.line = pos.line;
+      w.col = pos.pos;
+    },
+    _ => {}
+  }
+  handled = false;
+  match u {
+    NdSet { var, inner } => {
+      variant_watch_walk(b, inner, w);
+      if starts_with(scope_fn::fn_label(w.f, var), "_mv_") {
+        if !w.bound.contains(var) {
+          w.bound += [var];
+        }
+        w.hits = [for h in w.hits if h.binding != var { h }];
+      }
+      handled = true;
+    },
+    NdVar { n } => {
+      if w.stale && w.bound.contains(n) {
+        use_w = w.has_written && (w.line < w.w_line || (w.line == w.w_line && w.col < w.w_col));
+        hl = if use_w { w.w_line } else { w.line };
+        hc = if use_w { w.w_col } else { w.col };
+        w.hits += [VariantHit { binding: n, base: w.place_v, line: hl, col: hc }];
+      }
+    },
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name == "OpSetEnum" && len(args) >= 3 {
+        vp = scope_view_walk::view_source_place_depth(b, args[0]!);
+        ord = match el_ir::unspan(args[2]!) { NdEnum { ord: eo } => eo, _ => -1 };
+        if vp != null && ord >= 0 && vp!.v == w.place_v && vp!.f == w.place_f && ord != w.tag {
+          w.stale = true;
+          if !w.has_written {
+            w.has_written = true;
+            w.w_line = w.line;
+            w.w_col = w.col;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  if !handled {
+    for c in el_ir::children(u) {
+      variant_watch_walk(b, c, w);
+    }
+  }
+  w.line = outer_line;
+  w.col = outer_col;
+}
+
+fn collect_variant_arms(b: ir::Bundle, def: ir::Definition, node: ir::Node, hits: &vector<VariantHit>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdIf { cond, t } => {
+      vc = variant_check_cond(b, cond);
+      if vc != null {
+        w = VariantWatch {
+          f: def.variables,
+          place_v: vc!.v,
+          place_f: vc!.f,
+          tag: vc!.tag,
+          bound: [],
+          stale: false,
+          line: def.position.line,
+          col: def.position.pos,
+          has_written: false,
+          w_line: 0,
+          w_col: 0,
+          hits: [],
+        };
+        variant_watch_walk(b, t, w);
+        hits += w.hits;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_variant_arms(b, def, c, hits);
+  }
+}
+
+fn warn_variant_overwritten(e: el::El, b: ir::Bundle, std_end: integer) {
+  if env_on_flag("LOFT_NO_VARIANT_OVERWRITTEN") {
+    return;
+  }
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    body = def.code[0] ?? ir::NdNull;
+    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
+      continue;
+    }
+    raw_hits: vector<VariantHit> = [];
+    collect_variant_arms(b, def, body, raw_hits);
+    if len(raw_hits) == 0 {
+      continue;
+    }
+    def_file = if def.position.file == "" { e.file } else { def.position.file };
+    seen_b: vector<integer> = [];
+    for _ in 0..len(raw_hits) {
+      best = -1;
+      for h in raw_hits {
+        if seen_b.contains(h.binding) {
+          continue;
+        }
+        if best < 0 {
+          best = h#index;
+        } else {
+          bh = raw_hits[best]!;
+          better = h.binding < bh.binding
+            || (h.binding == bh.binding && h.base < bh.base)
+            || (h.binding == bh.binding && h.base == bh.base && h.line < bh.line)
+            || (h.binding == bh.binding && h.base == bh.base && h.line == bh.line && h.col < bh.col);
+          if better {
+            best = h#index;
+          }
+        }
+      }
+      if best < 0 {
+        break;
+      }
+      hit = raw_hits[best]!;
+      seen_b += [hit.binding];
+      field = vp_census::author_spelling(scope_fn::name(def.variables, hit.binding));
+      subject = scope_fn::name(def.variables, hit.base);
+      msg = "`{field}` names the payload of the variant this arm matched, and `{subject}` is given a DIFFERENT variant while `{field}` is still read — the binding keeps naming the same slot, so this reads the new variant's bytes at `{field}`'s offset. Copy the payload out before the write (`x = {field};`) and read `x`";
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "variant-overwritten-binding", msg, def_file, hit.line, hit.col);
+    }
+  }
+}
+
 pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if tree >= 0 && tree < len(e.p.nodes) {
     check_routine_lengths(e, match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] });
@@ -2080,6 +2294,7 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   post_scope_double_move::warn_double_move(e, b, std_end);
   post_scope_linked_group::warn_linked_group_append(e, b, std_end);
   warn_written_back_views(e, b, std_end);
+  warn_variant_overwritten(e, b, std_end);
   refuse_lease = !env_on_flag("LOFT_NO_LEASE_REFUSE");
   if !refuse_lease {
     return;
