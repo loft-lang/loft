@@ -5517,6 +5517,9 @@ pub(crate) fn read_only_uses(
         children: Vec<(u16, u16)>,
         /// The parameters each loft callee writes through ([`callee_written_params`]).
         memo: HashMap<u32, HashSet<u16>>,
+        /// [`hands_to_a_value_call`]'s answer per (callee, argument): a query begun with
+        /// nothing visited walks every path below it, so its answer is final.
+        value_calls: HashMap<(u32, u16), bool>,
     }
     /// Does `op`, a loft function, only READ what its argument `i` hands it: it writes nothing
     /// through that parameter at any depth (`callee_written_params`, which errs toward
@@ -5543,7 +5546,10 @@ pub(crate) fn read_only_uses(
             return false;
         }
         !callee_written_params(cx.data, op, &mut cx.memo, &mut Vec::new()).contains(&(i as u16))
-            && !hands_to_a_value_call(cx.data, op, i as u16, &mut Vec::new())
+            && !*cx
+                .value_calls
+                .entry((op, i as u16))
+                .or_insert_with(|| hands_to_a_value_call(cx.data, op, i as u16, &mut Vec::new()))
     }
     /// The local a child view `rhs` is taken of: `OpRefFromChildRec(OpGetField(v, …))` or a
     /// record-valued `OpGetField(v, …)` — a view into `v`'s record that owns nothing.
@@ -5691,6 +5697,7 @@ pub(crate) fn read_only_uses(
         aliases: Vec::new(),
         children: Vec::new(),
         memo: HashMap::default(),
+        value_calls: HashMap::default(),
     };
     walk(&mut cx, body, Pos::Read);
     // A child view is an alias of its root's record: a use of it that may write denies the

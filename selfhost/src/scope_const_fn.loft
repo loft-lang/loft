@@ -65,7 +65,7 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
     nv = scope_fn::count(f);
     oks: vector<boolean> = [for _ in 0..nv { true }];
     sets: vector<integer> = [for _ in 0..nv { 0 }];
-    ro = Ro { mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: [for _ in 0..len(b.data.definitions) { false }], cw_mask: [for _ in 0..len(b.data.definitions) { 0 }] };
+    ro = Ro { mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: [for _ in 0..len(b.data.definitions) { false }], cw_mask: [for _ in 0..len(b.data.definitions) { 0 }], vc_key: [], vc_ans: [] };
     ro_walk(b, ro, out, "", true);
     settle_children(ro);
     for v in 0..len(ro.ok) {
@@ -154,7 +154,7 @@ fn unspan_path(n: ir::Node, path: text) -> text {
 pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer) -> vector<boolean> {
   oks: vector<boolean> = [for _ in 0..n_vars { true }];
   sets: vector<integer> = [for _ in 0..n_vars { 0 }];
-  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: [for _ in 0..len(b.data.definitions) { false }], cw_mask: [for _ in 0..len(b.data.definitions) { 0 }] };
+  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: [for _ in 0..len(b.data.definitions) { false }], cw_mask: [for _ in 0..len(b.data.definitions) { 0 }], vc_key: [], vc_ans: [] };
   ro_walk(b, ro, body, "", true);
   settle_children(ro);
   for v in 0..len(ro.ok) {
@@ -180,6 +180,10 @@ struct Ro {
   child_c: vector<integer>,
   child_v: vector<integer>,
   cw_done: vector<boolean>,
+  // `hands_to_a_value_call`'s answer per `op * 64 + i` asked here: a query begun with nothing
+  // visited walks every path below it, so its answer is final.
+  vc_key: vector<integer>,
+  vc_ans: vector<boolean>,
   cw_mask: vector<integer>
 }
 
@@ -220,7 +224,20 @@ fn reads_param(b: ir::Bundle, ro: Ro, op: integer, i: integer) -> boolean {
     return false;
   }
   ((scope_call_writes::callee_written_mask(b, op, ro.cw_done, ro.cw_mask, []) >> i) & 1) == 0
-    && !scope_call_writes::hands_to_a_value_call(b, op, i, [])
+    && !value_call(b, ro, op, i)
+}
+
+fn value_call(b: ir::Bundle, ro: Ro, op: integer, i: integer) -> boolean {
+  key = op * 64 + i;
+  for k in ro.vc_key {
+    if k == key {
+      return ro.vc_ans[k#index]!;
+    }
+  }
+  ans = scope_call_writes::hands_to_a_value_call(b, op, i, []);
+  ro.vc_key += [key];
+  ro.vc_ans += [ans];
+  ans
 }
 
 // The local a child view `rhs` is taken of — `OpRefFromChildRec(OpGetField(v, …))` or
