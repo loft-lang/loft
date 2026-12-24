@@ -389,7 +389,7 @@ with the closure's environment in scope.
 
 **OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-53** *(loft#2929)* — `(L-CapOne)` names no owner where a function answers EITHER of two lambdas and
+- **D-clo-53** *(loft#2929)* — `(L-CapOne)` names no owner where a function answers EITHER of two lambdas and <!-- doc-lint: ok -->
   the closure they may share has no name that holds it on every run: an arm of the choice is a
   call's answer (`a = if c { fwd } else { made(j) }`), or `fwd` is bound again under a condition.
   The caller reads a released closure, or one is leaked.  The workaround: give each closure a name

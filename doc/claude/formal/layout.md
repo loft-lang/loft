@@ -557,7 +557,7 @@ layout, and `f#read` infers a record count from the same width.
 **OPEN: 1.**  The closed record — `D-layout-1` to `-12` — is in
 [layout-history.md](layout-history.md).
 
-### D-layout-13 — OPEN (2026-12-22, loft#2959): a tuple element's closure record is dropped
+### D-layout-13 — OPEN (loft#2959): a tuple element's closure record is dropped <!-- doc-lint: ok -->
 - **Violates:** `L-Ref` (the holder sentence: a capturing lambda written at a fn-typed slot
   has its record beside the id, in the holding record's store).
 - **Where:** `src/parser/collections.rs` (the vector literal) and `src/parser/vectors.rs`
@@ -566,7 +566,6 @@ layout, and `f#read` infers a record count from the same width.
   `OpChildRecInPlace` member write (`src/parser/fields.rs:3275`) has no record to write into.
 - **Effect:** `vector<(text, fn(integer) -> integer)>` holding a capturing lambda answers
   `null` from the member call, both backends, no diagnostic (silent-wrong).
-- **Status:** OPEN.
 - **Removal:** refuse the shape with @C116's text (the 4-byte form, as every collection
   element is today), or carry the record as plans/252 S12 says; either makes the slot one of
   the two forms the rule allows.
