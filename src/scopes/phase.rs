@@ -581,7 +581,8 @@ pub(super) fn run_scan_phase(
     }
     // D-heap-23 — the store behind a collection the function owns, whose elements a
     // whole-collection copy moved elsewhere, stops releasing them on the path the copy ran.
-    for backing in collection_handoffs(orig_code, &function, data, &scopes.vector_backings) {
+    let backings = [&scopes.vector_backings, &scopes.producer_owned];
+    for backing in collection_handoffs(orig_code, &function, data, backings) {
         scopes.per_path_pairs.insert((u16::MAX, backing));
         scopes.mint_handoff_flag(&mut function, backing);
     }

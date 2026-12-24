@@ -282,8 +282,9 @@ fn collection_copy_ends(
 }
 
 /// Every store a whole-collection copy may move its elements out of: the one
-/// [`collection_copy_handoff`] names, and every other literal backing its source is bound to
-/// (`backings`, [`vector_literal_backings`]) whose elements carry a hook.  A source's type names
+/// [`collection_copy_handoff`] names, and every other producer its source is bound to
+/// (`backings`: its literal backings, [`vector_literal_backings`], and its call buffers where
+/// they own its values, [`producer_owned_vectors`]) whose elements carry a hook.  A source's type names
 /// only the backing of its LAST binding, while at the copy it may still hold an earlier one — a
 /// rebind after the copy is what makes them differ.  Only the one it holds is live, since a
 /// rebind releases the others and sets them to the sentinel, so marking them all is exact.
@@ -292,7 +293,7 @@ fn collection_copy_backings(
     args: &[Value],
     function: &Function,
     data: &Data,
-    backings: &HashMap<u16, Vec<u16>>,
+    backings: [&HashMap<u16, Vec<u16>>; 2],
 ) -> Vec<u16> {
     let Some(first) = collection_copy_handoff(d_nr, args, function, data) else {
         return Vec::new();
@@ -303,7 +304,7 @@ fn collection_copy_backings(
     };
     let (dst, src) = (&dst, &src);
     let dst_deps = function.tp(*dst).depend();
-    for &b in backings.get(src).map(Vec::as_slice).unwrap_or_default() {
+    for &b in backings.iter().filter_map(|m| m.get(src)).flatten() {
         if b != *dst
             && !dst_deps.contains(&b)
             && !out.contains(&b)
@@ -323,7 +324,7 @@ pub(super) fn collection_handoffs(
     code: &Value,
     function: &Function,
     data: &Data,
-    backings: &HashMap<u16, Vec<u16>>,
+    backings: [&HashMap<u16, Vec<u16>>; 2],
 ) -> Vec<u16> {
     let mut out: Vec<u16> = Vec::new();
     code.walk(&mut |n| {
@@ -1053,16 +1054,17 @@ impl Scopes<'_> {
         function: &Function,
         data: &Data,
     ) -> Vec<u16> {
+        let backings = [&self.vector_backings, &self.producer_owned];
         let stopped = if d_nr == data.def_nr("OpCopyRecord") && args.len() >= 3 {
             match copy_record_handoff(args, function, data) {
                 Some(s) => vec![s],
                 // A collection copied into a vector-of-vectors element (loft#1597).
-                None => collection_copy_backings(d_nr, args, function, data, &self.vector_backings),
+                None => collection_copy_backings(d_nr, args, function, data, backings),
             }
         } else if let Some(g) = handle_handoff(d_nr, args, function, data) {
             vec![g]
         } else {
-            collection_copy_backings(d_nr, args, function, data, &self.vector_backings)
+            collection_copy_backings(d_nr, args, function, data, backings)
         };
         stopped
             .into_iter()

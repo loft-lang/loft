@@ -76,6 +76,7 @@ use std::collections::BTreeMap;
 
 pub(crate) mod alias_partition;
 pub(crate) mod args;
+mod arm_binds;
 mod arm_lift;
 mod backings;
 mod branches;
@@ -923,6 +924,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // anything reads closures or places a release.
     crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
     loop_names::one_local_per_scope(data, &fresh);
+    // `@FR-O-Owner` — a droppable vector's branch, bound where each arm makes its value.
+    arm_binds::bind_in_arms(data, &fresh);
     // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.
     held_answer::answer_in_place(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.

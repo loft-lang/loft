@@ -1878,6 +1878,15 @@ pub fn rebind_frees_buffers() -> bool {
     *ON.get_or_init(|| env_set("LOFT_REBIND_FREES_BUFFERS"))
 }
 
+/// `@FR-O-Owner`, `@FR-H-DropOnce`, **DEFAULT ON**, both backends: a vector of droppables bound to
+/// a branch of fresh values is bound in the arms, each naming the producer it filled.
+/// `LOFT_NO_BINDS_IN_ARMS=1` binds the branch as one value, and the hooks run once per producer
+/// or never (loft#2982).
+pub fn binds_in_arms() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_BINDS_IN_ARMS"))
+}
+
 /// `@FR-H-Drop`'s scope-end clause for a vector a CALL delivered, **DEFAULT ON**, both backends:
 /// the release at the local's scope end names the call buffer its latest bind filled.
 /// `LOFT_NO_CALL_BIND_BACKING=1` reads the one the local's type names, which for a name bound in

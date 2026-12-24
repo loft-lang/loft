@@ -289,6 +289,12 @@ fn hidden_buffers(e: el::El, n: ir::Node) -> vector<integer> {
 // operator, not a projection) answering a type that owns a droppable, delivered into a return
 // buffer.  Null for anything else.
 fn rv_fresh_type(e: el::El, vars: el_vars::Vars, v: ir::Node) -> ir::TypeT? {
+  if !(el_ir::unspan(v) is NdCall) && env_variable("LOFT_NO_BINDS_IN_ARMS") == null {
+    branch = rv_fresh_branch(e, vars, v);
+    if branch != null {
+      return branch;
+    }
+  }
   match el_ir::unspan(v) {
     NdBlock { block } => {
       bl = block[0];
@@ -308,6 +314,46 @@ fn rv_fresh_type(e: el::El, vars: el_vars::Vars, v: ir::Node) -> ir::TypeT? {
       // Typed as a bind of the call is: a result declared as a view of its buffer views the
       // caller's buffer; one declared free of deps is the holder's own.
       if len(el_types::deps(ret)) == 0 { ret } else { el_types::with_deps(el_vars::tp(vars, bufs[0]!), [bufs[0]!]) }
+    },
+    _ => null
+  }
+}
+
+// The holder type of a branch whose arms are fresh vectors (`len(if c { f() } else { g() })`,
+// loft#2982): a view of every buffer an arm's call fills.  Null where an arm is anything but such
+// a call or `null`.
+fn rv_fresh_branch(e: el::El, vars: el_vars::Vars, v: ir::Node) -> ir::TypeT? {
+  match el_ir::unspan(v) {
+    NdIf { t, f } => {
+      one = rv_fresh_arm(e, vars, t);
+      other = rv_fresh_arm(e, vars, f);
+      if one == null && !(el_ir::unspan(t) is NdNull) || other == null && !(el_ir::unspan(f) is NdNull) {
+        return null;
+      }
+      if one == null {
+        return other;
+      }
+      if other == null {
+        return one;
+      }
+      el_types::with_deps(one!, el_types::deps(one!) + el_types::deps(other!))
+    },
+    NdBlock { block } => if len(block[0].operators) > 0 && (!is_statement_list(block[0].name) || len(block[0].operators) == 1) {
+      rv_fresh_branch(e, vars, el_ir::last(block[0].operators))
+    } else {
+      null
+    },
+    _ => null
+  }
+}
+
+fn rv_fresh_arm(e: el::El, vars: el_vars::Vars, a: ir::Node) -> ir::TypeT? {
+  match el_ir::unspan(a) {
+    NdIf => rv_fresh_branch(e, vars, a),
+    NdBlock { block } => if len(block[0].operators) > 0 { rv_fresh_arm(e, vars, el_ir::last(block[0].operators)) } else { null },
+    NdCall => {
+      tp = rv_fresh_type(e, vars, a);
+      if tp != null && (el_types::base(tp!) is TyVector) { tp } else { null }
     },
     _ => null
   }
@@ -354,8 +400,11 @@ fn rv_hoist(e: el::El, vars: el_vars::Vars, a: ir::Node, reads: Reads) -> ir::No
   if tp == null {
     return null;
   }
-  // Its own operands run before it, so their reads are hoisted first.
+  // Its own operands run before it, so their reads are hoisted first.  A branch runs its arms
+  // where it is hoisted to, ahead of what follows.
+  called = reads.called;
   call = rv_expr(e, vars, value, reads, false);
+  reads.called = called;
   held = el_vars::create_unique(vars, "read", tp!);
   el_vars::mark_user_named(vars, held, "read");
   reads.hoists += [el_ir::v_set(held, call)];
