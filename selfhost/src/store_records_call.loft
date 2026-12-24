@@ -23,6 +23,7 @@ use store_records_pairs;
 use store_records_ends::*;
 use store_records_decide;
 use store_records_join::*;
+use store_records_eval;
 
 fn free_record_in(r: Run, args: vector<ir::Node>, name: text, st: State) {
   xv = first_var(args, 0);
@@ -1852,6 +1853,13 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
           s.linked = vpts_put(s.linked, ldst!, pts_union(vpts_get(s.linked, ldst!) ?? [], lp));
         }
       }
+    }
+  }
+  // `@FR-G-Call` — a handle written into a holder: the holder reads what its frame reads.
+  if nm == "OpSetDbRef" && len(args) > 2 {
+    reader = holder_root(r, args[0]!);
+    if reader != null {
+      store_records_eval::frame_reads(r, s, reader!, args[2]!);
     }
   }
   // `OpReplaceKeyed` wipes `dst`'s records in place (`@FR-I-Replace`), as a re-mint does.

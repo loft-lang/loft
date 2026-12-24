@@ -170,6 +170,9 @@ pub struct State {
   // back to `fill_run` to run that routine first, as (routine or -1, store, record, position).
   pub gen_drops: vector<integer>,
   pub stop_drops: vector<integer>,
+  // `@FR-G-Call` — per fn local whose closure a stopped frame releases
+  // (`gen_facts::stopped_fn_locals`), the pair (index in `gens`, its slot).
+  pub gen_fns: vector<integer>,
 }
 
 // What `OpNewRecord` / `OpFinishRecord` file a record into, derived once per parent type and
@@ -256,6 +259,9 @@ pub struct CoFrame {
   pub stash_state: integer,
   pub stash_packed: integer,
   pub stash: vector<u8>,
+  // `@FR-G-Call` — the closures moved into this frame (`coroutine_adopt`), each as the lambda's
+  // number and its record's store, record and position: the frame's end releases them.
+  pub closures: vector<integer>,
 }
 
 CO_CREATED = 0;
@@ -265,7 +271,7 @@ CO_EXHAUSTED = 3;
 
 // The table's unused slot 0 and every freed slot.
 fn co_empty() -> CoFrame {
-  CoFrame { live: false, gen: -1, status: CO_EXHAUSTED, code_pos: 0, stack_base: 0, caller_return_pos: 0, bytes: [], owned: [], generation: 0, holds: 0, held: [], c_rec: 0, peeking: false, stash_state: 0, stash_packed: 0, stash: [] }
+  CoFrame { live: false, gen: -1, status: CO_EXHAUSTED, code_pos: 0, stack_base: 0, caller_return_pos: 0, bytes: [], owned: [], generation: 0, holds: 0, held: [], c_rec: 0, peeking: false, stash_state: 0, stash_packed: 0, stash: [], closures: [] }
 }
 
 // A buffer a call through a reference holds until the frame at `depth` returns.
@@ -373,7 +379,7 @@ pub fn plain_returns(self: State) -> integer {
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [] };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [] };
   ptab = natives::par_natives(img);
   for i in 0..len(img.natives) {
     name = img.natives[i] ?? "";
@@ -2855,21 +2861,56 @@ fn co_free(self: State, r: integer, p: integer) {
         }
       }
     }
+    for k in 0..len(self.gen_fns) / 2 {
+      slot = self.gen_fns[2 * k + 1] ?? 0;
+      if (self.gen_fns[2 * k] ?? -1) == g && slot + 20 <= nb {
+        crt::stack_code_bytes(self.stk, scr, self.cos[r]!.bytes, slot, 20);
+        o = self.slot_dbref(scr + 8);
+        if o.rec != 0 {
+          owned += [o];
+          drops += [self.closure_cascade(crt::stack_get(crt::SW_I64, self.stk, scr) ?? -1)];
+        }
+        for z in 0..20 {
+          self.cos[r].bytes[slot + z] = 0 as u8;
+        }
+      }
+    }
   }
+  adopted = self.cos[r]!.closures;
   self.co_release(r);
   // After the slot is released, so a nested generator handle among these frees its own frame
   // without re-entering this one.  A store whose body runs a drop routine on it (a closure
   // record's cascade, a value's hook — `gen_facts::stopped_cascade`) is handed back to
   // `fill_run`, which runs that routine and then frees it, the ones after it waiting their turn.
   for o in owned {
-    dr = drops[o#index] ?? -1;
-    if dr >= 0 || len(self.stop_drops) > 0 {
-      self.stop_drops += [dr, o.store_nr, o.rec, o.pos];
-      self.native = STOPPED_DROPS;
-    } else {
-      self.stopped_free(o);
-    }
+    self.stopped_release(o, drops[o#index] ?? -1);
   }
+  self.release_closures(adopted);
+}
+
+// One store a frame held, released by its drop routine `dr` (-1 for none) and then freed.
+fn stopped_release(self: State, o: DbRef, dr: integer) {
+  if dr >= 0 || len(self.stop_drops) > 0 {
+    self.stop_drops += [dr, o.store_nr, o.rec, o.pos];
+    self.native = STOPPED_DROPS;
+  } else {
+    self.stopped_free(o);
+  }
+}
+
+// `State::release_gen_closures`: the closures a frame owned (`CoFrame.closures`) released, each by
+// its record's drop cascade and then its store.
+fn release_closures(self: State, closures: vector<integer>) {
+  for k in 0..len(closures) / 4 {
+    o = DbRef { store_nr: closures[4 * k + 1] ?? NULL_STORE, rec: closures[4 * k + 2] ?? 0, pos: closures[4 * k + 3] ?? 0 };
+    self.stopped_release(o, self.closure_cascade(closures[4 * k] ?? -1));
+  }
+}
+
+// The drop cascade of the closure record lambda `d` fills; -1 for none.
+fn closure_cascade(self: State, d: integer) -> integer {
+  i = if d >= 0 { self.fnref_of[d] ?? -1 } else { -1 };
+  if i >= 0 { self.fnrefs[i]!.cascade } else { -1 }
 }
 
 // The drop routine `fill_run::install_gen_drops` registered for the `k`-th owned local of
@@ -2940,7 +2981,7 @@ pub fn coroutine_create(self: State, d_nr: integer, args_size: integer, to: inte
     }
   }
   c_rec = crt::coro_op(0, 0, 0, 0) ?? 0;
-  frame = CoFrame { live: true, gen: g, status: CO_CREATED, code_pos: to, stack_base: 0, caller_return_pos: 0, bytes: bytes, owned: owned, generation: generation, holds: 1, held: held, c_rec: c_rec, peeking: false, stash_state: 0, stash_packed: 0, stash: [] };
+  frame = CoFrame { live: true, gen: g, status: CO_CREATED, code_pos: to, stack_base: 0, caller_return_pos: 0, bytes: bytes, owned: owned, generation: generation, holds: 1, held: held, c_rec: c_rec, peeking: false, stash_state: 0, stash_packed: 0, stash: [], closures: [] };
   if slot < 0 {
     slot = len(self.cos);
     self.cos += [frame];
@@ -3075,11 +3116,28 @@ pub fn coroutine_return(self: State, value_size: integer) {
     }
   }
   self.code_pos = back;
+  closures = self.cos[r]!.closures;
+  self.cos[r].closures = [];
+  self.release_closures(closures);
 }
 
 // `State::coroutine_exhausted`: see `co_done`.
 pub fn coroutine_exhausted(self: State, gen: DbRef) -> boolean {
   self.co_done(gen)
+}
+
+// `State::coroutine_adopt` (`@FR-G-Call`): the closure of the fn-ref at `fn_var` moves into the
+// frame `gen` names, which reads it, and the fn-ref holds none from here on.  `fn_var` is a
+// distance from the top with the handle on it, which is popped by now.
+pub fn coroutine_adopt(self: State, gen: DbRef, fn_var: integer) -> DbRef {
+  at = self.stack_pos - (fn_var - 16);
+  d = crt::stack_get(crt::SW_I64, self.stk, at) ?? -1;
+  closure = self.slot_dbref(at + 8);
+  if closure.rec != 0 && self.co_matches(gen.rec, gen.pos) {
+    self.cos[gen.rec].closures += [d, closure.store_nr, closure.rec, closure.pos];
+    crt::set_slot_ref(self.stk, at + 8, NULL_STORE, 0, 0);
+  }
+  gen
 }
 
 // `State::coroutine_retain`: a second holder of the handle (`@FR-G-Hold`) — one more hold on

@@ -4639,6 +4639,12 @@ impl State {
             stack.add_op("OpVarRef", self);
             self.code_add(var_pos - 8);
             stack.add_op("OpFreeRef", self);
+            // Reset as any other local is (below): a generator stopped in a later pass, before
+            // it binds the local again, would release the pass before's closure once more.
+            if !crate::keys::free_reset_off() {
+                stack.add_op("OpInitRefSentinel", self);
+                self.code_add(var_pos - 8);
+            }
             return Type::Void;
         }
         // loft#1609 — `OpDropFnRef(f)` names the fn-ref VARIABLE; the op reads the slot in

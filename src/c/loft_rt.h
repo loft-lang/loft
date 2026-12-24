@@ -3241,6 +3241,20 @@ static void loft_gen_took_none(loft_cx *cx, loft_gen_slot *s) {
     s->track = 0;
 }
 
+/* `@FR-G-Call` — the frame has ended: the closures it owns are released, each as a fn local's
+ * scope end releases its own.  Detached first, for a release may free another generator. */
+static void loft_gen_release_own(loft_cx *cx, loft_gen_slot *s) {
+    loft_gen_own *own = s->own;
+    s->own = 0;
+    while (own) {
+        loft_gen_own *next = own->next;
+        own->drop(cx, own->f);
+        loft_free_ref(cx, own->f.clos);
+        free(own);
+        own = next;
+    }
+}
+
 /* After a resume: the resume may make generators and move the table, so the slot is found
  * again.  A step that leaves the generator live handed out an item (`@FR-I-Keep`). */
 static void loft_gen_stepped(loft_cx *cx, loft_ref g, uint64_t uid) {
@@ -3248,6 +3262,7 @@ static void loft_gen_stepped(loft_cx *cx, loft_ref g, uint64_t uid) {
     if (s && ((loft_gen_head *) s->frame)->done) {
         loft_walk_end_coro(cx, uid);
         loft_gen_took_none(cx, s);
+        if (s->own) loft_gen_release_own(cx, s);
     } else if (s) {
         loft_gen_took(cx, s);
     }
@@ -3345,6 +3360,7 @@ static void loft_gen_peek(loft_cx *cx, loft_ref g, void *out, uint32_t size, int
                 loft_walk_end_coro(cx, uid);
                 free(buf);
                 s->stash_state = 2;
+                if (s->own) loft_gen_release_own(cx, s);
             } else {
                 s->stash = buf;
                 s->stash_size = size;
@@ -3450,16 +3466,8 @@ static void loft_gen_free(loft_cx *cx, loft_ref g) {
      * elsewhere — the self-hosted interpreter's (`loft_crt_coro_op`), whose state releases it
      * — so a reset ends the slot and leaves that frame to its owner. */
     if (s->release) s->release(cx, s->frame);
-    loft_gen_own *own = s->own;
-    s->own = 0;
     s->frame = 0;
-    while (own) {
-        loft_gen_own *next = own->next;
-        own->drop(cx, own->f);
-        loft_free_ref(cx, own->f.clos);
-        free(own);
-        own = next;
-    }
+    if (s->own) loft_gen_release_own(cx, s);
 }
 
 /* OpCoroutineAdopt (`State::coroutine_adopt`, `@FR-G-Call`): the closure `f` holds moves into

@@ -802,7 +802,7 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
   }
   // The closure release only where something calls it.
   drops = "";
-  if x.seed.drops || fr_bodies.find("loft_drop_closure(") != null || bodies.find("loft_drop_closure(") != null || dispatch.code.find("loft_drop_closure(") != null || x.tr.bodies.find("loft_drop_closure(") != null {
+  if x.seed.drops || fr_bodies.find("loft_drop_closure") != null || bodies.find("loft_drop_closure") != null || dispatch.code.find("loft_drop_closure") != null || x.tr.bodies.find("loft_drop_closure") != null {
     drops = cgen_fnval::drop_code(x, wfns);
   }
   // The dispatchers name their signatures' shapes: a tuple among them is numbered there.

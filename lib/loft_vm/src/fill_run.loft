@@ -450,6 +450,7 @@ pub fn install_overrides(b: ir::Bundle, s: state::State) {
 // facts of its `Data` at the release.
 pub fn install_gen_drops(b: ir::Bundle, s: state::State) {
   s.gen_drops = [];
+  s.gen_fns = [];
   for g in s.gens {
     d = g.def;
     if d < 0 || d >= len(b.data.definitions) {
@@ -467,6 +468,13 @@ pub fn install_gen_drops(b: ir::Bundle, s: state::State) {
         s.gen_drops += [g#index, k, dr];
       }
       k += 1;
+    }
+    // `@FR-G-Call` — the fn locals whose closure a stopped frame releases, by their slots.
+    for v in gen_facts::stopped_fn_locals(b.data, d) {
+      slot = f.variables[v]!.stack_pos;
+      if slot != 65535 {
+        s.gen_fns += [g#index, slot];
+      }
     }
   }
 }
