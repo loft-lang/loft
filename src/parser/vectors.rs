@@ -7299,11 +7299,20 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         // A place PREFIX handed to a function — `tp(v, 0)` for the destination `v.vars[0].td` —
         // lets the callee read the destination through it, which no rename can redirect: such
-        // a part is a read, and only staging below carries it (loft#2335).
+        // a part is a read, and only staging below carries it (loft#2335).  A prefix handed to a
+        // `&` parameter — `grow(b)` for `b.v`, lowered to `OpCreateStack(b)` — is the same
+        // hand-over, and its callee may write the destination too.  @FR-E-Asgn
+        let create_stack = self.data.def_nr("OpCreateStack");
         let reads_through = |this: &Self, n: &Value| match (&field_place, n) {
             (Some(place), Value::Call(d, args)) if !this.data.def(*d).name().starts_with("Op") => {
                 args.iter().any(|a| {
-                    this.field_place(a).is_some_and(|p| {
+                    let handed = match a.unspan() {
+                        Value::Call(op, inner) if *op == create_stack && inner.len() == 1 => {
+                            &inner[0]
+                        }
+                        _ => a,
+                    };
+                    this.field_place(handed).is_some_and(|p| {
                         p.0 == place.0 && p.1.len() < place.1.len() && place.1.starts_with(&p.1)
                     })
                 })
