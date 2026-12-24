@@ -474,6 +474,7 @@ pub fn resolve_adopted_stubs(e: el::El) {
   e.forward_generic_sites = [];
   rewrite_adopted_stubs(e);
   e.adopted = [];
+  refresh_bound_method_stubs(e);
   record_deferred_lambda_fields(e);
   lay_out_deferred(e);
 }
@@ -972,7 +973,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           // (`minted_default_nr`: a later pass follows the first pass's decision, and a default
           // inside a method may be a method too, made under the key `fn_key` gives it.)
           dflt_key = if len(arguments) > 0 { fn_key(e, dflt_nm, [arguments[0]]) } else { "" };
-          minted = !e.first_pass && (el::made_nr(e, "n_{dflt_nm}") >= 0 || (dflt_key != "" && el::made_nr(e, dflt_key) >= 0));
+          minted = !el::declares(e) && (el::made_nr(e, "n_{dflt_nm}") >= 0 || (dflt_key != "" && el::made_nr(e, dflt_key) >= 0));
           param_hoist = !el_def_fields::reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (forward_call || el_def_fields::hoists_default(e, init!, t!) || el_def_fields::reads_field(e, init!) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && el_def_fields::builds_value(e, init!)) || minted);
           d = if empty_amp { ir::NdVar { n: len(arguments) } } else if tp != null && !amp && len(tvars) == 0 && len(e.type_vars) == 0 && !starts_with(name, "__") && param_hoist && can_hoist {
             if tuple_hoist && !el_ex_closure::holds_lambda(e, init!) {
@@ -2162,49 +2163,74 @@ pub fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
         return false;
       }
       sd = el::add_def(e, stub, pos, el::DT_FUNCTION);
-      for a in c.attributes {
-        na = el::attribute(a.name, el_ex_base::substitute(a.typedef[0] ?? ir::TyVoid, self_nr, href));
-        na.value_const = a.value_const;
-        na.name_made = a.name_made;
-        na.value = a.value;
-        e.b.data.definitions[sd].attributes += [na];
-      }
-      // A stub's ABI is its implementation's (I9-text, @PLAN59): a text answer takes the hidden
-      // `__work_1: &text` a concrete method's text return adds, a heap answer the hidden
-      // `__retbuf` of its base, which the stub's result borrows.  A builtin implementation
-      // takes neither, and the instance drops the trailing argument.
-      if !c.returned_ref && rb is TyText {
-        wb = el::attribute("__work_1", ir::TyRefVar { inner: ir::TyText { dep: [] } });
-        wb.hidden = true;
-        wb.name_made = true;
-        e.b.data.definitions[sd].attributes += [wb];
-      }
-      if !c.returned_ref && heap {
-        rbuf = el::attribute("__retbuf", el_types::without_deps(rb));
-        rbuf.name_made = true;
-        rbuf.hidden = true;
-        e.b.data.definitions[sd].attributes += [rbuf];
-        // (A `-> Self?` answer borrows the buffer the same way, behind its `?`.)
-        rbd = el_types::with_deps(el_types::without_deps(rb), [len(el::def(e, sd).attributes) - 1]);
-        rt = if rt is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
-      } else if c.returned_ref && (heap || keyed(rb)) && len(c.attributes) > 0 {
-        rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
-        rt = if rt is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
-      }
-      e.b.data.definitions[sd].returned = [rt];
-      e.b.data.definitions[sd].operator_form = c.operator_form;
-      e.b.data.definitions[sd].returned_ref = c.returned_ref;
-      e.b.data.definitions[sd].returned_const = c.returned_const;
+      e.bound_method_stubs += [sd, c#index, holder];
+      fill_bound_stub_sig(e, sd, c#index, holder);
       // (A `-> Self?` vector answer is not carried past its stub: registered as Rust registers it,
       // then refused by name.  Record and struct-enum `-> Self?` answers share their dense twin's
       // `__retbuf` ABI, `@FR-N-Road`, loft#1934.)
-      if rb is TyVector && rt is TyOptional {
+      rt_chk = el::def(e, sd).returned[0] ?? ir::TyVoid;
+      if (el_types::base(rt_chk) is TyVector) && (rt_chk is TyOptional) {
         el::refuse(e, "a bound method answering a tuple, a keyed collection or a nullable heap value");
         return false;
       }
     }
   }
   true
+}
+
+fn fill_bound_stub_sig(e: el::El, sd: integer, child_nr: integer, holder: integer) {
+  self_nr = el::def_nr(e, "Self");
+  href = ir::TyReference { n: holder, dep: [] };
+  c = el::def(e, child_nr);
+  rt = el_ex_base::substitute(c.returned[0] ?? ir::TyVoid, self_nr, href);
+  rb = el_types::base(rt);
+  heap = rb is TyReference || rb is TyVector || match rb { TyEnum { is_ref } => is_ref, _ => false };
+  e.b.data.definitions[sd].attributes = [];
+  for a in c.attributes {
+    na = el::attribute(a.name, el_ex_base::substitute(a.typedef[0] ?? ir::TyVoid, self_nr, href));
+    na.value_const = a.value_const;
+    na.name_made = a.name_made;
+    na.value = a.value;
+    e.b.data.definitions[sd].attributes += [na];
+  }
+  // A stub's ABI is its implementation's (I9-text, @PLAN59): a text answer takes the hidden
+  // `__work_1: &text` a concrete method's text return adds, a heap answer the hidden
+  // `__retbuf` of its base, which the stub's result borrows.
+  if !c.returned_ref && rb is TyText {
+    wb = el::attribute("__work_1", ir::TyRefVar { inner: ir::TyText { dep: [] } });
+    wb.hidden = true;
+    wb.name_made = true;
+    e.b.data.definitions[sd].attributes += [wb];
+  }
+  if !c.returned_ref && heap {
+    rbuf = el::attribute("__retbuf", el_types::without_deps(rb));
+    rbuf.name_made = true;
+    rbuf.hidden = true;
+    e.b.data.definitions[sd].attributes += [rbuf];
+    rbd = el_types::with_deps(el_types::without_deps(rb), [len(el::def(e, sd).attributes) - 1]);
+    rt = if rt is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
+  } else if c.returned_ref && (heap || keyed(rb)) && len(c.attributes) > 0 {
+    rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
+    rt = if rt is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
+  }
+  e.b.data.definitions[sd].returned = [rt];
+  e.b.data.definitions[sd].operator_form = c.operator_form;
+  e.b.data.definitions[sd].returned_ref = c.returned_ref;
+  e.b.data.definitions[sd].returned_const = c.returned_const;
+}
+
+fn refresh_bound_method_stubs(e: el::El) {
+  bi = 0;
+  #decreases len(e.bound_method_stubs) - bi
+  while bi + 2 < len(e.bound_method_stubs) {
+    sd = e.bound_method_stubs[bi]!;
+    cnr = e.bound_method_stubs[bi + 1]!;
+    hnr = e.bound_method_stubs[bi + 2]!;
+    if sd >= 0 && sd < len(e.b.data.definitions) && cnr >= 0 && cnr < len(e.b.data.definitions) && hnr >= 0 && hnr < len(e.b.data.definitions) {
+      fill_bound_stub_sig(e, sd, cnr, hnr);
+    }
+    bi += 3;
+  }
 }
 
 pub fn keyed(t: ir::TypeT) -> boolean {

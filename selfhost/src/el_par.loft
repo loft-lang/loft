@@ -716,6 +716,18 @@ fn var_field_holds_function(e: el::El, vars: el_vars::Vars, var_nm: text, field:
 
 fn report_bad_worker_head(e: el::El, vars: el_vars::Vars, worker: integer, elem_var: text, elem: ir::TypeT, d: integer, w_at: integer) {
   if d == -2 {
+    match e.p.nodes[worker] {
+      SMember { name: mname, call: mcall } => {
+        if mcall {
+          sd_w = match el_types::base(elem) { TyReference { n: srn } => srn, TyEnum { n: sen } => sen, _ => -1 };
+          if sd_w >= 0 && sd_w < len(e.b.data.definitions) {
+            el::diag_error(e, w_at, "Unknown method '{mname}' on type '{el::def(e, sd_w).name}'");
+            return;
+          }
+        }
+      },
+      _ => {}
+    }
     el::refuse(e, "a `par` method worker on an element of this kind: {el_ex_base::type_kind(elem)}");
     return;
   }

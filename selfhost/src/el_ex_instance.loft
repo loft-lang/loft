@@ -219,7 +219,13 @@ pub fn report_binding_clash(e: el::El, g: integer, types: vector<ir::TypeT>) -> 
   bound_vars: vector<integer> = [];
   bound_tps: vector<ir::TypeT> = [];
   first_idx: vector<integer> = [];
-  for tv in tmpl.type_params {
+  tvars_clash: vector<integer> = [for tp_c in tmpl.type_params { tp_c }];
+  if len(tvars_clash) == 0 {
+    for vp_c in vis_tps {
+      el_dispatch::collect_type_vars(e, vp_c, tvars_clash);
+    }
+  }
+  for tv in tvars_clash {
     bt = ir::TyUnknown { n: 0 };
     fi = -1;
     for pi in 0..len(vis_tps) {
@@ -431,6 +437,7 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text
     na.value = a.value;
     na.value_const = a.value_const;
     na.hidden = a.hidden;
+    na.work_buffer = a.work_buffer;
     e.b.data.definitions[d].attributes += [na];
     ai += 1;
   }
@@ -936,6 +943,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   code = resolve_pending_absent(e, code, h, bound);
   code = el_ex_for::resolve_pending_fields(e, pfv, code, h, bound);
   code = el_ex_name::resolve_pending_reflection(e, code, h, bound);
+  code = stage_text_self_reads(e, pfv, code, tmpl.variables);
   if len(pfv.work_texts) > before_pf_wt {
     code = match code {
       NdBlock { block: pfb } => {
@@ -1497,7 +1505,7 @@ fn has_open_tv_block(n: ir::Node) -> boolean {
     NdFnRef { var: fw } => if fw == 65535 { return true; },
     NdBlock { block } => {
       nm = block[0].name;
-      if nm == "tvfield" || nm == "tvslotfield" || nm == "tvfieldset" || nm == "tvparamset" || nm == "tvobject" || nm == "tvtupleelem" || nm == "tvcapture" || nm == "tvreduce" || nm == "tvselect" || nm == "fn_ref_with_closure" || nm == "materialized_amp_field" {
+      if nm == "tvfield" || nm == "tvslotfield" || nm == "tvfieldset" || nm == "tvparamset" || nm == "tvobject" || nm == "tvtupleelem" || nm == "tvcapture" || nm == "tvreduce" || nm == "tvselect" || nm == "tvnulleq" || nm == "tvnullne" || nm == "tvnullvalue" || nm == "fn_ref_with_closure" || nm == "materialized_amp_field" {
         return true;
       }
     },
@@ -1761,8 +1769,9 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           got_tp = got_call!.tp;
           if !el_types::is_unknown(got_tp) && !el_types::is_unknown(exp_ret) && !el_types::names_type_var(e, got_tp) && el_dispatch::atom_identity(e, el_types::without_deps(got_tp)) != el_dispatch::atom_identity(e, el_types::without_deps(exp_ret)) {
             shown_s = [for st0 in sel_tps { el_convert::source_type_name(e, st0) }].join(", ");
-            ctx_nm = if ctx_d >= 0 { el::def(e, ctx_d).name } else { sel_name };
-            el::diag_error(e, -1, "inside `{ctx_nm}`, the call `{sel_name}` at ({shown_s}) returns {el_convert::source_type_name(e, got_tp)} — the generic body was typed with {el_convert::source_type_name(e, exp_ret)}");
+            ctx_nm = if ctx_d >= 0 { el_diag::diag_fn_short_name(el::def(e, ctx_d).name) } else { sel_name };
+            reached = el_dispatch::overload_signature(e, sel_name, sel_d);
+            el::diag_error(e, -1, "inside `{ctx_nm}`, the call `{sel_name}` reaches {reached} at ({shown_s}), which returns {el_convert::source_type_name(e, got_tp)} — the generic body was typed with {el_convert::source_type_name(e, exp_ret)}; give {reached} that return type, or make the call outside the generic");
           }
           return got_call!.code;
         }
@@ -1894,7 +1903,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         }
         return ops[0]!;
       }
-      if !is_tv_bound && bl.name == "tvnull" {
+      if !is_tv_bound && (bl.name == "tvnull" || bl.name == "tvnullvalue") {
         rhs_n = if len(ahs) > 0 { ahs } else if h >= 0 { [h] } else { [] };
         rbs_n = if len(abounds) > 0 { abounds } else { [bound] };
         tpt = el_ex_generic::substitute_many(e, bl.result[0] ?? bound, rhs_n, rbs_n);
@@ -1904,6 +1913,12 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           return ir::NdBlock { block: [bl] };
         }
         tb0 = el_types::base(tpt);
+        if bl.name == "tvnullvalue" {
+          mfv = el_ex_match::match_fallback(e, el_types::without_deps(tb0));
+          if mfv != null {
+            return mfv!;
+          }
+        }
         if tb0 is TyTuple {
           if ctx_d >= 0 && (el_types::base(el::def(e, ctx_d).returned[0] ?? ir::TyVoid) is TyReference) {
             return el::cl(e, "OpNullRefSentinel", []);
@@ -1943,10 +1958,16 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       // the stdlib image carries, `null_first_less`): at the bound type it is the null test the
       // concrete spelling makes, `builtin_op`'s dispatch, as Rust's `rewrite_generic_type_defaults`
       // answers it with `null_test` or the typed-null compare.
-      if !is_tv_bound && h >= 0 && (bl.name == "tvnulleq" || bl.name == "tvnullne") && len(ops) == 1 {
-        nt = el_ex_generic::substitute_var(bl.result[0] ?? bound, h, bound);
+      if !is_tv_bound && (bl.name == "tvnulleq" || bl.name == "tvnullne") && len(ops) == 1 {
+        rhs_ne = if len(ahs) > 0 { ahs } else if h >= 0 { [h] } else { [] };
+        rbs_ne = if len(abounds) > 0 { abounds } else { [bound] };
+        nt = el_ex_generic::substitute_many(e, bl.result[0] ?? bound, rhs_ne, rbs_ne);
         if !el_types::names_type_var(e, nt) {
-          return el_ex_operator::builtin_op(e, vars, if bl.name == "tvnulleq" { "==" } else { "!=" }, ex(ops[0]!, nt), ex(ir::NdNull, ir::TyNull)).code;
+          saved_fp_ne = e.first_pass;
+          e.first_pass = false;
+          ne_res = el_ex_operator::builtin_op(e, vars, if bl.name == "tvnulleq" { "==" } else { "!=" }, ex(ops[0]!, nt), ex(ir::NdNull, ir::TyNull)).code;
+          e.first_pass = saved_fp_ne;
+          return ne_res;
         }
         bl.result = [nt];
       }
@@ -2335,13 +2356,7 @@ pub fn text_instance_carried(e: el::El, g: integer, tmpl: ir::Definition, f: ir:
   if !textual {
     return "";
   }
-  became: vector<integer> = [];
-  for v in tmpl.variables.variables {
-    if el_types::type_var(e, el_types::base(v.type_def[0] ?? ir::TyVoid)) == h {
-      became += [v#index];
-    }
-  }
-  text_sets(f, code, became)
+  ""
 }
 
 pub fn has_return(n: ir::Node) -> boolean {
@@ -2391,6 +2406,52 @@ fn sets_from_projection(e: el::El, n: ir::Node, v: integer) -> boolean {
     }
   }
   false
+}
+
+fn stage_text_self_reads(e: el::El, vars: el_vars::Vars, code: ir::Node, tmpl_vars: ir::Function) -> ir::Node {
+  became: vector<integer> = [];
+  for v in 0..len(vars.vars) {
+    if v < len(tmpl_vars.variables) && !(el_vars::tp(vars, v) is TyRefVar) && (el_types::base(el_vars::tp(vars, v)) is TyText) && !(el_types::base(el_types::peel_link(tmpl_vars.variables[v]!.type_def[0] ?? ir::TyVoid)) is TyText) {
+      became += [v];
+    }
+  }
+  if len(became) == 0 {
+    return code;
+  }
+  stage_text_self_reads_walk(e, vars, code, became)
+}
+
+fn stage_text_self_reads_walk(e: el::El, vars: el_vars::Vars, n: ir::Node, became: vector<integer>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: stage_text_self_reads_walk(e, vars, inner, became) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { stage_text_self_reads_walk(e, vars, o, became) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { stage_text_self_reads_walk(e, vars, o, became) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { stage_text_self_reads_walk(e, vars, o, became) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: stage_text_self_reads_walk(e, vars, cond, became), t: stage_text_self_reads_walk(e, vars, t, became), f: stage_text_self_reads_walk(e, vars, f, became) },
+    NdSet { var, inner } => {
+      if became.contains(var) && el_ir::reads_var(inner, var) {
+        match el_ir::unspan(inner) {
+          NdIf { cond: ic, t: it, f: ifv } => {
+            return stage_text_self_reads_walk(e, vars, ir::NdIf { cond: ic, t: el_ir::v_set(var, it), f: el_ir::v_set(var, ifv) }, became);
+          },
+          _ => {}
+        }
+        v2 = stage_text_self_reads_walk(e, vars, inner, became);
+        w = el_vars::work_text_p2(vars);
+        return ir::NdInsert { items: [el::cl(e, "OpClearText", [ir::NdVar { n: w }]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, v2]), el_ir::v_set(var, ir::NdVar { n: w })] };
+      }
+      ir::NdSet { var: var, inner: stage_text_self_reads_walk(e, vars, inner, became) }
+    },
+    _ => n
+  }
 }
 
 pub fn text_sets(f: ir::Function, n: ir::Node, became: vector<integer>) -> text {

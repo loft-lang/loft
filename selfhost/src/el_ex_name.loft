@@ -1885,7 +1885,7 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   ex(el_ir::v_block(ops, tp, "tvobject"), tp)
 }
 
-fn close_open_def(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> integer {
+pub fn close_open_def(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> integer {
   if d < 0 || d >= len(e.b.data.definitions) {
     return d;
   }

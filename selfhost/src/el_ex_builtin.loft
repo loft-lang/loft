@@ -109,14 +109,14 @@ pub fn reduce_decl_takes(e: el::El, types: vector<ir::TypeT>) -> boolean {
   true
 }
 
-pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node, init_tp: ir::TypeT, elem_tp: ir::TypeT, params: vector<ir::TypeT>, ret: ir::TypeT, is_empty_lit: boolean) -> ir::Node? {
+pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node, init_tp: ir::TypeT, elem_tp: ir::TypeT, params: vector<ir::TypeT>, ret: ir::TypeT, is_empty_lit: boolean, at: integer = -1) -> ir::Node? {
   acc = el_types::without_deps(params[0]!);
   elem_param = el_types::without_deps(params[1]!);
   ret_bare = el_types::without_deps(ret);
   init_bare = el_types::without_deps(init_tp);
   if is_empty_lit || el_types::is_unknown(init_bare) {
     if !el_types::is_unknown(acc) && !el_types::is_collection(el_types::base(acc)) {
-      el::diag_error(e, -1, "reduce: the initial value gives no type, and the fold accumulates `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
+      el::diag_error(e, at, "reduce: the initial value gives no type, and the fold accumulates `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
       return null;
     }
     return init_code;
@@ -126,19 +126,19 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
     if !el_types::is_equal(e, init_bare, acc) {
       c = el_convert::convert(e, vars, init_code, init_bare, acc, false);
       if c == null {
-        el::diag_error(e, -1, "reduce: the initial value is `{el_convert::source_type_name(e, init_bare)}`, but the fold's accumulator parameter takes `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
+        el::diag_error(e, at, "reduce: the initial value is `{el_convert::source_type_name(e, init_bare)}`, but the fold's accumulator parameter takes `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
         return null;
       }
       out_init = c!;
     }
   }
   elem_bare = el_types::without_deps(elem_tp);
-  if !el_types::is_unknown(elem_param) && !el_types::is_equal(e, elem_bare, elem_param) && !el_ex_call::takes(e, elem_param, elem_bare) && !el_convert::converts(e, elem_bare, elem_param) {
-    el::diag_error(e, -1, "reduce: the elements are `{el_convert::source_type_name(e, elem_tp)}`, but the fold's element parameter takes `{el_convert::source_type_name(e, elem_param)}`; the fold is `fn(accumulator, element) -> accumulator`");
+  if !el_types::is_unknown(elem_param) && !el_types::is_equal(e, elem_bare, elem_param) && !el_ex_call::takes(e, elem_param, elem_bare) {
+    el::diag_error(e, at, "reduce: the elements are `{el_convert::source_type_name(e, elem_tp)}`, but the fold's element parameter takes `{el_convert::source_type_name(e, elem_param)}`; the fold is `fn(accumulator, element) -> accumulator`");
     return null;
   }
-  if !el_types::is_unknown(acc) && !el_types::is_unknown(ret_bare) && !el_types::is_equal(e, ret_bare, acc) && !el_ex_call::takes(e, acc, ret_bare) && !el_convert::converts(e, ret_bare, acc) {
-    el::diag_error(e, -1, "reduce: the fold answers `{el_convert::source_type_name(e, ret_bare)}`, but its accumulator parameter takes `{el_convert::source_type_name(e, acc)}` — it answers what it accumulates; the fold is `fn(accumulator, element) -> accumulator`");
+  if !el_types::is_unknown(acc) && !el_types::is_unknown(ret_bare) && !el_types::is_equal(e, ret_bare, acc) && !el_ex_call::takes(e, acc, ret_bare) {
+    el::diag_error(e, at, "reduce: the fold answers `{el_convert::source_type_name(e, ret_bare)}`, but its accumulator parameter takes `{el_convert::source_type_name(e, acc)}` — it answers what it accumulates; the fold is `fn(accumulator, element) -> accumulator`");
     return null;
   }
   out_init

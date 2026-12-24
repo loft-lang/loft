@@ -71,7 +71,11 @@ fn convert_scalar_tuple_return(e: el::El, vars: el_vars::Vars, code: ir::Node, s
           conv += [sub!];
           continue;
         }
-        mc = if hm is TyNull { el_convert::null_of(e, wm) } else { stored(e, vars, ex(it, hm), if (wfull is TyOptional) && (hm is TyOptional) { wfull } else { wm }) };
+        mc = if hm is TyNull {
+          if el_types::type_var(e, wm) >= 0 { el_ir::v_block([ir::NdNull], wfull, "tvnull") } else { el_convert::null_of(e, wm) }
+        } else {
+          stored(e, vars, ex(it, hm), if (wfull is TyOptional) && (hm is TyOptional || el_types::type_var(e, wm) >= 0) { wfull } else { wm })
+        };
         if mc == null {
           refuse_known(e, hm, "a `return` tuple member its declared type converts: {type_kind(hm)} to {type_kind(wm)}");
           return null;
@@ -722,12 +726,12 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       },
       _ => {}
     }
-    scalar_tuple = el_ex_bind::scalar_tuple(result);
+    scalar_tuple = el_ex_bind::scalar_tuple(result) || (e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC && (el_types::base(result) is TyTuple));
     if scalar_tuple && e.first_pass {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if scalar_tuple {
-      cst = convert_scalar_tuple_return(e, vars, v.code, v.tp, result);
+      cst = convert_scalar_tuple_return(e, vars, v.code, v.tp, el_types::base(result));
       if cst != null {
         return ex(ir::NdReturn { inner: cst! }, ir::TyNever);
       }

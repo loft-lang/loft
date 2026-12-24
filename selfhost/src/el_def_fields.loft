@@ -705,12 +705,20 @@ pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean 
       if f != null {
         match e.p.nodes[f!] {
           SName { name: cn, member } => {
-            if member == "" && !params.contains(cn) && el::def_nr(e, "n_{cn}") < 0 {
-              return true;
+            if member == "" && !params.contains(cn) {
+              cdn = el::def_nr(e, "n_{cn}");
+              if cdn < 0 || el_types::is_unknown(el::def(e, cdn).returned[0] ?? ir::TyVoid) {
+                return true;
+              }
             }
           },
           _ => {}
         }
+      }
+    },
+    SName { name: nm, member } => {
+      if member == "" && !params.contains(nm) && el::def_nr(e, nm) < 0 && el::def_nr(e, "n_{nm}") < 0 {
+        return true;
       }
     },
     _ => {}
@@ -1010,7 +1018,9 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
     return tuple_default_value(e, vars, init, ft, x);
   }
   if !plain || (slot && !unit_variant) {
-    el::refuse(e, "a field default of this kind: {el_ex_base::type_kind(x.tp)}");
+    if !e.first_pass {
+      el::refuse(e, "a field default of this kind: {el_ex_base::type_kind(x.tp)}");
+    }
     // (The first pass still registers the field: a refused default is no reason to drop it.)
     return if e.first_pass { ir::NdNull } else { null };
   }
