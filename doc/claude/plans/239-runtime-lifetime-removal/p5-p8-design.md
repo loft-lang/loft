@@ -263,11 +263,34 @@ edits and retires cascades.  A value whose lambda the text does not name reaches
 operator that dispatches by the lambda's number, as `OpDropFnRef` does.  `_OpCopyAll` is another
 thing: it runs `operator copy` hooks on members a copy already made.
 
+*The copy's shape, from the code that drops.*  A fn value is a pair, the lambda's number and its
+closure record, and every release of one goes through `OpDropFnRef`, which finds the record's
+`_OpDropAll` by that number.  The copy is the same route the other way:
+1. **`<record>_OpCopyClosure`**, one per closure record whose settled `_OpDropAll` frees a slot: a
+   new record, the bytes copied, and for each slot that cascade frees a copy of the store behind it
+   (a captured closure's by its own copy function, through the number beside it).  Derived after
+   `prune_empty_cascades`, so a borrowed slot stays shared and a record that owns nothing needs none.
+2. **One operator** beside `OpDropFnRef`, which replaces the closure half of the fn value at a
+   variable with a copy of its own; a value with no closure is left as it is.  Its sites are those
+   that name the drop: the two bytecode writers, the two runners, the two C writers, the store
+   records, and the operator tables.
+3. **Placement**, in the scope pass: the arm of a callee that answers a parameter where another arm
+   answers a closure of its own; a lambda that answers a closure it captured; a local whose closure
+   another name holds (`h = f`, a capture) before a `&fn` link to it is written through.
+Every copy is placed where the compiler knows two owners are needed: nothing is counted or compared
+at run time.
+
+*A write through a link waits for the third placement.*  The callee can release what `f = v`
+displaces only if every caller's local is that closure's one owner; after `h = f` it is not.
+A lent parameter cannot be the local: linking one is refused.  Failing until then: `f = made(j)`
+through a `&fn` parameter, once, in a loop, twice, under a condition, and through a local link.
+
 *The copy alone does not cure loft#2929.*  With the copy written out by hand in each program, no
 store is freed twice and every answer is right, and five still leak.  Three releases are missing
 beside it.  (1) The answer of a call that was lent a closure: built, `answer_is_the_callers`,
 the callee's body saying the parameter is only called.  (2) `f = v` through a `&fn` parameter
-releases nothing it displaces.  (3) The answer of a call through a function value (`h()()`): it may
+releases nothing it displaces.  (A call through the link used to release the closure it called;
+it borrows it now, `L-CapOwn/2929t-…`.)  (3) The answer of a call through a function value (`h()()`): it may
 be a closure `h` captured, so it is the caller's only once a lambda answers a copy of what it
 captured.  A callee that hands back a parameter in one arm and a closure of its own in another
 (`if c { made(9) } else { f }`) copies the parameter in that arm; its answer is then the caller's
