@@ -9743,7 +9743,7 @@ impl Parser {
         // for the value it answers, is known on pass 2 alone, and pass 2 would then hold it in a
         // variable of the STRUCT's table: the construction's local of that number was written
         // over.  Lowered, it is a variable of the default's own function.
-        let calls_below = forward_reference && !matches!(a_type, Type::Unknown(0));
+        let calls_below = forward_reference && !matches!(a_type.base(), Type::Unknown(0));
         // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a function
         // OF THE RECORD: its one parameter `self` is what `$` names inside it.
         let record = Argument {
