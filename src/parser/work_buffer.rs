@@ -99,7 +99,18 @@ impl Parser {
         const MAX_ROUNDS: usize = 16;
         let calls = calls.unwrap_or_else(|| static_calls(&self.data));
         let trace = crate::keys::trace_work_buffer();
-        for group in callee_first_groups(&calls, n_defs).iter() {
+        let groups = callee_first_groups(&calls, n_defs);
+        if crate::keys::work_buffer_pool_by_cycle_enabled() {
+            self.work_buffer_group = vec![u32::MAX; n_defs as usize];
+            for (gi, g) in groups.iter().enumerate() {
+                if g.len() > 1 || calls.of(g[0]).contains(&g[0]) {
+                    for &d in g {
+                        self.work_buffer_group[d as usize] = gi as u32;
+                    }
+                }
+            }
+        }
+        for group in groups.iter() {
             for round in 0..MAX_ROUNDS {
                 self.patch_callers_in(group);
                 let mut promoted = false;
@@ -616,6 +627,29 @@ impl Parser {
             if let Some(p) = self.work_buffer_pool.take() {
                 pool = p;
             }
+            if crate::keys::renumber_vars_enabled() {
+                // @PLN253 B7: the buffers the patches added are claimed in the order the body
+                // first uses each, this round's and the earlier rounds' alike: a pooled buffer
+                // an earlier round minted for a later site would keep that round's place, and
+                // which round reaches a site follows which callees were declared.
+                let (mut seen, mut first) = (Vec::new(), Vec::new());
+                code.frame_vars_by_use(&mut seen, &mut first, &[]);
+                let refs: HashSet<u16> = self.vars.work_ref_vars().into_iter().collect();
+                let mut last: Option<u16> = None;
+                for &u in &first {
+                    if !refs.contains(&u) {
+                        continue;
+                    }
+                    if before.contains(&u) && !self.vars.is_work_buffer_ref(u) {
+                        if last.is_none_or(|l| self.vars.work_claim(u) > self.vars.work_claim(l)) {
+                            last = Some(u);
+                        }
+                    } else {
+                        self.vars.reclaim_after(u, last);
+                        last = Some(u);
+                    }
+                }
+            }
             if let Value::Block(bl) = code.unspan_mut() {
                 for vr in self.vars.work_ref_vars() {
                     if !before.contains(&vr) {
@@ -623,6 +657,7 @@ impl Parser {
                         bl.operators.insert(0, v_set(vr, Value::Null));
                     }
                 }
+                order_head_work_inits(&self.vars, &mut bl.operators, self.data.def(c).name());
             }
             self.data.definitions[c as usize].code = code;
             std::mem::swap(
@@ -633,6 +668,64 @@ impl Parser {
         }
         self.work_buffer_pool_kept = pool;
     }
+}
+
+/// Under `LOFT_RENUMBER_VARS`, the null inits of the work refs that open a body (the preamble
+/// and the buffers `patch_callers_in` adds) in the order pass 2 claimed each
+/// ([`Function::work_claim`]): the source order of their sites, where the number pass 1 gave
+/// can follow which callees it had declared (@PLN253 B7).  A buffer's place in the release
+/// sweep is its init's (`register_binding`, `@FR-H-Drop`), and outside a cycle the two orders
+/// agree.
+#[track_caller]
+pub(crate) fn order_head_work_inits(vars: &Function, ops: &mut [Value], fn_name: &str) {
+    if !crate::keys::renumber_vars_enabled() {
+        return;
+    }
+    let refs: HashSet<u16> = vars.work_ref_vars().into_iter().collect();
+    if let Ok(f) = std::env::var("LOFT_TRACE_CLAIMS")
+        && fn_name.contains(&f)
+    {
+        let (mut seen, mut first) = (Vec::new(), Vec::new());
+        for op in ops.iter() {
+            op.frame_vars_by_use(&mut seen, &mut first, &[]);
+        }
+        let mut claimed: Vec<(usize, u16)> = refs
+            .iter()
+            .filter_map(|&r| vars.work_claim(r).map(|c| (c, r)))
+            .collect();
+        claimed.sort();
+        let at: Vec<String> = claimed
+            .iter()
+            .map(|&(_, r)| {
+                format!(
+                    "{}:{}",
+                    vars.name(r),
+                    first
+                        .iter()
+                        .position(|&u| u == r)
+                        .map_or("-".into(), |i| i.to_string())
+                )
+            })
+            .collect();
+        eprintln!(
+            "[claims] {fn_name} at={} refs={} run={} {}",
+            std::panic::Location::caller(),
+            refs.len(),
+            ops.iter()
+                .take_while(|op| matches!(op, Value::Set(r, _) if refs.contains(r)))
+                .count(),
+            at.join(" ")
+        );
+    }
+    let run = ops
+        .iter()
+        .take_while(|op| matches!(op, Value::Set(r, _) if refs.contains(r)))
+        .count();
+    // The preamble inserts each init at the front, so it stands in reverse claim order.
+    ops[..run].sort_by_key(|op| match op {
+        Value::Set(r, _) => std::cmp::Reverse((vars.work_claim(*r).unwrap_or(usize::MAX), *r)),
+        _ => std::cmp::Reverse((usize::MAX, u16::MAX)),
+    });
 }
 
 /// Every definition some `FnRef` names — promoting one changes the signature every function

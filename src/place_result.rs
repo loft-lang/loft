@@ -246,7 +246,10 @@ fn placeable_bind(data: &Data, function: &Function, v: u16, fn_nr: u32) -> bool 
         return false;
     }
     let def = data.def(fn_nr);
-    if !def.is_loft_defined() {
+    // A loft function, its body read here or placed from its header with its file's unit
+    // (@PLN253 P3c): the clauses below ask its signature only, so a file built alone places
+    // the record as the whole build does.
+    if !def.loft_named() || !data.has_loft_body(fn_nr) {
         return false;
     }
     // The return SHAPE is asked before the ownership question, because the ownership question
@@ -1190,7 +1193,8 @@ fn find_loop_binds(
                     && let Value::Set(v, val) = stmt.unspan()
                     && let Value::Call(fn_nr, _) = val.unspan()
                     && (*fn_nr as usize) < data.definitions.len()
-                    && data.def(*fn_nr).is_loft_defined()
+                    && data.def(*fn_nr).loft_named()
+                    && data.has_loft_body(*fn_nr)
                     && !placeable_bind(data, function, *v, *fn_nr)
                 {
                     let def = data.def(*fn_nr);

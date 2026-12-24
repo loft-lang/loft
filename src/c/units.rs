@@ -651,7 +651,9 @@ fn by_file(rest: &str) -> (String, BTreeMap<String, String>, Vec<Copy>) {
                 defines: defined_names(text),
                 text: text.to_string(),
             });
-        } else {
+        } else if !text.trim().is_empty() {
+            // A mark `tidy` emptied (a function nothing names) leaves no blank line behind:
+            // which functions a build wrote and dropped follows the files it parsed (@PLN253).
             files.entry(file).or_default().push_str(text);
         }
         cursor = &body_start[close + SPLIT_FN_END.len()..];

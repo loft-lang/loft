@@ -828,6 +828,50 @@ impl Parser {
         }
     }
 
+    /// The null inits of the work refs at the head of a body: the slot allocator wants a
+    /// `first_def` for each (`work_ref_takes_preamble` says which).
+    fn work_ref_preamble(&mut self, ls: &mut Vec<Value>) {
+        for r in self.vars.work_references() {
+            if crate::env_once!(std::env::var("LOFT_TRACE_PREAMBLE").is_ok()) {
+                eprintln!(
+                    "[preamble] fn={} pass1={} r={r} name={} arg={} inline={} deps={:?} chb={}",
+                    self.data.def(self.context).name(),
+                    self.first_pass,
+                    self.vars.name(r),
+                    self.vars.is_argument(r),
+                    self.vars.is_inline_ref(r),
+                    self.vars.tp(r).depend(),
+                    self.vars.is_caller_hidden_buf(r),
+                );
+            }
+            if self.work_ref_takes_preamble(r) {
+                // A TEXT work ref takes the EMPTY text, not `null`.  The preamble exists so
+                // the slot allocator sees a `first_def` and codegen does not panic, and for
+                // a reference `= null` costs nothing.  For a `text` it is not free: it
+                // lowers to `OpConvTextFromNull` plus an `OpAppendText` that ALLOCATES, and
+                // a work ref the parser later substitutes out is retired by
+                // `Vars::unregister_work_ref` as never-free — on the stated premise that
+                // *"a variable with no uses holds no store"*, which is true of a reference
+                // and false of a text.  The allocation is then orphaned, and the frame slot
+                // it shares with the next text variable is re-initialised over it: 8 bytes
+                // definitely lost, visible to valgrind alone, since the corpus leak gate
+                // counts STORES (loft#1671).  `Scopes::pre_inits` already makes exactly
+                // this choice for the same question, so the two decoders now agree.
+                let init = if matches!(self.vars.tp(r).base(), Type::Text(_)) {
+                    Value::Text(String::new())
+                } else {
+                    Value::Null
+                };
+                ls.insert(0, v_set(r, init));
+            }
+        }
+        crate::parser::work_buffer::order_head_work_inits(
+            &self.vars,
+            ls,
+            self.data.def(self.context).name(),
+        );
+    }
+
     /// Finish a function body: everything a parsed `{ … }` needs before it can be
     /// stored as the current definition's code — the entry preamble (work-text and
     /// work-ref null-inits, promoted-argument seeds, rebind witnesses), the
@@ -894,39 +938,7 @@ impl Parser {
             // file (its buffer is numbered on pass 2 when it is declared below).  Allowed: the
             // order of these hidden stores is nothing a program observes.  Guard:
             // `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`.
-            for r in self.vars.work_references() {
-                if crate::env_once!(std::env::var("LOFT_TRACE_PREAMBLE").is_ok()) {
-                    eprintln!(
-                        "[preamble] pass1={} r={r} name={} arg={} inline={} deps={:?} chb={}",
-                        self.first_pass,
-                        self.vars.name(r),
-                        self.vars.is_argument(r),
-                        self.vars.is_inline_ref(r),
-                        self.vars.tp(r).depend(),
-                        self.vars.is_caller_hidden_buf(r),
-                    );
-                }
-                if self.work_ref_takes_preamble(r) {
-                    // A TEXT work ref takes the EMPTY text, not `null`.  The preamble exists so
-                    // the slot allocator sees a `first_def` and codegen does not panic, and for
-                    // a reference `= null` costs nothing.  For a `text` it is not free: it
-                    // lowers to `OpConvTextFromNull` plus an `OpAppendText` that ALLOCATES, and
-                    // a work ref the parser later substitutes out is retired by
-                    // `Vars::unregister_work_ref` as never-free — on the stated premise that
-                    // *"a variable with no uses holds no store"*, which is true of a reference
-                    // and false of a text.  The allocation is then orphaned, and the frame slot
-                    // it shares with the next text variable is re-initialised over it: 8 bytes
-                    // definitely lost, visible to valgrind alone, since the corpus leak gate
-                    // counts STORES (loft#1671).  `Scopes::pre_inits` already makes exactly
-                    // this choice for the same question, so the two decoders now agree.
-                    let init = if matches!(self.vars.tp(r).base(), Type::Text(_)) {
-                        Value::Text(String::new())
-                    } else {
-                        Value::Null
-                    };
-                    ls.insert(0, v_set(r, init));
-                }
-            }
+            self.work_ref_preamble(ls);
             // Inline-ref temporaries (parse_part work-refs for chained ref calls):
             // Insert null-init for each temp immediately BEFORE the statement that
             // first assigns it (the statement containing {Set(r, call_result)}).

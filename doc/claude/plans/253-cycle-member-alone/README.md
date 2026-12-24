@@ -107,12 +107,64 @@ cut with itself (`member.sh` prints the count).
 | unit differs | 57 |
 | refused | 2 (`el_ex_call`, fixed since: B6; `el_types`: B2) |
 
+On @PLN249 B18 (joined from loft#2974's head, e5656729d5), each file built as the driver's
+lone job (`probes/census/member_lone.sh`: `LOFT_LONE_MEMBER`, `LOFT_UNIT_USE`, the partners'
+mentions in the walk; refusal lifted by `LOFT_PLACE_OVER_PARSED`, 017363710b; a placed
+partner the whole walk reads later unread, 93cca15cc8).  These ran on this tree's own
+sources.  Earlier rows above ran on `81d204feb3`'s copy of the elaborator.
+
+| file | front end | unit against its cut |
+|---|---|---|
+| `el_types` | 10 s | identical |
+| `el_walk` | 9 s | identical (B5 cured by the join) |
+| `el_ex_call` | 11 s | same size; parameter counts equal; 25802 lines differ in variable names (B7); identical under `LOFT_RENUMBER_VARS` |
+| `el_ex_member` | 18 s | the `__wr` twin gone (B8); 6492 lines differ, names only (B7); identical under `LOFT_RENUMBER_VARS` |
+| `el_ex_place` | 52 s | 35087 lines differ (276005 built as a plain file alone), names (B7); identical under `LOFT_RENUMBER_VARS` |
+
+The whole build on the same tree took 466 s and 2.8 GB.
+
+With `LOFT_RENUMBER_VARS=1` in both builds, all 79 files of the cycle (the SCC of `use`
+lines in `selfhost/src` that holds `el_ex_place`) built as lone jobs on 6b1ec73718: every
+job exits 0 with the whole build's diagnostics, 7 to 59 s each (`el_ex_assign` 59 s,
+`el_ex_place` 41 s), against 456 s for the whole build.
+
+| unit against its cut | files |
+|---|---|
+| byte-identical | 58 |
+| a type's number in a `@type` comment only (B4) | 5: `el_buffers`, `el_ex_instance`, `el_ex_match`, `el_headers`, `el_ex_proof` |
+| one function's body differs | 16, below |
+
+The 16, by what the first differing lines show (lines differing once the name hash is
+normalised).  Parameter counts and linkage are equal in every one.
+
+| file | lines | function | what differs |
+|---|---|---|---|
+| `el_ex_name` | 1 | `after_name` | one blank line |
+| `el_diag` | 2 | `walk_fn_syn_diags` | the place of one head init (`_tail`) |
+| `el_ex_store` | 12 | `store_else` | the cut hands `__ref` on to `last` and nulls it; alone frees `last` unless it is the ref |
+| `el_ex_cast` | 16 | `call_stdlib_cursor` | the cut keeps a rebind witness (`__rbw`) of a `__ref` parameter; alone has none and one more `__ret` |
+| `el_ex_for` | 92 | `object_ops` | the loop over a vector: `_walk_len`/`_walk_at` in the cut, `_walk` and a cursor first alone |
+| `el_ex_if` | 116 | `if_expr_inner` | the order of head inits (`__vdb`, `__ref`) |
+| `el_ex_into` | 136 | `staged_self_update` | a `__ref` the cut inits at the head and alone does not |
+| `el_ex_loop` | 159 | `format_for`, `comprehension_into` | a `__ref` in the cut where alone inits the local `value` three times |
+| `el_ex_pattern` | 323 | `struct_alternative` | the release table one entry longer alone |
+| `el_ex_binary` | 495 | `binary` | one `__ref` more alone (variables shift by one) |
+| `el_walk_replace` | 897 | `resolve_open`, `place_of` | alone fills an appended `PlaceStep` from its default record; the cut does not |
+| `el_ex_base` | 3343 | `mid_deliver` | the frame's locals |
+| `el_ex_generic` | 3465 | `rewrite_generic_collection_binds`, `copy_returned_views_into` | the loop form, as `el_ex_for` |
+| `el_ex_tuple` | 4393 | `rewrite_tail_tuple_with_w` | `__retbuf` is parameter 5 alone, later in the cut (B8's kind) |
+| `el_ex_assign` | 20176 | `expression_node` | the release table's entries |
+| `el_ex_deliver` | 99840 | `vector_return` | work-park names and the frame's locals |
+
+None of the 16 is diagnosed past its first lines; each row is where to start.
+
 What the 57 units and the 2 refusals hold, by blocker:
 
 - **B1a — the call graph read from bodies, closed (fd4f1415ed)** (findings 3 and 4): extra
   hidden work parameters in 380 functions of 47 files, and forced-inline linkage in 26
-  functions of 19 files.  A header now carries each function's calls (`@calls`, read through
-  `Data::calls_of` by `static_calls` and `direct_callees`).  Built alone with it,
+  functions of 19 files.  A header now carries each function's calls (`@calls`, read
+  through `headers::placed_calls` by `static_calls` and the C writer's `direct_callees`; the
+  joined form is @PLN249 B18's, which replaced fd4f1415ed's).  Built alone with it,
   `el_ex_place` finds the whole build's call cycles exactly (`LOFT_TRACE_CALL_CYCLES`: one of
   247 functions over 38 files, both builds), and the linkage differences are gone.
 - **B1b — the work-buffer pool depends on the round order.**  With the graph equal, the work
@@ -124,16 +176,58 @@ What the 57 units and the 2 refusals hold, by blocker:
   shared refs meet the cycle at once, and all 26 stay local.  Probe
   ([held/pool-by-cycle.patch](held/pool-by-cycle.patch), `LOFT_POOL_BY_CYCLE=1`): a callee on
   the caller's cycle gets its own pool.  An off-cycle callee sits in an earlier group, final
-  before the caller's group runs, so its pool no longer depends on the rounds.  With it every
+  before the caller's group runs, so its pool no longer depends on the rounds.  Built as the
+  default in 9105765fd9, with a self-call keeping the shared pool (2ce7841697: its buffers are
+  the caller's own, and loft#1697's recursion takes the forwarded buffer);
+  `LOFT_NO_WORK_BUFFER_POOL_CYCLE=1` shares the one pool again.  With it every
   function of `el_ex_place` and `el_ex_member` takes as many parameters alone as in its cut
   (`compound` 19 and 19).  Splitting a pool only takes sharing away.
 - **B7 — the rounds leave residue in the variable table.**  With variables renumbered by first
   use, `el_ex_place` and `el_types` still differ: the cut declares locals the alone unit does
   not, and work-park names carry variable numbers (`loft_wp_n_record_place_write_…_13`
   against `_10`).  Refs a round minted and a later round promoted or retired keep their slots.
+  Traced in `el_ex_call`'s `call_args_at` on B18 (`LOFT_VAR_TABLE`): both builds hold the same
+  957 variables with the same types, scopes and deps.  Only their order differs, from
+  variable 249 on, where the alone build has `__ref_87` before `_elm_39`.  A variable keeps
+  the number pass 1 gave it (`Function::work_refs` finds pass 2's `__ref_N` by name), and on
+  pass 1 a call to a function the build has not declared yet mints no buffer.  The whole build
+  has not declared a callee in a cycle file it parses later; the alone build has declared every
+  placed partner from its header.  So pass 1 mints a different count of `__ref`s before each
+  site.  The cure is a numbering pass 1 does not decide: renumber a function's variables by
+  their pass-2 claims once pass 2 ends, or keep pass 1 from minting a variable pass 2 numbers.
+  The first goes for the whole build as well, so every program's C moves (census-diffed).
+  Built, off by default, as `LOFT_RENUMBER_VARS` (d45091b4b1).  The C writer ranks variables
+  by the code (`Cx::c_rank`), and the work refs' head inits and lazy mints stand in pass 2's
+  claim order (`Function::work_claim`).  Ranking those by first use in the final body
+  instead moved drop hooks in three suite cells that are no cycle members (`@FR-H-Drop`).  With
+  the switch on, `el_ex_call` and `el_ex_member` built alone are byte-identical to their cuts.
+  The whole suite answers as with it off.  `el_ex_place` needed one rule more.  The whole
+  build learns a callee's work buffers in rounds (`patch_callers_in`); built alone, the placed
+  partners bring their final signatures and the patch takes fewer rounds.  A pooled buffer an
+  earlier round minted for a later site kept that round's claim, so the buffers the patches
+  add are claimed where the body first uses each, every round's alike (6b1ec73718).  No two-file toy cycle has reproduced B7 yet, so the switch has no guard of
+  its own.
 - **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
   `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
-  `call_args_at` takes 18 parameters against 19.  Not yet traced.
+  `call_args_at` takes 18 parameters against 19.  `call_args_at`'s half is traced
+  (`LOFT_TRACE_RR`, which names the condition that keeps a local off the return buffer).
+  Its first tail call, `el_ex_generic::arity_error_result`, is in a peer file the whole
+  walk reads after `el_ex_call`.  The whole build answers `unresolved_bind` on pass 1
+  (`unread_call_buffers`: the callee's body is unread) and binds the work ref `__ref_3` to
+  `__retbuf`.  Alone, the placed callee counts as read, so `__ref_3` is renamed onto the
+  buffer and becomes argument 23.  Then the local `call_arg_syn` (variable 7) is "numbered
+  before an argument" and keeps its store instead of becoming a caller buffer.  The cure is
+  @PLN249 B18's notion: `Parser::body_unread` answers yes as well for a placed function the
+  whole walk reads later (`walks_later`), as B18's `row_of` already does.  It lands after
+  the join, where that walk exists.
+  `parse_unfillable`'s text buffer has a cause of the same kind (`LOFT_TRET_TRACE`).  Its
+  tail calls `parse_unfillable_in`, declared below it, and the text return takes a buffer
+  only when that callee's row is final.  The whole build walks the two in one group of the
+  call cycle, in source order, so the row is late.  Alone, the placed peer brings no
+  mentions, so the callee is walked first and its row is final.  `probes/walk_order/run.sh`
+  reproduces it in a two-file toy: alone, `pu` takes a `loft_text *a2` its cut does not.
+  @PLN249 B18's ae7c220c94 walks a lone job's placed partners from their headers'
+  mentions, which is the cure.  Once B18 has joined, the toy becomes a per-file guard.
 - **B2 — a function stub is never adopted, closed (fd4f1415ed).**  `el_types` declares `base`
   below its `use`; the Unknown stub `n_base` was not taken over by the `pub fn`, and 26 calls
   failed.  `Data::add_fn` now adopts it in place, as a type declaration does; `el_types`
@@ -143,13 +237,20 @@ What the 57 units and the 2 refusals hold, by blocker:
   needs the third parameter answered by a copy; built alone, the callers are in placed files
   and nothing asks for it.  The alone unit holds a `__wr` work twin of `parse_unfillable`
   (`c::body::transient::work_twin`) the cut does not: a variant asked for by a call that
-  differs, likely through B1.  So a unit depends on its callers.  How a per-file build
-  without a cycle places such a variant is not yet checked.
+  differs, likely through B1.  A per-file build without a cycle keeps a variant out of
+  another file's unit: a build that writes or reads headers takes a variant only of a callee
+  of the caller's own file (`variants::in_reach`, @PLN249 B16).  A two-file toy
+  (`u = a::pick(t, 1)`, a run-time join) checks it: the whole build writing headers and
+  each file alone call the shared `n_pick`.  Only a build without headers makes
+  `n_pick_cp1`.  So `argument_view@cp4`'s caller is in `el_ex_member` itself, and its
+  decision differs alone; that is re-measured once B18's walk is joined.
 - **B4 — a type's number in its name.**  A comment line names `vector<Group>#10329` in the
   cut and `#12008` alone (`el_buffers`); 14 such names program-wide, and the `main__` type
   comments differ in 20 files.
 - **B5 — what the program has once lands in its first unit.**  `el_walk` alone holds the
-  ``[c] shim`` comment of the `crt` package, which the cut puts elsewhere.
+  ``[c] shim`` comment of the `crt` package, which the cut puts elsewhere.  @PLN249's
+  3a5877f104 (branch `firewall02-pln250`, in the join) sends a library's directive comment
+  to the shared unit with its directives; re-measured after the join.
 - **B6 — fixed: a `dead_at` pair the header leaves out read as live.**  `el_ex_call` alone
   refused three calls the whole build accepts.  The `dead_at` fact names only the places that
   can hold the element, and a caller of a placed callee read a missing pair as a live element.
@@ -193,7 +294,7 @@ predicts it with one sentence: a file of a cycle compiles as if the whole cycle 
 | **P1** — the rule | § The rule | `@FR-F-Order` extended, a `@C` decision with its guard; `rounds.sh LOFT add --bottom-may` and `remove --bottom-may` reach the new whole facts; `--bottom-all` loses the must-facts (the rule's two halves each go red alone); `control.sh` step 4 reaches the new cut once the restart drops the cycle's work-buffer parameters (finding 6) | Open |
 | **P2** — a peer placed over a parsed file | findings 1, 2 | `alone.sh LOFT <m> --place` for every member of the probe and of the matrix: no peer parsed, a stub per key named early, `@params`/`@fact` equal the whole build's; a stub left out fails with "no definition of x::Acc"; a function declared below the `use` adopts its stub (B2: `el_types` builds) | Built behind `LOFT_PLACE_OVER_PARSED` (fd4f1415ed) |
 | **P3a** — `@calls` | B1a | `direct_callees` and `static_calls` read a placed function's callees from its header: `a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer` (both members' units byte-identical to their cuts; falsified with the calls dropped); `el_ex_place`'s call cycles equal the whole build's | Built (fd4f1415ed) |
-| **P3a′** — the pool and the rounds | B1b, B7 | the whole build's work parameters a function of the final call graph and its callees' final buffers: [held/pool-by-cycle.patch](held/pool-by-cycle.patch) made the counts equal; the residue (B7) needs the rounds to leave canonical numbering; every program's C census-diffed before it ships, since the whole build's C moves | Probed |
+| **P3a′** — the pool and the rounds | B1b, B7, B8 | the whole build's work parameters a function of the final call graph and its callees' final buffers: [held/pool-by-cycle.patch](held/pool-by-cycle.patch) made the counts equal; the lone job walks as the whole build does (`a_lone_member_of_a_call_cycle_walks_its_bodies_as_the_whole_build_does`, `a_lone_member_reads_a_partner_the_whole_walk_reads_later_as_unread`); the residue (B7) needs the rounds to leave canonical numbering; every program's C census-diffed before it ships, since the whole build's C moves | Pool built (9105765fd9, 2ce7841697); B8 built (017363710b, 93cca15cc8); B7 open |
 | **P3b** — names the program numbers | B3, B4, B5 | a function the compiler makes, a type's name and a program-level comment are the same whatever else the program holds: `el_ex_member`, `el_buffers` and `el_walk` alone equal their cuts | Open |
 | **P3c** — every other body reader | — | the scope pass and the C writer audited for reads of a callee's body; each gets a header line or a byte comparison that shows it does not matter | Open |
 | **P4** — the driver | @PLN249 B10 | one job per file; an edited cycle reset as in P1, its members queued until no header line read moves; a compiler wrapper counts the front-end runs of a body-only edit (1) and of a fact-moving one (the members that read it) | Open |
@@ -218,6 +319,11 @@ once P1–P3 hold on the matrix; P5 is the census; P6 follows each Rust phase.
 ## Cross-arc dependencies
 
 - **@PLN249** — the per-file build: headers, placement, the driver (B10) and `unit_alone.py`.
+  Its B18 (branch `firewall02-pln250`) builds a member of a `use` cycle alone where no call
+  cycle crosses files, from a key-based `@calls` line of its own, and builds the files of a
+  cross-file call cycle as a group.  Where the two overlap (the `@calls` line,
+  `Data::calls_elsewhere`, the driver's lone plan) B18's side is kept; this plan's part is
+  the member of a cross-file call cycle built alone.
   Its open item 4 points here.
 - **@PLN250** — the header sweep: a member's unit equals its cut only once no body is read
   before every header (`@FR-F-Order`).

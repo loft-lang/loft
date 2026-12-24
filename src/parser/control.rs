@@ -12515,6 +12515,17 @@ impl Parser {
 
     fn tret_bind_ok(&self, tail: &Value, block: &[Value]) -> bool {
         let verdict = self.classify_text_return(tail, block);
+        // `LOFT_TRET_TRACE`: each text return's verdict, and the callee row a call tail waits on.
+        if crate::env_once!(std::env::var_os("LOFT_TRET_TRACE").is_some()) {
+            let callee = Self::tail_call_op(tail).map(|op| self.backward_ref_defnr(op));
+            eprintln!(
+                "[tret] fn={} pass={} verdict={verdict:?} callee={} row={:?}",
+                self.data.def(self.context).name(),
+                if self.first_pass { 1 } else { 2 },
+                callee.map_or("-", |c| self.data.def(c).name()),
+                callee.map(|c| self.row_of(c)),
+            );
+        }
         if !verdict.wants_tret_bind() {
             return false;
         }
@@ -14889,6 +14900,37 @@ impl Parser {
                 .attr_names
                 .contains_key("__retbuf")
             && self.vars.var(VarName::made("__retbuf")) != u16::MAX;
+        // `LOFT_TRACE_RR`: which of the conditions above kept the local off the buffer.
+        if crate::env_once!(std::env::var("LOFT_TRACE_RR").is_ok()) && !allow_rename {
+            let held: Vec<&str> = [
+                ("bound_already", bound_already),
+                ("mixed_mid_return", mixed_mid_return),
+                ("unresolved_bind", unresolved_bind),
+                ("renamed_too_late", renamed_too_late),
+                ("nullable_vector_local", nullable_vector_local),
+                ("wrong_shape_for_buffer", wrong_shape_for_buffer),
+                ("reassigned", reassigned),
+                ("declared_in_loop", declared_in_loop),
+                ("returns_own_field", returns_own_field),
+                ("bound_to_vector_join", bound_to_vector_join),
+                ("views_local", views_local),
+                ("views_argument", views_argument),
+                ("a1b_site", a1b_site),
+            ]
+            .iter()
+            .filter(|(_, b)| *b)
+            .map(|(n, _)| *n)
+            .collect();
+            let why = if held.is_empty() {
+                "a mid-body return of a vector".to_string()
+            } else {
+                held.join(", ")
+            };
+            eprintln!(
+                "[rr]   fn={} v={n} kept off the buffer: {why}",
+                self.data.def(self.context).name()
+            );
+        }
         if allow_rename
             && !lambda_binds_reserved_buffer
             && let Some(&buf_attr) = self.data.def(self.context).attr_names.get("__retbuf")
@@ -15319,7 +15361,12 @@ impl Parser {
                     walk_borrowed.push(a);
                 }
                 if rr {
-                    eprintln!("[rr]   v={} verdict={verdict:?}", self.vars.name(*v));
+                    eprintln!(
+                        "[rr]   fn={} pass={} v={} verdict={verdict:?}",
+                        self.data.def(self.context).name(),
+                        if self.first_pass { 1 } else { 2 },
+                        self.vars.name(*v)
+                    );
                 }
                 match verdict {
                     RetPromotion::SkipDelivered

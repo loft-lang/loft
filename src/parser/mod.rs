@@ -1231,6 +1231,10 @@ pub struct Parser {
     pub(crate) work_buffer_pool: Option<std::collections::HashMap<(u32, String, usize), u16>>,
     /// The pool between patching rounds, while `work_buffer_pool` is closed.
     pub(crate) work_buffer_pool_kept: std::collections::HashMap<(u32, String, usize), u16>,
+    /// Phase B's group of each definition that is on a cycle of calls, `u32::MAX` for one that
+    /// is not: a call of a callee in the caller's own group takes its work buffers from a pool
+    /// of their own (`pooled_work_buffer`, `@FR-R-WorkBuffer`).
+    pub(crate) work_buffer_group: Vec<u32>,
     /// @PLN167 C3 — some call handed a text field or element to a `&text` parameter, so
     /// `after_pass2` owes the store instances (`store_text.rs`).
     store_text_args: bool,
@@ -2843,6 +2847,7 @@ impl Parser {
             filling_work_buffers: false,
             work_buffer_pool: None,
             work_buffer_pool_kept: std::collections::HashMap::new(),
+            work_buffer_group: Vec::new(),
             store_text_args: false,
             par_worker_defs: std::collections::HashSet::new(),
             par_deferred: Vec::new(),

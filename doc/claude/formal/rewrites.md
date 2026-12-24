@@ -4337,7 +4337,11 @@ declines — which is how the condition is falsified rather than asserted.  Swit
                  named as the local and marked a work buffer, that every call site
                  supplies from its frame's POOL — the k-th work buffer of element type τ
                  in ONE call is the frame's buffer (τ, k), shared by every site, because
-                 calls in a frame never overlap and the callee clears it on entry; the
+                 calls in a frame never overlap and the callee clears it on entry — a
+                 callee on the caller's own cycle of calls, other than the caller itself,
+                 takes (τ, k) from a pool of its own, so which of the frame's buffers the caller hands on is decided
+                 by the program's call graph and its callees' final buffers, never by the
+                 order a cycle's buffers arrive in; the
                  pool is disjoint from the frame's own promoted locals, the only buffers
                  that hold data across a call — as the work-ref a hidden return buffer
                  takes (O-LazyBuffer: minted once per activation, on a path that makes
