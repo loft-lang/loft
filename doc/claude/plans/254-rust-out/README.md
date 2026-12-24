@@ -104,15 +104,28 @@ ledger says so, not at a date".  For the goal above it lacks:
 
 ## Phase ordering
 
-1. **P0 first**, one session: nothing below can be sized on tables that predate parity.
-2. **P1 is the gate for everything**: until the fixpoint is green the Rust is the only way to
-   build loft, and no Rust file is removed.  P5 and P3's ledger do not wait for it.
-3. **P2 and P4 after P1**, a tool at a time; **P3's conversion** alongside.
-4. **P5L after P5 and before P6**: the library twins need the form P5 sets, and `stats.py`
-   keeps its `rust` lane until the last of them is ported.
-5. **@PLN246 P4** (the `.rs` names in port comments) before P7: after the cut they point
-   into another repository.
-6. **P6, then P7.**  The cut is taken when G1–G9's checks read as stated, at a release tag.
+Three things fix the order: nothing Rust is removed before the fixpoint is green (P1); a
+phase that needs neither the fixpoint nor another phase starts now; and what the cut would
+break is switched before the cut, never at it.
+
+| Step | What | Starts when | Why here |
+|---|---|---|---|
+| **1** | **P0 — the positions and the pins.**  One session. | now | Every later step is read as a count that falls.  Without the pins nobody can say which push moved one, and @PLN91's tables still describe the tree before parity. |
+| **1** | **P1's probe — the toolchain's own sources through itself** (in flight, the porter). | now | Its answer sizes P1: what is refused, how long a build takes.  Everything in step 3 waits on P1. |
+| **2a** | **P5 — the 23 C twins, the `cref` lane, the table of both ratios.** | now | Needs no fixpoint.  It sets the form P5L copies, and its table is what the open question on @C136's number is ruled from. |
+| **2b** | **P3's ledger, then the doubles.**  Every row classed; the 92 files that only run `.loft` files closed first, then the 73 that cite a shared issue, then the 197 with no equivalent in sight. | now | The cheap rows show how well the falsification check works before the costly ones lean on it. |
+| **2c** | **R6 — the verdict per script, and the retargets.**  Order 1 of [rust-tied-scripts.tsv](rust-tied-scripts.tsv) first; the audits that keep an owner's rule by reading Rust (`runtime_lifetime.py`, `rule_tags.py`) before any other. | now | A retargeted audit starts guarding the port the day it lands, cut or no cut. |
+| **2d** | **@PLN246 P4 — the `.rs` names out of the port's comments** (514 lines). | now | Comment-only, gated already; after the cut the names point into another repository. |
+| **3a** | **P1 to the fixpoint**, then the seed in CI as a second build beside cargo. | the probe is answered | The gate for all removal. |
+| **3b** | **P2 — one executable**, a subcommand at a time, in the order CI and a release call them: run and test, `--native`, `install` and the lock file, then the rest. | P1 green | The seed's `loft` must be the driver before anything is switched to it. |
+| **3c** | **P3's third class**: the tests that read the compiler's output, against the loft toolchain's output. | P2's run and emit commands | They compare text only the loft driver prints. |
+| **3d** | **P4 — the host tools**: the registry's signature check and `loft-keygen`, `gendoc`, the playground, then the language server and debug adapter, then Android. | P2 | Ordered by what a release cannot ship without. |
+| **4** | **P5L — the library sweep.** | P5 done | Last use of `rustc` outside this repository's own build; ends before P6 drops the `rust` lane. |
+| **5** | **P6 — the build without cargo.**  In shadow first: each job runs on the seed-built binary beside the cargo one and a difference fails the job; then cargo is taken out; then one full release cycle. | 3b–3d and 4 done | The switch is observed before it is relied on. |
+| **6** | **P7 — the cut**, at a release tag: the mirror, the archive's build and suite green, then the deleting commit. | G1–G9's checks read as stated | S, once everything above holds. |
+
+Steps 1 and 2 are plans, measurements and C: a cloud session can carry 1 (P0), 2a, the ledgers
+of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
 
 ## Rulings
 
