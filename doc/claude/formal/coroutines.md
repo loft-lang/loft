@@ -278,7 +278,7 @@ advances the one the container holds.
 
 **OPEN: 1.**
 
-- **D-cor-6** *(loft#2929)* — `(G-Call)` keeps no closure for a generator whose handle leaves the
+- **D-cor-6** *(loft#2929)* — `(G-Call)` keeps no closure for a generator whose handle leaves the <!-- doc-lint: ok -->
   function its closure was made in, where that function goes on reading the closure or what it <!-- doc-lint: ok -->
   captured after the call: `f = mk(5); s = S { g: f(1) }; h = f(2); … s` and
   `x = [k]; f = fn(…) { … x … }; s = S { g: f(5) }; x[0]; s`.  Name and frame each need a closure

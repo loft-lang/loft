@@ -58,8 +58,7 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   a frame live at an exit is not, as a holder's cascade may release it.  A step (`g#next`)
   answers a record or vector the consumer owns; a look (`peek(g)`) answers a view of the
   cursor's store.  `LOFT_RECORDS_NO_GENERATOR_FRAME=1`, `…_NO_ADVANCE_MINT=1`, `…_NO_PEEK_VIEW=1`.
-  Whoever holds the handle points at each closure the frame reads (`@FR-G-Call`), so a step after
-  that closure's end is a finding (`…_NO_FRAME_CLOSURE=1`); `OpCoroutineAdopt` hands it to the frame.
+  A step after the end of a closure the frame reads is one too (`@FR-G-Call`, `…_NO_FRAME_CLOSURE=1`).
 - **Call, factory** — a call to a function answering a closure that captures some of its
   parameters with an owner slot (@C180): the answer names those arguments' stores, so a call
   through the closure after the owner's release is a read after the end.  The fn-ref's own
@@ -720,7 +719,7 @@ those null there.
 The closure records' releases, each switch bringing back one second free (doc strings in
 `keys.rs`):
 
-- `LOFT_NO_HELD_FN_SKIP_FREE` — a captured fn-ref's record released by the cascade and the frame.
+- `LOFT_NO_HELD_FN_SKIP_FREE`, `LOFT_NO_VALUE_NAMES` — a captured fn-ref's record released by the cascade and the frame; by two records that each captured one value of a local.
 - `LOFT_NO_FIELD_WRITE_RELEASE` — a fn field written again leaves the record it replaces unreleased (a leak).
 - `LOFT_NO_BORROWED_DISPLACED_STRIP` — a borrowing record keeps its parse-time displaced release.
 - `LOFT_NO_NULL_SLOT_GENERATION` — two builds over one null local never group; both own it.

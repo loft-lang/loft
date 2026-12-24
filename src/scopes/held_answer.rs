@@ -105,10 +105,12 @@ fn to_name(call: &Value, vars: &Function, data: &Data) -> bool {
 /// Give each closure a call makes for the call a fn local takes the answer of a name.
 fn name_made_for_locals(data: &mut Data, d_nr: u32) {
     fn takes_made(n: &Value, vars: &Function, data: &Data) -> bool {
-        matches!(n, Value::Set(r, value)
-            if matches!(vars.tp(*r).base(), Type::Function(..))
-                && to_name(value, vars, data)
-                && made_args(value, vars, data).contains(&true))
+        let Value::Set(r, value) = n else {
+            return false;
+        };
+        matches!(vars.tp(*r).base(), Type::Function(..))
+            && to_name(value, vars, data)
+            && made_args(value, vars, data).contains(&true)
     }
     fn name(n: &mut Value, vars: &mut Function, data: &Data) {
         if takes_made(n, vars, data)
