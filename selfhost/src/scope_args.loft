@@ -29,6 +29,7 @@ use scope_backings;
 use ir_fill_loop;
 use scope_place_result;
 use held;
+use scope_displaced_closure;
 
 
 // The type of the value a node answers, where the node says it: a variable, a call, a call
@@ -2241,7 +2242,8 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
       }
     }
   }
-  tp = scope_inline_returns::inline_struct_return(s, b, final_val, outer_call, f);
+  handed_over = scope_displaced_closure::takes_closure(b, outer_call, arg_idx);
+  tp = if handed_over { null } else { scope_inline_returns::inline_struct_return(s, b, final_val, outer_call, f) };
   if tp != null {
     tmp = scope_scan::new_lift_var(s, f, tp!);
     mark_lift_handoff(s, tmp, arg_idx, transfer_copy, moved_arg);
@@ -2290,6 +2292,9 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     if is_value_branch(a) && arm_tails_need_binding(s, b, a, scope_fn::NONE, f) {
       av = lift_join_arm_tails(s, b, a, s.scope, scope_fn::NONE, f);
     }
+    // `@FR-L-CapOwn` — a closure handed to a parameter that owns it stays inline: a temporary would be
+    // a second name, released beside the callee's.
+    handed_over = scope_displaced_closure::takes_closure(b, outer_call, arg_idx);
     s.place_operand = place_operand(b, outer_call, arg_idx, is_place, av);
     scanned = scope_scan::scan(s, b, av, f);
     s.place_operand = false;
@@ -2320,7 +2325,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
         }
         k = len(items);
         tail = if k > 0 { items[k - 1]! } else { ir::NdNull };
-        tp = if k > 0 { scope_inline_returns::inline_struct_return(s, b, tail, outer_call, f) } else { null };
+        tp = if k > 0 && !handed_over { scope_inline_returns::inline_struct_return(s, b, tail, outer_call, f) } else { null };
         if tp != null {
           // loft#1029 — an `Insert` whose tail is a heap-returning call: its ops hoist, the call
           // lifts: @P297's pitfall one wrapper later, so read through to the value.
@@ -2348,7 +2353,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
       },
       _ => {}
     }
-    tp = scope_inline_returns::inline_struct_return(s, b, scanned, outer_call, f);
+    tp = if handed_over { null } else { scope_inline_returns::inline_struct_return(s, b, scanned, outer_call, f) };
     if tp != null {
       // An inline struct- or collection-returning call as an argument: lifted into a temp the
       // scope's exit frees.

@@ -2882,8 +2882,15 @@ fn yields_nothing(b: ir::Bundle, v: ir::Node) -> boolean {
       }
       true
     },
+    NdBlock => is_takeover(v),
     _ => false,
   }
+}
+
+// Is `v` the block that settles who releases what a returned closure captured
+// (`scope_capture_takeover`)?
+fn is_takeover(v: ir::Node) -> boolean {
+  match loop_shape::unspan(v) { NdBlock { block } => block[0]!.name == "capture takeover", _ => false }
 }
 
 // `target = null` for a value of `shape` (`null_into`).
@@ -3110,6 +3117,8 @@ fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind
     value = match loop_shape::unspan(o) {
       NdLine { n: _ } => false,
       NdSet { var: _, inner: _ } => false,
+      // The place of a release the take-over after it decides.
+      NdNull => o#index + 1 >= len(ops) || !is_takeover(ops[o#index + 1]!),
       _ => !is_free(x.b, o) && !yields_nothing(x.b, o),
     };
     if value {

@@ -8,6 +8,7 @@ use el_vars;
 use ir;
 use scope_fn;
 use ir_pass_tree;
+use el_ex_member;
 
 // Notes the assignment of `v` that `code` holds, its value found under the statement's wrappers.
 pub fn note_bind(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node) {
@@ -143,22 +144,197 @@ pub fn chosen_closures(vars: el_vars::Vars, v: integer) -> vector<text> {
   if chosen { out } else { none }
 }
 
+// Which assignment the arms named belong to: the local assigned, the text its arms' names are
+// spelled from, how many of those there are, and the names made.
+struct ArmAt {
+  v: integer,
+  spelling: text,
+  nr: integer,
+  made: vector<integer>
+}
+
+// The assignments of `v` noted so far.
+fn binds_of(vars: el_vars::Vars, v: integer) -> integer {
+  for g in vars.fn_sources {
+    if g.v == v {
+      return g.binds;
+    }
+  }
+  0
+}
+
+fn max_of(v: vector<integer>) -> integer {
+  most = -1;
+  for x in v {
+    most = max(most, x);
+  }
+  most
+}
+
+// Is a variable one of the values `n` answers?
+fn answers_a_name(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdVar => true,
+    NdIf { t, f } => answers_a_name(t) || answers_a_name(f),
+    NdBlock { block } => len(block[0]!.operators) > 0 && answers_a_name(block[0]!.operators[-1]!),
+    NdInsert { items } => len(items) > 0 && answers_a_name(items[-1]!),
+    _ => false
+  }
+}
+
+// `Parser::rename_arm_locals` (`@FR-L-CapOne`): `a = if c { fwd } else { oth = made(3); oth }`: `oth`
+// ends with its arm, so no lambda after the branch can name it.  In the arm it takes the name a
+// call's closure is given there.
+fn rename_arm_locals(e: el::El, vars: el_vars::Vars, n: ir::Node, in_arm: boolean, at: ArmAt) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rename_arm_locals(e, vars, inner, in_arm, at) },
+    NdIf { cond, t, f } => {
+      then = rename_arm_locals(e, vars, t, true, at);
+      ir::NdIf { cond: cond, t: then, f: rename_arm_locals(e, vars, f, true, at) }
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 1 && in_arm { renamed_arm(e, vars, n, at) } else { ir_pass_tree::with_children(n, renamed_tail(e, vars, ops, in_arm, at)) }
+    },
+    NdInsert { items } => ir::NdInsert { items: renamed_tail(e, vars, items, in_arm, at) },
+    _ => n
+  }
+}
+
+fn renamed_tail(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, in_arm: boolean, at: ArmAt) -> vector<ir::Node> {
+  last = len(ops) - 1;
+  [for i in 0..len(ops) { if i == last { rename_arm_locals(e, vars, ops[i]!, in_arm, at) } else { ops[i]! } }]
+}
+
+fn renamed_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, at: ArmAt) -> ir::Node {
+  w = match scope_fn::unspan(scope_fn::children(n)[-1]!) { NdVar { n: x } => x, _ => -1 };
+  if w < 0 || vars.captured.contains(w) || vars.vars[w]!.captured || !el_vars::binding_ended(vars, w) {
+    return n;
+  }
+  given: vector<ir::Node> = [];
+  values_given(n, w, given);
+  if len(given) != 1 || (lambda_of(e, given[0]!) == -1 && !el_ex_member::answers_own_closure(e, vars, given[0]!)) {
+    return n;
+  }
+  name = el_vars::add_variable(vars, "arm closure of {at.spelling}:{at.nr}", el_vars::tp(vars, w), el_vars::Written);
+  at.nr += 1;
+  el_vars::set_defined(vars, name);
+  vars.vars[name].uses = vars.vars[w]!.uses;
+  copy_lambda(vars, w, name);
+  note_unnamed(vars, name);
+  ir_pass_tree::renumber(n, w, name)
+}
+
+// Adds each value `n` assigns to `v`.
+fn values_given(n: ir::Node, v: integer, out: vector<ir::Node>) {
+  match n {
+    NdSet { var, inner } => if var == v {
+      out += [inner];
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    values_given(c, v, out);
+  }
+}
+
+// `to` holds the lambda `v` was bound to, if it was bound to one.
+fn copy_lambda(vars: el_vars::Vars, v: integer, to: integer) {
+  at = -1;
+  for cb in vars.closure_bound {
+    if cb == v {
+      at = cb#index;
+    }
+  }
+  if at >= 0 && !vars.closure_bound.contains(to) {
+    d = vars.closure_bound_d[at] ?? -1;
+    vars.closure_bound += [to];
+    vars.closure_bound_d += [d];
+  }
+}
+
+// Notes that `v` is assigned a closure with no name of its own.
+fn note_unnamed(vars: el_vars::Vars, v: integer) {
+  for g in vars.fn_sources {
+    if g.v == v {
+      vars.fn_sources[g#index].binds += 1;
+      vars.fn_sources[g#index].unnamed = true;
+      return;
+    }
+  }
+  vars.fn_sources += [el_vars::FnSources { v: v, binds: 1, unnamed: true }];
+}
+
+// `Parser::name_displaced_closure` (`@FR-L-CapOne`): `fwd = made(1); if c { fwd = oth; }`: from here on
+// `fwd` may hold either closure, and a lambda that captures it captures both, each under a name that
+// holds it on every run.  The first one gets such a name here; where a lambda takes it, it is bound
+// ahead of `fwd` (`scope_held_answer::bind_first_closures`).
+pub fn name_displaced_closure(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node) {
+  if env_variable("LOFT_NO_CHOSEN_CLOSURE_CAPTURE") != null || vars.vars[v]!.argument {
+    return;
+  }
+  at = -1;
+  for g in vars.fn_sources {
+    if g.v == v && g.unnamed && g.binds == 1 && len(g.named) == 0 {
+      at = g#index;
+    }
+  }
+  if at < 0 {
+    return;
+  }
+  given: vector<ir::Node> = [];
+  values_bound(code, v, given);
+  sources = el_vars::FnSources { v: v };
+  for x in given {
+    add_tail(e, sources, x);
+  }
+  if sources.unnamed || len(sources.named) == 0 {
+    return;
+  }
+  name = el_vars::add_variable(vars, "arm closure first {vars.vars[v]!.name}", el_vars::tp(vars, v), el_vars::Written);
+  el_vars::set_defined(vars, name);
+  copy_lambda(vars, v, name);
+  note_unnamed(vars, name);
+  vars.fn_sources[at] = el_vars::FnSources { v: v, named: [name], binds: 1 };
+}
+
+// Adds the value the statement `n` gives `v`, found under its wrappers as `note_bind` finds it.
+fn values_bound(n: ir::Node, v: integer, out: vector<ir::Node>) {
+  match scope_fn::unspan(n) {
+    NdSet { var, inner } => if var == v {
+      out += [inner];
+    },
+    NdInsert { items } => for op in items {
+      values_bound(op, v, out);
+    },
+    NdBlock { block } => for op in block[0]!.operators {
+      values_bound(op, v, out);
+    },
+    _ => {}
+  }
+}
+
 // `Parser::name_arm_closures` (loft#2929, `@FR-L-CapOne`): `a = if c { fwd } else { fn(q) { q + k } }`
 // gives the lambda in the arm a name, so a lambda that captures `a` captures that closure under it
-// as it does `fwd`.  Taken where every arm has a name then: a call's answer has none.
+// as it does `fwd`.  A call whose closure is the caller's takes one too.  Taken where every arm has a
+// name then: a call that may answer a closure it was handed has none.
 pub fn name_arm_closures(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node) -> ir::Node {
   if env_variable("LOFT_NO_CHOSEN_CLOSURE_CAPTURE") != null {
     return code;
   }
   match code {
     NdSet { var, inner } => if var == v {
+      at = ArmAt { v: v, spelling: "{vars.vars[v]!.name}:{binds_of(vars, v)}", nr: 0, made: [] };
+      given = rename_arm_locals(e, vars, inner, false, at);
+      at.nr = 0;
       lambdas: vector<integer> = [];
-      if !arm_lambdas(e, inner, false, lambdas) || len(lambdas) == 0 {
-        return code;
+      // Where every arm is a call, `v` is the one name of each answer.
+      if !arm_lambdas(e, vars, given, false, lambdas) || len(lambdas) == 0 || (!answers_a_name(given) && max_of(lambdas) < 0) {
+        return scope_fn::v_set(v, given);
       }
       // Another arm leaves the name unset, and the lambda that captures it reads it.
-      made: vector<integer> = [];
-      value = named_arms(e, vars, v, inner, false, made);
+      value = named_arms(e, vars, at, given, false);
+      made = at.made;
       ops = [for n in made { scope_fn::v_set(n, ir::NdNull) }];
       ops += [scope_fn::v_set(v, value)];
       return ir::NdInsert { items: ops };
@@ -199,8 +375,14 @@ fn lambda_of(e: el::El, n: ir::Node) -> integer {
   if record >= 0 && record != el::NONE { d } else { -2 }
 }
 
-// Adds the capturing lambdas `n` answers in an arm of a branch; is every arm nameable?
-fn arm_lambdas(e: el::El, n: ir::Node, in_arm: boolean, out: vector<integer>) -> boolean {
+// Is `n` a call whose closure is the caller's (`@FR-L-CapOwn`)?
+fn own_call(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  env_variable("LOFT_NO_DISPLACED_CLOSURE_RELEASE") == null && el_ex_member::answers_own_closure(e, vars, n)
+}
+
+// Adds the capturing lambdas `n` answers in an arm of a branch, -1 for a call's closure; is every
+// arm nameable?
+fn arm_lambdas(e: el::El, vars: el_vars::Vars, n: ir::Node, in_arm: boolean, out: vector<integer>) -> boolean {
   d = lambda_of(e, n);
   if d != -1 {
     if d >= 0 && in_arm {
@@ -208,49 +390,60 @@ fn arm_lambdas(e: el::El, n: ir::Node, in_arm: boolean, out: vector<integer>) ->
     }
     return true;
   }
+  if in_arm && own_call(e, vars, n) {
+    out += [-1];
+    return true;
+  }
   match scope_fn::unspan(n) {
     NdIf { t, f } => {
-      then = arm_lambdas(e, t, true, out);
-      arm_lambdas(e, f, true, out) && then
+      then = arm_lambdas(e, vars, t, true, out);
+      arm_lambdas(e, vars, f, true, out) && then
     },
-    NdBlock { block } => len(block[0]!.operators) == 0 || arm_lambdas(e, block[0]!.operators[-1]!, in_arm, out),
-    NdInsert { items } => len(items) == 0 || arm_lambdas(e, items[-1]!, in_arm, out),
+    NdBlock { block } => len(block[0]!.operators) == 0 || arm_lambdas(e, vars, block[0]!.operators[-1]!, in_arm, out),
+    NdInsert { items } => len(items) == 0 || arm_lambdas(e, vars, items[-1]!, in_arm, out),
     NdVar => true,
     NdNull => true,
     _ => false
   }
 }
 
-// `n` with each lambda `arm_lambdas` finds held by a name of its own first, the names in `made`.
-fn named_arms(e: el::El, vars: el_vars::Vars, v: integer, n: ir::Node, in_arm: boolean, made: vector<integer>) -> ir::Node {
+// `n` with each closure `arm_lambdas` finds held by a name of its own first, the names in `at.made`.
+fn named_arms(e: el::El, vars: el_vars::Vars, at: ArmAt, n: ir::Node, in_arm: boolean) -> ir::Node {
   d = lambda_of(e, n);
-  if d != -1 {
-    if d < 0 || !in_arm {
+  called = d == -1 && in_arm && own_call(e, vars, n);
+  if d != -1 || called {
+    if d == -2 || !in_arm {
       return n;
     }
-    t = match scope_fn::unspan(n) { NdBlock { block } => block[0]!.result[0]!, _ => el_vars::tp(vars, v) };
-    name = el_vars::add_variable(vars, "arm closure {el::def(e, d).name}", t, el_vars::Written);
+    t = match scope_fn::unspan(n) { NdBlock { block } => block[0]!.result[0]!, _ => el_vars::tp(vars, at.v) };
+    spelling = if called { "{at.spelling}:{at.nr}" } else { el::def(e, d).name };
+    at.nr += 1;
+    name = el_vars::add_variable(vars, "arm closure {spelling}", t, el_vars::Written);
     el_vars::set_defined(vars, name);
-    made += [name];
-    vars.closure_made = true;
-    vars.closure_made_d = d;
-    note_closure(vars, name);
-    note_value(e, vars, name, n);
+    at.made += [name];
+    if called {
+      note_unnamed(vars, name);
+    } else {
+      vars.closure_made = true;
+      vars.closure_made_d = d;
+      note_closure(vars, name);
+      note_value(e, vars, name, n);
+    }
     return ir::NdBlock { block: [ir_pass_tree::block("arm closure", [scope_fn::v_set(name, n), ir::NdVar { n: name }], t, scope_fn::NONE)] };
   }
   match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: named_arms(e, vars, v, inner, in_arm, made) },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: named_arms(e, vars, v, t, true, made), f: named_arms(e, vars, v, f, true, made) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: named_arms(e, vars, at, inner, in_arm) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: named_arms(e, vars, at, t, true), f: named_arms(e, vars, at, f, true) },
     NdBlock { block } => {
-      kids = named_tail(e, vars, v, block[0]!.operators, in_arm, made);
+      kids = named_tail(e, vars, at, block[0]!.operators, in_arm);
       ir_pass_tree::with_children(n, kids)
     },
-    NdInsert { items } => ir::NdInsert { items: named_tail(e, vars, v, items, in_arm, made) },
+    NdInsert { items } => ir::NdInsert { items: named_tail(e, vars, at, items, in_arm) },
     _ => n
   }
 }
 
-fn named_tail(e: el::El, vars: el_vars::Vars, v: integer, ops: vector<ir::Node>, in_arm: boolean, made: vector<integer>) -> vector<ir::Node> {
+fn named_tail(e: el::El, vars: el_vars::Vars, at: ArmAt, ops: vector<ir::Node>, in_arm: boolean) -> vector<ir::Node> {
   last = len(ops) - 1;
-  [for i in 0..len(ops) { if i == last { named_arms(e, vars, v, ops[i]!, in_arm, made) } else { ops[i]! } }]
+  [for i in 0..len(ops) { if i == last { named_arms(e, vars, at, ops[i]!, in_arm) } else { ops[i]! } }]
 }

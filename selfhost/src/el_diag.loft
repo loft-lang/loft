@@ -2372,7 +2372,7 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
       continue;
     }
     mut_cap = len([for mc in el::def(e, d).scalars_to_box if mc.name == spelled { 1 }]) > 0 || len([for mc in el::def(e, d).mutated_captures if mc.name == spelled { 1 }]) > 0;
-    if el_vars::reads(vars, nr) == 0 && !v.captured && !vars.captured.contains(nr) && !mut_cap && (!v.argument || (spelled != "self" && spelled != "both")) && el::def_nr(e, spelled) < 0 {
+    if el_vars::reads(vars, nr) == 0 && !v.captured && !vars.captured.contains(nr) && !mut_cap && !starts_with(spelled, "arm closure ") && (!v.argument || (spelled != "self" && spelled != "both")) && el::def_nr(e, spelled) < 0 {
       tok_at = body_at;
       if v.argument {
         for pi in params {

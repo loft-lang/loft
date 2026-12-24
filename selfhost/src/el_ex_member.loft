@@ -2848,7 +2848,7 @@ pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
 
 // `@FR-L-CapOwn` — is `call` a call answering a function value, handed no argument that can carry
 // one?  Then the closure it answers, if any, is the caller's (`scope_displaced_closure`).
-fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> boolean {
+pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> boolean {
   match el_ir::unspan(call) {
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);

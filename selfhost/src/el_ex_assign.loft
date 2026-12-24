@@ -1860,6 +1860,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
     fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm } => if fsm == "" { el_vars::var(vars, fsn) } else { -1 }, _ => -1 };
     if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
       r.code = el_fn_sources::name_arm_closures(e, vars, fsv, r.code);
+      el_fn_sources::name_displaced_closure(e, vars, fsv, r.code);
       el_fn_sources::note_bind(e, vars, fsv, r.code);
     }
   }

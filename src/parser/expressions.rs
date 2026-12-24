@@ -15827,7 +15827,14 @@ use a separate collection or add after the loop"
             },
             _ => return,
         };
-        self.rename_arm_locals(value, false, &mut 0);
+        // Which assignment of `var` this is, the same on both passes: a call has no name to spell
+        // its answer's from.
+        let at = format!(
+            "{}:{}",
+            self.vars.name(var),
+            self.vars.fn_sources(var).map_or(0, |s| s.binds)
+        );
+        self.rename_arm_locals(value, false, &at, &mut 0);
         let named = answers_a_name(value);
         let mut arms = Vec::new();
         if !unnamed_arm_closures(value, &self.vars, &self.data, false, &mut arms) {
@@ -15837,12 +15844,6 @@ use a separate collection or add after the loop"
         if !named && arms.iter().all(|(_, lambda)| lambda.is_none()) {
             return;
         }
-        // Where the statement stands, the same on both passes: a call has no name to spell its
-        // answer's from.
-        let (line, col) = {
-            let at = self.lexer.pos();
-            (at.line, at.pos)
-        };
         let mut unset = Vec::new();
         for (nr, (arm, lambda)) in arms.into_iter().enumerate() {
             let tp = match arm.unspan() {
@@ -15853,7 +15854,7 @@ use a separate collection or add after the loop"
             // with a spelling no program can write: the lambda's own, the same on both passes.
             let spelling = match lambda {
                 Some(d) => format!("arm closure {}", self.data.def(d).name),
-                None => format!("arm closure {line}:{col}:{nr}"),
+                None => format!("arm closure {at}:{nr}"),
             };
             let name = self.vars.add_variable(
                 crate::variables::VarName::written(&spelling),
@@ -15887,23 +15888,23 @@ use a separate collection or add after the loop"
     /// `@FR-L-CapOne` — `a = if c { fwd } else { oth = made(3); oth }`: `oth` ends with its arm, so
     /// no lambda after the branch can name it.  In the arm it takes the name
     /// [`Self::name_arm_closures`] gives a call's closure there.
-    fn rename_arm_locals(&mut self, value: &mut Value, in_arm: bool, nr: &mut u32) {
+    fn rename_arm_locals(&mut self, value: &mut Value, in_arm: bool, at: &str, nr: &mut u32) {
         match value.unspan_mut() {
             Value::If(_, t, f) => {
-                self.rename_arm_locals(t, true, nr);
-                self.rename_arm_locals(f, true, nr);
+                self.rename_arm_locals(t, true, at, nr);
+                self.rename_arm_locals(f, true, at, nr);
                 return;
             }
             Value::Block(bl) if bl.operators.len() > 1 && in_arm => {}
             Value::Block(bl) => {
                 if let Some(last) = bl.operators.last_mut() {
-                    self.rename_arm_locals(last, in_arm, nr);
+                    self.rename_arm_locals(last, in_arm, at, nr);
                 }
                 return;
             }
             Value::Insert(ops) => {
                 if let Some(last) = ops.last_mut() {
-                    self.rename_arm_locals(last, in_arm, nr);
+                    self.rename_arm_locals(last, in_arm, at, nr);
                 }
                 return;
             }
@@ -15935,9 +15936,7 @@ use a separate collection or add after the loop"
         {
             return;
         }
-        // The statement's place, as in `name_arm_closures`.
-        let at = self.lexer.pos();
-        let spelling = format!("arm closure of {}:{}:{nr}", at.line, at.pos);
+        let spelling = format!("arm closure of {at}:{nr}");
         *nr += 1;
         let tp = self.vars.tp(w).clone();
         let name = self.vars.add_variable(
@@ -15975,7 +15974,7 @@ use a separate collection or add after the loop"
         {
             return;
         }
-        let spelling = format!("arm closure first {}:{var}", self.vars.name(var));
+        let spelling = format!("arm closure first {}", self.vars.name(var));
         let tp = self.vars.tp(var).clone();
         let name = self.vars.add_variable(
             crate::variables::VarName::written(&spelling),
