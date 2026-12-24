@@ -127,8 +127,9 @@ What the 57 units and the 2 refusals hold, by blocker:
 
 - **B1a — the call graph read from bodies, closed (fd4f1415ed)** (findings 3 and 4): extra
   hidden work parameters in 380 functions of 47 files, and forced-inline linkage in 26
-  functions of 19 files.  A header now carries each function's calls (`@calls`, read through
-  `Data::calls_of` by `static_calls` and `direct_callees`).  Built alone with it,
+  functions of 19 files.  A header now carries each function's calls (`@calls`, read
+  through `headers::placed_calls` by `static_calls` and the C writer's `direct_callees`; the
+  joined form is @PLN249 B18's, which replaced fd4f1415ed's).  Built alone with it,
   `el_ex_place` finds the whole build's call cycles exactly (`LOFT_TRACE_CALL_CYCLES`: one of
   247 functions over 38 files, both builds), and the linkage differences are gone.
 - **B1b — the work-buffer pool depends on the round order.**  With the graph equal, the work
