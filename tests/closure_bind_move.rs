@@ -21,6 +21,12 @@ const MOVED: &[&str] = &[
     "n_built_vector",
     "n_built_on_some",
     "n_built_per_arm",
+    // A closure that waits for a generator's handle (`scopes/called_closures.rs`) is moved too.
+    "n_built_generator",
+    "n_waits_twice",
+    "n_waits_on_one_path",
+    "n_waits_in_a_pass",
+    "n_lent_to_a_call",
 ];
 /// Something may, or may read what the closure captured: the frame still compares stores.
 const KEPT: &[&str] = &[
@@ -30,7 +36,8 @@ const KEPT: &[&str] = &[
     "n_built_capture_read",
     "n_built_view_read",
     "n_built_outer",
-    "n_built_generator",
+    // With no pass, the name still holds the closure that waits.
+    "n_waits_past_no_pass",
 ];
 
 /// The run-time store tests in the IR of each function of the fixture.
