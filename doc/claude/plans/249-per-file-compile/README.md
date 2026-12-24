@@ -79,18 +79,29 @@ Open, in order:
    made: per file is the default of the semantics build and of
    `selfhost/bench/scratch.py::cached_tool`, `LOFT_PER_FILE=0` the way to turn it off.
 4. **An edit inside a `use` cycle.**  A cycle is one job, so an edit of one body of
-   `el_ex_for` reruns the front end of lil's 74-file elaborator cycle: 823 s, where the whole
-   build of `lil_elab` takes 875 s — the group job 781 s, and no file outside the cycle (the
-   `@api` holds nothing a body-only edit moves; 2026-12-22).  @PLN250's sweep makes a member
+   `el_ex_for` reruns the front end of lil's 74-file elaborator cycle: 470 s, where the whole
+   build of `lil_elab` takes 504 s — the group job 430 s, and no file outside the cycle (the
+   `@api` holds nothing a body-only edit moves; 2026-12-22).  The whole build was 865 s and
+   its headers 387 s; they are 168 s (`LOFT_BUILD_TIMES`' `headers` line).  Walks no longer
+   clone bodies or re-walk them per parameter, place, root, call or name (e6672f928d,
+   500a35aa9b, 37d52d6530, 4eda9e6012; every header and unit byte-identical).  What is left
+   in the job: `dead_at` — about 40 000 seeded view walks over 72 000 places, 46 s before the
+   scope pass (`snapshot_parse_facts`) and 81 s in the headers — the parameter walks inside
+   call cycles, and the C emission.  @PLN250's sweep makes a member
    buildable alone (its § With @PLN249: B7 subsumed); the driver builds the edited member
    alone against the other members' headers, and the whole group only when its `@api` moves.
-   `unit_alone.py` checks a member alone against its cut first.  `LOFT_TRACE_HEADERS` prints
-   what each `@api` stamp is made of, so a stamp that moves names its fact.  What holds it
-   back is `place_file`'s rule that a placed file uses placed files only (a member built
-   alone today reads "uses d, which this program parses"): with a partner placed, a placed
-   function reaches a parsed one, and `work_buffer::reaches` and the body walks of B16 answer
-   for a callee they cannot follow back.  The header would carry each function's reach into
-   its cycle's other files, and every such question would read it.
+   `unit_alone.py --lone` builds each member of lil's cycle alone, as the driver does, and
+   holds it against its cut: of the 69 members that may be built alone, 49 equal their cut
+   and 20 differ; the cycle's other members are in a cycle of calls across files and are
+   built with their group, as the design says.  Each class cured has a case in
+   `tests/per_file_build.rs` (`a_member_and_its_partner_naming_each_other_are_built_alone`,
+   `a_group_job_reads_each_file_under_one_name`).  `LOFT_TRACE_HEADERS` prints what each
+   `@api` stamp is made of, so a stamp that moves names its fact; `LOFT_TRACE_WORK_BUFFER`,
+   `LOFT_TRACE_RETOWN` and `LOFT_VAR_TABLE` show a differing function's decisions in both
+   builds.  The design, its rule (a member none of whose functions is in a cross-file call
+   cycle) and its steps: [design.md § B18](design.md).
+   A member in a cross-file call cycle built alone, its peers placed, is
+   [@PLN253](../253-cycle-member-alone/README.md).
 5. **The header image** — mapped, a sidecar in the image, decoded lazily.
 6. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
    store guard leaves a unit's key alone, and a unit build names its phase.  It stands on
@@ -448,6 +459,7 @@ bodies are 95 % of a used file — so the plan does not count on it.
 
 ## Cross-arc dependencies
 
+- **@PLN253** — a file of a `use` cycle built alone: open item 4 is its plan.
 - **@PLN250** — depends on its P1, the header sweep: a file of a `use` cycle compiles to the
   text of its declared-first order only once no body is read before every header (§ B15);
   the lil gate (Status, open item 1) closes after it.

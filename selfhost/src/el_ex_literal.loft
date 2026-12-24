@@ -60,7 +60,7 @@ fn item_literal_def(e: el::El, vars: el_vars::Vars, it: integer, item_want: ir::
   el_ex_place::unqualify_literal(e, it);
   match e.p.nodes[it] {
     SStructLit { name: ln, member: lm, fields: lfs, base: lb } => {
-      if lb != null || (lm != "" && !el::use_exists(e, ln)) {
+      if lb != null || (lm != "" && !el::use_exists(e, ln) && el_ex_place::qualified_enum(e, ln, lm) < 0) {
         return -1;
       }
       raw = el::qualified_def(e, ln, lm);
@@ -294,7 +294,7 @@ pub fn variant_literal(e: el::El, n: integer) -> boolean {
 fn literal_variant(e: el::El, n: integer) -> integer {
   el_ex_place::unqualify_literal(e, n);
   match e.p.nodes[n] {
-    SStructLit { name, member, base } => if member == "" && base == null { el::def_nr(e, name) } else { -1 },
+    SStructLit { name, member, base } => if base != null { -1 } else if member == "" { el::def_nr(e, name) } else if el_ex_place::qualified_enum(e, name, member) >= 0 { el::variant_of(e, el_ex_place::qualified_enum(e, name, member), member) } else { -1 },
     _ => -1
   }
 }
@@ -433,7 +433,7 @@ pub fn variant_literal_def(e: el::El, n: integer) -> integer {
 // The first pass of a struct literal: its field values read, for the locals they make.
 pub fn literal_field_exprs(e: el::El, vars: el_vars::Vars, n: integer, holder: integer = -1) {
   match e.p.nodes[n] {
-    SStructLit { name, fields } => { first_pass_fields(e, vars, el::def_nr(e, name), fields, holder: holder); },
+    SStructLit { name, member, fields } => { first_pass_fields(e, vars, el::qualified_def(e, name, member), fields, holder: holder); },
     _ => {}
   }
 }
@@ -1440,6 +1440,23 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
     }
   }
+  // `@FR-O-Detach` — a literal in a buffer of its own that reads the local a loop replaces with
+  // it: its scalar items, and record items that are calls, are read ahead of the mint.  The
+  // other items read the snapshot taken once the build is made, below.
+  own_loop_build = value && !append && !e.first_pass && v != vars.assign_target;
+  loop_staged = false;
+  if own_loop_build && len(recs) == 0 && len(nested) == 0 && (scalar_elem || record_elem) && el_ex_loop::loop_build_reads(e, vars, [for x in xs { x.code }]) {
+    loop_staged = true;
+    if !scalar_elem {
+      for x in xs {
+        called = match el_ir::unspan(x.code) { NdCall { def_nr: lcd } => !starts_with(el::def(e, lcd).name, "Op") && (!(el_types::base(in_t) is TyVector) || el_ex_call::buffered_loft_call(e, x.code)), _ => false };
+        if !called && el_ex_loop::loop_build_reads(e, vars, [x.code]) {
+          loop_staged = false;
+        }
+      }
+    }
+    route4 = loop_staged;
+  }
   if route4 {
     s4: vector<Ex> = [];
     for x in xs {
@@ -1863,19 +1880,11 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       ls = ls[..old_staged_len] + asnap2 + ls[old_staged_len..];
     }
     if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && rec_reads_dest {
-      linked_rec_any = vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0;
-      srow_rec = el_ex_vector::append_row(e, in_t);
-      if linked_rec_any || srow_rec < 0 {
-        el::refuse(e, "a vector literal rebinding a local it reads");
+      rsnap = rebind_snapshot(e, vars, v, in_t, r, ls, rec_write_idxs);
+      if rsnap == null {
         return refused_build();
       }
-      rsrc = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
-      el_vars::set_defined(vars, rsrc);
-      rsnap = literal_store(e, vars, rsrc, r) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: rsrc }, ir::NdVar { n: v }, ir::NdInt { n: srow_rec }])];
-      staged += rsnap;
-      for rwi in rec_write_idxs {
-        ls[rwi] = rename_reads(ls[rwi]!, v, rsrc);
-      }
+      staged += rsnap!;
     }
     xs = [];
   }
@@ -1885,15 +1894,17 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     inner_t = match el_types::base(in_t) { TyVector { inner } => inner, _ => ir::TyVoid };
     el_vars::set_var_type(vars, elm, ir::TyVector { inner: inner_t, dep: [v] });
     at = ir::NdVar { n: elm };
+    // The ops that fill an element, apart from the ones that make and finish it in `w`.
+    fills: vector<integer> = [];
     for it in items {
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
       ls += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       if e.p.nodes[it] is SComprehension {
         nc = el_ex_loop::comprehension_into(e, vars, elm, it, declared: inner_t, append: true);
         match nc.code {
-          NdInsert { items: nci } => { ls += nci; },
+          NdInsert { items: nci } => { fills += [for fi in len(ls)..len(ls) + len(nci) { fi }]; ls += nci; },
           NdNull => { return refused_build(); },
-          _ => { ls += [nc.code]; }
+          _ => { fills += [len(ls)]; ls += [nc.code]; }
         }
         ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
         continue;
@@ -1905,9 +1916,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
         b = vector_build(e, vars, elm, it, inner_t, append: true);
         match b.x.code {
-          NdInsert { items: bi } => { ls += bi; },
+          NdInsert { items: bi } => { fills += [for fi in len(ls)..len(ls) + len(bi) { fi }]; ls += bi; },
           NdNull => { return refused_build(); },
-          _ => { ls += [b.x.code]; }
+          _ => { fills += [len(ls)]; ls += [b.x.code]; }
         }
         ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
         continue;
@@ -1924,10 +1935,20 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         if ivt < 0 {
           return refused_build();
         }
+        fills += [len(ls)];
         ncopy = el::cl(e, "OpCopyRecord", [nx.code, at, ir::NdInt { n: ivt + 16384 }]);
         ls += [if in_t is TyOptional && nx.tp is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [nx.code]), el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), ncopy) } else { ncopy }];
       }
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+    }
+    // `@FR-I-Comp`, `@FR-O-Detach`: a literal replacing the local it reads reads what the local
+    // held when the statement began.
+    if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && len([for fi in fills if el_ir::reads_var(ls[fi]!, v) { 1 }]) > 0 {
+      nsnap = rebind_snapshot(e, vars, v, in_t, r, ls, fills);
+      if nsnap == null {
+        return refused_build();
+      }
+      staged += nsnap!;
     }
     xs = [];
   }
@@ -2228,6 +2249,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     if append && len(borrows) > 0 && elm >= 0 {
       el_vars::set_var_type(vars, elm, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, elm)), borrows));
     }
+    if own_loop_build && !loop_staged {
+      before = el_ex_loop::loop_build_snapshot(e, vars, ls);
+      ls = before + ls;
+    }
     ls += [w];
     bt = if len(borrows) > 0 { el_types::with_deps(el_vars::tp(vars, v), borrows) } else { el_vars::tp(vars, v) };
     return Built { x: ex(el_ir::v_block(ls, bt, "Vector"), bt), items: codes, elem: in_t };
@@ -2235,6 +2260,24 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   Built { x: ex(ir::NdInsert { items: ls }, ir::TyVoid), items: codes, elem: in_t }
 }
 
+
+// `snapshot_read_destination` for a literal that replaces the local `v` it reads: the ops that copy
+// `v` into a `_build_src_N`, to stand ahead of the store it is built in, with the ops of `ls` at
+// `fills` reading the copy.  Null where a `&` links `v`, whose reads no rename can reach.
+fn rebind_snapshot(e: el::El, vars: el_vars::Vars, v: integer, in_t: ir::TypeT, r: VecRows, ls: &vector<ir::Node>, fills: vector<integer>) -> vector<ir::Node>? {
+  linked = vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0;
+  row = el_ex_vector::append_row(e, in_t);
+  if linked || row < 0 {
+    el::refuse(e, "a vector literal rebinding a local it reads");
+    return null;
+  }
+  src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
+  el_vars::set_defined(vars, src);
+  for i in fills {
+    ls[i] = rename_reads(ls[i]!, v, src);
+  }
+  literal_store(e, vars, src, r) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: src }, ir::NdVar { n: v }, ir::NdInt { n: row }])]
+}
 
 // The block at syntax node `n` ends in a `[]` with no items (`block_tail_empty_literal`).
 // The `[]` node `syntax_tail_empty` finds at `n`'s tail, else -1.
@@ -2463,10 +2506,22 @@ pub fn fit_read_of(e: el::El, se: integer, code: ir::Node) -> ir::Node? {
 }
 
 // The `OpRangeDefault(v, lo, hi, d)` call inside `n`, or null.
-fn range_guard_call(e: el::El, n: ir::Node) -> ir::Node? {
+pub fn range_guard_call(e: el::El, n: ir::Node) -> ir::Node? {
   match el_ir::unspan(n) {
     NdSet { inner } => range_guard_call(e, inner),
-    NdInsert { items } => if len(items) == 1 { range_guard_call(e, items[0]!) } else { null },
+    NdTuplePut { inner } => range_guard_call(e, inner),
+    NdBlock { block } => if len(block[0].operators) > 0 { range_guard_call(e, block[0].operators[-1]!) } else { null },
+    NdInsert { items } => {
+      ri = len(items) - 1;
+      while ri >= 0 {
+        rg = range_guard_call(e, items[ri]!);
+        if rg != null {
+          return rg;
+        }
+        ri -= 1;
+      }
+      null
+    },
     NdCall { def_nr, args } => {
       if el::def(e, def_nr).name == "OpRangeDefault" && len(args) == 4 {
         return el_ir::unspan(n);
@@ -2481,6 +2536,82 @@ fn range_guard_call(e: el::El, n: ir::Node) -> ir::Node? {
     },
     _ => null
   }
+}
+
+// `[lo, hi, dflt]` of a compound step (`+=`, `-=`, …) with a dense `OpRangeDefault`, else `[]`.
+pub fn compound_fallback_bounds(e: el::El, se: integer, code: ir::Node) -> vector<integer> {
+  is_comp = match e.p.nodes[se] { SAssign { op } => op != "=", _ => false };
+  if !is_comp {
+    return [];
+  }
+  rg = range_guard_call(e, code);
+  if rg == null {
+    return [];
+  }
+  match rg! {
+    NdCall { args } => {
+      if len(args) != 4 {
+        return [];
+      }
+      // A nullable narrow slot defaults to integer null (`NdLong { n: null }`), which warns via `@FR-N-Store`, not `narrow-fallback`.
+      if match el_ir::unspan(args[3]!) { NdLong { n: dn } => dn == null, _ => false } {
+        return [];
+      }
+      lo = match el_ir::unspan(args[1]!) { NdInt { n } => n, NdLong { n } => n ?? 0, _ => return [] };
+      hi = match el_ir::unspan(args[2]!) { NdInt { n } => n, NdLong { n } => n ?? 0, _ => return [] };
+      df = match el_ir::unspan(args[3]!) { NdInt { n } => n, NdLong { n } => n ?? 0, _ => return [] };
+      [lo, hi, df]
+    },
+    _ => []
+  }
+}
+
+// `try { … } [catch [err] { … }]` and `unsafe { … }` inside a block (`c67`, `c135`): returns the
+// next statement index to skip to (`> idx`) when handled, else `-1`.
+pub fn special_kw_stmt(e: el::El, stmts: vector<integer>, idx: integer, semi: boolean, se: integer, at: integer) -> integer {
+  if semi || idx + 1 >= len(stmts) {
+    return -1;
+  }
+  kw_nm = match e.p.nodes[se] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
+  if kw_nm != "try" && kw_nm != "unsafe" {
+    return -1;
+  }
+  next_blk = match e.p.nodes[stmts[idx + 1]!] { SStmt { e: ne } => ne != null && (e.p.nodes[ne!] is SBlock), _ => false };
+  if !next_blk {
+    return -1;
+  }
+  if kw_nm == "unsafe" {
+    blk_at = match e.p.nodes[stmts[idx + 1]!] { SStmt { at: ba } => ba, _ => at };
+    if !e.first_pass {
+      el::diag_error(e, blk_at, "Expect token ;");
+    }
+    return idx + 1;
+  }
+  adv = idx + 2;
+  if adv < len(stmts) {
+    is_catch = match e.p.nodes[stmts[adv]!] {
+      SStmt { semi: cs, e: ce } => !cs && ce != null && match e.p.nodes[ce!] { SName { name: cn, member: cm } => cm == "" && cn == "catch", _ => false },
+      _ => false
+    };
+    if is_catch {
+      adv += 1;
+      if adv + 1 < len(stmts) {
+        has_err_nm = match e.p.nodes[stmts[adv]!] { SStmt { semi: es, e: ee } => !es && ee != null && match e.p.nodes[ee!] { SName { member: em } => em == "", _ => false }, _ => false };
+        after_blk = match e.p.nodes[stmts[adv + 1]!] { SStmt { e: abe } => abe != null && (e.p.nodes[abe!] is SBlock), _ => false };
+        if has_err_nm && after_blk {
+          adv += 2;
+        } else if match e.p.nodes[stmts[adv]!] { SStmt { e: cbe } => cbe != null && (e.p.nodes[cbe!] is SBlock), _ => false } {
+          adv += 1;
+        }
+      } else if adv < len(stmts) && match e.p.nodes[stmts[adv]!] { SStmt { e: cbe2 } => cbe2 != null && (e.p.nodes[cbe2!] is SBlock), _ => false } {
+        adv += 1;
+      }
+    }
+  }
+  if !e.first_pass {
+    el::diag_error(e, at, "loft has no `try`/`catch` — an operation that can fail answers a value you test: `r = f(); if r == null {{ … }}`, or `f() ?? <default>`.  An internal fault is not caught; it stops the program so its supervisor sees it");
+  }
+  adv
 }
 
 // Whether statement `st` is an `if` whose condition is `!name`.

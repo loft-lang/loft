@@ -132,34 +132,7 @@ fn decode_whole_ref(text: &str) -> Vec<(u16, Whole)> {
         .collect()
 }
 
-/// Does a call of `callee` SWAP the record its `&` parameter `param` links — point the link at
-/// another record, so the one it named is displaced — in its body or in what it hands the
-/// parameter on to?  A function value it is handed to may.  One callee's call graph, walked
-/// with a visited set; the answer of [`whole_written_ref_params`] for one parameter, without
-/// the whole program.
-pub(super) fn swaps_ref_param(data: &Data, callee: u32, param: u16) -> bool {
-    let mut seen: HashSet<(u32, u16)> = HashSet::default();
-    let mut steps: HashMap<u32, SwapStep> = HashMap::default();
-    let mut todo = vec![(callee, param)];
-    while let Some((d, p)) = todo.pop() {
-        if !seen.insert((d, p)) {
-            continue;
-        }
-        let step = steps.entry(d).or_insert_with(|| swap_step(data, d));
-        if step.direct.contains(&p) {
-            return true;
-        }
-        todo.extend(
-            step.hands_on
-                .iter()
-                .filter(|(q, _, _)| *q == p)
-                .map(|&(_, c, i)| (c, i)),
-        );
-    }
-    false
-}
-
-/// What one body does with its parameters, for [`swaps_ref_param`]: the ones it swaps itself,
+/// What one body does with its parameters, for [`swap_facts`]: the ones it swaps itself,
 /// and each `(param, callee, callee_param)` it hands one on to.
 #[derive(Default)]
 struct SwapStep {
@@ -210,7 +183,7 @@ fn swap_step(data: &Data, d: u32) -> SwapStep {
     step
 }
 
-/// @PLN249 B10 — [`swaps_ref_param`] for every parameter of every function, as a header
+/// @PLN249 B10 — the `&` parameters each function swaps, for every function, as a header
 /// carries it: each body walked once, the swaps carried back along what hands a parameter on.
 pub(super) fn swap_facts(data: &Data) -> std::collections::HashMap<u32, String> {
     let n = data.definitions();

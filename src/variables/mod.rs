@@ -676,6 +676,9 @@ pub(crate) struct CaptureBuilds {
     /// release hands the store to the record the field holds then
     /// (`scopes::capture_builds::exit_handover`).
     pub(crate) exit_hands: crate::fxhash::FxHashMap<u16, (crate::data::Value, u16)>,
+    /// loft#2961 — by a struct built on each pass that leaves by a `return` inside the loop: its
+    /// closure records, each with the slots of what they captured, which outlives the pass.
+    pub(crate) pass_hosts: crate::fxhash::FxHashMap<u16, Vec<(u16, crate::data::Value)>>,
     /// loft#2504, `@FR-L-CapOwn` — every local this body ASSIGNS somewhere.  A variable of a
     /// capture's name that is not among them is no binding of this frame: a lambda nested in a
     /// lambda relays the capture out of its own closure record, and a write through it
@@ -2070,6 +2073,11 @@ impl Function {
             l = self.loops[l as usize].inside;
         }
         depth
+    }
+
+    /// The loop around loop `loop_nr`, or `u16::MAX` when it stands in no loop.
+    pub(crate) fn loop_around(&self, loop_nr: u16) -> u16 {
+        self.loops[loop_nr as usize].inside
     }
 
     /**

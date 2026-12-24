@@ -80,7 +80,10 @@ pub enum Ordering {
 ///
 /// ONE method is all a type has to define: inside a generic bounded by this, `<`, `<=`, `>`
 /// and `>=` all read it, each evaluating its operands exactly once.
-pub interface Ordered {
+///
+/// `==` and `!=` come with it, as with every type: they compare content, never the order.  Two
+/// values an order ranks alike (`(a <=> b) == Equal`) can still differ under `==`.
+pub interface Ordered: Equatable {
   operator compare(self: Self, other: Self) -> Ordering
 }
 
@@ -1749,7 +1752,7 @@ fn OpSliceView(r: vector, src: vector, lo: __word, hi: __word, tp: const u16);
 // slice prelude.
 fn OpKeepRange(r: vector, lo: __word, hi: __word, tp: const u16);
 #rust"s.database.vector_keep_range(&@r, @lo, @hi, @tp);"
-#loft"s.vec_keep(r, tp, lo, hi);"
+#loft"s.vec_keep_range(r, tp, lo, hi);"
 // A local takes a `#native` call's vector answer as its own: a VIEW of the
 // whole when the answer is a foreign store (a library's buffer, no copy), the element copy
 // otherwise.

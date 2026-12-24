@@ -26,6 +26,8 @@ use scope_scan_set;
 use scope_witness;
 use scope_alias_partition;
 use scope_backings;
+use scope_store_flow;
+use scope_return_field;
 
 // port: free_vars.rs struct Delivered — the return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out
@@ -356,7 +358,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   // At a RETURN, any record local's store may BE the returned store: its free is conditional
   // on not being it, and so is the hook ahead of it (`hooks_follow_returned_frees`).
   if is_return && ret_var != scope_fn::NONE && ret_var < scope_fn::count(f) && bare_record(scope_fn::tp(f, ret_var)) {
-    distinct_frees(s, f, ls, ret_var, false);
+    distinct_frees(s, b, f, ls, ret_var, false, true, ir::NdVar { n: ret_var });
     hooks_follow_returned_frees(s, ls, ret_var);
   }
   expr_is_terminal = expr_ends_in_return(expr);
@@ -389,7 +391,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     if scope_fn::is_record(tp) {
       // Any record local's store may be the value returned — a lifted argument a callee answers
       // (`@FR-O-Derived`, loft#2295) — so each is freed only where it is not.
-      distinct_frees(s, f, ls, tmp, true);
+      distinct_frees(s, b, f, ls, tmp, true, true, expr);
       // loft#2671 — a buffer kept where a source that owns nothing still names it is keyed on
       // the value returned instead (`@FR-O-Buffer`, `@FR-O-Move`).
       for k in 0..len(ls) {
@@ -515,7 +517,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
           match scope_fn::unspan(args[0]!) {
             NdVar { n: w } => {
               wt = scope_fn::tp(f, w);
-              if bare_record(wt) || wt is TyVector {
+              keep = scope_store_flow::apart_from(flow_now(s), w, expr) && !scope_capture_adoption::cascades_on_release(b, wt);
+              if !keep && (bare_record(wt) || wt is TyVector) {
                 ls[i] = ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: w }, ir::NdVar { n: tmp }] };
               }
             },
@@ -809,14 +812,17 @@ fn store_is_the_callers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v
 
 // Every plain `OpFreeRef(w)` of a record local in `ls` freed only where `w` is not `ret`
 // (`OpFreeRefIfDistinct(w, ret)`); `through_base` reads the local's type through `base()`.
-fn distinct_frees(s: scope_scan::Scopes, f: ir::Function, ls: vector<ir::Node>, ret: integer, through_base: boolean) {
+// With `flow`, a local no store reaches from `asked`, the value returned, keeps its plain free
+// (`@FR-O-Derived`), unless it is a closure record whose plain free carries its cascade.
+fn distinct_frees(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>, ret: integer, through_base: boolean, flow: boolean, asked: ir::Node) {
   for i in 0..len(ls) {
     match ls[i]! {
       NdCall { def_nr, args } => if def_nr == s.ops.free_ref && len(args) > 0 {
         match scope_fn::unspan(args[0]!) {
           NdVar { n: w } => {
             wt = scope_fn::tp(f, w);
-            if (through_base && scope_fn::is_record(wt)) || (!through_base && bare_record(wt)) {
+            keep = flow && scope_store_flow::apart_from(flow_now(s), w, asked) && !scope_capture_adoption::cascades_on_release(b, wt);
+            if !keep && ((through_base && scope_fn::is_record(wt)) || (!through_base && bare_record(wt))) {
               ls[i] = ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: w }, ir::NdVar { n: ret }] };
             }
           },
@@ -1553,11 +1559,15 @@ pub fn collect_tuple_fn_members(s: scope_scan::Scopes, f: ir::Function, n: ir::N
 
 // port: returns.rs fn last_non_free_result — its index, -1 for none.
 pub fn last_non_free_result(s: scope_scan::Scopes, ops: vector<ir::Node>) -> integer {
+  last_result(s.ops, ops)
+}
+
+pub fn last_result(o: scope_scan::Ops, ops: vector<ir::Node>) -> integer {
   k = len(ops);
   i = k - 1;
   while i >= 0 {
     op = ops[i]!;
-    if !is_scope_exit_cleanup(s, op) && !(scope_fn::unspan(op) is NdLine) {
+    if !is_cleanup(o, op) && !(scope_fn::unspan(op) is NdLine) {
       return i;
     }
     i -= 1;
@@ -1571,26 +1581,34 @@ pub fn last_non_free_result(s: scope_scan::Scopes, ops: vector<ir::Node>) -> int
 // `if <distinct> { null } else { <release> }` (loft#2519, guarded by
 // `tests/scripts/2519-a-tail-match-over-a-call-answers-its-arm-past-a-captured-release.loft`).
 pub fn is_scope_exit_cleanup(s: scope_scan::Scopes, op: ir::Node) -> boolean {
-  if scope_scan::scope_free_op_var(s, op) >= 0 {
+  is_cleanup(s.ops, op)
+}
+
+pub fn is_cleanup(o: scope_scan::Ops, op: ir::Node) -> boolean {
+  if scope_scan::freed_var(o, op) >= 0 {
     return true;
   }
   match scope_fn::unspan(op) {
-    NdCall { def_nr, args } => scope_scan::is_free(s, def_nr) && scope_fn::unspan(args[0] ?? ir::NdNull) is NdTupleGet,
+    NdCall { def_nr, args } => scope_scan::is_free_op(o, def_nr) && scope_fn::unspan(args[0] ?? ir::NdNull) is NdTupleGet,
     NdSet { inner } => match scope_fn::unspan(inner) {
-      NdCall { def_nr, args } => len(args) == 0 && def_nr == s.ops.null_ref_sentinel,
+      NdCall { def_nr, args } => len(args) == 0 && def_nr == o.null_ref_sentinel,
       _ => false
     },
     NdIf { cond, t, f } => {
-      (is_distinct_test(s, cond) && scope_fn::unspan(f) is NdNull && is_scope_exit_cleanup(s, t)) || (scope_fn::unspan(t) is NdNull && is_scope_exit_cleanup(s, f))
+      (is_distinct_op(o, cond) && scope_fn::unspan(f) is NdNull && is_cleanup(o, t)) || (scope_fn::unspan(t) is NdNull && is_cleanup(o, f))
     },
-    NdInsert { items } => len(items) > 0 && is_scope_exit_cleanup(s, items[len(items) - 1]!),
+    NdInsert { items } => len(items) > 0 && is_cleanup(o, items[len(items) - 1]!),
     _ => false
   }
 }
 
 fn is_distinct_test(s: scope_scan::Scopes, cond: ir::Node) -> boolean {
+  is_distinct_op(s.ops, cond)
+}
+
+fn is_distinct_op(o: scope_scan::Ops, cond: ir::Node) -> boolean {
   match scope_fn::unspan(cond) {
-    NdCall { def_nr } => def_nr == s.ops.distinct_store,
+    NdCall { def_nr } => def_nr == o.distinct_store,
     _ => false
   }
 }
@@ -1953,8 +1971,9 @@ fn join_released_per_arm(s: scope_scan::Scopes, b: ir::Bundle, expr: ir::Node, f
   if len(sources) == 0 || env_variable("LOFT_NO_ARM_RELEASE") != null {
     return null;
   }
-  // A materialised field return is `return_field`'s to hand over (`R-ReturnField`).
-  if env_variable("LOFT_NO_RETURN_FIELD") == null && has_view_return_block(expr) {
+  // A materialised field return is `return_field`'s to hand over (`R-ReturnField`), where that
+  // pass may take it.
+  if s.d_nr >= 0 && s.d_nr < len(b.data.definitions) && has_takeable_view_return(s, b, f, expr) {
     return null;
   }
   arms: vector<integer> = [];
@@ -2013,13 +2032,13 @@ fn reads_any(n: ir::Node, vars: vector<integer>) -> boolean {
 }
 
 // Is there a `materialized_view_return` block anywhere in `n`?
-fn has_view_return_block(n: ir::Node) -> boolean {
+fn has_takeable_view_return(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
   u = scope_fn::unspan(n);
-  if match u { NdBlock { block } => block[0].name == "materialized_view_return", _ => false } {
+  if match u { NdBlock { block } => block[0].name == "materialized_view_return" && scope_return_field::may_take(b, b.data.definitions[s.d_nr]!, s.def_code, f, block[0].operators), _ => false } {
     return true;
   }
   for c in scope_fn::children(u) {
-    if has_view_return_block(c) {
+    if has_takeable_view_return(s, b, f, c) {
       return true;
     }
   }
@@ -2230,4 +2249,10 @@ fn released_arm(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, node: ir:
   }
   ops += [node];
   ir::NdInsert { items: ops }
+}
+
+// The flow a return's frees read: the one at the `return` being scanned where it is known, else
+// the whole function's.
+fn flow_now(s: scope_scan::Scopes) -> vector<integer> {
+  if len(s.flow_here) > 0 { s.flow_here } else { s.store_flow }
 }

@@ -379,6 +379,17 @@ out of a record literal inside nested loops.
 
 ## Generators
 
+**`LOFT_NO_GEN_FRAME=1`** (`@FR-R-GenFrame`, default-ON, generation time) makes every `yield`
+write every local to the generator's frame, and keeps every temporary a frame field.  The
+first bisect step for a generator that answers a stale value after its first step: a local the
+liveness walk (`c::body::gen_live`) judged dead across the `yield`, or a cursor or function
+parameter it judged unchanged.
+
+**`LOFT_NO_GEN_STEP=1`** (`@FR-R-GenStep`, default-ON, generation time) makes a `for` over a
+cursor step and test it in two calls (`loft_gen_next`, `loft_gen_exhausted`) instead of the one
+`loft_gen_step`.  The first bisect step for a loop over a cursor that ends one item early or
+late, or for a cursor whose `#count`, `#index` or `#remove` disagrees with the interpreter
+after a `for` stepped it.
 
 ## Counted push loops
 

@@ -5543,3 +5543,92 @@ beside them: every one takes the status's low byte and flushes; only Python unwi
 Alternatives weighed (owner chose A, 2026-12-16): A the immediate end, as built; B unwind and run
 every live hook first (Python); C A plus end-of-program hooks (`atexit`, shutdown hooks).  A
 refusal of a constant status outside 0–255 was offered beside them and not taken.
+
+## C213 — A loop has no `else` arm; a search that can miss is a function answering `T?`
+
+The question (owner, 2026-12-23, from [bars/PYTHON_BAR.md](bars/PYTHON_BAR.md) E1): would
+Python's `for … else` be a genuine addition?  Measured on `c7f2d2d71`:
+
+- **The three uses have spellings.**  One program holds a search with a fallback (a function
+  answering `User?`, read through `??`), a primality test (a function whose fall-through is
+  the answer) and a retry that gives up (a flag).  It runs with no diagnostic on the
+  interpreter and the C backend.
+- **The shape is rare.**  A scan of 1,353 `.loft` files (`lib/`, `default/`, `selfhost/src/`,
+  `tests/scripts/`, `tests/docs/`) finds 15,418 `for` and `while` loops.  23 of them follow
+  `flag = false;` with a loop that sets the flag and breaks, and an `if !flag` after it.  The
+  pattern is narrow, so 23 is a floor.
+- **The arm does not fit every flag loop.**  `selfhost/src/el_walk.loft` has a loop with two
+  breaks of which one sets the flag: the code after the loop tells them apart, which an arm
+  that runs on "no break" cannot.
+- **The refusal today.**  `for x in v { … } else { … };` and the `while` form are refused
+  with the message of `(H-Write-Else)`: this statement writes no place.  Written without the
+  closing `;`, as Python has it, the answer is `Expect token ;` after the arm, and the
+  message that names the cause is not reached.
+- **What the standard library has instead.**  `any(v, test)`, `all(v, test)` and
+  `count_if(v, test)` take a predicate over a vector, and `contains(value)` tests
+  membership.  None of them takes a cursor, and there is no first match: those are written
+  as generic functions in PYTHON_BAR tier F and run on both backends.
+
+Alternatives weighed:
+
+- **A — no arm** (taken).
+- **B — Python's arm**, run when no `break` did.  It needs a rule for `x#break`, `c#break` and
+  `return`, and a second meaning for `else` after a statement.
+- **C — an arm under another word** (`nobreak`).  It removes the two readings and keeps a
+  construct that 23 loops would use.
+
+Revisit trigger: flag loops in consumers' code that a function answering `T?` cannot replace.
+
+## C212 — `map` and `filter` give back the kind they were given
+
+Decided 2026-12-23 by the owner: *"a programmer should not have to pick one above the other,
+we should give the correct one"*, against a pair of lazy names beside the eager ones.
+
+Measured before the change, on a build of `main` (`54be50fce`):
+
+- `map` and `filter` over a generator were eager in both call spellings: `up(1, 9).filter(t)`
+  ran `t` 8 times and printed `[2,4,6,8]`.
+- A program's own `map` / `filter` on `iterator<T>` took a cursor receiver in both spellings
+  on both backends, and a vector kept the built-in: the receiver's kind already decided.
+- A library on the path that defined `filter` on a cursor took the call over from a program
+  that never named the library (loft-lang/loft#2972).  With the two names in the standard
+  library a library can no longer define them.
+
+Measured with the change, 17 probe programs, each on the interpreter and the C backend with
+the same answer: the test of a filter runs 0 times before the first step and twice when the
+loop is left at the first kept item; a vector, a keyed collection and a slice keep their
+vector; `v as iterator<T>` becomes lazy; a generator declared below the call types the same;
+text items leave no store behind.  The 20 programs under `tests/scripts`, `tests/docs`,
+`tests/comparisons` and `examples` that call `map(` or `filter(` print the same on both
+builds.  Not measured: the language suite (its checkout was empty where this ran) and the
+loft-in-loft front end, whose four sites in `selfhost/src/el_ex_member.loft` still take the
+vector lowering for a cursor.
+
+Alternatives weighed:
+
+- **A — the receiver's kind decides** (taken).
+- **B — the compiler picks by how the answer is used.**  Refused: a `break` or a `len` added
+  below the call would change what the call does.
+- **C — two pairs of names**, the eager ones and `lazy_map` / `lazy_filter`.  Refused by the
+  owner: it hands the programmer a choice with a silent wrong side.
+
+What the lazy form costs, and what would remove the cost:
+[COROUTINE-history.md](COROUTINE-history.md#what-a-generator-step-costs-measured).
+
+### One evaluation for a chain (owner, 2026-12-23)
+
+The owner, on the two orders a chain has by its receiver's kind: *"if we only have the lazy
+version this behavior is the same in all cases versus different when a vector is requested"*.
+Measured that day on both backends, `keep` printing `p<x>` and `dbl` printing `f<x>` over
+`[1, 2, 3, 4, 5]`:
+
+| chain | calls |
+|---|---|
+| `map(filter(v, keep), dbl)`, bound | `p1 p2 p3 p4 p5 f1 f3 f5` |
+| the same with `filter`'s vector bound between | `p1 p2 p3 p4 p5 f1 f3 f5` |
+| `for` over the chain, left at its first item | `p1 p2 p3 p4 p5 f1 f3 f5` |
+| `for` over the chain on `v as iterator<integer>`, left at its first item | `p1 f1` |
+| the chain on the cursor, collected | `p1 f1 p2 p3 f3 p4 p5 f5` |
+
+Decided: the item-by-item order is the one order; the staged order stays only where the
+program stores a stage.  Recorded as open in the entry until the lowering is built.

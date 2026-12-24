@@ -729,3 +729,48 @@ fn the_write_back_switch_restores_the_copies() {
         );
     }
 }
+
+/// `@FR-B-Ref-Reshape`, @C187 — a NUMBER a function answers is no function: a program whose
+/// constant equals the definition number of `walk` keeps what the calls of `walk` hand its
+/// parameter, so the call beside an element is not refused.  The numbers move with the standard
+/// library, so the program's own IR says which one `count` has and the constants beside it are
+/// tried, `walk`'s among them.
+#[test]
+fn a_constant_that_equals_a_functions_number_takes_no_function() {
+    let source = |k: u32| {
+        format!(
+            "struct El {{ v: integer }}\nstruct Hold {{ els: vector<El> }}\n\
+             fn lit() -> integer {{ {k} }}\n\
+             fn count(h: Hold) -> integer {{ len(h.els) }}\n\
+             fn walk(h: Hold, visit: fn(Hold) -> integer) -> integer {{ visit(h) }}\n\
+             fn named(e: El, h: Hold) -> integer {{ r = walk(h, count); e.v += 100; r }}\n\
+             fn main() {{ h = Hold {{ els: [El {{ v: 1 }}] }}; r = named(h.els[0], h); \
+             println(\"{{r}} {{lit()}} {{h.els[0].v}}\"); }}\n"
+        )
+    };
+    let dir = std::env::temp_dir().join(format!("loft_number_taken_{}", std::process::id()));
+    loft::file_access::create_dir_all(&dir).expect("a scratch directory");
+    let program = dir.join("number.loft");
+    let run = |mode: &str, k: u32| {
+        loft::file_access::write(&program, source(k)).expect("write the program");
+        let out = loft().arg(mode).arg(&program).output().expect("spawn loft");
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (ir, _) = run("introspect", 0);
+    let count: u32 = ir
+        .lines()
+        .find_map(|l| l.split_once("= n_walk(")?.1.split_once("i32)"))
+        .and_then(|(args, _)| args.rsplit(' ').next()?.parse().ok())
+        .expect("the call hands `count` by its number");
+    for k in count - 1..count + 5 {
+        let (out, err) = run("--interpret", k);
+        assert!(
+            out.contains(&format!("1 {k} 101")),
+            "a constant {k} beside `count` = {count}: {out}{err}"
+        );
+    }
+    loft::file_access::remove_dir_all(&dir).ok();
+}

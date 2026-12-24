@@ -9,6 +9,7 @@
 use ir;
 use binds;
 use opt_non_sentinel;
+use per_file;
 
 // `is_store_entry`: `@FR-R-KeyedEntry`'s probe, a store call that calls no loft code.
 fn is_store_entry(name: text) -> boolean {
@@ -52,33 +53,35 @@ pub fn calls_a_frame(b: ir::Bundle, code: ir::Node) -> boolean {
   hit[0]!
 }
 
-// `direct_callees`: every function `d`'s body calls by name.  A missed call could hide a cycle
-// and leave a recursive body forced inline, so the walk visits every node; a callee with no
-// body has no calls of its own.
-fn direct_callees(b: ir::Bundle, d: integer) -> vector<integer> {
+// `direct_callees`: every function `d`'s body calls by name, or for one placed from its header
+// the calls its header carries (@PLN249 B18).  A missed call could hide a cycle and leave a
+// recursive body forced inline, so the walk visits every node; any other callee with no body
+// has no calls of its own.
+fn direct_callees(b: ir::Bundle, st: per_file::PlacedState, d: integer) -> vector<integer> {
   out: vector<integer> = [];
   def = b.data.definitions[d]!;
-  if len(def.code) > 0 {
-    opt_non_sentinel::walk(def.code[0]!, fn(n: ir::Node) {
-      match n {
-        NdCall { def_nr, args: _ } => {
-          if def_nr >= 0 && def_nr < len(b.data.definitions) && !out.contains(def_nr) {
-            out += [def_nr];
-          }
-        },
-        _ => {},
-      }
-    });
+  if len(def.code) == 0 {
+    return per_file::callees_elsewhere(st, d);
   }
+  opt_non_sentinel::walk(def.code[0]!, fn(n: ir::Node) {
+    match n {
+      NdCall { def_nr, args: _ } => {
+        if def_nr >= 0 && def_nr < len(b.data.definitions) && !out.contains(def_nr) {
+          out += [def_nr];
+        }
+      },
+      _ => {},
+    }
+  });
   out
 }
 
 // `on_call_cycle`: do `d`'s calls reach `d` again — directly, or through other functions with a
 // body?  (A function is on a cycle when its strongly connected component holds another function,
 // or it calls itself: either way, it reaches itself.)
-pub fn reaches_itself(b: ir::Bundle, d: integer) -> boolean {
+pub fn reaches_itself(b: ir::Bundle, st: per_file::PlacedState, d: integer) -> boolean {
   seen: vector<boolean> = [for _ in 0..len(b.data.definitions) { false }];
-  todo = direct_callees(b, d);
+  todo = direct_callees(b, st, d);
   #ends "each definition is expanded once (seen): a round pops one and pushes its direct callees, a finite call graph"
   while len(todo) > 0 {
     f = todo[len(todo) - 1];
@@ -90,7 +93,7 @@ pub fn reaches_itself(b: ir::Bundle, d: integer) -> boolean {
       continue;
     }
     seen[f] = true;
-    todo += direct_callees(b, f);
+    todo += direct_callees(b, st, f);
   }
   false
 }

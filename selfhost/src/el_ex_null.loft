@@ -88,6 +88,9 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  if x.tp is TyNever {
+    return ex(ir::NdNull, ir::TyNever);
+  }
   lhs = el_types::base(x.tp);
   if x.tp is TyNull {
     return d;
@@ -839,7 +842,7 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
   if attr == "errors" && arg == null && tp == null && fv >= 0 {
     el_vars::in_use(vars, fv, true);
     pf = el::def_nr(e, "n_parse_errors_of");
-    xb = el_types::base(el_vars::tp(vars, fv));
+    xb = el_types::base(el_types::peel_link(el_vars::tp(vars, fv)));
     held_ok = xb is TyReference || xb is TyVector || match xb { TyEnum { is_ref } => is_ref, _ => false };
     if !e.first_pass && !held_ok {
       el::refuse(e, "a `#errors` of a variable holding no parsed record or vector");

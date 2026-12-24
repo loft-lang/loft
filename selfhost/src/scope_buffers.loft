@@ -13,6 +13,7 @@ use binds;
 use scope_fn;
 use scope_scan;
 use scope_args;
+use param_walk;
 use ir_pass_tree;
 use opt_names;
 
@@ -208,11 +209,6 @@ fn sort_ints(v: vector<integer>) -> vector<integer> {
   out
 }
 
-struct ParamReassigns {
-  fn_nr: integer,
-  flags: vector<boolean>
-}
-
 // port: data.rs fn is_amp_rebindable_heap
 pub fn is_amp_rebindable_heap(t: ir::TypeT) -> boolean {
   match t {
@@ -223,7 +219,7 @@ pub fn is_amp_rebindable_heap(t: ir::TypeT) -> boolean {
 
 // port: buffers.rs fn amp_rebound_locals
 pub fn amp_rebound_locals(b: ir::Bundle, create_stack: integer, ops: vector<ir::Node>) -> vector<integer> {
-  cache: vector<ParamReassigns> = [];
+  cache = param_walk::new();
   out: vector<integer> = [];
   for op in ops {
     amp_rebound_walk(b, create_stack, op, cache, out);
@@ -231,7 +227,7 @@ pub fn amp_rebound_locals(b: ir::Bundle, create_stack: integer, ops: vector<ir::
   out
 }
 
-fn amp_rebound_walk(b: ir::Bundle, create_stack: integer, v: ir::Node, cache: vector<ParamReassigns>, out: vector<integer>) {
+fn amp_rebound_walk(b: ir::Bundle, create_stack: integer, v: ir::Node, cache: &param_walk::ParamWalk, out: vector<integer>) {
   u = scope_fn::unspan(v);
   match u {
     NdCall { def_nr: d, args } => {
@@ -261,31 +257,47 @@ fn amp_rebound_walk(b: ir::Bundle, create_stack: integer, v: ir::Node, cache: ve
   }
 }
 
-// port: parser/mod.rs fn callee_param_reassigns
-fn callee_param_reassigns(b: ir::Bundle, fn_nr: integer, cache: vector<ParamReassigns>) -> vector<boolean> {
-  for e in cache {
-    if e.fn_nr == fn_nr {
-      return [for f in e.flags { f }];
-    }
+// port: parser/mod.rs fn callee_param_reassigns — over a cycle of calls, the least fixpoint
+// `param_walk` settles.
+fn callee_param_reassigns(b: ir::Bundle, fn_nr: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
+  if param_walk::known(w, fn_nr) {
+    return param_walk::answer(w, fn_nr);
   }
   def = b.data.definitions[fn_nr]!;
   n = len(def.attributes);
-  empty: vector<boolean> = [for _ in 0..n { false }];
-  idx = len(cache);
-  cache += [ParamReassigns { fn_nr: fn_nr, flags: empty }];
   if len(def.code) == 0 || def.code[0]! is NdNull || n == 0 {
-    return [for _ in 0..n { false }];
+    return param_walk::leaf(w, fn_nr, n);
   }
+  param_walk::enter(w, fn_nr, n);
+  members = param_walk::leave(w, fn_nr, reassigns_here(b, fn_nr, w));
+  if len(members) > 0 {
+    grew = true;
+    #ends "each round turns a member's answer bit true, and a cycle has finitely many"
+    while grew {
+      grew = false;
+      for m in members {
+        if param_walk::grow(w, m, reassigns_here(b, m, w)) {
+          grew = true;
+        }
+      }
+    }
+    param_walk::settled(w, members);
+  }
+  param_walk::answer(w, fn_nr)
+}
+
+// What `fn_nr`'s own body reassigns, its callees asked through `w`: one step of the walk's
+// fixpoint.
+fn reassigns_here(b: ir::Bundle, fn_nr: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
+  def = b.data.definitions[fn_nr]!;
+  n = len(def.attributes);
   out: vector<boolean> = [for _ in 0..n { false }];
-  collect_param_reassigns(b, def.code[0]!, n, out, cache);
-  prev = cache[idx]!.flags;
-  merged: vector<boolean> = [for k in 0..n { prev[k]! || out[k]! }];
-  cache[idx].flags = merged;
-  [for f in merged { f }]
+  collect_param_reassigns(b, def.code[0]!, n, out, w);
+  out
 }
 
 // port: parser/closures.rs fn collect_param_reassigns
-fn collect_param_reassigns(b: ir::Bundle, code: ir::Node, n_params: integer, out: vector<boolean>, cache: vector<ParamReassigns>) {
+fn collect_param_reassigns(b: ir::Bundle, code: ir::Node, n_params: integer, out: vector<boolean>, w: &param_walk::ParamWalk) {
   u = scope_fn::unspan(code);
   match u {
     NdSet { var: v } => if v < n_params {
@@ -294,7 +306,7 @@ fn collect_param_reassigns(b: ir::Bundle, code: ir::Node, n_params: integer, out
     NdCall { def_nr: fn_nr, args } => {
       cd = b.data.definitions[fn_nr]!;
       if len(cd.code) > 0 && !(cd.code[0]! is NdNull) {
-        callee = callee_param_reassigns(b, fn_nr, cache);
+        callee = callee_param_reassigns(b, fn_nr, w);
         for arg in args {
           i = arg#index;
           if i < len(callee) && callee[i]! {
@@ -311,7 +323,7 @@ fn collect_param_reassigns(b: ir::Bundle, code: ir::Node, n_params: integer, out
     _ => {}
   }
   for child in scope_fn::children(u) {
-    collect_param_reassigns(b, child, n_params, out, cache);
+    collect_param_reassigns(b, child, n_params, out, w);
   }
 }
 

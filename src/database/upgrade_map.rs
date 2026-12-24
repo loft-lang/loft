@@ -270,7 +270,19 @@ fn kind_word(node: &LayoutNode) -> &'static str {
         LayoutNode::Iterated(Iterated::Radix { .. }) => "a spatial",
         LayoutNode::Iterated(Iterated::Trie { .. }) => "a trie",
         LayoutNode::Ref => "a reference",
-        LayoutNode::ChildRec(_) => "a captured closure",
+        LayoutNode::ChildRec(_) => "an out-of-line record",
+    }
+}
+
+/// Why a stored node of kind `on` cannot become `nn`: the two kinds, or — two nodes of one kind
+/// no plan pairs, such as two out-of-line records — that kind.  Mirrored
+/// by `loft_um_change_why` in `src/c/loft_upgrade.h`.
+fn change_why(on: &LayoutNode, nn: &LayoutNode) -> String {
+    let (o, n) = (kind_word(on), kind_word(nn));
+    if o == n {
+        format!("holds {o}, which an upgrade does not convert")
+    } else {
+        format!("changes from {o} to {n}")
     }
 }
 
@@ -532,10 +544,7 @@ impl Deriver<'_> {
                         .push(format!("{path}: widened from `{old_name}` to `{new_name}`"));
                     return Some(How::Widen);
                 }
-                self.refuse(
-                    path,
-                    format!("changes from {} to {}", kind_word(on), kind_word(nn)),
-                );
+                self.refuse(path, change_why(on, nn));
                 None
             }
         }
@@ -560,10 +569,7 @@ impl Deriver<'_> {
                 )
             );
         if !same_kind {
-            self.refuse(
-                path,
-                format!("changes from {} to {}", kind_word(on), kind_word(nn)),
-            );
+            self.refuse(path, change_why(on, nn));
             return None;
         }
         let (oe, ne) = (oi.elem(), ni.elem());

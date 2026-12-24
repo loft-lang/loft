@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Probe of plans/252 § The other holders: which closure holders work today, on both backends.
+struct S { f: fn(integer) -> integer }
+fn run(vs: vector<integer>) -> integer {
+  k = 3;
+  a = S { f: |x| { x + k } };
+  b = S { f: |x| { x + vs[0] + len(vs) } };
+  a.f(4) + b.f(4)
+}
+fn main() { vs: vector<integer> = [10, 20]; println("{run(vs)}"); println("{run(vs)}"); }

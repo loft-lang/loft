@@ -130,8 +130,15 @@ impl Parser {
         self.walk_rank();
         let stubbed = self.stub_returns();
         self.resolve_deferred_unknowns();
+        // @PLN249 B18 — a lone member's functions are declared: its partners' marks bind.
+        #[cfg(feature = "mmap")]
+        self.bind_late_places();
         self.data.rewrite_adopted_stubs(&mut self.lexer);
         self.settle_swept_returns(&stubbed);
+        for &d in self.swept_fns.values() {
+            let n = u16::try_from(self.data.def(d).attributes().len()).unwrap_or(u16::MAX);
+            self.data.declared_attrs.insert(d, n);
+        }
         #[cfg(test)]
         {
             self.swept_declarations = (0..self.data.definitions())
@@ -345,8 +352,9 @@ impl Parser {
                 LexItem::Identifier(_) | LexItem::Token(_) => {
                     if let Some(names) = names.as_deref_mut()
                         && let Some(name) = crate::lexer::Lexer::mention_of(&self.lexer.peek().has)
+                        && !names.contains(name)
                     {
-                        names.insert(name);
+                        names.insert(name.to_string());
                     }
                 }
                 _ => {}

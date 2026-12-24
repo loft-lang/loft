@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN242 — `loft_ir` compiler/runtime library package entry.
+// @I62, @PLN242 — `loft_ir` compiler/runtime library package entry.
 
 use crt;
 pub use ir::*;
@@ -24,3 +24,5 @@ use gen_facts;
 use ret_adopt;
 use lower;
 use char_walk;
+use lib_ids;
+use per_file;

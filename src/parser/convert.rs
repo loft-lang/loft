@@ -353,13 +353,15 @@ impl Parser {
                     crate::data::CursorKeeps::NONE,
                 );
                 let mut mat = code.clone();
+                let mut ops = self.snapshot_replaced_local(elm, &mut [&mut mat], false);
                 self.materialize_iterator(&mut mat, &iter_tp, &Value::Var(tmp), vec_tp, tmp, "=");
                 let tp = if slice_leaf_borrows_off() {
                     vec_tp.clone()
                 } else {
                     self.vars.tp(tmp).clone()
                 };
-                *code = v_block(vec![mat, Value::Var(tmp)], tp.clone(), "iter_vec");
+                ops.extend([mat, Value::Var(tmp)]);
+                *code = v_block(ops, tp.clone(), "iter_vec");
                 tp
             }
             Value::If(_, a, b) => {

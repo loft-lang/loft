@@ -498,6 +498,13 @@ fn field_record_holds() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_FIELD_RECORD_HOLDS").is_none())
 }
 
+/// `LOFT_RECORDS_NO_HOSTED_CAPTURE_HOLD=1`: a capture into a fn field's record is taken over
+/// even where the captured store holds the record's own host (the records' bisect switch).
+fn hosted_capture_hold() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_HOSTED_CAPTURE_HOLD").is_none())
+}
+
 /// `LOFT_RECORDS_NO_COPY_ALIAS=1`: a plain copy `k = h` is no alias a narrowing follows (the
 /// records' bisect switch).
 fn copy_alias() -> bool {
@@ -1402,6 +1409,12 @@ struct Run<'a> {
     /// closure in it captured them (`Run::share_closure_captures`, loft#2879).  The heap graphs
     /// do not follow a copy into its closures' captures, so they veto no finding about one.
     copy_shared: BTreeSet<u32>,
+    /// `@FR-L-CapOwn` (loft#2961) — what the cascade of a record copied from another frees: the
+    /// slots its source's does, by the copy's site.  `None` where a source's is unknown.
+    copied_cascades: BTreeMap<u32, Option<BTreeSet<i32>>>,
+    /// The work references whose record a literal was built in and copied into a field, by the
+    /// variable that field is rooted at: a closure built there ends with that variable.
+    placed_in: BTreeMap<u16, BTreeSet<u16>>,
     /// `@FR-G-Own` — the sites of the stores an advance answers because the generator yields
     /// what an argument brought in (`Carries::yields`, loft#2909).  The heap graphs do not
     /// follow a cursor into the arguments its frame holds, so they veto no finding about one.
@@ -1979,6 +1992,8 @@ fn run_fn<'a>(
         fn_record: BTreeMap::new(),
         factory_shared: BTreeSet::new(),
         copy_shared: BTreeSet::new(),
+        copied_cascades: BTreeMap::new(),
+        placed_in: BTreeMap::new(),
         yield_shared: BTreeSet::new(),
         tuple_handed: BTreeSet::new(),
         stop_found: BTreeSet::new(),

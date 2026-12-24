@@ -41,6 +41,8 @@ use sandbox;
 use lil_test_ann;
 use lil_test_diag;
 use lil_stage_wire;
+use per_file;
+use el_headers;
 
 struct TestBaseSlot {
   key: text,
@@ -185,6 +187,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_upgrade::synth_upgrade_drain(e);
   el_drop::synth_drop_cascades(e);
   el_definitions::mark_width32(e, upto);
+  el_headers::refuse_lone_cycles(e);
 }
 
 fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs) -> el::El? {
@@ -300,6 +303,7 @@ fn elaborate_one_spec(
   buckets = lil_test_diag::new_buckets();
   all_blanked_fns: vector<text> = [];
   final_bundle: ir::Bundle? = null;
+  final_placed_txt = "";
   final_round_clean = false;
   file_short = lil_stage_wire::base_name(f);
   fdir = lil_stage_wire::parent_dir(f);
@@ -367,6 +371,9 @@ fn elaborate_one_spec(
     cur_bundle: ir::Bundle? = null;
     if !diagnostics::has_errors(e.diags) {
       b = front_bundle::graft(base, e.b);
+      if e.placed.per_file {
+        b.open_world = true;
+      }
       b_lint = front_bundle::lint_snapshot(b);
       post_scope_lints::run_post_scope_lints(e, b_lint, tree ?? 0);
       sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
@@ -400,6 +407,7 @@ fn elaborate_one_spec(
 
     if len(round_errors) == 0 {
       final_bundle = cur_bundle;
+      final_placed_txt = if e.placed.per_file { per_file::format_placed(e.placed) } else { "" };
       final_round_clean = true;
       break;
     }
@@ -422,6 +430,9 @@ fn elaborate_one_spec(
         row.stop_code = 2;
         row.stop_reason = "stopped: cannot write image {out_raw_store}";
         return row;
+      }
+      if final_placed_txt != "" {
+        _ = file(per_file::sidecar_path(out_raw_store)).write(final_placed_txt);
       }
       row.raw_store = out_raw_store;
     }
@@ -456,6 +467,9 @@ fn elaborate_one_spec(
       row.stop_code = 2;
       row.stop_reason = "stopped: cannot write image {out_raw_store}";
       return row;
+    }
+    if final_placed_txt != "" {
+      _ = file(per_file::sidecar_path(out_raw_store)).write(final_placed_txt);
     }
     row.raw_store = out_raw_store;
   }
@@ -674,9 +688,15 @@ fn run_legacy_raw(out_raw: text, f: text, image: text, std_image: text) {
     exit(4);
   }
   b = front_bundle::graft(base!, e.b);
+  if e.placed.per_file {
+    b.open_world = true;
+  }
   if !load::save(b, out_raw) {
     eprintln("stopped: cannot write image {out_raw}");
     exit(2);
+  }
+  if e.placed.per_file {
+    _ = per_file::save_placed(e.placed, per_file::sidecar_path(out_raw));
   }
 }
 

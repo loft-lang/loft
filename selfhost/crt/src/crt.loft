@@ -205,7 +205,9 @@ fn c_set_place_ref(store: integer, rec: integer, pos: integer, r_store: integer,
 
 // The null reference, as a variable's three parts: the sentinel `loft_ref_null()` writes.
 pub fn null_ref() -> vector<integer> {
-  [65535, 0, 0]
+  r: vector<integer> = [];
+  r += [65535, 0, 0];
+  r
 }
 
 // `OpDatabase` on the variable whose reference is `io[0..3]`: a store it already names is made
@@ -1374,10 +1376,10 @@ pub fn jv_int(which: integer, s: integer, r: integer, p: integer, t: text) -> in
   c_jv(which, [], s, r, p, t, t.size(), 0, [0.0], [])
 }
 
-pub fn jv_float(which: integer, s: integer, r: integer, p: integer) -> float {
+pub fn jv_float(which: integer, s: integer, r: integer, p: integer) -> float? {
   f = [0.0];
   c_jv(which, [], s, r, p, "", 0, 0, f, []);
-  f[0] ?? 0.0
+  f[0]
 }
 
 pub fn jv_text(which: integer, s: integer, r: integer, p: integer) -> text? {
@@ -2899,4 +2901,25 @@ fn c_process_run(stk: integer, argv_at: integer, in_at: integer, os: integer, or
 
 pub fn process_run(stk: integer, argv_at: integer, in_at: integer, os: integer, or_: integer, op: integer, es: integer, er: integer, ep: integer) -> integer {
   c_process_run(stk, argv_at, in_at, os, or_, op, es, er, ep)
+}
+
+fn c_set_env(name: text, nlen: integer, val: text, vlen: integer);
+#c "loft_crt_set_env" "void(const char*, int64_t, const char*, int64_t)"
+
+fn c_unset_env(name: text, nlen: integer);
+#c "loft_crt_unset_env" "void(const char*, int64_t)"
+
+fn c_chmod_exec(path: text, plen: integer) -> integer;
+#c "loft_crt_chmod_exec" "int64_t(const char*, int64_t)"
+
+pub fn set_env(name: text, val: text) {
+  c_set_env(name, name.size(), val, val.size());
+}
+
+pub fn unset_env(name: text) {
+  c_unset_env(name, name.size());
+}
+
+pub fn chmod_exec(path: text) -> boolean {
+  c_chmod_exec(path, path.size()) != 0
 }

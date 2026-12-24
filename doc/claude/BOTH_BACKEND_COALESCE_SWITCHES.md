@@ -60,6 +60,10 @@ at its block's end and emptied the vector, so the second run releases nothing, a
 local outside its block.  Each is the
 bisect step for a hook that ran twice or not at all out of a `??` chain beside a plain record
 (`loft-suite/rules/heap/H-Drop/2552-a-chain-arm-beside-a-plain-record-runs-each-hook-once.loft`).
+**`LOFT_NO_STORE_FLOW=1`** makes a record local's free at a record return conditional on its store
+not being the one returned for every record local again, also one that no reference reaches from
+the value returned (`StoreFlow`, `@FR-O-Derived`): the bisect step for a store the return
+released that the caller still reads.
 **`LOFT_NO_NCC_PROJECTION_VIEW=1`** takes a `??` subject that is a projection of a call's
 answer (`pick(5).d ?? [9]`) for an owned vector again whenever its type names only the call's
 buffer, so the temp frees the field after the call's lift released the record: the bisect step
@@ -218,6 +222,10 @@ wrong field, a leak or a double free in a record built from a nested literal.
 field expressions run between the element's mint and its finish again — with it off, a field
 that reads or grows its own container (`s.qs += [Q { b: g(s) }]`) is evaluated first; it is
 the bisect step for a lost or overwritten element out of such an append.
+**`LOFT_NO_LOOP_BUILD_SNAPSHOT=1`** (`@FR-O-Detach`) lets a vector a loop builds apart from the
+local it is assigned to (`v = [f(v)]`, `v = if c { w[0..len(v)] } else { w }`) empty its buffer
+before the build reads that local — with it off, the reads are taken first; it is the bisect
+step for a zero, an empty vector or a null element from the second pass on.
 
 **A literal assigned to the record it reads reads the old record (`@FR-E-Record`, `@FR-B-Copy`,
 default-ON, parse time, both backends):** a field that reads a PART of the target (`a = T {

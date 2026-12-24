@@ -1328,6 +1328,9 @@ pub(crate) fn run_tests(
 
             for depth in 0..=MAX_PEEL {
                 let mut p = Parser::new();
+                // Set before the parse: a rewrite the parser runs (`@FR-R-GenInline`'s vector
+                // clause) keeps the calls coverage counts as well.
+                p.data.observes_entries = !native_mode;
                 p.lib_dirs.clone_from(&file_lib_dirs);
                 // `@C173` — a `--lib` given to `loft test` outranks a pin, as in a run.
                 p.flag_lib_dirs = flag_lib_dirs.to_vec();

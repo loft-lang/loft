@@ -190,19 +190,22 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
     }
     // (A literal handed to a parameter that names no element — a template's `vector<T>` —
     // keeps its element temp bare: `unique_elm_var`'s `parent_tp` has no content.)
-    if e.p.nodes[node] is SVecLit {
+    hpt = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) { el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
+    k_lit = d >= 0 && !starts_with(el::def(e, d).name, "i_") && e.p.nodes[node] is SVecLit && keyed_kind(el_types::base(hpt));
+    if e.p.nodes[node] is SVecLit && !k_lit {
       vars.bare_literal = node;
     }
-    hpt = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) { el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
     hlc = el_ex_object::literal_context(e, hpt);
+    th_arg = el_ex_tuple::tuple_hint_type(e, hpt);
+    tup_hinted = !(th_arg is TyVoid) && (e.p.nodes[node] is STupleLit || e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch);
     // (A format string handed to a parameter an interpolation targets is read against that
     // parameter, its expectation set for this argument alone — @PLN124; a generic literal or
     // template-qualified variant takes its expected instance from `hlc`, loft#2731.)
-    if !(hlc is TyVoid) || el_ex_format::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) {
+    if k_lit || tup_hinted || !(hlc is TyVoid) || el_ex_format::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) {
       outer_en = vars.expect_node;
       outer_ex = ex(ir::NdNull, vars.expect);
       vars.expect_node = node;
-      vars.expect = if !(hlc is TyVoid) { hlc } else { hpt };
+      vars.expect = if k_lit { el_types::without_deps(hpt) } else if tup_hinted { th_arg } else if !(hlc is TyVoid) { hlc } else { hpt };
       sx = el_ex_assign::expression(e, vars, node);
       vars.expect_node = outer_en;
       vars.expect = outer_ex.tp;
@@ -246,7 +249,7 @@ pub fn hinted_literal(e: el::El, d: integer, args: vector<integer>, first: integ
             at = el::def(e, d).attributes[a#index + first];
             if len(items) > 0 && at != null {
               pt = at!.typedef[0] ?? ir::TyVoid;
-              if keyed_kind(el_types::base(pt)) {
+              if keyed_kind(el_types::base(pt)) && starts_with(el::def(e, d).name, "i_") {
                 el::refuse(e, "a vector literal argument built as its parameter's keyed collection");
                 return true;
               }
@@ -914,7 +917,7 @@ pub fn collapse_parametric_tuple_member_copies(e: el::El, f: &ir::Function, code
   out
 }
 
-fn substitute_many(e: el::El, tp: ir::TypeT, hs: vector<integer>, bounds: vector<ir::TypeT>) -> ir::TypeT {
+pub fn substitute_many(e: el::El, tp: ir::TypeT, hs: vector<integer>, bounds: vector<ir::TypeT>) -> ir::TypeT {
   cur = tp;
   vbinds: vector<el_types::TypeBinding> = [];
   for h in hs {

@@ -861,3 +861,171 @@ fn main() {{
         "an abandoned frame must give its store back, so the live-store peak cannot move with          the number of abandoned generators: peak {peak_small} at 50 rounds, {peak_large} at 800"
     );
 }
+
+// @FR-G-Arg-Share — an argument AFTER a reference (a cursor, a vector, a record: 12 bytes,
+// stepped to 16 on the stack) is found at its stepped offset.  The frame copies its text
+// arguments and holds the stores of its reference arguments; reading either at the unstepped
+// offset copies or holds garbage.  Each text here is built at run time, and its variable is
+// changed before the generator first runs, so a frame that kept the caller's view answers
+// with the changed text.
+cross_mode!(
+    a1_text_after_a_cursor,
+    r#"
+    fn up(a: integer, b: integer) -> iterator<integer> { for i in a..b { yield i; } }
+    fn tagged(g: iterator<integer>, tag: text) -> iterator<text> {
+        #ends "g ends"
+        for x in g { yield "{tag}{x}"; }
+    }
+    fn test() {
+        tag = "n{7}";
+        g = tagged(up(1, 4), tag);
+        tag = "changed-after-the-call";
+        s = "";
+        #ends "tagged ends"
+        for t in g { s += "{t} "; }
+        print("{s}{tag}\n");
+        assert(s == "n71 n72 n73 ", "a1 text after a cursor: {s}");
+    }
+    "#
+);
+
+cross_mode!(
+    a2_text_after_a_vector_then_an_integer,
+    r#"
+    fn tagged(v: vector<integer>, tag: text, add: integer) -> iterator<text> {
+        for x in v { yield "{tag}{x + add}"; }
+    }
+    fn test() {
+        tag = "v{2}";
+        g = tagged([1, 2, 3], tag, 10);
+        tag = "changed-after-the-call";
+        s = "";
+        #ends "tagged ends"
+        for t in g { s += "{t} "; }
+        print("{s}{tag}\n");
+        assert(s == "v211 v212 v213 ", "a2 text after a vector: {s}");
+    }
+    "#
+);
+
+cross_mode!(
+    a3_two_texts_after_two_cursors,
+    r#"
+    fn up(a: integer, b: integer) -> iterator<integer> { for i in a..b { yield i; } }
+    fn joined(a: iterator<integer>, b: iterator<integer>, left: text, right: text) -> iterator<text> {
+        #ends "a ends"
+        for x in a { y = b#next ?? -1; yield "{left}{x}{right}{y}"; }
+    }
+    fn test() {
+        left = "l{1}";
+        right = "r{2}";
+        g = joined(up(1, 4), up(7, 9), left, right);
+        left = "changed";
+        right = "changed";
+        s = "";
+        #ends "joined ends"
+        for t in g { s += "{t} "; }
+        print("{s}{left}{right}\n");
+        assert(s == "l11r27 l12r28 l13r2-1 ", "a3 two texts after two cursors: {s}");
+    }
+    "#
+);
+
+// The reference half: the frame holds the vector it was handed after a cursor.  `boxed`
+// returns with the generator still unrun and its own vector gone; a frame that held nothing
+// reads the store the next vector took and answers `w3` where the three-item vector has none.
+cross_mode!(
+    a4_a_vector_after_a_cursor_outlives_its_variable,
+    r#"
+    struct Box { g: iterator<text> }
+    fn up(a: integer, b: integer) -> iterator<integer> { for i in a..b { yield i; } }
+    fn picked(g: iterator<integer>, names: vector<text>) -> iterator<text> {
+        #ends "g ends"
+        for x in g { yield names[x] ?? "?"; }
+    }
+    fn words(n: integer) -> vector<text> { [for i in 0..n { "w{i}" }] }
+    fn boxed() -> Box { w = words(3); Box { g: picked(up(0, 4), w) } }
+    fn test() {
+        b = boxed();
+        later = words(50);
+        s = "";
+        #ends "picked ends"
+        for t in b.g { s += "{t} "; }
+        print("{s}{len(later)}\n");
+        assert(s == "w0 w1 w2 ? ", "a4 a vector after a cursor: {s}");
+    }
+    "#
+);
+
+// `@FR-I-Map`, `@FR-I-Filter` (@C212) — the receiver's kind decides: over a cursor `map` and
+// `filter` answer a cursor, and run `f` only for an item that is taken; over a vector they
+// answer the whole vector at once.  Each cell counts the runs of `f`.
+cross_mode!(
+    c212_filter_over_a_cursor_runs_its_test_per_item_taken,
+    r#"
+    struct Tally { n: integer }
+    fn up(a: integer, b: integer) -> iterator<integer> { for i in a..b { yield i; } }
+    fn even(t: Tally, x: integer) -> boolean { t.n += 1; x % 2 == 0 }
+    fn test() {
+        t = Tally { n: 0 };
+        g = up(1, 9).filter(|x| { even(t, x) });
+        assert_eq(t.n, 0, "runs before the first step");
+        a = g#next;
+        assert_eq(a, 2, "the first item kept");
+        assert_eq(t.n, 2, "runs for the first item");
+        u = Tally { n: 0 };
+        got = 0;
+        for x in filter(up(1, 9), |x| { even(u, x) }) { got = x; break; }
+        assert_eq(got, 2, "the call spelling, left at the first item");
+        assert_eq(u.n, 2, "runs when the loop is left at the first item");
+        print("{a} {t.n} {got} {u.n}\n");
+    }
+"#
+);
+
+cross_mode!(
+    c212_map_over_a_cursor_is_a_cursor,
+    r#"
+    struct Tally { n: integer }
+    fn up(a: integer, b: integer) -> iterator<integer> { for i in a..b { yield i; } }
+    fn test() {
+        t = Tally { n: 0 };
+        v = [5, 6, 7, 8];
+        c = map(v as iterator<integer>, |x| { t.n += 1; x + 1 });
+        assert_eq(t.n, 0, "runs before the first step");
+        a = c#next;
+        assert_eq(a, 6, "the first item");
+        assert_eq(t.n, 1, "runs for one item");
+        total = 0;
+        for x in up(0, 10).filter(|x| { x % 3 == 0 }).map(|x| { x * 2 }) { total += x; }
+        assert_eq(total, 36, "a chain walked whole: 0 + 6 + 12 + 18");
+        words = "";
+        for s in up(3, 6).map(|x| { "n{x}" }) { words += s; }
+        assert_eq(words, "n3n4n5", "an item type the function changes");
+        print("{a} {t.n} {total} {words}\n");
+    }
+"#
+);
+
+cross_mode!(
+    c212_a_vector_keeps_its_vector,
+    r#"
+    struct Tally { n: integer }
+    fn even(t: Tally, x: integer) -> boolean { t.n += 1; x % 2 == 0 }
+    fn test() {
+        t = Tally { n: 0 };
+        v = [1, 2, 3, 4, 5, 6, 7, 8];
+        r = v.filter(|x| { even(t, x) });
+        assert_eq(t.n, 8, "every item is tested at once");
+        assert_eq(len(r), 4, "the answer is a vector");
+        assert_eq(r[3], 8, "indexed as one");
+        m = map(v, |x| { x * 10 });
+        assert_eq(len(m), 8, "map answers a vector");
+        assert_eq(m[7], 80, "indexed as one");
+        s = filter(v[1..3], |x| { x > 2 });
+        assert_eq(len(s), 1, "a slice is a vector here");
+        assert_eq(s[0], 3, "its one item");
+        print("{t.n} {r} {m} {s}\n");
+    }
+"#
+);

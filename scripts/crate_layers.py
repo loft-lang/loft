@@ -87,7 +87,7 @@ LAYERS: list[tuple[str, list[str]]] = [
     ("front", [
         "bind_lowering", "capture_takeover", "const_fn", "const_literal", "copy_manifest",
         "copy_view", "ctor_shape", "discharge_into", "effect_confined", "empty_slot",
-        "enum_place", "forward_walk", "gen_facts", "headers", "host_result", "host_store",
+        "enum_place", "forward_walk", "gen_facts", "gen_inline", "headers", "host_result", "host_store",
         "in_range", "ir_node", "ir_read", "ir_store", "leaf_shape", "lease", "lifetime_check",
         "literal_host", "live_buffer", "loop_kernel_rewrite", "ownership_cfg", "par_facts",
         "parser", "place_result", "rebind_place", "same_read", "scope_check", "scopes",

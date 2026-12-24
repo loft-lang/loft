@@ -20,6 +20,7 @@ use el_ir;
 use diagnostics;
 use ir_tail_frame;
 use el_amp_advice;
+use el_ex_base;
 
 // A `const` local as its own initialising bind records it: that bind sets the value and is no
 // write `const` forbids (`@FR-Const-ConstructExempt`).
@@ -150,6 +151,30 @@ fn is_keyed_collection_name(nm: text) -> boolean {
   nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
 }
 
+fn syn_type_spelling(p: syntax::Syntax, tp_idx: integer?) -> text {
+  if tp_idx == null {
+    return "";
+  }
+  match p.nodes[tp_idx!]! {
+    STy { name, member, args, nullable } => {
+      base_nm = if member != "" { "{name}::{member}" } else { name };
+      arg_sp = if len(args) > 0 { "<" + [for ai in args { syn_type_spelling(p, ai) }].join(", ") + ">" } else { "" };
+      "{base_nm}{arg_sp}{if nullable { "?" } else { "" }}"
+    },
+    STyTuple { elems } => "(" + [for ei in elems { syn_type_spelling(p, ei) }].join(", ") + ")",
+    STyFn { args, ret } => {
+      ps = [for fai in args {
+        match p.nodes[fai]! {
+          STyArg { amp, fixed, tp } => "{if fixed { "const " } else { "" }}{if amp { "&" } else { "" }}{syn_type_spelling(p, tp)}",
+          _ => ""
+        }
+      }].join(", ");
+      "fn({ps}){if ret != null { " -> {syn_type_spelling(p, ret)}" } else { "" }}"
+    },
+    _ => ""
+  }
+}
+
 fn check_syn_type(e: el::El, tp_idx: integer?) {
   if tp_idx == null {
     return;
@@ -159,15 +184,23 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
     if not_null {
       el::diag_advice(e, "not-null-deprecated", at, "`not null` is deprecated and has no effect — a type is non-null by default now");
     }
-    if (name != "spatial" || keyed) && is_keyed_collection_name(name) && len(args) > 0 && len(keys) == 0 {
-      el::diag_error(e, at, "a keyed collection needs at least one key field");
+    if (name != "spatial" || keyed) && is_keyed_collection_name(name) {
+      if len(args) > 1 {
+        el::diag_error(e, at, "a keyed collection holds records keyed on a named field, not a key type and a value type — declare `struct Row {{ key: …, value: … }}` and write `hash<Row[key]>`; there is no `hash<K, V>`");
+      } else if len(args) > 0 && len(keys) == 0 {
+        el::diag_error(e, at, "a keyed collection needs at least one key field");
+      }
     }
     for a in args {
       check_syn_type(e, a);
     }
-  } else if nd is STyTuple { elems } {
+  } else if nd is STyTuple { at, elems, nullable } {
     for el_t in elems {
       check_syn_type(e, el_t);
+    }
+    if nullable {
+      spelled = syn_type_spelling(e.p, tp_idx);
+      el::diag_error(e, at, "`{spelled}?` is not allowed — a tuple is its members' bytes, with no sentinel and no discriminant to spend on absence; make the MEMBERS nullable (`(integer?, text?)`), or wrap the tuple in a `struct`, which can be `?`");
     }
   } else if nd is STyFn { args, ret } {
     for a in args {
@@ -1682,7 +1715,10 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
         }
         for vi in variants {
           match e.p.nodes[vi]! {
-            SVariant { fields: vfields } => {
+            SVariant { at: vat, name: vname, fields: vfields, positional } => {
+              if positional {
+                el::diag_error(e, vat, "a variant's payload is named fields — write `{vname} {{ value: <type> }}` and read it as `e.value`; loft has no positional variants");
+              }
               for vfi in vfields {
                 match e.p.nodes[vfi]! {
                   SFieldDecl { mods: vmods } => {
@@ -1746,7 +1782,7 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
           }
           if len(params) > 0 {
             match e.p.nodes[params[0]!]! {
-              SParam { name: spnm, tp: stp } => if spnm == "self" && stp != null {
+              SParam { name: spnm, tp: stp } => if (spnm == "self" || spnm == "both") && stp != null {
                 match e.p.nodes[stp!]! {
                   STy { name: stn, member: stm, args: sargs } => if stm == "" && len(sargs) == 0 && tv_names.contains(stn) {
                     el::diag_error(e, at, "a method's receiver cannot be the type variable {stn} itself — a method is found on the receiver's type, and {stn} is not a type until it is instantiated; write `fn {fnm}<{stn}>(x: {stn})` and call it as `{fnm}(x)`");
@@ -1774,12 +1810,14 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
           }
         }
         // Reserved free stdlib function check (only for non-method free functions with 0 self param):
-        has_self = len(params) > 0 && (match e.p.nodes[params[0]!]! { SParam { name: pn } => pn == "self", _ => false });
-        if !has_self && !is_op {
+        has_self = len(params) > 0 && (match e.p.nodes[params[0]!]! { SParam { name: pn } => pn == "self" || pn == "both", _ => false });
+        is_reserved_kw = fnm == "assert" || fnm == "panic" || fnm == "sizeof" || fnm == "debug_assert" || starts_with(fnm, "#kw#");
+        if !has_self && !is_op && !is_reserved_kw {
           for sd in b.data.definitions {
             // (`@FR-F-Std`: only a `pub` name is the standard library's in a program.)
-            if sd#index < std_upto && sd.def_type == 1 && sd.pub_visible && sd.name == "n_{fnm}" {
-              el::diag_error(e, at, "`{fnm}` is a standard-library function, and its name is reserved for it");
+            if sd#index < std_upto && (sd.def_type == el::DT_FUNCTION || sd.def_type == el::DT_GENERIC) && sd.pub_visible && sd.name == "n_{fnm}" {
+              spos = sd.position;
+              el::diag_error(e, at, "`{fnm}` is a standard-library function, and its name is reserved for it: a program cannot define its own `{fnm}` (the standard library's is at {spos.file}:{spos.line}:{spos.pos}); choose another name");
               break;
             }
           }
@@ -2162,6 +2200,21 @@ fn last_segment(q: text) -> text {
 // two edits from it (`suggest_similar`, for a name longer than one character), else "Unknown
 // variable".  The rungs this port does not take — `_`, the importer's note, a generic or a
 // method named as a value, a definition another library holds — keep the refusal.
+pub fn suggest_type_name(e: el::El, name: text) -> text {
+  alias = match name { "int" => "integer", "u64" => "integer", "long" => "integer", "double" => "float", "f32" => "single", "str" => "text", "string" => "text", "bool" => "boolean", "char" => "character", _ => "" };
+  if alias != "" {
+    return alias;
+  }
+  cands: vector<text> = [];
+  for x in e.b.data.definitions {
+    kind = x.def_type == el::DT_STRUCT || x.def_type == el::DT_ENUM || x.def_type == el::DT_ENUM_VALUE || x.def_type == el::DT_TYPE;
+    if kind && !x.name.starts_with("__") && x.name != "Self" && len(x.name) > 1 {
+      cands += [x.name];
+    }
+  }
+  diagnostics::suggest_similar_capped(name, cands)
+}
+
 pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) {
   sv = el::lambda_self_use(e, name);
   if sv != "" {
@@ -2190,7 +2243,8 @@ pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) 
       cands += [v.name];
     }
   }
-  s = if diagnostics::char_count(name) <= 1 { "" } else { diagnostics::suggest_similar(name, cands) };
+  ts = if name != "" && name[0] >= 'A' && name[0] <= 'Z' { suggest_type_name(e, name) } else { "" };
+  s = if ts != "" { ts } else if diagnostics::char_count(name) <= 1 { "" } else { diagnostics::suggest_similar(name, cands) };
   if s != "" {
     el::diag_error_coded(e, "unknown-variable", e.at, "Unknown variable '{name}' — did you mean '{s}'?");
   } else {
@@ -2314,7 +2368,7 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
       continue;
     }
     mut_cap = len([for mc in el::def(e, d).scalars_to_box if mc.name == spelled { 1 }]) > 0 || len([for mc in el::def(e, d).mutated_captures if mc.name == spelled { 1 }]) > 0;
-    if el_vars::reads(vars, nr) == 0 && !v.captured && !vars.captured.contains(nr) && !mut_cap && (!v.argument || spelled != "self") && el::def_nr(e, spelled) < 0 {
+    if el_vars::reads(vars, nr) == 0 && !v.captured && !vars.captured.contains(nr) && !mut_cap && (!v.argument || (spelled != "self" && spelled != "both")) && el::def_nr(e, spelled) < 0 {
       tok_at = body_at;
       if v.argument {
         for pi in params {
@@ -2361,8 +2415,12 @@ pub fn report_struct_constant_refusal(e: el::El, at: integer, name: text, what: 
   el::diag_error(e, at, "constant '{name}' {what} — a struct constant is pre-built in the constant store from its literal fields, and anything they do not describe reads back empty.  Use a zero-argument function instead: `fn {fn_name}() -> {tn} {{ … }}`, then call `{fn_name}()`");
 }
 
-pub fn report_vector_constant_refusal(e: el::El, at: integer, name: text, val_syn: integer, tn: text) {
+pub fn report_vector_constant_refusal(e: el::El, at: integer, name: text, val_syn: integer, tn: text, elem_what: text = "") {
   fn_name = name.to_lowercase();
+  if elem_what != "" {
+    el::diag_error(e, at, "constant '{name}' has {elem_what}, which a constant cannot hold — its elements are pre-built in the constant store from their literal fields, and anything they do not describe reads back empty.  Use a zero-argument function instead: `fn {fn_name}() -> {tn} {{ … }}`, then call `{fn_name}()`");
+    return;
+  }
   is_slice = val_syn >= 0 && val_syn < len(e.p.nodes) && match e.p.nodes[val_syn]! { syntax::SIndex { range } => range, _ => false };
   if is_slice {
     el::diag_error(e, at, "constant '{name}' has an initialiser that needs a temporary, and a constant is inlined at every reference — the slot it names belongs to this declaration, not to the function it is pasted into.  A call returning a struct is the usual cause.  Use a zero-argument function instead: `fn {fn_name}() -> … {{ … }}`, then call `{fn_name}()`");
@@ -2407,6 +2465,23 @@ fn is_num_digit(b: integer, hex: boolean) -> boolean {
   (b >= 48 && b <= 57) || (hex && ((b >= 65 && b <= 70) || (b >= 97 && b <= 102)))
 }
 
+fn char_col_to_byte(s: text, col1: integer) -> integer {
+  n = s.size();
+  if col1 <= 1 {
+    return 0;
+  }
+  chars = 0;
+  for bi in 0..n {
+    if (s.byte_at(bi) & 192) != 128 {
+      if chars == col1 - 1 {
+        return bi;
+      }
+      chars += 1;
+    }
+  }
+  n
+}
+
 fn check_number_separators(e: el::El) {
   for ti in 0..len(e.p.src) {
     tk = e.p.src[ti]!;
@@ -2421,35 +2496,54 @@ fn check_number_separators(e: el::El) {
     }
     s = e.lines[ln - 1]!;
     n = s.size();
-    pos = cl - 1;
+    pos = char_col_to_byte(s, cl);
     if pos >= n {
       continue;
     }
+    tok_end = if (e.p.eline[ti] ?? ln) == ln && (e.p.ecol[ti] ?? 0) > cl { char_col_to_byte(s, e.p.ecol[ti]!) } else { n };
+    if tok_end > n {
+      tok_end = n;
+    }
+    start_pos = pos;
+    is_prefixed = false;
     hex = false;
-    if pos + 2 <= n && s.byte_at(pos) == 48 {
+    if pos + 2 <= tok_end && s.byte_at(pos) == 48 {
       b1 = s.byte_at(pos + 1);
       if b1 == 120 || b1 == 88 || b1 == 98 || b1 == 66 || b1 == 111 || b1 == 79 {
+        is_prefixed = true;
         hex = b1 == 120 || b1 == 88;
         pos += 2;
       }
     }
     prev_digit = false;
-    #decreases n - pos
-    while pos < n {
+    bad_sep = false;
+    in_int_part = !is_prefixed;
+    cur_grp = 0;
+    int_groups: vector<integer> = [];
+    #decreases tok_end - pos
+    while pos < tok_end {
       b = s.byte_at(pos);
       if is_num_digit(b, hex) {
         prev_digit = true;
+        if in_int_part {
+          cur_grp += 1;
+        }
         pos += 1;
       } else if b == 95 {
-        next_digit = pos + 1 < n && is_num_digit(s.byte_at(pos + 1), hex);
+        next_digit = pos + 1 < tok_end && is_num_digit(s.byte_at(pos + 1), hex);
         if !(prev_digit && next_digit) {
+          bad_sep = true;
           el::diag_error(e, ti, "Misplaced '_' in number literal — separators go between digits");
           pos += 1;
-          #decreases n - pos
-          while pos < n && s.byte_at(pos) == 95 {
+          #decreases tok_end - pos
+          while pos < tok_end && s.byte_at(pos) == 95 {
             pos += 1;
           }
         } else {
+          if in_int_part {
+            int_groups += [cur_grp];
+            cur_grp = 0;
+          }
           pos += 1;
         }
         prev_digit = false;
@@ -2457,16 +2551,45 @@ fn check_number_separators(e: el::El) {
         if pos + 1 < n && s.byte_at(pos + 1) == 46 {
           break;
         }
+        if in_int_part && len(int_groups) > 0 && cur_grp > 0 {
+          int_groups += [cur_grp];
+        }
+        in_int_part = false;
         prev_digit = false;
         pos += 1;
       } else if !hex && (b == 101 || b == 69) {
+        if in_int_part && len(int_groups) > 0 && cur_grp > 0 {
+          int_groups += [cur_grp];
+        }
+        in_int_part = false;
         prev_digit = false;
         pos += 1;
-        if pos < n && (s.byte_at(pos) == 43 || s.byte_at(pos) == 45) {
+        if pos < tok_end && (s.byte_at(pos) == 43 || s.byte_at(pos) == 45) {
           pos += 1;
         }
       } else {
         break;
+      }
+    }
+    if in_int_part && len(int_groups) > 0 && cur_grp > 0 {
+      int_groups += [cur_grp];
+    }
+    if !bad_sep && !is_prefixed && len(int_groups) > 1 {
+      misgrouped = int_groups[0]! > 3 || len([for g in int_groups[1..] if g != 3 { 1 }]) > 0;
+      if misgrouped {
+        el::diag_warn(e, "digit-separator-grouping", ti, "Digit separators '_' are not on thousands boundaries (expected groups of 3)");
+      }
+    }
+    if !is_prefixed && (tk is Int || tk is Long) && pos < tok_end {
+      sb = s.byte_at(pos);
+      if (sb >= 65 && sb <= 90) || (sb >= 97 && sb <= 122) {
+        val_s = s[start_pos..pos];
+        bad_s = s[pos..tok_end];
+        if bad_s == "f" || bad_s == "d" {
+          el::diag_error(e, ti, "`{val_s}{bad_s}`: a float literal needs a decimal point — write `{val_s}.0{bad_s}`");
+        } else {
+          el::diag_error(e, ti, "`{val_s}{bad_s}`: an integer literal takes no suffix — its width comes from where it goes: write `{val_s} as {bad_s}`, or give the binding the type (`x: {bad_s} = {val_s}`); `l` is the one suffix, for a 64-bit literal");
+        }
       }
     }
   }
@@ -2759,6 +2882,35 @@ fn peel_caller_value_root(e: el::El, n: ir::Node) -> integer {
   -1
 }
 
+fn const_place_of(e: el::El, vars: el_vars::Vars, arg_node: ir::Node) -> text {
+  frz = el_ex_base::frozen_field_origin(e, vars, arg_node, true);
+  if frz != "" && !frz.starts_with("closure:") {
+    return frz;
+  }
+  rv = el_ex_base::const_view_root(e, arg_node, true);
+  if rv < 0 {
+    rv = peel_caller_value_root(e, arg_node);
+  }
+  if rv < 0 || rv >= len(vars.vars) || !vars.vars[rv]!.value_const {
+    return "";
+  }
+  for cv in vars.const_view_vars {
+    if cv == rv {
+      return vars.const_view_places[cv#index] ?? "";
+    }
+  }
+  vname = el_vars::written_name_of(vars, rv);
+  if vars.vars[rv]!.argument { "const parameter '{vname}'" } else { "const variable '{vname}'" }
+}
+
+fn const_what_of(vars: el_vars::Vars, arg_node: ir::Node, place: text) -> text {
+  av = match el_ir::unspan(arg_node) { NdVar { n } => n, _ => -1 };
+  if av >= 0 && vars.const_view_vars.contains(av) {
+    return "'{el_vars::written_name_of(vars, av)}', a view of {place},";
+  }
+  place
+}
+
 // `@FR-G-Default` / `@C124`: refuse passing a `const` heap or link value to a non-`const` / `&` parameter.
 pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, vis_idx: integer, a: ir::Attribute, arg_node: ir::Node, arg_at: integer) {
   if e.first_pass || a.hidden || a.value_const {
@@ -2773,18 +2925,60 @@ pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, 
   if !is_link && !is_heap {
     return;
   }
-  rv = peel_caller_value_root(e, arg_node);
-  if rv < 0 || rv >= len(vars.vars) || !vars.vars[rv]!.value_const {
+  place = const_place_of(e, vars, arg_node);
+  if place == "" {
     return;
   }
-  vname = el_vars::written_name_of(vars, rv);
-  what = if vars.vars[rv]!.argument { "const parameter '{vname}'" } else { "const variable '{vname}'" };
+  what = const_what_of(vars, arg_node, place);
   callee = diag_fn_short_name(el::def(e, callee_d).name);
   param_part = if a.name != "" && !a.name_made { " `{a.name}`" } else { "" };
   if is_link {
     el::diag_error(e, arg_at, "Cannot pass {what} to the `&` parameter {vis_idx + 1} of `{callee}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{callee}` only reads it");
   } else {
     el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to parameter {vis_idx + 1}{param_part} of `{callee}`, which is not `const`: its value is read-only, and a plain parameter names the caller's value — declare the parameter `const` if `{callee}` only reads it, or pass a local copy");
+  }
+}
+
+pub fn report_const_fnref_argument(e: el::El, vars: el_vars::Vars, callee_name: text, nr: integer, param_tp: ir::TypeT, param_const: boolean, arg_node: ir::Node, arg_at: integer) {
+  if e.first_pass || param_const {
+    return;
+  }
+  is_link = el_types::base(param_tp) is TyRefVar;
+  is_heap = !is_link && el_types::names_callers_value(param_tp);
+  if !is_link && !is_heap {
+    return;
+  }
+  place = const_place_of(e, vars, arg_node);
+  if place == "" {
+    return;
+  }
+  what = const_what_of(vars, arg_node, place);
+  label = if callee_name == "" { "the called function value" } else { "the function reference `{callee_name}`" };
+  if is_link {
+    el::diag_error(e, arg_at, "Cannot pass {what} to the `&` parameter {nr + 1} of {label}, which may modify it; its value is read-only — pass a local copy, or declare the parameter `const` in the function type (`fn(const …)`) if every function it holds only reads it");
+  } else {
+    el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to parameter {nr + 1} of {label}, whose function type does not declare it `const`: its value is read-only, and a plain parameter names the caller's value — declare it `const` in the function type (`fn(const …)`) if every function it holds only reads it, or pass a local copy");
+  }
+}
+
+pub fn report_const_callback_argument(e: el::El, vars: el_vars::Vars, builtin: text, nr: integer, param_tp: ir::TypeT, param_const: boolean, arg_node: ir::Node, arg_at: integer) {
+  if e.first_pass || param_const {
+    return;
+  }
+  is_link = el_types::base(param_tp) is TyRefVar;
+  is_heap = !is_link && el_types::names_callers_value(param_tp);
+  if !is_link && !is_heap {
+    return;
+  }
+  place = const_place_of(e, vars, arg_node);
+  if place == "" {
+    return;
+  }
+  what = "the elements of {place}";
+  if is_link {
+    el::diag_error(e, arg_at, "Cannot pass {what} to `{builtin}`'s callback, whose parameter {nr + 1} is `&` and may modify them; their value is read-only — pass a copy of the collection");
+  } else {
+    el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to `{builtin}`'s callback, whose parameter {nr + 1} is not `const`: their value is read-only, and a plain parameter names the caller's value — declare that parameter `const` if the callback only reads it, or pass a copy of the collection");
   }
 }
 

@@ -258,7 +258,9 @@ fn rebound_facts(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan
     op_child_rec: scope_fn::def_nr(b, "OpChildRec")
   };
   rebound_walk(code, code, f, ops, rebound, rb);
-  confined_types = scope_closure_keep::pass_confined_records(b, f, code);
+  // loft#2961 — a record in a struct that stays ends with the struct and borrows as well: its slot
+  // lies in the struct's store, which may be gone where the let-go point asks.
+  confined_types = scope_closure_keep::pass_confined_records(b, f, code) + scope_capture_adoption::staying_records(b, f, code);
   frame_locals = assigned_outside_loops(code);
   rotate_filter = env_variable("LOFT_NO_ROTATED_CAPTURE_LEFT_TO_BUFFERS") == null;
   caprebind_on = env_variable("LOFT_NO_CAPREBIND_MINT") == null;

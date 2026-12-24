@@ -2490,7 +2490,7 @@ impl<'a> Ownership<'a> {
         }
         // @PLN249 B10 — a function placed from its header answers what its body answered
         // where it was compiled: a caller's lowering is the whole build's.
-        if let Some(&(kind, base)) = self.data.returns_elsewhere.get(&d_nr) {
+        if let Some(&(kind, base, _)) = self.data.returns_elsewhere.get(&d_nr) {
             let c = own_of_code(kind, base);
             self.ret_memo.insert(d_nr, (c, usize::MAX));
             return c;
@@ -3389,6 +3389,29 @@ pub fn own_code(own: Own) -> (u8, u16) {
         Own::Borrowed { base } => (1, base),
         Own::Join { base } => (2, base),
         Own::Unknown => (3, 0),
+    }
+}
+
+/// A [`HeapDelivery`] as a header carries it ([`delivery_of_code`] reads it back).
+#[must_use]
+pub fn delivery_code(delivery: HeapDelivery) -> u8 {
+    match delivery {
+        HeapDelivery::NotHeap => 0,
+        HeapDelivery::Owned => 1,
+        HeapDelivery::RetBuf => 2,
+        HeapDelivery::View => 3,
+    }
+}
+
+/// The [`HeapDelivery`] [`delivery_code`] encoded; `None` for a code no build writes.
+#[must_use]
+pub fn delivery_of_code(code: u8) -> Option<HeapDelivery> {
+    match code {
+        0 => Some(HeapDelivery::NotHeap),
+        1 => Some(HeapDelivery::Owned),
+        2 => Some(HeapDelivery::RetBuf),
+        3 => Some(HeapDelivery::View),
+        _ => None,
     }
 }
 
@@ -5494,6 +5517,9 @@ pub(crate) fn read_only_uses(
         children: Vec<(u16, u16)>,
         /// The parameters each loft callee writes through ([`callee_written_params`]).
         memo: HashMap<u32, HashSet<u16>>,
+        /// [`hands_to_a_value_call`]'s answer per (callee, argument): a query begun with
+        /// nothing visited walks every path below it, so its answer is final.
+        value_calls: HashMap<(u32, u16), bool>,
     }
     /// Does `op`, a loft function, only READ what its argument `i` hands it: it writes nothing
     /// through that parameter at any depth (`callee_written_params`, which errs toward
@@ -5520,7 +5546,10 @@ pub(crate) fn read_only_uses(
             return false;
         }
         !callee_written_params(cx.data, op, &mut cx.memo, &mut Vec::new()).contains(&(i as u16))
-            && !hands_to_a_value_call(cx.data, op, i as u16, &mut Vec::new())
+            && !*cx
+                .value_calls
+                .entry((op, i as u16))
+                .or_insert_with(|| hands_to_a_value_call(cx.data, op, i as u16, &mut Vec::new()))
     }
     /// The local a child view `rhs` is taken of: `OpRefFromChildRec(OpGetField(v, …))` or a
     /// record-valued `OpGetField(v, …)` — a view into `v`'s record that owns nothing.
@@ -5668,6 +5697,7 @@ pub(crate) fn read_only_uses(
         aliases: Vec::new(),
         children: Vec::new(),
         memo: HashMap::default(),
+        value_calls: HashMap::default(),
     };
     walk(&mut cx, body, Pos::Read);
     // A child view is an alias of its root's record: a use of it that may write denies the
@@ -6393,6 +6423,15 @@ fn fnref_return_borrows_closure(def: &crate::data::Definition) -> bool {
 /// See [`HeapDelivery`].
 #[must_use]
 pub fn heap_return_delivery(data: &Data, d_nr: u32) -> HeapDelivery {
+    // A function placed from its header answers as its body did (@PLN249's gate): a name
+    // the body read off a variable — the ret buffer's placeholder keeps `__retbuf` where
+    // `RetPromotion::Rename` gave the attribute the returned local's name — is not in the
+    // declaration.
+    if let Some(&(_, _, code)) = data.returns_elsewhere.get(&d_nr)
+        && let Some(delivery) = delivery_of_code(code)
+    {
+        return delivery;
+    }
     let def = data.def(d_nr);
     let Some(deps) = def.returned.heap_dep() else {
         return HeapDelivery::NotHeap;
@@ -6629,6 +6668,64 @@ pub(crate) fn defs_memo_scope(data: &Data, d_nr: u32) -> DefsMemoScope {
 pub(crate) struct SpanMemo {
     round_defs: HashMap<u32, std::sync::Arc<Defs>>,
     ret: HashMap<u32, Own>,
+    /// The scope pass's callee facts, each a function of bodies alone: which `&` parameters a
+    /// callee reassigns (`scopes::view_walk::reassigned_ref_params`), and whether a callee's
+    /// parameter is dead where it disturbs a place (`scopes::reshape_refusals::
+    /// param_dead_at_disturbance`, keyed with the addresses of the maps and store it was asked
+    /// against).  Every view walk asks them at each call it meets, and a walk runs nested in
+    /// another, so a callee's body was walked again per walk and per call site.
+    reassigned: HashMap<u32, HashSet<u16>>,
+    dead: HashMap<DeadKey, bool>,
+    /// Whether a field of a record can hold another record, as (the record, the field's byte
+    /// offset, the other record) — `scopes::reshape_refusals::place_holds`, asked of every
+    /// place a callee disturbs at every call a walk judges.  A fact of types alone.
+    holds: HashMap<(u32, u32, u32), bool>,
+}
+
+/// A `param_dead_at_disturbance` question: the callee, the place, the parameter, and the
+/// addresses of the removed and disturbed maps and the store it is asked against.
+pub(crate) type DeadKey = (u32, (u16, u32), u16, usize, usize, usize);
+
+/// The open span's answer to a callee-fact question, `None` when none is open or it was not
+/// asked yet.  The caller computes a missing answer OUTSIDE the span's lock (its walk may ask
+/// the span again) and stores it with [`span_put_reassigned`] / [`span_put_dead`].
+pub(crate) fn span_reassigned(data: &Data, d_nr: u32) -> Option<HashSet<u16>> {
+    data.span_memo
+        .with(|m: Option<&mut SpanMemo>| m.as_ref()?.reassigned.get(&d_nr).cloned())
+}
+
+pub(crate) fn span_put_reassigned(data: &Data, d_nr: u32, got: &HashSet<u16>) {
+    data.span_memo.with(|m: Option<&mut SpanMemo>| {
+        if let Some(s) = m {
+            s.reassigned.insert(d_nr, got.clone());
+        }
+    });
+}
+
+pub(crate) fn span_dead(data: &Data, key: &DeadKey) -> Option<bool> {
+    data.span_memo
+        .with(|m: Option<&mut SpanMemo>| m.as_ref()?.dead.get(key).copied())
+}
+
+pub(crate) fn span_put_dead(data: &Data, key: DeadKey, dead: bool) {
+    data.span_memo.with(|m: Option<&mut SpanMemo>| {
+        if let Some(s) = m {
+            s.dead.insert(key, dead);
+        }
+    });
+}
+
+pub(crate) fn span_holds(data: &Data, key: (u32, u32, u32)) -> Option<bool> {
+    data.span_memo
+        .with(|m: Option<&mut SpanMemo>| m.as_ref()?.holds.get(&key).copied())
+}
+
+pub(crate) fn span_put_holds(data: &Data, key: (u32, u32, u32), holds: bool) {
+    data.span_memo.with(|m: Option<&mut SpanMemo>| {
+        if let Some(s) = m {
+            s.holds.insert(key, holds);
+        }
+    });
 }
 
 pub(crate) type OwnershipMemoScope = crate::data::ScopedSpan;
@@ -6639,6 +6736,9 @@ pub(crate) fn ownership_memo_scope(data: &Data) -> OwnershipMemoScope {
     data.span_memo.open(SpanMemo {
         round_defs: HashMap::default(),
         ret: HashMap::default(),
+        reassigned: HashMap::default(),
+        dead: HashMap::default(),
+        holds: HashMap::default(),
     })
 }
 
@@ -11451,7 +11551,7 @@ pub(crate) fn callee_written_params(
     });
     for (c, i, v) in onward {
         if native_writes(data, c, i)
-            && !matches!(func.tp(v), Type::RefVar(_))
+            && !matches!(func.tp(v).base(), Type::RefVar(_))
             && !func.label(v).starts_with("__")
         {
             written.insert(v);
@@ -11601,7 +11701,7 @@ fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
     links_reach_their_places(func, &mut written);
     written.retain(|&v| {
         func.is_argument(v)
-            && !matches!(func.tp(v), Type::RefVar(_))
+            && !matches!(func.tp(v).base(), Type::RefVar(_))
             && !func.label(v).starts_with("__")
             && (func.rebind_orig(v).is_none()
                 || written_before_rebind(&def.code, data, v, &mut false))
@@ -13647,7 +13747,7 @@ fn written_params_of(data: &Data) -> WrittenParams {
             .iter()
             .filter(|&&(c, i, v)| {
                 native_writes(data, c, i)
-                    && !matches!(func.tp(v), Type::RefVar(_))
+                    && !matches!(func.tp(v).base(), Type::RefVar(_))
                     && !func.label(v).starts_with("__")
             })
             .map(|&(_, _, v)| v)

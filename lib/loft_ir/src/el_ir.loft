@@ -206,17 +206,19 @@ pub fn respan(n: ir::Node, by: ir::Node) -> ir::Node {
   }
 }
 
-// A walk rather than a recursion: a recursive `unspan` called in a match arm whose argument views
-// the subject leaked the answer's store on both backends (loft#2660, a pass-1 borrow pass 2 kept).
+// A walk of one cursor from the parameter to its tail, so the answer is a view of `n` and the
+// caller copies nothing (O-Move: a tail local that walks one parameter answers its borrow) —
+// IR walks call this at every node.
 pub fn unspan(n: ir::Node) -> ir::Node {
-  c = n;
-  for _ in 0..1000000 {
-    match c {
-      NdSpan { inner } => { c = inner; },
-      _ => { return c; },
+  at = n;
+  #ends "each round steps one span down a finite tree"
+  while at is NdSpan {
+    match at {
+      NdSpan { inner } => { at = inner; },
+      _ => {}
     }
   }
-  c
+  at
 }
 
 // `replace_var_in_ir`: every read of variable `v` in `n` becomes `by`; an assignment's target

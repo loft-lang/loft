@@ -117,7 +117,7 @@ pub fn enum_name(x: Cx, tp: integer) -> text {
   if tp >= 0 && tp < len(x.b.types) {
     x.tables.enums[tp] = true;
   }
-  "loft_enum{tp}"
+  "loft_enum{cgen::table_suffix(x, tp)}"
 }
 
 // `keys_of`'s name half: the C name of keyed type `tp`'s key parts, registered for the unit.
@@ -209,9 +209,11 @@ fn copy_table(x: Cx) -> text {
       max = c#index;
     }
   }
+  // An empty table is still an array: a split build's unit declares it as the shared unit
+  // defines it (`CWriter::copy_table`).
   if !any {
     if x.tables.names {
-      return "static const loft_tdesc *const loft_types = 0;\nstatic const uint32_t loft_ntypes = 0;\n";
+      return "static const loft_tdesc loft_types[1] = {{{{ 0 }}}};\nstatic const uint32_t loft_ntypes = 0;\n";
     }
     return "";
   }
@@ -265,13 +267,10 @@ pub fn typedefs(x: Cx, names: text) -> text {
   out += table;
   out += cgen_store::sidecar_table(x);
   out += names;
-  for e in x.tables.enums {
-    if !e {
-      continue;
-    }
-    vals = types::enum_names(x.b.types, e#index) ?? [];
+  for etp in cgen::table_order(x, x.tables.enums) {
+    vals = types::enum_names(x.b.types, etp) ?? [];
     quoted = [for v in vals { c_string(v) }].join(", ");
-    out += "static const char *const loft_enum{e#index}[] = {{ \"\", {quoted} }};\n";
+    out += "static const char *const loft_enum{cgen::table_suffix(x, etp)}[] = {{ \"\", {quoted} }};\n";
   }
   // In the order of the lines, not of the type numbers: a type's number follows the order the
   // build met it in, and a file built alone meets its types in another order than the whole

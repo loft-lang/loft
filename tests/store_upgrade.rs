@@ -162,6 +162,22 @@ fn a_nullable_number_cannot_become_non_null() {
     );
 }
 
+/// loft#2964 — a node of one kind that no plan pairs, such as an out-of-line record (an enum's
+/// variant holding the enum itself), is refused by naming its kind once, not as a change from
+/// that kind to itself.  A variant of the recursive enum gained a field, so the enum is not
+/// copied whole and the walk reaches `Wrap.inner`.
+/// @falsified-at 3586ec5551 the same-kind arm of `change_why` switched off: "changes from an
+/// out-of-line record to an out-of-line record".
+#[test]
+fn an_out_of_line_record_is_refused_by_its_kind_not_as_a_change() {
+    refuses(
+        "enum Ty { Wrap { inner: Ty }, Leaf { v: integer } }\nstruct W { t: Ty }\n",
+        "enum Ty { Wrap { inner: Ty }, Leaf { v: integer, w: integer } }\nstruct W { t: Ty }\n",
+        "W",
+        "W.t.Wrap.inner — holds an out-of-line record, which an upgrade does not convert",
+    );
+}
+
 #[test]
 fn a_changed_kind_is_refused() {
     refuses(

@@ -1,0 +1,240 @@
+# 253 — A file of a `use` cycle builds alone
+
+## Status
+
+Open, `status:next` on [@PLN253](https://github.com/loft-lang/plans/issues/253).  Nothing is
+built; a prototype ([held/place-over-parsed.patch](held/place-over-parsed.patch), on top of
+`81d204feb3`, behind `LOFT_PLACE_OVER_PARSED=1`) answered whether it can be done.  It can, with
+three gaps, each found by an exact comparison (§ What the prototype showed).  This plan is
+@PLN249's open item 4 (an edit inside a `use` cycle), taken out of that plan because it
+changes what a build concludes, not only how it is scheduled.
+
+## Goal
+
+A file of a `use` cycle compiles from its own source and its peers' headers into the unit the
+whole build cuts for it, byte for byte, so the per-file build's job is one file and every file
+of loft's tree meets the 2-minute bar ([PERFORMANCE.md § What makes a slow compile a
+bug](../../PERFORMANCE.md#what-makes-a-slow-compile-a-bug)).
+
+## Effort + design
+
+- **Effort:** H (P1–P4 are each M; P5 is a census).
+- **Design:** ~ — the rule (P1) is stated below and validated on toy cycles; the work-buffer
+  reach (P3) is measured, not yet explained.
+
+## Why
+
+A cycle is one job today: every file of it is parsed whenever one is built.  The
+self-hosted elaborator is one cycle of 74 files, so an edit of one body reruns the front end
+of all of them:
+
+| `el_ex_place` (4997 lines) | wall | user | peak |
+|---|---|---|---|
+| the whole `lil_elab` emit | 384 s, 419 s | 380 s, 413 s | 2.6 GB |
+| today, the file "alone" (its job parses the cycle) | 429 s | 411 s | 1.66 GB |
+| prototype: the file parsed, 181 files placed | **43 s** | 41 s | 0.47 GB |
+
+Measured with `LOFT_NO_CACHE=1 LOFT_C_UNITS=1`, load 3–16 on 24 cores, release build.  The
+unit's C compile (`cc -O1`) adds 22 s alone and 21 s for the cut, so the file built alone
+takes 65 s, under the 2-minute bar.
+
+## What the prototype showed
+
+The probes are in [probes/cycle_member/](probes/cycle_member/): a cycle x → y → z → x where x
+declares `Acc` below its `use`, y writes a field of its parameter and z writes it whole.  The
+program prints `102 102 4`, and `102 102 5` once z's whole write becomes a field write
+(hand-computed; both backends agree).
+
+1. **A cycle member is never built alone today.**  `reachable_headers`
+   (`src/parser/imports.rs`) parses every file that uses a parsed file ("uses x, which this
+   program parses"), so an "alone" build of a member is the whole cycle, and comparing its unit
+   with the cut compares the cut with itself.  `alone.sh LOFT x` shows it: all three files
+   parsed, the unit byte-identical.  Every check in this plan traces placement
+   (`LOFT_TRACE_HEADERS`) and counts the files parsed.
+2. **A peer can be placed over the parsed file.**  With the gate lifted, a placed peer names
+   keys of the parsed file that its parse has not reached (`x::Acc`, declared below the `use`).
+   Each such key gets the Unknown stub a forward reference makes, and the declaration adopts it.
+   With the stubs, x builds with y and z placed, and its `@params` equal the whole build's.
+3. **The forced-inline guard cannot see a cycle through a placed body.**  `on_call_cycle`
+   (`src/c/mod.rs`) walks bodies through `direct_callees`, and a placed function has none.  The
+   frame of `fx` becomes `LOFT_HOT_INLINE` where the cut has `static inline`.  That is the only
+   difference in x's unit (`alone.sh LOFT x --place`).  The guard keeps gcc from a miscompile of
+   forced inlining around a cycle, so it must see the cycle.
+4. **The work-buffer promotion reads bodies too.**  At scale, `el_ex_place` alone with its
+   peers placed differs from its cut in 23 functions, each taking MORE hidden work references
+   than in the cut (`compound_counted` 7 → 21 parameters, `declaration` 14 → 23).  The trace
+   (`LOFT_TRACE_WORK_BUFFER=1`) names the reader: the onward promotion keeps a reference a
+   local where "its callee is on a cycle with this function", and in the whole build that
+   cycle runs `compound → expression → expression_node → assignment → assignment_inner →
+   compound_counted`, through files the alone build placed.  `static_calls`
+   (`src/parser/work_buffer.rs`) builds the call graph from bodies, as `on_call_cycle` does,
+   so the alone build sees no cycle and promotes the references onward.  Findings 3 and 4
+   are one blocker, the call graph read from bodies.
+5. **The rounds settle on the whole build's facts only from the bottom.**  After an edit, the
+   members are rebuilt one at a time against each other's latest headers (`rounds.sh`):
+   - from the stale headers, a fact the edit removed (z's whole write) stays: each member reads
+     it from a peer and writes it again, so the cycle keeps a fact nothing supports;
+   - when every `@params` and every may-fact (`disturbs`, `whole_ref`: a write or a disturbance
+     that might happen) of the cycle restarts at "none", the rounds reach the new whole build's
+     facts in three rounds, for an edit that removes the fact and for one that adds it;
+   - when the must-facts (`sub_rule_pure`, `appends_only`: a promise that holds) restart at
+     "none" as well, they are lost: a must-fact restarts at "holds".
+6. **In the toy cycle no parameter fact changes a caller's C**, so its comparisons cannot fail
+   through a fact.  [probes/work_buffer/](probes/work_buffer/) is the cell that can:
+   `p::sum_sq`'s vector local is a work buffer (`@FR-R-WorkBuffer`) its callers hand it, and
+   an edit that gives it a text element removes the buffer and changes `q`'s unit
+   (`control.sh`).  It shows two more things.  A header older than its source is never
+   placed, even with a newer file time, so a stale fact enters only through a peer whose own
+   source did not change: `p` rebuilt against `q`'s header from before the edit takes the
+   buffer `q` forwards.  And the rounds keep that buffer however long they run, also with
+   every `@params` line dropped: a work buffer is a trailing parameter of the declaration the
+   header holds (`headers::declaration`), so restarting a cycle at "none" must drop those
+   parameters as well as the key lines.
+
+## The census: every file of the elaborator cycle
+
+`probes/census/member.sh` built each of the 75 files of the elaborator's `use` cycle alone
+against the whole build's headers, every other file placed (181 files each time).  The
+front ends took 6 to 53 s each (`el_ex_assign` 53 s, `el_ex_place` 43 s), 773 s in all.  With
+the unit's C (`cc -O1`: 29 s and 22 s) the two slowest files take 82 s and 65 s, under the
+2-minute bar.  A row counts only where the build placed its peers: headers written by another
+build of the compiler are not placed, and such a run parses the whole cycle and compares the
+cut with itself (`member.sh` prints the count).
+
+| result | files |
+|---|---|
+| unit byte-identical to its cut | 16 |
+| unit differs | 57 |
+| refused | 2 (`el_ex_call`, fixed since: B6; `el_types`: B2) |
+
+What the 57 units and the 2 refusals hold, by blocker:
+
+- **B1a — the call graph read from bodies, closed (fd4f1415ed)** (findings 3 and 4): extra
+  hidden work parameters in 380 functions of 47 files, and forced-inline linkage in 26
+  functions of 19 files.  A header now carries each function's calls (`@calls`, read through
+  `Data::calls_of` by `static_calls` and `direct_callees`).  Built alone with it,
+  `el_ex_place` finds the whole build's call cycles exactly (`LOFT_TRACE_CALL_CYCLES`: one of
+  247 functions over 38 files, both builds), and the linkage differences are gone.
+- **B1b — the work-buffer pool depends on the round order.**  With the graph equal, the work
+  parameters still differed (`compound` 17 in the cut, 9 alone).  Phase B pools a callee's
+  work buffers per caller frame by element type (`pooled_work_buffer`), and a pooled ref
+  handed to any callee on the caller's call cycle is declined whole.  The whole build gives
+  `compound` `builtin_op`'s last ten buffers a round after it promoted the refs it shares with
+  `operator_member` and `call_op`; built alone `builtin_op` comes placed with all of them, the
+  shared refs meet the cycle at once, and all 26 stay local.  Probe
+  ([held/pool-by-cycle.patch](held/pool-by-cycle.patch), `LOFT_POOL_BY_CYCLE=1`): a callee on
+  the caller's cycle gets its own pool.  An off-cycle callee sits in an earlier group, final
+  before the caller's group runs, so its pool no longer depends on the rounds.  With it every
+  function of `el_ex_place` and `el_ex_member` takes as many parameters alone as in its cut
+  (`compound` 19 and 19).  Splitting a pool only takes sharing away.
+- **B7 — the rounds leave residue in the variable table.**  With variables renumbered by first
+  use, `el_ex_place` and `el_types` still differ: the cut declares locals the alone unit does
+  not, and work-park names carry variable numbers (`loft_wp_n_record_place_write_…_13`
+  against `_10`).  Refs a round minted and a later round promoted or retired keep their slots.
+- **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
+  `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
+  `call_args_at` takes 18 parameters against 19.  Not yet traced.
+- **B2 — a function stub is never adopted, closed (fd4f1415ed).**  `el_types` declares `base`
+  below its `use`; the Unknown stub `n_base` was not taken over by the `pub fn`, and 26 calls
+  failed.  `Data::add_fn` now adopts it in place, as a type declaration does; `el_types`
+  builds alone with the whole build's diagnostics.
+- **B3 — a variant a caller asks for lands in the callee's unit.**  `el_ex_member`'s cut
+  holds `argument_view@cp4`, the copy variant `variants::copy_variant` makes when a caller
+  needs the third parameter answered by a copy; built alone, the callers are in placed files
+  and nothing asks for it.  The alone unit holds a `__wr` work twin of `parse_unfillable`
+  (`c::body::transient::work_twin`) the cut does not: a variant asked for by a call that
+  differs, likely through B1.  So a unit depends on its callers.  How a per-file build
+  without a cycle places such a variant is not yet checked.
+- **B4 — a type's number in its name.**  A comment line names `vector<Group>#10329` in the
+  cut and `#12008` alone (`el_buffers`); 14 such names program-wide, and the `main__` type
+  comments differ in 20 files.
+- **B5 — what the program has once lands in its first unit.**  `el_walk` alone holds the
+  ``[c] shim`` comment of the `crt` package, which the cut puts elsewhere.
+- **B6 — fixed: a `dead_at` pair the header leaves out read as live.**  `el_ex_call` alone
+  refused three calls the whole build accepts.  The `dead_at` fact names only the places that
+  can hold the element, and a caller of a placed callee read a missing pair as a live element.
+  This was not about cycles: today's per-file build refused such a program on the run after an
+  edit.  Fixed in `param_dead_at_disturbance` and its loft-in-loft twin (e6f4aa33b6); the same
+  check lifted an older over-refusal on both backends (the suite cell
+  `an-element-live-across-a-callees-growth-of-a-field-that-cannot-hold-it-is-accepted`).
+  `el_ex_call` now builds alone, its diagnostics the whole build's.
+
+Facts of the harness, not blockers: a header names the files it uses by absolute path, so a
+build that copies the sources reads none of them; a function's C name hashes its file's name
+relative to the program's roots, so an alone build's entry file must sit where the program's
+does (the driver hands a worker `LOFT_SOURCE_ROOTS`); and the `LOFT_C_UNITS=1` file holds
+every unit with its own runtime, so it compiles only unit by unit.
+
+## The rule (P1)
+
+A cycle's facts are the least fixpoint over its members' headers: an edited cycle restarts its
+may-facts at "none" and its must-facts at "holds", and its members are rebuilt until no header
+line a member read has moved.  The whole build computes the same fixpoint in one walk (the
+parameter facts since `7027b3fe66`), so unit == cut holds (`@FR-F-Order`).  A programmer
+predicts it with one sentence: a file of a cycle compiles as if the whole cycle were compiled.
+
+## Composition matrix
+
+| axis | cells |
+|---|---|
+| cycle length | 2, 3, 5 files |
+| fact path | across one edge, two edges, and back to the file itself |
+| edit | a fact added; a fact removed; a body changed that moves no fact |
+| declaration order | a type, a variant, a generic and a method declared below the `use` |
+| fact kind | a may-fact (`disturbs`, a parameter write), a must-fact (`appends_only`) |
+| entry | the cycle reached from each member in turn |
+| backend | interpreter output and C unit, on every cell |
+
+## Sub-arcs
+
+| Item | Source | Verify | Status |
+|---|---|---|---|
+| **P0** — the probe that can fail | finding 6 | [probes/work_buffer/control.sh](probes/work_buffer/control.sh): `q`'s unit differs between the old and new whole builds; `p` against `q`'s pre-edit header differs from its new cut | Built |
+| **P1** — the rule | § The rule | `@FR-F-Order` extended, a `@C` decision with its guard; `rounds.sh LOFT add --bottom-may` and `remove --bottom-may` reach the new whole facts; `--bottom-all` loses the must-facts (the rule's two halves each go red alone); `control.sh` step 4 reaches the new cut once the restart drops the cycle's work-buffer parameters (finding 6) | Open |
+| **P2** — a peer placed over a parsed file | findings 1, 2 | `alone.sh LOFT <m> --place` for every member of the probe and of the matrix: no peer parsed, a stub per key named early, `@params`/`@fact` equal the whole build's; a stub left out fails with "no definition of x::Acc"; a function declared below the `use` adopts its stub (B2: `el_types` builds) | Built behind `LOFT_PLACE_OVER_PARSED` (fd4f1415ed) |
+| **P3a** — `@calls` | B1a | `direct_callees` and `static_calls` read a placed function's callees from its header: `a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer` (both members' units byte-identical to their cuts; falsified with the calls dropped); `el_ex_place`'s call cycles equal the whole build's | Built (fd4f1415ed) |
+| **P3a′** — the pool and the rounds | B1b, B7 | the whole build's work parameters a function of the final call graph and its callees' final buffers: [held/pool-by-cycle.patch](held/pool-by-cycle.patch) made the counts equal; the residue (B7) needs the rounds to leave canonical numbering; every program's C census-diffed before it ships, since the whole build's C moves | Probed |
+| **P3b** — names the program numbers | B3, B4, B5 | a function the compiler makes, a type's name and a program-level comment are the same whatever else the program holds: `el_ex_member`, `el_buffers` and `el_walk` alone equal their cuts | Open |
+| **P3c** — every other body reader | — | the scope pass and the C writer audited for reads of a callee's body; each gets a header line or a byte comparison that shows it does not matter | Open |
+| **P4** — the driver | @PLN249 B10 | one job per file; an edited cycle reset as in P1, its members queued until no header line read moves; a compiler wrapper counts the front-end runs of a body-only edit (1) and of a fact-moving one (the members that read it) | Open |
+| **P5** — every cycle in loft's tree | @PLN249 `unit_alone.py` | every member of every cycle (the elaborator, each library's): placement traced, unit equals cut, front end and C compile timed under load against 2 minutes | Open |
+| **P6** — loft-in-loft | CLAUDE.md | the selfhost front end places over a parsed file and writes `@calls` the same; `lil_check` on the probe programs | Open |
+
+## Phase ordering
+
+P0 first: without a cell that a stale fact turns red, every later comparison of the toy cycle
+passes by construction.  P1 and P2 go together, since the rule is checked on placed builds.
+P3a before P5 (it is a correctness guard); P3b found by sentinel before it is designed.  P4
+once P1–P3 hold on the matrix; P5 is the census; P6 follows each Rust phase.
+
+## Open design questions
+
+1. Is the restart of P1 per cycle, or per strongly connected set of the facts' call graph
+   inside it?  The per-cycle reset reruns every member of a 74-file cycle after an edit that
+   moves one fact; a finer reset reruns only the members the fact reaches.
+2. Does `@calls` carry callees by key only, or also the call kind the forced-inline guard and
+   the work-buffer count need?
+
+## Cross-arc dependencies
+
+- **@PLN249** — the per-file build: headers, placement, the driver (B10) and `unit_alone.py`.
+  Its open item 4 points here.
+- **@PLN250** — the header sweep: a member's unit equals its cut only once no body is read
+  before every header (`@FR-F-Order`).
+- **@PLN251** — the front end in strata: P3's header lines are facts a stratum publishes.
+- **@PLN91, @PLN242** — every change also in loft-in-loft (P6).
+
+## Documentation
+
+- `SPLIT_BUILD.md` — "Why a file built apart equals its cut": a cycle member too, and the rule
+  of P1.
+- `formal/` — `@FR-F-Order` extended to a cycle built a file at a time; the `@C` decision.
+- `PERFORMANCE.md` — the elaborator's per-file times against the bar.
+- `CHANGELOG.md` — an edit inside a `use` cycle rebuilds one file.
+- @PLN249's README — open item 4 closed with a link here.
+
+## See also
+
+- [@PLN249 README](../249-per-file-compile/README.md) — open item 4, B7, B10.
+- [SPLIT_BUILD.md](../../SPLIT_BUILD.md) — one unit per file.
+- [@PLN253](https://github.com/loft-lang/plans/issues/253) — this plan's issue.

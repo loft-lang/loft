@@ -1,0 +1,10 @@
+// @PLN253 probe (@FR-F-Order): z writes its parameter whole; rounds.sh edits that write.
+use x;
+
+pub fn fz(a: &x::Acc, n: integer) -> integer {
+  if n == 2 {
+    a = x::Acc { items: [n], total: 100 };
+  }
+  a.items += [n];
+  x::fx(a, n)
+}

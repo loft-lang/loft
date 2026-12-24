@@ -811,13 +811,18 @@ fn take_prototypes<V>(
 
 /// The directive lines of `head` taken out of it, in order: the link inputs a `[c]` shim or a
 /// `#c` library gives the program, which the driver reads from the program's C
-/// (`c_driver::link_inputs`, `/* shim-archive: */`, `/* shim-source: */`, `/* bound: */`).
+/// (`c_driver::link_inputs`, `/* shim-archive: */`, `/* shim-source: */`, `/* bound: */`),
+/// and the comment that heads each library's lines.  Left in the head, that comment rode with
+/// whichever item followed it, into whichever unit wanted the item — another unit in a build
+/// that reaches other files (@PLN249 B8).
 fn take_directives(head: &mut String) -> String {
-    const DIRECTIVES: [&str; 4] = [
+    const DIRECTIVES: [&str; 6] = [
         "/* link: ",
         "/* shim-archive: ",
         "/* shim-source: ",
         "/* bound: ",
+        "/* `[c] shim` of package ",
+        "/* `#c` library ",
     ];
     let mut taken = String::new();
     let mut rest = String::with_capacity(head.len());
@@ -1010,8 +1015,10 @@ mod tests {
 
     /// `(@PLN249)` — the driver reads a library's link inputs from the program's C: the
     /// directive lines reach the linked units once, in the shared unit, whatever item follows
-    /// them in the head.  Here the typedef after them is named by no unit and is dropped.
-    /// @falsified-at 8857f4eb03: no unit carries the `/* link: */` line.
+    /// them in the head, and so does the comment that heads them.  Here the typedef after them
+    /// is named by no unit and is dropped.
+    /// @falsified-at 8857f4eb03: no unit carries the `/* link: */` line.  At 3a5877f104 with the
+    /// comment left in the head: it rode with the dropped typedef, and no unit carried it.
     #[test]
     fn the_link_directives_stay_with_the_shared_unit() {
         let directives = "/* `[c] shim` of package p, 1 sources */\n/* shim-archive: /p/libx.a */\n/* link: /p/libx.a */\n/* shim-source: /p/x.c */\n/* bound: libx.dylib */\n";
@@ -1025,6 +1032,7 @@ mod tests {
         );
         let parts: Vec<&str> = units.split(SPLIT_UNIT).filter(|p| !p.is_empty()).collect();
         for line in [
+            "/* `[c] shim` of package p, 1 sources */",
             "/* link: /p/libx.a */",
             "/* shim-archive: /p/libx.a */",
             "/* shim-source: /p/x.c */",

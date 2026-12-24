@@ -3157,6 +3157,9 @@ typedef struct loft_gen_slot { void *frame; void (*resume)(loft_cx *cx, void *fr
     /* `@FR-I-Peek` — the item a peek saw, kept for the step that takes it: `stash_state` 0 none,
      * 1 an item in `stash` (`stash_size` bytes, a `loft_text` when `stash_text`), 2 the end. */
     void *stash; uint32_t stash_size; uint8_t stash_state; uint8_t stash_text;
+    /* Set while the consumer holds a position or a remainder the last step handed over
+     * (`taken_idx`, `taken_nxt`, `taken_rem`): the next step has them to replace. */
+    uint8_t track;
     loft_int pending_idx; loft_int pending_nxt; loft_int taken_idx; loft_int taken_nxt;
     loft_gen_rem pending_rem; loft_gen_rem taken_rem; } loft_gen_slot;
 
@@ -3190,6 +3193,7 @@ static loft_ref loft_gen_new(loft_cx *cx, void *frame, void (*resume)(loft_cx *,
     cx->gens[i].stash_size = 0;
     cx->gens[i].stash_state = 0;
     cx->gens[i].stash_text = 0;
+    cx->gens[i].track = 0;
     cx->gens[i].pending_idx = LOFT_INT_NULL;
     cx->gens[i].pending_nxt = LOFT_INT_NULL;
     cx->gens[i].taken_idx = LOFT_INT_NULL;
@@ -3208,6 +3212,43 @@ static loft_gen_slot *loft_gen_of(loft_cx *cx, loft_ref g) {
     return &cx->gens[g.rec - 1];
 }
 
+/* What a step that gave an item hands its consumer (`@FR-I-Keep`): the count, and the
+ * position and remainder the generator noted while it ran, which replace the last ones. */
+static void loft_gen_took(loft_cx *cx, loft_gen_slot *s) {
+    if (s->counted) s->taken++;
+    s->taken_idx = s->pending_idx;
+    s->taken_nxt = s->pending_nxt;
+    s->pending_idx = LOFT_INT_NULL;
+    s->pending_nxt = LOFT_INT_NULL;
+    if (s->taken_rem.kind || s->taken_rem.kv_owned || s->pending_rem.kind || s->pending_rem.kv_owned) {
+        loft_gen_clear_rem(cx, &s->taken_rem);
+        s->taken_rem = s->pending_rem;
+        memset(&s->pending_rem, 0, sizeof s->pending_rem);
+    }
+    s->track = (uint8_t) (s->taken_idx != LOFT_INT_NULL || s->taken_nxt != LOFT_INT_NULL
+                          || s->taken_rem.kind || s->taken_rem.kv_owned);
+}
+
+/* A step that gave nothing: the consumer holds no position and no remainder. */
+static void loft_gen_took_none(loft_cx *cx, loft_gen_slot *s) {
+    s->taken_idx = LOFT_INT_NULL;
+    s->taken_nxt = LOFT_INT_NULL;
+    if (s->taken_rem.kind || s->taken_rem.kv_owned) loft_gen_clear_rem(cx, &s->taken_rem);
+    s->track = 0;
+}
+
+/* After a resume: the resume may make generators and move the table, so the slot is found
+ * again.  A step that leaves the generator live handed out an item (`@FR-I-Keep`). */
+static void loft_gen_stepped(loft_cx *cx, loft_ref g, uint64_t uid) {
+    loft_gen_slot *s = loft_gen_of(cx, g);
+    if (s && ((loft_gen_head *) s->frame)->done) {
+        loft_walk_end_coro(cx, uid);
+        loft_gen_took_none(cx, s);
+    } else if (s) {
+        loft_gen_took(cx, s);
+    }
+}
+
 /* OpCoroutineNext: the generator runs to its next `yield`, whose value lands in `*out`; one
  * that has run to its end leaves `*out` as it was — the null the caller put there. */
 static void loft_gen_next(loft_cx *cx, loft_ref g, void *out) {
@@ -3219,52 +3260,58 @@ static void loft_gen_next(loft_cx *cx, loft_ref g, void *out) {
         free(s->stash);
         s->stash = 0;
         s->stash_state = 0;
-        if (s->counted) s->taken++;
-        s->taken_idx = s->pending_idx;
-        s->taken_nxt = s->pending_nxt;
-        s->pending_idx = LOFT_INT_NULL;
-        s->pending_nxt = LOFT_INT_NULL;
-        loft_gen_clear_rem(cx, &s->taken_rem);
-        s->taken_rem = s->pending_rem;
-        memset(&s->pending_rem, 0, sizeof s->pending_rem);
+        loft_gen_took(cx, s);
         return;
     }
     if (s->stash_state == 2) {
         s->stash_state = 0;
-        s->taken_idx = LOFT_INT_NULL;
-        s->taken_nxt = LOFT_INT_NULL;
-        loft_gen_clear_rem(cx, &s->taken_rem);
+        loft_gen_took_none(cx, s);
         return;
     }
     if (((loft_gen_head *) s->frame)->done) {
-        s->taken_idx = LOFT_INT_NULL;
-        s->taken_nxt = LOFT_INT_NULL;
-        loft_gen_clear_rem(cx, &s->taken_rem);
+        loft_gen_took_none(cx, s);
         return;
     }
     uint64_t prev_uid = cx->active_gen_uid;
+    uint64_t prev_noted = cx->gen_noted;
     uint64_t uid = s->uid;
     cx->active_gen_uid = uid;
     s->resume(cx, s->frame, out);
     cx->active_gen_uid = prev_uid;
-    /* The resume may make generators and move the table: find the slot again.  A step that
-     * leaves the generator live handed out an item (`@FR-I-Keep`). */
-    s = loft_gen_of(cx, g);
-    if (s && ((loft_gen_head *) s->frame)->done) {
-        loft_walk_end_coro(cx, uid);
-        s->taken_idx = LOFT_INT_NULL;
-        s->taken_nxt = LOFT_INT_NULL;
-        loft_gen_clear_rem(cx, &s->taken_rem);
-    } else if (s) {
-        if (s->counted) s->taken++;
-        s->taken_idx = s->pending_idx;
-        s->taken_nxt = s->pending_nxt;
-        s->pending_idx = LOFT_INT_NULL;
-        s->pending_nxt = LOFT_INT_NULL;
-        loft_gen_clear_rem(cx, &s->taken_rem);
-        s->taken_rem = s->pending_rem;
-        memset(&s->pending_rem, 0, sizeof s->pending_rem);
+    cx->gen_noted = prev_noted;
+    loft_gen_stepped(cx, g, uid);
+}
+
+static uint8_t loft_gen_exhausted(loft_cx *cx, loft_ref g);
+
+/* `@FR-R-GenStep` — one turn of a `for` over a cursor: the step, and whether it found the
+ * end, which the loop tests next.  A cursor nobody peeked or counts, whose last step handed
+ * over no position and no remainder, has nothing to replace before it runs; and a resume
+ * during which the generator noted none (`gen_noted`, which every step keeps for the step
+ * around it) and that did not reach the end has nothing to hand over after it.  Every other
+ * turn is the step and the test as two calls.
+ * The frame is the generator's own allocation, which stands while a holder steps it, so it
+ * is read after the resume without finding the slot again. */
+static inline int loft_gen_step(loft_cx *cx, loft_ref g, void *out) {
+    loft_gen_slot *s = loft_gen_of(cx, g);
+    if (s && !(s->stash_state | s->counted | s->track)) {
+        loft_gen_head *h = (loft_gen_head *) s->frame;
+        if (h->done) return 1;
+        uint64_t prev_uid = cx->active_gen_uid;
+        uint64_t uid = s->uid;
+        uint64_t prev_noted = cx->gen_noted;
+        cx->active_gen_uid = uid;
+        cx->gen_noted = 0;
+        s->resume(cx, h, out);
+        cx->active_gen_uid = prev_uid;
+        uint64_t noted = cx->gen_noted;
+        cx->gen_noted = prev_noted;
+        if (!h->done && !noted) return 0;
+        loft_gen_stepped(cx, g, uid);
+        return loft_gen_exhausted(cx, g);
     }
+    loft_gen_next(cx, g, out);
+    return loft_gen_exhausted(cx, g);
 }
 
 /* OpCursorPeek (`@FR-I-Peek`): the item the next step gives, left in the generator.  `out` holds
@@ -3282,10 +3329,12 @@ static void loft_gen_peek(loft_cx *cx, loft_ref g, void *out, uint32_t size, int
             if (!buf) { fputs("loft: out of memory\n", stderr); abort(); }
             memcpy(buf, out, size);
             uint64_t prev_uid = cx->active_gen_uid;
+            uint64_t prev_noted = cx->gen_noted;
             uint64_t uid = s->uid;
             cx->active_gen_uid = uid;
             s->resume(cx, s->frame, buf);
             cx->active_gen_uid = prev_uid;
+            cx->gen_noted = prev_noted;
             s = loft_gen_of(cx, g);
             if (!s) { free(buf); return; }
             if (((loft_gen_head *) s->frame)->done) {
@@ -3310,6 +3359,8 @@ static void loft_gen_peek(loft_cx *cx, loft_ref g, void *out, uint32_t size, int
 static loft_ref loft_cursor_keep_count(loft_cx *cx, loft_ref g) {
     loft_gen_slot *s = loft_gen_of(cx, g);
     if (s) s->counted = 1;
+    /* A cursor that starts counting while it is stepped counts that step. */
+    cx->gen_noted = 1;
     return g;
 }
 
@@ -3322,6 +3373,7 @@ static loft_int loft_cursor_count(loft_cx *cx, loft_ref g) {
 static void loft_cursor_set_pos(loft_cx *cx, loft_int idx, loft_int nxt) {
     loft_gen_slot *g = loft_active_gen(cx);
     if (!g) return;
+    cx->gen_noted = 1;
     g->pending_idx = idx;
     g->pending_nxt = nxt;
 }

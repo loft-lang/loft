@@ -682,6 +682,9 @@ impl Parser {
         Self::load_main_file(&mut self.lexer, filename, content);
         self.parse_file();
         self.resolve_deferred_unknowns();
+        // @PLN249 B18 — a lone member in a cross-file call cycle is built with its group; asked
+        // after each repeat too, which rewinds the diagnostics to pass 2's start.
+        self.refuse_lone_cycles();
     }
 
     /// Point the lexer at the parse's own entry — the file at `filename`, or
@@ -1073,6 +1076,10 @@ impl Parser {
         // holder callees declared above or below, or via `CallRef`).
         crate::timeout::checkpoint_phase("parse/replace-walk-sources");
         self.isolate_replaced_walk_sources();
+        // `@FR-R-GenInline`, the vector clause — after a replaced source has its copy and
+        // before the walks are decided, so the generator's walk is judged with the body of
+        // the loop it now stands in.
+        crate::gen_inline::rewrite_program_early(&mut self.data);
         // `@FR-I-Position`, `@FR-R-WalkPlain` — refuse visible vector reorders under an active
         // walk and register only vector/slice walks that an element move, `CallRef`, or `yield`
         // can reach.

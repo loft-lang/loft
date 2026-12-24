@@ -766,7 +766,7 @@ fn a_prefix_operator_refusal_names_the_token_written() {
     // names the token.  Measured against ec35ee1de: FAILS there with *"generic type T:
     // operator 'Min' requires a concrete type"*.
     code!("fn neg<T: Subtractable>(x: T) -> T { -x }\nfn bn<T: Subtractable>(x: T) -> T { ~x }")
-        .error("generic type T: operator '-' requires a concrete type at a_prefix_operator_refusal_names_the_token_written:1:41")
+        .error("generic type T: operator '-' needs the bound `Numeric`; add it to the bounds of T at a_prefix_operator_refusal_names_the_token_written:1:41")
         .error("generic type T: operator '~' requires a concrete type at a_prefix_operator_refusal_names_the_token_written:2:40");
 }
 
@@ -1663,7 +1663,7 @@ fn keyword_panic_as_fn() {
 #[test]
 fn generic_operator_error() {
     code!("fn bad<T>(x: T, y: T) -> T { x + y }\nfn test() {}").error(
-        "generic type T: operator '+' requires a concrete type at generic_operator_error:1:36",
+        "generic type T: operator '+' needs the bound `Addable`; add it to the bounds of T at generic_operator_error:1:36",
     );
 }
 
@@ -2305,20 +2305,20 @@ fn formatting_an_unbounded_type_variable_is_refused() {
 #[test]
 fn an_unbounded_type_variable_reaches_no_bound_s_method() {
     code!("fn bad<T>(a: T, b: T) -> boolean { a == b }\nfn test() {}")
-        .error("generic type T: operator '==' requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
+        .error("generic type T: operator '==' needs the bound `Equatable`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
     code!("fn bad<T>(a: T, b: T) -> boolean { a != b }\nfn test() {}")
-        .error("generic type T: operator '!=' requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
+        .error("generic type T: operator '!=' needs the bound `Equatable`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
     code!("fn bad<T>(a: T, b: T) -> boolean { a < b }\nfn test() {}")
-        .error("generic type T: operator '<' requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:42");
+        .error("generic type T: operator '<' needs the bound `Ordered`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method:1:42");
     // loft#1151 — the SWAPPED spellings name the operator the author WROTE.  `handle_operator`
     // resolves `a > b` as `b < a` and `a >= b` as `b <= a`, and the refusal used to report the
     // rewritten one: a program that typed `>=` was told about `<=`.
     code!("fn bad<T>(a: T, b: T) -> boolean { a > b }\nfn test() {}")
-        .error("generic type T: operator '>' requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:42");
+        .error("generic type T: operator '>' needs the bound `Ordered`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method:1:42");
     code!("fn bad<T>(a: T, b: T) -> boolean { a >= b }\nfn test() {}")
-        .error("generic type T: operator '>=' requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
+        .error("generic type T: operator '>=' needs the bound `Ordered`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
     code!("fn bad<T>(a: T, b: T) -> boolean { a <= b }\nfn test() {}")
-        .error("generic type T: operator '<=' requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
+        .error("generic type T: operator '<=' needs the bound `Ordered`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
     code!("fn bad<T>(v: T) -> text { v.to_text() }\nfn test() {}")
         .error("generic type T: field access requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:37");
 }
@@ -5020,7 +5020,7 @@ fn enum_variant_limit_refuses_the_255th() {
 #[test]
 fn generic_bound_addable_refuses_subtraction() {
     code!("fn probe<T: Addable>(a: T, b: T) -> T { a - b }\nfn test() { }").error(
-        "generic type T: operator '-' requires a concrete type at \
+        "generic type T: operator '-' needs the bound `Subtractable`; add it to the bounds of T at \
          generic_bound_addable_refuses_subtraction:1:47",
     );
 }
@@ -5029,7 +5029,7 @@ fn generic_bound_addable_refuses_subtraction() {
 #[test]
 fn generic_bound_numeric_refuses_addition() {
     code!("fn probe<T: Numeric>(a: T, b: T) -> T { a + b }\nfn test() { }").error(
-        "generic type T: operator '+' requires a concrete type at \
+        "generic type T: operator '+' needs the bound `Addable`; add it to the bounds of T at \
          generic_bound_numeric_refuses_addition:1:47",
     );
 }
@@ -5048,7 +5048,7 @@ fn generic_bound_numeric_refuses_division() {
 #[test]
 fn an_unbounded_generic_refuses_equality() {
     code!("fn probe<T>(a: T, b: T) -> boolean { a == b }\nfn test() { }").error(
-        "generic type T: operator '==' requires a concrete type at \
+        "generic type T: operator '==' needs the bound `Equatable`; add it to the bounds of T at \
          an_unbounded_generic_refuses_equality:1:45",
     );
 }
@@ -5120,7 +5120,7 @@ fn a_user_type_missing_the_operator_is_refused_at_the_call() {
 fn binary_minus_under_numeric_is_refused_not_bound_to_the_unary_op() {
     code!("fn gsub<T: Numeric>(a: T, b: T) -> T { a - b }\nfn run() -> integer { gsub(9, 4) }")
         .error(
-            "generic type T: operator '-' requires a concrete type at \
+            "generic type T: operator '-' needs the bound `Subtractable`; add it to the bounds of T at \
              binary_minus_under_numeric_is_refused_not_bound_to_the_unary_op:1:46",
         );
 }
@@ -6836,6 +6836,65 @@ fn c174_macro_and_derive_syntax_are_not_part_of_loft() {
          c174_macro_and_derive_syntax_are_not_part_of_loft:1:3",
     )
     .error("Syntax error: unexpected '[' at c174_macro_and_derive_syntax_are_not_part_of_loft:1:3");
+}
+
+/// `@C213` — a loop has no `else` arm: `else` after a `for` or a `while` is refused by the rule
+/// for a statement that writes no place (`@FR-H-Write-Else`), and each thing the arm is used for
+/// has a spelling — a search is a function answering `T?` read through `??`, a test for "nothing
+/// matched" is a function whose last value is the answer, and a retry that gives up is a flag.
+#[test]
+fn c213_a_loop_takes_no_else_arm() {
+    code!(
+        "fn test() {\n  \
+           s = 0;\n  \
+           for x in [1, 2, 3] { s += x; } else { s = -1; };\n  \
+           assert(s == 6, \"s {s}\");\n\
+         }"
+    )
+    .error(
+        "`else` after a statement belongs to a store — `place = value else { … }` runs when the \
+         write did not take; this statement writes no place at \
+         c213_a_loop_takes_no_else_arm:3:38",
+    );
+    code!(
+        "fn test() {\n  \
+           i = 0;\n  \
+           while i < 3 { i += 1; } else { i = -1; };\n  \
+           assert(i == 3, \"i {i}\");\n\
+         }"
+    )
+    .error(
+        "`else` after a statement belongs to a store — `place = value else { … }` runs when the \
+         write did not take; this statement writes no place at \
+         c213_a_loop_takes_no_else_arm:3:31",
+    );
+    // The three uses of the arm, in the spellings loft has.
+    code!(
+        "struct User { name: text, age: integer }\n\
+         fn first_adult(v: vector<User>) -> User? {\n  \
+           for u in v { if u.age >= 18 { return u; } }\n  \
+           null\n\
+         }\n\
+         fn is_prime(n: integer) -> boolean {\n  \
+           if n < 2 { return false; }\n  \
+           for d in 2..n { if d * d > n { break; } if n % d == 0 { return false; } }\n  \
+           true\n\
+         }\n\
+         fn attempt(i: integer) -> boolean { i == 2 }\n\
+         fn test() {\n  \
+           kids = [User { name: \"ann\", age: 9 }, User { name: \"bob\", age: 12 }];\n  \
+           mixed = [User { name: \"ann\", age: 9 }, User { name: \"cy\", age: 30 }];\n  \
+           nobody = User { name: \"nobody\", age: 0 };\n  \
+           a = (first_adult(kids) ?? nobody).name;\n  \
+           b = (first_adult(mixed) ?? nobody).name;\n  \
+           assert(a == \"nobody\" and b == \"cy\", \"a search that can miss: {a} {b}\");\n  \
+           assert(is_prime(97) and !is_prime(91) and !is_prime(1), \"nothing divided it\");\n  \
+           ok = false;\n  \
+           tries = 0;\n  \
+           for i in 0..5 { tries += 1; if attempt(i) { ok = true; break; } }\n  \
+           assert(ok and tries == 3, \"a retry that can give up: {ok} {tries}\");\n\
+         }"
+    );
 }
 
 /// `@FR-C-Var`, loft#2441 — a field the variants lay out at different offsets reads through the

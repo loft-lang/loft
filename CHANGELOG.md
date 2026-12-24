@@ -387,6 +387,11 @@ no longer told to drop its `&`.
 
 ### New
 
+**`==` works on a generic value that can be ordered.**  Inside `fn same<T: Ordered>(a: T, b: T)`,
+`a == b` and `a != b` now compile, without writing `T: Ordered + Equatable`.  They compare
+content, as they do everywhere: two values that your `operator compare` ranks alike can still be
+different.  When a generic lacks the bound an operator needs, the error names that bound.
+
 **`--native` builds a program one file at a time.**  Each library file is compiled once into a
 unit of its own, and an edit rebuilds only the files it reaches: a change inside a function body
 recompiles that one file.  The program answers exactly as a whole-program build does.  A
@@ -458,6 +463,11 @@ a read went from about 930 ns to 80 ns.
 **Loading a checked image costs less.**  `store_load`'s check of a large file adds about a
 fifth to the load, where it added up to half again; a small file is unchanged.
 
+**A large program compiles faster.**  A function that changes a record with many fields no
+longer re-checks every field against every element parameter, only the fields that can hold the
+element.  The 200 files of the self-hosted front end went from about 16 to 12 minutes, the
+front end alone from 276 to 201 seconds.
+
 **A `hash` of small records takes about a third less memory, and fills faster.**  A table kept
 room for a record beside every empty slot; it now keeps its records packed together, and a
 table keyed by numbers keeps half as many bytes per slot.  A 100,000-record table went from
@@ -467,6 +477,16 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A call handed an element is no longer refused for a growth that cannot move it.**  In
+`f(h, x)` with `x = &h.items[0]`, a callee that appends to another field of `h` — one that holds
+no such element, as `h.tags: vector<integer>` — while still using its element parameter was
+refused as though it moved the element.  Only a field that can hold the element now counts.
+
+**A struct whose field holds a lambda over that struct is freed.**  After
+`h.f = fn(n) { n + h.x }`, `h` was never freed, nor were two structs whose fields each held a
+lambda over the other, so a loop that built one each pass kept every one.  Each is now freed
+once, at the end of its scope, as any struct is.
 
 **A match capture keeps what it bound when the subject is written another way.**  In
 `match e { Wrap { inner } => { … } }`, writing `e` through a link (`l = &e; l = Empty`), handing

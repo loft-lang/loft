@@ -414,6 +414,7 @@ pub mod coroutine_host;
 pub mod fnref;
 pub mod frame_calls;
 pub mod gen_facts;
+pub mod gen_inline;
 pub mod host_print;
 pub mod ir_shape;
 pub mod loop_shape;

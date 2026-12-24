@@ -13,8 +13,16 @@ pub(crate) use crate::rows::Row;
 impl Parser {
     /// May the walk of `self.context` read the facts body `d` fills?
     pub(crate) fn row_of(&self, d: u32) -> Row {
-        self.data
-            .row(d, self.context, self.first_pass, self.default)
+        let row = self
+            .data
+            .row(d, self.context, self.first_pass, self.default);
+        // A function placed from its header is final, unless this pass's walk of the whole
+        // program reads it after the body being read (@PLN249 B18): then it is late there.
+        if row == Row::Final && self.read_later(d) {
+            Row::Late
+        } else {
+            row
+        }
     }
 
     /// Generic instance `d` was filled from template `g`'s body: its row is final when the

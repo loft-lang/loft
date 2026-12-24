@@ -362,6 +362,9 @@ pub(crate) struct Cx<'a> {
     hot_candidates: std::cell::RefCell<std::collections::BTreeSet<u32>>,
     /// `@FR-R-Inline`'s cycle clause: per function, whether its calls reach it again.
     on_cycle: std::cell::RefCell<std::collections::HashMap<u32, bool>>,
+    /// The cycle clause's edges for a function placed from its header, which has no body to
+    /// walk: the calls its header carries (`headers::placed_calls`), resolved once.
+    placed_calls: std::cell::OnceCell<std::collections::HashMap<u32, Vec<u32>>>,
     /// `@FR-R-RangedCall`'s gain test per callee (`opt::ranged_call::variant_gains`), memoised.
     pub(crate) rg_gains: std::cell::RefCell<std::collections::HashMap<u32, bool>>,
     /// The functions called in the body of a loop that calls an `__inv` twin: the twin is
@@ -548,7 +551,10 @@ impl<'a> Cx<'a> {
             source_lines: false,
             trace_sites: crate::keys::c_trace_sites(),
             open: false,
-            source_roots: data.source_roots(None),
+            // The roots a job or a placed worker is handed, as the function names take them
+            // (`opt::names`), else the program's own: a file is named alike in every process.
+            source_roots: crate::source_name::program_roots()
+                .unwrap_or_else(|| data.source_roots(None)),
             type_idents: std::cell::OnceCell::new(),
             const_idents: std::cell::OnceCell::new(),
             tuples: std::cell::RefCell::new(Vec::new()),
@@ -588,6 +594,7 @@ impl<'a> Cx<'a> {
             ap_windows: std::cell::RefCell::new(std::collections::HashMap::new()),
             hot_candidates: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             on_cycle: std::cell::RefCell::new(std::collections::HashMap::new()),
+            placed_calls: std::cell::OnceCell::new(),
             rg_gains: std::cell::RefCell::new(std::collections::HashMap::new()),
             loop_callees: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             parse_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
@@ -1620,9 +1627,13 @@ impl<'a> Cx<'a> {
             .union(&self.described.borrow())
             .copied()
             .collect();
+        // An empty table is still an array: a unit of a split build declares it as the shared
+        // unit defines it, and whether the program needs a row is the whole program's question,
+        // which a job that builds one member of a `use` cycle (@PLN249 B18) answers without its
+        // partners' bodies.
         if types.is_empty() {
             return if self.names_types.get() {
-                "static const loft_tdesc *const loft_types = 0;\nstatic const uint32_t loft_ntypes = 0;\n".to_string()
+                "static const loft_tdesc loft_types[1] = {{ 0 }};\nstatic const uint32_t loft_ntypes = 0;\n".to_string()
             } else {
                 String::new()
             };
@@ -2792,13 +2803,16 @@ fn emit_unit_with(
     // instance) is numbered in the order the bodies were read, which a read ahead from another
     // file changes: by its place in the source, a file's functions are in the same order in
     // every build the file is in (@PLN249's gate).  The name, then the number, part the
-    // definitions made at one place.
+    // definitions made at one place.  A file by its name from its root, the name the C gives
+    // it, never where it lies: the same program writes the same C wherever loft and the
+    // program are (REPRODUCIBLE_OUTPUT.md).
+    let names = data.source_roots(shape.source_root.clone());
     fns.sort_by_cached_key(|d| {
         let def = data.def(*d);
         let at = def.position();
         (
             !roots.contains(d),
-            at.file.to_string(),
+            crate::source_name::name(&at.file, &names),
             at.line,
             at.pos,
             def.name().to_string(),
@@ -6588,9 +6602,17 @@ fn on_call_cycle(cx: &Cx, d: u32) -> bool {
     memo.get(&d).copied().unwrap_or(false)
 }
 
-/// Every function `d`'s body calls by name.  A missed call could hide a cycle and leave a
-/// recursive body forced inline, so the walk visits every node.
+/// Every function `d`'s body calls by name, or for one placed from its header the calls its
+/// header carries (@PLN249 B18).  A missed call could hide a cycle and leave a recursive body
+/// forced inline, so the walk visits every node.
 fn direct_callees(cx: &Cx, d: u32) -> Vec<u32> {
+    if let Some(calls) = cx
+        .placed_calls
+        .get_or_init(|| crate::headers::placed_calls(cx.data))
+        .get(&d)
+    {
+        return calls.clone();
+    }
     let mut out = Vec::new();
     if d < cx.data.definitions() {
         cx.data.def(d).code.walk(&mut |v| {

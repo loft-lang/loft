@@ -380,11 +380,15 @@ pub fn depend_of(t: ir::TypeT) -> vector<integer> {
 // or opaque type answers true.
 pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
   seen: vector<integer> = [];
+  // A queue read by a cursor, not a stack cut down at every step: the answer is whether ANY
+  // reachable type holds one, which the order of the visit does not change, and a cut copies
+  // every type still waiting.
   work: vector<ir::TypeT> = [from];
+  at = 0;
   #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met (seen guards it)"
-  while len(work) > 0 {
-    t = work[-1]!;
-    work = work[..len(work) - 1];
+  while at < len(work) {
+    t = work[at]!;
+    at += 1;
     match t {
       TyRefVar { inner } => { work += [inner]; continue; },
       TyRewritten { inner } => { work += [inner]; continue; },
@@ -652,56 +656,76 @@ fn new_walk() -> Walk {
   Walk { nodes: [], a: [], c: [], target: -1, vars: [] }
 }
 
+VISIT_COLLECT_DEFS = 0;
+VISIT_EARLY_RETURN = 1;
+VISIT_FNREF_TARGETS = 2;
+VISIT_FNREF_CAPTURES = 3;
+VISIT_LAST_FNREF = 4;
+VISIT_SET_DBREF = 5;
+VISIT_COUNT_SETS = 6;
+VISIT_CAPTURE_OFFSETS = 7;
+
+fn walk_visit(which: integer, b: ir::Bundle, n: ir::Node, ops: Ops, defs: Defs, w: Walk) -> integer {
+  if which == VISIT_COLLECT_DEFS { return collect_defs_visit(b, n, ops, defs, w); }
+  if which == VISIT_EARLY_RETURN { return early_return_visit(b, n, ops, defs, w); }
+  if which == VISIT_FNREF_TARGETS { return fnref_targets_visit(b, n, ops, defs, w); }
+  if which == VISIT_FNREF_CAPTURES { return fnref_captures_visit(b, n, ops, defs, w); }
+  if which == VISIT_LAST_FNREF { return last_fnref_visit(b, n, ops, defs, w); }
+  if which == VISIT_SET_DBREF { return set_dbref_visit(b, n, ops, defs, w); }
+  if which == VISIT_COUNT_SETS { return count_sets_visit(b, n, ops, defs, w); }
+  capture_offsets_visit(b, n, ops, defs, w)
+}
+
 // `def.code`, which an image holds as a box of one; an empty box is `Value::Null`.
-fn walk_code(b: ir::Bundle, code: vector<ir::Node>, ops: Ops, defs: Defs, w: Walk, visit: fn(ir::Bundle, ir::Node, Ops, Defs, Walk) -> integer) {
+fn walk_code(b: ir::Bundle, code: vector<ir::Node>, ops: Ops, defs: Defs, w: Walk, which: integer) {
   for n in code {
-    walk(b, n, ops, defs, w, visit);
+    walk(b, n, ops, defs, w, which);
   }
 }
 
-fn walk(b: ir::Bundle, n: ir::Node, ops: Ops, defs: Defs, w: Walk, visit: fn(ir::Bundle, ir::Node, Ops, Defs, Walk) -> integer) {
-  how = visit(b, n, ops, defs, w);
+fn walk(b: ir::Bundle, n: ir::Node, ops: Ops, defs: Defs, w: Walk, which: integer) {
+  how = walk_visit(which, b, n, ops, defs, w);
   if how == WALK_STOP {
     return;
   }
   match n {
-    NdSpan { pos: _, inner } => walk(b, inner, ops, defs, w, visit),
+    NdSpan { pos: _, inner } => walk(b, inner, ops, defs, w, which),
     NdCall { def_nr: _, args } => {
       for x in args {
         if how == WALK_SKIP_FIRST && x#index == 0 {
           continue;
         }
-        walk(b, x, ops, defs, w, visit);
+        walk(b, x, ops, defs, w, which);
       }
     }
-    NdCallRef { var: _, args } => walk_all(b, args, ops, defs, w, visit),
-    NdInsert { items } => walk_all(b, items, ops, defs, w, visit),
-    NdTuple { items } => walk_all(b, items, ops, defs, w, visit),
-    NdParallel { arms } => walk_all(b, arms, ops, defs, w, visit),
-    NdBlock { block } => walk_all(b, block[0]!.operators, ops, defs, w, visit),
-    NdLoop { block } => walk_all(b, block[0]!.operators, ops, defs, w, visit),
-    NdSet { var: _, inner } => walk(b, inner, ops, defs, w, visit),
-    NdReturn { inner } => walk(b, inner, ops, defs, w, visit),
-    NdDrop { inner } => walk(b, inner, ops, defs, w, visit),
-    NdYield { inner } => walk(b, inner, ops, defs, w, visit),
-    NdTuplePut { var: _, idx: _, inner } => walk(b, inner, ops, defs, w, visit),
+    NdCallRef { var: _, args } => walk_all(b, args, ops, defs, w, which),
+    NdInsert { items } => walk_all(b, items, ops, defs, w, which),
+    NdTuple { items } => walk_all(b, items, ops, defs, w, which),
+    NdParallel { arms } => walk_all(b, arms, ops, defs, w, which),
+    NdBlock { block } => walk_all(b, block[0]!.operators, ops, defs, w, which),
+    NdLoop { block } => walk_all(b, block[0]!.operators, ops, defs, w, which),
+    NdSet { var: _, inner } => walk(b, inner, ops, defs, w, which),
+    NdReturn { inner } => walk(b, inner, ops, defs, w, which),
+    NdDrop { inner } => walk(b, inner, ops, defs, w, which),
+    NdYield { inner } => walk(b, inner, ops, defs, w, which),
+    NdTuplePut { var: _, idx: _, inner } => walk(b, inner, ops, defs, w, which),
     NdIf { cond, t, f } => {
-      walk(b, cond, ops, defs, w, visit);
-      walk(b, t, ops, defs, w, visit);
-      walk(b, f, ops, defs, w, visit);
+      walk(b, cond, ops, defs, w, which);
+      walk(b, t, ops, defs, w, which);
+      walk(b, f, ops, defs, w, which);
     }
     NdIter { var: _, create, next, init } => {
-      walk(b, create, ops, defs, w, visit);
-      walk(b, next, ops, defs, w, visit);
-      walk(b, init, ops, defs, w, visit);
+      walk(b, create, ops, defs, w, which);
+      walk(b, next, ops, defs, w, which);
+      walk(b, init, ops, defs, w, which);
     }
     _ => {}
   }
 }
 
-fn walk_all(b: ir::Bundle, ns: vector<ir::Node>, ops: Ops, defs: Defs, w: Walk, visit: fn(ir::Bundle, ir::Node, Ops, Defs, Walk) -> integer) {
+fn walk_all(b: ir::Bundle, ns: vector<ir::Node>, ops: Ops, defs: Defs, w: Walk, which: integer) {
   for x in ns {
-    walk(b, x, ops, defs, w, visit);
+    walk(b, x, ops, defs, w, which);
   }
 }
 
@@ -936,7 +960,7 @@ pub fn new_defs() -> Defs {
 
 // `collect_defs`, over a whole body.
 fn collect_defs(b: ir::Bundle, code: vector<ir::Node>, ops: Ops, out: Defs) {
-  walk_code(b, code, ops, out, new_walk(), collect_defs_visit);
+  walk_code(b, code, ops, out, new_walk(), VISIT_COLLECT_DEFS);
 }
 
 // The variables of `f` whose type is a function (`function.tp(var).base()` is `Type::Function`).
@@ -984,14 +1008,14 @@ pub fn fnref_target(defs: Defs, var: integer) -> integer? {
 // `Set` of the same variable replaces the list.
 fn fnref_captures_set(b: ir::Bundle, defs: Defs, var: integer, rhs: ir::Node, ops: Ops) {
   wf = new_walk();
-  walk(b, rhs, ops, defs, wf, last_fnref_visit);
+  walk(b, rhs, ops, defs, wf, VISIT_LAST_FNREF);
   clos = wf.target;
   if clos < 0 {
     return;
   }
   ws = new_walk();
   ws.target = clos;
-  walk(b, rhs, ops, defs, ws, set_dbref_visit);
+  walk(b, rhs, ops, defs, ws, VISIT_SET_DBREF);
   // `slots.sort_by_key(slot)`: stable.
   offs: vector<integer> = [];
   vs: vector<integer> = [];
@@ -1026,7 +1050,7 @@ fn fnref_captures_set(b: ir::Bundle, defs: Defs, var: integer, rhs: ir::Node, op
 // The variables a body assigns more than once.
 fn multi_assigned_in(b: ir::Bundle, code: vector<ir::Node>, ops: Ops, defs: Defs) -> vector<integer> {
   w = new_walk();
-  walk_code(b, code, ops, defs, w, count_sets_visit);
+  walk_code(b, code, ops, defs, w, VISIT_COUNT_SETS);
   out: vector<integer> = [];
   for v in w.a {
     if (w.c[v#index] ?? 0) >= 2 {
@@ -1043,10 +1067,10 @@ pub fn function_defs(b: ir::Bundle, d_nr: integer, ops: Ops) -> Defs {
   collect_defs(b, def.code, ops, defs);
   wt = new_walk();
   wt.vars = fn_vars(def.variables);
-  walk_code(b, def.code, ops, defs, wt, fnref_targets_visit);
+  walk_code(b, def.code, ops, defs, wt, VISIT_FNREF_TARGETS);
   wc = new_walk();
   wc.vars = fn_vars(def.variables);
-  walk_code(b, def.code, ops, defs, wc, fnref_captures_visit);
+  walk_code(b, def.code, ops, defs, wc, VISIT_FNREF_CAPTURES);
   defs.multi_assigned = multi_assigned_in(b, def.code, ops, defs);
   defs
 }
@@ -1321,7 +1345,7 @@ pub fn capture_return_offsets(b: ir::Bundle, callee_d: integer, ops: Ops) -> vec
   def = b.data.definitions[callee_d]!;
   w = new_walk();
   w.vars = closure_vars(def.variables);
-  walk_code(b, def.code, ops, new_defs(), w, capture_offsets_visit);
+  walk_code(b, def.code, ops, new_defs(), w, VISIT_CAPTURE_OFFSETS);
   w.a
 }
 
@@ -1607,7 +1631,7 @@ fn early_return_ownerships(b: ir::Bundle, st: St, d_nr: integer) -> vector<Own> 
 fn early_return_values(b: ir::Bundle, st: St, d_nr: integer) -> vector<ir::Node> {
   def = b.data.definitions[d_nr]!;
   w = new_walk();
-  walk_code(b, def.code, st.ops, new_defs(), w, early_return_visit);
+  walk_code(b, def.code, st.ops, new_defs(), w, VISIT_EARLY_RETURN);
   w.nodes
 }
 
@@ -2420,4 +2444,61 @@ pub fn answers_a_store(answer: ir::TypeT) -> boolean {
     TyVector { inner: _ } => !vector_value_body_off(),
     _ => false
   }
+}
+
+// `type_reaches`: can a value of type `t` hold a record of definition `target`, at any depth?
+// A type this walk does not know answers yes.
+pub fn type_reaches(b: ir::Bundle, t: ir::TypeT, target: integer, seen: vector<integer>) -> boolean {
+  match t {
+    TyInteger { spec: _ } => false,
+    TyBoolean => false,
+    TyFloat => false,
+    TySingle => false,
+    TyCharacter => false,
+    TyText { dep: _ } => false,
+    TyNull => false,
+    TyVoid => false,
+    TyNever => false,
+    TyEnum { n, is_ref, dep: _ } => is_ref && def_reaches(b, n, target, seen),
+    TyReference { n, dep: _ } => def_reaches(b, n, target, seen),
+    TySorted { n, keys: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyIndex { n, keys: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyRadix { n, names: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyTrie { n, key: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyHash { n, names: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyVector { inner, dep: _ } => type_reaches(b, inner, target, seen),
+    TyOptional { inner } => type_reaches(b, inner, target, seen),
+    TyRefVar { inner } => type_reaches(b, inner, target, seen),
+    TyRewritten { inner } => type_reaches(b, inner, target, seen),
+    TyTuple { elems } => {
+      for e in elems {
+        if type_reaches(b, e, target, seen) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => true,
+  }
+}
+
+fn def_reaches(b: ir::Bundle, d: integer, target: integer, seen: vector<integer>) -> boolean {
+  if d == target || d < 0 || d >= len(b.data.definitions) {
+    return true;
+  }
+  if seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  for a in b.data.definitions[d]!.attributes {
+    if len(a.typedef) > 0 && type_reaches(b, a.typedef[0]!, target, seen) {
+      return true;
+    }
+  }
+  for c in b.data.definitions {
+    if c.parent == d && c.def_type == 4 && def_reaches(b, c#index, target, seen) {
+      return true;
+    }
+  }
+  false
 }

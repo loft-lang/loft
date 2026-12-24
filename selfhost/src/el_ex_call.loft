@@ -60,6 +60,7 @@ use el_walk_replace;
 use el_compare;
 use el_ex_tuple;
 use el_ex_instance;
+use param_walk;
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
 // A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).
@@ -97,6 +98,50 @@ fn collect_declared_defs(t: ir::TypeT, out: &vector<integer>) {
     TyFunction { args, result } => { for m in args { collect_declared_defs(m, out); } collect_declared_defs(result, out); },
     _ => {}
   }
+}
+
+// loft#2435 / @C101 (`@FR-G-Key`): report two different declared types that `want_tp` and
+// `have_tp` hold at the same position under one display name.
+pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT, ctx_s: text, sn_tok: integer) -> boolean {
+  if display_type_name(e, want_tp) != display_type_name(e, have_tp) {
+    return false;
+  }
+  snp = same_named_pair(e, want_tp, have_tp);
+  if len(snp) != 2 {
+    return false;
+  }
+  if !e.first_pass {
+    want_nr = snp[0]!;
+    have_nr = snp[1]!;
+    want_s = display_type_name(e, want_tp);
+    named_s = if want_nr == type_def_nr(e, want_tp) { want_s } else { el::def(e, want_nr).name };
+    former_s = if want_nr == type_def_nr(e, want_tp) { "" } else { "`{want_s}` with " };
+    std_cure = if el::def(e, have_nr).source == el::STD_SOURCE || el::def(e, want_nr).source == el::STD_SOURCE {
+      "; the program's `{named_s}` shadows the standard library's — write `std::{named_s}` where the standard library's is meant"
+    } else {
+      ""
+    };
+    pw = el::def(e, want_nr).position;
+    ph = el::def(e, have_nr).position;
+    el::diag_error(e, sn_tok, "expected {former_s}the `{named_s}` declared at {pw.file}:{pw.line}:{pw.pos}, got the one declared at {ph.file}:{ph.line}:{ph.pos} — two different types share this name on {ctx_s}{std_cure}");
+  }
+  true
+}
+
+pub fn refuse_const_lhs_assign(e: el::El, vars: el_vars::Vars, target: integer) -> boolean {
+  match e.p.nodes[target] {
+    SName { at: tat, name, member } => if member == "" && el_vars::var(vars, name) < 0 {
+      cd = el::def_nr(e, name);
+      if cd >= 0 && el::def(e, cd).def_type == el::DT_CONSTANT {
+        if !e.first_pass {
+          el::diag_error(e, tat, "the left side of this assignment is a value, not a variable. A file-scope `NAME: text = …` is a CONSTANT — it is inlined at every use, so there is nothing to assign to. Declare it inside a function, or wrap it in a zero-argument function and call that");
+        }
+        return true;
+      }
+    },
+    _ => {}
+  }
+  false
 }
 
 // loft#2435 (`@FR-G-Key`): first two different declared types that `a` and `b` hold at the same
@@ -185,17 +230,42 @@ pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
 // port: parser/mod.rs callee_param_rebinds_owned with closures.rs collect_param_rebinds_owned —
 // which of function `f`'s parameters its body rebinds with a store it owns (`p = <owned>`), or
 // hands to a callee that does.  The caller needs the answer at the call site: the write-back
-// lands in its binding, and the callee cannot see which store it owns (loft#1287).  `seen`
-// breaks recursion as Rust's cache seeds `false`.
-pub fn param_rebinds_owned(e: el::El, f: integer, seen: vector<integer>) -> vector<boolean> {
+// lands in its binding, and the callee cannot see which store it owns (loft#1287).  Over a
+// cycle of calls, the least fixpoint `param_walk` settles.
+pub fn param_rebinds_owned(e: el::El, f: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
+  if param_walk::known(w, f) {
+    return param_walk::answer(w, f);
+  }
+  df = el::def(e, f);
+  n = len(df.attributes);
+  if len(df.code) == 0 || el_ir::is_null(df.code[0]!) || n == 0 {
+    return param_walk::leaf(w, f, n);
+  }
+  param_walk::enter(w, f, n);
+  members = param_walk::leave(w, f, rebinds_owned_here(e, f, w));
+  if len(members) > 0 {
+    grew = true;
+    #ends "each round turns a member's answer bit true, and a cycle has finitely many"
+    while grew {
+      grew = false;
+      for m in members {
+        if param_walk::grow(w, m, rebinds_owned_here(e, m, w)) {
+          grew = true;
+        }
+      }
+    }
+    param_walk::settled(w, members);
+  }
+  param_walk::answer(w, f)
+}
+
+// What `f`'s own body rebinds with a store it owns, its callees asked through `w`: one step of
+// the walk's fixpoint.
+fn rebinds_owned_here(e: el::El, f: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
   df = el::def(e, f);
   n = len(df.attributes);
   out: vector<boolean> = [for _ in 0..n { false }];
-  if seen.contains(f) || len(df.code) == 0 || el_ir::is_null(df.code[0]!) || n == 0 {
-    return out;
-  }
-  seen += [f];
-  collect_rebinds_owned(e, f, df.code[0]!, n, out, seen);
+  collect_rebinds_owned(e, f, df.code[0]!, n, out, w);
   out
 }
 
@@ -219,7 +289,7 @@ fn param_attr(e: el::El, f: integer, v: integer, n: integer) -> integer {
   -1
 }
 
-pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, out: vector<boolean>, seen: vector<integer>) {
+pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, out: vector<boolean>, w: &param_walk::ParamWalk) {
   c = el_ir::unspan(code);
   match c {
     NdSet { var, inner } => {
@@ -231,7 +301,7 @@ pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, 
     NdCall { def_nr, args } => {
       cd = el::def(e, def_nr);
       if len(cd.code) > 0 && !el_ir::is_null(cd.code[0]!) {
-        inner = param_rebinds_owned(e, def_nr, seen);
+        inner = param_rebinds_owned(e, def_nr, w);
         for ar in args {
           match el_ir::unspan(ar) {
             NdVar { n: v } => {
@@ -248,7 +318,7 @@ pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, 
     _ => {}
   }
   for ch in el_ir::children(c) {
-    collect_rebinds_owned(e, f, ch, n, out, seen);
+    collect_rebinds_owned(e, f, ch, n, out, w);
   }
 }
 
@@ -443,6 +513,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     inst = el_ex_instance::instance_for(e, d, types);
     if inst < 0 {
+      if e.reported_binding_clash {
+        e.reported_binding_clash = false;
+        return ex(ir::NdNull, ir::TyNever);
+      }
       // Refused, but answered as Rust types it — the instance's result — so the bind or the
       // call around it registers what Rust registers there (register, then refuse).
       p2 = el_ex_generic::predict_template_return(e, d, types, at: past);
@@ -668,6 +742,17 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if e.first_pass && el_ex_literal::is_empty_literal(arg) && el_types::base(pt) is TyVector && !el_types::is_unknown(pt) {
       conv += [el_ex_literal::empty_literal_to(e, vars, el_types::base(pt), lit: empty_arg_syntax(e, vars, a#index, a.name))];
       continue;
+    }
+    if e.first_pass && el_types::base(pt) is TyVector {
+      avn = match el_ir::unspan(arg) { NdVar { n: av0 } => av0, _ => -1 };
+      if avn >= 0 && !vars.vars[avn].argument {
+        avt = el_vars::tp(vars, avn);
+        pti = match el_types::base(pt) { TyVector { inner: pt0 } => pt0, _ => ir::TyUnknown { n: 0 } };
+        if !el_types::is_unknown(pti) && match el_types::base(avt) { TyVector { inner: avi } => el_types::is_unknown(avi), _ => false } {
+          nt_v = el_types::with_deps(el_types::without_deps(el_types::base(pt)), el_types::deps(avt));
+          el_vars::set_var_type(vars, avn, if avt is TyOptional { ir::TyOptional { inner: nt_v } } else { nt_v });
+        }
+      }
     }
     // Pass 1 converts nothing: an argument it could not type yet is taken as it is, so the
     // call still mints its buffers there — and so is one handed to a parameter whose type is
@@ -914,14 +999,20 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [arg];
     } else if (at is TyTuple) && (pt is TyTuple) {
       want_te = match pt { TyTuple { elems: wte } => wte, _ => [] };
+      td_errs0 = len([for de0 in e.diags.entries if de0.level >= diagnostics::DG_ERROR { 1 }]);
       td_arg = el_ex_closure::tuple_declared(e, vars, ex(arg, at), want_te);
+      td_errs1 = len([for de1 in e.diags.entries if de1.level >= diagnostics::DG_ERROR { 1 }]);
       if td_arg != null {
         conv += [td_arg!];
+      } else if !e.first_pass {
+        if td_errs1 == td_errs0 {
+          el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}");
+        }
+        conv += [arg];
       } else {
-        refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
-        return null;
+        conv += [arg];
       }
-    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || (el_convert::plain_enum(el_types::peel_link(at)) && el_types::base(pt) is TyInteger) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || (record_enum(e, at) && plain_kind(pt))) {
+    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || (el_convert::plain_enum(el_types::peel_link(at)) && el_types::base(pt) is TyInteger) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || ((el_types::base(at) is TyTuple) && (el_types::base(pt) is TyTuple)) || (record_enum(e, at) && plain_kind(pt))) {
       // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
@@ -1395,12 +1486,12 @@ pub fn node_kind(e: el::El, n: ir::Node) -> text {
   }
 }
 
-// A call of a native (`#rust`) function: its vector result is a fresh store of its own.
+// A call of a native (`#rust` or body-less stdlib/library) function: its result is a fresh store of its own.
 pub fn fresh_native_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr } => {
       def = el::def(e, def_nr);
-      def.rust != "" && def.def_type == el::DT_FUNCTION && !starts_with(def.name, "Op")
+      (def.rust != "" || (((def.code[0] ?? ir::NdNull) is NdNull) && (starts_with(def.name, "n_") || starts_with(def.name, "t_")))) && def.def_type == el::DT_FUNCTION && !starts_with(def.name, "Op")
     },
     _ => false
   }

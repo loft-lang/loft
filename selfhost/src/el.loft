@@ -9,6 +9,7 @@
 // needs) and the definition table (the Rust `Data`); the walk is in the `el_*` modules, one
 // subject each.
 use ir;
+use per_file;
 use lex::*;
 use syntax::*;
 use diagnostics;
@@ -567,7 +568,7 @@ pub struct El {
   // follows the word `fn` in its text, as often as it does (`file_has_pending_fn`).
   pub fn_words_file: text,
   pub fn_words: vector<text>,
-  // `Parser::lambda_counters`: per enclosing function (its root name) the next lambda number,
+  // `Parser::lambda_counters`: per file and enclosing function (`<source>:<root>`) the next lambda number,
   // shared with the lambdas its lambdas make; cleared as each pass starts.
   pub lambda_roots: vector<text>,
   // The lambdas (`n___lambda_<root>_<k>`) that declare their result (`fn(x) -> T { … }`): their
@@ -776,6 +777,7 @@ pub struct El {
   pub pass1_ended: vector<integer>,
   pub unsettled_calls: integer,
   pub ret_site_unsettled: boolean,
+  pub reported_binding_clash: boolean,
   pub unsettled_sites: vector<text>,
   pub unresolved_pass1: vector<integer>,
   // `Parser::pass1_unresolved` / `pass1_unresolved_binds` (`@FR-O-Borrow-Final`, loft#2912):
@@ -828,7 +830,11 @@ pub struct El {
   pub unresolved_link_binds: vector<UnresolvedLinkBind> = [],
   pub minted_heads: vector<MintedHead> = [],
   pub dense_head_links: vector<DenseHeadLink> = [],
-  pub cursor_param_edges: vector<CursorBreakEdge> = []
+  pub cursor_param_edges: vector<CursorBreakEdge> = [],
+  pub placed: per_file::PlacedState = per_file::empty_placed_state(),
+  pub late_stub_keys: vector<text> = [],
+  pub late_call_edges: vector<text> = [],
+  pub placing_files: vector<text> = []
 }
 
 pub struct DeferredPar {
@@ -983,6 +989,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     pass1_ended: [],
     unsettled_calls: 0,
     ret_site_unsettled: false,
+    reported_binding_clash: false,
     unsettled_sites: [],
     unresolved_pass1: [],
     par_deferred: []
@@ -1953,7 +1960,10 @@ pub fn qualified_def(el: El, name: text, member: text) -> integer {
     // `Enum::Variant` names the variant under its enum: its bare name may be another
     // definition (`struct Pair` beside `Node::Pair`).
     en = def_nr(el, name);
-    return if en >= 0 { variant_of(el, en, member) } else { -1 };
+    if en >= 0 && (def(el, en).def_type == DT_ENUM || def(el, en).def_type == DT_TYPE_TEMPLATE) {
+      return variant_of(el, en, member);
+    }
+    return -1;
   }
   source_nr(el, get_source(el, name), member)
 }
@@ -2221,6 +2231,28 @@ pub fn load_base(el: El, base: ir::Bundle, upto: integer, types_upto: integer) {
   el.base_def_count = len(el.b.data.definitions);
 }
 
+pub fn register_placed_def(el: El, source: integer, name: text, nr: integer) {
+  d = el.b.data.definitions[nr]!;
+  k = key(source, made_key(name, d.made));
+  if el.names[k] == null {
+    el.names += [DefName { key: k, nr: nr }];
+  }
+}
+
+pub fn source_by_label(el: El, label: text) -> integer {
+  for sl in el.placed.source_labels {
+    if sl.label == label {
+      return sl.source;
+    }
+  }
+  for u in el.use_names {
+    if u.name == label {
+      return u.source;
+    }
+  }
+  -1
+}
+
 // `Data::op_family_member`: `name` is the family `op`'s name, alone or followed by its type's,
 // which starts with a capital letter (`OpNeInt`, never `OpNewRecord`).
 pub fn op_family_member(name: text, op: text) -> boolean {
@@ -2316,10 +2348,12 @@ pub fn lambda_root(ctx: text, made: boolean) -> text {
   if starts_with(ctx, "n_") { ctx[2..] } else { ctx }
 }
 
-// The next lambda number of `root` on this pass.
+// The next lambda number of `root` in the file being read, on this pass (`Parser::next_lambda_name`:
+// counted per file, so a file's lambdas are named alike whichever build read its neighbours).
 pub fn lambda_peek(el: El, root: text) -> integer {
+  key = "{el.source}:{root}";
   for r in el.lambda_roots {
-    if r == root {
+    if r == key {
       return el.lambda_next[r#index] ?? 0;
     }
   }
@@ -2328,14 +2362,15 @@ pub fn lambda_peek(el: El, root: text) -> integer {
 
 // The next lambda number of `root`, taken.
 pub fn lambda_take(el: El, root: text) -> integer {
+  key = "{el.source}:{root}";
   for r in el.lambda_roots {
-    if r == root {
+    if r == key {
       k = el.lambda_next[r#index] ?? 0;
       el.lambda_next[r#index] = k + 1;
       return k;
     }
   }
-  el.lambda_roots += [root];
+  el.lambda_roots += [key];
   el.lambda_next += [1];
   0
 }

@@ -1,0 +1,1238 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90, @PLN91 — Unified command-line driver for the single self-hosted `loft` executable
+// (`doc/claude/plans/91-self-host/cli-driver.md` Steps 2–9 & 12): single-pass left-to-right `argv`
+// walk (`--` end-of-options forwarding, post-file positional `user_args`), immediate environment
+// propagation via `crt::set_env`, self-contained standard-library and runtime discovery, in-process
+// `--check`, `sandbox-check`, `--interpret`, `--native` / `--ship` / `--native-debug` / `--out`,
+// `--emit-c`, `--native-emit`, `--emit-c-bodies`, `--emit-image`, `--emit-run-image`, `--dump`,
+// `introspect`, `test` / `--tests` (`--interpret`, `--native`, `--deps`), `fmt`, code-intelligence
+// queries (`symbols`, `def`, `hover`, `refs`, `tag`, `api`, `api-surface`, `layout`, `targets`),
+// `--generate-log-config`, `--migrate-long`, and project subcommands (`new`, `cache`, `develop`,
+// `doc`, `build`, `check`).
+
+use ir;
+use load;
+use per_file;
+use crt;
+use frontend;
+use report;
+use scope;
+use lower;
+use run;
+use lil_test;
+use lil_test_run;
+use lil_c_driver;
+use lil_fmt;
+use lil_fix;
+use lil_intel;
+use lil_project;
+use lil_per_file;
+use lil_registry;
+use lil_targets;
+use lil_interactive;
+
+pub const LOFT_VERSION = "2026.12.0";
+
+fn is_output_path(s: text) -> boolean {
+  s != "" && !s.starts_with("-") && !s.ends_with(".loft")
+}
+
+fn env_on(name: text) -> boolean {
+  v = env_variable(name) ?? "";
+  v == "1" || v == "true"
+}
+
+fn resolve_test_target(raw: text) -> text {
+  if raw == "" || exists(raw) || raw.find("/") != null || raw.find("::") != null || raw.ends_with(".loft") {
+    return raw;
+  }
+  if exists("tests/{raw}.loft") {
+    return "tests/{raw}.loft";
+  }
+  if exists("tests/{raw}") {
+    return "tests/{raw}";
+  }
+  raw
+}
+
+// Climb from `start` up to 8 parents looking for `<root>/default/01_code.loft` + `<root>/src/c/loft_rt.h`.
+fn find_repo_root_from(start: text) -> text {
+  cur = lil_test_run::canonical_path(start);
+  for _ in 0..8 {
+    if cur == "" {
+      break;
+    }
+    d0 = if cur == "/" { "/default/01_code.loft" } else { "{cur}/default/01_code.loft" };
+    if exists(d0) {
+      return cur;
+    }
+    if cur == "/" {
+      break;
+    }
+    cur = lil_test_run::parent_dir(cur);
+  }
+  ""
+}
+
+pub fn discover_loft_root(path_dir: text, path_given: boolean) -> text {
+  if path_given {
+    return lil_test_run::canonical_path(path_dir);
+  }
+  by_exe = find_repo_root_from(program_directory());
+  if by_exe != "" {
+    return by_exe;
+  }
+  by_pwd = find_repo_root_from(env_variable("PWD") ?? ".");
+  if by_pwd != "" {
+    return by_pwd;
+  }
+  if exists("default/01_code.loft") {
+    return lil_test_run::canonical_path(".");
+  }
+  ""
+}
+
+pub fn resolve_runtime_dir(root: text) -> text {
+  env_rt = env_variable("LOFT_RUNTIME_DIR") ?? "";
+  if env_rt != "" && exists("{env_rt}/loft_rt.h") {
+    return lil_test_run::canonical_path(env_rt);
+  }
+  if root != "" && exists("{root}/src/c/loft_rt.h") {
+    return "{root}/src/c";
+  }
+  by_exe = find_repo_root_from(program_directory());
+  if by_exe != "" && exists("{by_exe}/src/c/loft_rt.h") {
+    return "{by_exe}/src/c";
+  }
+  if exists("src/c/loft_rt.h") {
+    return "{lil_test_run::canonical_path(".")}/src/c";
+  }
+  "src/c"
+}
+
+// Resolve or elaborate the standard library `ir::Bundle` without requiring external Python setup.
+pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &integer) -> ir::Bundle? {
+  w32 = (env_variable("LOFT_WIDTH") ?? "") == "32";
+  if path_given {
+    def_dir = "{path_dir}/default";
+    if !exists("{def_dir}/01_code.loft") {
+      eprintln("loft: cannot read standard library from `{def_dir}`");
+      err_code = 2;
+      return null;
+    }
+    e = frontend::standard_library(def_dir);
+    if len(e.refused) > 0 {
+      eprintln("loft: standard library refused: {e.refused[0] ?? ""}");
+      err_code = 3;
+      return null;
+    }
+    err_code = 0;
+    return e.b;
+  }
+  no_std_cache = (env_variable("LOFT_NO_STDLIB_CACHE") ?? "") != "";
+  env_store = env_variable("LOFT_LIL_STD_STORE") ?? "";
+  if env_store != "" && exists(env_store) {
+    loaded = load::load(env_store);
+    if loaded != null {
+      err_code = 0;
+      return loaded;
+    }
+  }
+  exe_dir = program_directory();
+  if !no_std_cache && exe_dir != "" && exists("{exe_dir}/std.store") {
+    loaded_e = load::load("{exe_dir}/std.store");
+    if loaded_e != null {
+      err_code = 0;
+      return loaded_e;
+    }
+  }
+  root = discover_loft_root(path_dir, false);
+  if !no_std_cache && root != "" && exists("{root}/target/selfhost-tools/std.store") {
+    loaded_t = load::load("{root}/target/selfhost-tools/std.store");
+    if loaded_t != null {
+      err_code = 0;
+      return loaded_t;
+    }
+  }
+  def_dir = if root != "" { "{root}/default" } else { "default" };
+  if !exists("{def_dir}/01_code.loft") {
+    eprintln("loft: cannot locate `default/` standard library (pass `--path <dir>` or set `LOFT_LIL_STD_STORE`)");
+    err_code = 2;
+    return null;
+  }
+  cdir = cache_dir() ?? "{temp_dir() ?? "/tmp"}/loft-cache";
+  _ = mkdir_all(cdir);
+  wtag = if w32 { "-w32" } else { "" };
+  cached_store = "{cdir}/loft-lil-std-{LOFT_VERSION}{wtag}.store";
+  if !no_std_cache && exists(cached_store) {
+    loaded_c = load::load(cached_store);
+    if loaded_c != null {
+      err_code = 0;
+      return loaded_c;
+    }
+  }
+  e = frontend::standard_library(def_dir);
+  if len(e.refused) > 0 {
+    eprintln("loft: standard library refused: {e.refused[0] ?? ""}");
+    err_code = 3;
+    return null;
+  }
+  if !no_std_cache {
+    _ = load::save(e.b, cached_store);
+  }
+  err_code = 0;
+  e.b
+}
+
+pub fn print_help() {
+  println("usage: loft [options] <file.loft> [args...]");
+  println("       loft <subcommand> [options]");
+  println("");
+  println("Execution & compilation:");
+  println("  <file.loft> [args...]       Compile to native C (or interpret if no C compiler) and run");
+  println("  --native, --native-c        Compile via the C backend and run");
+  println("  --interpret, --bytecode     Run on the bytecode interpreter");
+  println("  --ship                      Optimised release build (-O3)");
+  println("  --native-debug              Debug native build (-O0 -g)");
+  println("  --production                Production logging mode (LOFT_PRODUCTION=1)");
+  println("  --out <dir>                 Write compiled binary into <dir> without running");
+  println("  --check                     Parse, typecheck, and scope-check only (prints `ok`)");
+  println("  --script                    Force beginner script desugaring");
+  println("  --width <32|64>             Select integer/float default width regime");
+  println("  --timeout <secs>            Execution / compile watchdog timeout in seconds");
+  println("  --path <dir>                Directory containing `default/` standard library");
+  println("  --project <dir>             Project root directory");
+  println("  --lib <dir>                 Add an explicit library search directory");
+  println("");
+  println("Diagnostics & emission:");
+  println("  --no-warnings               Suppress compiler warnings");
+  println("  --deny-warnings             Treat compiler warnings as errors (exit 4)");
+  println("  --errors=<compact|pretty>   Select diagnostic formatting");
+  println("  --explain                   Show fix hints beneath diagnostics");
+  println("  --report-copies             Report unbound structure copies");
+  println("  --dev-soft-halt             Log development faults and continue");
+  println("  --log-conf <path>           Runtime log configuration path");
+  println("  --generate-log-config [f]   Write default runtime log config");
+  println("  --native-emit [out.c]       Write generated C source (default `.loft/<stem>.c`)");
+  println("  --emit-c <out.c>            Write generated C source and exit");
+  println("  --emit-c-lines              Emit `#line` directives with `--emit-c`");
+  println("  --emit-c-bodies <out.c>     Write compiled stdlib C bodies");
+  println("  --emit-image <out.store>    Write closed IR program image and exit");
+  println("  --emit-run-image <out.store> Write bytecode run image and exit");
+  println("  --dump                      Dump bytecode disassembly to stderr");
+  println("");
+  println("Subcommands:");
+  println("  test [target] [--native] [--deps[=direct|=transitive]] [--skip=a,b] [--strict-deps]");
+  println("  check [file.loft | target...]");
+  println("  build [target...] [entry.loft]");
+  println("  sandbox-check <file.loft>");
+  println("  introspect [--show-bytecode] [--show-slots] [--show-types] [--show-ownership] [--json] <file.loft>");
+  println("  fmt [--check | --write] <file.loft | dir | ->...");
+  println("  symbols <file.loft> [--json]");
+  println("  def <name> [file.loft] [--json]");
+  println("  hover <file.loft> <line> <col> [--json]");
+  println("  refs <name> [root] [--json]");
+  println("  tag <@TAG> [--json]");
+  println("  api [library]               List libraries or show public API surface");
+  println("  api-surface <file.loft> [--json]");
+  println("  layout <accept|check> <file.loft>");
+  println("  targets [target]            Show per-target builtin availability");
+  println("  new <name> [--native] [--chunk]");
+  println("  cache <status|prune [--all]|warm>");
+  println("  develop [--done] <name> [--path <dir>]");
+  println("  doc [path] [-o <dir>]");
+  println("  -V, --version               Print version and native C toolchain");
+  println("  -h, --help                  Print this help text");
+}
+
+fn legacy_fail(why: vector<text>) -> integer {
+  for w in why {
+    eprintln("refused: {w}");
+  }
+  2
+}
+
+// Legacy `selfhost/front/loft.loft` internal modes (`--std-defs`, `--slots`, `--test`, and
+// `<default_dir> <program.loft> <fn> [int...]`).
+fn try_legacy_modes(raw_args: vector<text>, handled: &boolean) -> integer {
+  if len(raw_args) == 2 && raw_args[0]! == "--std-defs" {
+    handled = true;
+    e = frontend::standard_library(raw_args[1]!);
+    print(report::defs_report(e.b, 0));
+    for r in e.refused {
+      println("refused: {r}");
+    }
+    return 0;
+  }
+  if len(raw_args) >= 3 && raw_args[0]! == "--test" {
+    handled = true;
+    passed = 0;
+    failed = 0;
+    for f in raw_args[2..] {
+      r = lil_test::run_file(raw_args[1]!, f);
+      for w in r.failed {
+        println(w);
+      }
+      passed += r.passed;
+      failed += len(r.failed);
+    }
+    println("{passed} passed, {failed} failed");
+    return if failed > 0 { 1 } else { 0 };
+  }
+  if len(raw_args) == 3 && raw_args[0]! == "--slots" {
+    handled = true;
+    e = frontend::standard_library(raw_args[1]!);
+    std_refused = len(e.refused);
+    if !frontend::program(e, raw_args[2]!) || len(e.refused) > std_refused {
+      return legacy_fail(e.refused[std_refused..]);
+    }
+    sr = scope::scope_bundle(e.b);
+    for r in sr {
+      println("refused: {r}");
+    }
+    for r in scope::slots_report(e.b) {
+      println(r);
+    }
+    return 0;
+  }
+  if len(raw_args) >= 3 && is_dir(raw_args[0]!) && exists("{raw_args[0]!}/01_code.loft") {
+    handled = true;
+    e = frontend::standard_library(raw_args[0]!);
+    std_refused = len(e.refused);
+    if !frontend::program(e, raw_args[1]!) || len(e.refused) > std_refused {
+      return legacy_fail(e.refused[std_refused..]);
+    }
+    sr = scope::scope_bundle(e.b);
+    if len(sr) > 0 {
+      return legacy_fail(sr);
+    }
+    d = lower::find(e.b, "n_{raw_args[2]!}");
+    if d == null {
+      return legacy_fail(["no function {raw_args[2]!} in {raw_args[1]!}"]);
+    }
+    int_args: vector<integer> = [for x in raw_args[3..] { x as integer ?? 0 }];
+    o = run::run(e.b, d!, int_args);
+    if o.refused != "" {
+      return legacy_fail(["{o.refused} in {o.refused_in}"]);
+    }
+    println("{o.value}");
+    return 0;
+  }
+  handled = false;
+  0
+}
+
+#long "inherited"
+pub fn run_cli(raw_args: vector<text>) -> integer {
+  was_legacy = false;
+  leg_rc = try_legacy_modes(raw_args, was_legacy);
+  if was_legacy {
+    return leg_rc;
+  }
+
+  file_name = "";
+  user_args: vector<text> = [];
+  forward_all = false;
+
+  path_dir = "";
+  path_given = false;
+  project_dir = "";
+  lib_dirs: vector<text> = [];
+
+  native_mode = (env_variable("LOFT_NATIVE_BACKEND") ?? "") != "interpret";
+  native_requested = false;
+  native_c_typed = false;
+  native_rust = false;
+  ship_build = false;
+  native_debug = false;
+  production = env_on("LOFT_PRODUCTION");
+  lean = false;
+  has_debug_flag = false;
+  script_mode = false;
+  check_only = false;
+  dump_only = false;
+  sandbox_check_mode = false;
+
+  has_dist_dir = false;
+  dist_dir = "";
+  has_native_emit = false;
+  native_emit = "";
+  has_emit_c = false;
+  emit_c = "";
+  emit_c_lines = false;
+  has_emit_c_bodies = false;
+  emit_c_bodies = "";
+  has_emit_image = false;
+  emit_image = "";
+  has_emit_run_image = false;
+  emit_run_image = "";
+
+  has_native_wasm = false;
+  native_wasm_out = "";
+  has_html = false;
+  html_out = "";
+  html_names = false;
+  has_native_android = false;
+  native_android_out = "";
+  has_native_esp = false;
+  native_esp_dir = "";
+  target_assets: vector<text> = [];
+  fresh_repl = false;
+
+  has_generate_log_config = false;
+  generate_log_config_path = "";
+
+  no_warnings = env_on("LOFT_NO_WARNINGS");
+  deny_warnings = env_on("LOFT_DENY_WARNINGS");
+  timeout_secs = (env_variable("LOFT_TIMEOUT") ?? "0") as integer ?? 0;
+
+  introspect_mode = false;
+  introspect_sections: vector<text> = [];
+  introspect_fns: vector<text> = [];
+  introspect_all_fns = false;
+  introspect_json = false;
+  introspect_bc_out = "";
+  introspect_slots_out = "";
+  introspect_types_out = "";
+
+  has_tests = false;
+  tests_dir = "";
+  test_subcommand = false;
+  test_target_given = false;
+  tests_flag = false;
+  test_deps = "";
+  deps_lock = "";
+  deps_skip: vector<text> = [];
+  strict_deps = false;
+
+  i = 0;
+  #decreases len(raw_args) - i
+  while i < len(raw_args) {
+    a = raw_args[i]!;
+    i += 1;
+
+    if forward_all || (file_name != "" && !a.starts_with("-")) {
+      if file_name == "" {
+        file_name = a;
+      } else {
+        user_args += [a];
+      }
+      continue;
+    }
+    if a == "--" {
+      forward_all = true;
+      continue;
+    }
+    if a == "--version" || a == "-V" {
+      println("loft {LOFT_VERSION}");
+      println("native: {lil_c_driver::native_toolchain()}");
+      return 0;
+    }
+    if a == "--help" || a == "-h" || a == "-?" {
+      print_help();
+      return 0;
+    }
+    if a == "--migrate-long" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_intel::run_migrate_long(rest);
+    }
+    if a == "--path" {
+      if i >= len(raw_args) {
+        eprintln("loft: --path requires a directory");
+        return 2;
+      }
+      path_dir = raw_args[i]!;
+      path_given = true;
+      i += 1;
+    } else if a == "--project" {
+      if i >= len(raw_args) {
+        eprintln("loft: --project requires a directory");
+        return 2;
+      }
+      project_dir = raw_args[i]!;
+      i += 1;
+    } else if a == "--lib" {
+      if i >= len(raw_args) {
+        eprintln("loft: --lib requires a directory");
+        return 2;
+      }
+      lib_dirs += [raw_args[i]!];
+      i += 1;
+    } else if a == "--log-conf" {
+      if i >= len(raw_args) {
+        eprintln("loft: --log-conf requires a path");
+        return 2;
+      }
+      conf = lil_test_run::canonical_path(raw_args[i]!);
+      crt::set_env("LOFT_LOG_CONF", conf);
+      i += 1;
+    } else if a == "--production" {
+      production = true;
+      crt::set_env("LOFT_PRODUCTION", "1");
+    } else if a == "--generate-log-config" {
+      has_generate_log_config = true;
+      if i < len(raw_args) && is_output_path(raw_args[i]!) {
+        generate_log_config_path = raw_args[i]!;
+        i += 1;
+      }
+    } else if a == "--interpret" || a == "--bytecode" {
+      native_mode = false;
+    } else if a == "--script" {
+      script_mode = true;
+    } else if a.starts_with("--errors=") {
+      crt::set_env("LOFT_ERRORS", a[9..a.size()]);
+    } else if a == "--errors" {
+      if i < len(raw_args) {
+        crt::set_env("LOFT_ERRORS", raw_args[i]!);
+        i += 1;
+      }
+    } else if a == "--dump" {
+      native_mode = false;
+      dump_only = true;
+    } else if a == "sandbox-check" {
+      sandbox_check_mode = true;
+      native_mode = false;
+    } else if a == "--emit-c" {
+      if i >= len(raw_args) {
+        eprintln("loft: --emit-c needs the path to write the C unit to");
+        return 2;
+      }
+      out = raw_args[i]!;
+      if out.ends_with(".loft") {
+        eprintln("loft: --emit-c needs an output `.c` path before `{out}`");
+        return 2;
+      }
+      has_emit_c = true;
+      emit_c = out;
+      native_mode = false;
+      i += 1;
+    } else if a == "--emit-c-lines" {
+      emit_c_lines = true;
+    } else if a == "--emit-c-bodies" {
+      if i >= len(raw_args) {
+        eprintln("loft: --emit-c-bodies needs the path to write the C bodies to");
+        return 2;
+      }
+      out = raw_args[i]!;
+      if out.ends_with(".loft") {
+        eprintln("loft: --emit-c-bodies needs an output `.c` path before `{out}`");
+        return 2;
+      }
+      has_emit_c_bodies = true;
+      emit_c_bodies = out;
+      native_mode = false;
+      i += 1;
+    } else if a == "--emit-image" {
+      if i >= len(raw_args) {
+        eprintln("loft: --emit-image needs the path to write the image to");
+        return 2;
+      }
+      out = raw_args[i]!;
+      if out.ends_with(".loft") {
+        eprintln("loft: --emit-image needs an output image path before `{out}`");
+        return 2;
+      }
+      has_emit_image = true;
+      emit_image = out;
+      native_mode = false;
+      i += 1;
+    } else if a == "--emit-run-image" {
+      if i >= len(raw_args) {
+        eprintln("loft: --emit-run-image needs the path to write the image to");
+        return 2;
+      }
+      out = raw_args[i]!;
+      if out.ends_with(".loft") {
+        eprintln("loft: --emit-run-image needs an output image path before `{out}`");
+        return 2;
+      }
+      has_emit_run_image = true;
+      emit_run_image = out;
+      native_mode = false;
+      i += 1;
+    } else if a == "--introspect" || a == "introspect" {
+      introspect_mode = true;
+      native_mode = false;
+    } else if a == "--show-bytecode" || a == "--bc-roundtrip" {
+      if !introspect_sections.contains("bytecode") { introspect_sections += ["bytecode"]; }
+    } else if a == "--show-rust" || a == "--rust-out" {
+      eprintln("loft: {a} no longer exists: `--native-emit <file.c>` writes the C");
+      return 2;
+    } else if a == "--show-slots" {
+      if !introspect_sections.contains("slots") { introspect_sections += ["slots"]; }
+    } else if a == "--show-types" {
+      if !introspect_sections.contains("types") { introspect_sections += ["types"]; }
+    } else if a == "--show-ownership" {
+      if !introspect_sections.contains("ownership") { introspect_sections += ["ownership"]; }
+    } else if a == "--show-resolution" {
+      if !introspect_sections.contains("resolution") { introspect_sections += ["resolution"]; }
+    } else if a == "--why" {
+      if !introspect_sections.contains("resolution") { introspect_sections += ["resolution"]; }
+      if i < len(raw_args) { i += 1; }
+    } else if a == "--json" {
+      introspect_json = true;
+    } else if a == "--bytecode-out" {
+      if i < len(raw_args) { introspect_bc_out = raw_args[i]!; i += 1; }
+    } else if a == "--slots-out" {
+      if i < len(raw_args) { introspect_slots_out = raw_args[i]!; i += 1; }
+    } else if a == "--types-out" {
+      if i < len(raw_args) { introspect_types_out = raw_args[i]!; i += 1; }
+    } else if a == "--diff" {
+      if i < len(raw_args) { i += 1; }
+    } else if a == "--trace" {
+      crt::set_env("LOFT_LOG", "full");
+    } else if a == "--fn" {
+      if i < len(raw_args) { introspect_fns += [raw_args[i]!]; i += 1; }
+    } else if a == "--all-fns" {
+      introspect_all_fns = true;
+    } else if a == "--native" {
+      native_mode = true;
+      native_requested = true;
+    } else if a == "--ship" {
+      ship_build = true;
+    } else if a == "--native-c" {
+      native_mode = true;
+      native_requested = true;
+      native_c_typed = true;
+      native_rust = false;
+    } else if a == "--native-rust" {
+      native_rust = true;
+    } else if a == "--native-debug" {
+      native_mode = true;
+      native_requested = true;
+      native_debug = true;
+    } else if a == "--static" || a == "--dynamic" || a == "--install-libs" {
+      // Accepted for CLI parity; C builds link runtime in-unit by default.
+    } else if a == "--out" || a.starts_with("--out=") {
+      if a.starts_with("--out=") {
+        dist_dir = a[6..a.size()];
+      } else if i < len(raw_args) {
+        dist_dir = raw_args[i]!;
+        i += 1;
+      } else {
+        eprintln("--out needs a directory");
+        return 2;
+      }
+      has_dist_dir = true;
+    } else if a == "--lean" {
+      lean = true;
+    } else if a == "--debug" || a.starts_with("--debug=") {
+      has_debug_flag = true;
+    } else if a == "--dev-soft-halt" {
+      crt::set_env("LOFT_DEV_SOFT_HALT", "1");
+    } else if a == "--report-copies" {
+      crt::set_env("LOFT_REPORT_COPIES", "1");
+    } else if a == "--explain" {
+      crt::set_env("LOFT_EXPLAIN", "1");
+    } else if a == "--native-emit" {
+      has_native_emit = true;
+      if i < len(raw_args) && is_output_path(raw_args[i]!) {
+        native_emit = raw_args[i]!;
+        i += 1;
+      } else {
+        native_emit = "";
+      }
+    } else if a == "--native-wasm" {
+      has_native_wasm = true;
+      if i < len(raw_args) && is_output_path(raw_args[i]!) {
+        native_wasm_out = raw_args[i]!;
+        i += 1;
+      }
+    } else if a == "--native-esp" {
+      if (env_variable("LOFT_WIDTH") ?? "") == "" {
+        crt::set_env("LOFT_WIDTH", "32");
+        crt::set_env("LOFT_WIDTH_IMPLIED_BY", "--native-esp");
+      }
+      has_native_esp = true;
+      if i < len(raw_args) && is_output_path(raw_args[i]!) {
+        native_esp_dir = raw_args[i]!;
+        i += 1;
+      }
+    } else if a == "--native-android" {
+      has_native_android = true;
+      if i < len(raw_args) && is_output_path(raw_args[i]!) {
+        native_android_out = raw_args[i]!;
+        i += 1;
+      }
+    } else if a == "--html" {
+      has_html = true;
+      if i < len(raw_args) && is_output_path(raw_args[i]!) {
+        html_out = raw_args[i]!;
+        i += 1;
+      }
+    } else if a == "--assets" {
+      if i < len(raw_args) {
+        for item in raw_args[i]!.split(',') {
+          t = item.trim();
+          if t != "" { target_assets += [t]; }
+        }
+        i += 1;
+      }
+    } else if a == "--names" {
+      html_names = true;
+    } else if a == "--threads" || a == "--no-threads" || a == "--host-provided" || a == "--no-host-check" {
+      // Cross-target browser flags accepted and validated downstream.
+    } else if a == "--fresh" {
+      fresh_repl = true;
+    } else if a == "--lib-worker" || a == "--lib-server" {
+      eprintln("loft: {a}: out-of-process library placement channel closed");
+      return 0;
+    } else if a == "--tests" {
+      tpath = ".";
+      #decreases len(raw_args) - i
+      while i < len(raw_args) && (raw_args[i]! == "--native" || raw_args[i]! == "--no-warnings" || raw_args[i]! == "--deny-warnings") {
+        if raw_args[i]! == "--native" {
+          native_requested = true;
+          native_mode = true;
+        } else if raw_args[i]! == "--no-warnings" {
+          no_warnings = true;
+        } else if raw_args[i]! == "--deny-warnings" {
+          deny_warnings = true;
+        }
+        i += 1;
+      }
+      if i < len(raw_args) && !raw_args[i]!.starts_with("-") {
+        tpath = raw_args[i]!;
+        test_target_given = true;
+        i += 1;
+      }
+      has_tests = true;
+      tests_flag = true;
+      tests_dir = tpath;
+      if !native_requested {
+        native_mode = false;
+      }
+    } else if a == "--no-warnings" {
+      no_warnings = true;
+    } else if a == "--deny-warnings" {
+      deny_warnings = true;
+    } else if a == "--deps" || a == "--deps=transitive" {
+      test_deps = "transitive";
+    } else if a == "--deps=direct" {
+      test_deps = "direct";
+    } else if a.starts_with("--lock=") {
+      v = a[7..a.size()];
+      if v == "" {
+        eprintln("--lock= requires a path to a lockfile");
+        return 2;
+      }
+      if !exists(v) {
+        eprintln("--lock: no lockfile at {v}");
+        return 2;
+      }
+      deps_lock = v;
+    } else if a.starts_with("--skip=") {
+      v = a[7..a.size()];
+      for item in v.split(',') {
+        t = item.trim();
+        if t != "" {
+          deps_skip += [t];
+        }
+      }
+      if len(deps_skip) == 0 {
+        eprintln("--skip= requires at least one package name");
+        return 2;
+      }
+    } else if a == "--strict-deps" {
+      strict_deps = true;
+    } else if a == "--width" {
+      bits = if i < len(raw_args) { raw_args[i]! } else { "" };
+      if bits != "32" && bits != "64" {
+        eprintln("--width requires 32 or 64");
+        return 2;
+      }
+      i += 1;
+      crt::set_env("LOFT_WIDTH", bits);
+      crt::unset_env("LOFT_WIDTH_IMPLIED_BY");
+    } else if a == "--timeout" {
+      raw_t = if i < len(raw_args) { raw_args[i]! } else { "" };
+      parsed_t = raw_t as integer ?? -1;
+      if raw_t == "" || parsed_t < 0 {
+        eprintln("--timeout requires a non-negative integer (seconds)");
+        return 2;
+      }
+      timeout_secs = parsed_t;
+      i += 1;
+    } else if a == "--check" {
+      check_only = true;
+    } else if a == "check" {
+      next_is_loft = i < len(raw_args) && !raw_args[i]!.starts_with("-") && raw_args[i]!.ends_with(".loft");
+      if next_is_loft || !exists("loft.toml") {
+        check_only = true;
+      } else {
+        rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+        std_rc = 0;
+        std = resolve_std_bundle(path_dir, path_given, std_rc);
+        if std == null { return std_rc; }
+        rt_dir = resolve_runtime_dir(discover_loft_root(path_dir, path_given));
+        return lil_project::run_project_build(std!, rt_dir, rest, true, timeout_secs);
+      }
+    } else if a == "targets" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_intel::run_targets(rest);
+    } else if a == "build" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      std_rc = 0;
+      std = resolve_std_bundle(path_dir, path_given, std_rc);
+      if std == null { return std_rc; }
+      rt_dir = resolve_runtime_dir(discover_loft_root(path_dir, path_given));
+      return lil_project::run_project_build(std!, rt_dir, rest, false, timeout_secs);
+    } else if a == "test" {
+      ttarget = "tests";
+      test_subcommand = true;
+      if i < len(raw_args) && !raw_args[i]!.starts_with("-") {
+        first_t = raw_args[i]!;
+        ttarget = resolve_test_target(first_t);
+        test_target_given = true;
+        i += 1;
+        extra: vector<text> = [];
+        ei = i;
+        #decreases len(raw_args) - ei
+        while ei < len(raw_args) && !raw_args[ei]!.starts_with("-") {
+          extra += [raw_args[ei]!];
+          ei += 1;
+        }
+        if len(extra) > 0 {
+          shown: vector<text> = ["`{first_t}`"];
+          for ex in extra { shown += ["`{ex}`"]; }
+          eprintln("loft test: one target per run, but {len(extra) + 1} were given ({shown.join(", ")}).\nRun them one at a time, or name a directory to run everything under it.");
+          return 1;
+        }
+      }
+      if exists("loft.toml") {
+        m = lil_project::read_project_manifest(".");
+        if exists("src") && is_dir("src") && !lib_dirs.contains("src") {
+          lib_dirs += ["src"];
+        }
+        for dp in m.dep_paths {
+          if exists("{dp}/src") && !lib_dirs.contains("{dp}/src") {
+            lib_dirs += ["{dp}/src"];
+          } else if exists(dp) && !lib_dirs.contains(dp) {
+            lib_dirs += [dp];
+          }
+        }
+      } else if exists("src") && is_dir("src") && !lib_dirs.contains("src") {
+        lib_dirs += ["src"];
+      }
+      has_tests = true;
+      tests_dir = ttarget;
+      if !native_requested {
+        native_mode = false;
+      }
+    } else if a == "new" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_project::run_new(rest);
+    } else if a == "cache" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_project::run_cache(rest);
+    } else if a == "develop" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_project::run_develop(rest);
+    } else if a == "doc" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_project::run_doc(rest);
+    } else if a == "fmt" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_fmt::run_fmt(rest);
+    } else if a == "fix" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      std_rc = 0;
+      std = resolve_std_bundle(path_dir, path_given, std_rc);
+      if std == null { return std_rc; }
+      return lil_fix::run_fix(std!, rest, lib_dirs, project_dir);
+    } else if a == "symbols" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_intel::run_symbols(rest);
+    } else if a == "def" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      std_rc = 0;
+      std = resolve_std_bundle(path_dir, path_given, std_rc);
+      if std == null { return std_rc; }
+      return lil_intel::run_def(std!, rest);
+    } else if a == "hover" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      std_rc = 0;
+      std = resolve_std_bundle(path_dir, path_given, std_rc);
+      if std == null { return std_rc; }
+      return lil_intel::run_hover(std!, rest);
+    } else if a == "refs" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_intel::run_refs(rest);
+    } else if a == "tag" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_intel::run_tag(rest);
+    } else if a == "api-surface" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_intel::run_api_surface(rest);
+    } else if a == "api" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_intel::run_api(rest, discover_loft_root(path_dir, path_given));
+    } else if a == "layout" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      std_rc = 0;
+      std = resolve_std_bundle(path_dir, path_given, std_rc);
+      if std == null { return std_rc; }
+      return lil_intel::run_layout(std!, rest);
+    } else if a == "repl" || a == "--repl" {
+      std_rc = 0;
+      std = resolve_std_bundle(path_dir, path_given, std_rc);
+      if std == null { return std_rc; }
+      return lil_interactive::run_repl(std!, fresh_repl, lib_dirs, project_dir);
+    } else if a == "debug" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      std_rc = 0;
+      std = resolve_std_bundle(path_dir, path_given, std_rc);
+      if std == null { return std_rc; }
+      return lil_interactive::run_debugger(std!, rest, lib_dirs, project_dir);
+    } else if a == "list-installed" {
+      return lil_registry::run_list_installed();
+    } else if a == "install" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_registry::run_install(rest);
+    } else if a == "pin" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_registry::run_pin(rest);
+    } else if a == "search" || a == "info" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_registry::run_search_or_info(a, rest);
+    } else if a == "package" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_registry::run_package(rest);
+    } else if a == "build-native" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      rt_dir = resolve_runtime_dir(discover_loft_root(path_dir, path_given));
+      return lil_registry::run_build_native(rest, rt_dir);
+    } else if a == "verify-self" {
+      return lil_registry::run_verify_self();
+    } else if a == "update" || a == "audit" || a == "compat" || a == "registry" || a == "bundle" || a == "publish" || a == "yank" || a == "maintain-registry" || a == "self-update" {
+      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
+      return lil_registry::run_misc_registry(a, rest);
+    } else if a == "generate" {
+      eprintln("loft generate: a package's native part is written in C, not Rust, so there are no Rust stubs to generate.  List the C sources under `[c] shim = \"c/<file>.c\"` in loft.toml and bind each function with a `#c` declaration in the package's loft source (`loft new --native <name>` scaffolds one).");
+      return 1;
+    } else if a.starts_with("-") {
+      if file_name != "" {
+        user_args += [a];
+      } else {
+        println("unknown option: {a}");
+        println("usage: loft [options] <file>");
+        println("Try `loft --help` for more information.");
+        return 2;
+      }
+    } else if file_name == "" {
+      file_name = a;
+    } else {
+      user_args += [a];
+    }
+  }
+
+  if ship_build {
+    refusal = if has_debug_flag {
+      "a shipped page has no debug channel; drop --debug"
+    } else if has_tests {
+      "tests run on the checked build; --ship builds the program you ship"
+    } else if has_emit_c {
+      "--emit-c writes C source only; compile it with your C compiler's release flags"
+    } else if !native_mode && !has_native_wasm && !has_native_esp && !has_html && !has_native_android {
+      "--interpret runs the program without building it; drop one of the two"
+    } else {
+      ""
+    };
+    if refusal != "" {
+      eprintln("loft: --ship: {refusal}");
+      return 2;
+    }
+  }
+
+  if native_rust || (env_variable("LOFT_NATIVE_BACKEND") ?? "") == "rust" {
+    who = if native_rust { "--native-rust" } else { "LOFT_NATIVE_BACKEND=rust" };
+    fix = if native_rust { "; drop the flag" } else { "; unset LOFT_NATIVE_BACKEND" };
+    eprintln("loft: {who} no longer exists: `--native` compiles through C{fix}");
+    return 2;
+  }
+
+  if has_generate_log_config {
+    return lil_intel::run_generate_log_config(generate_log_config_path);
+  }
+
+  if (test_subcommand || tests_flag) && file_name != "" {
+    if test_target_given {
+      eprintln("loft test: one target per run, but two were given (`{tests_dir}`, `{file_name}`).\nRun them one at a time, or name a directory to run everything under it.");
+      return 1;
+    }
+    tests_dir = if test_subcommand { resolve_test_target(file_name) } else { file_name };
+    file_name = "";
+  }
+
+  if has_tests {
+    bad_flag = if has_native_wasm {
+      "--native-wasm"
+    } else if has_html {
+      "--html"
+    } else if has_native_android {
+      "--native-android"
+    } else if has_native_esp {
+      "--native-esp"
+    } else if has_native_emit {
+      "--native-emit"
+    } else {
+      ""
+    };
+    if bad_flag != "" {
+      eprintln("loft test: `{bad_flag}` is not supported by the test runner — it compiles a program, and a test run has no single program to compile.\nRun the suite on a backend it does have (`loft test` for the interpreter, `loft test --native` for native), or build the target from a program entry (`loft {bad_flag} <program>.loft`).");
+      return 2;
+    }
+    std_rc = 0;
+    std = resolve_std_bundle(path_dir, path_given, std_rc);
+    if std == null { return std_rc; }
+    root = discover_loft_root(path_dir, path_given);
+    rt_dir = resolve_runtime_dir(root);
+    eff_timeout = if timeout_secs > 0 { timeout_secs } else { 300 };
+    tier = if production { lil_c_driver::TIER_PRODUCTION } else if native_debug { lil_c_driver::TIER_DEBUG } else { lil_c_driver::TIER_CHECK };
+    leak_check = (env_variable("LOFT_LEAK_CHECK") ?? "") != "" || (env_variable("LOFT_NATIVE_LEAK_CHECK") ?? "") != "";
+    host_rc = if native_mode {
+      lil_c_driver::run_native_tests(std!, [tests_dir], rt_dir, tier, lib_dirs, project_dir, no_warnings, deny_warnings, eff_timeout)
+    } else {
+      lil_test_run::run_pure_batch_from_std(std!, [tests_dir], lib_dirs, project_dir, leak_check, no_warnings, deny_warnings, true)
+    };
+    if test_deps == "" && (deps_lock != "" || len(deps_skip) > 0 || strict_deps) {
+      fl = if deps_lock != "" { "--lock" } else if strict_deps { "--strict-deps" } else { "--skip" };
+      eprintln("  note: {fl} has no effect without --deps");
+    }
+    if test_deps != "" {
+      dep_dirs = lil_project::collect_dep_dirs(".", test_deps == "transitive", deps_skip);
+      dep_warn_deny = strict_deps && deny_warnings;
+      for dd in dep_dirs {
+        println("\n=== dependency: {dd} ===");
+        dlibs = lib_dirs;
+        if exists("{dd}/src") && !dlibs.contains("{dd}/src") {
+          dlibs += ["{dd}/src"];
+        }
+        dtarget = if exists("{dd}/tests") { "{dd}/tests" } else { dd };
+        drc = if native_mode {
+          lil_c_driver::run_native_tests(std!, [dtarget], rt_dir, tier, dlibs, dd, !strict_deps, dep_warn_deny, eff_timeout)
+        } else {
+          lil_test_run::run_pure_batch_from_std(std!, [dtarget], dlibs, dd, leak_check, !strict_deps, dep_warn_deny, true)
+        };
+        if drc != 0 {
+          host_rc = lil_test_run::worse_exit_code(host_rc, 1);
+        }
+      }
+    }
+    return host_rc;
+  }
+
+  if has_emit_image && has_emit_run_image {
+    eprintln("loft: `--emit-image` and `--emit-run-image` write different compiler stages; run them one at a time");
+    return 2;
+  }
+  if emit_c_lines && !has_emit_c {
+    eprintln("loft: --emit-c-lines marks the unit --emit-c writes; give --emit-c <out.c> too");
+    return 2;
+  }
+
+  // Allow `--emit-c-bodies <out.c>` even without a trailing program file when asked directly.
+  if has_emit_c_bodies && file_name == "" {
+    std_rc = 0;
+    std = resolve_std_bundle(path_dir, path_given, std_rc);
+    if std == null { return std_rc; }
+    rt_dir = resolve_runtime_dir(discover_loft_root(path_dir, path_given));
+    return lil_c_driver::emit_stdlib_bodies_file(std!, rt_dir, emit_c_bodies);
+  }
+
+  if file_name == "" {
+    need_file_flag = if has_emit_image { "--emit-image" }
+      else if has_emit_run_image { "--emit-run-image" }
+      else if has_emit_c { "--emit-c" }
+      else if has_emit_c_bodies { "--emit-c-bodies" }
+      else if check_only { "--check" }
+      else if dump_only { "--dump" }
+      else if introspect_mode { "--introspect" }
+      else if sandbox_check_mode { "sandbox-check" }
+      else if native_debug { "--native-debug" }
+      else if native_c_typed { "--native-c" }
+      else if native_requested { "--native" }
+      else if has_native_emit { "--native-emit" }
+      else if has_native_wasm { "--native-wasm" }
+      else if has_html { "--html" }
+      else if has_native_esp { "--native-esp" }
+      else if has_native_android { "--native-android" }
+      else if has_dist_dir { "--out" }
+      else if ship_build { "--ship" }
+      else if script_mode { "--script" }
+      else { "" };
+    if need_file_flag != "" {
+      eprintln("loft: `{need_file_flag}` needs a `.loft` source file (`loft {need_file_flag} … <file.loft>`)");
+      return 2;
+    }
+    if fresh_repl {
+      std_rc = 0;
+      std = resolve_std_bundle(path_dir, path_given, std_rc);
+      if std == null { return std_rc; }
+      return lil_interactive::run_repl(std!, true, lib_dirs, project_dir);
+    }
+    print_help();
+    return 0;
+  }
+
+  if !exists(file_name) {
+    eprintln("loft: no such file: {file_name}");
+    return 2;
+  }
+
+  std_rc = 0;
+  std = resolve_std_bundle(path_dir, path_given, std_rc);
+  if std == null {
+    return std_rc;
+  }
+  root = discover_loft_root(path_dir, path_given);
+  rt_dir = resolve_runtime_dir(root);
+
+  if has_emit_c_bodies {
+    return lil_c_driver::emit_stdlib_bodies_file(std!, rt_dir, emit_c_bodies);
+  }
+  if sandbox_check_mode {
+    return lil_test_run::run_sandbox_check(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings);
+  }
+  if dump_only {
+    return lil_test_run::run_pure_dump_from_std(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings);
+  }
+  if introspect_mode {
+    return lil_test_run::run_pure_introspect_from_std(
+      std!,
+      file_name,
+      lib_dirs,
+      project_dir,
+      introspect_sections,
+      introspect_fns,
+      introspect_all_fns,
+      introspect_json,
+      introspect_bc_out,
+      introspect_slots_out,
+      introspect_types_out,
+      no_warnings,
+      deny_warnings
+    );
+  }
+  open_world = native_mode && !ship_build && !lean;
+  if has_emit_image {
+    return lil_test_run::emit_closed_image_from_std(std!, file_name, emit_image, lib_dirs, project_dir, no_warnings, deny_warnings, open_world);
+  }
+  if has_emit_run_image {
+    return lil_test_run::emit_run_image_from_std(std!, file_name, emit_run_image, lib_dirs, project_dir, no_warnings, deny_warnings);
+  }
+
+  if check_only && !native_requested {
+    placed_chk = per_file::empty_placed_state();
+    rc_chk = 0;
+    b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed_chk, false, rc_chk);
+    if b_chk == null {
+      return rc_chk;
+    }
+    println("ok");
+    return 0;
+  }
+
+  if has_emit_c || has_native_emit {
+    placed_em = per_file::empty_placed_state();
+    rc_em = 0;
+    b_em = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed_em, open_world, rc_em);
+    if b_em == null {
+      return rc_em;
+    }
+    out_c_path = if has_emit_c {
+      emit_c
+    } else if native_emit != "" {
+      native_emit
+    } else {
+      lil_c_driver::default_native_emit_path(file_name)
+    };
+    return lil_c_driver::emit_program_c_file(b_em!, placed_em, rt_dir, out_c_path);
+  }
+
+  if has_native_wasm {
+    return lil_targets::build_native_wasm(std!, file_name, native_wasm_out, ship_build, html_names, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+  }
+  if has_html {
+    return lil_targets::build_html_page(std!, file_name, html_out, ship_build, html_names, has_debug_flag, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+  }
+  if has_native_esp {
+    return lil_targets::build_native_esp(std!, file_name, native_esp_dir, target_assets, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+  }
+  if has_native_android {
+    return lil_targets::build_native_android(std!, file_name, native_android_out, ship_build, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+  }
+
+  // Native execution mode (with automatic interpreter fallback when no C compiler is present and
+  // `--native` / `--native-c` / `--out` / `--ship` was not explicitly requested).
+  use_native = native_mode;
+  if use_native && !lil_c_driver::has_c_compiler() {
+    if native_requested || has_dist_dir || ship_build {
+      eprintln("loft: no C compiler found (set LOFT_CC or CC)");
+      return 1;
+    }
+    use_native = false;
+  }
+
+  if !use_native {
+    return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, no_warnings, deny_warnings);
+  }
+
+  c_tmp = lil_c_driver::default_native_emit_path(file_name);
+  auto_per_file = open_world
+    && per_file::active()
+    && per_file::headers_dir() == ""
+    && per_file::write_dir() == ""
+    && per_file::check_dir() == "";
+  used_per_file = false;
+  prog_cwd = false;
+  if auto_per_file {
+    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, root, c_tmp);
+    if pf.status == 0 {
+      used_per_file = true;
+      prog_cwd = pf.cwd;
+    } else if pf.status == 2 {
+      return pf.err_code;
+    }
+  }
+  if !used_per_file {
+    placed_nat = per_file::empty_placed_state();
+    rc_nat = 0;
+    b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed_nat, open_world, rc_nat);
+    if b_nat == null {
+      return rc_nat;
+    }
+    prog_cwd = b_nat!.cwd;
+    rc_emit = lil_c_driver::emit_program_c_file(b_nat!, placed_nat, rt_dir, c_tmp);
+    if rc_emit != 0 {
+      return rc_emit;
+    }
+  }
+  tier = if ship_build {
+    lil_c_driver::TIER_RELEASE
+  } else if production {
+    lil_c_driver::TIER_PRODUCTION
+  } else if native_debug {
+    lil_c_driver::TIER_DEBUG
+  } else {
+    lil_c_driver::TIER_CHECK
+  };
+  built = lil_c_driver::compile_c_to_binary(c_tmp, rt_dir, tier, file_name, lib_dirs, timeout_secs);
+  if !built.ok {
+    if built.stderr != "" {
+      eprint(built.stderr);
+    }
+    return built.exit_code;
+  }
+  if check_only {
+    println("ok");
+    return 0;
+  }
+  if has_dist_dir {
+    return lil_c_driver::write_dist(built.exe_path, file_name, dist_dir);
+  }
+  lil_c_driver::execute_binary(built.exe_path, file_name, prog_cwd, user_args, timeout_secs)
+}

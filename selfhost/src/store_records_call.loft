@@ -1136,49 +1136,78 @@ fn call_field_rewrites(r: Run, s: State, d: integer, args: vector<ir::Node>) {
     if h < 0 || len(s.field_captures) == 0 || !rewrites_fn_field(r.b, d, a#index, 0) {
       continue;
     }
-    host = stores_of(state_pts(s, h));
-    built: vector<integer> = [];
-    for fe in s.field_captures {
-      for k in stores_of(state_pts(s, fe.v)) {
-        if iset_has(host, k) && !iset_has(built, fe.v) {
-          built += [fe.v];
-        }
+    end_field_records(r, s, h, "the fn field rewrite in the call");
+  }
+}
+
+// The copy at `site` is released as its source is (`Run.copied_cascades`): a second source adds
+// what its cascade frees.
+fn note_copied_cascade(r: Run, site: integer, frees: CopiedCascade) {
+  for cc in r.copied_cascades {
+    if cc.site == site {
+      cc.known = cc.known && frees.known;
+      for off in frees.offs {
+        cc.offs = iset_add(cc.offs, off);
+      }
+      return;
+    }
+  }
+  r.copied_cascades += [CopiedCascade { site: site, known: frees.known, offs: [for o in frees.offs { o }] }];
+}
+
+// The closure records this frame built in a field of the struct `h` end by `how`, and so does every
+// store they took over (`@FR-L-CapOwn`).
+fn end_field_records(r: Run, s: State, h: integer, how: text) {
+  if len(s.field_captures) == 0 {
+    return;
+  }
+  host = stores_of(state_pts(s, h));
+  for pl in r.placed_in {
+    if pl.host == h {
+      host += stores_of(state_pts(s, pl.built));
+    }
+  }
+  built: vector<integer> = [];
+  for fe in s.field_captures {
+    for k in stores_of(state_pts(s, fe.v)) {
+      if iset_has(host, k) && !iset_has(built, fe.v) {
+        built += [fe.v];
       }
     }
-    count = len(r.b.data.definitions[r.d_nr]!.variables.variables);
-    for w in built {
-      s.stale_records = iset_add(s.stale_records, w);
-      end_slots(r, s, w, "its cascade");
-      // A store the record took over is the frame's no longer, so `end_slots` passed it by; the
-      // cascade in the callee ends it under every variable here that still names it.
-      for sk in stores_of(vpts_get(s.field_captures, w) ?? []) {
-        info = info_of(s, sk);
-        if !sinfo_has(info, ST_HANDED) || !iset_has(info.captured_by, w) {
-          continue;
-        }
-        next = clone_sinfo(info);
-        named: vector<integer> = [];
-        for v in 0..count {
-          for p in state_pts(s, v) {
-            if p.kind == PT_STORE && p.sk == sk && !iset_has(named, v) {
-              named += [v];
-            }
+  }
+  count = len(r.b.data.definitions[r.d_nr]!.variables.variables);
+  for w in built {
+    s.stale_records = iset_add(s.stale_records, w);
+    end_slots(r, s, w, "its cascade");
+    // A store the record took over is the frame's no longer, so `end_slots` passed it by; the
+    // cascade ends it under every variable here that still names it.
+    for sk in stores_of(vpts_get(s.field_captures, w) ?? []) {
+      info = info_of(s, sk);
+      if !sinfo_has(info, ST_HANDED) || !iset_has(info.captured_by, w) {
+        continue;
+      }
+      next = clone_sinfo(info);
+      named: vector<integer> = [];
+      for v in 0..count {
+        for p in state_pts(s, v) {
+          if p.kind == PT_STORE && p.sk == sk && !iset_has(named, v) {
+            named += [v];
           }
         }
-        next.ended = named;
-        next.status = (info.status & ~(ST_HANDED | ST_LIVE)) | ST_ENDED;
-        next.captured_by = iset_rem(info.captured_by, w);
-        site = skey_site(sk);
-        if site >= 0 && site < len(r.sites) {
-          sr = r.sites[site]!;
-          sr.ends = tset_add(sr.ends, "the fn field rewrite in the call({var_name(r, w)})");
-          r.sites[site] = sr;
-        }
-        s.stores = stores_put(s.stores, next);
       }
-      // The field holds the callee's record now: this one's captures are no longer held.
-      s.field_captures = vpts_rem(s.field_captures, w);
+      next.ended = named;
+      next.status = (info.status & ~(ST_HANDED | ST_LIVE)) | ST_ENDED;
+      next.captured_by = iset_rem(info.captured_by, w);
+      site = skey_site(sk);
+      if site >= 0 && site < len(r.sites) {
+        sr = r.sites[site]!;
+        sr.ends = tset_add(sr.ends, "{how}({var_name(r, w)})");
+        r.sites[site] = sr;
+      }
+      s.stores = stores_put(s.stores, next);
     }
+    // Ended above: a later cascade of the host does not reach them again.
+    s.field_captures = vpts_rem(s.field_captures, w);
   }
 }
 
@@ -1510,6 +1539,11 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     wv = first_var(args, 0);
     if wv != null && is_record_var(s, wv!) {
       end_slots(r, s, wv!, "its cascade");
+    } else if wv != null && !nm.contains("__closure_") && !env_on("LOFT_RECORDS_NO_HOST_CASCADE_END") {
+      // `@FR-L-CapOwn` (loft#2961) — the cascade of a struct runs the cascade of each closure
+      // record in its fn fields: what such a record took over ends here.  (The record a rewritten
+      // field displaces has a cascade of its own, `___oldrec_N`.)
+      end_field_records(r, s, wv!, "the cascade of its struct");
     }
   }
 
@@ -1577,6 +1611,11 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       for sk in stores_of(vals[0]!.pts) {
         s.dropped = iset_add(s.dropped, sk);
       }
+      built_in = tail_var(args[0]!);
+      into = if len(args) > 1 { holder_root(r, args[1]!) } else { null };
+      if built_in != null && into != null {
+        r.placed_in += [PlacedIn { host: into!, built: built_in! }];
+      }
     }
   }
   // The copy's stored references point where the source's did (`@FR-H-RefHome`'s copy route).
@@ -1606,7 +1645,19 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
         }
       }
       if has_merged {
+        frees = CopiedCascade { site: UMAX, known: true, offs: [] };
+        for rk in stores_of(state_pts(s, sv!)) {
+          of_src = cascade_frees(r, rk);
+          if of_src == null {
+            frees.known = false;
+          } else {
+            for off in of_src! {
+              frees.offs = iset_add(frees.offs, off);
+            }
+          }
+        }
         for dk in stores_of(state_pts(s, dv!)) {
+          note_copied_cascade(r, skey_site(dk), frees);
           // The stores a call's answer held stay with the destination's store beside the
           // copy's: a vector's store holds what each element copied into it brought.
           nsv = [for x in merged_svs { x }];
@@ -1712,6 +1763,22 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     }
     if wv != null && is_closure_record(r, wv!) && !iset_has(r.leaving, wv!) {
       hold_slot(r, s, wv!, off, v2, first_var(args, 2));
+    } else if wv != null && is_closure_record(r, wv!) && !env_on("LOFT_RECORDS_NO_HOSTED_CAPTURE_HOLD") && capture_holds_host(s, wv!, v2) {
+      // `@FR-L-CapOwn` — a capture into a fn field's record whose host the captured store holds,
+      // itself or through the records built in it: the record's cascade runs only at its host's
+      // release, which waits on the capture's, so it takes nothing over: the slot holds the
+      // store, and the frame still releases it.
+      empty_hc: vector<Pt> = [];
+      eh = vpts_get(s.field_captures, wv!) ?? empty_hc;
+      s.field_captures = vpts_put(s.field_captures, wv!, pts_union(eh, v2.pts));
+      for sk in stores_of(v2.pts) {
+        got = info_get(s.stores, sk);
+        if got != null {
+          ni = got!;
+          ni.captured_by = iset_add(ni.captured_by, wv!);
+          s.stores = stores_put(s.stores, ni);
+        }
+      }
     } else if wv != null && is_closure_record(r, wv!) {
       empty_fc: vector<Pt> = [];
       ex = vpts_get(s.field_captures, wv!) ?? empty_fc;

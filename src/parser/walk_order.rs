@@ -26,6 +26,10 @@ use super::Parser;
 use crate::lexer::Position;
 use std::collections::{HashMap, HashSet};
 
+/// A function in the walk's graph: its file's source, where its item starts (the file by its
+/// canonical path, line, column) and the names its body mentions.
+type Node = (u16, (String, u32, u32), Vec<String>);
+
 /// The walk state of the body sweep in mention order.
 #[derive(Default)]
 pub(crate) struct Walk {
@@ -40,10 +44,13 @@ pub(crate) struct Walk {
     members: Vec<Vec<u32>>,
     /// The groups each group reaches, by where their first member starts.
     succ: Vec<Vec<usize>>,
-    /// Where each function starts: its file's canonical path, line and column.
-    start: HashMap<u32, (String, u32, u32)>,
+    /// Where each function starts: its file's rank among the canonical paths, line and column.
+    start: HashMap<u32, (u32, u32, u32)>,
     /// The bodies this sweep has read.
     read: HashSet<u32>,
+    /// @PLN249 B18 — the placed functions in the graph (a lone job's partners): read in every
+    /// walk, as their bodies are no part of this build.
+    placed: HashSet<u32>,
     /// Where the sweep goes back to after a body it read ahead, whether the `pub` of the
     /// item there was already read (`Parser::pub_taken`: a file's first definition), the line
     /// last marked, and the file's source.
@@ -182,8 +189,30 @@ impl Parser {
         self.walk_boundary();
     }
 
+    /// @PLN249 B18 — is `e` a placed function the whole program's body sweep reads after the
+    /// body being read?  A member of that body's own group starting below it is (a group is
+    /// read in source order); every other function it reaches is read before it.  Its caller
+    /// then sees its signature as the header sweep declared it (`Data::declared_attrs`).
+    pub(super) fn walks_later(&self, e: u32) -> bool {
+        self.sweeping_bodies() && self.read_later(e)
+    }
+
+    /// [`Self::walks_later`] on either walk of the bodies: the body sweep or a final walk.
+    /// Such a function's row is late (`Parser::row_of`), as the whole program's is.
+    pub(super) fn read_later(&self, e: u32) -> bool {
+        let d = self.context;
+        (self.sweeping_bodies() || (!self.first_pass && Self::walks_final_in_mention_order()))
+            && self.walk.placed.contains(&e)
+            && self
+                .walk
+                .group
+                .get(&e)
+                .is_some_and(|g| self.walk.group.get(&d) == Some(g))
+            && self.walk.start.get(&e) > self.walk.start.get(&d)
+    }
+
     pub(super) fn walk_restart(&mut self) {
-        self.walk.read.clear();
+        self.walk.read.clone_from(&self.walk.placed);
         self.walk.back = None;
     }
 
@@ -249,16 +278,74 @@ impl Parser {
             .insert(d, (self.data.source, start, (end.line, end.pos)));
     }
 
+    /// The functions the walk orders: each with its file, where its item starts and the names
+    /// its body mentions.  Records each walked function's marks for its header.
+    fn walk_nodes(&mut self) -> HashMap<u32, Node> {
+        // Each function the sweep walks: its file, where its item starts, what its body names.
+        // Its file by the path the file system knows it by — not its source number, which
+        // follows the order the program reached the files, nor the path a `use` spelled,
+        // relative in one build and absolute in another — then line and column.
+        let mut node_of: HashMap<u32, Node> = HashMap::new();
+        // A file is canonicalised once, however many items it holds.
+        let mut canon: HashMap<&str, String> = HashMap::new();
+        for (d, (source, at, _)) in &self.walk.items {
+            let names: Vec<String> = self
+                .mentions
+                .get(d)
+                .map(|m| m.iter().cloned().collect())
+                .unwrap_or_default();
+            self.data
+                .walk_marks
+                .insert(*d, (at.line, at.pos, names.clone()));
+            let file = canon
+                .entry(at.file.as_str())
+                .or_insert_with(|| crate::file_access::plain_canonical_str(at.file.as_str()))
+                .clone();
+            node_of.insert(*d, (*source, (file, at.line, at.pos), names));
+        }
+        // @PLN249 B18 — a job that builds one member of a `use` cycle alone places the files
+        // that reach back to it.  The whole program walks their functions, whose mentions may
+        // join two of the member's bodies in one group: each enters the graph from its header
+        // (`Header::mentions`), read already, so it orders the walk and is never walked.
+        #[cfg(feature = "mmap")]
+        if !self.data.lone_sources.is_empty() {
+            for p in &self.placed_headers {
+                let Some(&first) = p.defs.first() else {
+                    continue;
+                };
+                let source = self.data.def(first).source;
+                let reached = self.data.reached_from(source);
+                if !self.data.lone_sources.iter().any(|l| reached.contains(l)) {
+                    continue;
+                }
+                let Some(file) = self.data.source_file(source) else {
+                    continue;
+                };
+                let file = crate::file_access::plain_canonical_str(file);
+                for (i, line, pos, names) in &p.header.mentions {
+                    let Some(&d) = p.defs.get(*i as usize) else {
+                        continue;
+                    };
+                    node_of.insert(d, (source, (file.clone(), *line, *pos), names.clone()));
+                    self.walk.placed.insert(d);
+                    self.walk.read.insert(d);
+                }
+            }
+        }
+        node_of
+    }
+
     /// Between the sweeps: each indexed function's place in the walk, from the mention sets.
     pub(super) fn walk_rank(&mut self) {
         if !Self::walks_in_mention_order() {
             return;
         }
         self.walk.uses = self.data.use_name_pairs();
-        let mut nodes: Vec<u32> = self.walk.items.keys().copied().collect();
+        let node_of = self.walk_nodes();
+        let mut nodes: Vec<u32> = node_of.keys().copied().collect();
         nodes.sort_by_key(|d| {
-            let (source, at, _) = self.walk.items[d];
-            (source, at.line, at.pos, *d)
+            let (source, (_, line, pos), _) = &node_of[d];
+            (*source, *line, *pos, *d)
         });
         let names: Vec<String> = nodes
             .iter()
@@ -268,28 +355,27 @@ impl Parser {
         for (i, name) in names.iter().enumerate() {
             by_short.entry(short(name)).or_default().push(i);
         }
-        let empty = std::collections::BTreeSet::new();
         // A body calls a function of its own file or of a library its file reaches
         // (`@FR-F-Reach`): a name reaches no function of a file that only uses this one.  So a
         // group is the same in every build its files are in, whatever other files use them —
         // a file built alone has the groups of the whole program (@PLN249's gate).
         let mut reach: HashMap<u16, HashSet<u16>> = HashMap::new();
         for d in &nodes {
-            let source = self.walk.items[d].0;
+            let source = node_of[d].0;
             reach.entry(source).or_insert_with(|| {
                 let mut r = self.data.reached_from(source);
                 r.insert(source);
                 r
             });
         }
-        let source_of: Vec<u16> = nodes.iter().map(|d| self.walk.items[d].0).collect();
+        let source_of: Vec<u16> = nodes.iter().map(|d| node_of[d].0).collect();
         let edges: Vec<Vec<usize>> = nodes
             .iter()
             .enumerate()
             .map(|(i, d)| {
                 let reaches = &reach[&source_of[i]];
                 let mut out: Vec<usize> = Vec::new();
-                for m in self.mentions.get(d).unwrap_or(&empty) {
+                for m in &node_of[d].2 {
                     out.extend(by_short.get(m.as_str()).into_iter().flatten());
                     for form in forms(m) {
                         out.extend(
@@ -307,16 +393,22 @@ impl Parser {
             })
             .collect();
         let comp = groups(&edges);
-        // Where each item starts: its file by the path the file system knows it by — not its
-        // source number, which follows the order the program reached the files, nor the path a
-        // `use` spelled, relative in one build and absolute in another — then line and column.
-        let mut starts: HashMap<u32, (String, u32, u32)> = HashMap::new();
-        for d in &nodes {
-            let at = &self.walk.items[d].1;
-            let file = crate::file_access::plain_canonical_str(at.file.as_str());
-            starts.insert(*d, (file, at.line, at.pos));
-        }
-        let start = |d: u32| starts[&d].clone();
+        // Where each item starts: its file stands in the key as its rank among the files, which
+        // orders as its path does, so the key is three integers, read without a clone.
+        let mut paths: Vec<&str> = nodes.iter().map(|d| node_of[d].1.0.as_str()).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        let starts: HashMap<u32, (u32, u32, u32)> = nodes
+            .iter()
+            .map(|d| {
+                let (file, line, pos) = &node_of[d].1;
+                let r = paths
+                    .binary_search(&file.as_str())
+                    .expect("a canonical path is ranked");
+                (*d, (u32::try_from(r).unwrap_or(u32::MAX), *line, *pos))
+            })
+            .collect();
+        let start = |d: u32| starts[&d];
         let mut index: HashMap<usize, usize> = HashMap::new();
         let mut members: Vec<Vec<u32>> = Vec::new();
         for (i, d) in nodes.iter().enumerate() {

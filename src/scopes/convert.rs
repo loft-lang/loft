@@ -681,6 +681,9 @@ impl Scopes<'_> {
             self.var_mapping.remove(&v);
         }
         let frees = self.free_vars(is_return, &expr, function, data, &bl.result, self.scope);
+        if !is_return {
+            ls.extend(self.let_go_at_pass_end(&frees, data));
+        }
         for v in frees {
             ls.push(v);
         }

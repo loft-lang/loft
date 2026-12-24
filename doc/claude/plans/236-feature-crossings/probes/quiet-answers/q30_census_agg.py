@@ -10,9 +10,12 @@ from its path; a run that reaches the second pass always reports the standard li
 sites, so a file with no lines at all never got there and is no measurement.
 """
 import glob,re,collections,os
+import argparse
+
+argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
 sites={}
 for p in glob.glob('out/*.txt'):
-    for l in open(p,encoding='utf-8',errors='replace'):
+    for l in open(p, encoding='utf-8', errors='replace'):
         m=re.match(r'Q30SITE (\w+) (\S+):(\d+) (\S+) L=(\w+) R=(\w+) lt=(.*) rt=(.*)$',l.strip())
         if not m: continue
         kind,f,line,op,lo,ro,lt,rt=m.groups()
@@ -33,7 +36,7 @@ tot=collections.Counter(); opt=collections.Counter(); shape=collections.defaultd
 src={}
 def text(f,n):
     if f not in src:
-        try: src[f]=open(f,encoding='utf-8',errors='replace').read().split('\n')
+        try: src[f]=open(f, encoding='utf-8', errors='replace').read().split('\n')
         except: src[f]=[]
     s=src[f]; return s[n-1] if 0<n<=len(s) else ''
 ex=collections.defaultdict(list)

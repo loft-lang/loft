@@ -1809,6 +1809,14 @@ pub fn c_system_link_libs() -> &'static [&'static str] {
     }
 }
 
+/// `@C158` — the C math library a `[c] shim`'s link names itself: the runtime headers it compiles
+/// call `floor` and `trunc`, and a `dlopen` resolves them only from the library's own
+/// dependencies.  `-lm` on unix; elsewhere the C runtime carries the math functions.
+#[must_use]
+pub fn c_shim_math_libs() -> &'static [&'static str] {
+    if cfg!(unix) { &["-lm"] } else { &[] }
+}
+
 /// Does the C runtime have sockets here (`src/c/loft_sock.h`: BSD sockets, or Winsock on
 /// Windows, @PLN203 C8) — what the `net` component and a unit that fetches over a URL need?
 #[must_use]

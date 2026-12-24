@@ -83,6 +83,7 @@
 <li class="toc-indent"><a href="#stdlib-stack-traces">Stack traces</a></li>
 <li class="toc-indent"><a href="#stdlib-coroutines">Coroutines</a></li>
 <li class="toc-indent"><a href="#stdlib-cursors">Cursors</a></li>
+<li class="toc-indent"><a href="#stdlib-lazy-map-and-filter">Lazy map and filter</a></li>
 <li class="toc-indent"><a href="#stdlib-json">JSON</a></li>
 <li class="toc-indent"><a href="#stdlib-json-reading-values">JSON: reading values</a></li>
 <li class="toc-indent"><a href="#stdlib-json-building-values">JSON: building values</a></li>
@@ -2512,7 +2513,7 @@ User.parse(json_parse(text))   -&gt;  Addr.zip: expected JNumber, got JString
 <h2 id="bounded-generics-with-interfaces">Bounded generics with interfaces</h2>
 <p>By default, you can only assign and return T — no arithmetic, and no comparison either: <code>a == b</code> on an unbounded T is refused. To use an operator on T, add an interface bound.</p>
 <p>Each bound guarantees EXACTLY the operations in this table, and no more — a <code>+</code> under <code>Numeric</code> is refused as surely as one under no bound at all. Each names the FEWEST methods it needs, because the operators are derived: <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code> all read <code>compare</code>, and <code>!=</code> comes from <code>==</code>.</p>
-<pre><code>Ordered    — declares `compare`; gives you `&lt;=&gt;`, `&lt;`, `&lt;=`, `&gt;`, `&gt;=`
+<pre><code>Ordered    — declares `compare`; gives you `&lt;=&gt;`, `&lt;`, `&lt;=`, `&gt;`, `&gt;=`, and `==`, `!=`
 Equatable  — declares nothing; every type has `==` and `!=`
 Addable      — `+` only.  NOT `-`
 Numeric      — `*` and the UNARY `-a`.  NOT `+`, NOT `/`
@@ -2688,7 +2689,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">show</span>(tiles) == <span class="st">"tiles:2"</span> &amp;&amp; <span class="fn-call">show</span>(heights) == <span class="st">"[3][5]"</span>, <span class="st">"{show(heights)}"</span>);
 }</code></pre>
 <h2 id="disallowed-operations">Disallowed operations</h2>
-<p>The compiler rejects operations the bound does not cover, and it says which: <code>x + y</code> on unbounded T   — "generic type T: operator <code>+</code> requires a concrete type" <code>x.field</code> on T           — "generic type T: field access requires a concrete type" The same wording covers an operator OUTSIDE a bound: <code>x + y</code> under <code>Numeric</code> and <code>x - y</code> under <code>Addable</code> are refused in exactly those words.</p>
+<p>The compiler rejects operations the bound does not cover, and it says which: <code>x + y</code> on unbounded T   — "generic type T: operator <code>+</code> needs the bound <code>Addable</code>; add it to the bounds of T" <code>x.field</code> on T           — "generic type T: field access requires a concrete type" The same wording covers an operator OUTSIDE a bound: <code>x + y</code> under <code>Numeric</code> and <code>x - y</code> under <code>Addable</code> are refused in exactly those words.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {
   <span class="fn-call">test_identity</span>();
   <span class="fn-call">test_pick_second</span>();
@@ -4288,12 +4289,13 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <h2 id="stdlib-interfaces">Interfaces</h2>
 <div class="item">
-<pre><code><span class="kw">pub</span> interface <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span> {
+<pre><code><span class="kw">pub</span> interface <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span>: <span class="en"><a href="stdlib-interfaces.html">Equatable</a></span> {
   <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">compare</span>(self: <span class="en">Self</span>, other: <span class="en">Self</span>) -&gt; <span class="en"><a href="stdlib-types.html">Ordering</a></span>
 }</code></pre>
 <p>Standard interfaces for bounded generic functions. A type satisfies an interface by defining the <code>operator</code> method or the method it names — a built-in type by the stdlib's own, a program's type by its own (<code>formal/operators.md</code>). Types that support the <code>&lt;</code> comparison operator. Satisfied by integer, single, float, text, and any type defining <code>operator compare</code>.</p>
 <p><code>boolean</code> is NOT among them, deliberately: it satisfies Equatable below and has no ordering, so <code>false &lt; true</code> is a refusal rather than a convention the language picks for you.  A program that wants it says so — <code>(a as integer) &lt; (b as integer)</code>.  The same line bounds how null is ordered: that applies to the ordered types only, and a boolean null still compares with <code>==</code> like every other scalar.</p>
 <p>ONE method is all a type has to define: inside a generic bounded by this, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code> all read it, each evaluating its operands exactly once.</p>
+<p><code>==</code> and <code>!=</code> come with it, as with every type: they compare content, never the order.  Two values an order ranks alike (<code>(a &lt;=&gt; b) == Equal</code>) can still differ under <code>==</code>.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> interface <span class="en"><a href="stdlib-interfaces.html">Equatable</a></span> {
@@ -5534,6 +5536,15 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p><code></code><code>loft fn firsts&lt;C: Steps&gt;(c: C) -&gt; iterator&lt;C.Item&gt; { for x in c { yield x; } } </code><code></code></p>
 <p>**Any source a <code>for</code> walks becomes a cursor with <code>as iterator&lt;T&gt;</code>** — a vector, a slice, a range, a plain enum, a text (<code>iterator&lt;character&gt;</code>), a <code>sorted</code>, <code>index</code>, <code>hash</code>, <code>spatial</code> or <code>trie</code> — and gives the same items in the same order.  A cursor is one place every holder shares: <code>next(it)</code> takes one item, <code>peek(it)</code> answers the next item and leaves it there, and a <code>for x in it</code> goes on from where <code>next</code> left it.  What else a cursor answers is written in its type: <code>iterator&lt;T[#index]&gt;</code> (<code>it#index</code>, the position of the item last taken), <code>[#count]</code> (<code>it#count</code>, items taken so far), <code>[#remove]</code> (<code>it#remove</code> removes the item last taken from the collection), <code>[#last]</code> (<code>it#last</code> in a loop over it), and a parameter <code>c: iterator&lt;T[#break]&gt;</code> may end its caller's loop over <code>c</code> with <code>c#break</code>.</p>
 <p><code></code><code>loft v = [10, 20, 30]; it = v as iterator&lt;integer[#index]&gt;; first = next(it);        // 10, it#index is 0 ahead = peek(it);        // 20, still in the cursor for x in it { … }        // 20, then 30 </code><code></code></p>
+</div>
+<h2 id="stdlib-lazy-map-and-filter">Lazy map and filter</h2>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> map&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">U</span>) -&gt; iterator&lt;<span class="en">U</span>&gt;</code></pre>
+<p>What <code>f</code> answers for each item of a cursor, one per step: <code>map(g, f)</code> or <code>g.map(f)</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> filter&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items of a cursor <code>f</code> answers true for, one per step: <code>filter(g, f)</code> or <code>g.filter(f)</code>.</p>
 </div>
 <h2 id="stdlib-json">JSON</h2>
 <div class="item">

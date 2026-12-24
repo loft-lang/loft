@@ -4388,6 +4388,77 @@ fn a_vector_a_native_fills_is_no_shared_constant() -> std::io::Result<()> {
     Ok(())
 }
 
+/// `@C158` — loft's fixed shim flags link the C math library: a shim that calls it names
+/// `libm` among its own dependencies, so a `dlopen` resolves `floor` whatever the host links (a
+/// program whose code needs no math links without it).  The program answers `floor(-7 / 2)`, -4;
+/// where `readelf` reads the shipped library, its NEEDED list must hold `libm`.
+/// @falsified-at f9d312ba49 (the shim linked without `-lm`: no `libm` in its NEEDED list).
+#[test]
+fn a_shim_that_calls_the_math_library_names_it() -> std::io::Result<()> {
+    let _guard = native_suite_lock()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let lib_dir = std::env::current_dir()?.join("tests/lib");
+    let library_prefix = format!("{}c_scalar_pkg_shim_", std::env::consts::DLL_PREFIX);
+    let dir = std::env::temp_dir().join(format!("loft_shim_libm_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir)?;
+    let program = dir.join("p.loft");
+    fa::write(
+        &program,
+        "#link dynamic\nuse c_scalar_pkg;\nfn main() { println(\"{c_scalar_pkg::native_floor_half(-7)}\"); }\n",
+    )?;
+    let dist = dir.join("dist");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .args(["--native", "--lib"])
+        .arg(&lib_dir)
+        .arg("--out")
+        .arg(&dist)
+        .arg(&program)
+        .env("LOFT_TIMEOUT", "600")
+        .output()?;
+    assert!(
+        out.status.success(),
+        "--out failed:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = loft::platform::process::harness_command(
+        dist.join(format!("p{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .current_dir(&dist)
+    .output()?;
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "-4",
+        "floor(-7 / 2) through the shim:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let shim = fa::read_dir(&dist)?
+        .into_iter()
+        .find(|e| {
+            e.os_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(&library_prefix))
+        })
+        .expect("the dynamic link ships the package's library");
+    match loft::platform::process::harness_command("readelf")
+        .arg("-d")
+        .arg(shim.os_spelling())
+        .output()
+    {
+        Ok(dynamic) if dynamic.status.success() => {
+            let table = String::from_utf8_lossy(&dynamic.stdout);
+            assert!(
+                table.contains("libm"),
+                "the shim calls `floor` and does not name `libm`:\n{table}"
+            );
+        }
+        _ => eprintln!("skipped the NEEDED check: readelf cannot read the shipped library here"),
+    }
+    let _ = fa::remove_dir_all(&dir);
+    Ok(())
+}
+
 /// A program that says `#link static` ships as ONE file: its package's native C is linked
 /// into the binary, which runs alone in an empty directory.  The control is the same program
 /// under `#link dynamic`, whose `--out` writes the package's library beside the binary and

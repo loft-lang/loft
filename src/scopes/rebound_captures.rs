@@ -119,7 +119,14 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
     // loft#2459 — except over a local assigned OUTSIDE the loop, whose backings live for the
     // whole frame: a rebind in the pass re-mints or resets one of them while the pass's record
     // still reads it, so the record's store is detached first and released by identity later.
-    let confined_types = super::closure_keep::pass_confined_records(data, vars, code);
+    // loft#2961 — a record in a struct that stays in the frame ends with the struct and borrows as
+    // well: its slot lies in the struct's store, which may be gone where the let-go point asks.
+    let mut confined_types = super::closure_keep::pass_confined_records(data, vars, code);
+    if crate::keys::frame_host_borrows() {
+        confined_types.extend(super::capture_adoption::handed_host_records(
+            data, vars, code,
+        ));
+    }
     let frame_locals = assigned_outside_loops(code);
     let mut confined: Vec<Slot> = Vec::new();
     for (c, ss) in &mut slots {

@@ -1,10 +1,10 @@
 diff --git a/src/parser/walk_position.rs b/src/parser/walk_position.rs
-index 7deebb4f1c..fa645ff1c0 100644
+index 7b6bc0e3ad..95544de0ec 100644
 --- a/src/parser/walk_position.rs
 +++ b/src/parser/walk_position.rs
-@@ -370,6 +370,9 @@ impl Parser {
-     /// absent is shown apart at every call that can reach the function.  The decline census
-     /// lists them under `R-WalkPlain/apart-at-calls`.
+@@ -673,6 +673,9 @@
+         reason = "one walk over every call site, its cases sharing the pair table"
+     )]
      fn param_pairs_shared_at_calls(&self) -> HashMap<(u32, u16, u16), &'static str> {
 +        if !self.data.definitions.is_empty() {
 +            return HashMap::default();

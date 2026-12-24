@@ -35,6 +35,7 @@ use scope_capture_builds;
 use scope_closure_keep;
 use scope_capture_adoption;
 use scope_handles;
+use scope_store_flow;
 
 // The definitions the pass keys on, looked up once per image.
 pub struct Ops {
@@ -278,9 +279,6 @@ pub struct Scopes {
   pub fnref_depth: integer,
   pub keep_build_target: integer,
   pub pending_fkeep: integer,
-  // A view local handed to a `&` heap parameter, to the snapshot of the store it views: the
-  // local releases at scope exit only a store distinct from it (`@FR-B-Ref-Write`).
-  pub view_rebind: vector<integer>,
   // loft#1128 — the return buffer's runtime ownership witness (`rbuf_buf`, `rbuf_flag`): the
   // static answer is intersect-merged at every join (`@FR-O-Complete`), the flag holds it per
   // run.  And the entry witness of a promoted buffer (`entry_buf`, `entry_w`), which guards
@@ -325,6 +323,18 @@ pub struct Scopes {
   // The locals something in this function writes through (`scope_call_writes::frame_written_through`):
   // the view elision's test that the frame writes no record it was handed.
   pub written_through: vector<integer> = [],
+  // Which locals can hold the same store (`scope_store_flow::sources`), read at a record return.
+  pub store_flow: vector<integer>,
+  // The binds that flow and their positions, and each return's (`scope_store_flow::at_return`).
+  pub flow_edges: vector<integer>,
+  pub flow_ats: vector<integer>,
+  pub flow_rets: vector<integer>,
+  pub flow_ret_values: vector<ir::Node>,
+  pub flow_count: integer,
+  // The flow at the `return` being scanned, empty where it is not known.
+  pub flow_here: vector<integer>,
+  // The `return`s the scan has met, in its walk order.
+  pub returns_seen: integer,
   pub callref_join_bases: vector<VarList>,
   pub snapshot_witness: vector<integer>,
   // loft#849, @PLN139 — the variables that no longer own what they hold, so their scope end
@@ -1399,6 +1409,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       if len(ls) == 0 {
         return ir::NdBreak { n: lv };
       }
+      ls = scope_closure_keep::let_go_at_pass_end(s, ls) + ls;
       ls += [ir::NdBreak { n: lv }];
       ir::NdInsert { items: ls }
     },
@@ -1407,13 +1418,20 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       if len(ls) == 0 {
         return ir::NdContinue { n: lv };
       }
+      ls = scope_closure_keep::let_go_at_pass_end(s, ls) + ls;
       ls += [ir::NdContinue { n: lv }];
       ir::NdInsert { items: ls }
     },
     NdReturn { inner } => {
+      here = scope_store_flow::at_return(s.flow_edges, s.flow_ats, s.flow_rets, s.flow_ret_values, s.flow_count, s.returns_seen, inner);
+      s.returns_seen += 1;
       expr = scan(s, b, inner, f);
       ret = b.data.definitions[s.d_nr]!.returned[0] ?? ir::TyVoid;
-      ir::NdInsert { items: scope_free_vars::free_vars(s, b, true, expr, f, ret, 1) }
+      outer = s.flow_here;
+      s.flow_here = here;
+      ls = scope_free_vars::free_vars(s, b, true, expr, f, ret, 1);
+      s.flow_here = outer;
+      ir::NdInsert { items: ls }
     },
     NdBlock { block } => scan_block(s, b, block[0], f),
     NdCall { def_nr, args } => {
@@ -1940,20 +1958,25 @@ fn has_continue(n: ir::Node) -> boolean {
 // `OpDistinctStore(v, b)` guards on that same local (a call that may answer in one of several
 // buffers, `@FR-H-FreeTwice`).  `LOFT_NO_GUARDED_RELEASE_VAR=1` reads only the plain call.
 pub fn scope_free_op_var(s: Scopes, n: ir::Node) -> integer {
+  freed_var(s.ops, n)
+}
+
+// The same, asked with the operators alone.
+pub fn freed_var(o: Ops, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdIf { cond, t, f } => {
       if scope_fn::unspan(f) is NdNull && env_variable("LOFT_NO_GUARDED_RELEASE_VAR") == null {
         gv = match scope_fn::unspan(cond) {
-          NdCall { def_nr: gd, args: ga } => if gd == s.ops.distinct_store { match scope_fn::unspan(ga[0] ?? ir::NdNull) { NdVar { n: gw } => gw, _ => -1 } } else { -1 },
+          NdCall { def_nr: gd, args: ga } => if gd == o.distinct_store { match scope_fn::unspan(ga[0] ?? ir::NdNull) { NdVar { n: gw } => gw, _ => -1 } } else { -1 },
           _ => -1
         };
-        if gv >= 0 && scope_free_op_var(s, t) == gv {
+        if gv >= 0 && freed_var(o, t) == gv {
           return gv;
         }
       }
     },
     NdCall { def_nr, args } => {
-      if is_free(s, def_nr) {
+      if is_free_op(o, def_nr) {
         match scope_fn::unspan(args[0] ?? ir::NdNull) {
           NdVar { n: v } => { return v; },
           _ => {}
@@ -1967,7 +1990,11 @@ pub fn scope_free_op_var(s: Scopes, n: ir::Node) -> integer {
 
 // `op_sets().frees`
 pub fn is_free(s: Scopes, d: integer) -> boolean {
-  d >= 0 && (d == s.ops.free_ref || d == s.ops.free_ref_tag || d == s.ops.free_text || d == s.ops.free_if_distinct)
+  is_free_op(s.ops, d)
+}
+
+pub fn is_free_op(o: Ops, d: integer) -> boolean {
+  d >= 0 && (d == o.free_ref || d == o.free_ref_tag || d == o.free_text || d == o.free_if_distinct)
 }
 
 // The variables a block's result may point into, following getter chains and a `??` result's

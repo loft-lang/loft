@@ -684,3 +684,81 @@ Decided 2026-12-09 (owner, @PLN236 P5-F1, "C25: B") — [record](plans/236-featu
 **Guard:** `loft-suite/rules/operators/Op-Home/a-number-on-the-left-is-written-by-the-type-on-the-right.loft`,
 `…/a-number-on-the-left-of-another-packages-type-is-refused.loft`.
 
+## C213 — A loop has no `else` arm; a search that can miss is a function answering `T?`
+
+**Decision.** A `for` and a `while` take no `else` arm.  `else` after a loop is refused, by the
+rule for a statement that writes no place (`formal/heap.md` `(H-Write-Else)`, @C130).  What the
+arm is used for is written with what loft has:
+
+- a search that can miss is a function answering `T?`, read through `??` where it is called;
+- a test for "nothing matched" is a function whose last value is the answer;
+- a retry that gives up is a flag the loop sets.
+
+**Why.** The arm would add a rule to learn and nothing a program cannot already say, and a
+reader could not tell what it does from the text:
+
+- The word is read two ways: Python runs the arm when no `break` happened, the Jinja and Twig
+  template languages when there was no item.  Neither follows from `else`.
+- `else` after a statement means "the write did not take" (@C130).  A loop's arm would give
+  that position a second meaning.
+- loft's own breaks would each need a rule: whether `x#break` out of an inner loop skips that
+  loop's arm, and whether a `c#break` in a function the loop calls counts as a break.
+- A missed search answered by a function is a value the caller can pass on; an `else` arm is
+  not.
+- The shape is rare: 23 of the 15,418 loops in this repository's loft sources set a flag,
+  break, and test `if !flag`.
+
+**Revisit when.** Consumers' code shows flag loops that a function answering `T?` cannot
+replace, with `any(v, test)` and `all(v, test)` in the standard library and a first-match
+routine over any cursor in the `iter` library.  Decided 2026-12-23 (owner, on the measurements in the record) —
+[record](DESIGN_DECISIONS-history.md#c213--a-loop-has-no-else-arm-a-search-that-can-miss-is-a-function-answering-t).
+**Holds at:** `@C213` — `src/parser/store_else.rs` (the refusal); guard
+`c213_a_loop_takes_no_else_arm` in `tests/parse_errors.rs`.
+**Catalogue:** `formal/heap.md` `(H-Write-Else)` · [bars/PYTHON_BAR.md](bars/PYTHON_BAR.md) E1.
+
+## C212 — `map` and `filter` give back the kind they were given
+
+**Decision.** One name each, and the receiver decides what it answers:
+
+- over a vector or a keyed collection, `map` and `filter` answer a fresh vector at once;
+- over a cursor (`iterator<T>`: a generator, `x as iterator<T>`), they answer a cursor: `f`
+  runs for an item when a step takes it, and never for an item no step reaches;
+- a vector slice (`v[1..3]`) is a vector here.
+
+A programmer predicts a call with one sentence: *a vector in, a vector out; a cursor in, a
+cursor out*.  The receiver's kind is in its declaration, so nothing is inferred from how the
+result is used.
+
+**Why.** A second pair of names (`lazy_map`, `lazy_filter`) makes the programmer pick an
+implementation, and the wrong pick is silent: the eager form over an endless cursor never
+returns, the lazy form over a vector gives a value that cannot be indexed.  Picking by the
+CONSUMER (a `break` after the call, a `len` of the result) is refused: the same call would
+change meaning when a line below it changes.  The receiver's kind is already what `for`,
+`len` and indexing go by.
+
+**What it costs.** A program that mapped or filtered a cursor and then used the answer as a
+vector changes: `len` and an index are refused at compile time, and a format prints
+`iterator` where it printed the items.  A program's own `map` or `filter` on `iterator<T>` is
+refused, as any redefinition of a standard-library method is.
+
+**Open — to build.** One evaluation, whatever the chain is over.  `map(filter(v, p), f)`
+over a vector is to run item by item, as it does over a cursor (`p` of the first item, `f` of
+it, then the second), to stop where its loop stops, and to build its vector where the result
+is stored: a bind, an argument, a field.  A `for` over the chain builds nothing.  Today the
+chain over a vector runs stage by stage — every `p`, then every `f`, also when the loop
+leaves at its first item — so the same text makes its calls in two orders by the receiver's
+kind.  The types above stay.  A stage a program stores (`s = filter(v, p);`) completes there,
+which the statement shows.  The change alters the output of a program whose two functions
+both have a visible effect: it is recorded as `freeze:broken` when it lands.  It waits on
+`@FR-R-GenInline` reaching text and record items and a vector that is a field or a call's
+result; before that the chain over those would run several times slower.
+
+**Revisit when.** A consumer's code needs the whole vector of a cursor often enough that
+`[for x in cur.map(f) { x }]` is a burden.  Decided 2026-12-23 (owner) —
+[record](DESIGN_DECISIONS-history.md#c212--map-and-filter-give-back-the-kind-they-were-given).
+**Holds at:** `@C212` — `src/parser/control.rs` (`dispatch_call`: a cursor receiver leaves the
+vector lowering), `default/05_coroutine.loft` (the two generators); guards
+`c212_filter_over_a_cursor_runs_its_test_per_item_taken`, `c212_map_over_a_cursor_is_a_cursor`
+and `c212_a_vector_keeps_its_vector` in `tests/coroutine_matrix.rs`.
+**Catalogue:** `formal/iteration.md` `(I-Map)`, `(I-Filter)` · [STDLIB.md](STDLIB.md).
+

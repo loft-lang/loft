@@ -4,7 +4,7 @@
 """Is a library's unit, built alone, the unit the whole build cuts for it?  (@PLN249 B10a)
 
     unit_alone.py LOFT PROGRAM WORK [--lib DIR]... [--only LABEL]... [--show N] [-j N]
-                  [--differing]
+                  [--differing] [--lone]
 
 Builds PROGRAM whole as a per-file build (`LOFT_C_UNITS=1 LOFT_WRITE_HEADERS`), which writes
 every file's header and the split C.  Then, for each library the headers name, a root that
@@ -12,7 +12,10 @@ only uses it (`use <label>;` and an empty `main`) is built with that library's h
 back, so the library is parsed and everything it uses is placed.  Files that use each other
 are built together, as the per-file build's driver builds them (`run_job`: one job, a root
 that uses every member, every member's header held back), and each member's unit is held
-against its cut.  Prints, per library, the
+against its cut.  `--lone` builds each member of such a group by itself instead, as the driver
+builds a group's one edited member (`LOFT_LONE_MEMBER=1`, @PLN249 B18): only its header held
+back, its partners placed; a member the headers' `@calls` put in a cycle of calls with another
+file is reported as built with its group, not built.  Prints, per library, the
 length of its unit in both builds and how many lines differ; `--show N` prints the first N.
 A file refused when built alone is reported and counted as a difference.  Exit 1 when any
 unit differs.
@@ -44,6 +47,59 @@ def units(path):
             if part:
                 head, _, body = part.partition("*/\n")
                 out[head.strip()] = body.splitlines()
+    return out
+
+
+def call_cycle_headers(hdr):
+    """The headers whose file has a function in a cycle of calls with another file's, by the
+    `@calls <i> <own> <callee>...` lines (`per_file_build::in_call_cycles`)."""
+    own_file, calls = {}, {}
+    for name in os.listdir(hdr):
+        if name.endswith(".hdr.keys"):
+            with open(os.path.join(hdr, name), encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("@calls "):
+                        words = line.split()
+                        own_file[words[2]] = name[: -len(".keys")]
+                        calls[words[2]] = words[3:]
+    index, low, on, stack, out, counter = {}, {}, set(), [], set(), [0]
+    for root in calls:
+        if root in index:
+            continue
+        work = [(root, iter(calls[root]))]
+        index[root] = low[root] = counter[0]
+        counter[0] += 1
+        stack.append(root)
+        on.add(root)
+        while work:
+            v, it = work[-1]
+            for w in it:
+                if w not in calls:
+                    continue
+                if w not in index:
+                    index[w] = low[w] = counter[0]
+                    counter[0] += 1
+                    stack.append(w)
+                    on.add(w)
+                    work.append((w, iter(calls[w])))
+                    break
+                if w in on:
+                    low[v] = min(low[v], index[w])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[v])
+                if low[v] == index[v]:
+                    comp = []
+                    while True:
+                        w = stack.pop()
+                        on.discard(w)
+                        comp.append(w)
+                        if w == v:
+                            break
+                    files = {own_file[k] for k in comp}
+                    if len(files) > 1:
+                        out |= files
     return out
 
 
@@ -131,9 +187,10 @@ def sources_key(loft_sum, program, libs):
     return digest(*parts)
 
 
-def build_alone(loft, libs, program, work, hdr, members):
+def build_alone(loft, libs, program, work, hdr, members, lone=False):
     """One library, or files that use each other, built alone: its own held header directory
-    and root, so builds run at once.  `members` is a list of (file, label, header)."""
+    and root, so builds run at once.  `members` is a list of (file, label, header); `lone`, one
+    member of a group built by itself (`LOFT_LONE_MEMBER`)."""
     tag = members[0][1].replace("::", ".")
     held = os.path.join(work, f"held-{tag}")
     shutil.rmtree(held, ignore_errors=True)
@@ -146,15 +203,26 @@ def build_alone(loft, libs, program, work, hdr, members):
     # Beside the program: a file is named from the program's directory in what a build
     # writes (`source_name`), and the driver builds a file's unit for that program.
     root = os.path.join(os.path.dirname(program), f".unit-alone-{os.getpid()}-{tag}.loft")
+    binds = []
     with open(root, "w", encoding="utf-8") as f:
         # A program names a file of a library directory by its name alone; the label is the
-        # package's (`selfhost::report`).
-        for _, label, _ in members:
-            f.write(f"use {label.split('::')[-1]};\n")
+        # package's (`selfhost::report`).  A lone member is named as the driver's job names
+        # it (`run_job`): `per_file_unit_<n>` bound to the file by `LOFT_UNIT_USE`, which is
+        # what tells the job which file it builds and which it places.
+        for j, (file, label, _) in enumerate(members):
+            if lone:
+                f.write(f"use per_file_unit_{j};\n")
+                binds.append(f"per_file_unit_{j}={label}={os.path.abspath(file)}")
+            else:
+                f.write(f"use {label.split('::')[-1]};\n")
         f.write("\nfn main() {\n}\n")
     alone = os.path.join(work, f"alone-{tag}.c")
     try:
-        emit(loft, libs, root, alone, {"LOFT_HEADERS": held}, work)
+        env = {"LOFT_HEADERS": held}
+        if lone:
+            env["LOFT_LONE_MEMBER"] = "1"
+            env["LOFT_UNIT_USE"] = ";".join(binds)
+        emit(loft, libs, root, alone, env, work)
         return alone, None
     except Refused as e:
         # A file its own header's users compile but that is refused alone: a header misses
@@ -221,7 +289,7 @@ def main():
         print(__doc__.strip())
         return 2
     loft, program, work = (os.path.abspath(a) for a in args[:3])
-    libs, only, show, jobs, differing = [], [], 0, 4, False
+    libs, only, show, jobs, differing, lone = [], [], 0, 4, False, False
     rest = args[3:]
     while rest:
         flag = rest.pop(0)
@@ -235,6 +303,8 @@ def main():
             jobs = int(rest.pop(0))
         elif flag == "--differing":
             differing = True
+        elif flag == "--lone":
+            lone = True
         elif flag == "--reuse":
             pass  # what a run keeps is always reused while its key holds
     hdr = os.path.join(work, "hdr")
@@ -286,9 +356,25 @@ def main():
             if os.path.isfile(os.path.join(hdr, header)):
                 lab[os.path.abspath(file)] = (label, header)
     todo = []
-    for group in use_groups(hdr, lab):
-        members = [(f, lab[f][0], lab[f][1]) for f in group]
-        if only and not any(label in only for _, label, _ in members):
+    groups = [[(f, lab[f][0], lab[f][1]) for f in group] for group in use_groups(hdr, lab)]
+    if lone:
+        # Each member of a group of more than one by itself, under its own state entry.
+        cycles = call_cycle_headers(hdr)
+        singles = []
+        for members in groups:
+            if len(members) < 2:
+                continue
+            for file, label, header in members:
+                if only and label not in only:
+                    continue
+                if header in cycles:
+                    print(f"{label}: in a cycle of calls with another file: built with its group",
+                          flush=True)
+                    continue
+                singles.append([(file, "lone " + label, header)])
+        groups = singles
+    for members in groups:
+        if only and not any(label.removeprefix("lone ") in only for _, label, _ in members):
             continue
         last = [files.get(label) for _, label, _ in members]
         if differing and all(
@@ -297,7 +383,7 @@ def main():
             for (_, label, _), r in zip(members, last):
                 report(label, r, True)
             continue
-        key = held_key(loft_sum, hdr, members)
+        key = held_key(loft_sum, hdr, members) + ("lone" if lone else "")
         if all(r and r.get("key") == key for r in last):
             for (_, label, _), r in zip(members, last):
                 report(label, r, True)
@@ -306,7 +392,8 @@ def main():
 
     def one(item):
         members, key = item
-        alone, refused = build_alone(loft, libs, program, work, hdr, members)
+        named = [(f, label.removeprefix("lone "), h) for f, label, h in members]
+        alone, refused = build_alone(loft, libs, program, work, hdr, named, lone)
         if refused is not None:
             return [(label, {"key": key, "refused": refused}) for _, label, _ in members]
         built = units(alone)
@@ -331,7 +418,12 @@ def main():
                 save()
                 report(label, r, False)
     save()
-    shown = [files[l] for f, (l, h) in lab.items() if l in files and (not only or l in only)]
+    shown = [
+        files[k]
+        for f, (l, h) in lab.items()
+        for k in [("lone " + l) if lone else l]
+        if k in files and (not only or l in only)
+    ]
     differ = sum(1 for r in shown if r.get("refused") is not None or r.get("differ"))
     print(f"{len(shown) - differ} of {len(shown)} files equal their cut", flush=True)
     return 1 if differ else 0

@@ -11,8 +11,9 @@
 # Copies PROGRAM_DIR (default: a small built-in program: a library, a `[c] shim` package and two
 # libraries defining one function name, all outside the main file's directory) to two
 # directories of different path lengths, emits the C (`--native-c --native-emit`) and builds
-# the executable (`--native-c --out`) in each, twice in the first, by absolute paths, and
-# compares all three byte for byte.
+# the executable (`--native-c --out`) in each, twice in the first, by absolute paths, and twice
+# more in the first with the standard library copied where its path sorts before the program's
+# and where it sorts after (`--path`), and compares all five byte for byte.
 # Silent and exit 0 when they agree; otherwise names each artefact that differs, with its
 # first differing lines, and exits 1.
 set -u
@@ -64,6 +65,21 @@ use alpha;
 use beta;
 use twice;
 struct Tally { key: text, n: integer }
+struct Rec { n: integer, t: text }
+// six links followed across a removal, each with a kept copy: their order is the compiler's
+fn kept(j: integer) -> text {
+  v = [Rec { n: 1, t: "a" }, Rec { n: 2, t: "b" }, Rec { n: 3, t: "c" }, Rec { n: 4, t: "d" }, Rec { n: 5, t: "e" }, Rec { n: 6, t: "f" }];
+  a = &v[0];
+  b = &v[1];
+  c = &v[2];
+  d = &v[3];
+  e = &v[4];
+  f = &v[5];
+  v.remove(j);
+  a.n += 10;
+  f.n += 60;
+  "{a.n}{b.n}{c.n}{d.n}{e.n}{f.n} {len(v)}"
+}
 fn main() {
   v = [shapes::Shape { name: "tri", sides: 3 }, shapes::Shape { name: "sq", sides: 4 }];
   h: hash<Tally[key]> = [];
@@ -71,6 +87,7 @@ fn main() {
   t = h["tri"];
   println("{shapes::describe(v[1])} {t.n} {alpha::helper(4)} {beta::helper(5)} {twice::twice(21)}");
   assert(len(v) == 2, "two shapes");
+  assert(kept(2) == "11234566 5", "the removed element's link keeps its copy");
 }
 EOF
 fi
@@ -82,15 +99,26 @@ mkdir -p "$a" "$b"
 cp -r "$src/." "$a/"
 cp -r "$src/." "$b/"
 
-build() { # DIR TAG
-    ( cd "$1" && LOFT_TIMEOUT=300 "$loft" --native-c --lib "$1/lib" --native-emit "$work/$2.c" "$1/$main" ) \
-        > "$work/$2.emit.log" 2>&1 || { echo "repro-output: the C of $2 was not written:"; tail -5 "$work/$2.emit.log"; exit 2; }
-    ( cd "$1" && LOFT_TIMEOUT=300 "$loft" --native-c --lib "$1/lib" --out "$work/$2.out" "$1/$main" ) \
-        > "$work/$2.build.log" 2>&1 || { echo "repro-output: $2 did not build:"; tail -5 "$work/$2.build.log"; exit 2; }
+# The standard library copied where its path sorts before both copies of the program and where
+# it sorts after them: where the library lies must not order what the C holds.
+std_dir=$(dirname "$(cd "$(dirname "$loft")" && pwd)")
+for d in "$(dirname "$loft")" "$std_dir" "$here"; do [ -d "$d/default" ] && { std_dir=$d; break; }; done
+for d in 0-standard-library zz-standard-library; do
+    mkdir -p "$work/$d" && cp -r "$std_dir/default" "$work/$d/default"
+done
+
+build() { # DIR TAG [loft option…]
+    local dir=$1 tag=$2; shift 2
+    ( cd "$dir" && LOFT_TIMEOUT=300 "$loft" "$@" --native-c --lib "$dir/lib" --native-emit "$work/$tag.c" "$dir/$main" ) \
+        > "$work/$tag.emit.log" 2>&1 || { echo "repro-output: the C of $tag was not written:"; tail -5 "$work/$tag.emit.log"; exit 2; }
+    ( cd "$dir" && LOFT_TIMEOUT=300 "$loft" "$@" --native-c --lib "$dir/lib" --out "$work/$tag.out" "$dir/$main" ) \
+        > "$work/$tag.build.log" 2>&1 || { echo "repro-output: $tag did not build:"; tail -5 "$work/$tag.build.log"; exit 2; }
 }
 build "$a" a1
 build "$a" a2
 build "$b" b
+build "$a" s0 --path "$work/0-standard-library"
+build "$a" s9 --path "$work/zz-standard-library"
 
 exe() { find "$work/$1.out" -maxdepth 1 -type f -perm -u+x | head -1; }
 bad=0
@@ -107,9 +135,11 @@ compare() { # WHAT X Y
 # archive, sources and package, a library to link): instructions to the driver, never compiled.
 # The C is compared without them; the executables, compared whole, hold what they led to.
 program() { grep -v -E '^/\* (link|shim-archive|shim-source|bound): |^/\* `\[c\] shim` of package ' "$work/$1.c" > "$work/$1.program.c"; }
-program a1; program a2; program b
+program a1; program a2; program b; program s0; program s9
 compare "C, one directory twice:" "$work/a1.program.c" "$work/a2.program.c"
 compare "C, two directories:" "$work/a1.program.c" "$work/b.program.c"
 compare "executables, one directory twice:" "$(exe a1)" "$(exe a2)"
 compare "executables, two directories:" "$(exe a1)" "$(exe b)"
+compare "C, the standard library on either side of the program:" "$work/s0.program.c" "$work/s9.program.c"
+compare "executables, the standard library on either side of the program:" "$(exe s0)" "$(exe s9)"
 exit $bad

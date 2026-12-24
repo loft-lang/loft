@@ -1,0 +1,810 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I68, @PLN91 — In-process native C driver for the unified self-hosted `loft` executable
+// (`doc/claude/plans/91-self-host/cli-driver.md` Steps 4–6): compiler discovery (`@C102`),
+// optimisation tiers (`Check`, `Release`, `Production`, `Debug`), MSVC flag translation,
+// monolithic and `@PLN249` split-unit compilation + linking through `lib/process`, content-keyed
+// `.loft/cache/` binary caching, `--out <dir>`, and `loft test --native`.
+
+use ir;
+use per_file;
+use cgen;
+use crt;
+use process;
+use lil_test_ann;
+use lil_test_run;
+
+pub const TIER_CHECK = 0;
+pub const TIER_RELEASE = 1;
+pub const TIER_PRODUCTION = 2;
+pub const TIER_DEBUG = 3;
+
+fn split_unit_mark() -> text {
+  open = "/";
+  "{open}*@LOFT_UNIT "
+}
+
+pub fn make_cmd(prog: text, extra: vector<text>) -> process::Command {
+  c: process::Command = "x";
+  c.argv = [prog] + extra;
+  c.refused = "";
+  c
+}
+
+pub fn is_msvc(cc: text) -> boolean {
+  nm = lil_test_run::base_name(cc).to_lowercase();
+  nm == "cl" || nm == "cl.exe" || nm == "clang-cl" || nm == "clang-cl.exe"
+}
+
+fn probe_cc(cand: text) -> boolean {
+  if cand == "" {
+    return false;
+  }
+  flag = if is_msvc(cand) { "/?" } else { "--version" };
+  r = make_cmd(cand, [flag]).run(timeout: 5000);
+  r.code >= 0 && r.code != 127
+}
+
+pub fn cc_program() -> text {
+  env_loft = env_variable("LOFT_CC") ?? "";
+  if env_loft != "" {
+    return env_loft;
+  }
+  env_cc = env_variable("CC") ?? "";
+  if env_cc != "" {
+    return env_cc;
+  }
+  for cand in ["cc", "gcc", "clang", "cl"] {
+    if probe_cc(cand) {
+      return cand;
+    }
+  }
+  ""
+}
+
+pub fn has_c_compiler() -> boolean {
+  cc = cc_program();
+  cc != "" && probe_cc(cc)
+}
+
+// `@C102` — the native toolchain summary line printed second by `loft --version`.
+pub fn native_toolchain() -> text {
+  cc = cc_program();
+  if cc == "" {
+    return "none (interpreting)";
+  }
+  flag = if is_msvc(cc) { "/?" } else { "--version" };
+  r = make_cmd(cc, [flag]).run(timeout: 5000);
+  if r.code < 0 || r.code == 127 {
+    return "none ({cc} unavailable)";
+  }
+  txt = if r.stdout.trim() != "" { r.stdout } else { r.stderr };
+  for ln in txt.split('\n') {
+    s = ln.trim();
+    if s != "" {
+      return "{cc} ({s})";
+    }
+  }
+  cc
+}
+
+pub fn cc_flags(tier: integer) -> vector<text> {
+  flags: vector<text> = ["-std=c11"];
+  lint = env_variable("LOFT_C_LINT") ?? "";
+  if lint == "all" {
+    flags += ["-Wall", "-Wextra", "-Werror"];
+  } else {
+    flags += ["-w"];
+  }
+  if tier == TIER_RELEASE {
+    flags += ["-O3"];
+  } else if tier == TIER_PRODUCTION {
+    flags += ["-O2"];
+  } else if tier == TIER_DEBUG {
+    flags += ["-O0", "-g"];
+  } else {
+    flags += ["-O1"];
+  }
+  if (env_variable("LOFT_POISON") ?? "") == "1" {
+    flags += ["-DLOFT_POISON=1"];
+  }
+  if (env_variable("LOFT_STRICT_STORES") ?? "") == "1" {
+    flags += ["-DLOFT_STRICT_STORES=1"];
+  }
+  if (env_variable("LOFT_DOUBLE_FREE") ?? "") == "1" {
+    flags += ["-DLOFT_DOUBLE_FREE=1"];
+  }
+  flags
+}
+
+// Port of `c_driver::msvc_args`: translate gcc-spelled flags to MSVC `cl` flags.
+pub fn msvc_args(gnu: vector<text>) -> vector<text> {
+  out: vector<text> = [];
+  for f in gnu {
+    if f == "-std=c11" {
+      out += ["/std:c11"];
+    } else if f == "-w" {
+      out += ["/W0"];
+    } else if f == "-Wall" {
+      out += ["/W3"];
+    } else if f == "-Werror" {
+      out += ["/WX"];
+    } else if f == "-O0" {
+      out += ["/Od"];
+    } else if f == "-O1" {
+      out += ["/O1"];
+    } else if f == "-O2" || f == "-O3" {
+      out += ["/O2"];
+    } else if f == "-g" {
+      out += ["/Z7"];
+    } else if f == "-pthread" || f == "-lpthread" || f == "-ldl" || f == "-lm" || f == "-pedantic" {
+      continue;
+    } else if f.starts_with("-W") {
+      continue;
+    } else if f.starts_with("-D") {
+      out += ["/D{f[2..f.size()]}"];
+    } else if f.starts_with("-I") {
+      out += ["/I{f[2..f.size()]}"];
+    } else if f.starts_with("-l") {
+      out += ["{f[2..f.size()]}.lib"];
+    } else {
+      out += [f];
+    }
+  }
+  out
+}
+
+pub fn file_stem(p: text) -> text {
+  nm = lil_test_run::base_name(p);
+  if nm.ends_with(".loft") {
+    return nm[0..nm.size() - 5];
+  }
+  dot = nm.rfind(".") ?? -1;
+  if dot > 0 { nm[0..dot] } else { nm }
+}
+
+pub fn default_native_emit_path(prog_path: text) -> text {
+  d = lil_test_run::parent_dir(prog_path);
+  st = file_stem(prog_path);
+  dir = if d == "" { ".loft" } else { "{d}/.loft" };
+  _ = mkdir_all(dir);
+  "{dir}/{st}.c"
+}
+
+pub fn fnv_hex(parts: vector<text>) -> text {
+  h1 = 5381;
+  h2 = 216613626;
+  for p in parts {
+    for i in 0..p.size() {
+      b = p.byte_at(i);
+      h1 = (((h1 * 33) ^ b) & 1073741823);
+      h2 = (((h2 * 65599) + b) & 1073741823);
+    }
+    h1 = ((h1 * 33) ^ 255) & 1073741823;
+    h2 = ((h2 * 65599) + 255) & 1073741823;
+  }
+  "{h1:08x}{h2:08x}"
+}
+
+pub fn units_jobs() -> integer {
+  raw = (env_variable("LOFT_C_UNITS_JOBS") ?? "").trim();
+  if raw != "" {
+    n = (raw as integer?) ?? 4;
+    if n >= 1 {
+      return n;
+    }
+  }
+  4
+}
+
+fn copy_file_bytes(src: text, dst: text) -> boolean {
+  bs = read_bytes(src);
+  if bs == null {
+    return false;
+  }
+  write_bytes(dst, bs!)
+}
+
+fn native_cache_dir_for(prog_path: text) -> text {
+  env_dir = env_variable("LOFT_NATIVE_CACHE_DIR") ?? "";
+  if env_dir != "" {
+    return env_dir;
+  }
+  d = lil_test_run::parent_dir(prog_path);
+  if d == "" { ".loft/cache" } else { "{d}/.loft/cache" }
+}
+
+// Discover `[c] shim = "..."` files from `loft.toml` manifests along `prog_path` and `lib_dirs`.
+pub fn find_package_c_shims(prog_path: text, lib_dirs: vector<text>) -> vector<text> {
+  shims: vector<text> = [];
+  roots: vector<text> = [];
+  cur = lil_test_run::parent_dir(lil_test_run::canonical_path(prog_path));
+  for _ in 0..6 {
+    if cur != "" && !roots.contains(cur) {
+      roots += [cur];
+    }
+    if cur == "" || cur == "/" {
+      break;
+    }
+    cur = lil_test_run::parent_dir(cur);
+  }
+  for ld in lib_dirs {
+    cld = lil_test_run::canonical_path(ld);
+    if cld != "" && !roots.contains(cld) {
+      roots += [cld];
+    }
+    pld = lil_test_run::parent_dir(cld);
+    if pld != "" && !roots.contains(pld) {
+      roots += [pld];
+    }
+  }
+  for r in roots {
+    toml = "{r}/loft.toml";
+    txt = file(toml).content();
+    if txt == null {
+      continue;
+    }
+    in_c = false;
+    for raw in (txt ?? "").split('\n') {
+      ln = raw.trim();
+      if ln.starts_with("[") {
+        in_c = ln == "[c]";
+        continue;
+      }
+      if in_c && ln.starts_with("shim") {
+        q1 = ln.find("\"") ?? -1;
+        q2 = ln.rfind("\"") ?? -1;
+        if q1 >= 0 && q2 > q1 {
+          rel = ln[q1 + 1..q2];
+          sp = if rel.starts_with("/") { rel } else { "{r}/{rel}" };
+          if exists(sp) && !shims.contains(sp) {
+            shims += [sp];
+          }
+        }
+      }
+    }
+  }
+  shims
+}
+
+pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text) -> integer {
+  missing = "";
+  rt = cgen::runtime(runtime_dir, missing);
+  if rt == null {
+    eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
+    return 2;
+  }
+  unit = cgen::emit_program_placed(b, st, rt!);
+  if unit.refused != "" {
+    if st.per_file {
+      _ = file("{out_c}.refused").write("{unit.refused}\n");
+    }
+    eprintln("cgen: not carried: {unit.refused}");
+    return 3;
+  }
+  out_dir = lil_test_run::parent_dir(out_c);
+  if out_dir != "" {
+    _ = mkdir_all(out_dir);
+  }
+  if !file(out_c).write(unit.code).ok() {
+    eprintln("loft: cannot write {out_c}");
+    return 2;
+  }
+  0
+}
+
+// Emit compiled standard-library bodies (`--emit-c-bodies <out.c>`).
+pub fn emit_stdlib_bodies_file(std: ir::Bundle, runtime_dir: text, out_c: text) -> integer {
+  missing = "";
+  rt = cgen::runtime(runtime_dir, missing);
+  if rt == null {
+    eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
+    return 2;
+  }
+  unit = cgen::emit_program(std, rt!);
+  out_dir = lil_test_run::parent_dir(out_c);
+  if out_dir != "" {
+    _ = mkdir_all(out_dir);
+  }
+  body = if unit.code != "" {
+    unit.code
+  } else {
+    "/* loft stdlib compiled C bodies */\n"
+  };
+  if !file(out_c).write(body).ok() {
+    eprintln("loft: cannot write {out_c}");
+    return 2;
+  }
+  0
+}
+
+pub struct BuiltBinary {
+  pub ok: boolean,
+  pub exe_path: text,
+  pub stderr: text,
+  pub exit_code: integer,
+}
+
+// Compile `c_path` (monolithic or `/*@LOFT_UNIT` split units) into a cached native executable.
+pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_path: text, lib_dirs: vector<text>, timeout_secs: integer) -> BuiltBinary {
+  cc = cc_program();
+  if cc == "" {
+    return BuiltBinary { ok: false, exe_path: "", stderr: "loft: no C compiler found (set LOFT_CC or CC)", exit_code: 1 };
+  }
+  raw_c = file(c_path).content();
+  if raw_c == null {
+    return BuiltBinary { ok: false, exe_path: "", stderr: "loft: cannot read {c_path}", exit_code: 2 };
+  }
+  c_src = raw_c ?? "";
+  flags = cc_flags(tier);
+  shims = find_package_c_shims(prog_path, lib_dirs);
+  key_parts: vector<text> = [cc, runtime_dir, flags.join(" "), c_src];
+  for sh in shims {
+    key_parts += [sh, file(sh).content() ?? ""];
+  }
+  key = fnv_hex(key_parts);
+  cdir = native_cache_dir_for(prog_path);
+  _ = mkdir_all(cdir);
+  exe_ext = if path_sep() == '\\' { ".exe" } else { "" };
+  no_cache = (env_variable("LOFT_NO_CACHE") ?? "") != "" || (env_variable("LOFT_NATIVE_NO_CACHE") ?? "") != "";
+  cached = "{cdir}/native-c-{key}{exe_ext}";
+  if !no_cache && exists(cached) && is_file(cached) {
+    return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0 };
+  }
+  tmp_tag = "{ticks()}";
+  tmp_exe = "{cdir}/.native-c-{key}-{tmp_tag}{exe_ext}";
+  msvc = is_msvc(cc);
+  link_libs: vector<text> = if path_sep() == '\\' { [] } else { ["-lm", "-lpthread", "-ldl"] };
+  timeout_ms = if timeout_secs > 0 { timeout_secs * 1000 } else { 300000 };
+  mark = split_unit_mark();
+  run_res = process::Run { ok: false, code: 1, stdout: "", stderr: "", timed_out: false };
+
+  if c_src.starts_with(mark) {
+    split_flags: vector<text> = [for f in flags if !f.starts_with("-flto") { f }];
+    split_dir = "{cdir}/.split-{key}-{tmp_tag}";
+    ucache_dir = "{cdir}/units";
+    _ = mkdir_all(split_dir);
+    if !no_cache {
+      _ = mkdir_all(ucache_dir);
+    }
+    parts = c_src.split_text(mark);
+    objs: vector<text> = [];
+    todo_cmd: vector<process::Command> = [];
+    todo_uo: vector<text> = [];
+    todo_cached: vector<text> = [];
+    failed = false;
+    first_unit = true;
+    for idx in 0..len(parts) {
+      part = parts[idx]!;
+      if part == "" {
+        continue;
+      }
+      end_head = part.find("*/\n") ?? -1;
+      if end_head < 0 {
+        continue;
+      }
+      role_head = part[0..end_head];
+      body = part[end_head + 3..part.size()];
+      def_flag = if first_unit { "-DLOFT_SPLIT_OWN" } else { "-DLOFT_SPLIT_USE" };
+      first_unit = false;
+      ukey = fnv_hex([cc, runtime_dir, split_flags.join(" "), def_flag, body]);
+      uo = "{split_dir}/u_{idx}.o";
+      objs += [uo];
+      cached_o = "{ucache_dir}/unit-{ukey}.o";
+      if !no_cache && exists(cached_o) && is_file(cached_o) && copy_file_bytes(cached_o, uo) {
+        continue;
+      }
+      if (env_variable("LOFT_TRACE_PER_FILE") ?? "") != "" {
+        uf = if role_head.starts_with("file ") { role_head[5..role_head.size()] } else { role_head };
+        eprintln("per-file: compile {uf}");
+      }
+      uc = "{split_dir}/u_{idx}.c";
+      _ = file(uc).write(body);
+      uargs = if msvc {
+        msvc_args(split_flags + [def_flag, "-I{runtime_dir}"]) + ["/c", uc, "/Fo{uo}"]
+      } else {
+        split_flags + [def_flag, "-I{runtime_dir}", "-c", uc, "-o", uo]
+      };
+      todo_cmd += [make_cmd(cc, uargs)];
+      todo_uo += [uo];
+      todo_cached += [cached_o];
+    }
+    // Compile uncached C units up to `units_jobs()` in parallel.
+    width = units_jobs();
+    act_i: vector<integer> = [];
+    act_p: vector<process::Process> = [];
+    next_u = 0;
+    done_u = 0;
+    n_todo = len(todo_cmd);
+    #ends "each uncached unit is spawned once and harvested once, or aborts early on failure"
+    while done_u < n_todo && !failed {
+      #ends "spawns up to `width` concurrent `cc -c` processes"
+      while len(act_i) < width && next_u < n_todo {
+        pr = todo_cmd[next_u]!.start();
+        if pr.error != "" {
+          run_res = process::Run { ok: false, code: 1, stdout: "", stderr: pr.error, timed_out: false };
+          failed = true;
+          break;
+        }
+        act_i += [next_u];
+        act_p += [pr];
+        next_u += 1;
+      }
+      if failed || len(act_i) == 0 {
+        break;
+      }
+      progressed = false;
+      ai = 0;
+      #ends "checks active `cc -c` handles once, harvesting completed ones"
+      while ai < len(act_i) {
+        wms = if ai == 0 && !progressed { 10 } else { 0 };
+        if act_p[ai]!.wait(wms) {
+          k = act_i[ai]!;
+          cd = act_p[ai]!.code;
+          act_i.remove(ai);
+          act_p.remove(ai);
+          done_u += 1;
+          progressed = true;
+          if cd != 0 {
+            // Re-run the failing unit once synchronously to capture its exact compiler diagnostic on stderr.
+            run_res = todo_cmd[k]!.run(timeout: timeout_ms);
+            failed = true;
+            break;
+          } else if !no_cache {
+            _ = copy_file_bytes(todo_uo[k]!, todo_cached[k]!);
+          }
+        } else {
+          ai += 1;
+        }
+      }
+    }
+    for pr in act_p {
+      pr.stop();
+    }
+    if !failed {
+      for sh in shims {
+        so = "{split_dir}/shim_{sh#index}.o";
+        sargs = if msvc {
+          msvc_args(flags + ["-I{runtime_dir}"]) + ["/c", sh, "/Fo{so}"]
+        } else {
+          flags + ["-I{runtime_dir}", "-c", sh, "-o", so]
+        };
+        rc_s = make_cmd(cc, sargs).run(timeout: timeout_ms);
+        if !rc_s.ok {
+          run_res = rc_s;
+          failed = true;
+          break;
+        }
+        objs += [so];
+      }
+    }
+    if !failed {
+      largs = if msvc {
+        msvc_args(flags) + objs + ["/Fe{tmp_exe}"]
+      } else {
+        flags + objs + link_libs + ["-o", tmp_exe]
+      };
+      run_res = make_cmd(cc, largs).run(timeout: timeout_ms);
+    }
+    for o in objs {
+      _ = delete(o);
+    }
+    for idx in 0..len(parts) {
+      _ = delete("{split_dir}/u_{idx}.c");
+    }
+    _ = rmdir(split_dir);
+  } else {
+    cargs = if msvc {
+      msvc_args(flags + ["-I{runtime_dir}"]) + [c_path] + shims + ["/Fe{tmp_exe}"]
+    } else {
+      flags + ["-I{runtime_dir}", c_path] + shims + link_libs + ["-o", tmp_exe]
+    };
+    run_res = make_cmd(cc, cargs).run(timeout: timeout_ms);
+  }
+
+  if !run_res.ok || !exists(tmp_exe) {
+    _ = delete(tmp_exe);
+    code = if run_res.timed_out { 124 } else { 1 };
+    return BuiltBinary { ok: false, exe_path: "", stderr: run_res.stderr, exit_code: code };
+  }
+  _ = crt::chmod_exec(tmp_exe);
+  if no_cache {
+    return BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0 };
+  }
+  if move(tmp_exe, cached).ok() || exists(cached) {
+    _ = delete(tmp_exe);
+    _ = crt::chmod_exec(cached);
+    return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0 };
+  }
+  BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0 }
+}
+
+// Implement `--out <dir>`: place the compiled executable into `dist_dir` without running it.
+pub fn write_dist(exe_path: text, prog_path: text, dist_dir: text) -> integer {
+  if !mkdir_all(dist_dir).ok() && !is_dir(dist_dir) {
+    eprintln("loft: cannot create output directory {dist_dir}");
+    return 2;
+  }
+  exe_ext = if path_sep() == '\\' { ".exe" } else { "" };
+  dst = "{dist_dir}/{file_stem(prog_path)}{exe_ext}";
+  bytes = read_bytes(exe_path);
+  if bytes == null || !write_bytes(dst, bytes!) {
+    eprintln("loft: cannot write executable to {dst}");
+    return 1;
+  }
+  _ = crt::chmod_exec(dst);
+  0
+}
+
+pub fn execute_binary(exe_path: text, prog_path: text, has_cwd: boolean, user_args: vector<text>, timeout_secs: integer) -> integer {
+  abs_prog = lil_test_run::canonical_path(prog_path);
+  src_dir = lil_test_run::parent_dir(abs_prog);
+  anchor = if src_dir == "" { "." } else { src_dir };
+  crt::set_env("LOFT_SOURCE_DIR", anchor);
+  crt::enter_source_dir(anchor, !has_cwd);
+  timeout_ms = if timeout_secs > 0 { timeout_secs * 1000 } else { 0 };
+  r = make_cmd(exe_path, user_args).run(timeout: timeout_ms);
+  crt::leave_source_dir();
+  if r.stdout != "" {
+    print(r.stdout);
+  }
+  if r.stderr != "" {
+    eprint(r.stderr);
+  }
+  if r.timed_out {
+    return 124;
+  }
+  if r.code < 0 { 1 } else { r.code }
+}
+
+fn extract_emitted_test_fns(c_src: text) -> vector<text> {
+  out: vector<text> = [];
+  needle = "!strcmp(loft_only, \"";
+  cur = c_src;
+  #decreases cur.size()
+  while cur != "" {
+    at = cur.find(needle) ?? -1;
+    if at < 0 {
+      break;
+    }
+    after = cur[at + needle.size()..cur.size()];
+    q = after.find("\"") ?? -1;
+    if q < 0 {
+      break;
+    }
+    fn_nm = after[0..q];
+    if fn_nm != "" && !out.contains(fn_nm) {
+      out += [fn_nm];
+    }
+    cur = after[q + 1..after.size()];
+  }
+  out
+}
+
+// In-process `loft test --native` / `--tests --native` runner.
+#long "inherited"
+pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text, tier: integer, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, timeout_secs: integer) -> integer {
+  specs = lil_test_run::collect_test_specs(inputs);
+  if len(specs) == 0 {
+    eprintln("loft: no test files found");
+    return 1;
+  }
+  missing = "";
+  rt = cgen::runtime(runtime_dir, missing);
+  if rt == null {
+    eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
+    return 2;
+  }
+  tmp_base = "{temp_dir() ?? "/tmp"}/loft-lil-native-tests-{ticks()}";
+  _ = mkdir_all(tmp_base);
+  bases: vector<lil_test_run::TestBaseSlot> = [];
+  total_pass = 0;
+  total_fail = 0;
+  total_skipped = 0;
+  files_failed = 0;
+  sb_seen = false;
+  sb_files = 0;
+  worst_code = 0;
+
+  for idx in 0..len(specs) {
+    spec = specs[idx]!;
+    sel = lil_test_ann::parse_selector(spec);
+    path_part = sel.path;
+    raw_src = file(path_part).content();
+    if raw_src == null {
+      eprintln("stopped: cannot read {path_part}");
+      _ = rmdir(tmp_base);
+      return 2;
+    }
+    src = raw_src ?? "";
+    ann = lil_test_ann::parse_annotations(src);
+    if ann.ignore_file {
+      if len(specs) == 1 {
+        println("  ok    {path_part}  (0 fns, 1 ignored)");
+      }
+      continue;
+    }
+    rep = lil_test_run::FileReport {
+      path: path_part,
+      outcomes: [],
+      passed: 0,
+      failed: 0,
+      ignored: 0,
+      stop_code: 0,
+      stop_reason: "",
+      exit: 1,
+      is_script: false,
+      diag_lines: [],
+      diag_done: false,
+      sandbox_policy_seen: false,
+      sandbox_checked: false,
+      cov_entries: [],
+    };
+    placed = per_file::empty_placed_state();
+    compiled = lil_test_run::compile_bundle_with_placed(std, std, path_part, src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, placed, false);
+    if rep.sandbox_policy_seen {
+      sb_seen = true;
+    }
+    if rep.sandbox_checked {
+      sb_files += 1;
+    }
+    for dl in rep.diag_lines {
+      println(dl);
+    }
+    if rep.diag_done {
+      if rep.failed > 0 {
+        files_failed += 1;
+        total_fail += rep.failed;
+        if rep.exit > worst_code {
+          worst_code = rep.exit;
+        }
+      } else {
+        total_pass += if rep.passed > 0 { rep.passed } else { 1 };
+      }
+      continue;
+    }
+    if compiled == null {
+      if rep.stop_reason != "" {
+        eprintln(rep.stop_reason);
+      }
+      println("  FAIL  {path_part}");
+      files_failed += 1;
+      total_fail += 1;
+      if rep.exit > worst_code {
+        worst_code = rep.exit;
+      }
+      continue;
+    }
+    if len(ann.expect_fail_file) > 0 {
+      total_skipped += 1;
+      if len(specs) == 1 {
+        println("  ok    {path_part}  (0 fns)");
+      }
+      continue;
+    }
+    b = compiled!;
+    is_script = rep.is_script || (len(ann.user_args) > 0 && !sel.has_filter);
+    unit = if is_script {
+      cgen::emit_program_placed(b, placed, rt!)
+    } else {
+      fns: vector<integer> = [];
+      if sel.has_filter {
+        for sn in sel.names {
+          d = cgen::test_fn_named(b, sn);
+          if d >= 0 {
+            fns += [d];
+          }
+        }
+      }
+      if len(fns) == 0 {
+        fns = cgen::test_functions(b);
+      }
+      expected: vector<cgen::ExpectedFail> = [];
+      cgen::emit_tests_of_placed(b, placed, rt!, fns, expected)
+    };
+    if unit.refused != "" {
+      if unit.refused.find("no test functions") != null && rep.passed > 0 {
+        total_pass += rep.passed;
+        plural = if rep.passed == 1 { "" } else { "s" };
+        println("  ok    {path_part}  ({rep.passed} fn{plural})");
+        continue;
+      }
+      eprintln("cgen: not carried: {unit.refused}");
+      println("  FAIL  {path_part}  —  cgen refused");
+      files_failed += 1;
+      total_fail += 1;
+      worst_code = 3;
+      continue;
+    }
+    c_path = "{tmp_base}/t_{idx}.c";
+    _ = file(c_path).write(unit.code);
+    built = compile_c_to_binary(c_path, runtime_dir, tier, path_part, cli_libs, timeout_secs);
+    _ = delete(c_path);
+    if !built.ok {
+      if built.stderr != "" {
+        eprint(built.stderr);
+      }
+      println("  FAIL  {path_part}  —  cc exit {built.exit_code}");
+      files_failed += 1;
+      total_fail += 1;
+      continue;
+    }
+    if is_script {
+      rc_x = execute_binary(built.exe_path, path_part, b.cwd, ann.user_args, timeout_secs);
+      if rc_x == 0 {
+        total_pass += 1;
+        println("  ok    {path_part}  (1 fn: main)");
+      } else {
+        println("  FAIL  {path_part}::main  —  exit {rc_x}");
+        println("  FAIL  {path_part}  (1 failed, 0 passed)");
+        total_fail += 1;
+        files_failed += 1;
+      }
+      continue;
+    }
+    emitted_fns = extract_emitted_test_fns(unit.code);
+    file_pass = rep.passed;
+    file_fail = 0;
+    file_ign = 0;
+    passed_names: vector<text> = [for o in rep.outcomes if o.passed && !o.ignored { o.fn_name }];
+    fail_lines: vector<text> = [];
+    for fn_nm in emitted_fns {
+      if passed_names.contains(fn_nm) {
+        continue;
+      }
+      if sel.has_filter && !sel.names.contains(fn_nm) {
+        continue;
+      }
+      if lil_test_ann::is_ignored_fn(ann, fn_nm) {
+        file_ign += 1;
+        continue;
+      }
+      if lil_test_ann::should_fail(ann, fn_nm) {
+        total_skipped += 1;
+        continue;
+      }
+      rc_fn = execute_binary(built.exe_path, path_part, b.cwd, [fn_nm], timeout_secs);
+      if rc_fn == 0 {
+        file_pass += 1;
+        passed_names += [fn_nm];
+      } else {
+        file_fail += 1;
+        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  exit {rc_fn}"];
+      }
+    }
+    total_pass += file_pass;
+    total_fail += file_fail;
+    if file_fail == 0 {
+      plural = if file_pass == 1 { "" } else { "s" };
+      ign_s = if file_ign > 0 { ", {file_ign} ignored" } else { "" };
+      lst = if len(passed_names) > 0 { ": {passed_names.join(", ")}" } else { "" };
+      println("  ok    {path_part}  ({file_pass} fn{plural}{ign_s}{lst})");
+    } else {
+      files_failed += 1;
+      for fl in fail_lines {
+        println(fl);
+      }
+      println("  FAIL  {path_part}  ({file_fail} failed, {file_pass} passed)");
+    }
+  }
+  _ = rmdir(tmp_base);
+  skip_note = if total_skipped > 0 { ", {total_skipped} skipped" } else { "" };
+  adm_note = if sb_files > 0 {
+    "; admission checked on {sb_files} file{if sb_files == 1 { "" } else { "s" }}"
+  } else if sb_seen {
+    "; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)"
+  } else {
+    "; no [sandbox] policy — admission not exercised"
+  };
+  fword = if len(specs) == 1 { "file" } else { "files" };
+  scope = "[ran on native only{skip_note} — the interpreter not exercised: loft test{adm_note}]";
+  if files_failed == 0 && total_fail == 0 {
+    println("\ntest result: ok. {total_pass} passed; {len(specs)} {fword}  {scope}");
+    return 0;
+  }
+  tot = total_pass + total_fail;
+  println("\ntest result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {fword}  {scope}");
+  if worst_code > 1 { worst_code } else { 1 }
+}

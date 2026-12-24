@@ -87,6 +87,7 @@ pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
 };
 mod capture_adoption;
+mod capture_copy;
 mod capture_home;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
@@ -105,10 +106,13 @@ pub(crate) use handoff::handle_handoff;
 mod index_proof;
 mod link_reaim;
 pub(crate) use link_reaim::rewrite_program as reaim_element_links;
+mod held_answer;
 mod inline_returns;
 mod insert_free;
 mod join_rewrite;
+mod kept_closure;
 mod last_use;
+mod loop_names;
 // The debug build's leak asserts (`check_ref_leaks`, `check_arg_ref_allocs`).
 #[cfg(debug_assertions)]
 mod leak_check;
@@ -124,10 +128,12 @@ mod par_writes;
 mod phase;
 mod places;
 mod rebound_captures;
+mod record_presence;
 mod reshape_refusals;
 mod returns;
 mod scan;
 mod scan_set;
+mod store_flow;
 mod stored_refs;
 mod text_replace;
 mod text_return_check;
@@ -549,14 +555,12 @@ struct Scopes<'s> {
     /// itself is never freed.  Keyed on every id the local is known by (the original and
     /// any scope copy `scan_set` makes of it).  [`owner_witness_locals`] picks them.
     owner_witness: HashMap<u16, u16>,
-    /// `@FR-B-Ref-Write` — a VIEW local (a projection: its deps name another
-    /// variable) handed to a `&` heap parameter → `__vrb_<name>`, a snapshot of the store it
-    /// views.  The callee's whole-value write-back re-points the local and releases the store
-    /// it displaced, but that store is the viewed one, not the local's: it is protected for
-    /// the call (`scan_args`), and the local releases at scope exit only a store distinct from
-    /// the snapshot — the one a write-back installed, which `@FR-O-Latest` makes its own.
-    /// [`view_rebind_locals`] picks them.
-    view_rebind: HashMap<u16, u16>,
+    /// Which locals' stores can reach one another, read by the frees at a record return.
+    pub(crate) store_flow: store_flow::StoreFlow,
+    /// The flow at the `return` being scanned, where it is known (`StoreFlow::at_return`).
+    pub(crate) flow_here: Option<store_flow::StoreFlow>,
+    /// The `return`s the scan has met, in its walk order.
+    pub(crate) returns_seen: usize,
     /// `@FR-L-CapRebind` — the closure records the statement being scanned releases in its
     /// prefix (the record a rebuild is about to overwrite).  The rebuild's own
     /// snapshot (`displaced_drop`) skips them: one release per displaced record.
@@ -772,12 +776,101 @@ fn scope_order(data: &Data) -> Vec<u32> {
     }
     let calls = crate::parser::work_buffer::static_calls(data);
     let mut groups = crate::parser::work_buffer::callee_first_groups(&calls, n);
-    for g in &mut groups {
+    groups.each_mut(|g| {
         if g.len() > 1 {
             g.sort_by_cached_key(|&d| scope_key(data, d));
         }
+    });
+    if crate::env_once!(std::env::var_os("LOFT_TRACE_CALL_CYCLES").is_some()) {
+        trace_call_cycles(data, &groups);
     }
-    groups.concat()
+    groups.into_members()
+}
+
+/// `LOFT_TRACE_SCOPE_SLOW=<ms>`: each function whose scope work took at least `<ms>`, then the
+/// ten files whose functions took longest in all — where a slow compile's scope pass goes
+/// (PERFORMANCE.md § What makes a slow compile a bug).  A function's time runs from its turn
+/// in the walk to the next function's, so a body the walk leaves early is counted too.
+struct SlowScopes {
+    at_least: u128,
+    current: Option<(String, String, u32, std::time::Instant)>,
+    per_file: HashMap<String, (u128, usize)>,
+}
+
+impl SlowScopes {
+    fn from_env() -> Option<Self> {
+        let at_least = std::env::var("LOFT_TRACE_SCOPE_SLOW")
+            .ok()?
+            .parse()
+            .unwrap_or(1000);
+        Some(Self {
+            at_least,
+            current: None,
+            per_file: HashMap::default(),
+        })
+    }
+
+    fn start(&mut self, data: &Data, d_nr: u32) {
+        self.close();
+        let def = data.def(d_nr);
+        let file = def.position.file.as_str();
+        let file = file.rsplit(['/', '\\']).next().unwrap_or(file).to_string();
+        self.current = Some((
+            def.name().to_string(),
+            file,
+            def.position.line,
+            std::time::Instant::now(),
+        ));
+    }
+
+    fn close(&mut self) {
+        if let Some((name, file, line, at)) = self.current.take() {
+            let ms = at.elapsed().as_millis();
+            if ms >= self.at_least {
+                eprintln!("scope: {ms} ms {name} {file}:{line}");
+            }
+            let row = self.per_file.entry(file).or_default();
+            row.0 += ms;
+            row.1 += 1;
+        }
+    }
+
+    fn report(&mut self) {
+        self.close();
+        let mut files: Vec<(&String, &(u128, usize))> = self.per_file.iter().collect();
+        files.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(b.0)));
+        for (file, (ms, n)) in files.into_iter().take(10) {
+            eprintln!("scope file: {ms} ms {file} ({n} functions)");
+        }
+    }
+}
+
+/// `LOFT_TRACE_CALL_CYCLES=1`: each cycle of calls whose members sit in more than one file, as
+/// its size and its files.  Those files are the ones a build per file must build together; a
+/// cycle of `use` between files that no cycle of calls spans needs no such job.
+fn trace_call_cycles(data: &Data, groups: &crate::frame_calls::Groups) {
+    let mut spanning = 0;
+    for g in groups.iter().filter(|g| g.len() > 1) {
+        let mut files: Vec<&str> = g
+            .iter()
+            .map(|&d| {
+                let f = data.def(d).position.file.as_str();
+                f.rsplit(['/', '\\']).next().unwrap_or(f)
+            })
+            .collect();
+        files.sort_unstable();
+        files.dedup();
+        if files.len() > 1 {
+            spanning += 1;
+            eprintln!(
+                "call cycle: {} functions in {} files: {}",
+                g.len(),
+                files.len(),
+                files.join(" ")
+            );
+        }
+    }
+    eprintln!("call cycles over more than one file: {spanning}");
 }
 
 /// Where a definition stands in its source, as one text: its file's name, line, column and
@@ -822,6 +915,11 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     crate::variants::fill_value_bodies(data);
     fresh.extend(crate::variants::rewrite_program(data, &fresh));
+    // `@FR-B-Scope` — one fn local per loop that binds its name, before anything reads closures.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
+    loop_names::one_local_per_loop(data, &fresh);
+    // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.
+    held_answer::answer_in_place(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
     crate::timeout::checkpoint_phase("scopes/pre-passes/pure-reuse");
     crate::pure_reuse::rewrite_program(data, database);
@@ -899,9 +997,13 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     let disturbed =
         crate::keys::callee_disturb_enabled().then(|| disturbed_params_map(data, Some(database)));
     let disturbed = disturbed.as_ref();
+    let mut slow = SlowScopes::from_env();
     for d_nr in scope_order(data) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) || data.def(d_nr).variables.done {
             continue;
+        }
+        if let Some(s) = slow.as_mut() {
+            s.start(data, d_nr);
         }
         crate::data::checkpoint_def("scopes", data, d_nr);
         let _census_body = crate::rewrite_census::InBody::enter("ir", data.def(d_nr).name());
@@ -909,6 +1011,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         crate::data::checkpoint_def("scopes/prepare", data, d_nr);
         let mut orig_code = data.definitions[d_nr as usize].code.clone();
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
+        capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
         capture_home::one_backing_per_capture(&mut orig_code, &mut orig_vars, data);
         // A join copied into a container is written out per arm before any analysis reads it,
         // so each arm's copy hands its own source over (`formal/heap-history.md` D-heap-15).
@@ -1186,6 +1289,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         crate::data::checkpoint_def("scopes/slots", data, d_nr);
         assign_function_slots(data, d_nr);
     }
+    if let Some(s) = slow.as_mut() {
+        s.report();
+    }
     crate::timeout::checkpoint_phase("scopes/post-passes");
     // `@FR-O-Owner` — a literal buffer whose store a local owner takes over is detached, now
     // that the deps say who owns and the frees say who releases.
@@ -1211,6 +1317,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
     rebound_captures::detach_staying_record_backings(data, &fresh);
     leaving_exit::keep_captures_at_loop_returns(data, &fresh);
+    // `@FR-L-CapOwn` — with every release in place: a test of a closure record the text answers.
+    record_presence::decide_record_tests(data, &fresh);
     // `(H-Copy-Lease)` — every copy of a type that declares `OpCopy` runs it on the new structure.
     crate::use_analysis::lease_calls(data, &fresh);
     // `@FR-H-TextReplace` — an assignment to a text field releases the text it replaces only

@@ -104,23 +104,135 @@ fn assoc_field_type(e: el::El, vars: el_vars::Vars, st: integer) -> ir::TypeT? {
 // that is a declared type (not a variant) and any other type spelling is the type; a plain name
 // that is none is a value, which is not evaluated — its type is named.  A type variable (named
 // per instance) is refused by name.
+// True when `st` spells a parenthesised tuple TYPE `(integer, text)` rather than an expression `(a, a)`.
+pub fn is_paren_tuple_type(e: el::El, vars: el_vars::Vars, st: integer) -> boolean {
+  match e.p.nodes[st] {
+    STyTuple { elems } => {
+      if len(elems) < 2 {
+        return false;
+      }
+      first = elems[0]!;
+      if e.p.nodes[first] is STyTuple {
+        return is_paren_tuple_type(e, vars, first);
+      }
+      match e.p.nodes[first] {
+        STy { name: id } => {
+          if el_vars::var(vars, id, el_vars::Written) >= 0 {
+            return false;
+          }
+          d = el::def_nr(e, id);
+          d >= 0 && (el::def(e, d).def_type == el::DT_TYPE || el::def(e, d).def_type == el::DT_STRUCT || el::def(e, d).def_type == el::DT_ENUM || el::def(e, d).def_type == el::DT_VECTOR)
+        },
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+// True when `st` is a type argument (so a user function of the same name cannot take it).
+pub fn is_type_spelling(e: el::El, vars: el_vars::Vars, st: integer?) -> boolean {
+  if st == null {
+    return false;
+  }
+  if e.p.nodes[st!] is STyTuple {
+    return is_paren_tuple_type(e, vars, st!);
+  }
+  if e.p.nodes[st!] is STyFn {
+    return true;
+  }
+  match e.p.nodes[st!] {
+    STy { name: nm, member, args, keys, limit, nullable, assoc } => {
+      if assoc != "" {
+        return assoc_field_type(e, vars, st!) == null && el_vars::var(vars, nm, el_vars::Written) < 0;
+      }
+      plain = member == "" && len(args) == 0 && len(keys) == 0 && limit == null && !nullable;
+      if !plain {
+        return true;
+      }
+      for tv in e.type_vars {
+        if tv.spelling == nm {
+          return true;
+        }
+      }
+      if el_vars::var(vars, nm, el_vars::Written) >= 0 {
+        return false;
+      }
+      d = el::def_nr(e, nm);
+      d >= 0 && el::def(e, d).def_type != el::DT_ENUM_VALUE && el::def(e, d).def_type != el::DT_UNKNOWN
+    },
+    _ => false
+  }
+}
+
+// Convert an `STy` / `STyTuple` that turned out to be a value spelling (`r` or `(a, a)`) into an expression node.
+pub fn sty_to_expr_node(e: el::El, st: integer) -> integer {
+  match e.p.nodes[st] {
+    STyTuple { at: tat, elems } => {
+      es: vector<integer> = [for em in elems { sty_to_expr_node(e, em) }];
+      e.p.nodes += [STupleLit { at: tat, elems: es }];
+      len(e.p.nodes) - 1
+    },
+    STy { at: nat, name: nm, member: mb, assoc: as_nm } => {
+      if as_nm != "" {
+        e.p.nodes += [SName { at: nat, name: nm, member: mb }];
+        bn = len(e.p.nodes) - 1;
+        e.p.nodes += [SMember { at: nat, e: bn, name: as_nm, args: [], call: false }];
+        return len(e.p.nodes) - 1;
+      }
+      e.p.nodes += [SName { at: nat, name: nm, member: mb }];
+      len(e.p.nodes) - 1
+    },
+    _ => st
+  }
+}
+
+fn const_has_slot_var(n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  if u is NdVar {
+    return true;
+  }
+  if u is NdCall {
+    for ca in el_ir::children(u) {
+      if el_ir::is_null(el_ir::unspan(ca)) {
+        return true;
+      }
+    }
+  }
+  for ch in el_ir::children(u) {
+    if const_has_slot_var(ch) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn type_name_value(e: el::El, t: ir::TypeT) -> Ex {
+  text_t = ir::TyText { dep: [] };
+  if e.first_pass {
+    return ex(ir::NdText { s: "" }, text_t);
+  }
+  if el_types::is_unknown(t) {
+    return ex(ir::NdNull, text_t);
+  }
+  if el_types::names_type_var(e, t) {
+    idx = len(e.pending_reflect_types);
+    e.pending_reflect_types += [t];
+    return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, ir::NdInt { n: idx }] }, text_t);
+  }
+  ex(ir::NdText { s: display_type_name(e, t) }, text_t)
+}
+
 pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? = null) -> Ex {
   text_t = ir::TyText { dep: [] };
+  if st != null && (e.p.nodes[st!] is STyTuple) && !is_paren_tuple_type(e, vars, st!) {
+    vt0 = el_ex_assign::expression(e, vars, sty_to_expr_node(e, st!)).tp;
+    return type_name_value(e, vt0);
+  }
   // Not a type: the expression is elaborated for its type, its code dropped (`parse_type_name`).
   if st == null && se != null {
     vt = el_ex_assign::expression(e, vars, se!).tp;
-    if e.first_pass {
-      return ex(ir::NdText { s: "" }, text_t);
-    }
-    if el_types::is_unknown(vt) {
-      return ex(ir::NdNull, text_t);
-    }
-    if el_types::names_type_var(e, vt) {
-      idx = len(e.pending_reflect_types);
-      e.pending_reflect_types += [vt];
-      return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, ir::NdInt { n: idx }] }, text_t);
-    }
-    return ex(ir::NdText { s: display_type_name(e, vt) }, text_t);
+    return type_name_value(e, vt);
   }
   if st == null {
     if !e.first_pass {
@@ -188,9 +300,11 @@ pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? =
 // spelling is the type, and anything else is a value: a struct enum's value its variant's size
 // (`variant_size`), a tuple's or a typed value's its type's.  A type variable (inside a generic,
 // sized per instance through `OpSizeofRef`) is refused by name.
-pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer?) -> Ex {
+pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st0: integer?, se0: integer?) -> Ex {
   int_t = count_type(e);
-  value = se;
+  tup_val = st0 != null && (e.p.nodes[st0!] is STyTuple) && !is_paren_tuple_type(e, vars, st0!);
+  st = if tup_val { null } else { st0 };
+  value = if tup_val { sty_to_expr_node(e, st0!) } else { se0 };
   if st != null {
     plain_name = match e.p.nodes[st!] {
       STy { name: nm, member, args, keys, limit, nullable } => if member == "" && len(args) == 0 && len(keys) == 0 && limit == null && !nullable { nm } else { "" },
@@ -225,10 +339,11 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer?) -> 
     return ex(ir::NdNull, int_t);
   }
   aft = assoc_field_type(e, vars, value!);
-  if aft != null {
+  aft_se = aft != null && match el_types::base(aft!) { TyEnum { is_ref } => is_ref && !is_nullable_wrapper(e, aft!), _ => false };
+  if aft != null && !aft_se {
     return sizeof_value(e, aft!, -1, int_t);
   }
-  x = match e.p.nodes[value!] { STy { name: nm } => name_expression(e, vars, nm, "", false), _ => el_ex_assign::expression(e, vars, value!) };
+  x = match e.p.nodes[value!] { STy { name: nm, assoc } => if assoc != "" { el_ex_assign::expression(e, vars, sty_to_expr_node(e, value!)) } else { name_expression(e, vars, nm, "", false) }, _ => el_ex_assign::expression(e, vars, value!) };
   en = match el_types::base(x.tp) { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
   if en >= 0 {
     if e.first_pass {
@@ -310,7 +425,7 @@ pub fn packed_size(e: el::El, t: ir::TypeT, alias: integer) -> integer {
     TyRadix { n: _ } => { return collection_size(e, t); },
     TyTrie { n: _ } => { return collection_size(e, t); },
     TyTuple { elems } => {
-      d = el_types::tuple_def_of(e, elems);
+      d = el_types::tuple_def(e, [for em in elems { el_types::without_deps(em) }], el::pos_at(e, if e.at >= 0 { e.at } else { 0 }));
       if d >= 0 {
         el_schema::lay_out_late(e, d);
       }
@@ -346,6 +461,11 @@ pub fn elm_def(e: el::El, t: ir::TypeT) -> integer {
     TyReference { n } => if el_types::type_var(e, el_types::base(t)) >= 0 { -1 } else { n },
     TyRoutine { n } => n,
     TyVector { inner } => match inner { TyReference { n } => n, _ => type_def_nr(e, inner) },
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyHash { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
     _ => -1
   }
 }
@@ -998,6 +1118,17 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   if e.first_pass && d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && (len(el::def(e, d).code) == 0 || el_types::is_unknown(el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 })) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  if !e.first_pass && d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT {
+    dpos = el::def(e, d).position;
+    upos = el::pos_at(e, e.at);
+    above_decl = upos.file == dpos.file && (upos.line < dpos.line || (upos.line == dpos.line && upos.pos < dpos.pos));
+    cret = el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 };
+    unresolved_const = len(el::def(e, d).code) == 0 || (!(cret is TyOptional) && !(cret is TyNull) && el_ir::is_null(el_ir::unspan(el::def(e, d).code[0]!))) || el_types::is_unknown(cret) || const_has_slot_var(el::def(e, d).code[0]!);
+    if above_decl && !(el_types::base(cret) is TyReference) && unresolved_const {
+      el::diag_error(e, e.at, "constant '{name}' is read here, above its declaration at {dpos.file}:{dpos.line}:{dpos.pos}, and that declaration reads a name of its own that is only known later — move `{name}`'s declaration above this use");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+  }
   // A constant: its value inlined (a scalar's or a text's).
   if d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && len(el::def(e, d).code) > 0 {
     ct = el::def(e, d).returned[0];
@@ -1023,6 +1154,13 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
       }
     }
     return ex(ir::NdInt { n: fd }, el_types::function_value_type(e, fd));
+  }
+  if fd >= 0 && el::def(e, fd).def_type == el::DT_GENERIC && source < 0 {
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    el::diag_error(e, e.at, "`{name}` is a generic function, and a generic is not a function VALUE — it has no single body until a call fixes its type variables. Wrap one call of it in a lambda that names the types: `fn(x: integer) -> integer {{ {name}(x) }}`");
+    return ex(ir::NdNull, ir::TyNever);
   }
   if source >= 0 && qual_lib != "" {
     fd_src = el::source_nr(e, source, "n_{name}");
@@ -1458,6 +1596,82 @@ fn unwrap_sarg(e: el::El, n: integer) -> integer {
 // up at run time: `type_of(x)`, the declared shape of x's type (@PLN127), and
 // `field_value(x, position)`, the value at a position (@PLN23 S5) — a vector of positions
 // reading through inline records to a greater depth (@PLN23 S7b).
+pub fn typedef_value(e: el::El, t: ir::TypeT) -> Ex {
+  tdn = type_def_nr(e, t);
+  kt = if tdn < 0 || tdn >= len(e.b.data.definitions) { 0 } else { el::def(e, tdn).known_type };
+  if kt == el::NO_TYPE {
+    kt = 0;
+  }
+  ex(ir::NdInt { n: kt }, ir::TyInteger { spec: ir::IntegerSpec { min: 0l, max: 65536l, not_null: false, forced_size: 0 } })
+}
+
+pub fn reflect_call_evaluated(e: el::El, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
+  if name == "type_of" && len(types) == 1 {
+    ti = el::def_nr(e, "TypeInfo");
+    ret_ti = if ti < 0 { ir::TyUnknown { n: 0 } } else { ir::TyReference { n: ti, dep: [] } };
+    if e.first_pass {
+      return ex(ir::NdNull, ret_ti);
+    }
+    dnr = el::def_nr(e, "n_reflect_type");
+    if dnr < 0 || ti < 0 {
+      el::refuse(e, "`type_of` without `default/07_reflect.loft`");
+      return ex(ir::NdNull, ret_ti);
+    }
+    if el_types::names_type_var(e, types[0]!) {
+      idx = len(e.pending_reflect_types);
+      e.pending_reflect_types += [types[0]!];
+      return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: -2147483644 }, list[0]!, ir::NdInt { n: idx }] }, ret_ti);
+    }
+    kt = reflect_type_id(e, types[0]!);
+    return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: kt }] }, ret_ti);
+  }
+  if name == "field_value" && len(types) == 2 {
+    fv = el::def_nr(e, "ValueInfo");
+    ret_fv = if fv < 0 { ir::TyUnknown { n: 0 } } else { ir::TyReference { n: fv, dep: [] } };
+    if e.first_pass {
+      return ex(ir::NdNull, ret_fv);
+    }
+    p0 = el_types::peel_link(types[0]!);
+    is_rec0 = el_convert::struct_enum(p0) || match p0 { TyReference { n: cd0 } => cd0 >= 0 && !starts_with(el::def(e, cd0).name, "__tuple<"), _ => false };
+    if !is_rec0 {
+      el::diag_error(e, -1, "field_value needs a record — {el_convert::source_type_name(e, p0)} has no fields to read");
+      return ex(ir::NdNull, ret_fv);
+    }
+    path_stride = match el_types::peel_link(types[1]!) {
+      TyVector { inner: pelm } => match el_types::base(pelm) {
+        TyInteger { spec: psp } => {
+          nw = el_types::narrow_width(psp);
+          if nw > 0 { nw } else if el_types::int4(psp) || el_types::uint4(psp) { 4 } else { 8 }
+        },
+        TyUnknown => 8,
+        _ => 0
+      },
+      _ => 0
+    };
+    path_form = path_stride != 0;
+    if !path_form && !(el_types::peel_link(types[1]!) is TyInteger) {
+      el::refuse(e, "`field_value` position that is neither an integer nor an integer vector");
+      return ex(ir::NdNull, ret_fv);
+    }
+    fname = if path_form { "n_reflect_field_path" } else { "n_reflect_field" };
+    dnr = el::def_nr(e, fname);
+    if dnr < 0 || fv < 0 {
+      el::refuse(e, "`field_value` without `default/07_reflect.loft`");
+      return ex(ir::NdNull, ret_fv);
+    }
+    if el_types::names_type_var(e, types[0]!) {
+      idx = len(e.pending_reflect_types);
+      e.pending_reflect_types += [types[0]!];
+      packed = idx + path_stride * 16777216;
+      return ex(ir::NdCall { def_nr: dnr, args: [list[0]!, list[1]!, ir::NdInt { n: -2147483643 }, ir::NdInt { n: packed }] }, ret_fv);
+    }
+    kt = reflect_type_id(e, types[0]!);
+    return ex(ir::NdCall { def_nr: dnr, args: [list[0]!, list[1]!, ir::NdInt { n: path_stride * 65536 + kt }] }, ret_fv);
+  }
+  el::refuse(e, "a reflection call with wrong arity: `{name}`");
+  ex(ir::NdNull, ir::TyUnknown { n: 0 })
+}
+
 pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, args: vector<integer>) -> Ex {
   if name == "type_of" && len(args) == 1 {
     ti = el::def_nr(e, "TypeInfo");

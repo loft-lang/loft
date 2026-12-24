@@ -211,7 +211,7 @@ fn tail(n: ir::Node) -> ir::Node {
 // `callee_returns_non_sentinel`: does the user function `d` answer a non-sentinel value on
 // EVERY exit?  Its tail and every `return` are judged under the callee's own facts.  Kept per
 // definition for the program; a cycle answers false at the re-entry; a native answers false.
-fn callee_returns_non_sentinel(b: ir::Bundle, p: Proof, d: integer) -> boolean {
+pub fn callee_returns_non_sentinel(b: ir::Bundle, p: Proof, d: integer) -> boolean {
   known = p.returns[d] ?? 0;
   if known >= 0 {
     return known == 1;

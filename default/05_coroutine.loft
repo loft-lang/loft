@@ -104,3 +104,19 @@ fn __cursor_text_slice(t: const text, from: i32, till: i32) -> iterator<characte
 fn __cursor_steps<T: Steps>(c: T) -> iterator<T.Item> {
   for x in c { yield x; }
 }
+
+// ---  Lazy map and filter  ---
+
+// `@FR-I-Map`, `@FR-I-Filter` (@C212) — over a CURSOR, `map` and `filter` answer a cursor: one
+// item per step, `f` run only for an item that is taken.  Over a vector or a keyed collection
+// they answer a vector at once (`01_code.loft`); the receiver's kind decides which.
+
+/// What `f` answers for each item of a cursor, one per step: `map(g, f)` or `g.map(f)`.
+pub fn map<T, U>(self: iterator<T>, f: fn(T) -> U) -> iterator<U> {
+  for x in self { yield f(x); }
+}
+
+/// The items of a cursor `f` answers true for, one per step: `filter(g, f)` or `g.filter(f)`.
+pub fn filter<T>(self: iterator<T>, f: fn(T) -> boolean) -> iterator<T> {
+  for x in self { if f(x) { yield x; } }
+}

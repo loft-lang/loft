@@ -21,7 +21,102 @@ pub(crate) struct GenParts {
     pub(crate) bodies: String,
 }
 
+/// `LOFT_NO_GEN_FRAME=1`: a `yield` writes every local to the frame, and every temporary is a
+/// frame field (`@FR-R-GenFrame` off).
+fn whole_frame() -> bool {
+    crate::env_once!(std::env::var("LOFT_NO_GEN_FRAME").is_ok_and(|v| v != "0"))
+}
+
+/// `LOFT_NO_GEN_STEP=1`: a `for` over a cursor steps and tests it in two calls
+/// (`@FR-R-GenStep` off).
+fn two_call_step() -> bool {
+    crate::env_once!(std::env::var("LOFT_NO_GEN_STEP").is_ok_and(|v| v != "0"))
+}
+
+/// A C type that owns nothing and holds no reference: its local can be left unwritten.
+fn plain(c: CType) -> bool {
+    matches!(
+        c,
+        CType::Int
+            | CType::Int32
+            | CType::Bool
+            | CType::Enum
+            | CType::Float
+            | CType::Single
+            | CType::Char
+    )
+}
+
 impl FnWriter<'_> {
+    /// `@FR-R-GenStep` — the number of the `for` header these arguments open or test: the
+    /// loop's first statement `x = OpCoroutineNext(g, …)` and its second
+    /// `if OpCoroutineExhausted(g) { … }`, over one cursor variable.
+    fn step_pair(&mut self, args: &[Value]) -> Option<usize> {
+        if two_call_step() {
+            return None;
+        }
+        if self.step_pairs.is_none() {
+            let next = self.cx.data.def_nr("OpCoroutineNext");
+            let exhausted = self.cx.data.def_nr("OpCoroutineExhausted");
+            let mut pairs = std::collections::HashMap::new();
+            let code = self.code;
+            code.walk(&mut |n| {
+                let Value::Loop(lp) = n else { return };
+                let [first, second, ..] = lp.operators.as_slice() else {
+                    return;
+                };
+                let Value::Set(_, stepped) = first.unspan() else {
+                    return;
+                };
+                let Value::Call(step_op, step_args) = stepped.unspan() else {
+                    return;
+                };
+                let Some(Value::Var(cursor)) = step_args.first().map(Value::unspan) else {
+                    return;
+                };
+                let Value::If(test, _, _) = second.unspan() else {
+                    return;
+                };
+                let Value::Call(test_op, test_args) = test.unspan() else {
+                    return;
+                };
+                if *step_op == next
+                    && *test_op == exhausted
+                    && matches!(test_args.as_slice(),
+                        [of] if matches!(of.unspan(), Value::Var(of) if of == cursor))
+                {
+                    let pair = pairs.len() / 2;
+                    pairs.insert(step_args.as_ptr(), pair);
+                    pairs.insert(test_args.as_ptr(), pair);
+                }
+            });
+            self.step_pairs = Some(pairs);
+        }
+        self.step_pairs.as_ref()?.get(&args.as_ptr()).copied()
+    }
+
+    /// The call that steps `g` into `t`: at a `for` header the one that also answers the end
+    /// test, its answer kept in the pair's flag for the statement that follows.
+    fn step_call(&mut self, args: &[Value], g: &str, t: &str) -> String {
+        let Some(k) = self.step_pair(args) else {
+            return format!("loft_gen_next(cx, {g}, &{t});");
+        };
+        let flag = if let Some(f) = self.step_flags.get(&k) {
+            f.clone()
+        } else {
+            let f = self.temp(CType::Bool);
+            // Written by the step and read by the test right after it: never across a yield.
+            if self.gen_elem.is_some() && !whole_frame() {
+                self.scratch.insert(f.clone());
+            }
+            self.step_flags.insert(k, f.clone());
+            crate::rewrite_census::fired("R-GenStep", 1);
+            f
+        };
+        self.step_at = Some((k, self.stmt_seq));
+        format!("{flag} = (uint8_t) loft_gen_step(cx, {g}, &{t});")
+    }
+
     /// `yield x`: the value through `out`, the locals into the frame, and the label the next
     /// resume jumps to.
     pub(super) fn gen_yield(&mut self, x: &Value, ind: usize) -> Result<(), String> {
@@ -167,7 +262,8 @@ impl FnWriter<'_> {
                         ind,
                         &format!("loft_text_set(cx, &{t}, loft_null_text(cx));"),
                     );
-                    self.line(ind, &format!("loft_gen_next(cx, {g}, &{t});"));
+                    let step = self.step_call(args, &g, &t);
+                    self.line(ind, &step);
                     return Ok(Some(self.held(t, CType::Text)));
                 }
                 // An exhausted generator answers null members: a text member reads its null,
@@ -187,7 +283,12 @@ impl FnWriter<'_> {
                         );
                     }
                 }
-                self.line(ind, &format!("loft_gen_next(cx, {g}, &{t});"));
+                // A plain item is read by the statement that steps: no `yield` lies between.
+                if plain(c) && self.gen_elem.is_some() && !whole_frame() {
+                    self.scratch.insert(t.clone());
+                }
+                let step = self.step_call(args, &g, &t);
+                self.line(ind, &step);
                 Ok(Some(E::new(t, super::kind_of(c))))
             }
             ("OpCoroutineRetain", [g]) => {
@@ -240,6 +341,13 @@ impl FnWriter<'_> {
                 )))
             }
             ("OpCoroutineExhausted", [g]) => {
+                // The header's step answered this in the statement before.
+                if let Some(k) = self.step_pair(args)
+                    && self.step_at == Some((k, self.stmt_seq.wrapping_sub(1)))
+                    && let Some(flag) = self.step_flags.get(&k)
+                {
+                    return Ok(Some(E::new(flag.clone(), K::Bool)));
+                }
                 let g = self.expr(g, ind)?;
                 Ok(Some(E::new(
                     format!("loft_gen_exhausted(cx, {})", as_ref(g)?),
@@ -366,6 +474,50 @@ impl FnWriter<'_> {
         }
     }
 
+    /// `@FR-R-GenFrame` — what a `yield` writes to the frame: the locals whose field a later
+    /// step reads and that can differ from it.  `vars` counts the IR variables among `fields`;
+    /// the rest are the writer's temporaries.
+    fn frame_saves(
+        &self,
+        code: &Value,
+        fields: &[(String, String, CType, bool)],
+        vars: usize,
+        in_frame: bool,
+    ) -> Vec<String> {
+        if in_frame {
+            return Vec::new();
+        }
+        let live = (!whole_frame()).then(|| super::gen_live::of(self.cx.data, code));
+        let unsaved = |v: usize| -> bool {
+            let Some(live) = &live else { return false };
+            if live.every || v >= vars || self.links[v] {
+                return false;
+            }
+            let x = v as u16;
+            if plain(self.shapes[v]) {
+                return !live.across.contains(&x);
+            }
+            // A cursor or function parameter only stepped, tested, called and released.
+            self.params[v]
+                && matches!(self.shapes[v], CType::Ref | CType::Fn)
+                && matches!(
+                    self.vars.tp(x).base(),
+                    Type::Iterator(..) | Type::Function(..)
+                )
+                && !live.loud.contains(&x)
+        };
+        let saves: Vec<String> = fields
+            .iter()
+            .enumerate()
+            .filter(|(v, _)| !unsaved(*v))
+            .map(|(_, (_, n, _, _))| format!("fr->{n} = {n};"))
+            .collect();
+        if saves.len() < fields.len() {
+            crate::rewrite_census::fired("R-GenFrame", fields.len() - saves.len());
+        }
+        saves
+    }
+
     /// The generator: its creator's body, the frame, the resume and the release.
     pub(crate) fn write_gen(mut self) -> Result<(String, GenParts), String> {
         let d = self.d;
@@ -405,8 +557,14 @@ impl FnWriter<'_> {
                 )
             })
             .collect();
+        let vars = fields.len();
+        let mut scratch = String::new();
         for (t, c) in &self.temps {
-            fields.push((held(self.cx, *c), t.clone(), *c, false));
+            if self.scratch.contains(t) {
+                let _ = writeln!(scratch, "    {} {t};", held(self.cx, *c));
+            } else {
+                fields.push((held(self.cx, *c), t.clone(), *c, false));
+            }
         }
         let mut decls = String::from("typedef struct { int32_t state; int32_t done;");
         for (ty, n, c, param) in &fields {
@@ -425,14 +583,7 @@ impl FnWriter<'_> {
         // A generator with a link names its locals IN the frame: a link to one points at the
         // frame field, which lives across resumes, where a restored copy would not.
         let in_frame = self.links.iter().any(|l| *l);
-        let saves: Vec<String> = if in_frame {
-            Vec::new()
-        } else {
-            fields
-                .iter()
-                .map(|(_, n, _, _)| format!("fr->{n} = {n};"))
-                .collect()
-        };
+        let saves = self.frame_saves(code, &fields, vars, in_frame);
         let mut bodies = format!(
             "\n#define LOFT_SAVE{d} do {{ {} }} while (0)\nstatic void loft_resume{d}(loft_cx *cx, void *frp, void *out) {{\n    loft_gen{d} *fr = (loft_gen{d} *) frp;\n",
             saves.join(" ")
@@ -444,6 +595,7 @@ impl FnWriter<'_> {
                 let _ = writeln!(bodies, "    {ty} {n} = fr->{n};");
             }
         }
+        bodies.push_str(&scratch);
         bodies.push_str("    (void) out;\n    switch (fr->state) {\n");
         for k in 1..=self.yields {
             let _ = writeln!(bodies, "    case {k}: goto loft_y{k};");

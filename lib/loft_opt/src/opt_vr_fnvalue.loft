@@ -116,7 +116,8 @@ pub struct Targets {
   pub start: vector<integer>,
   pub count: vector<integer>,
   pub codes: vector<integer>,
-  pub taken: vector<boolean>,
+  // The definition that takes each definition as a value first, -1 for none.
+  pub taken: vector<integer>,
 }
 
 // `FnParamTargets::named`: a function definition a call argument names.
@@ -154,56 +155,57 @@ fn collect_calls(b: ir::Bundle, d: integer, n: ir::Node, t: Targets) {
   }
 }
 
+fn take(t: Targets, x: integer, taker: integer) {
+  if x >= 0 && x < len(t.taken) && t.taken[x]! < 0 {
+    t.taken[x] = taker;
+  }
+}
+
 // fn note_taken — the definitions the program takes as a VALUE: an `FnRef`, or a definition
 // number where a function value is expected (`slot`: 1 a function slot, 0 another, -1 unknown).
 // A branch's answer and a block's last value take the slot of the `if` or the block.
-fn note_taken(b: ir::Bundle, def: ir::Definition, n: ir::Node, slot: integer, returns_fn: boolean, t: Targets) {
+fn note_taken(b: ir::Bundle, d_nr: integer, n: ir::Node, slot: integer, returns_fn: boolean, t: Targets) {
   match n {
-    NdSpan { pos: _, inner } => note_taken(b, def, inner, slot, returns_fn, t),
+    NdSpan { pos: _, inner } => note_taken(b, d_nr, inner, slot, returns_fn, t),
     NdInt { n: x } => {
-      if slot != 0 && x >= 0 && x < len(t.taken) {
-        t.taken[x] = true;
+      if slot != 0 {
+        take(t, x, d_nr);
       }
     },
     NdFnRef { def_nr, var: _, t: _ } => {
-      if def_nr >= 0 && def_nr < len(t.taken) {
-        t.taken[def_nr] = true;
-      }
-    },
-    NdFnRefDnr { n: x } => {
-      if x >= 0 && x < len(t.taken) {
-        t.taken[x] = true;
-      }
+      take(t, def_nr, d_nr);
     },
     NdCall { def_nr, args } => {
       params = if def_nr >= 0 && def_nr < len(b.data.definitions) { b.data.definitions[def_nr]!.attributes } else { [] };
       for a in args {
         i = a#index;
-        s = if i < len(params) { if is_fn_type(params[i]!.typedef[0] ?? ir::TyVoid) { 1 } else { 0 } } else { -1 };
-        note_taken(b, def, a, s, returns_fn, t);
+        // An operand past the declared ones is an operator's own (a field read's type number).
+        s = if i < len(params) && is_fn_type(params[i]!.typedef[0] ?? ir::TyVoid) { 1 } else { 0 };
+        note_taken(b, d_nr, a, s, returns_fn, t);
       }
     },
     NdSet { var, inner } => {
-      s = if var >= 0 && var < len(def.variables.variables) && is_fn_type(def.variables.variables[var]!.type_def[0] ?? ir::TyVoid) { 1 } else { 0 };
-      note_taken(b, def, inner, s, returns_fn, t);
+      vars = b.data.definitions[d_nr]!.variables.variables;
+      s = if var >= 0 && var < len(vars) && is_fn_type(vars[var]!.type_def[0] ?? ir::TyVoid) { 1 } else { 0 };
+      note_taken(b, d_nr, inner, s, returns_fn, t);
     },
-    NdReturn { inner } => note_taken(b, def, inner, if returns_fn { 1 } else { 0 }, returns_fn, t),
+    NdReturn { inner } => note_taken(b, d_nr, inner, if returns_fn { 1 } else { 0 }, returns_fn, t),
     // A branch's answer and a block's last value stand in the slot the `if` or the block
     // stands in; a condition is a boolean.
     NdIf { cond, t: tn, f: fn_ } => {
-      note_taken(b, def, cond, 0, returns_fn, t);
-      note_taken(b, def, tn, slot, returns_fn, t);
-      note_taken(b, def, fn_, slot, returns_fn, t);
+      note_taken(b, d_nr, cond, 0, returns_fn, t);
+      note_taken(b, d_nr, tn, slot, returns_fn, t);
+      note_taken(b, d_nr, fn_, slot, returns_fn, t);
     },
     NdBlock { block } => {
       ops = block[0]!.operators;
       for op in ops {
-        note_taken(b, def, op, if op#index == len(ops) - 1 { slot } else { -1 }, returns_fn, t);
+        note_taken(b, d_nr, op, if op#index == len(ops) - 1 { slot } else { -1 }, returns_fn, t);
       }
     },
     _ => {
       for k in el_ir::children(n) {
-        note_taken(b, def, k, -1, returns_fn, t);
+        note_taken(b, d_nr, k, -1, returns_fn, t);
       }
     },
   }
@@ -213,7 +215,7 @@ fn note_taken(b: ir::Bundle, def: ir::Definition, n: ir::Node, slot: integer, re
 pub fn targets_of(b: ir::Bundle) -> Targets {
   t = Targets { callee: [], caller: [], start: [], count: [], codes: [], taken: [] };
   for _ in b.data.definitions {
-    t.taken += [false];
+    t.taken += [-1];
   }
   for def in b.data.definitions {
     if !binds::is_loft_defined(def) {
@@ -222,7 +224,8 @@ pub fn targets_of(b: ir::Bundle) -> Targets {
     returns_fn = is_fn_type(def.returned[0] ?? ir::TyVoid);
     for c in def.code {
       collect_calls(b, def#index, c, t);
-      note_taken(b, def, c, -1, returns_fn, t);
+      // The body's last value is the function's answer.
+      note_taken(b, def#index, c, if returns_fn { 1 } else { 0 }, returns_fn, t);
     }
   }
   t
@@ -252,8 +255,9 @@ pub fn targets(b: ir::Bundle, t: Targets, d: integer, p: integer) -> vector<inte
     dd = x / 65536;
     q = x % 65536;
     def = b.data.definitions[dd]!;
-    if t.taken[dd] ?? false {
-      why = "{def.name} is taken as a value";
+    taker = t.taken[dd] ?? -1;
+    if taker >= 0 {
+      why = "{def.name} is taken as a value in {b.data.definitions[taker]!.name}";
       break;
     }
     if def.pub_visible || def.position.file.starts_with("<") {

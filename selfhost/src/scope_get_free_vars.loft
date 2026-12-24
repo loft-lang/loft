@@ -39,6 +39,10 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   // loft#2835 — the record slots a pass's guarded frees read, cleared after them: the record is
   // held by the fn-ref the build bound, and the next pass asks of its own.
   pass_records: vector<integer> = [];
+  // `@FR-L-CapOwn` — the records left behind let go of a capture the frame releases itself
+  // (`left_behind_records`), ahead of every release: a host freed first would take the record's
+  // slot with it.
+  let_go: vector<ir::Node> = [];
   // A keyed walk's snapshot (`@FR-I-Snapshot`) lives in the store of the collection it walks when
   // the two share one, and its release reads that store (`@FR-H-Read`: only a live one), so it
   // goes before every release of the sweep.  `LOFT_NO_SCRATCH_FIRST=1` keeps the registration
@@ -46,14 +50,6 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   scratches: vector<ir::Node> = [];
   scratch_first = env_variable("LOFT_NO_SCRATCH_FIRST") == null;
   vars = claimants_after_their_tuples(s, scope_scan::variables(s, to_scope));
-  // loft#2145 — the view locals among them a `&` callee may have rebound.
-  view_rebound: vector<integer> = [];
-  for v in vars {
-    vw = scope_scan::get(s.view_rebind, v);
-    if vw >= 0 {
-      view_rebound += [v * 65536 + vw];
-    }
-  }
   // loft#1443's second half — the closure records this frame writes OUT through a `&fn(…)` link:
   // delivered, as a `return` delivers (`@FR-B-Ref-Uniform`).
   link_delivered = scope_capture_adoption::link_written_closure_records(s, b, f);
@@ -166,7 +162,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       continue;
     }
     if (scope_fn::is_record(t) || scope_fn::base(t) is TyVector || scope_fn::is_keyed(t)) && !(scope_fn::base(t) is TyRefVar) {
-      record_release(s, b, f, v, ret_var, delivered, link_delivered, ls, guarded, guarded_hooks, pass_records);
+      record_release(s, b, f, v, ret_var, delivered, link_delivered, ls, guarded, guarded_hooks, pass_records, let_go);
       continue;
     }
     // A generator HANDLE owns its coroutine frame (loft#835): released unless it is a view of a
@@ -183,7 +179,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     // A fn-ref local releases its closure store (`Type::Function`, asked BARE: a `fn(…)?`
     // matches none of the sweep's arms and is released by nobody).
     if t is TyFunction {
-      fnref_release(s, b, f, v, tp, ret_var, delivered, link_delivered, ls, releases);
+      fnref_release(s, b, f, v, tp, ret_var, delivered, link_delivered, ls, guarded, releases);
       continue;
     }
     if bt is TyFunction {
@@ -219,19 +215,6 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       }
     }
   }
-  // A view local a `&` callee rebound holds the store the write-back installed, its own
-  // (`@FR-O-Latest`); one still naming the store it views equals its snapshot.
-  if len(view_rebound) > 0 {
-    put_ref = scope_fn::def_nr(b, "OpPutRef");
-    for p in view_rebound {
-      v = p / 65536;
-      w = p % 65536;
-      if v != ret_var && !scope_fn::has(delivered.sources, v) {
-        guarded += [ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: v }, ir::NdVar { n: w }] }];
-        guarded += [ir::NdCall { def_nr: put_ref, args: [ir::NdVar { n: w }, ir::NdVar { n: v }] }];
-      }
-    }
-  }
   fnref_stand_down(s, b, f, ls, releases);
   captured_record_stand_down(s, b, f, ls);
   captured_view_stand_down(s, f, guarded);
@@ -244,6 +227,11 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     scratches += ls;
     ls.clear();
     ls += scratches;
+  }
+  if len(let_go) > 0 {
+    let_go += ls;
+    ls.clear();
+    ls += let_go;
   }
   pair_literal_buffers(s, b, f, ls, delivered.sources);
   readers_before_their_witnesses(s, ls);
@@ -439,10 +427,109 @@ fn claim_add(m: vector<scope_scan::VarList>, w: integer, t: integer) {
   m += [scope_scan::VarList { v: w, items: [t] }];
 }
 
+// What a fn local holds, read from its assignments: the closure record locals of this frame that
+// made it, whether one is a call's answer, and whether that is all of it.  Not known where the
+// frame may release the closure by another name as well: the local is given another one, or given
+// to one.
+struct Named { known: boolean, answered: boolean, records: vector<integer> }
+
+fn closure_sources(f: ir::Function, n: ir::Node, v: integer, out: &Named) {
+  match n {
+    NdSet { var: to, inner } => closure_leaf(f, inner, to, v, out),
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    closure_sources(f, c, v, out);
+  }
+}
+
+fn closure_leaf(f: ir::Function, n: ir::Node, to: integer, v: integer, out: &Named) {
+  match scope_fn::unspan(n) {
+    NdIf { t, f: other } => {
+      closure_leaf(f, t, to, v, out);
+      closure_leaf(f, other, to, v, out);
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        closure_leaf(f, ops[len(ops) - 1]!, to, v, out);
+      }
+    },
+    NdInsert { items } => if len(items) > 0 {
+      closure_leaf(f, items[len(items) - 1]!, to, v, out);
+    },
+    // The compiler's own copy of a name bound again is no name of the program's.
+    NdVar { n: from } => if to == v || (from == v && scope_fn::fn_label(f, to) == "") {
+      out.known = false;
+    },
+    NdNull => {},
+    NdFnRef { var: w } => if to == v {
+      if !scope_capture_builds::is_record_local(f, w) {
+        out.known = false;
+      } else if !scope_fn::has(out.records, w) {
+        out.records += [w];
+      }
+    },
+    NdCall { def_nr: _ } => if to == v {
+      out.answered = true;
+    },
+    NdCallRef { var: _ } => if to == v {
+      out.answered = true;
+    },
+    _ => if to == v {
+      out.known = false;
+    }
+  }
+}
+
+// `release`, the frame's of a closure under a test, that ends the `records` holding it too: the
+// closure is one store, and its record local releases nothing after it (`@FR-H-FreeTwice`).
+fn also_forget(s: scope_scan::Scopes, release: ir::Node, records: vector<integer>) -> ir::Node {
+  match release {
+    NdIf { cond, t, f: other } => if len(records) > 0 {
+      // The records let go before the release: the closure's own name is the last one.
+      ops: vector<ir::Node> = [];
+      for w in records {
+        ops += [lets_go(s, w)];
+      }
+      ops += [other];
+      return ir::NdIf { cond: cond, t: t, f: ir::NdInsert { items: ops } };
+    },
+    _ => {}
+  }
+  release
+}
+
+// `release`, the frame's of a closure under a test, for a local given SEVERAL lambdas: the closure
+// is the last build of one of `records`, so ending each of them ends it, and nothing asks which
+// one it is (`@FR-L-CapOwn`, `@FR-H-FreeTwice`).
+fn release_each(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, release: ir::Node, records: vector<integer>) -> ir::Node {
+  match release {
+    NdIf { cond, t } => {
+      ops: vector<ir::Node> = [];
+      for w in records {
+        hook = scope_drops::drop_hook(s, b, f, w);
+        if hook != null {
+          ops += [hook!];
+        }
+        ops += [scope_drops::free_ref(s, w), lets_go(s, w)];
+      }
+      return ir::NdIf { cond: cond, t: t, f: ir::NdInsert { items: ops } };
+    },
+    _ => {}
+  }
+  release
+}
+
+// Record local `w` naming nothing from here.
+fn lets_go(s: scope_scan::Scopes, w: integer) -> ir::Node {
+  scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
+}
+
 // The fn-ref leg of `get_free_vars`: `OpDropFnRef` (where some closure has a cascade) and
 // `OpFreeRef` of the closure store, unless the fn-ref carries it out of the frame, an outliving
 // or adopting closure record owns it, or the return's arms already released it.
-fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, tp: ir::TypeT, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, releases: vector<scope_scan::VarList>) {
+fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, tp: ir::TypeT, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, guarded: vector<ir::Node>, releases: vector<scope_scan::VarList>) {
   def = b.data.definitions[s.d_nr]!;
   rt = def.returned[0] ?? ir::TyVoid;
   ret_carries = false;
@@ -498,7 +585,31 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       arm_released = false;
     }
   }
-  if !leaves_frame && !scope_fn::is_skip_free(f, v) && !record_outlives && !adopted && !arm_released {
+  may_free = !leaves_frame && !scope_fn::is_skip_free(f, v) && !record_outlives && !arm_released;
+  // `@FR-L-CapOwn` — where the build that adopted this closure sits on a path, a run that skips it
+  // leaves the release with the frame, as for a captured struct.
+  if may_free && adopted && env_variable("LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE") == null
+    && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
+    records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
+    if len(records) > 0 {
+      hook: ir::Node? = if s.ops.any_closure_drop { ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: v }] } } else { null };
+      named = Named { known: true, answered: false, records: [] };
+      closure_sources(f, def.code[0] ?? ir::NdNull, v, named);
+      // A name given several lambdas holds the last build of ONE of these records: its type names
+      // the last lambda alone.
+      any_of = false;
+      for w in named.records {
+        if !scope_fn::has(scope_fn::depend(tp), w) {
+          any_of = true;
+        }
+      }
+      if named.known && !(named.answered && len(named.records) > 0) {
+        release = scope_capture_builds::free_unless_record_built(s, v, records, -1, hook);
+        guarded += [if any_of { release_each(s, b, f, release, named.records) } else { also_forget(s, release, named.records) }];
+      }
+    }
+  }
+  if may_free && !adopted {
     keep = s.closure_keep.gated && scope_fn::has(s.closure_keep.holders, v);
     if keep {
       ls += scope_closure_keep::closure_keep_stand_down(s, v, f);
@@ -635,7 +746,7 @@ fn owns_text_copy(f: ir::Function, v: integer) -> boolean {
 
 // The heap leg of `get_free_vars` for one RECORD or VECTOR local.
 #long "inherited"
-fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, guarded: vector<ir::Node>, guarded_hooks: vector<integer>, pass_records: vector<integer>) {
+fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, guarded: vector<ir::Node>, guarded_hooks: vector<integer>, pass_records: vector<integer>, let_go: vector<ir::Node>) {
   // `closure_keep`, `outer_collection_backing`, `outer_tuple_backings`: a closure record, a
   // vector, a tuple's members — refused where they are made.
   dep = scope_fn::deps(f, v);
@@ -755,7 +866,25 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
           scope_scan::set_add(pass_records, r);
         }
       }
-      guarded += [scope_capture_builds::free_unless_record_built(s, v, records, -1, owner_hook(s, b, f, v, guarded_hooks))];
+      // `@FR-L-CapOwn` — a record left behind for `v` never releases it: it lets go of the
+      // capture ahead of every release, and the frame keeps its own.
+      behind = scope_capture_adoption::left_behind_records(s, b, f, s.capture_build_backing, v, records);
+      waits: vector<integer> = [];
+      for r in records {
+        off = if scope_fn::has(behind, r) { scope_capture_builds::capture_release_slot(b, f, r, v) } else { -1 };
+        if off >= 0 {
+          let_go += [scope_capture_builds::record_lets_go(s, r, off)];
+        } else {
+          waits += [r];
+        }
+      }
+      hook = owner_hook(s, b, f, v, guarded_hooks);
+      if len(waits) == 0 {
+        release: ir::Node = ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: v }] };
+        guarded += [if hook != null { ir::NdInsert { items: [hook!, release] } } else { release }];
+      } else {
+        guarded += [scope_capture_builds::free_unless_record_built(s, v, waits, -1, hook)];
+      }
     }
   }
   if !emit {

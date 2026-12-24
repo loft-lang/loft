@@ -47,6 +47,7 @@ use el_ex_proof;
 use el_ex_iter_attr;
 use el_walk_replace;
 use el_ex_walk;
+use el_ex_loop;
 
 // `@FR-L-OutOfLine`: the first field of `d_nr` (or of an inline struct it embeds) that is an
 // out-of-line child record, or "" when `d_nr` is fixed-width.
@@ -242,6 +243,9 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     }
     tmp = el_vars::create_unique(vars, "__iter_vec", vec_t);
     el_vars::set_defined(vars, tmp);
+    slice_parts = [it.code];
+    before = el_ex_loop::loop_build_snapshot(e, vars, slice_parts);
+    it.code = slice_parts[0]!;
     copy = slice_copy(e, vars, tmp, it);
     if copy == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -249,7 +253,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     // `materialise_slice_leaves`: typed as the hidden local now is — a view of the store its
     // materialisation minted (`@FR-B-View`).
     mt = el_vars::tp(vars, tmp);
-    return ex(el_ir::v_block([copy!, ir::NdVar { n: tmp }], mt, "iter_vec"), mt);
+    return ex(el_ir::v_block(before + [copy!, ir::NdVar { n: tmp }], mt, "iter_vec"), mt);
   }
   if !(el_types::base(x.tp) is TyText) {
     if keyed_slice_value(e, x.tp) {
@@ -1019,12 +1023,14 @@ pub fn slice_block_value(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   }
   tmp = el_vars::create_unique(vars, "__iter_vec", vec_t);
   el_vars::set_defined(vars, tmp);
-  copy = slice_copy(e, vars, tmp, ex(t, ir::TyIterator { step: it, inner: ir::TyNull }));
+  slice_parts = [t];
+  before = el_ex_loop::loop_build_snapshot(e, vars, slice_parts);
+  copy = slice_copy(e, vars, tmp, ex(slice_parts[0]!, ir::TyIterator { step: it, inner: ir::TyNull }));
   if copy == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   mt = el_vars::tp(vars, tmp);
-  bl.operators[-1] = el_ir::v_block([copy!, ir::NdVar { n: tmp }], mt, "iter_vec");
+  bl.operators[-1] = el_ir::v_block(before + [copy!, ir::NdVar { n: tmp }], mt, "iter_vec");
   bl.result = [mt];
   ex(ir::NdBlock { block: [bl] }, mt)
 }
@@ -1116,6 +1122,12 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
       code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
     }
     return ex(code, ir::TyCharacter);
+  }
+  if x.tp is TyNever {
+    for nk in keys {
+      _ = el_ex_assign::expression(e, vars, nk);
+    }
+    return ex(ir::NdNull, ir::TyNever);
   }
   inner = ir::TyUnknown { n: 0 };
   match el_types::base(x.tp) {
@@ -1659,6 +1671,15 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
       pk_it = el_vars::create_unique(vars, "iter", ir::TyInteger { spec: wide_spec() });
       return ex(ir::NdIter { var: pk_it, create: ir::NdNull, next: ir::NdNull, init: ir::NdNull }, ir::TyReference { n: el_d, dep: el_types::deps(ct) });
     }
+    if len(keys) < len(names) {
+      for sk_e in keys {
+        _ = el_ex_assign::expression(e, vars, sk_e);
+      }
+      if !e.first_pass {
+        el::diag_error(e, at, "Too few key fields for `{el_convert::source_type_name(e, ct)}` — {len(keys)} given, {len(names)} declared");
+      }
+      return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
+    }
     el::refuse(e, "a keyed lookup with a partial key");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1712,8 +1733,13 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
         continue;
       }
       if len(titems) != len(tms) {
-        el::refuse(e, "a tuple key");
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        for bti in titems {
+          _ = el_ex_assign::expression(e, vars, bti);
+        }
+        if !e.first_pass {
+          el::diag_error(e, at, "this collection keys on {el_convert::source_type_name(e, kt)} — a {len(tms)}-element tuple, but {len(titems)} were given");
+        }
+        return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
       }
       for ti in titems {
         tx = el_ex_assign::expression(e, vars, ti);

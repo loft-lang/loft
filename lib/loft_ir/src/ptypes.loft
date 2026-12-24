@@ -69,7 +69,7 @@ fn any_field_reaches(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: 
 // type the program names, or the tagged `__nullable<S>` a recursive struct's `S?` field links
 // (`@C182`).
 pub fn child_rec_is_value(ts: vector<ir::DbType>, c: integer) -> boolean {
-  n = ts[c]?.name ?? "__";
+  n = ir::declared_name(ts[c]?.name ?? "__");
   c < len(ts) && (!n.starts_with("__") || n.starts_with("__nullable<"))
 }
 
@@ -368,8 +368,8 @@ fn record_row(ts: vector<ir::DbType>, tp: integer, fields: vector<ir::DbField>, 
 // An enum's row: its variants' names and record types, whether a field of it the text leaves
 // absent fills nothing, and a `__nullable<S>`'s `Some` value and payload field.
 fn enum_row(ts: vector<ir::DbType>, tp: integer, values: vector<ir::EnumPair>, refs: boolean) {
-  name = ts[tp]!.name;
-  strict = !name.starts_with("__") && name != "JsonValue";
+  name = ir::declared_name(ts[tp]!.name);
+  strict = !name.starts_with("__") && ts[tp]!.name != "JsonValue";
   some = 0;
   ptp = 0;
   ppos = 0;

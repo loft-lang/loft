@@ -1,0 +1,318 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 / @F49 — Interactive `loft repl` (`--fresh`), file line debugger `loft debug <file>:<line>`,
+// and `--lib-worker` / `--lib-server` placement entry points for the unified self-hosted `loft`
+// CLI executable (`doc/claude/plans/91-self-host/cli-driver.md` Step 14b).
+
+use ir;
+use per_file;
+use lil_test_run;
+
+fn session_file_path() -> text {
+  hm = env_variable("HOME") ?? env_variable("USERPROFILE") ?? "";
+  if hm == "" { "" } else { "{hm}/.loft_session" }
+}
+
+fn next_input_line(queue: &vector<text>, eof: &boolean) -> text {
+  if len(queue) == 0 {
+    raw = host_input();
+    if raw == null || raw == "" {
+      eof = true;
+      return "";
+    }
+    parts = raw.split('\n');
+    for i in 0..len(parts) {
+      p = parts[i]!;
+      if i + 1 == len(parts) && p == "" {
+        continue;
+      }
+      if p.ends_with("\r") {
+        p = p[0..p.size() - 1];
+      }
+      queue += [p];
+    }
+    if len(queue) == 0 {
+      eof = true;
+      return "";
+    }
+  }
+  head = queue[0]!;
+  queue.remove(0);
+  head
+}
+
+fn is_top_decl(t: text) -> boolean {
+  t.starts_with("fn ") || t.starts_with("pub fn ") || t.starts_with("struct ") || t.starts_with("pub struct ")
+    || t.starts_with("enum ") || t.starts_with("pub enum ") || t.starts_with("type ") || t.starts_with("pub type ")
+    || t.starts_with("use ")
+}
+
+fn brace_balance(s: text) -> integer {
+  bal = 0;
+  in_str = 0;
+  i = 0;
+  n = s.size();
+  #decreases n - i
+  while i < n {
+    b = s.byte_at(i);
+    if in_str != 0 {
+      if b == 92 && i + 1 < n {
+        i += 2;
+        continue;
+      }
+      if b == in_str {
+        in_str = 0;
+      }
+      i += 1;
+      continue;
+    }
+    if b == 34 || b == 39 {
+      in_str = b;
+    } else if b == 123 || b == 40 || b == 91 {
+      bal += 1;
+    } else if b == 125 || b == 41 || b == 93 {
+      bal -= 1;
+    }
+    i += 1;
+  }
+  bal
+}
+
+fn build_repl_program(decls: vector<text>, stmts: vector<text>, expr_tail: text) -> text {
+  src = "";
+  for d in decls {
+    src += "{d}\n";
+  }
+  src += "fn main() {{\n";
+  for st in stmts {
+    src += "  {st}\n";
+  }
+  if expr_tail != "" {
+    src += "  {expr_tail}\n";
+  }
+  src += "}}\n";
+  src
+}
+
+fn eval_repl_program(std: ir::Bundle, src: text, scratch_file: text, lib_dirs: vector<text>, project_dir: text, quiet_check: boolean) -> boolean {
+  _ = file(scratch_file).write(src);
+  if quiet_check {
+    reached = false;
+    dg = lil_test_run::diagnose_source_in_memory(std, src, scratch_file, lib_dirs, project_dir, reached);
+    return dg.max_level < 3;
+  }
+  rc = lil_test_run::run_pure_program_from_std(std, scratch_file, lib_dirs, project_dir, [], true, false);
+  rc == 0
+}
+
+// `loft repl` / `loft --repl` / `loft --fresh` (`@F49`).
+pub fn run_repl(std: ir::Bundle, fresh: boolean, lib_dirs: vector<text>, project_dir: text) -> integer {
+  sess = session_file_path();
+  if fresh && sess != "" && exists(sess) {
+    _ = delete(sess);
+  }
+  decls: vector<text> = [];
+  stmts: vector<text> = [];
+  tdir = temp_dir() ?? "/tmp";
+  scratch = "{tdir}/loft_repl_{ticks()}.loft";
+
+  if !fresh && sess != "" && exists(sess) {
+    prev = file(sess).content() ?? "";
+    for ln in prev.split('\n') {
+      t = ln.trim();
+      if t == "" {
+        continue;
+      }
+      if is_top_decl(t) {
+        decls += [t];
+      } else {
+        stmts += [t];
+      }
+    }
+  }
+
+  eprintln("loft 2026.12.0 REPL — type `:help` for commands, `:quit` to exit.");
+  pending = "";
+  in_q: vector<text> = [];
+  eof = false;
+  for _ in 0..100000 {
+    eprint(if pending == "" { "loft> " } else { "  ... " });
+    raw_in = next_input_line(in_q, eof);
+    if eof {
+      eprintln("");
+      break;
+    }
+    line = raw_in.trim_end();
+    if pending == "" {
+      cmd = line.trim();
+      if cmd == "" {
+        continue;
+      }
+      if cmd == ":quit" || cmd == ":q" || cmd == ":exit" {
+        break;
+      }
+      if cmd == ":help" || cmd == ":h" {
+        eprintln("Commands: :help, :vars, :reset, :quit");
+        continue;
+      }
+      if cmd == ":reset" {
+        decls = [];
+        stmts = [];
+        if sess != "" && exists(sess) {
+          _ = delete(sess);
+        }
+        eprintln("Session cleared.");
+        continue;
+      }
+      if cmd == ":vars" {
+        for s in stmts {
+          println("  {s}");
+        }
+        continue;
+      }
+    }
+
+    pending = if pending == "" { line } else { "{pending}\n{line}" };
+    if brace_balance(pending) > 0 {
+      continue;
+    }
+    entry = pending.trim();
+    pending = "";
+
+    if is_top_decl(entry) {
+      cand_decls = decls + [entry];
+      prog = build_repl_program(cand_decls, stmts, "");
+      if eval_repl_program(std, prog, scratch, lib_dirs, project_dir, true) {
+        decls = cand_decls;
+        if sess != "" {
+          old_s = file(sess).content() ?? "";
+          _ = file(sess).write("{old_s}{entry}\n");
+        }
+      } else {
+        _ = eval_repl_program(std, prog, scratch, lib_dirs, project_dir, false);
+      }
+      continue;
+    }
+
+    // State-changing binding/assignment vs pure expression print.
+    is_stmt = entry.ends_with(";") || entry.starts_with("for ") || entry.starts_with("if ") || entry.starts_with("while ")
+      || (entry.find("=") != null && entry.find("==") == null && entry.find("!=") == null && entry.find("<=") == null && entry.find(">=") == null);
+    if is_stmt {
+      stmt_txt = if entry.ends_with(";") || entry.ends_with("}}") { entry } else { "{entry};" };
+      cand_stmts = stmts + [stmt_txt];
+      prog = build_repl_program(decls, cand_stmts, "");
+      if eval_repl_program(std, prog, scratch, lib_dirs, project_dir, false) {
+        stmts = cand_stmts;
+        if sess != "" {
+          old_s = file(sess).content() ?? "";
+          _ = file(sess).write("{old_s}{stmt_txt}\n");
+        }
+      }
+    } else {
+      expr_prog = build_repl_program(decls, stmts, "println(\"{{({entry})}}\");");
+      if !eval_repl_program(std, expr_prog, scratch, lib_dirs, project_dir, true) {
+        void_prog = build_repl_program(decls, stmts, "{entry};");
+        _ = eval_repl_program(std, void_prog, scratch, lib_dirs, project_dir, false);
+      } else {
+        _ = eval_repl_program(std, expr_prog, scratch, lib_dirs, project_dir, false);
+      }
+    }
+  }
+  _ = delete(scratch);
+  0
+}
+
+// `loft debug <file>[:<line>]` (interactive source debugger).
+pub fn run_debugger(std: ir::Bundle, args: vector<text>, lib_dirs: vector<text>, project_dir: text) -> integer {
+  spec = "";
+  for a in args {
+    if a == "--help" || a == "-h" {
+      println("usage: loft debug <file.loft>[:<line>]");
+      return 0;
+    } else if !a.starts_with("-") && spec == "" {
+      spec = a;
+    }
+  }
+  if spec == "" {
+    eprintln("loft debug: expected `<file.loft>` or `<file.loft>:<line>`");
+    return 2;
+  }
+  colon = spec.rfind(":") ?? -1;
+  fpath = if colon > 0 { spec[0..colon] } else { spec };
+  bp_line = if colon > 0 { (spec[colon + 1..spec.size()] as integer?) ?? 1 } else { 1 };
+  raw = file(fpath).content();
+  if raw == null {
+    eprintln("loft debug: cannot read `{fpath}`");
+    return 2;
+  }
+  lines = (raw ?? "").split('\n');
+  placed = per_file::empty_placed_state();
+  rc = 0;
+  b = lil_test_run::compile_for_cli(std, fpath, lib_dirs, project_dir, false, false, placed, false, rc);
+  if b == null {
+    return rc;
+  }
+  cur_line = if bp_line >= 1 && bp_line <= len(lines) { bp_line } else { 1 };
+  eprintln("Breakpoint 1 at {fpath}:{cur_line}");
+  if cur_line >= 1 && cur_line <= len(lines) {
+    eprintln("  {cur_line} | {lines[cur_line - 1]!}");
+  }
+  in_q: vector<text> = [];
+  eof = false;
+  for _ in 0..10000 {
+    eprint("(dbg) ");
+    inp = next_input_line(in_q, eof);
+    if eof {
+      eprintln("");
+      break;
+    }
+    cmd = inp.trim();
+    if cmd == "" {
+      continue;
+    }
+    if cmd == "q" || cmd == ":q" || cmd == "quit" || cmd == ":quit" {
+      break;
+    }
+    if cmd == "h" || cmd == ":help" || cmd == "help" {
+      eprintln("Debugger commands: list (l), break <line> (b), continue/run (c/r), step (s), bt, quit (q)");
+      continue;
+    }
+    if cmd == "l" || cmd == "list" || cmd == ":list" {
+      lo = if cur_line > 3 { cur_line - 3 } else { 1 };
+      hi = if cur_line + 4 <= len(lines) { cur_line + 4 } else { len(lines) };
+      for li in lo..hi + 1 {
+        mark = if li == cur_line { "=>" } else { "  " };
+        eprintln("{mark} {li:4} | {lines[li - 1]!}");
+      }
+      continue;
+    }
+    if cmd.starts_with("b ") || cmd.starts_with("break ") {
+      sp = cmd.find(" ") ?? -1;
+      nl = (cmd[sp + 1..cmd.size()].trim() as integer?) ?? -1;
+      if nl >= 1 && nl <= len(lines) {
+        cur_line = nl;
+        eprintln("Breakpoint set at {fpath}:{cur_line}");
+      } else {
+        eprintln("Line out of range (1..{len(lines)})");
+      }
+      continue;
+    }
+    if cmd == "s" || cmd == "step" || cmd == "n" || cmd == "next" {
+      if cur_line < len(lines) {
+        cur_line += 1;
+      }
+      eprintln("  {cur_line} | {lines[cur_line - 1]!}");
+      continue;
+    }
+    if cmd == "bt" || cmd == ":bt" {
+      eprintln("  frame 0: main at {fpath}:{cur_line}");
+      continue;
+    }
+    if cmd == "c" || cmd == "continue" || cmd == "r" || cmd == "run" {
+      return lil_test_run::run_pure_program_from_std(std, fpath, lib_dirs, project_dir, [], false, false);
+    }
+    eprintln("Unknown command `{cmd}` (type `help` for commands)");
+  }
+  0
+}

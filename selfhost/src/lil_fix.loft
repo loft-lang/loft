@@ -1,0 +1,476 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I75, @PLN91 / @PLN131 — Diagnostic quick-fix verifier and mechanical fixer for the unified
+// self-hosted `loft` CLI executable (`doc/claude/plans/91-self-host/cli-driver.md` Step 11).
+//
+// Applies candidate edits back-to-front (`apply_edits`), re-runs the front-end analysis in memory
+// (`lil_test_run::diagnose_source_in_memory`), verifies that each fix lowers its diagnostic tally
+// without introducing any new error or warning (`verify_fix`), rejects overlapping spans
+// (`loft#1003`), and writes verified `Mechanical` fixes only when `--apply` is given.
+
+use ir;
+use diagnostics;
+use lil_test_run;
+
+pub const VERDICT_CLEARS = 0;
+pub const VERDICT_REMAINS = 1;
+pub const VERDICT_BREAKS = 2;
+pub const VERDICT_UNSPELLABLE = 3;
+pub const VERDICT_NEEDS_YOU = 4;
+
+pub struct Edit {
+  pub line: integer,
+  pub col: integer,
+  pub span_len: integer,
+  pub replacement: text,
+}
+
+pub struct CandidateFix {
+  pub title: text,
+  pub code: text,
+  pub message: text,
+  pub line: integer,
+  pub mechanical: boolean,
+  pub has_edit: boolean,
+  pub edit: Edit,
+}
+
+pub struct AppliedFix {
+  pub title: text,
+  pub line: integer,
+  pub verdict: integer,
+  pub written: boolean,
+}
+
+pub fn verdict_tag(v: integer) -> text {
+  if v == VERDICT_CLEARS {
+    return "verified";
+  }
+  if v == VERDICT_REMAINS {
+    return "UNVERIFIED (the diagnostic remains)";
+  }
+  if v == VERDICT_BREAKS {
+    return "REJECTED (the rewrite introduces an error or a warning)";
+  }
+  if v == VERDICT_NEEDS_YOU {
+    return "verified — yours to accept (see the condition)";
+  }
+  "not applicable (no edit)"
+}
+
+fn is_utf8_char_boundary(s: text, byte_idx: integer) -> boolean {
+  if byte_idx < 0 || byte_idx > s.size() {
+    return false;
+  }
+  if byte_idx == 0 || byte_idx == s.size() {
+    return true;
+  }
+  b = s.byte_at(byte_idx);
+  // UTF-8 continuation bytes have top two bits `10xxxxxx` (`128..191`).
+  !(b >= 128 && b < 192)
+}
+
+fn is_word_byte(b: integer) -> boolean {
+  (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b >= 128
+}
+
+// Apply `edits` back-to-front so earlier spans remain valid; skip out-of-range or mid-character spans.
+pub fn apply_edits(source: text, edits: vector<Edit>) -> text {
+  if len(edits) == 0 {
+    return source;
+  }
+  lines: vector<text> = source.split('\n');
+  order: vector<integer> = [for i in 0..len(edits) { i }];
+  for i in 0..len(order) {
+    for j in i + 1..len(order) {
+      a = edits[order[i]!]!;
+      b = edits[order[j]!]!;
+      swap = if b.line != a.line {
+        b.line > a.line
+      } else if b.col != a.col {
+        b.col > a.col
+      } else {
+        b.span_len > a.span_len
+      };
+      if swap {
+        tmp = order[i]!;
+        order[i] = order[j]!;
+        order[j] = tmp;
+      }
+    }
+  }
+  for oi in order {
+    e = edits[oi]!;
+    li = e.line - 1;
+    if li < 0 || li >= len(lines) {
+      continue;
+    }
+    ln = lines[li]!;
+    start = if e.col > 0 { e.col - 1 } else { 0 };
+    end = start + e.span_len;
+    if start < 0 || e.span_len < 0 || start > ln.size() || end > ln.size() {
+      continue;
+    }
+    if !is_utf8_char_boundary(ln, start) {
+      continue;
+    }
+    if e.span_len > 0 && !is_utf8_char_boundary(ln, end) {
+      continue;
+    }
+    // Pure deletion absorbs one leading space when followed by punctuation or EOL (`loft#1003`).
+    if e.replacement == "" && e.span_len > 0 && start > 0 && ln.byte_at(start - 1) == 32 {
+      rest = ln[end..ln.size()];
+      if rest.starts_with("\r") {
+        rest = rest[1..rest.size()];
+      }
+      follows_word = rest != "" && is_word_byte(rest.byte_at(0));
+      if !follows_word {
+        start -= 1;
+      }
+    }
+    lines[li] = "{ln[0..start]}{e.replacement}{ln[end..ln.size()]}";
+  }
+  lines.join("\n")
+}
+
+fn find_redundant_null_coalesce_span(ln: text, hint_col: integer, col_out: &integer, len_out: &integer) -> boolean {
+  from = if hint_col > 1 && hint_col - 1 < ln.size() { hint_col - 1 } else { 0 };
+  qpos = ln[from..ln.size()].find("??");
+  at = if qpos != null { from + qpos! } else { ln.find("??") ?? -1 };
+  if at < 0 {
+    return false;
+  }
+  i = at + 2;
+  #decreases ln.size() - i
+  while i < ln.size() && (ln.byte_at(i) == 32 || ln.byte_at(i) == 9) {
+    i += 1;
+  }
+  if i >= ln.size() {
+    return false;
+  }
+  depth = 0;
+  in_str = 0;
+  #decreases ln.size() - i
+  while i < ln.size() {
+    b = ln.byte_at(i);
+    if in_str != 0 {
+      if b == 92 && i + 1 < ln.size() {
+        i += 2;
+        continue;
+      }
+      if b == in_str {
+        in_str = 0;
+      }
+      i += 1;
+      continue;
+    }
+    if b == 34 || b == 39 {
+      in_str = b;
+      i += 1;
+      continue;
+    }
+    if b == 40 || b == 91 || b == 123 {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if depth > 0 && (b == 41 || b == 93 || b == 125) {
+      depth -= 1;
+      i += 1;
+      continue;
+    }
+    if depth == 0 && (b == 59 || b == 44 || b == 41 || b == 93 || b == 125) {
+      break;
+    }
+    i += 1;
+  }
+  end = i;
+  #decreases end - at
+  while end > at + 2 && ln.byte_at(end - 1) == 32 {
+    end -= 1;
+  }
+  col_out = at + 1;
+  len_out = end - at;
+  len_out > 2
+}
+
+// Synthesize structured candidate edits for coded diagnostics on `source`.
+pub fn candidate_fixes_for(source: text, diags: diagnostics::Diagnostics) -> vector<CandidateFix> {
+  lines = source.split('\n');
+  out: vector<CandidateFix> = [];
+  for d in diags.entries {
+    if d.line <= 0 || d.line > len(lines) {
+      continue;
+    }
+    ln = lines[d.line - 1]!;
+    msg = d.message;
+    cd = d.code;
+    col = if d.col > 0 { d.col } else { 1 };
+
+    // 1. Unescaped `{` or `}` inside a string literal (`{{` / `}}`, `format-unclosed-hole`).
+    if cd.find("format-") != null || msg.find("interpolation hole") != null || msg.find("unescaped") != null || cd.find("unescaped") != null {
+      at = col - 1;
+      b_pos = if at >= 0 && at < ln.size() && (ln.byte_at(at) == 123 || ln.byte_at(at) == 125) {
+        at
+      } else if ln.find("\"") != null && ln.find("{{{{") == null && (ln.find("{{") ?? -1) > (ln.find("\"") ?? -1) {
+        ln.find("{{") ?? -1
+      } else {
+        -1
+      };
+      if b_pos >= 0 && (ln.byte_at(b_pos) == 123 || ln.byte_at(b_pos) == 125) {
+        ch = if ln.byte_at(b_pos) == 123 { "{{" } else { "}}" };
+        out += [CandidateFix {
+          title: "escape literal brace as `{ch}`",
+          code: cd,
+          message: msg,
+          line: d.line,
+          mechanical: true,
+          has_edit: true,
+          edit: Edit { line: d.line, col: b_pos + 1, span_len: 1, replacement: ch },
+        }];
+        continue;
+      }
+    }
+
+    // 2. Redundant `?? <default>` on non-nullable operand (`loft#1003`).
+    if msg.find("??") != null && (msg.find("never null") != null || msg.find("non-nullable") != null || cd.find("null") != null) {
+      c_at = 0;
+      c_len = 0;
+      if find_redundant_null_coalesce_span(ln, col, c_at, c_len) {
+        out += [CandidateFix {
+          title: "remove redundant `??` fallback",
+          code: cd,
+          message: msg,
+          line: d.line,
+          mechanical: true,
+          has_edit: true,
+          edit: Edit { line: d.line, col: c_at, span_len: c_len, replacement: "" },
+        }];
+        continue;
+      }
+    }
+
+    // 3. Legacy `long` type name -> `integer`.
+    if msg.find("`long`") != null || cd.find("long") != null {
+      lpos = ln.find("long") ?? -1;
+      if lpos >= 0 {
+        out += [CandidateFix {
+          title: "replace `long` with `integer`",
+          code: cd,
+          message: msg,
+          line: d.line,
+          mechanical: true,
+          has_edit: true,
+          edit: Edit { line: d.line, col: lpos + 1, span_len: 4, replacement: "integer" },
+        }];
+        continue;
+      }
+    }
+
+    // 4. Unmutated `&` parameter advice -> remove `&`.
+    if (msg.find("&") != null && (msg.find("never mutated") != null || msg.find("not modified") != null || msg.find("does not modify") != null)) || cd == "unused-mut-ref" {
+      from = if col > 1 && col - 1 < ln.size() { col - 1 } else { 0 };
+      apos = ln[from..ln.size()].find("&");
+      at = if apos != null { from + apos! } else { ln.find("&") ?? -1 };
+      if at >= 0 {
+        slen = if at + 1 < ln.size() && ln.byte_at(at + 1) == 32 { 2 } else { 1 };
+        out += [CandidateFix {
+          title: "drop unused `&` reference marker",
+          code: cd,
+          message: msg,
+          line: d.line,
+          mechanical: true,
+          has_edit: true,
+          edit: Edit { line: d.line, col: at + 1, span_len: slen, replacement: "" },
+        }];
+        continue;
+      }
+    }
+
+    // 5. Conditional checked parse cast (`as integer` -> `as integer?` / `as float` -> `as float?`).
+    if msg.find("as integer?") != null || msg.find("as float?") != null {
+      kw = if msg.find("as float?") != null { "as float" } else { "as integer" };
+      kpos = ln.find(kw) ?? -1;
+      if kpos >= 0 {
+        ins_col = kpos + kw.size() + 1;
+        if kpos + kw.size() >= ln.size() || ln.byte_at(kpos + kw.size()) != 63 {
+          out += [CandidateFix {
+            title: "use checked conversion `{kw}?`",
+            code: cd,
+            message: msg,
+            line: d.line,
+            mechanical: false,
+            has_edit: true,
+            edit: Edit { line: d.line, col: ins_col, span_len: 0, replacement: "?" },
+          }];
+          continue;
+        }
+      }
+    }
+  }
+  out
+}
+
+fn reported_gates(diags: diagnostics::Diagnostics) -> vector<text> {
+  out: vector<text> = [];
+  for e in diags.entries {
+    if e.level >= diagnostics::DG_WARNING {
+      out += ["{e.code}:{e.line}:{e.message}"];
+    }
+  }
+  out.sort();
+  out
+}
+
+fn tally_matching(diags: diagnostics::Diagnostics, fix: CandidateFix) -> integer {
+  n = 0;
+  for e in diags.entries {
+    if fix.code != "" {
+      if e.code == fix.code {
+        n += 1;
+      }
+    } else if e.message == fix.message {
+      n += 1;
+    }
+  }
+  n
+}
+
+pub fn verify_fix(
+  std: ir::Bundle,
+  source: text,
+  file_path: text,
+  lib_dirs: vector<text>,
+  project_dir: text,
+  before: diagnostics::Diagnostics,
+  before_reached: boolean,
+  fix: CandidateFix
+) -> integer {
+  if !fix.has_edit {
+    return VERDICT_UNSPELLABLE;
+  }
+  rewritten = apply_edits(source, [fix.edit]);
+  if rewritten == source {
+    return VERDICT_UNSPELLABLE;
+  }
+  after_reached = false;
+  after = lil_test_run::diagnose_source_in_memory(std, rewritten, file_path, lib_dirs, project_dir, after_reached);
+  if before_reached || !after_reached {
+    was = reported_gates(before);
+    for g in reported_gates(after) {
+      if !was.contains(g) {
+        return VERDICT_BREAKS;
+      }
+    }
+  }
+  if tally_matching(after, fix) >= tally_matching(before, fix) {
+    return VERDICT_REMAINS;
+  }
+  VERDICT_CLEARS
+}
+
+fn spans_overlap(a: Edit, b: Edit) -> boolean {
+  if a.line != b.line {
+    return false;
+  }
+  alen = if a.span_len > 1 { a.span_len } else { 1 };
+  blen = if b.span_len > 1 { b.span_len } else { 1 };
+  a.col < b.col + blen && b.col < a.col + alen
+}
+
+pub fn apply_fixes_to_source(
+  std: ir::Bundle,
+  source: text,
+  file_path: text,
+  lib_dirs: vector<text>,
+  project_dir: text,
+  report_out: &vector<AppliedFix>
+) -> text {
+  before_reached = false;
+  diags = lil_test_run::diagnose_source_in_memory(std, source, file_path, lib_dirs, project_dir, before_reached);
+  cands = candidate_fixes_for(source, diags);
+  accepted_edits: vector<Edit> = [];
+  for fx in cands {
+    checked = verify_fix(std, source, file_path, lib_dirs, project_dir, diags, before_reached, fx);
+    verdict = if !fx.mechanical && checked == VERDICT_CLEARS {
+      VERDICT_NEEDS_YOU
+    } else {
+      checked
+    };
+    overlaps = false;
+    for prev in accepted_edits {
+      if spans_overlap(prev, fx.edit) {
+        overlaps = true;
+        break;
+      }
+    }
+    written = fx.mechanical && verdict == VERDICT_CLEARS && !overlaps;
+    if written {
+      accepted_edits += [fx.edit];
+    }
+    report_out += [AppliedFix {
+      title: fx.title,
+      line: fx.line,
+      verdict: verdict,
+      written: written,
+    }];
+  }
+  apply_edits(source, accepted_edits)
+}
+
+// `loft fix [--apply] <file…>` CLI subcommand entry point.
+pub fn run_fix(std: ir::Bundle, args: vector<text>, lib_dirs: vector<text>, project_dir: text) -> integer {
+  apply = false;
+  files: vector<text> = [];
+  for a in args {
+    if a == "--apply" {
+      apply = true;
+    } else if a == "--help" || a == "-h" {
+      println("usage: loft fix [--apply] <file…>");
+      return 0;
+    } else if a.starts_with("-") {
+      eprintln("loft fix: unknown option `{a}`");
+      return 1;
+    } else {
+      files += [a];
+    }
+  }
+  if len(files) == 0 {
+    eprintln("loft fix: usage: loft fix [--apply] <file…>");
+    return 1;
+  }
+  exit_code = 0;
+  for fpath in files {
+    raw = file(fpath).content();
+    if raw == null {
+      eprintln("loft fix: cannot read {fpath}");
+      exit_code = 1;
+      continue;
+    }
+    src = raw ?? "";
+    report: vector<AppliedFix> = [];
+    rewritten = apply_fixes_to_source(std, src, fpath, lib_dirs, project_dir, report);
+    if len(report) == 0 {
+      continue;
+    }
+    println(fpath);
+    written_n = 0;
+    for r in report {
+      mark = if r.written && apply { "applied" } else { verdict_tag(r.verdict) };
+      if r.written {
+        written_n += 1;
+      }
+      println("  {fpath}:{r.line}  {r.title}  [{mark}]");
+    }
+    if apply && rewritten != src {
+      if !file(fpath).write(rewritten).ok() {
+        eprintln("loft fix: cannot write {fpath}");
+        exit_code = 1;
+        continue;
+      }
+      println("  wrote {written_n} fix(es) to {fpath}");
+    }
+  }
+  exit_code
+}

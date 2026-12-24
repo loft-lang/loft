@@ -93,6 +93,8 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C205](DESIGN_DECISIONS_SYNTAX.md#c205--an-operator-that-answers-a-value-holds-its-operands-read-only) — An operator that answers a value holds its operands read-only
 - [C206](DESIGN_DECISIONS_SYNTAX.md#c206--a-number-on-the-left-of-an-operator-is-written-by-the-type-on-its-right) — A number on the left of an operator is written by the type on its right
 - [C209](DESIGN_DECISIONS_SYNTAX.md#c209--a-qualifier-names-only-a-library-its-file-reaches-through-its-uses) — A qualifier names only a library its file reaches through its `use`s
+- [C213](DESIGN_DECISIONS_SYNTAX.md#c213--a-loop-has-no-else-arm-a-search-that-can-miss-is-a-function-answering-t) — A loop has no `else` arm; a search that can miss is a function answering `T?`
+- [C212](DESIGN_DECISIONS_SYNTAX.md#c212--map-and-filter-give-back-the-kind-they-were-given) — `map` and `filter` give back the kind they were given
 - [C207](DESIGN_DECISIONS_VALUES.md#c207--a-value-struct-that-is-released-is-also-copied) — A value struct that is released is also copied
 - [C210](DESIGN_DECISIONS_VALUES.md#c210--an-absent-subject-matches-null-and-_-only-for-every-kind-of-subject) — An absent subject matches `null` and `_` only, for every kind of subject
 
@@ -189,3 +191,4 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C179](DESIGN_DECISIONS_PLATFORM.md#c179--lock-is-removed-a-value-is-made-read-only-by-const-refused-when-the-program-is-built) — `#lock` is removed: a value is made read-only by `const`, refused when the program is built
 - [C197](DESIGN_DECISIONS_PLATFORM.md#c197--file_map-trusts-other-programs-not-to-change-the-file-while-its-vector-lives) — `file_map` trusts other programs not to change the file while its vector lives
 - [C180](DESIGN_DECISIONS_OWNERSHIP.md#c180--a-closure-that-outlives-the-owner-of-a-parameter-it-captured-takes-that-store-over) — A closure that outlives the owner of a parameter it captured takes that store over
+- [C211](DESIGN_DECISIONS_OWNERSHIP.md#c211--a-closure-made-in-a-loop-is-not-kept-past-its-pass-where-every-pass-shares-a-closure-it-calls) — A closure made in a loop is not kept past its pass where every pass shares a closure it calls

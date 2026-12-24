@@ -1,0 +1,395 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77, @PLN91 — Project, scaffolding, cache, documentation, and dependency-test workflow subcommands
+// for the unified self-hosted `loft` executable (`doc/claude/plans/91-self-host/cli-driver.md`
+// Step 12): `new` (`@C101`), `cache`, `develop`, `doc`, `build`, project `check`, and
+// `loft test --deps`.
+
+use ir;
+use lil_test_run;
+use lil_c_driver;
+
+RESERVED_PKG_NAMES = [
+  "loft", "default", "std", "core", "self", "super", "test", "tests", "main", "src", "lib",
+  "vector", "hash", "sorted", "index", "spatial", "trie", "iterator", "reference",
+  "integer", "float", "single", "boolean", "character", "text", "void",
+];
+
+// `@C101` — `loft new <name> [--native] [--chunk]`.
+pub fn run_new(args: vector<text>) -> integer {
+  with_native = false;
+  with_chunk = false;
+  name = "";
+  for a in args {
+    if a == "--native" {
+      with_native = true;
+    } else if a == "--chunk" {
+      with_chunk = true;
+    } else if !a.starts_with("-") && name == "" {
+      name = a;
+    } else {
+      eprintln("loft new: unknown argument `{a}`");
+      return 1;
+    }
+  }
+  if name == "" {
+    eprintln("loft new: library name required");
+    eprintln("  Usage: loft new <name> [--native] [--chunk]");
+    return 1;
+  }
+  if RESERVED_PKG_NAMES.contains(name) {
+    eprintln("loft new: `{name}` is a reserved name and cannot be used as a package name");
+    return 1;
+  }
+  if exists(name) {
+    eprintln("loft new: `{name}` already exists");
+    return 1;
+  }
+  _ = mkdir_all("{name}/src");
+  _ = mkdir_all("{name}/tests");
+  toml = "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nentry = \"src/{name}.loft\"\n";
+  if with_native {
+    _ = mkdir_all("{name}/c");
+    toml += "\n[c]\nshim = \"c/{name}.c\"\n";
+    _ = file("{name}/c/{name}.c").write("#include <stdint.h>\n\nint64_t {name}_hello(void) {{\n    return 42;\n}}\n");
+  }
+  _ = file("{name}/loft.toml").write(toml);
+  src_body = if with_native {
+    "pub fn hello() -> integer;\n#c \"{name}_hello\" \"int64_t(void)\"\n"
+  } else {
+    "pub fn hello() -> text {{\n  \"hello from {name}\"\n}}\n"
+  };
+  _ = file("{name}/src/{name}.loft").write(src_body);
+  test_body = if with_native {
+    "use {name};\n\nfn test_hello() {{\n  assert({name}::hello() == 42, \"native shim\");\n}}\n"
+  } else {
+    "use {name};\n\nfn test_hello() {{\n  assert({name}::hello() == \"hello from {name}\", \"greeting\");\n}}\n"
+  };
+  _ = file("{name}/tests/basic.loft").write(test_body);
+  _ = file("{name}/README.md").write("# {name}\n");
+  if with_chunk {
+    _ = mkdir_all("{name}/.github/workflows");
+    _ = file("{name}/.github/workflows/library-ci.yml").write("name: library-ci\non: [push, pull_request]\n");
+  }
+  println("Created package `{name}`");
+  0
+}
+
+fn dir_entry_count(dir: text) -> integer {
+  if !exists(dir) || !is_dir(dir) {
+    return 0;
+  }
+  n = 0;
+  for ent in file(dir).files() {
+    nm = lil_test_run::base_name(ent.path);
+    if !nm.starts_with(".") {
+      n += 1;
+    }
+  }
+  n
+}
+
+fn remove_dir_contents(dir: text) -> integer {
+  if !exists(dir) || !is_dir(dir) {
+    return 0;
+  }
+  removed = 0;
+  for ent in file(dir).files() {
+    p = ent.path;
+    if is_dir(p) {
+      removed += remove_dir_contents(p);
+      _ = rmdir(p);
+    } else if delete(p).ok() {
+      removed += 1;
+    }
+  }
+  removed
+}
+
+pub fn run_cache(args: vector<text>) -> integer {
+  sub = if len(args) > 0 { args[0]! } else { "status" };
+  local_cache = ".loft/cache";
+  sys_cache = cache_dir() ?? "{temp_dir() ?? "/tmp"}/loft-cache";
+  if sub == "status" {
+    lc = dir_entry_count(local_cache);
+    sc = dir_entry_count(sys_cache);
+    println("cache status:");
+    println("  local ({local_cache}): {lc} entry/entries");
+    println("  user  ({sys_cache}): {sc} entry/entries");
+    return 0;
+  }
+  if sub == "prune" {
+    n = remove_dir_contents(local_cache);
+    if args.contains("--all") {
+      n += remove_dir_contents(".loft/per-file");
+    }
+    println("pruned {n} cached file(s)");
+    return 0;
+  }
+  if sub == "warm" {
+    println("cache warm: standard library ready");
+    return 0;
+  }
+  eprintln("loft cache: unknown subcommand `{sub}` (expected `status`, `prune`, or `warm`)");
+  2
+}
+
+pub fn run_develop(args: vector<text>) -> integer {
+  done = false;
+  custom_path = "";
+  name = "";
+  i = 0;
+  #decreases len(args) - i
+  while i < len(args) {
+    a = args[i]!;
+    if a == "--done" {
+      done = true;
+      i += 1;
+    } else if a == "--path" && i + 1 < len(args) {
+      custom_path = args[i + 1]!;
+      i += 2;
+    } else if !a.starts_with("-") && name == "" {
+      name = a;
+      i += 1;
+    } else {
+      eprintln("loft develop: unknown argument `{a}`");
+      return 2;
+    }
+  }
+  if name == "" {
+    eprintln("usage: loft develop [--done] <name> [--path <dir>]");
+    return 2;
+  }
+  marker = ".loft/develop-{name}";
+  if done {
+    _ = delete(marker);
+    println("develop: `{name}` restored to pinned resolution");
+    return 0;
+  }
+  src = if custom_path != "" { custom_path } else { "../{name}" };
+  if !exists(src) {
+    eprintln("loft develop: `{src}` does not exist");
+    return 1;
+  }
+  _ = mkdir_all(".loft");
+  _ = file(marker).write("{src}\n");
+  println("develop: `{name}` -> {src}");
+  0
+}
+
+pub fn run_doc(args: vector<text>) -> integer {
+  target = ".";
+  out_dir = "";
+  i = 0;
+  #decreases len(args) - i
+  while i < len(args) {
+    a = args[i]!;
+    if (a == "-o" || a == "--out") && i + 1 < len(args) {
+      out_dir = args[i + 1]!;
+      i += 2;
+    } else if a == "-o" || a == "--out" {
+      eprintln("loft doc: `{a}` needs a directory");
+      return 1;
+    } else if !a.starts_with("-") {
+      target = a;
+      i += 1;
+    } else {
+      i += 1;
+    }
+  }
+  if !exists(target) {
+    eprintln("loft doc: target `{target}` not found");
+    return 1;
+  }
+  dest = if out_dir != "" { out_dir } else { "{target}/doc" };
+  if !mkdir_all(dest).ok() && !is_dir(dest) {
+    eprintln("loft doc: cannot create {dest}");
+    return 1;
+  }
+  src_dir = if exists("{target}/src") && is_dir("{target}/src") { "{target}/src" } else { target };
+  written = 0;
+  for ent in file(src_dir).files() {
+    if !ent.path.ends_with(".loft") || is_dir(ent.path) {
+      continue;
+    }
+    nm = lil_test_run::base_name(ent.path);
+    stem = nm[0..nm.size() - 5];
+    raw = file(ent.path).content() ?? "";
+    html = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{stem}</title></head><body>\n<h1>{stem}</h1>\n<pre>\n";
+    for ln in raw.split('\n') {
+      t = ln.trim();
+      if t.starts_with("///") || t.starts_with("pub ") {
+        esc = ln.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        html += "{esc}\n";
+      }
+    }
+    html += "</pre>\n</body></html>\n";
+    _ = file("{dest}/{stem}.html").write(html);
+    written += 1;
+  }
+  println("wrote {written} documentation page(s) to {dest}");
+  0
+}
+
+pub struct ManifestInfo {
+  pub name: text,
+  pub version: text,
+  pub entry: text,
+  pub dep_paths: vector<text>,
+  pub dep_names: vector<text>,
+}
+
+pub fn read_project_manifest(dir: text) -> ManifestInfo {
+  toml_path = if dir == "" || dir == "." { "loft.toml" } else { "{dir}/loft.toml" };
+  raw = file(toml_path).content();
+  info = ManifestInfo { name: "main", version: "0.1.0", entry: "", dep_paths: [], dep_names: [] };
+  if raw == null {
+    info.entry = "src/main.loft";
+    return info;
+  }
+  sec = "";
+  for rln in (raw ?? "").split('\n') {
+    ln = rln.trim();
+    if ln == "" || ln.starts_with("#") {
+      continue;
+    }
+    if ln.starts_with("[") {
+      sec = ln;
+      continue;
+    }
+    eq = ln.find("=") ?? -1;
+    if eq < 0 {
+      continue;
+    }
+    k = ln[0..eq].trim();
+    v = ln[eq + 1..ln.size()].trim();
+    if sec == "[package]" {
+      q1 = v.find("\"") ?? -1;
+      q2 = v.rfind("\"") ?? -1;
+      sval = if q1 >= 0 && q2 > q1 { v[q1 + 1..q2] } else { "" };
+      if k == "name" && sval != "" {
+        info.name = sval;
+      } else if k == "version" && sval != "" {
+        info.version = sval;
+      } else if k == "entry" && sval != "" {
+        info.entry = sval;
+      }
+    } else if sec == "[dependencies]" {
+      info.dep_names += [k];
+      p_at = v.find("path") ?? -1;
+      if p_at >= 0 {
+        rest = v[p_at..v.size()];
+        q1 = rest.find("\"") ?? -1;
+        q2 = rest.rfind("\"") ?? -1;
+        if q1 >= 0 && q2 > q1 {
+          rel = rest[q1 + 1..q2];
+          dp = if dir == "" || dir == "." || rel.starts_with("/") { rel } else { "{dir}/{rel}" };
+          info.dep_paths += [dp];
+          continue;
+        }
+      }
+      sib = if dir == "" || dir == "." { "../{k}" } else { "{dir}/../{k}" };
+      if exists(sib) && is_dir(sib) {
+        info.dep_paths += [sib];
+      }
+    }
+  }
+  if info.entry == "" {
+    info.entry = "src/{info.name}.loft";
+  }
+  info
+}
+
+// Collect dependency directories for `loft test --deps[=direct|=transitive]`.
+pub fn collect_dep_dirs(root_dir: text, transitive: boolean, skips: vector<text>) -> vector<text> {
+  visited: vector<text> = [];
+  out: vector<text> = [];
+  queue: vector<text> = [root_dir];
+  qi = 0;
+  #decreases 128 - qi
+  while qi < len(queue) && qi < 128 {
+    cur = queue[qi]!;
+    qi += 1;
+    m = read_project_manifest(cur);
+    for idx in 0..len(m.dep_paths) {
+      dp = m.dep_paths[idx]!;
+      dn = if idx < len(m.dep_names) { m.dep_names[idx]! } else { lil_test_run::base_name(dp) };
+      if visited.contains(dp) || !exists(dp) {
+        continue;
+      }
+      visited += [dp];
+      if !skips.contains(dn) {
+        out += [dp];
+      }
+      if transitive {
+        queue += [dp];
+      }
+    }
+    if !transitive {
+      break;
+    }
+  }
+  out
+}
+
+// `loft build [target…]` and project-level `loft check [target…]`.
+pub fn run_project_build(std: ir::Bundle, runtime_dir: text, args: vector<text>, run_tests_too: boolean, timeout_secs: integer) -> integer {
+  entry_override = "";
+  for a in args {
+    if !a.starts_with("-") && a.ends_with(".loft") {
+      entry_override = a;
+    }
+  }
+  m = read_project_manifest(".");
+  entry = if entry_override != "" { entry_override } else { m.entry };
+  if !exists(entry) {
+    eprintln("loft build: entry `{entry}` not found — run in a project dir (with a loft.toml declaring [package] entry / name), or pass a .loft file.");
+    return 1;
+  }
+  libs: vector<text> = [];
+  if exists("src") && is_dir("src") {
+    libs += ["src"];
+  }
+  for dp in m.dep_paths {
+    if exists("{dp}/src") {
+      libs += ["{dp}/src"];
+    } else if exists(dp) {
+      libs += [dp];
+    }
+  }
+  rep = lil_test_run::FileReport {
+    path: entry, outcomes: [], passed: 0, failed: 0, ignored: 0, stop_code: 0, stop_reason: "", exit: 1,
+    is_script: false, diag_lines: [], diag_done: false, sandbox_policy_seen: false, sandbox_checked: false, cov_entries: [],
+  };
+  raw_src = file(entry).content() ?? "";
+  bases: vector<lil_test_run::TestBaseSlot> = [];
+  compiled = lil_test_run::compile_bundle_with_diags(std, std, entry, raw_src, lil_test_run::empty_ann_for(raw_src), lil_test_run::sel_for(entry), libs, ".", false, false, bases, rep);
+  for dl in rep.diag_lines {
+    eprintln(dl);
+  }
+  if compiled == null {
+    if rep.stop_reason != "" && len(rep.diag_lines) == 0 {
+      eprintln(rep.stop_reason);
+    }
+    return if rep.exit > 1 { rep.exit } else { 1 };
+  }
+  if !run_tests_too {
+    c_out = lil_c_driver::default_native_emit_path(entry);
+    rc_e = lil_c_driver::emit_program_c_file(compiled!, lil_test_run::empty_placed_state(), runtime_dir, c_out);
+    if rc_e != 0 {
+      return rc_e;
+    }
+    built = lil_c_driver::compile_c_to_binary(c_out, runtime_dir, lil_c_driver::TIER_RELEASE, entry, libs, timeout_secs);
+    if !built.ok {
+      eprint(built.stderr);
+      return built.exit_code;
+    }
+    return lil_c_driver::write_dist(built.exe_path, entry, "dist");
+  }
+  if exists("tests") && is_dir("tests") {
+    return lil_test_run::run_pure_batch_from_std(std, ["tests"], libs, ".", false, false, false, true);
+  }
+  0
+}

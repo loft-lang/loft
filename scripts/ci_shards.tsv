@@ -49,6 +49,7 @@ closure_matrix	52.7
 code_base	21.7
 codegen_emitter	344.0
 compat_floor	0.1
+compile_is_bounded	0.5
 compile_scaling	1.9
 complete_write	0.6
 complexity_lint_ownership	0.4

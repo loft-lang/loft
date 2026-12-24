@@ -94,6 +94,10 @@ fn is_binary_or_postfix_only(t: Tok) -> boolean {
     || t is Caret || t is Shl || t is Shr
 }
 
+fn is_missing_rhs_closer(t: Tok) -> boolean {
+  t is Semi || t is RParen || t is RBrace || t is RBracket || t is Comma
+}
+
 // Emit a positioned syntax error at `p.farthest` when `parse_file(p)` returned `null`.
 #long "inherited"
 pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::Diagnostics) {
@@ -286,16 +290,68 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
     return;
   }
 
-  // `@FR-G-Prec` (loft#2543): binary/assignment operator followed by a binary-only or postfix `?` token.
-  if is_value_expecting_op(prev) && is_binary_or_postfix_only(cur) && !(prev is Plus && cur is Plus) {
-    diagnostics::add_at(d, diagnostics::DG_ERROR, "Expected a value after `{spell(prev)}`", target_file, ln, cl);
-    return;
+  // `match subj { if … }` and `match subj { match … }` parse-failure diagnostics.
+  mi = 0;
+  while mi + 3 < len(p.src) {
+    if (p.src[mi]! is KwMatch) && (p.src[mi + 1]! is Ident) && (p.src[mi + 2]! is LBrace) {
+      if p.src[mi + 3]! is KwIf {
+        subj_nm = match p.src[mi + 1]! { Ident { name: sn0 } => sn0, _ => "" };
+        subj_declared = false;
+        si = mi - 1;
+        while si >= 0 {
+          if p.src[si]! is KwFn {
+            break;
+          }
+          if match p.src[si]! { Ident { name: sn1 } => sn1 == subj_nm, _ => false } && si + 1 < mi && ((p.src[si + 1]! is Assign) || (p.src[si + 1]! is Colon)) {
+            subj_declared = true;
+            break;
+          }
+          si -= 1;
+        }
+        if !subj_declared {
+          diagnostics::add_at(d, diagnostics::DG_ERROR, "Unknown variable '{subj_nm}'", target_file, p.line[mi + 1] ?? ln, p.col[mi + 1] ?? cl);
+          diagnostics::add_at(d, diagnostics::DG_ERROR, "match requires an enum, struct, or scalar type", target_file, p.line[mi + 2] ?? ln, p.col[mi + 2] ?? cl);
+        }
+        diagnostics::add_at(d, diagnostics::DG_ERROR, "expect variant name or '_' in match arm", target_file, p.line[mi + 2] ?? ln, p.col[mi + 2] ?? cl);
+        diagnostics::add_at(d, diagnostics::DG_ERROR, "Expect token }}", target_file, p.line[mi + 2] ?? ln, p.col[mi + 2] ?? cl);
+        last_rb = len(p.src) - 1;
+        while last_rb > mi + 2 && !(p.src[last_rb]! is RBrace) {
+          last_rb -= 1;
+        }
+        diagnostics::add_at(d, diagnostics::DG_ERROR, "Syntax error: unexpected '}}'", target_file, p.line[last_rb] ?? ln, p.col[last_rb] ?? cl);
+        return;
+      }
+      if p.src[mi + 3]! is KwMatch {
+        end_i = len(p.src) - 1;
+        diagnostics::add_at(d, diagnostics::DG_ERROR, "Expect token ;", target_file, p.line[end_i] ?? ln, p.col[end_i] ?? cl);
+        diagnostics::add_at(d, diagnostics::DG_ERROR, "Expect token }}", target_file, p.line[end_i] ?? ln, p.col[end_i] ?? cl);
+        return;
+      }
+    }
+    mi += 1;
   }
-  nxt = tok_at(p, f + 1);
-  if is_value_expecting_op(cur) && is_binary_or_postfix_only(nxt) && !(cur is Plus && nxt is Plus) {
-    n_ln = p.line[f + 1] ?? ln;
-    n_cl = p.col[f + 1] ?? cl;
-    diagnostics::add_at(d, diagnostics::DG_ERROR, "Expected a value after `{spell(cur)}`", target_file, n_ln, n_cl);
+
+  // `@FR-G-Prec` (loft#2543): binary/assignment operator followed by a binary-only, postfix `?`, or closer token.
+  emitted_missing_rhs = false;
+  angle_depth = 0;
+  start_k = if f > 0 { f - 1 } else { 0 };
+  for k in start_k..len(p.src) - 1 {
+    tk_k = p.src[k]!;
+    if tk_k is Semi || tk_k is LBrace || tk_k is RBrace {
+      angle_depth = 0;
+    } else if tk_k is Lt && k > 0 && (p.src[k - 1]! is Ident) {
+      angle_depth += 1;
+    } else if tk_k is Gt && angle_depth > 0 {
+      angle_depth -= 1;
+      continue;
+    }
+    nxt_k = tok_at(p, k + 1);
+    if is_value_expecting_op(tk_k) && (is_binary_or_postfix_only(nxt_k) || is_missing_rhs_closer(nxt_k)) && !(tk_k is Plus && nxt_k is Plus) {
+      diagnostics::add_at(d, diagnostics::DG_ERROR, "Expected a value after `{spell(tk_k)}`", target_file, p.line[k + 1] ?? ln, p.col[k + 1] ?? cl);
+      emitted_missing_rhs = true;
+    }
+  }
+  if emitted_missing_rhs {
     return;
   }
 

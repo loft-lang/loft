@@ -17,7 +17,10 @@ goes first again:** the lexer and the parser in loft, now; 1b's open items wait 
 program `lil_check.py` still holds (`selfhost/bench/loft_in_loft.fails.tsv`): wrong answers and
 lifetime defects first, then the refusal topics, the diagnostics the port does not give, and
 the single-program refusals, each with its port or Rust site.  It is generated:
-`python3 selfhost/bench/holdout_worklist.py` after each `lil_check.py --write`.
+`python3 selfhost/bench/holdout_worklist.py` after each `lil_check.py --write`.  The inherited
+suite attic (`loft-suite/attic/scripts`) has its companion ratchet
+`selfhost/bench/loft_in_loft.attic.fails.tsv` (`lil_check.py --attic`) and work order
+[attic-holdout-worklist.md](attic-holdout-worklist.md) (`python3 selfhost/bench/holdout_worklist.py --attic`).
 
 The path, in order, with the gate each stage passes before the next starts, is
 [§ The path](#the-path--stages-and-gates); the plan that takes it to a `loft` built with no
@@ -35,7 +38,7 @@ the Rust interpreter — its generated operator table, what is still to build an
 differs from Rust — is [1b-fill-port.md](1b-fill-port.md).  What it still takes from Rust, and
 the order that ends in, is [rust-dependencies.md](rust-dependencies.md); the design of a build
 without Rust — a C-only build from a seed, then source in and run, then loft rebuilding
-itself — is [rust-free-build.md](rust-free-build.md).
+itself — is [rust-free-build.md](rust-free-build.md); the plan for its last step, the toolchain seed and the fixpoint gate (stage 4), is [toolchain-seed.md](toolchain-seed.md).
 
 **1b is behind the reference (owner,
 2026-11-12):** the IR lifetime work (@PLN211) landed after its last census and its port of the

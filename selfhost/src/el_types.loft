@@ -1065,6 +1065,10 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         if step == null {
           return null;
         }
+        if step! is TyOptional {
+          el::diag_error(e, at, "`?` (nullable element) is only valid on `vector` — `iterator` elements are always dense");
+          return ir::TyIterator { step: ir::TyUnknown { n: 0 }, inner: ir::TyNull, keeps: keeps };
+        }
         if !(e.first_pass && is_unknown(step!)) && !carried_step(step!) {
           // Refused, but answered as Rust answers it — the iterator of that element — so the
           // calls and matches over it register what Rust registers (register, then refuse).
@@ -1161,6 +1165,16 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               ats += [at_t!];
             }
           }
+          takes_tp = len(el::def(e, tpl).type_params);
+          if len(args) != takes_tp {
+            if !e.first_pass {
+              tnm0 = el::def(e, tpl).name;
+              tsuf = if takes_tp == 1 { "" } else { "s" };
+              gverb = if len(args) == 1 { "is" } else { "are" };
+              el::diag_error(e, at, "`{tnm0}` takes {takes_tp} type argument{tsuf}, and {len(args)} {gverb} given");
+            }
+            return ir::TyNever;
+          }
           if len(ats) == len(args) {
             inst = instance_def(e, tpl, ats);
             if !e.first_pass && inst >= 0 {
@@ -1252,6 +1266,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           }
         }
       }
+      if member == "" && (name == "hash" || name == "sorted" || name == "index" || name == "spatial" || name == "trie") && (len(args) > 1 || (len(args) == 1 && len(keys) == 0)) {
+        return ir::TyUnknown { n: 0 };
+      }
       if (member != "" && qual < 0) || len(args) > 0 || len(keys) > 0 || len(dl) > 0 || limit != null || assoc != "" {
         el::refuse(e, "a type with arguments, keys, a limit or a member: {name}");
         return null;
@@ -1288,13 +1305,22 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         el::diag_error(e, at, "`{inm}` is an interface, not a type — a value always has a concrete type, and an interface only constrains one.  Take a type variable bounded by it, `fn f<T: {inm}>(x: T)`, or name the concrete type");
         return ir::TyNever;
       }
+      if el::def(e, d).def_type == el::DT_TYPE_TEMPLATE {
+        if !e.first_pass {
+          tnm = el::def(e, d).name;
+          el::diag_error(e, at, "`{tnm}` is a generic struct — name its type arguments, `{tnm}<integer>`");
+          return ir::TyNever;
+        }
+        return ir::TyUnknown { n: 0 };
+      }
       // `@FR-C-Var`: a variant TYPE is a record variant, the variant's own reference — not the
-      // enum its values have.  A plain enum's value names no type; Rust refuses it on pass 2.
+      // enum its values have.  A plain enum's value names no type; diagnosed on pass 2 (loft#1577).
       if el::def(e, d).def_type == el::DT_ENUM_VALUE {
-        plain = match el::def(e, el::def(e, d).parent).returned[0] ?? ir::TyVoid { TyEnum { is_ref } => !is_ref, _ => false };
-        if plain {
-          el::refuse(e, "a value of a plain enum as a type");
-          return null;
+        parent_d = el::def(e, d).parent;
+        plain = match el::def(e, parent_d).returned[0] ?? ir::TyVoid { TyEnum { is_ref } => !is_ref, _ => false };
+        if !e.first_pass && plain {
+          enum_name = el::def(e, parent_d).name;
+          el::diag_error(e, at, "'{name}' is a value of the plain enum '{enum_name}', not a type — nothing ever has type '{name}', so it cannot be a parameter, field or result type; take a '{enum_name}' and 'match' on its value");
         }
         r = ir::TyReference { n: d, dep: [] };
         return if nullable { ir::TyOptional { inner: r } } else { r };
@@ -1332,6 +1358,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           return null;
         }
         ts += [mt!];
+      }
+      if len(ts) > 300 && !e.first_pass {
+        el::diag_error(e, at, "a tuple holds at most 300 elements, this type has {len(ts)} — use a struct");
       }
       // A member not resolved yet defers the registration to the second pass (-1).
       _ = tuple_def(e, ts, el::pos_at(e, closing_paren(e, at) + 1));
@@ -1929,7 +1958,7 @@ pub fn carried_step(t: ir::TypeT) -> boolean {
   match t {
     TyTuple { elems } => {
       for m in elems {
-        if tuple_member(m) == "" && !(m is TyReference) && !(match m { TyEnum { is_ref } => is_ref, _ => false }) {
+        if tuple_member(m) == "" && !(m is TyReference) && !(match m { TyEnum { is_ref } => is_ref, _ => false }) && !(m is TyVector) {
           return false;
         }
       }

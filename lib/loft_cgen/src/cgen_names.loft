@@ -10,6 +10,8 @@ use ir;
 use binds;
 use own;
 use opt_names;
+use lib_ids;
+use per_file;
 
 const FUNCTION = 1;
 const DYNAMIC = 2;
@@ -121,14 +123,15 @@ pub fn rust_fn_ident(name: text) -> text {
 // a body is the runtime's and keeps its bare name: a library may define a free function of the
 // same name (@C97), and only the functions a unit writes share its one namespace.  The pair
 // (name, defining file) is unique only while one file is read into one source (loft#1080).
-pub fn c_name(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
+pub fn c_name_mode(b: ir::Bundle, dups: vector<boolean>, d: integer, per_f: boolean) -> text {
   def = b.data.definitions[d]!;
   runtime_provided = !binds::has_code(def) && opt_names::is_stdlib(def);
-  if !(dups[d] ?? false) || runtime_provided {
+  by_file = (per_f || per_file::per_file_env()) && !opt_names::is_stdlib(def);
+  if (!(dups[d] ?? false) && !by_file) || runtime_provided {
     return rust_fn_ident(def.name);
   }
   // FNV-1a over the defining file's NAME (`source_name::name`, REPRODUCIBLE_OUTPUT.md): the
-  // same in every checkout and run.
+  // same in every checkout and run, and in a placed worker handed `LOFT_SOURCE_ROOTS`.
   h = 2166136261;
   file = name_from(def.position.file, program_dir(main_file(b)), std_dir(b));
   for i in 0..file.size() {
@@ -137,15 +140,19 @@ pub fn c_name(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
   }
   // C23-R7 — a function the compiler made beside a program's function of the same name is told
   // apart by its kind, not its file.
-  if def.made && own::def_nr(b, def.name) != own::UMAX {
+  if def.made && (by_file || own::def_nr(b, def.name) != own::UMAX) {
     return rust_fn_ident("{def.name}_made_m{h:08x}");
   }
   rust_fn_ident("{def.name}_m{h:08x}")
 }
 
+pub fn c_name(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
+  c_name_mode(b, dups, d, per_file::per_file_env())
+}
+
 // The C name of twin `t` (`twin_name`).
-pub fn twin_name(b: ir::Bundle, dups: vector<boolean>, t: Twin) -> text {
-  out = c_name(b, dups, t.d);
+pub fn twin_name_mode(b: ir::Bundle, dups: vector<boolean>, t: Twin, per_f: boolean) -> text {
+  out = c_name_mode(b, dups, t.d, per_f);
   if t.dv { out += "__dv"; }
   if t.places != 0 {
     out += "_pl{t.places}";
@@ -163,125 +170,39 @@ pub fn twin_name(b: ir::Bundle, dups: vector<boolean>, t: Twin) -> text {
   out
 }
 
+pub fn twin_name(b: ir::Bundle, dups: vector<boolean>, t: Twin) -> text {
+  twin_name_mode(b, dups, t, per_file::per_file_env())
+}
+
 // The name a function's author wrote (`Definition::original_name`), decoded in `binds`.
 pub fn original_name(d: ir::Definition) -> text {
   binds::original_name(d)
 }
 
-// `Data::def_nr("n_main")` (`get_or_std`): the program's own `main` — the definition of that
-// name in the program's source — before one of the same name elsewhere (a library's).
+// A program's files named from its roots (`source_name`): the helpers live in `opt_names`, which
+// orders a unit's functions by these names too.
 pub fn main_index(b: ir::Bundle) -> integer {
-  found = -1;
-  for d in b.data.definitions {
-    if d.name == "n_main" && (found < 0 || d.source == b.data.source) {
-      if found < 0 || b.data.definitions[found]!.source != b.data.source {
-        found = d#index;
-      }
-    }
-  }
-  found
+  opt_names::main_index(b)
 }
 
-// The directory of path `p` (`Path::parent`), "" for a bare name.
 pub fn parent_of(p: text) -> text {
-  at = -1;
-  for c in p {
-    if c == '/' {
-      at = c#index;
-    }
-  }
-  if at < 0 { "" } else if at == 0 { "/" } else { p[0..at] }
+  opt_names::parent_of(p)
 }
 
-// The file `main` was read from (`Data::source_roots`' `file_of(def_nr("n_main"))`).
 pub fn main_file(b: ir::Bundle) -> text {
-  m = main_index(b);
-  if m < 0 { "" } else { b.data.definitions[m]!.position.file }
+  opt_names::main_file(b)
 }
 
-// The directory the standard library was read from: that of the first standard-library
-// definition with a file (`STD_SOURCE`, source 0).
 pub fn std_dir(b: ir::Bundle) -> text {
-  for d in b.data.definitions {
-    if d.source == 0 && d.position.file != "" {
-      return parent_of(d.position.file);
-    }
-  }
-  ""
+  opt_names::std_dir(b)
 }
 
-// `source_name::program_dir`: the program's project root — the nearest directory at or above
-// its `main`'s that holds a `loft.toml` (`resolution_scope::project_root`) — else `main`'s own
-// directory.  The Rust side starts from the canonical directory; a path is taken here as the
-// definitions spell it, which agrees wherever no part of it is a symbolic link.
 pub fn program_dir(main_file: text) -> text {
-  if main_file == "" {
-    return "";
-  }
-  start = if is_dir(main_file) { main_file } else { parent_of(main_file) };
-  if start == "" {
-    start = directory();
-  }
-  cur = start;
-  for _ in 0..4096 {
-    if exists("{cur}/loft.toml") {
-      return cur;
-    }
-    up = parent_of(cur);
-    if up == "" || up == cur {
-      break;
-    }
-    cur = up;
-  }
-  parent_of(main_file)
+  opt_names::program_dir(main_file)
 }
 
-// `file` below directory `dir`: the rest after `dir/`, null when it is not below it.
-fn beneath(file: text, dir: text) -> text? {
-  d = dir;
-  #decreases d.size()
-  while d.ends_with("/") {
-    d = d[0..d.size() - 1];
-  }
-  if d == "" || !file.starts_with("{d}/") {
-    return null;
-  }
-  file[d.size() + 1..file.size()]
-}
-
-// `source_name` against the roots `main_dir` and `std_dir`.
 pub fn name_from(file: text, main_dir: text, std_dir: text) -> text {
-  if !file.starts_with("/") {
-    return file;
-  }
-  std_rest = beneath(file, std_dir);
-  if std_rest != null {
-    return "default/{std_rest}";
-  }
-  main_rest = beneath(file, main_dir);
-  if main_rest != null {
-    return main_rest;
-  }
-  cur = parent_of(file);
-  #ends "cur climbs one directory per round (parent_of) until it is empty or the root; a loft.toml returns or breaks"
-  while cur != "" && cur != "/" {
-    if exists("{cur}/loft.toml") {
-      holder = parent_of(cur);
-      rest = beneath(file, holder);
-      if rest != null {
-        return rest;
-      }
-      break;
-    }
-    cur = parent_of(cur);
-  }
-  at = -1;
-  for c in file {
-    if c == '/' {
-      at = c#index;
-    }
-  }
-  file[at + 1..file.size()]
+  opt_names::name_from(file, main_dir, std_dir)
 }
 
 // `name` as a C identifier, injectively (`c::c_ident`): a letter or digit stays, `_` is `__`,
@@ -308,7 +229,11 @@ pub fn c_ident(name: text) -> text {
 // `loft_fields_<ident>`, `loft_dflt_<ident>`, `lt_<ident>`): the type's own name made an
 // identifier, never its number, which moves whenever a type is added before it.  Two types that
 // share a name keep their number beside it, so no two C names collide.
-pub fn type_idents(b: ir::Bundle) -> vector<text> {
+pub fn type_idents_for(b: ir::Bundle, st: per_file::PlacedState) -> vector<text> {
+  if st.per_file || per_file::c_units_asked() {
+    tn = lib_ids::type_names_with_labels(b, st.source_labels, len(st.source_labels) > 0);
+    return [for t in b.types { c_ident(lib_ids::ident(tn, b, t#index)) }];
+  }
   names: vector<text> = [for t in b.types { c_ident(t.name) }];
   out: vector<text> = [];
   for n in names {
@@ -321,6 +246,10 @@ pub fn type_idents(b: ir::Bundle) -> vector<text> {
     out += [if shared > 1 { "{n}_{n#index}" } else { n }];
   }
   out
+}
+
+pub fn type_idents(b: ir::Bundle) -> vector<text> {
+  type_idents_for(b, per_file::empty_placed_state())
 }
 
 // The part of a C name that stands for each constant (`Cx::const_ident`: `loft_const_<ident>`,

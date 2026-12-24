@@ -698,8 +698,10 @@ impl Stores {
                     if matches!(self.types[f.content as usize].parts, Parts::DbRef)
                         && f.target != u16::MAX
                         && record_target
-                        && !self.types[t_nr].name.starts_with("__closure_")
-                        && !self.types[f.target as usize].name.starts_with("__")
+                        && !self.types[t_nr].declared_name().starts_with("__closure_")
+                        && !self.types[f.target as usize]
+                            .declared_name()
+                            .starts_with("__")
                     {
                         referenced.push(f.target);
                     }
@@ -783,8 +785,8 @@ impl Stores {
                 // A tuple's `__tuple<…>` record stays inline: its element reads do not yet go
                 // through a record id, so linking it would read the id as the tuple.
                 if linked.contains(&t_nr)
-                    || t.name.starts_with("__closure_")
-                    || t.name.starts_with("__tuple<")
+                    || t.declared_name().starts_with("__closure_")
+                    || t.declared_name().starts_with("__tuple<")
                 {
                     continue;
                 }
@@ -929,7 +931,7 @@ impl Stores {
         in_progress: &mut HashSet<usize>,
     ) {
         if crate::env_once!(std::env::var("LOFT_TRACE_FINISH").is_ok())
-            && self.types[t_nr].name.starts_with("__tuple<")
+            && self.types[t_nr].declared_name().starts_with("__tuple<")
         {
             crate::loft_eprintln!(
                 "[finish_type] ENTER t_nr={t_nr} name={} size_before={} groups_before={}",
@@ -1252,7 +1254,9 @@ impl Stores {
     /// derivation and two consumers.
     pub(crate) fn key_contents_for_field(&self, content: u16, position: u16) -> Vec<(u16, u16)> {
         if (content as usize) < self.types.len()
-            && self.types[content as usize].name.starts_with("__tuple<")
+            && self.types[content as usize]
+                .declared_name()
+                .starts_with("__tuple<")
             && let Parts::Struct(fields) = &self.types[content as usize].parts
         {
             let out: Vec<(u16, u16)> = fields
@@ -1855,7 +1859,9 @@ impl Stores {
     #[must_use]
     pub fn child_rec_is_value(&self, content: u16) -> bool {
         (content as usize) < self.types.len()
-            && !self.types[content as usize].name.starts_with("__")
+            && !self.types[content as usize]
+                .declared_name()
+                .starts_with("__")
     }
 
     /// P213: register a `Parts::ChildRec(content)` type — a 4-byte u32
@@ -3737,7 +3743,25 @@ pub(crate) enum KeyOrder {
     Before,
 }
 
+/// `@FR-F-Order` — the name a type was declared or generated with, without the source qualifier
+/// a clash put in front of it: `typedef::fill_database` registers a second `__closure_f_0` as
+/// `c::__closure_f_0`, which a per-file build meets whenever a placed file already holds the
+/// bare name.  A test on a generated type's prefix (`__closure_`, `__tuple<`, `__nullable<`, `__`)
+/// reads this, so it answers alike whichever build named the type.  The qualifier is what lies
+/// before the last `::` ahead of any `<`; a variant row `Shape::Circle` reads `Circle`, and
+/// `__nullable<S>::Some` keeps its whole name.
+#[must_use]
+pub fn declared_name(name: &str) -> &str {
+    let head = name.find('<').map_or(name, |i| &name[..i]);
+    head.rfind("::").map_or(name, |i| &name[i + 2..])
+}
+
 impl Type {
+    /// [`declared_name`] of this type.
+    #[must_use]
+    pub fn declared_name(&self) -> &str {
+        declared_name(&self.name)
+    }
     // @PLN11 D2a read seam — `complex`/`linked`/`size`/`align` are `pub(super)`
     // (computed by `finish`); expose them `pub(crate)` so the schema
     // materializer (`crate::ir_store`) can cache them.  `parents` stays private
@@ -3775,7 +3799,7 @@ impl Type {
         align: u8,
         field_groups: Vec<crate::database::LinkedFieldGroup>,
     ) -> Type {
-        let nullable_wrapper = name.starts_with("__nullable<");
+        let nullable_wrapper = declared_name(&name).starts_with("__nullable<");
         Type {
             name,
             nullable_wrapper,
@@ -3856,7 +3880,7 @@ impl Type {
     pub(super) fn new(name: &str, parts: Parts, size: u16) -> Type {
         Type {
             name: name.to_string(),
-            nullable_wrapper: name.starts_with("__nullable<"),
+            nullable_wrapper: declared_name(name).starts_with("__nullable<"),
             key_contents: KeyList::default(),
             parts,
             keys: Vec::new(),
@@ -3878,7 +3902,7 @@ impl Type {
     pub(super) fn data(name: &str, parts: Parts) -> Type {
         Type {
             name: name.to_string(),
-            nullable_wrapper: name.starts_with("__nullable<"),
+            nullable_wrapper: declared_name(name).starts_with("__nullable<"),
             key_contents: KeyList::default(),
             parts,
             keys: Vec::new(),

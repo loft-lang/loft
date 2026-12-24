@@ -156,6 +156,9 @@ pub(super) fn reassigned_ref_params(data: &Data, d_nr: u32) -> HashSet<u16> {
     if let Some(ps) = super::placed_params(data, d_nr, super::FACT_REASSIGNS_REF) {
         return ps.into_iter().collect();
     }
+    if let Some(got) = crate::use_analysis::span_reassigned(data, d_nr) {
+        return got;
+    }
     let def = data.def(d_nr);
     let mut out: HashSet<u16> = HashSet::default();
     def.code.walk(&mut |v| {
@@ -171,6 +174,7 @@ pub(super) fn reassigned_ref_params(data: &Data, d_nr: u32) -> HashSet<u16> {
             out.insert(*slot);
         }
     });
+    crate::use_analysis::span_put_reassigned(data, d_nr, &out);
     out
 }
 
@@ -2030,18 +2034,35 @@ impl ViewWalk<'_> {
             }
             let judged: Vec<&(u16, u32)> =
                 places.iter().filter(|(slot, _)| *slot != param).collect();
+            // A place that cannot hold the element `x` names ends no reference to it
+            // (`reshape_refusals::place_holds`), whatever the callee does after it.
+            let attrs = &self.data.def(d).attributes;
             if !judged.is_empty()
-                && judged.iter().all(|&&place| {
-                    super::reshape_refusals::param_dead_at_disturbance(
-                        self.data,
-                        d,
-                        place,
-                        param,
-                        removed,
-                        Some(disturbed),
-                        database,
-                    )
-                })
+                && judged
+                    .iter()
+                    .filter(|&&&(slot, inner)| {
+                        slot & CAPTURE_SLOT_BIT != 0
+                            || attrs.get(usize::from(slot)).is_none_or(|h| {
+                                super::reshape_refusals::place_holds(
+                                    self.data,
+                                    database,
+                                    &h.typedef,
+                                    inner,
+                                    &attrs[i].typedef,
+                                )
+                            })
+                    })
+                    .all(|&&place| {
+                        super::reshape_refusals::param_dead_at_disturbance(
+                            self.data,
+                            d,
+                            place,
+                            param,
+                            removed,
+                            Some(disturbed),
+                            database,
+                        )
+                    })
             {
                 out.push(*x);
             }

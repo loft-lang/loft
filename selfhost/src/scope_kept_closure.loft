@@ -1,0 +1,322 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `@C211`, `@FR-L-CapKeep`, `@FR-L-CapOwn` (loft#2961): a closure built in a loop that captures a closure it cannot
+// take a copy of (`scope_capture_copy`) stays in its pass.  Storing it in a variable from outside
+// the loop is refused, and so is returning it where the loop gives the captured local another
+// closure: the build shares the captured closure's record with the frame and with the passes beside
+// it, so which of them releases it last is a fact of the run.  A closure the caller passed in is the
+// caller's to release and is never refused.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_capture_copy;
+use scope_reshape_refusals;
+
+// An assignment, a captured closure or a return, with the loops around it (outermost first) and its
+// source line.
+struct Bind { var: integer, rhs: ir::Node, loops: vector<integer>, line: integer }
+// `after` counts the assignments the text writes ahead of the capture.
+struct Capture { record: integer, x: integer, loops: vector<integer>, after: integer }
+struct Leave { value: ir::Node, loops: vector<integer>, line: integer }
+
+struct Body {
+  set_op: integer,
+  closure_op: integer,
+  copy_op: integer,
+  // `(from, to)` in pairs: the struct in `from` is copied into a place of `to`.
+  copies: vector<integer>,
+  sets: vector<Bind>,
+  captures: vector<Capture>,
+  returns: vector<Leave>,
+  loops: integer
+}
+
+// The refusals of every definition from `std_end` on.
+pub fn kept_closure_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusals::ReshapeRefusal> {
+  out: vector<scope_reshape_refusals::ReshapeRefusal> = [];
+  if env_variable("LOFT_NO_KEPT_CLOSURE_REFUSAL") != null {
+    return out;
+  }
+  set_op = scope_fn::def_nr(b, "OpSetDbRef");
+  closure_op = scope_fn::def_nr(b, "OpFnRefClosure");
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    if def.def_type != 1 || len(def.code) == 0 || !captures_in_loop(def.code[0]!, false, set_op, closure_op) {
+      continue;
+    }
+    refuse_in(b, def, set_op, closure_op, out);
+  }
+  out
+}
+
+// Does a loop of `n` build a closure that captures a closure?
+fn captures_in_loop(n: ir::Node, in_loop: boolean, set_op: integer, closure_op: integer) -> boolean {
+  if in_loop && captured_by(n, set_op, closure_op) >= 0 {
+    return true;
+  }
+  inside = in_loop || n is NdLoop;
+  for c in scope_fn::children(n) {
+    if captures_in_loop(c, inside, set_op, closure_op) {
+      return true;
+    }
+  }
+  false
+}
+
+fn refuse_in(b: ir::Bundle, def: ir::Definition, set_op: integer, closure_op: integer, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
+  f = def.variables;
+  body = Body { set_op: set_op, closure_op: closure_op, copy_op: scope_fn::def_nr(b, "OpCopyRecord"), copies: [], sets: [], captures: [], returns: [], loops: 0 };
+  walk(def.code[0]!, [], def.position.line, body);
+  given = scope_capture_copy::held_of(def.code[0]!, f);
+  returns_a_closure = scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyFunction;
+  told: vector<Capture> = [];
+  for c in body.captures {
+    if len(c.loops) == 0 || !scope_capture_copy::is_shared(b, given, c.x, f) {
+      continue;
+    }
+    if len([for t in told if t.record == c.record && t.x == c.x { 1 }]) > 0 {
+      continue;
+    }
+    told += [Capture { record: c.record, x: c.x, loops: [], after: 0 }];
+    x = scope_fn::name(f, c.x);
+    held = holders(body, c.record, f);
+    message = "";
+    line = 0;
+    for s in body.sets {
+      if !scope_fn::has(s.loops, c.loops[-1]!) {
+        continue;
+      }
+      // A struct's closure field: the record is made in place, inside the struct.
+      host = if s.var == c.record { place_base(s.rhs) } else if scope_fn::has(held, s.var) && hands_on(s.rhs, c.record, held) { s.var } else { -1 };
+      kept = if host < 0 { -1 } else { kept_in(body, host, c, f) };
+      if kept >= 0 {
+        t = scope_fn::name(f, kept);
+        message = "`{t}` is from outside the loop, so it cannot keep a closure made in the loop that calls `{x}`: `{x}` holds more than plain values and cannot be copied for each pass — write what `{x}` does inside the closure, or call the closure in the pass that makes it";
+        line = s.line;
+        break;
+      }
+    }
+    if message == "" && returns_a_closure && replaced(body, scope_capture_copy::names_of(given, c.x), c, f) {
+      for r in body.returns {
+        if scope_fn::has(r.loops, c.loops[-1]!) && hands_on(r.value, c.record, held) {
+          message = "a closure that calls `{x}` cannot be returned from this loop: the loop replaces `{x}`, which holds more than plain values and cannot be copied for each pass — write what `{x}` does inside the closure";
+          line = r.line;
+          break;
+        }
+      }
+    }
+    if message != "" {
+      out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: line, message: message }];
+    }
+  }
+}
+
+fn walk(n: ir::Node, loops: vector<integer>, line: integer, body: Body) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var, inner } => {
+      body.sets += [Bind { var: var, rhs: inner, loops: loops, line: line }];
+    },
+    NdReturn { inner } => {
+      body.returns += [Leave { value: inner, loops: loops, line: line }];
+    },
+    NdCall { def_nr: op, args } => {
+      if op == body.copy_op && len(args) > 1 {
+        from = place_root(match scope_fn::unspan(args[0]!) { NdBlock { block } => block[0]!.operators[-1] ?? ir::NdNull, _ => args[0]! });
+        to = place_root(args[1]!);
+        if from >= 0 && to >= 0 {
+          body.copies += [from, to];
+        }
+      }
+      x = captured_by(u, body.set_op, body.closure_op);
+      if x >= 0 {
+        r = match scope_fn::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 };
+        body.captures += [Capture { record: r, x: x, loops: loops, after: len(body.sets) }];
+      }
+    },
+    _ => {}
+  }
+  if u is NdLoop {
+    body.loops += 1;
+    inside = loops + [body.loops];
+    list(scope_fn::children(u), inside, line, body);
+  } else if u is NdBlock || u is NdInsert {
+    list(scope_fn::children(u), loops, line, body);
+  } else {
+    for c in scope_fn::children(u) {
+      walk(c, loops, line, body);
+    }
+  }
+}
+
+fn list(ops: vector<ir::Node>, loops: vector<integer>, line: integer, body: Body) {
+  cur = line;
+  for o in ops {
+    match scope_fn::unspan(o) {
+      NdLine { n: l } => {
+        cur = l;
+      },
+      _ => {}
+    }
+    walk(o, loops, cur, body);
+  }
+}
+
+// The captured fn local of a capture write `OpSetDbRef(r, _, OpFnRefClosure(x))`, -1 for any other
+// node.
+fn captured_by(n: ir::Node, set_op: integer, closure_op: integer) -> integer {
+  match n {
+    NdCall { def_nr: d, args } => {
+      if d != set_op || len(args) < 3 || !(scope_fn::unspan(args[0]!) is NdVar) {
+        return -1;
+      }
+      match scope_fn::unspan(args[2]!) {
+        NdCall { def_nr: c, args: of } => {
+          if c != closure_op || len(of) == 0 {
+            return -1;
+          }
+          match scope_fn::unspan(of[0]!) { NdVar { n: x } => x, _ => -1 }
+        },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
+// The locals that may hold the closure whose record is `record`.
+fn holders(body: Body, record: integer, f: ir::Function) -> vector<integer> {
+  held: vector<integer> = [];
+  before = -1;
+  while before < len(held) {
+    before = len(held);
+    for s in body.sets {
+      if !scope_fn::has(held, s.var) && scope_fn::base(scope_fn::tp(f, s.var)) is TyFunction && hands_on(s.rhs, record, held) {
+        held += [s.var];
+      }
+    }
+  }
+  held
+}
+
+// May `v` be the closure whose record is `record`, or one a local of `held` holds?  A call handed it
+// may answer it; every other value is no closure.
+fn hands_on(v: ir::Node, record: integer, held: vector<integer>) -> boolean {
+  match scope_fn::unspan(v) {
+    NdFnRef { var: r } => r == record,
+    NdVar { n: y } => scope_fn::has(held, y),
+    NdIf { t, f } => hands_on(t, record, held) || hands_on(f, record, held),
+    NdBlock { block } => hands_on(block[0]!.operators[-1] ?? ir::NdNull, record, held),
+    NdInsert { items } => hands_on(items[-1] ?? ir::NdNull, record, held),
+    NdCall { args } => any_hands_on(args, record, held),
+    NdCallRef { args } => any_hands_on(args, record, held),
+    _ => false
+  }
+}
+
+fn any_hands_on(args: vector<ir::Node>, record: integer, held: vector<integer>) -> boolean {
+  for a in args {
+    if hands_on(a, record, held) {
+      return true;
+    }
+  }
+  false
+}
+
+// The variable the place `v` lies in: `o` of `OpChildRec(OpGetField(o, …), …)`; -1 for no place.
+fn place_base(v: ir::Node) -> integer {
+  match scope_fn::unspan(v) {
+    NdCall { args } => {
+      if len(args) == 0 {
+        return -1;
+      }
+      first = scope_fn::unspan(args[0]!);
+      match first { NdVar { n: o } => o, _ => place_base(first) }
+    },
+    _ => -1
+  }
+}
+
+fn place_root(v: ir::Node) -> integer {
+  match scope_fn::unspan(v) { NdVar { n: o } => o, _ => place_base(v) }
+}
+
+// The variable of the text from outside the loop that a closure put in `host` reaches: `host`
+// itself, or what a struct built in a temporary (`Q { o: O { f: … } }`) is copied into; -1 for none.
+fn kept_in(body: Body, host: integer, c: Capture, f: ir::Function) -> integer {
+  reached = [host];
+  at = 0;
+  #decreases len(f.variables) - at
+  while at < len(reached) {
+    h = reached[at]!;
+    at += 1;
+    if !scope_fn::name(f, h).starts_with("__") {
+      if outlives(body, h, c, f) {
+        return h;
+      }
+      continue;
+    }
+    for i in 0..len(body.copies) / 2 {
+      if body.copies[2 * i]! == h && !scope_fn::has(reached, body.copies[2 * i + 1]!) {
+        reached += [body.copies[2 * i + 1]!];
+      }
+    }
+  }
+  -1
+}
+
+// Is `t` a variable from outside the innermost loop around the build of `c`: a parameter, or one the
+// code around the loop assigned ahead of it?  Loops beside each other may each have a local of one
+// name, which is one variable here.
+fn outlives(body: Body, t: integer, c: Capture, f: ir::Function) -> boolean {
+  if scope_fn::is_argument(f, t) {
+    return true;
+  }
+  for s in body.sets {
+    if s#index >= c.after {
+      break;
+    }
+    if s.var == t && around(s.loops, c.loops) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does code in `loops` run around the innermost of `inner`, not in a loop beside it?
+fn around(loops: vector<integer>, inner: vector<integer>) -> boolean {
+  if len(loops) >= len(inner) {
+    return false;
+  }
+  for l in loops {
+    if inner[l#index]! != l {
+      return false;
+    }
+  }
+  true
+}
+
+// Does a loop around the build of `c` give one of `names` another closure than it held?
+fn replaced(body: Body, names: vector<integer>, c: Capture, f: ir::Function) -> boolean {
+  for n in names {
+    given = if scope_fn::is_argument(f, n) { 1 } else { 0 };
+    looped = false;
+    for s in body.sets {
+      if s.var != n || (scope_fn::unspan(s.rhs) is NdNull) {
+        continue;
+      }
+      if len(s.loops) == 0 {
+        given += if s#index < c.after { 1 } else { 0 };
+      } else if s.loops[0]! == c.loops[0]! {
+        given += 1;
+        looped = true;
+      }
+    }
+    if given > 1 && looped {
+      return true;
+    }
+  }
+  false
+}

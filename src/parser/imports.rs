@@ -8,6 +8,10 @@
 
 use super::{DefType, Level, Parser, diagnostic_format, other_sep, script_dir, sep_str};
 
+/// Why a header is not placed while the file it uses is parsed (`Parser::place_file`).
+#[cfg(feature = "mmap")]
+const USES_PARSED: &str = "which this program parses";
+
 /**
 The number of defined reserved text worker variables. A worker variable is needed when
 two texts are added or a formatting text is used, and the result is used as a parameter to a call.
@@ -52,6 +56,16 @@ impl Parser {
         // A `pub` the use region consumed belongs to the file being left; that file is
         // re-parsed from its start when it resumes.
         self.pub_taken = false;
+        // One file, one name: a position names its file, and a test of two positions for one
+        // file compares names (a call of a function declared in another file waits for pass 2,
+        // `Parser::call`).  Read under a second spelling, a file's bodies stood in another file
+        // than its declarations.
+        let f = self
+            .file_names
+            .entry(crate::file_access::plain_canonical_str(f))
+            .or_insert_with(|| f.to_string())
+            .clone();
+        let f = f.as_str();
         if std::env::var("LOFT_LIB_ORDER").is_ok() {
             eprintln!(
                 "[liborder] switch {} -> {} (from {})",
@@ -917,10 +931,87 @@ impl Parser {
         if !self.declares() || self.data.use_exists(id) || !crate::file_access::exists(f) {
             return;
         }
+        // @PLN249 B18 — a job that builds one member of a `use` cycle by itself places its
+        // partners, which use the member: their references to the member's functions are bound
+        // once its header sweep has declared them (`headers::bind_late`).
+        if crate::per_file::lone_member() && self.data.lone_sources.is_empty() {
+            self.data.lone_sources = crate::per_file::unit_ids()
+                .iter()
+                .map(|id| self.data.get_source(id))
+                .filter(|&s| s != u16::MAX)
+                .collect();
+        }
         if let Err(why) = self.place_file(&dir, id, f)
             && std::env::var_os("LOFT_TRACE_HEADERS").is_some()
         {
             eprintln!("[headers] {id} parsed: {why}");
+        }
+    }
+
+    /// @PLN249 B18 — bind the late marks of the partners a lone job placed before the member's
+    /// header sweep declared what they name (`headers::bind_late`): asked when that sweep ends.
+    /// A key the member no longer declares refuses the job, and the driver builds the group.
+    #[cfg(feature = "mmap")]
+    pub(super) fn bind_late_places(&mut self) {
+        if let Err(why) = crate::headers::bind_late(
+            &mut self.data,
+            &self.database,
+            &mut self.lexer,
+            &self.placed_headers,
+        ) {
+            diagnostic!(
+                self.lexer,
+                Level::Fatal,
+                "{} a partner names what it no longer declares: {why}",
+                crate::per_file::LONE_REFUSED
+            );
+        }
+    }
+
+    /// @PLN249 B18 — a member built alone reads its partners' facts from their headers, which
+    /// were computed against the member's old bodies.  Across a call cycle that joins one of
+    /// its functions to another file's, those facts are one fixpoint with the member's, so the
+    /// old ones may hold up what the new bodies no longer do: the job refuses, and the driver
+    /// builds the group.  Asked once the second pass has read the member's bodies; a placed
+    /// function's edges are its header's calls (`headers::placed_calls`).
+    pub(super) fn refuse_lone_cycles(&mut self) {
+        if !crate::per_file::lone_member() {
+            return;
+        }
+        let members: std::collections::HashSet<u16> = crate::per_file::unit_ids()
+            .iter()
+            .map(|id| self.data.get_source(id))
+            .filter(|&s| s != u16::MAX)
+            .collect();
+        let calls = crate::parser::work_buffer::static_calls(&self.data);
+        let n = self.data.definitions();
+        let user = |d: u32| {
+            let s = self.data.def(d).source;
+            s != crate::data::STD_SOURCE && s != crate::data::MAIN_SOURCE
+        };
+        for group in crate::parser::work_buffer::callee_first_groups(&calls, n).iter() {
+            let Some(&inside) = group
+                .iter()
+                .find(|&&d| members.contains(&self.data.def(d).source))
+            else {
+                continue;
+            };
+            if let Some(&outside) = group
+                .iter()
+                .find(|&&d| user(d) && !members.contains(&self.data.def(d).source))
+            {
+                let (a, b) = (
+                    self.data.def(inside).name.clone(),
+                    self.data.def(outside).name.clone(),
+                );
+                diagnostic!(
+                    self.lexer,
+                    Level::Fatal,
+                    "{} {a} and {b} of another file call each other",
+                    crate::per_file::LONE_REFUSED
+                );
+                return;
+            }
         }
     }
 
@@ -970,11 +1061,10 @@ impl Parser {
             .iter()
             .map(|n| n.uses.iter().map(|&u| u as u32).collect())
             .collect();
-        let groups =
-            crate::frame_calls::sccs_of_all(nodes.len() as u32, &|n| graph[n as usize].clone());
+        let groups = crate::frame_calls::sccs_of_all(nodes.len() as u32, &|n| &graph[n as usize]);
         let mut failed: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
-        for group in groups {
-            let group: Vec<usize> = group.into_iter().map(|m| m as usize).collect();
+        for group in groups.iter() {
+            let group: Vec<usize> = group.iter().map(|&m| m as usize).collect();
             if let Err(why) = self.place_header_group(dir, &mut nodes, &group, &failed) {
                 for &m in &group {
                     failed.insert(m, why.clone());
@@ -1007,11 +1097,13 @@ impl Parser {
                 for (used, used_file) in &h.uses {
                     if self.source_loaded_from(used_file).is_none() {
                         todo.push((used.clone(), used_file.clone()));
-                    } else if !self
-                        .placed_files
-                        .contains(&crate::file_access::plain_canonical_str(used_file))
+                    } else if self.data.lone_sources.is_empty()
+                        && !self
+                            .placed_files
+                            .contains(&crate::file_access::plain_canonical_str(used_file))
+                        && std::env::var_os("LOFT_PLACE_OVER_PARSED").is_none()
                     {
-                        header = Err(format!("uses {used}, which this program parses"));
+                        header = Err(format!("uses {used}, {USES_PARSED}"));
                         break;
                     }
                 }
@@ -1062,7 +1154,7 @@ impl Parser {
                 .iter()
                 .find(|u| !group.contains(u) && failed.contains_key(u))
             {
-                return Err(format!("uses {}, which this program parses", nodes[*u].id));
+                return Err(format!("uses {}, {USES_PARSED}", nodes[*u].id));
             }
         }
         let members: Vec<(&crate::headers::Header, &str, &str)> = group
@@ -1088,6 +1180,50 @@ impl Parser {
             .iter()
             .map(|(h, f, _)| ((*f).to_string(), h.uses.clone()))
             .collect();
+        // @PLN253 — a file of a `use` cycle built alone (`LOFT_PLACE_OVER_PARSED`): a peer placed
+        // while the file is still parsed names the file's declarations before they exist; each
+        // gets the stub a forward reference makes, which the file's own declaration adopts
+        // (a type's by `parser::definitions`, a function's by `Data::add_fn`).
+        if std::env::var_os("LOFT_PLACE_OVER_PARSED").is_some() {
+            let files = crate::headers::FileKeys::new(&self.data);
+            let parsing: Vec<(String, u16)> = outside
+                .iter()
+                .filter(|(uf, _)| {
+                    !self
+                        .placed_files
+                        .contains(&crate::file_access::plain_canonical_str(uf))
+                })
+                .map(|(_, &src)| (format!("{}::", files.of(&self.data, src)), src))
+                .collect();
+            let mut wanted: Vec<(u16, String)> = Vec::new();
+            for (h, _, _) in &members {
+                for m in h.own..h.data.definitions() {
+                    let key = &h.data.def(m).name;
+                    for (label, src) in &parsing {
+                        if let Some(name) = key.strip_prefix(label.as_str())
+                            && !name.contains("::")
+                            && !name.contains(['<', ' ', '{'])
+                            && self.data.source_nr(*src, name) == u32::MAX
+                            && !wanted.iter().any(|(s, n)| s == src && n == name)
+                        {
+                            wanted.push((*src, name.to_string()));
+                        }
+                    }
+                }
+            }
+            for (src, name) in wanted {
+                let saved = self.data.source;
+                self.data.source = src;
+                let pos = *self.lexer.pos();
+                let d = self
+                    .data
+                    .add_def(&name, &pos, crate::data::DefType::Unknown);
+                self.data.source = saved;
+                if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+                    eprintln!("[headers] stub {name} (def {d}) in source {src} for a cycle peer");
+                }
+            }
+        }
         let placement = crate::headers::place_group(
             &mut self.data,
             &self.database,
@@ -1134,7 +1270,12 @@ impl Parser {
                 m.insert(mark, d);
             }
         }
-        for ((&m, defs), made) in group.iter().zip(placement.defs).zip(made_of) {
+        for (((&m, defs), made), late_vectors) in group
+            .iter()
+            .zip(placement.defs)
+            .zip(made_of)
+            .zip(placement.late_vectors)
+        {
             let n = &mut nodes[m];
             if let Ok(header) = std::mem::replace(&mut n.header, Err(String::new())) {
                 self.placed_headers.push(crate::headers::PlacedFile {
@@ -1142,6 +1283,7 @@ impl Parser {
                     defs,
                     keys: placement.keys.clone(),
                     made,
+                    late_vectors,
                 });
             }
             let n = &nodes[m];

@@ -518,17 +518,51 @@ def compile_emitted_c(root, c_path, runtime_dir, env, timeout, *,
             except OSError:
                 pass
         tmp_exe = os.path.join(cache_dir, f".{rel_name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        split_dir = None
         try:
-            p = subprocess.run(
-                [cc_prog, *flags, f"-I{runtime_dir}", c_path, *libs, "-o", tmp_exe],
-                capture_output=True, text=True, errors="replace", env=env, timeout=timeout, cwd=cwd,
-            )
+            if c_bytes.startswith(b"/*@LOFT_UNIT "):
+                split_dir = tempfile.mkdtemp(prefix=".split-c-", dir=cache_dir)
+                objs = []
+                parts = c_bytes.decode("utf-8", errors="replace").split("/*@LOFT_UNIT ")
+                for idx_u, part in enumerate(parts):
+                    if not part:
+                        continue
+                    head, _, body = part.partition("*/\n")
+                    role = head.strip()
+                    define = "-DLOFT_SPLIT_OWN" if role in ("shared", "runtime") else "-DLOFT_SPLIT_USE"
+                    uc = os.path.join(split_dir, f"u_{idx_u}.c")
+                    uo = os.path.join(split_dir, f"u_{idx_u}.o")
+                    with open(uc, "w", encoding="utf-8") as ufh:
+                        ufh.write(body)
+                    pc = subprocess.run(
+                        [cc_prog, *flags, define, f"-I{runtime_dir}", "-c", uc, "-o", uo],
+                        capture_output=True, text=True, errors="replace", env=env, timeout=timeout, cwd=cwd,
+                    )
+                    if pc.returncode != 0:
+                        p = pc
+                        break
+                    objs.append(uo)
+                else:
+                    p = subprocess.run(
+                        [cc_prog, *flags, *objs, *libs, "-o", tmp_exe],
+                        capture_output=True, text=True, errors="replace", env=env, timeout=timeout, cwd=cwd,
+                    )
+            else:
+                p = subprocess.run(
+                    [cc_prog, *flags, f"-I{runtime_dir}", c_path, *libs, "-o", tmp_exe],
+                    capture_output=True, text=True, errors="replace", env=env, timeout=timeout, cwd=cwd,
+                )
         except subprocess.TimeoutExpired:
+            if split_dir:
+                shutil.rmtree(split_dir, ignore_errors=True)
             try:
                 os.unlink(tmp_exe)
             except OSError:
                 pass
             return -9, "", "timeout", c_key
+        finally:
+            if split_dir:
+                shutil.rmtree(split_dir, ignore_errors=True)
         if p.returncode != 0 or not os.path.isfile(tmp_exe):
             try:
                 os.unlink(tmp_exe)

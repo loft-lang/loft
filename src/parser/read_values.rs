@@ -254,7 +254,7 @@ impl Parser {
         if name.starts_with("Op") {
             return crate::use_analysis::is_projection_op(&self.data, d)
                 || crate::op_sets::is_length_op_name(name)
-                || self.data.op_sets().value_readers.contains(&d)
+                || crate::op_sets::is_value_reader_name(name)
                 || name.starts_with("OpFormat");
         }
         self.data.loft_defined(d) || crate::op_sets::is_length_op_name(name)

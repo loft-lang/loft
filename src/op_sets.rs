@@ -122,24 +122,30 @@ pub(crate) fn is_length_op_name(n: &str) -> bool {
 /// VALUE-READER ops return a fresh value, not a reference into a container — their
 /// arguments are pure reads regardless of the surrounding context.
 pub(crate) fn value_reader_ops(data: &Data) -> HashSet<u32> {
-    def_nrs(
-        data,
-        &[
-            "OpGetInt",
-            "OpGetByte",
-            "OpGetEnum",
-            "OpGetSingle",
-            "OpGetCharacter",
-            "OpLengthVector",
-            "t_6vector_len",
-            "OpWalkBegin",
-            "OpWalkStep",
-            "OpWalkIsLast",
-            "OpWalkReordered",
-            "OpCursorStageVecRemove",
-            "OpCursorStageKeyedRemove",
-        ],
-    )
+    def_nrs(data, VALUE_READER_NAMES)
+}
+
+/// The names [`value_reader_ops`] numbers.
+const VALUE_READER_NAMES: &[&str] = &[
+    "OpGetInt",
+    "OpGetByte",
+    "OpGetEnum",
+    "OpGetSingle",
+    "OpGetCharacter",
+    "OpLengthVector",
+    "t_6vector_len",
+    "OpWalkBegin",
+    "OpWalkStep",
+    "OpWalkIsLast",
+    "OpWalkReordered",
+    "OpCursorStageVecRemove",
+    "OpCursorStageKeyedRemove",
+];
+
+/// Is `name` one of the value-reader ops — the name test of [`value_reader_ops`], for a
+/// caller that holds the name and asks while definitions are still being added.
+pub(crate) fn is_value_reader_name(name: &str) -> bool {
+    VALUE_READER_NAMES.contains(&name)
 }
 
 /// The op-number sets the use / dead-store / ownership walks consult.

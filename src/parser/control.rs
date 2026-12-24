@@ -14398,13 +14398,16 @@ impl Parser {
 
     /// `@FR-O-Witness` with `@FR-O-Buffer` — give the return buffer its name back where pass 1
     /// renamed a local onto it at a mid-body `return` and the body binds that local from a
-    /// `??` (an `ncc` block: its subject temp holds the store the local may take).  Such a
-    /// local's binds mix ownership, so it is witnessed and every copy into it lands in a fresh
-    /// store, while the renamed buffer is written in place.  The rename is decided at the
-    /// `return`, before pass 1 parses the binds after it, so it is taken back here, once the
-    /// body is whole, and pass 2 refuses it by (function, name): the return copies the local
-    /// into the buffer.  A local kept renamed leaked what the `??` displaced, and on a run that
-    /// took the subject temp's store freed it through both.
+    /// store it does not own: a `??` (an `ncc` block: its subject temp holds the store the local
+    /// may take), or a view of another store (`x = v[i]!`, `x = s.r`, `x = t.0`), which the
+    /// local's dep list names once the body is whole.  Such a local's binds mix ownership, so
+    /// it is witnessed and every copy into it lands in a fresh store, while the renamed buffer
+    /// is written in place.  The rename is decided at the `return`, before pass 1 parses the
+    /// binds after it, so it is taken back here, once the body is whole, and pass 2 refuses it
+    /// by (function, name): the return copies the local into the buffer.  A local kept renamed
+    /// leaked what the `??` displaced, and on a run that took the subject temp's store freed it
+    /// through both; one rebound to a view freed the viewed store through the buffer as well
+    /// (loft#2965).
     /// `LOFT_NO_MIXED_MID_RETURN_UNRENAME=1` keeps the rename.
     pub(crate) fn unrename_mixed_mid_return_locals(&mut self, ctx: u32) {
         let Some(renames) = self.mid_return_renames.remove(&ctx) else {
@@ -14414,7 +14417,8 @@ impl Parser {
             return;
         }
         for r in renames {
-            if !binds_from_coalesce(&self.data.def(ctx).code, r.local) {
+            let views_another = self.vars.tp(r.local).depend().iter().any(|d| *d != r.local);
+            if !views_another && !binds_from_coalesce(&self.data.def(ctx).code, r.local) {
                 continue;
             }
             let name = self.vars.name(r.local).to_string();
@@ -17275,6 +17279,19 @@ impl Parser {
         } else {
             (list, types)
         };
+        // `@FR-I-Map`, `@FR-I-Filter` (@C212) — over a CURSOR the two answer a cursor: the call
+        // reaches the standard library's generator (`05_coroutine.loft`) as any call does, and
+        // the lowering below, which builds a vector, is for a vector or a keyed collection.  A
+        // slice was made a vector above, so what is left as `iterator<T>` here is a cursor.
+        let special = if matches!(special, "map" | "filter")
+            && types
+                .first()
+                .is_some_and(|t| matches!(t.peel_link(), Type::Iterator(..)))
+        {
+            ""
+        } else {
+            special
+        };
         self.check_persist_copy_root(name, list, arg_pos);
         self.note_store_handoff(name, types);
         match special {
@@ -18826,7 +18843,7 @@ impl<'a> ViewWalk<'a> {
             n: &Value,
             data: &crate::data::Data,
             cs: u32,
-            cache: &mut std::collections::HashMap<u32, Vec<bool>>,
+            cache: &mut crate::parser::ParamWalk,
             out: &mut Vec<u16>,
         ) {
             if let Value::Call(callee, args) = n.unspan()
@@ -18854,7 +18871,7 @@ impl<'a> ViewWalk<'a> {
             n.for_each_child(&mut |c| walk(c, data, cs, cache, out));
         }
         let cs = data.def_nr("OpCreateStack");
-        let mut cache = std::collections::HashMap::new();
+        let mut cache = crate::parser::ParamWalk::default();
         let mut out = Vec::new();
         for op in ops {
             walk(op, data, cs, &mut cache, &mut out);

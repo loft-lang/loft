@@ -184,6 +184,44 @@ fn range(from: integer, to: integer) -> iterator<integer> {
 }
 ```
 
+### Sending a value in — a record the generator shares
+
+`yield` is a statement: it hands a value out and has none of its own, so there is no
+`x = yield v` and no `send`.  A value goes IN through a record.  A struct, vector, collection
+or text argument is shared with the generator's frame, not copied
+(`formal/coroutines.md` `(G-Arg-Share)`): what the consumer writes into it between two steps,
+the generator reads at its next step.
+
+```loft
+struct Inbox { v: integer }
+
+fn running_total(inbox: Inbox) -> iterator<integer> {
+    total = 0;
+    #endless "the consumer stops asking"
+    while true { total += inbox.v; yield total; }
+}
+
+fn main() {
+    inbox = Inbox { v: 10 };
+    g = running_total(inbox);
+    a = g#next ?? 0;       // 10
+    inbox.v = 5;           // the value another language would `send`
+    b = g#next ?? 0;       // 15
+    assert(a == 10 and b == 15, "each step added what the inbox held: {a} {b}");
+}
+```
+
+The record carries a reply the same way: the generator writes a field, and the consumer
+reads it after the step.
+
+Two things do not reach the generator:
+
+- **A rebind of the variable.**  `inbox = Inbox { v: 100 }` gives the consumer's variable a
+  new record, and the generator keeps the one it was handed (`(G-Arg-Rebind)`).  Write the
+  field, `inbox.v = 100`.
+- **A scalar argument.**  An `integer`, `float`, `boolean` or `character` parameter is the
+  generator's own copy from the call on.  Put the value in a record.
+
 ### Exhausting a generator early
 
 A generator has **no `return`** — values leave it only through `yield`, so `return e`,
@@ -216,10 +254,12 @@ fn patrol(id: integer, n: integer) -> iterator<integer> {
 fn main() {
     tasks: vector<iterator<integer>> = [];
     tasks += [patrol(1, 3), patrol(2, 1)];
+    #ends "every patrol finishes"
     while len(tasks) > 0 {
         i = 0;
+        #ends "i reaches len(tasks)"
         while i < len(tasks) {
-            x = next(tasks[i]);
+            x = tasks[i]#next;
             if x == null { tasks.remove(i); } else { println("{x}"); i += 1; }
         }
     }
@@ -261,10 +301,12 @@ representation differs from a collection iterator (it uses `store_nr ==
 COROUTINE_STORE` in the DbRef), which is how the for-loop compiler and the
 `OpCoroutineNext` opcode distinguish a coroutine from a store-backed iterator.
 
-### `next(gen: iterator<T>) -> T`
+### `gen#next` — one step
 
-Advances the iterator by one step and returns the yielded value, or null when
-the generator is exhausted. Bound to `OpCoroutineNext`.
+Advances the generator held at the place `gen` by one step and answers the yielded value,
+or null when the generator is exhausted. Bound to `OpCoroutineNext`.  It is the only
+spelling of the step: `next(gen)` and `gen.next()` are refused, naming `gen#next`
+(`formal/iteration.md` `(I-Cursor)`).
 
 ### `exhausted(gen: iterator<T>) -> boolean`
 
@@ -798,6 +840,45 @@ stack. No extra allocation occurs on the resume path.
 **Safety concerns and mitigations (SC-CO-1 … SC-CO-12)** — see [COROUTINE_SAFETY.md](COROUTINE_SAFETY.md).
 
 ---
+
+## What a step costs
+
+**Nothing, where one loop owns the generator.**  A generator that one `for` makes and walks,
+and that nothing else names, runs as that loop (`@FR-R-GenInline`): its body stands where the
+loop stood and the loop's body runs at the `yield`.  A chain of such generators — the standard
+library's `map` and `filter` over a cursor among them — is one loop that builds nothing, at
+the speed of the loop written by hand.  A cursor over a vector is such a generator too:
+`for x in map(filter(v as iterator<T>, p), f)` is the counted loop over `v`, as long as the
+loop's body does not name `v`.  `LOFT_TRACE_GEN_INLINE=1` names each site inlined or kept,
+and why.
+
+**A suspend and a resume, where the cursor is a value.**  A cursor a program names again
+(stepped by hand, peeked, walked by two loops, handed on) stays a generator, and so does one
+the rule does not reach: a generator that holds a store of its own (a text or a vector
+local), a cursor over a vector its loop's body names or over a field (`d.items as
+iterator<T>`), one that yields at two statements, one whose item is not a number.  Each step
+is then a call through the generator table:
+
+- **C backend:** the cursor's slot is found once a turn (`loft_gen_step`, `@FR-R-GenStep`),
+  the resume function is called through it, and the generator reads from its frame and writes
+  back only the locals a later step reads (`@FR-R-GenFrame`).  The bookkeeping of `#count`,
+  `#index`, `#remove` and a peek runs only on a cursor that uses them.
+- **Interpreter:** a yield copies the generator's stack span into the frame's buffer and a
+  resume copies it back; nothing is allocated per step.
+
+A stepped chain is slower than the eager chain over a vector — about 2.5 times on both
+backends for a chain of three over numbers — because every item crosses one suspend and one
+resume per stage, where the eager chain runs one tight loop per stage.  A stepped cursor over
+a VECTOR costs several times more again: on every item it steps a registered walk, so that it
+follows what its holders do to the vector between two steps, and notes its position for
+`#index` and `#remove`.  Where speed matters and the whole chain is wanted, let one `for` own
+it.
+
+What the forms measure, where each backend spends a step, and the floor a stepped chain has:
+[COROUTINE-history.md](COROUTINE-history.md#what-a-generator-step-costs-measured).
+Measure a pipeline with `loft --native-emit out.c prog.loft`, the C compiler at `-O3`, and
+`valgrind --tool=callgrind` on the result; the interpreter with callgrind on the release
+binary against a run of a few steps.
 
 ## Known Limitations
 

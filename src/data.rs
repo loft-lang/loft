@@ -6520,10 +6520,30 @@ pub struct Data {
     /// @PLN249 — the parameters each of [`Self::bodied_elsewhere`]'s functions writes through,
     /// from its header (`headers::Header::writes`); absent is none.
     pub written_elsewhere: HashMap<u32, HashSet<u16>>,
+    /// @PLN249 B18 — the functions each of [`Self::bodied_elsewhere`]'s functions calls, by
+    /// key, from its header (`headers::Header::calls`; resolved by `headers::placed_calls`).
+    pub calls_elsewhere: HashMap<u32, Vec<String>>,
+    /// @PLN249 B18 — the sources of the files a job builds as one member of a `use` cycle by
+    /// itself (`per_file::lone_member`): a partner placed before such a file declared its
+    /// functions names them by a late mark (`headers::bind_late`).
+    pub lone_sources: Vec<u16>,
+    /// @PLN249 B18 — each function the body sweep walks in mention order: where its item
+    /// starts (line, column) and the names its body mentions (`walk_order::walk_rank`).  A
+    /// header carries them (`Header::mentions`), so a job that places a file its member reaches
+    /// back from walks the groups the whole program walks.
+    pub walk_marks: HashMap<u32, (u32, u32, Vec<String>)>,
     /// @PLN249 B10 — what each of [`Self::bodied_elsewhere`]'s functions answers, as its body's
-    /// return class (`use_analysis::return_ownership`), from its header
-    /// (`headers::Header::returns`, encoded by `use_analysis::own_code`).
-    pub returns_elsewhere: HashMap<u32, (u8, u16)>,
+    /// return class (`use_analysis::return_ownership`) and how it delivers a heap answer
+    /// (`use_analysis::heap_return_delivery`), from its header (`headers::Header::returns`,
+    /// encoded by `use_analysis::own_code` and `use_analysis::delivery_code`).
+    pub returns_elsewhere: HashMap<u32, (u8, u16, u8)>,
+    /// @PLN249 B18 — how many parameters each function has before its body is read: the
+    /// header sweep's signature, `__retbuf` and `#break` flags included, without the buffers
+    /// a body adds (`text_return`, `ref_return`).  A call read before the body hands that many;
+    /// a function placed from its header has them all, and a lone job's walk shows a caller
+    /// only these while the whole program's walk would not have read the callee yet
+    /// (`headers::Header::declared`, `Parser::walks_later`).
+    pub declared_attrs: HashMap<u32, u16>,
     /// @PLN249 B10 — per function of [`Self::bodied_elsewhere`], the parameters its body
     /// reassigns whole (`parser::callee_param_reassigns`), rebinds to a store it owns
     /// (`parser::callee_param_rebinds_owned`) and writes whole (`callee_param_whole_writes`),
@@ -7703,6 +7723,10 @@ impl Data {
     }
 
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one initialiser per field of `Data`, in the order the struct declares them"
+    )]
     pub fn new() -> Data {
         Data {
             definitions: Vec::new(),
@@ -7716,7 +7740,11 @@ impl Data {
             rows: crate::rows::Rows::default(),
             placed_sources: HashSet::new(),
             written_elsewhere: HashMap::new(),
+            calls_elsewhere: HashMap::new(),
+            lone_sources: Vec::new(),
+            walk_marks: HashMap::new(),
             returns_elsewhere: HashMap::new(),
+            declared_attrs: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
             facts_elsewhere: HashMap::new(),
@@ -12160,6 +12188,19 @@ impl Data {
         {
             join_as_method = true;
         }
+        // @PLN253 P2 — a function a cycle peer placed from its header names before this file
+        // declares it is a stub (`DefType::Unknown`, no attributes) under the function's key:
+        // the declaration adopts it, in place, as a struct declaration adopts a type's stub, so
+        // the peer's calls name the function this file defines.
+        let mut adopted = u32::MAX;
+        if d_nr != u32::MAX
+            && self.def(d_nr).def_type == DefType::Unknown
+            && self.def(d_nr).attributes.is_empty()
+            && self.def(d_nr).name.starts_with("n_")
+        {
+            adopted = d_nr;
+            d_nr = u32::MAX;
+        }
         // The duplicate this check reports, which the type's slot below must not report again.
         let mut reported_duplicate = false;
         if d_nr != u32::MAX {
@@ -12206,7 +12247,15 @@ impl Data {
             }
             name = shadow;
         }
-        d_nr = self.add_def(&name, lexer.pos(), DefType::Function);
+        d_nr = if adopted == u32::MAX {
+            self.add_def(&name, lexer.pos(), DefType::Function)
+        } else {
+            let def = &mut self.definitions[adopted as usize];
+            def.position = *lexer.pos();
+            def.def_type = DefType::Function;
+            self.note_stub_adopted(adopted);
+            adopted
+        };
         for a in arguments {
             let a_nr = self.add_attribute(lexer, d_nr, &a.name, a.typedef.clone());
             self.set_attr_value(d_nr, a_nr, a.default.clone());

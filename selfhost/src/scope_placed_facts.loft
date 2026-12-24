@@ -1,0 +1,257 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker: body facts a header carries for placed callees
+// @PLN249 — B5/B10 body facts (`@FR-R-HostStore`, `@FR-R-Place`, `@FR-R-ValueRecord`, `@FR-R-WalkPlain`, loft#2620)
+
+use ir;
+use per_file;
+use call_groups;
+use binds;
+use opt_non_sentinel;
+
+pub const FACT_SUB_RULE_PURE = "sub_rule_pure";
+pub const FACT_APPENDS_ONLY = "appends_only";
+pub const FACT_FORWARDS_FOREIGN = "forwards_foreign";
+pub const FACT_SWAPS = "swaps";
+pub const FACT_WHOLE_REF = "whole_ref";
+pub const FACT_DISTURBS = "disturbs";
+pub const FACT_RETURN_PLACES = "return_places";
+pub const FACT_COMPOUND = "compound";
+pub const FACT_DEAD_AT = "dead_at";
+pub const FACT_STORED_PAIRS = "stored_pairs";
+pub const FACT_PAR_WRITE = "par_write";
+pub const FACT_REMOVES = "removes";
+pub const FACT_REASSIGNS_REF = "reassigns_ref";
+pub const FACT_FRAME_RECORDS = "frame_records";
+pub const FACT_WRITES_BUFFER = "writes_buffer";
+pub const FACT_KEEPS_CLOSURE = "keeps_closure";
+pub const FACT_RETURNS_NON_SENTINEL = "returns_non_sentinel";
+pub const FACT_HOST_ANSWERS = "host_answers";
+pub const FACT_VECTOR_WRITES = "vector_writes";
+pub const FACT_KEEPS_OFFERED = "keeps_offered";
+pub const FACT_WALK_EFFECTS = "walk_effects";
+pub const FACT_BUFFER_EXITS = "buffer_exits";
+pub const FACT_C_REFUSES = "c_refuses";
+pub const FACT_TUPLE_READS = "tuple_reads";
+
+pub const PARSED_SUFFIX = "@p";
+
+pub const ALL_FACT_NAMES = [
+  "sub_rule_pure",
+  "appends_only",
+  "forwards_foreign",
+  "swaps",
+  "whole_ref",
+  "disturbs",
+  "return_places",
+  "compound",
+  "dead_at",
+  "stored_pairs",
+  "par_write",
+  "removes",
+  "reassigns_ref",
+  "frame_records",
+  "writes_buffer",
+  "keeps_closure",
+  "returns_non_sentinel",
+  "host_answers",
+  "vector_writes",
+  "keeps_offered",
+  "walk_effects",
+  "buffer_exits",
+  "c_refuses",
+  "tuple_reads",
+];
+
+pub struct FactPair {
+  pub name: text,
+  pub answer: text,
+}
+
+pub fn is_registered_fact(name: text) -> boolean {
+  ALL_FACT_NAMES.contains(name)
+}
+
+// Query a placed fact on `d`: `null` when `d` is not placed, `PLACED_FACT_ABSENT` when absent,
+// else the header's answer.
+pub fn placed_fact(st: per_file::PlacedState, d: integer, name: text) -> text? {
+  if !is_registered_fact(name) {
+    return null;
+  }
+  per_file::placed_fact(st, d, name)
+}
+
+// Query a placed fact on `d` parsed as space-separated parameter indices (`null` when not placed).
+pub fn placed_params(st: per_file::PlacedState, d: integer, name: text) -> vector<integer>? {
+  ans = placed_fact(st, d, name);
+  if ans == null {
+    return null;
+  }
+  if ans! == per_file::PLACED_FACT_ABSENT || ans!.trim() == "" {
+    empty: vector<integer> = [];
+    return empty;
+  }
+  out: vector<integer> = [];
+  for w in ans!.split(' ') {
+    p = (w.trim() as integer?) ?? -1;
+    if p >= 0 {
+      out += [p];
+    }
+  }
+  out
+}
+
+// Renumber `#<def>` tokens in a fact answer using `map_def` (`old_d -> new_d`, represented as
+// parallel vectors `from_defs` / `to_defs`).
+pub fn renumber_defs(answer: text, from_defs: vector<integer>, to_defs: vector<integer>) -> text {
+  if answer.find("#") == null {
+    return answer;
+  }
+  out = "";
+  i = 0;
+  n = answer.size();
+  #decreases n - i
+  while i < n {
+    if answer.byte_at(i) == 35 && i + 1 < n {
+      j = i + 1;
+      #decreases n - j
+      while j < n && answer.byte_at(j) >= 48 && answer.byte_at(j) <= 57 {
+        j += 1;
+      }
+      if j > i + 1 {
+        old_d = (answer[i + 1..j] as integer?) ?? -1;
+        mapped = old_d;
+        for k in 0..len(from_defs) {
+          if from_defs[k]! == old_d {
+            mapped = to_defs[k]!;
+            break;
+          }
+        }
+        out += "#{mapped}";
+        i = j;
+        continue;
+      }
+    }
+    out += answer[i..i + 1];
+    i += 1;
+  }
+  out
+}
+
+// `c_refuses` fixpoint over the bundle's functions and any placed callees' carried `c_refuses`.
+pub fn compute_c_refuses(b: ir::Bundle, st: per_file::PlacedState) -> vector<text> {
+  n = len(b.data.definitions);
+  answers: vector<text> = [for _ in 0..n { "" }];
+  any = false;
+  for d in b.data.definitions {
+    if d.source == 0 || d.c_sig != "" {
+      continue;
+    }
+    if d.rust != "" && (len(d.code) == 0 || (d.code[0]! is NdNull)) && d.native == "" {
+      answers[d#index] = "{binds::original_name(d)}: unimplemented native function";
+      any = true;
+    } else {
+      pf = placed_fact(st, d#index, FACT_C_REFUSES);
+      if pf != null && pf! != per_file::PLACED_FACT_ABSENT && pf! != "" {
+        answers[d#index] = pf!;
+        any = true;
+      }
+    }
+  }
+  if !any {
+    return answers;
+  }
+  graph: vector<call_groups::Callees> = [];
+  for d in b.data.definitions {
+    cs = call_groups::callees_of(d.code[0] ?? ir::NdNull);
+    for ec in per_file::callees_elsewhere(st, d#index) {
+      if !cs.contains(ec) {
+        cs += [ec];
+      }
+    }
+    graph += [call_groups::Callees { cs: cs }];
+  }
+  for _ in 0..n + 2 {
+    grew = false;
+    for d in 0..n {
+      if answers[d]! != "" {
+        continue;
+      }
+      best = "";
+      for c in graph[d]!.cs {
+        if c >= 0 && c < n {
+          ca = answers[c]!;
+          if ca != "" && (best == "" || ca < best) {
+            best = ca;
+          }
+        }
+      }
+      if best != "" {
+        answers[d] = best;
+        grew = true;
+      }
+    }
+    if !grew {
+      break;
+    }
+  }
+  answers
+}
+
+fn written_arg_positions(def: ir::Definition) -> vector<integer> {
+  out: vector<integer> = [];
+  if len(def.code) == 0 || (def.code[0]! is NdNull) {
+    return out;
+  }
+  body = def.code[0]!;
+  arg_vars: vector<integer> = [];
+  for v in def.variables.variables {
+    if v.argument {
+      arg_vars += [v#index];
+    }
+  }
+  for p in 0..len(arg_vars) {
+    av = arg_vars[p]!;
+    hit = [false];
+    opt_non_sentinel::walk(body, fn(n: ir::Node) {
+      match n {
+        NdSet { var, inner: _ } => { if var == av { hit[0] = true; } },
+        NdTuplePut { var, idx: _, inner: _ } => { if var == av { hit[0] = true; } },
+        _ => {},
+      }
+    });
+    if hit[0]! {
+      out += [p];
+    }
+  }
+  out
+}
+
+// Compute `@writes` parameter indices for function `d` (`@FR-R-ValueRecord` pointer-passing fact).
+pub fn writes_of_fn(b: ir::Bundle, d: integer) -> vector<integer> {
+  if d < 0 || d >= len(b.data.definitions) {
+    return [];
+  }
+  written_arg_positions(b.data.definitions[d]!)
+}
+
+// Compute the carried `@fact` pairs of loft function `d` for header emission.
+pub fn facts_of_fn(b: ir::Bundle, st: per_file::PlacedState, c_refuses: vector<text>, proof: opt_non_sentinel::Proof, d: integer) -> vector<FactPair> {
+  out: vector<FactPair> = [];
+  if d < 0 || d >= len(b.data.definitions) {
+    return out;
+  }
+  def = b.data.definitions[d]!;
+  if def.def_type != 1 || len(def.code) == 0 || (def.code[0]! is NdNull) {
+    return out;
+  }
+  if opt_non_sentinel::callee_returns_non_sentinel(b, proof, d) {
+    out += [FactPair { name: FACT_RETURNS_NON_SENTINEL, answer: "1" }];
+  }
+  cr = c_refuses[d] ?? "";
+  if cr != "" {
+    out += [FactPair { name: FACT_C_REFUSES, answer: cr }];
+  }
+  out
+}

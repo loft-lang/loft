@@ -19,6 +19,8 @@ use cgen_ref;
 use cgen_tables;
 use cgen_vr;
 use cgen_apart;
+use cgen;
+use per_file;
 
 const SCALAR_GETTERS = ["OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetByte", "OpGetByteNullable", "OpGetSingle", "OpGetFloat", "OpGetBoolean", "OpGetCharacter", "OpGetEnum"];
 
@@ -61,6 +63,7 @@ pub fn vr_ptr_params(x: Cx, d: integer) -> vector<integer> {
       args += [av#index];
     }
   }
+  placed_body = per_file::is_placed_bodied(x.placed, d);
   tps = cgen_vr::tuple_params(x, d);
   for tpi in tps {
     if tpi#index % 2 != 0 || tpi >= len(args) {
@@ -69,7 +72,8 @@ pub fn vr_ptr_params(x: Cx, d: integer) -> vector<integer> {
     shape = cgen_vr::ctype(x, tps[tpi#index + 1]!);
     a = args[tpi]!;
     link = cgen_types::base(def.variables.variables[a]!.type_def[0] ?? ir::TyVoid) is TyRefVar;
-    if is_tuple(shape) && len(tuple_members(shape)) >= 3 && !link && param_read_only(x.b, body, a) {
+    ro = if placed_body { !per_file::is_written_elsewhere(x.placed, d, tpi) } else { param_read_only(x.b, body, a) };
+    if is_tuple(shape) && len(tuple_members(shape)) >= 3 && !link && ro {
       out += [tpi];
     }
   }
@@ -82,7 +86,8 @@ pub fn vr_ptr_params(x: Cx, d: integer) -> vector<integer> {
       TyTuple { elems } => len(elems) >= 3 && all_scalar(elems),
       _ => false,
     };
-    if wide && !out.contains(i) && param_read_only(x.b, body, v#index) {
+    ro = if placed_body { !per_file::is_written_elsewhere(x.placed, d, i) } else { param_read_only(x.b, body, v#index) };
+    if wide && !out.contains(i) && ro {
       out += [i];
     }
     i += 1;
@@ -272,7 +277,7 @@ pub fn slice_carrier_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, d
     }
     cgen_tables::describe_type(x, tp);
     cgen_tables::copy_type(x, tp);
-    return E { code: "loft_slice_take(cx, loft_types, &{w.names[var]!}, {cgen_ref::enum_parent_size(x.b, tp)}, {tp})", kind: K_VOID };
+    return E { code: "loft_slice_take(cx, loft_types, &{w.names[var]!}, {cgen_ref::enum_parent_size(x.b, tp)}, {cgen::type_number(x, tp)})", kind: K_VOID };
   }
   if name == "OpSetInt4" && len(args) == 3 && args[1]! == ir::NdInt { n: 0 } && args[2]! == ir::NdInt { n: 0 } {
     done = true;

@@ -1,0 +1,323 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — which locals can hold the same store: an UPPER BOUND per function, read by the frees
+// at a record return.  Each variable is the source of its own store; a bind hands its target what
+// its value yields (a block's last value, each arm of a branch); the operands of one call hand
+// each other theirs, which covers a field or element write and a later read, a `&` argument and
+// a closure's capture.  Two variables whose sources do not meet never hold one store
+// (`@FR-O-Derived`).  A variable made after the scan has none, and `apart` answers no for it.  A
+// function that calls itself has none apart: `@FR-R-HostStore` may build every answer and every
+// result of its self-calls in the caller's one store, and admits it only while their frees stay
+// guarded.  At a `return`, only the binds before it, or in a loop around it, can reach it
+// (`at_return`): the scan meets the returns in the order this walk does.
+// Part of the scope and lifetime tracker (`@I60`).  `LOFT_NO_STORE_FLOW=1` leaves it empty.
+
+use ir;
+use scope_fn;
+use scope_phase;
+
+// Bits used per word: clear of the sign bit, which holds an integer's null.
+BITS = 60;
+
+pub struct Flow {
+  // The variables the walk saw; one made after it is apart from nothing.
+  pub count: integer,
+  // False under the switch and in a function that calls itself: nothing is apart.
+  walked: boolean,
+  // `from * 65536 + to`: `to` may hold whatever `from` holds, from walk position `at` on.
+  pub edges: vector<integer>,
+  // Per edge, its `at`: the start of the outermost loop around the bind, else its own position.
+  pub ats: vector<integer>,
+  // Per `return`, in walk order, the walk position after its value, and the value.
+  pub rets: vector<integer>,
+  pub ret_values: vector<ir::Node>,
+  // The walk position: one step per bind and per loop entered.
+  pos: integer,
+  // Where the outermost loop around the walk began, or -1.
+  loop_start: integer
+}
+
+// The binds of `n` and its returns; none under the switch or in a function that calls itself.
+pub fn of(n: ir::Node, count: integer, d_nr: integer) -> Flow {
+  fl = Flow { count: count, walked: false, edges: [], ats: [], rets: [], ret_values: [], pos: 0, loop_start: -1 };
+  if env_variable("LOFT_NO_STORE_FLOW") == null && !calls(n, d_nr) {
+    fl.walked = true;
+    statement(n, fl);
+  }
+  fl
+}
+
+// The sources over the edges a point at walk position `before` sees, flattened: the word count
+// first, then `count * words` words, per variable the variables whose store it may hold.  Empty
+// for a flow with no binds walked.
+pub fn reach(fl: Flow, before: integer) -> vector<integer> {
+  count = fl.count;
+  words = (count + BITS - 1) / BITS;
+  src: vector<integer> = [for _ in 0..count * words { 0 }];
+  for v in 0..count {
+    src[v * words + v / BITS] = 1 << (v % BITS);
+  }
+  changed = true;
+  #ends "each round that changes adds a bit, and the sets are finite"
+  while changed {
+    changed = false;
+    for k in 0..len(fl.edges) {
+      e = fl.edges[k]!;
+      from = e / 65536;
+      to = e % 65536;
+      if from != to && fl.ats[k]! < before {
+        for i in 0..words {
+          had = src[to * words + i]!;
+          now = had | src[from * words + i]!;
+          if now != had {
+            src[to * words + i] = now;
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+  res = [words];
+  res += src;
+  res
+}
+
+// The sources of the whole function: every bind reaches its end.
+pub fn sources(fl: Flow) -> vector<integer> {
+  if !fl.walked {
+    return [];
+  }
+  reach(fl, 1 << 62)
+}
+
+// The sources at the `k`-th return the scan meets, whose value is `val`: the binds before it and
+// those in a loop around it.  Empty where the walk's `k`-th return has another value (a rewrite
+// before the scan rebuilt or added one) or there is none, and the whole function's are asked.
+pub fn at_return(edges: vector<integer>, ats: vector<integer>, rets: vector<integer>, ret_values: vector<ir::Node>, count: integer, k: integer, val: ir::Node) -> vector<integer> {
+  if k >= len(rets) || ret_values[k]! != val {
+    return [];
+  }
+  reach(Flow { count: count, walked: true, edges: edges, ats: ats, rets: [], ret_values: [], pos: 0, loop_start: -1 }, rets[k]!)
+}
+
+fn calls(n: ir::Node, d_nr: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr } => if def_nr == d_nr {
+      return true;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if calls(c, d_nr) {
+      return true;
+    }
+  }
+  false
+}
+
+fn statement(n: ir::Node, fl: Flow) {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        statement(op, fl);
+      }
+    },
+    NdLoop { block } => {
+      outer = fl.loop_start;
+      if outer < 0 {
+        fl.loop_start = fl.pos;
+      }
+      fl.pos += 1;
+      for op in block[0]!.operators {
+        statement(op, fl);
+      }
+      fl.loop_start = outer;
+    },
+    NdInsert { items } => {
+      for op in items {
+        statement(op, fl);
+      }
+    },
+    NdIf { cond, t, f } => {
+      statement(cond, fl);
+      statement(t, fl);
+      statement(f, fl);
+    },
+    NdSet { var, inner } => {
+      for y in value(inner, fl) {
+        flow(fl, y, var);
+      }
+    },
+    NdTuplePut { var, inner } => {
+      for y in value(inner, fl) {
+        flow(fl, y, var);
+      }
+    },
+    _ => {
+      _ = value(n, fl);
+    }
+  }
+}
+
+// The variables whose store `n` can yield.  A block yields its last value that is not a line
+// marker, after its statements; a branch yields either arm; a `return`, `break`, `continue` or
+// loop yields nothing here (a return's value leaves the function).  A call's operands hand each
+// other what they yield, and the call yields all of it.  Any other node yields every variable it
+// names, and they hand each other theirs.
+fn value(n: ir::Node, fl: Flow) -> vector<integer> {
+  out: vector<integer> = [];
+  match scope_fn::unspan(n) {
+    NdBlock { block } => {
+      out = list_value(block[0]!.operators, fl);
+    },
+    NdInsert { items } => {
+      out = list_value(items, fl);
+    },
+    NdIf { cond, t, f } => {
+      statement(cond, fl);
+      out = value(t, fl);
+      out += value(f, fl);
+    },
+    NdVar { n: v } => {
+      out = [v];
+    },
+    NdReturn { inner } => {
+      at = len(fl.rets);
+      fl.rets += [0];
+      fl.ret_values += [inner];
+      _ = value(inner, fl);
+      fl.rets[at] = fl.pos;
+    },
+    NdLoop { block: _ } => statement(n, fl),
+    NdSet { var: _ } => statement(n, fl),
+    NdTuplePut { var: _ } => statement(n, fl),
+    NdBreak { n: _ } => {},
+    NdContinue { n: _ } => {},
+    NdCall { args } => {
+      for a in args {
+        out += value(a, fl);
+      }
+      merge(fl, out);
+    },
+    NdCallRef { var, args } => {
+      out = [var];
+      for a in args {
+        out += value(a, fl);
+      }
+      merge(fl, out);
+    },
+    _ => {
+      counts = scope_phase::var_mentions_in(n);
+      out = [for v in 0..len(counts) if (counts[v] ?? 0) > 0 { v }];
+      merge(fl, out);
+    }
+  }
+  out
+}
+
+fn list_value(ops: vector<ir::Node>, fl: Flow) -> vector<integer> {
+  last = -1;
+  for i in 0..len(ops) {
+    if !(scope_fn::unspan(ops[i]!) is NdLine) {
+      last = i;
+    }
+  }
+  for i in 0..len(ops) {
+    if i != last {
+      statement(ops[i]!, fl);
+    }
+  }
+  if last >= 0 { value(ops[last]!, fl) } else { [] }
+}
+
+fn flow(fl: Flow, from: integer, to: integer) {
+  if from >= 0 && to >= 0 && from < fl.count && to < fl.count {
+    fl.edges += [from * 65536 + to];
+    fl.ats += [if fl.loop_start >= 0 { fl.loop_start } else { fl.pos }];
+    fl.pos += 1;
+  }
+}
+
+fn merge(fl: Flow, named: vector<integer>) {
+  for i in 1..len(named) {
+    flow(fl, named[i - 1]!, named[i]!);
+    flow(fl, named[i]!, named[i - 1]!);
+  }
+}
+
+// No store can reach both `w` and the value `n` hands up: `w` is apart from every variable it can
+// yield (as `value` reads it; a call yields every operand, since it may answer one).  How a
+// hoisted `__ret_N`, made after the scan, is asked about.
+pub fn apart_from(src: vector<integer>, w: integer, n: ir::Node) -> boolean {
+  for v in yields(n) {
+    if !apart(src, w, v) {
+      return false;
+    }
+  }
+  true
+}
+
+fn yields(n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  match scope_fn::unspan(n) {
+    NdBlock { block } => {
+      out = last_yields(block[0]!.operators);
+    },
+    NdInsert { items } => {
+      out = last_yields(items);
+    },
+    NdIf { t, f } => {
+      out = yields(t);
+      out += yields(f);
+    },
+    NdVar { n: v } => {
+      out = [v];
+    },
+    NdReturn { inner: _ } => {},
+    NdBreak { n: _ } => {},
+    NdContinue { n: _ } => {},
+    NdLoop { block: _ } => {},
+    NdSet { var: _ } => {},
+    NdTuplePut { var: _ } => {},
+    NdCall { args } => {
+      for a in args {
+        out += yields(a);
+      }
+    },
+    _ => {
+      counts = scope_phase::var_mentions_in(n);
+      out = [for v in 0..len(counts) if (counts[v] ?? 0) > 0 { v }];
+    }
+  }
+  out
+}
+
+fn last_yields(ops: vector<ir::Node>) -> vector<integer> {
+  last = -1;
+  for i in 0..len(ops) {
+    if !(scope_fn::unspan(ops[i]!) is NdLine) {
+      last = i;
+    }
+  }
+  if last >= 0 { yields(ops[last]!) } else { [] }
+}
+
+// No store can reach both `a` and `b`.  No for a variable the scan did not see.
+pub fn apart(src: vector<integer>, a: integer, b: integer) -> boolean {
+  if len(src) == 0 {
+    return false;
+  }
+  words = src[0]!;
+  count = if words > 0 { (len(src) - 1) / words } else { 0 };
+  if a < 0 || b < 0 || a >= count || b >= count {
+    return false;
+  }
+  for i in 0..words {
+    if (src[1 + a * words + i]! & src[1 + b * words + i]!) != 0 {
+      return false;
+    }
+  }
+  true
+}

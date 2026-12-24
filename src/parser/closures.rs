@@ -7,8 +7,8 @@
 //! and must release.
 
 use super::{
-    Data, DefType, HashMap, HashSet, Level, Parser, Type, Value, callee_param_reassigns,
-    callee_param_rebinds_owned, diagnostic_format, find_written_vars, v_block, v_set,
+    Data, DefType, HashMap, HashSet, Level, Parser, Type, Value, diagnostic_format,
+    find_written_vars, v_block, v_set,
 };
 
 /// The block of an assignment's capturing write into a fn field — `fn_ref_field_set` is a
@@ -521,45 +521,177 @@ pub(super) fn callee_param_writes(
 pub(crate) fn callee_param_whole_writes(
     fn_nr: u32,
     data: &Data,
-    cache: &mut HashMap<u32, Vec<bool>>,
+    walk: &mut ParamWalk,
 ) -> Vec<bool> {
     data.trace_row_read(fn_nr, "code", "callee_param_whole_writes");
-    if let Some(v) = cache.get(&fn_nr) {
-        return v.clone();
-    }
-    let def = data.def(fn_nr);
-    let n = def.attributes().len();
-    if let Some(v) = data.placed_params(fn_nr, crate::data::PARAMS_WHOLE_WRITES, n) {
-        return v;
-    }
-    cache.insert(fn_nr, vec![false; n]);
-    if *def.code() == Value::Null || n == 0 {
-        return vec![false; n];
-    }
-    let mut out = vec![false; n];
-    collect_param_whole_writes(def.code(), data, n, &mut out, cache);
-    // The link binds are the body's, whichever parameter they reach: collected once.
-    let binds = if out.iter().all(|w| *w) {
-        Vec::new()
-    } else {
-        var_link_binds(def.code(), data)
-    };
-    for (p, slot) in out.iter_mut().enumerate() {
-        if !*slot {
-            let links = links_of(&binds, p as u16);
-            if !links.is_empty() {
-                def.code().walk(&mut |node| {
-                    if writes_whole_through(node, data, &links) {
-                        *slot = true;
-                    }
-                });
+    walk.query(fn_nr, data, ParamKind::WholeWrites)
+}
+
+/// The three interprocedural parameter questions [`ParamWalk`] answers: is a parameter
+/// reassigned ([`crate::parser::callee_param_reassigns`]), rebound to a store the callee owns
+/// ([`crate::parser::callee_param_rebinds_owned`]), or written whole
+/// ([`callee_param_whole_writes`]) — here or by a callee it is handed on to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ParamKind {
+    Reassigns,
+    RebindsOwned,
+    WholeWrites,
+}
+
+/// One kind's answers for every function a pass asks about.  A function's answer is what its
+/// own body does to each parameter, joined with what each callee's answer does to the argument
+/// it is handed — "here or by a callee it is handed on to".  Over a cycle of calls that is a
+/// least fixpoint: the functions of one cycle (Tarjan's strongly connected components, found
+/// as the walk goes) are walked again until no answer grows, so every answer is final and the
+/// same from whichever function the question entered the cycle.  A walk that read an
+/// unfinished member as "writes nothing" and stopped missed a write that came back through
+/// the cycle, and its answer depended on where it entered — so no pass could keep it, and
+/// every question walked the whole cycle again.
+#[derive(Default)]
+pub(crate) struct ParamWalk {
+    /// Final answers.
+    done: HashMap<u32, Vec<bool>>,
+    /// The functions still on the walk's stack: their Tarjan index and their answer so far.
+    open: HashMap<u32, (usize, Vec<bool>)>,
+    stack: Vec<u32>,
+    /// Per open frame, the lowest index its walk reached (Tarjan's low-link).
+    lows: Vec<usize>,
+    next: usize,
+    /// The open functions a walk asked about while they were open: a cycle through them.
+    looped: crate::fxhash::FxHashSet<u32>,
+    /// Set while a cycle is walked again to its fixpoint: its members answer from `open`, and
+    /// no frame's low-link moves.
+    settling: bool,
+    /// The one question this walk answers: its answers are kept by function alone.
+    kind: Option<ParamKind>,
+}
+
+impl ParamWalk {
+    pub(crate) fn query(&mut self, fn_nr: u32, data: &Data, kind: ParamKind) -> Vec<bool> {
+        debug_assert!(
+            self.kind.is_none_or(|k| k == kind),
+            "one ParamWalk answers one question"
+        );
+        self.kind = Some(kind);
+        if let Some(v) = self.done.get(&fn_nr) {
+            return v.clone();
+        }
+        if let Some((idx, approx)) = self.open.get(&fn_nr) {
+            if !self.settling
+                && let Some(low) = self.lows.last_mut()
+            {
+                *low = (*low).min(*idx);
+            }
+            self.looped.insert(fn_nr);
+            return approx.clone();
+        }
+        let def = data.def(fn_nr);
+        let n = def.attributes().len();
+        let field = match kind {
+            ParamKind::Reassigns => crate::data::PARAMS_REASSIGNS,
+            ParamKind::RebindsOwned => crate::data::PARAMS_REBINDS_OWNED,
+            ParamKind::WholeWrites => crate::data::PARAMS_WHOLE_WRITES,
+        };
+        if let Some(v) = data.placed_params(fn_nr, field, n) {
+            return v;
+        }
+        if *def.code() == Value::Null || n == 0 {
+            let none = vec![false; n];
+            self.done.insert(fn_nr, none.clone());
+            return none;
+        }
+        let idx = self.next;
+        self.next += 1;
+        self.open.insert(fn_nr, (idx, vec![false; n]));
+        self.stack.push(fn_nr);
+        self.lows.push(idx);
+        let out = self.local(fn_nr, data, kind);
+        let low = self.lows.pop().unwrap_or(idx);
+        let answer = self.grow(fn_nr, &out);
+        if let Some(parent) = self.lows.last_mut() {
+            *parent = (*parent).min(low);
+        }
+        if low < idx {
+            // Inside a cycle whose first function is still open: that one settles it.
+            return answer;
+        }
+        let at = self.stack.iter().rposition(|&f| f == fn_nr).unwrap_or(0);
+        let members: Vec<u32> = self.stack.split_off(at);
+        if members.len() > 1 || self.looped.contains(&fn_nr) {
+            let was = std::mem::replace(&mut self.settling, true);
+            loop {
+                let mut grew = false;
+                for &m in &members {
+                    let out = self.local(m, data, kind);
+                    let before = self
+                        .open
+                        .get(&m)
+                        .map(|(_, a)| a.clone())
+                        .unwrap_or_default();
+                    grew |= self.grow(m, &out) != before;
+                }
+                if !grew {
+                    break;
+                }
+            }
+            self.settling = was;
+        }
+        for m in members {
+            self.looped.remove(&m);
+            if let Some((_, a)) = self.open.remove(&m) {
+                self.done.insert(m, a);
             }
         }
+        self.done.get(&fn_nr).cloned().unwrap_or_default()
     }
-    let prev = cache.get(&fn_nr).cloned().unwrap_or_else(|| vec![false; n]);
-    let merged: Vec<bool> = prev.iter().zip(out.iter()).map(|(a, b)| *a || *b).collect();
-    cache.insert(fn_nr, merged.clone());
-    merged
+
+    /// Join `out` into `fn_nr`'s answer so far; the joined answer.
+    fn grow(&mut self, fn_nr: u32, out: &[bool]) -> Vec<bool> {
+        let entry = self.open.get_mut(&fn_nr).map(|(_, a)| a);
+        let Some(a) = entry else {
+            return out.to_vec();
+        };
+        for (slot, w) in a.iter_mut().zip(out) {
+            *slot |= *w;
+        }
+        a.clone()
+    }
+
+    /// What `fn_nr`'s own body does, its callees asked through this walk.
+    fn local(&mut self, fn_nr: u32, data: &Data, kind: ParamKind) -> Vec<bool> {
+        let def = data.def(fn_nr);
+        let n = def.attributes().len();
+        let mut out = vec![false; n];
+        match kind {
+            ParamKind::Reassigns => collect_param_reassigns(def.code(), data, n, &mut out, self),
+            ParamKind::RebindsOwned => {
+                collect_param_rebinds_owned(def.code(), fn_nr, data, n, &mut out, self);
+            }
+            ParamKind::WholeWrites => {
+                collect_param_whole_writes(def.code(), data, n, &mut out, self);
+                // The link binds are the body's, whichever parameter they reach: collected
+                // once.
+                let binds = if out.iter().all(|w| *w) {
+                    Vec::new()
+                } else {
+                    var_link_binds(def.code(), data)
+                };
+                for (p, slot) in out.iter_mut().enumerate() {
+                    if !*slot {
+                        let links = links_of(&binds, p as u16);
+                        if !links.is_empty() {
+                            def.code().walk(&mut |node| {
+                                if writes_whole_through(node, data, &links) {
+                                    *slot = true;
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 /// `link = &src` binding a local link to a whole variable: `OpCreateStack(src)`, or
@@ -650,7 +782,7 @@ fn collect_param_whole_writes(
     data: &Data,
     n_params: usize,
     out: &mut [bool],
-    cache: &mut HashMap<u32, Vec<bool>>,
+    walk: &mut ParamWalk,
 ) {
     // One match per node.  The walk asked `writes_whole` once per parameter and
     // then matched the node again for a call, and the optimiser hoisted the callee number's
@@ -671,7 +803,7 @@ fn collect_param_whole_writes(
                 *slot = true;
             }
             if !data.is_native_callee(*fn_nr) {
-                let callee = callee_param_whole_writes(*fn_nr, data, cache);
+                let callee = walk.query(*fn_nr, data, ParamKind::WholeWrites);
                 for (arg, _) in args.iter().zip(callee.iter()).filter(|(_, w)| **w) {
                     if let Value::Var(v) = arg.unspan()
                         && (*v as usize) < n_params
@@ -683,7 +815,7 @@ fn collect_param_whole_writes(
         }
         _ => {}
     }
-    code.for_each_child(&mut |child| collect_param_whole_writes(child, data, n_params, out, cache));
+    code.for_each_child(&mut |child| collect_param_whole_writes(child, data, n_params, out, walk));
 }
 
 /// Walk `code` marking every parameter slot that is reassigned — directly by a `Value::Set`,
@@ -693,7 +825,7 @@ pub(super) fn collect_param_reassigns(
     data: &Data,
     n_params: usize,
     out: &mut [bool],
-    cache: &mut HashMap<u32, Vec<bool>>,
+    walk: &mut ParamWalk,
 ) {
     if let Value::Set(v, _) = code.unspan()
         && (*v as usize) < n_params
@@ -703,7 +835,7 @@ pub(super) fn collect_param_reassigns(
     if let Value::Call(fn_nr, args) = code.unspan()
         && !data.is_native_callee(*fn_nr)
     {
-        let callee = callee_param_reassigns(*fn_nr, data, cache);
+        let callee = walk.query(*fn_nr, data, ParamKind::Reassigns);
         for (i, arg) in args.iter().enumerate() {
             if i < callee.len()
                 && callee[i]
@@ -714,7 +846,7 @@ pub(super) fn collect_param_reassigns(
             }
         }
     }
-    code.for_each_child(&mut |child| collect_param_reassigns(child, data, n_params, out, cache));
+    code.for_each_child(&mut |child| collect_param_reassigns(child, data, n_params, out, walk));
 }
 
 /// Walk `code` marking every parameter slot rebound to an OWNED value — directly by a
@@ -745,7 +877,7 @@ pub(super) fn collect_param_rebinds_owned(
     data: &Data,
     n_params: usize,
     out: &mut [bool],
-    cache: &mut HashMap<u32, Vec<bool>>,
+    walk: &mut ParamWalk,
 ) {
     if let Value::Set(v, rhs) = code.unspan()
         && let Some(a) = param_attr(data, fn_nr, *v, n_params)
@@ -760,7 +892,7 @@ pub(super) fn collect_param_rebinds_owned(
     if let Value::Call(callee, args) = code.unspan()
         && !data.is_native_callee(*callee)
     {
-        let inner = callee_param_rebinds_owned(*callee, data, cache);
+        let inner = walk.query(*callee, data, ParamKind::RebindsOwned);
         for (i, arg) in args.iter().enumerate() {
             if i < inner.len()
                 && inner[i]
@@ -772,7 +904,7 @@ pub(super) fn collect_param_rebinds_owned(
         }
     }
     code.for_each_child(&mut |child| {
-        collect_param_rebinds_owned(child, fn_nr, data, n_params, out, cache);
+        collect_param_rebinds_owned(child, fn_nr, data, n_params, out, walk);
     });
 }
 

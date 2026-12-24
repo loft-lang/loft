@@ -553,6 +553,29 @@ impl Run<'_> {
         offs
     }
 
+    /// `@FR-L-CapOwn` — does a store `value` names hold the store the fn field's record `w` is
+    /// built in: that store itself, or one a record built in it captured, and so on?  Then the
+    /// record's cascade, run at its host's release, waits on the capture's own.
+    pub(super) fn capture_holds_host(st: &State, w: u16, value: &Val) -> bool {
+        let hosts = Self::stores_of(&Self::pts(st, w));
+        let mut todo = Self::stores_of(&value.pts);
+        let mut seen: BTreeSet<SKey> = BTreeSet::new();
+        while let Some(k) = todo.pop() {
+            if hosts.contains(&k) {
+                return true;
+            }
+            if !seen.insert(k) {
+                continue;
+            }
+            for (x, caps) in &st.field_captures {
+                if Self::stores_of(&Self::pts(st, *x)).contains(&k) {
+                    todo.extend(Self::stores_of(caps));
+                }
+            }
+        }
+        false
+    }
+
     /// `@FR-L-CapOwn` (loft#2889) — is `OpSetDbRef(place, off, _)` a write into a slot the
     /// cascade of the fn field's record frees, the record read in place
     /// (`OpRefFromChildRec(OpGetField(h, pos, tp))`)?  That record takes the store over: it
@@ -761,7 +784,9 @@ impl Run<'_> {
                 let Some(m) = st.slots.get(&r) else {
                     continue;
                 };
-                let offs = self.cascade_frees(r);
+                let offs = self
+                    .cascade_frees(r)
+                    .or_else(|| self.copied_cascades.get(&r.site).cloned().flatten());
                 // `@FR-L-CapOwn` — a store is released ONCE.  The cascade frees each slot it
                 // names, so a store two of those slots hold — a capture that is a view of
                 // another capture's store, taken as an owner — is freed once per slot.  Counted only where a slot names that one store: a slot that MAY hold

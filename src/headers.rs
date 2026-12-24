@@ -496,6 +496,11 @@ fn instance_template(data: &Data, d: u32) -> u32 {
 /// Marks a header's made stub in a placed declaration until [`place`] has made it.
 const TUPLE_MARK: u32 = 0xF000_0000;
 
+/// @PLN249 B18 — marks a placed declaration's reference to a function of a file the job builds
+/// alone (`Data::lone_sources`), placed before that file declared it: the header's own number
+/// for the key, bound by [`bind_late`] once the file's header sweep has declared it.
+const LATE_MARK: u32 = 0xE000_0000;
+
 /// A definition the program makes from what its own calls need — a spelled type, a generic's
 /// instance (`i_4text_t_6vector_contains`), a function's copy for one call shape
 /// (`rewrite@cp4`), and what such a definition holds: another program makes others, so no
@@ -563,17 +568,7 @@ impl<'a> Keys<'a> {
         if spelled(def) && def.known_type != u16::MAX {
             return format!("type:{}", self.names.key(def.known_type));
         }
-        // A generic's instance is named by its template and bindings (`D-Key`, @FR-G-Key), the
-        // same in every program, whichever file's call first made it.
-        if def.is_instance() {
-            return format!("{INSTANCE}{}", def.name);
-        }
-        let label = self.files.of(self.data, def.source);
-        if def.parent != u32::MAX && def.parent < self.data.definitions() {
-            format!("{label}::{}::{}", self.data.def(def.parent).name, def.name)
-        } else {
-            format!("{label}::{}", def.name)
-        }
+        function_key(self.data, &self.files, d)
     }
 
     /// The key of database type `t` ([`TypeNames::key`] over the file keys).
@@ -581,6 +576,57 @@ impl<'a> Keys<'a> {
     pub fn ty(&self, t: u16) -> String {
         self.names.key(t)
     }
+}
+
+/// The key of definition `d` that no type spells ([`Keys::def`]), which needs no type names:
+/// what a placed function's callees are resolved by ([`placed_calls`]).
+fn function_key(data: &Data, files: &FileKeys, d: u32) -> String {
+    let def = data.def(d);
+    // A generic's instance is named by its template and bindings (`D-Key`, @FR-G-Key), the
+    // same in every program, whichever file's call first made it.
+    if def.is_instance() {
+        return format!("{INSTANCE}{}", def.name);
+    }
+    let label = files.of(data, def.source);
+    if def.parent != u32::MAX && def.parent < data.definitions() {
+        format!("{label}::{}::{}", data.def(def.parent).name, def.name)
+    } else {
+        format!("{label}::{}", def.name)
+    }
+}
+
+/// @PLN249 B18 — the functions each placed function calls (`Data::calls_elsewhere`), in this
+/// program's numbering: the edges its body gave the call graph (`work_buffer::static_calls`).
+/// A key no definition here has yet names a function not declared so far, and gives no edge.
+#[must_use]
+pub fn placed_calls(data: &Data) -> HashMap<u32, Vec<u32>> {
+    if data.calls_elsewhere.is_empty() {
+        return HashMap::new();
+    }
+    let files = FileKeys::new(data);
+    let mut by_key: HashMap<String, Vec<u32>> = HashMap::new();
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if spelled(def) && def.known_type != u16::MAX {
+            continue;
+        }
+        by_key
+            .entry(function_key(data, &files, d))
+            .or_default()
+            .push(d);
+    }
+    data.calls_elsewhere
+        .iter()
+        .map(|(&d, keys)| {
+            let mut to: Vec<u32> = Vec::new();
+            for c in keys.iter().filter_map(|k| by_key.get(k)).flatten() {
+                if !to.contains(c) {
+                    to.push(*c);
+                }
+            }
+            (d, to)
+        })
+        .collect()
 }
 
 /// A file's header in memory.
@@ -638,10 +684,25 @@ pub struct Header {
     /// (`use_analysis::callee_written_params`): a caller's view of what it handed over is
     /// copied when the callee may write it, and a declaration has no body to ask.
     pub writes: Vec<(u32, Vec<u16>)>,
+    /// @PLN249 B18 — the functions each of those functions calls (`Value::Call`), by key, in
+    /// the order its body first calls them, beside the function's own key: a placed function's
+    /// edges in the call graph, and the per-file driver's (`per_file_build::in_call_cycles`).
+    pub calls: Vec<(u32, String, Vec<String>)>,
+    /// @PLN249 B18 — each of those functions the body sweep walked: where its item starts
+    /// (line, column) and the names its body mentions (`Data::walk_marks`).  A lone job adds a
+    /// placed partner's functions to its walk with them, so its member's bodies are read in the
+    /// order of the whole program (`walk_order::walk_rank`).
+    pub mentions: Vec<(u32, u32, u32, Vec<String>)>,
     /// What each of those functions answers, its body's return class
-    /// (`use_analysis::return_ownership`, encoded by `use_analysis::own_code`): a caller's
-    /// lowering of the call reads it, and a declaration has no body to ask.
-    pub returns: Vec<(u32, u8, u16)>,
+    /// (`use_analysis::return_ownership`, encoded by `use_analysis::own_code`) and how it
+    /// delivers a heap answer (`use_analysis::heap_return_delivery`, encoded by
+    /// `use_analysis::delivery_code`): a caller's lowering of the call reads them, and a
+    /// declaration has no body to ask.
+    pub returns: Vec<(u32, u8, u16, u8)>,
+    /// Each loft function whose body adds parameters, with how many it has before the body
+    /// is read (`Data::declared_attrs`): a lone job's caller read before the whole program
+    /// reads the body hands only those.
+    pub declared: Vec<(u32, u16)>,
     /// Each loft function's parameter facts by kind (`data::PARAMS_REASSIGNS`, …):
     /// `(place, kind, parameters)`, where it has any.
     pub params: Vec<(u32, u8, Vec<u16>)>,
@@ -829,7 +890,10 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         value_structs: value_structs_of(data, &own),
         holders: holders_of(data, &own),
         writes: written_params(data, &own),
+        calls: calls_of(data, &own, &keys),
+        mentions: mentions_of(data, &own),
         returns: return_classes(data, &own),
+        declared: declared_of(data, &own),
         params: param_facts(cx, &own),
         facts: facts_of_file(cx, &own, &local),
         never_mints: never_mints_of(data, &own),
@@ -974,6 +1038,10 @@ fn adopt_methods(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed: &[u32
         let Some(name) = Data::split_key(def.name()).map(|k| k.rest.to_string()) else {
             continue;
         };
+        // A method of a lone job's member type is adopted once [`bind_late`] has bound it.
+        if holds_late(&def.attributes[0].typedef) {
+            continue;
+        }
         let type_nr = data.referent_def_nr(&def.attributes[0].typedef);
         if type_nr == u32::MAX || data.def(type_nr).source == def.source {
             continue;
@@ -1035,8 +1103,15 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
         data.written_elsewhere
             .insert(placed[*i as usize], w.iter().copied().collect());
     }
-    for &(i, k, b) in &header.returns {
-        data.returns_elsewhere.insert(placed[i as usize], (k, b));
+    for (i, _, c) in &header.calls {
+        data.calls_elsewhere.insert(placed[*i as usize], c.clone());
+    }
+    for &(i, k, b, dl) in &header.returns {
+        data.returns_elsewhere
+            .insert(placed[i as usize], (k, b, dl));
+    }
+    for &(i, n) in &header.declared {
+        data.declared_attrs.insert(placed[i as usize], n);
     }
     for (i, kind, ps) in &header.params {
         data.params_elsewhere
@@ -1141,11 +1216,8 @@ fn bodied_of(data: &Data, own: &[u32]) -> Vec<u32> {
 /// One loft function's parameter facts of every kind (`data::PARAMS_REASSIGNS`, …): the
 /// parameters each answers, in order.  What [`Header::params`] holds and the API stamp reads.
 ///
-/// Each walk answers a callee met inside a call cycle relative to where the walk entered the
-/// cycle, so it starts every function from its own cache — and so walked every callee again
-/// for every caller.  A callee whose calls reach no cycle answers the same from every caller:
-/// its answer stays in the pass's cache ([`crate::scopes::FactCx::param_walks`]) and every
-/// other is dropped after each function, so each answer is the one a fresh cache gives.
+/// The pass keeps one walk per kind ([`crate::scopes::FactCx::param_walks`]): every answer a
+/// walk gives is final, inside a call cycle too, so each function's body is walked once a pass.
 fn params_of(cx: &mut crate::scopes::FactCx, d: u32) -> [Vec<u16>; 3] {
     let data = cx.data;
     let flags = |v: Vec<bool>| -> Vec<u16> {
@@ -1155,36 +1227,12 @@ fn params_of(cx: &mut crate::scopes::FactCx, d: u32) -> [Vec<u16>; 3] {
             .map(|(p, _)| p as u16)
             .collect()
     };
-    let cyclic = cx.reaches_cycle.get_or_insert_with(|| reaches_cycle(data));
     let [reassigns, rebinds, whole] = &mut cx.param_walks;
-    let out = [
+    [
         flags(crate::parser::callee_param_reassigns(d, data, reassigns)),
         flags(crate::parser::callee_param_rebinds_owned(d, data, rebinds)),
         flags(crate::parser::callee_param_whole_writes(d, data, whole)),
-    ];
-    for cache in &mut cx.param_walks {
-        cache.retain(|&f, _| !cyclic.get(f as usize).copied().unwrap_or(true));
-    }
-    out
-}
-
-/// Per definition: can its calls reach a call cycle (a function that calls itself, or a group
-/// that call each other)?  The calls of every body (`work_buffer::static_calls`), a superset
-/// of what the parameter walks follow, so a definition answered "no" truly reaches none.
-fn reaches_cycle(data: &Data) -> Vec<bool> {
-    let calls = crate::parser::work_buffer::static_calls(data);
-    let n = data.definitions();
-    let mut out = vec![false; n as usize];
-    for group in crate::parser::work_buffer::callee_first_groups(&calls, n) {
-        let cyclic = group.len() > 1
-            || group
-                .iter()
-                .any(|&d| calls.of(d).contains(&d) || calls.of(d).iter().any(|&c| out[c as usize]));
-        for &d in &group {
-            out[d as usize] = cyclic;
-        }
-    }
-    out
+    ]
 }
 
 /// Every body fact a header carries for loft function `d`, as one text: what the API stamp
@@ -1201,7 +1249,10 @@ fn body_facts(cx: &mut crate::scopes::FactCx, d: u32) -> String {
     .into_iter()
     .collect();
     w.sort_unstable();
-    let returns = crate::use_analysis::own_code(crate::use_analysis::return_ownership(data, d));
+    let returns = (
+        crate::use_analysis::own_code(crate::use_analysis::return_ownership(data, d)),
+        crate::use_analysis::delivery_code(crate::use_analysis::heap_return_delivery(data, d)),
+    );
     let buffers = if data.def(d).hidden_return_buffer_attr().is_some() {
         (
             crate::live_buffer::answers_live_buffer(data, d, &mut Vec::new()),
@@ -1236,17 +1287,82 @@ fn param_facts(cx: &mut crate::scopes::FactCx, own: &[u32]) -> Vec<(u32, u8, Vec
 }
 
 /// [`Header::returns`]: by place among the file's declarations, each loft function's return
-/// class.
-fn return_classes(data: &Data, own: &[u32]) -> Vec<(u32, u8, u16)> {
+/// class and delivery.
+fn return_classes(data: &Data, own: &[u32]) -> Vec<(u32, u8, u16, u8)> {
     own.iter()
         .enumerate()
         .filter(|&(_, &d)| data.has_loft_body(d))
         .map(|(i, &d)| {
             let (k, b) =
                 crate::use_analysis::own_code(crate::use_analysis::return_ownership(data, d));
-            (i as u32, k, b)
+            let dl = crate::use_analysis::delivery_code(crate::use_analysis::heap_return_delivery(
+                data, d,
+            ));
+            (i as u32, k, b, dl)
         })
         .collect()
+}
+
+/// [`Header::declared`]: by place among the file's declarations, each function whose body
+/// added parameters, and how many it had before.
+fn declared_of(data: &Data, own: &[u32]) -> Vec<(u32, u16)> {
+    own.iter()
+        .enumerate()
+        .filter_map(|(i, d)| {
+            let n = *data.declared_attrs.get(d)?;
+            (usize::from(n) < data.def(*d).attributes().len())
+                .then_some((u32::try_from(i).ok()?, n))
+        })
+        .collect()
+}
+
+/// @PLN249 B18 — the walk marks of a file's own functions ([`Header::mentions`]), by their
+/// place among them.
+fn mentions_of(data: &Data, own: &[u32]) -> Vec<(u32, u32, u32, Vec<String>)> {
+    own.iter()
+        .enumerate()
+        .filter_map(|(i, d)| {
+            let (line, pos, names) = data.walk_marks.get(d)?;
+            Some((u32::try_from(i).ok()?, *line, *pos, names.clone()))
+        })
+        .collect()
+}
+
+/// [`Header::calls`]: by place among the file's declarations, the functions each loft
+/// function calls but its operators, by key.  A key holding a space could not be read back; no key does
+/// ([`Keys::def`]), and a function whose callee would is left without the line, which reads
+/// as no edges.
+fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, String, Vec<String>)> {
+    let mut out = Vec::new();
+    for (i, &d) in own.iter().enumerate() {
+        if !data.has_loft_body(d) {
+            continue;
+        }
+        let mut callees: Vec<u32> = Vec::new();
+        data.def(d).code().walk(&mut |v| {
+            if let Value::Call(c, _) = v
+                && !callees.contains(c)
+            {
+                callees.push(*c);
+            }
+        });
+        // An operator has no body, so no edges past it: it is left out.
+        let named: Vec<String> = callees
+            .iter()
+            .filter(|&&c| !data.def(c).is_operator())
+            .map(|&c| keys.def(c))
+            .collect();
+        let key = keys.def(d);
+        if !named.is_empty()
+            && !named
+                .iter()
+                .chain([&key])
+                .any(|k| k.contains(char::is_whitespace))
+        {
+            out.push((i as u32, key, named));
+        }
+    }
+    out
 }
 
 /// [`Header::writes`]: by place among the file's declarations, each loft function's written
@@ -1667,6 +1783,15 @@ type Marked = (
     Vec<Type>,
 );
 
+/// @PLN249 B18 — the key prefixes of the files a lone job builds, whose functions are
+/// declared later than a partner's header is read: a partner's key under one is a late mark.
+fn late_prefixes(data: &Data, keys: &Keys) -> Vec<String> {
+    data.lone_sources
+        .iter()
+        .map(|&s| format!("{}::", keys.files.of(data, s)))
+        .collect()
+}
+
 /// [`read_with`], and with `mark` a tuple stub left as `TUPLE_MARK | stub`, for [`place`]
 /// to make the tuple and patch the number.  `group` numbers the declarations of the other
 /// files placed with this one (`place_group`), by key: the program has none of them yet.
@@ -1675,6 +1800,11 @@ type Marked = (
 /// again — a made stub's key may be held by several definitions (a type variable's wrapper
 /// is keyed `main_vector{vector:vector<typevar>}` whichever generic's variable it holds).
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one closure maps every key of the header over the read's lookups (`by_key`, `group`, \
+              `shared`, the late prefixes); parted, each part takes them all"
+)]
 fn read_marked(
     header: &Header,
     data: &Data,
@@ -1688,6 +1818,7 @@ fn read_marked(
 ) -> Result<Marked, String> {
     let keys = Keys::new(data, stores);
     let (by_key, shared) = definitions_by_key(data, &keys);
+    let late = late_prefixes(data, &keys);
     let rows = Rows::of(data, true);
     let mut types: HashMap<String, u16> = HashMap::new();
     for t in 0..u16::try_from(stores.types.len()).unwrap_or(u16::MAX) {
@@ -1722,6 +1853,9 @@ fn read_marked(
             return u32::MAX;
         }
         by_key.get(key).copied().unwrap_or_else(|| {
+            if late.iter().any(|p| key.starts_with(p.as_str())) {
+                return LATE_MARK | n;
+            }
             missing
                 .borrow_mut()
                 .get_or_insert_with(|| format!("no definition of {key}"));
@@ -1842,8 +1976,17 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         let list: Vec<String> = w.iter().map(u16::to_string).collect();
         let _ = writeln!(keys, "@writes {i} {}", list.join(" "));
     }
-    for (i, k, b) in &header.returns {
-        let _ = writeln!(keys, "@returns {i} {k} {b}");
+    for (i, own, c) in &header.calls {
+        let _ = writeln!(keys, "@calls {i} {own} {}", c.join(" "));
+    }
+    for (i, line, pos, names) in &header.mentions {
+        let _ = writeln!(keys, "@mentions {i} {line} {pos} {}", names.join(" "));
+    }
+    for (i, k, b, dl) in &header.returns {
+        let _ = writeln!(keys, "@returns {i} {k} {b} {dl}");
+    }
+    for (i, n) in &header.declared {
+        let _ = writeln!(keys, "@declared {i} {n}");
     }
     for (i, kind, ps) in &header.params {
         let list: Vec<String> = ps.iter().map(u16::to_string).collect();
@@ -1918,7 +2061,10 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         value_structs: Vec::new(),
         holders: Vec::new(),
         writes: Vec::new(),
+        calls: Vec::new(),
+        mentions: Vec::new(),
         returns: Vec::new(),
+        declared: Vec::new(),
         params: Vec::new(),
         never_mints: Vec::new(),
         facts: Vec::new(),
@@ -1975,7 +2121,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
 }
 
 /// One line of a header's key file that carries a body fact of a function (`@closure_params`,
-/// `@buffer`, `@params`, `@fact`, `@never_mints`, `@returns`, `@writes`,
+/// `@buffer`, `@params`, `@fact`, `@never_mints`, `@returns`, `@declared`, `@writes`,
 /// `@shared`, `@vector`), read into `header`; false for any other line.
 #[cfg(feature = "mmap")]
 fn read_fact_line(header: &mut Header, line: &str) -> bool {
@@ -2016,14 +2162,36 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
         }
     } else if let Some(list) = line.strip_prefix("@never_mints ") {
         header.never_mints = list.split(' ').filter_map(|n| n.parse().ok()).collect();
+    } else if let Some(r) = line.strip_prefix("@declared ") {
+        let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
+        if let [i, c] = n[..] {
+            header
+                .declared
+                .push((i, u16::try_from(c).unwrap_or(u16::MAX)));
+        }
     } else if let Some(r) = line.strip_prefix("@returns ") {
         let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
-        if let [i, k, b] = n[..] {
+        if let [i, k, b, dl] = n[..] {
             header.returns.push((
                 i,
                 u8::try_from(k).unwrap_or(3),
                 u16::try_from(b).unwrap_or(u16::MAX),
+                u8::try_from(dl).unwrap_or(u8::MAX),
             ));
+        }
+    } else if let Some(list) = line.strip_prefix("@mentions ") {
+        let mut n = list.split(' ');
+        let mut num = || n.next().and_then(|v| v.parse::<u32>().ok());
+        if let (Some(i), Some(l), Some(p)) = (num(), num(), num()) {
+            let names = n.filter(|m| !m.is_empty()).map(str::to_string).collect();
+            header.mentions.push((i, l, p, names));
+        }
+    } else if let Some(list) = line.strip_prefix("@calls ") {
+        let mut n = list.split(' ');
+        if let (Some(i), Some(own)) = (n.next().and_then(|i| i.parse::<u32>().ok()), n.next()) {
+            header
+                .calls
+                .push((i, own.to_string(), n.map(str::to_string).collect()));
         }
     } else if let Some(list) = line.strip_prefix("@writes ") {
         let mut n = list.split(' ').filter_map(|n| n.parse::<u32>().ok());
@@ -2131,6 +2299,9 @@ pub struct Placement {
     /// Per member, each stub the placement made a definition for, by its number in the
     /// member's header ([`PlacedFile::made`]); a pending instance joins it once made.
     pub made: Vec<HashMap<u32, u32>>,
+    /// Per member, the vector element types that name a member of a lone job, still marked
+    /// ([`PlacedFile::late_vectors`]).
+    pub late_vectors: Vec<Vec<Type>>,
 }
 
 /// A generic instance a placed body names (a body that travels, `Data::body_travels`), to be
@@ -2154,6 +2325,61 @@ pub struct PlacedFile {
     /// wrapper, a struct's `__nullable<S>`, a generic's instance): its number in the header and
     /// the definition, which [`read_values_again`] reads it as.
     pub made: HashMap<u32, u32>,
+    /// @PLN249 B18 — the vector element types of the file that name a member of a lone job,
+    /// still marked: [`bind_late`] binds them and makes their wrappers.
+    pub late_vectors: Vec<Type>,
+}
+
+/// @PLN249 B18 — bind every late mark in the placed files' declarations ([`LATE_MARK`]) to the
+/// definition its key now names: the files a lone job builds have declared their functions.
+///
+/// # Errors
+/// A key still without a definition: the member no longer declares what a partner names.
+#[cfg(feature = "mmap")]
+pub fn bind_late(
+    data: &mut Data,
+    stores: &Stores,
+    lexer: &mut crate::lexer::Lexer,
+    placed: &[PlacedFile],
+) -> Result<(), String> {
+    if data.lone_sources.is_empty() {
+        return Ok(());
+    }
+    let (by_key, _) = definitions_by_key(data, &Keys::new(data, stores));
+    let mut missing: Option<String> = None;
+    for p in placed {
+        let late = std::cell::Cell::new(false);
+        let mut bind = |m: u32| {
+            if m == u32::MAX || m & TUPLE_MARK != LATE_MARK {
+                return m;
+            }
+            late.set(true);
+            let key = &p.header.data.def(m & !LATE_MARK).name;
+            by_key.get(key).copied().unwrap_or_else(|| {
+                missing.get_or_insert_with(|| format!("no definition of {key}"));
+                u32::MAX
+            })
+        };
+        // What placement left for the binding (`holds_late`): the wrappers of the vectors and
+        // the methods that name the member's types, made now as placement makes the others.
+        let mut bound = Vec::new();
+        for &d in &p.defs {
+            let mut decl = data.definitions[d as usize].clone();
+            late.set(false);
+            map_definition(&mut decl, &mut Numbers::plain(&mut bind, &mut |t| t));
+            if late.get() {
+                data.definitions[d as usize] = decl;
+                bound.push(d);
+            }
+        }
+        let mut vectors = p.late_vectors.clone();
+        for tp in &mut vectors {
+            map_type(tp, &mut Numbers::plain(&mut bind, &mut |t| t));
+        }
+        make_vector_wrappers(data, lexer, &bound, &vectors);
+        adopt_methods(data, lexer, &bound);
+    }
+    missing.map_or(Ok(()), Err)
 }
 
 /// @PLN249 — the values in placed file `p`'s declarations (a field default, a check, a
@@ -2282,6 +2508,7 @@ pub fn place_group(
     data.rebuild_indices();
     let mut pending = Vec::new();
     let mut made = Vec::new();
+    let mut late_vectors = Vec::new();
     for (member, (((header, _, _), placed), vectors)) in group
         .iter()
         .zip(&placed_of)
@@ -2298,7 +2525,7 @@ pub fn place_group(
             });
         }
         made.push(minted);
-        make_vector_wrappers(data, lexer, placed, vectors);
+        late_vectors.push(make_vector_wrappers(data, lexer, placed, vectors));
         adopt_methods(data, lexer, placed);
     }
     for (((header, file, id), &source), _) in group.iter().zip(&sources).zip(&placed_of) {
@@ -2356,7 +2583,26 @@ pub fn place_group(
         keys: std::rc::Rc::new(group_keys),
         pending,
         made,
+        late_vectors,
     })
+}
+
+/// @PLN249 B18 — whether `tp` names a key of a member a lone job builds ([`LATE_MARK`]): what
+/// such a type makes (a vector's wrapper, a method on it) waits for [`bind_late`].
+#[cfg(feature = "mmap")]
+fn holds_late(tp: &Type) -> bool {
+    let mut late = false;
+    map_type(
+        &mut tp.clone(),
+        &mut Numbers::plain(
+            &mut |m: u32| {
+                late |= m != u32::MAX && m & TUPLE_MARK == LATE_MARK;
+                m
+            },
+            &mut |t| t,
+        ),
+    );
+    late
 }
 
 /// The store wrapper (`main_vector<T>`) of every vector a placed function's signature names, and
@@ -2365,12 +2611,14 @@ pub fn place_group(
 /// the callee's body is one of its parameters — and the parse of the callee's body, which
 /// made the wrapper in a whole build, does not run when the function is placed.
 #[cfg(feature = "mmap")]
+/// An element type that names a member of a lone job is left out and answered: [`bind_late`]
+/// makes its wrapper once it is bound.
 fn make_vector_wrappers(
     data: &mut Data,
     lexer: &mut crate::lexer::Lexer,
     placed: &[u32],
     vectors: &[Type],
-) {
+) -> Vec<Type> {
     let mut elms: Vec<Type> = Vec::new();
     for &d in placed {
         let def = data.def(d);
@@ -2398,9 +2646,11 @@ fn make_vector_wrappers(
             elms.push(elm.clone());
         }
     }
+    let (late, elms): (Vec<Type>, Vec<Type>) = elms.into_iter().partition(holds_late);
     for elm in &elms {
         data.vector_def(lexer, elm);
     }
+    late
 }
 
 /// What [`make_tuples`] answers: the generic instances left for the parser to make (each

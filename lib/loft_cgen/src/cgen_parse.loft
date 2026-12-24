@@ -233,7 +233,7 @@ fn record_row(x: Cx, out: &text, tp: integer, fields: vector<ir::DbField>) -> te
 // variant's `payload` field, which a present object is read into (`walk_parsed_into`'s `@PLN25` E2
 // arm); nothing for another enum.
 fn nullable_some(x: Cx, tp: integer, values: vector<ir::EnumPair>) -> text {
-  if !x.b.types[tp].name.starts_with("__nullable<") {
+  if !ir::declared_name(x.b.types[tp].name).starts_with("__nullable<") {
     return "";
   }
   for v in values {
@@ -305,7 +305,7 @@ pub fn parse_table(x: Cx) -> text {
         PtEnum { values } => {
           vt = [for v in values { "{v.nr}" }].join(", ");
           out += "static const uint16_t loft_pv{tp}[] = {{ {if vt == "" { "0" } else { vt }} }};\n";
-          strict = !t.name.starts_with("__") && t.name != "JsonValue";
+          strict = !ir::declared_name(t.name).starts_with("__") && t.name != "JsonValue";
           ".kind = LOFT_P_ENUM, .n = {len(values)}, .vnames = {cgen_tables::enum_name(x, tp)}, .vtypes = loft_pv{tp}, .strict_enum = {flag(strict)}{nullable_some(x, tp, values)}"
         },
         PtByte { start, nullable } => narrow("LOFT_P_BYTE", start, nullable),
@@ -322,6 +322,9 @@ pub fn parse_table(x: Cx) -> text {
     rows += ["[{tp}] = {{ {row}, .size = {t.size}, .name = {c_string(t.name)}{refs} }}"];
   }
   if last < 0 {
+    if x.split_units {
+      return "static const loft_tdesc *loft_parse_types(loft_cx *cx) {{ (void) cx; return loft_T; }}\n";
+    }
     return "";
   }
   out + "static const loft_ptype loft_ptypes[{last + 1}] = {{ {rows.join(", ")} }};\nstatic const loft_tdesc *loft_parse_types(loft_cx *cx) {{ (void) cx; return loft_types; }}\n"

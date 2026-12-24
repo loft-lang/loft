@@ -11,6 +11,7 @@
 // and the transitive rounds promote a caller's buffer onward when it is only handed down.
 // Every walk's fallback is a decline; a shape the port cannot judge yet is refused by name.
 use ir;
+use per_file;
 use el;
 use el_ir;
 use el_vars;
@@ -78,7 +79,7 @@ pub fn promote_work_buffers(e: el::El) {
   // patched once every callee outside its group is final, so it takes each callee's buffers in
   // one patch, as it does a callee placed from a header.  A group is patched and promoted again
   // while a round promotes something; every round ends on a patch.
-  for g in call_groups::callee_first_groups(e.b) {
+  for g in call_groups::callee_first_groups_placed(e.b, e.placed) {
     round = 0;
     #decreases 16 - round
     while round < 16 {
@@ -1061,7 +1062,13 @@ fn reaches(e: el::El, from: integer, to: integer, seen: vector<integer>) -> bool
     return false;
   }
   seen += [from];
-  for c in call_groups::callees_of(el::def(e, from).code[0] ?? ir::NdNull) {
+  cs = call_groups::callees_of(el::def(e, from).code[0] ?? ir::NdNull);
+  for ec in per_file::callees_elsewhere(e.placed, from) {
+    if !cs.contains(ec) {
+      cs += [ec];
+    }
+  }
+  for c in cs {
     if reaches(e, c, to, seen) {
       return true;
     }
@@ -1095,15 +1102,22 @@ fn result_refs(e: el::El, d: integer) -> vector<integer> {
 // again or calls itself.
 fn runs_again(e: el::El) -> vector<boolean> {
   again: vector<boolean> = [];
-  for _d in e.b.data.definitions {
-    again += [false];
+  for d in e.b.data.definitions {
+    seeded = e.placed.per_file && d.source != el::MAIN_SOURCE && d.source != el::STD_SOURCE && per_file::callable_elsewhere(e.b, e.placed, d#index);
+    again += [seeded];
   }
   for d in e.b.data.definitions {
     looped(d.code[0] ?? ir::NdNull, false, again);
   }
   graph: vector<vector<integer>> = [];
   for d in e.b.data.definitions {
-    graph += [call_groups::callees_of(d.code[0] ?? ir::NdNull)];
+    cs = call_groups::callees_of(d.code[0] ?? ir::NdNull);
+    for ec in per_file::callees_elsewhere(e.placed, d#index) {
+      if !cs.contains(ec) {
+        cs += [ec];
+      }
+    }
+    graph += [cs];
   }
   grew = true;
   #ends "a fixpoint: a round that turns no `again` entry from false to true leaves `grew` false, and there are finitely many entries"
@@ -1275,7 +1289,7 @@ fn result_bind(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, r: in
         }
       }
       cd = el::def(e, callee);
-      if cd.def_type != el::DT_FUNCTION || cd.rust != "" || !(el_ir::unspan(cd.code[0] ?? ir::NdNull) is NdBlock) {
+      if cd.def_type != el::DT_FUNCTION || cd.rust != "" || (!(el_ir::unspan(cd.code[0] ?? ir::NdNull) is NdBlock) && !per_file::is_placed_bodied(e.placed, callee)) {
         return -1;
       }
       ca = cd.attributes[at];

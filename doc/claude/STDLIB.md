@@ -351,9 +351,10 @@ with a message that says so.
 |----------|-------------|
 | `sum<T: Addable>(v: vector<T>, init: T? = null) -> T` | Sum of all elements. `init` is the identity to start from; leave it out and the element type's own zero is used (`0`, `0.0`) — `text` is not `Addable`. |
 | `sum_of(v: vector<integer>) -> integer` | Superseded by `sum` — kept working. Sum of all elements; returns 0 for an empty vector. |
-**A bound declares the MINIMUM, and the rest derives.** `Ordered` declares `op <` alone and
-`Equatable` declares `op ==` alone, so a user type satisfies either by defining one method —
-and inside a generic all six comparisons work anyway:
+**A bound declares the MINIMUM, and the rest derives.** `Ordered` declares
+`compare` alone and extends `Equatable`, which declares nothing because `==` compares the content
+of every type.  A user type meets `Ordered` by defining that one method, and inside a generic
+bounded by it all six comparisons work:
 
 | written | resolved as |
 |---|---|
@@ -743,8 +744,12 @@ to report precisely what was wrong.  Both are supported.
 
 | Signature | Description |
 |---|---|
-| `map(src, f: fn(T) -> U) -> vector<U>` | Applies `f` to each element of `src` and collects the results into a fresh `vector<U>` |
-| `filter(src, pred: fn(T) -> boolean) -> vector<T>` | Keeps only elements of `src` for which `pred` returns `true` in a fresh `vector<T>` |
+| `map(src, f: fn(T) -> U) -> vector<U>` | Applies `f` to each element of a vector or keyed collection and collects the results into a fresh `vector<U>` |
+| `filter(src, pred: fn(T) -> boolean) -> vector<T>` | Keeps only the elements of a vector or keyed collection for which `pred` returns `true`, in a fresh `vector<T>` |
+| `map(cur: iterator<T>, f: fn(T) -> U) -> iterator<U>` | Over a cursor: a cursor that gives `f(x)` for each item, one per step |
+| `filter(cur: iterator<T>, pred: fn(T) -> boolean) -> iterator<T>` | Over a cursor: a cursor that gives the items `pred` returns `true` for, one per step |
+
+`map` and `filter` give back the kind they were given (@C212): a vector or a keyed collection in, a vector out at once; a cursor in, a cursor out, where `f` runs for an item only when a step takes it.  `[for x in cur.map(f) { x }]` collects a cursor into a vector, and `v as iterator<T>` walks a vector as a cursor.
 | `reduce(src, init: U, f: fn(U, T) -> U) -> U` | Left-folds `src` starting from `init`, applying `f(acc, elm)` at each step. `U` may be a scalar, `text`, tuple, struct, enum or collection; when `init` is `[]`, `U` is read off `f`'s first parameter |
 
 <!-- from tests/reference/higher-order.loft -->

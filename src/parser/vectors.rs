@@ -2018,6 +2018,10 @@ or build a local and use that."
     /// inside a lambda counts in the function the outer one belongs to, and `k` is all
     /// digits, so the enclosing name is what lies between the prefix and the last `_`, and
     /// no two functions' lambdas share a name.  Outside any function: `__lambda_<k>`.
+    /// The count is the FILE's (`@FR-F-Order`): two files that each declare `count` number
+    /// their lambdas from 0, so a file's unit names them alike whether the build parsed the
+    /// other file first or placed it from its header.  The names meet only in the type table,
+    /// where the second closure record takes its file's qualifier (`types::declared_name`).
     pub(crate) fn next_lambda_name(&mut self) -> String {
         let root = if self.context == u32::MAX {
             String::new()
@@ -2032,7 +2036,10 @@ or build a local and use that."
                     .to_string(),
             }
         };
-        let k = self.lambda_counters.entry(root.clone()).or_insert(0);
+        let k = self
+            .lambda_counters
+            .entry(format!("{}:{root}", self.data.source))
+            .or_insert(0);
         let name = if root.is_empty() {
             format!("__lambda_{k}")
         } else {
@@ -4647,7 +4654,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // comprehension's length.
         self.last_range_from = None;
         self.last_range_till = None;
+        let outer_source = std::mem::replace(&mut self.for_source_loop, loop_nr);
         let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+        self.for_source_loop = outer_source;
         // `@FR-I-Done` — a `&vector` ends on its length, as the vector does.
         Self::walk_link_as_vector(&mut in_type);
         let orig_coll_expr = expr.clone();
@@ -6027,7 +6036,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             self.vars.depend(elm, out);
             self.data.vector_def(&mut self.lexer, &in_t);
             *val = Value::Null;
-            let (tp, ls) = self.build_vector_list(
+            let staged = {
+                let mut parts: Vec<&mut Value> = res.iter_mut().collect();
+                self.snapshot_replaced_local(&in_t, &mut parts, true)
+            };
+            let (tp, mut ls) = self.build_vector_list(
                 val,
                 &out_tp,
                 elm,
@@ -6038,6 +6051,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 false,
                 false,
             );
+            ls.splice(0..0, staged);
             self.lexer.token("]");
             *val = v_block(ls, tp.clone(), "Vector");
             return tp;
@@ -6048,9 +6062,17 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let mut parts: Vec<&mut Value> = res.iter_mut().collect();
             self.snapshot_read_destination(vec, val, is_var, is_field, &in_t, &mut parts, true)
         };
+        // A literal that is a branch's or a block's value is built in a buffer of its own.
+        let staged = if snapshot.is_none() && !is_var && !is_field {
+            let mut parts: Vec<&mut Value> = res.iter_mut().collect();
+            self.snapshot_replaced_local(&in_t, &mut parts, true)
+        } else {
+            Vec::new()
+        };
         self.keyed_stage_end = None;
         let (tp, mut ls) =
             self.build_vector_list(val, parent_tp, elm, vec, &res, &in_t, tp, is_var, is_field);
+        ls.splice(0..0, staged);
         if let Some(snapshot) = snapshot {
             self.build_snapshot_len = snapshot.len();
             for (i, op) in snapshot.into_iter().enumerate() {
@@ -7383,6 +7405,53 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
         }
         Some(snap)
+    }
+
+    /// `@FR-O-Detach` for a build in a buffer of its OWN whose value a loop assigns to a local
+    /// it reads (`v = [f(v)]`, `v = if c { w[0..len(v)] } else { w }`).  The buffer is one per
+    /// site, so from the second pass on it is the store the local was left naming, and the
+    /// build's mint empties it ahead of the read.  Answers the ops that take the reads before
+    /// the mint ([`Self::snapshot_read_destination`]), with `parts` reading what they hold;
+    /// none outside a loop, where the site runs once.  `LOFT_NO_LOOP_BUILD_SNAPSHOT=1` answers
+    /// none.
+    pub(crate) fn snapshot_replaced_local(
+        &mut self,
+        in_t: &Type,
+        parts: &mut [&mut Value],
+        literal: bool,
+    ) -> Vec<Value> {
+        let target = self.assign_target;
+        if self.first_pass
+            || self.vars.loop_depth() == 0
+            || target >= self.vars.count()
+            || !crate::keys::loop_build_snapshot()
+        {
+            return Vec::new();
+        }
+        let reads = {
+            let ro: Vec<&Value> = parts.iter().map(|p| &**p).collect();
+            self.comprehension_reads_target(target, true, &ro)
+        };
+        let Type::Vector(held, _) = self.vars.tp(target).base().clone() else {
+            return Vec::new();
+        };
+        if !reads {
+            return Vec::new();
+        }
+        let scalar = crate::data::is_scalar(in_t) || matches!(in_t.base(), Type::Text(_));
+        if literal && scalar {
+            return self.stage_literal_parts(in_t, parts, true);
+        }
+        self.snapshot_read_destination(
+            target,
+            &Value::Var(target),
+            true,
+            false,
+            &held,
+            parts,
+            literal,
+        )
+        .unwrap_or_default()
     }
 
     /// `(E-Asgn-Compound)` for a literal: evaluate each non-constant part into a temp, in

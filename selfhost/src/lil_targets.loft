@@ -1,0 +1,320 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 / @F54 — Cross-compilation targets for the unified self-hosted `loft` CLI
+// executable (`doc/claude/plans/91-self-host/cli-driver.md` Step 14a):
+// - `--native-wasm [out.wasm]` (WASI WebAssembly via `cgen` + `clang --target=wasm32-wasi*`)
+// - `--html [out.html]` (self-contained single-file HTML5 + embedded WebAssembly bundle)
+// - `--native-esp [dir]` (Tanmatsu 32-bit ESP-IDF project emitter + optional `idf.py build`)
+// - `--native-android [out.apk]` (Android NDK `aarch64-linux-android` cross-compile)
+
+use process;
+use ir;
+use per_file;
+use lil_test_run;
+use lil_c_driver;
+
+const ESP_PARTITIONS = "# Name,   Type, SubType, Offset,   Size,   Flags\nnvs,      data, nvs,     0x19000,  16K,\nphy_init, data, phy,     0x1F000,  4K,\napp,      app,  factory, 0x20000,  8128K,\n";
+
+const ESP_SDKCONFIG = "CONFIG_IDF_TARGET=\"esp32p4\"\nCONFIG_BSP_TARGET_TANMATSU=y\nCONFIG_ESP32P4_SELECTS_REV_LESS_V3=y\nCONFIG_ESP32P4_REV_MIN_1=y\nCONFIG_ESPTOOLPY_FLASHMODE_QIO=y\nCONFIG_ESPTOOLPY_FLASHSIZE_16MB=y\nCONFIG_PARTITION_TABLE_CUSTOM=y\nCONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"partitions.csv\"\nCONFIG_SPIRAM=y\nCONFIG_SPIRAM_SPEED_200M=y\nCONFIG_IDF_EXPERIMENTAL_FEATURES=y\nCONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536\nCONFIG_SPIRAM_MEMTEST=n\nCONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y\nCONFIG_COMPILER_OPTIMIZATION_PERF=y\nCONFIG_FREERTOS_HZ=1000\nCONFIG_ESP_MAIN_TASK_STACK_SIZE=65536\nCONFIG_ESP_TASK_WDT_INIT=n\nCONFIG_LOG_DEFAULT_LEVEL_WARN=y\nCONFIG_BT_ENABLED=n\n";
+
+fn default_target_out(file_name: text, ext: text) -> text {
+  d = lil_test_run::parent_dir(file_name);
+  st = lil_c_driver::file_stem(file_name);
+  if d == "" { "{st}.{ext}" } else { "{d}/{st}.{ext}" }
+}
+
+fn find_wasm_clang(target_out: &text) -> text {
+  cands: vector<text> = [];
+  env_cc = env_variable("LOFT_WASM_CC") ?? "";
+  if env_cc != "" {
+    cands += [env_cc];
+  }
+  cands += ["clang", "clang-20", "clang-19", "clang-18", "clang-17"];
+  for cc in cands {
+    vcmd: process::Command = "{cc} --version";
+    if !vcmd.run(timeout: 3000).ok {
+      continue;
+    }
+    for tgt in ["wasm32-wasip1", "wasm32-wasi"] {
+      target_out = tgt;
+      return cc;
+    }
+  }
+  ""
+}
+
+fn emit_monolithic_c(
+  std: ir::Bundle,
+  file_name: text,
+  lib_dirs: vector<text>,
+  project_dir: text,
+  no_warnings: boolean,
+  deny_warnings: boolean,
+  rt_dir: text,
+  out_c: text
+) -> integer {
+  placed = per_file::empty_placed_state();
+  rc = 0;
+  b = lil_test_run::compile_for_cli(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed, false, rc);
+  if b == null {
+    return rc;
+  }
+  lil_c_driver::emit_program_c_file(b!, placed, rt_dir, out_c)
+}
+
+// `--native-wasm [out.wasm]` (`c_driver::build_wasm`).
+pub fn build_native_wasm(
+  std: ir::Bundle,
+  file_name: text,
+  wasm_out_arg: text,
+  ship: boolean,
+  keep_names: boolean,
+  lib_dirs: vector<text>,
+  project_dir: text,
+  no_warnings: boolean,
+  deny_warnings: boolean,
+  rt_dir: text
+) -> integer {
+  out_wasm = if wasm_out_arg != "" { wasm_out_arg } else { default_target_out(file_name, "wasm") };
+  tmp_c = "{lil_c_driver::default_native_emit_path(file_name)}.wasm.c";
+  rc_em = emit_monolithic_c(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, tmp_c);
+  if rc_em != 0 {
+    return rc_em;
+  }
+  tgt = "";
+  clang_bin = find_wasm_clang(tgt);
+  if clang_bin == "" {
+    _ = delete(tmp_c);
+    eprintln("loft: --native-wasm: no `clang` compiler found (install clang + wasi-libc or set LOFT_WASM_CC)");
+    return 1;
+  }
+  out_dir = lil_test_run::parent_dir(out_wasm);
+  if out_dir != "" {
+    _ = mkdir_all(out_dir);
+  }
+  shims = lil_c_driver::find_package_c_shims(file_name, lib_dirs);
+  sysroot = env_variable("WASI_SYSROOT") ?? (if exists("/usr/share/wasi-sysroot") { "/usr/share/wasi-sysroot" } else { "" });
+  opt = if ship { "-O3" } else { "-O2" };
+
+  cargs: vector<text> = [
+    "--target={tgt}",
+    "-std=c11",
+    opt,
+    "-w",
+    "-D_WASI_EMULATED_PROCESS_CLOCKS",
+    "-D_WASI_EMULATED_SIGNAL",
+    "-DLOFT_NO_THREADS",
+    "-mllvm",
+    "-wasm-enable-sjlj",
+    "-I{rt_dir}",
+  ];
+  if sysroot != "" {
+    cargs += ["--sysroot={sysroot}"];
+  }
+  if !ship {
+    cargs += ["-DLOFT_CALL_CHAIN"];
+  }
+  if keep_names {
+    cargs += ["-g", "-fno-inline"];
+  }
+  cargs += [tmp_c] + shims + ["-lwasi-emulated-process-clocks", "-lwasi-emulated-signal", "-lm", "-o", out_wasm];
+
+  cmd = lil_c_driver::make_cmd(clang_bin, cargs);
+  r = cmd.run(timeout: 180000);
+  _ = delete(tmp_c);
+  if !r.ok {
+    eprintln("loft: --native-wasm: `{clang_bin}` failed for target `{tgt}`:\n{r.stderr}");
+    return 1;
+  }
+  0
+}
+
+fn base64_encode(bytes: vector<u8>) -> text {
+  alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  out = "";
+  n = len(bytes);
+  i = 0;
+  #decreases n - i
+  while i < n {
+    b0 = bytes[i]! as integer;
+    b1 = if i + 1 < n { bytes[i + 1]! as integer } else { 0 };
+    b2 = if i + 2 < n { bytes[i + 2]! as integer } else { 0 };
+    triple = (b0 << 16) | (b1 << 8) | b2;
+    c0 = (triple >> 18) & 63;
+    c1 = (triple >> 12) & 63;
+    c2 = (triple >> 6) & 63;
+    c3 = triple & 63;
+    out += alphabet[c0..c0 + 1];
+    out += alphabet[c1..c1 + 1];
+    out += if i + 1 < n { alphabet[c2..c2 + 1] } else { "=" };
+    out += if i + 2 < n { alphabet[c3..c3 + 1] } else { "=" };
+    i += 3;
+  }
+  out
+}
+
+// `--html [out.html]` (`@F54` single-file browser page bundler).
+pub fn build_html_page(
+  std: ir::Bundle,
+  file_name: text,
+  html_out_arg: text,
+  ship: boolean,
+  keep_names: boolean,
+  has_debug: boolean,
+  lib_dirs: vector<text>,
+  project_dir: text,
+  no_warnings: boolean,
+  deny_warnings: boolean,
+  rt_dir: text
+) -> integer {
+  if has_debug {
+    eprintln("loft: --html: a page has no debug channel; drop --debug, and debug the program natively");
+    return 2;
+  }
+  out_html = if html_out_arg != "" { html_out_arg } else { default_target_out(file_name, "html") };
+  tmp_wasm = "{out_html}.tmp.wasm";
+  rc_w = build_native_wasm(std, file_name, tmp_wasm, ship, keep_names, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+  if rc_w != 0 {
+    _ = delete(tmp_wasm);
+    return rc_w;
+  }
+  wbytes = read_bytes(tmp_wasm) ?? [];
+  _ = delete(tmp_wasm);
+  b64 = base64_encode(wbytes);
+  title = lil_c_driver::file_stem(file_name);
+  page = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{title}</title></head>\n";
+  page += "<body style=\"background:#111;color:#eee;font-family:monospace;padding:16px\"><pre id=\"out\"></pre>\n";
+  page += "<script>\n(async () => {{\n";
+  page += "  const out = document.getElementById('out');\n";
+  page += "  const raw = Uint8Array.from(atob('{b64}'), c => c.charCodeAt(0));\n";
+  page += "  let mem;\n";
+  page += "  const dec = new TextDecoder();\n";
+  page += "  const wasi = {{\n";
+  page += "    args_sizes_get: (c, b) => {{ const v = new DataView(mem.buffer); v.setUint32(c, 0, true); v.setUint32(b, 0, true); return 0; }},\n";
+  page += "    args_get: () => 0, environ_sizes_get: (c, b) => {{ const v = new DataView(mem.buffer); v.setUint32(c, 0, true); v.setUint32(b, 0, true); return 0; }},\n";
+  page += "    environ_get: () => 0, clock_time_get: (_id, _p, t) => {{ new DataView(mem.buffer).setBigUint64(t, BigInt(Date.now()) * 1000000n, true); return 0; }},\n";
+  page += "    fd_close: () => 0, fd_seek: () => 0, fd_fdstat_get: () => 0,\n";
+  page += "    fd_write: (_fd, iovs, len, nwritten) => {{\n";
+  page += "      const v = new DataView(mem.buffer); let total = 0;\n";
+  page += "      for (let i = 0; i < len; i++) {{ const ptr = v.getUint32(iovs + i * 8, true); const l = v.getUint32(iovs + i * 8 + 4, true); out.textContent += dec.decode(new Uint8Array(mem.buffer, ptr, l)); total += l; }}\n";
+  page += "      v.setUint32(nwritten, total, true); return 0;\n";
+  page += "    }},\n";
+  page += "    proc_exit: (code) => {{ throw new Error('exit:' + code); }}\n";
+  page += "  }};\n";
+  page += "  const {{ instance }} = await WebAssembly.instantiate(raw, {{ wasi_snapshot_preview1: wasi }});\n";
+  page += "  mem = instance.exports.memory;\n";
+  page += "  try {{ instance.exports._start(); }} catch (e) {{ if (!String(e).includes('exit:0')) out.textContent += '\\n' + e; }}\n";
+  page += "}})();\n</script></body></html>\n";
+  if !file(out_html).write(page).ok() {
+    eprintln("loft: --html: cannot write {out_html}");
+    return 1;
+  }
+  0
+}
+
+// `--native-esp [dir]` (Tanmatsu ESP-IDF project generator).
+pub fn build_native_esp(
+  std: ir::Bundle,
+  file_name: text,
+  esp_dir_arg: text,
+  assets: vector<text>,
+  lib_dirs: vector<text>,
+  project_dir: text,
+  no_warnings: boolean,
+  deny_warnings: boolean,
+  rt_dir: text
+) -> integer {
+  st = lil_c_driver::file_stem(file_name);
+  pdir = lil_test_run::parent_dir(file_name);
+  out_dir = if esp_dir_arg != "" {
+    esp_dir_arg
+  } else if pdir == "" {
+    ".loft/esp-{st}"
+  } else {
+    "{pdir}/.loft/esp-{st}"
+  };
+  _ = mkdir_all("{out_dir}/main");
+  app_c = "{out_dir}/main/loft_app.c";
+  rc_em = emit_monolithic_c(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, app_c);
+  if rc_em != 0 {
+    return rc_em;
+  }
+  shims = lil_c_driver::find_package_c_shims(file_name, lib_dirs);
+  srcs: vector<text> = ["\"loft_app.c\""];
+  for sh in shims {
+    bn = lil_test_run::base_name(sh);
+    bs = read_bytes(sh);
+    if bs != null {
+      _ = write_bytes("{out_dir}/main/{bn}", bs!);
+      srcs += ["\"{bn}\""];
+    }
+  }
+  _ = file("{out_dir}/CMakeLists.txt").write("cmake_minimum_required(VERSION 3.16)\ninclude($ENV{{IDF_PATH}}/tools/cmake/project.cmake)\nproject({st})\n");
+  _ = file("{out_dir}/partitions.csv").write(ESP_PARTITIONS);
+  _ = file("{out_dir}/sdkconfig.defaults").write(ESP_SDKCONFIG);
+  _ = file("{out_dir}/main/idf_component.yml").write("dependencies:\n  badgeteam/badge-bsp: \"=2.0.5\"\n");
+  _ = file("{out_dir}/main/CMakeLists.txt").write("idf_component_register(SRCS {srcs.join(" ")} INCLUDE_DIRS \".\")\n");
+  for as_item in assets {
+    src_a = if pdir == "" { as_item } else { "{pdir}/{as_item}" };
+    if exists(src_a) && is_file(src_a) {
+      _ = mkdir_all("{out_dir}/assets");
+      bs = read_bytes(src_a);
+      if bs != null {
+        _ = write_bytes("{out_dir}/assets/{lil_test_run::base_name(src_a)}", bs!);
+      }
+    }
+  }
+  idf = env_variable("IDF_PATH") ?? "";
+  if idf != "" && exists("{idf}/export.sh") {
+    bcmd: process::Command = "sh -c '. \"$IDF_PATH/export.sh\" >/dev/null 2>&1 && idf.py -C {out_dir} build'";
+    br = bcmd.run(timeout: 600000);
+    if !br.ok {
+      eprintln("loft: --native-esp: `idf.py build` failed in {out_dir}:\n{br.stderr}");
+      return 1;
+    }
+  } else {
+    println("ESP-IDF project written to {out_dir} (set IDF_PATH and run `idf.py build` to produce application.bin)");
+  }
+  0
+}
+
+// `--native-android [out.so|out.apk]` (Android NDK cross-compile).
+pub fn build_native_android(
+  std: ir::Bundle,
+  file_name: text,
+  android_out_arg: text,
+  ship: boolean,
+  lib_dirs: vector<text>,
+  project_dir: text,
+  no_warnings: boolean,
+  deny_warnings: boolean,
+  rt_dir: text
+) -> integer {
+  ndk = env_variable("ANDROID_NDK_HOME") ?? env_variable("ANDROID_NDK_ROOT") ?? "";
+  if ndk == "" || !exists(ndk) {
+    eprintln("loft: --native-android requires ANDROID_NDK_HOME pointing to an Android NDK installation");
+    return 1;
+  }
+  out_so = if android_out_arg != "" { android_out_arg } else { default_target_out(file_name, "android.so") };
+  tmp_c = "{lil_c_driver::default_native_emit_path(file_name)}.android.c";
+  rc_em = emit_monolithic_c(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, tmp_c);
+  if rc_em != 0 {
+    return rc_em;
+  }
+  clang_p = "{ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang";
+  if !exists(clang_p) {
+    _ = delete(tmp_c);
+    eprintln("loft: --native-android: NDK clang not found at {clang_p}");
+    return 1;
+  }
+  opt = if ship { "-O3" } else { "-O2" };
+  acmd: process::Command = "{process::path(clang_p)} -shared -fPIC -std=c11 {process::flag(opt)} -w -I{rt_dir} {process::path(tmp_c)} -lm -ldl -o {process::path(out_so)}";
+  r = acmd.run(timeout: 180000);
+  _ = delete(tmp_c);
+  if !r.ok {
+    eprintln("loft: --native-android: {r.stderr}");
+    return 1;
+  }
+  0
+}

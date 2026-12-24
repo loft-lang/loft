@@ -256,6 +256,9 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
     }
     // (A nullable record member is a tagged slot, written through its tag unless the member is
     // already the tagged `NullableSome` record — `@FR-L-Null-Tag`.)
+    if e.first_pass && (full is TyOptional) && struct_ref(e, mt) >= 0 {
+      continue;
+    }
     if !e.first_pass && is_nullable_wrapper(e, full) {
       syn = el_types::struct_enum_def(full);
       already_some = match um2 { NdBlock { block: nsb } => nsb[0].name == "NullableSome", _ => false };
@@ -286,12 +289,51 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, if um2 is NdNull { ir::NdNull } else { raw_m })];
       continue;
     }
+    if mt is TyTuple {
+      sub_e = match mt { TyTuple { elems: bse } => bse, _ => [] };
+      sub_vt = if !((member_tps[m#index] ?? ir::TyVoid) is TyVoid) { member_tps[m#index]! } else { full };
+      tfs = el_ex_object::tuple_field_set(e, vars, sub_e, ir::NdVar { n: w }, field_position(e, td, def.attributes[m#index]!.name), raw_m, sub_vt, "boxed_nested_tuple");
+      if tfs == null {
+        return null;
+      }
+      if !e.first_pass {
+        ops += match tfs! { NdBlock { block: tfb } => tfb[0].operators, _ => [tfs!] };
+      }
+      continue;
+    }
     if mt is TyFunction && !(um2 is NdNull) {
       fmw = el_ex_object::fn_member_write(e, vars, ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, raw_m, full);
       if fmw != null {
         ops += [fmw!];
         continue;
       }
+    }
+    if (full is TyOptional) && el_convert::struct_enum(mt) {
+      if e.first_pass {
+        continue;
+      }
+      epos = ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) };
+      if um2 is NdNull {
+        ops += [el::cl(e, "OpSetInt4", [ir::NdVar { n: w }, epos, ir::NdInt { n: 0 }])];
+        continue;
+      }
+      lit_se = match um2 { NdBlock { block: seb } => seb[0].name == "Object" || seb[0].name == "EnumUnitLit", _ => false };
+      if lit_se {
+        ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, raw_m)];
+        continue;
+      }
+      esrc = raw_m;
+      if !(um2 is NdVar) {
+        esw = el_vars::work_ref_p2(vars, el_types::without_deps(mt));
+        if !el_ex_link::gives_away_its_store(e, raw_m) {
+          el_vars::set_skip_free(vars, esw, "boxed_opt_enum_member");
+        }
+        ops += [el_ir::v_set(esw, raw_m)];
+        esrc = ir::NdVar { n: esw };
+      }
+      e_absent = el_ex_null::enum_null_test(e, vars, esrc, mt) ?? el::cl(e, "OpRefIsNull", [esrc]);
+      ops += [el_ir::v_if(e_absent, el::cl(e, "OpSetInt4", [ir::NdVar { n: w }, epos, ir::NdInt { n: 0 }]), el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, esrc))];
+      continue;
     }
     // (A nullable plain scalar or text is set as its value is, its null the type's own sentinel.)
     // (A plain enum is its byte and a variant record a record, as a struct field takes them.)
@@ -432,12 +474,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     vars.expect = el_types::without_deps(result);
   }
   if !place_ret && ttail >= 0 && (e.p.nodes[ttail] is STupleLit || e.p.nodes[ttail] is SIf || e.p.nodes[ttail] is SMatch) {
-    match el_types::base(result) {
-      TyReference { n: btrn } => if starts_with(el::def(e, btrn).name, "__tuple<") {
-        vars.expect_node = ttail;
-        vars.expect = ir::TyTuple { elems: [for ba0 in el::def(e, btrn).attributes { ba0.typedef[0] ?? ir::TyVoid }] };
-      },
-      _ => {}
+    th_tail = el_ex_tuple::tuple_hint_type(e, result);
+    if !(th_tail is TyVoid) {
+      vars.expect_node = ttail;
+      vars.expect = th_tail;
     }
   }
   // (A struct literal tail under a result that is an instance of a generic struct or enum —
@@ -925,15 +965,24 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   kparam = false;
   if keyed_kind(el_types::base(result)) && len(el_types::deps(b.tp)) > 0 {
     kas: vector<integer> = [];
+    kparam_vars: vector<integer> = [];
+    all_kparam = true;
     for kpv in el_types::deps(b.tp) {
+      if kpv == e.closure_var && !(result is TyOptional) && env_variable("LOFT_NO_KEYED_CAPTURE_COPY") == null {
+        continue;
+      }
       ka = if kpv >= 0 && kpv < len(vars.vars) && vars.vars[kpv].argument && (!hidden_param(e, vars, kpv) || kpv == e.closure_var) { attr_nr(el::def(e, e.context), el_vars::name_of(vars, kpv)) } else { -1 };
       if ka < 0 {
-        kas = [];
-        break;
+        all_kparam = false;
+      } else {
+        kas += [ka];
+        if !hidden_param(e, vars, kpv) {
+          kparam_vars += [kpv];
+        }
       }
-      kas += [ka];
     }
-    if len(kas) > 0 {
+    mixed_owned = !all_kparam && len(kas) > 0 && !(result is TyOptional) && (e.first_pass || (body_tail(code) is NdIf && keyed_owned_leaves(e, vars, body_tail(code))));
+    if len(kas) > 0 && (all_kparam || mixed_owned) {
       kparam = true;
       kr0 = el::def(e, e.context).returned[0] ?? result;
       kds = el_types::deps(kr0);
@@ -943,6 +992,16 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
       }
       e.b.data.definitions[e.context].returned = [el_types::with_deps(kr0, kds)];
+      if mixed_owned && !e.first_pass {
+        match code {
+          NdBlock { block: mk_b } => {
+            mk_bl = mk_b[0];
+            mk_bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), kparam_vars)];
+            code = ir::NdBlock { block: [mk_bl] };
+          },
+          _ => {}
+        }
+      }
     }
   }
   // A tail that borrows a parameter may answer a local record's field or a lambda's CAPTURE on
@@ -1206,9 +1265,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // buffer's — a pass-order window not carried: refused by name.
   if rb >= 0 && !e.first_pass && attr_nr(el::def(e, e.context), "__retbuf") < 0 {
     fb = tail_bind_call(e, vars, code);
-    if fb == 2 {
-      el::refuse(e, "a record answered from a call of a function declared below it");
-    } else if fb == 1 {
+    if fb == 1 || fb == 2 {
       code = tail_call_into_local(e, vars, code);
     }
   }
@@ -1241,7 +1298,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     // (`leaves_on_every_path`: a body whose last statement leaves through a `return` on every
     // path has no tail value to deliver — its exits are judged together below,
     // `literal_exits_into_buffer`.)
-    leaves = !was_null_tail && el_ex_deliver::leaves_on_every_path(body_tail(code));
+    // (Not a `return if …` reading a tuple parameter's shadow: `branch_view_return` copies that
+    // inside its `return`, `returned_branch_reads_shadow`.)
+    leaves = !was_null_tail && el_ex_deliver::leaves_on_every_path(body_tail(code)) && !returned_branch_reads_shadow(vars, code);
     delivered = if was_null_tail { null } else if leaves { code } else { var_return(e, vars, code, rb) };
     if delivered == null && !was_null_tail {
       // The branch copied whole types the body as the buffer's record (`view_answer`).
@@ -2259,7 +2318,7 @@ pub fn keyed_owned_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolea
   match el_ir::unspan(n) {
     NdIf { cond: _, t, f } => keyed_owned_leaves(e, vars, t) && keyed_owned_leaves(e, vars, f),
     NdBlock { block } => if block[0].name == "Vector" { keyed_kind(block[0].result[0] ?? ir::TyVoid) } else { len(block[0].operators) > 0 && keyed_owned_leaves(e, vars, el_ir::last(block[0].operators)) },
-    NdVar { n: lv } => lv >= 0 && lv < len(vars.vars) && !vars.vars[lv]!.argument && keyed_kind(el_types::base(el_vars::tp(vars, lv))),
+    NdVar { n: lv } => lv >= 0 && lv < len(vars.vars) && (!vars.vars[lv]!.argument || !hidden_param(e, vars, lv)) && keyed_kind(el_types::base(el_vars::tp(vars, lv))),
     _ => false
   }
 }
@@ -4069,10 +4128,10 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   }
   // (A tail the work-ref rename answered through a `return` — `return if …` — is copied inside
   // it, the `return` kept.)
-  was_return = false;
-  if len(bl.operators) > 0 {
+  was_return = returned_branch_reads_shadow(vars, code);
+  if was_return {
     match el_ir::unspan(el_ir::last(bl.operators)) {
-      NdReturn { inner: wri } => { if el_ir::unspan(wri) is NdIf && reads_tuple_shadow(vars, wri) { was_return = true; bl.operators[-1] = el_ir::unspan(wri); } },
+      NdReturn { inner: wri } => { bl.operators[-1] = el_ir::unspan(wri); },
       _ => {}
     }
   }
@@ -4475,6 +4534,20 @@ fn rot_partner(vars: el_vars::Vars, v: integer) -> boolean {
     }
   }
   false
+}
+
+// Does body `code` end in `return if …` whose arms read a by-value tuple parameter's shadow
+// (`__tp_p`, `@FR-F-ParamTuple`)?  The work-ref rename answers such a tail through a `return`,
+// and its arm viewing the shadow is still copied into the buffer (`branch_view_return`).
+fn returned_branch_reads_shadow(vars: el_vars::Vars, code: ir::Node) -> boolean {
+  bl = match code { NdBlock { block } => block[0], _ => return false };
+  if len(bl.operators) == 0 {
+    return false;
+  }
+  match el_ir::unspan(el_ir::last(bl.operators)) {
+    NdReturn { inner } => el_ir::unspan(inner) is NdIf && reads_tuple_shadow(vars, inner),
+    _ => false
+  }
 }
 
 // Does the tree read a member of a by-value tuple parameter's shadow (`__tp_p.0`)?

@@ -330,9 +330,11 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
     crt::set_slot_ref(stk, at, NULL_STORE, 0, 0);
     w = lower::main_vector_of(b, a.typedef);
     if w != null {
-      buf = crt::null_ref();
-      crt::database(buf, b.types[w]!.size, w);
-      crt::set_slot_ref(stk, at, buf[0] ?? NULL_STORE, buf[1] ?? 0, buf[2] ?? 0);
+      io[0] = 65535;
+      io[1] = 0;
+      io[2] = 0;
+      crt::database(io, b.types[w]!.size, w);
+      crt::set_slot_ref(stk, at, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0);
       entry_bufs += [at];
     }
   }

@@ -2443,8 +2443,8 @@ impl Run<'_> {
                         .collect()
                 });
             }
-            // An assignment written as a call: the local `x` takes the value's target (a
-            // write-back witness `__vrb_x = x`).
+            // An assignment written as a call: the local `x` takes the value's target (an
+            // owner witness `__own_x = x`).
             "OpPutRef" => {
                 let (Some(x), Some(v)) = (var0, args.get(1)) else {
                     return;

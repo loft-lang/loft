@@ -341,7 +341,7 @@ fn bound_by(b: ir::Bundle, file: text) -> text {
 pub fn binding(x: Cx, d: integer) -> Written {
   def = x.b.data.definitions[d]!;
   why = "";
-  if len(def.code) > 0 && def.code[0]! != NdNull {
+  if (len(def.code) > 0 && def.code[0]! != NdNull) || x.placed.bodied_elsewhere.contains(d) {
     return Written { text: "", refused: "a #c_twin" };
   }
   sig = parse_sig(def.c_sig, why) ?? return Written { text: "", refused: why };

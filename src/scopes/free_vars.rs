@@ -784,6 +784,11 @@ impl Scopes<'_> {
                 // reassigned path (the 150-i306 `choose` shape; poison read
                 // the caller's field as 0xDEADBEEF).  Distinct stores free
                 // exactly as before.
+                //
+                // A local no reference moved between it and the returned value cannot hold the
+                // returned store, so its free stays plain (`@FR-O-Derived`, `StoreFlow`).  Except a
+                // closure record with a cascade: a plain free of one is where the cascade of what it
+                // adopted is placed, which this guard keeps out of.
                 if let Value::Call(d, args) = op
                     && *d == free_nr
                     && let Some(a0) = args.first()
@@ -792,6 +797,11 @@ impl Scopes<'_> {
                         function.tp(*w),
                         Type::Reference(_, _) | Type::Enum(_, true, _)
                     )
+                    && (!self.flow_at_return().apart(*w, ret_var)
+                        || crate::scopes::capture_adoption::cascades_on_release(
+                            data,
+                            function.tp(*w),
+                        ))
                 {
                     *op = Value::Call(free_if, vec![Value::Var(*w), Value::Var(ret_var)]);
                 }
@@ -872,6 +882,8 @@ impl Scopes<'_> {
             if matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _)) {
                 let free_distinct = data.def_nr("OpFreeRefIfDistinct");
                 let free_nr = data.def_nr("OpFreeRef");
+                // A local no store reaches from the value returned keeps its plain free (the
+                // `ret_var` leg's `StoreFlow` reading, asked of the joined value).
                 for op in &mut ls {
                     if let Value::Call(d, args) = op
                         && *d == free_nr
@@ -880,6 +892,11 @@ impl Scopes<'_> {
                             function.tp(*w).base(),
                             Type::Reference(_, _) | Type::Enum(_, true, _)
                         )
+                        && (!self.flow_at_return().apart_from(*w, expr)
+                            || crate::scopes::capture_adoption::cascades_on_release(
+                                data,
+                                function.tp(*w),
+                            ))
                     {
                         *op = Value::Call(free_distinct, vec![Value::Var(*w), Value::Var(tmp)]);
                     }
@@ -1174,6 +1191,11 @@ impl Scopes<'_> {
                         function.tp(*w),
                         Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
                     )
+                    && (!self.flow_at_return().apart_from(*w, expr)
+                        || crate::scopes::capture_adoption::cascades_on_release(
+                            data,
+                            function.tp(*w),
+                        ))
                 {
                     *op = Value::Call(free_if, vec![Value::Var(*w), Value::Var(tmp)]);
                 }
@@ -1679,6 +1701,12 @@ pub(super) struct Delivered {
 }
 
 impl Scopes<'_> {
+    /// The store flow a return's frees read: the one at the `return` being scanned where the
+    /// scan matched it to the flow's walk, else the whole function's (`StoreFlow::at_return`).
+    fn flow_at_return(&self) -> &super::store_flow::StoreFlow {
+        self.flow_here.as_ref().unwrap_or(&self.store_flow)
+    }
+
     /// @PLN239 P2 S3 — a return join whose sources are released in its arms, where the arm is
     /// the path: each arm releases, hook then store, every source it does not hand up, ahead of
     /// the value it yields.  No release then asks which arm ran (`OpDistinctStore` / `OpFreeRefIfDistinct`
@@ -1711,11 +1739,13 @@ impl Scopes<'_> {
         // A materialised field return is `return_field`'s to hand over (`R-ReturnField`): that
         // pass reads the present arm's copy beside a bare null arm and replaces both with the
         // root's store, copy and guards gone — better than releasing per arm, so the join keeps
-        // the form it reads.
-        if crate::keys::return_field_enabled()
-            && expr.any_node(
-                &mut |n| matches!(n, Value::Block(bl) if bl.name == "materialized_view_return"),
-            )
+        // the form it reads.  Only where that pass may take the exit: a copy whose source is no
+        // field of a record this frame owns is never taken, and its arm releases here.
+        if self.d_nr != u32::MAX
+            && expr.any_node(&mut |n| {
+                matches!(n, Value::Block(bl)
+                    if crate::return_field::may_take(data, function, self.d_nr, bl))
+            })
         {
             return None;
         }

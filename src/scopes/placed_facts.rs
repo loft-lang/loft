@@ -34,7 +34,7 @@ pub(crate) const FACT_APPENDS_ONLY: &str = "appends_only";
 /// The function hands back a store its own callee delivered, not one built into its buffer
 /// (`parser::control::forwards_foreign_store`): present when it does.
 pub(crate) const FACT_FORWARDS_FOREIGN: &str = "forwards_foreign";
-/// The `&` parameters a call swaps (`nested_ref_args::swaps_ref_param`): their numbers.
+/// The `&` parameters a call swaps (`nested_ref_args::swap_facts`): their numbers.
 pub(crate) const FACT_SWAPS: &str = "swaps";
 /// The `&` record parameters a call writes whole, and how
 /// (`nested_ref_args::whole_written_ref_params`): `p:i` into the place, `p:s` a swap.
@@ -122,11 +122,8 @@ pub(crate) struct FactCx<'a> {
     hooks: FactHooks,
     all: std::collections::HashMap<&'static str, std::collections::HashMap<u32, String>>,
     _spans: [crate::data::ScopedSpan; 3],
-    /// The parameter walks' caches over one header pass (`headers::params_of`): each kept
-    /// answer is one no root can change.
-    pub(crate) param_walks: [std::collections::HashMap<u32, Vec<bool>>; 3],
-    /// Per definition, does its call graph reach a call cycle (`headers::params_of`)?
-    pub(crate) reaches_cycle: Option<Vec<bool>>,
+    /// The parameter walks over one header pass (`headers::params_of`), one per kind.
+    pub(crate) param_walks: [crate::parser::ParamWalk; 3],
 }
 
 /// The facts whose answer a layer above this one computes, handed in by the driver
@@ -150,7 +147,6 @@ impl<'a> FactCx<'a> {
             hooks,
             all: std::collections::HashMap::new(),
             param_walks: Default::default(),
-            reaches_cycle: None,
             _spans: [
                 crate::parser::param_writes_summary_lazy(data),
                 crate::use_analysis::written_params_summary_lazy(data),
@@ -302,7 +298,14 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_BUFFER_EXITS,
         compute: Compute::One(|cx, d| {
-            match crate::parser::expressions::buffer_exits(cx.data, cx.stores, d, &mut Vec::new()) {
+            // Asked of the finished program: every body is final.
+            match crate::parser::expressions::buffer_exits(
+                cx.data,
+                cx.stores,
+                d,
+                &mut Vec::new(),
+                &|_| true,
+            ) {
                 Some(false) => Some("fills".to_string()),
                 Some(true) => Some("exits".to_string()),
                 None => None,

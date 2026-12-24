@@ -1,0 +1,61 @@
+diff -ru a/src/parser/call_args.rs b/src/parser/call_args.rs
+--- a/src/parser/call_args.rs	2026-12-23 23:41:56.577504961 +0100
++++ b/src/parser/call_args.rs	2026-12-23 23:41:56.581505038 +0100
+@@ -1161,7 +1161,13 @@
+             a.work_buffer && matches!(a.typedef.base(), Type::Vector(c, _) if **c == *content)
+         };
+         let k = attrs[..a_nr].iter().filter(|a| same(a)).count();
+-        let key = (self.context, format!("{content:?}"), k);
++        let group = |d: u32| self.work_buffer_group.get(d as usize).copied().unwrap_or(u32::MAX);
++        let on_cycle = group(d_nr) != u32::MAX && group(d_nr) == group(self.context);
++        let key = (
++            self.context,
++            format!("{content:?}{}", if on_cycle { " on the cycle" } else { "" }),
++            k,
++        );
+         if let Some(&vr) = self.work_buffer_pool.as_ref()?.get(&key)
+             && vr < self.vars.count()
+         {
+diff -ru a/src/parser/mod.rs b/src/parser/mod.rs
+--- a/src/parser/mod.rs	2026-12-23 23:41:56.562504672 +0100
++++ b/src/parser/mod.rs	2026-12-23 23:41:56.566504750 +0100
+@@ -1223,6 +1223,8 @@
+     pub(crate) work_buffer_pool: Option<std::collections::HashMap<(u32, String, usize), u16>>,
+     /// The pool between patching rounds, while `work_buffer_pool` is closed.
+     pub(crate) work_buffer_pool_kept: std::collections::HashMap<(u32, String, usize), u16>,
++    /// PROBE: each definition's group of the call graph in Phase B.
++    pub(crate) work_buffer_group: Vec<u32>,
+     /// @PLN167 C3 — some call handed a text field or element to a `&text` parameter, so
+     /// `after_pass2` owes the store instances (`store_text.rs`).
+     store_text_args: bool,
+@@ -2834,6 +2836,7 @@
+             filling_work_buffers: false,
+             work_buffer_pool: None,
+             work_buffer_pool_kept: std::collections::HashMap::new(),
++            work_buffer_group: Vec::new(),
+             store_text_args: false,
+             par_worker_defs: std::collections::HashSet::new(),
+             par_deferred: Vec::new(),
+diff -ru a/src/parser/work_buffer.rs b/src/parser/work_buffer.rs
+--- a/src/parser/work_buffer.rs	2026-12-23 23:41:56.569504807 +0100
++++ b/src/parser/work_buffer.rs	2026-12-23 23:41:56.595505308 +0100
+@@ -99,7 +99,18 @@
+         const MAX_ROUNDS: usize = 16;
+         let calls = calls.unwrap_or_else(|| static_calls(&self.data));
+         let trace = crate::keys::trace_work_buffer();
+-        for group in callee_first_groups(&calls, n_defs) {
++        let groups = callee_first_groups(&calls, n_defs);
++        if std::env::var_os("LOFT_POOL_BY_CYCLE").is_some() {
++            self.work_buffer_group = vec![u32::MAX; n_defs as usize];
++            for (gi, g) in groups.iter().enumerate() {
++                if g.len() > 1 || calls.of(g[0]).contains(&g[0]) {
++                    for &d in g {
++                        self.work_buffer_group[d as usize] = gi as u32;
++                    }
++                }
++            }
++        }
++        for group in groups {
+             for round in 0..MAX_ROUNDS {
+                 self.patch_callers_in(&group);
+                 let mut promoted = false;

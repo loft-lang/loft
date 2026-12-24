@@ -4,6 +4,7 @@ port	selfhost/src/el_ex_closure.loft
 port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/scope_buffers.loft
 port	selfhost/src/scope_value_struct.loft
+port	selfhost/src/param_walk.loft
 registered	loft#2884	the fn-field write that empties a refilled capture slot is ported in el_ex_object.loft (detach_refilled_slot, closure_field_write)	selfhost/src/el_ex_object.loft
 registered	loft#2284	the fn-field write's displaced-record bind is ported in el_ex_object.loft (closure_field_write)	selfhost/src/el_ex_object.loft
 registered	@FR-L-FieldCall	the fn-field write's plain fn read out of another field is ported in el_ex_object.loft	selfhost/src/el_ex_object.loft

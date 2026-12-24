@@ -12,6 +12,7 @@
 use ir;
 use binds;
 use own;
+use cgen;
 use cgen::(Cx);
 use cgen_w::*;
 use cgen_types;
@@ -469,7 +470,7 @@ fn threaded_site(x: Cx, w: W, name: text, input: text, esz: integer, threads: ir
     cgen_tables::describe_type(x, kt);
     // A worker's record answer is moved into the caller's stores by the runtime
     // (`loft_par_move_rows`, `loft_par_move.h`).
-    body += "\nstatic void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn) {{\n    loft_par_move_rows(cx, loft_types, loft_ntypes, {kt}, ((loft_parctx{id} *) loft_vc)->b, loft_lo, loft_hi, loft_pn);\n}}\n";
+    body += "\nstatic void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn) {{\n    loft_par_move_rows(cx, loft_types, loft_ntypes, {cgen::type_number(x, kt)}, ((loft_parctx{id} *) loft_vc)->b, loft_lo, loft_hi, loft_pn);\n}}\n";
   }
   x.gen_bodies += resolve_tuples(x, body);
   t = as_int(w, cgen_fn::expr(x, w, threads, ind));

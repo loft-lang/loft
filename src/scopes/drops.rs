@@ -406,6 +406,16 @@ impl Scopes<'_> {
             {
                 return;
             }
+            // A record that lets go of its captures where its pass ends (`let_go_at_pass_end`)
+            // leaves them to the frame's holder, which keeps naming them.
+            if crate::keys::pass_end_capture_let_go()
+                && builds
+                    .pass_hosts
+                    .values()
+                    .any(|slots| slots.iter().any(|(w, _)| w == rec))
+            {
+                return;
+            }
             // A collection capture: a view over the literal's backing, which is the store.
             // A struct capture: the pooled buffer a call delivered it through, which the next
             // pass's call clears and refills.

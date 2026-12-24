@@ -1,0 +1,209 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — loft#2961, `@FR-B-Scope`: a fn local first bound in a loop is that loop's, and the same
+// name bound after the loop is another local.  The parser gives one name one variable, and the
+// releases of a fn local at the frame's end are asked of the variable: one `g` bound in two loops
+// answered for the closure records of both, and a captured closure was released by each.  Split
+// ahead of every pass that reads the closures.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_capture_copy;
+use scope_move_elide;
+use ir_pass_tree;
+
+// One mention of a local: the loops around it, outermost first; whether it binds the local, and the
+// closure record it binds it to (-1 for none).
+struct Mention { loops: vector<integer>, binds: boolean, record: integer }
+
+struct Named { v: integer, mentions: vector<Mention> }
+
+struct Found { loops: integer, names: vector<Named> }
+
+// Where the rewrite stands: the variable each mention of `from` takes, and the next mention.
+struct Renaming { from: integer, names: vector<integer>, at: integer }
+
+// Give each fn local a variable per loop that binds its name anew, in every body from `from` on.
+pub fn one_local_per_loop(b: ir::Bundle, from: integer) {
+  if env_variable("LOFT_NO_LOOP_FN_NAMES") != null {
+    return;
+  }
+  for d_nr in from..len(b.data.definitions) {
+    for d in b.data.definitions[d_nr..d_nr + 1] {
+      if d.def_type != 1 || len(d.code) == 0 || !binds_fn_in_loop(d.code[0]!, d.variables, false) {
+        continue;
+      }
+      d.code = [split_names(d.code[0]!, d.variables)];
+    }
+  }
+}
+
+fn is_fn_local(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < len(f.variables) && !scope_fn::is_argument(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction
+}
+
+fn binds_fn_in_loop(n: ir::Node, f: ir::Function, in_loop: boolean) -> boolean {
+  match n {
+    NdSet { var: v } => if in_loop && is_fn_local(f, v) { return true; },
+    _ => {}
+  }
+  inside = in_loop || n is NdLoop;
+  for c in scope_fn::children(n) {
+    if binds_fn_in_loop(c, f, inside) {
+      return true;
+    }
+  }
+  false
+}
+
+fn split_names(code: ir::Node, f: ir::Function) -> ir::Node {
+  found = Found { loops: 0, names: [] };
+  find(code, f, [], found);
+  found.names.sort_by(fn(n: Named) -> integer { n.v });
+  out = code;
+  for g in found.names {
+    scopes = scopes_of(g.mentions);
+    if len(scopes) < 2 {
+      continue;
+    }
+    names: vector<integer> = [for _ in g.mentions { g.v }];
+    for s in scopes {
+      local = if s#index == 0 { g.v } else { scope_fn::copy_variable(f, g.v) };
+      record = -1;
+      for m in s.members {
+        names[m] = local;
+        if g.mentions[m]!.binds {
+          record = g.mentions[m]!.record;
+        }
+      }
+      if record >= 0 {
+        // The local views the record its own last bind built, not the other loops'.
+        f.variables[local].type_def = [scope_move_elide::with_deps(scope_fn::tp(f, g.v), [record])];
+      }
+    }
+    out = rename(out, Renaming { from: g.v, names: names, at: 0 });
+  }
+  out
+}
+
+struct Scope { members: vector<integer> }
+
+// The mentions of one name, one list per binding: a bind in a loop holds the mentions inside that
+// loop, and what follows starts with a bind of its own.  None where the name is one local.
+fn scopes_of(mentions: vector<Mention>) -> vector<Scope> {
+  out: vector<Scope> = [];
+  left: vector<integer> = [for m in mentions { m#index }];
+  #decreases len(left)
+  while len(left) > 0 {
+    first = mentions[left[0]!]!;
+    if !first.binds {
+      return [];
+    }
+    mine: vector<integer> = [];
+    other: vector<integer> = [];
+    for m in left {
+      if inside(mentions[m]!.loops, first.loops) {
+        mine += [m];
+      } else {
+        other += [m];
+      }
+    }
+    out += [Scope { members: mine }];
+    left = other;
+  }
+  out
+}
+
+fn inside(loops: vector<integer>, scope: vector<integer>) -> boolean {
+  if len(loops) < len(scope) {
+    return false;
+  }
+  for l in scope {
+    if loops[l#index]! != l {
+      return false;
+    }
+  }
+  true
+}
+
+fn find(n: ir::Node, f: ir::Function, loops: vector<integer>, found: Found) {
+  u = scope_fn::unspan(n);
+  v = mentioned(u);
+  if is_fn_local(f, v) {
+    m = Mention { loops: loops, binds: false, record: -1 };
+    match u {
+      NdSet { inner } => if !(scope_fn::unspan(inner) is NdNull) {
+        m.binds = true;
+        m.record = match scope_capture_copy::built(inner) { NdFnRef { var: w } => if w == 65535 { -1 } else { w }, _ => -1 };
+      },
+      _ => {}
+    }
+    at = -1;
+    for g in found.names {
+      if g.v == v {
+        at = g#index;
+      }
+    }
+    if at < 0 {
+      at = len(found.names);
+      found.names += [Named { v: v, mentions: [] }];
+    }
+    found.names[at].mentions += [m];
+  }
+  if u is NdLoop {
+    found.loops += 1;
+    within = loops + [found.loops];
+    for c in scope_fn::children(u) {
+      find(c, f, within, found);
+    }
+  } else {
+    for c in scope_fn::children(u) {
+      find(c, f, loops, found);
+    }
+  }
+}
+
+// The local the node itself names, its children apart; -1 for none.
+fn mentioned(n: ir::Node) -> integer {
+  match n {
+    NdVar { n: v } => v,
+    NdSet { var: v } => v,
+    NdCallRef { var: v } => v,
+    NdFnRef { var: v } => v,
+    NdFnRefDnr { n: v } => v,
+    NdTupleGet { var: v } => v,
+    NdTuplePut { var: v } => v,
+    NdIter { var: v } => v,
+    _ => -1
+  }
+}
+
+// Each mention of `r.from` under the next of `r.names`, in the order of `find`.
+fn rename(n: ir::Node, r: Renaming) -> ir::Node {
+  mine = n;
+  if mentioned(n) == r.from {
+    mine = with_name(n, r.names[r.at]!);
+    r.at += 1;
+  }
+  kids = scope_fn::children(mine);
+  if len(kids) == 0 {
+    return mine;
+  }
+  ir_pass_tree::with_children(mine, [for c in kids { rename(c, r) }])
+}
+
+fn with_name(n: ir::Node, to: integer) -> ir::Node {
+  match n {
+    NdVar => ir::NdVar { n: to },
+    NdSet { inner } => ir::NdSet { var: to, inner: inner },
+    NdCallRef { args } => ir::NdCallRef { var: to, args: args },
+    NdFnRef { def_nr: d, t } => ir::NdFnRef { def_nr: d, var: to, t: t },
+    NdFnRefDnr => ir::NdFnRefDnr { n: to },
+    NdTupleGet { idx } => ir::NdTupleGet { var: to, idx: idx },
+    NdTuplePut { idx, inner } => ir::NdTuplePut { var: to, idx: idx, inner: inner },
+    NdIter { create, next, init } => ir::NdIter { var: to, create: create, next: next, init: init },
+    _ => n
+  }
+}

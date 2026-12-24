@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Probe of plans/252 § The other holders: which closure holders work today, on both backends.
+struct Box<T> { v: T }
+fn main() { k = 3; b = Box { v: fn(x: integer) -> integer { x + k } }; println("{b.v(4)}"); }

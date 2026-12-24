@@ -159,6 +159,9 @@ src/main.rs            CLI; loads default/ then user file
   source ON THE SPOT (a doc_hygiene guard fails the PR), a Rust one as WEEKLY work (the sweep's
   `file-sizes --pick 1 --ceiling 5000`); a file a split would harm says `@no-split: <why>` in
   its header ([RELEASE.md § File split](doc/claude/RELEASE.md)).
+- **A loft file compiles in at most 2 minutes, under load** (owner: the high bar, lower wanted) —
+  a file at that ceiling, its per-file unit from source to object; a slower unit is a defect
+  in the routine that takes the time ([PERFORMANCE.md § What makes a slow compile a bug](doc/claude/PERFORMANCE.md#what-makes-a-slow-compile-a-bug)).
 - **A new op or builtin renumbers `index/target_surface.json`** — rebuild the wasm rlib, then
   `make surface-gen`, or `make ci` fails a drift guard no targeted suite shows (INTERMEDIATE.md).
 - stdlib load order: `01_code.loft` (operators/math/text/collections) → `02_files.loft` (I/O) →

@@ -3,7 +3,6 @@ port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_def_fields.loft
 registered	@C200	the exit codes of the command line, which the port does not replace; its test runner keeps the same table	selfhost/src/lil_test_run.loft
-registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
 registered	@C101	`loft new` refuses a reserved package name; the port has no `loft new`.
 registered	@C102	The native toolchain line of `--version` and the fall-back to interpreting without a C compiler belong to the command line, which the port's driver does not replace.
 registered	@C164	The files an `--html` page carries; the port builds no page.

@@ -2186,7 +2186,7 @@ pub fn fill_value_bodies(b: ir::Bundle, from: integer) {
     if b.data.definitions[t]!.synthetic != VALUE_BODY || !name.starts_with(VALUE_BODY_PREFIX) {
       continue;
     }
-    of = scope_fn::def_nr(b, name[size(VALUE_BODY_PREFIX)..]);
+    of = value_body_origin(b, name[size(VALUE_BODY_PREFIX)..]);
     if answers_a_vector(b, of) && !own::vector_value_body_off() {
       refill_twin(b, of, t, VALUE_BODY);
       vector_forwarder(b, t, of);
@@ -2225,6 +2225,24 @@ pub fn fill_value_bodies(b: ir::Bundle, from: integer) {
       eprintln("value body {def_name(b, d)}: {answer}");
     }
   }
+}
+
+// The definition value body `__vb_<nm>` was made from: the one a program wrote under `nm`, else the
+// one the compiler made under it (a destructuring `par` loop's wrapper, `__par_destructure_w_…`),
+// which `scope_fn::def_nr` does not look through.  Rust keeps the pair as the body is made.
+fn value_body_origin(b: ir::Bundle, nm: text) -> integer {
+  made = -1;
+  for d in b.data.definitions {
+    if d.name == nm {
+      if !d.made {
+        return d#index;
+      }
+      if made < 0 {
+        made = d#index;
+      }
+    }
+  }
+  made
 }
 
 // `fill_record_value_body`: value body `t` takes its origin `of`'s body, each exit answering a

@@ -3316,11 +3316,11 @@ impl Lexer {
     /// `operator` form without naming it; `"` for a string literal, which reaches a format
     /// target's `lit` and `hole_<kind>`.
     #[must_use]
-    pub fn mention_of(item: &LexItem) -> Option<String> {
+    pub fn mention_of(item: &LexItem) -> Option<&str> {
         match item {
-            LexItem::Identifier(name) => Some(name.clone()),
-            LexItem::Token(t) if MENTION_TOKENS.contains(t) => Some((*t).to_string()),
-            LexItem::CString(_) => Some("\"".to_string()),
+            LexItem::Identifier(name) => Some(name),
+            LexItem::Token(t) if MENTION_TOKENS.contains(t) => Some(t),
+            LexItem::CString(_) => Some("\""),
             _ => None,
         }
     }
@@ -3336,8 +3336,9 @@ impl Lexer {
         let at_edge = self.link == self.memory.len();
         if let Some(mentions) = self.mentions.as_mut()
             && let Some(name) = Self::mention_of(&self.peek.has)
+            && !mentions.contains(name)
         {
-            mentions.insert(name);
+            mentions.insert(name.to_string());
         }
         match &self.peek.has {
             LexItem::Token(t) => {

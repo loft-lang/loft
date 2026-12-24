@@ -26,15 +26,16 @@ pub(super) struct FnParamTargets<'a> {
     /// callee → every (caller, the call's arguments).
     calls: HashMap<u32, Vec<(u32, &'a [Value])>>,
     /// Every definition the program may hold as a value ([`note_taken`]): a call through such
-    /// a value has callers the index cannot see.  Over-collecting only answers `None` more often.
-    taken: HashSet<u32>,
+    /// a value has callers the index cannot see, with the definition that takes it first.
+    /// Over-collecting only answers `None` more often.
+    taken: HashMap<u32, u32>,
     memo: HashMap<(u32, u16), Option<Vec<u32>>>,
 }
 
 impl<'a> FnParamTargets<'a> {
     pub(super) fn new(data: &'a Data) -> Self {
         let mut calls: HashMap<u32, Vec<(u32, &'a [Value])>> = HashMap::default();
-        let mut taken: HashSet<u32> = HashSet::default();
+        let mut taken: HashMap<u32, u32> = HashMap::default();
         for d_nr in 0..data.definitions() {
             let def = data.def(d_nr);
             if !def.is_loft_defined() {
@@ -119,8 +120,12 @@ impl<'a> FnParamTargets<'a> {
                 continue;
             }
             let function = &self.data.def(d).variables;
-            if self.taken.contains(&d) {
-                return Err(format!("{} is taken as a value", name(d)));
+            if let Some(&taker) = self.taken.get(&d) {
+                return Err(format!(
+                    "{} is taken as a value in {}",
+                    name(d),
+                    name(taker)
+                ));
             }
             // Only a CLOSED set of callers answers: a `pub` function is called from outside the
             // file its frame is settled with (a library settled and cached on its own), and an
@@ -178,19 +183,25 @@ impl<'a> FnParamTargets<'a> {
 /// return, a tuple item, a branch's answer — and a capturing one as `FnRef(d, …)`.  An integer
 /// is left out only in a slot whose type says it is no function: an argument of a parameter
 /// that is not one (every operator's integer operand), a bind to a variable that is not one,
-/// a return from a function that does not answer one — and a branch's answer or a block's last
-/// value in such a slot, since they stand in it.  Anywhere else it counts, so a literal that
+/// a return from a function that does not answer one, or its body's last value — and a branch's
+/// answer or a block's last value in such a slot, since they stand in it.  Anywhere else it counts, so a literal that
 /// happens to equal a definition's number makes that definition opaque, never the other way
 /// round; the slot is carried through a branch so that a constant a program writes there does
 /// not make a program it does not touch refused.  (`FnRefDnr` names a VARIABLE holding a fn-ref, not a definition.)
-fn note_taken(data: &Data, d_nr: u32, code: &Value, returns_fn: bool, taken: &mut HashSet<u32>) {
+fn note_taken(
+    data: &Data,
+    d_nr: u32,
+    code: &Value,
+    returns_fn: bool,
+    taken: &mut HashMap<u32, u32>,
+) {
     fn visit(
         data: &Data,
         d_nr: u32,
         n: &Value,
         fn_slot: Option<bool>,
         returns_fn: bool,
-        taken: &mut HashSet<u32>,
+        taken: &mut HashMap<u32, u32>,
     ) {
         let function = &data.def(d_nr).variables;
         match n {
@@ -201,22 +212,24 @@ fn note_taken(data: &Data, d_nr: u32, code: &Value, returns_fn: bool, taken: &mu
                 if fn_slot != Some(false)
                     && let Ok(d) = u32::try_from(*d)
                 {
-                    taken.insert(d);
+                    taken.entry(d).or_insert(d_nr);
                 }
             }
             Value::FnRef(d, _, _) => {
                 if let Ok(d) = u32::try_from(*d) {
-                    taken.insert(d);
+                    taken.entry(d).or_insert(d_nr);
                 }
                 n.for_each_child(&mut |c| visit(data, d_nr, c, None, returns_fn, taken));
             }
             Value::Call(callee, args) => {
+                // An operand past the declared ones is an operator's own (a field read's type
+                // number), so it is a number and no function.
                 let params = data.def(*callee).attributes();
                 for (i, a) in args.iter().enumerate() {
                     let slot = params
                         .get(i)
-                        .map(|p| matches!(p.typedef.base(), Type::Function(..)));
-                    visit(data, d_nr, a, slot, returns_fn, taken);
+                        .is_some_and(|p| matches!(p.typedef.base(), Type::Function(..)));
+                    visit(data, d_nr, a, Some(slot), returns_fn, taken);
                 }
             }
             Value::Set(v, rhs) => {
@@ -241,5 +254,6 @@ fn note_taken(data: &Data, d_nr: u32, code: &Value, returns_fn: bool, taken: &mu
             _ => n.for_each_child(&mut |c| visit(data, d_nr, c, None, returns_fn, taken)),
         }
     }
-    visit(data, d_nr, code, None, returns_fn, taken);
+    // The body's last value is the function's answer.
+    visit(data, d_nr, code, Some(returns_fn), returns_fn, taken);
 }
