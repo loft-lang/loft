@@ -206,7 +206,11 @@ ones.  Guards: `tests/closure_bind_move.rs` and `L-CapKeep/239b-a-closure-built-
 A capture that outlives the loop, kept on one pass (`probes/p5/kept-capture-of-the-frame.loft`),
 runs right and stays as it was, but the static checker reports three faults in it that no run has:
 the copy replaces that lowering, and the probe is to read clean then.
-Next: (3) a keep whose source or capture is read again, which needs the copy (S8).
+*Increment 3 built: a frame that yields, a struct, a name bound again.*  A stopped generator
+releases what its fn locals hold (P6 S0), so a frame that yields takes the static move too.  A
+struct built in its local (`d = D { n: k }`) moves as a literal does, and a source bound again
+without being read counts as dead.
+Next: (4) a keep whose source or capture is read again, which needs the copy (S8).
 
 **S6 — rebinds and rebuilds (M).**  A whole rebind of a captured local (`(L-CapRebind)`) and a
 rebuild of a closure that displaces its captures decide from P3's per-local ownership fact:
@@ -287,6 +291,17 @@ caller's scope are done with it"), `(G-Hold)` (:229, "the frame is released with
 Cells: `rules/coroutines/G-Hold/*` (6), `G-Arg-Rebind/*` (3), `G-Arg-Share/*`; probes `d3/g1–g6`.
 
 ### Steps
+
+**S0 — the closure a generator reads has an owner that lasts (built 2026-12-24).**  `(G-Call)`
+says a capture lives as long as the handle, and nothing kept it: `f = mk(1); h = f(5); f = mk(9);
+h#next` read a released store.  D3's rule applied to the closure a frame reads, before the scan
+places any release (`src/scopes/called_closures.rs`): the name, where it lasts as long as the
+handle; a waiting local of the handle's block (`__fwait_N`), where the name is bound again; the
+frame (`OpCoroutineAdopt`), where the handle leaves and nothing reads the name after the call.
+Declined, D-cor-6: the name or a capture is read again while the handle leaves — P5 S8's copy.
+With it, a generator stopped early releases the closures its fn locals hold
+(`gen_facts::stopped_fn_locals`), but for one asked about by store identity.  Cells:
+`G-Call/a-closure-a-generator-reads-…`, `G-Hold/a-generator-stopped-before-its-end-releases-the-closure-…`.
 
 **S1 — the probes become cells (XS).**  g1–g6 move into `G-Hold`, `G-Arg-Rebind` and
 `G-Arg-Share` with today's values (`6`; `6 1`; `33`; `1 20 3 40`; `a1 b2`; `8`), both backends,

@@ -335,7 +335,7 @@ impl Scopes<'_> {
                 || (suppress_source(function, v) && !gated_record)
                 || self.moved_join_vars.contains(&v)
                 // `@FR-L-CapKeep` — its record moved to the fn-ref it was built for.
-                || (self.closure_keep.one_name && self.closure_keep.records.contains(&v))
+                || self.closure_keep.record_moved(v)
             {
                 continue;
             }
@@ -1501,7 +1501,12 @@ impl Scopes<'_> {
                     // A frame the closure-keep pass gates decides these releases by store
                     // identity already, in an order its own stand-downs rely on.
                     if !keep {
-                        fnref_releases.push((v, carried.clone()));
+                        let held = carried
+                            .iter()
+                            .copied()
+                            .filter(|&r| !self.closure_keep.record_moved(r))
+                            .collect();
+                        fnref_releases.push((v, held));
                     }
                 }
             }

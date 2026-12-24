@@ -58,6 +58,8 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   a frame live at an exit is not, as a holder's cascade may release it.  A step (`g#next`)
   answers a record or vector the consumer owns; a look (`peek(g)`) answers a view of the
   cursor's store.  `LOFT_RECORDS_NO_GENERATOR_FRAME=1`, `…_NO_ADVANCE_MINT=1`, `…_NO_PEEK_VIEW=1`.
+  Whoever holds the handle points at each closure the frame reads (`@FR-G-Call`), so a step after
+  that closure's end is a finding (`…_NO_FRAME_CLOSURE=1`); `OpCoroutineAdopt` hands it to the frame.
 - **Call, factory** — a call to a function answering a closure that captures some of its
   parameters with an owner slot (@C180): the answer names those arguments' stores, so a call
   through the closure after the owner's release is a read after the end.  The fn-ref's own
@@ -128,16 +130,15 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   `fn_yield_stores`), so a fn value whose record the frame keeps and releases is ended twice
   (`LOFT_NO_YIELD_FN_REFUSE=1` lifts the refusal that prevents it).  A generator that yields
   its fn PARAMETER, or a local copied from it, hands the consumer the closure record its caller
-  built: the generator's summary names those argument positions (`Carries::yields`), its call
-  site records what the arguments named, and each advance answers it, so the consumer's release
-  of it is the second end of a record the caller still releases (`LOFT_RECORDS_NO_PARAM_YIELD=1`,
-  `LOFT_RECORDS_NO_FN_PARAM_COPY=1` turn each part off).  Any other yield still makes
-  the function imprecise (`LOFT_RECORDS_NO_SCALAR_YIELD=1`, `LOFT_RECORDS_NO_FN_YIELD=1`,
-  `LOFT_RECORDS_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
-  handed is held by it (`(G-Hold)`): its free there is the release of that hold, never a
-  wrong end of the caller's store, and the stop leaves it to that cascade.  The stop runs each
-  local's drop routine before its free (`gen_facts::stopped_cascade`), and what it leaves live
-  is a leak at the yield, judged as any exit is (`LOFT_RECORDS_NO_STOP_LEAK=1` skips that).
+  built: the generator's summary names those positions (`Carries::yields`), its call site records
+  what the arguments named, and each advance answers it, so the consumer's release is the second
+  end of a record the caller still releases (`LOFT_RECORDS_NO_PARAM_YIELD=1`, `…_NO_FN_PARAM_COPY=1`
+  turn each off).  Any other yield still makes the function imprecise (`…_NO_SCALAR_YIELD=1`,
+  `…_NO_FN_YIELD=1`, `…_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
+  handed is held by it (`(G-Hold)`): its free there releases that hold, never the caller's store,
+  and the stop leaves it to that cascade.  The stop runs each local's drop routine before its free
+  (`gen_facts::stopped_cascade`), a fn local's closure with it (`stopped_fn_locals`); what it leaves
+  live is a leak at the yield, judged as any exit is (`LOFT_RECORDS_NO_STOP_LEAK=1` skips that).
 
 **Return summary.**  A function's records answer what its result is to a caller: a fresh
 store, a view of parameter *i*, or a join of the two.  The summaries are the least fixpoint

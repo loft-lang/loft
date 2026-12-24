@@ -1154,6 +1154,12 @@ pub(crate) struct ClosureKeep {
 }
 
 impl ClosureKeep {
+    /// Does record local `r` hold nothing after each of its builds, the closure having moved to
+    /// the name it was built for ([`Scopes::closure_keep_moved_build`])?
+    pub(super) fn record_moved(&self, r: u16) -> bool {
+        self.given.contains_key(&r) || (self.one_name && self.records.contains(&r))
+    }
+
     /// Whether a fn-ref OTHER than the record `r`'s build target may hold it (`first = f`), so
     /// that two runs of the build coexist.  A record only ever bound to its own target is
     /// displaced and released by the next build.
@@ -1543,7 +1549,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
 /// Taken only where the whole frame is decided: it has no `&fn(…)` parameter, and each holder is an
 /// uncaptured local set from null, a plain function, a call that is handed no closure (its answer
 /// is a value of its own), a closure built there ([`builds_all_move`]), or another holder.  Beside
-/// those binds a holder is called or returned, nothing else.  Any other mention answers no, which
+/// those binds a holder is called, returned or lent to a function that only calls it, nothing else.  Any other mention answers no, which
 /// leaves the frame to the store tests it has today.  `LOFT_NO_KEEP_MOVE=1` always answers no.
 fn binds_all_move(keep: &ClosureKeep, data: &Data, function: &Function, code: &Value) -> bool {
     if crate::env_once!(std::env::var_os("LOFT_NO_KEEP_MOVE").is_some())
@@ -1564,6 +1570,7 @@ fn binds_all_move(keep: &ClosureKeep, data: &Data, function: &Function, code: &V
     // Every read of a holder as a value, and those that are a bind or a return.
     let (mut reads, mut placed) = (0usize, 0usize);
     let mut sources: Vec<u16> = Vec::new();
+    let mut lent: Option<ConfinementWalk> = None;
     code.walk(&mut |n| {
         if holder(n).is_some() {
             reads += 1;
@@ -1580,6 +1587,15 @@ fn binds_all_move(keep: &ClosureKeep, data: &Data, function: &Function, code: &V
                 }
             },
             Value::Return(v) if holder(v).is_some() => placed += 1,
+            // A callee that does nothing with the closure but call it is lent it.
+            Value::Call(d, args) if args.iter().any(|a| holder(a).is_some()) => {
+                let walk = lent.get_or_insert_with(|| confinement_walk(data, function));
+                placed += args
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, a)| holder(a).is_some() && walk.only_called(data, *d, *i))
+                    .count();
+            }
             _ => {}
         }
     });
@@ -1629,8 +1645,8 @@ fn built_by(op: &Value, database: u32) -> Option<u16> {
 /// captures or reads after the build: the record then owns the literal's store, on the paths that
 /// reach the build and on no other.  A struct built in its local (`d = D { … }`) moves the same
 /// way.  Any other capture (a closure, a local still read) answers no: its store has a second
-/// name, which needs the copy.  And so does a closure that answers a generator, whose frame reads
-/// the captures after `f` moves on.
+/// name, which needs the copy.  A closure that answers a generator moves with what its frame reads:
+/// `called_closures` keeps it until the handle ends, and with that pass off the build answers no.
 fn builds_all_move(
     keep: &ClosureKeep,
     data: &Data,
@@ -1641,7 +1657,7 @@ fn builds_all_move(
         return Some(HashMap::default());
     }
     let answers_generator = |h: &u16| matches!(function.tp(*h).base(), Type::Function(_, ret, ..) if data.type_holds_generator(ret));
-    if keep.holders.iter().any(answers_generator) {
+    if super::called_closures::off() && keep.holders.iter().any(answers_generator) {
         return None;
     }
     let database = data.def_nr("OpDatabase");
@@ -1838,11 +1854,11 @@ fn struct_built_in_place(x: u16, data: &Data, function: &Function, code: &Value)
 /// Is a local read by nothing after any statement `takes` names, the ones that move what it holds
 /// (`f = g`, or the build that captures it)?  `names` is the local, then every view of its store.
 /// Yes where one statement list holds every mention of them and sets the local before it reads
-/// it, so no pass and no jump brings an old value back, and no statement after the move, up to
-/// the end of that list, mentions one, unless a statement on the way binds the local anew: what is
-/// read from there on is the new value.  A move in a loop inside that list may be reached again
-/// without the set, and answers no.  A move inside an expression is one where no other part of
-/// the expression mentions them, whichever is evaluated first.
+/// it, so no pass and no jump brings an old value back, and on no path from the move is one
+/// mentioned before a statement binds the local anew: what is read from there on is the new value
+/// ([`Moved`]).  A move in a loop inside that list may be reached again from the pass before.  A
+/// move inside an expression is one where no other part of the expression mentions them,
+/// whichever is evaluated first.
 pub(super) fn dead_after_each(code: &Value, names: &[u16], takes: &dyn Fn(&Value) -> bool) -> bool {
     fn mentions(n: &Value, names: &[u16]) -> bool {
         let found = var_mentions_in(n);
@@ -1889,50 +1905,87 @@ pub(super) fn dead_after_each(code: &Value, names: &[u16], takes: &dyn Fn(&Value
             _ => false,
         }
     }
-    /// No statement after a move of the local in `ops` mentions it.
-    fn unread(ops: &[Value], names: &[u16], takes: &dyn Fn(&Value) -> bool) -> bool {
-        ops.iter().enumerate().all(|(i, op)| {
-            !op.any_node(&mut |m| takes(m))
-                || (within(op, names, takes) && !read_later(&ops[i + 1..], names))
-        })
+    let mut flow = Moved {
+        names,
+        takes,
+        jumped: false,
+    };
+    home(code, names).is_some_and(|ops| sets_first(ops, names) && flow.list(ops, false).is_some())
+}
+
+/// The walk of [`dead_after_each`]: whether the local's value has moved on, statement by
+/// statement.  Each step answers whether it has after it, and `None` where a moved value is read.
+struct Moved<'a> {
+    names: &'a [u16],
+    takes: &'a dyn Fn(&Value) -> bool,
+    /// Whether a `break` or `continue` was met with the value moved on.
+    jumped: bool,
+}
+
+impl Moved<'_> {
+    fn mentions(&self, n: &Value) -> bool {
+        let found = var_mentions_in(n);
+        self.names.iter().any(|g| found.contains_key(g))
     }
-    /// Does one of `ops` mention the local before a statement binds it anew?  A local with views is
-    /// never bound anew here: a view may still name the old value.
-    fn read_later(ops: &[Value], names: &[u16]) -> bool {
-        match ops.iter().find(|op| mentions(op, names)).map(Value::unspan) {
-            Some(Value::Set(x, v)) if names == [*x] => mentions(v, names),
-            Some(_) => true,
-            None => false,
-        }
+
+    fn list(&mut self, ops: &[Value], moved: bool) -> Option<bool> {
+        ops.iter().try_fold(moved, |m, op| self.step(op, m))
     }
-    fn within(n: &Value, names: &[u16], takes: &dyn Fn(&Value) -> bool) -> bool {
-        if takes(n) {
-            return true;
+
+    fn step(&mut self, n: &Value, moved: bool) -> Option<bool> {
+        if (self.takes)(n) {
+            return (!moved).then_some(true);
         }
         match n.unspan() {
-            Value::Block(b) => unread(&b.operators, names, takes),
-            Value::Insert(ops) => unread(ops, names, takes),
+            Value::Block(b) => self.list(&b.operators, moved),
+            Value::Insert(ops) => self.list(ops, moved),
             Value::If(c, t, other) => {
-                let moves = |part: &Value| part.any_node(&mut |m| takes(m));
-                !moves(c)
-                    && [t, other]
-                        .into_iter()
-                        .all(|arm| !moves(arm) || within(arm, names, takes))
+                if c.any_node(&mut |m| (self.takes)(m)) {
+                    return None;
+                }
+                let moved = self.step(c, moved)?;
+                let one = self.step(t, moved)?;
+                Some(self.step(other, moved)? | one)
             }
-            Value::Loop(_) => false,
-            Value::Set(x, _) | Value::CallRef(x, _) if names.contains(x) => false,
-            other => {
-                let mut parts = Vec::new();
-                other.for_each_child(&mut |c| {
-                    if mentions(c, names) || c.any_node(&mut |m| takes(m)) {
-                        parts.push(c);
-                    }
-                });
-                matches!(parts.as_slice(), [one] if within(one, names, takes))
+            // The second walk starts from what a pass, or a jump out of one, leaves behind.
+            Value::Loop(b) => {
+                let once = self.list(&b.operators, moved)? | moved | self.jumped;
+                Some(self.list(&b.operators, once)? | once | self.jumped)
             }
+            Value::Break(_) | Value::Continue(_) => {
+                self.jumped |= moved;
+                Some(moved)
+            }
+            // The local is bound anew.  One with views is not: a view may still name the old value.
+            Value::Set(x, v) if self.names == [*x] => (!self.mentions(v)
+                && !v.any_node(&mut |m| (self.takes)(m)))
+            .then_some(false)
+            .or_else(|| self.step_plain(n, moved)),
+            _ => self.step_plain(n, moved),
         }
     }
-    home(code, names).is_some_and(|ops| sets_first(ops, names) && unread(ops, names, takes))
+
+    /// A node with no statement list of its own: read whole while the value has moved on, and a
+    /// move inside it is one where a single part mentions the local.
+    fn step_plain(&mut self, n: &Value, moved: bool) -> Option<bool> {
+        let takes = n.any_node(&mut |m| (self.takes)(m));
+        if !takes {
+            return (!moved || !self.mentions(n)).then_some(moved);
+        }
+        if matches!(n.unspan(), Value::Set(x, _) | Value::CallRef(x, _) if self.names.contains(x)) {
+            return None;
+        }
+        let mut parts = Vec::new();
+        n.unspan().for_each_child(&mut |c| {
+            if self.mentions(c) || c.any_node(&mut |m| (self.takes)(m)) {
+                parts.push(c);
+            }
+        });
+        match parts.as_slice() {
+            [one] => self.step(one, moved),
+            _ => None,
+        }
+    }
 }
 
 /// loft#1610, `@FR-L-CapOwn` — the closure record types whose every value is confined to one

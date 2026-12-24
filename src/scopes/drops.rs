@@ -565,7 +565,7 @@ impl Scopes<'_> {
         }
         // The record of the last run moved to its fn-ref (`@FR-L-CapKeep`): this build displaces
         // nothing.
-        if self.closure_keep.one_name && self.closure_keep.records.contains(&v) {
+        if self.closure_keep.record_moved(v) {
             return None;
         }
         // A construction OWNS what it builds, on every iteration.

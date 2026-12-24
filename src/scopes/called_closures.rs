@@ -17,7 +17,7 @@
 //!
 //! A handle that stays local over a name bound once needs neither, and its code is unchanged.
 //! Nor is a call through a name that is read again while its handle leaves: the two then need a
-//! closure each, which is the copy of @PLN239 P5 S8 (D-cor-closure).
+//! closure each, which is the copy of @PLN239 P5 S8 (D-cor-6).
 
 use super::closure_keep::{builds_given, dead_after_each, given_by};
 use crate::data::{Data, Type, Value, v_block, v_set};
@@ -73,9 +73,8 @@ fn addr(n: &Value) -> usize {
 /// Place the owner of every closure a generator frame of this body reads.
 pub(super) fn closures_outlive_their_frames(code: &mut Value, vars: &mut Function, data: &Data) {
     let adopt = data.def_nr("OpCoroutineAdopt");
-    // `LOFT_NO_CLOSURE_OUTLIVES=1` leaves each closure with the name it was called through.
     if adopt == u32::MAX
-        || crate::env_once!(std::env::var_os("LOFT_NO_CLOSURE_OUTLIVES").is_some())
+        || off()
         || !(0..vars.count()).any(|v| matches!(vars.tp(v).base(), Type::Iterator(..)))
             && !code.any_node(&mut |n| generator_call(n, vars, data))
     {
@@ -84,6 +83,11 @@ pub(super) fn closures_outlive_their_frames(code: &mut Value, vars: &mut Functio
     let mut waits: HashSet<u16> = HashSet::default();
     // One edit per round: an edit moves the nodes the next one is found by.
     while edit_one(code, vars, data, adopt, &mut waits) {}
+}
+
+/// `LOFT_NO_CLOSURE_OUTLIVES=1` leaves each closure with the name it was called through.
+pub(super) fn off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_CLOSURE_OUTLIVES").is_some())
 }
 
 /// Is `v` a closure's waiting local (`__fwait_N`)?
