@@ -112,7 +112,7 @@ ledger says so, not at a date".  For the goal above it lacks:
    keeps its `rust` lane until the last of them is ported.
 5. **@PLN246 P4** (the `.rs` names in port comments) before P7: after the cut they point
    into another repository.
-6. **P6, then P7.**  The cut is taken when G1–G8's checks read as stated, at a release tag.
+6. **P6, then P7.**  The cut is taken when G1–G9's checks read as stated, at a release tag.
 
 ## Rulings
 
