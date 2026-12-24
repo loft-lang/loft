@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft

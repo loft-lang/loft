@@ -35,6 +35,7 @@ use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
 use el_ex_literal;
+use el_ex_vector;
 use el_ex_name;
 use el_ex_into;
 use el_ex_builtin::*;
@@ -2059,6 +2060,14 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   x = rx!;
+  // `@FR-Slice-Value`, `@FR-I-Map`, `@FR-I-Filter` (@C212) — a vector slice is a vector here:
+  // `v[1..3].map(f)` answers the vector `map(v[1..3], f)` answers, not a cursor's generator.
+  if (name == "map" || name == "filter") && el_types::base(x.tp) is TyIterator {
+    sv = el_ex_vector::slice_block_value(e, vars, x);
+    if sv != null {
+      x = sv!;
+    }
+  }
   orig_opt = x.tp is TyOptional || is_nullable_wrapper(e, x.tp);
   list: vector<ir::Node> = [x.code];
   types: vector<ir::TypeT> = [x.tp];
