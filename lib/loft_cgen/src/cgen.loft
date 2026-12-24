@@ -401,7 +401,7 @@ fn empty_function(b: ir::Bundle, d: ir::Definition, decls: &text, bodies: &text)
 pub fn on_call_cycle(x: Cx, d: integer) -> boolean {
   known = x.cycles[d] ?? 0;
   if known == 0 {
-    known = if opt_frame_calls::reaches_itself(x.b, d) { 2 } else { 1 };
+    known = if opt_frame_calls::reaches_itself(x.b, x.placed, d) { 2 } else { 1 };
     x.cycles[d] = known;
   }
   known == 2

@@ -362,6 +362,9 @@ pub(crate) struct Cx<'a> {
     hot_candidates: std::cell::RefCell<std::collections::BTreeSet<u32>>,
     /// `@FR-R-Inline`'s cycle clause: per function, whether its calls reach it again.
     on_cycle: std::cell::RefCell<std::collections::HashMap<u32, bool>>,
+    /// The cycle clause's edges for a function placed from its header, which has no body to
+    /// walk: the calls its header carries (`headers::placed_calls`), resolved once.
+    placed_calls: std::cell::OnceCell<std::collections::HashMap<u32, Vec<u32>>>,
     /// `@FR-R-RangedCall`'s gain test per callee (`opt::ranged_call::variant_gains`), memoised.
     pub(crate) rg_gains: std::cell::RefCell<std::collections::HashMap<u32, bool>>,
     /// The functions called in the body of a loop that calls an `__inv` twin: the twin is
@@ -591,6 +594,7 @@ impl<'a> Cx<'a> {
             ap_windows: std::cell::RefCell::new(std::collections::HashMap::new()),
             hot_candidates: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             on_cycle: std::cell::RefCell::new(std::collections::HashMap::new()),
+            placed_calls: std::cell::OnceCell::new(),
             rg_gains: std::cell::RefCell::new(std::collections::HashMap::new()),
             loop_callees: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             parse_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
@@ -6598,9 +6602,17 @@ fn on_call_cycle(cx: &Cx, d: u32) -> bool {
     memo.get(&d).copied().unwrap_or(false)
 }
 
-/// Every function `d`'s body calls by name.  A missed call could hide a cycle and leave a
-/// recursive body forced inline, so the walk visits every node.
+/// Every function `d`'s body calls by name, or for one placed from its header the calls its
+/// header carries (@PLN249 B18).  A missed call could hide a cycle and leave a recursive body
+/// forced inline, so the walk visits every node.
 fn direct_callees(cx: &Cx, d: u32) -> Vec<u32> {
+    if let Some(calls) = cx
+        .placed_calls
+        .get_or_init(|| crate::headers::placed_calls(cx.data))
+        .get(&d)
+    {
+        return calls.clone();
+    }
     let mut out = Vec::new();
     if d < cx.data.definitions() {
         cx.data.def(d).code.walk(&mut |v| {

@@ -826,9 +826,9 @@ fn a_placed_callee_growing_a_field_that_cannot_hold_the_element_is_no_hazard() {
 /// `@PLN253` — a file of a `use` cycle built ALONE, its peer placed from its header
 /// (`LOFT_PLACE_OVER_PARSED`), compiles to the unit the whole build cut for it.  `p::start`
 /// calls `q::twice`, which calls `p::start` again: a cycle of calls through the placed file.
-/// The work-buffer pass and the C linkage find a cycle through the call graph
-/// (`Data::calls_of`), and a placed function has no body to read, so its header carries its
-/// calls (`@calls`); without them `p`'s `start` took a work parameter it does not take in the
+/// The work-buffer pass and the C linkage find a cycle through the call graph, and a placed
+/// function has no body to read, so its header carries its calls (`@calls`, read by
+/// `headers::placed_calls`); without them `p`'s `start` took a work parameter it does not take in the
 /// whole build, and both files' recursive bodies were forced inline.  Built alone, `p` also
 /// meets `q`'s header naming `p`'s own functions before `p` declares them: each is a stub its
 /// declaration adopts.  Answers by hand: `start(5)` = `twice(4)` = `sum_sq(4) * 2 + start(3)`

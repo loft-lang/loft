@@ -122,7 +122,7 @@ names agree with every other unit's.
   `LOFT_TRACE_CALL_CYCLES=1` names each cycle of calls whose functions sit in more than one
   file: the files a build per file must build together, where a cycle of `use` between files
   is wider.  A placed function's header carries the functions its body calls (`@calls`,
-  `Data::calls_of`), so a cycle of calls through a placed file is the cycle the whole build
+  `headers::placed_calls`), so a cycle of calls through a placed file is the cycle the whole build
   finds; only the members of one cycle of `use` can close one, so the `@api` stamp leaves
   the calls out.
 - **A file of a `use` cycle built alone** (@PLN253, not yet the driver's job):
