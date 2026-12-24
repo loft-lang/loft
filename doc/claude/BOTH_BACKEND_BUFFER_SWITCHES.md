@@ -240,6 +240,10 @@ bisect step for a wrong answer, a wrong order of output or a store left unfreed 
 over a generator call or over `map`/`filter` of a cursor, a cursor over a vector included
 (the rule's vector clause runs in the parser, before the walks are decided);
 **`LOFT_TRACE_GEN_INLINE=1`** names each site inlined or kept, and why.
+**`LOFT_NO_GEN_CAPTURE=1`** switches off the rule's capture clause alone: a callback that
+captures a value (`v.map(|x| { x * 2 + k })`) is then called through its function value, as
+one that captures a reference always is.  The step after `LOFT_NO_GEN_INLINE` clears a
+symptom, when the chain's callback captures.
 
 **`LOFT_NO_CURSOR_PLAIN=1`** (`@FR-R-CursorPlain`) has every cursor over a vector or a text
 note its position and its removal at each item, whatever the type of its receiver keeps.  The

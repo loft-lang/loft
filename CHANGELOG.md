@@ -34,7 +34,9 @@ a `for` loop.  In a `for` directly over a `map` or `filter` call, `x#index`, `x#
 `x#remove` are refused; `x#count` numbers the items, or bind the result first
 (`w = map(v, f); for x in w { … }`).  And such a loop follows an append to the collection it
 walks.  A result that is stored, passed to a function or walked with `rev` is built whole, as
-before.
+before.  A callback that captures a number or a text (`v.map(|x| { x * 2 + k })`) costs what
+one that captures nothing costs; one that captures a record, a vector or a variable it
+changes is still called as a function value, which is several times slower per item.
 
 **`map` and `filter` over a generator answer a cursor.**  `map(g, f)` and `filter(g, p)` with
 `g` a generator or any other cursor (`v as iterator<T>`) used to walk it to the end and answer

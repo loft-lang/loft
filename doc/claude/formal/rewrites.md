@@ -7599,6 +7599,16 @@ fused and kept.
                  a parallel or raw statement.  Its `return` is the end of the walk.
                  A FUNCTION parameter whose argument is a function by number, and which the
                  callee only calls, is called directly; any other is bound as a value.
+                 CAPTURE.  So is one whose argument is a closure made in place (`|x| { x *
+                 2 + k }`) that captured VALUES alone — numbers and texts, each a copy
+                 in its record: the closure is bound where `G` was made, as any function
+                 value is, so its record lives as every closure's does, and each call
+                 through the parameter calls its function by number with that record.
+                 Such a call reaches no vector the loop walks and no record it reads.  A
+                 record, a vector, or a variable the callback changes is captured as a
+                 reference; what a write through one reaches is no fact of the call, so
+                 that closure stays a function value, whose every call counts as
+                 writing.  Switch `LOFT_NO_GEN_CAPTURE=1` for this clause alone.
                  A CURSOR parameter the callee walks in one loop outside every other loop,
                  and names nowhere else but its release, whose argument is itself an
                  admitted generator call, is inlined the same way: a chain becomes one
@@ -7677,7 +7687,7 @@ fused and kept.
                  generator held is skipped by them: an admitted callee holds no store.
                  Anything else keeps the generator.
                  Switch `LOFT_NO_GEN_INLINE=1`; `LOFT_TRACE_GEN_INLINE=1` names each site
-                 inlined or kept, and why.
+                 inlined or kept, and why, and each callback called with its record.
 ```
 
 **In words.**  A step of a generator is a call through the generator table: its frame is

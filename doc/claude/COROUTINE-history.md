@@ -556,3 +556,36 @@ The same rows found two defects of the last release that do not involve a branch
 `x = f(x)` in a loop followed by `return x;` frees a store twice (loft#2990), and a local
 bound twice from calls and answered through a branch beside a parameter leaks (loft#2991).
 
+## A callback that captures (2026-12-24)
+
+A chain whose callback captured anything was taken only by the pass after the scope pass:
+the vector clause refused a function argument that is a value, so the source stayed a cursor
+stepped through the generator table and each item was a call through the function value.
+Measured on `--ship`, one core, best of five, 2 000 000 integers walked 40 times (building
+the vector alone: 9 ms):
+
+| chain | last release | before the clause | with it |
+|---|---|---|---|
+| `for y in v.map(\|x\| { x * 2 })` | 143 ms | 144 ms | 144 ms |
+| `for y in v.map(\|x\| { x * 2 + k })` | 198 ms | 907 ms | 161 ms |
+| `w = v.map(\|x\| { x * 2 + k })`, then walked | 283 ms | 1088 ms | 166 ms |
+| `for y in v.filter(\|x\| { x % 3 == k })` | 186 ms | 873 ms | 155 ms |
+
+Two designs were tried before the one kept.  Filling the closure's record in a block of its
+own, without the function value, answered null for a chain inside a loop: the scope pass
+releases a record a plain block mints at that block's end.  Binding the closure to a local
+typed as the generator's parameter freed the record twice: that type names no owner, so the
+local was taken to own the record the frame already releases.  The local is typed as the
+closure's block is — a function that depends on the record — and the scope pass then treats
+it as it treats `f = |x| { x + k }`.
+
+The clause stops at values because the analysis that says what a callee writes through a
+parameter leaves out every parameter the compiler made, the closure record among them: asked
+of a callback that writes a captured record, it answers "writes nothing".
+
+The same reading found that the pass took a function's body out while it judged that
+function's sites, so a turn that reached its own function through a helper was judged
+against an empty body, and a loop that wrote its item there was given the item in place: a
+`filter` over `v` whose loop called `bump(x, v)`, which called back into the function and
+wrote `x`, changed `v`.  The body now stays in place and a generator is never inlined into
+itself.

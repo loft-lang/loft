@@ -31,6 +31,7 @@ use el_drop;
 use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
+use ir_cursor_plain;
 use el_refhome;
 use el_closure_flow;
 use ir;
@@ -269,6 +270,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   // walks are decided, so the generator's walk is judged with the body of the loop it now
   // stands in.
   _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count);
+  _ = ir_cursor_plain::rewrite_program(e.b, e.base_def_count);
   el_walk_position::register_moved_vector_walks(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);

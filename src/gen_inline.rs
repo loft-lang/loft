@@ -16,8 +16,10 @@
 //! so a chain becomes one loop.  Any other cursor argument stays a cursor, and then the
 //! consuming body may not leave the loop early: the callee's own release would be skipped.
 //!
-//! A function parameter whose argument is a function by number is called directly.  The
-//! arguments are evaluated where the generator was made, in their order.
+//! A function parameter whose argument is a function by number is called directly, and so is
+//! one whose argument is a closure made in place that captured values alone (the CAPTURE
+//! clause): it is bound where the generator was made and every call hands its record to its
+//! function.  The arguments are evaluated where the generator was made, in their order.
 //!
 //! Before the scope pass (the VECTOR clause) a vector parameter given as a place of the caller
 //! is read there, so the generator's walk is the caller's.  Its item may then be a record or a
@@ -28,8 +30,8 @@
 //! no write of the walked vector (`Apart`), so a chain collected into a vector reads each
 //! element in place.  A text that is no element read in place is bound at the `yield`.
 //!
-//! `LOFT_NO_GEN_INLINE=1` keeps every generator; `LOFT_TRACE_GEN_INLINE=1` names each site
-//! inlined or declined, and why.
+//! `LOFT_NO_GEN_INLINE=1` keeps every generator; `LOFT_NO_GEN_CAPTURE=1` keeps every closure
+//! a function value; `LOFT_TRACE_GEN_INLINE=1` names each site inlined or declined, and why.
 
 use crate::data::{Block, Data, DefType, Type, Value};
 use crate::variables::Function;
@@ -41,6 +43,11 @@ fn off() -> bool {
 
 fn trace() -> bool {
     crate::env_once!(std::env::var("LOFT_TRACE_GEN_INLINE").is_ok_and(|v| v != "0"))
+}
+
+/// `LOFT_NO_GEN_CAPTURE=1` keeps every closure a function value (the CAPTURE clause off).
+fn capture_off() -> bool {
+    crate::env_once!(std::env::var("LOFT_NO_GEN_CAPTURE").is_ok_and(|v| v != "0"))
 }
 
 /// The deepest chain of generators one site may inline.
@@ -60,9 +67,15 @@ struct Pass<'a> {
     fname: &'a str,
     /// The pass before the walk decision and the scope pass (the VECTOR clause).
     early: bool,
+    /// The function whose sites are rewritten.
+    current: u32,
     /// The parameter that is the function's hidden VECTOR result buffer, where it has one.
     result_buffer: Option<u16>,
 }
+
+/// A function parameter called directly: the function, and the variable that holds the
+/// closure record it is handed (none for a function that captures nothing).
+type Direct = (u32, Option<u16>);
 
 /// A value that needs no release and is copied by its bytes; a nullable one has the same
 /// shape (`@FR-N-Shape`).
@@ -230,6 +243,11 @@ enum Param {
     /// A vector a call answers: bound to a fresh local of the caller where the generator was
     /// made, as `t = f(..)` binds it, and read there.  The type is that local's.
     Held(Type),
+    /// A closure made in place that captured values alone (the CAPTURE clause): bound where
+    /// the generator was made, as any function value is, so its record lives as the scope
+    /// pass has every closure's live; every call through the parameter calls the function
+    /// by number with that record, the variable the closure's block fills.
+    Captured(u32, u16),
 }
 
 /// The type of a local bound to the vector the call `f(args)` answers, as in `t = f(..)`: a
@@ -275,12 +293,23 @@ fn field_root(data: &Data, v: &Value) -> Option<u16> {
     }
 }
 
+/// The closures' functions the plan calls by number, in any generator of its chain.
+fn captured(pl: &Plan, out: &mut Vec<u32>) {
+    for p in &pl.params {
+        match p {
+            Param::Captured(d, _) => out.push(*d),
+            Param::Inline(inner) => captured(inner, out),
+            _ => {}
+        }
+    }
+}
+
 /// Does the plan read a vector in place, in any generator of its chain?
 fn in_place(pl: &Plan) -> bool {
     pl.params.iter().any(|p| match p {
         Param::InPlace(_) | Param::Place(..) | Param::Held(_) => true,
         Param::Inline(inner) => in_place(inner),
-        Param::Bound | Param::Direct(_) => false,
+        Param::Bound | Param::Direct(_) | Param::Captured(..) => false,
     })
 }
 
@@ -304,7 +333,7 @@ struct Recv<'a> {
     vars: &'a Function,
     x: u16,
     body: &'a [Value],
-    directs: &'a HashMap<u16, u32>,
+    directs: &'a HashMap<u16, Direct>,
     outer: Option<&'a Recv<'a>>,
 }
 
@@ -494,26 +523,31 @@ fn reads_only(data: &Data, node: &Value, x: u16, under: bool, names: &[u16]) -> 
 /// function value hands over the text buffers the widest function of its signature could
 /// want, and the call trims them to what its target declares (`fnref_text_buffer_vars`); a
 /// call by number hands over what `d` declares: its visible parameters, then its buffers.
-fn direct_call(data: &Data, d: u32, mut args: Vec<Value>) -> Value {
-    let def = data.def(d);
-    args.truncate(def.fnref_visible_params() + def.text_work_buffers());
-    Value::Call(d, args)
+/// `clos` is the record a function that captured takes, placed where it declares it.
+fn direct_call(data: &Data, d: u32, args: Vec<Value>, mut clos: Option<Value>) -> Value {
+    let mut given = args.into_iter();
+    let mut out = Vec::new();
+    for a in &data.def(d).attributes {
+        if a.label() == "__closure" {
+            out.extend(clos.take());
+        } else if (!a.hidden || text_buffer(a))
+            && let Some(g) = given.next()
+        {
+            out.push(g);
+        }
+    }
+    Value::Call(d, out)
 }
 
-/// Every call through a parameter of `direct` under `v`, made to its function by number.
-fn call_directly(data: &Data, v: &mut Value, direct: &HashMap<u16, u32>) {
-    let v = v.unspan_mut();
-    if let Value::CallRef(x, a) = v
-        && let Some(d) = direct.get(x)
-    {
-        *v = direct_call(data, *d, std::mem::take(a));
-    }
-    v.for_each_child_mut(&mut |c| call_directly(data, c, direct));
+/// A hidden parameter that is a text buffer the function writes its text into.
+fn text_buffer(a: &crate::data::Attribute) -> bool {
+    a.hidden && matches!(a.typedef.base(), Type::RefVar(t) if matches!(t.base(), Type::Text(_)))
 }
 
 /// The receiver's code as it runs once every generator of the chain is inlined: a function
 /// parameter called directly is that call, and a receiving generator's own `yield` is the
-/// value it computes — nothing at all when it hands on the item it was given.
+/// value it computes — nothing at all when it hands on the item it was given.  The record a
+/// captured function is handed stands as the parameter that held the function.
 fn received(data: &Data, recv: &Recv) -> Value {
     fn go(data: &Data, recv: &Recv, v: &mut Value) {
         let mut v = v.unspan_mut();
@@ -528,9 +562,10 @@ fn received(data: &Data, recv: &Recv) -> Value {
             v = v.unspan_mut();
         }
         if let Value::CallRef(p, a) = v
-            && let Some(d) = recv.directs.get(p)
+            && let Some((d, clos)) = recv.directs.get(p)
         {
-            *v = direct_call(data, *d, std::mem::take(a));
+            let record = clos.map(|_| Value::Var(*p));
+            *v = direct_call(data, *d, std::mem::take(a), record);
         }
         v.for_each_child_mut(&mut |c| go(data, recv, c));
     }
@@ -897,22 +932,87 @@ fn body_shape(
 /// The function parameters called directly, known before any cursor parameter is judged:
 /// what the generator does with an item it is handed is read through them.
 fn direct_params(
+    pass: &Pass,
     callee: &Function,
     params: &[u16],
     args: &[Value],
     body: &Value,
-) -> HashMap<u16, u32> {
+) -> HashMap<u16, Direct> {
     let mut directs = HashMap::new();
     for (&p, a) in params.iter().zip(args) {
-        if matches!(callee.tp(p).base(), Type::Function(..))
-            && let Value::Int(d) = a.unspan()
-            && count(body, &mut |v| matches!(v, Value::CallRef(x, _) if *x == p))
-                == mentions(body, p)
+        if !matches!(callee.tp(p).base(), Type::Function(..))
+            || count(body, &mut |v| matches!(v, Value::CallRef(x, _) if *x == p))
+                != mentions(body, p)
         {
-            directs.insert(p, *d as u32);
+            continue;
+        }
+        if let Value::Int(d) = a.unspan() {
+            directs.insert(p, (*d as u32, None));
+        } else if let Some((d, clos)) = closure_made(a)
+            && calls_with_record(pass, d)
+        {
+            directs.insert(p, (d, Some(clos)));
         }
     }
     directs
+}
+
+/// The closure the argument `arg` makes in place: the block the parser writes for a lambda
+/// that captures — the statements that fill its record, then the function with that record.
+/// Answers the function and the variable of its record.
+fn closure_made(arg: &Value) -> Option<(u32, u16)> {
+    let Value::Block(bl) = arg.unspan() else {
+        return None;
+    };
+    if bl.name != "fn_ref_with_closure" {
+        return None;
+    }
+    let last = bl
+        .operators
+        .iter()
+        .rfind(|o| !matches!(o, Value::Line(_)))?;
+    match last.unspan() {
+        Value::FnRef(d, clos, _) => Some((*d as u32, *clos)),
+        _ => None,
+    }
+}
+
+/// The CAPTURE clause's question of a closure's function `d`: can every call through the
+/// parameter be a call of `d` with the record?  It takes that record as its one made
+/// parameter beside its text buffers, and the record holds VALUES alone — numbers and texts,
+/// each a copy the function reads.  Such a call can reach no vector the loop walks and no
+/// record it reads.  A record, a vector or a variable the callback changes is captured as a
+/// reference: what a write through one reaches is no fact of the call, and the fallback keeps
+/// the function value, whose every call the turn's questions take to write.
+fn calls_with_record(pass: &Pass, d: u32) -> bool {
+    let data = pass.data;
+    let def = data.def(d);
+    if capture_off()
+        || d == pass.current
+        || def.def_type != DefType::Function
+        || *def.code() == Value::Null
+    {
+        return false;
+    }
+    let mut record = None;
+    for a in &def.attributes {
+        if a.label() == "__closure" {
+            let Type::Reference(r, _) = a.typedef.base() else {
+                return false;
+            };
+            if record.replace(*r).is_some() {
+                return false;
+            }
+        } else if a.hidden && !text_buffer(a) {
+            return false;
+        }
+    }
+    record.is_some_and(|r| {
+        data.def(r)
+            .attributes
+            .iter()
+            .all(|a| scalar(&a.typedef) || matches!(a.typedef.base(), Type::Text(_)))
+    })
 }
 
 /// A generator as its plan knows it once every parameter is judged.
@@ -968,7 +1068,7 @@ fn walked_vectors(kinds: &[Param], out: &mut Vec<u16>) -> bool {
         }
         Param::Inline(inner) => walked_vectors(&inner.params, out),
         Param::Held(_) => false,
-        Param::Bound | Param::Direct(_) => true,
+        Param::Bound | Param::Direct(_) | Param::Captured(..) => true,
     })
 }
 
@@ -984,6 +1084,10 @@ fn plan(
     let def = pass.data.def(f);
     if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
         return Err("the generator is no loft function");
+    }
+    // Its own statements are being rewritten: a copy of them would hold this very site.
+    if f == pass.current {
+        return Err("the generator walks itself");
     }
     if pass.early && def.variables.done {
         return Err("the generator's walks are decided already");
@@ -1010,7 +1114,7 @@ fn plan(
         return Err("the call does not give every parameter");
     }
     let (early, yielded) = body_shape(pass, callee, &params, &body)?;
-    let directs = direct_params(callee, &params, args, &body);
+    let directs = direct_params(pass, callee, &params, args, &body);
     stack.push(f);
     let mut out = Vec::new();
     for (&p, a) in params.iter().zip(args) {
@@ -1067,7 +1171,7 @@ struct Shape<'a> {
     leaves_early: bool,
     /// The generator's own variables and directly called parameters, and who takes its items.
     vars: &'a Function,
-    directs: &'a HashMap<u16, u32>,
+    directs: &'a HashMap<u16, Direct>,
     recv: &'a Recv<'a>,
 }
 
@@ -1128,11 +1232,17 @@ fn param_kind(
             shape.body,
             &mut |v| matches!(v, Value::CallRef(x, _) if *x == p),
         );
+        let only_called = calls == mentions(shape.body, p);
         return match arg.unspan() {
-            Value::Int(d) if calls == mentions(shape.body, p) => Ok(Param::Direct(*d as u32)),
+            Value::Int(d) if only_called => Ok(Param::Direct(*d as u32)),
             Value::Int(_) => Err("a function parameter is used as a value"),
-            _ if pass.early => Err("a function argument is a value"),
-            _ => Ok(Param::Bound),
+            _ => match closure_made(arg) {
+                Some((d, clos)) if only_called && calls_with_record(pass, d) => {
+                    Ok(Param::Captured(d, clos))
+                }
+                _ if pass.early => Err("a function argument is a value"),
+                _ => Ok(Param::Bound),
+            },
         };
     }
     if !matches!(tp, Type::Iterator(..)) {
@@ -1168,10 +1278,29 @@ fn param_kind(
     }
 }
 
+/// What a generator's variables are in the caller: the caller's variable for each that has
+/// one, and the parameters that are called directly.
+struct Renames {
+    map: HashMap<u16, u16>,
+    direct: HashMap<u16, Direct>,
+}
+
 /// Rename the callee's variables in `v` to the caller's fresh ones, give its blocks the
-/// caller's scope and drop its line marks.
-fn renamed(v: &mut Value, map: &HashMap<u16, u16>, scope: u16, note: u32) {
+/// caller's scope, drop its line marks and make every call through a directly called
+/// parameter that call.  One walk: the record such a call is handed is the caller's own
+/// variable, which is no name of the generator's to rename.
+fn renamed(data: &Data, v: &mut Value, m: &Renames, scope: u16, note: u32) {
     let v = v.unspan_mut();
+    if let Value::CallRef(x, a) = v
+        && let Some((d, clos)) = m.direct.get(x)
+    {
+        let mut args = std::mem::take(a);
+        for c in &mut args {
+            renamed(data, c, m, scope, note);
+        }
+        *v = direct_call(data, *d, args, clos.map(Value::Var));
+        return;
+    }
     match v {
         Value::Var(x)
         | Value::Set(x, _)
@@ -1181,7 +1310,7 @@ fn renamed(v: &mut Value, map: &HashMap<u16, u16>, scope: u16, note: u32) {
         | Value::CallRef(x, _)
         | Value::Iter(x, _, _, _)
         | Value::FnRef(_, x, _) => {
-            if let Some(t) = map.get(x) {
+            if let Some(t) = m.map.get(x) {
                 *x = *t;
             }
         }
@@ -1192,11 +1321,11 @@ fn renamed(v: &mut Value, map: &HashMap<u16, u16>, scope: u16, note: u32) {
                 !matches!(o, Value::Line(_))
                     && !matches!(o.unspan(), Value::Call(op, _) if *op == note)
             });
-            b.result = redep(&b.result, map);
+            b.result = redep(&b.result, &m.map);
         }
         _ => {}
     }
-    v.for_each_child_mut(&mut |c| renamed(c, map, scope, note));
+    v.for_each_child_mut(&mut |c| renamed(data, c, m, scope, note));
 }
 
 /// Put the field read `read` where the generator's statements name its record `root`: the one
@@ -1279,14 +1408,20 @@ fn import_vars(
     pl: &Plan,
     item: Option<(u16, u16)>,
     named: Option<&[Value]>,
-) -> (HashMap<u16, u16>, HashMap<u16, u32>) {
+) -> Renames {
     let callee = &pass.data.def(pl.f).variables;
     let params = callee.arguments();
     let mut map = HashMap::new();
     let mut direct = HashMap::new();
     for (i, &p) in params.iter().enumerate() {
-        if let Param::Direct(d) = pl.params[i] {
-            direct.insert(p, d);
+        match &pl.params[i] {
+            Param::Direct(d) => {
+                direct.insert(p, (*d, None));
+            }
+            Param::Captured(d, clos) => {
+                direct.insert(p, (*d, Some(*clos)));
+            }
+            _ => {}
         }
     }
     for (i, &p) in params.iter().enumerate() {
@@ -1303,7 +1438,8 @@ fn import_vars(
     }
     let mut made = Vec::new();
     for v in 0..callee.count() {
-        if direct.contains_key(&v) || map.contains_key(&v) {
+        // A function by number has no variable; a closure keeps the one it is bound to.
+        if matches!(direct.get(&v), Some((_, None))) || map.contains_key(&v) {
             continue;
         }
         // A variable the statements do not name (the yield's copy, under the view clause)
@@ -1329,10 +1465,14 @@ fn import_vars(
         let tp = redep(vars.tp(to), &map);
         vars.set_type(to, tp);
     }
-    // A vector a call answers: its local is typed as `t = f(..)` types `t`.
+    // A vector a call answers: its local is typed as `t = f(..)` types `t`.  A closure's is
+    // typed as its block is: a function that depends on the record the block fills, which
+    // the frame owns — the local is a second name of it and releases nothing.
     for (i, &p) in params.iter().enumerate() {
-        if let Param::Held(tp) = &pl.params[i] {
-            vars.set_type(map[&p], tp.clone());
+        match (&pl.params[i], pl.args[i].unspan()) {
+            (Param::Held(tp), _) => vars.set_type(map[&p], tp.clone()),
+            (Param::Captured(..), Value::Block(bl)) => vars.set_type(map[&p], bl.result.clone()),
+            _ => {}
         }
     }
     // The element variable takes the type the generator's own has: a view of the vector the
@@ -1341,7 +1481,7 @@ fn import_vars(
         let tp = redep(callee.tp(v), &map);
         vars.set_type(x, tp);
     }
-    (map, direct)
+    Renames { map, direct }
 }
 
 /// The VIEW clause's statements: the `yield` hands over its variable as it is — the copy
@@ -1394,7 +1534,7 @@ fn expand(
     if let Some(v) = pl.item {
         yield_in_place(pass.data, &mut stmts, v);
     }
-    let (map, direct) = import_vars(
+    let m = import_vars(
         pass,
         vars,
         scope,
@@ -1408,8 +1548,7 @@ fn expand(
         u32::MAX
     };
     for s in &mut stmts {
-        call_directly(pass.data, s, &direct);
-        renamed(s, &map, scope, note);
+        renamed(pass.data, s, &m, scope, note);
     }
     for p in &pl.params {
         if let Param::Place(root, read) = p {
@@ -1464,11 +1603,11 @@ fn expand(
     for (i, &p) in params.iter().enumerate() {
         match &pl.params[i] {
             Param::Direct(_) | Param::InPlace(_) | Param::Place(..) => {}
-            Param::Bound | Param::Held(_) => {
-                prologue.push(Value::Set(map[&p], Box::new(pl.args[i].clone())));
+            Param::Bound | Param::Held(_) | Param::Captured(..) => {
+                prologue.push(Value::Set(m.map[&p], Box::new(pl.args[i].clone())));
             }
             Param::Inline(inner) => {
-                let g = map[&p];
+                let g = m.map[&p];
                 strip_frees(&pass.ops, &mut stmts, g);
                 let done = inline_walk(pass, vars, scope, inner, g, &mut stmts, prologue);
                 debug_assert!(done, "plan found the walk over the cursor parameter");
@@ -1633,6 +1772,15 @@ fn rewrite_list(
                             pass.fname,
                             pass.data.def(callee).name
                         );
+                        let mut with_record = Vec::new();
+                        captured(&pl, &mut with_record);
+                        for d in with_record {
+                            eprintln!(
+                                "gen-inline: {} {} called with its record",
+                                pass.fname,
+                                pass.data.def(d).name
+                            );
+                        }
                     }
                     done += 1;
                     at += added;
@@ -1724,7 +1872,9 @@ fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
             let v = def.variables.var(a.var_name());
             (v != u16::MAX && matches!(a.typedef.base(), Type::Vector(..))).then_some(v)
         });
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        // The body stays where it is while its sites are judged: what a turn can write is
+        // asked of every function it reaches, this one too (a helper that calls back).
+        let mut code = def.code().clone();
         let mut vars = data.definitions[d as usize].variables.clone();
         // Per variable: how often the code names it, and how many of those are its release.
         let mut root_counts: HashMap<u16, (usize, usize)> = HashMap::new();
@@ -1752,11 +1902,12 @@ fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
             ops,
             fname: &fname,
             early,
+            current: d,
             result_buffer,
         };
         let n = rewrite_in(&pass, &mut vars, &root_counts, &mut code);
-        data.definitions[d as usize].code = code;
         if n > 0 {
+            data.definitions[d as usize].code = code;
             data.set_body(d, vars);
             if !early {
                 data.definitions[d as usize].variables.reset_intervals();
