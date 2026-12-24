@@ -35,7 +35,9 @@ design; [plans/README.md § The composition axes](../README.md)):
 ## The steps
 
 Each step: **change**, **safe because**, **red when**.  Sizes are effort letters.  A step
-lands with its loft-in-loft twin (S9 names them) or not at all.
+lands with its loft-in-loft twin (S9 names them) or not at all, and the twin comes FIRST
+(owner, 2026-12-24): each step is written in `selfhost/` and `lib/loft_*` and checked on its
+cells with `selfhost/bench/lil_check.py`, then the Rust follows in the same work.
 
 ### S0 — the probe matrix, no code (XS)
 
@@ -169,14 +171,16 @@ reports a changed unit for a program this plan does not touch.
 
 ### S9 — the loft-in-loft twins (M)
 
-**Change.**  Every step above, twice more: `lib/loft_ir` gains `PtFnRec` beside `PtChildRec`
+**Change.**  Not a step after the others but the first half of each: every step above is
+written here first and in Rust second, so this list is where S1–S8 and S11–S14 begin. `lib/loft_ir` gains `PtFnRec` beside `PtChildRec`
 (`ir.loft:485`; `ptypes.loft:54`, `128`, `296` with a `P_FNREC` beside `P_CHILD = 16` at
 17; `eq.loft:51`, `263`; `show.loft:60`, `186`, `492`; `types.loft:119`, `309`, `530`);
 `lib/loft_cgen` the descriptor row (`cgen_parse.loft:317`) and the ops (`cgen_ref.loft:1383`);
 `lib/loft_vm` the child-record ops' table lookup; the front end's twins of S1, S4 and S7 at
 `selfhost/src/el_ex_literal.loft:2050` and `el_ex_object.loft:1012`
 (`CAPTURING_IN_COLLECTION`, `fn_ref_source_captures`).
-**Safe because** each twin lands with its Rust step and is compared on the same cells.
+**Safe because** each twin lands with its Rust step, written first, and both are compared on
+the same cells.
 **Red when** `python3 selfhost/bench/lil_check.py <cell>` does not read `agree` and `pass`
 for both halves on every cell of S0, or `selfhost/bench/loft_in_loft.fails.tsv` grows.
 
