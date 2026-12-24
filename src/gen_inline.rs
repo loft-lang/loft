@@ -859,7 +859,9 @@ pub fn rewrite_program_early(data: &mut Data) -> usize {
 }
 
 fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
-    if off() {
+    // A run that counts the functions it enters (`loft test`'s coverage) keeps a generator a
+    // generator: an inlined one would never be entered.
+    if off() || data.observes_entries {
         return 0;
     }
     let next = data.def_nr("OpCoroutineNext");
