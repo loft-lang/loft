@@ -121,9 +121,8 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   name its witness's store when a guard or a bind (`v = f(…, w)`, `v = {…; w}`) says it may.
   The records run that release at each yield over a copy of the state, so a store it ends twice
   is a finding at the yield (`LOFT_NO_STOP_ENDED_LOCALS=1` brings one back), and the heap
-  graphs, which follow no such stop, do not veto it.  A yield of a number, a boolean or a character hands the
-  consumer a copy and leaves the frame's stores as they were, so it keeps the function
-  precise.  A yield of a fn value hands the consumer the closure record it names and forgets
+  graphs, which follow no such stop, do not veto it.  A yield of a number, a boolean or a
+  character hands the consumer a copy, so it keeps the function precise.  A yield of a fn value hands the consumer the closure record it names and forgets
   the temps a lambda written at the yield built (`yield_handed_temps`), as a record's yield does
   (a call's answer hands over its closure record, not the stores of the locals it borrowed:
   `fn_yield_stores`), so a fn value whose record the frame keeps and releases is ended twice

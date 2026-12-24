@@ -1154,8 +1154,8 @@ pub(crate) fn frame_records(data: &Data, f: u32) -> Vec<u32> {
 
 /// The parameters of `f` its answered closure captures with an owner slot (`p` beside
 /// `p__own` in the closure record its callee-frame note names): what a call's answer holds of
-/// its arguments, for the store records.  One it owns (a moved variant's) is no longer its
-/// caller's: the answer owns that.
+/// its arguments, for the store records.  One it owns (a moved variant's) is not among them: the
+/// answer owns that.
 pub(crate) fn captured_params(data: &Data, f: u32) -> Vec<usize> {
     if f as usize >= data.definitions.len() {
         return Vec::new();

@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I64 — Bytecode compiler (IR to bytecode): a rewrite every backend reads
+
 //! `@FR-R-CursorPlain` — a cursor over a vector or a text notes, on every item, the position
 //! `#index` answers and the item `#remove` takes.  Both are read only through a type that
 //! keeps them, and a cursor cannot gain what its type does not keep (`@FR-I-Keep`).  So a

@@ -1,5 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
 
 //! Returning a place (`-> &T`): which parameter the returned place is rooted at, the checks on every
 //! exit, and the slot and out-of-line forms of the returned expression.

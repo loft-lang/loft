@@ -5,3 +5,4 @@ port	selfhost/src/el_ex_copy.loft
 port	selfhost/src/el_ex_deliver.loft
 port	selfhost/src/el_retpromo.loft
 port	selfhost/src/scope_place_result.loft
+registered	@I58	the catalogue tag of a parser file: each port file carries its own

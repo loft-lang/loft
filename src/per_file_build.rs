@@ -1008,7 +1008,7 @@ fn store_absent_unit(hdr: &Path, units: &Path, path: &str, label: &str) -> Resul
         return store_unit(units, path, "");
     }
     // The header was removed before this level's jobs ran and moves after its unit is stored, so
-    // a unit found here is of the source as it is now.
+    // a unit found here is of the current source.
     if fa::read_to_string(unit_file(units, path)).is_ok_and(|u| !u.is_empty()) {
         return Ok(());
     }
@@ -1222,7 +1222,7 @@ mod tests {
         let keys = |label: &str, text: &str| {
             fa::write(with_ext(&header_file(&hdr, label), "keys"), text).unwrap();
         };
-        let read = |path: &str| fa::read_to_string(&unit_file(&units, path)).unwrap();
+        let read = |path: &str| fa::read_to_string(unit_file(&units, path)).unwrap();
 
         keys("built", "@source 1\n@bodied 1\n");
         store_unit(&units, "/p/built.loft", "int f(void);").unwrap();

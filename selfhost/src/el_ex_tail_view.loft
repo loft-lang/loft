@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): its loft twin
 //
 // Expression elaboration, part: what a body's tail reads: a local it views or owns, a keyed
 // field to copy out, a stored reference, and the parameter a place is rooted at.

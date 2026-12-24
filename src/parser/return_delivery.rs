@@ -1,5 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
 
 //! How a returned vector or record reaches the caller: which delivery a tail takes, and a literal or
 //! a call built straight into the caller's return buffer.

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): its loft twin
 //
 // Expression elaboration, part: what `=` does to a name that is a link: a `&` parameter, a
 // `&` local, a slot a walk re-points.  Whether the value is a place the link is aimed at, or a

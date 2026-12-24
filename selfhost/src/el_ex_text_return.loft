@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): its loft twin
 //
 // Expression elaboration, part: returning a text: the work buffer that may be the caller's own,
 // the hidden parameter a function takes for it, and the local renamed into it.

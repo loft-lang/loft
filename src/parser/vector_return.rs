@@ -1,5 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
 
 //! Returning a vector: a view of an argument or a field copied into the return buffer, arm by arm, at
 //! the tail and at a `return` in the middle of a body.

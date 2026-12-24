@@ -1,5 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
 
 //! The return of a generic function's instance: its tuple, vector, record or text promoted once the
 //! type is known, and which returned leaves still view a parameter.
