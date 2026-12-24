@@ -13,14 +13,16 @@
 //!
 //! A pass of a loop lends such a closure to names that let go of it by the next one: a closure
 //! that captures `f` and is only called in the pass, and a local that is only called
-//! (`a = if c { fw } else { f = made(i); f }`), which lets go where it is assigned again.
+//! (`a = if c { fw } else { f = made(i); f }`), which lets go where it is assigned again.  The
+//! closure built in the pass lets go sooner where nothing calls it any more
+//! (`g = fn() { f() }; g(); f = made(i)`).
 //!
 //! Runs on the scan's own output, so a release the scan placed is seen as what it is: it reads
 //! the local, and this pass leaves that assignment alone.
 
-use super::closure_keep::value_may_carry_fnref;
+use super::closure_keep::{dead_after_each, value_may_carry_fnref};
 use crate::data::{Data, DefType, Type, Value, v_set};
-use crate::fxhash::FxHashSet as HashSet;
+use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 use std::collections::BTreeSet;
 
@@ -80,11 +82,13 @@ pub(super) fn release_displaced(data: &mut Data, d_nr: u32) {
     let mut vars = data.def(d_nr).variables().clone();
     let mut temps = 0;
     for v in locals {
+        let ended = borrowers.ended_at(&code, v);
         let mut walk = Walk {
             data,
             vars: &mut vars,
             v,
             borrowers: &borrowers,
+            ended: &ended,
             lent: BTreeSet::new(),
             seen: BTreeSet::new(),
             now: Held::Unknown,
@@ -141,6 +145,9 @@ struct Borrowers {
     records: HashSet<u16>,
     /// The fn locals that are called, captured by such a closure, and read no other way.
     called: HashSet<u16>,
+    /// Per record of `records` that only fn locals hold which are called and read no other way:
+    /// those locals.
+    holders: HashMap<u16, Vec<u16>>,
 }
 
 impl Borrowers {
@@ -155,8 +162,62 @@ impl Borrowers {
         let ends = ["OpFnRefDetachShared", "OpDropFnRef", "OpFreeRef"].map(|n| data.def_nr(n));
         let tests = ["OpDistinctStore", "OpFnRefClosure"].map(|n| data.def_nr(n));
         strike_read(code, &records, &ends, tests, &mut called);
-        Borrowers { records, called }
+        let holders = holders_of(code, &records);
+        Borrowers {
+            records,
+            called,
+            holders,
+        }
     }
+
+    /// Per assignment of `v`, by its address: the records nothing calls from there on.
+    fn ended_at(&self, code: &Value, v: u16) -> HashMap<usize, Vec<u16>> {
+        let mut out: HashMap<usize, Vec<u16>> = HashMap::default();
+        if self.holders.is_empty() {
+            return out;
+        }
+        code.walk(&mut |n| {
+            if !matches!(n, Value::Set(x, _) if *x == v) {
+                return;
+            }
+            let here = |m: &Value| std::ptr::eq(m.unspan(), n);
+            let ended = self
+                .holders
+                .iter()
+                .filter(|(_, by)| by.iter().all(|h| dead_after_each(code, &[*h], &here)))
+                .map(|(record, _)| *record)
+                .collect();
+            out.insert(std::ptr::from_ref(n) as usize, ended);
+        });
+        out
+    }
+}
+
+/// [`Borrowers::holders`]: a record built anywhere but as the value of a fn local has none, and
+/// neither has one whose local is read as a value.
+fn holders_of(code: &Value, records: &HashSet<u16>) -> HashMap<u16, Vec<u16>> {
+    let mut holders: HashMap<u16, Vec<u16>> = HashMap::default();
+    let mut builds: HashMap<u16, usize> = HashMap::default();
+    let mut read: HashSet<u16> = HashSet::default();
+    code.walk(&mut |n| match n {
+        Value::Set(h, rhs) => {
+            if let Some(r) = record_built(rhs).filter(|r| records.contains(r)) {
+                holders.entry(r).or_default().push(*h);
+            }
+        }
+        Value::Block(_) => {
+            if let Some(r) = record_built(n) {
+                *builds.entry(r).or_default() += 1;
+            }
+        }
+        Value::Var(x) | Value::FnRefDnr(x) => {
+            read.insert(*x);
+        }
+        _ => {}
+    });
+    holders
+        .retain(|r, by| builds.get(r) == Some(&by.len()) && !by.iter().any(|h| read.contains(h)));
+    holders
 }
 
 /// Take out of `called` each fn local `n` reads as a value: anywhere but in the build of one of
@@ -200,6 +261,8 @@ struct Walk<'a> {
     vars: &'a mut Function,
     v: u16,
     borrowers: &'a Borrowers,
+    /// [`Borrowers::ended_at`] each assignment of `v`.
+    ended: &'a HashMap<usize, Vec<u16>>,
     /// The [`Borrowers`] that may name the closure `v` holds now.
     lent: BTreeSet<u16>,
     /// Those it was lent to since the innermost loop was entered.
@@ -227,6 +290,7 @@ impl Walk<'_> {
 
     /// Follow `node`, whose value is given to fn local `to` where one is named.
     fn visit(&mut self, node: &mut Value, to: Option<u16>) {
+        let here = std::ptr::from_ref(node.unspan()) as usize;
         if let Some(record) = record_built(node)
             && self.borrowers.records.contains(&record)
         {
@@ -258,6 +322,9 @@ impl Walk<'_> {
             Value::Var(x) | Value::FnRefDnr(x) if *x == self.v => self.hold(Held::Unknown),
             Value::Set(x, rhs) if *x == self.v => {
                 self.visit(rhs, None);
+                for record in self.ended.get(&here).into_iter().flatten() {
+                    self.lent.remove(record);
+                }
                 let displaced = self.now == Held::Sole && self.lent.is_empty();
                 let held = self.answers(rhs);
                 self.hold(held);
