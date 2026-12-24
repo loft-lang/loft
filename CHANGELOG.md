@@ -490,6 +490,14 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A generator made by calling a closure keeps that closure.**  `f = mk(1); h = f(5); f = mk(9)`
+followed by a step of `h` read what the first closure captured after it was released, and gave a
+wrong number or stopped the program.  The closure now lives as long as the generator it answered,
+also when the generator is returned or stored in a struct.  One case is still wrong: returning such
+a generator from a function that goes on using the closure, or a value it captured, after the call.
+Make the closure in the call itself there (`mk(5)(1)`).  A generator that is dropped before its end
+releases the closures its own variables hold.
+
 **A value written into a tuple member is the tuple's own.**  `t.0 = x`, where `x` is a parameter,
 a field of one, or what a call answers of its argument, stored the caller's value itself: a later
 write through `t.0` changed `x`, and the program could stop when both were released.  The value is

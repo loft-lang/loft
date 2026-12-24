@@ -209,7 +209,12 @@ the copy replaces that lowering, and the probe is to read clean then.
 *Increment 3 built: a frame that yields, a struct, a name bound again.*  A stopped generator
 releases what its fn locals hold (P6 S0), so a frame that yields takes the static move too.  A
 struct built in its local (`d = D { n: k }`) moves as a literal does, and a source bound again
-without being read counts as dead.
+without being read counts as dead, on each path: `dead_after_each` walks the statements, arms and
+passes from the move (`closure_keep::Moved`).  A closure that answers a generator moves with its
+captures, because P6 S0 keeps it until the handle ends, and a call that only calls the closure is
+lent it.  Over the 251 coroutine and closure cells the emitted deciders fall: M2 by 198, M4 by 16,
+M3 by 9, M5 by 2.  Two functions ask more than before, both a wrong answer until S0: a closure with
+a second name, and one bound again in a loop that may run no pass.  Both want the copy.
 Next: (4) a keep whose source or capture is read again, which needs the copy (S8).
 
 **S6 — rebinds and rebuilds (M).**  A whole rebind of a captured local (`(L-CapRebind)`) and a
