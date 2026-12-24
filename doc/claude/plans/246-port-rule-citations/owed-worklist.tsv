@@ -1,8 +1,9 @@
 class	rust	citation	owed
 refuses	src/lexer.rs	@FR-N-Present	the postfix `!` is read with a space before it too (`b = a !;` answers where Rust refuses it), the syntax table having no test that the token starts where the one before ended — loft-in-loft parity, @PLN91
 refuses	src/main.rs	@C67	it refuses a library with natives of its own first (`a library found only by a manifest or the registry`; a glob import, `Unknown function`)
+refuses	src/parser/collections.rs	@FR-F-Render	probed, a refused program accepted: `"{v}"` of a vector of tuples prints `[{_0:1,_1:"a"},…]` and exits 0, where the rule refuses it (`Cannot format type … it reaches the tuple`) (probes/owed-probes/b1_9_tuple_vec.loft) (displaced)
 refuses	src/parser/definitions.rs	loft#923	it refuses a keyed collection as a vector element first (`a struct field of this type: TyVector` for a field, `a vector of this element type: TyHash` for a local)
-refuses	src/parser/expressions.rs	loft#1961	a body deeper than half the tree-depth limit is refused
+refuses	src/parser/expressions.rs	loft#1961	no depth limit while it parses — a `+` chain of 310 terms runs and prints where the rule refuses past 300 levels, and one of 400 terms ends the port with exit 245 and no output (probes/owed-probes/b2_8d_310.loft); the half-tree-depth backstop behind that limit reads as absent too — loft-in-loft parity, @PLN91
 refuses	src/parser/mod.rs	@FR-P-Rule	probed: a left-recursive cursor sub-rule is accepted and runs (probes/owed7/lrec_int.loft), where the rule refuses it; with a record answer the port stops earlier for another reason (`a function returning a record from something other than a literal`) (displaced)
 refuses	src/parser/store_else.rs	@C213	a loop followed by `else` stops the port (`does not parse`) where the rule gives the store-`else` diagnostic — loft-in-loft parity, @PLN91
 refuses	src/parser/vectors.rs	@C114	it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
@@ -25,6 +26,7 @@ other	src/opt/hoist.rs	@FR-R-ValueRecord	the put-ref bind of a view declared nul
 other	src/parser/control.rs	loft#1888	the declared deps of a function whose mid-body `return` hands back one parameter beside a store it made (the buffer alone declared); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/parser/members.rs	@C182	probed, a wrong answer with nothing said: a write to an out-of-line tuple member of a struct field that is not first (`h.p.1 = Tree {…}`) clears a neighbouring field (probes/owed7/c182.loft: `b` reads 0, not 22); `tuple_field_set` reaches `set_field` without the tuple's base (displaced)
 other	src/parser/mod.rs	loft#2832	the skip of the variant place reset on an enum field the literal just primed; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+other	src/parser/operators.rs	loft#1593	`redundant-coalesce` lacks the narrowing exemption — it warns on `c.b = s.x ?? 0` (a u16 into a u8 field), where the `?? 0` is the checked narrowing's fallback and removing it changes the program (probes/owed-probes/b3_9_coal_limit.loft) — loft-in-loft parity, @PLN91
 other	src/parser/operators.rs	loft#953	the test that declines the give-away bit for a call answering the caller's hidden buffer (`answers_caller_buffer`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/parser/vectors.rs	@FR-L-Narrow-Enc	the element write asking the one encoding home (`narrow.loft`'s `slot_of`) rather than its own width test; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/parser/walk_replace.rs	@FR-I-For	a cursor made in a `for` header is recorded in that `for`'s own loop (`current_loop`), where Rust records it in the loop around it; read, not probed — loft-in-loft parity, @PLN91
@@ -69,7 +71,6 @@ diagnostic-extra	src/parser/fields.rs	loft#1733	a missing error cure (`Sh.Dot { 
 diagnostic-extra	src/parser/imports.rs	tests/fixtures/libs/graphics	a missing warning and advice (`module-name-shadowed`, which this fixture exercises); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/parser/objects.rs	DIAGNOSTICS.md	a missing advice (`omitted-field-zero`); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/parser/objects.rs	loft#926	a missing advice (one literal filling two members of a linked collection group); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/parser/operators.rs	loft#1593	a missing warning (`redundant-coalesce`); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/scopes/disturbance.rs	@FR-H-Materialise	a missing advice (`view-copied`, for a view the port does materialise); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/use_analysis.rs	@F126	a missing warning (`lost-write`, the dead-store half); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/use_analysis.rs	@FR-F-ParamTuple	a missing warning (`double-move`, with its tuple-shadow exemption); the program's answer is the same — loft-in-loft parity, @PLN91

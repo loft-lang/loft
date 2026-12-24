@@ -6,3 +6,4 @@ src/parser/match_fields.rs	loft#1410	a missing error wording (the near-cursor st
 src/scopes/drops.rs	@FR-O-Owner	the by-name release of a producer-owned vector local (it takes the store-identity release); the program's answer and diagnostics are the same
 src/parser/control.rs	loft#1094	a missing error wording (`expected A, got B on else` for `if` arms that disagree, telling same-named definitions apart); the program's answer is the same
 src/variables/mod.rs	loft#1837	a missing warning (`lost-write`, whose write-through test reads a promoted text shadow's declared type); the program's answer is the same
+src/parser/collections.rs	@FR-F-Render	probed, a refused program accepted: `"{v}"` of a vector of tuples prints `[{_0:1,_1:"a"},…]` and exits 0, where the rule refuses it (`Cannot format type … it reaches the tuple`) (probes/owed-probes/b1_9_tuple_vec.loft)
