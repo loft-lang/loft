@@ -1,0 +1,4 @@
+pub struct Holder { pub fs: vector<fn() -> integer> }
+pub fn keep(h: Holder, f: fn() -> integer, n: integer) {
+  for _i in 0..n { h.fs += [f]; }
+}

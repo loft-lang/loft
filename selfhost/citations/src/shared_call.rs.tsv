@@ -1,4 +1,4 @@
 uncarried	0
 port	selfhost/src/scope_pure.loft
 port	selfhost/src/scope_pure_reuse.loft
-registered	@PLN249	the port owes it: under the per-file build (wrong-answer risk, read) `pure_native` (selfhost/src/scope_pure_reuse.loft) takes any `#pure` definition without a body for a native, so a `#pure` loft function placed from its header counts as total — loft-in-loft parity, @PLN91
+registered	@PLN249	the port owes it: under the per-file build (probed, no difference seen: probes/per-file/shared_call) `pure_native` (selfhost/src/scope_pure_reuse.loft) takes any `#pure` definition without a body for a native, so a `#pure` loft function placed from its header counts as total — loft-in-loft parity, @PLN91

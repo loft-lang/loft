@@ -1,4 +1,4 @@
 uncarried	0
 port	lib/loft_opt/src/opt_length.loft
 port	selfhost/src/el_length.loft
-registered	@PLN249	the port owes it: under the per-file build (wrong-answer risk, read) the header `@writes` reading in `opt_length::writes_node`: a function placed from a header is read as a native that writes no parameter — loft-in-loft parity, @PLN91
+registered	@PLN249	the port owes it: under the per-file build (probed, a wrong answer: probes/per-file/parser_length_locals) the header `@writes` reading in `opt_length::writes_node`: a function placed from a header is read as a native that writes no parameter — loft-in-loft parity, @PLN91

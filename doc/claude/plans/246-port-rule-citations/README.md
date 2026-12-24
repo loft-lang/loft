@@ -18,7 +18,11 @@ not this tree, so a gap there is measured again on a fresh build before it is bu
 there, its size and the missing piece it waits on.  The 27 lines of `@PLN249` whose reason was that the port has no per-file build,
 which it now has, are judged again in `owed-per-file.tsv`: 20 are owed, 14 of them a risk of a
 wrong answer for a function placed from another file's header, because the header the port
-writes carries few of the facts the passes ask of a callee without a body.  Tracked as [@PLN246](https://github.com/loft-lang/plans/issues/246).
+writes carries few of the facts the passes ask of a callee without a body.  The 14 were probed with
+two-file programs (`owed-per-file-probes.tsv`, `probes/per-file/`, built by `build.py` there with
+`LOFT_PORT_CLI` naming the port's `loft`): 9 answer wrong, crash or accept a refused program
+once the library is placed from its header.  The library unit is linked by hand, on the
+builds of ab954c5, so each is run again through the per-file driver before it is fixed.  Tracked as [@PLN246](https://github.com/loft-lang/plans/issues/246).
 
 ## Goal
 

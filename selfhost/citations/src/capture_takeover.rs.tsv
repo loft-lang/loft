@@ -1,3 +1,3 @@
 uncarried	0
 port	selfhost/src/scope_capture_takeover.loft
-registered	@PLN249	the port owes it: under the per-file build (wrong-answer risk, read) the `frame_records` header fact: `captured_params` and `factory_captures` answer nothing for a factory placed from a header, and the header writer records no such fact — loft-in-loft parity, @PLN91
+registered	@PLN249	the port owes it: under the per-file build (probed, a wrong answer: probes/per-file/capture_takeover) the `frame_records` header fact: `captured_params` and `factory_captures` answer nothing for a factory placed from a header, and the header writer records no such fact — loft-in-loft parity, @PLN91
