@@ -137,6 +137,12 @@ ledger says so, not at a date".  For the goal above it lacks:
   repository's reusable workflow at `@main`, so the cut breaks them the same day.  Outside it:
   `loft-libs-net/plugin_runtime`, a wasmtime host loader and a wasm shim, which is Rust of a
   library's own and no part of loft's implementation.
+- **R8 — the Rust project is an archive (owner, 2026-12-24).**  Read-only, at the cut tag, with
+  that tag's Rust-built release binaries.  Maintained, it cost 68 k changed lines of Rust in
+  the five PRs of 12–24 December (22% of what changed), and as a whole copy of the tree (R4) it
+  would be a second loft.  Deleted, it saves nothing an archive does not, and loses the means
+  to ask what an old program answered, the comment prose @PLN246 P5 sampled, and the way back
+  if the seed chain breaks.
 - **R4 — the Rust project is the whole repository at the cut tag (owner, 2026-12-24).**  Not
   the Rust paths alone: the build reads little outside them, but of the 480 `tests/*.rs`
   files 149 name `scripts/`, 130 `tests/scripts/`, 85 `lib/`, 74 `default/`, 43 `doc/` and 37
@@ -146,17 +152,10 @@ ledger says so, not at a date".  For the goal above it lacks:
 
 ## Open design questions
 
-1. **Is the Rust project archived or maintained?**  Recommended: archived, read-only, cut at
-   the last tag where both sides agree, with the Rust-built release binaries of that tag.
-   Maintained costs every language change twice, and with the holdout list at 0 the mirror
-   yields few findings.  Deleted outright loses the means to ask what an old program
-   answered, the comment prose @PLN246 P5 sampled (313 paragraphs of the tree), and the way
-   back if the seed chain breaks; an archive costs nothing to keep.  R4 leans the same way: a
-   maintained copy of the whole tree would be a second loft.
-2. **Its name and home** (`loft-lang/loft-rust` is the working name).
-3. **May a library repository keep Rust of its own?**  `loft-libs-net/plugin_runtime` (two
+1. **Its name and home** (`loft-lang/loft-rust` is the working name).
+2. **May a library repository keep Rust of its own?**  `loft-libs-net/plugin_runtime` (two
    crates, on `wasmtime`) is the one case; G1 speaks of this repository only.
-4. **@C136's number against the C reference:** keep 3x, which is stricter by R5's factors, or
+3. **@C136's number against the C reference:** keep 3x, which is stricter by R5's factors, or
    the number that leaves today's list of defects as it is.  Ruled once P5's table exists.
 
 ## Cross-arc dependencies
