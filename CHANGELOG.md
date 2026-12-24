@@ -490,6 +490,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A closure a function hands back keeps living in the variable that takes it.**  `f = made(1);
+r = same(f); r`, where `same` returns the function it is given, freed the closure as the function
+ended, and calling the result crashed.
+
 **A closure a call answers is released once, wherever it goes.**  Handed straight to another call
 (`same(made(6))()`), chosen by a branch (`a = if c { f } else { made(2) }`) or replaced under a
 condition (`if c { f = made(2); }`) and then captured by a closure you return, it was freed twice,

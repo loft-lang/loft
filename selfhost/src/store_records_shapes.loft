@@ -2443,7 +2443,9 @@ fn shape_buffer_left(r: Run, g: Graph, answer: integer) {
   }
 }
 
-pub fn shapes_return(r: Run, st: State) {
+// `named`: the local the return is of, -1 for any other expression; its store at the return is then
+// known too.
+pub fn shapes_return(r: Run, st: State, named: integer) {
   if st.shapes.mode != SHAPES_SET {
     return;
   }
@@ -2458,6 +2460,11 @@ pub fn shapes_return(r: Run, st: State) {
     g = clone_graph(g0);
     t = g_get(g, RESULT_VAR);
     shape_event(r, g, t);
+    if named >= 0 {
+      r.shape.subject = var_name(r, named);
+      shape_event(r, g, t);
+      r.shape.subject = "";
+    }
     shape_use(r, g, t, "the return");
     shape_buffer_left(r, g, t);
     if r.facts_enabled {

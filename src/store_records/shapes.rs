@@ -2574,8 +2574,9 @@ impl Run<'_> {
     }
 
     /// A return: it hands out the value it returns, which must not be freed (the value
-    /// register holds it, whatever the expression).
-    pub(super) fn shapes_return(&mut self, st: &mut State) {
+    /// register holds it, whatever the expression).  `named`: the local it is, where the return is
+    /// of a plain one, whose store at the return is then known too (`Shapes::vetoes`).
+    pub(super) fn shapes_return(&mut self, st: &mut State, named: Option<u16>) {
         if !st.shapes.active() {
             return;
         }
@@ -2585,6 +2586,11 @@ impl Run<'_> {
         self.shapes_map(st, |run, g| {
             let t = g.get(RESULT);
             run.event(&g, t);
+            if let Some(x) = named {
+                let under = run.shape.subject.replace(run.var_name(x));
+                run.event(&g, t);
+                run.shape.subject = under;
+            }
             run.shape_use(&g, t, "the return");
             run.shape_buffer_left(&g, t);
             if facts_on()
