@@ -1535,7 +1535,7 @@ impl Parser {
         };
         inside
             .into_iter()
-            .filter(|&k| marks.get(k).is_some_and(&reaches))
+            .filter(|&k| marks.get(k).is_some_and(reaches))
             .collect()
     }
 

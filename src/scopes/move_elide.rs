@@ -111,10 +111,9 @@ fn idiom_drop(
                 target.is_some_and(|t| elide_vdb.contains(&t)) // buffer alloc / length-set
             } else if *d == o.op_append {
                 target.is_some_and(|t| elide_v.contains_key(&t)) // copy-fill
-            } else if *d == o.op_free {
-                target.is_some_and(|t| elide_vdb.contains(&t) || elide_v.contains_key(&t))
             } else {
-                false
+                *d == o.op_free
+                    && target.is_some_and(|t| elide_vdb.contains(&t) || elide_v.contains_key(&t))
             }
         }
         _ => false,

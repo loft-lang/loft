@@ -3196,7 +3196,7 @@ impl Run<'_> {
                 _ => format!("({} ? {} : {})", r(c), r(t), r(e)),
             },
             Value::Call(d, a) => {
-                let arg = |i: usize| a.get(i).map_or_else(String::new, &r);
+                let arg = |i: usize| a.get(i).map_or_else(String::new, r);
                 match self.op_name(*d) {
                     "OpDistinctStore" => format!("{} is not {}", arg(0), arg(1)),
                     "OpRefIsNull" => format!("{} is null", arg(0)),

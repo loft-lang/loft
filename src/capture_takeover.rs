@@ -244,7 +244,7 @@ fn after_escape(
         Value::Set(x, v) if *x == o && !names(v) => After::Remint,
         Value::If(c, t, f)
             if matches!(c.unspan(), Value::Call(d, a) if (*d == presence.0 || *d == presence.1)
-                && a.as_slice().len() == 1 && is_o(&a[0])) =>
+                && a.len() == 1 && is_o(&a[0])) =>
         {
             if mints(t) || mints(f) {
                 After::Remint
