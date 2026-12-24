@@ -30,7 +30,7 @@ A goal is met when its check reads as stated, never when it is declared.
 | G3 | **One executable.** | `loft` is the binary built from `selfhost/front/loft.loft`; the seed holds no Python and no shell wrapper between the command line and the stages. |
 | G4 | **The oracle stays in the tree.** | The interpreter written in loft is what the C backend's answers are compared with, on every program of the corpus and the suite. |
 | G5 | **Every check that guards the tree still runs.** | The ledger of P3 has a row for each of the 480 `tests/*.rs` files and none reads `undecided`. |
-| G6 | **The Rust project stands on its own.** | In the new repository, at the cut: `cargo build --release` and its test suite are green, and a tree comparison shows every Rust file of this repository there and none left here. |
+| G6 | **The Rust project stands on its own.** | The new repository is this one whole at the cut tag (R4): `cargo build --release` and its test suite are green there, and every path the cut deletes here exists there. |
 | G7 | **The performance reference is C.** | Each `bench/*/bench.c` prints the hash its `bench.rs` printed; `bench/stats.py` has a `cref` lane and no `rust` lane. |
 | G8 | **No port comment names a Rust file.** | [@PLN246](../246-port-rule-citations/README.md)'s `selfhost/citations/rs_names.pin` reads 0 and its `owed.pin` reads 0 or each remaining line names its issue. |
 
@@ -98,7 +98,7 @@ ledger says so, not at a date".  For the goal above it lacks:
 | **P4 — the host tools** | The language server and debug adapter as loft programs over `lil_intel` and the `--rpc` engine; `gendoc` in loft; the playground from the loft interpreter's C through clang's wasm target, as `--html` pages are built; `loft-keygen` and the registry's signature check; Android through the NDK's clang (@PLN203 C6).  `loft-ffi`, `plugin-api` and the cdylib loader are not ported: they leave. | Each tool diffed against the Rust tool's output on recorded sessions; the playground runs `tests/docs/*.loft` with the answers the page shows today. | Open |
 | **P5 — the reference in C** | `bench.c` beside each `bench.rs`: the same op, the same row format, the same hash.  A small open-addressing table and `pthread` stand where `HashMap` and `std::thread` do.  `run_bench.sh`, `stats.py` and the portal read the `cref` lane; @C136's bar is restated against it and the baselines re-blessed in one commit. | `stats.py` fails a row whose hash differs from the Rust twin's while both exist; the median `cref`/`rust` ratio is recorded so the restated bar is the same bar. | Open |
 | **P6 — the build without cargo** | The PR gate, the nightlies and the release build from the seed; `make` targets and scripts call the loft binary; the 388 `#rust` bodies and their parser line go. | One full release cycle in which no job installed a Rust toolchain. | Open |
-| **P7 — the cut** | The Rust project created from this repository's history filtered to the Rust paths (`src/**/*.rs`, `tests/**/*.rs`, the crates, `fuzz`, Cargo files) plus what its build reads (`default/`, the suite pin, the C runtime as a pinned copy); tagged; then one commit here deletes those paths.  `src/c/` moves to a path that no longer says `src`. | G1 and G6 together: the deleting commit's file list equals the new repository's Rust file list, and both builds are green at their tags. | Open |
+| **P7 — the cut** | The Rust project is this repository mirrored whole at the cut tag, history included, nothing filtered (R4).  Then one commit here deletes the Rust paths (`src/**/*.rs`, `tests/**/*.rs`, the crates, `fuzz`, the Cargo files) and moves `src/c/` to a path that no longer says `src`. | G1 and G6 together: every path the deleting commit removes exists in the mirror at the tag, and both builds are green at their tags. | Open |
 
 ## Phase ordering
 
@@ -119,6 +119,12 @@ ledger says so, not at a date".  For the goal above it lacks:
   of the C backend goes on unchanged with it.  What two implementations of the front end
   caught is caught by the suite's hand-computed cells, cell first, as CLAUDE.md already asks.
 - **R3 — the performance twins are C (owner, 2026-12-24).**
+- **R4 — the Rust project is the whole repository at the cut tag (owner, 2026-12-24).**  Not
+  the Rust paths alone: the build reads little outside them, but of the 480 `tests/*.rs`
+  files 149 name `scripts/`, 130 `tests/scripts/`, 85 `lib/`, 74 `default/`, 43 `doc/` and 37
+  `index/`, so a filtered tree cannot run its suite, and a submodule would put those paths
+  under a subdirectory.  The whole tree builds and tests as it does today, and keeps the Rust
+  beside the loft sources, the suite and the docs it agreed with.
 
 ## Open design questions
 
@@ -127,14 +133,13 @@ ledger says so, not at a date".  For the goal above it lacks:
    Maintained costs every language change twice, and with the holdout list at 0 the mirror
    yields few findings.  Deleted outright loses the means to ask what an old program
    answered, the comment prose @PLN246 P5 sampled (313 paragraphs of the tree), and the way
-   back if the seed chain breaks; an archive costs nothing to keep.
+   back if the seed chain breaks; an archive costs nothing to keep.  R4 leans the same way: a
+   maintained copy of the whole tree would be a second loft.
 2. **Its name and home** (`loft-lang/loft-rust` is the working name).
-3. **What the Rust project needs of this one to build:** a pinned copy of `default/` and the
-   C runtime at the cut, or a submodule.  A copy keeps the archive buildable for good.
-4. **The library repositories:** 38 packages carry a `bench/bench.rs`, and the library CI
+3. **The library repositories:** 38 packages carry a `bench/bench.rs`, and the library CI
    builds loft with cargo and runs a rustc leg ([@PLN91 strand 10](../91-self-host/README.md#sub-arcs)).
    In this plan as P5 and P6's second half, or a plan of their own?
-5. **The Python tooling** (316 files, 73 k lines) is not Rust and stays; @PLN179 ports it.
+4. **The Python tooling** (316 files, 73 k lines) is not Rust and stays; @PLN179 ports it.
    Confirm it is outside this plan.
 
 ## Cross-arc dependencies
