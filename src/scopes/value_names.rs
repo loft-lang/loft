@@ -116,6 +116,7 @@ fn find(root: &[usize], mut i: usize) -> usize {
 
 /// Name the mentions of `renamed` by their own variable; the tree keeps its shape.
 fn rename(n: &mut Value, renamed: &HashMap<usize, u16>) {
+    let n = n.unspan_mut();
     if let Some(own) = renamed.get(&addr(n)) {
         match n {
             Value::Set(x, _) | Value::Var(x) | Value::CallRef(x, _) | Value::FnRefDnr(x) => {
