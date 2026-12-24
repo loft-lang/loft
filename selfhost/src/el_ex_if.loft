@@ -980,7 +980,8 @@ pub fn own_join_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, tp: ir::TypeT
     },
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
-      if !(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || returns_argument_view(d) {
+      // `@FR-G-Own` — a generator step hands over a store of its own, as an owning call does.
+      if d.name != "OpCoroutineNext" && (!(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || returns_argument_view(d)) {
         return arm;
       }
       buf = hidden_ref_arg(vars, args);

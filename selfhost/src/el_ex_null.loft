@@ -226,8 +226,9 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     is_ncc = match el_ir::unspan(x.code) { NdBlock { block: ncb } => len(ncb) > 0 && ncb[0].name == "ncc", _ => false };
     unbuf_own_call = match el_ir::unspan(x.code) { NdCall { def_nr: ucd } => ucd >= 0 && len(el_types::deps(lhs)) == 0 && !starts_with(el::def(e, ucd).name, "Op"), _ => false };
     value_call = owned_value_call(vars, x.code);
-    native = el_ex_call::fresh_native_call(e, x.code) || value_call || unbuf_own_call;
-    if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && !native && !is_ncc {
+    // A generator's step hands its vector over (`@FR-G-Own`); a look views the cursor's.
+    native = el_ex_call::fresh_native_call(e, x.code) || value_call || unbuf_own_call || el_ex_base::calls(e, x.code, "OpCoroutineNext");
+    if !(x.code is NdVar) && !el_ex_base::calls(e, x.code, "OpCursorPeek") && !el_ex_call::buffered_loft_call(e, x.code) && !native && !is_ncc {
       el::refuse(e, "a vector `??` on something other than a local or a buffered loft call: {el_ex_call::node_kind(e, x.code)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }

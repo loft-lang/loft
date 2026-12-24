@@ -10,6 +10,7 @@
 use ir;
 use own;
 use binds;
+use held;
 use opt_names;
 use opt_lease;
 use opt_vr_layout;
@@ -1047,19 +1048,8 @@ fn native_answer(r: Run, call_nid: integer, d: integer, vals: vector<Val>, s: St
   Val { pts: pts, corr: [] }
 }
 
-fn advances_a_record(r: Run, args: vector<ir::Node>) -> boolean {
-  cv = first_var(args, 0);
-  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
-  if cv == null || cv! < 0 || cv! >= len(vars) {
-    return false;
-  }
-  match binds::base(vars[cv!]!.type_def[0] ?? ir::TyVoid) {
-    TyIterator { step, inner: _ } => {
-      sb = binds::base(step);
-      (sb is TyReference) || (match sb { TyEnum { n: _, is_ref, dep: _ } => is_ref, _ => false })
-    }
-    _ => false,
-  }
+fn steps_a_store(r: Run, args: vector<ir::Node>) -> boolean {
+  len(args) > 0 && held::store_item(r.b, r.b.data.definitions[r.d_nr]!.variables, args[0]!) != null
 }
 
 // An inline generator handle handed to a call that does not adopt it has no holder to release
@@ -1933,7 +1923,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   }
 
   // An advance answers a record the consumer owns, or null once exhausted (`@FR-G-Own`).
-  if nm == "OpCoroutineNext" && advances_a_record(r, args) && !env_on("LOFT_RECORDS_NO_ADVANCE_MINT") {
+  if nm == "OpCoroutineNext" && steps_a_store(r, args) && !env_on("LOFT_RECORDS_NO_ADVANCE_MINT") {
     site = add_site(r, call_nid, OR_CALL, d);
     adv_v = first_var(args, 0);
     if adv_v != null && site >= 0 && site < len(r.sites) {
@@ -1944,6 +1934,13 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     }
     nk = fresh_store(s, site);
     return StepOut { st: s, val: Val { pts: pts_add([pt_store(nk)], pt_null()), corr: [nk] } };
+  }
+
+  // `@FR-I-Peek` — a look answers the item the cursor keeps, or null: whatever takes it holds a
+  // view of the cursor's store, and a release through that name ends it under the cursor.
+  // `LOFT_RECORDS_NO_PEEK_VIEW=1` reads it as no store.
+  if nm == "OpCursorPeek" && len(vals) > 0 && steps_a_store(r, args) && !env_on("LOFT_RECORDS_NO_PEEK_VIEW") {
+    return StepOut { st: s, val: Val { pts: pts_add(vals[0]!.pts, pt_null()), corr: [] } };
   }
 
   // `@FR-G-Hold` — a generator call answers a handle that holds a frame of its own: the one hold

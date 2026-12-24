@@ -97,7 +97,7 @@ pub enum Syn {
   SVecLit { pub at: integer, pub items: vector<integer> },
   SRepeat { pub at: integer, pub e: integer?, pub n: integer },
   SComprehension { pub at: integer, pub binds: vector<text>, pub source: integer, pub filter: integer?, pub body: integer? },
-  SLambda { pub at: integer, pub params: vector<integer>, pub ret: integer?, pub ret_amp: boolean = false, pub ret_const: boolean = false, pub body: integer?, pub short: boolean, pub names: vector<text> },
+  SLambda { pub at: integer, pub params: vector<integer>, pub ret: integer?, pub ret_amp: boolean = false, pub ret_const: boolean = false, pub body: integer?, pub short: boolean, pub names: vector<text>, pub own_name: text = "" },
   SSizeof { pub at: integer, pub kind: text, pub tp: integer?, pub e: integer? },
   SIntrinsic { pub at: integer, pub kind: text, pub args: vector<integer> },
   SVectorParse { pub at: integer, pub elem: text, pub args: vector<integer> },
@@ -1207,7 +1207,7 @@ fn nested_decl(p: Syntax) -> integer? {
   t = p.src[p.pos];
   if t is KwStruct { return struct_decl(p); }
   if t is KwEnum { return enum_decl(p); }
-  if t is KwFn { return fn_decl(p); }
+  if t is KwFn || t is KwOperator { return nested_fn(p); }
   if t is KwPub {
     d = struct_decl(p);
     if d != null { return d; }
@@ -1216,6 +1216,24 @@ fn nested_decl(p: Syntax) -> integer? {
     return fn_decl(p);
   }
   null
+}
+
+// `@FR-L-FnNested` — `fn name(…) -> R { … }` inside a body is `name = fn(…) -> R { … }`, whose
+// body reads `name` as the function itself (`Lexer::nested_fn_as_bind`).  A generic one or one
+// with no body stays the misplaced definition the elaborator refuses.
+fn nested_fn(p: Syntax) -> integer? {
+  d = fn_decl(p);
+  if d == null {
+    return null;
+  }
+  if p.nodes[d] is SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body } {
+    if !is_op && len(tvars) == 0 && body != null {
+      target = add(p, SName { at: at + 1, name: name, member: "" });
+      value = add(p, SLambda { at: at, params: params, ret: ret, ret_amp: ret_amp, ret_const: ret_const, body: body, short: false, names: [], own_name: name });
+      return add(p, SAssign { at: at + 1, fixed: false, op: "=", target: target, e: value });
+    }
+  }
+  d
 }
 
 // LoopMark <- '#' (('bound' / 'decreases') Expr / Ident Str?)  @FR-F-Mark (@C199), mod.rs has_loop_mark

@@ -822,6 +822,19 @@ pub struct Argument {
   pub name_made: boolean = false
 }
 
+// `Parser::bind_own_name`: the bind of a nested `fn`'s own name, ahead of the body that reads it.
+fn with_own_name(code: ir::Node, bind: ir::Node) -> ir::Node {
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: with_own_name(inner, bind) },
+    NdBlock { block } => {
+      b = block[0]!;
+      b.operators = [bind] + b.operators;
+      ir::NdBlock { block: [b] }
+    },
+    _ => code
+  }
+}
+
 pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = [], made: boolean = false) -> text {
   reserved_fn = !e.default && !is_op && !made && (name_in == "assert" || name_in == "panic" || name_in == "sizeof" || name_in == "debug_assert");
   kw_fn = !e.default && !is_op && !made && starts_with(name_in, "#kw#");
@@ -831,6 +844,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if kw_fn && el::declares(e) {
     el::diag_error(e, at, "`{name_in[4..]}` is a keyword and cannot name a function; choose another name");
   }
+  own_fn = e.own_fn_name;
+  e.own_fn_name = "";
   // `@FR-Op-Def` — an `operator` whose name backs no form is refused on the second pass by the
   // name as written; its definition takes a private name so that it collides with nothing first
   // (`operator index(…)` met the stdlib's `index`).
@@ -1560,7 +1575,26 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     reading = el_rows::open(e);
     body_diag0 = len(e.diags.entries);
     body_ref0 = len(e.refused);
+    // `Parser::name_in_own_body` (`@FR-L-FnNested`): the local a nested `fn` reads its own name as,
+    // the function itself over the captures this call was handed, borrowed for the call.
+    own_v = -1;
+    if own_fn != "" {
+      own_t = match el_ex_closure::closure_fn_type(e, e.context) {
+        TyFunction { args: owa, result: owr, consts: owc } => ir::TyFunction { args: owa, result: owr, dep: if e.closure_var >= 0 { [e.closure_var] } else { [] }, consts: owc },
+        _ => ir::TyVoid
+      };
+      own_v = el_vars::var(vars, own_fn);
+      if own_v < 0 {
+        own_v = el_vars::add_variable(vars, own_fn, own_t, el_vars::Written);
+      }
+      el_vars::set_var_type(vars, own_v, own_t);
+      el_vars::set_defined(vars, own_v);
+      el_vars::in_use(vars, own_v, true);
+    }
     code = el_cell::seed_cells(el_expressions::parse_code(e, vars, body ?? 0), seeds);
+    if own_v >= 0 && el_ir::reads_var(code, own_v) {
+      code = with_own_name(code, el_ir::v_set(own_v, ir::NdFnRef { def_nr: e.context, var: if e.closure_var >= 0 { e.closure_var } else { 65535 }, t: [el_vars::tp(vars, own_v)] }));
+    }
     if e.first_pass && match code { NdBlock { block: ptb } => (ptb[0].result[0] ?? ir::TyVoid) is TyUnknown && len(ptb[0].operators) > 0 && match el_ir::unspan(ptb[0].operators[-1]!) { NdBlock { block: _ } => false, _ => true }, _ => false } && !e.p1_untyped_tail.contains(e.context) {
       e.p1_untyped_tail += [e.context];
     }
@@ -2620,6 +2654,22 @@ pub fn add_made_fn(e: el::El, key: text, name: text, arguments: vector<Argument>
   d
 }
 
+// `Data::answered_by_form`: is `x.name(…)` on this receiver a standard method the parser answers
+// by its form — `map`, `filter` and `reduce` on a generator or a keyed collection, whose stdlib
+// declarations are over `vector<T>`, and `len` on an `index`?
+fn answered_by_form(name: text, receiver: ir::TypeT) -> boolean {
+  t = el_types::base(el_types::peel_link(receiver));
+  if name == "map" || name == "filter" || name == "reduce" {
+    return t is TyIterator || el_ex_base::keyed_kind(t);
+  }
+  name == "len" && t is TyIndex
+}
+
+// The redefinition of a standard method, reported; the definition takes no slot on the type.
+fn stdlib_method_error(e: el::El, name: text, tn: integer) {
+  el::diag_error(e, -1, "`{name}` is a stdlib method on `{el::def(e, tn).name}` — a type's methods are global, so `x.{name}(…)` can't be two things; rename yours, or drop it (the stdlib already provides it)");
+}
+
 pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos: ir::Position) -> integer {
   tn = -1;
   // The receiver's slot this definition takes over, as the nullability twin's dense half.
@@ -2671,9 +2721,19 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
             tn = -1;
             break;
           }
+          if slot >= 0 && el::def(e, slot).source == el::STD_SOURCE && !new_nullable {
+            stdlib_method_error(e, name, tn);
+            tn = -1;
+            break;
+          }
           el::refuse(e, "a method whose name its receiver already carries: {name}");
           return -1;
         }
+      }
+      // A standard method no declaration carries, so it left no member to collide with (loft#2972).
+      if tn >= 0 && e.source != el::STD_SOURCE && answered_by_form(name, t) {
+        stdlib_method_error(e, name, tn);
+        tn = -1;
       }
       if take_slot >= 0 {
         tn = el_ex_base::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });

@@ -406,6 +406,9 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
       v = ex(v.code, match v.tp { TyRefVar { inner } => inner, _ => v.tp });
     }
     vb = el_types::base(v.tp);
+    // `@FR-G-Mono` — the operand is still a type variable, so which null test it wants is not
+    // known here: the site is marked, on both passes, and the instance asks at the bound type
+    // (`lower_tv_blocks`).  The block's type is the operand's.
     if el_types::type_var(e, vb) >= 0 {
       return ex(el_ir::v_block([v.code], v.tp, if op == "==" { "tvnulleq" } else { "tvnullne" }), ir::TyBoolean);
     }
@@ -478,7 +481,8 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
       // this frame's to free (loft#920), and a projection is a view into its temp's store,
       // which the temp's own lift releases: a work ref would free it a second time
       // (`@FR-H-FreeTwice`).
-      proj = match el_ir::unspan(v.code) { NdCall { def_nr: pd } => el_ex_base::projection_op(el::def(e, pd).name), _ => false };
+      // An item a cursor keeps (`peek(c)`) is the cursor's in the same way.
+      proj = match el_ir::unspan(v.code) { NdCall { def_nr: pd } => el_ex_base::projection_op(el::def(e, pd).name) || el::def(e, pd).name == "OpCursorPeek", _ => false };
       if !(el_ir::unspan(v.code) is NdVar) && !proj && len(el_types::deps(v.tp)) == 0 && !e.first_pass {
         w = el_vars::work_ref(vars, el_types::with_deps(v.tp, []));
         if !vars.inline_refs.contains(w) {

@@ -50,6 +50,9 @@ use el_ex_proof;
 use el_diag;
 use el_ex_builtin;
 use el_ex_key_range;
+use ir_pass_tree;
+
+STEP_ITEM = "tvstepitem";
 
 // `Parser::parse_for` for one binding over a vector or an integer range.  The loop's variable
 // takes `loop_binding`'s name; the iterated value and the loop parts are built as `parse_for`
@@ -580,53 +583,47 @@ pub fn next_operands(step: ir::TypeT) -> vector<ir::Node> {
   r
 }
 
-// `retarget_parametric_coroutine_next`: re-derive `OpCoroutineNext`'s packed `(tag << 8) |
-// width` and tuple slot kinds once the generator variable's `iterator<T>` becomes concrete —
-// constants derived from the yielded type, which the instance takes at the bound type
-// (`@FR-G-Mono`): a template's are baked against the type variable (loft#1032).
-pub fn retarget_coroutine_next(e: el::El, f: ir::Function, n: ir::Node) -> ir::Node {
-  match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget_coroutine_next(e, f, inner) },
+// The operands of a step of a generator that gives `step` (`OpCoroutineNext`, `OpCursorPeek`),
+// after the handle.  Inside a template an item of a type variable has no size yet, so the step
+// also carries that type (`tvstepitem`) and the instance decides its operands again.
+pub fn step_operands(e: el::El, step: ir::TypeT) -> vector<ir::Node> {
+  ops = next_operands(step);
+  if !e.first_pass && len(ops) > 0 && el_types::shape_mentions_type_var(e, step) {
+    ops += [el_ir::v_block([], step, STEP_ITEM)];
+  }
+  ops
+}
+
+// `retarget_parametric_steps` (`@FR-G-Mono`): the operands of every generator step decided again,
+// now that the item it gives has a type.  Read off the step itself, never off the handle: that is
+// any place that holds a generator (`g`, `t.src`, `v[i]`).
+pub fn retarget_steps(e: el::El, n: ir::Node) -> ir::Node {
+  kids = el_ir::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  out = ir_pass_tree::with_children(n, [for c in kids { retarget_steps(e, c) }]);
+  match out {
     NdCall { def_nr, args } => {
-      a2: vector<ir::Node> = [for a in args { retarget_coroutine_next(e, f, a) }];
-      if el::def(e, def_nr).name == "OpCoroutineNext" && len(a2) >= 2 {
-        gv = match el_ir::unspan(a2[0]!) { NdVar { n: g } => g, _ => -1 };
-        if gv >= 0 && gv < len(f.variables) {
-          match el_types::base(f.variables[gv]!.type_def[0] ?? ir::TyVoid) {
-            TyIterator { step } => {
-              ops = next_operands(step);
-              if len(ops) > 0 {
-                return ir::NdCall { def_nr: def_nr, args: [a2[0]!] + ops };
-              }
-            },
-            _ => {}
-          }
+      nm = el::def(e, def_nr).name;
+      if (nm == "OpCoroutineNext" || nm == "OpCursorPeek") && len(args) > 2 {
+        match el_ir::unspan(args[-1]!) {
+          NdBlock { block } => if block[0]!.name == STEP_ITEM {
+            return ir::NdCall { def_nr: def_nr, args: [args[0]!] + step_operands(e, block[0]!.result[0] ?? ir::TyVoid) };
+          },
+          _ => {}
         }
       }
-      ir::NdCall { def_nr: def_nr, args: a2 }
+      out
     },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { retarget_coroutine_next(e, f, a) }] },
-    NdBlock { block } => {
-      bl = block[0]!;
-      bl.operators = [for o in bl.operators { retarget_coroutine_next(e, f, o) }];
-      ir::NdBlock { block: [bl] }
-    },
-    NdLoop { block } => {
-      bl = block[0]!;
-      bl.operators = [for o in bl.operators { retarget_coroutine_next(e, f, o) }];
-      ir::NdLoop { block: [bl] }
-    },
-    NdInsert { items } => ir::NdInsert { items: [for o in items { retarget_coroutine_next(e, f, o) }] },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: retarget_coroutine_next(e, f, inner) },
-    NdReturn { inner } => ir::NdReturn { inner: retarget_coroutine_next(e, f, inner) },
-    NdIf { cond, t, f: fa } => ir::NdIf { cond: retarget_coroutine_next(e, f, cond), t: retarget_coroutine_next(e, f, t), f: retarget_coroutine_next(e, f, fa) },
-    NdDrop { inner } => ir::NdDrop { inner: retarget_coroutine_next(e, f, inner) },
-    NdTuple { items } => ir::NdTuple { items: [for o in items { retarget_coroutine_next(e, f, o) }] },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: retarget_coroutine_next(e, f, inner) },
-    NdIter { var, create, next, init } => ir::NdIter { var: var, create: retarget_coroutine_next(e, f, create), next: retarget_coroutine_next(e, f, next), init: retarget_coroutine_next(e, f, init) },
-    NdYield { inner } => ir::NdYield { inner: retarget_coroutine_next(e, f, inner) },
-    _ => n
+    _ => out
   }
+}
+
+// `coroutine_layout::yield_handed_over` for a value that is one store: a record, a struct-enum or
+// a vector, which a step hands its consumer and a look leaves in the cursor (`@FR-G-Own`).
+pub fn handed_over(step: ir::TypeT) -> boolean {
+  match el_types::base(step) { TyReference { n: _ } => true, TyEnum { is_ref } => is_ref, TyVector { inner: _ } => true, _ => false }
 }
 
 // `YieldSlot::classify(..).code()` for a tuple member this port carries.
@@ -701,7 +698,7 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  ops = next_operands(step);
+  ops = step_operands(e, step);
   if len(ops) == 0 {
     el::refuse(e, "a `for` over a generator of this element type: {type_kind(step)}");
     return ex(ir::NdNull, ir::TyVoid);
@@ -1033,12 +1030,14 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
   ex(ir::NdYield { inner: v! }, ir::TyVoid)
 }
 
-pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT) -> ir::Node? {
+// (`exists` — an instance settling a copy its template made: whether the value is fresh was decided
+// there, where its type still named the place it was read from.)
+pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT, exists: boolean = false) -> ir::Node? {
   if step is TyReference || el_types::struct_enum_def(step) >= 0 {
-    return yield_owned_record(e, vars, v, tp, step);
+    return yield_owned_record(e, vars, v, tp, step, exists);
   }
   if step is TyVector {
-    if yield_is_fresh(e, vars, v, tp) {
+    if !exists && yield_is_fresh(e, vars, v, tp) {
       return v;
     }
     if !e.first_pass && el_types::type_owns(e, step, []) {
@@ -1137,7 +1136,7 @@ pub fn yield_from(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   el_vars::set_defined(vars, sv);
   iv = el_vars::create_unique(vars, "__yf_item", elem);
   el_vars::set_defined(vars, iv);
-  ops = next_operands(elem);
+  ops = step_operands(e, elem);
   if len(ops) == 0 {
     el::refuse(e, "a `yield from` a generator of this element type: {type_kind(elem)}");
     return ex(ir::NdNull, ir::TyVoid);
@@ -1166,8 +1165,8 @@ fn empty_constant_range(e: el::El, source: integer) -> boolean {
 
 // The copy a yield of an existing record takes; a record that may own a droppable is refused,
 // since a copy of it would release the resource a second time (`@FR-H-Copy-Refuse`).
-pub fn yield_owned_record(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT) -> ir::Node? {
-  if yield_is_fresh(e, vars, v, tp) {
+pub fn yield_owned_record(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT, exists: boolean = false) -> ir::Node? {
+  if !exists && yield_is_fresh(e, vars, v, tp) {
     return v;
   }
   if !e.first_pass && el_types::type_owns(e, step, []) {
@@ -1184,22 +1183,23 @@ pub fn yield_owned_record(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::T
     eo = el_vars::work_ref_p2(vars, et);
     ek = ir::NdInt { n: ekt };
     efill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: eo }, ek]), el::cl(e, "OpCopyRecord", [v, ir::NdVar { n: eo }, ek])], ir::TyVoid, "yield_copy_fill");
-    ecopy = el_ir::v_block([el_ir::v_set(eo, ir::NdNull), efill, ir::NdVar { n: eo }], ir::TyEnum { n: sen, is_ref: true, dep: [eo] }, "yield_copy");
+    eown = ir::TyEnum { n: sen, is_ref: true, dep: [eo] };
     if tp is TyOptional {
-      return el_ir::v_if(el::cl(e, "OpRefIsNull", [v]), el::cl(e, "OpNullRefSentinel", []), ecopy);
+      return el_ir::v_block([el_ir::v_set(eo, ir::NdNull), el_ir::v_if(el::cl(e, "OpRefIsNull", [v]), ir::NdNull, efill), ir::NdVar { n: eo }], ir::TyOptional { inner: eown }, "yield_copy");
     }
-    return ecopy;
+    return el_ir::v_block([el_ir::v_set(eo, ir::NdNull), efill, ir::NdVar { n: eo }], eown, "yield_copy");
   }
   rd = struct_ref(e, step);
   kt = el::def(e, rd).known_type;
   o = el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [] });
   k = ir::NdInt { n: kt };
   fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: o }, k]), el::cl(e, "OpCopyRecord", [v, ir::NdVar { n: o }, k])], ir::TyVoid, "yield_copy_fill");
-  rcopy = el_ir::v_block([el_ir::v_set(o, ir::NdNull), fill, ir::NdVar { n: o }], ir::TyReference { n: rd, dep: [o] }, "yield_copy");
+  own_tp = ir::TyReference { n: rd, dep: [o] };
+  // (An absent record stays absent: only one that is there is copied.)
   if tp is TyOptional {
-    return el_ir::v_if(el::cl(e, "OpRefIsNull", [v]), el::cl(e, "OpNullRefSentinel", []), rcopy);
+    return el_ir::v_block([el_ir::v_set(o, ir::NdNull), el_ir::v_if(el::cl(e, "OpRefIsNull", [v]), ir::NdNull, fill), ir::NdVar { n: o }], ir::TyOptional { inner: own_tp }, "yield_copy");
   }
-  rcopy
+  el_ir::v_block([el_ir::v_set(o, ir::NdNull), fill, ir::NdVar { n: o }], own_tp, "yield_copy")
 }
 
 // `yield_is_fresh`: the yielded value is a record nothing else names — not a local the program
@@ -1221,7 +1221,8 @@ pub fn yield_is_fresh(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT
   }
   match tail {
     NdVar { n } => !(vars.vars[n].argument || !el_vars::is_compiler_generated(vars, n)),
-    NdCall { def_nr } => !projection_op(el::def(e, def_nr).name),
+    // (`peek(c)` shows an item the cursor keeps, `@FR-I-Peek`.)
+    NdCall { def_nr } => !projection_op(el::def(e, def_nr).name) && el::def(e, def_nr).name != "OpCursorPeek",
     _ => false
   }
 }
@@ -1282,7 +1283,7 @@ fn par_text(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, loo
   walks_txt = x.tp is TyText;
   ct = if walks_txt { ir::TyCharacter } else { match x.tp { TyIterator { step: st } => if st is TyNull { el_ex_base::count_type(e) } else { st }, _ => ir::TyVoid } };
   nm = el_types::elem_name(e, ct);
-  ops_next = if walks_txt { [] } else { next_operands(ct) };
+  ops_next = if walks_txt { [] } else { step_operands(e, ct) };
   push = el_ex_literal::push_op(ct);
   if !walks_txt && (!el_convert::plain_scalar(ct) || push == "" || len(ops_next) == 0 || nm == "") {
     el::refuse(e, "a `par` loop over a generator of this element type: {type_kind(ct)}");
@@ -2133,7 +2134,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   } else if keyed && kr!.whole {
     el_ir::v_block([el_ir::v_set(idx, el::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), rs_kr.step], elem, "sorted iter next")
   } else if keyed { rr_kr.next } else if ranged { el_ir::v_block(rw!.steps, elem, "Iter range") } else if sliced { el_ex_vector::slice_read(e, vars, ss!, rev: rev) } else if texted { text_step(e, ttv, tpos, idx, tres) } else if gen {
-    gops = next_operands(elem);
+    gops = step_operands(e, elem);
     if len(gops) == 0 { null } else { el::cl(e, "OpCoroutineNext", [ir::NdVar { n: gvar }] + gops) }
   } else if user_next {
     if user_next_cr == null { null } else { user_next_cr!.code }
@@ -3243,7 +3244,7 @@ fn non_vector_map_or_filter(e: el::El, vars: el_vars::Vars, at: integer, list: v
     vars.loop_vars += [elm_v];
   }
   vars.ord_stack = vars.ord_stack[..-1];
-  if (in_b is TyIterator) && len(next_operands(in_elem)) == 0 {
+  if (in_b is TyIterator) && len(step_operands(e, in_elem)) == 0 {
     el::refuse(e, "a `{kind}` over a generator of unsupported element {type_kind(in_elem)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -3300,7 +3301,7 @@ fn non_vector_map_or_filter(e: el::El, vars: el_vars::Vars, at: integer, list: v
   for_next = if keyed_kind(in_b) {
     el_ir::v_set(step_v, el_ir::v_block([el_ir::v_set(idx, el::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), rs_nv.step], elm_t, "sorted iter next"))
   } else {
-    el_ir::v_set(step_v, el::cl(e, "OpCoroutineNext", [ir::NdVar { n: mv }] + next_operands(in_elem)))
+    el_ir::v_set(step_v, el::cl(e, "OpCoroutineNext", [ir::NdVar { n: mv }] + step_operands(e, in_elem)))
   };
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
   break_if_null = if (in_b is TyIterator) {
@@ -3694,7 +3695,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     el::refuse(e, "a `reduce` over a vector of unsupported element {type_kind(in_elem)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if (in_b is TyIterator) && len(next_operands(in_elem)) == 0 {
+  if (in_b is TyIterator) && len(step_operands(e, in_elem)) == 0 {
     el::refuse(e, "a `reduce` over a generator of unsupported element {type_kind(in_elem)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -3733,7 +3734,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   } else if (in_b is TyVector) {
     el_ir::v_set(step_v, vector_step(e, mv, idx, in_elem)!)
   } else {
-    el_ir::v_set(step_v, el::cl(e, "OpCoroutineNext", [ir::NdVar { n: mv }] + next_operands(in_elem)))
+    el_ir::v_set(step_v, el::cl(e, "OpCoroutineNext", [ir::NdVar { n: mv }] + step_operands(e, in_elem)))
   };
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
   // The fold ends as a comprehension's loop does: a vector on its length, a generator when
@@ -4495,7 +4496,7 @@ fn rewrite_yield_copy_nodes(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::
         src = el_ex_tuple::tuple_member_copy_source(e, n);
         if src != null {
           tp = bl.result[0] ?? ir::TyVoid;
-          rebuilt = yield_owned_item(e, vars, src!, tp, el_types::without_deps(tp));
+          rebuilt = yield_owned_item(e, vars, src!, tp, el_types::without_deps(tp), true);
           if rebuilt != null {
             return rebuilt!;
           }
@@ -4527,13 +4528,13 @@ fn rewrite_yield_copy_nodes(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::
 pub fn settle_parametric_yield_copies(e: el::El, d: integer, code: ir::Node) -> ir::Node {
   vars = el_vars::load(el::def(e, d).variables);
   first = len(vars.vars);
-  out = rewrite_yield_copy_nodes(e, vars, code);
+  out = el_yield_fn::settle_returned_looks(e, vars, el::def(e, d), rewrite_yield_copy_nodes(e, vars, code));
   if len(vars.vars) > first {
     heads: vector<ir::Node> = [];
     vi = first;
     #decreases len(vars.vars) - vi
     while vi < len(vars.vars) {
-      if starts_with(el_vars::label(vars, vi), "__ref_p2_") {
+      if starts_with(el_vars::label(vars, vi), "__ref_p2_") || starts_with(el_vars::label(vars, vi), "__vdb_") {
         vars.vars[vi].scope = 1;
         heads += [el_ir::v_set(vi, ir::NdNull)];
       }

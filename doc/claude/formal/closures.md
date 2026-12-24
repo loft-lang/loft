@@ -27,6 +27,9 @@ ergonomics:
 | `fn(p: T, …) -> R { body }` | **yes** | explicit parameter + return types; use anywhere |
 | `\|p, …\| { body }` / `\|\| { body }` | **yes** | parameter types INFERRED from context (a `map`/`filter` callee's element type); no `->` return annotation |
 
+A lambda that needs a name and calls itself is written `fn name(p: T, …) -> R { body }` inside the
+body: the same closure, bound to a local (L-FnNested).
+
 A bare function name (`f`, not `f()`) is a **function reference** — a first-class value of type
 `fn(T…) -> R`, a closure with an empty environment.
 
@@ -48,6 +51,16 @@ pair `⟨code, env⟩`: the lambda body plus a captured environment (the outer v
              does not bind.  The two forms are equivalent modulo type-annotation ergonomics.
   (L-FnRef)  a bare function name f (in a value position / fn-typed context) is a fn-ref value —
              a closure with an empty environment.
+  (L-FnNested)  fn name(p₁…pₙ) -> R { body }  written inside a body is the statement
+             name = fn(p₁…pₙ) -> R { body };  whose `body` may use `name`.  There `name` is the
+             function itself over the captures the RUNNING call was handed: calling it captures
+             nothing again, and `name` is no capture of the closure, so a closure never holds
+             itself.  Its captures, its escape and its release are therefore a lambda's
+             (L-CapScalar … L-CapOwn).  `name` is a local bound where the definition stands: it
+             is in scope from there to the end of its block (@FR-B-Scope), so nothing above it,
+             the body of a sibling `fn` included, reaches it, and a name that already names a
+             variable there is refused.  A generic `fn name<T>` and an `operator` stay
+             definitions of the file scope (@C63).
   (L-FnAbsent)  a fn-ref read where nothing is — an element of a `vector<fn(…)>` out of range —
              is the ABSENT function.  A function type has no null (types.md `(N-Opt)`), so the
              absence is not a value a program can test: `f != null` and `f ?? g` are both
@@ -143,7 +156,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  hooks first, once (loft#1606).
                  A captured PARAMETER is the caller's store, so the defining frame has no
                  release to hand over — but the record can still outlive the store's owner.
-                 A fn-ref parameter is one: the closure record it holds is the caller's.
+                 A fn-ref parameter is one: the closure record it holds is the caller's, unless
+                 the argument is a closure nothing names (`same(made(6))`).  That one is handed
+                 over: the callee answers it, gives it to the one record that captures it, or
+                 releases it, and what the call answers is the caller's own.
                  A function whose returned closure captures a heap parameter therefore
                  BORROWS that parameter: its return names it (@FR-O-Borrow), and at the call
                  the result borrows the ARGUMENT.  Where that result reaches a holder that
@@ -205,7 +221,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  record that holds the closure both by its own name and through the branch owns
                  it through the name.  A lambda that captures such a choice therefore captures
                  the closures it was chosen from as well, each by its own name, and holds them
-                 as long as it lives.
+                 as long as it lives.  One the text gives no name of its own — a call's answer
+                 in an arm, a local that ends with its arm, what `fwd` held before `if c { fwd =
+                 oth; }` — is given one.
                  Where a function answers one of several records, exactly one OWNS the store in
                  each arm: of the records that leave with that arm's value — the one handed
                  out, and every closure it reaches through its captures — one.  That is one
@@ -260,8 +278,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  value the line reads as recursion (`fact = fn(n) { … fact(n - 1) }`), while
                  the capture would answer the PREVIOUS function and so wrap it; the line does
                  not say which is meant.  So a call or a read of `name` inside such a lambda
-                 is refused, bound or not, and the refusal names both cures: a file-scope
-                 `fn name(…)` for recursion, and a name of its own for the previous function
+                 is refused, bound or not, and the refusal names both cures: writing
+                 it as `fn name(…) { … }` (L-FnNested) for recursion, and a name of its own for the previous function
                  (`base = log; log = fn(s) { base(…) }`).  A rebinding of a DATA value is not
                  refused: a lambda there reads the previous value, as (L-CapScalar) and
                  (L-CapHeap) say.
@@ -389,12 +407,21 @@ with the closure's environment in scope.
 
 **OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-53** *(loft#2929)* — `(L-CapOne)` names no owner where a function answers EITHER of two lambdas and <!-- doc-lint: ok -->
-  the closure they may share has no name that holds it on every run: an arm of the choice is a
-  call's answer (`a = if c { fwd } else { made(j) }`), or `fwd` is bound again under a condition.
-  The caller reads a released closure, or one is leaked.  The workaround: give each closure a name
-  of its own, bound once, before the branch (`oth = made(j); a = if c { fwd } else { oth }`).
-  Closes with closures as values (@PLN239 P5).
+- **D-clo-54** *(loft#2929, loft#2961)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
+  stands for a closure the frame owns and one it does not:
+  a local captured, bound again and captured again, one of the two lambdas returned (`g = fn() { f() };
+  f = made(2); h = fn() { f() }; if c { g } else { h }`: freed twice); a call handed a named closure
+  beside one nothing names, which may answer either (`pick(c, n, made(2))()`: freed twice; `either(c,
+  n)()`, whose other arm makes one: leaked); a lambda that answers a closure it captured (freed
+  twice); the answer of a call through a fn-ref, handed over (`same(h())`: leaked); a local bound again
+  in a loop pass after a lambda over it was built in that pass, or in an arm of a choice a lambda of
+  the pass captures (`a = if c { fwd } else { oth = made(i); oth }`), leaked.  In a loop pass (loft#2961,
+  `probes/p5/2961-*.loft` of @PLN239): a struct holding a closure given a second name that is kept
+  (freed twice), or its closure written through a view of it (read after free), or written twice, once
+  under a condition (leaked); a lambda on one path and a call's answer on the other, returned from the
+  pass (read after free).  The workaround: a name of its own, bound once, for each closure, and for the
+  answer of such a call; in a loop, build the closure in a function of its own.
+  Closes with closures as values (@PLN239 P5), whose copy owns its state.
 
 > **An `OPEN: 0` is a claim to re-measure, and this one moved four times in a day** — 0 → 1 → 2
 > → 0 → 1, each step a probe pushed one axis off what the oracle below holds fixed, and each

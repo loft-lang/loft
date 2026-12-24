@@ -219,7 +219,8 @@ fn store_owner(f: ir::Function, v: integer) -> integer {
 }
 
 // The parameters of `fn_nr` that its answered closure captures with an owner slot: what a call's
-// answer holds of its arguments, for the store records.
+// answer holds of its arguments, for the store records.  One it owns (a moved variant's) is no longer
+// its caller's: the answer owns that.
 pub fn captured_params(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
   out: vector<integer> = [];
   if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
@@ -233,6 +234,7 @@ pub fn captured_params(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
     TyFunction { dep } => dep,
     _ => { return out; }
   };
+  moved = binds::moved_params(def);
   for raw in deps {
     if raw == scope_fn::NONE || (raw / 32768) % 2 != 1 {
       continue;
@@ -251,7 +253,7 @@ pub fn captured_params(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
     rdef = b.data.definitions[record]!;
     for a in def.attributes {
       p = a#index;
-      if !a.hidden && attr_nr(rdef, a.name) >= 0 && attr_nr(rdef, "{a.name}__own") >= 0 && !scope_fn::has(out, p) {
+      if !a.hidden && (p > 62 || (moved & (1 << p)) == 0) && attr_nr(rdef, a.name) >= 0 && attr_nr(rdef, "{a.name}__own") >= 0 && !scope_fn::has(out, p) {
         out += [p];
       }
     }

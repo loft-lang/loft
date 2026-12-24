@@ -2323,11 +2323,14 @@ impl Run<'_> {
         crate::op_sets::is_release_statement(self.data, op)
     }
 
+    /// A call that answers nothing.  A step and a look declare no result, as the item's type is
+    /// the generator's, and answer one all the same (`@FR-G-Next`, `@FR-I-Peek`).
     pub(super) fn is_void_call(&self, op: &Value) -> bool {
         let Value::Call(d, _) = op.unspan() else {
             return false;
         };
         (*d as usize) < self.data.definitions.len()
+            && !matches!(self.data.def(*d).name(), "OpCoroutineNext" | "OpCursorPeek")
             && matches!(self.data.def(*d).returned().base(), crate::data::Type::Void)
     }
 

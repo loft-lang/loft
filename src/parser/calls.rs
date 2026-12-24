@@ -38,14 +38,14 @@ impl Parser {
             format!(
                 "'{name}' is the variable this lambda is being assigned to — a lambda captures \
                  its variables when it is created, so here it would use the previous '{name}', \
-                 not itself; for recursion declare a file-scope 'fn {name}(…)', and to wrap the \
+                 not itself; for recursion define it as 'fn {name}(…)', and to wrap the \
                  previous function give it a name of its own first ('base = {name}')"
             )
         } else {
             format!(
                 "'{name}' is not bound yet — a lambda captures its variables when it is created, \
-                 so it cannot use the variable it is being assigned to; for recursion declare a \
-                 file-scope 'fn {name}(…)'"
+                 so it cannot use the variable it is being assigned to; for recursion define \
+                 it as 'fn {name}(…)'"
             )
         })
     }

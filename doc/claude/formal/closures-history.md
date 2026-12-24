@@ -1259,6 +1259,15 @@ permanent refusal as distance from the spec overstates the register by one.
 Opened and closed in the same change, by the `(T-Chk-Lam)` walk; the chapter's `OPEN:` line
 never carried it.
 
+* **D-clo-53** *(opened 2026-12, CLOSED 2026-12-24; loft#2929)* — `(L-CapOne)` named no owner where a
+  function answers EITHER of two lambdas and the closure they may share has no name that holds it on
+  every run: an arm that is a call's answer, or a local bound again under a condition.  The parser
+  gives each such closure a name (`name_arm_closures`, `rename_arm_locals`, `name_displaced_closure`),
+  so the capture analysis reads it as it reads a local the program wrote.  A closure handed straight to
+  a call that answers it had two names, the argument and the answer, and each released it; the call
+  now goes to the callee's moved variant (`variants::hand_over_closures`), which owns it.  Guards:
+  `L-CapOne/2929m-…`, `L-CapOwn/2929l-…`, `L-CapOwn/2929n-…`.  What one name for two closures still
+  gets wrong is D-clo-54.
 * **D-clo-52** *(opened 2026-11-01, CLOSED 2026-11-02; loft#2284)* — `(L-CapOwn)`: overwriting a fn field releases a capture its frame still owns
   when the displaced record was left behind in that frame (loft#2284).  Ownership is marked per
   closure-record TYPE, and one fn field's record type serves every function that assigns the

@@ -1154,17 +1154,20 @@ pub(crate) fn frame_records(data: &Data, f: u32) -> Vec<u32> {
 
 /// The parameters of `f` its answered closure captures with an owner slot (`p` beside
 /// `p__own` in the closure record its callee-frame note names): what a call's answer holds of
-/// its arguments, for the store records.
+/// its arguments, for the store records.  One it owns (a moved variant's) is no longer its
+/// caller's: the answer owns that.
 pub(crate) fn captured_params(data: &Data, f: u32) -> Vec<usize> {
     if f as usize >= data.definitions.len() {
         return Vec::new();
     }
     let def = data.def(f);
+    let moved = def.moved_params();
     let mut out = Vec::new();
     for record in frame_records(data, f) {
         let record = &record;
         for (param, a) in def.attributes().iter().enumerate() {
             if !a.hidden
+                && (param >= 64 || moved & (1 << param) == 0)
                 && data.attr(*record, &a.name) != usize::MAX
                 && data.attr(*record, &format!("{}__own", a.name)) != usize::MAX
                 && !out.contains(&param)

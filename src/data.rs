@@ -12472,6 +12472,19 @@ impl Data {
                 // `parse_function` answer "not a function" with the lexer before `->`, and the
                 // top level reported `Syntax error: unexpected '->'` (loft#2086).
                 return d_nr;
+            } else if self.def(d_nr).source != STD_SOURCE
+                && Self::answered_by_form(fn_name, &arguments[0].typedef)
+            {
+                // A standard method no declaration carries: the parser answers it by its form, so
+                // it left no member to collide with.  Accepted, the program that merely had this
+                // library on its path called this one instead (loft#2972).
+                let tname = self.def(type_nr).name.clone();
+                diagnostic!(
+                    lexer,
+                    Level::Error,
+                    "`{fn_name}` is a stdlib method on `{tname}` — a type's methods are global, so `x.{fn_name}(…)` can't be two things; rename yours, or drop it (the stdlib already provides it)",
+                );
+                return d_nr;
             } else {
                 let a_nr = self.add_attribute(lexer, type_nr, fn_name, Type::Routine(d_nr));
                 self.definitions[type_nr as usize].attributes[a_nr].mutable = false;
@@ -16478,6 +16491,21 @@ impl Data {
             }
         }
         out
+    }
+
+    /// Is `x.name(…)` on this receiver a standard method the parser answers by its form
+    /// (`Parser::field`): `map`, `filter` and `reduce` on a generator or a keyed collection
+    /// (`@FR-I-Map`, `@FR-I-Filter`, `@FR-I-Reduce`), whose stdlib declarations are over
+    /// `vector<T>`, and `len` on an `index`?
+    fn answered_by_form(name: &str, receiver: &Type) -> bool {
+        let keyed = crate::parser::vectors::is_keyed(receiver.peel_link().base());
+        match name {
+            "map" | "filter" | "reduce" => {
+                keyed || matches!(receiver.peel_link().base(), Type::Iterator(..))
+            }
+            "len" => matches!(receiver.peel_link().base(), Type::Index(..)),
+            _ => false,
+        }
     }
 
     /// `@FR-F-Reach` — file `into_source` reaches `lib_source` directly: it wrote a `use` of

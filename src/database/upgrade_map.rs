@@ -46,6 +46,23 @@ pub enum How {
     /// so a changed key, a new index or a changed stride is laid out by the new program's
     /// own insert.
     Elements { elem: usize },
+    /// A value one of the layouts holds out of line (`@FR-L-OutOfLine`), converted through
+    /// `elem` from where the old layout holds it (`was`) to where the new one does (`now`);
+    /// absent stays absent.  The two differ where a changed definition lets the value hold
+    /// itself, or ends that.
+    Child { elem: usize, was: Held, now: Held },
+}
+
+/// Where a layout holds a value that may be absent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// In a record of its own, which the field names; 0 is absent.
+    Out,
+    /// In the field: an enum, whose tag 0 is absent.
+    Inline,
+    /// In the field: a nullable struct (`__nullable<S>`), the tag `some` and the struct `at`
+    /// bytes in; tag 0 is absent.
+    Tagged { at: u16, some: u8 },
 }
 
 /// Where one field of a new record takes its value from.
@@ -286,6 +303,41 @@ fn change_why(on: &LayoutNode, nn: &LayoutNode) -> String {
     }
 }
 
+/// The value the node `node` (numbered `id`) holds and how, for a node whose value may be held
+/// out of line; `None` for any other node.  Mirrored by `loft_um_holder` in
+/// `src/c/loft_upgrade.h`.
+fn holder(d: &LayoutDesc, id: u16, node: &LayoutNode) -> Option<(u16, Held)> {
+    let vs = match node {
+        LayoutNode::ChildRec(e) => return Some((*e, Held::Out)),
+        LayoutNode::Choices(vs) => vs,
+        _ => return None,
+    };
+    if !d.names.get(&id)?.starts_with("__nullable<") {
+        return Some((id, Held::Inline));
+    }
+    vs.iter().find_map(|(v, _)| {
+        let Some(LayoutNode::EnumValue(some, fs)) = d.nodes.get(v) else {
+            return None;
+        };
+        let p = fs.iter().find(|f| f.name == "payload")?;
+        Some((
+            p.content,
+            Held::Tagged {
+                at: p.position,
+                some: *some,
+            },
+        ))
+    })
+}
+
+/// Is `name` the record of a captured closure, in this file or qualified by another's?
+/// Mirrored by `loft_um_closure_name` in `src/c/loft_upgrade.h`.
+fn is_closure(name: &str) -> bool {
+    name.rsplit("::")
+        .next()
+        .is_some_and(|n| n.starts_with("__closure_"))
+}
+
 impl Deriver<'_> {
     fn desc(&self, new: bool) -> &LayoutDesc {
         if new { self.new } else { self.old }
@@ -516,6 +568,11 @@ impl Deriver<'_> {
             (LayoutNode::Iterated(oi), LayoutNode::Iterated(ni)) => {
                 self.keyed(oi, on, ni, nn, path)
             }
+            // A captured closure (`__closure_<n>`) is refused below: its fields name functions by
+            // number, which only the program that wrote the store can read.
+            _ if let Some((oe, was, ne, now)) = self.held_out(old, on, new, nn) => {
+                self.child(path, (oe, was), (ne, now))
+            }
             // What the reference points at is checked on the FIELD (`record`), where the
             // target is recorded; the 12 bytes themselves are re-pointed.
             (LayoutNode::Ref, LayoutNode::Ref) => Some(How::Reference),
@@ -544,10 +601,57 @@ impl Deriver<'_> {
                         .push(format!("{path}: widened from `{old_name}` to `{new_name}`"));
                     return Some(How::Widen);
                 }
-                self.refuse(path, change_why(on, nn));
+                let captured = matches!(nn, LayoutNode::ChildRec(_))
+                    && matches!(on, LayoutNode::ChildRec(e) if is_closure(&self.name(false, *e)));
+                let why = if captured {
+                    "the variables this function captures changed, so it can no longer be read back"
+                        .to_string()
+                } else {
+                    change_why(on, nn)
+                };
+                self.refuse(path, why);
                 None
             }
         }
+    }
+
+    /// The conversion of a value [`Self::held_out`] found, saying where it moves.
+    fn child(
+        &mut self,
+        path: &str,
+        (old, was): (u16, Held),
+        (new, now): (u16, Held),
+    ) -> Option<How> {
+        let elem = self.pair(old, new, path)?;
+        let held = self.name(true, new);
+        if was != Held::Out {
+            self.map.changes.push(format!(
+                "{path}: the `{held}` moves into a record of its own, because it can now hold itself"
+            ));
+        } else if now != Held::Out {
+            self.map.changes.push(format!(
+                "{path}: the `{held}` moves back inline, because it can no longer hold itself"
+            ));
+        }
+        Some(How::Child { elem, was, now })
+    }
+
+    /// The value and its holder on each side, where at least one layout holds the value out of
+    /// line and both hold the same type; `None` for any other pair and for a captured closure.
+    fn held_out(
+        &self,
+        old: u16,
+        on: &LayoutNode,
+        new: u16,
+        nn: &LayoutNode,
+    ) -> Option<(u16, Held, u16, Held)> {
+        if !matches!(on, LayoutNode::ChildRec(_)) && !matches!(nn, LayoutNode::ChildRec(_)) {
+            return None;
+        }
+        let (oe, was) = holder(self.old, old, on)?;
+        let (ne, now) = holder(self.new, new, nn)?;
+        let (o, n) = (self.name(false, oe), self.name(true, ne));
+        (same_type_name(&o, &n) && !is_closure(&o)).then_some((oe, was, ne, now))
     }
 
     /// The plan of a keyed collection kept as the same kind: rebuilt element by element,

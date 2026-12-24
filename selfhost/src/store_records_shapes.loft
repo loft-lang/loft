@@ -2447,10 +2447,17 @@ pub fn shapes_return(r: Run, st: State) {
   if st.shapes.mode != SHAPES_SET {
     return;
   }
+  // What the answer reaches is judged here, target by target: evidence under no name, for the
+  // records' finding about a capture that leaves (`leaving_captures`).
+  had_subject = r.shape.has_subject;
+  subject = r.shape.subject;
+  r.shape.has_subject = true;
+  r.shape.subject = "";
   out: vector<Graph> = [];
   for g0 in st.shapes.gs {
     g = clone_graph(g0);
     t = g_get(g, RESULT_VAR);
+    shape_event(r, g, t);
     shape_use(r, g, t, "the return");
     shape_buffer_left(r, g, t);
     if r.facts_enabled {
@@ -2471,11 +2478,20 @@ pub fn shapes_return(r: Run, st: State) {
         continue;
       }
       site = g.nodes[nxt]!.site;
-      if iset_has(seen, nxt) || site == UMAX || cascade_frees(r, skey(site, false)) == null {
+      if iset_has(seen, nxt) {
         continue;
       }
       seen = iset_add(seen, nxt);
+      if site == UMAX || cascade_frees(r, skey(site, false)) == null {
+        // Not looked into: an answer that hosts a record, or a capture that holds more, is no
+        // evidence about what it reaches.
+        if nxt == t || len(g.nodes[nxt]!.slots) > 0 {
+          shape_event(r, g, TGT_UNKNOWN);
+        }
+        continue;
+      }
       for s in g.nodes[nxt]!.slots {
+        shape_event(r, g, s.tgt);
         if g_freed(g, s.tgt) {
           shape_use(r, g, s.tgt, "the return hands out a record whose capture");
         } else {
@@ -2485,6 +2501,8 @@ pub fn shapes_return(r: Run, st: State) {
     }
     out += [g];
   }
+  r.shape.has_subject = had_subject;
+  r.shape.subject = subject;
   shapes_finish(r, st, out);
 }
 

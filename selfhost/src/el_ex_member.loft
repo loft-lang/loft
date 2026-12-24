@@ -52,6 +52,8 @@ use el_ex_closure;
 use el_ex_null;
 use el_def_package;
 use el_ex_proof;
+use ir_pass_tree;
+use scope_displaced_closure;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -1308,7 +1310,13 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     }
   }
   if source < 0 && name != "" && el_vars::var(vars, name) >= 0 && el_types::base(el_vars::tp(vars, el_vars::var(vars, name))) is TyFunction {
-    rf = call_ref(e, vars, el_vars::var(vars, name), args);
+    // A local called ahead of its binding holds nothing (`@FR-B-Scope`), as one read there does.
+    crv = el_vars::var(vars, name);
+    if !e.first_pass && !vars.vars[crv].argument && !el_vars::was_defined(vars, crv) && len([for cc in e.captures if cc.name == name { 1 }]) == 0 {
+      el_diag::unknown_variable(e, vars, name, "`{name}` is not declared");
+      return ex(ir::NdNull, ir::TyNever);
+    }
+    rf = call_ref(e, vars, crv, args);
     // `parse_call`'s position wrap takes a call through a function value as it takes a call
     // (`Value::with_span` of a `CallRef`); a call with no arguments returns before it.
     if !e.first_pass && len(args) > 0 && rf.code is NdCallRef {
@@ -1373,7 +1381,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     ix = el_ex_assign::expression(e, vars, f!);
     if el_types::base(ix.tp) is TyFunction {
       ideps = el_types::deps(ix.tp);
-      owns = len([for idp in ideps if idp >= el_ex_assign::CALLEE_FRAME && idp != el_types::MARKER { idp }]) > 0;
+      // (A forwarder, `fn fwd(j) { made(j) }`, answers no deps, and its closure is the caller's too.)
+      owns = len([for idp in ideps if idp >= el_ex_assign::CALLEE_FRAME && idp != el_types::MARKER { idp }]) > 0 || (!e.first_pass && answers_own_closure(e, vars, ix.code));
       it = el_types::with_deps(el_types::base(ix.tp), if owns { ideps } else { [] });
       iw = el_vars::create_unique(vars, "__fn_ref_tmp", it);
       if !e.first_pass {
@@ -2657,6 +2666,16 @@ pub fn scalar_stored_size(e: el::El, t: ir::TypeT) -> integer {
 
 // The instance of generic `d` the argument types bind (`Data::mangle_instance`:
 // `i_<LEN><spelling>_<template>`, the bound types joined by `#`), or -1.
+// The variable whose store holds the cursor `n` reads, or -1: the cursor's own, or the owner of
+// the field or the element it is stored in (`t.src`, `OpGetDbRef`).
+fn cursor_root(e: el::El, n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => cursor_root(e, inner),
+    NdCall { def_nr, args } => if el_ex_base::views_its_container(el::def(e, def_nr).name) && len(args) > 0 { cursor_root(e, args[0]!) } else { el_ex_base::place_root(e, n) },
+    _ => el_ex_base::place_root(e, n)
+  }
+}
+
 pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_node: ir::Node, recv_tp: ir::TypeT, at: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "call:{name}");
@@ -2666,7 +2685,7 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
     return ex(el::cl(e, "OpCoroutineExhausted", [recv_node]), ir::TyBoolean);
   }
   // `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor.  A record it
-  // answers is a view of the one the cursor keeps (the step that takes it hands it over); a text
+  // or vector it answers is a view of the one the cursor keeps (the step that takes it hands it over); a text
   // is a copy.
   if name == "peek" {
     if el_types::base(step) is TyTuple {
@@ -2675,22 +2694,21 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
       }
       return ex(ir::NdNull, step);
     }
-    pops = el_ex_loop::next_operands(step);
+    pops = el_ex_loop::step_operands(e, step);
     if len(pops) == 0 {
       el::refuse(e, "a `peek` of a cursor of this element type: {type_kind(step)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     ptp = step;
-    match el_ir::unspan(recv_node) {
-      NdVar { n: pv } => {
-        held_rec = match el_types::base(step) { TyReference { n: _ } => true, TyEnum { is_ref } => is_ref, _ => false };
-        if held_rec { ptp = el_types::with_deps(step, [pv]); }
-      },
-      _ => {}
+    // Whatever place holds the cursor — a variable, a field, an element — the item is its, and is
+    // released with it.
+    root = cursor_root(e, recv_node);
+    if root >= 0 && el_ex_loop::handed_over(step) {
+      ptp = el_types::with_deps(step, [root]);
     }
-    return ex(el::cl(e, "OpCursorPeek", [recv_node] + [pops[0]!]), ptp);
+    return ex(el::cl(e, "OpCursorPeek", [recv_node] + pops), ptp);
   }
-  ops = el_ex_loop::next_operands(step);
+  ops = el_ex_loop::step_operands(e, step);
   if len(ops) == 0 {
     el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -2833,4 +2851,28 @@ pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
   } else if txt && (name == "length" || name == "size" || name == "count") {
     "the length is `len(s)`"
   } else { "" }
+}
+
+// `@FR-L-CapOwn` — is `call` a call answering a function value, handed no argument that can carry
+// one?  Then the closure it answers, if any, is the caller's (`scope_displaced_closure`).
+pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> boolean {
+  match el_ir::unspan(call) {
+    NdCall { def_nr, args } => {
+      d = el::def(e, def_nr);
+      if d.def_type != el::DT_FUNCTION || ir_pass_tree::is_operator(d) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
+        return false;
+      }
+      len([for a in args if may_carry_fn(e, vars, a) { 1 }]) == 0
+    },
+    _ => false
+  }
+}
+
+fn may_carry_fn(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  here = match n {
+    NdVar { n: x } => scope_displaced_closure::may_carry(e.b, el_vars::tp(vars, x), []),
+    NdCall { def_nr } => scope_displaced_closure::may_carry(e.b, el::def(e, def_nr).returned[0] ?? ir::TyVoid, []),
+    _ => false
+  };
+  here || len([for c in scope_fn::children(n) if may_carry_fn(e, vars, c) { 1 }]) > 0
 }

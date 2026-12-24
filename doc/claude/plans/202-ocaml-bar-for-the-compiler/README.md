@@ -49,7 +49,7 @@ own, names its code position, and ends with the bar row re-measured.
 | a nested constructor through a `reference<T>` field, inline | A5b note | `Add { l: &Lit {…}, r: … }` | **refused**: `&` needs an addressable operand (`src/parser/operators.rs:1996`); the shape 1a's AST rule below excludes (P6 closed) |
 | dispatch table of plain fn-refs in a vector or keyed collection | B1 (its `won't` half) | a Pratt parser's prefix/infix table | **PASS** — `hash<Rule[name]>` of `Rule { name, apply: fn(…) }`, as a literal or `+= […]` |
 | capturing closures in a collection | B1, B2 | — | refused by design, @C116 |
-| a local recursive fn | B4 | — | refused by design, @C63; a file-scope `fn` says it |
+| a local recursive fn | B4 | — | **PASS** — a nested `fn` (@C63); two that call each other go to file scope |
 | nested patterns, literals in fields, rename, or-patterns, tuple subjects, guards | C1–C5, H7 | every pass over the IR | **PASS** |
 | an enum hole named | (new, `c9`) | adding a Value variant must break every match | **PASS** — *"missing: Minus, RParen"* |
 | a hole in a match over a SCALAR | C7 | `match c { 'a' => …, }` in a lexer | **silent** when the match is a statement (`match c { 'a' => …, 'b' => … }` skips `'z'`); at a non-null sink the hole already warns (*"a nullable `text?` is stored into the return value of the non-null type `text`"*) because the result type is `τ?` under `(M-Total)` |

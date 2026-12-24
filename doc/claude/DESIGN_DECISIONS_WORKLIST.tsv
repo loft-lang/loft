@@ -19,7 +19,7 @@ C3	code	src/main.rs	ok	-	also named as an example in scripts/fetch-library-guard
 C38	code	src/parser/vectors.rs::fn emit_lambda_code(&mut self	ok	-	
 C54.D	code	src/lexer.rs	ok	-	
 C62	code	src/parser/objects.rs; src/parser/vectors.rs	ok	-	
-C63	code	src/parser/control.rs::must be at file scope	ok	-	the refusal is shared with nested struct/enum
+C63	code	src/parser/control.rs::must be at file scope	ok	-	a generic nested fn and an operator; the refusal is shared with nested struct/enum
 C64	code	src/parser/expressions.rs::a COLLECTION member read off an OWNED	ok	-	one per-member bind serves C64 and C65
 C65	code	src/parser/expressions.rs::a COLLECTION member read off an OWNED	ok	-	one per-member bind serves C64 and C65
 C66	code	src/runtime_error.rs::fn logged_in_production	ok	-	

@@ -669,6 +669,10 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
           _ => {}
         }
       }
+      // (A step's marker names the item's type for the instance, `retarget_steps`.)
+      if bl.name == "tvstepitem" {
+        return "";
+      }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
       lowered = bl.name == "tvnull" || bl.name == "tvnullvalue" || (lowers && (bl.name == "tvnulleq" || bl.name == "tvnullne")) || bl.name == "tvfield" || bl.name == "tvslotfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselect" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || bl.name == "tvtupleelem" || bl.name == "tvcapture" || bl.name == "tvreduce" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
       if (!lowered && bl.name.starts_with("tv")) || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {

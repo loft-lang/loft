@@ -405,11 +405,11 @@ impl Parser {
                     })
                     .filter(Self::is_rewritable_append_target)
             });
-            if let (Some((elm_var, out_var, src_value, _)), Some(concrete)) = (matched, site) {
+            if let (Some((elm_var, container, src_value, _)), Some(concrete)) = (matched, site) {
                 buf.drain(0..3);
                 Self::emit_rewritten_triplet(
                     &mut out,
-                    (elm_var, out_var, src_value),
+                    (elm_var, container, src_value),
                     &concrete,
                     vars,
                     data,
@@ -428,7 +428,7 @@ impl Parser {
     /// `concrete` — the four-op sequence documented on [`Self::rewrite_vector_write_triplets`].
     pub(super) fn emit_rewritten_triplet(
         out: &mut Vec<Value>,
-        (elm_var, out_var, src_value): (u16, u16, Value),
+        (elm_var, container, src_value): (u16, Value, Value),
         concrete: &Type,
         vars: &mut crate::variables::Function,
         data: &Data,
@@ -469,14 +469,16 @@ impl Parser {
                 // `self.vars.depend(elm, vec)` so elm doesn't outlive the
                 // backing store.
                 let content_def_nr = data.type_def_nr(concrete);
+                let lent = crate::use_analysis::place_root(&container, data)
+                    .map_or_else(Deps::none, Deps::frame1);
                 // A nested vector's element is typed as the vector it is, as `unique_elm_var`
                 // types it for the concrete append.
                 vars.set_type(
                     elm_var,
                     if let Type::Vector(inner, _) = concrete.base() {
-                        Type::Vector(inner.clone(), Deps::frame1(out_var))
+                        Type::Vector(inner.clone(), lent)
                     } else {
-                        Type::Reference(content_def_nr, Deps::frame1(out_var))
+                        Type::Reference(content_def_nr, lent)
                     },
                 );
                 // 1. OpPreAllocVector(Var(out_var), Int(1), Int(elem_size))
@@ -485,22 +487,25 @@ impl Parser {
                 //    in front of the triplet, which was sized for the parameter's placeholder:
                 //    kept, the instance reserved twice, the first time at the wrong stride, and a
                 //    push header takes the first reservation it is handed (`loft_ph_prealloc`).
-                if matches!(out.last(), Some(Value::Call(op, a))
-                    if *op == pre_alloc_d && matches!(a.first(), Some(Value::Var(w)) if *w == out_var))
-                {
+                let reserved = matches!(out.last(), Some(Value::Call(op, a))
+                    if *op == pre_alloc_d
+                        && a.first().map(Value::unspan) == Some(container.unspan()));
+                if reserved {
                     out.pop();
                 }
-                out.push(Value::Call(
-                    pre_alloc_d,
-                    vec![Value::Var(out_var), Value::Int(1), Value::Int(elem_size)],
-                ));
+                if reserved || matches!(container.unspan(), Value::Var(_)) {
+                    out.push(Value::Call(
+                        pre_alloc_d,
+                        vec![container.clone(), Value::Int(1), Value::Int(elem_size)],
+                    ));
+                }
                 // 2. Set(elm_var, OpNewRecord(Var(out_var), Int(concrete_vec_tp), Int(MAX)))
                 out.push(Value::Set(
                     elm_var,
                     Box::new(Value::Call(
                         new_record_d,
                         vec![
-                            Value::Var(out_var),
+                            container.clone(),
                             Value::Int(concrete_vec_tp),
                             Value::Int(i32::from(u16::MAX)),
                         ],
@@ -571,7 +576,7 @@ impl Parser {
                 out.push(Value::Call(
                     finish_record_d,
                     vec![
-                        Value::Var(out_var),
+                        container,
                         Value::Var(elm_var),
                         Value::Int(concrete_vec_tp),
                         Value::Int(i32::from(u16::MAX)),
@@ -582,13 +587,13 @@ impl Parser {
     }
 
     /// P241 fix slice 2 — pattern-matches the parametric vector-element
-    /// write triplet.  Returns `Some((elm_var, out_var, src_value))`
+    /// write triplet.  Returns `Some((elm_var, container, src_value, copy_tp))`
     /// when all three statements match the expected shape AND the
     /// per-statement vars cross-reference correctly:
     /// - The Set's target var equals the OpCopyRecord's 2nd arg's
     ///   var equals the OpFinishRecord's 2nd arg's var (`elm_var`).
-    /// - The OpNewRecord's 1st arg's var equals the OpFinishRecord's
-    ///   1st arg's var (`out_var`).
+    /// - The OpNewRecord's 1st arg equals the OpFinishRecord's 1st arg (`container`) — a
+    ///   variable, or the place a rebuild writes through (`v = [for x in v { … }]`).
     /// - All Int args match expected sentinel shape (Int(MAX) for
     ///   `fld`; matching parametric type-id between OpNewRecord and
     ///   OpFinishRecord).
@@ -705,20 +710,19 @@ impl Parser {
         new_record_d: u32,
         copy_record_d: u32,
         finish_record_d: u32,
-    ) -> Option<(u16, u16, Value, i32)> {
+    ) -> Option<(u16, Value, Value, i32)> {
         // op0: Set(elm_var, Call(OpNewRecord, [Var(out_var), Int(_), Int(MAX)]))
-        let (elm_var_set, out_var, _new_record_tp) = match op0.unspan() {
+        let (elm_var_set, container, _new_record_tp) = match op0.unspan() {
             Value::Set(elm, set_val) => {
                 let inner = set_val.unspan();
                 if let Value::Call(d, args) = inner
                     && *d == new_record_d
                     && args.len() == 3
-                    && let Value::Var(out) = args[0].unspan()
                     && let Value::Int(tp) = args[1].unspan()
                     && let Value::Int(fld) = args[2].unspan()
                     && *fld == i32::from(u16::MAX)
                 {
-                    (*elm, *out, *tp)
+                    (*elm, args[0].clone(), *tp)
                 } else {
                     return None;
                 }
@@ -746,15 +750,14 @@ impl Parser {
             Value::Call(d, args) => {
                 if *d == finish_record_d
                     && args.len() == 4
-                    && let Value::Var(out_in_finish) = args[0].unspan()
                     && let Value::Var(elm_in_finish) = args[1].unspan()
                     && let Value::Int(_finish_tp) = args[2].unspan()
                     && let Value::Int(fld) = args[3].unspan()
-                    && *out_in_finish == out_var
+                    && args[0].unspan() == container.unspan()
                     && *elm_in_finish == elm_var_set
                     && *fld == i32::from(u16::MAX)
                 {
-                    Some((elm_var_set, out_var, src_value, copy_tp))
+                    Some((elm_var_set, container, src_value, copy_tp))
                 } else {
                     None
                 }

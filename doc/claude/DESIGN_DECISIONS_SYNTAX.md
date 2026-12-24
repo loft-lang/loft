@@ -22,18 +22,22 @@ add parser branches for no capability the `fn` form lacks.
 Decided 2026-04-17 — [record](DESIGN_DECISIONS-history.md#c62--no-type-annotations-in-x-shorthand-lambdas).
 **Catalogue:** @F22 (closures & lambdas).
 
-## C63 — No nested `fn` definitions inside fn bodies
+## C63 — A nested `fn` is a named lambda that may call itself
 
-**Decision.** A `fn` definition inside a function or block is refused (`'fn' definitions must be
-at file scope, not inside a function or block`); a local helper is a lambda,
-`let helper = fn(x: integer) -> integer { x * 2 };`.  An `operator` is a method of its type and
-is refused the same way.  **Why.** A nested `fn` either captures
-(closures under a second syntax) or does not (surprising against every mainstream language);
-both are sugar with no capability closures lack.
+**Decision.** `fn name(…) -> R { … }` inside a body is `name = fn(…) -> R { … };` whose body may
+use `name` (`@FR-L-FnNested`): it captures as a lambda does, and it is a local, in scope from its
+definition on.  A generic `fn name<T>` and an `operator` inside a body are refused (`'fn'
+definitions must be at file scope, not inside a function or block`).  **Why.** A local helper that
+calls itself had no direct form: a lambda cannot capture the name it is being bound to
+(`@FR-L-CapSelf`), so it moved to file scope and took every captured value as a parameter.  The
+own name is a local of the body that borrows the captures the call was handed, so no closure
+holds itself and no lifetime machinery is added.  Two nested functions that call each other stay
+refused: the first would capture a function that does not exist yet.  Write them at file scope.
 
-**Revisit when.** A real workflow shows the typed-lambda form costing more developer time than
-implementing nested `fn` would.  Decided 2026-05-04 — [record](DESIGN_DECISIONS-history.md#c63--no-nested-fn-definitions-inside-fn-bodies).
-**Catalogue:** @F16 (functions & declarations).
+**Revisit when.** A consumer needs two local functions that call each other, or a generic one.
+[Record](DESIGN_DECISIONS-history.md#c63--no-nested-fn-definitions-inside-fn-bodies), with the
+earlier refusal and its reasons.
+**Catalogue:** @F16 (functions & declarations), @F22 (closures & lambdas).
 
 ## C76 — Selective imports group with `()`, not Rust-style `{}`; flat comma list dropped
 

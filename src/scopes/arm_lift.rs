@@ -9,6 +9,7 @@ use super::Scopes;
 use super::backings::{construction_work_ref, construction_work_refs};
 use super::handoff::{copy_carries_drop, copy_moves_drop_from};
 use super::join_rewrite::branch_tail_vars;
+use super::phase::hidden_return_buffer_var;
 use crate::data::{Block, Data, Deps, Type, Value, v_set};
 use crate::variables::Function;
 
@@ -750,20 +751,26 @@ impl Scopes<'_> {
                 }
             }
             Value::Call(d, _) => {
-                let def = data.def(*d);
-                if !data.loft_defined(*d) {
+                let d = *d;
+                // `@FR-G-Own` — a generator step mints for its consumer as such a call does.
+                let step =
+                    crate::coroutine_layout::step_hands_over(data, function, self.database, node);
+                let def = data.def(d);
+                if step.is_none() && !data.loft_defined(d) {
                     return;
                 }
-                let (returned, opt) = def.returned().peel_optional();
+                let (returned, opt) = step.as_ref().unwrap_or(def.returned()).peel_optional();
                 let tp = match returned {
                     Type::Reference(r, _) => Type::Reference(*r, Deps::none()),
                     Type::Enum(r, true, _) => Type::Enum(*r, true, Deps::none()),
                     _ => return,
                 };
-                if !matches!(
-                    crate::use_analysis::ownership_of(data, self.d_nr, node),
-                    crate::use_analysis::Own::Owned
-                ) {
+                if step.is_none()
+                    && !matches!(
+                        crate::use_analysis::ownership_of(data, self.d_nr, node),
+                        crate::use_analysis::Own::Owned
+                    )
+                {
                     return;
                 }
                 let tmp = self.new_lift_var(function, &Self::reopt(opt, tp));
@@ -774,6 +781,112 @@ impl Scopes<'_> {
                 out.push(tmp);
             }
             _ => {}
+        }
+    }
+
+    /// `@FR-G-Own`, `@FR-H-Free` — give every VECTOR a generator step hands to a binding that
+    /// borrows (`y = if c { h#next } else { [8] }`, whose literal arm lives in a buffer of its
+    /// own) a holder for the function's life, as the buffer of a call's vector answer is.  The
+    /// binding releases nothing, so the step's store was owned by nobody.  A binding that owns
+    /// adopts the step's store and needs none.
+    ///
+    /// Made before the scan, which places each exit's frees as it reaches it: a holder made at
+    /// the bind is missing from every exit ahead of it.
+    ///
+    /// `@FR-F-Ret` — a function that answers through its caller's buffer (`if c { h#next }
+    /// else { [8] }` as its value) copies such a vector into that buffer from its holder: the
+    /// caller reads the answer as the buffer's and releases no other store.
+    pub(super) fn hold_borrowed_steps(
+        &mut self,
+        code: &mut Value,
+        function: &mut Function,
+        data: &Data,
+    ) {
+        code.map_nodes(&mut |n| {
+            if let Value::Set(v, rhs) = n
+                && matches!(function.tp(*v).base(), Type::Vector(..))
+                && !function.tp(*v).depend().is_empty()
+                && !function.proxy_says_owned(*v)
+            {
+                self.hold_step_results(rhs, None, function, data);
+            }
+        });
+        let returned = data.def(self.d_nr).returned();
+        if let Type::Vector(elem, deps) = returned.base()
+            && !deps.is_empty()
+            && let Some(buffer) = hidden_return_buffer_var(self.d_nr, function, data)
+            && let Some(elem) = data.vector_element_type(elem, self.database)
+        {
+            let into = Some((buffer, i32::from(elem)));
+            code.map_nodes(&mut |n| {
+                if let Value::Return(value) = n {
+                    self.hold_step_results(value, into, function, data);
+                }
+            });
+            self.hold_step_results(code, into, function, data);
+        }
+    }
+
+    /// Hold every step vector `node` can result in; `into` names the buffer it is then copied
+    /// to, with the id of its elements' type.
+    fn hold_step_results(
+        &mut self,
+        node: &mut Value,
+        into: Option<(u16, i32)>,
+        function: &mut Function,
+        data: &Data,
+    ) {
+        match node.unspan_mut() {
+            Value::If(_, t, f) => {
+                self.hold_step_results(t, into, function, data);
+                self.hold_step_results(f, into, function, data);
+            }
+            Value::Block(bl) => {
+                if let Some(last) = bl.operators.last_mut() {
+                    self.hold_step_results(last, into, function, data);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.hold_step_results(last, into, function, data);
+                }
+            }
+            step => {
+                let Some(item) =
+                    crate::coroutine_layout::step_hands_over(data, function, self.database, step)
+                else {
+                    return;
+                };
+                let (elem, opt) = item.peel_optional();
+                if !matches!(elem, Type::Vector(..)) {
+                    return;
+                }
+                let tp = Self::reopt(opt, elem.with_deps(&Deps::none()));
+                let holder = self.new_buffer_var(function, &tp);
+                function.mark_inline_ref(holder);
+                self.var_scope.insert(holder, 1);
+                let held = Value::Var(holder);
+                let answer = match into {
+                    None => held.clone(),
+                    // An ended generator's answer is absent, which the buffer cannot say.
+                    Some((buffer, elem)) => Value::If(
+                        Box::new(Value::Call(
+                            data.def_nr("OpVectorIsNull"),
+                            vec![held.clone()],
+                        )),
+                        Box::new(Value::Call(data.def_nr("OpNullRefSentinel"), vec![])),
+                        Box::new(Value::Insert(vec![
+                            Value::Call(
+                                data.def_nr("OpReplaceVector"),
+                                vec![Value::Var(buffer), held, Value::Int(elem)],
+                            ),
+                            Value::Var(buffer),
+                        ])),
+                    ),
+                };
+                let value = std::mem::replace(step, Value::Null);
+                *step = Value::Insert(vec![v_set(holder, value), answer]);
+            }
         }
     }
 
@@ -926,7 +1039,24 @@ impl Scopes<'_> {
     }
 
     /// [`Self::arm_bind`] for a CALL tail: the temp its record answer takes, if it needs one.
-    fn call_arm_bind(&self, d: u32, tail: &Value, bound: u16, data: &Data) -> Option<ArmBind> {
+    fn call_arm_bind(
+        &self,
+        d: u32,
+        tail: &Value,
+        bound: u16,
+        data: &Data,
+        function: &Function,
+    ) -> Option<ArmBind> {
+        // `@FR-G-Own` — a generator step's answer is the arm's own store: a binding that owns
+        // adopts it, one that borrows had it held before the scan
+        // ([`Self::hold_borrowed_steps`]), and an argument's branch binds nothing.
+        if let Some(item) =
+            crate::coroutine_layout::step_hands_over(data, function, self.database, tail)
+        {
+            let (elem, opt) = item.peel_optional();
+            return (bound == u16::MAX)
+                .then(|| ArmBind::Bind(Self::reopt(opt, elem.with_deps(&Deps::none()))));
+        }
         let def = data.def(d);
         if !data.loft_defined(d) {
             return None;
@@ -1039,7 +1169,7 @@ impl Scopes<'_> {
                     _ => None,
                 }
             }
-            Value::Call(d, _) => self.call_arm_bind(*d, tail, bound, data),
+            Value::Call(d, _) => self.call_arm_bind(*d, tail, bound, data, function),
             Value::Var(x) => {
                 // A branch consumed as a call ARGUMENT binds nothing: the argument ALIASES
                 // the caller's variable (calls.md F-ParamHeap), and a callee that hands its

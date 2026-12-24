@@ -2358,7 +2358,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   at = if node >= 0 { match e.p.nodes[node] { SMatch { at: ma } => ma, _ => -1 } } else { -1 };
   nm = el_types::elem_name(e, elem);
   md = if nm == "" { -1 } else { el::def_nr(e, "main_vector<{nm}>") };
-  ops = el_ex_loop::next_operands(elem);
+  ops = el_ex_loop::step_operands(e, elem);
   // A struct enum's element is the consumer's (`@FR-G-Own`): it moves into the buffer, the copy
   // freeing its source.
   sen = el_types::struct_enum_def(elem);

@@ -45,7 +45,7 @@ pub use upgrade::{
     FileUpgrade, FileUpgradeJob, Fills, Pending, PendingFills, Routine, Routines, WorldPlan,
     WorldUpgrade, owed_key, routine_key,
 };
-pub use upgrade_map::{FieldFrom, How, Pair, Refusal, UpgradeMap};
+pub use upgrade_map::{FieldFrom, Held, How, Pair, Refusal, UpgradeMap};
 
 /// Store index reserved for compile-time constant data (vectors, long strings).
 /// Always allocated during `State::new()`, locked before execution begins.

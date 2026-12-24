@@ -139,6 +139,11 @@ pub(crate) enum PlaceStep {
     Capture(i32),
 }
 
+/// Where a nested `fn`'s parameter list opens, as [`Parser::nested_fns`] keys it.
+pub(super) fn nested_fn_key(at: &crate::lexer::Position) -> (String, u32, u32) {
+    (at.file.as_str().to_string(), at.line, at.pos)
+}
+
 impl Parser {
     /// The store op that writes one NARROW-integer vector element the concrete build sites
     /// emit — [`narrow_elm_write`] with the element in a local; see its doc for the contract.
@@ -1837,6 +1842,15 @@ impl Parser {
             .program_names_and_types()
             .into_iter()
             .filter(|(n, _)| !self.first_bind_targets.contains(n))
+            // Nor is one bound further down: pass 1 has not met it, and pass 2 finds it in the
+            // table with nothing in it yet.
+            .filter(|(n, _)| {
+                let v = outer_vars.var(crate::variables::VarName::written(n));
+                self.first_pass
+                    || v == u16::MAX
+                    || outer_vars.is_argument(v)
+                    || outer_vars.is_defined(v)
+            })
             .filter(|(n, _)| !self.lambda_self_targets.iter().any(|(t, _, _)| t == n))
             .filter(|(n, _)| {
                 let v = outer_vars.var(crate::variables::VarName::written(n));
@@ -2090,6 +2104,10 @@ or build a local and use that."
         // clear captured_names so we collect only this lambda's captures.
         let outer_captured = std::mem::take(&mut self.captured_names);
 
+        let nested_name = self
+            .nested_fns
+            .get(&nested_fn_key(self.lexer.peek_pos()))
+            .map(|(name, _)| name.clone());
         self.lexer.token("(");
         let mut arguments = Vec::new();
         self.parse_arguments(&lambda_name, &mut arguments);
@@ -2221,7 +2239,23 @@ or build a local and use that."
             self.flip_scalars_to_box_types();
         }
         self.seed_abstract_params();
+        // Inside a nested `fn` its name is the function itself, so a lambda in the body may
+        // capture it: the bind it stands for (`@FR-L-CapSelf`) is none of the body's.
+        let self_targets = self.lambda_self_targets.clone();
+        let first_binds = self.first_bind_targets.clone();
+        let own_name = nested_name.map(|name| {
+            self.lambda_self_targets.retain(|(t, _, _)| *t != name);
+            self.first_bind_targets.retain(|t| *t != name);
+            self.capture_context.retain(|(n, _)| *n != name);
+            self.capture_owner.remove(&name);
+            self.name_in_own_body(&name, &arguments)
+        });
         self.parse_code();
+        self.lambda_self_targets = self_targets;
+        self.first_bind_targets = first_binds;
+        if let Some(v) = own_name {
+            self.bind_own_name(d_nr, v);
+        }
         self.tuple_param_seeds = outer_seeds;
         self.closure_param = outer_closure_param;
         self.data.op_code(d_nr);
@@ -2342,6 +2376,51 @@ or build a local and use that."
                 self.data.def(d_nr).returned_const,
             );
         Type::Function(arg_types, Box::new(ret_type), dep, consts)
+    }
+
+    /// `@FR-L-FnNested` — the local a nested `fn` reads its own name as inside its body: the
+    /// function itself over the captures THIS call was handed, borrowed for the call.  It is no
+    /// capture, so the closure's record never holds the closure.
+    fn name_in_own_body(&mut self, name: &str, arguments: &[Argument]) -> u16 {
+        let ret =
+            self.published_ret_type(self.context, self.data.def(self.context).returned().clone());
+        let deps = if self.closure_param == u16::MAX {
+            Deps::none()
+        } else {
+            Deps::frame1(self.closure_param)
+        };
+        let consts = crate::data::ConstParams::from_flags(arguments.iter().map(|a| a.constant))
+            .with_ret_ref(
+                self.data.def(self.context).returned_ref,
+                self.data.def(self.context).returned_const,
+            );
+        let tp = Type::Function(
+            arguments.iter().map(|a| a.typedef.clone()).collect(),
+            Box::new(ret),
+            deps,
+            consts,
+        );
+        let v = self.create_var(crate::variables::VarName::written(name), &tp);
+        // Pass 2 finds pass 1's local, typed before the captures were known.
+        self.vars.set_type(v, tp);
+        self.vars.defined(v);
+        self.var_usages(v, true);
+        v
+    }
+
+    /// Bind the name [`Self::name_in_own_body`] made, ahead of the body that reads it.
+    fn bind_own_name(&mut self, d_nr: u32, v: u16) {
+        let value = Value::FnRef(
+            d_nr as i32,
+            self.closure_param,
+            Box::new(self.vars.tp(v).clone()),
+        );
+        let code = &mut self.data.definitions[d_nr as usize].code;
+        if code.reads_var(v)
+            && let Value::Block(body) = code.unspan_mut()
+        {
+            body.operators.insert(0, v_set(v, value));
+        }
     }
 
     /// The type a `fn(…) -> τ { … }` lambda's header spells, for a generic literal reading its
@@ -10628,14 +10707,24 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// value must not release the generator's.  A type that owns a droppable is refused there
     /// (`@FR-H-Copy-Refuse`): the copy would be a second structure releasing the resource again.
     pub(crate) fn yield_owned_value(&mut self, val: &mut Value, tp: &Type) {
+        if !matches!(tp.base(), Type::Tuple(_)) && self.value_is_fresh(val, tp) {
+            return;
+        }
+        self.yield_copied_value(val, tp);
+    }
+
+    /// [`Self::yield_owned_value`] for a value already known to EXIST: the copy its type needs,
+    /// or nothing for a type a yield does not hand over (a scalar, a text).
+    ///
+    /// A monomorph asks this directly (`settle_parametric_yield_copies`): whether the value is
+    /// fresh was decided in the template, where its type still named the place it was read
+    /// from, and the copy's own type does not say it.
+    pub(crate) fn yield_copied_value(&mut self, val: &mut Value, tp: &Type) {
         if self.first_pass || !crate::coroutine_layout::yield_handed_over(tp) {
             return;
         }
         if let Type::Tuple(elems) = tp.base() {
             self.yield_owned_tuple(val, elems);
-            return;
-        }
-        if self.value_is_fresh(val, tp) {
             return;
         }
         let rec = tp.heap_def_nr();
@@ -10707,11 +10796,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let elem_tp = self.append_elem_tp(&elm);
         ops.push(self.cl("OpAppendVector", &[Value::Var(o), src, Value::Int(elem_tp)]));
         ops.push(Value::Var(o));
-        *val = v_block(
+        let copy = v_block(
             ops,
             Type::Vector(Box::new(elm), Deps::frame1(o)),
             "yield_copy",
         );
+        // An absent vector stays absent: appended, it would become the empty one.
+        *val = if matches!(tp, Type::Optional(_))
+            && let Some(is_null) = self.null_test(val.clone(), tp, false)
+        {
+            v_if(is_null, self.null_value(tp), copy)
+        } else {
+            copy
+        };
     }
 
     /// The tuple half of [`Self::yield_owned_value`].
@@ -10777,7 +10874,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         match tail {
             Value::Var(v) => !named(*v),
-            Value::Call(d, _) => !crate::use_analysis::is_projection_op(&self.data, *d),
+            // `peek(c)` shows an item the cursor keeps (`@FR-I-Peek`).
+            Value::Call(d, _) => {
+                !crate::use_analysis::is_projection_op(&self.data, *d)
+                    && *d != self.data.def_nr("OpCursorPeek")
+            }
             _ => false,
         }
     }

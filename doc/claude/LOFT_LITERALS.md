@@ -197,10 +197,27 @@ fields assigned one after the other, is refused; two separate structs over `v` a
 **A lambda does not use the name it is being assigned to** (`@FR-L-CapSelf`).
 `fact = fn(n: integer) -> integer { if n <= 1 { 1 } else { n * fact(n - 1) } }` is refused,
 whether `fact` held a function before or not: a lambda captures its variables when it is
-built, so it would call the earlier `fact`, not itself.  For recursion declare a file-scope
-`fn fact(…)`.  To wrap the earlier function, give it a name of its own first:
+built, so it would call the earlier `fact`, not itself.  For recursion write a nested
+`fn` (below).  To wrap the earlier function, give it a name of its own first:
 `base = log; log = fn(s: text) -> text { base("[x] {s}") }`.  A rebinding of a value that is
 not a function is not refused: a lambda there reads the earlier value, as above.
+
+**A named function inside a body** (`@FR-L-FnNested`).  `fn name(…) -> R { … }` inside a function
+or block is a local function: a lambda bound to `name` that may also call itself.  It captures
+what a lambda captures, may be passed on or returned, and needs no `;` after it:
+
+```loft
+fn main() {
+  limit = 3;
+  fn total(n: integer) -> integer { if n >= limit { 0 } else { n + total(n + 1) } }
+  println("{total(0)}");   // 3
+}
+```
+
+It is a local, so it is in scope from its definition to the end of its block: calling it above
+that line is refused, and so is a name that already names a variable there.  Two nested functions
+cannot call each other, because the first is made before the second exists; declare those at file
+scope.  A generic function (`fn name<T>`) and an `operator` are declared at file scope too.
 
 **Who frees a shared capture (#682).**  A struct-reference or collection capture
 travels as a DbRef, so exactly one owner must reclaim the store.  Which one depends

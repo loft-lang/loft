@@ -377,7 +377,8 @@ pub fn copy_source_may_be_absent(e: el::El, vars: el_vars::Vars, n: ir::Node) ->
       if nm == "OpGetField" && len(args) == 3 {
         return copy_source_may_be_absent(e, vars, args[0]!);
       }
-      starts_with(nm, "OpGet") || !starts_with(nm, "Op") && heap_def(el::def(e, def_nr).returned[0] ?? ir::TyVoid) >= 0
+      // (A generator's look or step answers null once it has ended, `@FR-G-Next`.)
+      starts_with(nm, "OpGet") || nm == "OpCursorPeek" || nm == "OpCoroutineNext" || !starts_with(nm, "Op") && heap_def(el::def(e, def_nr).returned[0] ?? ir::TyVoid) >= 0
     },
     _ => false
   }
@@ -853,7 +854,9 @@ pub fn record_may_be_absent(e: el::El, vars: el_vars::Vars, v: integer, seen: ve
   // constant index non-null, and an overrun is still null — nothing stops a running calculation,
   // `@C80` — so `r = v[0]; r` answers null for an empty `v`, `@FR-N-Road`) — except a loop's own
   // element, which the loop binds only to one that exists (`LOFT_NO_ELEMENT_VIEW_ABSENT` unset).
-  if len(seen) > 0 && el_types::is_collection(el_types::base(t)) && !el_vars::was_loop_var(vars, seen[0]!) {
+  // So may the item a generator's look answered (`x = peek(g)`, `@FR-I-Peek`): it is null once the
+  // generator has ended.
+  if len(seen) > 0 && (el_types::is_collection(el_types::base(t)) || el_types::base(t) is TyIterator) && !el_vars::was_loop_var(vars, seen[0]!) {
     return true;
   }
   rd = heap_def(el_types::base(t));

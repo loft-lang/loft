@@ -708,6 +708,8 @@ pub struct El {
   // The lambda being read: the enclosing function's locals it captures, its closure record and
   // the `__closure` parameter they are read through (-1 where there is none yet).
   pub captures: vector<Capture>,
+  // `@FR-L-FnNested`: the name the nested `fn` about to be read calls itself by, "" for a lambda.
+  pub own_fn_name: text = "",
   // `@FR-L-CapSelf`: the targets of the assignments being read, innermost last.
   pub lambda_self_targets: vector<SelfTarget>,
   // The captures the lambda being read has read, and every write of one, by its own body or a
@@ -1186,9 +1188,9 @@ pub fn lambda_self_use(e: El, name: text) -> text {
     t = e.lambda_self_targets[i]!;
     if t.name == name && t.context != e.context {
       if t.bound {
-        return "'{name}' is the variable this lambda is being assigned to — a lambda captures its variables when it is created, so here it would use the previous '{name}', not itself; for recursion declare a file-scope 'fn {name}(…)', and to wrap the previous function give it a name of its own first ('base = {name}')";
+        return "'{name}' is the variable this lambda is being assigned to — a lambda captures its variables when it is created, so here it would use the previous '{name}', not itself; for recursion define it as 'fn {name}(…)', and to wrap the previous function give it a name of its own first ('base = {name}')";
       }
-      return "'{name}' is not bound yet — a lambda captures its variables when it is created, so it cannot use the variable it is being assigned to; for recursion declare a file-scope 'fn {name}(…)'";
+      return "'{name}' is not bound yet — a lambda captures its variables when it is created, so it cannot use the variable it is being assigned to; for recursion define it as 'fn {name}(…)'";
     }
     i -= 1;
   }

@@ -1454,7 +1454,7 @@ fn walk_fn_syn_diags(
     SIs { e: ie } => {
       if ie != null { walk_fn_syn_diags(cx, b, def, ie!, is_gen, false, st); }
     }
-    SLambda { params: lparams, ret: lret, body: lbody, names: lnames } => {
+    SLambda { params: lparams, ret: lret, body: lbody, names: lnames, own_name: lown } => {
       check_syn_type(cx, lret);
       saved_live = len(st.live_vars);
       saved_plain = len(st.plain_vars);
@@ -1477,6 +1477,10 @@ fn walk_fn_syn_diags(
       for lnm in lnames {
         add_live_var(st, lnm);
         st.plain_vars += [lnm];
+      }
+      if lown != "" {
+        add_live_var(st, lown);
+        st.plain_vars += [lown];
       }
       if lbody != null {
         lam_gen = is_iterator_syn_type(cx.p, lret);
@@ -2312,7 +2316,7 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
       continue;
     }
     mut_cap = len([for mc in el::def(e, d).scalars_to_box if mc.name == spelled { 1 }]) > 0 || len([for mc in el::def(e, d).mutated_captures if mc.name == spelled { 1 }]) > 0;
-    if el_vars::reads(vars, nr) == 0 && !v.captured && !vars.captured.contains(nr) && !mut_cap && (!v.argument || (spelled != "self" && spelled != "both")) && el::def_nr(e, spelled) < 0 {
+    if el_vars::reads(vars, nr) == 0 && !v.captured && !vars.captured.contains(nr) && !mut_cap && !starts_with(spelled, "arm closure ") && (!v.argument || (spelled != "self" && spelled != "both")) && el::def_nr(e, spelled) < 0 {
       tok_at = body_at;
       if !v.argument {
         earlier = len([for w in vars.vars if w#index < nr && !w.argument && el_vars::written_name_of(vars, w#index) == spelled { 1 }]);

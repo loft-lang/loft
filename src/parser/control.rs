@@ -937,6 +937,44 @@ impl Parser {
         brace
     }
 
+    /// `@FR-L-FnNested` — at a `fn name(…)` inside a body: it is read as `name = fn(…)`, and the
+    /// lambda reads `name` inside its own body.  False, with nothing read, for any other
+    /// `fn`.
+    fn nested_fn_statement(&mut self) -> bool {
+        let at = self.lexer.peek().clone();
+        let Some((name, open)) = self.lexer.nested_fn_name() else {
+            return false;
+        };
+        let key = super::vectors::nested_fn_key(&open);
+        // Asked on pass 1, where the names above this one are the only ones bound.
+        let taken = match self.nested_fns.get(&key) {
+            Some((_, taken)) if !self.first_pass => *taken,
+            _ => self.names_live_local(&name),
+        };
+        if self.first_pass && taken {
+            self.lexer.specific(
+                &at,
+                Level::Error,
+                &format!(
+                    "'{name}' already names a variable here; give the function a name of its own"
+                ),
+            );
+        }
+        // A refused one binds nothing, so the variable it would have replaced is not reported too.
+        self.lexer
+            .nested_fn_as_bind(if taken { "_" } else { &name });
+        self.nested_fns.insert(key, (name, taken));
+        true
+    }
+
+    /// Does `name` name a local or parameter whose binding has not ended (`@FR-B-Scope`)?
+    fn names_live_local(&self, name: &str) -> bool {
+        self.vars.name_exists(VarName::written(name)) && {
+            let v = self.vars.var(VarName::written(name));
+            !self.binding_ended(v)
+        }
+    }
+
     /// Skip one `{ … }` block, nested braces included, when the parser is at its `{`.
     pub(super) fn skip_braced_block(&mut self) {
         if !self.lexer.peek_token("{") {
@@ -1208,6 +1246,7 @@ impl Parser {
             // errors like "Expect token =" + "Expect constants to be in
             // upper case".  `fn` is special-cased because `fn(args) {...}`
             // is also a lambda expression — only reject `fn <name>(...)`.
+            let nested_fn = self.lexer.peek_token("fn") && self.nested_fn_statement();
             let bad_kw: Option<&'static str> = if self.lexer.peek_token("struct") {
                 Some("struct")
             } else if self.lexer.peek_token("enum") {
@@ -1243,8 +1282,8 @@ impl Parser {
                     // position rather than taking `report_pos`'s consumed-source default,
                     // which would put the caret on the line above.
                     let at = self.lexer.peek().clone();
-                    // @C63 — a `fn` is defined at file scope only; one inside a body or block is
-                    // refused.
+                    // @C63 — a plain nested `fn` was read as a local (`nested_fn_statement`); a
+                    // generic one, or one marked `pub`, is refused.
                     self.lexer.specific(
                         &at,
                         Level::Error,
@@ -1825,6 +1864,8 @@ impl Parser {
                 Some(
                     Value::If(_, _, _) | Value::Loop(_) | Value::Block(_) | Value::Parallel(_),
                 ) => (),
+                // `@FR-L-FnNested` — a definition ends at its body, as one at file scope does.
+                _ if nested_fn => (),
                 _ => {
                     if !self.lexer.token(";") {
                         // L1: recover to the next statement boundary or the
@@ -4873,6 +4914,10 @@ impl Parser {
                 // the frame frees.  The H9 projection test, as the explicit return asks.
                 || (context == "return from block"
                     && l.last().is_some_and(|t| self.return_projects_into_local(t)))
+                // An item a cursor keeps (`peek(c)`) is borrowed from the cursor's own store.
+                || (context == "return from block"
+                    && l.last()
+                        .is_some_and(|t| self.return_reads_a_stored_reference(t)))
                 // …and an EARLIER `return v` whose `v` views such a temporary
                 // (`own = def(e, h).bounds; if … { return own; }`) beside a tail that
                 // borrows an argument: published as a borrow of the argument, that exit
@@ -11749,8 +11794,11 @@ impl Parser {
                 if !p.data.is_type_var_placeholder(*d) && tp.heap_def_nr().is_some());
             // A view of a collection's element may be absent (`r = v[0]` past the end) —
             // except a loop's own element, which the loop only binds to one that exists.
+            // So may the item a generator's look answered (`x = peek(g)`, `@FR-I-Peek`): it is
+            // null once the generator has ended.
             if !seen.is_empty()
-                && crate::parser::vectors::is_collection(tp.base())
+                && (crate::parser::vectors::is_collection(tp.base())
+                    || matches!(tp.base(), Type::Iterator(_, _, _)))
                 && !crate::keys::element_view_present()
                 && !seen.first().is_some_and(|&root| p.vars.was_loop_var(root))
             {
@@ -11785,7 +11833,9 @@ impl Parser {
             Value::Call(d, _) => {
                 let def = self.data.def(*d);
                 let name = def.name();
+                // A generator's look or step answers null once it has ended (`@FR-G-Next`).
                 name.starts_with("OpGet")
+                    || matches!(name, "OpCursorPeek" | "OpCoroutineNext")
                     || (!name.starts_with("Op") && def.returned().heap_def_nr().is_some())
             }
             _ => false,
@@ -12921,7 +12971,10 @@ impl Parser {
             // (`@FR-H-RefHome`), one projection further.  `LOFT_NO_LINKED_PLACE_COPY=1` copies
             // only the link's own read.
             Value::Call(d, args) => {
+                // An item a cursor keeps (`peek(c)`, `@FR-I-Peek`) lies in a store of the
+                // cursor's, which the caller's argument names no more than a link's record.
                 *d == self.data.def_nr("OpGetDbRef")
+                    || *d == self.data.def_nr("OpCursorPeek")
                     || (crate::use_analysis::names_a_place(&self.data, *d)
                         && !crate::env_once!(
                             std::env::var_os("LOFT_NO_LINKED_PLACE_COPY").is_some()
@@ -13664,7 +13717,10 @@ impl Parser {
             // left `len(cap) == 0` and every later read null, on both backends.  The copy is
             // what the sibling arm already pays; the closure keeps its own store, so nothing
             // is freed here — the same terms as the projection leg below.
-            Value::Call(d, _) if self.data.def(*d).name() == "OpGetDbRef" => {
+            // An item a cursor keeps (`peek(c)`) is the cursor's in the same way.
+            Value::Call(d, _)
+                if matches!(self.data.def(*d).name(), "OpGetDbRef" | "OpCursorPeek") =>
+            {
                 let rec_tp = self.append_elem_tp(elm);
                 let proj = std::mem::replace(op, Value::Null);
                 let clear = self.cl("OpClearVector", &[Value::Var(w)]);
@@ -16783,6 +16839,9 @@ impl Parser {
                     // rather than through the bare-name read that asks it.
                     if !self.first_pass {
                         self.check_block_scope(v_nr, name, name_pos);
+                        if self.known_var_or_type(&Value::Var(v_nr), name_pos) {
+                            return Type::Never;
+                        }
                     }
                     // @PLN85 L1 — callee-attr-space deps must not leak into the
                     // caller (see `fnref_result_type`), and an index naming no visible
@@ -17202,28 +17261,9 @@ impl Parser {
         // (`next(tasks[i])`, loft#1585) — and a null one advances to done.
         if let Type::Iterator(inner, ..) = types[0].peel_link().base() {
             let yield_tp = (**inner).clone();
-            let byte_size = i32::from(crate::variables::size(
-                &yield_tp,
-                &crate::data::Context::Argument,
-            ));
-            // Same packed encoding as the
-            // for-loop's `iterator()` path; tag 1 = layout-driven
-            // tuple walk (kind codes appended as extra args), tag 2 =
-            // fn-ref.  `tuple_kinds` is the shared gate so the consumer
-            // and the generator's producer never diverge.
-            let tkinds = crate::coroutine_layout::tuple_kinds(&yield_tp);
-            // #401 — shared channel decision (float/single/enum get their
-            // own tags); the for-loop path uses the same helper, so manual
-            // `next()` no longer diverges (it dropped float/single/enum →
-            // a native type mismatch on `let var: f64 = coroutine_next_i64(..)`).
-            let channel_tag = crate::coroutine_layout::channel_tag(&yield_tp);
-            let value_size: i32 = (channel_tag << 8) | byte_size;
             let op = self.data.def_nr("OpCoroutineNext");
             let mut args = list.to_vec();
-            args.push(Value::Int(value_size));
-            if let Some(kinds) = &tkinds {
-                args.extend(kinds.iter().map(|k| Value::Int(k.code())));
-            }
+            args.extend(self.step_operands(&yield_tp));
             // A TUPLE has no null of its own: an exhausted advance answers a present
             // tuple whose every member is null — what a missed read of a tuple answers
             // (`v[i]` past the end, `@FR-T-Absent`).  The channel cannot say so (the
@@ -17595,7 +17635,7 @@ impl Parser {
             }
             // A nullable iterator is one too: a null handle answers true (`coroutine_exhausted`).
             // `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor.  A
-            // record it answers is a view of the one the cursor keeps (the step that takes it
+            // record or vector it answers is a view of the one the cursor keeps (the step that takes it
             // hands it over); a text is a copy.
             "peek"
                 if types.len() == 1
@@ -17616,19 +17656,16 @@ impl Parser {
                     }
                     return yield_tp;
                 }
-                let byte_size = i32::from(crate::variables::size(
-                    &yield_tp,
-                    &crate::data::Context::Argument,
-                ));
-                let channel_tag = crate::coroutine_layout::channel_tag(&yield_tp);
-                let value_size: i32 = (channel_tag << 8) | byte_size;
-                *val = Value::Call(
-                    self.data.def_nr("OpCursorPeek"),
-                    vec![list[0].clone(), Value::Int(value_size)],
-                );
-                return match (yield_tp.base(), list[0].unspan()) {
-                    (Type::Reference(..) | Type::Enum(_, true, _), Value::Var(v)) => {
-                        yield_tp.depending(*v)
+                let mut look = vec![list[0].clone()];
+                look.extend(self.step_operands(&yield_tp));
+                *val = Value::Call(self.data.def_nr("OpCursorPeek"), look);
+                // Null at the end, whatever the place that holds the cursor is (`generator_step`).
+                self.expr_not_null = false;
+                // Whatever place holds the cursor — a variable, a field, an element — the item
+                // is its, and is released with it.
+                return match crate::use_analysis::place_root(&list[0], &self.data) {
+                    Some(v) if crate::coroutine_layout::yield_handed_over(&yield_tp) => {
+                        yield_tp.depending(v)
                     }
                     _ => yield_tp,
                 };
@@ -17797,6 +17834,11 @@ impl Parser {
         // spelling decides.  The zero-argument twin asks the same question at its own site.
         if !self.first_pass {
             self.check_block_scope(v_nr, name, name_pos);
+            // A local called ahead of its binding holds nothing (`@FR-B-Scope`), as one read
+            // there does.  A capture's local is a placeholder; its record is what is read.
+            if outer_fnref_type.is_none() && self.known_var_or_type(&Value::Var(v_nr), name_pos) {
+                return Some(Type::Never);
+            }
         }
         // @PLN85 L1 — callee-attr-space deps must not leak into the caller
         // (see `fnref_result_type`): map visible-param deps through the actual

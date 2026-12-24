@@ -941,6 +941,10 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       },
       _ => {}
     }
+    stepped = cursor_tail(e, vars, code, rb, result);
+    if stepped != null {
+      return stepped!;
+    }
     el::refuse(e, "a function returning a nullable vector from this tail: {el_ex_copy::tail_kind(e, vars, code)}");
     return code;
   }
@@ -1507,6 +1511,50 @@ pub fn lambda_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
     _ => {}
   }
   null
+}
+
+// `@FR-F-Ret` for a `vector<T>?` a generator gives at the tail: a step's is the caller's as it
+// stands (`@FR-G-Own`); a look's is the cursor's (`@FR-I-Peek`), copied into the buffer where it is
+// present (`copy_borrow_tail_into_retbuf`).  Null for any other tail.
+fn cursor_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  bl = match code { NdBlock { block } => block[0], _ => return null };
+  if len(bl.operators) == 0 {
+    return null;
+  }
+  tail = el_ir::unspan(bl.operators[-1]);
+  bare = el_types::without_deps(el_types::base(result));
+  if calls(e, tail, "OpCoroutineNext") {
+    bl.result = [ir::TyOptional { inner: bare }];
+    return ir::NdBlock { block: [bl] };
+  }
+  // (So is a branch whose every arm is a step or `null`.)
+  if tail is NdIf && el_expressions::any_step(e, tail) {
+    arms = el_expressions::step_arms(e, tail);
+    if arms == null {
+      return null;
+    }
+    bl.operators[-1] = arms!;
+    bl.result = [ir::TyOptional { inner: bare }];
+    return ir::NdBlock { block: [bl] };
+  }
+  row = element_content(e, match bare { TyVector { inner } => inner, _ => ir::TyVoid });
+  ba = attr_nr(el::def(e, e.context), "__retbuf");
+  if !calls(e, tail, "OpCursorPeek") || row < 0 || rb < 0 || ba < 0 {
+    return null;
+  }
+  b = ir::NdVar { n: rb };
+  own_tp = el_types::with_deps(bare, [rb]);
+  fwd = el_vars::create_unique(vars, "fwd_elm", bare);
+  el_vars::set_defined(vars, fwd);
+  el_vars::set_skip_free(vars, fwd, "copy_borrow_tail_into_retbuf");
+  fv = ir::NdVar { n: fwd };
+  filled = el_ir::v_block([el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, fv, ir::NdInt { n: row }]), b], own_tp, "borrow_tail_copy_104");
+  bl.operators[-1] = el_ir::v_block([el_ir::v_set(fwd, tail), el_ir::v_if(el::cl(e, "OpVectorIsNull", [fv]), fv, filled)], own_tp, "borrow_tail_copy_104");
+  bl.result = [ir::TyOptional { inner: el_types::with_deps(bare, el_types::deps(result)) }];
+  // (The answer is the buffer's alone: a copy borrows nothing of the record the cursor lies in.)
+  ret = el::def(e, e.context).returned[0] ?? result;
+  e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, [ba])];
+  ir::NdBlock { block: [bl] }
 }
 
 // A lambda's literal (or comprehension) tail copied into its buffer `rb`, the body clearing it

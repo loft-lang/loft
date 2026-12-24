@@ -210,6 +210,7 @@ pub fn presence_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) -> vector
   match test {
     NdSpan { pos: _, inner } => presence_proofs(e, vars, inner),
     NdVar { n } => [DivProof { v: n, then: true }],
+    // (The null test of a type variable is a block the instance lowers, `@FR-N-Guard`.)
     NdBlock { block } => if len(block) > 0 && (block[0].name == "tvnullcheck" || block[0].name == "tvnullne" || block[0].name == "tvnulleq") && len(block[0].operators) == 1 {
       hv_tv = proof_subject(e, vars, block[0].operators[0]!);
       if hv_tv >= 0 {

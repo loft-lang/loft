@@ -3402,6 +3402,41 @@ impl Lexer {
         }
     }
 
+    /// The name of the function a `fn name(` here defines and where its `(`
+    /// stands, with nothing read; `None` for any other `fn`.
+    pub fn nested_fn_name(&mut self) -> Option<(String, Position)> {
+        let link = self.link();
+        self.cont();
+        let name = match &self.peek.has {
+            LexItem::Identifier(name) => Some(name.clone()),
+            _ => None,
+        };
+        self.cont();
+        let open = self.peek.position;
+        let is_fn = self.peek_token("(");
+        self.revert(link);
+        name.filter(|_| is_fn).map(|name| (name, open))
+    }
+
+    /// Read the `fn name(` here ([`Self::nested_fn_name`]) as the bind it means: the tokens served
+    /// next are `target = fn (`.
+    pub fn nested_fn_as_bind(&mut self, target: &str) {
+        let link = self.link();
+        let at = link.pos;
+        self.cont();
+        self.cont();
+        if at + 2 <= self.memory.len() {
+            let mut named = self.memory[at + 1].clone();
+            let mut bind = named.clone();
+            bind.res.has = LexItem::Token("=");
+            let mut lambda = named.clone();
+            lambda.res.has = LexItem::Token("fn");
+            named.res.has = LexItem::Identifier(target.to_string());
+            self.memory.splice(at..at + 2, [named, bind, lambda]);
+        }
+        self.revert(link);
+    }
+
     /// Rewind the token stream to `link`.
     pub fn revert(&mut self, link: Link) {
         lex_trace(format_args!(

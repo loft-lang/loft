@@ -33,12 +33,17 @@ use ir_loop_records;
 use ir_ctor_literal;
 use opt_vr_leaves;
 use scope_witness;
+use scope_displaced_closure;
+use scope_capture_builds;
 
 // `variants::LET_GO`: the block a bound move places after its statement.
 pub const LET_GO = "bound move let-go";
 const NONE = 65535;
 const MARK = 1000000;
 const MAX_BIT = 62;
+
+// From here up a dep names a local of the callee's own frame (`Deps::callee_frame1`), no parameter.
+const CALLEE_FRAME = 32768;
 const REBIND_SITE = "@FR-R-Rebind's site: the local's record can be the buffer";
 
 fn switch_set(nm: text) -> boolean {
@@ -154,6 +159,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
   while at < len(queue) {
     caller = queue[at]!;
     at += 1;
+    hand_over_closures(b, ops, from, caller, built, queue);
     f = b.data.definitions[caller]!.variables;
     body = b.data.definitions[caller]!.code[0]!;
     cx = Cx { caller: caller, kept: loop_kept(b, caller, from), out: [], setk: 0, defs: own::function_defs(b, caller, ops), mixed: [], mixed_read: false };
@@ -200,6 +206,322 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     // Where the walks disagree, a decision lands on another call: stop rather than miscompile.
     assert(rt.k == len(targets), "the variant pass's two walks met another number of sites in {b.data.definitions[caller]!.name}");
     b.data.definitions[caller].code = [code];
+  }
+}
+
+// ---- A closure nothing names ----------------------------------------------------------------
+
+// `@FR-L-CapOwn` — give every call of `caller` that answers a function value, and is handed a closure
+// nothing else names (`same(made(6))`), the moved variant of its callee: the closure is the callee's,
+// which answers it or releases it, and the answer is the caller's own.  On the shared body the answer
+// and the argument's temporary are two names for one closure, and each released it.
+fn hand_over_closures(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, built: vector<Built>, queue: vector<integer>) {
+  f = b.data.definitions[caller]!.variables;
+  body = b.data.definitions[caller]!.code[0]!;
+  calls: vector<ir::Node> = [];
+  fn_calls(b, body, calls);
+  masks = [for c in calls { max(moved_closures(b, ops, from, caller, f, c, []), 0) }];
+  if len([for m in masks if m != 0 { m }]) == 0 {
+    return;
+  }
+  targets: vector<integer> = [];
+  for c in calls {
+    mask = masks[c#index]!;
+    g = match c { NdCall { def_nr } => def_nr, _ => -1 };
+    if mask == 0 {
+      targets += [-1];
+      continue;
+    }
+    v = -1;
+    for bt in built {
+      if bt.callee == g && bt.mask == mask && !bt.copy {
+        v = bt.def;
+      }
+    }
+    if v < 0 {
+      v = variant(b, g, mask);
+      built += [Built { callee: g, mask: mask, copy: false, def: v }];
+      queue += [v];
+    }
+    targets += [v];
+  }
+  at = Moving { k: 0, temps: [] };
+  code = name_moved(b, body, targets, at);
+  b.data.definitions[caller].code = [code];
+  // The temporary a call through the answer is made from was typed a borrow of the argument.
+  for t in at.temps {
+    if scope_fn::is_compiler_generated(f, t) {
+      b.data.definitions[caller].variables.variables[t].skip_free = false;
+    }
+  }
+}
+
+struct Moving {
+  k: integer,
+  temps: vector<integer>
+}
+
+// Is `n` a call whose declared answer is a function value?
+fn answers_fn(b: ir::Bundle, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr } => {
+      d = b.data.definitions[def_nr]!;
+      d.def_type == 1 && !ir_pass_tree::is_operator(d) && is_fn_ref(d.returned[0] ?? ir::TyVoid)
+    },
+    _ => false
+  }
+}
+
+// Adds each call of `n` that answers a function value, a call before those in its arguments.
+fn fn_calls(b: ir::Bundle, n: ir::Node, out: vector<ir::Node>) {
+  if answers_fn(b, n) {
+    out += [n];
+  }
+  for c in scope_fn::children(n) {
+    fn_calls(b, c, out);
+  }
+}
+
+// The parameters `call` hands a closure nothing else names, as a mask, where every argument that can
+// carry a function is one and the callee may own each: the answer is then one of these closures or the
+// callee's own.  -1 for none.  `open` are the callees being asked about above this one: a recursive
+// call is moved exactly if the function it calls can be, which is the question open.
+fn moved_closures(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::Function, call: ir::Node, open: vector<Built>) -> integer {
+  c = scope_fn::unspan(call);
+  g = -1;
+  args: vector<ir::Node> = [];
+  match c {
+    NdCall { def_nr, args: a } => { g = def_nr; args = a; },
+    _ => { return -1; }
+  }
+  if !answers_fn(b, c) || !movable_callee(b, from, g) {
+    return -1;
+  }
+  attrs = b.data.definitions[g]!.attributes;
+  mask = 0;
+  for a in args {
+    i = a#index;
+    if !scope_displaced_closure::value_may_carry(b, a, f) {
+      continue;
+    }
+    own_value = scope_displaced_closure::answers_own_closure(b, a, f) || moved_closures(b, ops, from, caller, f, a, open) >= 0;
+    if !own_value || i >= len(attrs) || i > MAX_BIT || attrs[i]!.hidden || !is_fn_ref(attrs[i]!.typedef[0] ?? ir::TyVoid) {
+      return -1;
+    }
+    mask += bit(i);
+  }
+  for o in open {
+    if o.callee == g && o.mask == mask {
+      return mask;
+    }
+  }
+  if mask == 0 {
+    return -1;
+  }
+  asked = [for o in open { o }];
+  asked += [Built { callee: g, mask: mask, copy: false, def: -1 }];
+  for i in 0..len(attrs) {
+    if has_bit(mask, i) && answers_param_whole_in(b, ops, g, i, mask, true, from, asked) != "" {
+      return -1;
+    }
+  }
+  mask
+}
+
+// `n` with each call `fn_calls` met given its target; the locals bound to one go in `at.temps`.
+fn name_moved(b: ir::Bundle, n: ir::Node, targets: vector<integer>, at: Moving) -> ir::Node {
+  match n {
+    NdSet { var, inner } => if answers_fn(b, scope_fn::unspan(inner)) && (targets[at.k] ?? -1) >= 0 {
+      at.temps += [var];
+    },
+    _ => {}
+  }
+  if answers_fn(b, n) {
+    t = targets[at.k] ?? -1;
+    at.k += 1;
+    match n {
+      NdCall { def_nr, args } => { return ir::NdCall { def_nr: if t >= 0 { t } else { def_nr }, args: [for a in args { name_moved(b, a, targets, at) }] }; },
+      _ => {}
+    }
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { name_moved(b, c, targets, at) }]) }
+}
+
+// Which local `n`, a statement of a closure's build, puts the closure of in the record, with that
+// record's local (`OpSetDbRef(record, at, OpFnRefClosure(local))`); -1s for any other.
+struct Captured {
+  record: integer,
+  local: integer
+}
+
+fn closure_captured(b: ir::Bundle, n: ir::Node) -> Captured {
+  none = Captured { record: -1, local: -1 };
+  match n {
+    NdCall { def_nr, args } => {
+      if len(args) != 3 || def_name(b, def_nr) != "OpSetDbRef" {
+        return none;
+      }
+      match scope_fn::unspan(args[2]!) {
+        NdCall { def_nr: c, args: of } => if len(of) == 1 && def_name(b, c) == "OpFnRefClosure" && var_of(args[0]!) >= 0 && var_of(of[0]!) >= 0 {
+          return Captured { record: var_of(args[0]!), local: var_of(of[0]!) };
+        },
+        _ => {}
+      }
+      none
+    },
+    _ => none
+  }
+}
+
+struct Builds {
+  count: integer,
+  ok: boolean
+}
+
+// `@FR-L-CapOwn` — is the closure parameter `p` of `def` held by no closure `def` builds, or by one,
+// built once, whose record has an owner slot for it (`p__own`)?  That record can then own it.  A
+// closure that captures another name for it has no such slot.
+fn captured_once(b: ir::Bundle, def: ir::Definition, body: ir::Node, p: integer) -> boolean {
+  seen = Builds { count: 0, ok: true };
+  count_builds(b, def.variables, body, p, false, seen);
+  seen.ok && seen.count <= 1
+}
+
+fn count_builds(b: ir::Bundle, f: ir::Function, n: ir::Node, p: integer, in_loop: boolean, seen: Builds) {
+  cap = closure_captured(b, n);
+  if cap.record >= 0 {
+    if cap.local == p {
+      seen.count += 1;
+      seen.ok = seen.ok && !in_loop && own_slot(b, f, cap.record, p) >= 0;
+    } else if names_param(f, cap.local, p) {
+      seen.ok = false;
+    }
+  }
+  for c in scope_fn::children(n) {
+    count_builds(b, f, c, p, in_loop || n is NdLoop, seen);
+  }
+}
+
+// May local `x` name the closure parameter `p` holds?
+fn names_param(f: ir::Function, x: integer, p: integer) -> boolean {
+  work = [x];
+  met: vector<integer> = [];
+  #ends "each local is followed once"
+  while len(work) > 0 {
+    y = work[len(work) - 1]!;
+    work.remove(len(work) - 1);
+    if y == p {
+      return true;
+    }
+    if y < scope_fn::count(f) && !met.contains(y) {
+      met += [y];
+      work += depend(tp(f, y));
+    }
+  }
+  false
+}
+
+// The place of the owner slot record local `record` has for the closure of parameter `p`, -1 for none.
+fn own_slot(b: ir::Bundle, f: ir::Function, record: integer, p: integer) -> integer {
+  rec = match scope_fn::base(tp(f, record)) { TyReference { n } => n, _ => -1 };
+  field = "{scope_fn::name(f, p)}__own";
+  if rec < 0 || scope_capture_builds::attr(b, rec, field) < 0 {
+    return -1;
+  }
+  t = b.types[b.data.definitions[rec]!.known_type];
+  if t == null {
+    return -1;
+  }
+  fields: vector<ir::DbField> = match t!.parts[0] { PtStruct { fields } => fields, PtEnumValue { fields } => fields, _ => [] };
+  for fld in fields {
+    if fld.name == field {
+      return if fld.position == 65535 { -1 } else { fld.position };
+    }
+  }
+  -1
+}
+
+// The record a build gives the closure of moved parameter `p`, held by `own_v`, owns it: `n` with its
+// owner slot written beside the capture.
+fn adopt_captured(b: ir::Bundle, f: ir::Function, n: ir::Node, own_v: integer, p: integer) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  out: vector<ir::Node> = [];
+  for c in kids {
+    out += [adopt_captured(b, f, c, own_v, p)];
+    cap = closure_captured(b, scope_fn::unspan(c));
+    if n is NdBlock && cap.record >= 0 && cap.local == own_v {
+      slot = own_slot(b, f, cap.record, p);
+      if slot >= 0 {
+        closure = call(scope_fn::def_nr(b, "OpFnRefClosure"), [ir::NdVar { n: own_v }]);
+        out += [call(scope_fn::def_nr(b, "OpSetDbRef"), [ir::NdVar { n: cap.record }, ir::NdInt { n: slot }, closure])];
+      }
+    }
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+// `@FR-L-CapOwn` — write each exit of `body` that is a value branch as one exit per arm (`if c {
+// made(9) } else { f }` as `if c { return made(9); } else { return f; }`).  Which arm runs says
+// whether the moved closure is answered or released, and a release stands before an exit, not inside a
+// value.
+fn exit_by_arm(body: ir::Node) -> ir::Node {
+  out = exits_apart(body);
+  match out {
+    NdBlock { block } => {
+      ops = [for o in block[0]!.operators { o }];
+      k = len(ops);
+      if k > 0 && branches(ops[k - 1]!) {
+        ops[k - 1] = leave(ops[k - 1]!);
+        return ir_pass_tree::with_children(out, ops);
+      }
+      out
+    },
+    _ => out
+  }
+}
+
+fn exits_apart(n: ir::Node) -> ir::Node {
+  match n {
+    NdReturn { inner } => if branches(inner) {
+      return exits_apart(leave(inner));
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { exits_apart(c) }]) }
+}
+
+fn branches(val: ir::Node) -> boolean {
+  match scope_fn::unspan(val) {
+    NdIf => true,
+    NdBlock { block } => len(block[0]!.operators) > 0 && branches(block[0]!.operators[-1]!),
+    _ => false
+  }
+}
+
+fn leave(val: ir::Node) -> ir::Node {
+  match val {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: leave(inner) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: leave(t), f: leave(f) },
+    NdBlock { block } => {
+      ops = [for o in block[0]!.operators { o }];
+      k = len(ops);
+      if k == 0 {
+        return ir::NdReturn { inner: val };
+      }
+      ops[k - 1] = leave(ops[k - 1]!);
+      bl = ir_pass_tree::with_operators(block[0]!, ops);
+      bl.result = [ir::TyNever];
+      ir::NdBlock { block: [bl] }
+    },
+    NdReturn => val,
+    NdBreak => val,
+    NdContinue => val,
+    _ => ir::NdReturn { inner: val }
   }
 }
 
@@ -621,7 +943,7 @@ fn decide(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, 
   if at.why != "" {
     return no(at.why);
   }
-  w = answers_param_whole_in(b, ops, g, at.i, bit(at.i), fn_ref);
+  w = answers_param_whole_in(b, ops, g, at.i, bit(at.i), fn_ref, from, []);
   if w != "" {
     return no(w);
   }
@@ -633,7 +955,7 @@ struct At {
   i: integer
 }
 
-fn writes_slot_anywhere(b: ir::Bundle, n: ir::Node, slot: integer, skip_null_set: boolean, skip_call_ref: boolean) -> boolean {
+fn writes_slot_anywhere(b: ir::Bundle, n: ir::Node, slot: integer, skip_null_set: boolean, skip_call_ref: boolean, skip_dnr: boolean) -> boolean {
   skip = false;
   if skip_null_set {
     match n {
@@ -641,14 +963,14 @@ fn writes_slot_anywhere(b: ir::Bundle, n: ir::Node, slot: integer, skip_null_set
       _ => {}
     }
   }
-  if skip_call_ref && n is NdCallRef {
+  if (skip_call_ref && n is NdCallRef) || (skip_dnr && n is NdFnRefDnr) {
     skip = true;
   }
   if !skip && binds::writes_slot_here(b, n, slot, false) {
     return true;
   }
   for c in scope_fn::children(n) {
-    if writes_slot_anywhere(b, c, slot, skip_null_set, skip_call_ref) {
+    if writes_slot_anywhere(b, c, slot, skip_null_set, skip_call_ref, skip_dnr) {
       return true;
     }
   }
@@ -686,7 +1008,7 @@ fn handed_at(b: ir::Bundle, caller: integer, f: ir::Function, g: integer, v: int
   for a in args {
     j = a#index;
     bv = var_of(a);
-    if bv >= 0 && j < len(attrs) && attrs[j]!.hidden && writes_slot_anywhere(b, body_of(b, caller), bv, true, false) {
+    if bv >= 0 && j < len(attrs) && attrs[j]!.hidden && writes_slot_anywhere(b, body_of(b, caller), bv, true, false, false) {
       return At { why: "the call's buffer is made live", i: -1 };
     }
   }
@@ -695,12 +1017,13 @@ fn handed_at(b: ir::Bundle, caller: integer, f: ir::Function, g: integer, v: int
 
 // Does every exit of `g` answer parameter `i` as
 // itself, or a value that does not borrow it?  "" yes, else why not.
-fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, mask: integer, fn_ref: boolean) -> text {
+fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, mask: integer, fn_ref: boolean, from: integer, open: vector<Built>) -> text {
   def = b.data.definitions[g]!;
   attrs = def.attributes;
   p = scope_fn::var(def.variables, attrs[i]!.name);
   for d in depend(def.returned[0] ?? ir::TyVoid) {
-    if d != NONE && d != i && !has_bit(mask, d) && !(d < len(attrs) && attrs[d]!.hidden) {
+    // A lambda's record, the callee's own, is not one of them.
+    if d != NONE && d != i && !(fn_ref && d >= CALLEE_FRAME) && !has_bit(mask, d) && !(d < len(attrs) && attrs[d]!.hidden) {
       return "the return may answer another parameter";
     }
   }
@@ -710,15 +1033,19 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
   // not reached that way (@FR-L-CapWrite).
   uncaptured = fn_ref && !scope_fn::is_captured(def.variables, p);
   body = body_of(b, g);
-  if writes_slot_anywhere(b, body, p, false, uncaptured) {
+  // Reading which function a parameter names writes nothing: a closure's build does.
+  if writes_slot_anywhere(b, body, p, false, uncaptured, fn_ref) {
     return "the callee writes the parameter's slot";
+  }
+  if fn_ref && !captured_once(b, def, body, p) {
+    return "a closure of the callee holds the parameter, and not as its one owner";
   }
   ok = true;
   answered = false;
   rets: vector<ir::Node> = [];
   returns_in(body, rets);
   for x in rets {
-    ok = ok && leaf_answers(b, ops, g, def.variables, p, x, true);
+    ok = ok && leaf_answers(b, ops, g, def.variables, p, x, true, from, open);
     answered = answered || var_of(last_value(x)) == p;
   }
   tail = true;
@@ -729,7 +1056,7 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
       if valued && k > 0 {
         l = block[0]!.operators[k - 1]!;
         answered = answered || var_of(last_value(l)) == p;
-        tail = leaf_answers(b, ops, g, def.variables, p, l, true);
+        tail = leaf_answers(b, ops, g, def.variables, p, l, true, from, open);
       }
     },
     _ => {}
@@ -745,7 +1072,7 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
 // Does exit value `val` answer parameter `p`?  `whole`: `val` is an exit's value as it is, not
 // an arm of
 // a value `if`, which the scope pass delivers through a join temporary that COPIES.
-fn leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, vars: ir::Function, p: integer, val: ir::Node, whole: boolean) -> boolean {
+fn leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, vars: ir::Function, p: integer, val: ir::Node, whole: boolean, from: integer, open: vector<Built>) -> boolean {
   u = scope_fn::unspan(val);
   match u {
     NdVar { n: x } => if x == p { return whole; },
@@ -753,14 +1080,22 @@ fn leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, vars: ir::Function, p:
     NdReturn => return true,
     NdBreak => return true,
     NdContinue => return true,
-    NdIf { t, f: e } => return leaf_answers(b, ops, g, vars, p, t, whole) && leaf_answers(b, ops, g, vars, p, e, whole),
+    NdIf { t, f: e } => return leaf_answers(b, ops, g, vars, p, t, whole, from, open) && leaf_answers(b, ops, g, vars, p, e, whole, from, open),
     NdBlock { block } => {
       k = len(block[0]!.operators);
-      return k == 0 || leaf_answers(b, ops, g, vars, p, block[0]!.operators[k - 1]!, whole);
+      return k == 0 || leaf_answers(b, ops, g, vars, p, block[0]!.operators[k - 1]!, whole, from, open);
     },
     NdInsert { items } => {
       k = len(items);
-      return k == 0 || leaf_answers(b, ops, g, vars, p, items[k - 1]!, whole);
+      return k == 0 || leaf_answers(b, ops, g, vars, p, items[k - 1]!, whole, from, open);
+    },
+    // `@FR-L-CapOwn` — a lambda's record holds what it captured, the parameter included, and leaves
+    // with it.
+    NdFnRef => if is_fn_ref(tp(vars, p)) { return true; },
+    // A call handed the parameter answers the callee's view of it, or its own; one handed only
+    // closures nothing names is moved in its turn.
+    NdCall => if is_fn_ref(tp(vars, p)) && answers_fn(b, u) && (scope_displaced_closure::answers_own_closure(b, u, vars) || moved_closures(b, ops, from, g, vars, u, open) >= 0) {
+      return true;
     },
     _ => {}
   }
@@ -824,7 +1159,7 @@ fn decide_bound(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Func
   if at.why != "" {
     return no(at.why);
   }
-  w = answers_param_whole_in(b, ops, g, at.i, bit(at.i), false);
+  w = answers_param_whole_in(b, ops, g, at.i, bit(at.i), false, 0, []);
   if w != "" {
     return no(w);
   }
@@ -1457,7 +1792,7 @@ fn answers_params_whole(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, ma
     return "an exit copies a call's answer into a re-made buffer";
   }
   if copy_bracket_off() {
-    return answers_param_whole_in(b, ops, g, i, mask, false);
+    return answers_param_whole_in(b, ops, g, i, mask, false, 0, []);
   }
   def = b.data.definitions[g]!;
   attrs = def.attributes;
@@ -1470,7 +1805,7 @@ fn answers_params_whole(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, ma
   p = scope_fn::var(def.variables, attrs[i]!.name);
   // A call through a function value counts as a write of every slot, but it reaches only the
   // slots a closure captured (`@FR-L-CapWrite`): a parameter none captured is not written so.
-  if writes_slot_anywhere(b, body, p, false, !scope_fn::is_captured(def.variables, p)) {
+  if writes_slot_anywhere(b, body, p, false, !scope_fn::is_captured(def.variables, p), false) {
     return "the callee writes the parameter's slot";
   }
   cl = copy_locals(b, def.variables, body, masked, retbuf_var(b, g));
@@ -2418,6 +2753,9 @@ fn variant(b: ir::Bundle, g: integer, mask: integer) -> integer {
     }
     // A record is bound as itself (`OpRefAlias`, no copy); a fn-ref is a plain value whose
     // closure the local now owns.
+    if is_fn_ref(ptp) {
+      code = adopt_captured(b, b.data.definitions[v]!.variables, code, own_v, p);
+    }
     bind = if is_fn_ref(ptp) { ir::NdVar { n: p } } else { call(alias, [ir::NdVar { n: p }]) };
     entry += [scope_fn::v_set(own_v, bind)];
   }
@@ -2431,6 +2769,9 @@ fn variant(b: ir::Bundle, g: integer, mask: integer) -> integer {
       code = ir::NdBlock { block: [bl] };
     },
     _ => {}
+  }
+  if is_fn_ref(new_returned) {
+    code = exit_by_arm(code);
   }
   b.data.definitions[v].code = [code];
   b.data.definitions[v].returned = [new_returned];

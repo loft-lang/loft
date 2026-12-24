@@ -985,7 +985,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
   }
   code = retarget_vector_formats(e, f, code);
-  code = el_ex_loop::retarget_coroutine_next(e, f, code);
+  code = el_ex_loop::retarget_steps(e, code);
   // (An instance answering a vector answers it bare: its body's block names no store, as a
   // function's delivered vector result does not.)
   if el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyVector {
@@ -1629,7 +1629,11 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
   is_tv_bound = el_types::type_var(e, el_types::peel_link(bound)) >= 0;
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lower_tv_blocks(e, vars, inner, bound, stale, h: h, ctx_d: ctx_d, ahs: ahs, abounds: abounds) },
-    NdFnRef { def_nr: lfd, var: lfw } => {
+    NdFnRef { def_nr: lfd, var: lfw, t: lft } => {
+      // `@FR-L-FnNested` — a nested `fn`'s own name inside its body: this instance of it.
+      if ctx_d >= 0 && el_ex_generic::is_template_lambda(e, lfd) && starts_with(el::def(e, ctx_d).name, "{el::def(e, lfd).name}_in_") {
+        return ir::NdFnRef { def_nr: ctx_d, var: lfw, t: [for lt in lft { el_ex_base::substitute(lt, h, bound) }] };
+      }
       if !is_tv_bound && lfw == 65535 && el_ex_generic::is_template_lambda(e, lfd) {
         rhs = if len(ahs) > 0 { ahs } else { [h] };
         rbs = if len(abounds) > 0 { abounds } else { [bound] };
@@ -1670,6 +1674,13 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       if !is_tv_bound && (nm == "OpConvBoolFromRef" || nm == "OpRefIsNull") && len(a2) == 1 {
         arg_cv = match el_ir::unspan(a2[0]!) { NdVar { n: cv0 } => cv0, _ => -1 };
         still_ref = arg_cv >= 0 && arg_cv < len(vars.vars) && (el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) is TyReference || el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) is TyVector || match el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) { TyEnum { is_ref } => is_ref, _ => false });
+        // (A vector held in the variable's type is absent by its own test: an empty one has no
+        // record either, and is present.)
+        arg_tp = if still_ref { el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) } else { ir::TyVoid };
+        if arg_tp is TyVector || (still_ref && el_types::base(bound) is TyVector && el_types::type_var(e, arg_tp) >= 0) {
+          absent = el::cl(e, "OpVectorIsNull", [a2[0]!]);
+          return if nm == "OpRefIsNull" { absent } else { el::cl(e, "OpNot", [absent]) };
+        }
         cb = if still_ref { ir::TyVoid } else { el_types::base(bound) };
         conv = match cb {
           TyInteger { spec: _ } => "OpConvBoolFromInt",

@@ -2579,8 +2579,12 @@ impl Run<'_> {
         if !st.shapes.active() {
             return;
         }
+        // What the answer reaches is judged here, target by target: evidence under no name, for the
+        // records' finding about a capture that leaves (`Run::leaving_captures`).
+        let subject = self.shape.subject.replace(String::new());
         self.shapes_map(st, |run, g| {
             let t = g.get(RESULT);
+            run.event(&g, t);
             run.shape_use(&g, t, "the return");
             run.shape_buffer_left(&g, t);
             if facts_on()
@@ -2599,13 +2603,19 @@ impl Run<'_> {
                 };
                 // A closure record's captures only: a stored reference in a field owns nothing.
                 let site = g.nodes[n as usize].site;
-                if !seen.insert(n)
-                    || site == u32::MAX
-                    || run.cascade_frees(SKey { site, older: false }).is_none()
-                {
+                if !seen.insert(n) {
+                    continue;
+                }
+                if site == u32::MAX || run.cascade_frees(SKey { site, older: false }).is_none() {
+                    // Not looked into: an answer that hosts a record, or a capture that holds
+                    // more, is no evidence about what it reaches.
+                    if next == t || !g.nodes[n as usize].slots.is_empty() {
+                        run.event(&g, Tgt::Unknown);
+                    }
                     continue;
                 }
                 for s in g.nodes[n as usize].slots.values() {
+                    run.event(&g, *s);
                     if g.freed(*s) {
                         run.shape_use(&g, *s, "the return hands out a record whose capture");
                     } else {
@@ -2615,6 +2625,7 @@ impl Run<'_> {
             }
             vec![g]
         });
+        self.shape.subject = subject;
     }
 
     /// An exit (a return, the function's end): every store of this frame still live that the
