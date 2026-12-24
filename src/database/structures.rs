@@ -3779,7 +3779,9 @@ impl Stores {
                 // `Some` variant with the whole object as the payload.  `null` is
                 // already handled above (`Parsed::Null` → `set_default_value` →
                 // the absent disc 0).
-                let synth_nullable = self.types[tp as usize].declared_name().starts_with("__nullable<");
+                let synth_nullable = self.types[tp as usize]
+                    .declared_name()
+                    .starts_with("__nullable<");
                 let (name, payload) = match parsed {
                     crate::json::Parsed::Object(_) | crate::json::Parsed::Constructor(..)
                         if synth_nullable =>

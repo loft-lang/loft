@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 / @PLN249 B10d + B18 — Automatic incremental per-file build driver for the unified
+// @I68, @PLN91 / @PLN249 B10d + B18 — Automatic incremental per-file build driver for the unified
 // self-hosted `loft` CLI executable (`doc/claude/plans/91-self-host/cli-driver.md` Step 10).
 //
 // Maintains `<prog_dir>/.loft/per-file/<stem>/{hdr,units,jobs,main.uses}`, detects moved library

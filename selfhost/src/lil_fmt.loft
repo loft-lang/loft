@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — In-process `loft fmt [--check | --write] <file | dir | ->…` subcommand for the unified
+// @I91, @PLN91 — In-process `loft fmt [--check | --write] <file | dir | ->…` subcommand for the unified
 // self-hosted `loft` executable (`doc/claude/plans/91-self-host/cli-driver.md` Step 8), packaging
 // the CST formatter (`tools/fmt/whole.loft`) with directory traversal and `--check` / `--write`
 // CLI semantics matching `loft fmt`.

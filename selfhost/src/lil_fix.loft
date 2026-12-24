@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 / @PLN131 — Diagnostic quick-fix verifier and mechanical fixer for the unified
+// @I75, @PLN91 / @PLN131 — Diagnostic quick-fix verifier and mechanical fixer for the unified
 // self-hosted `loft` CLI executable (`doc/claude/plans/91-self-host/cli-driver.md` Step 11).
 //
 // Applies candidate edits back-to-front (`apply_edits`), re-runs the front-end analysis in memory

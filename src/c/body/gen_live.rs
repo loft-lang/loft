@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! `@FR-R-GenFrame` — what a generator's `yield` must write to its frame.
+//! @I84, `@FR-R-GenFrame` — what a generator's `yield` must write to its frame.
 //!
 //! A frame field needs writing at a `yield` only where the local differs from the field and
 //! something reads the field later.  Two facts of the body decide it, both found in one

@@ -1,18 +1,18 @@
 diff --git a/src/parser/collections.rs b/src/parser/collections.rs
-index 630f1138d6..7260a33871 100644
+index fa6dd4c719..b70c69d997 100644
 --- a/src/parser/collections.rs
 +++ b/src/parser/collections.rs
-@@ -7304,7 +7304,6 @@ use #count instead"
-             self.callback_call_ref(fn_ref_var.unwrap(), vec![elem_arg], &rt)
-         };
+@@ -8903,7 +8903,6 @@
+             &body_tp,
+         );
  
 -        self.refuse_closure_carrying_collection(&out_elem);
          self.data.vector_def(&mut self.lexer, &out_elem);
  
          let tp = result_type.clone();
-@@ -7486,9 +7485,6 @@ use #count instead"
-         // different points of the loop — the collect runs only when the predicate passed.
-         let (body, _) = self.callback_element_arg(&in_type, for_var, &var_tp);
+@@ -9124,9 +9123,6 @@
+             &var_tp,
+         );
  
 -        if !Self::is_resolved_collection(&types[0]) {
 -            self.refuse_closure_carrying_collection(&out_elem);
@@ -21,10 +21,10 @@ index 630f1138d6..7260a33871 100644
  
          let tp = result_type.clone();
 diff --git a/src/parser/definitions.rs b/src/parser/definitions.rs
-index 53686796f7..793fd60388 100644
+index d5e1498b7c..ce70032162 100644
 --- a/src/parser/definitions.rs
 +++ b/src/parser/definitions.rs
-@@ -5568,18 +5568,17 @@ impl Parser {
+@@ -6314,18 +6314,17 @@
              self.own_fact = Some(AliasFact::vector(std::mem::take(&mut self.type_fact)));
          }
          let tp = tp?;
@@ -54,7 +54,7 @@ index 53686796f7..793fd60388 100644
              diagnostic!(
                  self.lexer,
                  Level::Error,
-@@ -5589,28 +5588,7 @@ impl Parser {
+@@ -6335,28 +6334,7 @@
                   them down as arguments"
              );
          }
@@ -71,7 +71,7 @@ index 53686796f7..793fd60388 100644
 -        self.plain_declared.contains(&key)
 -            || self.abstract_vars.contains_key(&key)
 -            || self.vars.is_argument(vec)
--            || self.vars.name(vec) == "__retbuf"
+-            || self.vars.label(vec) == "__retbuf"
 -    }
 -
 -    /// True when `tp` is already a collection with a resolved element type.
@@ -85,10 +85,10 @@ index 53686796f7..793fd60388 100644
  
      #[expect(clippy::too_many_lines, reason = "inherited")]
 diff --git a/src/parser/monomorph.rs b/src/parser/monomorph.rs
-index 14819645b0..8d3c25ead8 100644
+index ef2749d7d7..76dc11e5f8 100644
 --- a/src/parser/monomorph.rs
 +++ b/src/parser/monomorph.rs
-@@ -1159,7 +1159,6 @@ impl Parser {
+@@ -1153,7 +1153,6 @@
              return None;
          }
          let elem = Self::substitute_all((**elem).clone(), bindings);
@@ -97,12 +97,12 @@ index 14819645b0..8d3c25ead8 100644
          self.vector_wrapper_known_type(fresh);
          let fresh = Type::Reference(fresh, deps.clone());
 diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
-index 3019e8c970..e6bb9f52aa 100644
+index a8dad2ddfc..4a150fc5cd 100644
 --- a/src/parser/vectors.rs
 +++ b/src/parser/vectors.rs
-@@ -4287,16 +4287,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
-         self.in_loop = in_loop;
-         self.vars.finish_loop(loop_nr);
+@@ -5071,16 +5071,12 @@
+             return keyed_tp;
+         }
          // Finalise vector element type (same as parse_vector post-loop)
 -        let already_checked = is_field || self.has_declared_collection_type(vec);
          let struct_tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
@@ -117,7 +117,7 @@ index 3019e8c970..e6bb9f52aa 100644
          let tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
          if self.first_pass {
              return tp;
-@@ -5175,16 +5171,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+@@ -5976,16 +5972,12 @@
              *val = Value::Insert(Vec::new());
              return Type::Unknown(0);
          }

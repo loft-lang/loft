@@ -544,10 +544,7 @@ impl Deriver<'_> {
                         .push(format!("{path}: widened from `{old_name}` to `{new_name}`"));
                     return Some(How::Widen);
                 }
-                self.refuse(
-                    path,
-                    change_why(on, nn),
-                );
+                self.refuse(path, change_why(on, nn));
                 None
             }
         }
@@ -572,10 +569,7 @@ impl Deriver<'_> {
                 )
             );
         if !same_kind {
-            self.refuse(
-                path,
-                change_why(on, nn),
-            );
+            self.refuse(path, change_why(on, nn));
             return None;
         }
         let (oe, ne) = (oi.elem(), ni.elem());

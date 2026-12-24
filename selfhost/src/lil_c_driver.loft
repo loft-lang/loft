@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — In-process native C driver for the unified self-hosted `loft` executable
+// @I68, @PLN91 — In-process native C driver for the unified self-hosted `loft` executable
 // (`doc/claude/plans/91-self-host/cli-driver.md` Steps 4–6): compiler discovery (`@C102`),
 // optimisation tiers (`Check`, `Release`, `Production`, `Debug`), MSVC flag translation,
 // monolithic and `@PLN249` split-unit compilation + linking through `lib/process`, content-keyed

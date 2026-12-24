@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// One interprocedural parameter question's answers over a pass (`ParamWalk`): is a parameter
+// @I60 — One interprocedural parameter question's answers over a pass (`ParamWalk`): is a parameter
 // reassigned (`scope_buffers::callee_param_reassigns`), rebound to a store the callee owns
 // (`el_ex_call::param_rebinds_owned`), or written whole
 // (`el_amp_advice::callee_param_whole_writes`) — here or by a callee it is handed on to.

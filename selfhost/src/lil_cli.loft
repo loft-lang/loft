@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — Unified command-line driver for the single self-hosted `loft` executable
+// @I90, @PLN91 — Unified command-line driver for the single self-hosted `loft` executable
 // (`doc/claude/plans/91-self-host/cli-driver.md` Steps 2–9 & 12): single-pass left-to-right `argv`
 // walk (`--` end-of-options forwarding, post-file positional `user_args`), immediate environment
 // propagation via `crt::set_env`, self-contained standard-library and runtime discovery, in-process
