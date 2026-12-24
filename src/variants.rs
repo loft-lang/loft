@@ -250,7 +250,8 @@ fn answers_fn(data: &Data, n: &Value) -> bool {
 }
 
 /// Is `a`, an argument of a call, a closure nothing else names: one a call made for it, a
-/// local's the call may be handed (`given`), or either of these in every arm of a branch?
+/// local's the call may be handed (`given`), or one a call makes in every arm of a branch?  A
+/// local in an arm is handed over on some runs only, and the frame lets it go on all of them.
 fn unnamed(
     data: &Data,
     caller: u32,
@@ -259,7 +260,7 @@ fn unnamed(
     given: &[u16],
     open: &[(u32, u64)],
 ) -> bool {
-    let arm = |v: &Value| unnamed(data, caller, vars, v, given, open);
+    let arm = |v: &Value| unnamed(data, caller, vars, v, &[], open);
     let arms = crate::env_once!(std::env::var_os("LOFT_NO_CALLED_ARGUMENT_ANSWER").is_none());
     match a.unspan() {
         Value::Var(v) => given.contains(v),

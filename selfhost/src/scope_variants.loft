@@ -370,12 +370,13 @@ fn fn_calls(b: ir::Bundle, ops: own::Ops, x: Exits, f: ir::Function, n: ir::Node
 }
 
 // Is `a`, an argument of a call, a closure nothing else names: one a call made for it, a local's the
-// call may be handed (`given`), or either of these in every arm of a branch?
+// call may be handed (`given`), or one a call makes in every arm of a branch?  A local in an arm is
+// handed over on some runs only, and the frame lets it go on all of them.
 fn unnamed(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::Function, a: ir::Node, given: vector<integer>, open: vector<Built>) -> boolean {
   match scope_fn::unspan(a) {
     NdVar { n: v } => contains(given, v),
-    NdIf { t, f: e } => env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") == null && unnamed(b, ops, from, caller, f, t, given, open) && unnamed(b, ops, from, caller, f, e, given, open),
-    NdBlock { block } => env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") == null && len(block[0]!.operators) > 0 && unnamed(b, ops, from, caller, f, block[0]!.operators[-1]!, given, open),
+    NdIf { t, f: e } => env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") == null && unnamed(b, ops, from, caller, f, t, [], open) && unnamed(b, ops, from, caller, f, e, [], open),
+    NdBlock { block } => env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") == null && len(block[0]!.operators) > 0 && unnamed(b, ops, from, caller, f, block[0]!.operators[-1]!, [], open),
     NdCall => scope_displaced_closure::released_here(b, a, f) || moved_closures(b, ops, from, caller, f, a, given, open) >= 0,
     _ => false
   }

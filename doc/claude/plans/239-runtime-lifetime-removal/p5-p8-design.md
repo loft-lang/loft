@@ -315,6 +315,11 @@ build names the captured local, whose type tells them apart: no new stored fact.
 argument still takes the shared body; (b) the caller's copy of a named closure from a factory (`copy-a1`, `copy-a2`);
 (c) the chooser, for a lambda known by number; (d) the lambda's answer and the link.
 
+*Owed by the checker.*  With `LOFT_NO_CALLED_ARGUMENT_ANSWER=1`, `f = made(4); a = either(false,
+copy(f)); g = fn() { f() }` releases one closure twice, and the store records report nothing: they
+follow what `copy` answers, not that `either` may hand its argument back.  The leaks of the same
+cure they do report.
+
 *A write through a link waits for the third placement.*  The callee can release what `f = v`
 displaces only if every caller's local is that closure's one owner; after `h = f` it is not.
 A lent parameter cannot be the local: linking one is refused.  Failing until then: `f = made(j)`
