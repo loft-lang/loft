@@ -917,7 +917,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // and the variants are checked with the rest.
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     crate::variants::fill_value_bodies(data);
-    fresh.extend(crate::variants::rewrite_program(data, &fresh));
+    fresh.extend(crate::variants::rewrite_program(data, database, &fresh));
     // `@FR-B-Scope` — one fn local per loop that binds its name, before anything reads closures.
     crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
     loop_names::one_local_per_loop(data, &fresh);

@@ -46,7 +46,11 @@ use crate::variables::Function;
 /// # Panics
 /// When the deciding and the retargeting walk meet another number of sites in a function: a
 /// decision would land on another call.
-pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
+pub fn rewrite_program(
+    data: &mut Data,
+    database: &crate::database::Stores,
+    fresh: &[u32],
+) -> Vec<u32> {
     if crate::keys::moved_variant_off() {
         return Vec::new();
     }
@@ -57,7 +61,7 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
     while at < queue.len() {
         let caller = queue[at];
         at += 1;
-        for v in hand_over_closures(data, caller, &mut built) {
+        for v in hand_over_closures(data, database, caller, &mut built) {
             queue.push(v);
             made.push(v);
         }
@@ -92,7 +96,7 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
                     let v = if m.copy {
                         copy_variant(data, m.callee, m.mask)
                     } else {
-                        variant(data, m.callee, m.mask)
+                        variant(data, database, m.callee, m.mask)
                     };
                     queue.push(v);
                     made.push(v);
@@ -132,6 +136,7 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
 /// released it.  Answers the variants built.
 fn hand_over_closures(
     data: &mut Data,
+    database: &crate::database::Stores,
     caller: u32,
     built: &mut HashMap<(u32, u64, bool), u32>,
 ) -> Vec<u32> {
@@ -154,7 +159,7 @@ fn hand_over_closures(
         .map(|(f, mask)| {
             (mask != 0).then(|| {
                 *built.entry((f, mask, false)).or_insert_with(|| {
-                    let v = variant(data, f, mask);
+                    let v = variant(data, database, f, mask);
                     made.push(v);
                     v
                 })
@@ -2047,6 +2052,11 @@ fn answers_param_whole_in(
     if def.returned().depend().iter().any(|&d| {
         d != u16::MAX
             && usize::from(d) != i
+            // A lambda's record, the callee's own, is not one of them.
+            && !(fn_ref && matches!(
+                crate::data::DepEntry::decode(d),
+                crate::data::DepEntry::CalleeFrame(_)
+            ))
             && (d >= 64 || mask & (1u64 << d) == 0)
             && !attrs.get(usize::from(d)).is_some_and(|a| a.hidden)
     }) {
@@ -2066,6 +2076,9 @@ fn answers_param_whole_in(
             && crate::use_analysis::writes_slot_here(n, p, data, false)
     }) {
         return Err("the callee writes the parameter's slot");
+    }
+    if fn_ref && !captured_once(data, def, p) {
+        return Err("a closure of the callee holds the parameter, and not as its one owner");
     }
     let mut ok = true;
     let mut answered = false;
@@ -2100,6 +2113,102 @@ fn answers_param_whole_in(
     } else {
         Err("no exit answers the parameter")
     }
+}
+
+/// Which local `n`, a statement of a closure's build, puts the closure of in the record, with
+/// that record's local: `OpSetDbRef(record, at, OpFnRefClosure(local))`.
+fn closure_captured(n: &Value, set_slot: u32, closure_of: u32) -> Option<(u16, u16)> {
+    let Value::Call(d, args) = n.unspan() else {
+        return None;
+    };
+    let [record, _, value] = args.as_slice() else {
+        return None;
+    };
+    match (record.unspan(), value.unspan()) {
+        (Value::Var(r), Value::Call(c, of)) if *d == set_slot && *c == closure_of => {
+            match of.first()?.unspan() {
+                Value::Var(x) => Some((*r, *x)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `@FR-L-CapOwn` — is the closure parameter `p` of `def` held by no closure `def` builds, or by
+/// one, built once, whose record has an owner slot for it (`p__own`)?  That record can then own
+/// it.  A closure that captures another name for it has no such slot.
+fn captured_once(data: &Data, def: &crate::data::Definition, p: u16) -> bool {
+    fn walk(n: &Value, in_loop: bool, seen: &mut impl FnMut(&Value, bool)) {
+        seen(n, in_loop);
+        let in_loop = in_loop || matches!(n, Value::Loop(_));
+        n.for_each_child(&mut |c| walk(c, in_loop, seen));
+    }
+    let (set_slot, closure_of) = (data.def_nr("OpSetDbRef"), data.def_nr("OpFnRefClosure"));
+    let vars = &def.variables;
+    let slot = format!("{}__own", vars.name(p));
+    let names_p = |x: u16| {
+        let (mut work, mut met) = (vec![x], Vec::new());
+        while let Some(y) = work.pop() {
+            if y == p {
+                return true;
+            }
+            if y < vars.count() && !met.contains(&y) {
+                met.push(y);
+                work.extend(vars.tp(y).depend());
+            }
+        }
+        false
+    };
+    let mut builds = 0;
+    let mut ok = true;
+    walk(&def.code, false, &mut |n, in_loop| {
+        // A `Span` and the call in it are one statement.
+        if matches!(n, Value::Span(..)) {
+            return;
+        }
+        let Some((record, x)) = closure_captured(n, set_slot, closure_of) else {
+            return;
+        };
+        if x == p {
+            builds += 1;
+            let has_slot = matches!(vars.tp(record).base(), Type::Reference(r, _)
+                if data.attr(*r, &slot) != usize::MAX);
+            ok = ok && has_slot && !in_loop;
+        } else {
+            ok = ok && !names_p(x);
+        }
+    });
+    ok && builds <= 1
+}
+
+/// The record a build gives the closure of moved parameter `own` owns it: write its owner slot
+/// beside the capture, `at` the slot's place in a record type.
+fn adopt_captured(
+    n: &mut Value,
+    own: u16,
+    vars: &Function,
+    set_slot: u32,
+    closure_of: u32,
+    at: &mut impl FnMut(u32) -> Option<u16>,
+) {
+    if let Value::Block(bl) = n {
+        let mut i = 0;
+        while i < bl.operators.len() {
+            if let Some((record, x)) = closure_captured(&bl.operators[i], set_slot, closure_of)
+                && x == own
+                && let Type::Reference(r, _) = vars.tp(record).base()
+                && let Some(slot) = at(*r)
+            {
+                let closure = Value::Call(closure_of, vec![Value::Var(own)]);
+                let take = vec![Value::Var(record), Value::Int(i32::from(slot)), closure];
+                bl.operators.insert(i + 1, Value::Call(set_slot, take));
+                i += 1;
+            }
+            i += 1;
+        }
+    }
+    n.for_each_child_mut(&mut |c| adopt_captured(c, own, vars, set_slot, closure_of, at));
 }
 
 /// The value a block yields: its last operator, through nested blocks.
@@ -2157,7 +2266,7 @@ fn leaf_answers(
 /// an owned local at entry (`_mv_N = OpRefAlias(param)`) and reads the local everywhere it read
 /// the parameter, and whose return names none of the moved parameters — the answer is a
 /// store the caller owns.
-fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
+fn variant(data: &mut Data, database: &crate::database::Stores, f: u32, mask: u64) -> u32 {
     let name = format!("{}@mv{mask}", data.def(f).name);
     let v = data.add_ir_twin(
         f,
@@ -2166,7 +2275,8 @@ fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         "a moved parameter (@PLN239 P4 S4)",
     );
     let alias = data.def_nr("OpRefAlias");
-    let def = &mut data.definitions[v as usize];
+    let (set_slot, closure_of) = (data.def_nr("OpSetDbRef"), data.def_nr("OpFnRefClosure"));
+    let mut def = data.definitions[v as usize].clone();
     let returned = def.returned.clone();
     let kept: Vec<u16> = returned
         .depend()
@@ -2199,6 +2309,19 @@ fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         // A record is bound as itself (`OpRefAlias`, no copy); a fn-ref is a plain value whose
         // closure the local now owns.
         let bind = if is_fn_ref(&tp) {
+            let mut own_slot = |record: u32| {
+                let slot = format!("{}__own", def.variables.name(p));
+                let at = database.position(data.def(record).known_type(), &slot);
+                (at != u16::MAX).then_some(at)
+            };
+            adopt_captured(
+                &mut code,
+                own,
+                &def.variables,
+                set_slot,
+                closure_of,
+                &mut own_slot,
+            );
             Value::Var(p)
         } else {
             Value::Call(alias, vec![Value::Var(p)])
@@ -2219,6 +2342,7 @@ fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
     if is_fn_ref(&def.returned) {
         exit_by_arm(&mut def.code);
     }
+    data.definitions[v as usize] = def;
     v
 }
 

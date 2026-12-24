@@ -61,18 +61,21 @@ pub(super) fn answer_in_place(data: &mut Data, fresh: &[u32]) {
 /// the parser gave it (`Parser::name_displaced_closure`), `fwd = made(1)` binds that name, and
 /// `fwd` from it.
 fn bind_first_closures(data: &mut Data, d_nr: u32) {
-    fn bind(n: &mut Value, x: u16, name: u16) -> bool {
+    fn bind(n: &mut Value, x: u16, name: u16, tp: &Type) -> bool {
         if let Value::Set(v, value) = n
             && *v == x
             && !matches!(value.unspan(), Value::Null)
         {
-            let first = std::mem::replace(&mut **value, Value::Var(name));
-            let rest = std::mem::replace(n, Value::Null);
-            *n = Value::Insert(vec![v_set(name, first), rest]);
+            let first = std::mem::replace(&mut **value, Value::Null);
+            **value = v_block(
+                vec![v_set(name, first), Value::Var(name)],
+                tp.clone(),
+                "arm closure",
+            );
             return true;
         }
         let mut done = false;
-        n.for_each_child_mut(&mut |c| done = done || bind(c, x, name));
+        n.for_each_child_mut(&mut |c| done = done || bind(c, x, name, tp));
         done
     }
     let def = &mut data.definitions[d_nr as usize];
@@ -82,7 +85,7 @@ fn bind_first_closures(data: &mut Data, d_nr: u32) {
     let pairs: Vec<(u16, u16)> = def.variables.first_closures().to_vec();
     for (x, name) in pairs {
         if mentions(&def.code, name) > 0
-            && bind(&mut def.code, x, name)
+            && bind(&mut def.code, x, name, def.variables.tp(x))
             && let Value::Block(body) = def.code.unspan_mut()
         {
             body.operators.insert(0, v_set(name, Value::Null));

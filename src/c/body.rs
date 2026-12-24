@@ -143,6 +143,12 @@ impl E {
     }
 }
 
+/// Is `v` the block that settles who releases what a returned closure captured
+/// (`capture_takeover`)?
+fn is_takeover(v: &Value) -> bool {
+    matches!(v.unspan(), Value::Block(b) if b.name == "capture takeover")
+}
+
 /// `@FR-R-RecPtr` — is `n` a record copy into an inline sub-record of view `r`
 /// (`OpCopyRecord(_, OpGetField(r, off, Sub), _)`)?  A value-record copy writes it through
 /// `r`'s address (`vr_copy`), so it is a write through the address and a use of it.
@@ -3762,7 +3768,7 @@ impl FnWriter<'_> {
                 matches!(i.unspan(), Value::Set(..) | Value::Line(_)) || self.yields_nothing(i)
             }),
             // Who releases what a returned closure captured, settled after the value is taken.
-            Value::Block(b) => b.name == "capture takeover",
+            Value::Block(_) => is_takeover(v),
             _ => false,
         }
     }
@@ -8707,10 +8713,14 @@ impl FnWriter<'_> {
         // so the reset that follows a free (`__disp = OpNullRefSentinel()`) is one of them.
         let at = ops
             .iter()
-            .rposition(|o| {
+            .enumerate()
+            .rposition(|(i, o)| {
                 !matches!(o.unspan(), Value::Line(_) | Value::Set(..))
                     && !self.is_free(o)
                     && !self.yields_nothing(o)
+                    // The place of a release the take-over after it decides.
+                    && !(matches!(o.unspan(), Value::Null)
+                        && ops.get(i + 1).is_some_and(is_takeover))
             })
             .ok_or("a value block with no value")?;
         // The statements before the value are a statement list like any other, walked by the

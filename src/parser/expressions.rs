@@ -15827,7 +15827,7 @@ use a separate collection or add after the loop"
             },
             _ => return,
         };
-        self.rename_arm_locals(value, false);
+        self.rename_arm_locals(value, false, &mut 0);
         let named = answers_a_name(value);
         let mut arms = Vec::new();
         if !unnamed_arm_closures(value, &self.vars, &self.data, false, &mut arms) {
@@ -15887,23 +15887,23 @@ use a separate collection or add after the loop"
     /// `@FR-L-CapOne` — `a = if c { fwd } else { oth = made(3); oth }`: `oth` ends with its arm, so
     /// no lambda after the branch can name it.  In the arm it takes the name
     /// [`Self::name_arm_closures`] gives a call's closure there.
-    fn rename_arm_locals(&mut self, value: &mut Value, in_arm: bool) {
+    fn rename_arm_locals(&mut self, value: &mut Value, in_arm: bool, nr: &mut u32) {
         match value.unspan_mut() {
             Value::If(_, t, f) => {
-                self.rename_arm_locals(t, true);
-                self.rename_arm_locals(f, true);
+                self.rename_arm_locals(t, true, nr);
+                self.rename_arm_locals(f, true, nr);
                 return;
             }
             Value::Block(bl) if bl.operators.len() > 1 && in_arm => {}
             Value::Block(bl) => {
                 if let Some(last) = bl.operators.last_mut() {
-                    self.rename_arm_locals(last, in_arm);
+                    self.rename_arm_locals(last, in_arm, nr);
                 }
                 return;
             }
             Value::Insert(ops) => {
                 if let Some(last) = ops.last_mut() {
-                    self.rename_arm_locals(last, in_arm);
+                    self.rename_arm_locals(last, in_arm, nr);
                 }
                 return;
             }
@@ -15916,18 +15916,29 @@ use a separate collection or add after the loop"
             return;
         };
         let w = *w;
-        let ended = self
-            .vars
-            .var(crate::variables::VarName::written(self.vars.name(w)))
-            != w;
-        let own = self
-            .vars
-            .fn_sources(w)
-            .is_some_and(|s| s.unnamed && s.binds == 1 && s.named.is_empty());
-        if !ended || !own || self.vars.is_captured(w) {
+        let mut binds = 0;
+        let mut own = true;
+        value.walk(&mut |n| {
+            if let Value::Set(v, given) = n
+                && *v == w
+            {
+                binds += 1;
+                own = own
+                    && (assigned_fn_ref(n, w).is_some()
+                        || crate::scopes::answers_own_closure(given, &self.vars, &self.data));
+            }
+        });
+        if binds != 1
+            || !own
+            || self.vars.is_captured(w)
+            || !self.binding_ended_in(&self.vars, self.context, w)
+        {
             return;
         }
-        let spelling = format!("arm closure of {}:{w}", self.vars.name(w));
+        // The statement's place, as in `name_arm_closures`.
+        let at = self.lexer.pos();
+        let spelling = format!("arm closure of {}:{}:{nr}", at.line, at.pos);
+        *nr += 1;
         let tp = self.vars.tp(w).clone();
         let name = self.vars.add_variable(
             crate::variables::VarName::written(&spelling),

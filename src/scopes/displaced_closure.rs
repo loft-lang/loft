@@ -114,9 +114,10 @@ pub(crate) fn answers_own_closure(call: &Value, vars: &Function, data: &Data) ->
     matches!(def.def_type, DefType::Function)
         && !def.is_operator()
         && matches!(def.returned().base(), Type::Function(..))
-        && !args.iter().enumerate().any(|(i, a)| {
-            !takes_closure(data, *f, i) && value_may_carry_fnref(a, vars, data)
-        })
+        && !args
+            .iter()
+            .enumerate()
+            .any(|(i, a)| !takes_closure(data, *f, i) && value_may_carry_fnref(a, vars, data))
 }
 
 /// `@FR-L-CapOwn` — is parameter `i` of `f` a function value the callee owns (a moved variant's,
@@ -146,9 +147,7 @@ impl Borrowers {
     fn of(data: &Data, vars: &Function, code: &Value) -> Borrowers {
         let confined = super::closure_keep::pass_confined_records(data, vars, code);
         let records: HashSet<u16> = (0..vars.count())
-            .filter(|&v| {
-                matches!(vars.tp(v).base(), Type::Reference(r, _) if confined.contains(r))
-            })
+            .filter(|&v| matches!(vars.tp(v).base(), Type::Reference(r, _) if confined.contains(r)))
             .collect();
         let mut called: HashSet<u16> = (0..vars.count())
             .filter(|&v| !vars.is_argument(v) && matches!(vars.tp(v).base(), Type::Function(..)))
