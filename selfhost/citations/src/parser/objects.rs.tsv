@@ -1,5 +1,6 @@
 uncarried	0
 port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/el_advice.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_assign_link.loft
 port	selfhost/src/el_ex_base.loft

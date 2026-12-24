@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @F16 — Functions: the advice about a signature's shape, and about a literal's omitted fields
 //
-// The advice about the shape of a routine's signature and of a struct literal
-// (`src/parser/advice.rs`, `src/parser/objects.rs`): nothing here stops a program or changes it.
+// The advice about the shape of a routine's signature and of a struct literal: nothing here stops a program or changes it.
 
 use ir;
 use syntax;

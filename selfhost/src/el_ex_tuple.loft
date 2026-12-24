@@ -356,7 +356,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
   ex(ir::NdTuple { items: items }, ir::TyTuple { elems: tps })
 }
 
-// port: vectors.rs tuple_member_captures (`@FR-L-CapTuple`) — the outer locals a member's
+// port: tuple_member_captures (`@FR-L-CapTuple`) — the outer locals a member's
 // closure shares with the frame; scalars are copied at the build and do not count.
 fn captures_of_record(vars: el_vars::Vars, w: integer, out: &vector<integer>) {
   for cw in vars.cap_of_w {
@@ -441,7 +441,7 @@ fn scalar_capture(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: vectors.rs refuse_shared_capture_in_tuple (`@FR-L-CapTuple`)
+// port: refuse_shared_capture_in_tuple (`@FR-L-CapTuple`)
 fn refuse_shared_capture_in_tuple(e: el::El, vars: el_vars::Vars, items: vector<ir::Node>) {
   seen: vector<integer> = [];
   for m in items {
@@ -461,7 +461,7 @@ fn refuse_shared_capture_in_tuple(e: el::El, vars: el_vars::Vars, items: vector<
   }
 }
 
-// port: vectors.rs tuple_member_fn_local — `@FR-L-CapKeep`, `@FR-T-Cons`: a fn member that brings
+// port: tuple_member_fn_local — `@FR-L-CapKeep`, `@FR-T-Cons`: a fn member that brings
 // a closure record no local names (a call's closure) is bound to a fn local first,
 // `___tuple_fn_N`, which owns the record as `g = mkf()` does; the member names that local.  Null
 // for any other member (a lambda, a local; a struct field's closure is refused at the read,
@@ -483,7 +483,7 @@ fn tuple_member_fn_local(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   ex(el_ir::v_block([el_ir::v_set(w, src), ir::NdVar { n: w }], member, "tuple_member_copy"), member)
 }
 
-// port: vectors.rs tuple_member_owned_copy (Type::Text leg)
+// port: tuple_member_owned_copy (Type::Text leg)
 // A text member that borrows a place, or a `??` answered through its statement temporary
 // (freed when the statement ends — loft#1740), or a branch, is written into a work text the
 // member then borrows.
@@ -924,10 +924,10 @@ pub fn arm_boxed_tuple(e: el::El, vars: el_vars::Vars, tail: ir::Node, t: ir::Ty
   null
 }
 
-// port: expressions.rs member_widened_by
+// port: member_widened_by
 // `@FR-C-Var` — the type a tuple member of type `mt` takes once a value of type `vt` is written
-// into it: the enum, where the member is typed by the VARIANT its literal built and the value is
-// another variant or the enum itself.  `null` where the member's type stands.  The member keeps
+// into it (loft#2975): the enum, where the member is typed by the VARIANT its literal built and
+// the value is another variant or the enum itself.  `null` where the member's type stands.  The member keeps
 // its own deps: `mt` is the type the local holds, never the type of a read.
 pub fn member_widened_by(e: el::El, mt: ir::TypeT, vt: ir::TypeT) -> ir::TypeT? {
   pe = el_types::variant_parent(e, mt);
@@ -947,7 +947,7 @@ pub fn member_widened_by(e: el::El, mt: ir::TypeT, vt: ir::TypeT) -> ir::TypeT? 
   if mt is TyOptional { ir::TyOptional { inner: wide } } else { wide }
 }
 
-// port: expressions.rs widen_written_member
+// port: widen_written_member
 // Give member `idx` of the tuple local `v` the type `member_widened_by` answers for a value of
 // type `vt` written there; no change where it answers none.
 pub fn widen_written_member(e: el::El, vars: el_vars::Vars, v: integer, idx: integer, vt: ir::TypeT) {
@@ -1235,7 +1235,7 @@ pub fn tuple_whole_bind_copy(e: el::El, vars: el_vars::Vars, src: integer, elems
   ex(ir::NdTuple { items: items }, ir::TyTuple { elems: tps })
 }
 
-// port: expressions.rs snapshot_tuple_self_read (`@FR-O-Detach`)
+// port: snapshot_tuple_self_read (`@FR-O-Detach`)
 // A tuple rebound from its own members reads them before the first of their stores is cleared,
 // or a loop empties or crosses them (loft#2261).
 pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, v_tp: ir::TypeT, code: ir::Node) -> ir::Node? {
@@ -2268,7 +2268,7 @@ fn rewrite_tuple_returns_with_w(e: el::El, vars: el_vars::Vars, n: ir::Node, w: 
   }
 }
 
-// port: control.rs promote_monomorph_tuple_return
+// port: promote_monomorph_tuple_return
 pub fn promote_monomorph_tuple_return(e: el::El, d: integer) {
   synth = match el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) {
     TyReference { n: sn } => if starts_with(el::def(e, sn).name, "__tuple<") { sn } else { -1 },
@@ -2344,7 +2344,7 @@ fn copy_source_in(e: el::El, ops: vector<ir::Node>) -> ir::Node? {
   null
 }
 
-// port: vectors.rs tuple_member_copy_source
+// port: tuple_member_copy_source
 // The heap local a member-copy block was built from: a tuple RETURN copies the member into its
 // record anyway, so the return path unwraps back to this source and the record's copy is the
 // only one (loft#1109).
@@ -2359,8 +2359,8 @@ pub fn tuple_member_copy_source(e: el::El, val: ir::Node) -> ir::Node? {
   }
 }
 
-// port: vectors.rs tuple_member_write_copy
-// `@FR-T-Record`, `@FR-B-Copy` — a heap value WRITTEN into a tuple member is copied in where it may
+// port: tuple_member_write_copy
+// `@FR-T-Record`, `@FR-B-Copy` — a heap value WRITTEN into a tuple member (loft#2975) is copied in where it may
 // be a store something else owns (`may_answer_a_borrow`), a tuple literal member by member.  The
 // value's own evaluation already copied a local's (`tuple_member_owned_copy`).  `null` after a
 // refusal.
@@ -2389,7 +2389,7 @@ pub fn member_write_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir::
   if mc == null { null } else { mc!.code }
 }
 
-// port: vectors.rs may_answer_a_borrow
+// port: may_answer_a_borrow
 // May `v` answer a store something else owns — a parameter, a projection, a call that may hand
 // back what it was given, or a branch or block ending in one?
 fn may_answer_a_borrow(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {

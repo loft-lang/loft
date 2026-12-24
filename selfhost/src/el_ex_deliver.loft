@@ -4473,7 +4473,7 @@ fn returns_of(n: ir::Node, out: vector<ir::Node>) {
   }
 }
 
-// port: control.rs exit_arms
+// port: exit_arms
 // May the value `x` an exit answers be built into the buffer `rb`: a fresh literal (its work ref in
 // `out`), a by-value parameter of the buffer's type (`@FR-R-Rebind`), a chain over the buffer, or a
 // branch or block whose every arm is one of these?
