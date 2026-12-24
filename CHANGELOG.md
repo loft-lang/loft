@@ -517,6 +517,9 @@ before `??`, it kept the item in memory until the program ended.
 **A saved store converts when a type that holds itself changes.**  A list (`next: N?`) or a tree
 whose struct or enum gained, lost or widened a field was refused as a changed kind.  It now
 converts, also when the change makes a type start or stop holding itself.
+**A saved store loads however deep its values nest.**  A list (`next: N?`) of more than about
+4000 nodes, or as deep a nest of vectors, was saved and then refused when loaded.  Any length
+now loads, and converts when its type has changed.
 **Stopping a generator early no longer crashes a compiled program.**  This happened when an item
 was read with `?? break` inside an `if` and the loop over the generator stopped at a later
 `yield`.

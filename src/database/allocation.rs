@@ -6138,33 +6138,44 @@ impl Stores {
     /// `budget` stops the walk on a pathological graph, the same way
     /// [`intra_record_slack`](Self::intra_record_slack) bounds its own: running out
     /// lays out fewer trees, which costs pages on a query and never correctness.
+    ///
+    /// The roots come in the order the value names them.
     fn tree_roots(&self, rec: &DbRef, tp: u16, budget: &mut u32, out: &mut Vec<DbRef>) {
-        if *budget == 0 || tp as usize >= self.types.len() {
-            return;
-        }
-        *budget -= 1;
-        match &self.types[tp as usize].parts {
-            Parts::Trie(_, _) | Parts::Radix(_, _) => out.push(*rec),
-            Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
-                for i in 0..fields.len() {
-                    let f = self.field_at(tp, i);
-                    // A field that owns no heap record cannot hold a collection, so
-                    // the descent stops at the scalars rather than at every field.
-                    if self.type_owns_heap(f.content) {
-                        let at = DbRef {
-                            store_nr: rec.store_nr,
-                            rec: rec.rec,
-                            pos: rec.pos + u32::from(f.position),
-                        };
-                        self.tree_roots(&at, f.content, budget, out);
+        let mut work = vec![(*rec, tp)];
+        while *budget > 0
+            && let Some((rec, tp)) = work.pop()
+        {
+            if tp as usize >= self.types.len() {
+                continue;
+            }
+            *budget -= 1;
+            // Pushed first to last and turned round: the last one pushed is walked first.
+            let below = work.len();
+            match &self.types[tp as usize].parts {
+                Parts::Trie(_, _) | Parts::Radix(_, _) => out.push(rec),
+                Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
+                    for i in 0..fields.len() {
+                        let f = self.field_at(tp, i);
+                        // A field that owns no heap record cannot hold a collection, so
+                        // the descent stops at the scalars rather than at every field.
+                        if self.type_owns_heap(f.content) {
+                            let at = DbRef {
+                                store_nr: rec.store_nr,
+                                rec: rec.rec,
+                                pos: rec.pos + u32::from(f.position),
+                            };
+                            work.push((at, f.content));
+                        }
                     }
                 }
+                _ => work.extend(
+                    self.for_each_owned_child(&rec, tp)
+                        .children
+                        .iter()
+                        .map(|c| (c.child, c.child_tp)),
+                ),
             }
-            _ => {
-                for c in self.for_each_owned_child(rec, tp).children {
-                    self.tree_roots(&c.child, c.child_tp, budget, out);
-                }
-            }
+            work[below..].reverse();
         }
     }
 
@@ -6180,82 +6191,78 @@ impl Stores {
     /// A LOWER bound by construction, like the interior estimate it joins:
     /// `budget` stops the walk on a pathological graph and the shortfall only
     /// ever makes the gate more reluctant, never less.
+    ///
+    /// The values still to look at are a list and not this function's stack, so a chain of
+    /// records of any length is measured (`@FR-S-Sound`: a load follows what it verified).
     fn intra_record_slack(&self, rec: &DbRef, tp: u16, budget: &mut u32) -> u32 {
-        if *budget == 0 || tp as usize >= self.types.len() {
-            return 0;
-        }
-        *budget -= 1;
-        match &self.types[tp as usize].parts {
-            Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
-                let mut total = 0u32;
-                for i in 0..fields.len() {
-                    let f = self.field_at(tp, i);
-                    if self.type_owns_heap(f.content) {
-                        let at = DbRef {
-                            store_nr: rec.store_nr,
-                            rec: rec.rec,
-                            pos: rec.pos + u32::from(f.position),
-                        };
-                        total =
-                            total.saturating_add(self.intra_record_slack(&at, f.content, budget));
-                    }
-                }
-                total
+        let mut total = 0u32;
+        let mut work = vec![(*rec, tp)];
+        while *budget > 0
+            && let Some((rec, tp)) = work.pop()
+        {
+            if tp as usize >= self.types.len() {
+                continue;
             }
-            Parts::Vector(v) | Parts::Sorted(v, _) => {
-                let v = *v;
-                let cur = self.store(rec).get_u32_raw(rec.rec, rec.pos);
-                if cur == 0 {
-                    return 0;
-                }
-                let length = vector::length_vector(rec, &self.allocations);
-                let esize = u32::from(self.size(v));
-                // What `copy_claims_seq_vector` would claim for the same content.
-                let need = 1 + esize.saturating_mul(length).div_ceil(8);
-                let have = self.store(rec).record_words(cur);
-                let mut total = have.saturating_sub(need);
-                if self.type_owns_heap(v) {
-                    for i in 0..length {
-                        let at = DbRef {
-                            store_nr: rec.store_nr,
-                            rec: cur,
-                            pos: 8 + esize * i,
-                        };
-                        total = total.saturating_add(self.intra_record_slack(&at, v, budget));
-                        if *budget == 0 {
-                            break;
+            *budget -= 1;
+            match &self.types[tp as usize].parts {
+                Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
+                    for i in 0..fields.len() {
+                        let f = self.field_at(tp, i);
+                        if self.type_owns_heap(f.content) {
+                            let at = DbRef {
+                                store_nr: rec.store_nr,
+                                rec: rec.rec,
+                                pos: rec.pos + u32::from(f.position),
+                            };
+                            work.push((at, f.content));
                         }
                     }
                 }
-                total
-            }
-            // Keyed / per-element containers: the keystone already knows how to
-            // enumerate one child per ENTRY, which is the granularity wanted.
-            Parts::Array(_)
-            | Parts::Ordered(_, _)
-            | Parts::Hash(_, _)
-            | Parts::Index(_, _)
-            | Parts::ChildRec(_) => {
-                let walk = self.for_each_owned_child(rec, tp);
-                // `(Col-Inline)` — the table's own excess: an inline table carries its entries,
-                // so the buckets it outgrew its live count by are words a rebuild returns.
-                let mut total = if matches!(self.types[tp as usize].parts, Parts::Hash(..)) {
-                    let claim = self.store(rec).collection_rec(rec.rec, rec.pos);
-                    crate::hash::inline_slack(self.store(rec), claim)
-                } else {
-                    0
-                };
-                for c in walk.children {
-                    total =
-                        total.saturating_add(self.intra_record_slack(&c.child, c.child_tp, budget));
-                    if *budget == 0 {
-                        break;
+                Parts::Vector(v) | Parts::Sorted(v, _) => {
+                    let v = *v;
+                    let cur = self.store(&rec).get_u32_raw(rec.rec, rec.pos);
+                    if cur == 0 {
+                        continue;
+                    }
+                    let length = vector::length_vector(&rec, &self.allocations);
+                    let esize = u32::from(self.size(v));
+                    // What `copy_claims_seq_vector` would claim for the same content.
+                    let need = 1 + esize.saturating_mul(length).div_ceil(8);
+                    let have = self.store(&rec).record_words(cur);
+                    total = total.saturating_add(have.saturating_sub(need));
+                    if self.type_owns_heap(v) {
+                        for i in 0..length.min(*budget) {
+                            let at = DbRef {
+                                store_nr: rec.store_nr,
+                                rec: cur,
+                                pos: 8 + esize * i,
+                            };
+                            work.push((at, v));
+                        }
                     }
                 }
-                total
+                // Keyed / per-element containers: the keystone already knows how to
+                // enumerate one child per ENTRY, which is the granularity wanted.
+                Parts::Array(_)
+                | Parts::Ordered(_, _)
+                | Parts::Hash(_, _)
+                | Parts::Index(_, _)
+                | Parts::ChildRec(_) => {
+                    let walk = self.for_each_owned_child(&rec, tp);
+                    // `(Col-Inline)` — the table's own excess: an inline table carries its
+                    // entries, so the buckets it outgrew its live count by are words a rebuild
+                    // returns.
+                    if matches!(self.types[tp as usize].parts, Parts::Hash(..)) {
+                        let claim = self.store(&rec).collection_rec(rec.rec, rec.pos);
+                        let slack = crate::hash::inline_slack(self.store(&rec), claim);
+                        total = total.saturating_add(slack);
+                    }
+                    work.extend(walk.children.iter().map(|c| (c.child, c.child_tp)));
+                }
+                _ => {}
             }
-            _ => 0,
         }
+        total
     }
 
     pub(super) fn type_is_compactable(&self, tp: u16, seen: &mut Vec<u16>) -> bool {

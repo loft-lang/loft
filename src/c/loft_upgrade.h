@@ -1630,6 +1630,10 @@ typedef struct { loft_ref rec; uint16_t tp, f; } loft_ucont;
 
 typedef struct { uint32_t old; loft_ref nw; } loft_urec;
 typedef struct { loft_ref holder; uint32_t sn, rec, pos; } loft_ufix;
+/* A conversion put off: `loft_uc_convert`'s arguments, and whether it fills a routine's `old`. */
+typedef struct { uint32_t pair; loft_ref from, to; loft_ucont into; int projecting; } loft_ulater;
+/* How many nested values the conversion follows on its own stack. */
+#define LOFT_UC_MAX_DEPTH 1000
 
 typedef struct {
     const loft_upmap *m;
@@ -1645,6 +1649,11 @@ typedef struct {
     loft_ufix *fix;
     size_t nfix, fcap;
     int projecting;
+    /* How many values deep the conversion is, and the collections and children put off because
+     * they lie `LOFT_UC_MAX_DEPTH` down (`loft_uc_later`). */
+    uint32_t depth;
+    loft_ulater *later;
+    size_t nlater, lcap;
     const char *from; /* the release the store records */
     loft_ub err;
 } loft_urun;
@@ -1878,7 +1887,7 @@ static int loft_uc_elements(loft_cx *cx, loft_urun *r, uint32_t elem, loft_ref f
         if (rec.rec == 0) { loft_uc_fail(cx, r, "a collection of the new store could not take an element"); ok = 0; break; }
         if (esize) memset(loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos), 0, esize);
         if (src.pos == 8 && !r->projecting) loft_uc_rec_put(cx, r, src.rec, rec);
-        size_t owed_from = cx->uo_n, fix_from = r->nfix;
+        size_t owed_from = cx->uo_n, fix_from = r->nfix, later_from = r->nlater;
         loft_ucont at = { rec, elem_tp, 0xFFFF };
         if (!loft_uc_convert(cx, r, elem, src, rec, at)) { ok = 0; break; }
         /* The key, copied before filing: an inline table moves the staged entry into itself. */
@@ -1907,6 +1916,10 @@ static int loft_uc_elements(loft_cx *cx, loft_urun *r, uint32_t elem, loft_ref f
                 loft_uc_moved(cx, &cx->uo[k].old, rec, filed);
             }
             for (size_t k = fix_from; k < r->nfix; k++) loft_uc_moved(cx, &r->fix[k].holder, rec, filed);
+            for (size_t k = later_from; k < r->nlater; k++) {
+                loft_uc_moved(cx, &r->later[k].to, rec, filed);
+                loft_uc_moved(cx, &r->later[k].into.rec, rec, filed);
+            }
             loft_urec *m = src.pos == 8 ? loft_uc_rec_get(cx, r, src.rec) : 0;
             if (m) loft_uc_moved(cx, &m->nw, rec, filed);
         }
@@ -1983,8 +1996,68 @@ static int loft_uc_owe_routine(loft_cx *cx, loft_urun *r, uint32_t proj, loft_re
     return 1;
 }
 
-/* `convert`: the value at `from` (old layout) through pair `pair` into `to` (new layout). */
+static int loft_uc_convert_at(loft_cx *cx, loft_urun *r, uint32_t pair, loft_ref from, loft_ref to, loft_ucont into);
+
+/* `convert`: the value at `from` (old layout) through pair `pair` into `to` (new layout), or put
+ * off (`r->later`) where it lies deep and is a collection or a child: no key is either, so the
+ * record that holds it is filed the same without it. */
 static int loft_uc_convert(loft_cx *cx, loft_urun *r, uint32_t pair, loft_ref from, loft_ref to, loft_ucont into) {
+    uint8_t how = r->m->p[pair].how;
+    if (r->depth >= LOFT_UC_MAX_DEPTH && (how == LOFT_HOW_ELEMENTS || how == LOFT_HOW_CHILD)) {
+        if (r->nlater == r->lcap) {
+            r->lcap = r->lcap ? r->lcap * 2 : 16;
+            r->later = (loft_ulater *) realloc(r->later, r->lcap * sizeof *r->later);
+            if (!r->later) { fputs("loft: out of memory\n", stderr); abort(); }
+        }
+        loft_ulater l = { pair, from, to, into, r->projecting };
+        r->later[r->nlater++] = l;
+        return 1;
+    }
+    r->depth++;
+    int ok = loft_uc_convert_at(cx, r, pair, from, to, into);
+    r->depth--;
+    return ok;
+}
+
+/* `convert_later`: everything put off, and what that puts off in turn.  What a value put off
+ * owes goes BEFORE what is owed already, from `owed_from` on: a record's routine runs after
+ * everything below it is filled (`@FR-L-Upgrade-Old`).  So the blocks are turned round. */
+static int loft_uc_later(loft_cx *cx, loft_urun *r, size_t owed_from) {
+    if (r->nlater == 0) return 1;
+    size_t nends = 0, cap = 0, *ends = 0;
+    int ok = 1;
+    for (;;) {
+        if (nends == cap) {
+            cap = cap ? cap * 2 : 16;
+            ends = (size_t *) realloc(ends, cap * sizeof *ends);
+            if (!ends) { fputs("loft: out of memory\n", stderr); abort(); }
+        }
+        ends[nends++] = cx->uo_n;
+        if (!ok || r->nlater == 0) break;
+        loft_ulater l = r->later[--r->nlater];
+        r->projecting = l.projecting;
+        ok = loft_uc_convert(cx, r, l.pair, l.from, l.to, l.into);
+    }
+    r->projecting = 0;
+    size_t n = cx->uo_n - owed_from;
+    if (ok && n) {
+        loft_uowe *turned = (loft_uowe *) malloc(n * sizeof *turned);
+        if (!turned) { fputs("loft: out of memory\n", stderr); abort(); }
+        size_t at = 0;
+        for (size_t b = nends; b-- > 0;) {
+            size_t start = b ? ends[b - 1] : owed_from;
+            memcpy(turned + at, cx->uo + start, (ends[b] - start) * sizeof *turned);
+            at += ends[b] - start;
+        }
+        memcpy(cx->uo + owed_from, turned, n * sizeof *turned);
+        free(turned);
+    }
+    free(ends);
+    return ok;
+}
+
+/* `convert_at`: `loft_uc_convert` of a value that is converted now. */
+static int loft_uc_convert_at(loft_cx *cx, loft_urun *r, uint32_t pair, loft_ref from, loft_ref to, loft_ucont into) {
     const loft_upair *p = &r->m->p[pair];
     const loft_ln *on = &r->od->n[p->old], *nn = &r->nd->n[p->nw];
     uint16_t new_tp = loft_uc_prog(cx, r, p->nw);
@@ -2172,7 +2245,8 @@ static uint16_t loft_up_convert(loft_cx *cx, loft_urun *run, const loft_upmap *m
     run->from = from;
     loft_ref src = { old_nr, LOFT_ST_PRIMARY, 8, 0 }, to = { dst_nr, LOFT_ST_PRIMARY, 8, 0 };
     loft_ucont at = { to, tp, 0xFFFF };
-    int ok = loft_uc_convert(cx, run, 0, src, to, at);
+    size_t owed_from = cx->uo_n;
+    int ok = loft_uc_convert(cx, run, 0, src, to, at) && loft_uc_later(cx, run, owed_from);
     if (!ok) loft_ub_puts(cx, why, run->err.n ? loft_ub_str(cx, &run->err) : "the conversion did not finish");
     /* Each converted reference must name a record the new store holds. */
     for (size_t i = 0; ok && i < run->nfix; i++) {
@@ -2218,6 +2292,7 @@ static void loft_up_repoint(loft_cx *cx, loft_urun *run, uint16_t built, uint16_
 static void loft_up_run_free(loft_cx *cx, loft_urun *run) {
     free(run->recs);
     free(run->fix);
+    free(run->later);
     loft_ub_free(cx, &run->err);
     memset(run, 0, sizeof *run);
 }
