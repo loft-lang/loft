@@ -252,6 +252,17 @@ each is a shipped defect today (corruption, use after free, leak) and sound afte
 wrong:* those cells, or any 2273 value moving (S3 kept them shared).  `(L-CapKeep)`'s
 share-count paragraph restated as V2.
 
+*S8, what is known before it is built.*  Its failing programs are `probes/p5/copy-*.loft`, each
+with the answer it is to print: a call's answer that is the argument on one arm, a lambda that
+answers a closure it captured, `link = param`, a local displaced while its pass still calls a
+lambda over it.  D-cor-6's two shapes are in `formal/coroutines.md`.  The copy is one compiled
+function per closure record, the mirror of the record's `OpDropAll`: a new record, the bytes
+copied, then a copy of the store behind each slot the drop cascade frees, the other slots shared.
+It is derived AFTER `capture_adoption` has settled which captures a record owns, since that pass
+edits and retires cascades.  A value whose lambda the text does not name reaches it through an
+operator that dispatches by the lambda's number, as `OpDropFnRef` does.  `_OpCopyAll` is another
+thing: it runs `operator copy` hooks on members a copy already made.
+
 **S9 — the meaning change: a write after the keep is not seen (S).**  An escape whose source is
 used after it COPIES at the escape (V3); the rest of `capture_takeover.rs` goes with its call at
 `scopes.rs:926` and `LOFT_NO_CAPTURE_TAKEOVER`.  It takes over loft#2747's remainder (closed
