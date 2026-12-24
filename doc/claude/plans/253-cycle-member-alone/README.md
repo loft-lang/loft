@@ -131,22 +131,20 @@ the box's load or the deeper cut of B9 is not measured.
 
 | unit against its cut | files |
 |---|---|
-| byte-identical | 64 |
+| byte-identical | 66 |
 | a type's number in a `@type` comment only (B4) | 5: `el_buffers`, `el_ex_instance`, `el_ex_match`, `el_headers`, `el_ex_proof` |
-| one function's body differs | 10, below |
+| one function's body differs | 8, below |
 
-The 10, with the lines that differ once the name hash is normalised.  Parameter counts and
+The 8, with the lines that differ once the name hash is normalised.  Parameter counts and
 linkage are equal in every one.  `LOFT_REWRITE_CENSUS_FN` and `LOFT_DECLINE_CENSUS_FN` in
-both builds name the rule that fired in one and not the other; none of the 10 is diagnosed
+both builds name the rule that fired in one and not the other; none of the 8 is diagnosed
 past what its row says.
 
 | file | lines | function | what differs |
 |---|---|---|---|
-| `el_walk_replace` | 11 | `place_of`, `resolve_open` | alone fills an appended `PlaceStep` from its default record; `R-CompleteWrite` covers one literal group fewer alone |
-| `el_ex_store` | 12 | `store_else` | the cut hands `__ref` on to `last` and nulls it; alone frees `last` unless it is the ref.  `last`'s deps read the same in both (`type_timeline`) |
 | `el_ex_if` | 116 | `if_expr_inner` | a pooled work-buffer parameter is named after another local (`deps` in the cut, `ds` alone): B1b's kind |
 | `el_ex_into` | 136 | `staged_self_update` | one `__ref` more in the cut; `R-Reuse` 8 against 6 |
-| `el_ex_loop` | 159 | `format_for`, `comprehension_into` | who owns `value` and `fss`: a move in one, a free in the other |
+| `el_ex_loop` | 145 | `format_for`, `comprehension_into` | who owns `value` and `fss`: a move in one, a free in the other |
 | `el_ex_pattern` | 323 | `struct_alternative` | the place `rtag` is released |
 | `el_ex_base` | 3343 | `mid_deliver` | `R-Rebind` fires twice in the cut, never alone: a form B10's fact does not reach |
 | `el_ex_tuple` | 4393 | `rewrite_tail_tuple_with_w` | `__retbuf` is parameter 5 alone, later in the cut; `H-SwapRebind` 2 against 1 |
@@ -217,6 +215,12 @@ What the 57 units and the 2 refusals hold, by blocker:
   (`rebind_place::rebind_safe_fact`): per parameter, how deep in a chain of callees
   `callee_safe` still answers yes, which `placed_safe` reads back (`el_ex_binary`).  This is
   P3c's class; the rows of the table above are its next sites.
+- **B11 — two more answers a callee's body gave.**  `ret_adopt::buffer_complete` (does the
+  callee write every field of the buffer it is handed?) is the header fact `buffer_complete`,
+  so an element handed to a placed callee as its buffer loses its prefill alone as in the
+  whole build (`el_walk_replace`).  And `literal_moves_in` counted a bind from a call as an
+  owning one only where the callee's code was read: a callee bodied elsewhere counts too, so
+  the literal's buffer hands its store on and no witness is paired (`el_ex_store`).
 - **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
   `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
   `call_args_at` takes 18 parameters against 19.  `call_args_at`'s half is traced

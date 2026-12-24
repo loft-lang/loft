@@ -63,6 +63,10 @@ pub(crate) const FACT_REMOVES: &str = "removes";
 /// The `&` parameters a body reassigns whole, its own statements only
 /// (`view_walk::reassigned_ref_params`).
 pub(crate) const FACT_REASSIGNS_REF: &str = "reassigns_ref";
+/// The function writes every field of the return buffer it is handed before it answers it
+/// (`ret_adopt::buffer_complete`, `@FR-R-CompleteWrite`), so a caller's element handed as
+/// that buffer needs no prefill.  Absent: it may leave a field.
+pub(crate) const FACT_BUFFER_COMPLETE: &str = "buffer_complete";
 /// Where a call may fill the caller's own record through the hidden return buffer
 /// (`rebind_place::rebind_safe_fact`, `@FR-R-Rebind`): `<k>:<n>` per parameter `k` (`-`: none),
 /// safe asked up to `n` callees deep.  Absent: the callee is not read, as one with no body.
@@ -269,6 +273,14 @@ pub(crate) const FACTS: &[Fact] = &[
                 .map(|r| format!("#{r}"))
                 .collect();
             (!rs.is_empty()).then(|| rs.join(" "))
+        }),
+    },
+    Fact {
+        name: FACT_BUFFER_COMPLETE,
+        compute: Compute::One(|cx, d| {
+            (cx.data.def(d).hidden_return_buffer_attr().is_some()
+                && crate::opt::ret_adopt::buffer_complete(cx.data, cx.stores, d))
+            .then(|| "1".to_string())
         }),
     },
     Fact {
