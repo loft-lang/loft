@@ -32,11 +32,12 @@ A goal is met when its check reads as stated, never when it is declared.
 | G5 | **Every check that guards the tree still runs.** | The ledger of P3 has a row for each of the 480 `tests/*.rs` files and for each script of [rust-tied-scripts.tsv](rust-tied-scripts.tsv), and none reads `undecided`. |
 | G6 | **The Rust project stands on its own.** | The new repository is this one whole at the cut tag (R4): `cargo build --release` and its test suite are green there, and every path the cut deletes here exists there. |
 | G7 | **The performance reference is C, built by the loft lane's compiler.** | Each `bench/*/bench.c` prints the hash its `bench.rs` printed; `bench/stats.py` has a `cref` lane built with the compiler and flags of the `cship` lane, and no `rust` lane (R5). |
+| G9 | **No Rust in the libraries.** | In each of the eight `loft-libs-*` repositories `git ls-files '*.rs' 'Cargo.toml'` prints nothing (R10). |
 | G8 | **No port comment names a Rust file.** | [@PLN246](../246-port-rule-citations/README.md)'s `selfhost/citations/rs_names.pin` reads 0 and its `owed.pin` reads 0 or each remaining line names its issue. |
 
 ## Effort + design
 
-- **Effort:** VH.  P1, P3 and P5 carry it; the cut itself (P7) is S.
+- **Effort:** VH.  P1, P3 and P5L carry it; the cut itself (P7) is S.
 - **Design:** ~ — the goals, the order and the checks are fixed; P3's ledger and P4's parts are
   cut once they are counted.
 
@@ -96,7 +97,8 @@ ledger says so, not at a date".  For the goal above it lacks:
 | **P2 — one executable** | [cli-driver.md](../91-self-host/cli-driver.md) steps 1–14, each subcommand diffed against the Rust tool on the same input; the seed's `loft` is `selfhost/front/loft.loft`. | Per subcommand, the output and the exit code equal the Rust tool's over its test inputs; `lil_loft.py` and `lil_front_driver.py` are deleted and the loft-in-loft gate still reads 0. | Open |
 | **P3 — the Rust tests and the scripts tied to Rust** | **The equivalence pass (R9).**  A ledger, one row per `tests/*.rs` file and per test in it, naming its `.loft` equivalent: a suite cell or a `.loft` test that fails on the defect the Rust test catches.  Where there is none, one is created — as a suite cell under its `@FR-` rule, passing `lil_check.py` — and only then is the row closed.  A test of a Rust type or function has no equivalent to make: its row reads `leaves`, with the formal rule it stood for or `none`.  A test that reads the compiler's output (emitted C, a census, a dump) has its equivalent in the same output of the loft toolchain over the same program.  The scripts that call `cargo` or `rustc` or read `.rs` files (113 of @PLN179's 284, 76 of them a gate, a CI caller or a hook: [rust-tied-scripts.tsv](rust-tied-scripts.tsv)) get the same ledger — **retarget** (reads the port, calls the loft binary), or **leaves** (its subject is Rust alone: clippy, the crate layers) — and the retargeted ones are @PLN179's first tranche (R6). | An equivalent is accepted when it goes red where the Rust test does: under the `LOFT_NO_*` switch or the planted defect that turns the Rust test red (`make falsify`).  A pair that is not shown red together stays `unverified`; the counts of `unverified` and `undecided` rows are pinned and only fall. | Open |
 | **P4 — the host tools** | The language server and debug adapter as loft programs over `lil_intel` and the `--rpc` engine; `gendoc` in loft; the playground from the loft interpreter's C through clang's wasm target, as `--html` pages are built; `loft-keygen` and the registry's signature check; Android through the NDK's clang (@PLN203 C6).  `loft-ffi`, `plugin-api` and the cdylib loader are not ported: they leave. | Each tool diffed against the Rust tool's output on recorded sessions; the playground runs `tests/docs/*.loft` with the answers the page shows today. | Open |
-| **P5 — the reference in C** | `bench.c` beside each `bench.rs` — the 23 here, then the 39 in the eight `loft-libs-*` repositories (22,420 lines against 5,436 here, `std` only), in the order the portal weighs them (R7): the same op, the same row format, the same hash, written as a C programmer would write it (an open-addressing table where `HashMap` stood, `pthread` where `std::thread` did) and built with the compiler and flags of the loft lane (R5).  `run_bench.sh`, `stats.py` and the portal read the `cref` lane.  While both twins exist every routine's ratio is recorded against both, and @C136's bar is restated from that table in one commit with the baselines. | `stats.py` fails a row whose hash differs from the Rust twin's while both exist; the table of both ratios per routine names every routine that changes side of the bar. | Open |
+| **P5 — the reference in C** | `bench.c` beside each of the 23 `bench.rs` here: the same op, the same row format, the same hash, written as a C programmer would write it (an open-addressing table where `HashMap` stood, `pthread` where `std::thread` did) and built with the compiler and flags of the loft lane (R5).  `run_bench.sh`, `stats.py` and the portal read the `cref` lane.  While both twins exist every routine's ratio is recorded against both, and @C136's bar is restated from that table in one commit with the baselines. | `stats.py` fails a row whose hash differs from the Rust twin's while both exist; the table of both ratios per routine names every routine that changes side of the bar. | Open |
+| **P5L — the library sweep** | A sweep of its own over the eight `loft-libs-*` repositories, after P5 has set the form of a C twin (R10): the 39 library `bench.rs` (22,420 lines, `std` only) each become a `bench.c`, in the order the portal weighs them, and the Rust twin is deleted in the same change; `loft-libs-net/plugin_runtime`'s two crates are removed, their failure cases (`security_gate.rs`, `limits.rs`) first written into its DESIGN.md as the cases a loader must refuse. | Per package: the `bench.c` prints the hash its `bench.rs` printed, checked before the Rust twin is deleted; G9's command per repository. | Open |
 | **P6 — the build without cargo** | The PR gate, the nightlies and the release build from the seed; `library-ci-reusable.yml`, which every library repository calls at `@main`, and `loft-libs-graphics`'s `browser.yml` and `sanitize.yml`, which build loft with cargo themselves, switched before the cut (R7); `make` targets and scripts call the loft binary; the 388 `#rust` bodies and their parser line go. | One full release cycle in which no job installed a Rust toolchain. | Open |
 | **P7 — the cut** | The Rust project is this repository mirrored whole at the cut tag, history included, nothing filtered (R4).  Then one commit here deletes the Rust paths (`src/**/*.rs`, `tests/**/*.rs`, the crates, `fuzz`, the Cargo files) and moves `src/c/` to a path that no longer says `src`. | G1 and G6 together: every path the deleting commit removes exists in the mirror at the tag, and both builds are green at their tags. | Open |
 
@@ -106,9 +108,11 @@ ledger says so, not at a date".  For the goal above it lacks:
 2. **P1 is the gate for everything**: until the fixpoint is green the Rust is the only way to
    build loft, and no Rust file is removed.  P5 and P3's ledger do not wait for it.
 3. **P2 and P4 after P1**, a tool at a time; **P3's conversion** alongside.
-4. **@PLN246 P4** (the `.rs` names in port comments) before P7: after the cut they point
+4. **P5L after P5 and before P6**: the library twins need the form P5 sets, and `stats.py`
+   keeps its `rust` lane until the last of them is ported.
+5. **@PLN246 P4** (the `.rs` names in port comments) before P7: after the cut they point
    into another repository.
-5. **P6, then P7.**  The cut is taken when G1–G8's checks read as stated, at a release tag.
+6. **P6, then P7.**  The cut is taken when G1–G8's checks read as stated, at a release tag.
 
 ## Rulings
 
@@ -131,27 +135,13 @@ ledger says so, not at a date".  For the goal above it lacks:
   port with its original on the same input, so the original is first made to read the port and
   call the loft binary, then ported under the twin.  No typed `cargo` library is built for
   @PLN179's T4: those scripts call the loft binary or leave.
-- **R7 — the library work is split by what the cut breaks (owner, 2026-12-24).**  In this plan:
-  the library twins (P5), because G7 takes the `rust` lane away and the portal holds library
-  routines to @C136 too; and the library CI (P6), because all eight repositories call this
-  repository's reusable workflow at `@main`, so the cut breaks them the same day.  Outside it:
-  `loft-libs-net/plugin_runtime`, a wasmtime host loader and a wasm shim, which is Rust of a
-  library's own and no part of loft's implementation.
-- **R8 — the Rust project is an archive (owner, 2026-12-24).**  Read-only, at the cut tag, with
-  that tag's Rust-built release binaries.  Maintained, it cost 68 k changed lines of Rust in
-  the five PRs of 12–24 December (22% of what changed), and as a whole copy of the tree (R4) it
-  would be a second loft.  Deleted, it saves nothing an archive does not, and loses the means
-  to ask what an old program answered, the comment prose @PLN246 P5 sampled, and the way back
-  if the seed chain breaks.
-- **R9 — the Rust tests are closed by an equivalence pass (owner, 2026-12-24).**  Many are
-  doubles of a `.loft` test, so nothing is converted wholesale: each Rust test is verified to
-  have a `.loft` equivalent, and one is created only where it has none.  A first reading by
-  text, to size the pass — of the 400 files that run loft source (2,882 tests): 92 only run
-  `.loft` files that exist, doubles by construction; 73 hold inline source and cite an issue a
-  `.loft` test also names; 38 do both; 197 (1,052 tests) show no equivalent and are where the
-  pass starts.  There are 5,271 `.loft` tests to match against: 1,542 here and 3,729 in the
-  suite.  Of the other 80 files, 55 wrap a script or read the repository and 20 test a Rust
-  type or function.
+- **R10 — every library is without Rust, by a sweep of its own (owner, 2026-12-24).**  The
+  sweep ports the libraries' performance twins and removes `plugin_runtime`'s crates (P5L).
+  It follows P5, which sets the form of a C twin on the 23 here, and ends before P6 takes the
+  `rust` lane out of `stats.py`.  It does not hold the cut in any other way.
+- **R7 — the library CI is in this plan (owner, 2026-12-24).**  All eight library repositories
+  call this repository's reusable workflow at `@main`, so the cut breaks them the same day;
+  that workflow, and `loft-libs-graphics`'s two that build loft with cargo, change in P6.
 - **R4 — the Rust project is the whole repository at the cut tag (owner, 2026-12-24).**  Not
   the Rust paths alone: the build reads little outside them, but of the 480 `tests/*.rs`
   files 149 name `scripts/`, 130 `tests/scripts/`, 85 `lib/`, 74 `default/`, 43 `doc/` and 37
@@ -162,9 +152,7 @@ ledger says so, not at a date".  For the goal above it lacks:
 ## Open design questions
 
 1. **Its name and home** (`loft-lang/loft-rust` is the working name).
-2. **May a library repository keep Rust of its own?**  `loft-libs-net/plugin_runtime` (two
-   crates, on `wasmtime`) is the one case; G1 speaks of this repository only.
-3. **@C136's number against the C reference:** keep 3x, which is stricter by R5's factors, or
+2. **@C136's number against the C reference:** keep 3x, which is stricter by R5's factors, or
    the number that leaves today's list of defects as it is.  Ruled once P5's table exists.
 
 ## Cross-arc dependencies
@@ -173,6 +161,8 @@ ledger says so, not at a date".  For the goal above it lacks:
 - **@PLN246** — G8; its P3 re-judges the "owed" lines that cite holdouts now gone.
 - **@PLN179** (scripts in loft) — ports the scripts of R6 first, and is where P3's `tree` class
   lands when a check moves to loft.
+- **@PLN84** (ZT-E, the plugin runtime) — its staged Rust leaves in P5L; what it needs when it
+  resumes is written there.
 - **@PLN203** (C6) — Android without rustc, in P4.
 - **@PLN243** (the C runtime in loft) — untouched by this plan: the C runtime stays C here.
 
