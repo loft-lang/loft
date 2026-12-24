@@ -3695,6 +3695,21 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
         }
         return [el_ex_object::set_field(e, d, a, r, tc!.code)];
       }
+      // `@FR-L-Null-Tag`: a nullable record field's default is the dense record, written with its
+      // tag as the value of a field the literal names is.
+      if is_dflt && is_nullable_wrapper(e, ft) {
+        if e.first_pass {
+          return [];
+        }
+        nc = el_ex_call::call_args(e, vars, hd, pre_c, pre_t);
+        if nc == null {
+          el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
+          return null;
+        }
+        nsyn = el_types::struct_enum_def(el_types::base(ft));
+        nslot = el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: el::def(e, nsyn).known_type }]);
+        return nullable_slot_write(e, vars, nsyn, nslot, nc!.code);
+      }
       // A plain struct: the function's answer copied into the field, the function handed a
       // `__ref_N` of the struct's type.
       // (A struct enum's hoisted variant with fields, `hint: Ty = TyInt { n: 4 }`, the same way,
