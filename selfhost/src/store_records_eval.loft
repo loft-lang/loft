@@ -2606,14 +2606,27 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       StepOut { st: st, val: val_null() }
     }
     NdTuplePut { var: t, idx: i, inner: x } => {
-      ev = eval_expr(r, x, nid + 1, st_in);
-      if ev == null {
-        return null;
-      }
-      s = ev!.st;
-      value = ev!.val;
       f = r.b.data.definitions[r.d_nr]!.variables;
       local = !iset_has(r.params, t) && t >= 0 && t < len(f.variables);
+      // A whole inner tuple put there (`t.0 = (x, 4)`) stays the local's: its members are joined
+      // as a nested literal's are, not handed on.
+      s = st_in;
+      value = val_null();
+      if local && (binds::unspan_node(x) is NdTuple || tail_is_tuple(x)) {
+        te = tuple_elems(r, [x], [nid + 1], st_in);
+        if te == null {
+          return null;
+        }
+        s = te!.st;
+        value = te!.vals[0]!;
+      } else {
+        ev = eval_expr(r, x, nid + 1, st_in);
+        if ev == null {
+          return null;
+        }
+        s = ev!.st;
+        value = ev!.val;
+      }
       mk = member_key(t, i);
       if mk != null && (local || vpts_has(s.vars, mk!)) {
         bind_var(r, s, mk!, value);

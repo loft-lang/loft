@@ -624,11 +624,19 @@ impl Run<'_> {
                 Some((st, val))
             }
             Value::TuplePut(t, i, x) => {
-                let (mut s, value) = self.eval(x, st)?;
                 // A put into a local tuple's member assigns that member, followed or not: the
                 // member's earlier store, where it was the only name, is lost by the put.
                 let local =
                     !self.params.contains(t) && *t < self.data.def(self.d_nr).variables.count();
+                // A whole inner tuple put there (`t.0 = (x, 4)`) stays the local's: its members
+                // are joined as a nested literal's are, not handed on.
+                let nested = matches!(x.unspan(), Value::Tuple(_)) || Self::tail_is_tuple(x);
+                let (mut s, value) = if local && nested {
+                    let (s, mut parts) = self.tuple_elems(std::slice::from_ref(&**x), st)?;
+                    (s, parts.pop()?)
+                } else {
+                    self.eval(x, st)?
+                };
                 match member_key(*t, *i).filter(|k| local || s.vars.contains_key(k)) {
                     Some(k) => self.bind(&mut s, k, &value),
                     None => Self::hand_on(&mut s, &value),
