@@ -6908,6 +6908,29 @@ impl Function {
         self.is_buffer_witnessed(v) && crate::keys::buffer_veto_enabled()
     }
 
+    /// The node whose answer `value` delivers: an insert's or a block's last operator, and,
+    /// where that reads a local the same block binds, the value it is bound to (`f()!` checks
+    /// the call's answer in a temp and hands the temp on).
+    fn delivering_node(value: &Value) -> &Value {
+        let steps = match value.unspan() {
+            Value::Insert(steps) => steps,
+            Value::Block(b) => &b.operators,
+            other => return other,
+        };
+        let Some(last) = steps.last() else {
+            return value.unspan();
+        };
+        if let Value::Var(t) = last.unspan()
+            && let Some(bound) = steps.iter().rev().find_map(|s| match s.unspan() {
+                Value::Set(x, rhs) if x == t => Some(&**rhs),
+                _ => None,
+            })
+        {
+            return Self::delivering_node(bound);
+        }
+        Self::delivering_node(last)
+    }
+
     /// `@FR-O-Buffer` — the compiler-built buffer the CALL in `value` is handed for its result,
     /// when `v = value` reassigns `v`: the one store the displaced free must never release.
     ///
@@ -6920,11 +6943,7 @@ impl Function {
     /// such a call, where its buffer is not a compiler local, or where the buffer is `v` itself.
     #[must_use]
     pub fn displaced_buffer_witness(&self, v: u16, value: &Value, data: &Data) -> Option<u16> {
-        let call = match value.unspan() {
-            Value::Insert(steps) => steps.last().map(Value::unspan),
-            other => Some(other),
-        };
-        let Some(Value::Call(f, args)) = call else {
+        let Value::Call(f, args) = Self::delivering_node(value) else {
             return None;
         };
         if (*f as usize) >= data.definitions.len() || data.is_native_callee(*f) {
