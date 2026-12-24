@@ -4775,7 +4775,7 @@ fn field_vec_lit_assign(e: el::El, vars: el_vars::Vars, p: Ex, rhs: integer) -> 
   if !(froot >= 0 && frd >= 0 && (el::def(e, frd).def_type == el::DT_STRUCT || el::def(e, frd).def_type == el::DT_ENUM_VALUE) && (fpush || el_ex_append::all_call_items(e, fitems) || !el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, froot)) || (!e.first_pass && el_ex_append::other_name_reads(e, vars, fplace, froot, finner, fitems)))) {
     return null;
   }
-  fa2 = el_ex_append::field_append(e, vars, p, rhs);
+  fa2 = el_ex_append::field_append(e, vars, p, rhs, replaces: true);
   if e.first_pass {
     return fa2;
   }
@@ -4825,7 +4825,7 @@ fn field_vec_chain_assign(e: el::El, vars: el_vars::Vars, op: text, p: Ex, rhs: 
   }
   celm = match el_types::base(p.tp) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
   narrow_celm = match celm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false };
-  fa_first = if vec_lit_len(e, cfirst) > 0 { el_ex_append::field_append(e, vars, p, cfirst) } else { ex(ir::NdInsert { items: [] }, ir::TyVoid) };
+  fa_first = if vec_lit_len(e, cfirst) > 0 { el_ex_append::field_append(e, vars, p, cfirst, replaces: true) } else { ex(ir::NdInsert { items: [] }, ir::TyVoid) };
   cparts: vector<Ex> = [];
   for crn in cparts_syn {
     cp = if narrow_celm && e.p.nodes[crn] is SVecLit { el_ex_literal::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };

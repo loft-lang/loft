@@ -121,7 +121,7 @@ fn vector_of_vectors(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 #long "inherited"
-pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
+pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces: boolean = false) -> Ex {
   vars.keyed_stage_len = 0;
   // (An anonymous `{ f: … }` item is a literal of the field's element struct, `parse_object`'s
   // expected record.)
@@ -404,7 +404,9 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   // arm).  @FR-E-Asgn-Compound @FR-I-Comp
   push0 = el_ex_literal::push_op(inner);
   by_other = !e.first_pass && other_name_reads(e, vars, place, rec, inner, items);
-  writes_fld = !e.first_pass && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_wf in items if el_ex_closure::mentions_name(e, it_wf, el_vars::name_of(vars, rec)) && el_ex_bind::runs_a_call(e, it_wf) && !(e.p.nodes[it_wf] is SStructLit) { 1 }]) > 0;
+  // (Where the literal REPLACES the field, `=`, its items are staged ahead of the clear instead:
+  // built inside the append they would read the emptied field.  @FR-E-Asgn)
+  writes_fld = !e.first_pass && !replaces && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_wf in items if el_ex_closure::mentions_name(e, it_wf, el_vars::name_of(vars, rec)) && el_ex_bind::runs_a_call(e, it_wf) && !(e.p.nodes[it_wf] is SStructLit) { 1 }]) > 0;
   if (by_other && push0 == "" && !keyed_kind(el_types::base(p.tp))) || writes_fld {
     built = el_ex_literal::vector_value(e, vars, n, elem: inner).x;
     arow = el_ex_vector::append_row(e, inner);
