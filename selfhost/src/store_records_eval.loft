@@ -2497,7 +2497,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       }
       s = ev!.st;
       value = ev!.val;
-      store_records_shapes::shapes_return(r, s);
+      store_records_shapes::shapes_return(r, s, match binds::unspan_node(val) { NdVar { n: x } => x, _ => -1 });
       xv: integer? = match binds::unspan_node(val) {
         NdVar { n: x } => {
           use_var(r, s, x, "the return");

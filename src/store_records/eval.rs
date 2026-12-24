@@ -534,7 +534,11 @@ impl Run<'_> {
             }
             Value::Return(val) => {
                 let (mut s, value) = self.eval(val, st)?;
-                self.shapes_return(&mut s);
+                let named = match val.unspan() {
+                    Value::Var(x) => Some(*x),
+                    _ => None,
+                };
+                self.shapes_return(&mut s, named);
                 if let Value::Var(x) = val.unspan() {
                     self.use_var(&s, *x, "the return");
                 }
