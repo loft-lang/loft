@@ -963,8 +963,13 @@ impl Parser {
                 // So a use on the program's own type is judged on the second pass, which knows
                 // every definition: refused here, it ended the compile with an error naming a
                 // declaration the source held, or before the check that names what is wrong
-                // with it (P5-M1).
-                if self.first_pass && self.programs_own_left(types) {
+                // with it (P5-M1).  Either side counts: `1 == p` refused here kept the second
+                // pass, and every other error of the file, from being reported.
+                if self.first_pass
+                    && types
+                        .iter()
+                        .any(|t| self.programs_own_left(std::slice::from_ref(t)))
+                {
                     return Type::Unknown(0);
                 }
             }
