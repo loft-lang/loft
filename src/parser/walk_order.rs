@@ -166,6 +166,55 @@ fn groups(edges: &[Vec<usize>]) -> Vec<usize> {
     comp
 }
 
+/// The indexed functions by the names a body mentions them with: a mention looks its functions
+/// up, so the edges cost what the mentions cost and not every name for each of them.
+struct Lookup<'a> {
+    by_short: HashMap<&'a str, Vec<usize>>,
+    /// The short names in order: a prefix is a range of them.
+    by_prefix: Vec<(&'a str, usize)>,
+    /// An owner's `#` names.
+    hashed_of: HashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> Lookup<'a> {
+    fn new(names: &'a [String]) -> Self {
+        let mut by_short: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut by_prefix: Vec<(&str, usize)> = Vec::with_capacity(names.len());
+        let mut hashed_of: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, name) in names.iter().enumerate() {
+            let s = short(name);
+            by_short.entry(s).or_default().push(i);
+            by_prefix.push((s, i));
+            if s.starts_with('#')
+                && let Some(o) = owner(name)
+            {
+                hashed_of.entry(o).or_default().push(i);
+            }
+        }
+        by_prefix.sort_unstable();
+        Self {
+            by_short,
+            by_prefix,
+            hashed_of,
+        }
+    }
+
+    /// Every function the mention `m` may call, added to `out`.
+    fn mentioned(&self, m: &str, out: &mut Vec<usize>) {
+        out.extend(self.by_short.get(m).into_iter().flatten());
+        for form in forms(m) {
+            let from = self.by_prefix.partition_point(|(name, _)| name < form);
+            out.extend(
+                self.by_prefix[from..]
+                    .iter()
+                    .take_while(|(name, _)| name.starts_with(form))
+                    .map(|(_, j)| *j),
+            );
+        }
+        out.extend(self.hashed_of.get(m).into_iter().flatten());
+    }
+}
+
 impl Parser {
     /// Is the body sweep to read in mention order?  Yes, unless `LOFT_WALK_ORDER=source`,
     /// the source-order walk kept for bisecting.
@@ -351,26 +400,7 @@ impl Parser {
             .iter()
             .map(|d| self.data.def(*d).name().to_string())
             .collect();
-        let mut by_short: HashMap<&str, Vec<usize>> = HashMap::new();
-        for (i, name) in names.iter().enumerate() {
-            by_short.entry(short(name)).or_default().push(i);
-        }
-        // The names by prefix, and an owner's `#` names: a mention looks its functions up, so
-        // the edges cost what the mentions cost and not every name for each of them.
-        let mut by_prefix: Vec<(&str, usize)> = names
-            .iter()
-            .enumerate()
-            .map(|(i, name)| (short(name), i))
-            .collect();
-        by_prefix.sort_unstable();
-        let mut hashed_of: HashMap<&str, Vec<usize>> = HashMap::new();
-        for (i, name) in names.iter().enumerate() {
-            if short(name).starts_with('#')
-                && let Some(o) = owner(name)
-            {
-                hashed_of.entry(o).or_default().push(i);
-            }
-        }
+        let lookup = Lookup::new(&names);
         // A body calls a function of its own file or of a library its file reaches
         // (`@FR-F-Reach`): a name reaches no function of a file that only uses this one.  So a
         // group is the same in every build its files are in, whatever other files use them —
@@ -392,17 +422,7 @@ impl Parser {
                 let reaches = &reach[&source_of[i]];
                 let mut out: Vec<usize> = Vec::new();
                 for m in &node_of[d].2 {
-                    out.extend(by_short.get(m.as_str()).into_iter().flatten());
-                    for form in forms(m) {
-                        let from = by_prefix.partition_point(|(name, _)| name < form);
-                        out.extend(
-                            by_prefix[from..]
-                                .iter()
-                                .take_while(|(name, _)| name.starts_with(form))
-                                .map(|(_, j)| *j),
-                        );
-                    }
-                    out.extend(hashed_of.get(m.as_str()).into_iter().flatten());
+                    lookup.mentioned(m, &mut out);
                 }
                 out.retain(|&j| reaches.contains(&source_of[j]));
                 out.sort_unstable();

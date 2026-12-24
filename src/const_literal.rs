@@ -213,6 +213,43 @@ fn fold_const_field(op: &str, v: &IrNode, data: &Data) -> Option<ConstField> {
     }
 }
 
+/// The value a fused scalar append writes, read as the field `setter` writes at offset 0.
+fn fused_push_field(setter: &str, op: &IrNode, data: &Data) -> Result<ConstField, String> {
+    let args = op.call_args();
+    let field = match args.len() {
+        2 => fold_const_field(setter, &args.get(1), data),
+        // A narrow push carries its bias: `OpPushByte(vector, min, val)`.
+        3 => fold_narrow_field(setter, &args.get(1), &args.get(2), data),
+        _ => None,
+    };
+    field.ok_or_else(|| {
+        "an element value that is only known at run time, or a field of a kind a \
+         constant cannot hold"
+            .to_string()
+    })
+}
+
+/// `OpAppendCopy(vector, n, type)`: the last of `elements` stands `n` times.
+fn repeat_last(elements: &mut Vec<ConstElement>, op: &IrNode, data: &Data) -> Result<(), String> {
+    let count = match crate::const_eval::const_eval(
+        op.call_args().get(1).to_owned_value().unspan(),
+        data,
+    ) {
+        Some(Value::Int(n)) => i64::from(n),
+        Some(Value::Long(n)) => n,
+        _ => return Err("a repeat count that is only known at run time".to_string()),
+    };
+    let Some(last) = elements.pop() else {
+        return Err("a repeat of no element".to_string());
+    };
+    let count = usize::try_from(count).unwrap_or(0);
+    if count > MAX_REPEAT {
+        return Err(format!("a repeat of more than {MAX_REPEAT} elements"));
+    }
+    elements.resize(elements.len() + count, last);
+    Ok(())
+}
+
 pub(crate) fn extract_literal_values(
     code: IrNode,
     data: &Data,
@@ -266,42 +303,13 @@ pub(crate) fn extract_literal_values(
             .iter()
             .find(|(_, push)| *push == name)
         {
-            let args = op.call_args();
-            let field = match args.len() {
-                2 => fold_const_field(setter, &args.get(1), data),
-                // A narrow push carries its bias: `OpPushByte(vector, min, val)`.
-                3 => fold_narrow_field(setter, &args.get(1), &args.get(2), data),
-                _ => None,
-            };
-            let Some(field) = field else {
-                return Err(
-                    "an element value that is only known at run time, or a field of a kind a \
-                     constant cannot hold"
-                        .to_string(),
-                );
-            };
-            elements.push(vec![(0, field)]);
+            elements.push(vec![(0, fused_push_field(setter, &op, data)?)]);
             in_element = false;
             continue;
         }
         // `[a, b; n]`: the last element stands `n` times (`OpAppendCopy(vector, n, type)`).
         if name == "OpAppendCopy" {
-            let count = match crate::const_eval::const_eval(
-                op.call_args().get(1).to_owned_value().unspan(),
-                data,
-            ) {
-                Some(Value::Int(n)) => i64::from(n),
-                Some(Value::Long(n)) => n,
-                _ => return Err("a repeat count that is only known at run time".to_string()),
-            };
-            let Some(last) = elements.pop() else {
-                return Err("a repeat of no element".to_string());
-            };
-            let count = usize::try_from(count).unwrap_or(0);
-            if count > MAX_REPEAT {
-                return Err(format!("a repeat of more than {MAX_REPEAT} elements"));
-            }
-            elements.resize(elements.len() + count, last);
+            repeat_last(&mut elements, &op, data)?;
             continue;
         }
         if !in_element {
