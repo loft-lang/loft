@@ -4781,10 +4781,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             if id == "_" {
                 p.create_unique(suffix, &p.count_type())
             } else {
-                p.create_var(
-                    crate::variables::VarName::written(&format!("{id}#{suffix}")),
-                    &p.count_type(),
-                )
+                p.create_loop_counter(&id, suffix)
             }
         };
         let (iter_var, pre_var) = if super::collections::walks_text(&in_type) {

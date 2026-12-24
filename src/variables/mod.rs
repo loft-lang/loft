@@ -1802,6 +1802,13 @@ impl Function {
         }
     }
 
+    /// How many loops this pass has opened in this table: two readings that differ hold a loop
+    /// between them, whatever its lowering kept of it.
+    #[must_use]
+    pub fn loops_opened(&self) -> u32 {
+        u32::from(self.loop_ord)
+    }
+
     pub fn start_loop(&mut self) -> u16 {
         // loft#1145 — give this loop its per-PASS ordinal, then re-point every name whose
         // body-local binding belongs to it.  On pass 1 the map is empty here and fills as

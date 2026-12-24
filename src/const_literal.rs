@@ -62,6 +62,10 @@ pub enum ConstField {
 /// and every second field read 0.  Keeping the offset is what tells the two apart.
 pub type ConstElement = Vec<(u32, ConstField)>;
 
+/// The longest repeat (`[0; n]`) the constant store pre-builds.  Its elements are written into
+/// the program itself, so a longer one is built where it runs.
+const MAX_REPEAT: usize = 65536;
+
 /// Walk the Block IR for a vector constant and extract its elements, each with the
 /// literal field writes that fill it.
 ///
@@ -209,6 +213,43 @@ fn fold_const_field(op: &str, v: &IrNode, data: &Data) -> Option<ConstField> {
     }
 }
 
+/// The value a fused scalar append writes, read as the field `setter` writes at offset 0.
+fn fused_push_field(setter: &str, op: &IrNode, data: &Data) -> Result<ConstField, String> {
+    let args = op.call_args();
+    let field = match args.len() {
+        2 => fold_const_field(setter, &args.get(1), data),
+        // A narrow push carries its bias: `OpPushByte(vector, min, val)`.
+        3 => fold_narrow_field(setter, &args.get(1), &args.get(2), data),
+        _ => None,
+    };
+    field.ok_or_else(|| {
+        "an element value that is only known at run time, or a field of a kind a \
+         constant cannot hold"
+            .to_string()
+    })
+}
+
+/// `OpAppendCopy(vector, n, type)`: the last of `elements` stands `n` times.
+fn repeat_last(elements: &mut Vec<ConstElement>, op: &IrNode, data: &Data) -> Result<(), String> {
+    let count = match crate::const_eval::const_eval(
+        op.call_args().get(1).to_owned_value().unspan(),
+        data,
+    ) {
+        Some(Value::Int(n)) => i64::from(n),
+        Some(Value::Long(n)) => n,
+        _ => return Err("a repeat count that is only known at run time".to_string()),
+    };
+    let Some(last) = elements.pop() else {
+        return Err("a repeat of no element".to_string());
+    };
+    let count = usize::try_from(count).unwrap_or(0);
+    if count > MAX_REPEAT {
+        return Err(format!("a repeat of more than {MAX_REPEAT} elements"));
+    }
+    elements.resize(elements.len() + count, last);
+    Ok(())
+}
+
 pub(crate) fn extract_literal_values(
     code: IrNode,
     data: &Data,
@@ -234,6 +275,12 @@ pub(crate) fn extract_literal_values(
         } else {
             op
         };
+        if matches!(
+            op.kind(),
+            ValueType::Loop | ValueType::If | ValueType::Block | ValueType::Insert
+        ) {
+            return Err("elements a loop or a branch makes".to_string());
+        }
         if op.kind() != ValueType::Call {
             continue;
         }
@@ -256,26 +303,27 @@ pub(crate) fn extract_literal_values(
             .iter()
             .find(|(_, push)| *push == name)
         {
-            let args = op.call_args();
-            let field = match args.len() {
-                2 => fold_const_field(setter, &args.get(1), data),
-                // A narrow push carries its bias: `OpPushByte(vector, min, val)`.
-                3 => fold_narrow_field(setter, &args.get(1), &args.get(2), data),
-                _ => None,
-            };
-            let Some(field) = field else {
-                return Err(
-                    "an element value that is only known at run time, or a field of a kind a \
-                     constant cannot hold"
-                        .to_string(),
-                );
-            };
-            elements.push(vec![(0, field)]);
+            elements.push(vec![(0, fused_push_field(setter, &op, data)?)]);
             in_element = false;
             continue;
         }
-        if !in_element {
+        // `[a, b; n]`: the last element stands `n` times (`OpAppendCopy(vector, n, type)`).
+        if name == "OpAppendCopy" {
+            repeat_last(&mut elements, &op, data)?;
             continue;
+        }
+        if !in_element {
+            // What opens the vector writes no element.  Anything else would be an element
+            // this builder does not read, so it is refused rather than skipped.
+            if name.starts_with("OpSet")
+                || matches!(
+                    name.as_str(),
+                    "OpDatabase" | "OpGetField" | "OpPreAllocVector"
+                )
+            {
+                continue;
+            }
+            return Err("elements that are only known at run time".to_string());
         }
         // Every field write is an `OpSet…` of at least (record, offset, value).  Anything
         // else inside an element is bookkeeping and carries no field data; an `OpSet…`

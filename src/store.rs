@@ -5746,26 +5746,25 @@ impl Store {
 
     #[inline]
     pub fn set_short(&mut self, rec: u32, fld: u32, min: i32, val: i32) -> bool {
-        if rec == 0 || !self.valid(rec, fld) {
-            return false;
-        }
-        if val == i32::MIN {
-            // The `u16` suffix is load-bearing: a bare `0` infers `i32`, so
-            // `addr_mut::<i32>` writes 4 bytes and zeroes the two packed bytes
-            // after this 2-byte field (silent sibling corruption on a null store).
-            self.write(rec, fld, 0u16);
-            true
-        } else if Self::short_fits(min, val) {
-            self.write(rec, fld, (val - min + 1) as u16);
-            true
-        } else {
-            // loft#984 — OUT OF RANGE: the DEFAULT (lowest in range), encoded.  The
-            // old bound was off by TWO: this encoding is `val - min + 1` and reserves
-            // raw 0 for null, so `min + 65535` encodes to 0 (reads back as NULL) and
-            // `min + 65536` to 1 (reads back as `min`).
-            self.write(rec, fld, 1u16);
-            false
-        }
+        rec != 0
+            && self.valid(rec, fld)
+            && if val == i32::MIN {
+                // The `u16` suffix is load-bearing: a bare `0` infers `i32`, so
+                // `addr_mut::<i32>` writes 4 bytes and zeroes the two packed bytes
+                // after this 2-byte field (silent sibling corruption on a null store).
+                self.write(rec, fld, 0u16);
+                true
+            } else if Self::short_fits(min, val) {
+                self.write(rec, fld, (val - min + 1) as u16);
+                true
+            } else {
+                // loft#984 — OUT OF RANGE: the DEFAULT (lowest in range), encoded.  The
+                // old bound was off by TWO: this encoding is `val - min + 1` and reserves
+                // raw 0 for null, so `min + 65535` encodes to 0 (reads back as NULL) and
+                // `min + 65536` to 1 (reads back as `min`).
+                self.write(rec, fld, 1u16);
+                false
+            }
     }
 
     /// Read a `Parts::ShortRaw` narrow-vector element.  `ShortRaw` is always
@@ -5785,23 +5784,22 @@ impl Store {
     /// `val == i32::MIN` stores as `u16::MAX` (null sentinel).
     #[inline]
     pub fn set_i16_raw(&mut self, rec: u32, fld: u32, min: i32, val: i32) -> bool {
-        if rec == 0 || !self.valid(rec, fld) {
-            return false;
-        }
-        if val == i32::MIN {
-            self.write(rec, fld, u16::MAX);
-            true
-        } else if Self::short_raw_fits(min, val) {
-            self.write(rec, fld, (val - min) as u16);
-            true
-        } else {
-            // loft#984 — this had NO range check: `(val - min) as u16` is a
-            // TRUNCATING cast, so `70000` into a `limit(0, 65535)` field silently
-            // became `4464`.  Out of range now stores the DEFAULT (lowest in range)
-            // and reports `false` so the caller warns.
-            self.write(rec, fld, 0u16);
-            false
-        }
+        rec != 0
+            && self.valid(rec, fld)
+            && if val == i32::MIN {
+                self.write(rec, fld, u16::MAX);
+                true
+            } else if Self::short_raw_fits(min, val) {
+                self.write(rec, fld, (val - min) as u16);
+                true
+            } else {
+                // loft#984 — this had NO range check: `(val - min) as u16` is a
+                // TRUNCATING cast, so `70000` into a `limit(0, 65535)` field silently
+                // became `4464`.  Out of range now stores the DEFAULT (lowest in range)
+                // and reports `false` so the caller warns.
+                self.write(rec, fld, 0u16);
+                false
+            }
     }
 
     /// Direct 2-byte read for a NOT-NULL `u16`/`i16` field (`Parts::ShortFull`):

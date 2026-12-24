@@ -4960,15 +4960,13 @@ use #count instead"
         let var_tp = self.struct_value_loop_type(in_type, &expr, var_tp);
         // For text loops: {id}#next drives the loop; {id}#index is saved per-iteration.
         let (iter_var, pre_var) = if walks_text(in_type) {
-            let pos_var =
-                self.create_var(VarName::written(&format!("{id}#next")), &self.count_type());
+            let pos_var = self.create_loop_counter(id, "next");
             self.vars.defined(pos_var);
-            let index_var =
-                self.create_var(VarName::written(&format!("{id}#index")), &self.count_type());
+            let index_var = self.create_loop_counter(id, "index");
             self.vars.defined(index_var);
             (pos_var, Some(index_var))
         } else {
-            let iv = self.create_var(VarName::written(&format!("{id}#index")), &self.count_type());
+            let iv = self.create_loop_counter(id, "index");
             self.vars.defined(iv);
             (iv, None)
         };
@@ -5130,7 +5128,7 @@ use #count instead"
         let ivar = if id == "_" {
             self.create_unique("index", &self.count_type())
         } else {
-            self.create_var(VarName::written(&format!("{id}#index")), &self.count_type())
+            self.create_loop_counter(id, "index")
         };
         self.vars.defined(ivar);
         prelude.push(v_set(ivar, Value::Int(-1)));

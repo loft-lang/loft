@@ -9658,7 +9658,11 @@ impl Parser {
         // function of its own (`default_value_fn`).
         let value_start = self.lexer.link();
         let unresolved_before = (self.unresolved_names, self.unresolved_types);
+        let loops_before = self.vars.loops_opened();
         let tp = self.expression(value);
+        // A loop holds its counters in variables, and pass 1 lowers a comprehension to nothing
+        // `default_replayable_in_place` could read them off.
+        let loops = self.vars.loops_opened() != loops_before;
         // A bare call to a function declared below moves neither counter: its name resolves
         // and only its type is missing.
         let forward_reference = self.first_pass
@@ -9768,6 +9772,7 @@ impl Parser {
         let mint = if self.declares() {
             checked_narrow
                 || calls_below
+                || loops
                 || !default_replayable_in_place(value, site)
                 || self.calls_an_unread_text_body(value)
         } else {

@@ -55,6 +55,10 @@ pub struct Literal {
 
 pub NULL_STORE = 65535;
 
+// The longest repeat (`[0; n]`) the constant store pre-builds; a longer one is built where it
+// runs.
+MAX_REPEAT = 65536;
+
 // `fold_text_block`: an all-literal text expression's string — `"x" + "y"` builds its value in
 // a work buffer (`OpClearText(w); OpAppendText(w, "x"); …; w`) — or null.
 pub fn fold_text(b: ir::Bundle, n: ir::Node) -> text? {
@@ -195,6 +199,38 @@ fn fused_setter(name: text) -> text? {
   }
 }
 
+// What stops `literal` for definition `d`, as `const_vector_blocker` names it: a noun phrase the
+// declaration's refusal places after "is built from".
+pub fn blocker(b: ir::Bundle, d: integer) -> text {
+  code = b.data.definitions[d]!.code;
+  if len(code) > 0 {
+    match lower::unspan(code[0]!) {
+      NdBlock { block } => {
+        for o in block[0]!.operators {
+          op = lower::unspan(o);
+          match op {
+            NdSet { var: _, inner } => { op = lower::unspan(inner); }
+            _ => {}
+          }
+          if op is NdLoop || op is NdIf || op is NdBlock || op is NdInsert {
+            return "elements a loop or a branch makes";
+          }
+          match op {
+            NdCall { def_nr, args } => {
+              if op_name(b, def_nr) == "OpAppendCopy" && len(args) == 3 {
+                return if fold(b, args[1]!) == null { "a repeat count that is only known at run time" } else { "a repeat of more than {MAX_REPEAT} elements" };
+              }
+            }
+            _ => {}
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  "an expression the constant store cannot pre-build"
+}
+
 // `extract_literal_values`: the elements a constant's body writes, or null when it holds
 // anything the store cannot pre-build (the compiler refused such a constant at its declaration,
 // so a program image holds none).  `OpNewRecord` opens an element and `OpFinishRecord` closes
@@ -216,6 +252,9 @@ pub fn literal(b: ir::Bundle, d: integer) -> Literal? {
     match op {
       NdSet { var: _, inner } => { op = lower::unspan(inner); }
       _ => {}
+    }
+    if op is NdLoop || op is NdIf || op is NdBlock || op is NdInsert {
+      return null;
     }
     if !(op is NdCall) {
       continue;
@@ -262,7 +301,37 @@ pub fn literal(b: ir::Bundle, d: integer) -> Literal? {
       in_element = false;
       continue;
     }
-    if !in_element || !name.starts_with("OpSet") || len(args) < 3 {
+    // `[a, b; n]`: the last element stands `n` times (`OpAppendCopy(vector, n, type)`).
+    if name == "OpAppendCopy" && len(args) == 3 {
+      folded = fold(b, args[1]!);
+      if folded == null || len(elements) == 0 {
+        return null;
+      }
+      count = match folded! {
+        VInt { n } => n,
+        VLong { n } => n,
+        _ => { return null; }
+      };
+      if count > MAX_REPEAT {
+        return null;
+      }
+      last = elements[len(elements) - 1]!;
+      if count < 1 {
+        elements.remove(len(elements) - 1);
+      }
+      for _ in 1..count {
+        elements += [last];
+      }
+      continue;
+    }
+    if !in_element {
+      // What opens the vector writes no element; anything else is one this does not read.
+      if name.starts_with("OpSet") || name == "OpGetField" || name == "OpPreAllocVector" {
+        continue;
+      }
+      return null;
+    }
+    if !name.starts_with("OpSet") || len(args) < 3 {
       continue;
     }
     at = match lower::unspan(args[1]!) {

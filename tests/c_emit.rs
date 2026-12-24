@@ -5964,6 +5964,8 @@ fn copy_package(from: &std::path::Path, to: &std::path::Path) {
 ///
 /// @falsified-at 836e4aa97: every run fails with "'lctab/lctab_backend.h' file not found";
 /// with the startup cache's `chdr` lines left out, the second `--native-c` run fails so.
+/// @falsified-at 3fbddd85c5: the run after the edit is refused, "it includes a header of `lctab`,
+/// a dependency this program did not load".
 #[test]
 fn a_backend_finds_the_layers_header_wherever_the_two_are_installed() {
     if !have_cc() {
@@ -6037,6 +6039,31 @@ fn a_backend_finds_the_layers_header_wherever_the_two_are_installed() {
             );
         }
     }
+    // An edit of the backend alone runs its own job, which opens it by its path: the layer it
+    // names in its manifest only is found from there.
+    let backend = dir.join("lctab_a-0.1.0/src/lctab_a.loft");
+    let text = fa::read_to_string(&backend).expect("read the backend");
+    assert!(
+        !text.lines().any(|l| l.trim_start().starts_with("use ")),
+        "the backend names the layer in its manifest alone"
+    );
+    // A source edited within the second its header was written in reads as older than it.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fa::write(&backend, format!("{text}\n// edited\n")).expect("edit the backend");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .env("LOFT_TIMEOUT", "600")
+        .env("LOFT_PER_FILE", "1")
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .arg("--native-c")
+        .arg(&file)
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "true 19 lctab_a\n",
+        "the backend edited: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// `#c_twin`: the interpreter runs a twin's loft body and the C backend calls its C routine, and

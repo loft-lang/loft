@@ -156,7 +156,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
     // (Rust's `const_vector_blocker`: an element the constant store cannot build is refused,
     // never read back as null at every use, loft#1090.)
     if !e.first_pass && (unsup_v != "" || consts::literal(e.b, d) == null) {
-      el_diag::report_vector_constant_refusal(e, at, name, value!, el_dispatch::source_type_name(e, ctp), elem_what: unsup_v);
+      el_diag::report_vector_constant_refusal(e, at, name, value!, el_dispatch::source_type_name(e, ctp), elem_what: unsup_v, made_of: consts::blocker(e.b, d));
     } else if !e.first_pass {
       advise_const_reevaluated(e, at, name, x.code);
     }

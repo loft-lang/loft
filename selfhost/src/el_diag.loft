@@ -2360,7 +2360,7 @@ pub fn report_struct_constant_refusal(e: el::El, at: integer, name: text, what: 
   el::diag_error(e, at, "constant '{name}' {what} — a struct constant is pre-built in the constant store from its literal fields, and anything they do not describe reads back empty.  Use a zero-argument function instead: `fn {fn_name}() -> {tn} {{ … }}`, then call `{fn_name}()`");
 }
 
-pub fn report_vector_constant_refusal(e: el::El, at: integer, name: text, val_syn: integer, tn: text, elem_what: text = "") {
+pub fn report_vector_constant_refusal(e: el::El, at: integer, name: text, val_syn: integer, tn: text, elem_what: text = "", made_of: text = "an expression the constant store cannot pre-build") {
   fn_name = name.to_lowercase();
   if elem_what != "" {
     el::diag_error(e, at, "constant '{name}' has {elem_what}, which a constant cannot hold — its elements are pre-built in the constant store from their literal fields, and anything they do not describe reads back empty.  Use a zero-argument function instead: `fn {fn_name}() -> {tn} {{ … }}`, then call `{fn_name}()`");
@@ -2370,7 +2370,7 @@ pub fn report_vector_constant_refusal(e: el::El, at: integer, name: text, val_sy
   if is_slice {
     el::diag_error(e, at, "constant '{name}' has an initialiser that needs a temporary, and a constant is inlined at every reference — the slot it names belongs to this declaration, not to the function it is pasted into.  A call returning a struct is the usual cause.  Use a zero-argument function instead: `fn {fn_name}() -> … {{ … }}`, then call `{fn_name}()`");
   } else {
-    el::diag_error(e, at, "constant '{name}' is built from an expression the constant store cannot pre-build — its elements are pre-built in the constant store from their literal fields, and anything they do not describe reads back empty.  Use a zero-argument function instead: `fn {fn_name}() -> {tn} {{ … }}`, then call `{fn_name}()`");
+    el::diag_error(e, at, "constant '{name}' is built from {made_of} — its elements are pre-built in the constant store from their literal fields, and anything they do not describe reads back empty.  Use a zero-argument function instead: `fn {fn_name}() -> {tn} {{ … }}`, then call `{fn_name}()`");
   }
 }
 
