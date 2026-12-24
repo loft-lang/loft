@@ -192,8 +192,21 @@ called and returned, each `f = g` with `g` dead after it leaves no two names for
 the rebind releases what `f` held, and `g` is nulled by the bind.  One bind that fails the test
 leaves the whole frame as it was.  `LOFT_NO_KEEP_MOVE=1` moves none.  Guards:
 `tests/closure_bind_move.rs` (the emission) and the cell `L-CapKeep/239-a-closure-kept-by-a-bind-…`.
-Next: (2) a frame that builds the closure in the pass itself (`closure_keep_unless_shared` and the
-pass-end tests), (3) a keep whose source is read again, which needs the copy (S8).
+
+*Increment 2 built: a build is a move into the local it is bound to.*  In such a frame a build
+`g = fn() {…}` hands its record to `g`: the statement after it empties the record local, and the
+backing of each vector literal the record captured (`builds_all_move`, `closure_keep_moved_build`).
+The hypothesis holds: the keep in an arm needs no run-time fact, and a pass that does not reach the
+build leaves the literal with the frame.  Declined, each because the store then has a second name:
+a capture, or a view of it (`y = x[0]`), read after the build; a capture that is no literal of the
+frame's own; a closure that answers a generator, whose frame reads the captures after `g` moves on;
+and a frame that yields, because a generator stopped early does not release what its fn locals
+hold.  Gate: 23 functions change, their store tests go from 405 to 5, none of the 557 protected
+ones.  Guards: `tests/closure_bind_move.rs` and `L-CapKeep/239b-a-closure-built-in-a-pass-…`.
+A capture that outlives the loop, kept on one pass (`probes/p5/kept-capture-of-the-frame.loft`),
+runs right and stays as it was, but the static checker reports three faults in it that no run has:
+the copy replaces that lowering, and the probe is to read clean then.
+Next: (3) a keep whose source or capture is read again, which needs the copy (S8).
 
 **S6 — rebinds and rebuilds (M).**  A whole rebind of a captured local (`(L-CapRebind)`) and a
 rebuild of a closure that displaces its captures decide from P3's per-local ownership fact:
