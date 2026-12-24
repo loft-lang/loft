@@ -22,9 +22,8 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-// One test per file of `selfhost/tests/`: each file imports whole library packages
-// (`use loft_cgen;` loads every module of `loft_cgen`), so each compiles them before its tests
-// run.  As separate tests they share the runner's cores the way every other test does; in one
+// One test per file of `selfhost/tests/`: a file that imports whole library packages
+// (`use loft_vm;` loads every module of `loft_vm`) compiles them before its tests run.  As separate tests they share the runner's cores the way every other test does; in one
 // test, in a row they passed the duration gate, side by side they passed each file's deadline.
 macro_rules! selfhost_files {
     ($($name:ident => $file:literal),* $(,)?) => {
@@ -75,7 +74,12 @@ fn every_selfhost_test_file_has_its_test() {
 /// program with `fn twice` and `fn main`, and a file that is no image) and every kernel of
 /// `selfhost/kernels/`.
 fn selfhost_file_passes(file: &str) {
-    warm_libraries();
+    // A `cgen_*` file tests one module of `loft_cgen` that imports nothing: it compiles that
+    // module alone, not the package.
+    let one_module = file.starts_with("cgen_");
+    if !one_module {
+        warm_libraries();
+    }
     let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}_{file}", std::process::id()));
     let _ = fa::remove_dir_all(&tmp);
     fa::create_dir_all(&tmp).expect("scratch");
@@ -115,6 +119,11 @@ fn selfhost_file_passes(file: &str) {
     let tested = loft::platform::process::harness_command(loft())
         .arg("test")
         .args(std::env::var("LOFT_SELFHOST_BACKEND").ok())
+        .args(if one_module {
+            vec!["--lib".into(), root().join("lib/loft_cgen/src")]
+        } else {
+            Vec::<PathBuf>::new()
+        })
         .arg(format!("tests/{file}"))
         .current_dir(root().join("selfhost"))
         .env("LOFT_SELFHOST_IMAGE", &image)
