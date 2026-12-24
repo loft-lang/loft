@@ -187,3 +187,4 @@ registered	loft#2947	Cited on a `LOFT_*` switch's function, which the port does 
 registered	loft#2961	the port reads LOFT_NO_LOOP_FN_NAMES where the split is made, not in a switch table	selfhost/src/scope_loop_names.loft
 registered	loft#2961	the port reads LOFT_NO_FRAME_HOST_BORROW where the borrow is decided, not in a switch table	selfhost/src/scope_capture_adoption.loft
 registered	@FR-O-Borrow	the switch of the rebind join; the port reads `LOFT_NO_REBIND_VIEW_BASE` where it joins	selfhost/src/scope_phase.loft
+registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone

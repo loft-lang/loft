@@ -29,3 +29,4 @@ registered	loft#2227	it belongs to the call of a prebuilt library's #native func
 registered	loft#2239	it belongs to the call of a prebuilt library's #native function, which the port refuses ('a call of a function without a loft body', cgen_fn.loft call)
 registered	@C153	the port owes it: a C generator that names no sibling writer (`cgen_bind` reads the bytecode writer's `re_bind_of`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#2620	the port owes it: a unit-wide memo of callee facts (compile speed on a deep call chain); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone

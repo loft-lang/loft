@@ -510,7 +510,7 @@ fn views_item(pass: &Pass, item: &Type, recv: &Recv) -> Result<(), &'static str>
         return Err(KEPT_COPY);
     }
     match item {
-        Type::Text(_) => match crate::opt::text_borrow::text_escapes(&code, recv.x, pass.data) {
+        Type::Text(_) => match crate::ir_shape::text_escapes(&code, recv.x, pass.data) {
             None => Ok(()),
             Some(_) => Err("the loop does more with a text item than read its value"),
         },

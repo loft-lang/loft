@@ -16498,7 +16498,7 @@ impl Data {
     /// (`@FR-I-Map`, `@FR-I-Filter`, `@FR-I-Reduce`), whose stdlib declarations are over
     /// `vector<T>`, and `len` on an `index`?
     fn answered_by_form(name: &str, receiver: &Type) -> bool {
-        let keyed = crate::parser::vectors::is_keyed(receiver.peel_link().base());
+        let keyed = is_keyed(receiver.peel_link().base());
         match name {
             "map" | "filter" | "reduce" => {
                 keyed || matches!(receiver.peel_link().base(), Type::Iterator(..))

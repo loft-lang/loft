@@ -277,3 +277,114 @@ pub fn ret_buffer_attr(def: &crate::data::Definition) -> Option<usize> {
             )
     })
 }
+
+/// The first mention of text variable `p` under `node` that is NOT a text-value read, as
+/// `opt::text_borrow::borrowed_text_walks` defines one — or `None` when every mention is.  Walks the tree
+/// by hand rather than through `any_node` because the question is about a mention's
+/// PARENT: the same `Var(p)` is a value read as a call's `text` operand and an escape as a
+/// link's.
+pub(crate) fn text_escapes(node: &Value, p: u16, data: &Data) -> Option<&'static str> {
+    text_escapes_with(node, p, data, &|_| false)
+}
+
+/// [`text_escapes`] with the ONE bind of `p` the caller admits: a `Set(p, to)` for which
+/// `bind_ok(to)` holds is the borrow's own binding, not a rebind.  A walk's loop variable
+/// is bound in the loop head the walk never hands here; a discharge temp
+/// (`opt::text_borrow::borrowed_discharge_temps`) is bound by a statement inside the body it reads.
+pub(crate) fn text_escapes_with(
+    node: &Value,
+    p: u16,
+    data: &Data,
+    bind_ok: &dyn Fn(&Value) -> bool,
+) -> Option<&'static str> {
+    let text_escapes = |n: &Value, p: u16, data: &Data| text_escapes_with(n, p, data, bind_ok);
+    match node {
+        Value::Var(v) if *v == p => Some("read outside a text-value position"),
+        Value::Set(v, to) => {
+            if *v == p {
+                if bind_ok(to) {
+                    return text_escapes(to, p, data);
+                }
+                return Some("rebound in the body");
+            }
+            // The whole source of a bind into another slot is converted at the bind.
+            if matches!(to.unspan(), Value::Var(s) if *s == p) {
+                return None;
+            }
+            text_escapes(to, p, data)
+        }
+        Value::TuplePut(t, _, to) => {
+            if matches!(to.unspan(), Value::Var(s) if *s == p) {
+                return None;
+            }
+            if *t == p {
+                return Some("written as a tuple");
+            }
+            text_escapes(to, p, data)
+        }
+        Value::Call(d, args) => {
+            let known = (*d as usize) < data.definitions.len();
+            let name = if known { data.def(*d).name() } else { "" };
+            let attrs = if known {
+                data.def(*d).attributes()
+            } else {
+                &[]
+            };
+            for (i, a) in args.iter().enumerate() {
+                if matches!(a.unspan(), Value::Var(s) if *s == p) {
+                    // `OpGetRecord`'s keys trail its declared parameters, and each is read
+                    // into a `Content` at the call: a text VALUE.
+                    let value_position = name == "OpFreeText"
+                        || (matches!(name, "OpGetRecord" | "OpSetKeyed") && i >= attrs.len())
+                        || attrs.get(i).is_some_and(|at| {
+                            !at.constant && matches!(at.typedef.base(), Type::Text(_))
+                        });
+                    if !value_position {
+                        return Some("handed to a call outside a text-value position");
+                    }
+                } else if let Some(why) = text_escapes(a, p, data) {
+                    return Some(why);
+                }
+            }
+            None
+        }
+        Value::Span(inner) => text_escapes(&inner.1, p, data),
+        Value::Block(b) => b.operators.iter().find_map(|o| text_escapes(o, p, data)),
+        Value::Loop(b) => b.operators.iter().find_map(|o| text_escapes(o, p, data)),
+        Value::Insert(ops) => ops.iter().find_map(|o| text_escapes(o, p, data)),
+        // The `?` discharge's own value arm — `if OpConvBoolFromText(p) { p } else { d }`
+        // — reads `p` as the value its parent consumes within the statement.
+        Value::If(cond, then, otherwise) => {
+            let discharge = matches!(then.unspan(), Value::Var(s) if *s == p)
+                && call_named(cond, data, "OpConvBoolFromText")
+                    .and_then(|a| as_var(a.first()))
+                    .is_some_and(|s| s == p);
+            text_escapes(cond, p, data)
+                .or_else(|| {
+                    if discharge {
+                        None
+                    } else {
+                        text_escapes(then, p, data)
+                    }
+                })
+                .or_else(|| text_escapes(otherwise, p, data))
+        }
+        Value::Drop(inner) => text_escapes(inner, p, data),
+        Value::Return(inner) => {
+            if matches!(inner.unspan(), Value::Var(s) if *s == p) {
+                return Some("returned");
+            }
+            text_escapes(inner, p, data)
+        }
+        // A fn-ref call, a parallel body, a yield, a keyed cursor, a tuple literal, a
+        // link: any mention of `p` under these is an escape, and a subtree without one
+        // is not — so the walk continues through them by the generic mention test.
+        _ => {
+            if node.any_node(&mut |n| matches!(n, Value::Var(v) if *v == p)) {
+                Some("mentioned under a shape the borrow does not read")
+            } else {
+                None
+            }
+        }
+    }
+}
