@@ -47,7 +47,7 @@ registered	@FR-Col-Spatial	The keyed-kind question is answered by the port's `ke
 registered	@FR-Col-Trie	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
 registered	formal/IMPLEMENTATIONS.md	Its keyed-family note belongs to `is_keyed`, whose port twin `keyed_kind` is kept in the base module.	selfhost/src/el_ex_base.loft
 registered	loft#1070	The port refuses a record member with no store type ("a tuple member copy of a record of this kind") where the Rust keeps a generic's type-variable member uncopied.
-registered	loft#2678	the port owes it: read, not run: a field given a literal that calls with the field's root (`d.vs[i].xs = [first(d, 1)]`) seems to take `field_append`'s plain branch, which appends after the clear, so the call would read the emptied field — loft-in-loft parity, @PLN91
+registered	loft#2678	read as missing in the port (`field_append`'s plain branch), but its cell 2678-a-call-reads-the-field-a-literal-replaces-before-it-is-cleared.loft passes on both: no difference measured
 registered	loft#1146	the port owes it: a missing error cure (the `1.0f` suffix for a float item in a `vector<single>`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1170	a deferral counter for an operand pass 1 could not type; the port elaborates such an operand again on the second pass, so it needs no twin
 registered	tests/ownership_drop_gate.baseline	The port refuses a copy of a droppable member out of a live container in its post-scope lints (`copy-of-droppable`), so no tuple member copy of one is built.	selfhost/src/post_scope_lints.loft

@@ -8,7 +8,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 ## Status
 
 Built — every phase: 317 registers with no citation left to judge, and no comment in the port
-names a `.rs` file (`rs_names.pin` 0).  What stays is the count that only falls: 150 register
+names a `.rs` file (`rs_names.pin` 0).  What stays is the count that only falls: 148 register
 lines say `the port owes it:` (`owed.pin`), each a difference between the port and the Rust that
 @PLN91's parity work and @PLN254 close.  `probes/owed_worklist.py` writes them, classed, to
 `owed-worklist.tsv`, with the 7 of `owed-displaced.tsv`: gaps whose citation a port file of the

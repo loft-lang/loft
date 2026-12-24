@@ -1,4 +1,4 @@
 uncarried	0
 port	selfhost/src/scope_branches.loft
 port	selfhost/src/scope_phase.loft
-registered	@FR-B-Copy	the port owes it: read, not run: `split_variable` hands the materialise order to a split only when one of its binds reads the disturbed container; it has no clause that passes a copy-rule write to every split — loft-in-loft parity, @PLN91
+registered	@FR-B-Copy	the port owes it: `split_variable` passes the materialise order to a split only when its bind reads the disturbed container, never for a copy-rule write; read — the probe written for it (probes/owed7/copy.loft) answers the same on both and may not reach it — loft-in-loft parity, @PLN91
