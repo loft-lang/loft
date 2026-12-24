@@ -302,7 +302,7 @@ read through `??` where it is called.
 measure). Why the endless form is `while true` and not a `loop` keyword is not recorded: the
 table below.
 
-**Verified by.** `tests/parse_errors.rs` (`c211_a_loop_takes_no_else_arm`) · `formal/heap.md`
+**Verified by.** `tests/parse_errors.rs` (`c213_a_loop_takes_no_else_arm`) · `formal/heap.md`
 `(H-Write-Else)` · `formal/calls.md` `(F-Decreases)`, `(F-Counted)` ·
 **`tests/comparisons/loops.loft`**
 

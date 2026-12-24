@@ -6843,7 +6843,7 @@ fn c174_macro_and_derive_syntax_are_not_part_of_loft() {
 /// has a spelling — a search is a function answering `T?` read through `??`, a test for "nothing
 /// matched" is a function whose last value is the answer, and a retry that gives up is a flag.
 #[test]
-fn c211_a_loop_takes_no_else_arm() {
+fn c213_a_loop_takes_no_else_arm() {
     code!(
         "fn test() {\n  \
            s = 0;\n  \
@@ -6854,7 +6854,7 @@ fn c211_a_loop_takes_no_else_arm() {
     .error(
         "`else` after a statement belongs to a store — `place = value else { … }` runs when the \
          write did not take; this statement writes no place at \
-         c211_a_loop_takes_no_else_arm:3:38",
+         c213_a_loop_takes_no_else_arm:3:38",
     );
     code!(
         "fn test() {\n  \
@@ -6866,7 +6866,7 @@ fn c211_a_loop_takes_no_else_arm() {
     .error(
         "`else` after a statement belongs to a store — `place = value else { … }` runs when the \
          write did not take; this statement writes no place at \
-         c211_a_loop_takes_no_else_arm:3:31",
+         c213_a_loop_takes_no_else_arm:3:31",
     );
     // The three uses of the arm, in the spellings loft has.
     code!(

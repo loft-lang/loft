@@ -713,7 +713,7 @@ replace, with `any(v, test)` and `all(v, test)` in the standard library and a fi
 routine over any cursor in the `iter` library.  Decided 2026-12-23 (owner, on the measurements in the record) —
 [record](DESIGN_DECISIONS-history.md#c213--a-loop-has-no-else-arm-a-search-that-can-miss-is-a-function-answering-t).
 **Holds at:** `@C213` — `src/parser/store_else.rs` (the refusal); guard
-`c211_a_loop_takes_no_else_arm` in `tests/parse_errors.rs`.
+`c213_a_loop_takes_no_else_arm` in `tests/parse_errors.rs`.
 **Catalogue:** `formal/heap.md` `(H-Write-Else)` · [bars/PYTHON_BAR.md](bars/PYTHON_BAR.md) E1.
 
 ## C212 — `map` and `filter` give back the kind they were given
