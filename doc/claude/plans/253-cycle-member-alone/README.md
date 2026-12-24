@@ -146,7 +146,15 @@ What the 57 units and the 2 refusals hold, by blocker:
   before an argument" and keeps its store instead of becoming a caller buffer.  The cure is
   @PLN249 B18's notion: `Parser::body_unread` answers yes as well for a placed function the
   whole walk reads later (`walks_later`), as B18's `row_of` already does.  It lands after
-  the join, where that walk exists.  `parse_unfillable`'s text buffer is not traced yet.
+  the join, where that walk exists.
+  `parse_unfillable`'s text buffer has a cause of the same kind (`LOFT_TRET_TRACE`).  Its
+  tail calls `parse_unfillable_in`, declared below it, and the text return takes a buffer
+  only when that callee's row is final.  The whole build walks the two in one group of the
+  call cycle, in source order, so the row is late.  Alone, the placed peer brings no
+  mentions, so the callee is walked first and its row is final.  `probes/walk_order/run.sh`
+  reproduces it in a two-file toy: alone, `pu` takes a `loft_text *a2` its cut does not.
+  @PLN249 B18's ae7c220c94 walks a lone job's placed partners from their headers'
+  mentions, which is the cure.  Once B18 has joined, the toy becomes a per-file guard.
 - **B2 — a function stub is never adopted, closed (fd4f1415ed).**  `el_types` declares `base`
   below its `use`; the Unknown stub `n_base` was not taken over by the `pub fn`, and 26 calls
   failed.  `Data::add_fn` now adopts it in place, as a type declaration does; `el_types`

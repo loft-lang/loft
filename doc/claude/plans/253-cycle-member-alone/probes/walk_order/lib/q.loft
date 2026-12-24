@@ -1,0 +1,13 @@
+use p;
+fn qpin(n: integer, seen: &vector<integer>) -> text {
+  seen += [n];
+  "q{n}"
+}
+pub fn qu(n: integer) -> text {
+  s: vector<integer> = [];
+  t = qpin(n, s);
+  if n > 3 {
+    return p::pu(n - 1);
+  }
+  t
+}
