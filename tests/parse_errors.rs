@@ -443,7 +443,8 @@ fn cross_type_eq_enum_int() {
 #[test]
 fn cross_type_ne_int_enum() {
     code!("enum Color { Red, Green, Blue }\nfn test() { c = Color.Green; b = 0 != c; }")
-        .error("No matching operator '!=' on 'integer' and 'Color' — a `Color` is an enum, not a number: write `as integer` for its variant number (the first variant is 1) at cross_type_ne_int_enum:2:40");
+        .error("No matching operator '!=' on 'integer' and 'Color' — a `Color` is an enum, not a number: write `as integer` for its variant number (the first variant is 1) at cross_type_ne_int_enum:2:40")
+        .warning("Variable b is never read at cross_type_ne_int_enum:2:33");
 }
 
 // @PLN102 — a value-enum vector has no wired per-element null slot, so a `null`
