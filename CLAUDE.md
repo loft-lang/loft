@@ -1,8 +1,8 @@
 
 # Claude Code Instructions for the Loft Project
 
-> These instructions OVERRIDE default behavior — follow them exactly. The MANDATORY
-> sections (branch / debugging / bug-filing / git-safety) are hard rules.
+> These instructions override default behavior. The four policy sections (branch, debugging,
+> bug-filing, git safety) are hard rules.
 
 ## What loft is
 
@@ -21,13 +21,13 @@ everything needed to work on loft is in this repo — [BUS_FACTOR.md](doc/claude
 **Build a real consumer → harvest the lessons → fix the language → ship.** Prefer the path that
 exercises a real consumer; when a slice surfaces a gap, fix on the spot if XS/S, else route to its
 canonical home ([DEVELOPMENT.md § Inserting Discovered Enhancements](doc/claude/DEVELOPMENT.md#inserting-discovered-enhancements-into-the-active-plan)).
-**Two-agent split:** this stream BUILDS + FIXES the language and documents the contract; the
-consumer's own agent USES + adversarially BREAKS it and reports gaps.
+**Two-agent split:** this stream builds and fixes the language and documents the contract; the
+consumer's own agent uses it, adversarially breaks it and reports gaps.
 **A cloud session does not build (owner):** it is not equipped for loft development itself —
 its container has no room for the full gates — so it measures, probes, triages, and writes plans
 and docs; the compiler, the runtime and the libraries are built by the agents on a local checkout,
 from what the cloud session leaves in the repo.
-**Library work is in scope HERE (owner, 2026-09-25)** — the `loft-libs-*` repos (the published
+**Library work is in scope here (owner)** — the `loft-libs-*` repos (the published
 libraries: fix, test, republish via the **loft-library skill**) are this stream's to edit, never
 delegated to a dogfood project's agent — a consumer reports the gap, this stream builds it and
 tests it on the library's TESTBED (its own CI run locally, declared dependencies only, no consumer
@@ -80,7 +80,7 @@ and a repeat-run corruption harness caps the process too (`ulimit -v`).  Under d
 ([RUN_BOUNDS.md](doc/claude/RUN_BOUNDS.md) § Store-memory ceiling, § Hang guard).
 
 For any multi-failure refactor, start `find_problems.sh --bg` before editing (detached
-`cargo test --release --no-fail-fast` → `/tmp/loft_problems.txt`).
+curated run of every test but the slow few; the summary lands in `/tmp/loft_problems.txt`).
 
 ## Tracker tags <!--noindex-->
 
@@ -168,7 +168,7 @@ src/main.rs            CLI; loads default/ then user file
   `03_text.loft`.
 - **Before non-trivial functionality, check the library catalogue (`make libcatalogue`) + `loft install`** — don't reimplement.
   Writing/reviewing `.loft`: **loft-write skill**. Language ref: [LOFT.md](doc/claude/LOFT.md), [STDLIB.md](doc/claude/STDLIB.md).
-- **A library's API: `make libcatalogue`, then the local `doc/claude/LIBRARIES.md` — NEVER a clone or
+- **A library's API: `make libcatalogue`, then the local `doc/claude/LIBRARIES.md` — never a clone or
   an installed copy**, which can lag `origin/main` ([LIBRARY_AUTHORING.md](doc/claude/LIBRARY_AUTHORING.md) § The library contract).
 - **Three optimisation tiers, kept apart** (NATIVE.md § Optimisation tiers): a perf number taken on
   the semantics build (`--native`, the test runner) is not a measurement of what ships (`--ship`,
@@ -200,30 +200,31 @@ src/main.rs            CLI; loads default/ then user file
   A recommended RULE or design is probed before it is recommended: build the cell that would
   falsify its premise first — answering feels like advice, so the check gets skipped, and an
   approved wrong rule is built on (`design-protocol` § When you RECOMMEND it).
-- **Shared knowledge:** anything durable an agent records to private memory must ALSO land in the
+- **Shared knowledge:** anything durable an agent records to private memory must also land in the
   right repo doc (memory is per-agent; the repo is the shared channel). Keep machine-specific values
   out of shared docs.
 - **Context budget:** read narrow (`grep -n` + 30–60-line windows), batch parallel reads/edits in
-  one turn, delegate broad cross-file reads to a read-only subagent that returns a diff spec,
-  batch compatible edits per slow build, pass `-q` to noisy commands, and `/compact` after each
-  committed batch ([DEVELOPMENT.md § Keeping the context budget small](doc/claude/DEVELOPMENT.md#keeping-the-context-budget-small)).
+  one turn, batch compatible edits per slow build, and pass `-q` to noisy commands.  Hand a read
+  to a read-only subagent only when it spans many large files and its answer is short (the sites,
+  the invariant, the diff to make); a read of a few known files is quicker done directly
+  ([DEVELOPMENT.md § Keeping the context budget small](doc/claude/DEVELOPMENT.md#keeping-the-context-budget-small)).
 
 ---
 
-## Branch policy — MANDATORY
+## Branch policy
 
 `main` is the release branch; every commit on it must be releasable.
 1. **Never commit on `main`** — land on a feature branch, reach main only via a GitHub PR (never a
    local `git merge`).
-2. **Push proactively — it's a SAFETY rule.** Once a change settles (compiles / tests green), commit
-   + push to the feature branch so it isn't lost. Separate from opening a PR.  A detached
+2. **Push proactively, so that nothing is lost.** Once a change settles (compiles / tests green), commit
+   + push to the feature branch. Separate from opening a PR.  A detached
    worktree's commits count too: they join the existing branch (rule 5) by merge, not
    cherry-pick, so every `@falsified-at` sha stays reachable.
 3. **Never create a branch or open a loft PR without an explicit user ask** ("create PR",
-   "switch branch"). "fix X" / "push" / "retry" are NOT such asks; a prior ask doesn't carry
+   "switch branch"). "fix X" / "push" / "retry" are not such asks; a prior ask doesn't carry
    over, and "the work looks finished" is not one either — the owner decides when an arc is
    stable. If a protected branch blocks a commit, surface it and ask.
-   ⚠ **A MERGE never waits:** once a PR is open, arm `gh pr merge --auto --squash`.  A
+   ⚠ **A merge never waits:** once a PR is open, arm `gh pr merge --auto --squash`.  A
    `loft-libs-*` change is a branch + PR + auto-merge with no ask (their `main` needs a PR);
    publish only from the merged `main`.
    ⚠ **Cadence: one or two stable PRs a day**, arcs that finish inside it, each with its own
@@ -246,18 +247,18 @@ src/main.rs            CLI; loads default/ then user file
    (`git fetch`; `git merge-base --is-ancestor origin/main <head>`). `mergeStateStatus: BEHIND`
    merges as BLOCKED even when `mergeable=MERGEABLE` — rebase + re-push first.
 
-## Debugging policy — MANDATORY
+## Debugging policy
 
 **Never `git bisect` or `git checkout HEAD -- <file>`** — both destroy uncommitted work. Instead:
 read the failing test's dump (`tests/dumps/*.txt` — IR+bytecode+trace), narrow with
 `LOFT_LOG=minimal`/`crash_tail:50`, read the 3–5 relevant files, `git show <commit>` for regressions.
 
-**READ THE FORMAL SPEC FIRST when the fix has a choice in it** — `doc/claude/formal/` is the STRICT
+**Read the formal spec first when the fix has a choice in it** — `doc/claude/formal/` is the strict
 definition, and *"the rules do not change to match the code; the code changes to match the
-rules."*  A rule written there SETTLES a question an issue presents as open: read it when an
-issue says "a design call" or "two ways to close it", before shipping a REFUSAL (a rule may say
+rules."*  A rule written there settles a question an issue presents as open: read it when an
+issue says "a design call" or "two ways to close it", before shipping a refusal (a rule may say
 it must work), before changing a shipped surface's semantics, and whenever the two backends
-disagree.  An edge the rules cannot express means the RULE wants extending, and an "OPEN: 0" line
+disagree.  An edge the rules cannot express means the rule wants extending, and an "OPEN: 0" line
 is a claim to re-measure ([formal/README.md § When to reach for this doc](doc/claude/formal/README.md)).
 
 **A rewrite that gives grief gets its logging FIRST (owner).**  Before debugging or changing an
@@ -266,11 +267,11 @@ is a claim to re-measure ([formal/README.md § When to reach for this doc](doc/c
 ([REWRITE_REASONS.md](doc/claude/REWRITE_REASONS.md)), then read what it says.  No sweep to wire
 every rule, and no checker inside the compiler — the logging a rule has must be solid.
 
-**Load the `engineering-rigor` skill the moment a situation is not diagnosed in ONE pass** —
-before the second round of probes, not after several (owner).  **The same for a FIX: a fix that
-did not work in one go — a red the first attempt left, a regression it caused, a cure that had to
-be narrowed — is retried only after loading the skill** (owner): the retry starts from its
-matrix, not from a second guess.
+**Apply the `engineering-rigor` skill the moment one pass does not settle it** (owner): before the
+second round of probes on a situation not yet diagnosed, and before the retry of a fix that did
+not work in one go — a red the first attempt left, a regression it caused, a cure that had to be
+narrowed.  The retry starts from its matrix, not from a second guess.  Load the skill once; its
+text stays in context, so load it again only after a compaction has dropped it.
 
 **Matrix-first for any non-trivial bug (esp. crash / silent corruption) — the urge to fix is the
 signal you haven't earned it:**
@@ -295,7 +296,7 @@ signal you haven't earned it:**
 
 **A loft-in-loft failure is debugged layer by layer against Rust (owner):** `make lil-diff
 P=prog.loft` runs every debug output both implementations give for the program and lists them in
-pipeline order; start at the EARLIEST layer that differs, never at the symptom (the bytecode
+pipeline order; start at the earliest layer that differs, never at the symptom (the bytecode
 writer's `stopped: …` is usually layers after the cause), and first check the `loft` binary is
 this tree's current build — a stale one fails every program alike
 ([DEBUG_LOFT_IN_LOFT.md](doc/claude/DEBUG_LOFT_IN_LOFT.md)).  Driving its score down is the
@@ -304,7 +305,7 @@ parity work: every Rust debug output wants a loft-in-loft twin with the same tex
 Full flow: [DEBUG.md](doc/claude/DEBUG.md), [plans/_INVESTIGATION_TEMPLATE.md](doc/claude/plans/_INVESTIGATION_TEMPLATE.md),
 the rules: [formal/README.md](doc/claude/formal/README.md) § When to reach for this doc.
 
-## Bug-filing policy — MANDATORY
+## Bug-filing policy
 
 **Default is FIX, not file** — a bug met while fixing another is the cheapest to fix.  An open issue
 is DEFERRED work and the owner does not defer: every issue KNOWN when a release starts is fixed
@@ -355,7 +356,7 @@ places (owner):** the compiler, the store records, and the static checker, which
 the defect with the cure switched off (`scripts/own_sweep.py --cell <cell>` reads CAUGHT, not
 MISS) — [STORE_RECORDS.md § Every new defect](doc/claude/STORE_RECORDS.md#every-new-defect-updates-the-records-and-the-checker).
 
-## Git safety — MANDATORY
+## Git safety
 
 **Never `git stash pop` / `git pull` / `git checkout HEAD -- <file>` with uncommitted changes** —
 they merge-conflict across files and have destroyed sessions. **Always commit before any operation

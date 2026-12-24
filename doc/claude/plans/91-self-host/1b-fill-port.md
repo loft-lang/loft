@@ -28,19 +28,19 @@ What the runner still takes from Rust, and the order in which that ends, is
 | Rust interpreter | loft runner |
 |---|---|
 | `#rust"…"` template per operator, `default/*.loft` | `#loft"…"` template beside it (the Rust parser skips it) |
-| `src/create.rs::generate_code_into` writes `src/fill.rs` | `selfhost/src/create.loft` writes `selfhost/src/fill.loft`; run by `selfhost/front/create.loft` |
-| `src/state/mod.rs::State` (`code`, `get_stack`, `put_stack`, `get_var`, `put_var`) | `selfhost/src/state.loft`, the same names with the width in the name (`code_u16`, `get_stack_i64`) |
+| `src/create.rs::generate_code_into` writes `src/fill.rs` | `selfhost/src/create.loft` writes `lib/loft_vm/src/fill.loft`; run by `selfhost/front/create.loft` |
+| `src/state/mod.rs::State` (`code`, `get_stack`, `put_stack`, `get_var`, `put_var`) | `lib/loft_vm/src/state.loft`, the same names with the width in the name (`code_u16`, `get_stack_i64`) |
 | `State` methods for operators with no template (`fn_call`, `var_text`, …) | methods of the same name in `state.loft` |
 | `src/ops.rs` helpers (`fused_int`, `fused_cmp`) | `selfhost/src/ops.loft`, the same names |
 | `Stores` (`src/store.rs`, `src/database/`) | the C runtime's store routines, through `selfhost/crt` (STORE_MODEL.md: the C model is the standard) |
-| the dispatch loop | generated: `fill.loft`'s `run`; `selfhost/src/fill_run.loft` drives it (`call` for one function, `run_main` for a program) and calls the natives |
-| the library functions `static_call` reaches | `selfhost/src/natives.loft` (`natives::call_native`): each native over the same stack store, through the C runtime's routines |
+| the dispatch loop | generated: `fill.loft`'s `run`; `lib/loft_vm/src/fill_run.loft` drives it (`call` for one function, `run_main` for a program) and calls the natives |
+| the library functions `static_call` reaches | `lib/loft_vm/src/natives.loft` (`natives::call_native`): each native over the same stack store, through the C runtime's routines |
 
 Regenerate the table after changing a template or porting a `State` method:
 
 ```bash
 LOFT_NO_NATIVE_LIBS=1 loft --interpret --lib selfhost/src --lib selfhost/crt/src \
-  selfhost/front/create.loft $PWD/default $PWD/selfhost/src/state.loft $PWD/selfhost/src/fill.loft
+  selfhost/front/create.loft $PWD/default $PWD/lib/loft_vm/src/state.loft $PWD/lib/loft_vm/src/fill.loft
 ```
 
 It prints `N of M operators carried`; `--missing` lists the rest, `--slots` the slot order,

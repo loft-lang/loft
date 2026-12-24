@@ -168,7 +168,7 @@ right and globally inconsistent is what that produces.
     shrinks.  A fix never has to carve a Rust file first.
   - **A file that cannot be split without fallout says so in its header**,
     `@no-split: <why>` — a generated file whose bulk is one function the split would turn
-    into calls on a hot path, say (`selfhost/src/fill.loft`: its `run` is the interpreter's
+    into calls on a hot path, say (`lib/loft_vm/src/fill.loft`: its `run` is the interpreter's
     inlined loop).  The guard, the pick and the weekly count skip it; `file-sizes.py` lists it
     with its reason, so a mark is a stated decision that stays visible, never a way to stop
     counting.  A generated file carries the mark in its GENERATOR's header text, or the next

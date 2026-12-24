@@ -91,7 +91,7 @@ switches, [RUN_BOUNDS.md](../../../doc/claude/RUN_BOUNDS.md)):
 - Native: `cargo run --bin loft -- --native file.loft`
 - The compiled leg of a check is the C backend (`--native`).
 - ⚠ **The default backend is `--native` wherever a C compiler is available** (a downloaded release
-  interprets). For the SEEING loop ALWAYS pass
+  interprets). For the seeing loop pass
   `--interpret` explicitly — strides/types are IR operands the interpreter surfaces in
   seconds, whereas `--native` pays a C compile per probe (that cost belongs at the
   final verify, not the loop).
@@ -103,7 +103,7 @@ switches, [RUN_BOUNDS.md](../../../doc/claude/RUN_BOUNDS.md)):
   `LOFT_DUMP_ELEMENTS` tune the inline struct/vector dumps.
 - **Dump files**: a failing wrap/native test writes `tests/dumps/*.txt` — full IR +
   bytecode + execution trace; the root cause is almost always visible there. (See
-  `doc/claude/RUNNING_TESTS.md`.) NEVER `git bisect` / `git checkout HEAD -- <file>` to
+  `doc/claude/RUNNING_TESTS.md`.) Never `git bisect` / `git checkout HEAD -- <file>` to
   investigate (CLAUDE.md § Debugging policy) — read the dump and reason.
 - **Tight loop**: `./scripts/find_problems.sh --subject <name>` (seconds) while
   iterating — one full gate per change of unknown reach, and `scripts/ci-run.sh recheck`

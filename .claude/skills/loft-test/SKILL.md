@@ -373,12 +373,11 @@ after-fix` / `make after-join` for exactly what a change needs.  What that list 
   the safety mechanism.  Current counts and timings live in that script — don't trust a copy.
 - **CI runs the whole suite on every PR** (all shards required), so nothing the default skips
   can be skipped on the way to main.
-- **After the targeted set:** `cargo fmt --all`, then both clippy variants —
-  `cargo clippy --all-targets --all-features -- -D warnings` and
-  `cargo clippy --no-default-features --all-targets -- -D warnings`.  The second catches lint
-  debt in conditionally compiled paths and is the one most often skipped (`make ship` runs
-  the pair).  `make gate` runs
-  fmt-check, the first variant, doc drift and `doc_hygiene` in a few minutes.
+- **After the targeted set:** `cargo fmt --all`.  Every PR run has both clippy legs, so neither
+  is run here just to prove what that run proves (owner).  Run one while a fix is aimed at it, and
+  `cargo clippy -- -D warnings` before a parser or lowering commit is handed to a PR session; the
+  leg that finds lint debt in conditionally compiled paths is
+  `cargo clippy --no-default-features --all-targets -- -D warnings`.
 
 ---
 
@@ -388,7 +387,7 @@ For multi-subsystem changes (compiler refactors, ABI changes, big
 plans crossing parser+codegen+runtime), use the background full-run:
 
 ```bash
-./scripts/find_problems.sh --bg     # detached cargo test --release --no-fail-fast
+./scripts/find_problems.sh --bg     # detached curated run; add --full for every test
 ./scripts/find_problems.sh --peek   # mid-run stats
 ./scripts/find_problems.sh --wait   # block until done
 ```
@@ -425,7 +424,7 @@ for runtime panics that have no diagnostic-printing path.
 - [ ] If pinning a P-id fix, the test name starts with `p<NNN>_`.
 - [ ] If un-ignoring, the commit message names the reason being retired.
 - [ ] Ran the targeted-suite list, not the full suite, unless the change is multi-subsystem.
-- [ ] `cargo fmt --all` applied and both clippy variants are green.
+- [ ] `cargo fmt --all` applied.
 - [ ] No `->` arm separators in any `match` (use `=>`).
 - [ ] No `cross_mode!` body shorter than `fn test() { … }` (the harness appends `fn main`, nothing else).
 - [ ] If introducing a new `tests/*.rs` binary, its name matches a subject pattern in `scripts/test_subjects.sh` (or extend one).

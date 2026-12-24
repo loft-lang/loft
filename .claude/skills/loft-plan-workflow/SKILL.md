@@ -222,7 +222,7 @@ commit having reached the trunk — the code lands on main later, on its own clo
    exist as a safety net for a plan someone left open; it does none of the doc work.
    GitHub's `Fixes #N` cannot reach the plans repo at all.
    - **A CLOSED plan's status label must be `status:finished` (delivered) or
-     `status:declined` (de-scoped) — NEVER a live status (`active` / `future` /
+     `status:declined` (de-scoped) — never a live status (`active` / `future` /
      `next` / `closing`).**  A hand-close does not swap it for you, so swap it in the same
      step: `gh issue edit <n> -R loft-lang/plans --remove-label
      status:<live> --add-label status:finished`.  The daily stale-plans audit fails the
