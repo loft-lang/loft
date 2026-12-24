@@ -263,17 +263,23 @@ edits and retires cascades.  A value whose lambda the text does not name reaches
 operator that dispatches by the lambda's number, as `OpDropFnRef` does.  `_OpCopyAll` is another
 thing: it runs `operator copy` hooks on members a copy already made.
 
-*The copy's shape, from the code that drops.*  A fn value is a pair, the lambda's number and its
-closure record, and every release of one goes through `OpDropFnRef`, which finds the record's
-`_OpDropAll` by that number.  The copy is the same route the other way:
-1. **`<record>_OpCopyClosure`**, one per closure record whose settled `_OpDropAll` frees a slot: a
-   new record, the bytes copied, and for each slot that cascade frees a copy of the store behind it
-   (a captured closure's by its own copy function, through the number beside it).  Derived after
-   `prune_empty_cascades`, so a borrowed slot stays shared and a record that owns nothing needs none.
-2. **One operator** beside `OpDropFnRef`, which replaces the closure half of the fn value at a
-   variable with a copy of its own; a value with no closure is left as it is.  Its sites are those
-   that name the drop: the two bytecode writers, the two runners, the two C writers, the store
-   records, and the operator tables.
+*The copy's shape: generated functions, no operator.*  `scopes/capture_copy.rs` already copies a
+closure of plain captures inline, with operations every backend has: `OpDatabase`, `OpCopyRecord`,
+and a test of the lambda's number (`FnRefDnr`) that picks the record type.  Both bytecode writers
+and both C writers also build a fn value from a number and a reference known only at run time (the
+`fn_ref_field_read` block).  So an operator beside `OpDropFnRef` is not needed:
+1. **`<record>_OpCopyClosure(self) -> reference`**, one per closure record that is copied: a new
+   record, the bytes copied, and per captured store, under the guard the drop cascade has
+   (`OpConvBoolFromRef(OpGetDbRef(self, off))`), a copy of that store written into the slot.
+   `mark_borrowed_captures` strips a borrowed slot's walk from the cascade by that guard
+   (`scrub_slot`, `guard_on_owner`); it strips the copy by the same call, so the copy and the
+   release cannot disagree about what a record owns.
+2. **A chooser per fn type**, `if FnRefDnr(f) == L1 { … } else …` over the program's lambdas of that
+   type, for a value whose lambda the text does not name; a value without a closure is answered as
+   it is.  In a per-file build it belongs to the unit that sees the whole program, as the dispatch
+   of `loft_drop_closure` does.  Not probed yet.
+   Both are made only for a program that places a copy: made for every closure, they would change
+   what a program without one compiles to, which P5's identity gate forbids.
 3. **Placement**, in the scope pass: the arm of a callee that answers a parameter where another arm
    answers a closure of its own; a lambda that answers a closure it captured; a local whose closure
    another name holds (`h = f`, a capture) before a `&fn` link to it is written through.
