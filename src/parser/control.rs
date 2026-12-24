@@ -12513,6 +12513,17 @@ impl Parser {
 
     fn tret_bind_ok(&self, tail: &Value, block: &[Value]) -> bool {
         let verdict = self.classify_text_return(tail, block);
+        // `LOFT_TRET_TRACE`: each text return's verdict, and the callee row a call tail waits on.
+        if crate::env_once!(std::env::var_os("LOFT_TRET_TRACE").is_some()) {
+            let callee = Self::tail_call_op(tail).map(|op| self.backward_ref_defnr(op));
+            eprintln!(
+                "[tret] fn={} pass={} verdict={verdict:?} callee={} row={:?}",
+                self.data.def(self.context).name(),
+                if self.first_pass { 1 } else { 2 },
+                callee.map_or("-", |c| self.data.def(c).name()),
+                callee.map(|c| self.row_of(c)),
+            );
+        }
         if !verdict.wants_tret_bind() {
             return false;
         }
