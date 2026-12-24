@@ -92,8 +92,9 @@ pub(super) fn release_displaced(data: &mut Data, d_nr: u32) {
 }
 
 /// `@FR-L-CapOwn` — is `call` a call of a function that answers a function value, handed no
-/// argument that can carry one?  Then the closure it answers, if any, is the caller's: it was
-/// made in the callee or below, and no other name for it outlives the call.
+/// argument that can carry one but at a parameter it owns (a moved variant's)?  Then the closure it
+/// answers, if any, is the caller's: it was made in the callee or below, or handed over to it, and
+/// no other name for it outlives the call.
 pub(crate) fn answers_own_closure(call: &Value, vars: &Function, data: &Data) -> bool {
     let Value::Call(f, args) = call.unspan() else {
         return false;
@@ -102,7 +103,23 @@ pub(crate) fn answers_own_closure(call: &Value, vars: &Function, data: &Data) ->
     matches!(def.def_type, DefType::Function)
         && !def.is_operator()
         && matches!(def.returned().base(), Type::Function(..))
-        && !args.iter().any(|a| value_may_carry_fnref(a, vars, data))
+        && !args.iter().enumerate().any(|(i, a)| {
+            !takes_closure(data, *f, i) && value_may_carry_fnref(a, vars, data)
+        })
+}
+
+/// `@FR-L-CapOwn` — is parameter `i` of `f` a function value the callee owns (a moved variant's,
+/// `crate::variants`)?  The caller then holds no name for the closure it hands over there.
+pub(super) fn takes_closure(data: &Data, f: u32, i: usize) -> bool {
+    if i >= 64 || f as usize >= data.definitions.len() {
+        return false;
+    }
+    let def = data.def(f);
+    def.moved_params() & (1u64 << i) != 0
+        && def
+            .attributes()
+            .get(i)
+            .is_some_and(|a| matches!(a.typedef.base(), Type::Function(..)))
 }
 
 struct Walk<'a> {

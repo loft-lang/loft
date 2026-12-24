@@ -96,6 +96,7 @@ mod confinement;
 mod construct_elide;
 mod convert;
 mod displaced_closure;
+pub(crate) use closure_keep::value_may_carry_fnref;
 pub(crate) use displaced_closure::answers_own_closure;
 mod disturbance;
 mod drops;

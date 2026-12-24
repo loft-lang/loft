@@ -57,6 +57,10 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
     while at < queue.len() {
         let caller = queue[at];
         at += 1;
+        for v in hand_over_closures(data, caller, &mut built) {
+            queue.push(v);
+            made.push(v);
+        }
         let mut decisions: Vec<Option<Moved>> = Vec::new();
         {
             // The deciding walk only reads `data`, so the caller's body cannot change under
@@ -119,6 +123,130 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
         data.definitions[caller as usize].code = code;
     }
     made
+}
+
+/// `@FR-L-CapOwn` — give every call of `caller` that answers a function value, and is handed a
+/// closure nothing else names (`same(made(6))`), the moved variant of its callee: the closure is
+/// the callee's, which answers it or releases it, and the answer is the caller's own.  On the
+/// shared body the answer and the argument's temporary are two names for one closure, and each
+/// released it.  Answers the variants built.
+fn hand_over_closures(
+    data: &mut Data,
+    caller: u32,
+    built: &mut HashMap<(u32, u64, bool), u32>,
+) -> Vec<u32> {
+    let def = data.def(caller);
+    let mut sites: Vec<(u32, u64)> = Vec::new();
+    def.code.walk(&mut |n| {
+        if answers_fn(data, n)
+            && let Value::Call(f, _) = n
+        {
+            let mask = moved_closures(data, caller, &def.variables, n, &[]).unwrap_or(0);
+            sites.push((*f, mask));
+        }
+    });
+    let mut made = Vec::new();
+    if sites.iter().all(|&(_, mask)| mask == 0) {
+        return made;
+    }
+    let targets: Vec<Option<u32>> = sites
+        .into_iter()
+        .map(|(f, mask)| {
+            (mask != 0).then(|| {
+                *built.entry((f, mask, false)).or_insert_with(|| {
+                    let v = variant(data, f, mask);
+                    made.push(v);
+                    v
+                })
+            })
+        })
+        .collect();
+    let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
+    let mut temps = Vec::new();
+    let mut k = 0;
+    name_moved(data, &mut code, &targets, &mut k, &mut temps);
+    let def = &mut data.definitions[caller as usize];
+    def.code = code;
+    // The temporary a call through the answer is made from was typed a borrow of the argument.
+    for t in temps {
+        if def.variables.is_compiler_generated(t) {
+            def.variables.clear_skip_free(t);
+        }
+    }
+    made
+}
+
+/// Is `n` a call whose declared answer is a function value?
+fn answers_fn(data: &Data, n: &Value) -> bool {
+    matches!(n, Value::Call(f, _) if is_fn_ref(data.def(*f).returned()))
+}
+
+/// The parameters at which `call` hands its callee a closure nothing else names, where the moved
+/// body can take them: every other argument carries no function value, so the answer is one of
+/// these closures or the callee's own.  `open` are the callees being asked about above this one: a
+/// recursive call is moved exactly if the function it calls can be, which is the question open.
+fn moved_closures(
+    data: &Data,
+    caller: u32,
+    vars: &Function,
+    call: &Value,
+    open: &[(u32, u64)],
+) -> Option<u64> {
+    let Value::Call(f, args) = call.unspan() else {
+        return None;
+    };
+    if !answers_fn(data, call.unspan()) || !movable_callee(data, caller, *f) {
+        return None;
+    }
+    let attrs = data.def(*f).attributes();
+    let mut mask = 0u64;
+    for (i, a) in args.iter().enumerate() {
+        if !crate::scopes::value_may_carry_fnref(a, vars, data) {
+            continue;
+        }
+        let own = crate::scopes::answers_own_closure(a, vars, data)
+            || moved_closures(data, caller, vars, a, open).is_some();
+        let by_value = attrs
+            .get(i)
+            .is_some_and(|at| !at.hidden && is_fn_ref(&at.typedef));
+        if !own || !by_value || i >= 64 {
+            return None;
+        }
+        mask |= 1u64 << i;
+    }
+    if open.contains(&(*f, mask)) {
+        return Some(mask);
+    }
+    let mut open = open.to_vec();
+    open.push((*f, mask));
+    let whole = |i: usize| answers_param_whole_in(data, *f, i, mask, true, &open).is_ok();
+    (mask != 0 && (0..64).all(|i| mask & (1u64 << i) == 0 || whole(i))).then_some(mask)
+}
+
+/// Name each target in the order [`hand_over_closures`] met its call; `temps` are the locals
+/// bound to one.
+fn name_moved(
+    data: &Data,
+    node: &mut Value,
+    targets: &[Option<u32>],
+    k: &mut usize,
+    temps: &mut Vec<u16>,
+) {
+    if let Value::Set(v, val) = node
+        && answers_fn(data, val.unspan())
+        && targets[*k].is_some()
+    {
+        temps.push(*v);
+    }
+    if answers_fn(data, node)
+        && let Value::Call(f, _) = node
+    {
+        if let Some(t) = targets[*k] {
+            *f = t;
+        }
+        *k += 1;
+    }
+    node.for_each_child_mut(&mut |c| name_moved(data, c, targets, k, temps));
 }
 
 /// The block a bound move places after its statement: the local it handed the callee lets
@@ -1506,7 +1634,7 @@ fn in_reach(data: &Data, caller: u32, f: u32) -> bool {
 /// parameter: a variant answering the caller's other argument would change what the caller
 /// binds.  A leaf the ownership oracle cannot place answers no.
 fn answers_param_whole(data: &Data, f: u32, i: usize, fn_ref: bool) -> Result<(), &'static str> {
-    answers_param_whole_in(data, f, i, 1u64 << i.min(63), fn_ref)
+    answers_param_whole_in(data, f, i, 1u64 << i.min(63), fn_ref, &[])
 }
 
 /// [`answers_param_whole`] for parameter `i` of a copy variant copying every parameter in
@@ -1529,7 +1657,7 @@ fn answers_params_whole(
         return Err("an exit copies a call's answer into a re-made buffer");
     }
     if crate::keys::copy_bracket_off() {
-        return answers_param_whole_in(data, f, i, mask, false);
+        return answers_param_whole_in(data, f, i, mask, false, &[]);
     }
     let def = data.def(f);
     let attrs = def.attributes();
@@ -1911,6 +2039,7 @@ fn answers_param_whole_in(
     i: usize,
     mask: u64,
     fn_ref: bool,
+    open: &[(u32, u64)],
 ) -> Result<(), &'static str> {
     let def = data.def(f);
     let attrs = def.attributes();
@@ -1941,7 +2070,7 @@ fn answers_param_whole_in(
     let is_p = |x: &Value| matches!(last_value(x), Value::Var(y) if *y == p);
     def.code.walk(&mut |n| {
         if let Value::Return(x) = n {
-            ok = ok && leaf_answers(data, f, &def.variables, p, x, true);
+            ok = ok && leaf_answers(data, f, &def.variables, p, x, true, open);
             answered = answered || is_p(x);
         }
     });
@@ -1951,7 +2080,7 @@ fn answers_param_whole_in(
             !valued
                 || bl.operators.last().is_none_or(|l| {
                     answered = answered || is_p(l);
-                    leaf_answers(data, f, &def.variables, p, l, true)
+                    leaf_answers(data, f, &def.variables, p, l, true, open)
                 })
         }
         _ => true,
@@ -1983,14 +2112,35 @@ fn last_value(v: &Value) -> &Value {
 /// delivers a value `if` through a join temporary whose bind COPIES an owned local, so the
 /// parameter answered in an arm would leave the moved store unowned: it is answered only as a
 /// whole exit.
-fn leaf_answers(data: &Data, f: u32, vars: &Function, p: u16, val: &Value, whole: bool) -> bool {
-    let leaf = |l: &Value, whole: bool| leaf_answers(data, f, vars, p, l, whole);
+fn leaf_answers(
+    data: &Data,
+    f: u32,
+    vars: &Function,
+    p: u16,
+    val: &Value,
+    whole: bool,
+    open: &[(u32, u64)],
+) -> bool {
+    let leaf = |l: &Value, whole: bool| leaf_answers(data, f, vars, p, l, whole, open);
     match val.unspan() {
         Value::Var(x) if *x == p => whole,
         Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
         Value::If(_, t, e) => leaf(t, whole) && leaf(e, whole),
         Value::Block(bl) => bl.operators.last().is_none_or(|l| leaf(l, whole)),
         Value::Insert(ops) => ops.last().is_none_or(|l| leaf(l, whole)),
+        // `@FR-L-CapOwn` — a lambda's record holds what it captured, the parameter included, and
+        // leaves with it.
+        Value::FnRef(..) if is_fn_ref(vars.tp(p)) => true,
+        // A call handed the parameter answers the callee's view of it, or its own; one handed only
+        // closures nothing names is moved in its turn.
+        Value::Call(..)
+            if is_fn_ref(vars.tp(p))
+                && answers_fn(data, val.unspan())
+                && (crate::scopes::answers_own_closure(val, vars, data)
+                    || moved_closures(data, f, vars, val, open).is_some()) =>
+        {
+            true
+        }
         _ => match crate::use_analysis::ownership_of(data, f, val) {
             Own::Owned => true,
             Own::Borrowed { base } | Own::Join { base } => {
@@ -2064,7 +2214,58 @@ fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
     }
     def.code = code;
     def.returned = new_returned;
+    if is_fn_ref(&def.returned) {
+        exit_by_arm(&mut def.code);
+    }
     v
+}
+
+/// `@FR-L-CapOwn` — write each exit of `body` that is a value branch as one exit per arm
+/// (`if c { made(9) } else { f }` as `if c { return made(9); } else { return f; }`).  Which arm
+/// runs says whether the moved closure is answered or released, and a release stands before an
+/// exit, not inside a value.
+fn exit_by_arm(body: &mut Value) {
+    fn branches(val: &Value) -> bool {
+        match val.unspan() {
+            Value::If(..) => true,
+            Value::Block(bl) => bl.operators.last().is_some_and(branches),
+            _ => false,
+        }
+    }
+    fn leave(val: &mut Value) {
+        match val.unspan_mut() {
+            Value::If(_, t, e) => {
+                leave(t);
+                leave(e);
+            }
+            Value::Block(bl) if !bl.operators.is_empty() => {
+                leave(bl.operators.last_mut().expect("not empty"));
+                bl.result = Type::Never;
+            }
+            Value::Return(_) | Value::Break(_) | Value::Continue(_) => {}
+            other => {
+                let answer = std::mem::replace(other, Value::Null);
+                *other = Value::Return(Box::new(answer));
+            }
+        }
+    }
+    fn returns(n: &mut Value) {
+        if let Value::Return(x) = n
+            && branches(x)
+        {
+            let mut answer = std::mem::replace(&mut **x, Value::Null);
+            leave(&mut answer);
+            *n = answer;
+        }
+        n.for_each_child_mut(&mut returns);
+    }
+    returns(body);
+    if let Value::Block(bl) = body.unspan_mut()
+        && let Some(last) = bl.operators.last_mut()
+        && branches(last)
+    {
+        leave(last);
+    }
 }
 
 /// Can a name other than `v` hold the closure `v` holds?  Another fn-ref local whose deps name

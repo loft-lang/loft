@@ -2174,8 +2174,10 @@ pub fn closure_param_facts(data: &Data, d: u32) -> Vec<(u16, u8)> {
 
 /// Can `val` hold a fn-ref somewhere inside it?  Read from its TYPE, and from the variables it
 /// reads: a value of a type that cannot carry a fn-ref may still be read out of one that can,
-/// which this does not care about — only the argument value itself reaches the callee.
-pub(super) fn value_may_carry_fnref(val: &Value, function: &Function, data: &Data) -> bool {
+/// which this does not care about — only the argument value itself reaches the callee.  A lambda
+/// written in place is a fn-ref whose closure record is a variable, not a read of one, and a call
+/// through a fn-ref names that fn-ref the same way; both carry one.
+pub(crate) fn value_may_carry_fnref(val: &Value, function: &Function, data: &Data) -> bool {
     let mut may = false;
     val.walk(&mut |n| match n {
         Value::Var(x) if *x < function.count() => {
@@ -2184,6 +2186,16 @@ pub(super) fn value_may_carry_fnref(val: &Value, function: &Function, data: &Dat
         Value::Call(f, _) => {
             may =
                 may || type_may_carry_fnref(&data.def(*f).returned, data, &mut HashSet::default());
+        }
+        Value::FnRef(_, clos, _) => may = may || *clos != u16::MAX,
+        Value::CallRef(f, _) if *f < function.count() => {
+            may = may
+                || match function.tp(*f).base() {
+                    Type::Function(_, ret, ..) => {
+                        type_may_carry_fnref(ret, data, &mut HashSet::default())
+                    }
+                    _ => true,
+                };
         }
         _ => {}
     });
