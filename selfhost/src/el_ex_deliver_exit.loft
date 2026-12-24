@@ -448,7 +448,7 @@ pub fn capture_tail_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   }
   tail = el_ir::unspan(bl.operators[-1]!);
   rooted = closure_rooted(e, tail) || match tail {
-    NdVar { n: lv } => !vars.vars[lv].argument && (el_ex_tail_view::ls_views_local(e, vars, [lv]) || (e.closure_var >= 0 && el_types::deps(el_vars::tp(vars, lv)).contains(e.closure_var))),
+    NdVar { n: lv } => !vars.vars[lv].argument && (el_ex_tail_view::ls_views_local(e, vars, [lv]) || el_ex_copy::views_an_argument(vars, lv) || (e.closure_var >= 0 && el_types::deps(el_vars::tp(vars, lv)).contains(e.closure_var))),
     _ => false
   };
   td = heap_def(el_vars::tp(vars, rb));

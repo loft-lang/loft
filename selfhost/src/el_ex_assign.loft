@@ -793,7 +793,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     }
     l = l[..-1] + [rx!.code];
     t = rx!.tp;
-  } else if context == "return from block" && len(l) > 0 && (t is TyOptional) && !(result is TyOptional) && !is_nullable_wrapper(e, t) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(t)) == el_types::struct_enum_def(result) {
+  } else if context == "return from block" && len(l) > 0 && (t is TyOptional || result is TyOptional) && !is_nullable_wrapper(e, t) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(el_types::base(result)) >= 0 && el_types::struct_enum_def(el_types::base(t)) == el_types::struct_enum_def(el_types::base(result)) {
     esnode = el_ex_into::enum_slot_read(e, l[-1] ?? ir::NdNull, t, vars);
     l = l[..-1] + [esnode];
   }
@@ -870,6 +870,10 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     t = result;
   }
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::report_same_named_pair(e, result, t, "return from block", el_ex_null::node_start(e, stmts[-1] ?? n)) {
+    t = result;
+  }
+  if !e.first_pass && context == "return from block" && len(l) > 0 && el_types::base(t) is TyFunction && el_types::base(result) is TyFunction && !el_types::fn_stands_for(el_types::base(t), el_types::base(result)) {
+    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on return from block");
     t = result;
   }
   // `validate_convert` at a body's tail: a plain scalar or text its result does not take is
@@ -4125,6 +4129,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     if tsnap != null {
       return ex(tsnap!, ir::TyVoid);
     }
+  }
+  if !e.first_pass && op == "=" && (x.code is NdNull) && (x.tp is TyVector) && !el_vars::is_unknown(x.tp) {
+    return ex(ir::NdNull, ir::TyVoid);
   }
   set_node = if op == "=" && re_point { el_ex_assign_link::peel_place_ref_set(v, x.code) } else { el_ir::v_set(v, x.code) };
   out_node = if !declaring { el_ex_place::text_payload_mirror(e, vars, v, set_node) } else { set_node };

@@ -55,9 +55,6 @@ fn item_literal_def(e: el::El, vars: el_vars::Vars, it: integer, item_want: ir::
     return vd;
   }
   lc = el_ex_object::literal_context(e, item_want);
-  if lc is TyVoid {
-    return -1;
-  }
   el_ex_place::unqualify_literal(e, it);
   match e.p.nodes[it] {
     SStructLit { name: ln, member: lm, fields: lfs, base: lb } => {
@@ -65,7 +62,7 @@ fn item_literal_def(e: el::El, vars: el_vars::Vars, it: integer, item_want: ir::
         return -1;
       }
       raw = el::qualified_def(e, ln, lm);
-      li = el_ex_object::literal_instance(e, vars, raw, lfs, expected: lc);
+      li = el_ex_object::literal_instance(e, vars, raw, lfs, expected: if lc is TyVoid { ir::TyUnknown { n: 0 } } else { lc });
       if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) && !el_types::is_open_instance(e, if el::def(e, li).def_type == el::DT_ENUM_VALUE { el::def(e, li).parent } else { li }) {
         li
       } else {
@@ -1393,7 +1390,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       el::diag_error(e, el_tok, "cannot store {display_type_name(e, x.tp)} elements in a vector<{display_type_name(e, in_t)}>{el_convert::enum_number_cure(e, x.tp, in_t)}");
       cx = x.code;
     }
-    if (el_ir::is_null(cx) || (e.first_pass && !el_types::is_unknown(x.tp) && !el_types::is_unknown(in_t) && el_convert::convert_store(e, vars, x.code, x.tp, in_t, quiet: true) == null)) && (el_types::base(x.tp) is TyFloat || el_types::base(x.tp) is TySingle || el_types::base(x.tp) is TyInteger) && (el_types::base(in_t) is TyInteger || el_types::base(in_t) is TySingle) {
+    if ((!e.first_pass && el_ir::is_null(cx)) || (e.first_pass && !el_types::is_unknown(x.tp) && !el_types::is_unknown(in_t) && !(in_t is TyOptional && el_types::base(x.tp) is TyInteger && el_types::base(in_t) is TyInteger) && el_convert::convert_store(e, vars, x.code, x.tp, in_t, quiet: true) == null)) && (el_types::base(x.tp) is TyFloat || el_types::base(x.tp) is TySingle || el_types::base(x.tp) is TyInteger) && (el_types::base(in_t) is TyInteger || el_types::base(in_t) is TySingle) {
       el_tok2 = match e.p.nodes[n] { SVecLit { at: lt2 } => closing_bracket(e, lt2), _ => -1 };
       if x.tp is TyFloat && el_types::base(in_t) is TySingle && !(in_t is TyOptional) {
         el::diag_error(e, el_tok2, "cannot store float elements in a vector<single> (would lose precision); write `single` literals with the `f` suffix (`[1.0f, 2.0f]`), or cast each element with 'as single'");
