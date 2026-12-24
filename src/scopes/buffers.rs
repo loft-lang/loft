@@ -591,7 +591,13 @@ pub(super) fn lazy_buffer_mints(code: &mut Value, function: &mut Function, data:
     };
     let frees = free_ops(data);
     let is_null = data.def_nr("OpRefIsNull");
-    for av in 0..function.count() {
+    let mut order: Vec<u16> = (0..function.count()).collect();
+    if crate::keys::renumber_vars_enabled() {
+        // @PLN253 B7: the guards in front of one call stand in the order pass 2 claimed
+        // their buffers, not in the number pass 1 gave each.
+        order.sort_by_key(|&u| (function.work_claim(u).unwrap_or(usize::MAX), u));
+    }
+    for av in order {
         if !function.is_caller_hidden_buf(av)
             || function.is_argument(av)
             || function.is_inline_ref(av)

@@ -634,6 +634,7 @@ impl Parser {
                         bl.operators.insert(0, v_set(vr, Value::Null));
                     }
                 }
+                order_head_work_inits(&self.vars, &mut bl.operators);
             }
             self.data.definitions[c as usize].code = code;
             std::mem::swap(
@@ -644,6 +645,28 @@ impl Parser {
         }
         self.work_buffer_pool_kept = pool;
     }
+}
+
+/// Under `LOFT_RENUMBER_VARS`, the null inits of the work refs that open a body (the preamble
+/// and the buffers `patch_callers_in` adds) in the order pass 2 claimed each
+/// ([`Function::work_claim`]): the source order of their sites, where the number pass 1 gave
+/// can follow which callees it had declared (@PLN253 B7).  A buffer's place in the release
+/// sweep is its init's (`register_binding`, `@FR-H-Drop`), and outside a cycle the two orders
+/// agree.
+pub(crate) fn order_head_work_inits(vars: &Function, ops: &mut [Value]) {
+    if !crate::keys::renumber_vars_enabled() {
+        return;
+    }
+    let refs: HashSet<u16> = vars.work_ref_vars().into_iter().collect();
+    let run = ops
+        .iter()
+        .take_while(|op| matches!(op, Value::Set(r, _) if refs.contains(r)))
+        .count();
+    // The preamble inserts each init at the front, so it stands in reverse claim order.
+    ops[..run].sort_by_key(|op| match op {
+        Value::Set(r, _) => std::cmp::Reverse((vars.work_claim(*r).unwrap_or(usize::MAX), *r)),
+        _ => std::cmp::Reverse((usize::MAX, u16::MAX)),
+    });
 }
 
 /// Every definition some `FnRef` names — promoting one changes the signature every function

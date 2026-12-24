@@ -2071,20 +2071,62 @@ impl Cx<'_> {
         }
         let def = self.data.def(d);
         let skip = body::fnref_only_texts(def, self.data);
+        let count = def.variables().count();
         let mut next = 0u16;
-        let ranks: Vec<Option<u16>> = (0..def.variables().count())
-            .map(|u| {
-                if skip.contains(&u) {
-                    None
-                } else {
+        let ranks: Vec<Option<u16>> = if crate::keys::renumber_vars_enabled() {
+            // @PLN253 B7 — ranked by the code: the arguments, then each local where the body
+            // first names it, then the ones it never names.  A variable keeps the number pass 1
+            // gave it, and pass 1's numbering follows which callees the build had declared, so
+            // the same body is numbered one way built whole and another built alone.
+            let vars = def.variables();
+            let mut order: Vec<u16> = (0..count).filter(|&u| vars.is_argument(u)).collect();
+            let mut seen = vec![false; count as usize];
+            for &u in &order {
+                seen[u as usize] = true;
+            }
+            def.code.frame_vars_by_use(&mut seen, &mut order);
+            order.retain(|&u| u < count);
+            let by_use = order.len();
+            def.code.frame_vars_in_order(&mut seen, &mut order);
+            order.retain(|&u| u < count);
+            order.extend((0..count).filter(|&u| !seen[u as usize]));
+            // The ones the body never reads, by what C writes of them: their number, which
+            // pass 1 gave, decides only between two that print alike.
+            let base = |u: u16| vars.name(u).trim_end_matches(|c: char| c.is_ascii_digit() || c == '_');
+            order[by_use..].sort_by_cached_key(|&u| (base(u).to_string(), format!("{:?}", vars.tp(u)), u));
+            let mut ranks = vec![None; count as usize];
+            for u in order {
+                if !skip.contains(&u) {
+                    ranks[u as usize] = Some(next);
                     next += 1;
-                    Some(next - 1)
                 }
-            })
-            .collect();
+            }
+            ranks
+        } else {
+            (0..count)
+                .map(|u| {
+                    if skip.contains(&u) {
+                        None
+                    } else {
+                        next += 1;
+                        Some(next - 1)
+                    }
+                })
+                .collect()
+        };
         let r = ranks.get(v as usize).copied().unwrap_or(Some(v));
         self.c_ranks.borrow_mut().insert(d, ranks);
         r
+    }
+
+    /// `d`'s variables in the order C declares them: by [`Self::c_rank`], the unranked last.
+    /// By number unless `LOFT_RENUMBER_VARS` ranks them by the code (@PLN253 B7).
+    pub(crate) fn c_order(&self, d: u32, count: usize) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..count).collect();
+        if crate::keys::renumber_vars_enabled() {
+            order.sort_by_key(|&v| (self.c_rank(d, v as u16).unwrap_or(u16::MAX), v));
+        }
+        order
     }
 
     /// The work texts of `d` C never writes: those [`Self::c_rank`] gives no rank.

@@ -576,6 +576,86 @@ impl Value {
     /// `CallRef`, tuple and iterator variable, and the frame deps of every block's result type.
     /// A `Call`'s first field is a definition, not a variable, and is left alone.  The caller
     /// renumbers the variable table's own type deps in tandem.
+    /// The frame variables this IR names, each once, in the order a walk of it meets them —
+    /// the nodes [`Self::renumber_frame_var`] renumbers.  A function's variables in this order are
+    /// numbered by its code alone, whatever order its passes created them in (@PLN253 B7).
+    pub fn frame_vars_in_order(&self, seen: &mut Vec<bool>, out: &mut Vec<u16>) {
+        self.frame_vars_walk(seen, out, false);
+    }
+
+    /// [`Self::frame_vars_in_order`] passing over a `Set` of a value that names no variable —
+    /// the null inits the scope pass puts at a body's head in variable-number order, which would
+    /// number every variable by that order again: such a variable is met where the body first
+    /// uses it.
+    pub fn frame_vars_by_use(&self, seen: &mut Vec<bool>, out: &mut Vec<u16>) {
+        self.frame_vars_walk(seen, out, true);
+    }
+
+    fn names_no_var(&self) -> bool {
+        let mut seen = Vec::new();
+        let mut out = Vec::new();
+        self.frame_vars_walk(&mut seen, &mut out, false);
+        out.is_empty()
+    }
+
+    fn frame_vars_walk(&self, seen: &mut Vec<bool>, out: &mut Vec<u16>, skip_inits: bool) {
+        let mut note = |v: u16| {
+            let i = v as usize;
+            if i >= seen.len() {
+                seen.resize(i + 1, false);
+            }
+            if !seen[i] {
+                seen[i] = true;
+                out.push(v);
+            }
+        };
+        match self {
+            Value::Var(n) => note(*n),
+            Value::Set(_, inner) if skip_inits && inner.names_no_var() => {}
+            Value::Set(v, inner) => {
+                note(*v);
+                inner.frame_vars_walk(seen, out, skip_inits);
+            }
+            Value::CallRef(v, xs) => {
+                note(*v);
+                for x in xs {
+                    x.frame_vars_walk(seen, out, skip_inits);
+                }
+            }
+            Value::Call(_, xs) | Value::Insert(xs) | Value::Tuple(xs) | Value::Parallel(xs) => {
+                for x in xs {
+                    x.frame_vars_walk(seen, out, skip_inits);
+                }
+            }
+            Value::Block(bl) | Value::Loop(bl) => {
+                for op in &bl.operators {
+                    op.frame_vars_walk(seen, out, skip_inits);
+                }
+            }
+            Value::If(c, t, e) => {
+                c.frame_vars_walk(seen, out, skip_inits);
+                t.frame_vars_walk(seen, out, skip_inits);
+                e.frame_vars_walk(seen, out, skip_inits);
+            }
+            Value::Return(inner) | Value::Drop(inner) | Value::Yield(inner) => {
+                inner.frame_vars_walk(seen, out, skip_inits);
+            }
+            Value::Span(b) => b.1.frame_vars_walk(seen, out, skip_inits),
+            Value::Iter(v, a, b, c) => {
+                note(*v);
+                a.frame_vars_walk(seen, out, skip_inits);
+                b.frame_vars_walk(seen, out, skip_inits);
+                c.frame_vars_walk(seen, out, skip_inits);
+            }
+            Value::TupleGet(v, _) | Value::FnRef(_, v, _) => note(*v),
+            Value::TuplePut(v, _, inner) => {
+                note(*v);
+                inner.frame_vars_walk(seen, out, skip_inits);
+            }
+            _ => {}
+        }
+    }
+
     pub fn renumber_frame_var(&mut self, from: u16, to: u16) {
         match self {
             Value::Var(n) if *n == from => *n = to,

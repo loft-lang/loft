@@ -1086,6 +1086,9 @@ pub struct Function {
     work_texts: BTreeSet<u16>,
     // Work variables for stores
     work_refs: BTreeSet<u16>,
+    /// The work refs in the order this pass claimed them — the source order of their sites,
+    /// which the number pass 1 gave can disagree with (@PLN253 B7, [`Self::work_claim`]).
+    work_claims: Vec<u16>,
     /// `@FR-R-WorkBuffer` — the subset of `work_refs` a caller mints for a callee's WORK
     /// BUFFER parameter rather than its result.  Parse-time only, read by the scope pass's
     /// null control; nothing at codegen tells the two apart, because nothing needs to.
@@ -1300,6 +1303,7 @@ impl Function {
             annotated: HashSet::new(),
             work_texts: BTreeSet::new(),
             work_refs: BTreeSet::new(),
+            work_claims: Vec::new(),
             work_buffer_refs: BTreeSet::new(),
             arm_consumed: BTreeSet::new(),
             inline_ref_vars: BTreeSet::new(),
@@ -1635,6 +1639,7 @@ impl Function {
         self.work_fmt = 0;
         self.work_texts.clear();
         self.work_refs.clear();
+        self.work_claims.clear();
         self.arm_consumed.clear();
         self.arm_consumed.clone_from(&other.arm_consumed);
         self.inline_ref_vars.clear();
@@ -1766,6 +1771,7 @@ impl Function {
             work_fmt: Self::highest_minted(other, "__fmt_"),
             work_texts: BTreeSet::new(),
             work_refs: BTreeSet::new(),
+            work_claims: Vec::new(),
             work_buffer_refs: other.work_buffer_refs.clone(),
             inline_ref_vars: other.inline_ref_vars.clone(),
             borrow_arm_vars: other.borrow_arm_vars.clone(),
@@ -5825,7 +5831,7 @@ impl Function {
     /// hoisted `Set(v, Null)` the slot allocator skips them ("no first_def")
     /// and codegen panics with "Incorrect var __ncc_N[65535]".
     pub fn register_work_ref(&mut self, var_nr: u16) {
-        self.work_refs.insert(var_nr);
+        self.note_work_ref(var_nr);
     }
 
     /// Whether `var_nr` is a registered work-ref temporary (a generated
@@ -6553,7 +6559,7 @@ impl Function {
         self.variables[v as usize].caller_hidden_buf = false;
         self.inline_ref_vars.remove(&v);
         self.trace_work_ref(v, tp);
-        self.work_refs.insert(v);
+        self.note_work_ref(v);
         v
     }
 
@@ -6620,7 +6626,7 @@ impl Function {
             self.variables[v as usize].skip_free = false;
         }
         self.trace_work_ref(v, tp);
-        self.work_refs.insert(v);
+        self.note_work_ref(v);
         v
     }
 
@@ -6693,7 +6699,7 @@ impl Function {
         } else {
             self.add_variable(VarName::made(&n), tp, lexer)
         };
-        self.work_refs.insert(v);
+        self.note_work_ref(v);
         v
     }
 
@@ -6714,7 +6720,7 @@ impl Function {
         } else {
             self.add_variable(VarName::made(&n), tp, lexer)
         };
-        self.work_refs.insert(v);
+        self.note_work_ref(v);
         v
     }
 
@@ -6723,7 +6729,7 @@ impl Function {
         let n = format!("__vdb_{}", self.work_vdb + 1);
         self.work_vdb += 1;
         let v = self.add_variable(VarName::made(&n), tp, lexer);
-        self.work_refs.insert(v);
+        self.note_work_ref(v);
         v
     }
 
@@ -7315,8 +7321,25 @@ impl Function {
     /// Register an existing variable as a work-reference so that `parse_code`
     /// inserts `Set(v, Null)` at the function body start.  This pre-reserves v
     /// in the outer scope, ensuring its frame slot survives inner-block FreeStack.
-    pub fn add_to_work_refs(&mut self, v: u16) {
+    /// `v` joins the work refs; its first claim this pass is its place in [`Self::work_claim`].
+    fn note_work_ref(&mut self, v: u16) {
         self.work_refs.insert(v);
+        if !self.work_claims.contains(&v) {
+            self.work_claims.push(v);
+        }
+    }
+
+    /// Where this pass claimed work ref `v` among the others: the source order of the sites,
+    /// the same whichever callees pass 1 had declared, so a buffer's place follows its site
+    /// in a build of the whole program and in a build of its file alone (@PLN253 B7).  `None`
+    /// for a ref this pass never claimed.
+    #[must_use]
+    pub fn work_claim(&self, v: u16) -> Option<usize> {
+        self.work_claims.iter().position(|&u| u == v)
+    }
+
+    pub fn add_to_work_refs(&mut self, v: u16) {
+        self.note_work_ref(v);
     }
 
     /// Return true if `v` is a compiler-generated temporary — its

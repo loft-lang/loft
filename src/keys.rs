@@ -2120,6 +2120,14 @@ pub fn work_buffer_pool_enabled() -> bool {
 /// buffers from the caller's one pool again, instead of a pool of its own
 /// (`Parser::pooled_work_buffer`, `@FR-R-WorkBuffer`).  The bisect step for a frame whose
 /// buffers moved with the split.
+/// `LOFT_RENUMBER_VARS=1` — the C names and orders a function's variables by its code
+/// (`Cx::c_rank`): the arguments, then each local where the body first names it.  Off, they go
+/// by variable number, which pass 1 decides (@PLN253 B7).
+pub fn renumber_vars_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_RENUMBER_VARS"))
+}
+
 pub fn work_buffer_pool_by_cycle_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_WORK_BUFFER_POOL_CYCLE"))
