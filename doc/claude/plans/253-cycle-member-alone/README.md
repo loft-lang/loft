@@ -150,6 +150,16 @@ What the 57 units and the 2 refusals hold, by blocker:
   use, `el_ex_place` and `el_types` still differ: the cut declares locals the alone unit does
   not, and work-park names carry variable numbers (`loft_wp_n_record_place_write_…_13`
   against `_10`).  Refs a round minted and a later round promoted or retired keep their slots.
+  Traced in `el_ex_call`'s `call_args_at` on B18 (`LOFT_VAR_TABLE`): both builds hold the same
+  957 variables with the same types, scopes and deps.  Only their order differs, from
+  variable 249 on, where the alone build has `__ref_87` before `_elm_39`.  A variable keeps
+  the number pass 1 gave it (`Function::work_refs` finds pass 2's `__ref_N` by name), and on
+  pass 1 a call to a function the build has not declared yet mints no buffer.  The whole build
+  has not declared a callee in a cycle file it parses later; the alone build has declared every
+  placed partner from its header.  So pass 1 mints a different count of `__ref`s before each
+  site.  The cure is a numbering pass 1 does not decide: renumber a function's variables by
+  their pass-2 claims once pass 2 ends, or keep pass 1 from minting a variable pass 2 numbers.
+  The first goes for the whole build as well, so every program's C moves (census-diffed).
 - **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
   `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
   `call_args_at` takes 18 parameters against 19.  `call_args_at`'s half is traced
