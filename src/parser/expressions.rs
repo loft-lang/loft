@@ -8980,8 +8980,10 @@ use a separate collection or add after the loop"
         // over-cleared one frees a store somebody else still holds.
         let call_has_body = match code.unspan() {
             Value::Call(d, _) => {
+                // A placed callee has its body where the whole program's walk read it before
+                // this one (`read_later`).
                 !matches!(self.data.def(*d).code(), Value::Null)
-                    || self.data.bodied_elsewhere.contains(d)
+                    || (self.data.bodied_elsewhere.contains(d) && !self.read_later(*d))
             }
             _ => false,
         };

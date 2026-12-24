@@ -141,7 +141,7 @@ both builds name the rule that fired in one and not the other; neither is diagno
 
 | file | lines | function | what differs |
 |---|---|---|---|
-| `el_ex_tuple` | 4393 | `rewrite_tail_tuple_with_w` | the return promotion: the cut renames the local `bt` (bound from `boxed_tail_into`, answered through `bt ?? n0`) onto the return buffer, alone it stays a local; `LOFT_TRACE_RETPROMO` in both builds names the condition |
+| `el_ex_tuple` | 4393 | `rewrite_tail_tuple_with_w` | on pass 1 the tail `bt ?? n0` reads as the local `bt` in the cut (`LOFT_TRACE_RETPROMO`: `BlockTail ls=["bt"]`, renamed onto the buffer) and as the call's buffer `__ref_16` alone (bound): alone the placed `boxed_tail_into` already has its hidden buffer on pass 1, in the cut its file is read after this one |
 | `el_ex_deliver` | 99832 | `vector_return` | the result clause of `@FR-R-WorkBuffer` promotes 2 work refs in the cut and 1 alone: `admit_result_ref` declines a ref numbered before an argument, and whether a ref was minted in pass 1 or in pass 2 follows which callees were declared (B13) |
 
 What the 57 units and the 2 refusals hold, by blocker:
@@ -250,7 +250,8 @@ What the 57 units and the 2 refusals hold, by blocker:
     (`is_loft_fn`, the buffer's type off its variable); a callee placed with
     `FACT_REBIND_SAFE` passes, its buffer type read off the hidden attribute (`el_ex_base`).
   - Not under the switch: the pass-2 rebuild of a local's deps from a call
-    (`rebuild_call_deps`) asked whether the callee has a body; a placed callee has
+    (`rebuild_call_deps`) asked whether the callee has a body; a placed callee has, where
+    the whole program's walk read it before this body (`read_later`)
     (`el_ex_pattern`, `el_ex_loop`: a local kept a dep, so its null init was hoisted ahead
     of a statement and its release moved).
   Open, `el_ex_deliver`: the number test in `admit_result_ref` and the swap in
