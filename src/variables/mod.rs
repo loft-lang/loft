@@ -6106,7 +6106,9 @@ impl Function {
             }
             // C23-R12 — a leading `_` is the one meaning that spelling has to a program: "unused
             // on purpose", on any name it writes.  The compiler's names are spelled so too.
-            if var.name.starts_with('_') || spelled.contains('#') {
+            // A name with a space is one no program can write (`arm closure …`): nothing the
+            // author could read or delete.
+            if var.name.starts_with('_') || spelled.contains(['#', ' ']) {
                 continue;
             }
             // A parameter that another parameter's DEFAULT reads is read — the body is

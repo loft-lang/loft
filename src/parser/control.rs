@@ -1843,6 +1843,8 @@ impl Parser {
                 l.extend(guard_capture_binds);
             }
         }
+        // C127 — death four: the store was this block's last statement, so no `if` follows it.
+        self.retire_fit_candidate(pending_fit.take());
         self.lexer.token("}");
         if matches!(l.last(), Some(Value::Line(_))) {
             l.pop();

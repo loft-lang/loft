@@ -210,6 +210,14 @@ fn fresh(hdr: &Path, lib: &Lib) -> bool {
         && keys.components == Some(loft::headers::components_of_file(&lib.path))
 }
 
+/// Does the store hold the code of `lib`: its unit, which is empty only where the file declares
+/// no function (`@bodied`)?  An empty unit of any other file is one an earlier loft stored over
+/// the good one ([`store_absent_unit`]), and every link against it fails.
+fn has_unit(units: &Path, lib: &Lib) -> bool {
+    let bodied = lib.keys.as_ref().is_some_and(|k| k.bodied);
+    fa::metadata(&unit_file(units, &lib.path)).is_ok_and(|m| m.len() > 0 || !bodied)
+}
+
 /// The state directory of program `abs_file`.
 fn state_dir(abs_file: &str) -> PathBuf {
     let p = Path::new(abs_file);
@@ -301,9 +309,7 @@ pub(crate) fn prepare(
     // A file with no stored unit is built again too: a build that failed may have written its
     // header and nothing else.
     let mut dirty: HashSet<usize> = (0..libs.len())
-        .filter(|&i| {
-            !fresh(&hdr, &libs[i]) || !fa::exists(unit_file(&prepared.units, &libs[i].path))
-        })
+        .filter(|&i| !fresh(&hdr, &libs[i]) || !has_unit(&prepared.units, &libs[i]))
         .collect();
     // Each level's groups use only groups of earlier levels: a level's jobs run at once.
     let level_of = levels_of(&libs, &groups);
@@ -990,7 +996,9 @@ fn stored_unit(prepared: &Prepared, path: &str, body: &str) -> String {
 /// or types, and its unit is stored empty — or a job beside this one parsed the file from
 /// source first and left its header, which this job then placed instead of building the file.
 /// Its header says which (`@bodied`), and that job stored the unit beside it: storing an empty
-/// one over it lost every function of the file at the link.
+/// one over it lost every function of the file at the link.  A level removes its files' headers
+/// before its first job, so in a level of more files than jobs at once a file queued late meets
+/// this whenever an earlier job uses it.
 fn store_absent_unit(hdr: &Path, units: &Path, path: &str, label: &str) -> Result<(), String> {
     let missing =
         || format!("loft: the build of {path} wrote no code for the functions it declares");

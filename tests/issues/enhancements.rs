@@ -96,9 +96,47 @@ fn run() -> integer { n: (u8, integer) = (5, 1); nb(n.0); c = &n.0; c += 10; m =
     .expr("run()")
     .advice(
         "a step past `0..255` takes this type's default, `0` — nothing here says which values \
+the step may produce at a_narrow_tuple_member_link_writes_the_member:1:24",
+    )
+    .advice(
+        "a step past `0..255` takes this type's default, `0` — nothing here says which values \
 the step may produce at a_narrow_tuple_member_link_writes_the_member:2:77",
     )
     .result(Value::Long(16_161));
+}
+
+/// `@FR-E-Uncomp-NN` (@C127) — a step that ends its block is reported as one with a statement
+/// after it is: no `if` can follow to read whether it fitted.
+#[test]
+fn a_narrow_step_that_ends_a_body_is_advised() {
+    code!(
+        "fn step(p: &u8) { p += 1; }
+fn run() -> integer { b: u8 = 255; step(b); b }"
+    )
+    .expr("run()")
+    .advice(
+        "a step past `0..255` takes this type's default, `0` — nothing here says which values \
+the step may produce at a_narrow_step_that_ends_a_body_is_advised:1:26",
+    )
+    .result(Value::Long(0));
+}
+
+/// `@FR-L-CapOwn` — each arm of a branch that builds a capturing closure is held under a name
+/// the compiler makes (`arm closure …`), which no `never-read` warning speaks of: the program
+/// has no such variable to read or delete.
+#[test]
+fn a_closure_built_by_a_branch_arm_draws_no_unread_warning() {
+    code!(
+        "struct Arm73 { a: integer }
+fn run() -> integer {
+    e = Arm73 { a: 2 };
+    p = e.a > 1;
+    g: fn() -> integer = if p { fn() -> integer { 3 + e.a } } else { fn() -> integer { 5 + e.a } };
+    g()
+}"
+    )
+    .expr("run()")
+    .result(Value::Long(5));
 }
 
 /// `@FR-T-Record` (loft#1875) — a TEXT member of a tuple local is the tuple's own text, so a
