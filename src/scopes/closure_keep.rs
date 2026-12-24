@@ -1736,20 +1736,28 @@ fn build_moves(
     Some(moves)
 }
 
+/// What a generator's frame takes with a closure ([`given_by`]).
+pub(super) enum Given {
+    /// A call's answer or null: the closure alone, which nobody else holds.
+    Alone,
+    /// The record local of a lambda built there, and the backings of what it captures.
+    Record(u16, Vec<u16>),
+}
+
 /// `@FR-G-Call` — can a generator's frame take the closure `value` gives a fn-ref?  Yes for a
 /// call's answer and null, which nobody else holds, and for a lambda built there whose record can
-/// leave its local: the record has one build, and nothing reads a capture after it.  The answer
-/// is that record, with the backings of what it captures.  `None` for any other value: a field,
+/// leave its local: the record has one build, and nothing reads a capture after it.  `None` for any other value: a field,
 /// an element or another name keeps the closure.
 pub(super) fn given_by(
     value: &Value,
     data: &Data,
     function: &Function,
     code: &Value,
-) -> Option<Option<(u16, Vec<u16>)>> {
+) -> Option<Given> {
     let Value::Block(build) = value.unspan() else {
         // No fn-ref the callee could be handed is the one asked about, so none is named.
-        return Scopes::rhs_is_another_closure(value, u16::MAX, function, data).then_some(None);
+        return Scopes::rhs_is_another_closure(value, u16::MAX, function, data)
+            .then_some(Given::Alone);
     };
     if build.name != "fn_ref_with_closure" {
         return None;
@@ -1763,7 +1771,10 @@ pub(super) fn given_by(
     if minted != 1 || (0..moves.len()).any(twice) {
         return None;
     }
-    Some(Some((r, moves.into_iter().map(|(_, b)| b).collect())))
+    Some(Given::Record(
+        r,
+        moves.into_iter().map(|(_, b)| b).collect(),
+    ))
 }
 
 /// [`given_by`] for every value fn local `v` takes: the records built for it.
@@ -1783,7 +1794,7 @@ pub(super) fn builds_given(
     });
     let mut out = HashMap::default();
     for value in values {
-        if let Some((r, backings)) = given_by(value, data, function, code)? {
+        if let Given::Record(r, backings) = given_by(value, data, function, code)? {
             out.insert(r, backings);
         }
     }
