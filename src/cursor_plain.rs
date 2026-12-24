@@ -152,5 +152,6 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         total += pass.done;
         data.definitions[d as usize].code = code;
     }
+    crate::rewrite_census::fired("R-CursorPlain", total);
     total
 }

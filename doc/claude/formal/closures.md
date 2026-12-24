@@ -415,7 +415,7 @@ with the closure's environment in scope.
   n)()`, whose other arm makes one: leaked); a lambda that answers a closure it captured (freed
   twice); the answer of a call through a fn-ref, handed over (`same(h())`: leaked); a local bound again
   in a loop pass after a lambda over it was built in that pass, or in an arm of a choice a lambda of
-  the pass captures (`a = if c { fwd } else { oth = made(i); oth }`), leaked.  In a loop pass (loft#2961,
+  the pass captures (`a = if c { fwd } else { oth = made(i); oth }`), leaked.  In a loop pass (loft#2961, <!-- doc-lint: ok -->
   `probes/p5/2961-*.loft` of @PLN239): a struct holding a closure given a second name that is kept
   (freed twice), or its closure written through a view of it (read after free), or written twice, once
   under a condition (leaked); a lambda on one path and a call's answer on the other, returned from the
