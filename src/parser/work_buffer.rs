@@ -693,7 +693,7 @@ pub(crate) fn order_head_work_inits(vars: &Function, ops: &mut [Value], fn_name:
             .iter()
             .filter_map(|&r| vars.work_claim(r).map(|c| (c, r)))
             .collect();
-        claimed.sort();
+        claimed.sort_unstable();
         let at: Vec<String> = claimed
             .iter()
             .map(|&(_, r)| {

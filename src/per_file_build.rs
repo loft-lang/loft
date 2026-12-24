@@ -215,7 +215,7 @@ fn fresh(hdr: &Path, lib: &Lib) -> bool {
 /// the good one ([`store_absent_unit`]), and every link against it fails.
 fn has_unit(units: &Path, lib: &Lib) -> bool {
     let bodied = lib.keys.as_ref().is_some_and(|k| k.bodied);
-    fa::metadata(&unit_file(units, &lib.path)).is_ok_and(|m| m.len() > 0 || !bodied)
+    fa::metadata(unit_file(units, &lib.path)).is_ok_and(|m| m.len() > 0 || !bodied)
 }
 
 /// The state directory of program `abs_file`.
@@ -1009,7 +1009,7 @@ fn store_absent_unit(hdr: &Path, units: &Path, path: &str, label: &str) -> Resul
     }
     // The header was removed before this level's jobs ran and moves after its unit is stored, so
     // a unit found here is of the source as it is now.
-    if fa::read_to_string(&unit_file(units, path)).is_ok_and(|u| !u.is_empty()) {
+    if fa::read_to_string(unit_file(units, path)).is_ok_and(|u| !u.is_empty()) {
         return Ok(());
     }
     Err(missing())

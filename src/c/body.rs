@@ -1570,20 +1570,22 @@ impl FnWriter<'_> {
             .count()
     }
 
+    /// The rewrite census (`LOFT_REWRITE_CENSUS`), per function as the native writer counts: the
+    /// analyses this body reads were settled when it was set up.
+    fn count_rewrites(&self) {
+        use crate::rewrite_census::fired;
+        fired("R-TextBorrow", self.borrowed.iter().filter(|b| **b).count());
+        fired("R-SliceBorrow", self.slice_borrows);
+        fired("R-LazySplit", self.lazy.len());
+        fired("R-CharWalk", self.char_walks.len());
+        fired("R-RetAdopt", usize::from(self.adopt.is_some()));
+    }
+
     /// The body: the locals, the temporaries and the statements.
     /// The function's C body, and how many statements it holds — its own lines, without the
     /// declarations, the blank lines and the frame-site bookkeeping (`small_function`).
     pub(crate) fn write(mut self) -> Result<(String, usize), String> {
-        // The rewrite census (`LOFT_REWRITE_CENSUS`), per function as the native writer counts:
-        // the analyses this body reads were settled when it was set up.
-        {
-            use crate::rewrite_census::fired;
-            fired("R-TextBorrow", self.borrowed.iter().filter(|b| **b).count());
-            fired("R-SliceBorrow", self.slice_borrows);
-            fired("R-LazySplit", self.lazy.len());
-            fired("R-CharWalk", self.char_walks.len());
-            fired("R-RetAdopt", usize::from(self.adopt.is_some()));
-        }
+        self.count_rewrites();
         let code = self.code;
         self.cold_plan();
         self.dc = self.deferred_plan();
