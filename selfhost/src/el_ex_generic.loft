@@ -402,6 +402,18 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
         _ => { b.ok = false; }
       }
     },
+    // `@FR-G-Mono` — a cursor parameter binds through what it steps and what it walks
+    // (`iterator<T>` against `iterator<integer>`), as `zip_children` pairs them; a cursor
+    // against anything else relates to nothing and binds nothing.
+    TyIterator { step: ps, inner: pin } => {
+      match a {
+        TyIterator { step: ast, inner: ain } => {
+          bind_type_vars(e, ps, ast, b, false);
+          bind_type_vars(e, pin, ain, b, false);
+        },
+        _ => {}
+      }
+    },
     // A tuple parameter binds through its members, pairwise (`vector<(T, U)>` against
     // `vector<(integer, text)>` binds both): a boxed tuple's `__tuple<…>` record by its members.
     TyTuple { elems: pe } => {
