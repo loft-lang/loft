@@ -159,7 +159,6 @@ src/op_census.rs	host
 src/op_layout.rs	not ported
 src/ops/number_text.rs	runtime
 src/opt/attrs.rs	not ported
-src/gen_inline.rs	not ported
 src/opt/laps.rs	not ported
 src/opt/ledger_sites.rs	not ported
 src/opt/mod.rs	not ported
