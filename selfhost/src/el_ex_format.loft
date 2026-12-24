@@ -1017,6 +1017,13 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
           }
         }
       }
+      if fbn != "" {
+        nm = fbn;
+        vk = if e.first_pass { 0 } else {
+          fvk = el_schema::schema_type(e, "vector<{fbn}>");
+          if fvk >= 0 { fvk } else { vector_store(e, pin, nm) }
+        };
+      }
       if el_ex_base::has_nullable_vec_elem(inner) {
         if nm == "" {
           nm = el_ex_base::registration_name(e, inner);

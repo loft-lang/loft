@@ -74,13 +74,13 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
       TyFunction { args: ga, result: gr, dep: gd, consts: gc } => {
         open_arg = false;
         for x in ga {
-          if over_type_var(e, x) {
+          if over_foreign_type_var(e, x) {
             open_arg = true;
           }
         }
         if !open_arg {
           vars.lambda_node = node;
-          vars.lambda_hint = ir::TyFunction { args: ga, result: if over_type_var(e, gr) { ir::TyUnknown { n: 0 } } else { gr }, dep: gd, consts: gc };
+          vars.lambda_hint = ir::TyFunction { args: ga, result: if over_foreign_type_var(e, gr) { ir::TyUnknown { n: 0 } } else { gr }, dep: gd, consts: gc };
         }
       },
       _ => {}
@@ -126,6 +126,17 @@ fn over_type_var(e: el::El, t: ir::TypeT) -> boolean {
     TyVector { inner } => over_type_var(e, inner),
     _ => false
   }
+}
+
+fn over_foreign_type_var(e: el::El, t: ir::TypeT) -> boolean {
+  tvs: vector<integer> = [];
+  el_dispatch::collect_type_vars(e, t, tvs);
+  for tv in tvs {
+    if len([for ctv in e.type_vars if ctv.holder == tv { 1 }]) == 0 {
+      return true;
+    }
+  }
+  false
 }
 
 // An argument read under its hint: a seeded literal built at its element type, any other
@@ -647,7 +658,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         }
       }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
-      lowered = bl.name == "tvnull" || (lowers && (bl.name == "tvnulleq" || bl.name == "tvnullne")) || bl.name == "tvfield" || bl.name == "tvslotfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselect" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || bl.name == "tvtupleelem" || bl.name == "tvcapture" || bl.name == "tvreduce" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
+      lowered = bl.name == "tvnull" || bl.name == "tvnullvalue" || (lowers && (bl.name == "tvnulleq" || bl.name == "tvnullne")) || bl.name == "tvfield" || bl.name == "tvslotfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselect" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || bl.name == "tvtupleelem" || bl.name == "tvcapture" || bl.name == "tvreduce" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
       if (!lowered && bl.name.starts_with("tv")) || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
         return "a `{bl.name}` block";
       }
@@ -1376,10 +1387,6 @@ pub fn copy_returned_views_into(e: el::El, node: ir::Node, copy: integer, owned:
 }
 
 pub fn overfilled_call(e: el::El, vars: el_vars::Vars, def: ir::Definition, given: vector<ir::Node>) -> boolean {
-  if def.def_type == el::DT_GENERIC {
-    vis = len([for ga in def.attributes if !ga.hidden { 1 }]);
-    return len(given) > vis;
-  }
   attrs = def.attributes;
   if len(given) > len(attrs) {
     return true;

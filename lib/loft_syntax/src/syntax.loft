@@ -332,11 +332,15 @@ fn ty_arg(p: Syntax) -> integer? {
   }
 }
 
-// NamedType <- Path TypeArgs? IntSuffix? ('.' Ident)? '?'?     parse_type, parse_type_inner
+// NamedType <- Path (TypeArgs ('::' Ident)?)? IntSuffix? ('.' Ident)? '?'?     parse_type, parse_type_inner
 fn named_ty(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [n: path, (a: ty_args)?, (l: limit)?, (sz: alias_size)?, (nn: not_null)?, (s: assoc)?, (q: quest)?] => {
+    [n: path, (a: ty_args)?, (sv: scope_variant)?, (l: limit)?, (sz: alias_size)?, (nn: not_null)?, (s: assoc)?, (q: quest)?] => {
+      if sv != null && a == null {
+        p.pos = at;
+        return null;
+      }
       name = name_of(p, n);
       member = member_of(p, n);
       args: vector<integer> = [];
@@ -351,6 +355,10 @@ fn named_ty(p: Syntax) -> integer? {
           },
           _ => {}
         }
+      }
+      if sv != null {
+        vnm = name_of(p, sv);
+        member = if member != "" { "{member}::{vnm}" } else { "::{vnm}" };
       }
       assoc = "";
       if s != null {
@@ -441,6 +449,7 @@ fn items(p: Syntax, n: integer?) -> vector<integer> {
   }
   match p.nodes[n ?? 0] {
     SList { items } => items,
+    STy { args } => args,
     _ => []
   }
 }
@@ -477,6 +486,14 @@ fn not_null(p: Syntax) -> integer? {
 fn assoc(p: Syntax) -> integer? {
   match p {
     [Dot, n: ident] => n,
+    _ => null
+  }
+}
+
+// `::Variant` — a variant of a generic enum instance (`Shape<integer>::Dot`).
+fn scope_variant(p: Syntax) -> integer? {
+  match p {
+    [Scope, n: ident] => n,
     _ => null
   }
 }
@@ -2229,9 +2246,25 @@ fn primary(p: Syntax) -> integer? {
       add(p, SVarAttr { at: at, var: name, attr: attr, arg: a, tp: null }),
     [Ident { name }, Hash, Ident { name: attr }] =>
       add(p, SVarAttr { at: at, var: name, attr: attr, arg: null, tp: null }),
-    [n: path, a: call_args] => add(p, SCall { at: at, f: n, args: items(p, a) }),
-    [n: ident, ta: ty_args, a: call_args] => add(p, SCall { at: at, f: n, args: items(p, a), targs: items(p, ta) }),
-    [n: path] => n,
+    [n: path] => {
+      if p.pos < len(p.src) && p.src[p.pos] is LParen {
+        ca = call_args(p);
+        if ca != null {
+          return add(p, SCall { at: at, f: n, args: items(p, ca) });
+        }
+      } else if p.pos < len(p.src) && p.src[p.pos] is Lt {
+        saved_p = p.pos;
+        ta = ty_args(p);
+        if ta != null && p.pos < len(p.src) && p.src[p.pos] is LParen {
+          ca2 = call_args(p);
+          if ca2 != null {
+            return add(p, SCall { at: at, f: n, args: items(p, ca2), targs: items(p, ta) });
+          }
+        }
+        p.pos = saved_p;
+      }
+      n
+    },
     [Dollar] => add(p, SDollar { at: at }),
     [l: literal] => l,
     _ => null

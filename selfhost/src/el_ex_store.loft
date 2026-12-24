@@ -52,8 +52,10 @@ pub fn size_call(e: el::El, list: vector<ir::Node>, t: ir::TypeT) -> Ex? {
   wide = ir::TyInteger { spec: wide_spec() };
   op = "";
   n = -1;
-  match t {
+  pt = el_types::peel_link(t);
+  match pt {
     TyVector { inner } => { op = "OpSizeVector"; n = el_ex_member::elem_stride(e, inner); },
+    TySorted { n: sd } => { op = "OpSizeVector"; n = el_ex_member::elem_stride(e, ir::TyReference { n: sd, dep: [] }); },
     TyReference { n: d } => {
       kt = el::def(e, d).known_type;
       if (el::def(e, d).def_type == el::DT_STRUCT || el::def(e, d).def_type == el::DT_ENUM_VALUE) && kt != el::NO_TYPE {

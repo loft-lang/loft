@@ -671,8 +671,8 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_a
     if u != null {
       return ex(u!, to);
     }
-    src_nm = el_convert::int_alias_name(x.tp);
-    dst_nm = el_convert::int_alias_name(to);
+    src_nm = el_convert::int_alias_name(e, x.tp);
+    dst_nm = el_convert::int_alias_name(e, to);
     mask_cure = el_convert::narrowing_mask_cure(e, to);
     el::diag_error(e, at_pos, "narrowing cast from {src_nm} to {dst_nm} may not fit at runtime; use `{dst_nm}?` for a checked cast (value or null), give it a fallback with `as {dst_nm} ?? <value>`{mask_cure}");
     return ex(ir::NdNull, to);

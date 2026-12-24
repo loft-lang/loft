@@ -878,28 +878,18 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
     size = 4;
     record = true;
   }
-  if size == -2 {
+  hv0 = generic_holder(e, el_types::base(elem));
+  if hv0 >= 0 && !(elem is TyOptional && !el_types::is_open_instance(e, hv0)) {
+    size = -1 - hv0;
+    record = true;
+    marked = true;
+  } else if size == -2 {
     size = if e.first_pass { 0 } else { record_size(e, elem) };
     record = size >= 0;
-    // A template's element of its own variable has no width yet: the read carries the
-    // variable's marker (`type_var_stride`), which each instance rewrites (@PLN165 C2).
-    hv = generic_holder(e, el_types::base(elem));
-    if hv >= 0 {
-      size = -1 - hv;
-      record = true;
-      marked = true;
-    }
-  }
-  // …and so does a `T?` element (`vector_elem_iter_stride` answers 0 for the placeholder under
-  // the `?`): each instance rewrites the marker to its bound element's stride, the tagged
-  // `__nullable<S>` wrapper's where `T?` binds one (`@FR-N-Shape`).
-  if size == -1 && elem is TyOptional {
-    hvo = generic_holder(e, el_types::base(elem));
-    if hvo >= 0 {
-      size = -1 - hvo;
-      record = true;
-      marked = true;
-    }
+  } else if size == -1 && elem is TyOptional && hv0 >= 0 {
+    size = -1 - hv0;
+    record = true;
+    marked = true;
   }
   if (size < 0 && !marked) || (op == "" && !record) {
     return null;
@@ -915,7 +905,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
   // (A tagged `__nullable<S>` element is the slot itself: its tag is at the element's start.)
   // (A LINKED element is read through its id, `OpVectorRefNullable`: the record itself — a
   // struct-enum element a `reference<E>` field links among them, `@FR-H-LongRef`.)
-  if record && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !linked_record(e, elem) {
+  if record && !marked && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !linked_record(e, elem) {
     get = el::cl(e, "OpGetField", [get, ir::NdInt { n: 0 }, ir::NdInt { n: pk }]);
   }
   // A tuple element is read as its record.
@@ -1546,7 +1536,7 @@ pub fn comprehension_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   v = el_vars::create_unique(vars, "vec", ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] });
   built = comprehension_into(e, vars, v, n, declared: declared, as_value: true);
   vt = if !(built.tp is TyVoid) { built.tp } else { el_vars::tp(vars, v) };
-  if e.first_pass {
+  if e.first_pass || (vt is TyNever) {
     return ex(ir::NdNull, vt);
   }
   items = match built.code { NdInsert { items: its } => its, _ => return ex(ir::NdNull, ir::TyUnknown { n: 0 }) };
@@ -1841,9 +1831,11 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       }
       // (One refusal for the source: a nullable collection's names the `?` and both
       // discharges, the fallback only where that said nothing — loft#1453.)
-      if !el_types::is_unknown(x.tp) && !nullable_collection_refusal(e, x.tp, "iterate over", "is iterable", "zero iterations") {
+      if !el_types::is_unknown(x.tp) && !nullable_collection_refusal(e, x.tp, "iterate over", "is iterable", "zero iterations", at: e.p.nodes[source].at) {
         el::refuse(e, "a comprehension over this source: {type_kind(x.tp)}");
       }
+      el_vars::set_var_type(vars, v, ir::TyNever);
+      el_vars::pop_loop(vars);
       return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
     }
     match x.code {
@@ -3550,7 +3542,7 @@ pub fn special_form_hint(e: el::El, vars: el_vars::Vars, name: text, arg_idx: in
   src = types[0]!;
   src_dense = el_types::base(el_types::peel_link(src));
   src_vec = src_dense is TyVector;
-  elem0 = if src_vec || name == "map" || name == "filter" || name == "reduce" { combinator_source_elem(e, src_dense) } else { null };
+  elem0 = if src_vec || name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if" { combinator_source_elem(e, src_dense) } else { null };
   if elem0 == null && (name == "map" || name == "filter" || name == "reduce") && (el_types::base(el_types::peel_link(src)) is TyText) {
     elem0 = ir::TyCharacter;
   }
@@ -3656,7 +3648,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     carried = ir::TyTuple { elems: [types[0]!, acc_type, types[2]!] };
     return ex(el_ir::v_block(list, carried, "tvreduce"), acc_type);
   }
-  fitted = el_ex_builtin::reduce_signature_fits(e, vars, list[1]!, types[1]!, in_elem, fn_args, fn_ret, el_ex_literal::is_empty_literal(list[1]!));
+  fitted = el_ex_builtin::reduce_signature_fits(e, vars, list[1]!, types[1]!, in_elem, fn_args, fn_ret, el_ex_literal::is_empty_literal(list[1]!), at: at);
   if fitted == null {
     return ex(ir::NdNull, acc_type);
   }

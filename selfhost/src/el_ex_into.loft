@@ -292,6 +292,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
         }
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
+      if e.first_pass && d >= 0 && (el::def(e, d).def_type == el::DT_TYPE_TEMPLATE || (el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE)) {
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -1969,7 +1972,13 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           fc = el::cl(e, "OpNullRefSentinel", []);
         } else {
           x = dense_read(e, vars, x, at);
+          prev_fw2 = e.nstore_what;
+          prev_fat2 = e.at;
+          e.nstore_what = "the field";
+          e.at = e.p.nodes[fe!].at;
           fc = stored(e, vars, x, at);
+          e.nstore_what = prev_fw2;
+          e.at = prev_fat2;
         }
         if fc == null && !e.first_pass && !(x.tp is TyOptional) && el_convert::plain_enum(el_types::peel_link(x.tp)) && el_types::base(at) is TyInteger {
           // `@FR-Op-EnumNum` (`field_store_refusal`): a plain enum is no number; the cast is

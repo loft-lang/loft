@@ -530,6 +530,14 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             caps += [el::Capture { name: c, tp: if e.first_pass { ir::TyUnknown { n: 0 } } else { el_types::without_deps(ct) } }];
             continue;
           }
+          if vars.vars[cv].argument && !withdrawn && !hidden_param(e, vars, cv) && !(el_vars::tp(vars, cv) is TyRefVar) && vars.vars[cv].value_const {
+            if e.first_pass {
+              el::diag_error(e, at, "Cannot modify const parameter '{c}' from a closure; remove 'const' or capture a local copy");
+              el_cell::box_in(e, e.context, c);
+            }
+            caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
+            continue;
+          }
           if vars.vars[cv].argument && !withdrawn && (vars.vars[cv].value_const || el_vars::tp(vars, cv) is TyRefVar || hidden_param(e, vars, cv)) {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a parameter written by it", ret_at: ret);
           }
@@ -548,7 +556,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         scalar_cap = el_convert::plain_scalar(el_types::base(ct)) || el_convert::plain_enum(el_types::base(ct)) || el_types::base(ct) is TyText || el_types::base(ct) is TyIterator;
         fn_cap = el_types::base(ct) is TyFunction;
         tuple_cap = match ct {
-          TyTuple { elems: tce } => !written.contains(c) && len([for tcm in tce if !(el_convert::plain_scalar(tcm) || tcm is TyText || (tcm is TyReference && struct_ref(e, tcm) >= 0 && el_ex_object::literal_def(e, struct_ref(e, tcm)))) { 1 }]) == 0,
+          TyTuple { elems: _ } => !written.contains(c) && tuple_cap_elem(e, ct),
           _ => false
         };
         if !heap && !scalar_cap && !fn_cap && !tuple_cap {
@@ -2369,6 +2377,19 @@ pub fn null_local_slot(e: el::El, vars: el_vars::Vars, v_nr: integer) -> vector<
         el::cl(e, "OpSetInt4", [ir::NdVar { n: v_nr }, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }])
       ] }, ir::NdNull)];
     }
+  }
+}
+
+fn tuple_cap_elem(e: el::El, t: ir::TypeT) -> boolean {
+  b = el_types::base(t);
+  match b {
+    TyTuple { elems: te } => len([for tm in te if !tuple_cap_elem(e, tm) { 1 }]) == 0,
+    TyReference { n: rn } => !(t is TyOptional) && ((struct_ref(e, b) >= 0 && el_ex_object::literal_def(e, struct_ref(e, b))) || (rn >= 0 && el::def(e, rn).def_type == el::DT_ENUM_VALUE)),
+    TyEnum { n: _ } => true,
+    TyVector { inner: _ } => true,
+    TyFunction { args: _ } => true,
+    TyIterator { step: _ } => true,
+    _ => el_convert::plain_scalar(b) || b is TyText || keyed_kind(b)
   }
 }
 

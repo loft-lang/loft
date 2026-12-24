@@ -86,6 +86,9 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     if e.first_pass && !(x.code is NdVar) && !(x.tp is TyNull) {
       _ = el_vars::create_unique(vars, "_ncc", el_types::base(x.tp));
     }
+    if !e.first_pass && el_types::is_unknown(x.tp) && !el_types::is_unknown(d.tp) {
+      return ex(ir::NdNull, d.tp);
+    }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if x.tp is TyNever {
@@ -139,6 +142,22 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     }
   }
   if lhs is TyReference {
+    lrd = match lhs { TyReference { n: lrn } => lrn, _ => -1 };
+    if lrd >= 0 && starts_with(el::def(e, lrd).name, "__tuple<") && el_types::base(d.tp) is TyTuple {
+      t_elems = [for ta in el::def(e, lrd).attributes { ta.typedef[0] ?? ir::TyVoid }];
+      tup_tp = ir::TyTuple { elems: t_elems };
+      held_t = el_vars::create_unique(vars, "_ncc", ir::TyReference { n: lrd, dep: [] });
+      el_vars::register_work_ref(vars, held_t);
+      if e.first_pass {
+        return ex(el_ir::v_block([el_ir::v_set(held_t, x.code), el_ir::v_if(ir::NdBoolean { b: true }, d.code, d.code)], tup_tp, "ncc"), if d.tp is TyOptional { ir::TyOptional { inner: tup_tp } } else { tup_tp });
+      }
+      dc_t = stored(e, vars, d, if d.tp is TyOptional { ir::TyOptional { inner: tup_tp } } else { tup_tp }) ?? d.code;
+      pres_t = el_ex_operator::record_tuple_not_null(e, vars, held_t, lrd) ?? ir::NdBoolean { b: true };
+      ub_t = el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: held_t }, lrd, t_elems);
+      t_arm = if ub_t != null { ub_t!.code } else { dc_t };
+      res_tp = if ub_t != null { ub_t!.tp } else { tup_tp };
+      return ex(el_ir::v_block([el_ir::v_set(held_t, x.code), el_ir::v_if(pres_t, t_arm, dc_t)], res_tp, "ncc"), if d.tp is TyOptional { ir::TyOptional { inner: res_tp } } else { res_tp });
+    }
     return el_ex_binary::record_coalesce(e, vars, x, d);
   }
   if match lhs { TyEnum { is_ref } => is_ref, _ => false } {
@@ -201,15 +220,20 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     // its statement), the result borrowing the holder.  So does a call through a function value,
     // whose vector answer is the caller's (`@FR-R-WorkBuffer`'s function-value clause): the
     // holder owns it and the scope pass frees it.
+    if e.first_pass && el_ir::unspan(x.code) is NdNull {
+      return ex(ir::NdNull, lhs);
+    }
+    is_ncc = match el_ir::unspan(x.code) { NdBlock { block: ncb } => len(ncb) > 0 && ncb[0].name == "ncc", _ => false };
+    unbuf_own_call = match el_ir::unspan(x.code) { NdCall { def_nr: ucd } => ucd >= 0 && len(el_types::deps(lhs)) == 0 && !starts_with(el::def(e, ucd).name, "Op"), _ => false };
     value_call = owned_value_call(vars, x.code);
-    native = el_ex_call::fresh_native_call(e, x.code) || value_call;
-    if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && !native {
+    native = el_ex_call::fresh_native_call(e, x.code) || value_call || unbuf_own_call;
+    if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && !native && !is_ncc {
       el::refuse(e, "a vector `??` on something other than a local or a buffered loft call: {el_ex_call::node_kind(e, x.code)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     // `own_fresh_binds` wraps the holder's bind of a callee declared further down, not of one
     // declared above (the pass-order window `el_refhome` names): refused by name.
-    later = !el_ex_call::buffered_loft_call(e, x.code) && match el_ir::unspan(x.code) { NdCall { def_nr } => def_nr > e.context && el::def(e, def_nr).source == e.source && el::is_active_source(e, e.source), _ => false };
+    later = !el_ex_call::buffered_loft_call(e, x.code) && match el_ir::unspan(x.code) { NdCall { def_nr } => def_nr > e.context && !starts_with(el::def(e, def_nr).name, "i_") && el::def(e, def_nr).source == e.source && el::is_active_source(e, e.source), _ => false };
     if later {
       el::refuse(e, "a vector local bound from a later-declared function's vector result (own_fresh_binds' pass order)");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -755,7 +779,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   }
   rd_read = struct_ref(e, rt);
   if rd_read >= 0 && el::def(e, rd_read).def_type == el::DT_STRUCT {
-    n_rec = if arg != null { el_ex_assign::expression(e, vars, arg!).code } else { ir::NdInt { n: el_ex_base::record_size(e, rt) } };
+    n_arg_code = if arg != null { el_ex_assign::expression(e, vars, arg!).code } else { ir::NdNull };
     el_vars::in_use(vars, fv, true);
     el_ex_literal::io_rows(e, rt);
     tmp_rec = el_vars::create_unique(vars, "read", rt);
@@ -767,6 +791,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
       el::refuse(e, "a file read of a value with no byte layout: {type_kind(rt)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
+    n_rec = if arg != null { n_arg_code } else { ir::NdInt { n: wire_binary_size(e, db_tp) } };
     read_rec = el::cl(e, "OpReadFile", [ir::NdVar { n: fv }, el::cl(e, "OpCreateStack", [ir::NdVar { n: tmp_rec }]), n_rec, ir::NdInt { n: db_tp }]);
     return ex(el_ir::v_block([el_ir::v_set(tmp_rec, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: tmp_rec }, ir::NdInt { n: db_tp }]), read_rec, ir::NdVar { n: tmp_rec }], rt, "reading file"), rt);
   }
@@ -1252,6 +1277,24 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
           tvobj = el_ex_object::object_fresh(e, vars, rd, [], ir::TyReference { n: rd, dep: [] });
           return coalesce_with(e, vars, x, ex(el_ir::v_block([tvobj.code], el_types::without_deps(b), "tvdefault"), tvobj.tp));
         }
+        if rd > 0 && starts_with(el::def(e, rd).name, "__tuple<") {
+          t_elems_q = [for ta in el::def(e, rd).attributes { ta.typedef[0] ?? ir::TyVoid }];
+          tup_tp_q = ir::TyTuple { elems: t_elems_q };
+          for tmq in t_elems_q {
+            r_tmq = el_diag::has_default_err(e, tmq);
+            if r_tmq != "" {
+              if !e.first_pass {
+                el::diag_error(e, at, "`?` needs a default here, but {r_tmq} — discharge with `?? <default>` instead, or keep the value nullable");
+              }
+              return ex(x.code, tup_tp_q);
+            }
+          }
+          d_items_q: vector<ir::Node> = [];
+          for tmq2 in t_elems_q {
+            d_items_q += [tuple_elem_default_node(e, vars, tmq2)];
+          }
+          return coalesce_with(e, vars, x, ex(ir::NdTuple { items: d_items_q }, tup_tp_q));
+        }
         if rd > 0 && el::def(e, rd).def_type == el::DT_STRUCT {
           if el_trace::on() {
             el_trace::route(e, "parse_object");
@@ -1268,7 +1311,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       },
       _ => {}
     }
-    // A text defaults to `""` (`build_default`'s text arm): `x?` is `x ?? ""`.
+        // A text defaults to `""` (`build_default`'s text arm): `x?` is `x ?? ""`.
     if b is TyText {
       return coalesce_with(e, vars, x, ex(ir::NdText { s: "" }, ir::TyText { dep: [] }));
     }
@@ -1717,5 +1760,43 @@ fn owned_value_call(vars: el_vars::Vars, n: ir::Node) -> boolean {
       _ => false
     },
     _ => false
+  }
+}
+
+fn wire_binary_size(e: el::El, kt: integer) -> integer {
+  if kt == 2 || kt == 6 { return 4; }
+  if kt == 0 || kt == 1 || kt == 3 { return 8; }
+  if kt == 4 { return 1; }
+  if kt == 5 || kt < 0 || kt >= len(e.b.types) { return 0; }
+  dt = e.b.types[kt]!;
+  match dt.parts[0] ?? ir::PtBase {
+    PtStruct { fields } | PtEnumValue { fields } => {
+      tot = 0;
+      for fld in fields {
+        if fld.name != "enum" && fld.position != 65535 {
+          tot += wire_binary_size(e, fld.content);
+        }
+      }
+      tot
+    },
+    PtEnum | PtByte => 1,
+    PtShort | PtShortRaw => 2,
+    PtInt | PtIntRaw => 4,
+    _ => 0
+  }
+}
+
+fn tuple_elem_default_node(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> ir::Node {
+  if t is TyOptional {
+    return el_convert::null_of(e, el_types::base(t)) ?? ir::NdNull;
+  }
+  if el_convert::plain_scalar(t) {
+    return scalar_default(e, t);
+  }
+  match t {
+    TyText => ir::NdText { s: "" },
+    TyTuple { elems } => ir::NdTuple { items: [for m in elems { tuple_elem_default_node(e, vars, m) }] },
+    TyReference { n: rd } => if rd > 0 && el::def(e, rd).def_type == el::DT_STRUCT { el_ex_object::object_fresh(e, vars, rd, [], ir::TyReference { n: rd, dep: [] }).code } else { ir::NdNull },
+    _ => ir::NdNull
   }
 }

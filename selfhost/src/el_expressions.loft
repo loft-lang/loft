@@ -4191,10 +4191,6 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     }
     return code;
   }
-  // A null arm is the result's absence: only a `τ?` result has one.
-  if branch_yields_null(e, el_ir::last(bl.operators)) && !(ret is TyOptional) {
-    return null;
-  }
   owned = el_types::with_deps(el_types::without_deps(el_types::base(ret)), [rb]);
   copied = el_ex_copy::copy_arms(e, vars, el_ir::last(bl.operators), rb, td, owned);
   if copied == null {

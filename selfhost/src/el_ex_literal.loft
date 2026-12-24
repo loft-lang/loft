@@ -1566,7 +1566,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   }
   if needs_append_snap {
     alinked = vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0;
-    ahoist = len(recs) == 0 && len(nested) == 0 && !(in_t is TyTuple) && tsyn < 0;
+    ahoist = len(recs) == 0 && len(nested) == 0 && (!(in_t is TyTuple) || el_ex_vector::append_row(e, in_t) >= 0) && tsyn < 0;
     asrow = el_ex_vector::append_row(e, in_t);
     if alinked || !ahoist || asrow < 0 || rows == null {
       el::refuse(e, "an appended item that reads the vector it is appended to, staged or snapshotted");
@@ -1615,7 +1615,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         // `snapshot_read_destination` (`@FR-I-Comp`, `@FR-O-Detach`): a non-scalar element whose
         // items are hoistable and unlinked snapshots `v` into `_build_src_N` ahead of the re-mint.
         linked_any = vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0;
-        all_hoist = len(recs) == 0 && len(nested) == 0 && !(in_t is TyTuple) && tsyn < 0 && len([for hx in xs if !el_ex_return::hoistable(e, hx.code) { 1 }]) == 0;
+        all_hoist = len(recs) == 0 && len(nested) == 0 && (!(in_t is TyTuple) || el_ex_vector::append_row(e, in_t) >= 0) && tsyn < 0 && len([for hx in xs if !el_ex_return::hoistable(e, hx.code) { 1 }]) == 0;
         srow = el_ex_vector::append_row(e, in_t);
         if linked_any || !all_hoist || srow < 0 || rows == null {
           el::refuse(e, "a vector literal rebinding a local it reads");
@@ -2361,7 +2361,7 @@ fn empty_elm_type(e: el::El, t: ir::TypeT, v: integer) -> ir::TypeT {
 
 // `parse_vector`'s marker for `[]` read with no element type.
 pub fn is_empty_literal(n: ir::Node) -> boolean {
-  match n {
+  match el_ir::unspan(n) {
     NdInsert { items } => len(items) == 1 && (items[0] ?? ir::NdBoolean { b: false }) is NdNull,
     _ => false
   }

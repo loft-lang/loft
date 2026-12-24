@@ -639,8 +639,13 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         }
         // A `&text` parameter with no default (a dispatcher's forwarded work buffer) takes a
         // fresh "default ref" of the caller's, as a hidden one does.
-        if pt == ir::TyRefVar { inner: ir::TyText { dep: [] } } && el_ir::is_null(dv) {
-          g2 += [el_expressions::default_text_ref(e, vars)];
+        if pt == ir::TyRefVar { inner: ir::TyText { dep: [] } } {
+          if el_ir::is_null(dv) {
+            g2 += [el_expressions::default_text_ref(e, vars)];
+          } else {
+            wv_d = el_vars::caller_text_buf(vars);
+            g2 += [el_ir::v_block([el_ir::v_set(wv_d, ir::NdText { s: "" }), el::cl(e, "OpAppendText", [ir::NdVar { n: wv_d }, dv]), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv_d }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv_d] }, "default ref")];
+          }
           t2 += [pt];
           continue;
         }
@@ -1069,6 +1074,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       }
     }
     list = copied;
+  }
+  if !e.first_pass && !callback && def.name == "n_store_persist_copy" && len(list) > 0 && !(el_ir::unspan(list[0]!) is NdVar) {
+    arg0_at = if len(vars.arg_syntax) > 0 { el_ex_null::node_start(e, vars.arg_syntax[0]!) } else { call_site_tok };
+    el::diag_advice(e, "persist-through-field", if arg0_at > 0 { arg0_at } else { call_site_tok }, "store_persist_copy writes the whole store this collection lives in, and a collection reached through a field shares its container's store — so the file is written for the container (with every sibling collection in it) and will not load back into a bare collection of this type");
   }
   if !callback {
     el_rows::trace_read(e, d, "returned", "call_dependencies");
