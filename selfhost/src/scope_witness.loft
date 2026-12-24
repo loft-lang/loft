@@ -423,16 +423,28 @@ fn branch_bound_locals(n: ir::Node, out: vector<integer>) {
 
 // The locals a VIEW bound into `v` is held by, for
 // `@FR-O-Witness`: a witnessed local's view binds keep what they view alive.  A projection's
-// named root (`v = b.f`, `v = b[i]`; a parameter and a compiler temp are none), and through a
+// named root (`v = b.f`, `v = b[i]`, `v = b!.f`; a parameter and a compiler temp that holds a
+// store are none, a compiler temp that only views leads on to its own roots), and through a
 // value block (`v = match f() { V { c } => c, … }`, `v = if k { b.f } else { … }`) each tail's
 // projection root or a tail local that is itself a view (the `match` capture).
 pub fn view_bind_bases(b: ir::Bundle, code: ir::Node, v: integer, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
-  bases_walk(b, code, v, f, own::projection_ops(b), env_variable("LOFT_NO_WITNESS_BLOCK_VIEW_BASE") == null, out);
-  out
+  collect_view_bases(b, code, v, f, own::projection_ops(b), env_variable("LOFT_NO_WITNESS_BLOCK_VIEW_BASE") == null, [v], out);
+  [for x in out if x != v { x }]
 }
 
-fn bases_walk(b: ir::Bundle, n: ir::Node, v: integer, f: ir::Function, projections: vector<integer>, block_views: boolean, out: vector<integer>) {
+fn collect_view_bases(b: ir::Bundle, code: ir::Node, v: integer, f: ir::Function, projections: vector<integer>, block_views: boolean, seen: vector<integer>, out: vector<integer>) {
+  temps: vector<integer> = [];
+  bases_walk(b, code, v, f, projections, block_views, temps, out);
+  for t in temps {
+    if !scope_fn::has(seen, t) {
+      seen += [t];
+      collect_view_bases(b, code, t, f, projections, block_views, seen, out);
+    }
+  }
+}
+
+fn bases_walk(b: ir::Bundle, n: ir::Node, v: integer, f: ir::Function, projections: vector<integer>, block_views: boolean, temps: vector<integer>, out: vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var: t, inner } => if t == v {
@@ -445,24 +457,33 @@ fn bases_walk(b: ir::Bundle, n: ir::Node, v: integer, f: ir::Function, projectio
       }
       for tl in tails {
         tu = scope_fn::unspan(tl);
-        r = match tu {
+        match tu {
           NdCall => {
-            x = projection_root(tl, projections);
-            if x >= 0 && x != v && x < scope_fn::count(f) && !scope_fn::is_argument(f, x) && !scope_fn::is_compiler_generated(f, x)
-              && own::heap_def_nr(scope_fn::tp(f, x)) != null { x } else { -1 }
+            roots: vector<integer> = [];
+            projection_roots(b, tl, projections, block_views, roots);
+            for x in roots {
+              if x < scope_fn::count(f) {
+                if scope_fn::is_compiler_generated(f, x) {
+                  if block_views {
+                    temps += [x];
+                  }
+                } else if !scope_fn::is_argument(f, x) && own::heap_def_nr(scope_fn::tp(f, x)) != null && !scope_fn::has(out, x) {
+                  out += [x];
+                }
+              }
+            }
           },
-          NdVar { n: x } => if view_local(b, f, v, x) { x } else { -1 },
-          _ => -1
-        };
-        if r >= 0 && !scope_fn::has(out, r) {
-          out += [r];
+          NdVar { n: x } => if view_local(b, f, v, x) && !scope_fn::has(out, x) {
+            out += [x];
+          },
+          _ => {}
         }
       }
     },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    bases_walk(b, c, v, f, projections, block_views, out);
+    bases_walk(b, c, v, f, projections, block_views, temps, out);
   }
 }
 
@@ -503,22 +524,25 @@ fn value_tails(n: ir::Node, out: vector<ir::Node>) {
   }
 }
 
-// The variable a chain of projections is rooted at, -1 for none.
-fn projection_root(n: ir::Node, projections: vector<integer>) -> integer {
-  cur = scope_fn::unspan(n);
-  #ends "cur steps into the first argument of a projection each round; the IR is a finite tree"
-  while true {
-    match cur {
-      NdVar { n: x } => { return x; },
-      NdCall { def_nr, args } => if scope_fn::has(projections, def_nr) && len(args) > 0 {
-        cur = scope_fn::unspan(args[0]!);
-      } else {
-        return -1;
-      },
-      _ => { return -1; }
+// The variables a chain of projections can be rooted at.  A link whose operand is a block or a
+// branch (`sa!.f` reads `f` off the null check's block) is rooted at each local that operand can
+// deliver; a chain over any other operand names none.  The child record an out-of-line field
+// names is in its host's store (`@FR-L-OutOfLine`).
+fn projection_roots(b: ir::Bundle, n: ir::Node, projections: vector<integer>, through_blocks: boolean, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdVar { n: x } => { out += [x]; },
+    NdCall { def_nr, args } => if len(args) > 0 && (scope_fn::has(projections, def_nr) || (through_blocks && b.defs[def_nr]!.name == "OpRefFromChildRec")) {
+      projection_roots(b, args[0]!, projections, through_blocks, out);
+    },
+    _ => if through_blocks && (u is NdBlock || u is NdInsert || u is NdIf) {
+      tails: vector<ir::Node> = [];
+      value_tails(u, tails);
+      for t in tails {
+        projection_roots(b, t, projections, through_blocks, out);
+      }
     }
   }
-  -1
 }
 
 // Release the store owner witness `w` names, its hook

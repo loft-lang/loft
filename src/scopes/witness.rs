@@ -1217,25 +1217,38 @@ pub(super) fn displaces_owned_through_fresh_callee(
 /// releases its store by its own rule.  A join can only RETAIN a store longer, never free one.
 /// `LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1` reads only the bare projection bind, as before.
 pub(super) fn view_bind_bases(code: &Value, v: u16, function: &Function, data: &Data) -> Vec<u16> {
-    let projections = data.op_sets().projections.clone();
-    let in_frame = |b: u16| b != v && (b as usize) < function.count() as usize;
+    let mut out: Vec<u16> = Vec::new();
+    collect_view_bases(code, v, function, data, &mut vec![v], &mut out);
+    out.retain(|&b| b != v);
+    out
+}
+
+/// [`view_bind_bases`] of `v`, added to `out`.  `seen` holds the locals already asked, so a
+/// chain of view temps that names one of them again ends there.
+fn collect_view_bases(
+    code: &Value,
+    v: u16,
+    function: &Function,
+    data: &Data,
+    seen: &mut Vec<u16>,
+    out: &mut Vec<u16>,
+) {
+    let in_frame = |b: u16| (b as usize) < function.count() as usize;
     let named_base = |b: u16| {
-        in_frame(b)
-            && !function.is_argument(b)
+        !function.is_argument(b)
             && !function.is_compiler_generated(b)
             && function.tp(b).base().heap_def_nr().is_some()
     };
     // A local that VIEWS a store (its deps name a holder other than itself), and is not a
     // compiler temp that hands its store over by its own rule.
     let view_local = |b: u16| {
-        in_frame(b)
-            && !function.is_argument(b)
+        !function.is_argument(b)
             && function.tp(b).base().heap_def_nr().is_some()
             && function.tp(b).depend().iter().any(|&d| d != b)
             && !held_by_compiler_temp(&Value::Var(b), function, data)
     };
     let block_views = crate::keys::witness_block_view_base();
-    let mut out: Vec<u16> = Vec::new();
+    let mut temps: Vec<u16> = Vec::new();
     code.any_node(&mut |n| {
         if let Value::Set(t, val) = n.unspan()
             && *t == v
@@ -1249,49 +1262,60 @@ pub(super) fn view_bind_bases(code: &Value, v: u16, function: &Function, data: &
                 _ => {}
             }
             for tail in tails {
-                let mut bases: Vec<u16> = Vec::new();
                 match tail.unspan() {
                     Value::Call(..) => {
-                        projection_roots(tail, &projections, block_views, &mut bases);
-                        bases.retain(|&b| named_base(b));
+                        let mut roots: Vec<u16> = Vec::new();
+                        projection_roots(tail, data, block_views, &mut roots);
+                        for b in roots.into_iter().filter(|&b| in_frame(b)) {
+                            if named_base(b) {
+                                if !out.contains(&b) {
+                                    out.push(b);
+                                }
+                            } else if block_views && function.is_compiler_generated(b) {
+                                temps.push(b);
+                            }
+                        }
                     }
-                    Value::Var(b) if view_local(*b) => bases.push(*b),
+                    Value::Var(b) if in_frame(*b) && view_local(*b) && !out.contains(b) => {
+                        out.push(*b);
+                    }
                     _ => {}
-                }
-                for b in bases {
-                    if !out.contains(&b) {
-                        out.push(b);
-                    }
                 }
             }
         }
         false
     });
-    out
+    // A view read through a compiler temp that is itself a view (`sa!.b!.p`: the inner `!`
+    // checks `sa!.b` in an `_ncr_N`) is held by what the temp's own binds are rooted at.
+    for t in temps {
+        if !seen.contains(&t) {
+            seen.push(t);
+            collect_view_bases(code, t, function, data, seen, out);
+        }
+    }
 }
 
 /// The locals a projection chain can be rooted at.  A link whose operand is a block or a branch
 /// (`sa!.f` reads `f` off the null check's block, `(if c { a } else { b }).f`) is rooted at
 /// every local that operand can deliver; `through_blocks` false stops there.  A chain over any
 /// other operand (a call's answer) names no local.
-fn projection_roots(
-    n: &Value,
-    projections: &HashSet<u32>,
-    through_blocks: bool,
-    out: &mut Vec<u16>,
-) {
+fn projection_roots(n: &Value, data: &Data, through_blocks: bool, out: &mut Vec<u16>) {
     match n.unspan() {
         Value::Var(b) => out.push(*b),
-        Value::Call(d, args) if projections.contains(d) => {
+        // The child record an out-of-line field names is in its host's store (`@FR-L-OutOfLine`).
+        Value::Call(d, args)
+            if data.op_sets().projections.contains(d)
+                || (through_blocks && crate::use_analysis::is_projection_op(data, *d)) =>
+        {
             if let Some(a) = args.first() {
-                projection_roots(a, projections, through_blocks, out);
+                projection_roots(a, data, through_blocks, out);
             }
         }
         Value::Block(_) | Value::Insert(_) | Value::If(..) if through_blocks => {
             let mut tails: Vec<&Value> = Vec::new();
             value_tails(n, &mut tails);
             for t in tails {
-                projection_roots(t, projections, through_blocks, out);
+                projection_roots(t, data, through_blocks, out);
             }
         }
         _ => {}
