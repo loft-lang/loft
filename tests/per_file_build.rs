@@ -1098,6 +1098,8 @@ fn a_lone_member_of_a_call_cycle_walks_its_bodies_as_the_whole_build_does() {
 /// Taking `g` as read, the lone job renamed it, the buffer became a late argument, and the
 /// local vector `syn`, numbered before it, kept its store instead of becoming a caller
 /// buffer: `f` took a parameter fewer than its cut.
+/// @falsified-at 93cca15cc8 with `body_unread` deaf to `walks_later`: the lone job's `n_f`
+/// takes `(cx, a1, a2)` against its cut's `(cx, a1, a2, a3)`.
 #[test]
 fn a_lone_member_reads_a_partner_the_whole_walk_reads_later_as_unread() {
     let loft = env!("CARGO_BIN_EXE_loft");
