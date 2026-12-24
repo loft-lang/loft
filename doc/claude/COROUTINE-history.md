@@ -520,3 +520,30 @@ Kept, and why: a chain collected straight into a function's return buffer (`fn o
 vector<P>) -> vector<P> { v.filter(p) }`) — the buffer is the caller's and may be the store
 `v` lives in; a chain whose turn writes the walked vector; `map` to a record.
 
+### A chain that is a function's result reads in place (2026-12-24)
+
+The shape the entry above kept: `fn odd(v: vector<P>) -> vector<P> { v.filter(p) }` collects
+into the buffer its caller hands it.  It read 0.165 s on the million-record run, against
+0.080 s for the eager code of the last release and 0.060 s for the hand loop.  Three ways out
+were measured: leave it (0.165 s); build in a local and deliver that (`{ k = v.filter(p); k
+}`, 0.093 s — a view, then a whole copy into the buffer); and read `v` in place on the
+premise that the buffer is never a store an argument reaches (0.077 s).  A run-time compare
+of the two stores, choosing between two loops, was not built.
+
+The premise is not new: such a callee empties its buffer on entry, before it reads `v`, so
+with the two in one store it reads an emptied argument, view or no view.  It was tried over
+19 call shapes with hand-computed answers on both backends — a self-feeding bind in a `for`
+and in a `while`, nested and forwarded calls, recursion, a field destination, `+=`, one
+vector as two arguments, elements holding vectors.  Eighteen answered right with the view and
+without it.  The nineteenth, `rows = if len(rows) > 2 { tail(rows) } else { rows }` in a loop,
+answered an empty vector with no view at all, on the last release too: the caller's rotation
+of two buffers read only the plain bind `v = f(v)`, so a call under a branch was handed its
+own argument's store (loft#2988).  The bind is now lowered where its value is, and the
+premise is written into `(O-Buffer)` as the caller's obligation.
+
+A record buffer is left out: at `x = f(x)` it is the record the parameter names, on purpose
+(`(H-CopySelf)`).  The same source shape through a FUNCTION VALUE (`f = halve; v = if c {
+f(v) } else { v }`) answers wrong on the interpreter alone, by another lowering — a
+temporary one site rebinds each pass (loft#2989); it answers the same with this change and
+without it.
+

@@ -60,6 +60,8 @@ struct Pass<'a> {
     fname: &'a str,
     /// The pass before the walk decision and the scope pass (the VECTOR clause).
     early: bool,
+    /// The parameter that is the function's hidden VECTOR result buffer, where it has one.
+    result_buffer: Option<u16>,
 }
 
 /// A value that needs no release and is copied by its bytes; a nullable one has the same
@@ -537,16 +539,24 @@ fn received(data: &Data, recv: &Recv) -> Value {
     code
 }
 
-/// The consumer's locals that hold a store the walked vector is not in (`@FR-R-CopyView`'s
-/// walk clause: two owners an activation holds never share a store).
+/// The consumer's places that hold a store the walked vector is not in: its owner locals
+/// (`@FR-R-CopyView`'s walk clause: two owners an activation holds never share a store), and
+/// its hidden result buffer (`@FR-O-Buffer`, `@FR-R-AppendTwin`: a caller never hands a
+/// buffer one of its other arguments reaches).
 struct Apart<'a> {
     vars: &'a Function,
     /// The walk's sources with everything they depend on, and the item's names.
     barred: Vec<u16>,
+    result_buffer: Option<u16>,
 }
 
 impl Apart<'_> {
-    fn new<'a>(vars: &'a Function, sources: &[u16], names: &[u16]) -> Apart<'a> {
+    fn new<'a>(
+        vars: &'a Function,
+        sources: &[u16],
+        names: &[u16],
+        result_buffer: Option<u16>,
+    ) -> Apart<'a> {
         let mut barred = names.to_vec();
         let mut stack = sources.to_vec();
         while let Some(x) = stack.pop() {
@@ -555,12 +565,16 @@ impl Apart<'_> {
                 stack.extend(vars.tp(x).depend());
             }
         }
-        Apart { vars, barred }
+        Apart {
+            vars,
+            barred,
+            result_buffer,
+        }
     }
 
     /// Is operand `a` a place in such a store: a local, or a field read rooted at one, whose
-    /// every chain of dependencies ends at an owner local of this frame, none at a source,
-    /// the item or a parameter?  The fallback is no: an operand that names no local, and a
+    /// every chain of dependencies ends at an owner local of this frame or at its result
+    /// buffer, none at a source, the item or any other parameter?  The fallback is no: an operand that names no local, and a
     /// local one of whose roots this cannot place, is judged by its type.
     fn holds(&self, a: &Value, data: &Data) -> bool {
         let Some(v) = crate::copy_view::operand_root(a, data) else {
@@ -569,7 +583,9 @@ impl Apart<'_> {
         let mut seen = Vec::new();
         let mut stack = vec![v];
         while let Some(x) = stack.pop() {
-            if self.barred.contains(&x) || self.vars.is_argument(x) {
+            if self.barred.contains(&x)
+                || (self.vars.is_argument(x) && self.result_buffer != Some(x))
+            {
                 return false;
             }
             if !seen.contains(&x) {
@@ -600,7 +616,12 @@ fn undisturbed(
     while let Some(r) = at {
         let code = received(data, r);
         let apart = match (r.outer, sources) {
-            (None, Some(src)) => Some(Apart::new(r.vars, src, &item_names(&code, r.x))),
+            (None, Some(src)) => Some(Apart::new(
+                r.vars,
+                src,
+                &item_names(&code, r.x),
+                pass.result_buffer,
+            )),
             _ => None,
         };
         let mut why = None;
@@ -1696,6 +1717,13 @@ fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
             continue;
         }
         let fname = def.name.clone();
+        // A VECTOR buffer only: a record buffer may be the record a by-value parameter names
+        // (`@FR-H-CopySelf`, `x = f(x)`).
+        let result_buffer = def.hidden_return_buffer_attr().and_then(|i| {
+            let a = &def.attributes()[i];
+            let v = def.variables.var(a.var_name());
+            (v != u16::MAX && matches!(a.typedef.base(), Type::Vector(..))).then_some(v)
+        });
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         let mut vars = data.definitions[d as usize].variables.clone();
         // Per variable: how often the code names it, and how many of those are its release.
@@ -1724,6 +1752,7 @@ fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
             ops,
             fname: &fname,
             early,
+            result_buffer,
         };
         let n = rewrite_in(&pass, &mut vars, &root_counts, &mut code);
         data.definitions[d as usize].code = code;

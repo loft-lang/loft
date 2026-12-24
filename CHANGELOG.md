@@ -435,6 +435,8 @@ over any of them run as one loop that reads every record where the vector holds 
 used to build a vector of copies between its stages.  On `--ship`, a million records, against
 the last release: `rows.filter(p).map(f)` kept 0.090 s → 0.058 s, a `for` over `rows.map(f)`
 0.084 s → 0.058 s, `rows.filter(p)` kept 0.085 s → 0.078 s, `rows.map(f)` kept unchanged.
+The same holds for a function that answers such a chain (`fn odd(v: vector<Row>) ->
+vector<Row> { v.filter(p) }`): 0.080 s → 0.077 s.
 
 **`--native` builds a program one file at a time.**  Each library file is compiled once into a
 unit of its own, and an edit rebuilds only the files it reaches: a change inside a function body
@@ -606,6 +608,14 @@ now loads, and converts when its type has changed.
 **Stopping a generator early no longer crashes a compiled program.**  This happened when an item
 was read with `?? break` inside an `if` and the loop over the generator stopped at a later
 `yield`.
+**A bind from a branch in a loop no longer empties its vector.**
+`for … { v = if c { f(v) } else { v }; }` answered an empty vector from the second pass on,
+with nothing said, where `f` builds its result as a vector — also with a `match`, or a block,
+as the value.  The call was handed the storage `v` itself lived in, and `f` clears its result
+before it reads its argument.  The bind now takes storage of its own, as the plain
+`v = f(v)` in a loop always did.
+(loft#2988)
+
 **Cursor fixes.**  A walk over a cursor keeps the collection it started with when the write
 that replaces it stands in a callback the walk is handed
 (`map(h as iterator<P>, |p| { h = other(); … })` read the released collection).

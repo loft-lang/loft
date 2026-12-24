@@ -7,8 +7,11 @@
 //! item, keeps it, hands it on, or whose turn can write a record of its type keeps the copy,
 //! and with it the generator.  Copying the item out is a read, and a write into a store of
 //! another owner of the frame is no write of the walked vector: a chain COLLECTED into a
-//! vector (`k = v.filter(p)`) reads each element in place and copies it once.  A text the
-//! chain builds (`v.map(|r| { r.name })`) is bound at the `yield`, as a number is.
+//! vector (`k = v.filter(p)`) reads each element in place and copies it once — and so does
+//! one that is a function's result (`fn odd(v: vector<P>) -> vector<P> { v.filter(p) }`):
+//! the buffer a caller hands for a vector result is never a store an argument reaches
+//! (`@FR-O-Buffer`).  A text the chain builds (`v.map(|r| { r.name })`) is bound at the
+//! `yield`, as a number is.
 //!
 //! The cases run on the interpreter and `--native`, with the rule on and off: every run
 //! answers the hand-computed answers the copy gives and frees every store, and the trace
@@ -85,6 +88,23 @@ fn r47_filter_map_text() -> text { qs = mkq(); names = qs.filter(|q| { q.n != 2 
 fn r48_turn_writes() -> text { ps = mk(); t = 0; for r in ps.filter(|p| { p.a > 1 }) { ps[0].b += 1; t += r.b; } "{t}/{ps[0].b}" }
 fn app(dst: vector<P>, src: vector<P>) { for r in src as iterator<P> { if len(dst) < 8 { dst += [r]; } } }
 fn r50_alias_params() -> text { ps = mk(); app(ps, ps); "{len(ps)}/{sum_b(ps)}" }
+fn big_ps(ps: vector<P>) -> vector<P> { ps.filter(|p| { p.a > 1 }) }
+fn fwd_ps(ps: vector<P>) -> vector<P> { odd_ps(ps) }
+fn own_odd() -> vector<P> { ps = mk(); ps.filter(|p| { p.a % 2 == 1 }) }
+fn pick_ps(ps: vector<P>, qs: vector<P>) -> vector<P> { if len(qs) > 3 { ps.filter(|p| { p.a % 2 == 1 }) } else { qs } }
+fn names_of(qs: vector<Q>) -> vector<text> { qs.map(|q| { q.name }) }
+fn long_ws(ws: vector<text>) -> vector<text> { ws.filter(|w| { len(w) > 2 }) }
+fn r51_ret_loop() -> text { ps = mk(); for _i in 0..3 { ps = big_ps(ps); } "{len(ps)}/{sum_b(ps)}" }
+fn r52_ret_branch() -> text { ps = mk(); for i in 0..3 { ps = if i < 2 { odd_ps(ps) } else { ps }; } "{len(ps)}/{sum_b(ps)}" }
+fn r53_ret_append() -> text { ps = mk(); ps += odd_ps(ps); "{len(ps)}/{sum_b(ps)}" }
+fn r54_ret_field() -> text { d = D { items: mk() }; d.items = odd_ps(d.items); "{len(d.items)}/{sum_b(d.items)}" }
+fn r55_ret_nested() -> text { ps = mk(); k = big_ps(odd_ps(ps)); ps[2].b = 0; "{len(k)}/{sum_b(k)}/{sum_b(ps)}" }
+fn r56_ret_two_args() -> text { ps = mk(); k = pick_ps(ps, ps); ps[0].b = 99; "{sum_b(k)}/{sum_b(ps)}" }
+fn r57_ret_write() -> text { ps = mk(); k = odd_ps(ps); k[0].b = 7; "{sum_b(k)}/{sum_b(ps)}" }
+fn r58_ret_forward() -> text { k = fwd_ps(mk()); "{len(k)}/{sum_b(k)}" }
+fn r59_ret_own() -> text { k = own_odd(); "{len(k)}/{sum_b(k)}" }
+fn r60_ret_map_text() -> text { qs = mkq(); k = names_of(qs); qs[0].name = "zz"; "{commas(k)}/{qs[0].name}" }
+fn t23_ret_filter() -> text { ws = mkt(); for _i in 0..2 { ws = long_ws(ws); } k = long_ws(ws); ws[0] = "x"; "{commas(k)}/{commas(ws)}" }
 fn r49_same_store() -> text { d = D { items: mk() }; d.items = d.items.filter(|p| { p.a < 3 }); "{len(d.items)}/{sum_b(d.items)}" }
 
 fn mkt() -> vector<text> { ["a", "bb", "ccc", "dddd", "eeeee"] }
@@ -164,6 +184,16 @@ fn main() {
   println("r48_turn_writes {r48_turn_writes()}");
   println("r49_same_store {r49_same_store()}");
   println("r50_alias_params {r50_alias_params()}");
+  println("r51_ret_loop {r51_ret_loop()}");
+  println("r52_ret_branch {r52_ret_branch()}");
+  println("r53_ret_append {r53_ret_append()}");
+  println("r54_ret_field {r54_ret_field()}");
+  println("r55_ret_nested {r55_ret_nested()}");
+  println("r56_ret_two_args {r56_ret_two_args()}");
+  println("r57_ret_write {r57_ret_write()}");
+  println("r58_ret_forward {r58_ret_forward()}");
+  println("r59_ret_own {r59_ret_own()}");
+  println("r60_ret_map_text {r60_ret_map_text()}");
 println("t01_read {t01_read()}");
   println("t02_filter {t02_filter()}");
   println("t03_write_item {t03_write_item()}");
@@ -185,6 +215,7 @@ println("t01_read {t01_read()}");
   println("t20_chars {t20_chars()}");
   println("t21_filter_collect {t21_filter_collect()}");
   println("t22_map_collect {t22_map_collect()}");
+  println("t23_ret_filter {t23_ret_filter()}");
 }
 "#;
 
@@ -234,6 +265,16 @@ r47_filter_map_text q1!,q3!\n\
 r48_turn_writes 140/14\n\
 r49_same_store 2/30\n\
 r50_alias_params 8/210\n\
+r51_ret_loop 4/140\n\
+r52_ret_branch 3/90\n\
+r53_ret_append 8/240\n\
+r54_ret_field 3/90\n\
+r55_ret_nested 2/80/120\n\
+r56_ret_two_args 90/239\n\
+r57_ret_write 87/150\n\
+r58_ret_forward 3/90\n\
+r59_ret_own 3/90\n\
+r60_ret_map_text q1,q2,q3/zz\n\
 t01_read 15\n\
 t02_filter 12\n\
 t03_write_item 20/15\n\
@@ -254,17 +295,23 @@ t18_field a-ccc-eeeee-\n\
 t19_two_filters 9\n\
 t20_chars 3\n\
 t21_filter_collect ccc,dddd,eeeee/13\n\
-t22_map_collect a!,bb!,ccc!\n";
+t22_map_collect a!,bb!,ccc!\n\
+t23_ret_filter ccc,dddd,eeeee/x,dddd,eeeee\n";
 
 /// `inlined`: the loop reads its items in place.  `copies its item`: why the site keeps the
 /// copy, and the generator that makes it.
 const VERDICTS: &[&str] = &[
     "n_ab i_1P_n___cursor_vector copies its item: the turn suspends or forks while the item is held",
     "n_app i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
+    "n_big_ps i_1P_t_8iterator_filter inlined",
     "n_const_sum i_1P_n___cursor_vector inlined",
     "n_first_big i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
     "n_first_long i_4text_n___cursor_vector inlined",
-    "n_odd_ps i_1P_t_8iterator_filter copies its item: the turn can write a record of the item's type",
+    "n_long_ws i_4text_t_8iterator_filter inlined",
+    "n_names_of i_6Q#text_t_8iterator_map inlined",
+    "n_odd_ps i_1P_t_8iterator_filter inlined",
+    "n_own_odd i_1P_t_8iterator_filter inlined",
+    "n_pick_ps i_1P_t_8iterator_filter inlined",
     "n_r01_read i_1P_n___cursor_vector inlined",
     "n_r02_filter i_1P_t_8iterator_filter inlined",
     "n_r03_write_item i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",

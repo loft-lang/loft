@@ -7658,7 +7658,13 @@ fused and kept.
                  clause), so that write cannot reach the walked vector: a chain
                  COLLECTED into a vector (`k = v.filter(p)`, `d.kept = d.rows.filter(p)`,
                  `v += v.filter(p)`: each builds a fresh vector first) reads every
-                 element where `v` holds it and copies it once.  (2) is asked for a
+                 element where `v` holds it and copies it once.  The function's own
+                 VECTOR result buffer is such a place too, though it is a parameter:
+                 a caller never hands a buffer one of the call's other arguments
+                 reaches (`(O-Buffer)`), so a chain that IS the function's result
+                 (`fn odd(v: vector<P>) -> vector<P> { v.filter(p) }`) reads `v` in
+                 place as well.  A record buffer is not: it may be the record a
+                 by-value parameter names (`(H-CopySelf)`).  (2) is asked for a
                  vector of records whatever the generator yields: its own walk views
                  each element.  A site that fails keeps its copy, and with it the
                  generator.
@@ -7691,9 +7697,7 @@ of texts: `for r in filter(ps as iterator<P>, keep) { total += r.b }` reads each
 site that keeps its copy which condition it failed (`copies its item: …`).  Not reached yet:
 a generator that holds a store of its own (a text or a vector local), a vector argument that
 is a literal or an element read, a generator that yields at two statements, a record
-the generator builds (`map` to a record), a chain collected straight into a function's return
-buffer (`fn odd(v: vector<P>) -> vector<P> { v.filter(p) }`: the buffer is the caller's, and
-nothing in the function says it is apart from `v`), and a record site that fails the view
+the generator builds (`map` to a record), and a record site that fails the view
 clause, which stays a generator where it could be the loop with its copy.  Guards
 `tests/coroutine_inline.rs`, `tests/coroutine_vector.rs`, `tests/coroutine_view.rs` and
 `tests/coroutine_call.rs`: every
