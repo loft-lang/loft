@@ -156,7 +156,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  hooks first, once (loft#1606).
                  A captured PARAMETER is the caller's store, so the defining frame has no
                  release to hand over — but the record can still outlive the store's owner.
-                 A fn-ref parameter is one: the closure record it holds is the caller's.
+                 A fn-ref parameter is one: the closure record it holds is the caller's, unless
+                 the argument is a closure nothing names (`same(made(6))`).  That one is handed
+                 over: the callee answers it, gives it to the one record that captures it, or
+                 releases it, and what the call answers is the caller's own.
                  A function whose returned closure captures a heap parameter therefore
                  BORROWS that parameter: its return names it (@FR-O-Borrow), and at the call
                  the result borrows the ARGUMENT.  Where that result reaches a holder that
@@ -218,7 +221,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  record that holds the closure both by its own name and through the branch owns
                  it through the name.  A lambda that captures such a choice therefore captures
                  the closures it was chosen from as well, each by its own name, and holds them
-                 as long as it lives.
+                 as long as it lives.  One the text gives no name of its own — a call's answer
+                 in an arm, a local that ends with its arm, what `fwd` held before `if c { fwd =
+                 oth; }` — is given one.
                  Where a function answers one of several records, exactly one OWNS the store in
                  each arm: of the records that leave with that arm's value — the one handed
                  out, and every closure it reaches through its captures — one.  That is one
@@ -402,12 +407,16 @@ with the closure's environment in scope.
 
 **OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-53** *(loft#2929)* — `(L-CapOne)` names no owner where a function answers EITHER of two lambdas and <!-- doc-lint: ok -->
-  the closure they may share has no name that holds it on every run: an arm of the choice is a
-  call's answer (`a = if c { fwd } else { made(j) }`), or `fwd` is bound again under a condition.
-  The caller reads a released closure, or one is leaked.  The workaround: give each closure a name
-  of its own, bound once, before the branch (`oth = made(j); a = if c { fwd } else { oth }`).
-  Closes with closures as values (@PLN239 P5).
+- **D-clo-54** *(loft#2929)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
+  stands for a closure the frame owns and one it does not:
+  a local captured, bound again and captured again, one of the two lambdas returned (`g = fn() { f() };
+  f = made(2); h = fn() { f() }; if c { g } else { h }`: freed twice); a call handed a named closure
+  beside one nothing names, which may answer either (`pick(c, n, made(2))()`: freed twice; `either(c,
+  n)()`, whose other arm makes one: leaked); a lambda that answers a closure it captured (freed
+  twice); the answer of a call through a fn-ref, handed over (`same(h())`: leaked); a local bound again
+  in a loop pass after a lambda over it was built in that pass (leaked).  The workaround: a name of its
+  own, bound once, for each closure, and for the answer of such a call.
+  Closes with closures as values (@PLN239 P5), whose copy owns its state.
 
 > **An `OPEN: 0` is a claim to re-measure, and this one moved four times in a day** — 0 → 1 → 2
 > → 0 → 1, each step a probe pushed one axis off what the oracle below holds fixed, and each

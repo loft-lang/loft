@@ -1661,7 +1661,10 @@ impl Function {
         self.fn_lambda_map.clear();
         self.fn_lambda_map.clone_from(&other.fn_lambda_map);
         other.fn_lambda_map.clear();
-        self.fn_sources = std::mem::take(&mut other.fn_sources);
+        // What an assignment gave a local is what the text above a lambda says: each pass collects it
+        // anew, or the second would capture a closure assigned further down.
+        self.fn_sources.clear();
+        other.fn_sources.clear();
         self.first_closures = std::mem::take(&mut other.first_closures);
         // @PLN87 P2.1 — carry the parsed pass's rebind-witness map into the
         // stored function so `scopes::check` can emit the function-exit
@@ -7646,7 +7649,9 @@ impl Function {
             },
         );
         self.fn_sources.insert(name, first.unwrap_or_default());
-        self.first_closures.push((fn_ref, name));
+        if !self.first_closures.contains(&(fn_ref, name)) {
+            self.first_closures.push((fn_ref, name));
+        }
     }
 
     /// The pairs [`Function::name_first_closure`] made.

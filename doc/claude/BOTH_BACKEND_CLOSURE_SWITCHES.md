@@ -46,9 +46,10 @@ bisect step for a leak of one store per rebind in a function that returns a capt
 leaves the closure `f = made(1); f = made(2)` displaces to the scan, which declines where `f` is
 captured or returned anywhere, and does not end a closure called straight from a call that only
 passes it on (`fwd(3)()`).  With it off (`scopes/displaced_closure.rs`), each is released where, on
-every path to it, nothing else was given it.  The bisect step for a leaked closure record beside
+every path to it, nothing else was given it but a closure or a local that lets go of it in the same
+pass of a loop.  The bisect step for a leaked closure record beside
 what it captured.  Guard
-`L-CapOwn/2929k-a-closure-an-assignment-displaces-is-released-there.loft`.
+`L-CapOwn/2929k-a-closure-an-assignment-displaces-is-released-there.loft` and `2929n-…` beside it.
 
 ## A capture the closure writes
 
