@@ -851,6 +851,8 @@ pub fn lay_out_open_instance(e: el::El, d: integer) {
   }
 }
 
+// loft#2547 — registers and lays out an enum first minted on pass 2, such as a generic enum's instance
+// named above its declaration: the enum's row, each variant with fields, then their sizes.
 pub fn lay_out_late_enum(e: el::El, d: integer) {
   if d < 0 || el::def(e, d).known_type != NO_TYPE || el::def(e, d).def_type != el::DT_ENUM {
     return;

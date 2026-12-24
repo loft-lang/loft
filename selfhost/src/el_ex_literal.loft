@@ -1970,6 +1970,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     td = el_types::tuple_def_of(e, [for em in elems { el_types::without_deps(em) }]);
     fs = el_schema::struct_fields(e, el::def(e, td).known_type);
     at = ir::NdVar { n: elm };
+    // loft#1868 — a tuple of a type variable has no member offsets yet: each instance writes its members.
     if td >= 0 && el_types::is_open_instance(e, td) {
       for x in xs {
         ls += [

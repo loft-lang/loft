@@ -88,8 +88,6 @@ registered	@FR-O-Borrow-Scalar	The port keeps a link's target alive along a chai
 registered	loft#941	The port copies a boxed tuple's record member out of the call's buffer in `destructure_assign`.	selfhost/src/el_ex_object.loft
 registered	loft#1557	The port builds a destructured record member into a work ref of its own in `destructure_assign`.	selfhost/src/el_ex_object.loft
 registered	loft#959	The port refuses a destructure whose arity does not match before lowering it, in `destructure_assign`.	selfhost/src/el_ex_object.loft
-registered	loft#2497	the port owes it: the loft-in-loft holdout tests/scripts/2497-a-return-naming-a-record-declared-below-is-that-record.loft shows it
-registered	@PLN40	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Compose/a-field-const-on-both-axes-refuses-its-rebind-and-every-write-beneath-refused.loft shows it
 registered	loft#1837	the port owes it: a missing warning (`dead-assignment` / `never-read`, with its `&text` shadow exemption); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#773	the port owes it: the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#1961	the port owes it: a body deeper than half the tree-depth limit is refused

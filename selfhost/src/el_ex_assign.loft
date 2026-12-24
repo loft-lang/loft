@@ -1363,6 +1363,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         etv = match el_ir::unspan(eblk) { NdBlock { block: ebb } => ebb[0].result[0] ?? etv0, _ => etv0 };
         return ex(eblk, etv);
       }
+      // loft#2545: an empty `[]` with no element type answers unknown, never void, whichever arm it is.
       if kl != null { kl! } else if len(items) == 0 { ex(ir::NdInsert { items: [ir::NdNull] }, ir::TyUnknown { n: 0 }) } else if !el_types::is_unknown(tail_elem) { el_ex_literal::vector_value(e, vars, n, elem: tail_elem).x } else { el_ex_literal::vector_value(e, vars, n, hinted: vars.bare_literal != n).x }
     },
     SYield { from, e: ye } => el_ex_loop::yield_expr(e, vars, from, ye),
@@ -1426,6 +1427,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if !e.first_pass { el::diag_error(e, nea, "'enum' definitions must be at file scope, not inside a function or block"); }
       ex(ir::NdNull, ir::TyVoid)
     },
+    // `@C63`: a named `fn` definition inside a body or block is refused; definitions live at file scope.
     SFn { at: nfa } => {
       if !e.first_pass { el::diag_error(e, nfa, "'fn' definitions must be at file scope, not inside a function or block"); }
       ex(ir::NdNull, ir::TyVoid)

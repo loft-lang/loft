@@ -21,17 +21,17 @@ port	selfhost/src/el_fn_sources.loft
 port	selfhost/src/el_yield_fn.loft
 port	selfhost/src/scope_fn.loft
 port	selfhost/src/scope_free_vars.loft
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_head_cells.loft
 registered	@FR-B-Ref-AnnotationOnly	The port's syntax tree reads `!&a` as a unary `&` under the prefix, and `walk_fn_syn_diags` refuses every `&` that is a sub-expression.	selfhost/src/el_diag.loft
 registered	@PLN53	The port reports an undefined prefix operand as it reports any undefined name (`el_diag::unknown_variable`); no pass-1 placeholder reaches its code generator.	selfhost/src/el_ex_name.loft
 registered	LOFT_DECLARATIONS.md	The port reads a `&` scalar link as the scalar it names at every name read (`@FR-B-Ref-Uniform`), so a tuple member is never the link.	selfhost/src/el_ex_name.loft
 registered	loft#767	The port tokenizes the whole source before it parses, each hole's tokens marked as they are scanned, so no parser asks the lexer which mode a string was read in.	lib/loft_syntax/src/lex.loft
 registered	@PLN115	The port keeps no resolution index: the lambda parameter declaration an editor looks up is recorded by the Rust host.
-registered	loft#2614	The port reads a lambda through `parse_function`, which names its declared parameters the user's (`mark_declared_parameters`) as it does a named function's.	selfhost/src/el_definitions.loft
 registered	@FR-Disp-Hint	The port gives a short lambda no hint where the call names several definitions, and `lambda_expr` refuses it ("a short lambda (`|…|`) with no `fn(…)` its position expects").	selfhost/src/el_dispatch.loft
 registered	loft#1250	The port refuses a lambda that writes a `const` parameter it captures (`refuse_lambda`: "a lambda that captures a local of its function: a parameter written by it"), so the const-parameter message is not reached.
 registered	loft#739	The port makes a scalar capture's cell, its `value` flag matching its type, in `ensure_cell`.	selfhost/src/el_cell.loft
 registered	@C180	The port gives a captured struct, vector or fn-ref parameter its owner slot in `add_capture_owner_slots`.	selfhost/src/el_definitions.loft
-registered	loft#2350	The port withdraws a written text return buffer from its closure in `withdraw_written_text_buffers`.	selfhost/src/el_definitions.loft
 registered	loft#2496	The port lays a closure record out late in `lay_out_late`, blocked by an unknown field only.	selfhost/src/el_schema.loft
 registered	loft#762	The port binds a comprehension's `_` to its own fresh slot and names the outer one again after the body in `loop_var`.	selfhost/src/el_ex_base.loft
 registered	loft#2321	The port gives back an ended binding a loop variable's spelling named, after the body, in `loop_var`.	selfhost/src/el_ex_base.loft
@@ -47,17 +47,10 @@ registered	@FR-Col-Spatial	The keyed-kind question is answered by the port's `ke
 registered	@FR-Col-Trie	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
 registered	formal/IMPLEMENTATIONS.md	Its keyed-family note belongs to `is_keyed`, whose port twin `keyed_kind` is kept in the base module.	selfhost/src/el_ex_base.loft
 registered	loft#1070	The port refuses a record member with no store type ("a tuple member copy of a record of this kind") where the Rust keeps a generic's type-variable member uncopied.
-registered	@C74	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-CapWrite/two-closures-reassigning-one-scalar-are-refused.loft shows it
-registered	@FR-F-ParamGrow	the port owes it: the loft-in-loft holdout tests/scripts/1281-a-closure-cannot-replace-a-captured-parameter.loft shows it
-registered	@FR-I-Break	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Break/a-written-break-reaches-pub-lambdas-and-values.loft shows it
-registered	loft#1391	the port owes it: the loft-in-loft holdout loft-suite/rules/ownership/O-Detach/a-rebind-or-a-build-reads-its-destination-through-any-view-first.loft shows it
-registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft shows it
-registered	loft#2089	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-CapWrite/two-closures-reassigning-one-scalar-are-refused.loft shows it
-registered	loft#2678	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Comp/2678-a-call-reads-the-field-a-literal-replaces-before-it-is-cleared.loft shows it
+registered	loft#2678	the port owes it: read, not run: a field given a literal that calls with the field's root (`d.vs[i].xs = [first(d, 1)]`) seems to take `field_append`'s plain branch, which appends after the clear, so the call would read the emptied field — loft-in-loft parity, @PLN91
 registered	loft#1146	the port owes it: a missing error cure (the `1.0f` suffix for a float item in a `vector<single>`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1170	a deferral counter for an operand pass 1 could not type; the port elaborates such an operand again on the second pass, so it needs no twin
 registered	tests/ownership_drop_gate.baseline	The port refuses a copy of a droppable member out of a live container in its post-scope lints (`copy-of-droppable`), so no tuple member copy of one is built.	selfhost/src/post_scope_lints.loft
-registered	@C168	The port makes a function's variables anew on each pass, so the type pass 1 gave an append's still untyped destination never reaches pass 2.	selfhost/src/el_definitions.loft
 registered	loft#923	the port owes it: it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
 registered	@C114	the port owes it: it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
 registered	loft#2563	the port owes it: a missing error wording (a whole keyed collection appended to another: the port says `No matching operator '+='`); the program's answer is the same — loft-in-loft parity, @PLN91

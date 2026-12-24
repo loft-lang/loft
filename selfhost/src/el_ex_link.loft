@@ -2228,6 +2228,7 @@ fn text_member_copy_source(n: ir::Node) -> ir::Node? {
   }
 }
 
+// `@FR-T-Ref-Src`: the address of a tuple field read member by member, for the `&` link that names it.
 pub fn tuple_field_record(e: el::El, place: ir::Node, td: integer) -> ir::Node? {
   items = match place { NdTuple { items: ti } => ti, _ => [] };
   attrs = el::def(e, td).attributes;
@@ -2297,6 +2298,7 @@ pub fn amp_decl_rhs(e: el::El, vars: el_vars::Vars, v: integer, declared: ir::Ty
     match wb {
       TyInteger { spec: ws } => match gb {
         TyInteger { spec: gs } => {
+          // loft#1639: a `&` link annotated at another integer range than its target's is refused.
           if ws.min != gs.min || ws.max != gs.max || ws.forced_size != gs.forced_size {
             want_nm = el_convert::source_type_name(e, wb);
             got_nm = el_convert::source_type_name(e, gb);

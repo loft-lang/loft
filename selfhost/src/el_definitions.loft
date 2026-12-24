@@ -568,6 +568,7 @@ fn rewrite_stub(e: el::El, st: integer, target: ir::TypeT) {
         e.b.data.definitions[d].variables.variables[v].type_def = [r!];
       }
     }
+    // loft#2497: a return that holds an adopted stub inside it (`vector<Memo>`) is rewritten to the type.
     if el::def(e, d).def_type == el::DT_FUNCTION || el::def(e, d).def_type == el::DT_TYPE {
       ret0 = el::def(e, d).returned[0] ?? ir::TyVoid;
       rb0 = el_types::base(ret0);
@@ -881,6 +882,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // The variables are made anew on each pass, so the type pass 1 gave a local it could not type
   // yet (an append's destination bound to a call declared below) never reaches pass 2, where
   // the bind says what kind of collection it is (`@C168`).
+  // `@C168` — a fresh table per pass: a type pass 1's append gave an untyped local never binds pass 2.
   vars = el_vars::new_vars(name, e.file);
   arguments: vector<Argument> = pre_args;
   // A short lambda's parameters: each typed as the hint's argument at its place, `const` where
@@ -1980,6 +1982,8 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
 // function's pass-1 body end, once its boxed scalars are final: a scalar a closure writes, which
 // two or more of the closures it made capture, is refused — at the SECOND capturing closure,
 // the one that makes it shared (loft#2089).
+// `@C74` — a written scalar has one capturing closure on a run; a second that can coexist is refused.
+// loft#2089 — the error stands at the second capturing closure, not where the function ends.
 fn reject_shared_mutable_scalar_captures(e: el::El, vars: el_vars::Vars, parent: integer) {
   for sb in el::def(e, parent).scalars_to_box {
     capturing: vector<integer> = [];

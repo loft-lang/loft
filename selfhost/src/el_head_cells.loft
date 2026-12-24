@@ -1048,6 +1048,7 @@ pub fn note_assign_rhs_pass1(e: el::El, vars: el_vars::Vars, v: integer, declari
 // ── `@FR-I-Break`: Cross-function cursor `#break` ────────────────────────────────────────────
 
 // declare_break_flags (`@FR-I-Break`)
+// `@FR-I-Break` — each `iterator<T[#break]>` parameter, a lambda's too, gets a hidden `__brk_<name>` flag.
 pub fn declare_break_flags(e: el::El, vars: el_vars::Vars) {
   if e.context < 0 || e.context >= len(e.b.data.definitions) {
     return;

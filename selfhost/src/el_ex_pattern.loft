@@ -336,6 +336,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     el_vars::set_name(vars, nm, mv);
   }
   if group_cap != "" {
+    // `@C161`: a group capture binds the sub-slice its taken branch matched, null if an optional group took none.
     end_v = el_vars::create_unique(vars, "grp_end", count_type(e));
     el_vars::set_defined(vars, end_v);
     end_acc: ir::Node = ir::NdInt { n: head_len };

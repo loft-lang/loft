@@ -86,15 +86,13 @@ registered	loft#789	The packages a compilation resolved keep a registry hint apa
 registered	tests/issues.rs	The staleness guards of the Rust interpreter's generated `fill.rs` tables; the port numbers its operators from the image and has no generated table.
 registered	@FR-R-OpPriority	the port lays the operators out in slot order where it creates the runner's tables (`slots`)	selfhost/src/create.loft
 registered	@FR-D-Json	the port gives a non-null `JsonValue` its `JNull` default where it writes a type's default	lib/loft_ir/src/types.loft
-registered	tests/scripts/850	the port owes it: the loft-in-loft holdout tests/scripts/850-cross-package-method-name-collision.loft shows it
-registered	tests/lib/dupmethod_a	the port owes it: the loft-in-loft holdout tests/scripts/850-cross-package-method-name-collision.loft shows it
+registered	tests/scripts/850	the port owes it: read, not run: `original_name` drops the mangling but also the receiver, so an arity message names a method `go` where the rule's wording names `Thing.go`; the program's answer is the same — loft-in-loft parity, @PLN91
+registered	tests/lib/dupmethod_a	the port owes it: read, not run: `original_name` drops the mangling but also the receiver, so an arity message names a method `go` where the rule's wording names `Thing.go`; the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#2086	The port refuses a method whose name its receiver already carries (`el_definitions::add_fn`: "a method whose name its receiver already carries"), so it has no second report and no parse to continue past it.
-registered	loft#2497	the port owes it: the loft-in-loft holdout tests/scripts/2497-a-return-naming-a-record-declared-below-is-that-record.loft shows it
 registered	loft#1769	The port keeps the refusal where the Rust names an unimported library that passes the name on (`el_diag`: the rungs this port does not take, `unimported_provider`, keep the refusal).
 registered	loft#1519	Cited by the Rust unit tests of a vector wrapper's naming (`vector_wrapper_is_per_element_def_not_per_spelling`); the port has no unit tests.
 registered	loft#956	Cited by a Rust unit test of a keyed collection's diagnostic spelling; the port has no unit tests.
 registered	loft#1411	the port sizes an element through a `&` in the closure file's `type_elm`, which peels the `&`	selfhost/src/el_ex_closure.loft
-registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft shows it
 registered	@FR-E-Truthy-1	the port owes it: a missing warning (the never-null lints — `redundant-coalesce`, `redundant-null-negation`, `constant-condition` and the two beside them — that ask whether a non-null slot can read null); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#940	the port owes it: a missing warning (`shadowed-by-method`: a library free function whose bare name a standard-library method takes); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1786	the port owes it: a missing error wording (a keyed collection named with its keys, `hash<Elm[name]>`, in the refusal of a local that changes type); the program's answer is the same — loft-in-loft parity, @PLN91

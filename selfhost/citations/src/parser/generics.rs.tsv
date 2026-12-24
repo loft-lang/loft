@@ -8,6 +8,7 @@ port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_par.loft
 port	selfhost/src/el_walk_replace.loft
+port	selfhost/src/el_diag.loft
 registered	@FR-C-Int	The instance name spells a bound type by its full identity (`el_dispatch::identity`), so the port has no width-collapsing key to set against a widening.	selfhost/src/el_ex_object.loft
 registered	@FR-F-OneBody	The port names an instance after its template's own definition, which already tells a method template from a free one, so its name owes nothing to one receiver per name.	selfhost/src/el_ex_object.loft
 registered	@FR-G-Type	A variant literal that names no type variable is refused at the literal, before any instance is asked for.	selfhost/src/el_ex_object.loft
@@ -15,9 +16,6 @@ registered	@FR-O-Proxy	The port instantiates no lambda written in a generic temp
 registered	loft#1275	An interface child's method name, read past its `#<arity>`, is the port's `interface_method_name`.	selfhost/src/el_definitions.loft
 registered	loft#1538	The port has no refused templates: a template refused at its declaration refuses the program.	selfhost/src/el_dispatch.loft
 registered	loft#1539	The port names an instance after its template's definition, which tells a method template from a free one, and a refused header refuses the program, so no placeholder keeps a method.	selfhost/src/el_ex_generic.loft
-registered	@FR-G-Gen-Scope	the port refuses a type variable named outside its header in el_diag::undefined_type	selfhost/src/el_diag.loft
-registered	@FR-R-TailSelf	the port owes it: the loft-in-loft holdout loft-suite/rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft shows it
-registered	@C155	the port owes it: the loft-in-loft holdout loft-suite/rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft shows it
 registered	loft#850	the port owes it: a missing error hint (the receivers a method of that name is declared on); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#2190	the port boxes a substituted function type's tuple result in `box_fn_tuple_return`, which keeps it	selfhost/src/el_types.loft
 registered	@FR-F-Spec	the port keeps the format spec in its format elaboration	selfhost/src/el_ex_format.loft

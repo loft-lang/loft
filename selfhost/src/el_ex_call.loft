@@ -102,6 +102,7 @@ fn collect_declared_defs(t: ir::TypeT, out: &vector<integer>) {
 
 // loft#2435 / @C101 (`@FR-G-Key`): report two different declared types that `want_tp` and
 // `have_tp` hold at the same position under one display name.
+// loft#2435: the pair may sit inside a former (`vector<Fill>`); the message names both declarations.
 pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT, ctx_s: text, sn_tok: integer) -> boolean {
   if display_type_name(e, want_tp) != display_type_name(e, have_tp) {
     return false;

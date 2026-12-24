@@ -759,6 +759,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     return ex(joined, jt);
   }
   // (`text?` beside `text` is no difference: the text join below is the `N-Join` of the two.)
+  // `@FR-I-Widen`: arms of different numeric kinds join at the wider one and each arm converts to it.
   num_jt = numeric_arm_join(t.tp, f.tp);
   if num_jt != null {
     if e.first_pass {

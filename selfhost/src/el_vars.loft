@@ -648,6 +648,7 @@ pub struct Vars {
   pub head_cells: vector<integer> = [],
   pub head_payloads: vector<integer> = [],
   pub head_enums: vector<boolean> = [],
+  // `@C183` — per head-node local, declared dense (`τ`): its cell field is `τ?`, its reads stay `τ`.
   pub head_denses: vector<boolean> = [],
   pub unnarrow_head: integer = -1,
   pub break_check_flags: vector<integer> = [],

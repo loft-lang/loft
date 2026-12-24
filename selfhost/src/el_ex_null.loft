@@ -1728,6 +1728,8 @@ fn keyed_field_read(e: el::El, n: ir::Node) -> boolean {
 }
 
 // Can a non-nullable slot of `spec` ever read back as null (@C127)?
+// `@C85`: reads only the range, never `not_null`, so an overflowing wide field still reads null.
+// `@PLN152`: answers whether `!x` on a non-nullable slot of this spec is a real null test.
 pub fn int_spec_reads_null(spec: ir::IntegerSpec) -> boolean {
   spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295)
 }

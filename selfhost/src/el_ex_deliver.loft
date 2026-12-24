@@ -2130,6 +2130,8 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
       if shaped && !starts_with(el_vars::label(vars, lf), "__ref_") && !starts_with(el_vars::label(vars, lf), "__vdb_") && (el_ex_copy::child_allocs(e, vars, code, lf) >= 2 || lf_fresh || bound_to_branch(code, lf) || vars.sunk_vectors.contains(lf)) {
         shaped = false;
       }
+      // loft#1098: one arm's local is renamed onto the buffer; every other is `Bind`, copied into it,
+      // so no arm hands back a store that neither side frees.
       if shaped && !bound && attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) {
         rename_onto(e, vars, rb, lf);
       } else {

@@ -514,6 +514,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         // parameter's handle, so the write lands in the caller's store, where a rebind of a
         // parameter is local (`@FR-F-ParamNoAssign`).  A `&` parameter (`L-CapRef`), a scalar or
         // a text (boxed in a cell), and every change in place are allowed.
+        // `@FR-F-ParamGrow` — only a whole `=` is refused: `p += [x]` and `p[i] = v` reach the caller.
         if !e.first_pass && cv >= 0 && vars.vars[cv].argument && rebinds_a_name(e, body!, c) {
           pbt = el_types::base(el_vars::tp(vars, cv));
           // (A struct-enum is shared as a struct is, so it is asked too — P17-D3.)
@@ -1491,6 +1492,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
         },
         _ => {}
       }
+      // loft#1391 — the value is built in a temp before the captured vector is cleared, so it may read it.
       vtmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: velm, dep: [] });
       vproj = len(el_types::deps(x.tp)) > 0 || len(el_types::deps(el_types::base(x.tp))) > 0;
       vfill: vector<ir::Node> = [];

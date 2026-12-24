@@ -1271,6 +1271,7 @@ pub fn note_member_home(e: el::El, vars: el_vars::Vars, val: ir::Node) {
   }
 }
 
+// loft#1278: a tuple member's parameter is the tuple itself or the parameter its `__tp_<name>` shadow copies.
 fn tuple_member_of_param(vars: el_vars::Vars, t: integer, k: integer) -> integer {
   if t < 0 || t >= len(vars.vars) {
     return -1;
@@ -3885,6 +3886,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   }
   if !(dval is NdNull) {
     val = el_ir::replace_var(dval, 0, r);
+  // `@FR-D-Json`: an omitted dense `JsonValue` field takes `JNull`; a `JsonValue?` field stays null.
   } else if !(ft is TyOptional) && match ft { TyEnum { n: jen0, is_ref: jr0 } => jr0 && el::def(e, jen0).name == "JsonValue", _ => false } {
     jen_d = match ft { TyEnum { n: jen1 } => jen1, _ => -1 };
     jvd_d = el::variant_of(e, jen_d, "JNull");
@@ -4440,6 +4442,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           }
           return null;
         }
+        // `@FR-F-Visible`: each field an update names is checked as the field write it stands for.
         _ = el_diag::check_visibility(e, "field", d, a, e.p.nodes[fi].at);
         // `@FR-B-Copy` — an update is `d = base; d.f = e;`, so a key field named in it is a key
         // write; its cure is not the bare write's "create a record" (the update IS one) but the

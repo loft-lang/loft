@@ -5,13 +5,13 @@ port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_tuple.loft
+port	selfhost/src/el_ex_generic.loft
 registered	@FR-F-Recv	The port's `bound_op_member` picks among the receiver's operator members by the stub's parameters at the binding.	selfhost/src/el_ex_base.loft
 registered	loft#1817	The port's `bound_op_member` picks among the receiver's operator members by the stub's parameters at the binding.	selfhost/src/el_ex_base.loft
 registered	loft#813	The port refuses a method stub at an enum variant binding: nothing answers it, and `instantiate` refuses "a generic body calling a bound's method this binding answers with no builtin".
 registered	@PLN25	The port refuses a method stub at a `__nullable<S>` binding: nothing answers it, and `instantiate` refuses "a generic body calling a bound's method this binding answers with no builtin".
 registered	loft#1033	The port expands a template's `par` loop per instance (`el_par::expand_deferred_par`), so no template worker number is left to retarget.	selfhost/src/el_par.loft
 registered	@FR-F-Std	The port has no par-worker retarget (a template's `par` is expanded per instance); the stdlib-only test on `n_parallel_…` is kept in `el_buffers`.	selfhost/src/el_buffers.loft
-registered	loft#1539	The port names an instance after its template's definition, which tells a method template from a free one.	selfhost/src/el_ex_generic.loft
 registered	@PLN235	The hidden return buffers of a monomorph's calls are reconciled by the port's `reconcile_monomorph_call_abis`.	selfhost/src/el_ex_base.loft
 registered	loft#2269	The port's `substitute_code` re-resolves only a stub of the variable it substitutes (`stub_call`).	selfhost/src/el_ex_base.loft
 registered	@FR-O-Proxy	Which work refs take a preamble null-init is the port's `el_expressions` preamble (`work_ref_takes_preamble`).	selfhost/src/el_expressions.loft
@@ -19,7 +19,4 @@ registered	@C182	An instance's field is read by the port's `field_get`, which re
 registered	@FR-E-Asgn	An instance's whole write of a vector field is the port's `lower_open_field_set`, which empties the field and refills it.	selfhost/src/el_ex_name.loft
 registered	loft#1078	The port's `lower_open_object` mints its work ref from the pass-2 sequence (`el_vars::work_ref_p2`).	selfhost/src/el_ex_name.loft
 registered	loft#1689	An instance's update of a vector field replaces it (`OpReplaceVector`) in the port's `lower_open_object`.	selfhost/src/el_ex_name.loft
-registered	loft#1868	The port refuses a template body holding a `tvtupleelem` block (`instance_carried`; `fill_instance` refuses "a generic body holding a `tvtupleelem` block").
-registered	loft#2831	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-lambda-in-a-generic-answers-its-captured-variable-at-every-instance.loft shows it
 registered	@C73	a dormant completion that fires on no program (a `for` over a vector ends on its length, so no `OpConvBoolFromRef` on a type-variable local is emitted); the port needs no twin
-registered	loft#2947	The port's capture stamp holds the capture's name alone, never the code lowered around the read, so re-lowering it loses no bind.	selfhost/src/el_ex_instance.loft

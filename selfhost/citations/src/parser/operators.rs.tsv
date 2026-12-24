@@ -15,27 +15,20 @@ port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_expressions.loft
 port	selfhost/src/el_materialize.loft
-registered	@FR-F-ParamHeap	An argument that binds without a copy is the port's `argument_view`, which sits in the field-chain file.	selfhost/src/el_ex_member.loft
+port	selfhost/src/el_ex_vector.loft
+port	selfhost/src/el_ex_member.loft
+port	selfhost/src/el_ex_link.loft
 registered	@FR-I-LoopWord	The refusal of a write to a loop word is the port's syntax walk (`walk_fn_syn_diags`, `emit_loop_word_err`).	selfhost/src/el_diag.loft
 registered	loft#1250	The port's const guard reads the syntax tree, where a const text parameter is still the parameter, so no promoted `__tp_` local can turn the message into "const variable".
-registered	loft#2387	The trailing self-reference temp of a vector concatenation is the port's `vector_concat`.	selfhost/src/el_ex_vector.loft
-registered	@FR-L-CapRebind	The self-concatenation of a local a closure record holds is the port's `vector_concat` held-store branch.	selfhost/src/el_ex_vector.loft
-registered	@P290	The give-away answer for a site with no bracket is the port's `gives_away_its_store`.	selfhost/src/el_ex_link.loft
 registered	loft#1154	The source-free decision for a join is made inline in the port's `keyed_join_copy`.	selfhost/src/el_ex_assign.loft
 registered	loft#1157	The `??` join's arms, its holder read as its assignment, are the port's `join_arms`.	selfhost/src/el_ex_bind.loft
 registered	tests/use_analysis.rs	A Rust test of the Rust's `use_analysis` fixture, run against the Rust only.
 registered	@FR-Op-Std	The port elaborates `default/` in an `El` of its own (`frontend.loft`'s `new_el(…, true)`) before any program's definition exists, so the stdlib's bodies have no user operator to reach and `operator_member` needs no `default` early-out.
 registered	@C77	The `&` placement check (only a bind's whole right-hand side) is the port's syntax-diagnostics walk, its `SUnary` arm.	selfhost/src/el_diag.loft
 registered	@FR-B-Ref-StoredRef	A `&` as a struct-literal field's value is admitted by the field's type alone in the port's syntax-diagnostics walk, its `SStructLit` arm.	selfhost/src/el_diag.loft
-registered	@FR-Col-Concat	The `+` run that joins vectors is the port's `plus_run` / `vector_concat`, a `&vector` first operand read as the vector it names.	selfhost/src/el_ex_vector.loft
-registered	@FR-E-Concat	The character join and its refusal are the port's `plus_run`.	selfhost/src/el_ex_vector.loft
 registered	@FR-Disp-Hint	The port reports `Unknown variable` only for a name no variable holds (`el_diag::unknown_variable`, from `el_ex_name`), never for a read of an untyped parameter, so it adds nothing per read.
 registered	loft#2085	The port reports `Unknown variable` only for a name no variable holds (`el_diag::unknown_variable`, from `el_ex_name`), never for a read of an untyped parameter, so it adds nothing per read.
 registered	loft#1008	The port refuses a method named as a value in `el_diag::unknown_variable` ("a name that is not a variable"), so it owes no message of its own here.
-registered	@FR-H-Elide	A member read through a call result is a view in the port's `chain_hold` / `call_member_view`, which cites the rule.	selfhost/src/el_ex_member.loft
-registered	@PLN163	The read-through view of a call result's member is the port's `chain_hold`.	selfhost/src/el_ex_member.loft
-registered	@C86	A projection copied into the chain's work ref, so the view does not outlive its dying temporary, is the port's `chain_hold`.	selfhost/src/el_ex_member.loft
-registered	loft#1116	The hidden `&text` buffers that a call through a function value carries are minted in the port's `fnref_text_buffer_vars`.	selfhost/src/el_ex_member.loft
 registered	@FR-L-FnAbsent	The port refuses a `??` on a function value (`coalesce_with`: "a `??` on this type"), so the aside on an absent fn-ref is not owed here.
 registered	@PLN131	The port refuses a `??` default of another type (`coalesce_with`: "a `??` default of another type") and spells no fix.
 registered	@PLN166	The port runs no undefended-fault walk, because every fault kind that walk reports is retired, so the walk's early return is not owed here.
@@ -44,19 +37,6 @@ registered	loft#1297	The port raises no `redundant-null-check` warning and its d
 registered	loft#1791	The port's `??` marks only its own left operand as a coalesced cast (`vars.dn4_coalesce`, set in `el_ex_binary::coalesce` and cleared at the head of `cast_expr`), so no narrowing target outlives its cast.
 registered	loft#1804	The port refuses a bare narrowing cast that no constant answers (`cast_expr_to`'s refusal "a narrowing cast no constant answers"), so it names no cures.
 registered	loft#2209	The port builds a record's default from its definition number (`el_ex_object::object_fresh` in `el_ex_null::postfix`), with no source sub-parse that a module could misname.
-registered	@C183	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field.loft shows it
-registered	@FR-Const-Compose	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Compose/a-field-const-on-both-axes-refuses-its-rebind-and-every-write-beneath-refused.loft shows it
-registered	@FR-Const-Foreign	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Foreign/a-write-into-foreign-data-is-refused-through-the-value-a-view-or-a-link.loft shows it
-registered	@FR-G-Own	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-Own/2738-an-advance-is-an-owned-coalesce-subject.loft shows it
-registered	@FR-H-Lease	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-Drop/2765-a-member-of-a-struct-literal-temp-bound-is-released-once.loft shows it
-registered	@FR-W-Lit	the port owes it: the loft-in-loft holdout loft-suite/rules/types/W-Lit/a-literal-left-operand-keeps-its-suffix.loft shows it
-registered	loft#1639	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-FnAbsent/102-expected-errors.loft shows it
-registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft shows it
-registered	loft#1945	the port owes it: the loft-in-loft holdout loft-suite/rules/operational/E-NullArg/1945-a-concatenation-with-any-null-operand-is-null.loft shows it
-registered	loft#2302	the port owes it: the loft-in-loft holdout loft-suite/rules/types/N-Present/a-not-null-operand-is-redundant.loft shows it
-registered	loft#2738	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-Own/2738-an-advance-is-an-owned-coalesce-subject.loft shows it
-registered	loft#2739	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-Own/2738-an-advance-is-an-owned-coalesce-subject.loft shows it
-registered	loft#2754	the port owes it: the loft-in-loft holdout loft-suite/rules/types/N-Coal/2754-a-coalesce-of-a-whole-test-is-warned.loft shows it
 registered	loft#1003	the port owes it: a missing warning (`redundant-coalesce`, with its deletion edit); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1593	the port owes it: a missing warning (`redundant-coalesce`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1615	the write-back arm of `OpGetShortSpare`, which nothing emits since @C127; the port needs no twin

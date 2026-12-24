@@ -1,5 +1,4 @@
 uncarried	0
 port	selfhost/src/el_walk_position.loft
 port	selfhost/src/el_walk_replace.loft
-registered	@FR-Col-Group	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Index/2851-a-walk-follows-a-record-leaving-its-linked-group-through-a-keyed-member.loft shows it
 registered	@PLN249	the port places no callee from a header: every callee body is in hand, so it reads each callee's walk effects and function-value calls from the body	selfhost/src/el_walk_position.loft

@@ -1,16 +1,4 @@
 uncarried	0
 port	lib/loft_syntax/src/syntax.loft
-registered	@C130	the port lowers a store's failure arm in the elaborator's `el_ex_store` (`store_else`), the decision's site	selfhost/src/el_ex_store.loft
-registered	@F126	the port implements a store's failure arm in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft
-registered	@FR-H-WriteNull	the port redirects a write and an append's claim to the reported null in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft
-registered	@FR-H-WriteOOB	the port's arm runs on the setter's own `rec == 0` skip, lowered in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft
-registered	@FR-E-Uncomp-NN	the port binds a narrow write's value once and tests its fit in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft
-registered	@FR-H-WriteLocked	the port takes a locked target over by the reported null in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft
-registered	@FR-E-Report	the port's arm owns the failure, its target the reported null, in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft
-registered	@FR-R-CopyView	the port binds a record variable's target through its `OpGetField` view in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft
-registered	@FR-B-Copy	the port binds a record variable's target through a view, not a copy, in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft
-registered	@FR-N-Reserve	the port types the checked value a full-width `integer?` in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft
-registered	loft#2570	the port types a target reached through a discharge in the elaborator's `el_ex_store` (`store_target_type`)	selfhost/src/el_ex_store.loft
-registered	loft#2571	the port flattens a nested insert into the statement in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft
-registered	@FR-N-Default	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-Write-Else/a-place-discharged-with-a-record-always-lands.loft shows it
+port	selfhost/src/el_ex_store.loft
 registered	@C213	the port owes it: a loop followed by `else` stops the port (`does not parse`) where the rule gives the store-`else` diagnostic — loft-in-loft parity, @PLN91

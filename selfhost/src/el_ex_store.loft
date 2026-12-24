@@ -550,6 +550,7 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
 }
 
 // Does `n` discharge null with a constructed `Object` literal fallback (`@FR-N-Default`)?
+// `@FR-N-Default` — such a place always names a record, so `store_else` warns that its arm never runs.
 fn discharge_always_lands(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdBlock { block } => block[0].name == "ncc" && len(block[0].operators) > 0 && match el_ir::unspan(block[0].operators[-1]!) {

@@ -48,8 +48,6 @@ registered	loft#2521	The port builds a literal into a field or an element only f
 registered	loft#2527	The port builds a literal into a field or an element only for a struct of plain scalars: an out-of-line field reading the element is refused (`el_ex_place`: "a record literal written into a field or an element: a field that is no plain scalar").
 registered	@FR-N-Road	A struct literal written into a nullable declared local is built in place by the port's declared-local assignment, read through its base.	selfhost/src/el_ex_place.loft
 registered	loft#900	The decline of an in-place build into a grouped vector element is the port's `builds_into_element`.	selfhost/src/el_ex_place.loft
-registered	@FR-D-Json	the port owes it: the loft-in-loft holdout loft-suite/rules/types/D-Json/2557-a-jsonvalue-given-no-value-holds-jnull-wherever-the-null-is-written.loft shows it
-registered	@FR-F-Visible	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-Visible/an-update-naming-a-private-field-outside-its-file-is-refused-as-the-write.loft shows it
 registered	DIAGNOSTICS.md	the port owes it: a missing advice (`omitted-field-zero`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1805	the port owes it: a missing error wording (a radix letter in the wrong case, `{42:B}`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#926	the port owes it: a missing advice (one literal filling two members of a linked collection group); the program's answer is the same — loft-in-loft parity, @PLN91

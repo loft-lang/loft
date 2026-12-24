@@ -14,6 +14,7 @@ port	selfhost/src/el_ex_walk.loft
 port	selfhost/src/el_head_cells.loft
 port	selfhost/src/el_par.loft
 port	selfhost/src/scope_view_walk.loft
+port	selfhost/src/el_ex_object.loft
 registered	loft#1692	A nullable narrow element is read with its declared nullability in the port's shared element read.	selfhost/src/el_ex_base.loft
 registered	loft#1225	The port refuses a keyed write whose collection is no plain local, a tuple element among them (`el_ex_place`: "a keyed write into a field or a nullable keyed local").
 registered	@C179	The port refuses `x#lock` with its other attributes (`el_ex_null::var_attr`: "a variable attribute: #lock").
@@ -42,9 +43,7 @@ registered	loft#1670	The port refuses an `insert` into a vector member of a link
 registered	@FR-F-Args	The port refuses an `insert` whose element reads the vector it goes into (`vector_insert` declines it; `insert_call`: "an `insert` into this collection or of this element: …").
 registered	loft#1548	The port refuses an `insert` whose element reads the vector it goes into (`insert_call`: "an `insert` into this collection or of this element: …"), so nothing is staged.
 registered	@PLN135	A hash reserves its bucket table (`OpReserveHash`) in the port's reserve call.	selfhost/src/el_ex_store.loft
-registered	@FR-D-Json	the port owes it: the loft-in-loft holdout loft-suite/rules/types/D-Json/2557-a-jsonvalue-given-no-value-holds-jnull-wherever-the-null-is-written.loft shows it
-registered	loft#1367	the port owes it: the loft-in-loft holdout loft-suite/rules/collections/Col-Group/a-null-element-of-a-linked-group-is-in-no-keyed-view.loft shows it
-registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft shows it
+registered	loft#1868	the port owes it: read, not run: a walk over a vector of a tuple of a type variable gets no stride marker — `vector_step` gives it only to an open struct or enum element, and a tuple element goes to `record_size` — loft-in-loft parity, @PLN91
 registered	@FR-I-LoopWord	the port owes it: a missing error recovery (`x#first = e` is refused with a cascade, not one error); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@FR-O-Proxy	the port answers as Rust on a `for` over a generator of `(integer, S)` tuples (measured); no single function carries the rule
 registered	tests/docs/24-json.loft	the port owes it: it refuses a formatted vector of tuples first (`a formatted vector with no rows yet: no store type`)

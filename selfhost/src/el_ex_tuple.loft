@@ -1709,6 +1709,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
       mt = ee[index] ?? ir::TyVoid;
       match el_ir::unspan(x.code) {
         NdBlock { block: tvrb } => {
+          // loft#1868: a member of an element of a tuple of a type variable reads its record's field.
           if tvrb[0].name == "tvtupleread" && len(tvrb[0].operators) == 1 && td >= 0 && el_types::is_open_instance(e, td) && index >= 0 && index < len(ee) {
             tvro = el_ir::unspan(tvrb[0].operators[0]!);
             if calls(e, tvro, "OpGetVector") {

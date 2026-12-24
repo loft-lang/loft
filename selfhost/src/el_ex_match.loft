@@ -672,6 +672,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           // has its arms read — each variant pattern's field binds its `_mv_<name>_N` at
           // `Unknown` (`mark_blind_capture`), so the body that names it is read too, and pass 2
           // types it by its field (loft#2326).)
+          // loft#2522: over a subject not typed yet no pattern is tested, of any kind; the body is still read.
           for bpn in pats {
             match e.p.nodes[bpn] {
               PName { fields: bfs } => {
@@ -2649,6 +2650,7 @@ pub fn cursor_shape(e: el::El, t: ir::TypeT) -> vector<integer> {
 // vector whose patterns are PREFIXES read from that position; an arm that wins advances the
 // cursor past what it read.  A rest, a repetition, an alternation and a sub-rule are not
 // carried in a cursor pattern.
+// @PLN35 PC1: a cursor match reads prefixes from the cursor's `pos` and advances it past the winning arm.
 pub fn cursor_match(e: el::El, vars: el_vars::Vars, x: Ex, cs: vector<integer>, arms: vector<integer>) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_cursor_match");
@@ -4857,6 +4859,7 @@ fn rule_display_name(e: el::El, d_nr: integer) -> text {
   nm
 }
 
+// `@FR-WF-Pure`: a sub-rule a cursor `match` invokes must be pure; each impure one is refused once.
 fn check_subrule_wellformedness(e: el::El) {
   edges = e.subrule_edges;
   e.subrule_edges = [];

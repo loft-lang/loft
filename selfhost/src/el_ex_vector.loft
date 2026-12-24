@@ -2239,6 +2239,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     }
     prev_un = vars.unnarrow_head;
     if !e.first_pass && amp_hv >= 0 && el_head_cells::var_head_cell(vars, amp_hv) > 0 {
+      // `@C183`: a `&` of a head-node local reads its field as `τ?`, so a re-pointed link can reach the end.
       vars.unnarrow_head = amp_hv;
     }
     // `@FR-B-Ref-Lvalue`: `x = &E!` links the place `E` and halts where it is absent (`amp_present`).
@@ -2719,6 +2720,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   // the text is built from an empty start, the character its first operand (`OpAppendText(w, "")`,
   // then the character's concatenation operand).  Beside an integer it ADDS (`'a' + 1` is 98).
   first_b: Ex? = null;
+  // loft#1945: a `character?` left operand joins text as a character does, read through its `?`.
   if el_types::base(a.tp) is TyCharacter && len(rights) > 0 {
     fb = el_ex_assign::expression(e, vars, rights[0]!);
     if el_types::base(fb.tp) is TyText || el_types::base(fb.tp) is TyCharacter {

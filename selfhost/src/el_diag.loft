@@ -727,6 +727,7 @@ fn clear_unread_write(st: &SynDiagState, nm: text) {
   st.unread_ats = na;
 }
 
+// loft#2676 — run where a loop opens: its body may run zero times, so no write in it shows an earlier one dead.
 fn clear_all_unread(st: &SynDiagState) {
   st.unread_writes = [];
   st.unread_ats = [];
@@ -766,6 +767,7 @@ fn is_var_const_in_def(def: ir::Definition?, nm: text) -> boolean {
   false
 }
 
+// `@F100` — the dead-code lint: a write with no read since the last one warns at the earlier write.
 fn note_var_write(cx: el::El, def: ir::Definition?, st: &SynDiagState, nm: text, at: integer) {
   if nm == "" || nm.starts_with("_") || st.amp_vars.contains(nm) || find_const_bind(st.consts, nm) >= 0 || is_var_const_in_def(def, nm) || is_var_captured_in_def(def, nm) {
     return;
@@ -1090,6 +1092,7 @@ fn walk_fn_syn_diags(
       if existing_ci >= 0 {
         emit_const_modify_err(cx, at, st.consts[existing_ci]!, in_closure: st.lambda_live_floor > 0 && !is_live_in_current_fn(st, st.consts[existing_ci]!.name));
       }
+      // `@FR-B-Scope`: a binding starts when its statement completes, so a read of it in its own first bind is refused.
       if rhs != null && !st.live_vars.contains(lname) && !st.ended_vars.contains(lname) {
         self_at = expr_reads_var_at(cx.p, rhs!, lname, st.known_globals);
         if self_at >= 0 {
@@ -1697,6 +1700,7 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
                   _ => {}
                 }
               }
+              // `@FR-Const-VirtualReject`: `const`, before the name or the type, on a virtual field is refused.
               if has_const_mod && has_virtual_mod {
                 el::diag_error(e, fat, "`const virtual(…)` is redundant — a virtual field is already computed and read-only");
               }
@@ -1765,6 +1769,7 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
         if !is_op && (fnm == "OpEq" || fnm == "OpNe") {
           el::diag_warn(e, "op-eq-ordinary", at, "`fn {fnm}` is an ordinary function and is not called by `==` or `!=`");
         }
+        // `@FR-G-NoRefParam`: a function answering an `iterator` takes no `&` parameter; the first is refused.
         if is_iterator_syn_type(e.p, ret) {
           for pi in params {
             match e.p.nodes[pi]! {
@@ -2817,6 +2822,8 @@ pub fn warn_fn_tail_not_jumped(e: el::El, f: ir::Function, d: integer) {
   diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "tail-call-not-jumped", msg, rej.pos.file, rej.pos.line, rej.pos.pos);
 }
 
+// `@FR-R-TailSelf`: each instance is asked whether its tail self-call can jump; one that cannot warns.
+// @C155: the warning names the instance's type arguments and why the call stays an ordinary call.
 pub fn warn_monomorph_tail_not_jumped(e: el::El, inst: integer, g: integer, bindings: vector<ir::TypeT>) {
   if ir_tail_frame::off() || ir_tail_frame::warn_off() {
     return;
@@ -3298,6 +3305,8 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
 }
 
 // Reject duplicate index declarations (`@FR-Col-Group`, `@FR-L-Null`, loft#1428).
+// @C113: a second `index` over one element type and one key in a structure is refused.
+// An index keeps its tree links in a field of the record, so two cannot share it (DESIGN_DECISIONS.md).
 pub fn reject_duplicate_index(e: el::El, d_nr: integer, a_name: text, a_type: ir::TypeT, at: integer) {
   match el_types::base(a_type) {
     TyIndex { n: elem, keys } => {

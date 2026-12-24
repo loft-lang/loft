@@ -257,6 +257,7 @@ fn amp_rebound_walk(b: ir::Bundle, create_stack: integer, v: ir::Node, cache: &p
 
 // Over a cycle of calls, the least fixpoint
 // `param_walk` settles.
+// loft#1286: a forwarder reassigns a parameter its callee reassigns; a cycle settles at the least fixpoint.
 fn callee_param_reassigns(b: ir::Bundle, fn_nr: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
   if param_walk::known(w, fn_nr) {
     return param_walk::answer(w, fn_nr);

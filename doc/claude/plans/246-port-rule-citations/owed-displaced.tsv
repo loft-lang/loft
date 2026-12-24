@@ -1,0 +1,8 @@
+rust	citation	owed
+src/parser/members.rs	@C182	read, not probed: `tuple_field_set` writes an out-of-line tuple member through `set_field`, which takes the field's position without the tuple's base, so a tuple field at a non-zero offset may be written at the wrong place
+src/parser/mod.rs	@FR-P-Rule	read, not run: the port has no left-recursion check for cursor sub-rules — `cursor_arm` marks an edge as consuming only inside the pattern, and `check_subrule_wellformedness` checks purity alone
+src/parser/convert.rs	@C101	a missing error cure (`write std::X` where a program type shadows the standard library's); the program's answer is the same
+src/parser/definitions.rs	@C155	a missing warning (`tail-call-not-jumped`); the program's answer is the same
+src/parser/match_captures.rs	loft#1410	a nullable element's pattern named by `S`'s enum, not the wrapper (`struct_enum_of`); the program's answer and diagnostics are the same
+src/parser/match_fields.rs	loft#1410	a missing error wording (the near-cursor struct refusal names the field that disqualified it); the program's answer is the same
+src/scopes/drops.rs	@FR-O-Owner	the by-name release of a producer-owned vector local (it takes the store-identity release); the program's answer and diagnostics are the same
