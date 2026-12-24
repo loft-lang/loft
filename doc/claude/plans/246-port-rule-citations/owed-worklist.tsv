@@ -1,6 +1,7 @@
 class	rust	citation	owed
 refuses	src/lexer.rs	@FR-N-Present	the postfix `!` is read with a space before it too (`b = a !;` answers where Rust refuses it), the syntax table having no test that the token starts where the one before ended — loft-in-loft parity, @PLN91
 refuses	src/main.rs	@C67	it refuses a library with natives of its own first (`a library found only by a manifest or the registry`; a glob import, `Unknown function`)
+refuses	src/opt/range.rs	@PLN249	`call_range` has no test that the callee is of another file; a callee placed from its header is refused only because it has no body (read) — loft-in-loft parity, @PLN91
 refuses	src/parser/collections.rs	@FR-F-Render	probed, a refused program accepted: `"{v}"` of a vector of tuples prints `[{_0:1,_1:"a"},…]` and exits 0, where the rule refuses it (`Cannot format type … it reaches the tuple`) (probes/owed-probes/b1_9_tuple_vec.loft) (displaced)
 refuses	src/parser/definitions.rs	loft#923	it refuses a keyed collection as a vector element first (`a struct field of this type: TyVector` for a field, `a vector of this element type: TyHash` for a local)
 refuses	src/parser/expressions.rs	loft#1961	no depth limit while it parses — a `+` chain of 310 terms runs and prints where the rule refuses past 300 levels, and one of 400 terms ends the port with exit 245 and no output (probes/owed-probes/b2_8d_310.loft); the half-tree-depth backstop behind that limit reads as absent too — loft-in-loft parity, @PLN91
@@ -10,6 +11,7 @@ refuses	src/parser/vectors.rs	@C114	it refuses a vector of a keyed collection fi
 refuses	src/parser/vectors.rs	loft#1962	a vector literal nested past the parse-depth limit is refused (the port parses no depth limit)
 refuses	src/parser/vectors.rs	loft#923	it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
 refuses	src/variables/mod.rs	loft#663	it refuses the shape first ("a `return` with a value of this type: TyVector"; from a borrowing tail, "a function returning a vector from this tail: a borrowing local")
+refuses	src/variants.rs	@PLN249	`movable_callee` has no test that the callee is of another file; a callee placed from its header is refused only because it has no body (read) — loft-in-loft parity, @PLN91
 other	src/c/mod.rs	@C153	a C generator that names no sibling writer (`cgen_bind` reads the bytecode writer's `re_bind_of`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/c/mod.rs	loft#2620	a unit-wide memo of callee facts (compile speed on a deep call chain); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/create.rs	@FR-R-FastTable	the operator bodies spelled for the fast table's access mode, so the loft runner has one table only; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
@@ -108,7 +110,6 @@ instrument	src/store_records/pairs.rs	loft#2756	the store records' `pairs_branch
 instrument	src/store_records/shapes.rs	loft#2835	the store records' `captured_lost` leak path; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 instrument	src/test_runner.rs	RUN_BOUNDS.md	the test runner's hang guard restarted per file; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 driver	src/in_range.rs	loft#2620	the program-wide parameter-write summary made once as the pass starts (the port asks each callee per call, with a fresh cache); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-driver	src/opt/range.rs	@PLN249	per-file compilation has no port yet
 driver	src/parser/definitions.rs	loft#2227	it loads no `#native` library of its own (the VM holds the standard library's natives only, `lib/loft_vm/src/native_table.loft`), so a native answering a heap value never reaches this check
 driver	src/parser/expressions.rs	loft#773	the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 driver	src/parser/imports.rs	@FR-Disp-Trigger	no trigger map — a method, type or builder the program names with no `use` of the library that provides it loads no package, so p3/settle/w58 (a `bag(…)` builder from a `path =` dependency) answers `Unknown function bag` on both halves where Rust prints 2 — loft-in-loft parity, @PLN91
@@ -116,4 +117,3 @@ driver	src/parser/imports.rs	@PLN179	the trigger map, and with it the type trigg
 driver	src/parser/imports.rs	loft#1761	the trigger map's scan of a library directory's packages (`packages_in`), whose hidden entries this skips; with no trigger map the port scans no library directory for triggers (p3/settle/w58 answers `Unknown function bag`) — loft-in-loft parity, @PLN91
 driver	src/parser/imports.rs	loft#2393	a missing error hint (the package whose trigger provides a method); the program's answer is the same — loft-in-loft parity, @PLN91
 driver	src/parser/mod.rs	@FR-Disp-Trigger	no trigger map — a method, type or builder the program names with no `use` of the library that provides it loads no package, so p3/settle/w58 (a `bag(…)` builder from a `path =` dependency) answers `Unknown function bag` on both halves where Rust prints 2 — loft-in-loft parity, @PLN91
-driver	src/variants.rs	@PLN249	per-file compilation has no port yet

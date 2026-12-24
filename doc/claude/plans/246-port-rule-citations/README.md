@@ -14,7 +14,10 @@ lines say `the port owes it:` (`owed.pin`), each a difference between the port a
 `owed-worklist.tsv`, with the 7 of `owed-displaced.tsv`: gaps whose citation a port file of the
 register cites for another site, which a register cannot hold beside the carry.  `owed-probes.tsv` holds what a program on both toolchains showed for 111 of them, each gap
 with its probe under `probes/owed-probes/`; the builds probed are those of ab954c5, which is
-not this tree, so a gap there is measured again on a fresh build before it is built.  Tracked as [@PLN246](https://github.com/loft-lang/plans/issues/246).
+not this tree, so a gap there is measured again on a fresh build before it is built.  `owed-read.tsv` holds the 39 instrument and driver lines read against the tree: what is
+there, its size and the missing piece it waits on.  Not counted as owed, and to be judged
+again: the 27 lines of `@PLN249` whose reason is that the port has no per-file build, which it
+now has (`lib/loft_ir/src/per_file.loft`).  Tracked as [@PLN246](https://github.com/loft-lang/plans/issues/246).
 
 ## Goal
 
