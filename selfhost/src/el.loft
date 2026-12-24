@@ -808,6 +808,8 @@ pub struct El {
   pub flag_lib_dirs: vector<text> = [],
   pub preloaded_uses: vector<PreloadedUse> = [],
   pub nstore_what: text = "",
+  // The first token of the argument being converted; -1 outside one.
+  pub nstore_at: integer = -1,
   pub coalesce_defaults: vector<CoalesceDefault> = [],
   pub cursor_snippet: vector<ir::TypeT> = [],
   pub cursor_lambda_sites: vector<integer> = [],
@@ -1131,6 +1133,12 @@ pub fn pos_at(el: El, i: integer) -> ir::Position {
   ir::Position { file: el.file, line: el.p.eline[j] ?? 0, pos: el.p.ecol[j] ?? 0 }
 }
 
+// The token after node `n`: the parser's peek once it has read the node.  A node the elaborator
+// made has no text of its own and answers the token after its anchor.
+pub fn past_node(el: El, n: integer) -> integer {
+  el.p.ends[n] ?? el.p.nodes[n].at + 1
+}
+
 pub fn start_pos_at(el: El, i: integer) -> ir::Position {
   if len(el.p.src) == 0 || i < 0 {
     ln = if el.decl_line > el.line { el.decl_line } else { el.line };
@@ -1214,6 +1222,12 @@ pub fn marker_reason(el: El, at: integer, word: text, why: text) {
 
 pub fn diag_error_coded(el: El, code: text, at: integer, msg: text) {
   diag_at_coded(el, diagnostics::DG_ERROR, code, at, msg);
+}
+
+// `Lexer::diagnostic`: a report at the parser's cursor while token `peek` is its next one.
+pub fn diag_past(el: El, lvl: integer, code: text, peek: integer, msg: text) {
+  pos = pos_at(el, peek);
+  diagnostics::add_at_coded(el.diags, lvl, code, msg, pos.file, pos.line, pos.pos);
 }
 
 pub fn diag_warn(el: El, code: text, at: integer, msg: text) {

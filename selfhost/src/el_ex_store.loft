@@ -372,7 +372,10 @@ pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?) 
 // by name (Rust reports it).
 #long "inherited"
 pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: integer, se: integer = -1) -> ir::Node {
+  // The arm may not run: a write in it cannot make a write before the store dead.
+  writes = el_vars::set_writes_aside(vars);
   arm = el_ex_assign::parse_block(e, vars, orelse, "else", ir::TyVoid).code;
+  el_vars::put_writes_back(vars, writes);
   // (`flatten_inserts`: a nested `Insert` — a compound store's `__place` binding in front of an
   // append's own steps, loft#2571 — is the same statement, its steps read at this level.)
   steps: vector<ir::Node> = [];

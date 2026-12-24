@@ -54,7 +54,7 @@ pub fn literal_walk(e: el::El, vars: el_vars::Vars, h: ForHead, lit: Built) -> E
   idx = loop_index(e, vars, h.id);
   prelude += [el_ir::v_set(idx, ir::NdInt { n: -1 })];
   lv = loop_var(vars, h.src_id, h.id, lit.elem);
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [ir::NdNull];
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el::cl(e, "OpLeInt", [ir::NdInt { n: len(temps) }, el::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])]));
   fc = loop_filter(e, vars, h.filter);
@@ -517,7 +517,7 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   rw = rwo!;
   int_t = rw.elem;
   lv = loop_var(vars, h.src_id, h.id, int_t);
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [ir::NdNull];
   record_loop_source_places(e, vars, rw.lo_raw);
   record_loop_source_places(e, vars, rw.hi_raw);
@@ -745,7 +745,7 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
   rw = rwo!;
   int_t = rw.elem;
   lv = loop_var(vars, h.src_id, h.id, int_t);
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [ir::NdNull];
   vars.reversed += [lv];
   record_loop_source_places(e, vars, rw.lo_raw);

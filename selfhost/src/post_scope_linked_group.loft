@@ -1,0 +1,172 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @F7 — keyed collections: the `linked-group-double-fill` lint
+//
+// `use_analysis::warn_linked_group_append` (`@FR-Col-Group`): two collections of one struct over
+// one element type, one of them keyed, are two routes to a single record set, so a block that
+// appends to both puts everything in one set.  Asked per block: appends in two arms, or either
+// side of a branch, are not paired.
+
+use ir;
+use el;
+use el_ir;
+use el_types;
+use diagnostics;
+use scope_fn;
+
+struct Append {
+  v: integer,
+  fld: integer,
+  at: ir::Position
+}
+
+struct Blocks {
+  b: ir::Bundle,
+  file: text,
+  cur: ir::Position,
+  has_cur: boolean
+}
+
+struct Member {
+  a_nr: integer,
+  name: text,
+  elem: integer,
+  keyed: boolean
+}
+
+// The element record a collection field holds (`Parser::collection_element`); -1 for no such.
+fn collection_element(t: ir::TypeT) -> integer {
+  match el_types::base(t) {
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyHash { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    TyVector { inner } => match inner {
+      TyReference { n } => n,
+      TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+      _ => -1
+    },
+    _ => -1
+  }
+}
+
+fn scan_block(w: Blocks, e: el::El, f: ir::Function, n: ir::Node) {
+  here: vector<Append> = [];
+  saved = w.cur;
+  saved_has = w.has_cur;
+  collect(w, n, true, here);
+  report(w, e, f, here);
+  w.cur = saved;
+  w.has_cur = saved_has;
+  scan_nested(w, e, f, n, true);
+}
+
+fn scan_nested(w: Blocks, e: el::El, f: ir::Function, n: ir::Node, top: boolean) {
+  u = el_ir::unspan(n);
+  if !top && u is NdBlock {
+    scan_block(w, e, f, n);
+    return;
+  }
+  for c in el_ir::children(u) {
+    scan_nested(w, e, f, c, false);
+  }
+}
+
+fn collect(w: Blocks, n: ir::Node, top: boolean, out: &vector<Append>) {
+  match n {
+    NdSpan { pos } => {
+      w.cur = pos;
+      w.has_cur = true;
+    },
+    NdLine { n: ln } => {
+      w.cur = ir::Position { file: "", line: ln, pos: 0 };
+      w.has_cur = true;
+    },
+    _ => {}
+  }
+  u = el_ir::unspan(n);
+  if !top && u is NdBlock {
+    return;
+  }
+  match u {
+    NdCall { def_nr, args } => if w.has_cur && len(args) >= 3 && w.b.data.definitions[def_nr]!.name == "OpNewRecord" {
+      v = match el_ir::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 };
+      fld = match el_ir::unspan(args[2]!) { NdInt { n: x } => x, _ => -1 };
+      if v >= 0 && fld >= 0 && fld != 65535 {
+        out += [Append { v: v, fld: fld, at: w.cur }];
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect(w, c, false, out);
+  }
+}
+
+fn report(w: Blocks, e: el::El, f: ir::Function, here: vector<Append>) {
+  if len(here) < 2 {
+    return;
+  }
+  vars: vector<integer> = [];
+  for h in here {
+    if !vars.contains(h.v) {
+      vars += [h.v];
+    }
+  }
+  vars.sort();
+  for v in vars {
+    td = match scope_fn::base(scope_fn::tp(f, v)) { TyReference { n } => n, _ => -1 };
+    if td < 0 {
+      continue;
+    }
+    members: vector<Member> = [];
+    for a in w.b.data.definitions[td]!.attributes {
+      t = a.typedef[0] ?? ir::TyVoid;
+      el_nr = collection_element(t);
+      if el_nr >= 0 {
+        members += [Member { a_nr: a#index, name: a.name, elem: el_nr, keyed: !(el_types::base(t) is TyVector) }];
+      }
+    }
+    done: vector<integer> = [];
+    for m in members {
+      if done.contains(m.elem) {
+        continue;
+      }
+      done += [m.elem];
+      group = [for x in members if x.elem == m.elem { x }];
+      if len([for x in group if x.keyed { 1 }]) == 0 {
+        continue;
+      }
+      fills = [for h in here if h.v == v && len([for x in group if x.a_nr == h.fld { 1 }]) > 0 { h }];
+      filled = [for x in group if len([for h in fills if h.fld == x.a_nr { 1 }]) > 0 { x.name }];
+      if len(filled) < 2 {
+        continue;
+      }
+      at = fills[0]!.at;
+      for h in fills {
+        if h.at.line > at.line || (h.at.line == at.line && h.at.pos >= at.pos) {
+          at = h.at;
+        }
+      }
+      others = [for nm in filled[1..] { "`{nm}`" }].join(", ");
+      route = if len(filled) == 2 { "is a second route" } else { "are second routes" };
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "linked-group-double-fill", "{others} {route} to `{filled[0]!}`'s records, not collections of their own — this block appends to both, so one record set ends up holding everything they were given", if at.file == "" { w.file } else { at.file }, at.line, at.pos);
+    }
+  }
+}
+
+pub fn warn_linked_group_append(e: el::El, b: ir::Bundle, std_end: integer) {
+  if (env_variable("LOFT_NO_LINKED_GROUP") ?? "") != "" {
+    return;
+  }
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    body = def.code[0] ?? ir::NdNull;
+    if def.def_type != el::DT_FUNCTION || (el_ir::unspan(body) is NdNull) {
+      continue;
+    }
+    w = Blocks { b: b, file: if def.position.file == "" { e.file } else { def.position.file }, cur: def.position, has_cur: false };
+    scan_block(w, e, def.variables, body);
+  }
+}

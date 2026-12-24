@@ -924,6 +924,43 @@ pub fn arm_boxed_tuple(e: el::El, vars: el_vars::Vars, tail: ir::Node, t: ir::Ty
   null
 }
 
+// port: expressions.rs member_widened_by
+// `@FR-C-Var` — the type a tuple member of type `mt` takes once a value of type `vt` is written
+// into it: the enum, where the member is typed by the VARIANT its literal built and the value is
+// another variant or the enum itself.  `null` where the member's type stands.  The member keeps
+// its own deps: `mt` is the type the local holds, never the type of a read.
+pub fn member_widened_by(e: el::El, mt: ir::TypeT, vt: ir::TypeT) -> ir::TypeT? {
+  pe = el_types::variant_parent(e, mt);
+  if pe < 0 || vt is TyNull {
+    return null;
+  }
+  mn = match el_types::base(mt) { TyReference { n } => n, _ => -1 };
+  takes = match el_types::base(vt) {
+    TyReference { n } => n != mn && el_types::variant_parent(e, vt) == pe,
+    TyEnum { n, is_ref } => is_ref && n == pe,
+    _ => false
+  };
+  if !takes {
+    return null;
+  }
+  wide = ir::TyEnum { n: pe, is_ref: true, dep: el_types::deps(mt) };
+  if mt is TyOptional { ir::TyOptional { inner: wide } } else { wide }
+}
+
+// port: expressions.rs widen_written_member
+// Give member `idx` of the tuple local `v` the type `member_widened_by` answers for a value of
+// type `vt` written there; no change where it answers none.
+pub fn widen_written_member(e: el::El, vars: el_vars::Vars, v: integer, idx: integer, vt: ir::TypeT) {
+  members = match el_vars::tp(vars, v) { TyTuple { elems } => elems, _ => [] };
+  if idx < 0 || idx >= len(members) {
+    return;
+  }
+  wide = member_widened_by(e, members[idx]!, vt);
+  if wide != null {
+    el_vars::set_type(vars, v, ir::TyTuple { elems: [for m in members { if m#index == idx { wide! } else { m } }] });
+  }
+}
+
 pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex? {
   tse = match e.p.nodes[target] { STupleGet { e: a } => a ?? -1, _ => -1 };
   tix = match e.p.nodes[target] { STupleGet { index: b } => b, _ => -1 };
@@ -965,6 +1002,14 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
   }
   lx = el_ex_assign::expression(e, vars, target);
   tx = eval_tuple_member_rhs(e, vars, op, mt, rhs);
+  wmt = if op == "=" { member_widened_by(e, mt, tx.tp) } else { null };
+  if wmt != null {
+    mt = wmt!;
+    bmt = el_types::base(mt);
+    inner = [for wm in inner { if wm#index == tix { mt } else { wm } }];
+    members = [for wo in members { if wo#index == i0 { ir::TyTuple { elems: inner } } else { wo } }];
+    el_vars::set_type(vars, root, ir::TyTuple { elems: members });
+  }
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2250,6 +2295,49 @@ pub fn tuple_member_copy_source(e: el::El, val: ir::Node) -> ir::Node? {
       null
     },
     _ => null
+  }
+}
+
+// port: vectors.rs tuple_member_write_copy
+// `@FR-T-Record`, `@FR-B-Copy` — a heap value WRITTEN into a tuple member is copied in where it may
+// be a store something else owns (`may_answer_a_borrow`), a tuple literal member by member.  The
+// value's own evaluation already copied a local's (`tuple_member_owned_copy`).  `null` after a
+// refusal.
+pub fn member_write_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir::TypeT) -> ir::Node? {
+  b = el_types::base(t);
+  tps = match b { TyTuple { elems } => elems, _ => [] };
+  if len(tps) > 0 {
+    its = match el_ir::unspan(code) { NdTuple { items } => items, _ => [] };
+    if len(its) != len(tps) {
+      return code;
+    }
+    out: vector<ir::Node> = [];
+    for it in its {
+      c = member_write_copy(e, vars, it, tps[it#index]!);
+      if c == null {
+        return null;
+      }
+      out += [c!];
+    }
+    return ir::NdTuple { items: out };
+  }
+  if !(b is TyReference || b is TyVector || keyed_kind(b) || el_convert::struct_enum(b)) || !may_answer_a_borrow(e, vars, code) {
+    return code;
+  }
+  mc = tuple_member_copy(e, vars, ex(code, t));
+  if mc == null { null } else { mc!.code }
+}
+
+// port: vectors.rs may_answer_a_borrow
+// May `v` answer a store something else owns — a parameter, a projection, a call that may hand
+// back what it was given, or a branch or block ending in one?
+fn may_answer_a_borrow(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
+  match el_ir::unspan(v) {
+    NdVar { n: x } => x >= 0 && x < len(vars.vars) && vars.vars[x].argument,
+    NdCall { def_nr: d } => projection_op(el::def(e, d).name) || (starts_with(el::def(e, d).name, "n_") && !el_ex_link::gives_away_its_store(e, v)),
+    NdIf { t, f } => may_answer_a_borrow(e, vars, t) || may_answer_a_borrow(e, vars, f),
+    NdBlock { block } => len(block[0].operators) > 0 && may_answer_a_borrow(e, vars, el_ir::last(block[0].operators)),
+    _ => false
   }
 }
 

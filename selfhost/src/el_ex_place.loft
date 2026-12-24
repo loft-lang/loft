@@ -275,7 +275,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
-  el_ex_loop::check_loop_source_write(e, vars, e.at, p.code, op, p.tp);
+  el_ex_loop::check_loop_source_write(e, vars, vars.past, p.code, op, p.tp);
   el_diag::check_iter_safety(e, vars, e.at, p.code, p.tp, op);
   validate_place_write(e, vars, e.at, target, place_host, p.code, op);
   if !e.first_pass {
@@ -1090,7 +1090,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     match el_ex_binary::arith_type(e, vars, op[..-1], ex(p.code, el_types::base(pt)), x, c.tp) {
       TyOptional { inner: cin } => {
         if !e.first_pass && !compound_slot_holds_null(e, vars, p.code, pt) && !el_convert::nstore_narrow(el_types::base(pt)) {
-          _ = el_convert::nstore_unwrap_report(e, cin, el_types::base(pt), "the assignment target", e.at);
+          _ = el_convert::nstore_unwrap_report(e, cin, el_types::base(pt), "the assignment target", e.at, past: vars.past);
         }
       },
       _ => {}
@@ -1184,6 +1184,13 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // under the key (`set_keyed` takes its own deep copy, so the value's store keeps its free).  A
   // nullable keyed local (`keyed_local_materialise`) and a keyed field are refused by name.
   if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetRecord") && struct_ref(e, el_types::base(x.tp)) >= 0 {
+    // `@FR-N-Store`: absence under a key is a state the collection has.
+    match x.tp {
+      TyOptional { inner: kin } => if !e.first_pass {
+        _ = el_convert::nstore_unwrap_report(e, kin, el_types::base(pt), "the assignment target", e.at, past: vars.past, consequence: "when it is null the key is removed, as `c[k] = null` removes it");
+      },
+      _ => {}
+    }
     gs = el_ir::unspan(p.code);
     coll_v = match gs { NdCall { args } => if len(args) >= 3 { match el_ir::unspan(args[0] ?? ir::NdNull) { NdVar { n } => n, _ => -1 } } else { -1 }, _ => -1 };
     // A keyed FIELD (`h.all[k] = …`) is written the same way, the field read as the collection;
@@ -1267,7 +1274,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       match x.tp {
         TyOptional { inner: xin } => {
           dense_rec = struct_ref(e, pb) >= 0 || el_types::struct_enum_def(pb) >= 0;
-          _ = el_convert::nstore_unwrap_report(e, xin, pb, "the assignment target", e.at, consequence: if dense_rec { "when it is null the slot takes `{el_convert::source_type_name(e, pb)}`'s default, as `?` gives it" } else { "it becomes null there" });
+          _ = el_convert::nstore_unwrap_report(e, xin, pb, "the assignment target", e.at, past: vars.past, consequence: if dense_rec { "when it is null the slot takes `{el_convert::source_type_name(e, pb)}`'s default, as `?` gives it" } else { "it becomes null there" });
         },
         _ => {}
       }
@@ -1459,7 +1466,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       match x.tp {
         TyOptional { inner: pin } => {
           pcure = el_convert::null_cure(e, vars, x.code, "the assignment target", el_convert::source_type_name(e, pin), false);
-          _ = el_convert::nstore_unwrap_report(e, pin, el_types::base(pt), "the assignment target", e.at, cure_for: pcure);
+          _ = el_convert::nstore_unwrap_report(e, pin, el_types::base(pt), "the assignment target", e.at, past: vars.past, cure_for: pcure);
         },
         TyNull => { _ = el_convert::nstore_null_report(e, el_types::base(pt), "the assignment target", e.at); },
         _ => {}
@@ -1499,7 +1506,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       ntd = el_ex_object::object_expr(e, vars, el::def(e, struct_ref(e, el_types::base(pt))).name, "", [], null);
       if !e.first_pass {
         nnm = el_convert::source_type_name(e, el_types::base(pt));
-        el::diag_warn(e, "null-into-non-null", e.at, "`null` is stored into the assignment target of the non-null type `{nnm}` — the slot takes `{nnm}`'s default, as `?` gives it; declare it `{nnm}?` to make that explicit");
+        el::diag_warn(e, "", e.at, "`null` is stored into the assignment target of the non-null type `{nnm}` — the slot takes `{nnm}`'s default, as `?` gives it; declare it `{nnm}?` to make that explicit");
       }
       if e.first_pass || el_types::is_unknown(ntd.tp) {
         return ex(ir::NdNull, ir::TyVoid);
@@ -1509,7 +1516,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     if !(pt is TyOptional) && (x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) == struct_ref(e, el_types::base(pt)) && el::def(e, struct_ref(e, el_types::base(pt))).def_type == el::DT_STRUCT && dense_place {
       if !e.first_pass {
         fcure = el_convert::null_cure(e, vars, x.code, "the assignment target", el_convert::source_type_name(e, el_types::base(x.tp)), false);
-        _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), el_types::base(pt), "the assignment target", e.at, consequence: "when it is null the slot takes `{el_convert::source_type_name(e, el_types::base(pt))}`'s default, as `?` gives it", cure_for: fcure);
+        _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), el_types::base(pt), "the assignment target", e.at, past: vars.past, consequence: "when it is null the slot takes `{el_convert::source_type_name(e, el_types::base(pt))}`'s default, as `?` gives it", cure_for: fcure);
       }
       fxd = el_ex_null::coalesce_with(e, vars, x, el_ex_object::object_expr(e, vars, el::def(e, struct_ref(e, el_types::base(pt))).name, "", [], null));
       if el_types::is_unknown(fxd.tp) {
@@ -1546,7 +1553,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   if op == "=" && sed >= 0 && !(pt is TyOptional) && (x.tp is TyNull) && el::def(e, sed).name == "JsonValue" && senum_place_ok {
     if !e.first_pass {
       jnm = el_convert::source_type_name(e, el_types::base(pt));
-      el::diag_warn(e, "null-into-non-null", e.at, "`null` is stored into the assignment target of the non-null type `{jnm}` — the slot takes `{jnm}`'s default, as `?` gives it; declare it `{jnm}?` to make that explicit");
+      el::diag_warn(e, "", e.at, "`null` is stored into the assignment target of the non-null type `{jnm}` — the slot takes `{jnm}`'s default, as `?` gives it; declare it `{jnm}?` to make that explicit");
     }
     jvd_p = el::variant_of(e, sed, "JNull");
     if jvd_p >= 0 {
@@ -1562,7 +1569,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   if op == "=" && sed >= 0 && !(pt is TyOptional) && (x.tp is TyOptional) && (el_types::struct_enum_def(el_types::base(x.tp)) == sed || match el_types::base(x.tp) { TyReference { n: vn } => vn >= 0 && el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == sed, _ => false }) && senum_place_ok {
     if !e.first_pass {
       scure = el_convert::null_cure(e, vars, x.code, "the assignment target", el_convert::source_type_name(e, el_types::base(x.tp)), false);
-      _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), el_types::base(pt), "the assignment target", e.at, consequence: "when it is null the slot takes `{el_convert::source_type_name(e, el_types::base(pt))}`'s default, as `?` gives it", cure_for: scure);
+      _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), el_types::base(pt), "the assignment target", e.at, past: vars.past, consequence: "when it is null the slot takes `{el_convert::source_type_name(e, el_types::base(pt))}`'s default, as `?` gives it", cure_for: scure);
     }
     sfirst = -1;
     for svdef in e.b.data.definitions {
@@ -3472,7 +3479,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // range guard gives the type's default (`@FR-E-Uncomp-NN`).
   if declared && !e.first_pass && !(vt is TyRefVar) && !(vt is TyOptional) && !el_convert::nstore_narrow(vt) {
     match r.tp {
-      TyOptional { inner: cin } => { _ = el_convert::nstore_unwrap_report(e, cin, vt, "{if vars.vars[v].argument { "the parameter" } else { "the local" }} `{el_vars::name_of(vars, v)}`", e.at); },
+      TyOptional { inner: cin } => { _ = el_convert::nstore_unwrap_report(e, cin, vt, "{if vars.vars[v].argument { "the parameter" } else { "the local" }} `{el_vars::name_of(vars, v)}`", e.at, past: vars.past); },
       _ => {}
     }
   }

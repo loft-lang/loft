@@ -1,0 +1,482 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @F115 — `operator drop`: the `double-move` lint
+//
+// `use_analysis::warn_double_move` (`@FR-H-Drop`): a copy into a container is a move, the
+// container releases the value, so one value handed to two owners is released twice.  It reports
+// only where both hand-offs are certain to run: opposite arms of an `if`, a reassignment between
+// the two and a jump between them are silent, and so is one hand-off in a body that runs twice.
+
+use ir;
+use el;
+use el_ir;
+use own;
+use el_ex_base;
+use diagnostics;
+use scope_fn;
+use scope_handoff;
+use scope_join_rewrite;
+use scope_lease_calls;
+use opt_names;
+use opt_lease;
+use opt_vr_layout;
+
+// The type number an `OpCopyRecord` names beside its two flag bits (`keys::COPY_TP_MASK`), and
+// the bit that says the source is given away.
+DM_TP_MASK = 16383;
+DM_MOVED = 32768;
+
+// A value handed to an owner at `at`.
+struct HandOff {
+  v: integer,
+  at: ir::Position
+}
+
+struct Pair {
+  v: integer,
+  first: ir::Position,
+  at: ir::Position
+}
+
+// The hand-offs of the sequence being walked: a conditional subtree gets its own.
+struct Pending {
+  l: vector<HandOff>
+}
+
+struct Walk {
+  b: ir::Bundle,
+  f: ir::Function,
+  cur: ir::Position,
+  has_cur: boolean,
+  found: vector<Pair>,
+  // A member copied out of a root that still owns it, until the root's release is certain; and
+  // those whose release is.  One list for the function: the release usually lies outside the arm.
+  proj: vector<HandOff>,
+  proj_found: vector<HandOff>,
+  ret_found: vector<HandOff>,
+  ret_cascades: boolean,
+  released: vector<integer>,
+  ret_bufs: vector<integer>,
+  caller_records: vector<integer>
+}
+
+// Is `v` a name the author wrote?
+fn authored(f: ir::Function, v: integer) -> boolean {
+  !scope_fn::fn_label(f, v).starts_with("_") && !scope_fn::name(f, v).contains("#")
+}
+
+// A record the caller owns: a parameter, or a local that holds the caller's record on every path.
+fn is_caller_owned(w: Walk, v: integer) -> boolean {
+  v >= 0 && v < len(w.f.variables) && ((scope_fn::is_argument(w.f, v) && !w.ret_bufs.contains(v)) || w.caller_records.contains(v)) && !scope_fn::is_captured(w.f, v) && authored(w.f, v)
+}
+
+// Is a member of `root` released by something other than the container it is copied into?  A view
+// releases nothing itself; its members go wherever its base's go.
+fn member_released_elsewhere(w: Walk, root: integer, depth: integer) -> boolean {
+  if is_caller_owned(w, root) || w.ret_bufs.contains(root) || w.released.contains(root) {
+    return true;
+  }
+  if depth >= 8 || root < 0 || root >= len(w.f.variables) {
+    return false;
+  }
+  for base in scope_fn::deps(w.f, root) {
+    if base != root && member_released_elsewhere(w, base, depth + 1) {
+      return true;
+    }
+  }
+  false
+}
+
+// The root variable of a projection (`s.h`, `v[i].h`, `t.0`) at any depth; -1 for anything else.
+fn projection_root(b: ir::Bundle, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdTupleGet { var } => var,
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      if nm.starts_with("OpGet") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" {
+        if len(args) == 0 { -1 } else { place_root(b, args[0]!) }
+      } else if nm == "OpStep" || nm == "OpStepKey" {
+        if len(args) < 2 { -1 } else { place_root(b, args[1]!) }
+      } else {
+        -1
+      }
+    },
+    _ => -1
+  }
+}
+
+fn place_root(b: ir::Bundle, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v,
+    _ => projection_root(b, n)
+  }
+}
+
+// Every variable whose record the function releases somewhere.
+fn drop_targets(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => if len(args) > 0 && opt_vr_layout::is_drop_function(b.data.definitions[def_nr]!) {
+      r = place_root(b, args[0]!);
+      if r >= 0 && !out.contains(r) {
+        out += [r];
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    drop_targets(b, c, out);
+  }
+}
+
+// Does the copied record's type have a release to run, or a copy hook that owes one
+// (`@FR-H-Copy-Lease`)?
+fn copied_record_releases(b: ir::Bundle, tp: ir::Node) -> boolean {
+  known = match el_ir::unspan(tp) { NdInt { n } => n & DM_TP_MASK, _ => -1 };
+  if known < 0 {
+    return false;
+  }
+  for d in b.data.definitions {
+    if d.known_type == known && (opt_names::drop_cascade_nr(b, d#index) != opt_names::NONE || scope_lease_calls::copy_cascade_nr(b, d#index) != opt_names::NONE) {
+      return true;
+    }
+  }
+  false
+}
+
+// The roots one node writes: a copy's destination, the target of a setter, append, insert,
+// remove, clear or in-place build, and every bare variable handed to a user call.
+fn written_roots(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if opt_lease::releases_first_arg(b, def_nr) {
+        return;
+      }
+      nm = b.data.definitions[def_nr]!.name;
+      pi = if nm == "OpCopyRecord" { 1 } else if nm.starts_with("OpSet") || nm.starts_with("OpAppend") || nm.starts_with("OpInsert") || nm.starts_with("OpRemove") || nm.starts_with("OpClear") || nm == "OpDatabase" { 0 } else { -1 };
+      if pi >= 0 && pi < len(args) {
+        r = place_root(b, args[pi]!);
+        if r >= 0 {
+          out += [r];
+        }
+      }
+      if !nm.starts_with("Op") {
+        bare_args(args, out);
+      }
+    },
+    NdCallRef { args } => bare_args(args, out),
+    _ => {}
+  }
+}
+
+fn bare_args(args: vector<ir::Node>, out: &vector<integer>) {
+  for a in args {
+    match el_ir::unspan(a) { NdVar { n: x } => { out += [x]; }, _ => {} }
+  }
+}
+
+fn subtree_writes(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
+  written_roots(b, n, out);
+  u = el_ir::unspan(n);
+  match u { NdSet { var } => { out += [var]; }, _ => {} }
+  for c in el_ir::children(u) {
+    subtree_writes(b, c, out);
+  }
+}
+
+// Retire the pending projections whose root a subtree writes: the member may not be the one the
+// container copied by the time the root goes.
+fn retire_written(w: Walk, n: ir::Node) {
+  if len(w.proj) == 0 {
+    return;
+  }
+  written: vector<integer> = [];
+  subtree_writes(w.b, n, written);
+  w.proj = [for p in w.proj if !written.contains(p.v) { p }];
+}
+
+fn assigned_in(n: ir::Node, out: &vector<integer>) {
+  match n { NdSet { var } => { out += [var]; }, _ => {} }
+  for c in el_ir::children(n) {
+    assigned_in(c, out);
+  }
+}
+
+// A conditional assignment gives the variable a new value on one path, so a hand-off from
+// before it is no longer certainly the same resource.
+fn kill_assigned(n: ir::Node, st: Pending) {
+  if len(st.l) == 0 {
+    return;
+  }
+  gone: vector<integer> = [];
+  assigned_in(n, gone);
+  st.l = [for h in st.l if !gone.contains(h.v) { h }];
+}
+
+fn report_projection(w: Walk, root: integer) {
+  w.proj_found += [for p in w.proj if p.v == root { p }];
+  w.proj = [for p in w.proj if p.v != root { p }];
+}
+
+fn report_all_projections(w: Walk) {
+  w.proj_found += w.proj;
+  w.proj = [];
+}
+
+// `scopes::copy_moves_drop_from`: does the copy `v = src` stop `src` from dropping?
+fn moves_drop(w: Walk, v: integer, src: integer, buffer_dst: boolean) -> boolean {
+  if v == src || (!buffer_dst && scope_fn::is_argument(w.f, v) && !(w.ret_bufs.contains(v) && scope_fn::fn_label(w.f, v) != "__retbuf")) || scope_fn::is_captured(w.f, v) || scope_fn::is_captured(w.f, src) {
+    return false;
+  }
+  scope_handoff::copy_carries_drop(w.b, w.f, v, scope_fn::tp(w.f, src)) && !scope_fn::is_argument(w.f, src) && !w.caller_records.contains(src)
+}
+
+// The variable whose release a copy of `n` hands over, -1 for none.  (A tuple's member names a
+// compiler's buffer, which no report speaks of.)
+fn bearing_source(n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v,
+    NdBlock { block } => if len(block[0]!.operators) == 0 { -1 } else { bearing_source(block[0]!.operators[-1]!) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { bearing_source(items[-1]!) },
+    _ => -1
+  }
+}
+
+// `@FR-F-ParamTuple`: the parameter a tuple shadow views, else `root`: a body that only reads
+// its tuple parameter keeps the caller's members behind the shadow.
+fn viewed_tuple_parameter(w: Walk, root: integer) -> integer {
+  if root < 0 || root >= len(w.f.variables) || !scope_fn::fn_label(w.f, root).starts_with("__tp_") {
+    return root;
+  }
+  param = scope_fn::promoted_from(w.f, root);
+  if param >= 0 && scope_fn::is_argument(w.f, param) && views(scope_fn::tp(w.f, root), param) { param } else { root }
+}
+
+fn views(t: ir::TypeT, on: integer) -> boolean {
+  match scope_fn::base(t) {
+    TyTuple { elems } => {
+      for m in elems {
+        if views(m, on) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => own::depend_of(t).contains(on)
+  }
+}
+
+// Record a hand-off of `src`, and pair the second one of the same variable with the first.
+fn record_source(w: Walk, src: integer, st: Pending) {
+  if src < 0 || src >= len(w.f.variables) || !authored(w.f, src) || !w.has_cur {
+    return;
+  }
+  for h in st.l {
+    if h.v == src {
+      w.found += [Pair { v: src, first: h.at, at: w.cur }];
+    }
+  }
+  st.l = [for h in st.l if h.v != src { h }] + [HandOff { v: src, at: w.cur }];
+}
+
+// One `OpCopyRecord` that hands its source's ownership away.
+fn record(w: Walk, args: vector<ir::Node>, st: Pending) {
+  into = scope_join_rewrite::copy_hands_off(w.b, args[1]!, w.f) || scope_join_rewrite::appends_to_element(w.b, args[1]!, w.f);
+  src_v = match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+  dst_v = match el_ir::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
+  // A member of a container the frame still holds, or a parameter: its owner releases it, so the
+  // first copy is already the double.
+  root = viewed_tuple_parameter(w, projection_root(w.b, args[0]!));
+  if root < 0 && src_v >= 0 && is_caller_owned(w, src_v) {
+    root = src_v;
+  }
+  if root >= 0 && into && root < len(w.f.variables) && !scope_fn::is_captured(w.f, root) && authored(w.f, root) && copied_record_releases(w.b, args[2]!) && member_released_elsewhere(w, root, 0) {
+    if w.has_cur {
+      w.proj += [HandOff { v: root, at: w.cur }];
+    }
+    return;
+  }
+  // A whole-value copy into a compiler's buffer moves the drop as `t = s` does.
+  if src_v >= 0 && dst_v >= 0 && scope_fn::fn_label(w.f, dst_v).starts_with("__ref") && moves_drop(w, dst_v, src_v, true) {
+    record_source(w, src_v, st);
+    return;
+  }
+  moved = match el_ir::unspan(args[2]!) { NdInt { n } => (n & DM_MOVED) != 0, _ => false };
+  if moved || into {
+    record_source(w, bearing_source(args[0]!), st);
+  }
+}
+
+// A copy that touches a pending projection's root: into a place of it, the member is overwritten
+// and not released (`@FR-H-Drop-Not`); a displaced snapshot of it releases the member.
+fn projection_event(w: Walk, args: vector<ir::Node>) {
+  if len(w.proj) == 0 {
+    return;
+  }
+  dst_v = match el_ir::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
+  src_v = match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+  if src_v >= 0 && dst_v >= 0 && scope_fn::fn_label(w.f, dst_v).starts_with("__disp_") {
+    report_projection(w, src_v);
+    return;
+  }
+  root = place_root(w.b, args[1]!);
+  w.proj = [for p in w.proj if p.v != root { p }];
+}
+
+fn scan_arm(w: Walk, n: ir::Node, st: Pending) {
+  kill_assigned(n, st);
+  retire_written(w, n);
+  scan(w, n, Pending { l: [] });
+}
+
+// Walk a subtree that is certain to run, given what `st` has already been handed off.
+fn scan(w: Walk, n: ir::Node, st: Pending) {
+  match n {
+    NdSpan { pos } => {
+      w.cur = pos;
+      w.has_cur = true;
+    },
+    NdLine { n: ln } => {
+      w.cur = ir::Position { file: "", line: ln, pos: 0 };
+      w.has_cur = true;
+    },
+    _ => {}
+  }
+  u = el_ir::unspan(n);
+  match u {
+    NdIf { cond, t, f } => {
+      scan(w, cond, st);
+      scan_arm(w, t, st);
+      scan_arm(w, f, st);
+    },
+    NdLoop => scan_isolated(w, u, st),
+    NdIter => scan_isolated(w, u, st),
+    NdParallel => scan_isolated(w, u, st),
+    NdReturn { inner } => {
+      scan(w, inner, st);
+      if w.ret_cascades && w.has_cur {
+        root = projection_root(w.b, inner);
+        if is_caller_owned(w, root) {
+          w.ret_found += [HandOff { v: root, at: w.cur }];
+        }
+      }
+      st.l = [];
+      report_all_projections(w);
+    },
+    NdBreak => { st.l = []; },
+    NdContinue => { st.l = []; },
+    NdSet { var: v, inner } => {
+      src = match el_ir::unspan(inner) { NdVar { n: x } => x, _ => -1 };
+      // A root rebound releases the record it displaces, member and all (`@FR-B-Disturb`); a view
+      // releases nothing, and a value that reads the root is decided at run time.
+      if src != v && len([for p in w.proj if p.v == v { 1 }]) > 0 {
+        // @FR-O-Proxy asks oracle — it decides a report and drives no emission.
+        if scope_fn::proxy_says_owned(w.f, v) && !scope_fn::is_skip_free(w.f, v) && !el_ir::reads_var(inner, v) {
+          report_projection(w, v);
+        } else {
+          w.proj = [for p in w.proj if p.v != v { p }];
+        }
+      }
+      scan(w, inner, st);
+      if src >= 0 && moves_drop(w, v, src, false) {
+        record_source(w, src, st);
+      }
+      st.l = [for h in st.l if h.v != v { h }];
+    },
+    NdCall { def_nr, args } => {
+      copies = len(args) >= 3 && w.b.data.definitions[def_nr]!.name == "OpCopyRecord";
+      if !copies {
+        retire_call_writes(w, u);
+      }
+      for a in args {
+        scan(w, a, st);
+      }
+      if copies {
+        projection_event(w, args);
+        record(w, args, st);
+      }
+    },
+    _ => {
+      retire_call_writes(w, u);
+      for c in el_ir::children(u) {
+        scan(w, c, st);
+      }
+    }
+  }
+}
+
+// A loop's body, or a parallel's arms: certain within itself, not with what surrounds it.
+fn scan_isolated(w: Walk, u: ir::Node, st: Pending) {
+  kill_assigned(u, st);
+  retire_written(w, u);
+  for c in el_ir::children(u) {
+    scan(w, c, Pending { l: [] });
+  }
+}
+
+fn retire_call_writes(w: Walk, u: ir::Node) {
+  if len(w.proj) == 0 {
+    return;
+  }
+  written: vector<integer> = [];
+  written_roots(w.b, u, written);
+  w.proj = [for p in w.proj if !written.contains(p.v) { p }];
+}
+
+fn report(e: el::El, file: text, at: ir::Position, msg: text) {
+  diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "double-move", msg, if at.file == "" { file } else { at.file }, at.line, at.pos);
+}
+
+pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
+  if (env_variable("LOFT_NO_DOUBLE_MOVE") ?? "") != "" {
+    return;
+  }
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    body = def.code[0] ?? ir::NdNull;
+    if def.def_type != el::DT_FUNCTION || (el_ir::unspan(body) is NdNull) {
+      continue;
+    }
+    f = def.variables;
+    released: vector<integer> = [];
+    drop_targets(b, body, released);
+    rt = own::heap_def_nr(def.returned[0] ?? ir::TyVoid);
+    w = Walk {
+      b: b,
+      f: f,
+      cur: def.position,
+      has_cur: false,
+      found: [],
+      proj: [],
+      proj_found: [],
+      ret_found: [],
+      ret_cascades: rt != null && opt_names::drop_cascade_nr(b, rt!) != opt_names::NONE,
+      released: released,
+      ret_bufs: [for v in f.variables if v.argument && len([for a in def.attributes if a.hidden && a.name == v.name { 1 }]) > 0 { v#index }],
+      caller_records: scope_handoff::caller_record_locals(b, body, f)
+    };
+    scan(w, body, Pending { l: [] });
+    report_all_projections(w);
+    file = if def.position.file == "" { e.file } else { def.position.file };
+    for p in w.found {
+      earlier = if p.first.line == p.at.line { "earlier on this line" } else { "at line {p.first.line}" };
+      report(e, file, p.at, "`{scope_fn::name(f, p.v)}` is handed to a second owner here — a container or a copy already took ownership of it {earlier}, and each owner releases what it owns, so this one {el_ex_base::display_type_name(e, scope_fn::tp(f, p.v))} value is released TWICE");
+    }
+    for h in w.proj_found {
+      nm = scope_fn::name(f, h.v);
+      if is_caller_owned(w, h.v) {
+        whose = if scope_fn::is_argument(f, h.v) { "`{nm}` is a parameter" } else { "`{nm}` holds its caller's record, copied off a parameter" };
+        report(e, file, h.at, "{whose}, so the caller still owns what `{nm}` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE");
+      } else {
+        report(e, file, h.at, "a member of `{nm}` is copied into a container here, and `{nm}` still owns that member and releases it when `{nm}` goes — each owner releases what it owns, so this value is released TWICE");
+      }
+    }
+    // (A `-> &τ` answer is a view of the caller's place, with no second owner.)
+    if !def.returned_ref {
+      for h in w.ret_found {
+        nm = scope_fn::name(f, h.v);
+        whose = if scope_fn::is_argument(f, h.v) { "the parameter `{nm}`" } else { "`{nm}`, which holds its caller's record," };
+        report(e, file, h.at, "a member of {whose} is returned here — the caller still owns that member through the argument it passed, and the caller's copy of the result releases it too, so this value is released TWICE");
+      }
+    }
+  }
+}

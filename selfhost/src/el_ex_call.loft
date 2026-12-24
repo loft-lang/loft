@@ -385,10 +385,9 @@ pub fn materialize_collection(e: el::El, vars: el_vars::Vars, code: ir::Node, t:
   }
 }
 
-// The syntax of argument `i` where it is an empty `[]` (`Vars.arg_syntax`), else -1.
-fn empty_arg_syntax(e: el::El, vars: el_vars::Vars, i: integer, pname: text) -> integer {
-  // (A named argument, `g(v: [])`, is found by its parameter's name; a positional one by its
-  // place — its `SArg`'s expression.)
+// The syntax of argument `i` (`Vars.arg_syntax`), or -1: a named one (`g(v: [])`) is found by its
+// parameter's name, a positional one by its place — its `SArg`'s expression.
+fn argument_syntax(e: el::El, vars: el_vars::Vars, i: integer, pname: text) -> integer {
   sn = -1;
   for a in vars.arg_syntax {
     if a >= 0 {
@@ -401,7 +400,19 @@ fn empty_arg_syntax(e: el::El, vars: el_vars::Vars, i: integer, pname: text) -> 
       match e.p.nodes[sn] { SArg { name: an, e: ae } => { sn = if an == "" { ae ?? -1 } else { -1 }; }, _ => {} }
     }
   }
+  sn
+}
+
+// …where it is an empty `[]`, else -1.
+fn empty_arg_syntax(e: el::El, vars: el_vars::Vars, i: integer, pname: text) -> integer {
+  sn = argument_syntax(e, vars, i, pname);
   if sn >= 0 && match e.p.nodes[sn] { SVecLit { items } => len(items) == 0, _ => false } { sn } else { -1 }
+}
+
+// The first token of argument `i`, the call's own where the argument has no syntax.
+fn argument_at(e: el::El, vars: el_vars::Vars, i: integer, pname: text) -> integer {
+  sn = argument_syntax(e, vars, i, pname);
+  if sn >= 0 { el_ex_null::node_start(e, sn) } else { e.at }
 }
 
 // `Parser::call` (loft#2146): an argument linked through a slot is stored back once the call
@@ -810,7 +821,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
             cn_a = el_dispatch::original_name(def.name);
             what_a = "parameter {a#index + 1} of `{cn_a}`";
             cure_a = if e.first_pass { "" } else { el_convert::null_cure(e, vars, arg, what_a, el_convert::source_type_name(e, ain), true) };
-            _ = el_convert::nstore_unwrap_report(e, ain, p_inner, what_a, e.at, cure_for: cure_a);
+            _ = el_convert::nstore_unwrap_report(e, ain, p_inner, what_a, argument_at(e, vars, a#index, a.name), cure_for: cure_a, code: arg);
           }
         },
         _ => {}
@@ -855,7 +866,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
             cn_r = el_dispatch::original_name(def.name);
             what_r = "parameter {a#index + 1} of `{cn_r}`";
             cure_r = if e.first_pass { "" } else { el_convert::null_cure(e, vars, arg, what_r, el_convert::source_type_name(e, rin), true) };
-            _ = el_convert::nstore_unwrap_report(e, rin, pt, what_r, e.at, cure_for: cure_r);
+            _ = el_convert::nstore_unwrap_report(e, rin, pt, what_r, argument_at(e, vars, a#index, a.name), cure_for: cure_r, code: arg);
           }
         },
         _ => {}
@@ -916,7 +927,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // A `null` handed to a record or text parameter is its sentinel (`Parser::null`), emitting
     // `@FR-N-Store` when the parameter is dense.
     if at is TyNull && (el_types::base(pt) is TyReference || el_types::base(pt) is TyText) {
-      _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
+      _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name), at: argument_at(e, vars, a#index, a.name));
       conv += [el::cl(e, if el_types::base(pt) is TyReference { "OpNullRefSentinel" } else { "OpConvTextFromNull" }, [])];
       continue;
     }
@@ -946,7 +957,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if starts_with(def.name, "Op") && one_plain_enum(types) {
       e.enum_number_asked = true;
     }
-    c = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
+    c = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name), at: argument_at(e, vars, a#index, a.name));
     e.enum_number_asked = asked;
     if c != null {
       // loft#1729, `@FR-R-Const`: a constant's view handed to a parameter the callee may write

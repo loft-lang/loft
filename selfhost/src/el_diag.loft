@@ -41,8 +41,6 @@ struct SynDiagState {
   ended_vars: vector<text>,
   known_globals: vector<text>,
   skip_scope_name: text,
-  unread_writes: vector<text>,
-  unread_ats: vector<integer>,
   lambda_live_floor: integer = 0,
 }
 
@@ -424,7 +422,6 @@ fn pop_block_live(st: &SynDiagState, saved_live: integer, saved_plain: integer, 
   while len(st.live_vars) > saved_live {
     nm = st.live_vars[len(st.live_vars) - 1]!;
     st.live_vars.remove(len(st.live_vars) - 1);
-    clear_unread_write(st, nm);
     if record_ended && !st.known_globals.contains(nm) && !st.ended_vars.contains(nm) {
       st.ended_vars += [nm];
     }
@@ -707,77 +704,6 @@ fn is_all_upper_ident(nm: text) -> boolean {
   has_up
 }
 
-fn clear_unread_write(st: &SynDiagState, nm: text) {
-  if !st.unread_writes.contains(nm) {
-    return;
-  }
-  nw: vector<text> = [];
-  na: vector<integer> = [];
-  for w in st.unread_writes {
-    if w != nm {
-      nw += [w];
-      na += [st.unread_ats[w#index]!];
-    }
-  }
-  st.unread_writes = nw;
-  st.unread_ats = na;
-}
-
-fn clear_all_unread(st: &SynDiagState) {
-  st.unread_writes = [];
-  st.unread_ats = [];
-}
-
-fn is_var_captured_in_def(def: ir::Definition?, nm: text) -> boolean {
-  if def == null {
-    return false;
-  }
-  for mc in def!.scalars_to_box {
-    if mc.name == nm {
-      return true;
-    }
-  }
-  for mc in def!.mutated_captures {
-    if mc.name == nm {
-      return true;
-    }
-  }
-  for v in def!.variables.variables {
-    if v.name == nm && v.captured {
-      return true;
-    }
-  }
-  false
-}
-
-fn is_var_const_in_def(def: ir::Definition?, nm: text) -> boolean {
-  if def == null {
-    return false;
-  }
-  for v in def!.variables.variables {
-    if v.name == nm && v.value_const {
-      return true;
-    }
-  }
-  false
-}
-
-fn note_var_write(cx: el::El, def: ir::Definition?, st: &SynDiagState, nm: text, at: integer) {
-  if nm == "" || nm.starts_with("_") || st.amp_vars.contains(nm) || find_const_bind(st.consts, nm) >= 0 || is_var_const_in_def(def, nm) || is_var_captured_in_def(def, nm) {
-    return;
-  }
-  for w in st.unread_writes {
-    if w == nm {
-      prev_at = st.unread_ats[w#index]!;
-      el::diag_warn(cx, "dead-assignment", prev_at, "Dead assignment — '{nm}' is overwritten before being read");
-      st.unread_ats[w#index] = at;
-      return;
-    }
-  }
-  st.unread_writes += [nm];
-  st.unread_ats += [at];
-}
-
 fn expr_roots_in_const_place_call(p: syntax::Syntax, b: ir::Bundle, idx: integer?) -> text {
   cur = idx;
   #ends "each step peels a field, subscript or paren to a child syntax node"
@@ -930,7 +856,6 @@ fn walk_fn_syn_diags(
   match nd {
     SName { at, name, member } => {
       if member == "" && name != st.skip_scope_name {
-        clear_unread_write(st, name);
         if !st.live_vars.contains(name) && st.ended_vars.contains(name) {
           el::diag_error_coded(cx, "local-out-of-scope", at, "`{name}` was bound inside a block that has ended");
         }
@@ -976,7 +901,6 @@ fn walk_fn_syn_diags(
       if ye != null {
         walk_fn_syn_diags(cx, b, def, ye!, is_gen, false, st);
       }
-      clear_all_unread(st);
     }
     SJump { at, kind, e: je } => {
       // `@FR-G-Return`, valued spelling: a generator (`@FR-G-Call`) hands values out only
@@ -992,11 +916,9 @@ fn walk_fn_syn_diags(
           walk_fn_syn_diags(cx, b, def, je!, is_gen, false, st);
         }
       }
-      clear_all_unread(st);
     }
     SFor { at: fat, binds: fbinds, source, par, filter, body } => {
       walk_fn_syn_diags(cx, b, def, source, is_gen, false, st);
-      clear_all_unread(st);
       src_root = match cx.p.nodes[source]! { SName { name: sn } => sn, _ => "" };
       saved_loops = len(st.loop_vars);
       saved_consts = len(st.consts);
@@ -1032,7 +954,6 @@ fn walk_fn_syn_diags(
       if body != null {
         walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
       }
-      clear_all_unread(st);
       #decreases len(st.loop_vars) - saved_loops
       while len(st.loop_vars) > saved_loops { st.loop_vars.remove(len(st.loop_vars) - 1); }
       #decreases len(st.consts) - saved_consts
@@ -1041,7 +962,6 @@ fn walk_fn_syn_diags(
     }
     SComprehension { at: cat2, binds: fbinds, source, filter, body } => {
       walk_fn_syn_diags(cx, b, def, source, is_gen, false, st);
-      clear_all_unread(st);
       saved_loops = len(st.loop_vars);
       saved_live = len(st.live_vars);
       saved_plain = len(st.plain_vars);
@@ -1059,13 +979,11 @@ fn walk_fn_syn_diags(
       }
       if filter != null { walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st); }
       if body != null { walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st); }
-      clear_all_unread(st);
       #decreases len(st.loop_vars) - saved_loops
       while len(st.loop_vars) > saved_loops { st.loop_vars.remove(len(st.loop_vars) - 1); }
       pop_block_live(st, saved_live, saved_plain, saved_amp, true);
     }
     SWhile { cond, body } => {
-      clear_all_unread(st);
       saved_live = len(st.live_vars);
       saved_plain = len(st.plain_vars);
       saved_amp = len(st.amp_vars);
@@ -1074,7 +992,6 @@ fn walk_fn_syn_diags(
       if body != null {
         walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
       }
-      clear_all_unread(st);
       pop_block_live(st, saved_live, saved_plain, saved_amp, true);
     }
     SLet { at, fixed, name: lname, amp, tp, e: rhs } => {
@@ -1119,9 +1036,6 @@ fn walk_fn_syn_diags(
         if !st.live_vars.contains(lname) && !st.ended_vars.contains(lname) { st.skip_scope_name = lname; }
         walk_fn_syn_diags(cx, b, def, rhs!, is_gen, false, st);
         st.skip_scope_name = prev_skip;
-        if !amp && !fixed {
-          note_var_write(cx, def, st, lname, at);
-        }
       }
       add_live_var(st, lname);
       if amp || is_amp_rhs {
@@ -1273,12 +1187,6 @@ fn walk_fn_syn_diags(
         if plain_lhs != "" && !st.live_vars.contains(plain_lhs) && !st.ended_vars.contains(plain_lhs) { st.skip_scope_name = plain_lhs; }
         walk_fn_syn_diags(cx, b, def, rhs!, is_gen, false, st);
         st.skip_scope_name = prev_skip;
-        if plain_lhs != "" {
-          if st.live_vars.contains(plain_lhs) && match cx.p.nodes[rhs!]! { SString { parts } => len(parts) > 1, _ => false } {
-            clear_unread_write(st, plain_lhs);
-          }
-          note_var_write(cx, def, st, plain_lhs, at);
-        }
       }
       if plain_lhs != "" {
         add_live_var(st, plain_lhs);
@@ -1343,7 +1251,6 @@ fn walk_fn_syn_diags(
       if ie != null { walk_fn_syn_diags(cx, b, def, ie!, is_gen, false, st); }
     }
     SVarAttr { at, var, attr, arg, tp } => {
-      clear_unread_write(st, var);
       check_syn_type(cx, tp);
       if arg != null {
         walk_fn_syn_diags(cx, b, def, arg!, is_gen, false, st);
@@ -1445,13 +1352,11 @@ fn walk_fn_syn_diags(
     }
     SIf { cond, then, other } => {
       walk_fn_syn_diags(cx, b, def, cond, is_gen, false, st);
-      clear_all_unread(st);
       saved_then = len(st.live_vars);
       saved_p1 = len(st.plain_vars);
       saved_a1 = len(st.amp_vars);
       collect_is_binders(cx.p, cond, false, st);
       walk_fn_syn_diags(cx, b, def, then, is_gen, false, st);
-      clear_all_unread(st);
       pop_block_live(st, saved_then, saved_p1, saved_a1, true);
       if other != null {
         saved_else = len(st.live_vars);
@@ -1459,7 +1364,6 @@ fn walk_fn_syn_diags(
         saved_a2 = len(st.amp_vars);
         collect_is_binders(cx.p, cond, true, st);
         walk_fn_syn_diags(cx, b, def, other!, is_gen, false, st);
-        clear_all_unread(st);
         pop_block_live(st, saved_else, saved_p2, saved_a2, true);
       } else {
         // `if x is not V { r } { return ...; }`: captures from a negated `is not` guard remain live after a diverging `then`.
@@ -1552,7 +1456,6 @@ fn walk_fn_syn_diags(
     }
     SLambda { params: lparams, ret: lret, body: lbody, names: lnames } => {
       check_syn_type(cx, lret);
-      clear_all_unread(st);
       saved_live = len(st.live_vars);
       saved_plain = len(st.plain_vars);
       saved_amp = len(st.amp_vars);
@@ -1579,7 +1482,6 @@ fn walk_fn_syn_diags(
         lam_gen = is_iterator_syn_type(cx.p, lret);
         walk_fn_syn_diags(cx, b, def, lbody!, lam_gen, false, st);
       }
-      clear_all_unread(st);
       pop_block_live(st, saved_live, saved_plain, saved_amp, false);
       st.lambda_live_floor = prev_floor;
       st.loop_vars = prev_loops;
@@ -1587,7 +1489,6 @@ fn walk_fn_syn_diags(
     }
     SMatch { subject, arms } => {
       walk_fn_syn_diags(cx, b, def, subject, is_gen, false, st);
-      clear_all_unread(st);
       for a in arms {
         if cx.p.nodes[a]! is SArm { pats, guard, body } {
           saved_arm = len(st.live_vars);
@@ -1598,7 +1499,6 @@ fn walk_fn_syn_diags(
           }
           if guard != null { walk_fn_syn_diags(cx, b, def, guard!, is_gen, false, st); }
           if body != null { walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st); }
-          clear_all_unread(st);
           pop_block_live(st, saved_arm, saved_p, saved_a, true);
         }
       }
@@ -1832,8 +1732,6 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
           ended_vars: [],
           known_globals: known_globals,
           skip_scope_name: "",
-          unread_writes: [],
-          unread_ats: [],
           lambda_live_floor: 0,
         };
         for pi in params {
@@ -2341,6 +2239,51 @@ fn is_amp_param_syn(e: el::El, params: vector<integer>, pnm: text) -> boolean {
   false
 }
 
+// The parser's peek where the `nth` local spelled `name` of block `body` was made: past the name,
+// past the `]` of a slice's rest, or the body's `{` for a loop's variable.  -1 for a name a
+// tuple is taken apart into, which no report names.
+pub fn binder_peek(e: el::El, body: integer, name: text, nth: integer) -> integer {
+  from = e.p.nodes[body].at;
+  end = el::past_node(e, body);
+  found: vector<integer> = [];
+  for n in e.p.nodes {
+    match n {
+      SFor { at, binds, body: fb } => if at >= from && at < end && binds.contains(name) {
+        found += [if len(binds) > 1 || fb == null { -1 } else { e.p.nodes[fb!].at }];
+      },
+      SAssign { target } => match e.p.nodes[target] {
+        SName { at: nat, name: tn, member } => if tn == name && member == "" && nat >= from && nat < end && len(found) == 0 {
+          found += [nat + 1];
+        },
+        _ => {}
+      },
+      SLet { at, name: ln } => if ln == name && at >= from && at < end {
+        found += [el::name_tok(e, at, name) + 1];
+      },
+      SDestructure { at, places } => if at >= from && at < end && len([for pl in places if match e.p.nodes[pl] { SName { name: pn } => pn == name, _ => false } { 1 }]) > 0 {
+        found += [-1];
+      },
+      PName { at, name: vn } => if vn == name && at >= from && at < end {
+        found += [at + 1];
+      },
+      PFieldPat { at, name: fnm, pat } => if fnm == name && pat == null && at >= from && at < end {
+        found += [at + 1];
+      },
+      PCap { at, name: cn } => if cn == name && at >= from && at < end {
+        found += [el::name_tok(e, at, name) + 1];
+      },
+      PRest { at, name: rn } => if rn == name && at >= from && at < end {
+        found += [el::name_tok(e, at, name) + 2];
+      },
+      _ => {}
+    }
+  }
+  if len(found) == 0 {
+    return el::name_tok(e, from, name) + 1;
+  }
+  found[if nth < len(found) { nth } else { len(found) - 1 }]!
+}
+
 // Check unused parameters/locals (`never-read`) and unmodified `const` primitive parameters.
 pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer, params: vector<integer>, body_clean: boolean = true) {
   body_node = el::def(e, d).code[0] ?? ir::NdNull;
@@ -2354,7 +2297,8 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
     if v.argument && (is_hidden_attr(e, d, v.name) || param_read_by_default(e, params, v.name)) {
       continue;
     }
-    if !v.argument && !el_ir::reads_var(body_node, nr) {
+    // (A refused statement leaves no code, and the local it wrote is still the program's.)
+    if !v.argument && !el_ir::reads_var(body_node, nr) && (body_clean || len([for w in vars.writes if w.nr == nr { 1 }]) == 0) {
       continue;
     }
     vtp = v.type_def[0] ?? ir::TyUnknown { n: 0 };
@@ -2370,17 +2314,14 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
     mut_cap = len([for mc in el::def(e, d).scalars_to_box if mc.name == spelled { 1 }]) > 0 || len([for mc in el::def(e, d).mutated_captures if mc.name == spelled { 1 }]) > 0;
     if el_vars::reads(vars, nr) == 0 && !v.captured && !vars.captured.contains(nr) && !mut_cap && (!v.argument || (spelled != "self" && spelled != "both")) && el::def_nr(e, spelled) < 0 {
       tok_at = body_at;
-      if v.argument {
-        for pi in params {
-          match e.p.nodes[pi]! {
-            syntax::SParam { at: pat, name: pnm } => if pnm == spelled { tok_at = el::name_tok(e, pat, spelled); },
-            _ => {}
-          }
+      if !v.argument {
+        earlier = len([for w in vars.vars if w#index < nr && !w.argument && el_vars::written_name_of(vars, w#index) == spelled { 1 }]);
+        tok_at = binder_peek(e, body_syn, spelled, earlier);
+        if tok_at < 0 {
+          continue;
         }
-      } else {
-        tok_at = el::name_tok(e, body_at, spelled);
       }
-      el::diag_warn(e, "never-read", tok_at, "{if v.argument { "Parameter" } else { "Variable" }} {spelled} is never read");
+      el::diag_past(e, diagnostics::DG_WARNING, "never-read", tok_at, "{if v.argument { "Parameter" } else { "Variable" }} {spelled} is never read");
     }
   }
   for pi in params {

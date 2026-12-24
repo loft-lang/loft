@@ -1052,13 +1052,13 @@ fn field_uses_base_field(b: ir::Bundle, v: integer, node: ir::Node) -> ReachVerd
 
 fn field_uses_here(st: FieldUsesState, off: integer) -> FieldWriteSite {
   if st.has_cur && st.line > 0 && st.cur.line != st.line {
-    return FieldWriteSite { off: off, has_pos: true, file: st.cur.file, line: st.line, col: 1 };
+    return FieldWriteSite { off: off, has_pos: true, file: st.cur.file, line: st.line, col: 0 };
   }
   if st.has_cur {
     return FieldWriteSite { off: off, has_pos: true, file: st.cur.file, line: st.cur.line, col: st.cur.pos };
   }
   if st.line > 0 {
-    return FieldWriteSite { off: off, has_pos: true, file: "", line: st.line, col: 1 };
+    return FieldWriteSite { off: off, has_pos: true, file: "", line: st.line, col: 0 };
   }
   FieldWriteSite { off: off, has_pos: false, file: "", line: 0, col: 1 }
 }
@@ -1606,7 +1606,7 @@ fn writes_only_the_copy(b: ir::Bundle, body: ir::Node, node: ir::Node, st: PathL
 
 fn path_record_lost(st: PathLiveState) {
   if st.has_span && st.line > 0 && st.span.line != st.line {
-    st.lost += [LostSite { has_pos: true, file: st.span.file, line: st.line, col: 1 }];
+    st.lost += [LostSite { has_pos: true, file: st.span.file, line: st.line, col: 0 }];
     return;
   }
   if st.has_span {
@@ -1614,7 +1614,7 @@ fn path_record_lost(st: PathLiveState) {
     return;
   }
   if st.line > 0 {
-    st.lost += [LostSite { has_pos: true, file: "", line: st.line, col: 1 }];
+    st.lost += [LostSite { has_pos: true, file: "", line: st.line, col: 0 }];
     return;
   }
   st.lost += [LostSite { has_pos: false, file: "", line: 0, col: 1 }];
@@ -1790,7 +1790,13 @@ fn scan_var_decl_pos_node(e: el::El, node: integer, out: &vector<VarDeclPos>) {
       }
     }
     if !already {
-      pos = el::pos_at(e, record_at);
+      // (Where the parser stood once it had read the name; a loop's variable at its body's `{`.)
+      peek = match e.p.nodes[node]! {
+        SFor { body } => if body != null { e.p.nodes[body!].at } else { record_at },
+        SParam => record_at,
+        _ => el::name_tok(e, record_at, record_nm) + 1
+      };
+      pos = el::pos_at(e, peek);
       out += [VarDeclPos { name: record_nm, line: pos.line, col: pos.pos }];
     }
   }
@@ -1878,7 +1884,8 @@ fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
   seen: vector<PairU16> = [];
   for ls in st.lost {
     ln = if ls.has_pos && ls.line > 0 { ls.line } else { fb.a };
-    cl = if ls.has_pos && ls.col > 0 { ls.col } else { fb.b };
+    // (A place known by its line alone has no column.)
+    cl = if ls.has_pos && ls.line > 0 { ls.col } else { fb.b };
     dup = false;
     for s in seen {
       if s.a == ln && s.b == cl {
@@ -1934,7 +1941,7 @@ fn report_lost_field_writes(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
     }
     reported += [fw.off];
     ln = if fw.has_pos && fw.line > 0 { fw.line } else { fb.a };
-    cl = if fw.has_pos && fw.col > 0 { fw.col } else { fb.b };
+    cl = if fw.has_pos { fw.col } else { fb.b };
     fl = if fw.has_pos && fw.file != "" { fw.file } else { def_file };
     msg = "'{name}' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.";
     diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", msg, fl, ln, cl);

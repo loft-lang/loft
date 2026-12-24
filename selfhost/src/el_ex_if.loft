@@ -238,7 +238,9 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     vars.enum_hint = eh;
   }
   arm_expect(e, vars, then, expected);
+  writes = el_vars::set_writes_aside(vars);
   t = el_ex_assign::parse_block(e, vars, then, "if", chain_expected);
+  el_vars::put_writes_back(vars, writes);
   vars.enum_hint = then_prev_eh;
   vars.expect_node = kn;
   vars.expect = kt;
@@ -318,6 +320,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   if else_eh >= 0 {
     vars.enum_hint = else_eh;
   }
+  else_writes = el_vars::set_writes_aside(vars);
   // (An `else if` is read as the `if` it is — under a keyed expectation, handed it: its own arms
   // build the collection.)
   f = if e.p.nodes[other!] is SIf {
@@ -347,6 +350,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     vars.expect = kt;
     fb
   };
+  el_vars::put_writes_back(vars, else_writes);
   vars.enum_hint = else_prev_eh;
   if len(neg_bindings) > 0 {
     match f.code {

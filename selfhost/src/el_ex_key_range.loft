@@ -356,7 +356,7 @@ pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: KeyRange) -
   // (`parse_for_iter_setup` mints `{id}#index` before the loop variable on both passes.)
   _ = el_ex_for::loop_index(e, vars, h.id, named: true);
   lv = loop_var(vars, h.src_id, h.id, kr.elem);
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [ir::NdNull];
   if is_loop_source_place(e, kr.coll) {
     record_loop_source_places(e, vars, kr.coll);

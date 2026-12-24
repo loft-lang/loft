@@ -4387,6 +4387,8 @@ fn branch_literals_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, rb: 
     return object_into_buffer(e, vars, x, rb, result, stage: false);
   }
   match x {
+    // (A parameter's arm, and the buffer's own, write nothing: `exit_arms`.)
+    NdVar { n: _ } => x,
     NdSpan { pos, inner } => {
       bi = branch_literals_into_buffer(e, vars, inner, rb, result);
       if bi == null { null } else { ir::NdSpan { pos: pos, inner: bi! } }
@@ -4442,8 +4444,30 @@ fn returns_of(n: ir::Node, out: vector<ir::Node>) {
   }
 }
 
+// port: control.rs exit_arms
+// May the value `x` an exit answers be built into the buffer `rb`: a fresh literal (its work ref in
+// `out`), a by-value parameter of the buffer's type (`@FR-R-Rebind`), a chain over the buffer, or a
+// branch or block whose every arm is one of these?
+fn exit_arms(e: el::El, x: ir::Node, params: vector<integer>, rb: integer, out: vector<integer>) -> boolean {
+  w = fresh_literal_ref(x);
+  if w >= 0 {
+    out += [w];
+    return true;
+  }
+  if returns_through_chain(x, rb) {
+    return true;
+  }
+  match el_ir::unspan(x) {
+    NdVar { n } => params.contains(n),
+    NdReturn { inner } => exit_arms(e, inner, params, rb, out),
+    NdIf { cond: _, t, f } => exit_arms(e, t, params, rb, out) && exit_arms(e, f, params, rb, out),
+    NdBlock { block } => len(block[0].operators) > 0 && exit_arms(e, block[0].operators[-1]!, params, rb, out),
+    _ => false
+  }
+}
+
 // Each fresh-literal `return` of `n` rebuilt into the return buffer `rb` (`build_exit_arms`).
-fn build_literal_exits(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
+fn build_literal_exits(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, result: ir::TypeT, params: vector<integer>) -> ir::Node {
   match n {
     NdReturn { inner } => {
       if fresh_literal_ref(inner) >= 0 {
@@ -4451,7 +4475,7 @@ fn build_literal_exits(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer,
         if built != null {
           return ir::NdReturn { inner: built! };
         }
-      } else if exit_literal_refs(inner, []) {
+      } else if exit_arms(e, inner, params, rb, []) && !(el_ir::unspan(inner) is NdVar) && !returns_through_chain(inner, rb) {
         // (A branch of literals — the tail `if` Rust turned into a `return` — has each literal leaf
         // built into the buffer, its arm blocks keeping their own type.)
         bb = branch_literals_into_buffer(e, vars, inner, rb, result);
@@ -4464,7 +4488,7 @@ fn build_literal_exits(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer,
     },
     // (Every child down to a `return`, as Rust's `for_each_return_mut` walks them: the exits
     // `returns_of` found are the exits rebuilt.)
-    _ => ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { build_literal_exits(e, vars, c, rb, result) }])
+    _ => ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { build_literal_exits(e, vars, c, rb, result, params) }])
   }
 }
 
@@ -4495,9 +4519,21 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
   returns_of(code, exits);
   refs: vector<integer> = [];
   all_literal = true;
+  // `@FR-F-Ret` — the bare tail is an exit as a `return` is: a branch tail whose every arm answers
+  // a literal, a parameter or the buffer builds its literals into the buffer too.
+  tail = el_ir::unspan(el_expressions::body_tail(code));
+  tarms: vector<integer> = [];
+  tail_exit = (tail is NdIf || tail is NdBlock) && fresh_literal_ref(tail) < 0 && exit_arms(e, tail, params, rb, tarms);
+  if tail_exit {
+    for w in tarms {
+      if w != rb && el_vars::is_compiler_generated(vars, w) && heap_def(el_vars::tp(vars, w)) == td && !refs.contains(w) {
+        refs += [w];
+      }
+    }
+  }
   for x in exits {
     arms: vector<integer> = [];
-    if exit_literal_refs(x, arms) {
+    if exit_arms(e, x, params, rb, arms) {
       for w in arms {
         if w == rb {
           continue;
@@ -4512,13 +4548,6 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
       }
       continue;
     }
-    if returns_through_chain(x, rb) {
-      continue;
-    }
-    pv = match el_ir::unspan(x) { NdVar { n } => n, _ => -1 };
-    if pv >= 0 && params.contains(pv) {
-      continue;
-    }
     all_literal = false;
   }
   // (Any exit that is not a literal keeps every exit's own store; the trace says so only when
@@ -4530,7 +4559,15 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
     return code;
   }
   el_trace::literal_exits(e, vars, len(refs), rb);
-  build_literal_exits(e, vars, code, rb, result)
+  out = build_literal_exits(e, vars, code, rb, result, params);
+  if tail_exit {
+    // (Through the body's own block to its last statement, as the arms are reached.)
+    bt = branch_literals_into_buffer(e, vars, out, rb, result);
+    if bt != null {
+      out = bt!;
+    }
+  }
+  out
 }
 
 // A record literal built in its own `__ref_p2_N` (an `Object` block opening with that buffer's

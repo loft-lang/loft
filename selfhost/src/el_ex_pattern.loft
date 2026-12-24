@@ -1934,7 +1934,10 @@ pub fn arm_body(e: el::El, vars: el_vars::Vars, body: integer?, expected: ir::Ty
     TyEnum { n: aeh } => { vars.enum_hint = aeh; },
     _ => {}
   }
+  // Each arm runs instead of its siblings, so none shows another's write dead.
+  writes = el_vars::set_writes_aside(vars);
   res = arm_body_inner(e, vars, body!, expected);
+  el_vars::put_writes_back(vars, writes);
   vars.enum_hint = prev_aeh;
   res
 }
@@ -2347,6 +2350,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
     return ex(ir::NdNull, ir::TyVoid);
   }
   vars.whiles += 1;
+  writes = el_vars::set_writes_aside(vars);
   vars.while_marks += [len(vars.active_loops)];
   // `parse_while`: the body runs only where the condition holds, so a non-null proof in it
   // narrows its variable there as an `if`'s does (`@FR-N-Chain`); a write drops it.
@@ -2355,6 +2359,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   vars.whiles -= 1;
+  el_vars::put_writes_back(vars, writes);
   vars.while_marks = vars.while_marks[0..len(vars.while_marks) - 1];
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);

@@ -467,7 +467,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   el_vars::set_defined(vars, bv);
   prior = el_vars::var(vars, result);
   el_vars::set_name(vars, result, bv);
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [x.code];
   prev_par_b = vars.in_par_body;
   vars.in_par_body = true;

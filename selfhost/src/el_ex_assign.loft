@@ -536,7 +536,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
               l = l[..fit_at] + [el_ir::v_set(vars.fit_var, cast), tk.node] + l[fit_at + 1..];
             }
           } else if len(fit_bounds) == 3 {
-            el::diag_advice(e, "narrow-fallback", fit_stmt_at, "a step past `{fit_bounds[0]!}..{fit_bounds[1]!}` takes this type's default, `{fit_bounds[2]!}` — nothing here says which values the step may produce");
+            el::diag_past(e, diagnostics::DG_ADVICE, "narrow-fallback", fit_stmt_at, "a step past `{fit_bounds[0]!}..{fit_bounds[1]!}` takes this type's default, `{fit_bounds[2]!}` — nothing here says which values the step may produce");
           }
           vars.fit_read = [];
           vars.fit_var = -1;
@@ -593,13 +593,13 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
               vars.fit_var = -1;
               fit_at = len(l);
               fit_next = s#index + 1;
-              fit_stmt_at = at;
+              fit_stmt_at = el::past_node(e, se ?? 0);
               fit_bounds = cfb;
             } else if len(cfb) == 3 {
-              el::diag_advice(e, "narrow-fallback", at, "a step past `{cfb[0]!}..{cfb[1]!}` takes this type's default, `{cfb[2]!}` — nothing here says which values the step may produce");
+              el::diag_past(e, diagnostics::DG_ADVICE, "narrow-fallback", el::past_node(e, se ?? 0), "a step past `{cfb[0]!}..{cfb[1]!}` takes this type's default, `{cfb[2]!}` — nothing here says which values the step may produce");
             }
           } else if len(cfb) == 3 {
-            el::diag_advice(e, "narrow-fallback", at, "a step past `{cfb[0]!}..{cfb[1]!}` takes this type's default, `{cfb[2]!}` — nothing here says which values the step may produce");
+            el::diag_past(e, diagnostics::DG_ADVICE, "narrow-fallback", el::past_node(e, se ?? 0), "a step past `{cfb[0]!}..{cfb[1]!}` takes this type's default, `{cfb[2]!}` — nothing here says which values the step may produce");
           }
         }
         match x.code {
@@ -1177,7 +1177,7 @@ pub fn declaration_noted(e: el::El, vars: el_vars::Vars, special: boolean, name:
   mark = e.pass1_unresolved;
   tmark = el_ex_bind::target_mention_open_name(vars, if rhs != null { name } else { "" });
   r = el_ex_place::declaration(e, vars, special, name, tn, rhs, value_const: value_const);
-  el_ex_bind::target_mention_close(vars, tmark, r);
+  el_ex_bind::target_mention_close(e, vars, tmark, r, if rhs != null { el::past_node(e, rhs!) } else { -1 });
   if rhs != null {
     dv = el_vars::var(vars, name);
     if dv >= 0 {
@@ -1746,7 +1746,18 @@ fn record_link_bind(e: el::El, vars: el_vars::Vars, op: text, target: integer, r
   }
 }
 
+// One assignment, `vars.past` naming the token after it while its store is lowered: where a
+// report the store makes stands.
 pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
+  outer_past = vars.past;
+  vars.past = el::past_node(e, rhs ?? target);
+  r = assignment_at(e, vars, at, fixed, op, target, rhs);
+  vars.past = outer_past;
+  el_ex_bind::note_place_read(e, vars, op, target);
+  r
+}
+
+fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
   // @PLN236 value-or-place census: `=` / `⊕=` on a binder, a `&` parameter re-pointed.
   el_vp_census::assignment(e, vars, at, op, target, rhs);
   if op == "=" {
@@ -1759,7 +1770,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   first_bind = fb_known == -1 || (fb_known >= 0 && !el_vars::was_defined(vars, fb_known) && !vars.vars[fb_known].argument);
   if !e.first_pass && !first_bind && fb_known >= 0 {
     lsw_tp = if !vars.vars[fb_known].argument && vars.store_links.contains(fb_known) { ir::TyText { dep: [] } } else { el_vars::tp(vars, fb_known) };
-    el_ex_loop::check_loop_source_write(e, vars, at, ir::NdVar { n: fb_known }, op, lsw_tp);
+    el_ex_loop::check_loop_source_write(e, vars, vars.past, ir::NdVar { n: fb_known }, op, lsw_tp);
     el_diag::check_iter_safety(e, vars, at, ir::NdVar { n: fb_known }, lsw_tp, op);
   }
   unresolved_mark = e.pass1_unresolved;
@@ -1792,7 +1803,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   if self_pushed {
     e.lambda_self_targets = e.lambda_self_targets[0..len(e.lambda_self_targets) - 1];
   }
-  el_ex_bind::target_mention_close(vars, tmark, r);
+  el_ex_bind::target_mention_close(e, vars, tmark, r, el::past_node(e, rhs ?? target));
   record_link_bind(e, vars, op, target, r);
   vars.wide_lit_ok = prev_asg_wlo;
   // `@FR-N-Guard` — the proof ends at a write to the name.  The value above was read WITH the
@@ -2522,6 +2533,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           tat = ir::NdVar { n: tw };
           return ex(ir::NdInsert { items: [el::cl(e, "OpClearText", [tat]), el::cl(e, "OpAppendText", [tat, ir::NdTupleGet { var: tvar, idx: tix }]), el::cl(e, "OpAppendText", [tat, tx.code]), ir::NdTuplePut { var: tvar, idx: tix, inner: tat }] }, ir::TyVoid);
         }
+        if op == "=" {
+          el_ex_tuple::widen_written_member(e, vars, tvar, tix, tx.tp);
+          members = match el_vars::tp(vars, tvar) { TyTuple { elems: tel } => tel, _ => members };
+          mt = members[tix]!;
+        }
         if e.first_pass {
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -2547,6 +2563,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         }
         if op == "=" && (struct_ref(e, el_types::base(mt)) >= 0 || el_types::struct_enum_def(el_types::base(mt)) >= 0) {
           trm = assign_tuple_record_member(e, vars, tvar, tix, mt, tx, rhs!, pre_ops);
+          if trm != null {
+            return trm!;
+          }
+        }
+        if op == "=" && (keyed_kind(el_types::base(mt)) || mt is TyTuple) {
+          trm = assign_tuple_keyed_or_inner(e, vars, tvar, tix, mt, tx, rhs!, pre_ops);
           if trm != null {
             return trm!;
           }
@@ -4700,9 +4722,26 @@ fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::
   ex(el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, ir::NdVar { n: v }, nx_nl.code), ir::TyVoid, "nullable_link_write"), ir::TyVoid)
 }
 
+// A keyed member (`t.0 = h`), and an inner tuple written from a literal (`t.0 = (x, 4)`): the value
+// copied in where it may be another's store (`tuple_member_write_copy`).  `null` for any other.
+fn assign_tuple_keyed_or_inner(e: el::El, vars: el_vars::Vars, tvar: integer, tix: integer, mt: ir::TypeT, tx: Ex, rhs: integer, pre_ops: vector<ir::Node>) -> Ex? {
+  same_keyed = keyed_kind(el_types::base(mt)) && !(mt is TyOptional) && !(tx.tp is TyOptional) && el_types::is_equal(e, el_types::base(mt), el_types::peel_link(tx.tp));
+  inner_lit = mt is TyTuple && e.p.nodes[rhs] is STupleLit && el_types::is_equal(e, mt, tx.tp);
+  if !same_keyed && !inner_lit {
+    return null;
+  }
+  wc = el_ex_tuple::member_write_copy(e, vars, tx.code, mt);
+  if wc == null {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  put_w = ir::NdTuplePut { var: tvar, idx: tix, inner: wc! };
+  ex(if len(pre_ops) == 0 { put_w } else { ir::NdInsert { items: pre_ops + [put_w] } }, ir::TyVoid)
+}
+
 fn assign_tuple_record_member(e: el::El, vars: el_vars::Vars, tvar: integer, tix: integer, mt: ir::TypeT, tx: Ex, rhs: integer, pre_ops: vector<ir::Node>) -> Ex? {
   mb = el_types::base(mt);
-  tb = el_types::base(tx.tp);
+  // (A `&` parameter is the record it links, `@FR-B-Ref-Uniform`.)
+  tb = if el_types::base(tx.tp) is TyRefVar { el_types::peel_link(tx.tp) } else { el_types::base(tx.tp) };
   if mt is TyOptional && tx.tp is TyNull {
     put_nr = ir::NdTuplePut { var: tvar, idx: tix, inner: if e.first_pass { ir::NdNull } else { el::cl(e, "OpNullRefSentinel", []) } };
     return ex(if len(pre_ops) == 0 { put_nr } else { ir::NdInsert { items: pre_ops + [put_nr] } }, ir::TyVoid);
@@ -4716,7 +4755,7 @@ fn assign_tuple_record_member(e: el::El, vars: el_vars::Vars, tvar: integer, tix
   is_fresh_call = el_ir::unspan(tx.code) is NdCall && el_ex_link::gives_away_its_store(e, tx.code);
   val = tx.code;
   if !is_fresh_lit && !is_fresh_call {
-    rc = el_ex_tuple::tuple_member_copy(e, vars, ex(tx.code, el_types::base(tx.tp)));
+    rc = el_ex_tuple::tuple_member_copy(e, vars, ex(tx.code, if tx.tp is TyOptional { ir::TyOptional { inner: tb } } else { tb }));
     if rc != null {
       val = rc!.code;
     }
@@ -4901,7 +4940,11 @@ fn try_fresh_local_update(e: el::El, vars: el_vars::Vars, at: integer, target: i
           _ => false
         };
         if fresh && !reads_target && bv >= 0 && !(el_vars::tp(vars, bv) is TyRefVar) && !vars.amp_places.contains(bv) && ud >= 0 && (el::def(e, ud).def_type == el::DT_STRUCT || (el::def(e, ud).def_type == el::DT_ENUM_VALUE && len(el::def(e, ud).attributes) > 0)) && same_rec && !(el_vars::tp(vars, bv) is TyOptional) {
+          // (The statement is one write, tracked where it closes.)
+          earlier_writes = vars.writes;
+          vars.writes = [];
           bound = assignment(e, vars, at, false, "=", target, ub!);
+          vars.writes = earlier_writes;
           dv = el_vars::var(vars, tn);
           if dv < 0 {
             return bound;

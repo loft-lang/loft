@@ -301,7 +301,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   plain = code;
   // `wrap_chain`: the `[` step is wrapped in its position on the second pass, as an index is.
   if !e.first_pass {
-    code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
+    code = ir::NdSpan { pos: el::pos_at(e, at - 1), inner: code };
   }
   // A nullable bound answers null where a bound is (`@FR-N-Prop`'s guard, `wrap_null_transparent`,
   // loft#2306): the code is wrapped on the second pass.  Its TYPE is the subject's text, as any
@@ -655,7 +655,7 @@ pub fn slice_read(e: el::El, vars: el_vars::Vars, st: SliceStart, rev: boolean =
 pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean = false) -> Ex {
   st = slice_start(e, vars, x, h.id);
   lv = loop_var(vars, h.src_id, h.id, st.elem);
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [st.subj];
   if rev {
     vars.reversed += [lv];
@@ -1141,7 +1141,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     el_convert::check_nullable_index(e, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.tp);
     code = el::cl(e, "OpTextCharacter", [x.code, i.code]);
     if !e.first_pass {
-      code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
+      code = ir::NdSpan { pos: el::pos_at(e, at - 1), inner: code };
     }
     return ex(code, ir::TyCharacter);
   }
@@ -1247,7 +1247,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     lw_field = el::cl(e, "OpGetField", [lw_slot, ir::NdInt { n: 0 }, ir::NdInt { n: lw_kt }]);
     lw_code = el::cl(e, "OpRefFromChildRec", [lw_field]);
     if !e.first_pass {
-      lw_code = ir::NdSpan { pos: el::pos_at(e, at), inner: lw_code };
+      lw_code = ir::NdSpan { pos: el::pos_at(e, at - 1), inner: lw_code };
     }
     return ex(lw_code, lwt);
   }
@@ -1323,7 +1323,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     _ => {}
   }
   if !e.first_pass {
-    code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
+    code = ir::NdSpan { pos: el::pos_at(e, at - 1), inner: code };
   }
   ex(code, t)
 }
@@ -1843,7 +1843,7 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
     code = el_ir::v_block(key_pre + [code], kbt, "keyed_tuple_lookup");
   }
   if !e.first_pass {
-    code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
+    code = ir::NdSpan { pos: el::pos_at(e, at - 1), inner: code };
   }
   ex(code, if tagged { t } else { ir::TyOptional { inner: t } })
 }

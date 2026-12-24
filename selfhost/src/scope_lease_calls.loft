@@ -109,7 +109,7 @@ fn copy_observed(b: ir::Bundle, t: ir::TypeT) -> boolean {
 
 // The function a copy site calls on the new structure: the type's copy cascade when its members
 // lease, else its own `OpCopy`, else none.
-fn copy_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
+pub fn copy_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
   if type_def == opt_names::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
     return opt_names::NONE;
   }

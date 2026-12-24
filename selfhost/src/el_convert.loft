@@ -6,6 +6,7 @@
 // one type made a value of another — the implicit `τ ⤳ σ` (`@FR-C-Num`, `@FR-C-Int`) and the
 // explicit `as`.  Each answers the converted code, or null for a pair the elaboration does not
 // carry yet; the caller refuses that by name.
+use diagnostics;
 use ir;
 use el;
 use el_ir;
@@ -1074,7 +1075,7 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
     TyOptional { inner } => "{source_type_name(e, inner)}?",
     TyRefVar { inner } => "&{source_type_name(e, inner)}",
     TyRewritten { inner } => source_type_name(e, inner),
-    TyVector { inner, dep: _ } => "vector<{source_type_name(e, inner)}>",
+    TyVector { inner, dep: _ } => if el_types::is_unknown(inner) { "vector" } else { "vector<{source_type_name(e, inner)}>" },
     TyTuple { elems } => "({[for x in elems { source_type_name(e, x) }].join(", ")})",
     TyFunction { args, result } => "fn({[for a in args { source_type_name(e, a) }].join(", ")}){if (result is TyVoid) { "" } else { " -> {source_type_name(e, result)}" }}",
     TyIterator { step, keeps } => {
@@ -1161,7 +1162,7 @@ pub fn nstore_narrow(tp: ir::TypeT) -> boolean {
 // A declared `x: τ` is a commitment (`@FR-N-Decl`): this split is where its promise is kept.
 // `never_error` is the lenient seam's (`convert_store_lenient`, loft#1232: a collection-literal
 // element) — it warns at every width (`nstore_narrow(…, never_error)`).
-pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what: text, at: integer, consequence: text = "it becomes null there", cure_for: text = "", never_error: boolean = false) -> boolean {
+pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what: text, at: integer, consequence: text = "it becomes null there", cure_for: text = "", never_error: boolean = false, code: ir::Node = ir::NdNull, past: integer = -1) -> boolean {
   if !nstore_asked(e, should) {
     return false;
   }
@@ -1181,11 +1182,14 @@ pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what
   };
   absent = if cure_for == "" && at >= 0 { absent_subject_cure(e, el::pos_at(e, at), false) } else { "" };
   cure = if cure_for != "" { cure_for } else if absent != "" { absent } else { "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`{decl_clause}" };
+  // The value's own position where it carries one, else the parser's cursor after the store
+  // (`past`) or the slot's first token.
+  pos = match code { NdSpan { pos: sp } => sp, _ => if past >= 0 { el::pos_at(e, past) } else { el::start_pos_at(e, at) } };
   if narrow_target {
-    el::diag_error(e, at, "a nullable `{nm}?` cannot be stored into {what} of the non-null type `{dst_nm}` — {cure}");
+    el::diag_error_pos(e, pos.file, pos.line, pos.pos, "a nullable `{nm}?` cannot be stored into {what} of the non-null type `{dst_nm}` — {cure}");
     return true;
   }
-  el::diag_warn(e, "nullable-into-non-null", at, "a nullable `{nm}?` is stored into {what} of the non-null type `{dst_nm}` — {consequence}; {cure}");
+  diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "", "a nullable `{nm}?` is stored into {what} of the non-null type `{dst_nm}` — {consequence}; {cure}", pos.file, pos.line, pos.pos);
   false
 }
 
@@ -1205,7 +1209,7 @@ pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer)
   }
   is_heap = el_types::is_collection(should) || (should is TyReference) || (should is TyEnum);
   kind = if is_heap { "" } else { "scalar " };
-  el::diag_warn(e, "null-into-non-null", at, "`null` is stored into {what} of the non-null {kind}type `{nm}` — the slot holds null; declare it `{nm}?` to make that explicit");
+  el::diag_warn(e, "", at, "`null` is stored into {what} of the non-null {kind}type `{nm}` — the slot holds null; declare it `{nm}?` to make that explicit");
   false
 }
 
@@ -1888,7 +1892,7 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
       sanctioned_tuple = len(vm_s) > 0 && len(vm_s) == len(tm_s) && len([for tm_i in tm_s if !(tm_i is TyOptional) { 1 }]) == 0;
       what_c = nstore_place_what(e);
       cure_c = if quiet || sanctioned_tuple || e.first_pass { "" } else { null_cure(e, vars, code, what_c, source_type_name(e, inner), should is TyRefVar) };
-      if !quiet && !sanctioned_tuple && nstore_unwrap_report(e, inner, should, what_c, e.at, cure_for: cure_c) {
+      if !quiet && !sanctioned_tuple && nstore_unwrap_report(e, inner, should, what_c, if e.nstore_at >= 0 { e.nstore_at } else { e.at }, cure_for: cure_c, code: code) {
         return null;
       }
       return convert_store(e, vars, code, inner, should, quiet: true);
@@ -1933,7 +1937,7 @@ pub fn check_nullable_index(e: el::El, at_tok: integer, tp: ir::TypeT) {
     TyOptional { inner } => {
       nm = source_type_name(e, inner);
       cure = "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`";
-      el::diag_warn(e, "nullable-into-non-null", at_tok, "a nullable `{nm}?` is stored into the index of the non-null type `integer` — it becomes null there; {cure}");
+      el::diag_warn(e, "", at_tok, "a nullable `{nm}?` is stored into the index of the non-null type `integer` — it becomes null there; {cure}");
     },
     _ => {}
   }
@@ -1941,7 +1945,7 @@ pub fn check_nullable_index(e: el::El, at_tok: integer, tp: ir::TypeT) {
 
 // `@FR-N-Store` at a call argument (`process_call_args`): `callee_name` from `d`, exempting
 // null-transparent scalar builtins (`abs`, `min`, `max`, `clamp`, …).
-pub fn convert_call_arg(e: el::El, vars: el_vars::Vars, d: integer, param_nr: integer, code: ir::Node, src: ir::TypeT, should: ir::TypeT, orig_name: text) -> ir::Node? {
+pub fn convert_call_arg(e: el::El, vars: el_vars::Vars, d: integer, param_nr: integer, code: ir::Node, src: ir::TypeT, should: ir::TypeT, orig_name: text, at: integer = -1) -> ir::Node? {
   def = el::def(e, d);
   cn = orig_name;
   if def.synthetic == "dynamic_dispatcher" {
@@ -1958,7 +1962,10 @@ pub fn convert_call_arg(e: el::El, vars: el_vars::Vars, d: integer, param_nr: in
   }
   prev = e.nstore_what;
   e.nstore_what = "parameter {param_nr + 1} of `{cn}`";
+  prev_at = e.nstore_at;
+  e.nstore_at = at;
   r = convert_store(e, vars, narrow_tuple_store(e, vars, code, src, should), src, should);
+  e.nstore_at = prev_at;
   e.nstore_what = prev;
   r
 }

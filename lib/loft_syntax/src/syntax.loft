@@ -151,6 +151,8 @@ pub struct Syntax {
   pub pos: integer,
   pub farthest: integer,
   pub nodes: vector<Syn>,
+  // The token after each node, where the parser stands once it has read it.
+  pub ends: vector<integer>,
   pub line: vector<integer>,
   pub col: vector<integer>,
   pub eline: vector<integer>,
@@ -164,7 +166,7 @@ pub struct Syntax {
 // `AssignGlued`, each half at its own column (the Rust parser splits them where a type's angle
 // closes, `has_closing_angle`).
 pub fn prepare(t: Toks) -> Syntax {
-  p = Syntax { src: [], pos: 0, farthest: 0, nodes: [], line: [], col: [], eline: [], ecol: [], head: false };
+  p = Syntax { src: [], pos: 0, farthest: 0, nodes: [], ends: [], line: [], col: [], eline: [], ecol: [], head: false };
   for i in 0..len(t.src) {
     k = t.src[i];
     ln = t.line[i];
@@ -197,6 +199,7 @@ pub fn prepare(t: Toks) -> Syntax {
 // `s` in the arena; its index.
 fn add(p: Syntax, s: Syn) -> integer {
   p.nodes += [s];
+  p.ends += [p.pos];
   len(p.nodes) - 1
 }
 

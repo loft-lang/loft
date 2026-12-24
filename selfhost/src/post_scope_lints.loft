@@ -11,6 +11,9 @@ use ir;
 use syntax;
 use el;
 use el_ir;
+use el_advice;
+use post_scope_double_move;
+use post_scope_linked_group;
 use el_types;
 use el_definitions;
 use el_standard;
@@ -1673,6 +1676,9 @@ fn walk_expr_structures(
           lit_n = sd#index;
         }
       }
+      if base == null {
+        el_advice::check_omitted_fields(cx, lit_n, fields, el::name_tok(cx, at, lit_name));
+      }
       if base != null {
         // (A self-update written in place copies no base: `parse_object_update`'s staging.)
         if !def_has_copy(b, lit_n) && !cx.staged_bases.contains(base!) {
@@ -2074,6 +2080,8 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if !env_on_flag("LOFT_NO_DEAD_STORE_WARN") {
     post_scope_dead_stores::warn_all_dead_stores(e, b, tree, std_end);
   }
+  post_scope_double_move::warn_double_move(e, b, std_end);
+  post_scope_linked_group::warn_linked_group_append(e, b, std_end);
   warn_written_back_views(e, b, std_end);
   refuse_lease = !env_on_flag("LOFT_NO_LEASE_REFUSE");
   if !refuse_lease {

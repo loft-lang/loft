@@ -5,6 +5,7 @@
 // vector copied into a local (`vec_copy_bind`), a choice's arms joined or sunk into the local
 // (`join_arms`, `sink_arms`), and the borrows a call's result rebinds (`rebuild_call_deps`).
 // A part of `el_ex_assign`.
+use diagnostics;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -1369,6 +1370,47 @@ pub struct TargetMark {
   counted_var: integer
 }
 
+// `Parser::assign_writes_through` (`@FR-B-Ref-Write`): does `x = …` on `v` write through a link
+// rather than rebind `v`?
+fn writes_through(vars: el_vars::Vars, v: integer) -> boolean {
+  t = el_types::base(el_vars::tp(vars, v));
+  t is TyRefVar || vars.store_links.contains(v) || vars.vars[v].amp_container_link || vars.amp_places.contains(v) || vars.amp_keyed.contains(v) || (t is TyVector && vars.amp_vectors.contains(v))
+}
+
+// A `⊕=` that grows a text, a vector or a keyed collection where it stands, and any write through
+// a link, reads the local it names; a scalar's step does not (`towards_set` takes it back).
+pub fn note_place_read(e: el::El, vars: el_vars::Vars, op: text, target: integer) {
+  tn = match e.p.nodes[target] { SName { name: nm, member: tm } => if tm == "" { nm } else { "" }, _ => "" };
+  v = if tn == "" { -1 } else { el_vars::var(vars, tn) };
+  if v < 0 || v >= len(vars.vars) {
+    return;
+  }
+  t = el_types::base(el_vars::tp(vars, v));
+  if writes_through(vars, v) || (op != "=" && ((t is TyText) || el_types::is_collection(t))) {
+    el_vars::add_place_read(vars, v);
+  }
+}
+
+// `Function::track_write` (`@F100`): the write before this one was dead when nothing read the
+// local since.  A captured local's never is, for the closure holds what it wrote, nor one a
+// stored reference names, nor a value whose `OpDrop` hook reads it (`@FR-H-Drop`).
+fn track_write(e: el::El, vars: el_vars::Vars, v: integer, past: integer) {
+  if e.first_pass || past < 0 || v < 0 || v >= len(vars.vars) {
+    return;
+  }
+  x = vars.vars[v]!;
+  if x.name.starts_with("_") || x.name.contains("#") || x.value_const || vars.const_bindings.contains(v) || el_types::type_owns(e, el_vars::tp(vars, v), []) {
+    return;
+  }
+  now = el_vars::reads(vars, v);
+  for w in vars.writes {
+    if w.nr == v && w.reads == now && !x.captured && !vars.captured.contains(v) && !e.referenced_locals.contains(e.context * 65536 + v) {
+      el::diag_past(e, diagnostics::DG_WARNING, "dead-assignment", w.past, "Dead assignment — '{x.name}' is overwritten before being read");
+    }
+  }
+  vars.writes = [for k in vars.writes if k.nr != v { k }] + [el_vars::PlainWrite { nr: v, reads: now, past: past }];
+}
+
 // `Parser::assign_target` (loft#1816): the local an `=` names as its whole target — written, not
 // read — is discounted while its route runs: the mention the route counts (`binding_var`) is
 // taken back for the lints unless the route took it back itself (`towards_set`).  A write that
@@ -1378,7 +1420,7 @@ pub fn target_mention_open(e: el::El, vars: el_vars::Vars, op: text, target: int
   outer = TargetMark { name: vars.assign_discounted, counted: vars.assign_counted, taken: vars.assign_taken, counted_var: vars.assign_counted_var };
   tn = if op != "=" { "" } else { match e.p.nodes[target] { SName { name: nm, member: tm } => if tm == "" { nm } else { "" }, _ => "" } };
   tv = if tn == "" { -1 } else { el_vars::var(vars, tn) };
-  if tv >= 0 && (el_vars::tp(vars, tv) is TyRefVar || vars.store_links.contains(tv) || vars.vars[tv].argument) {
+  if tv >= 0 && (writes_through(vars, tv) || vars.vars[tv].argument) {
     tn = "";
   }
   vars.assign_discounted = tn;
@@ -1392,16 +1434,17 @@ pub fn target_mention_open(e: el::El, vars: el_vars::Vars, op: text, target: int
 pub fn target_mention_open_name(vars: el_vars::Vars, name: text) -> TargetMark {
   outer = TargetMark { name: vars.assign_discounted, counted: vars.assign_counted, taken: vars.assign_taken, counted_var: vars.assign_counted_var };
   tv = if name == "" { -1 } else { el_vars::var(vars, name) };
-  vars.assign_discounted = if tv >= 0 && (el_vars::tp(vars, tv) is TyRefVar || vars.store_links.contains(tv) || vars.vars[tv].argument) { "" } else { name };
+  vars.assign_discounted = if tv >= 0 && (writes_through(vars, tv) || vars.vars[tv].argument) { "" } else { name };
   vars.assign_counted = false;
   vars.assign_taken = false;
   vars.assign_counted_var = -1;
   outer
 }
 
-// `Parser::assign_target_written`'s first half: the target's mention taken back for the lints
-// when its route counted it and left it counted.  `x = x`, erased to nothing, writes nothing.
-pub fn target_mention_close(vars: el_vars::Vars, outer: TargetMark, r: Ex) {
+// `Parser::assign_target_written`: the target's mention taken back for the lints when its route
+// counted it and left it counted, then the write tracked, `past` the token after it.  `x = x`,
+// erased to nothing, writes nothing.
+pub fn target_mention_close(e: el::El, vars: el_vars::Vars, outer: TargetMark, r: Ex, past: integer) {
   tn = vars.assign_discounted;
   counted = vars.assign_counted;
   taken = vars.assign_taken;
@@ -1413,10 +1456,11 @@ pub fn target_mention_close(vars: el_vars::Vars, outer: TargetMark, r: Ex) {
   vars.assign_taken = outer.taken;
   vars.assign_counted_var = outer.counted_var;
   erased = match r.code { NdInsert { items } => len(items) == 0, _ => false };
-  if tn == "" || !counted || taken || erased {
+  if tn == "" || erased {
     return;
   }
-  if tv >= 0 && !(el_vars::tp(vars, tv) is TyRefVar) && !vars.store_links.contains(tv) {
+  if counted && !taken && tv >= 0 && !(el_vars::tp(vars, tv) is TyRefVar) && !vars.store_links.contains(tv) {
     el_vars::add_target_mention(vars, tv);
   }
+  track_write(e, vars, if tv >= 0 { tv } else { el_vars::var(vars, tn) }, past);
 }

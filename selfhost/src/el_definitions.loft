@@ -55,6 +55,7 @@ use el_keys;
 use el_head_cells;
 use el_convert;
 use el_diag;
+use el_advice;
 use el_ex_instance;
 use el_ex_literal;
 use el_ex_null;
@@ -1715,6 +1716,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if !e.first_pass && body != null && e.source == el::MAIN_SOURCE && !made {
     bclean = len(e.refused) == body_ref0 && len([for de in e.diags.entries[body_diag0..] if de.level >= diagnostics::DG_ERROR { 1 }]) == 0;
     el_diag::check_fn_used_and_const(e, vars, e.context, body!, params, body_clean: bclean);
+    name_at = el::name_tok(e, at, name);
+    el_advice::check_complexity(e, e.context, body!, name_at);
+    el_advice::check_signature(e, e.context, name_at);
   }
   // `@FR-M-Fixed` — carry `&` link edges past function body storage so `check_match_guards`
   // sees every name of a matched place (`@FR-M-Absent` tracks absent-subject matches on `El`).

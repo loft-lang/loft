@@ -478,7 +478,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if el_types::base(var_tp) is TyIterator && !(el_types::base(in_type) is TyIterator) {
     el_vars::set_skip_free(vars, lv, "parse_for_iter_setup");
   }
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [x.code];
   vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: vec }];
   if par == null && is_loop_source_place(e, orig_x_code) {
@@ -662,7 +662,7 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
     vars.positionless_loops += [pidx_g];
   }
   lv = loop_var(vars, h.src_id, h.id, step);
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [x.code];
   // (`@FR-I-Peek`: a held cursor whose type keeps `#last` answers `x#last` itself.)
   if held >= 0 && !starts_with(el_vars::label(vars, held), "__") && (match el_types::base(el_types::peel_link(x.tp)) { TyIterator { keeps } => (keeps & 2) != 0, _ => false }) {
@@ -770,7 +770,7 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
       return ex(ir::NdNull, ir::TyVoid);
     }
   }
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [x.code];
   el_ex_iter_attr::push_last_err(vars, lv, h.filter != null, el_ex_iter_attr::SNAPSHOT_LAST_ERR);
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
@@ -1898,7 +1898,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
     tres = el_vars::create_unique(vars, "for_result", ir::TyCharacter);
   }
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [if sliced || keyed || snap { ir::NdNull } else { x.code }];
   if ranged {
     record_loop_source_places(e, vars, rw!.lo_raw);
@@ -1920,7 +1920,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   cbound = destructure_members(e, vars, binds, cmembers, if gen { -1 } else { lv });
   if destructure && len(cbound) < len(cmembers) {
-    vars.active_loops = vars.active_loops[..-1];
+    _ = el_vars::pop_loop(vars);
     vars.active_values = vars.active_values[..-1];
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2513,7 +2513,7 @@ pub fn text_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   idx = el_vars::add_variable(vars, "{h.id}#index", int_t, el_vars::Written);
   el_vars::set_defined(vars, idx);
   lv = loop_var(vars, h.src_id, h.id, ir::TyCharacter);
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [ir::NdNull];
   fc = el_ex_for::loop_filter(e, vars, h.filter);
   sub_args: vector<ir::Node> = match el_ir::unspan(x.code) {
@@ -2688,7 +2688,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: bool
     state = el_vars::add_variable(vars, "{base}#iter_state", count_type(e), el_vars::Written);
     el_vars::set_defined(vars, state);
   }
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [orig_kx_code];
   vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: held_src, scratch_var: scratch, db_tp: if !e.first_pass { el_schema::keyed_type(e, ct) } else { -1 } }];
   if is_loop_source_place(e, orig_kx_code) {
@@ -4264,7 +4264,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
       init = [el_ir::v_set(tv, ir::NdVar { n: sv }), el_ir::v_set(pos, ir::NdInt { n: 0 })];
     }
   }
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [ir::NdNull];
   if sv >= 0 {
     record_loop_source_places(e, vars, ir::NdVar { n: sv });

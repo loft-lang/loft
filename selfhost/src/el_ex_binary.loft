@@ -6,6 +6,7 @@
 // operation, the identity comparison of two places, and the `??` coalesce of a
 // nullable value, record or enum with its default.  The operators a program's own type backs
 // are `el_ex_operator`.
+use diagnostics;
 use el_ex_base::*;
 use el_vp_census;
 use ir;
@@ -150,7 +151,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
     b = el_ex_literal::empty_arm(e, vars, b, a.tp, a.tp, elm: false, syn: r);
   }
   if !e.first_pass && (op == "/" || op == "%") && (el_ir::unspan(b.code) == ir::NdInt { n: 0 } || el_ir::unspan(b.code) == ir::NdLong { n: 0 }) {
-    el::diag_warn(e, "divide-by-constant-zero", at, "{if op == "/" { "Division" } else { "Modulo" }} by constant zero — result is always null");
+    el::diag_past(e, diagnostics::DG_WARNING, "divide-by-constant-zero", el::past_node(e, r), "{if op == "/" { "Division" } else { "Modulo" }} by constant zero — result is always null");
   }
   x = el_ex_operator::builtin_op(e, vars, op, a, b);
   x = width32_op(e, op, a.tp, b.tp, x);
@@ -957,7 +958,7 @@ fn ordering_of_a_nullable(e: el::El, at: integer, op: text, lt: ir::TypeT, rt: i
   }
   side = if lo && ro { "both operands" } else if lo { "the left operand" } else { "the right operand" };
   nm = el_convert::source_type_name(e, if lo { lt } else { rt });
-  el::diag_warn(e, "ordering-of-a-nullable", at, "{side} of this `{op}` may be null (`{nm}`), and a null orders below every value, so the test answers for a missing value as for the lowest one");
+  el::diag_past(e, diagnostics::DG_WARNING, "ordering-of-a-nullable", at, "{side} of this `{op}` may be null (`{nm}`), and a null orders below every value, so the test answers for a missing value as for the lowest one");
 }
 
 fn is_comparison(op: text) -> boolean {
