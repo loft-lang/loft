@@ -613,7 +613,7 @@ was read with `?? break` inside an `if` and the loop over the generator stopped 
 with nothing said, where `f` builds its result as a vector — also with a `match`, or a block,
 as the value.  The call was handed the storage `v` itself lived in, and `f` clears its result
 before it reads its argument.  The bind now takes storage of its own, as the plain
-`v = f(v)` in a loop always did.
+`v = f(v)` in a loop always did, also where the function goes on to answer `v`.
 (loft#2988)
 
 **Cursor fixes.**  A walk over a cursor keeps the collection it started with when the write

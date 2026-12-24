@@ -166,7 +166,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 the buffer aside so the callee mints.  A bind whose VALUE is a branch or
                 a block with that call where its value is (`v = if c { f(v) } else { v
                 }`, a `match`, `v = { …; f(v) }`) is the same bind at each such place,
-                and is lowered as those statements.  A record buffer is not covered: at
+                and is lowered as those statements; a local bound that way, anywhere
+                in the body, is never renamed onto the function's own result buffer —
+                renamed, it would be the argument and the buffer of the arm's call at
+                once (`var_bound_to_branch`).  A record buffer is not covered: at
                 `x = f(x)` it is deliberately the record the parameter names
                 (`(H-CopySelf)`).
                 A buffer that IS A DESTINATION PLACE is the exception, and the only one:

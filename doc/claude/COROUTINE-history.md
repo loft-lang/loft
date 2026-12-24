@@ -547,3 +547,12 @@ f(v) } else { v }`) answers wrong on the interpreter alone, by another lowering 
 temporary one site rebinds each pass (loft#2989); it answers the same with this change and
 without it.
 
+The first matrix held one axis fixed: no cell ANSWERED the local it rebinds.  The slot
+matrix's sequence axis, given a row for a loop bind that reads its own local, found the
+other half: a function that goes on to answer that local had it renamed onto its own result
+buffer before the rotation was asked, because the rule that bars a branch-bound vector from
+the rename read only the body's own statements, not a loop's.  It reads the whole body now.
+The same rows found two defects of the last release that do not involve a branch: the plain
+`x = f(x)` in a loop followed by `return x;` frees a store twice (loft#2990), and a local
+bound twice from calls and answered through a branch beside a parameter leaks (loft#2991).
+

@@ -9,7 +9,8 @@
 //! a second buffer and rotates the two; these cases are the binds whose VALUE is a branch or
 //! a block with that call where its value is — an `if`, a `match`, a block, an arm that
 //! answers a literal, a call inside the call's own argument, the same bind inside a callee,
-//! elements with a `drop`.  Every answer is computed by hand from the program text, on the
+//! elements with a `drop`, and (`b19` on) the same bind in a function that ANSWERS the local,
+//! which may then not be renamed onto the function's own result buffer.  Every answer is computed by hand from the program text, on the
 //! interpreter and `--native`, and every store is freed.  `b13` to `b16` are the controls:
 //! shapes where each pass's argument is in another buffer already.
 
@@ -46,6 +47,13 @@ fn b16_other_local() -> text { v = [5, 6, 7]; z = [1]; for i in 0..3 { v = if i 
 fn b17_in_callee() -> text { k = shrink(mk(10), 3); "{len(k)} {k[0].name} {k[0].n}" }
 fn b18_drops() -> text { hs = [H { id: 5 }, H { id: 9 }]; for i in 0..2 { hs = if i < 5 { dec(hs) } else { hs }; } "{hs[0].id} {hs[1].id}" }
 
+fn r_call(k: integer) -> vector<integer> { x = dbl([16, 17]); for _i in 0..3 { x = if k == 0 { halve(x) } else { x }; } x }
+fn r_lit(k: integer) -> vector<integer> { x = [32, 34]; for _i in 0..3 { x = if k == 0 { halve(x) } else { x }; } x }
+fn r_join(p: vector<integer>, k: integer) -> vector<integer> { x = dbl([16, 17]); for _i in 0..3 { x = if k == 0 { halve(x) } else { x }; } if k == 0 { x } else { p } }
+fn r_tail_call(k: integer) -> vector<integer> { x = dbl([16, 17]); for _i in 0..3 { x = if k == 0 { halve(x) } else { x }; } halve(x) }
+fn r_match(k: integer) -> vector<integer> { x = dbl([16, 17]); for _i in 0..3 { x = match k { 0 => halve(x), _ => x }; } x }
+fn r_under_if(k: integer) -> vector<integer> { x = dbl([16, 17]); if k < 5 { x = if k == 0 { halve(x) } else { x }; } x }
+
 fn main() {
   println("b01_if {b01_if()}");
   println("b02_match {b02_match()}");
@@ -65,6 +73,12 @@ fn main() {
   println("b16_other_local {b16_other_local()}");
   println("b17_in_callee {b17_in_callee()}");
   println("b18_drops {b18_drops()}");
+  println("b19_ret_call {r_call(0)} {r_call(1)}");
+  println("b20_ret_lit {r_lit(0)} {r_lit(1)}");
+  println("b21_ret_join {r_join([4, 6], 0)} {r_join([4, 6], 1)}");
+  println("b22_ret_tail_call {r_tail_call(0)} {r_tail_call(1)}");
+  println("b23_ret_match {r_match(0)} {r_match(1)}");
+  println("b24_ret_under_if {r_under_if(0)} {r_under_if(1)}");
 }
 "#;
 
@@ -88,7 +102,13 @@ b14_else_if [8,10,12]\n\
 b15_one_pass [4,5,6]\n\
 b16_other_local [1] [1]\n\
 b17_in_callee 7 r3 0\n\
-d5 d9 d4 d8 d3 d7 b18_drops 3 7\n";
+d5 d9 d4 d8 d3 d7 b18_drops 3 7\n\
+b19_ret_call [29,31] [32,34]\n\
+b20_ret_lit [29,31] [32,34]\n\
+b21_ret_join [29,31] [4,6]\n\
+b22_ret_tail_call [28,30] [31,33]\n\
+b23_ret_match [29,31] [32,34]\n\
+b24_ret_under_if [31,33] [32,34]\n";
 
 fn run(mode: &str) -> (String, String) {
     let dir = std::env::temp_dir().join(format!("loft_branch_bind_{}", std::process::id()));
