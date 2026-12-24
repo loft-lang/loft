@@ -1166,6 +1166,76 @@ fn a_lone_member_reads_a_partner_the_whole_walk_reads_later_as_unread() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-R-Place`, `@FR-F-Order` (@PLN253 P3c) — a call's record is placed in the host vector of a
+/// comprehension whether its callee's body is read here or placed from its header.  `q::g`
+/// builds `acc` from `p::mk(i)`; the whole build claims each result buffer in `acc`'s store.
+/// Built alone, `mk` placed, the callee clause asked for a body read here, declined, and the
+/// buffer took a store of its own: the unit differed from its cut.  By hand: `acc` holds 4
+/// records, `t` is `5 + 2`, `ys` 4 items, `zs` is `[7, 10]`: `g(3)` is 32 and `f(3)` 33.
+#[test]
+fn a_member_built_alone_places_a_calls_record_in_its_host_vector() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("place_placed");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/p.loft",
+            "use q;\npub struct R {\n  pub n: integer,\n  pub s: text\n}\n\
+             pub fn mk(n: integer) -> R {\n  R { n: n, s: \"p{n}\" }\n}\n\
+             pub fn f(n: integer) -> integer {\n  q::g(n) + 1\n}\n",
+        ),
+        (
+            "lib/q.loft",
+            "use p;\nfn h(r: p::R) -> integer {\n  r.n + len(r.s)\n}\n\
+             pub fn g(n: integer) -> integer {\n  acc = [for i in 0..n { p::mk(i) }];\n  \
+             acc += [p::mk(n)];\n  t = h(p::mk(n + 2));\n  ys = [for x in acc { x.n }];\n  \
+             zs = [p::mk(7).n, h(p::mk(8))];\n  len(acc) + t + len(ys) + zs[0]! + zs[1]!\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use p;\nfn main() {\n  println(\"{p::f(3)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "33",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let bind = format!(
+        "q=q={}",
+        fa::plain_canonical_str(&dir.join("lib/q.loft").to_string_lossy())
+    );
+    let (cut, alone) = unit_alone(
+        loft,
+        &dir,
+        "whole.loft",
+        "q",
+        &[
+            ("LOFT_PLACE_OVER_PARSED", "1"),
+            ("LOFT_LONE_MEMBER", "1"),
+            ("LOFT_UNIT_USE", &bind),
+        ],
+    );
+    assert!(!cut.is_empty(), "the whole build cut no unit for q");
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`q`'s unit built as a lone job differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-F-Order`, `@FR-F-Reach` (@PLN249's gate) — a body's mention of a name reaches the
 /// functions of its own file and of the files it reaches, never one of a file that only uses
 /// it: `kv` mentions `tp`, and `y`, which uses `x`, declares a `tp` of its own that calls
