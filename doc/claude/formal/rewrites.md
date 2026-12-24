@@ -232,7 +232,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-CopyView)` | `R-CopyView` ir · `/walk` ir |
 | `(R-Counter)` | `R-Counter` ir, c |
 | `(R-CtorLiteral)` | `R-CtorLiteral` parse |
-| `(R-CursorPlain)` | not counted (`rule_tags.py phases --check` names it) |
+| `(R-CursorPlain)` | counted; admitted on no bench program |
 | `(R-DeadResult)` | not counted — unbuilt: designed; its switch is planned |
 | `(R-DecodeView)` | `R-DecodeView` c · `/structure` c |
 | `(R-DeferredCopy)` | counted; admitted on no bench program |
