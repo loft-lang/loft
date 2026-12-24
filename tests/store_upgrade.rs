@@ -162,6 +162,20 @@ fn a_nullable_number_cannot_become_non_null() {
     );
 }
 
+/// loft#2964 — two out-of-line records of different types are refused by naming their kind once,
+/// not as a change from that kind to itself (`@FR-L-OutOfLine`).
+/// @falsified-at d0bc599f12 the same-kind arm of `change_why` switched off: "changes from an
+/// out-of-line record to an out-of-line record".
+#[test]
+fn an_out_of_line_record_of_another_type_is_refused_by_its_kind() {
+    refuses(
+        "struct A { v: integer, next: A? }\nstruct W { t: A? }\n",
+        "struct B { v: integer, next: B? }\nstruct W { t: B? }\n",
+        "W",
+        "W.t — holds an out-of-line record, which an upgrade does not convert",
+    );
+}
+
 /// A variant of an enum that holds itself gains a field: the enum's value in a record of its own
 /// (`Wrap.inner`) is converted with the rest (`@FR-L-OutOfLine`, loft#2971).
 /// @falsified-at 3586ec5551 (refused: holds an out-of-line record, which an upgrade does not
