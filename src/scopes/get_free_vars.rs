@@ -1434,7 +1434,11 @@ impl Scopes<'_> {
                             .any_closure_drop()
                             .then(|| call("OpDropFnRef", v, data));
                         let release = free_unless_record_built(v, &records, None, hook, data);
-                        guarded.push(also_forget(release, &made_here, data));
+                        guarded.push(if made_here.any_of {
+                            release_each(release, &made_here.records, function, data)
+                        } else {
+                            also_forget(release, &made_here.records, data)
+                        });
                     }
                 }
                 if emit {
@@ -2426,12 +2430,19 @@ fn release_reads(op: &Value, ops: (u32, u32, u32)) -> Vec<u16> {
     out
 }
 
+/// The closure record locals of a frame that made what a fn local holds.
+struct MadeHere {
+    records: Vec<u16>,
+    /// The local is given several lambdas, and holds the last build of ONE of these records.
+    any_of: bool,
+}
+
 /// What fn local `v` holds, read from its assignments: the closure record locals of this frame
 /// that made it, none where every one is a call's answer.  `None` where the frame may release
 /// its closure by another name as well, or cannot tell which name has it: `v` is given another
 /// local (or given to one), or a lambda on one assignment and a call's answer on another.  The
 /// release through `v` stands down there.
-fn records_only_named_by(code: &Value, function: &Function, v: u16) -> Option<Vec<u16>> {
+fn records_only_named_by(code: &Value, function: &Function, v: u16) -> Option<MadeHere> {
     let mut made_here = Vec::new();
     let mut answered = false;
     let mut known = true;
@@ -2464,8 +2475,11 @@ fn records_only_named_by(code: &Value, function: &Function, v: u16) -> Option<Ve
         Type::Function(_, _, deps, ..) => deps.frame_vars().contains(w),
         _ => false,
     };
-    (known && (!answered || made_here.is_empty()) && made_here.iter().all(held))
-        .then_some(made_here)
+    let any_of = !made_here.iter().all(held);
+    (known && (!answered || made_here.is_empty())).then_some(MadeHere {
+        records: made_here,
+        any_of,
+    })
 }
 
 /// `release`, the frame's of a closure under a test, that ends the `records` holding it too: the
@@ -2481,11 +2495,31 @@ fn also_forget(release: Value, records: &[u16], data: &Data) -> Value {
     }
     let mut ops = Vec::new();
     for &w in records {
-        let nothing = Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
-        ops.push(v_set(w, nothing));
+        ops.push(lets_go(w, data));
     }
     ops.push(*other);
     Value::If(test, then, Box::new(Value::Insert(ops)))
+}
+
+/// `release`, the frame's of a closure under a test, for a local given SEVERAL lambdas: the
+/// closure is the last build of one of `records`, so ending each of them ends it, and nothing
+/// asks which one it is (`@FR-L-CapOwn`, `@FR-H-FreeTwice`).
+fn release_each(release: Value, records: &[u16], function: &Function, data: &Data) -> Value {
+    let Value::If(test, then, _) = release else {
+        return release;
+    };
+    let mut ops = Vec::new();
+    for &w in records {
+        ops.extend(super::drops::drop_hook(function, w, data));
+        ops.push(call("OpFreeRef", w, data));
+        ops.push(lets_go(w, data));
+    }
+    Value::If(test, then, Box::new(Value::Insert(ops)))
+}
+
+/// Record local `w` naming nothing from here.
+fn lets_go(w: u16, data: &Data) -> Value {
+    v_set(w, Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new()))
 }
 
 #[cfg(test)]

@@ -490,7 +490,7 @@ fn also_forget(s: scope_scan::Scopes, release: ir::Node, records: vector<integer
       // The records let go before the release: the closure's own name is the last one.
       ops: vector<ir::Node> = [];
       for w in records {
-        ops += [scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+        ops += [lets_go(s, w)];
       }
       ops += [other];
       return ir::NdIf { cond: cond, t: t, f: ir::NdInsert { items: ops } };
@@ -498,6 +498,32 @@ fn also_forget(s: scope_scan::Scopes, release: ir::Node, records: vector<integer
     _ => {}
   }
   release
+}
+
+// `release`, the frame's of a closure under a test, for a local given SEVERAL lambdas: the closure
+// is the last build of one of `records`, so ending each of them ends it, and nothing asks which
+// one it is (`@FR-L-CapOwn`, `@FR-H-FreeTwice`).
+fn release_each(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, release: ir::Node, records: vector<integer>) -> ir::Node {
+  match release {
+    NdIf { cond, t } => {
+      ops: vector<ir::Node> = [];
+      for w in records {
+        hook = scope_drops::drop_hook(s, b, f, w);
+        if hook != null {
+          ops += [hook!];
+        }
+        ops += [scope_drops::free_ref(s, w), lets_go(s, w)];
+      }
+      return ir::NdIf { cond: cond, t: t, f: ir::NdInsert { items: ops } };
+    },
+    _ => {}
+  }
+  release
+}
+
+// Record local `w` naming nothing from here.
+fn lets_go(s: scope_scan::Scopes, w: integer) -> ir::Node {
+  scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
 }
 
 // The fn-ref leg of `get_free_vars`: `OpDropFnRef` (where some closure has a cascade) and
@@ -569,15 +595,17 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       hook: ir::Node? = if s.ops.any_closure_drop { ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: v }] } } else { null };
       named = Named { known: true, answered: false, records: [] };
       closure_sources(f, def.code[0] ?? ir::NdNull, v, named);
-      // A name given a second lambda holds the last one: its type names that one alone.
+      // A name given several lambdas holds the last build of ONE of these records: its type names
+      // the last lambda alone.
+      any_of = false;
       for w in named.records {
         if !scope_fn::has(scope_fn::depend(tp), w) {
-          named.known = false;
+          any_of = true;
         }
       }
       if named.known && !(named.answered && len(named.records) > 0) {
         release = scope_capture_builds::free_unless_record_built(s, v, records, -1, hook);
-        guarded += [also_forget(s, release, named.records)];
+        guarded += [if any_of { release_each(s, b, f, release, named.records) } else { also_forget(s, release, named.records) }];
       }
     }
   }
