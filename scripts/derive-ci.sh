@@ -7,8 +7,6 @@
 #
 #   scripts/derive-ci.sh            # the current branch
 #   scripts/derive-ci.sh <branch>   # another branch; this checkout is left alone
-#   scripts/derive-ci.sh --workflow receipts.yml [<branch>]   # the stale patch receipts,
-#                                   # refreshed and re-scored on a runner, the same way
 #
 # The branch must be pushed: the runner regenerates from what is on origin.  The fast-forward
 # is `git merge --ff-only` on a CLEAN tree only — never a pull — and a checkout that has

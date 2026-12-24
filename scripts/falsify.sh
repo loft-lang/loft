@@ -312,7 +312,7 @@ locked_cargo() { # <dir> <target-dir> <cargo subcommand> <its arguments…>
 
 # A receipt may carry a hunk of retired source (tests/falsified_retired_paths.txt: the
 # generated compiled stdlib, the rustc writer): `git apply` leaves those hunks out, as
-# `receipts_ci.py` and `doc_hygiene::every_patch_receipt_still_applies` do.
+# `receipts_ci.py` does.
 RETIRED_EXCLUDES=()
 RETIRED_PATHSPECS=()
 while IFS= read -r line; do

@@ -1,6 +1,5 @@
-# Retired source a patch receipt may still carry a hunk of.  scripts/falsify.sh,
-# scripts/receipts_ci.py and doc_hygiene::every_patch_receipt_still_applies leave these hunks
-# out (GUARDS.md § The patch receipt).  One `git apply --exclude` pattern per line.
+# Retired source a patch receipt may still carry a hunk of.  scripts/falsify.sh
+# and scripts/receipts_ci.py leave these hunks out (GUARDS.md § The patch receipt).  One `git apply --exclude` pattern per line.
 src/compiled_stdlib_gen.rs
 src/generation/*
 src/codegen_runtime.rs
