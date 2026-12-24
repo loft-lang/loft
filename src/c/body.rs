@@ -3761,6 +3761,8 @@ impl FnWriter<'_> {
             Value::Insert(items) => items.iter().all(|i| {
                 matches!(i.unspan(), Value::Set(..) | Value::Line(_)) || self.yields_nothing(i)
             }),
+            // Who releases what a returned closure captured, settled after the value is taken.
+            Value::Block(b) => b.name == "capture takeover",
             _ => false,
         }
     }

@@ -2061,6 +2061,8 @@ fn answers_param_whole_in(
     let uncaptured = fn_ref && !def.variables.is_captured(p);
     if def.code.any_node(&mut |n| {
         !(uncaptured && matches!(n, Value::CallRef(..)))
+            // Reading which function a parameter names writes nothing: a closure's build does.
+            && !(fn_ref && matches!(n, Value::FnRefDnr(_)))
             && crate::use_analysis::writes_slot_here(n, p, data, false)
     }) {
         return Err("the callee writes the parameter's slot");

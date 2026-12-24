@@ -1144,6 +1144,9 @@ pub struct Function {
     /// fn-ref local → what its assignments so far may have given it
     /// ([`Function::note_fn_sources`], loft#2929).
     fn_sources: HashMap<u16, FnSources>,
+    /// `(x, name)`: a second name for the closure fn-ref local `x` was given first, before another
+    /// local's closure took its place ([`Function::name_first_closure`], loft#2929).
+    first_closures: Vec<(u16, u16)>,
     /// @PLN87 P2.1 — reassignment-locality.  Maps a user-visible heap PARAMETER
     /// (whole-binding-reassigned in the body) → its `__orig` witness var, a
     /// skip-free work-ref holding the param's caller-supplied DbRef captured at
@@ -1317,6 +1320,7 @@ impl Function {
             closure_var_map: HashMap::new(),
             fn_lambda_map: HashMap::new(),
             fn_sources: HashMap::new(),
+            first_closures: Vec::new(),
             rebind_orig: BTreeMap::new(),
             owner_witness: HashMap::new(),
         }
@@ -1658,6 +1662,7 @@ impl Function {
         self.fn_lambda_map.clone_from(&other.fn_lambda_map);
         other.fn_lambda_map.clear();
         self.fn_sources = std::mem::take(&mut other.fn_sources);
+        self.first_closures = std::mem::take(&mut other.first_closures);
         // @PLN87 P2.1 — carry the parsed pass's rebind-witness map into the
         // stored function so `scopes::check` can emit the function-exit
         // `OpFreeRefIfDistinct`.  Cleared first so a re-parse can't leave a
@@ -1782,6 +1787,7 @@ impl Function {
             closure_var_map: other.closure_var_map.clone(),
             fn_lambda_map: other.fn_lambda_map.clone(),
             fn_sources: other.fn_sources.clone(),
+            first_closures: other.first_closures.clone(),
             rebind_orig: other.rebind_orig.clone(),
             owner_witness: other.owner_witness.clone(),
         }
@@ -6173,8 +6179,10 @@ impl Function {
             // method, so the lint's cures (drop it, name it `_self`) both turn the method into
             // a free function and break every `x.m()` call.  A dispatch default or an
             // interface implementation that answers without its receiver is correct as written.
+            // The name of an arm's closure is not one the program wrote.
             if var.reads() == 0
                 && !var.captured
+                && !spelled.starts_with("arm closure ")
                 && (!var.argument || spelled != "self")
                 && data.def_nr(spelled) == u32::MAX
             {
@@ -7624,6 +7632,26 @@ impl Function {
     /// What the assignments of `fn_ref` so far may have given it.
     pub fn fn_sources(&self, fn_ref: u16) -> Option<&FnSources> {
         self.fn_sources.get(&fn_ref)
+    }
+
+    /// loft#2929 — `name` holds the closure `fn_ref` was given first.  `fn_ref` was chosen from it
+    /// then, as from any other local's.
+    pub fn name_first_closure(&mut self, fn_ref: u16, name: u16) {
+        let first = self.fn_sources.insert(
+            fn_ref,
+            FnSources {
+                named: vec![name],
+                binds: 1,
+                ..Default::default()
+            },
+        );
+        self.fn_sources.insert(name, first.unwrap_or_default());
+        self.first_closures.push((fn_ref, name));
+    }
+
+    /// The pairs [`Function::name_first_closure`] made.
+    pub fn first_closures(&self) -> &[(u16, u16)] {
+        &self.first_closures
     }
 
     /// An instance's copy of the variable table names the instance's lambda where the template
