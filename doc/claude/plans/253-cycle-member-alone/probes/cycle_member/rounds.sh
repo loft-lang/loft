@@ -14,6 +14,7 @@
 # Needs a binary built with ../../held/place-over-parsed.patch: without it every member is
 # parsed with its peers, and the rounds compare the whole cycle with itself.
 case "${1:-}" in -h|--help|"") sed -n '4,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
+sedi() { e=$1; shift; for f; do sed "$e" "$f" > "$f.new" && mv "$f.new" "$f"; done; }
 set -e
 L=$1; edit=${2:-remove}; here=$(cd "$(dirname "$0")" && pwd); w=$(mktemp -d)
 export LOFT_PLACE_OVER_PARSED=1
@@ -30,10 +31,10 @@ python3 -c "import sys; p='lib/z.loft'; s=open(p).read(); assert sys.argv[1] in 
 emit env LOFT_WRITE_HEADERS="$w/ref" "$L" --lib lib --native-emit "$w/ref.c" main.loft
 python3 units.py u ref ref.c
 cp -r hdr cur
-if [ "${3:-}" = "--bottom" ]; then sed -i '/^@params /d' cur/*.hdr.keys; fi
-if [ "${3:-}" = "--bottom-all" ]; then sed -i '/^@params /d; /^@fact /d' cur/*.hdr.keys; fi
+if [ "${3:-}" = "--bottom" ]; then sedi '/^@params /d' cur/*.hdr.keys; fi
+if [ "${3:-}" = "--bottom-all" ]; then sedi '/^@params /d; /^@fact /d' cur/*.hdr.keys; fi
 if [ "${3:-}" = "--bottom-may" ]; then
-  sed -i '/^@params /d; /^@fact [0-9]* \(disturbs\|whole_ref\|vector_writes\|walk_effects\|par_write\) /d' cur/*.hdr.keys
+  sedi '/^@params /d; /^@fact [0-9]* \(disturbs\|whole_ref\|vector_writes\|walk_effects\|par_write\) /d' cur/*.hdr.keys
 fi
 for r in 1 2 3 4 5 6; do
   changed=0

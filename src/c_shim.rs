@@ -476,11 +476,10 @@ pub fn build(pkg_dir: &str, sources: &[String]) -> Result<std::path::PathBuf, St
     // elsewhere.
     cmd.push_args(crate::platform::c_system_link_libs());
     // `@C158`: one of the fixed flags.  The runtime headers a shim compiles call the C math
-    // library (`floor`, `trunc`), so the shim names it itself: a `dlopen` resolves it only from the library's own dependencies or
-    // a host that happens to keep `libm`, and a program whose code needs none links without it.
-    if cfg!(unix) {
-        cmd.push_arg("-lm");
-    }
+    // library (`floor`, `trunc`), so the shim names it itself: a `dlopen` resolves it only from
+    // the library's own dependencies or a host that happens to keep `libm`, and a program whose
+    // code needs none links without it.
+    cmd.push_args(crate::platform::c_shim_math_libs());
     let out = match cmd.run(b"") {
         Ok(out) => out,
         Err(e) => {
@@ -701,10 +700,10 @@ fn identity_with(
     // change is how a stale ABI survives an upgrade.
     if with_compiler {
         hasher.update(cc_identity().as_bytes());
-        // The shared library's link names the math library on unix: one linked before it did
-        // not is another artefact, and loads only beside a host that keeps `libm`.
-        if cfg!(unix) {
-            hasher.update(b"-lm");
+        // The shared library's link names the math library: one linked before it did not is
+        // another artefact, and loads only beside a host that keeps `libm`.
+        for lib in crate::platform::c_shim_math_libs() {
+            hasher.update(lib.as_bytes());
         }
     }
     // A 32-bit build compiles the same source to different code (`loft_width.h`); a

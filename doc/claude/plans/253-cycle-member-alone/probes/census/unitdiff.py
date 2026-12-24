@@ -12,6 +12,9 @@ the lines that differ once the mangling suffixes are normalised.
 import re
 import sys
 
+if len(sys.argv) != 3 or sys.argv[1] in ("-h", "--help"):
+    print(__doc__.strip())
+    sys.exit(0)
 cut_b, alone_b = (open(p, "rb").read() for p in sys.argv[1:3])
 if cut_b == alone_b:
     print(f"UNIT identical ({len(cut_b)} bytes)")
@@ -58,7 +61,7 @@ for t in sorted(ta - tc)[:2]:
     print("  alone:", t[:160])
 import subprocess, tempfile, os
 with tempfile.TemporaryDirectory() as d:
-    open(os.path.join(d, "c"), "w").write(nc); open(os.path.join(d, "a"), "w").write(na)
+    open(os.path.join(d, "c"), "w", encoding="utf-8").write(nc); open(os.path.join(d, "a"), "w", encoding="utf-8").write(na)
     r = subprocess.run(["diff", os.path.join(d, "c"), os.path.join(d, "a")], capture_output=True, text=True)
 n = sum(1 for l in r.stdout.split("\n") if l[:2] in ("< ", "> "))
 print(f"KIND lines differing after the mangling is normalised: {n}")

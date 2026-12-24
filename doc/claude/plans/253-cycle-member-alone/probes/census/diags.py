@@ -10,7 +10,7 @@ Prints `DIAG whole N alone M; only whole X, only alone Y` and the first of each 
 import re,sys
 def diags(p, f):
     out=[];prev=None
-    for l in open(p, errors='replace'):
+    for l in open(p, encoding='utf-8', errors='replace'):
         if re.match(r'^(warning|advice|error)', l): prev=l.strip()[:70]
         m=re.search(r'--> \S*/'+re.escape(f)+r'\.loft:(\d+):(\d+)', l)
         if m and prev: out.append(f"{m.group(1)}:{m.group(2)} {prev}"); prev=None

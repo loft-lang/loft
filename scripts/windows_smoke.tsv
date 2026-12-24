@@ -116,6 +116,13 @@ doc/claude/plans/251-front-end-in-strata/probes/null_overloads.py	--help
 doc/claude/plans/251-front-end-in-strata/probes/order_twin.py	--help
 doc/claude/plans/251-front-end-in-strata/probes/set_limits.py	--help
 doc/claude/plans/251-front-end-in-strata/probes/walk_order.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/census/diags.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/census/member.sh	--help
+doc/claude/plans/253-cycle-member-alone/probes/census/unitdiff.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/cycle_member/alone.sh	--help
+doc/claude/plans/253-cycle-member-alone/probes/cycle_member/rounds.sh	--help
+doc/claude/plans/253-cycle-member-alone/probes/cycle_member/units.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/work_buffer/control.sh	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	--help
 doc/claude/presentations/par/build_par_slides.sh	--help
