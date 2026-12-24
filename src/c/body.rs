@@ -68,7 +68,11 @@ pub(crate) fn var_name(cx: &Cx, d: u32, v: u16) -> String {
         // the pass's history decides; the rank tells such variables apart (@PLN253 B7).
         Some(r) if crate::keys::renumber_vars_enabled() && name.starts_with('_') => {
             let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
-            let base = if base.len() < name.len() { base.strip_suffix('_').unwrap_or(base) } else { name };
+            let base = if base.len() < name.len() {
+                base.strip_suffix('_').unwrap_or(base)
+            } else {
+                name
+            };
             format!("v{r}_{}", clean(base))
         }
         Some(r) if r == v => format!("v{v}_{}", clean(name)),
@@ -1614,11 +1618,16 @@ impl FnWriter<'_> {
         }
         let mut out = String::new();
         // An apart record and a push group's element are no records (`apart.rs`).
-        for v in self.cx.c_order(self.d, self.shapes.len()).into_iter().filter(|v| {
-            !self.params[*v]
-                && !self.apr_holds(*v as u16)
-                && !self.undeclared.contains(&(*v as u16))
-        }) {
+        for v in self
+            .cx
+            .c_order(self.d, self.shapes.len())
+            .into_iter()
+            .filter(|v| {
+                !self.params[*v]
+                    && !self.apr_holds(*v as u16)
+                    && !self.undeclared.contains(&(*v as u16))
+            })
+        {
             let c = self.shapes[v];
             if self.store_links[v] {
                 let name = var_name(self.cx, self.d, v as u16);
@@ -1714,7 +1723,8 @@ impl FnWriter<'_> {
                 continue;
             }
             let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-            if b[i] == b'l' && (i == 0 || !ident(b[i - 1]))
+            if b[i] == b'l'
+                && (i == 0 || !ident(b[i - 1]))
                 && let Some(k) = KINDS.iter().find(|k| out[i..].starts_with(**k))
             {
                 let start = i + k.len();
@@ -1722,7 +1732,8 @@ impl FnWriter<'_> {
                 while end < b.len() && b[end].is_ascii_digit() {
                     end += 1;
                 }
-                if end > start && (end == b.len() || !b[end].is_ascii_alphabetic())
+                if end > start
+                    && (end == b.len() || !b[end].is_ascii_alphabetic())
                     && let Ok(v) = out[start..end].parse::<u16>()
                 {
                     res.push_str(k);

@@ -2086,7 +2086,8 @@ impl Cx<'_> {
             }
             // Ranked by real uses first; a release list stands in an order of its own (the
             // claim order), so a variable only a release names comes after.
-            def.code.frame_vars_by_use(&mut seen, &mut order, &crate::scopes::free_ops(self.data));
+            def.code
+                .frame_vars_by_use(&mut seen, &mut order, &crate::scopes::free_ops(self.data));
             def.code.frame_vars_by_use(&mut seen, &mut order, &[]);
             order.retain(|&u| u < count);
             let by_use = order.len();
@@ -2095,8 +2096,12 @@ impl Cx<'_> {
             order.extend((0..count).filter(|&u| !seen[u as usize]));
             // The ones the body never reads, by what C writes of them: their number, which
             // pass 1 gave, decides only between two that print alike.
-            let base = |u: u16| vars.name(u).trim_end_matches(|c: char| c.is_ascii_digit() || c == '_');
-            order[by_use..].sort_by_cached_key(|&u| (base(u).to_string(), format!("{:?}", vars.tp(u)), u));
+            let base = |u: u16| {
+                vars.name(u)
+                    .trim_end_matches(|c: char| c.is_ascii_digit() || c == '_')
+            };
+            order[by_use..]
+                .sort_by_cached_key(|&u| (base(u).to_string(), format!("{:?}", vars.tp(u)), u));
             let mut ranks = vec![None; count as usize];
             for u in order {
                 if !skip.contains(&u) {

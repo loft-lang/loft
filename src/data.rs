@@ -599,7 +599,13 @@ impl Value {
         out.is_empty()
     }
 
-    fn frame_vars_walk(&self, seen: &mut Vec<bool>, out: &mut Vec<u16>, skip_inits: bool, frees: &[u32]) {
+    fn frame_vars_walk(
+        &self,
+        seen: &mut Vec<bool>,
+        out: &mut Vec<u16>,
+        skip_inits: bool,
+        frees: &[u32],
+    ) {
         let mut note = |v: u16| {
             let i = v as usize;
             if i >= seen.len() {
