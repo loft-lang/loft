@@ -359,38 +359,7 @@ impl Walk<'_> {
                     }
                 }
             }
-            Value::Loop(body) => {
-                let (low, high, write) = (self.low, self.high, self.write);
-                let seen = std::mem::replace(&mut self.seen, self.lent.clone());
-                let outside = self.lent.clone();
-                (self.low, self.high) = (self.now, self.now);
-                self.write = false;
-                for op in &mut body.operators {
-                    self.visit(op, None);
-                }
-                // A pass begins, and the loop ends, with what any point of a pass may leave:
-                // a `break` and a `continue` are such points.
-                let any = if self.low == Held::Unknown {
-                    Held::Unknown
-                } else {
-                    self.high
-                };
-                self.write = write;
-                // A closure built in a pass is gone with it; a local may name one until it is
-                // assigned again.
-                let mut lent = self.seen.clone();
-                lent.retain(|x| outside.contains(x) || !self.borrowers.records.contains(x));
-                if write {
-                    (self.now, self.lent) = (any, lent.clone());
-                    for op in &mut body.operators {
-                        self.visit(op, None);
-                    }
-                }
-                (self.now, self.lent) = (any, lent);
-                self.seen.extend(seen);
-                self.low = self.low.min(low).min(any);
-                self.high = self.high.max(high).max(any);
-            }
+            Value::Loop(body) => self.passes(&mut body.operators),
             // Bodies that run apart from the text around them.
             Value::Iter(..) | Value::Parallel(..) => {
                 if node.any_node(&mut |n| {
@@ -403,6 +372,40 @@ impl Walk<'_> {
             Value::Insert(ops) => self.list(ops, to),
             other => other.for_each_child_mut(&mut |c| self.visit(c, None)),
         }
+    }
+
+    /// Follow a loop's `body`: once to find what a pass may leave, and again from there.
+    fn passes(&mut self, body: &mut [Value]) {
+        let (low, high, write) = (self.low, self.high, self.write);
+        let seen = std::mem::replace(&mut self.seen, self.lent.clone());
+        let outside = self.lent.clone();
+        (self.low, self.high) = (self.now, self.now);
+        self.write = false;
+        for op in body.iter_mut() {
+            self.visit(op, None);
+        }
+        // A pass begins, and the loop ends, with what any point of a pass may leave:
+        // a `break` and a `continue` are such points.
+        let any = if self.low == Held::Unknown {
+            Held::Unknown
+        } else {
+            self.high
+        };
+        self.write = write;
+        // A closure built in a pass is gone with it; a local may name one until it is
+        // assigned again.
+        let mut lent = self.seen.clone();
+        lent.retain(|x| outside.contains(x) || !self.borrowers.records.contains(x));
+        if write {
+            (self.now, self.lent) = (any, lent.clone());
+            for op in body.iter_mut() {
+                self.visit(op, None);
+            }
+        }
+        (self.now, self.lent) = (any, lent);
+        self.seen.extend(seen);
+        self.low = self.low.min(low).min(any);
+        self.high = self.high.max(high).max(any);
     }
 
     /// Follow statements whose last one is the value given to `to`.
