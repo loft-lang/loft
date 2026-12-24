@@ -351,7 +351,7 @@ predicts it with one sentence: a file of a cycle compiles as if the whole cycle 
 | **P3c** — every other body reader | — | the scope pass and the C writer audited for reads of a callee's body; each gets a header line or a byte comparison that shows it does not matter | Open |
 | **P4** — the driver | @PLN249 B10 | one job per file; an edited cycle reset as in P1, its members queued until no header line read moves; a compiler wrapper counts the front-end runs of a body-only edit (1) and of a fact-moving one (the members that read it) | Open |
 | **P5** — every cycle in loft's tree | @PLN249 `unit_alone.py` | every member of every cycle (the elaborator, each library's): placement traced, unit equals cut, front end and C compile timed under load against 2 minutes | Open |
-| **P6** — loft-in-loft | CLAUDE.md | the selfhost front end places over a parsed file and writes `@calls` the same; `lil_check` on the probe programs | Open |
+| **P6** — loft-in-loft | CLAUDE.md | loft in loft writes the same C unit as Rust for each single file: `probes/lil/units.sh` (a whole build, file by file) and `probes/lil/alone.sh` (a lone job) on the cycle probe, then on the elaborator; `lil_check` on the programs each port touches | Open: the probe's whole build is identical in its units, its `.hdr.keys` are not; the lone job is not built |
 
 ## Phase ordering
 
