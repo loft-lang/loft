@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	selfhost/src/debug_log.loft
 port	selfhost/src/ir_pass_tree.loft
 port	selfhost/src/ir_passes.loft
@@ -22,3 +22,4 @@ registered	tests/oracle	the corpus of a Rust unit test of the host's program cac
 registered	tests/scripts	the corpus of a Rust unit test of the host's program cache; the port has no such test
 registered	tests/wrap.rs	a Rust unit test of the host's program cache follows that file's chunking; the port has no such test
 registered	@PLN165	`Stores::shown` is read only by `show_loft` (the REPL and the debugger's variables panel), host tooling the port does not replace.
+registered	@FR-R-GenInline	the port owes it: the port has no generator inliner (src/gen_inline.rs is not ported), so its pass list has no such step; the answers are the same — loft-in-loft parity, @PLN91

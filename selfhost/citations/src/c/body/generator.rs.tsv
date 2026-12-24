@@ -1,2 +1,4 @@
-uncarried	2
+uncarried	0
 port	lib/loft_cgen/src/cgen_gen.loft
+registered	@FR-R-GenFrame	the port owes it: lib/loft_cgen has no frame minimising (no scratch set, no `LOFT_NO_GEN_FRAME`); the answers are the same — loft-in-loft parity, @PLN91
+registered	@FR-R-GenStep	the port owes it: lib/loft_cgen has no single-call cursor step (no step pairs, no `LOFT_NO_GEN_STEP`); the answers are the same — loft-in-loft parity, @PLN91

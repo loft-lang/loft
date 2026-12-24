@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	lib/loft_syntax/src/syntax.loft
 registered	@C130	the port lowers a store's failure arm in the elaborator's `el_ex_store` (`store_else`), the decision's site	selfhost/src/el_ex_store.loft
 registered	@F126	the port implements a store's failure arm in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft
@@ -13,3 +13,4 @@ registered	@FR-N-Reserve	the port types the checked value a full-width `integer?
 registered	loft#2570	the port types a target reached through a discharge in the elaborator's `el_ex_store` (`store_target_type`)	selfhost/src/el_ex_store.loft
 registered	loft#2571	the port flattens a nested insert into the statement in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft
 registered	@FR-N-Default	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-Write-Else/a-place-discharged-with-a-record-always-lands.loft shows it
+registered	@C213	the port owes it: a loop followed by `else` stops the port (`does not parse`) where the rule gives the store-`else` diagnostic — loft-in-loft parity, @PLN91

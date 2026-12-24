@@ -13,7 +13,6 @@ registered	@FR-F-Args	wrap_null_transparent is ported in el_ex_member.loft (null
 registered	@FR-F-Arity	Parser::call is ported in el_ex_member.loft, where a refused call answers unknown with no code	selfhost/src/el_ex_member.loft
 registered	loft#1719	Parser::call is ported in el_ex_member.loft, where a refused call answers unknown with no code	selfhost/src/el_ex_member.loft
 registered	loft#2537	Parser::call is ported in el_ex_member.loft, where a refused call answers unknown with no code	selfhost/src/el_ex_member.loft
-registered	@FR-F-Recv	the call by name and its receiver are ported in el_ex_member.loft	selfhost/src/el_ex_member.loft
 registered	@FR-F-Std	Parser::call is ported in el_ex_member.loft (written_or_own)	selfhost/src/el_ex_member.loft
 registered	@FR-I-Cursor	the refusal of next(c) is ported in el_ex_null.loft (refuse_step_by_name, cursor_step)	selfhost/src/el_ex_null.loft
 registered	@FR-Op-Name	the operator called by name is ported in el_ex_member.loft's call	selfhost/src/el_ex_member.loft

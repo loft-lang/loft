@@ -1,4 +1,4 @@
-uncarried	2
+uncarried	0
 port	lib/loft_cgen/src/cgen_append.loft
 port	lib/loft_cgen/src/cgen_bind.loft
 port	lib/loft_cgen/src/cgen_dest.loft
@@ -18,3 +18,5 @@ registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the
 registered	@PLN206	the port writes program units only, never a hosted one (cgen_clibs.loft), so it has no loop-head hand-over to the debugging interpreter
 registered	STORE_RECORDS.md	it documents the LOFT_TRACE_BIND_C row the Rust writer prints for the census gate; the port has no such switch, and a switch is not carried
 registered	@C129	it marks the LOFT_RELEASE_PASS_PROBE operator form, a measurement instrument the port writer does not have; a switch is not carried
+registered	@FR-R-GenFrame	the port owes it: its C writer has no scratch set and no `LOFT_NO_GEN_FRAME` switch, so a generator's frame holds every local and temporary; the answers are the same — loft-in-loft parity, @PLN91
+registered	@FR-R-GenStep	the port owes it: its C writer has no step pairs and no `LOFT_NO_GEN_STEP` switch, so a `for` over a cursor steps and tests in two calls; the answers are the same — loft-in-loft parity, @PLN91
