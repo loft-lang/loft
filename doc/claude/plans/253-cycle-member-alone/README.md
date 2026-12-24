@@ -164,13 +164,20 @@ What the 57 units and the 2 refusals hold, by blocker:
   needs the third parameter answered by a copy; built alone, the callers are in placed files
   and nothing asks for it.  The alone unit holds a `__wr` work twin of `parse_unfillable`
   (`c::body::transient::work_twin`) the cut does not: a variant asked for by a call that
-  differs, likely through B1.  So a unit depends on its callers.  How a per-file build
-  without a cycle places such a variant is not yet checked.
+  differs, likely through B1.  A per-file build without a cycle keeps a variant out of
+  another file's unit: a build that writes or reads headers takes a variant only of a callee
+  of the caller's own file (`variants::in_reach`, @PLN249 B16).  A two-file toy
+  (`u = a::pick(t, 1)`, a run-time join) checks it: the whole build writing headers and
+  each file alone call the shared `n_pick`.  Only a build without headers makes
+  `n_pick_cp1`.  So `argument_view@cp4`'s caller is in `el_ex_member` itself, and its
+  decision differs alone; that is re-measured once B18's walk is joined.
 - **B4 — a type's number in its name.**  A comment line names `vector<Group>#10329` in the
   cut and `#12008` alone (`el_buffers`); 14 such names program-wide, and the `main__` type
   comments differ in 20 files.
 - **B5 — what the program has once lands in its first unit.**  `el_walk` alone holds the
-  ``[c] shim`` comment of the `crt` package, which the cut puts elsewhere.
+  ``[c] shim`` comment of the `crt` package, which the cut puts elsewhere.  @PLN249's
+  3a5877f104 (branch `firewall02-pln250`, in the join) sends a library's directive comment
+  to the shared unit with its directives; re-measured after the join.
 - **B6 — fixed: a `dead_at` pair the header leaves out read as live.**  `el_ex_call` alone
   refused three calls the whole build accepts.  The `dead_at` fact names only the places that
   can hold the element, and a caller of a placed callee read a missing pair as a live element.
