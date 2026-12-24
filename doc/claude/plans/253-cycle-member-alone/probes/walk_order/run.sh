@@ -4,6 +4,7 @@
 # the placed `qu` brings no mentions, so `pin` is walked before `pu`, its row is final when
 # `pu` is read, and `pu` takes a `&text` return buffer its cut does not.
 # Usage: run.sh <loft binary>.  Prints both walks and `n_pu`'s prototype in each build.
+case "${1:-}" in -h|--help) grep "^#" "$0" | tail -n +2; exit 0;; esac
 set -e
 B=${1:?a loft binary}; here=$(cd "$(dirname "$0")" && pwd); w=$(mktemp -d)
 cp -r "$here/lib" "$here/whole.loft" "$w/"; cd "$w"; mkdir hdr held
