@@ -213,8 +213,8 @@ waits on them, and none touches their trees):
    Cancel the runs a push made obsolete (`gh run cancel`).  **Push with `scripts/pr_push.py
    <N>`**: it refuses while any check is still running, without a fast-forward, or off current
    main, and runs `scripts/after.py fix --pr` over everything since the PR's head first.
-   That is the dev loop's checks plus what only the PR's run otherwise makes (the patch
-   receipts' merge, the allocation pins, the platform census).  A miss there costs a whole
+   That is the dev loop's checks plus what only the PR's run otherwise makes (the
+   allocation pins, the platform census).  A miss there costs a whole
    run, where `find_problems.sh --changed`, the debugging loop, runs only tests.
    **Before it pushes, it reruns the last run's failures — and only those**: one per failure
    SIGNATURE (the first line of the panic or the refusal), read from each failed job's log
