@@ -309,7 +309,7 @@ fn named_in(n: &Value) -> Vec<u16> {
 }
 
 /// The local the node itself names, its children apart.
-fn mentioned(n: &Value) -> Option<u16> {
+pub(super) fn mentioned(n: &Value) -> Option<u16> {
     match n {
         Value::Var(v)
         | Value::Set(v, _)
@@ -341,6 +341,11 @@ fn mentioned_mut(n: &mut Value) -> Option<&mut u16> {
         Value::Span(..) => None,
         _ => None,
     }
+}
+
+/// Every mention of `from` names `to`.
+pub(super) fn rename_all(n: &mut Value, from: u16, to: u16) {
+    rename(n, from, &mut std::iter::repeat(to));
 }
 
 /// Give each mention of `from` the next of `names`, in the order of [`Found::walk`].

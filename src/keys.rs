@@ -1879,12 +1879,23 @@ pub fn rebind_frees_buffers() -> bool {
 }
 
 /// `@FR-O-Owner`, `@FR-H-DropOnce`, **DEFAULT ON**, both backends: a vector of droppables bound to
-/// a branch of fresh values is bound in the arms, each naming the producer it filled.
-/// `LOFT_NO_BINDS_IN_ARMS=1` binds the branch as one value, and the hooks run once per producer
-/// or never (loft#2982).
+/// a branch of fresh values is bound in the arms, each naming the producer it filled, and what a
+/// call through a function value answers has an owner of its own.  `LOFT_NO_BINDS_IN_ARMS=1` binds
+/// the branch as one value, and the hooks run once per producer or never (loft#2982); a function
+/// value's droppables run none, and an operand's store stays to the end (loft#2984).
 pub fn binds_in_arms() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_BINDS_IN_ARMS"))
+}
+
+/// `@FR-O-Owner`, `@FR-L-CapOwn`, **DEFAULT ON**, both backends: what a droppable vector is bound to
+/// ahead of the closure that captures it is a local of its own, moved in where the closure is built,
+/// so one producer stands behind the store the closure takes (loft#2983).
+/// `LOFT_NO_CAPTURE_BINDS=1` binds the captured local itself: a displaced value's hooks never run,
+/// and a branch's run once per arm.
+pub fn capture_binds() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_BINDS"))
 }
 
 /// `@FR-H-Drop`'s scope-end clause for a vector a CALL delivered, **DEFAULT ON**, both backends:

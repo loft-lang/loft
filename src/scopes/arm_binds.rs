@@ -11,6 +11,11 @@
 //! Bound as one value, `q` answers for all of them at once, and a release that asks `q` ran the
 //! hooks once per producer, or never where the producers outlive `q`.  Bound in the arm, each
 //! bind names the one it filled, and every release already asks the producers.
+//!
+//! A call through a function value is handed no buffer, so its bind gets a producer here
+//! (loft#2984): `q = a(1)` is written `q = { __ref_p2_N = a(1); __ref_p2_N }`, the shape the parser
+//! gives such a bind of a local that borrows elsewhere.  Bound bare, `q` owned the store and its
+//! elements' hooks were run by nobody.
 
 use super::backings::{call_buffer_of, literal_backing_of};
 use crate::data::{Block, Data, Deps, Type, Value};
@@ -43,8 +48,14 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
             data,
             asked,
             named: HashSet::default(),
+            minted: Vec::new(),
         };
         arms.walk(&mut code);
+        if let Value::Block(bl) = code.unspan_mut() {
+            for &w in arms.minted.iter().rev() {
+                bl.operators.insert(0, Value::Set(w, Box::new(Value::Null)));
+            }
+        }
         let vars = arms.vars;
         data.definitions[d as usize].variables = vars;
         data.definitions[d as usize].code = code;
@@ -58,34 +69,33 @@ struct Arms<'a> {
     asked: Vec<bool>,
     /// The locals an earlier statement names: a bind of any other declares it.
     named: HashSet<u16>,
+    /// The producers made for calls through a function value, declared at the body's head.
+    minted: Vec<u16>,
 }
 
 impl Arms<'_> {
     fn walk(&mut self, n: &mut Value) {
         let n = n.unspan_mut();
         if let Value::Set(q, value) = n
-            && self.asked[*q as usize]
+            && self.asks(*q)
             && let Some((branch, producers)) = self.in_arms(*q, value)
         {
             let q = *q;
             let declares = !self.named.contains(&q);
-            // The type names the producers, not the holder a `??` had.
-            let mut deps = self.vars.tp(q).depend();
-            let kept =
-                |d: &u16| !self.vars.is_compiler_generated(*d) || is_producer(&self.vars, *d);
-            deps.retain(kept);
-            for b in producers {
-                if !deps.contains(&b) {
-                    deps.push(b);
-                }
-            }
-            let tp = self.vars.tp(q).with_deps(&Deps::frame(deps));
-            self.vars.set_type(q, tp);
+            self.views(q, producers);
             let mut ops = vec![branch];
             if declares {
                 ops.insert(0, Value::Set(q, Box::new(Value::Null)));
             }
             *n = Value::Insert(ops);
+        }
+        if let Value::Set(q, value) = n
+            && self.asks(*q)
+            && value.value_call().is_some()
+        {
+            let w = owned_value_call(&mut self.vars, *q, value);
+            self.minted.push(w);
+            self.views(*q, vec![w]);
         }
         if let Value::Var(v) | Value::Set(v, _) = n {
             self.named.insert(*v);
@@ -93,21 +103,47 @@ impl Arms<'_> {
         n.for_each_child_mut(&mut |c| self.walk(c));
     }
 
+    /// A producer minted here is past the end of `asked`, and is never asked itself.
+    fn asks(&self, q: u16) -> bool {
+        self.asked.get(q as usize).is_some_and(|a| *a)
+    }
+
+    /// `q`'s type names the producers its binds fill, not the holder a `??` had.
+    fn views(&mut self, q: u16, producers: Vec<u16>) {
+        let mut deps = self.vars.tp(q).depend();
+        let kept = |d: &u16| !self.vars.is_compiler_generated(*d) || is_producer(&self.vars, *d);
+        deps.retain(kept);
+        for b in producers {
+            if !deps.contains(&b) {
+                deps.push(b);
+            }
+        }
+        let tp = self.vars.tp(q).with_deps(&Deps::frame(deps));
+        self.vars.set_type(q, tp);
+    }
+
     /// `value` with each arm binding `q` itself, and the producers the arms fill; `None` where
-    /// it is no branch, no arm is a call, or an arm hands on what is not fresh.
-    fn in_arms(&self, q: u16, value: &Value) -> Option<(Value, Vec<u16>)> {
+    /// it is no branch, one literal's backing is all it fills, or an arm hands on what is not
+    /// fresh.  Two literals fill a backing each, and both hand their elements on where `q` moves.
+    fn in_arms(&mut self, q: u16, value: &Value) -> Option<(Value, Vec<u16>)> {
         if !super::witness::is_value_branch(value) {
             return None;
         }
         let mut out = value.clone();
         let mut sink = Sink {
             q,
-            vars: &self.vars,
+            vars: &mut self.vars,
             data: self.data,
             producers: Vec::new(),
+            minted: Vec::new(),
             calls: false,
         };
-        (sink.arm(&mut out) && sink.calls).then_some((out, sink.producers))
+        if !sink.arm(&mut out) || !sink.calls && sink.producers.len() < 2 {
+            return None;
+        }
+        let (producers, minted) = (sink.producers, sink.minted);
+        self.minted.extend(minted);
+        Some((out, producers))
     }
 }
 
@@ -119,9 +155,10 @@ fn is_producer(vars: &Function, b: u16) -> bool {
 
 struct Sink<'a> {
     q: u16,
-    vars: &'a Function,
+    vars: &'a mut Function,
     data: &'a Data,
     producers: Vec<u16>,
+    minted: Vec<u16>,
     calls: bool,
 }
 
@@ -129,6 +166,7 @@ impl Sink<'_> {
     /// Write `n`, the value of an arm, as the statement that binds it.
     fn arm(&mut self, n: &mut Value) -> bool {
         let n = n.unspan_mut();
+        let value_call = n.value_call().is_some();
         match n {
             // What a `??` already bound, or `q` itself: the arm keeps it.
             Value::Var(v) if *v == self.q => *n = Value::Insert(Vec::new()),
@@ -139,6 +177,14 @@ impl Sink<'_> {
                 };
                 self.calls = true;
                 self.binds(b);
+                let call = std::mem::replace(n, Value::Null);
+                *n = Value::Set(self.q, Box::new(call));
+            }
+            _ if value_call => {
+                let w = owned_value_call(self.vars, self.q, n);
+                self.calls = true;
+                self.minted.push(w);
+                self.binds(w);
                 let call = std::mem::replace(n, Value::Null);
                 *n = Value::Set(self.q, Box::new(call));
             }
@@ -214,6 +260,22 @@ impl Sink<'_> {
             self.producers.push(producer);
         }
     }
+}
+
+/// Give the vector a function value answers a producer of its own, the bind's value after it;
+/// answers that producer.
+fn owned_value_call(vars: &mut Function, q: u16, value: &mut Value) -> u16 {
+    let tp = vars.tp(q).base().without_deps();
+    let w = vars.value_call_buffer(&tp);
+    let call = std::mem::replace(value, Value::Null);
+    *value = Value::Block(Box::new(Block {
+        name: "owned_fresh_bind",
+        operators: vec![Value::Set(w, Box::new(call)), Value::Var(w)],
+        result: tp.with_deps(&Deps::frame1(w)),
+        scope: 0,
+        var_size: 0,
+    }));
+    w
 }
 
 /// An arm that binds runs in a scope of its own: what the bind displaces is released there, on

@@ -24,6 +24,7 @@ use el_types;
 use el_convert;
 use el_ex_null;
 use own;
+use scope_fn;
 
 // The hoists one full expression collects: each `Set(holder, value)` in evaluation order.
 // `called`: a call that is not an operator ran earlier in this expression, so a fresh value found
@@ -294,6 +295,14 @@ fn rv_fresh_type(e: el::El, vars: el_vars::Vars, v: ir::Node) -> ir::TypeT? {
     if branch != null {
       return branch;
     }
+  }
+  // A call through a function value answers a store of its own (loft#2984).
+  fv = scope_fn::value_call(v);
+  if fv >= 0 && env_variable("LOFT_NO_BINDS_IN_ARMS") == null {
+    return match el_types::base(el_vars::tp(vars, fv)) {
+      TyFunction { result: fr, consts: fc } => if (fc & (1 << 32)) == 0 && el_types::type_owns(e, fr, []) { el_types::without_deps(fr) } else { null },
+      _ => null
+    };
   }
   match el_ir::unspan(v) {
     NdBlock { block } => {

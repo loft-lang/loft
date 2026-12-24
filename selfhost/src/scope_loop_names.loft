@@ -349,7 +349,7 @@ fn call_on(n: ir::Node, op: integer, i: integer) -> integer {
 }
 
 // The local the node itself names, its children apart; -1 for none.
-fn mentioned(n: ir::Node) -> integer {
+pub fn mentioned(n: ir::Node) -> integer {
   match n {
     NdVar { n: v } => v,
     NdSet { var: v } => v,
@@ -361,6 +361,16 @@ fn mentioned(n: ir::Node) -> integer {
     NdIter { var: v } => v,
     _ => -1
   }
+}
+
+// `n` with every mention of `from` naming `to`.
+pub fn rename_all(n: ir::Node, from: integer, to: integer) -> ir::Node {
+  mine = if mentioned(n) == from { with_name(n, to) } else { n };
+  kids = scope_fn::children(mine);
+  if len(kids) == 0 {
+    return mine;
+  }
+  ir_pass_tree::with_children(mine, [for c in kids { rename_all(c, from, to) }])
 }
 
 // Each mention of `r.from` under the next of `r.names`, in the order of `find`.

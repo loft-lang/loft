@@ -47,7 +47,7 @@ pub(super) fn vector_call_buffers(code: &Value, function: &Function) -> HashMap<
     let mut out: HashMap<u16, Vec<u16>> = HashMap::default();
     code.walk(&mut |n| {
         if let Value::Set(v, rhs) = n.unspan()
-            && let Some(b) = call_buffer_of(rhs, function)
+            && let Some(b) = producer_of(rhs, function)
         {
             let list = out.entry(*v).or_default();
             if !list.contains(&b) {
@@ -112,6 +112,7 @@ pub(super) fn producer_owned_vectors(
             Value::Set(x, rhs) if *x == v => match rhs.unspan() {
                 Value::Null => {}
                 _ if literal_backing_of(rhs, function, data).is_some() => {}
+                _ if value_call_owner(rhs).is_some_and(|b| bufs.contains(&b)) => {}
                 _ => match call_buffer_of(rhs, function) {
                     Some(b) if bufs.contains(&b) => own_calls += 1,
                     _ => ok = false,
@@ -162,6 +163,28 @@ pub(super) fn call_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
             Some(*b)
         }
         _ => None,
+    })
+}
+
+/// The owner of a call through a function value (`{ __ref_p2_N = f(…); __ref_p2_N }`): such a call
+/// is handed no buffer, so the store it answers is given to one (`@FR-O-Owner`).
+pub(super) fn value_call_owner(rhs: &Value) -> Option<u16> {
+    if let Value::Block(bl) = rhs.unspan()
+        && bl.name == "owned_fresh_bind"
+        && let [first, last] = &bl.operators[..]
+        && let (Value::Set(w, _), Value::Var(tail)) = (first.unspan(), last.unspan())
+        && w == tail
+    {
+        return Some(*w);
+    }
+    None
+}
+
+/// The producer a bind's right-hand side fills: the buffer it hands its callee, or the owner of
+/// what a function value answered.
+pub(super) fn producer_of(rhs: &Value, function: &Function) -> Option<u16> {
+    call_buffer_of(rhs, function).or_else(|| {
+        value_call_owner(rhs).filter(|&w| matches!(function.tp(w).base(), Type::Vector(_, _)))
     })
 }
 
@@ -273,7 +296,7 @@ pub(super) fn bind_backing_of(value: &Value, function: &Function, data: &Data) -
         return Some(*b);
     }
     if crate::keys::call_bind_backing() {
-        return call_buffer_of(value, function);
+        return producer_of(value, function);
     }
     None
 }

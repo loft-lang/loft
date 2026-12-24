@@ -1134,7 +1134,8 @@ impl Scopes<'_> {
                 Value::Insert(ops.iter().map(|v| self.scan(v, function, data)).collect())
             }
             Value::Drop(inner) => {
-                let scanned = self.scan(inner, function, data);
+                let opened = super::args::opened_value_call(inner);
+                let scanned = self.scan(opened.as_ref().unwrap_or(inner), function, data);
                 // loft#2677 — the scanned value may carry its source position: a `Span` around
                 // the `Insert` a lifted argument made (`visit(t, []);`, the vector literal hoisted)
                 // hid the shape below, so the discarded call's owned result was never lifted

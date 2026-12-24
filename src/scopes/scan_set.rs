@@ -2525,6 +2525,17 @@ impl Scopes<'_> {
                 None => v_set(flag, Value::Boolean(false)),
             });
         }
+        // The buffer a call fills is assigned by it, with no `Set` of its own: what a copy moved out
+        // of it on an earlier pass of a loop is no longer what it holds (loft#2983).
+        if let Some(b) = super::backings::call_buffer_of(value, function)
+            && b != v
+            && let Some(&flag) = self.handed_off.get(&b)
+        {
+            witness_update = Some(match witness_update {
+                Some(prev) => Value::Insert(vec![prev, v_set(flag, Value::Boolean(false))]),
+                None => v_set(flag, Value::Boolean(false)),
+            });
+        }
         // loft#1336 / @FR-O-Witness — keep the OWNER WITNESS naming exactly the store the
         // local minted and still holds.  Three shapes, read off the value being assigned:
         //

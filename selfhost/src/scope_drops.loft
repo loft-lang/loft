@@ -36,7 +36,10 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       if cnr == opt_names::NONE {
         return null;
       }
-      subject = if scope_fn::has(s.self_dropping_buffers, v) { v } else { delivered_binding(f, v) };
+      // The holder a function value's answer is lifted into, for an element read out of it: no
+      // buffer names that store, so the holder is its owner (loft#2984).
+      lifted = env_variable("LOFT_NO_BINDS_IN_ARMS") == null && scope_fn::fn_label(f, v).starts_with("__lift_") && scope_fn::proxy_says_owned(f, v);
+      subject = if lifted || scope_fn::has(s.self_dropping_buffers, v) { v } else { delivered_binding(f, v) };
       if subject < 0 {
         return null;
       }
@@ -554,7 +557,7 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
     return no_pre_post();
   }
   rhs = match scope_fn::unspan(stmt) { NdSet { inner } => inner, _ => ir::NdNull };
-  incoming = scope_backings::call_buffer_of(rhs, f);
+  incoming = scope_backings::producer_of(rhs, f);
   tp = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, v)));
   s.lift_counter += 1;
   tmp = scope_fn::add_temp_var(f, "__vdisp_{s.lift_counter}", tp);
@@ -652,7 +655,7 @@ pub fn collection_backings_at_end(s: scope_scan::Scopes, f: ir::Function, v: int
 }
 
 fn producer_owned_rebind(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs: ir::Node, bufs: vector<integer>, f: ir::Function) -> PrePost {
-  cb0 = scope_backings::call_buffer_of(rhs, f);
+  cb0 = scope_backings::producer_of(rhs, f);
   if cb0 < 0 {
     return no_pre_post();
   }
@@ -694,7 +697,8 @@ fn producer_owned_walk(s: scope_scan::Scopes, n: ir::Node, f: ir::Function, v: i
   match u {
     NdSet { var, inner } => if var == v {
       ui = scope_fn::unspan(inner);
-      if !(ui is NdNull) && scope_backings::literal_backing_of(inner, f, s.ops.get_field) < 0 {
+      held = scope_backings::value_call_owner(inner);
+      if !(ui is NdNull) && scope_backings::literal_backing_of(inner, f, s.ops.get_field) < 0 && !(held >= 0 && scope_fn::has(bufs, held)) {
         cb = scope_backings::call_buffer_of(inner, f);
         if cb >= 0 && scope_fn::has(bufs, cb) {
           counts[0] += 1;

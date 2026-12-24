@@ -201,6 +201,22 @@ fn find_var_by_name(f: ir::Function, nm: text) -> integer {
   -1
 }
 
+// `cleared` hold nothing from here on: a variable handed on, and emptied since, has no value left
+// for a second hook (`@FR-H-DropOnce`).
+fn hand_offs_emptied(r: Run, cleared: vector<integer>, st: State) {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  for fl in st.flags {
+    nm = f.variables[fl.v]!.name;
+    if !fl.val || !nm.starts_with("__hoff_") {
+      continue;
+    }
+    v = find_var_by_name(f, nm[7..]);
+    if v >= 0 && len(iset_inter(stores_of(state_pts(st, v)), cleared)) > 0 {
+      st.emptied = iset_add(st.emptied, fl.v);
+    }
+  }
+}
+
 // A drop hook run on a value the code generator copied, or on one its hand-off flag
 // (`__hoff_<v>`) says moved, is a second drop of one value (`@FR-H-Lease`, `@FR-H-DropOnce`):
 // the drop lease the records carry per store (`@PLN228` P9).  The path's hooks are recorded for
@@ -263,7 +279,7 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   f = r.b.data.definitions[r.d_nr]!.variables;
   if v >= 0 && v < len(f.variables) {
     fl = find_var_by_name(f, "__hoff_{f.variables[v]!.name}");
-    if fl >= 0 && (flag_get(st.flags, fl) ?? false) {
+    if fl >= 0 && (flag_get(st.flags, fl) ?? false) && !iset_has(st.emptied, fl) {
       add_finding(r, "copied-lease", UMAX, "`{var_name(r, v)}`'s value was handed on, and {r.b.data.definitions[d]!.name} runs its drop hook again: one value, two drops");
     }
   }
@@ -568,16 +584,20 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
   store_records_unbuilt::record_emptied(r, d, args, st);
   store_records_unbuilt::buffer_held(r, d, args, st);
 
-  if nm == "OpAppendVector" && len(args) > 1 {
+  // An append moves its source's elements and their lease; so does the adoption of a returned answer
+  // into the caller's buffer (loft#2984).
+  if (nm == "OpAppendVector" || nm == "OpAdoptVector") && len(args) > 1 {
     for sk in stores_of(copy_source_pts(st, args[1]!)) {
       st.dropped = iset_add(st.dropped, sk);
       st.owed = iset_rem(st.owed, sk);
     }
   }
   if nm == "OpClearVector" && len(args) > 0 {
-    for sk in stores_of(copy_source_pts(st, args[0]!)) {
+    cleared = stores_of(copy_source_pts(st, args[0]!));
+    for sk in cleared {
       st.owed = iset_rem(st.owed, sk);
     }
+    hand_offs_emptied(r, cleared, st);
   }
   if d == r.ops.copy_record && len(args) > 0 {
     from_ks = stores_of(copy_source_pts(st, args[0]!));
@@ -1429,6 +1449,7 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
                 s.slot_src = joined.slot_src;
                 s.field_captures = joined.field_captures;
                 s.flags = joined.flags;
+                s.emptied = joined.emptied;
                 s.points = joined.points;
                 s.nonnull = joined.nonnull;
                 s.mints = joined.mints;

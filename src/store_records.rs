@@ -160,6 +160,9 @@ struct State {
     /// Boolean locals whose value this path knows: an ownership flag (`__rbo_<buf>`, a
     /// `__lbo_` displacement flag) written a constant, and read by the guard of a free.
     flags: BTreeMap<u16, bool>,
+    /// The hand-off flags (`__hoff_<v>`) whose `v` was emptied since the flag was last written,
+    /// on every path here: a hook run on `v` again walks nothing (loft#2983).
+    emptied: BTreeSet<u16>,
     /// Per holder: the stores a reference written into its fields names but does not own
     /// (`@FR-H-RefHome`).  The holder handed to a call reads them.
     points: BTreeMap<u16, Pts>,
@@ -885,6 +888,7 @@ fn join_state(a: &State, b: &State) -> State {
         field_captures,
         stale_records: a.stale_records.union(&b.stale_records).copied().collect(),
         flags,
+        emptied: a.emptied.intersection(&b.emptied).copied().collect(),
         points,
         nonnull: a.nonnull.intersection(&b.nonnull).copied().collect(),
         copies: join_copies(a, b),

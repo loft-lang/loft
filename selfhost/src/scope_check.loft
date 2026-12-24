@@ -72,6 +72,7 @@ use scope_delivery;
 use scope_capture_copy;
 use scope_loop_names;
 use scope_arm_binds;
+use scope_capture_binds;
 use scope_held_answer;
 use store_records;
 use call_groups;
@@ -100,6 +101,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // `@FR-B-Scope` — one fn local per loop that binds its name, and one droppable per block,
   // before anything reads closures or places a release.
   scope_loop_names::one_local_per_scope(b, from);
+  // `@FR-L-CapOwn` — a droppable vector a closure captures, with one producer behind it.
+  scope_capture_binds::bind_apart(b, from);
   // `@FR-O-Owner` — a droppable vector's branch, bound where each arm makes its value.
   scope_arm_binds::bind_in_arms(b, from);
   // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.

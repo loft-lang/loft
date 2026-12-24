@@ -9,7 +9,10 @@
 // Each arm fills a producer of its own, the buffer it hands its call or its literal's backing.
 // Bound as one value `q` answered for all of them, and a release that asks `q` ran the hooks once
 // per producer, or never where the producers outlive `q`.  Bound in the arm, each bind names the
-// one it filled.  Part of the scope and lifetime tracker (`@I60`).
+// one it filled.
+//
+// A call through a function value is handed no buffer, so its bind gets a producer here
+// (loft#2984): `q = a(1)` is written `q = { __ref_p2_N = a(1); __ref_p2_N }`.  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use ir_pass_tree;
@@ -24,6 +27,8 @@ struct Arms {
   // The locals an earlier statement names: a bind of any other declares it.
   named: vector<boolean>,
   get_field: integer,
+  // The producers made for calls through a function value, declared at the body's head.
+  minted: vector<integer>,
 }
 
 // One branch being written out: what it binds, the producers its arms fill, whether an arm is a
@@ -31,6 +36,7 @@ struct Arms {
 struct Sink {
   q: integer,
   producers: vector<integer>,
+  minted: vector<integer>,
   calls: boolean,
   declined: boolean,
   get_field: integer,
@@ -51,10 +57,58 @@ pub fn bind_in_arms(b: ir::Bundle, from: integer) {
       if len([for a in asked if a { 1 }]) == 0 {
         continue;
       }
-      arms = Arms { asked: asked, named: [for _ in d.variables.variables { false }], get_field: get_field };
-      d.code = [walk(d.code[0]!, d.variables, arms)];
+      arms = Arms { asked: asked, named: [for _ in d.variables.variables { false }], get_field: get_field, minted: [] };
+      d.code = [declared(walk(d.code[0]!, d.variables, arms), arms.minted)];
     }
   }
+}
+
+// `body` with each of `owners` declared null at its head.
+pub fn declared(body: ir::Node, owners: vector<integer>) -> ir::Node {
+  if len(owners) == 0 {
+    return body;
+  }
+  match body {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: declared(inner, owners) },
+    NdBlock { block } => {
+      bl = block[0];
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: [for w in owners { ir::NdSet { var: w, inner: ir::NdNull } }] + bl.operators, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    _ => body
+  }
+}
+
+// `q`'s type names the producers its binds fill, not the holder a `??` had.
+fn views(f: ir::Function, q: integer, producers: vector<integer>) {
+  deps = [for d in scope_fn::deps(f, q) if !scope_fn::is_compiler_generated(f, d) || is_producer(f, d) { d }];
+  for p in producers {
+    if !scope_fn::has(deps, p) {
+      deps += [p];
+    }
+  }
+  f.variables[q].type_def = [scope_move_elide::with_deps(scope_fn::tp(f, q), deps)];
+}
+
+// The vector a function value answers, `call`, held in a producer of its own.
+struct Owned { w: integer, value: ir::Node }
+
+fn owned_value_call(f: ir::Function, q: integer, call: ir::Node) -> Owned {
+  tp = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, q)));
+  k = 1;
+  for _ in 0..len(f.names) + 1 {
+    if len([for n in f.names if n.made && n.name == "__ref_p2_{k}" { 1 }]) == 0 {
+      break;
+    }
+    k += 1;
+  }
+  w = scope_fn::add_temp_var(f, "__ref_p2_{k}", tp);
+  f.inline_refs += [w];
+  Owned { w: w, value: ir::NdBlock { block: [ir::Block { name: "owned_fresh_bind", operators: [ir::NdSet { var: w, inner: call }, ir::NdVar { n: w }], result: [scope_move_elide::with_deps(tp, [w])], scope: 0, var_size: 0 }] } }
+}
+
+// A producer minted here is past the end of `asked`, and is never asked itself.
+fn asks(arms: Arms, q: integer) -> boolean {
+  q < len(arms.asked) && arms.asked[q]!
 }
 
 fn is_asked(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
@@ -66,26 +120,26 @@ fn walk(n: ir::Node, f: ir::Function, arms: Arms) -> ir::Node {
   mine = scope_fn::unspan(n);
   changed = false;
   match mine {
-    NdSet { var: q, inner } => if arms.asked[q]! && is_value_branch(inner) {
-      sink = Sink { q: q, producers: [], calls: false, declined: false, get_field: arms.get_field };
+    NdSet { var: q, inner } => if asks(arms, q) && is_value_branch(inner) {
+      sink = Sink { q: q, producers: [], minted: [], calls: false, declined: false, get_field: arms.get_field };
       branch = arm(inner, f, sink);
-      if !sink.declined && sink.calls {
+      if !sink.declined && (sink.calls || len(sink.producers) > 1) {
         mine = ir::NdInsert { items: if arms.named[q]! { [branch] } else { [ir::NdSet { var: q, inner: ir::NdNull }, branch] } };
         changed = true;
-        // The type names the producers, not the holder a `??` had.
-        deps = [for d in scope_fn::deps(f, q) if !scope_fn::is_compiler_generated(f, d) || is_producer(f, d) { d }];
-        for p in sink.producers {
-          if !scope_fn::has(deps, p) {
-            deps += [p];
-          }
-        }
-        f.variables[q].type_def = [scope_move_elide::with_deps(scope_fn::tp(f, q), deps)];
+        arms.minted += sink.minted;
+        views(f, q, sink.producers);
       }
+    } else if asks(arms, q) && scope_fn::value_call(inner) >= 0 {
+      own = owned_value_call(f, q, inner);
+      mine = ir::NdSet { var: q, inner: own.value };
+      changed = true;
+      arms.minted += [own.w];
+      views(f, q, [own.w]);
     },
     _ => {}
   }
   names_it = binds_or_reads(mine);
-  if names_it >= 0 {
+  if names_it >= 0 && names_it < len(arms.named) {
     arms.named[names_it] = true;
   }
   kids = scope_fn::children(mine);
@@ -104,7 +158,7 @@ fn binds_or_reads(n: ir::Node) -> integer {
   }
 }
 
-fn is_value_branch(n: ir::Node) -> boolean {
+pub fn is_value_branch(n: ir::Node) -> boolean {
   match scope_fn::unspan(n) {
     NdIf => true,
     NdBlock { block } => len(block[0].operators) > 0 && is_value_branch(block[0].operators[-1]!),
@@ -121,6 +175,13 @@ fn is_producer(f: ir::Function, b: integer) -> boolean {
 // `n`, the value of an arm, as the statement that binds it.
 fn arm(n: ir::Node, f: ir::Function, s: Sink) -> ir::Node {
   u = scope_fn::unspan(n);
+  if scope_fn::value_call(u) >= 0 {
+    own = owned_value_call(f, s.q, u);
+    s.calls = true;
+    s.minted += [own.w];
+    fills(s, own.w);
+    return ir::NdSet { var: s.q, inner: own.value };
+  }
   match u {
     // What a `??` already bound, or `q` itself: the arm keeps it.
     NdVar { n: v } => if v == s.q { return ir::NdInsert { items: [] }; },

@@ -569,6 +569,28 @@ impl Run<'_> {
         spared
     }
 
+    /// `cleared` hold nothing from here on: a variable handed on, and emptied since, has no value
+    /// left for a second hook (`@FR-H-DropOnce`).
+    fn hand_offs_emptied(&self, cleared: &[SKey], st: &mut State) {
+        let function = &self.data.def(self.d_nr).variables;
+        let emptied: Vec<u16> = st
+            .flags
+            .iter()
+            .filter(|(_, on)| **on)
+            .filter_map(|(&flag, _)| {
+                let v = function.var(crate::variables::VarName::made(
+                    function.name(flag).strip_prefix("__hoff_")?,
+                ));
+                let named = v != u16::MAX
+                    && Self::stores_of(&Self::pts(st, v))
+                        .iter()
+                        .any(|k| cleared.contains(k));
+                named.then_some(flag)
+            })
+            .collect();
+        st.emptied.extend(emptied);
+    }
+
     /// `@FR-H-Lease`, `@FR-H-DropOnce`: a drop hook run on a variable whose value this path has
     /// handed on (its hand-off flag `__hoff_<v>` written true: the value moved into another
     /// structure, which drops it) runs the hook a second time for one value (a `return`
@@ -679,7 +701,7 @@ impl Run<'_> {
             "__hoff_{}",
             function.name(v)
         )));
-        if flag == u16::MAX || st.flags.get(&flag) != Some(&true) {
+        if flag == u16::MAX || st.flags.get(&flag) != Some(&true) || st.emptied.contains(&flag) {
             return;
         }
         let name = self.var_name(v);
@@ -834,8 +856,9 @@ impl Run<'_> {
         self.buffer_held(d, args, &mut st);
         // An append moves the source's elements, and their lease with them, into the
         // destination (a tuple member's move, `OpAppendVector(_tupcopy_N, t.0)`): the source's
-        // wrapper is freed bare after it.
-        if self.data.def(d).name() == "OpAppendVector"
+        // wrapper is freed bare after it.  An adoption is the same move, of a returned answer into
+        // the caller's buffer (`OpAdoptVector(__retbuf, __fwd)`, loft#2984).
+        if matches!(self.data.def(d).name(), "OpAppendVector" | "OpAdoptVector")
             && let Some(src) = args.get(1)
         {
             for k in Self::stores_of(&Self::copy_source_pts(&st, src)) {
@@ -849,10 +872,12 @@ impl Run<'_> {
         if self.data.def(d).name() == "OpClearVector"
             && let Some(x) = args.first()
         {
-            for k in Self::stores_of(&Self::copy_source_pts(&st, x)) {
-                st.hooked_this_pass.retain(|(h, _)| *h != k);
-                st.owed.remove(&k);
+            let cleared = Self::stores_of(&Self::copy_source_pts(&st, x));
+            for k in &cleared {
+                st.hooked_this_pass.retain(|(h, _)| h != k);
+                st.owed.remove(k);
             }
+            self.hand_offs_emptied(&cleared, &mut st);
         }
         if d == ops.copy_record
             && let Some(src) = args.first()

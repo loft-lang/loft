@@ -88,6 +88,7 @@ pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
 };
 mod capture_adoption;
+mod capture_binds;
 mod capture_copy;
 mod capture_home;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
@@ -924,6 +925,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // anything reads closures or places a release.
     crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
     loop_names::one_local_per_scope(data, &fresh);
+    // `@FR-L-CapOwn` — a droppable vector a closure captures, with one producer behind it.
+    capture_binds::bind_apart(data, &fresh);
     // `@FR-O-Owner` — a droppable vector's branch, bound where each arm makes its value.
     arm_binds::bind_in_arms(data, &fresh);
     // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.

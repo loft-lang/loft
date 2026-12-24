@@ -2308,6 +2308,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         null
       };
       val_u = binds::unspan_node(val);
+      st.emptied = iset_rem(st.emptied, x);
       match val_u {
         NdBoolean { b: bv } => {
           st.flags = flag_put(st.flags, x, bv);

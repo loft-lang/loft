@@ -349,6 +349,15 @@ impl Parser {
         {
             return Some(tp);
         }
+        // A call through a function value answers a store of its own (loft#2984).
+        if crate::keys::binds_in_arms()
+            && let Some(f) = v.value_call()
+            && let Type::Function(_, ret, _, consts) = self.vars.tp(f).base()
+            && !consts.ret_ref()
+            && self.data.type_owns_droppable_anywhere(ret)
+        {
+            return Some(ret.without_deps());
+        }
         let Value::Call(d, _) = v.unspan() else {
             return None;
         };

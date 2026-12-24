@@ -796,6 +796,9 @@ pub struct State {
   // loft#2889 — record locals a callee that writes their fn field again may have released.
   pub stale_records: vector<integer>,
   pub flags: vector<FlagEntry>,
+  // The hand-off flags (`__hoff_<v>`) whose `v` was emptied since the flag was last written, on
+  // every path here: a hook run on `v` again walks nothing (loft#2983).
+  pub emptied: vector<integer>,
   // Per holder, the stores a reference written into its fields names but does not own
   // (`@FR-H-RefHome`).
   pub points: vector<VarPts>,

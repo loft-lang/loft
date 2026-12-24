@@ -6,7 +6,7 @@
 //! value it displaces — a vector rebuilt or rebound, a promoted return buffer refilled, a record
 //! rebuilt in place.
 
-use super::backings::{call_buffer_of, literal_backing_of, outer_collection_backing};
+use super::backings::{literal_backing_of, outer_collection_backing, producer_of};
 use super::capture_adoption::owning_record_locals;
 use super::{Scopes, call};
 use crate::data::{Data, Type, Value, v_if, v_set};
@@ -241,7 +241,7 @@ impl Scopes<'_> {
         if buffers.is_empty() {
             return None;
         }
-        let incoming = call_buffer_of(rhs, function);
+        let incoming = producer_of(rhs, function);
         let tp = function.tp(v).base().without_deps();
         self.lift_counter += 1;
         let tmp = function.add_temp_var(&format!("__vdisp_{}", self.lift_counter), &tp);
@@ -325,7 +325,7 @@ impl Scopes<'_> {
         function: &mut Function,
         data: &Data,
     ) -> Option<(Vec<Value>, Vec<Value>)> {
-        let b = call_buffer_of(rhs, function)?;
+        let b = producer_of(rhs, function)?;
         let b = *self.var_mapping.get(&b).unwrap_or(&b);
         let Type::Vector(elem, _) = function.tp(v).base().clone() else {
             return None;
@@ -902,6 +902,16 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
         // argument), and cascading over the buffer as well releases twice — measured on
         // `b.v = mkv()`, which doubles on `--native` where the field's place IS the buffer.
         Type::Vector(_, _) if function.is_self_dropping_buffer(v) => v,
+        // The holder a function value's answer is lifted into, for an element read out of it: no
+        // buffer names that store, so the holder is its owner (loft#2984).
+        // @FR-O-Proxy asks free — the hook is that owner's release.
+        Type::Vector(_, _)
+            if crate::keys::binds_in_arms()
+                && function.label(v).starts_with("__lift_")
+                && function.proxy_says_owned(v) =>
+        {
+            v
+        }
         Type::Vector(_, _) => delivered_binding(function, v)?,
         _ => v,
     };

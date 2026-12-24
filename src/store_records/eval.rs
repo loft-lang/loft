@@ -340,6 +340,7 @@ impl Run<'_> {
                 } else {
                     None
                 };
+                st.emptied.remove(x);
                 if let Value::Boolean(c) = val.unspan() {
                     st.flags.insert(*x, *c);
                     return Some((st, Val::null()));

@@ -281,6 +281,36 @@ fn collection_copy_ends(
     None
 }
 
+/// The backing of a LITERAL a whole-collection copy reads (`[Res { … }]` answered by a lambda,
+/// copied into the caller's buffer): nobody else names it, so its elements move with the copy and
+/// the backing ends without their hooks (`@FR-H-Move`, loft#2984).
+fn literal_copy_backing(
+    d_nr: u32,
+    args: &[Value],
+    function: &Function,
+    data: &Data,
+) -> Option<u16> {
+    if d_nr != data.def_nr("OpAppendVector") && d_nr != data.def_nr("OpReplaceVector") {
+        return None;
+    }
+    let Value::Block(bl) = args.get(1)?.unspan() else {
+        return None;
+    };
+    let Value::Var(t) = bl.operators.last()?.unspan() else {
+        return None;
+    };
+    let [b] = function.tp(*t).depend()[..] else {
+        return None;
+    };
+    (bl.name == "Vector"
+        && b < function.count()
+        && !function.is_argument(b)
+        && function.label(b).starts_with("__vdb_")
+        && accessor_root_var(args.first()?, data) != Some(b)
+        && drop_hook(function, b, data).is_some())
+    .then_some(b)
+}
+
 /// Every store a whole-collection copy may move its elements out of: the one
 /// [`collection_copy_handoff`] names, and every other producer its source is bound to
 /// (`backings`: its literal backings, [`vector_literal_backings`], and its call buffers where
@@ -296,7 +326,9 @@ fn collection_copy_backings(
     backings: [&HashMap<u16, Vec<u16>>; 2],
 ) -> Vec<u16> {
     let Some(first) = collection_copy_handoff(d_nr, args, function, data) else {
-        return Vec::new();
+        return literal_copy_backing(d_nr, args, function, data)
+            .into_iter()
+            .collect();
     };
     let mut out = vec![first];
     let Some((dst, src)) = collection_copy_ends(d_nr, args, function, data) else {

@@ -1473,7 +1473,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
     },
     NdInsert { items } => ir::NdInsert { items: [for x in items { scan(s, b, x, f) }] },
     NdDrop { inner } => {
-      scanned = drop_span_peel(scan(s, b, inner, f));
+      scanned = drop_span_peel(scan(s, b, scope_args::opened_value_call(inner), f));
       // loft#490 — a discarded result that owns a fresh store is bound to a `__lift_N`.
       match scanned {
         NdInsert { items } => {

@@ -1025,6 +1025,7 @@ fn run_fn(
     slot_src: [],
     field_captures: [],
     flags: [],
+    emptied: [],
     points: [],
     nonnull: [],
     mints: [],

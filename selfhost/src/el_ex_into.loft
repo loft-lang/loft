@@ -48,6 +48,7 @@ use el_ex_name;
 use el_ex_proof;
 use el_ex_tuple;
 use opt_length;
+use scope_fn;
 
 // `Parser::parse_object`'s in-place arm, a struct literal bound to a local that owns its store:
 // the local nulled and given a record of the struct's store type, each written field set in
@@ -4081,8 +4082,8 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
   }
   // (A field path through inline records — `d0.tiles.proto` — or through a call's returned record
   // — `flow_layout_full(…).boxes` — is appended from the path read as written; so is any call
-  // answering a vector.)
-  is_vec_call = match el_ir::unspan(x.code) { NdCall { def_nr } => el::def(e, def_nr).name != "OpGetField", _ => false };
+  // answering a vector, through a function value too.)
+  is_vec_call = scope_fn::value_call(x.code) >= 0 || match el_ir::unspan(x.code) { NdCall { def_nr } => el::def(e, def_nr).name != "OpGetField", _ => false };
   whole = copies_whole_vector(e, vars, x.code) || is_vec_call || field_of_call_or_path(e, x.code);
   // (A field of an unwrapped nullable local — `xs: rep!.xs` — is that local's place: the
   // `ncr` block answers the variable, its null case a panic.)
