@@ -291,7 +291,7 @@ impl FnWriter<'_> {
                 self.line(ind, &step);
                 Ok(Some(E::new(t, super::kind_of(c))))
             }
-            // `@FR-G-Closure` — the closure moves into the frame that reads it.
+            // `@FR-G-Call` — the closure moves into the frame that reads it.
             ("OpCoroutineAdopt", [g, Value::Var(f)]) if self.shapes[*f as usize] == CType::Fn => {
                 let g = as_ref(self.expr(g, ind)?)?;
                 let f = self.var(*f);
@@ -642,7 +642,7 @@ impl FnWriter<'_> {
                 ),
             };
         }
-        // `@FR-G-Closure` — the closure a fn local holds, its captures with it.
+        // `@FR-G-Call` — the closure a fn local holds, its captures with it.
         let data = self.cx.data;
         for v in crate::gen_facts::stopped_fn_locals(data, data.def(self.d)) {
             if self.shapes[v as usize] == CType::Fn && !self.links[v as usize] {

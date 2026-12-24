@@ -191,7 +191,7 @@ pub fn stopped_cascade(data: &crate::data::Data, def: &Definition, v: u16) -> Op
     found
 }
 
-/// `@FR-G-Closure` — the fn locals whose closure an abandoned suspended frame releases: those the
+/// `@FR-G-Call` — the fn locals whose closure an abandoned suspended frame releases: those the
 /// body's own end releases plainly (`OpDropFnRef(f); OpFreeRef(f)`), by the same reading as
 /// [`owned_store_locals`].  One the body releases only after asking whether another name holds
 /// its closure is left out: a stopped frame cannot ask, and the closure stays allocated.

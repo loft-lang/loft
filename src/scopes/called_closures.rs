@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I60 — Scope & dependency/lifetime tracker (deps)
 
-//! `@FR-G-Closure` — a closure a generator call reads lives as long as the handle.
+//! `@FR-G-Call` — a closure a generator call reads lives as long as the handle.
 //!
 //! A generator's body runs after its call returned, and it reads the closure it was called
 //! through and each closure it was handed.  The caller's name for that closure may end or be

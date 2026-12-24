@@ -1116,7 +1116,7 @@ pub(crate) struct ClosureKeep {
     /// In such a frame, the literal backings each record's build captures: their stores move to
     /// the record with the build ([`builds_all_move`]).
     moved_backings: HashMap<u16, Vec<u16>>,
-    /// `@FR-G-Closure` — the records whose closure a generator's frame takes, each with the
+    /// `@FR-G-Call` — the records whose closure a generator's frame takes, each with the
     /// literal backings its build captures ([`given_builds`]): they leave their locals at the
     /// build, whatever the rest of the frame does.
     given: HashMap<u16, Vec<u16>>,
@@ -1669,7 +1669,7 @@ fn builds_all_move(
     let mut moved: HashMap<u16, Vec<u16>> = HashMap::default();
     let mut captured: HashSet<u16> = HashSet::default();
     for (r, build) in builds {
-        for (x, backing) in build_moves(r, build, data, function, code)? {
+        for (x, backing) in build_moves(r, build, data, function, code, false)? {
             if !captured.insert(x) {
                 return None;
             }
@@ -1680,13 +1680,15 @@ fn builds_all_move(
 }
 
 /// The literals the build of record `r` captures, each with its backing, where every capture is
-/// one nothing reads after the build; `None` where one is not.
+/// one nothing reads after the build; `None` where one is not.  With `borrowed_params` a captured
+/// parameter is passed over.
 fn build_moves(
     r: u16,
     build: &Block,
     data: &Data,
     function: &Function,
     code: &Value,
+    borrowed_params: bool,
 ) -> Option<Vec<(u16, u16)>> {
     let database = data.def_nr("OpDatabase");
     let set_dbref = data.def_nr("OpSetDbRef");
@@ -1705,6 +1707,10 @@ fn build_moves(
         let Some(Value::Var(x)) = args.get(2).map(Value::unspan) else {
             return None;
         };
+        // A parameter's store is the caller's: the record borrows it, and moves without it.
+        if function.is_argument(*x) && borrowed_params {
+            continue;
+        }
         let backing = own_literal_backing(*x, data, function, code)?;
         if !dead_after_each(code, &with_its_views(*x, backing, function), &builds_r) {
             return None;
@@ -1714,7 +1720,7 @@ fn build_moves(
     Some(moves)
 }
 
-/// `@FR-G-Closure` — can a generator's frame take the closure `value` gives a fn-ref?  Yes for a
+/// `@FR-G-Call` — can a generator's frame take the closure `value` gives a fn-ref?  Yes for a
 /// call's answer and null, which nobody else holds, and for a lambda built there whose record can
 /// leave its local: the record has one build, and nothing reads a capture after it.  The answer
 /// is that record, with the backings of what it captures.  `None` for any other value: a field,
@@ -1736,7 +1742,7 @@ pub(super) fn given_by(
     let r = build.operators.iter().find_map(|o| built_by(o, database))?;
     let mut minted = 0usize;
     code.walk(&mut |n| minted += usize::from(built_by(n, database) == Some(r)));
-    let moves = build_moves(r, build, data, function, code)?;
+    let moves = build_moves(r, build, data, function, code, true)?;
     let twice = |i: usize| moves[..i].iter().any(|(x, _)| *x == moves[i].0);
     if minted != 1 || (0..moves.len()).any(twice) {
         return None;

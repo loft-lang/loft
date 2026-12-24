@@ -4651,7 +4651,7 @@ impl State {
             self.code_add(var_pos);
             return Type::Void;
         }
-        // `@FR-G-Closure` — `OpCoroutineAdopt(gen, f)` names the fn-ref VARIABLE: the handle is
+        // `@FR-G-Call` — `OpCoroutineAdopt(gen, f)` names the fn-ref VARIABLE: the handle is
         // pushed, and the op nulls the slot's closure half in place.
         if stack.data.def(op).name() == "OpCoroutineAdopt"
             && let [handle, Value::Var(v)] = parameters

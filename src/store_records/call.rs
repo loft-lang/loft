@@ -825,6 +825,17 @@ impl Run<'_> {
     ) -> Option<(State, Val)> {
         let ops = self.ops;
         let mut st = st;
+        // `@FR-G-Call` — the closure moves into the generator's frame, whose end releases it and
+        // what it captured: this frame is done with it, and the name holds nothing.
+        if self.data.def(d).name() == "OpCoroutineAdopt"
+            && let [handle, Value::Var(f)] = args
+        {
+            let (mut s, val) = self.eval(handle, st)?;
+            let closure = Self::read(&s, *f);
+            Self::hand_on(&mut s, &closure);
+            self.bind(&mut s, *f, &Val::null());
+            return Some((s, val));
+        }
         self.handed_off_drop(d, args, &mut st);
         // An append moves the source's elements, and their lease with them, into the
         // destination (a tuple member's move, `OpAppendVector(_tupcopy_N, t.0)`): the source's
@@ -1996,6 +2007,13 @@ impl Run<'_> {
                     }
                 }
             }
+        }
+        // `@FR-G-Call` — a handle written into a holder: the holder reads what its frame reads.
+        if self.data.def(d).name() == "OpSetDbRef"
+            && let Some(h) = self.holder_root(args.first())
+            && let Some(value) = args.get(2)
+        {
+            self.frame_reads(&mut s, h, value);
         }
         // `OpReplaceKeyed(src, dst, tp)` wipes `dst`'s records and any co-located iteration
         // scratch in place (`@FR-I-Replace`), just as `OpDatabase` re-initialises a host store.

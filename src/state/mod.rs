@@ -762,7 +762,7 @@ pub struct State {
     /// which is freed when the generator runs dry while its count is still read; the entry
     /// goes with the last holder's release (`@FR-G-Hold`).
     pub(crate) cursor_counts: std::collections::HashMap<(u16, u32, u32), (i64, u32)>,
-    /// `@FR-G-Closure` — per generator handle, the closures moved into its frame
+    /// `@FR-G-Call` — per generator handle, the closures moved into its frame
     /// (`OpCoroutineAdopt`), each as the lambda's number and its record: the frame owns them and
     /// its end releases them.  Beside the frames and not in them, for the frame of a compiled
     /// library's generator lies in the host's table.
@@ -2115,7 +2115,7 @@ impl State {
         out
     }
 
-    /// `OpCoroutineAdopt(gen, f)` (`@FR-G-Closure`) — move the closure of the fn-ref at `fn_var`
+    /// `OpCoroutineAdopt(gen, f)` (`@FR-G-Call`) — move the closure of the fn-ref at `fn_var`
     /// into the frame `gen_ref` names, nulling the fn-ref's own.  `fn_var` is a distance from
     /// the top of the stack with the handle on it, which is popped by now.
     pub fn coroutine_adopt(&mut self, gen_ref: DbRef, fn_var: u16) -> DbRef {

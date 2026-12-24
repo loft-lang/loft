@@ -3162,7 +3162,7 @@ typedef struct loft_gen_slot { void *frame; void (*resume)(loft_cx *cx, void *fr
     uint8_t track;
     loft_int pending_idx; loft_int pending_nxt; loft_int taken_idx; loft_int taken_nxt;
     loft_gen_rem pending_rem; loft_gen_rem taken_rem;
-    /* `@FR-G-Closure` — the closures moved into this frame (`loft_gen_adopt`), released with it. */
+    /* `@FR-G-Call` — the closures moved into this frame (`loft_gen_adopt`), released with it. */
     struct loft_gen_own *own; } loft_gen_slot;
 typedef struct loft_gen_own { loft_fn f; void (*drop)(loft_cx *cx, loft_fn f); struct loft_gen_own *next; } loft_gen_own;
 
@@ -3462,7 +3462,7 @@ static void loft_gen_free(loft_cx *cx, loft_ref g) {
     }
 }
 
-/* OpCoroutineAdopt (`State::coroutine_adopt`, `@FR-G-Closure`): the closure `f` holds moves into
+/* OpCoroutineAdopt (`State::coroutine_adopt`, `@FR-G-Call`): the closure `f` holds moves into
  * the frame `g` names, which reads it; `f` holds none from here on. */
 static loft_ref loft_gen_adopt(loft_cx *cx, loft_ref g, loft_fn *f, void (*drop)(loft_cx *cx, loft_fn f)) {
     loft_gen_slot *s = loft_gen_of(cx, g);
