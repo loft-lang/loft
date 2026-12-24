@@ -1,0 +1,7 @@
+advice[view-copied]: in `main`, `e` was copied out of `v` because `v` is modified while `e` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `e` no longer reach `v`.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/k3_changed_after_adding.loft:9
+  |
+9 | fn main() { v = mk(); log = ""; for e in v { if e.n == 3 { v.remove(e#index); e.n = 30; v.insert(0, e); e.n = 40; log = "var {e.t}:{e.n}"; break; } } println("{log} | {names(v)}"); }
+  | ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

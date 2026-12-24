@@ -1,0 +1,19 @@
+warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth/n08_call_inside_generator_deep.loft:8:20
+  |
+8 | fn main() { s = 0; for x in g() { s += x; } println("{s}"); }
+  |                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: call stack overflow — exceeded 10000 stack frames
+  --> n08_call_inside_generator_deep.loft:6:1
+  |
+6 | fn up(n: integer) -> integer { if n == 0 { 0 } else { 1 + up(n - 1) } }
+  | ^
+  in fn up() ← called from
+        fn up()
+        fn up()
+        fn up()
+        fn up()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it

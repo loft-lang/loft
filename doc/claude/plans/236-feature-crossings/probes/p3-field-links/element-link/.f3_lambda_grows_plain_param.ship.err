@@ -1,0 +1,7 @@
+error: cannot pass both `v` and a reference into it to `g` — the lambda `g` holds grows `all`, and a container that outgrows its allocation moves every element while `e` still references one, so a write through `e` would be lost. Pass the INDEX instead and read the element again after the growth
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/f3_lambda_grows_plain_param.loft:9:1
+  |
+9 | fn main() { v = mk(); g = fn(e: Rec, all: vector<Rec>) { for k in 0..1000 { all += [Rec { n: k, t: "x" }]; } e.n = 20; }; g(v[1], v); println("{v[1].t}:{v[1].n} {len(v)}"); }
+  | ^
+
+error: aborting due to 1 previous error

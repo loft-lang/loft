@@ -1,0 +1,7 @@
+warning[dead-assignment]: Dead assignment — 'e' is never read after this, and the next item rebinds it: a whole write to a loop variable gives the name a value of its own and leaves the collection as it was
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cross/c26_loop_variable_target.loft:9:40
+  |
+9 |   for e in v { e = Unit { hp: 0, ..e }; }
+  |                                        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

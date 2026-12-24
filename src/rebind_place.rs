@@ -867,10 +867,32 @@ fn views_var(func: &Function, w: u16, p: u16) -> bool {
     false
 }
 
+/// `f` is placed from a header that answers `FACT_REBIND_SAFE`: its body, in its own file,
+/// is a loft function whose buffer is one a caller hands in (`rebind_safe_fact`).
+fn placed_with_answer(data: &Data, f: u32) -> bool {
+    matches!(
+        crate::scopes::placed_fact(data, f, crate::scopes::FACT_REBIND_SAFE),
+        Some(Some(_))
+    )
+}
+
+/// The record type of the buffer `f` is handed: off its buffer variable, or for a placed
+/// function off the hidden attribute its declaration carries.
+fn buffer_td(data: &Data, f: u32) -> Option<u32> {
+    if placed_with_answer(data, f) {
+        let def = data.def(f);
+        return def.attributes()[def.hidden_return_buffer_attr()?]
+            .typedef
+            .base()
+            .heap_def_nr();
+    }
+    buffer_var(data, f).and_then(|b| data.def(f).variables().tp(b).base().heap_def_nr())
+}
+
 /// A loft-bodied function, not a lambda.
 fn is_loft_fn(data: &Data, f: u32) -> bool {
     data.def_type(f) == DefType::Function
-        && *data.def(f).code() != Value::Null
+        && (*data.def(f).code() != Value::Null || placed_with_answer(data, f))
         && data.def(f).rust().is_empty()
         && data.def(f).native().is_empty()
         && !data.def(f).name().contains("__lambda")
@@ -1227,9 +1249,7 @@ fn hand_at(
     if work_named.saturating_sub(work_freed) != 1 || lift_named != 1 {
         return fail("the work-ref or the result is named elsewhere");
     }
-    let Some(child_td) =
-        buffer_var(data, *g).and_then(|b| data.def(*g).variables().tp(b).base().heap_def_nr())
-    else {
+    let Some(child_td) = buffer_td(data, *g) else {
         return fail("the callee's buffer is not its `__retbuf` argument");
     };
     if let Err(reason) = callee_safe(data, database, *g, None, child_td, 1) {
@@ -1349,9 +1369,8 @@ impl Cx<'_> {
         if g == self.f && Some(j) == self.slot {
             return Ok(());
         }
-        let child_td = buffer_var(self.data, g)
-            .and_then(|b| self.data.def(g).variables().tp(b).base().heap_def_nr())
-            .ok_or("the callee's buffer is not its `__retbuf` argument")?;
+        let child_td =
+            buffer_td(self.data, g).ok_or("the callee's buffer is not its `__retbuf` argument")?;
         callee_safe(
             self.data,
             self.database,

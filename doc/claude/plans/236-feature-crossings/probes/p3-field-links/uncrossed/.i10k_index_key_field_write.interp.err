@@ -1,0 +1,7 @@
+error: Cannot write to key field Rec.t create a record instead
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/uncrossed/i10k_index_key_field_write.loft:10:53
+   |
+10 | fn main() { b = bk(); e = &b.by["two"]; e.t = "zzz"; println(hn(b)); }
+   |                                                     ^
+
+error: aborting due to 1 previous error

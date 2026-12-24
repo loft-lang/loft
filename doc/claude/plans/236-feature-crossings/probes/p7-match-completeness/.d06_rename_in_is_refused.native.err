@@ -1,0 +1,7 @@
+error: an `is` capture binds a field under its own name — write `is Circle { radius }`; to bind it as `r`, use `match`: `Circle { radius: r } => …`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/d06_rename_in_is_refused.loft:6:70
+  |
+6 | fn main() { s: S = Circle { radius: 3 }; if s is Circle { radius: r } { println("{r}"); } }
+  |                                                                      ^
+
+error: aborting due to 1 previous error

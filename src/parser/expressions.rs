@@ -8979,7 +8979,10 @@ use a separate collection or add after the loop"
         // to leave pass 1's list alone — an over-kept borrow leaks at worst, while an
         // over-cleared one frees a store somebody else still holds.
         let call_has_body = match code.unspan() {
-            Value::Call(d, _) => !matches!(self.data.def(*d).code(), Value::Null),
+            Value::Call(d, _) => {
+                !matches!(self.data.def(*d).code(), Value::Null)
+                    || self.data.bodied_elsewhere.contains(d)
+            }
             _ => false,
         };
         let rebuild_call_deps = match to.unspan() {

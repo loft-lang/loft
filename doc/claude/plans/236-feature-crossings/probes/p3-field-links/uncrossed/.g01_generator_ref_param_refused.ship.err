@@ -1,0 +1,7 @@
+error: a generator cannot take the `&` parameter `slot` — it runs after the call has returned, and could outlive the variable the `&` names; pass the value instead (a struct or vector argument is shared, so a generator can advance a caller's record: `fn spine(c: Cursor) -> …` writing `c.pos`), or yield what the caller needs
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/uncrossed/g01_generator_ref_param_refused.loft:10:46
+   |
+10 | fn spine(slot: &Tree?) -> iterator<integer> { while slot != null { yield slot.key; slot.key = slot.key * 10; slot = &slot.left; } slot = Tree { key: 99 }; }
+   |                                              ^
+
+error: aborting due to 1 previous error

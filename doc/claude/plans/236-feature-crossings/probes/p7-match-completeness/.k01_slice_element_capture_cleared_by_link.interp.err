@@ -1,0 +1,7 @@
+warning[never-read]: Variable rest is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/k01_slice_element_capture_cleared_by_link.loft:6:107
+  |
+6 | fn main() { v = [Box { t: "hello", n: 7 }, Box { t: "b", n: 1 }]; l = &v; r = match v { [first, ..rest] => { l.clear(); first.t }, [] => "none" }; println(r); }
+  |                                                                                                           ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

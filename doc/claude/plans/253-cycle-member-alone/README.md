@@ -131,25 +131,18 @@ the box's load or the deeper cut of B9 is not measured.
 
 | unit against its cut | files |
 |---|---|
-| byte-identical | 66; 68 with `LOFT_PIN_RETURN_CLASS=1` in both builds (B12) |
-| a type's number in a `@type` comment only (B4) | 5: `el_buffers`, `el_ex_instance`, `el_ex_match`, `el_headers`, `el_ex_proof` |
-| one function's body differs | 8, below; 6 with the pin (`el_ex_into` and `el_ex_assign` identical) |
+| byte-identical | 71, with `LOFT_PIN_RETURN_CLASS=1` in both builds (B12, B13); 66 without the pin before B13 |
+| a type's number in a `@type` comment only (B4) | 6: `el_buffers`, `el_ex_base`, `el_ex_instance`, `el_ex_match`, `el_headers`, `el_ex_proof` |
+| one function's body differs | 2: `el_ex_tuple`, `el_ex_deliver` |
 
-The 8, with the lines that differ once the name hash is normalised.  Parameter counts and
+The rows left, with the lines that differ once the name hash is normalised.  Parameter counts and
 linkage are equal in every one.  `LOFT_REWRITE_CENSUS_FN` and `LOFT_DECLINE_CENSUS_FN` in
-both builds name the rule that fired in one and not the other; none of the 8 is diagnosed
-past what its row says.
+both builds name the rule that fired in one and not the other; neither is diagnosed past what its row says.
 
 | file | lines | function | what differs |
 |---|---|---|---|
-| `el_ex_if` | 8 | `if_expr_inner` | the null-inits of two work buffers and their backings stand in another order; the claim trace reads the same in both builds as far as it was read |
-| `el_ex_into` | 136 | `staged_self_update` | `assignment`'s return class: owned where the cut's scan asks, a join of unknown base in the header (B12) |
-| `el_ex_loop` | 145 | `format_for`, `comprehension_into` | a local bound from a call carries one dep more alone (`lt`: `[42, 69, 65]` against `[69, 65]`), the callee's return deps equal |
-| `el_ex_pattern` | 323 | `struct_alternative` | the place `rtag` is released |
-| `el_ex_base` | 3343 | `mid_deliver` | `R-Rebind` fires twice in the cut, never alone: a form B10's fact does not reach |
-| `el_ex_tuple` | 4393 | `rewrite_tail_tuple_with_w` | `__retbuf` is parameter 5 alone, later in the cut; `H-SwapRebind` 2 against 1 |
-| `el_ex_assign` | 20176 | `expression_node` | the release table's entries |
-| `el_ex_deliver` | 99832 | `vector_return` | work-park names and the frame's locals; `R-Header/apart` 2 against none |
+| `el_ex_tuple` | 4393 | `rewrite_tail_tuple_with_w` | the return promotion: the cut renames the local `bt` (bound from `boxed_tail_into`, answered through `bt ?? n0`) onto the return buffer, alone it stays a local; `LOFT_TRACE_RETPROMO` in both builds names the condition |
+| `el_ex_deliver` | 99832 | `vector_return` | the result clause of `@FR-R-WorkBuffer` promotes 2 work refs in the cut and 1 alone: `admit_result_ref` declines a ref numbered before an argument, and whether a ref was minted in pass 1 or in pass 2 follows which callees were declared (B13) |
 
 What the 57 units and the 2 refusals hold, by blocker:
 
@@ -244,6 +237,27 @@ What the 57 units and the 2 refusals hold, by blocker:
   change answers in suite-sized programs (1 of 15 `R-Reuse`/`R-Rebind` cells by
   `LOFT_TRACE_RETOWN`).  Not pinned: a moved variant the pass makes, and what the parser
   asks before the pass.
+- **B13 — four orders and tests that followed the variable numbers or a callee's body.**
+  Each under `LOFT_RENUMBER_VARS` unless it says otherwise.
+  - A work ref pass 2 never claimed stood among the head inits by its number:
+    `order_head_work_inits` now places it where the body first names it.
+  - Phase A wrote each promoted local's entry stash and witness in promotion order, which
+    is number order: `order_entry_stashes` puts the stashes, the witnesses' inits and their
+    claims in first-use order (`el_ex_if`).
+  - `scopes::check` moved the confined backings' null inits in number order: now latest
+    used first.
+  - Not under the switch: `@FR-R-Rebind`'s child hand-off read the callee's body
+    (`is_loft_fn`, the buffer's type off its variable); a callee placed with
+    `FACT_REBIND_SAFE` passes, its buffer type read off the hidden attribute (`el_ex_base`).
+  - Not under the switch: the pass-2 rebuild of a local's deps from a call
+    (`rebuild_call_deps`) asked whether the callee has a body; a placed callee has
+    (`el_ex_pattern`, `el_ex_loop`: a local kept a dep, so its null init was hoisted ahead
+    of a statement and its release moved).
+  Open, `el_ex_deliver`: the number test in `admit_result_ref` and the swap in
+  `move_after_arguments` (183 Phase A locals and 765 result refs declined on it in the whole
+  build of the elaborator).  The swap cannot simply be made always: it renumbers frame
+  numbers, and a return type's deps are attribute numbers that can equal them
+  (`@FR-R-WorkBuffer`'s return-deps clause).
 - **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
   `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
   `call_args_at` takes 18 parameters against 19.  `call_args_at`'s half is traced

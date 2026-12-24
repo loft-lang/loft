@@ -1,0 +1,7 @@
+error: 'c' links the variable 'x' here and a field at another `&` bind, and 'x' cannot be held as a field because it is copied whole or captured — keep the list in a record's field (`h = Head { first: x }; c = &h.first`), or link only fields
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/enumroot/e7_copied_root_refused.loft:8:62
+  |
+8 | fn main() { x: Expr = Neg { e: Num { v: 5 } }; y = x; c = &x; while c is Neg { c = &c.e; } c = Num { v: 0 }; println("{shape(x)} {shape(y)}"); }
+  |                                                              ^
+
+error: aborting due to 1 previous error

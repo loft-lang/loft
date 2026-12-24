@@ -1,0 +1,7 @@
+warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/r03_match_in_generator.loft:7:21
+  |
+7 | fn main() { s = ""; for n in names([Color.Red, Color.Green, Color.Blue]) { s += n; } println(s); }
+  |                     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

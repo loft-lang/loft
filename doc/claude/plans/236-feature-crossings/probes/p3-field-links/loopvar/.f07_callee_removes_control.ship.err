@@ -1,0 +1,13 @@
+advice[view-copied]: in `main`, `e` was copied out of `v` because `v` is modified inside the call to `strike` while `e` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `e` no longer reach `v`.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/loopvar/f07_callee_removes_control.loft:10
+   |
+10 | fn main() { v = mk(); for e in v { strike(v, e#index); e.n += 10; } println(names(v)); }
+   | ^
+
+warning[lost-write]: 'e' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`e = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/loopvar/f07_callee_removes_control.loft:10
+   |
+10 | fn main() { v = mk(); for e in v { strike(v, e#index); e.n += 10; } println(names(v)); }
+   | ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`

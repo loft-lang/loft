@@ -1,0 +1,13 @@
+warning: a nullable `Rec?` is stored into parameter 1 of `spawn` of the non-null type `&Rec` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`)
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/x7_index_changed_by_callee.loft:11:49
+   |
+11 | fn main() { v = mk(); p = Pos { i: 1 }; spawn(v[p.i], v, p); println("{names(v)} i={p.i}"); }
+   |                                                 ^
+
+error: cannot pass both `v` and a reference into it to `spawn` — `spawn` grows `all`, and a container that outgrows its allocation moves every element while `e` still references one, so a write through `e` would be lost. Pass the INDEX instead and read the element again after the growth
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/x7_index_changed_by_callee.loft:11:1
+   |
+11 | fn main() { v = mk(); p = Pos { i: 1 }; spawn(v[p.i], v, p); println("{names(v)} i={p.i}"); }
+   | ^
+
+error: aborting due to 1 previous error

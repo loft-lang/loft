@@ -1115,7 +1115,19 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             run_scan_phase(
                 data, database, d_nr, &orig_code, &orig_vars, &cmap, disturbed, &sunk, &late,
             );
-            for (&vdb, &(_local, b)) in &confined {
+            let mut moves: Vec<(u16, u16)> = confined.iter().map(|(&v, &(_, b))| (v, b)).collect();
+            if crate::keys::renumber_vars_enabled() {
+                // @PLN253 B7: each init is put at the front of its block, so the last one
+                // moved stands first; moved latest-used first, they stand in the order the
+                // body first uses each, where the variable numbers follow what was parsed.
+                let (mut seen, mut first) = (Vec::new(), Vec::new());
+                data.def(d_nr)
+                    .code
+                    .frame_vars_by_use(&mut seen, &mut first, &[]);
+                let rank = |v: u16| first.iter().position(|&u| u == v).unwrap_or(usize::MAX);
+                moves.sort_by_key(|&(v, _)| std::cmp::Reverse((rank(v), v)));
+            }
+            for (vdb, b) in moves {
                 relocate_null_init(&mut data.definitions[d_nr as usize].code, vdb, b);
             }
         }

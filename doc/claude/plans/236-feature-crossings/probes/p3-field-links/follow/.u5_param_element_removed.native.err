@@ -1,0 +1,15 @@
+advice[slow-reference-parameter]: `&` on parameter `e` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/u5_param_element_removed.loft:9:46
+  |
+9 | fn hit(e: &Rec, v: vector<Rec>, j: integer) { v.remove(j); e.n = 20; }
+  |                                              ^
+
+error: cannot pass both `v` and a reference into it to `hit` — `hit` removes from `v`, which renumbers the remaining elements while `e` still references one, so a write through `e` would be lost. Pass the INDEX instead and read the element again after the removal
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/u5_param_element_removed.loft:10:1
+   |
+10 | fn main() { v = mk(); hit(v[1], v, 1); println(names(v)); }
+   | ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error

@@ -7895,11 +7895,12 @@ impl Function {
             return;
         }
         let v = &self.variables[var_nr as usize];
-        if v.name != target {
+        if !target.split(',').any(|t| t == v.name) {
             return;
         }
         eprintln!(
-            "[type_timeline] {name} (v_nr={v_nr}) {old:?} -> {new:?}  origin={origin} at {site}",
+            "[type_timeline] fn={func} {name} (v_nr={v_nr}) {old:?} -> {new:?}  origin={origin} at {site}",
+            func = self.name,
             name = v.name,
             v_nr = var_nr,
             old = v.type_def,

@@ -1,0 +1,47 @@
+warning: a nullable `integer?` is stored into parameter 2 of `ins` of the non-null type `integer` — it becomes null there; `l` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `l` here (`if l == null { … }` makes it `integer` after)
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/e12_old_version_shared.loft:10:28
+   |
+10 |   if k < key { nl = ins(a, l, k); a += [Node { key: key, left: nl, right: r }]; }
+   |                            ^
+
+warning: a nullable `integer?` is stored into the field of the non-null type `integer` — it becomes null there; `key` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `key` here (`if key == null { … }` makes it `integer` after), or declare the field `integer?`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/e12_old_version_shared.loft:10:53
+   |
+10 |   if k < key { nl = ins(a, l, k); a += [Node { key: key, left: nl, right: r }]; }
+   |                                                     ^
+
+warning: a nullable `integer?` is stored into the field of the non-null type `integer` — it becomes null there; `r` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `r` here (`if r == null { … }` makes it `integer` after), or declare the field `integer?`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/e12_old_version_shared.loft:10:75
+   |
+10 |   if k < key { nl = ins(a, l, k); a += [Node { key: key, left: nl, right: r }]; }
+   |                                                                           ^
+
+warning: a nullable `integer?` is stored into parameter 2 of `ins` of the non-null type `integer` — it becomes null there; `r` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `r` here (`if r == null { … }` makes it `integer` after)
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/e12_old_version_shared.loft:11:22
+   |
+11 |   else { nr = ins(a, r, k); a += [Node { key: key, left: l, right: nr }]; }
+   |                      ^
+
+warning: a nullable `integer?` is stored into the field of the non-null type `integer` — it becomes null there; `key` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `key` here (`if key == null { … }` makes it `integer` after), or declare the field `integer?`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/e12_old_version_shared.loft:11:47
+   |
+11 |   else { nr = ins(a, r, k); a += [Node { key: key, left: l, right: nr }]; }
+   |                                               ^
+
+warning: a nullable `integer?` is stored into the field of the non-null type `integer` — it becomes null there; `l` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `l` here (`if l == null { … }` makes it `integer` after), or declare the field `integer?`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/e12_old_version_shared.loft:11:58
+   |
+11 |   else { nr = ins(a, r, k); a += [Node { key: key, left: l, right: nr }]; }
+   |                                                          ^
+
+warning: a nullable `integer?` is stored into parameter 2 of `show` of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/e12_old_version_shared.loft:14:86
+   |
+14 | fn show(a: vector<Node>, t: integer) -> text { if t < 0 { "" } else { "{show(a, a[t].left)}{a[t].key} {show(a, a[t].right)}" } }
+   |                                                                                      ^
+
+warning: a nullable `integer?` is stored into parameter 2 of `show` of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/e12_old_version_shared.loft:14:117
+   |
+14 | fn show(a: vector<Node>, t: integer) -> text { if t < 0 { "" } else { "{show(a, a[t].left)}{a[t].key} {show(a, a[t].right)}" } }
+   |                                                                                                                     ^

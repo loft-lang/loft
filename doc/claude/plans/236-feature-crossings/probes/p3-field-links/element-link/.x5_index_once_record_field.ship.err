@@ -1,0 +1,5 @@
+warning: a nullable `Rec?` is stored into parameter 1 of `rep` of the non-null type `&Rec` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`)
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/x5_index_once_record_field.loft:12:161
+   |
+12 | fn main() { ws = [W { m: 1, r: Rec { n: 1, t: "one" } }, W { m: 2, r: Rec { n: 2, t: "two" } }, W { m: 3, r: Rec { n: 3, t: "three" } }]; k = 0; rep(ws[nxt(k)].r); println("{ws[0].r.t} {ws[1].r.t} {ws[2].r.t} k={k}"); }
+   |                                                                                                                                                                 ^

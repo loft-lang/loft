@@ -1,0 +1,7 @@
+warning[never-read]: Variable r is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/kind/m3_walk_param_from_child.loft:9:74
+  |
+9 | fn main() { l = L { v: 0, next: build(5000) }; t = 0; for r in 0..20000 { t += walk(l.next); } println("{t}"); }
+  |                                                                          ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

@@ -1,0 +1,7 @@
+warning[never-read]: The value parameter 'all' receives is never read — an assignment replaces it first, and the replacement stays in this function
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/s6_index_by_hand_callee_rebinds.loft:9:41
+  |
+9 | fn spawn(i: integer, all: vector<Rec>) { all = [Rec { n: 7, t: "a" }, Rec { n: 8, t: "b" }]; all[i] = Rec { n: 20, t: "TWO" }; }
+  |                                         ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

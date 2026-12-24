@@ -1,0 +1,7 @@
+warning[tail-call-not-jumped]: `f` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: the call's argument for parameter `p` (a `V`) makes a value this frame would have to own — a fresh value, or a local the jump releases — where a call only shares; pass the parameter itself or a part of it (`p`, `p.field`, `p[i]`, a `match` binding of one).  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth/n31_value_struct_fresh_argument.loft:7:65
+  |
+7 | fn f(n: integer, p: V) -> integer { if n == 0 { p.a } else { f(n - 1, V { a: p.a + 1, b: 0 }) } }
+  |                                                                 ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

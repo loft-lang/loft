@@ -1,0 +1,17 @@
+warning: a nullable `integer?` is stored into the field of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/g2_param_given_either.loft:12:36
+   |
+12 |   if j == i { keep = Rec { n: v[i].n, t: v[i].t }; inside = false; }
+   |                                    ^
+
+warning: a nullable `text?` is stored into the field of the non-null type `text` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/g2_param_given_either.loft:12:47
+   |
+12 |   if j == i { keep = Rec { n: v[i].n, t: v[i].t }; inside = false; }
+   |                                               ^
+
+warning: a nullable `Rec?` is stored into parameter 1 of `mark` of the non-null type `&Rec` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`)
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/g2_param_given_either.loft:15:22
+   |
+15 |   if inside { mark(v[i]); names(v) } else { mark(keep); "{names(v)} kept {keep.t}:{keep.n}" }
+   |                      ^

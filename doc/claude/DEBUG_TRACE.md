@@ -49,6 +49,11 @@ preset — it prints after `scopes::check` on every path:
 [vartable]   5   _mv_items_1  vec<int>    scope=4  def deps=[__retbuf(1)]
 ```
 
+Several substrings go in one value, separated by commas.  With `LOFT_VAR_TABLE_IR=1` each
+function's IR follows its table, one `[ir] <fn> …` line per IR line: two builds of one
+function are compared by diffing those lines once the variable and type numbers are
+normalised.  `LOFT_LOG=type_timeline:<var>[,<var>…]` names the function on each line too.
+
 Reach for it whenever a borrow points somewhere that makes no sense.  The IR dump
 names variables but never NUMBERS them, so a body reading `e` and a type dep printing
 `__retbuf` read as one consistent story — which is what made loft#666 look like a

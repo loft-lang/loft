@@ -1,0 +1,7 @@
+error: cannot give `t` a new value while `n` references a place inside it — `n` names a place inside `t`, and replacing `t` leaves that place with nothing to point at. Move it after the last use of `n`, or bind without `&` to work on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/nested/r03_root_given_a_record.loft:9:1
+  |
+9 | fn main() { t: Tree? = mk(); n = &t.left; t = Tree { key: 9 }; n.key = 5; println(sh(t)); }
+  | ^
+
+error: aborting due to 1 previous error
