@@ -616,9 +616,6 @@ the field lives in.  The field now holds what was written, and the record is unt
 **`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
 `a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.
 
-**`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
-`a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.
-
 **A loop keeps the collection it walks when the body replaces it, with the changes made before.**
 `for e in db.bags["m"]!.items { … db.bags += [Bag { name: "m", … }]; … }` replaces the record
 the loop walks inside.  The loop stopped early over a `hash`, mixed the old items with the new
