@@ -508,15 +508,15 @@ impl Parser {
                 return;
             };
             if v != slots[i] {
-                let (x, y) = (slots[i], v);
+                let slot = slots[i];
                 let tmp = self.vars.count();
-                Self::renumber_frame_var(code, y, tmp);
-                Self::renumber_frame_var(code, x, y);
-                Self::renumber_frame_var(code, tmp, x);
-                self.vars.renumber_frame_in_types(y, tmp);
-                self.vars.renumber_frame_in_types(x, y);
-                self.vars.renumber_frame_in_types(tmp, x);
-                self.vars.swap_variables(x, y);
+                Self::renumber_frame_var(code, v, tmp);
+                Self::renumber_frame_var(code, slot, v);
+                Self::renumber_frame_var(code, tmp, slot);
+                self.vars.renumber_frame_in_types(v, tmp);
+                self.vars.renumber_frame_in_types(slot, v);
+                self.vars.renumber_frame_in_types(tmp, slot);
+                self.vars.swap_variables(slot, v);
             }
             if a != attrs[i] {
                 self.data.definitions[d as usize]

@@ -260,7 +260,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         code = ir::NdBlock { block: [bl] };
       } else if tail_buf < 0 && rv >= 0 && bk < 0 && row >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::const_view_returns(e, mids) + el_ex_copy::buffer_returns(mids, rb) + allowed_nulls {
         rvdeps_e = el_types::deps(el_vars::tp(vars, rv));
-        mb_rv = if len(rvdeps_e) == 1 && rvdeps_e[0] != rv && rvdeps_e[0] >= 0 && rvdeps_e[0] < len(vars.vars) && starts_with(el_vars::label(vars, rvdeps_e[0]), "__ref_") && !vars.vars[rvdeps_e[0]].argument { rvdeps_e[0] } else { rb };
+        // (A local a loop or a branch binds from a call keeps that call's buffer its own, as
+        // below: the early exits deliver into the return buffer.  loft#2990.)
+        mb_rv = if !el_retpromo::syn_call_set_nested(e, vars.body, el_vars::name_of(vars, rv), false) && len(rvdeps_e) == 1 && rvdeps_e[0] != rv && rvdeps_e[0] >= 0 && rvdeps_e[0] < len(vars.vars) && starts_with(el_vars::label(vars, rvdeps_e[0]), "__ref_") && !vars.vars[rvdeps_e[0]].argument { rvdeps_e[0] } else { rb };
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
             bl.operators[op#index] = mid_deliver(e, vars, op, mb_rv, row);
@@ -495,7 +497,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     abl = match code { NdBlock { block } => block[0], _ => return code };
     atail = if len(abl.operators) > 0 { el_ir::unspan(abl.operators[-1]) } else { ir::NdNull };
     arec = element_content(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
-    afresh = al >= 0 && (el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, al)) || el_retpromo::bound_from_fresh_call(e, vars, code, al) || el_retpromo::syn_call_set_nested(e, vars.body, el_vars::name_of(vars, al), false) || el_retpromo::call_rebound_nested(e, vars, code, al, false));
+    afresh = al >= 0 && (el_retpromo::rebound_by_a_call(e, vars, code, al));
     if al >= 0 && vars.vars[al]!.argument && hidden_param(e, vars, al) && atail is NdIf && arec >= 0 && !afresh {
       all_self = all_arms_var(atail, al);
       if bound_from_call(code, al) {
@@ -613,7 +615,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   // The first pass of that tail: the local takes the buffer (`Rename`) where it is built once.
   if e.first_pass && !(result is TyOptional) {
     al1 = tail_arm_local(e, vars, tail_syntax(e, vars.body));
-    al1_fresh = al1 >= 0 && (el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, al1)) || el_retpromo::bound_from_fresh_call(e, vars, code, al1) || el_retpromo::syn_call_set_nested(e, vars.body, el_vars::name_of(vars, al1), false) || el_retpromo::call_rebound_nested(e, vars, code, al1, false) || el_retpromo::syn_rebound_reading_itself(e, vars.body, el_vars::name_of(vars, al1)) || el_retpromo::rebound_reading_itself(e, code, al1));
+    al1_fresh = al1 >= 0 && (el_retpromo::rebound_by_a_call(e, vars, code, al1));
     if al1 >= 0 && !vars.vars[al1]!.argument && el_ex_copy::child_allocs(e, vars, code, al1) < 2 && !bound_to_branch(code, al1) && !vars.sunk_vectors.contains(al1) && !al1_fresh && !el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, al1), false) {
       rename_onto(e, vars, rb, al1);
       // (The other arm's local, met next, keeps its store: `Bind`.)
@@ -1237,7 +1239,12 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     // (A local bound from a call, `x = later(p); return x;`, lives in the call's own buffer
     // `__ref_N`: the return buffer is renamed onto it as onto a literal's, so the callee fills
     // the caller's buffer and the copy is a no-op — `n_below(p, __ref_1)`, loft#2692.)
-    if bk < 0 && len(rvdeps) == 1 && rvdeps[0] != rv && rvdeps[0] >= 0 && rvdeps[0] < len(vars.vars) && starts_with(el_vars::label(vars, rvdeps[0]), "__ref_") && !vars.vars[rvdeps[0]].argument {
+    // (…but not one bound from such a call inside a loop or a branch, `var_call_rebound_nested`:
+    // a bind there that reads the local makes the scope pass rotate that buffer with a partner,
+    // and a rotated buffer is no caller's — the local is copied in, as the bare tail copies it,
+    // and the call keeps its own buffer.  loft#2990.)
+    rv_nested = el_retpromo::syn_call_set_nested(e, vars.body, el_vars::name_of(vars, rv), false);
+    if bk < 0 && !rv_nested && len(rvdeps) == 1 && rvdeps[0] != rv && rvdeps[0] >= 0 && rvdeps[0] < len(vars.vars) && starts_with(el_vars::label(vars, rvdeps[0]), "__ref_") && !vars.vars[rvdeps[0]].argument {
       bk = rvdeps[0];
     }
     if bk < 0 && row >= 0 {
@@ -1257,7 +1264,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         } else if rc >= 0 && rc < len(vars.vars) && starts_with(el_vars::label(vars, rc), "__vdb_") && !rv_bound && buf == rb {
           rename_onto(e, vars, rb, rc);
           buf = rc;
-        } else if rc >= 0 && rc < len(vars.vars) && starts_with(el_vars::label(vars, rc), "__ref_") && !vars.vars[rc].argument {
+        } else if rc >= 0 && rc < len(vars.vars) && starts_with(el_vars::label(vars, rc), "__ref_") && !vars.vars[rc].argument && !rv_nested {
           if !rv_bound && buf == rb {
             rename_onto(e, vars, rb, rc);
             buf = rc;
@@ -2169,7 +2176,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
       // (A named local rebuilt into a second store — `x += [k]` — or bound from a fresh call keeps
       // its own store, `Bind`, as the plain tail's rename rungs decline it; loft#2672 allows a
       // buffer-filling call, whose defining call collapses onto the buffer.)
-      lf_fresh = el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, lf)) || el_retpromo::bound_from_fresh_call(e, vars, code, lf) || el_retpromo::syn_call_set_nested(e, vars.body, el_vars::name_of(vars, lf), false) || el_retpromo::call_rebound_nested(e, vars, code, lf, false);
+      lf_fresh = el_retpromo::rebound_by_a_call(e, vars, code, lf);
       if shaped && !starts_with(el_vars::label(vars, lf), "__ref_") && !starts_with(el_vars::label(vars, lf), "__vdb_") && (el_ex_copy::child_allocs(e, vars, code, lf) >= 2 || lf_fresh || bound_to_branch(code, lf) || vars.sunk_vectors.contains(lf)) {
         shaped = false;
       }

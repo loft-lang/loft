@@ -556,6 +556,10 @@ fn own_buffer_viewers(func: &Function, buffer: u16) -> HashSet<u16> {
 
 /// The callee's half: every exit answers parameter `k` or a literal built into `__retbuf`
 /// that is safe when the two are one record.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk of the callee's exits, each check reading what the one before it left"
+)]
 fn callee_safe(
     data: &Data,
     database: &Stores,

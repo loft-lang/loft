@@ -2570,7 +2570,25 @@ fn is_null_value(b: ir::Bundle, value: ir::Node) -> boolean {
 // view of a view counts: `bl = block[0]` out of a match capture of `b` names the capture, whose
 // deps name `b`, so `b = …[bl]…` reads out of the store a pre-free would release.  The views are
 // closed over their dep chains (`LOFT_NO_TRANSITIVE_VIEW_READ` is the Rust side's A/B only).
-pub fn rhs_reads_a_view_of(f: ir::Function, value: ir::Node, v: integer) -> boolean {
+pub fn rhs_reads_a_view_of(b: ir::Bundle, d: integer, f: ir::Function, value: ir::Node, v: integer) -> boolean {
+  none: vector<integer> = [];
+  if reads_a_view_over(f, value, v, none, none) {
+    return true;
+  }
+  // A local's deps name its last-parsed bind only, and a join's type names no owning temporary:
+  // a local is also a view of `v` where ANY bind of it is a projection rooted in a view of `v`
+  // (loft#2627), or a join one of whose arms answers one (`join_tail_locals`, loft#2989).
+  ws: vector<integer> = [];
+  roots: vector<integer> = [];
+  if d >= 0 && d < len(b.data.definitions) {
+    for c in b.data.definitions[d]!.code {
+      view_binds(b, c, ws, roots);
+    }
+  }
+  len(ws) > 0 && reads_a_view_over(f, value, v, ws, roots)
+}
+
+fn reads_a_view_over(f: ir::Function, value: ir::Node, v: integer, ws: vector<integer>, roots: vector<integer>) -> boolean {
   n = len(f.variables);
   views: vector<boolean> = [for _ in 0..n { false }];
   if v >= 0 && v < n {
@@ -2591,6 +2609,13 @@ pub fn rhs_reads_a_view_of(f: ir::Function, value: ir::Node, v: integer) -> bool
         }
       }
     }
+    for bw in ws {
+      root = roots[bw#index]!;
+      if bw >= 0 && bw < n && !(views[bw] ?? false) && root >= 0 && (views[root] ?? false) {
+        views[bw] = true;
+        grew = true;
+      }
+    }
   }
   for w in 0..n {
     if w != v && (views[w] ?? false) && reads_var(value, w) {
@@ -2598,6 +2623,52 @@ pub fn rhs_reads_a_view_of(f: ir::Function, value: ir::Node, v: integer) -> bool
     }
   }
   false
+}
+
+// Each bind `w = <projection of root>` and `w = <join answering root>` under `n`, as the pair
+// (`ws[i]`, `roots[i]`).
+fn view_binds(b: ir::Bundle, n: ir::Node, ws: &vector<integer>, roots: &vector<integer>) {
+  match n {
+    NdSet { var, inner } => {
+      root = projection_container_var(b, inner) ?? -1;
+      if root >= 0 && root != var {
+        ws += [var];
+        roots += [root];
+      }
+      tails: vector<integer> = [];
+      join_tail_locals(inner, false, tails);
+      for t in tails {
+        if t != var {
+          ws += [var];
+          roots += [t];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in children(n) {
+    view_binds(b, c, ws, roots);
+  }
+}
+
+// src/bind_lowering.rs fn join_tail_locals — the locals a JOIN answers: each arm's tail variable
+// of `w = if c { …; t } else { u }`, through the blocks the arms are.  The bind takes that arm's
+// store by pointer and the join's type names no owning temporary.  A bare `w = t` is a copy.
+fn join_tail_locals(val: ir::Node, in_join: boolean, out: &vector<integer>) {
+  match val {
+    NdSpan { inner } => join_tail_locals(inner, in_join, out),
+    NdIf { t, f } => {
+      join_tail_locals(t, true, out);
+      join_tail_locals(f, true, out);
+    },
+    NdBlock { block } => if len(block[0]!.operators) > 0 {
+      join_tail_locals(block[0]!.operators[-1]!, in_join, out);
+    },
+    NdVar { n } => if in_join {
+      out += [n];
+    },
+    _ => {}
+  }
 }
 
 // src/bind_lowering.rs fn keyed_null_mints — does keyed local `v`'s null init mint a store?  Not
@@ -3337,7 +3408,7 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   f = b.data.definitions[d]!.variables;
   var = f.variables[v]!;
   rb = re_bind_arm_of(b, own_ops, defs, d, v, value);
-  reads_view = rhs_reads_a_view_of(f, value, v);
+  reads_view = rhs_reads_a_view_of(b, d, f, value, v);
   stash_for_null_only = rb.owned_ref && nullable_local(f, v) && !rb.reads_v && !rb.new_record && !reads_view;
   frees_displaced = rb.owned_ref && (!var.argument || rb.entry_w != null);
   has_pre = frees_displaced && !rb.s1;
@@ -3404,7 +3475,7 @@ fn s1_buffer_call(b: ir::Bundle, v: integer, value: ir::Node) -> boolean {
 // once per frame).  The stashed free after the bind is then plain (@PLN239 P3 S5).
 pub fn stash_distinct(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, value: ir::Node, rb: ReBind) -> boolean {
   f = b.data.definitions[d]!.variables;
-  reads_nothing_of_v = !rb.reads_v && !rhs_reads_a_view_of(f, value, v);
+  reads_nothing_of_v = !rb.reads_v && !rhs_reads_a_view_of(b, d, f, value, v);
   mints_its_store = !rb.s1 && env_variable("LOFT_NO_STASH_DISTINCT_MINT") == null
     && (own::ownership_of(b, ops, d, value) is Owned);
   rb.free == "stash" && rb.arm == "R3" && !rb.exchange && (reads_nothing_of_v || mints_its_store) && !rb.alias_v
@@ -3455,7 +3526,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   buffer_kept = !reads_v && rebind_keeps_displaced(f, v) && owns_its_binding(b, f, v, value);
   buffer_w = displaced_buffer_witness(b, f, v, value);
   temp_null_reset = is_compiler_generated(f, v) && is_null_value(b, value);
-  reads_view = rhs_reads_a_view_of(f, value, v);
+  reads_view = rhs_reads_a_view_of(b, d, f, value, v);
   stash_for_null_only = owned_r && nullable_loc && !reads_v && !new_record && !reads_view;
   moved_in = moves_in(b, value, v);
   null_stash_of_arg = stash_for_null_only && !frees_displaced;

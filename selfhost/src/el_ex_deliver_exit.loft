@@ -250,6 +250,18 @@ pub fn collapse_defining_call(vars: el_vars::Vars, bl: ir::Block, v: integer) ->
   if len(ats) == 0 {
     return null;
   }
+  // A call that READS the local is not handed it as its buffer: the callee may clear the
+  // buffer before it reads the argument living there (`x = w(x)`).
+  if len(ats) > 1 {
+    for ra0 in ats {
+      match el_ir::unspan(bl.operators[ra0]!) {
+        NdSet { var: _, inner } => if el_ir::reads_var(inner, v) {
+          return null;
+        },
+        _ => {}
+      }
+    }
+  }
   rest = bl;
   for ra in ats {
     rest.operators[ra] = ir::NdNull;
