@@ -2,15 +2,12 @@
 # parse alone, `tiny`/`medium` bench/frontend's corpus on top of it (a warm run's cost).
 # Pinned by `LOFT_FRONTEND_REPIN=1 cargo test [--release] --test frontend_counts -- --ignored`;
 # read by tests/frontend_counts.rs, which fails when a pinned count GROWS.
-# Over main's 275471 / 23615 / 879424, with no `default/` declaration added: stdlib +2921 and
-# tiny +153 came with the parser's operator and value-struct work (+310 of the stdlib's with the
-# operator's read-only operands); medium +10155 with this branch's own commits before the join.
-# Neither is attributed further.  Re-pinned from CI run 50140044107 (linux): stdlib +79 and medium
-# +18 over ee437e6e14's pin with no `default/` change — the front-end commits after it, the
-# integer-argument set of `param_pairs_shared_at_calls` among them; tiny fell 45.
+# The release rows: over the joined main's 278471 / 23723 / 889597, the stdlib gained `map` and
+# `filter` over a cursor in 05_coroutine.loft (@C212) and a changed declaration in 01_code.loft:
+# stdlib +5510, tiny +2175; medium +77226 with the joined branches' front-end passes on top.
 linux-debug	medium	889597
 linux-debug	stdlib	278471
 linux-debug	tiny	23723
-linux-release	medium	889597
-linux-release	stdlib	278471
-linux-release	tiny	23723
+linux-release	medium	966823
+linux-release	stdlib	283981
+linux-release	tiny	25898
