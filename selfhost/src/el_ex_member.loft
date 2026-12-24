@@ -1420,7 +1420,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           }
         }
         el_ex_generic::hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
-        if ((hd >= 0 && starts_with(el::def(e, hd).name, "t_6vector_")) || vars.lambda_node < 0) && source < 0 && len(list) >= 1 {
+        if ((hd >= 0 && starts_with(el::def(e, hd).name, "t_6vector_")) || vars.lambda_node < 0 || ((name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if") && !el_dispatch::program_declares_fn(e, name))) && source < 0 && len(list) >= 1 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = el_ex_generic::argument_element_hint(e, hd, len(list), ae!);
@@ -1650,14 +1650,14 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       }
     }
     // A receiver already refused (untyped on the second pass) chose no method: not refused again.
-    if e.first_pass || (el_types::is_unknown(first) && len(types) > 0) {
+    if e.first_pass || ((el_types::is_unknown(first) || (el_types::base(first) is TyNever)) && len(types) > 0) {
       if e.first_pass && !(source < 0 && len(types) == 1 && !el_types::is_unknown(first) && by_receiver_type(e, name, list, first) != null) {
         note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
         if source < 0 {
           e.last_forward_call = "n_{name}";
         }
       }
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      return ex(ir::NdNull, if !e.first_pass && (el_types::base(first) is TyNever) { ir::TyNever } else { ir::TyUnknown { n: 0 } });
     }
     if source < 0 && len(types) == 1 {
       b = by_receiver_type(e, name, list, first);
@@ -1687,7 +1687,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return ex(ir::NdNull, ir::TyNever);
     }
     el_diag::unknown_function(e, at, name, el_vars::var(vars, name) >= 0);
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
   }
   _ = el_diag::refuse_unpublished_method(e, d, source >= 0, qual_lib, at);
   if (set >= 0 || has_dflt) {
@@ -2098,7 +2098,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
           el_trace::state(e, vars, "arg", aat, ae!);
         }
         el_ex_generic::hint_lambda(e, vars, hint_nr, len(list), ae!, sofar: types);
-        if ((hint_nr >= 0 && starts_with(el::def(e, hint_nr).name, "t_6vector_")) || (vars.lambda_node < 0 && hint_nr < 0 && el::written_nr(e, "n_{name}") < 0)) && len(list) >= 1 {
+        if ((hint_nr >= 0 && starts_with(el::def(e, hint_nr).name, "t_6vector_")) || (vars.lambda_node < 0 && hint_nr < 0 && el::written_nr(e, "n_{name}") < 0) || ((name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if") && !el_dispatch::program_declares_fn(e, name))) && len(list) >= 1 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = el_ex_generic::argument_element_hint(e, hint_nr, len(list), ae!);
@@ -2210,6 +2210,12 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       mset = el_dispatch::source_set(e, el::def(e, el::method_family(e, mrdef)).source, name);
     }
   }
+  peeled_recv = match x.tp { TyRefVar { inner: pri } => pri, _ => x.tp };
+  if (peeled_recv is TyOptional) && name != "len" && name != "size" && find_fn(e, name, mrecv) < 0 {
+    if el_ex_loop::nullable_collection_refusal(e, peeled_recv, "call `.{name}` on", "has that method", "the method's own answer for an empty one", at: at) {
+      return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
+    }
+  }
   if e.unhinted_set_refused {
     e.unhinted_set_refused = false;
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -2273,7 +2279,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       tvd = el_types::type_var(e, el_types::base(el_types::peel_link(x.tp)));
       if hook_msg != "" {
         el::diag_error(e, at, hook_msg);
-      } else if el_ex_loop::nullable_collection_refusal(e, el_types::peel_link(x.tp), "call `.{name}` on", "has that method", "the method's own answer for an empty one", at: at) {
+      } else if el_ex_loop::nullable_collection_refusal(e, match x.tp { TyRefVar { inner: pri2 } => pri2, _ => x.tp }, "call `.{name}` on", "has that method", "the method's own answer for an empty one", at: at) {
         return ex(ir::NdNull, ir::TyNever);
       } else if fcure != "" {
         el::diag_error(e, at, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — {fcure}");
@@ -2526,10 +2532,11 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
 // call.
 pub fn by_receiver_type(e: el::El, name: text, list: vector<ir::Node>, t: ir::TypeT) -> Ex? {
   wide = ir::TyInteger { spec: wide_spec() };
+  pt = match t { TyRefVar { inner: bri } => bri, _ => t };
   // (A nullable index counts as its dense twin: an absent one has no entries.)
-  if name == "len" && el_types::base(t) is TyIndex {
+  if name == "len" && el_types::base(pt) is TyIndex {
     // (…but it is still a `τ?` handed to a `τ` parameter, `@FR-N-Store`.)
-    match t {
+    match pt {
       TyOptional { inner: lin } => { _ = el_convert::nstore_unwrap_report(e, lin, lin, "parameter 1 of `len`", e.at); },
       _ => {}
     }
@@ -2540,7 +2547,7 @@ pub fn by_receiver_type(e: el::El, name: text, list: vector<ir::Node>, t: ir::Ty
   if name != "size" {
     return null;
   }
-  match t {
+  match pt {
     TyReference { n: d } => {
       df = el::def(e, d);
       if df.def_type != el::DT_STRUCT || df.known_type == el_schema::NO_TYPE || el_types::is_type_var_placeholder(e, d) {

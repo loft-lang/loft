@@ -2644,6 +2644,21 @@ fn iface_op_cure(tok: text) -> text {
 }
 
 pub fn diag_fn_short_name(key: text) -> text {
+  if key.starts_with("i_") {
+    ibody = key[2..];
+    idigits = 0;
+    #decreases len(ibody) - idigits
+    while idigits < len(ibody) && ibody[idigits] >= '0' && ibody[idigits] <= '9' {
+      idigits += 1;
+    }
+    if idigits > 0 {
+      inchars = ibody[0..idigits] as integer ?? 0;
+      irest = ibody.char_slice(idigits + inchars, len(ibody));
+      if irest.starts_with("_") {
+        return diag_fn_short_name(irest[1..]);
+      }
+    }
+  }
   if key.starts_with("n_") {
     at = key.find("@");
     return if at != null { key[2..at!] } else { key[2..] };

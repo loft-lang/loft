@@ -827,7 +827,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           l = l[..-1] + [cn!];
           converted = true;
         }
-      } else if !e.first_pass && el_convert::narrowing_int(el_types::base(t), el_types::base(result)) && !el_convert::value_fits(e, vars, l[-1] ?? ir::NdNull, el_types::base(result)) {
+      } else if !e.first_pass && el_convert::narrowing_store(el_types::base(t), el_types::base(result)) && !el_convert::value_fits(e, vars, l[-1] ?? ir::NdNull, el_types::base(result)) {
         // (`convert` asks the narrowing before its equal-types accept: a `u32` result guards a
         // value it may not hold, `@FR-I-Narrow-U32`.)
         u = el_convert::into_u32_with_default(e, l[-1] ?? ir::NdNull, el_types::base(result));
@@ -3233,7 +3233,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     return ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, klist, kops!) }, ir::TyVoid);
   }
   if e.p.nodes[rhs!] is SVecLit {
-    ve_hint = match el_types::base(el_vars::tp(vars, v)) { TyVector { inner: vei } => if is_nullable_wrapper(e, vei) { vei } else { ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
+    ve_hint = match el_types::base(el_vars::tp(vars, v)) { TyVector { inner: vei } => if !el_types::is_unknown(vei) { vei } else { ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
     return el_ex_literal::vector_into(e, vars, v, rhs!, ve_hint);
   }
   // (A keyed local is filed record by record from a vector of its own, `comprehension_filed`,
@@ -3855,7 +3855,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // stores — on both passes, so the first never retypes it.
   author_declared = vars.annotated.contains(v) || (vars.vars[v].argument && !hidden_param(e, vars, v));
   if author_declared && (x.tp is TyOptional || x.tp is TyNull) {
-    slot = el_vars::tp(vars, v);
+    raw_slot = el_vars::tp(vars, v);
+    slot = if link && el_ex_link::scalar_link(vars, v) { match raw_slot { TyRefVar { inner: rsi } => rsi, _ => raw_slot } } else { raw_slot };
     slot_takes = match el_types::base(slot) {
       TyEnum { n: sen, is_ref: sir } => sir && (el_types::struct_enum_def(el_types::base(x.tp)) == sen || match el_types::base(x.tp) { TyReference { n: svd } => svd >= 0 && el::def(e, svd).def_type == el::DT_ENUM_VALUE && el::def(e, svd).parent == sen, _ => false }),
       _ => false
@@ -4572,7 +4573,7 @@ fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_ve
     x = expression(e, vars, rhs);
     vars.expect_node = saved_en;
     vars.expect = saved_et.tp;
-    if el_types::base(x.tp) is TyVector {
+    if el_types::base(el_types::peel_link(x.tp)) is TyVector {
       vinner = match vt0 { TyVector { inner: vi } => vi, _ => ir::TyVoid };
       src = match el_ir::unspan(x.code) { NdVar { n: sv } => sv, _ => -1 };
       if vec_link && src >= 0 && !starts_with(el_vars::label(vars, v), "__vplace_") {
@@ -4580,7 +4581,7 @@ fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_ve
         el_vars::set_var_type(vars, v, if el_vars::tp(vars, v) is TyOptional { ir::TyOptional { inner: snt } } else { snt });
       }
       if e.first_pass {
-        if src < 0 || len(el_types::deps(el_vars::tp(vars, src))) > 0 {
+        if src != v && (src < 0 || len(el_types::deps(el_vars::tp(vars, src))) > 0) {
           _ = el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: vinner, dep: [] });
         }
         return ex(ir::NdNull, ir::TyVoid);
@@ -4692,7 +4693,7 @@ fn assign_tuple_record_member(e: el::El, vars: el_vars::Vars, tvar: integer, tix
     return ex(if len(pre_ops) == 0 { put_nr } else { ir::NdInsert { items: pre_ops + [put_nr] } }, ir::TyVoid);
   }
   same_rec = struct_ref(e, mb) >= 0 && struct_ref(e, tb) == struct_ref(e, mb);
-  same_enm = el_types::struct_enum_def(mb) >= 0 && (el_types::struct_enum_def(tb) == el_types::struct_enum_def(mb) || (struct_ref(e, tb) >= 0 && el::def(e, struct_ref(e, tb)).parent == el_types::struct_enum_def(mb)));
+  same_enm = el_types::struct_enum_def(mb) >= 0 && (el_types::struct_enum_def(tb) == el_types::struct_enum_def(mb) || match tb { TyReference { n: vd0 } => vd0 >= 0 && el::def(e, vd0).def_type == el::DT_ENUM_VALUE && el::def(e, vd0).parent == el_types::struct_enum_def(mb), _ => false });
   if (!same_rec && !same_enm) || (!(mt is TyOptional) && (tx.tp is TyOptional)) {
     return null;
   }

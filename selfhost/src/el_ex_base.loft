@@ -1915,9 +1915,17 @@ pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
 // variable's placeholder — or -1.
 pub fn generic_holder(e: el::El, t: ir::TypeT) -> integer {
   match t {
-    TyReference { n } => {
-      d = el::def(e, n);
-      if d.def_type == el::DT_STRUCT && len(d.attributes) == 0 && e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC { n } else { -1 }
+    TyReference { n } | TyEnum { n } => {
+      if e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC {
+        if el_types::is_open_instance(e, n) {
+          return n;
+        }
+        d = el::def(e, n);
+        if d.def_type == el::DT_STRUCT && len(d.attributes) == 0 {
+          return n;
+        }
+      }
+      -1
     },
     _ => -1
   }
@@ -2451,6 +2459,28 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
         // struct enum's too, the tagged `__nullable<S>` a `T?` element binds among them.)
         by_ref = bound is TyReference || el_types::base(bound) is TyVector || match el_types::base(bound) { TyEnum { is_ref: bre } => bre, _ => false };
         return if by_ref { read } else { elem_read(e, bound, read) };
+      }
+      open_mark = match sa[1] ?? ir::NdNull { NdInt { n: omn } => if omn < -1 && len(sa) == 3 { -1 - omn } else { -1 }, _ => -1 };
+      if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && open_mark >= 0 && open_mark != h && open_mark < len(e.b.data.definitions) && el_types::is_open_instance(e, open_mark) {
+        cd_oi = el_ex_name::close_open_def(e, open_mark, h, bound);
+        if cd_oi >= 0 && el_types::is_open_instance(e, cd_oi) {
+          return ir::NdCall { def_nr: def_nr, args: [sa[0] ?? ir::NdNull, ir::NdInt { n: -1 - cd_oi }, sa[2] ?? ir::NdNull] };
+        }
+        if cd_oi >= 0 {
+          oi_tp = el::def(e, cd_oi).returned[0] ?? ir::TyReference { n: cd_oi, dep: [] };
+          if linked_record(e, oi_tp) {
+            ref_op_oi = if nm == "OpGetVectorNullable" { "OpVectorRefNullable" } else { "OpVectorRef" };
+            return el::cl(e, ref_op_oi, [sa[0] ?? ir::NdNull, sa[2] ?? ir::NdNull]);
+          }
+          st_oi = element_stride(e, oi_tp);
+          read_oi = ir::NdCall { def_nr: def_nr, args: [sa[0] ?? ir::NdNull, ir::NdInt { n: st_oi }, sa[2] ?? ir::NdNull] };
+          pk_oi = element_place_type(e, oi_tp);
+          if nm == "OpGetVectorNullable" && pk_oi >= 0 && !is_nullable_wrapper(e, oi_tp) {
+            return el::cl(e, "OpGetField", [read_oi, ir::NdInt { n: 0 }, ir::NdInt { n: pk_oi }]);
+          }
+          by_ref_oi = oi_tp is TyReference || match oi_tp { TyEnum { is_ref: oire } => oire, _ => false };
+          return if by_ref_oi { read_oi } else { elem_read(e, oi_tp, read_oi) };
+        }
       }
       if stub_call(e, def_nr, h) {
         uh = el_types::type_var(e, el_types::peel_link(bound));

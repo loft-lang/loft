@@ -51,7 +51,7 @@ pub fn actual_types(e: el::El, start_def: integer = 0) {
         el::refuse(e, "an undefined type, or one declared in another file of a cycle");
       }
     }
-    if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0) {
+    if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_STRUCT || df.def_type == el::DT_TYPE || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0) {
       copy_unknown_fields(e, d);
     }
   }
@@ -77,7 +77,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
         el::refuse(e, "an undefined type, or one declared in another file of a cycle");
       }
     }
-    if df.def_type == el::DT_FUNCTION || ((df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0)) && df.known_type == NO_TYPE) {
+    if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_TYPE || ((df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0)) && df.known_type == NO_TYPE) {
       copy_unknown_fields(e, d);
     }
   }
@@ -280,11 +280,12 @@ fn copy_unknown_fields(e: el::El, d: integer) {
       e.b.data.definitions[d].attributes[a].typedef = [r!];
     }
   }
-  if el::def(e, d).def_type == el::DT_FUNCTION {
+  if el::def(e, d).def_type == el::DT_FUNCTION || el::def(e, d).def_type == el::DT_TYPE {
     match el::def(e, d).returned[0] ?? ir::TyVoid {
       TyUnknown { n } => {
         if n != 0 && n != d && el::def(e, n).def_type != el::DT_TYPE_TEMPLATE && el::def(e, n).def_type != el::DT_UNKNOWN {
-          el::set_returned(e, d, named_type(e, n));
+          nt0 = named_type(e, n);
+          el::set_returned(e, d, resolved_stub(e, nt0) ?? nt0);
         }
       },
       // (…and under a `?` or as a vector's element, as an attribute's: `-> X?`, `-> vector<X>`.)
@@ -318,7 +319,8 @@ fn resolved_stub(e: el::El, t: ir::TypeT) -> ir::TypeT? {
       if n == 0 || el::def(e, n).def_type == el::DT_UNKNOWN || el::def(e, n).def_type == el::DT_TYPE_TEMPLATE {
         return null;
       }
-      named_type(e, n)
+      nt = named_type(e, n);
+      resolved_stub(e, nt) ?? nt
     },
     TyOptional { inner } => {
       r = resolved_stub(e, inner);

@@ -1428,6 +1428,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         return ex(w_tvn!, ir::TyVoid);
       }
     }
+    if op == "=" && field_place && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && el_types::is_equal(e, el_types::unlink(x.tp), el_types::base(pt))) {
+      if !e.first_pass {
+        el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+      }
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     el::refuse(e, "an assignment to a nullable place: {if field_place { "a field" } else { "an element" }} of {type_kind(pb)} given {type_kind(x.tp)}{if op == "=" { "" } else { " by {op}" }}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -1627,6 +1633,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       }
       return ex(el::cl(e, "OpReplaceKeyed", [x.code, kplace, ir::NdInt { n: knr + kbit }]), ir::TyVoid);
     }
+    if !(x.tp is TyNever) && !el_types::is_unknown(x.tp) {
+      el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     refuse_known(e, x.tp, "a place assignment its type converts: {type_kind(x.tp)} to {type_kind(pt)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -1645,6 +1655,13 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   e.nstore_what = prev_pw;
   if v == null {
     if !diagnostics::has_errors(e.diags) {
+      is_fld_set = match el_ir::unspan(p.code) { NdCall { def_nr: fgd } => starts_with(el::def(e, fgd).name, "OpGet") && el::def(e, fgd).name != "OpGetVector" && el::def(e, fgd).name != "OpGetVectorNullable" && el::def(e, fgd).name != "OpGetRecord", _ => false };
+      if op == "=" && is_fld_set && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && el_types::is_equal(e, el_types::unlink(x.tp), el_types::base(pt))) {
+        if !e.first_pass {
+          el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+        }
+        return ex(ir::NdNull, ir::TyVoid);
+      }
       refuse_known(e, x.tp, "a place assignment its type converts: {type_kind(x.tp)} to {type_kind(pt)}");
     }
     return ex(ir::NdNull, ir::TyVoid);
@@ -1930,6 +1947,12 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
   }
   src = struct_ref(e, el_types::base(x.tp));
   if src < 0 || !el_ex_bind::copies_as(e, rd, src) {
+    if calls(e, place, "OpGetField") && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && struct_ref(e, el_types::peel_link(x.tp)) == rd) {
+      if !e.first_pass {
+        el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+      }
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     el::refuse(e, "a record place given a value of another type: {type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2510,6 +2533,12 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
   whole = if nfield { "OpReplaceVector" } else { "OpAppendVector" };
   xb = el_types::base(x.tp);
   if holder is NdNull || (pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE) || ((x.tp is TyOptional) && !nfield) || !(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] }) {
+    if !(holder is NdNull) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && (!(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] })) {
+      if !e.first_pass {
+        el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+      }
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     why = if holder is NdNull { "the record is not a local" } else if pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE { "the record is not a plain struct" } else if x.tp is TyOptional { "the value is nullable" } else { "the value is {display_type_name(e, x.tp)}" };
     refuse_known(e, x.tp, "a vector field of this record bound whole: {why}");
     return ex(ir::NdNull, ir::TyVoid);
@@ -2782,6 +2811,24 @@ pub fn record_def(t: ir::TypeT) -> integer {
 // by its tag, is of the VARIANT that declares the field, never of the enum, which has no fields
 // (loft#977).
 pub fn record_place_def(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  d = record_place_def_inner(e, vars, n);
+  if d >= 0 && el::def(e, d).def_type == el::DT_ENUM {
+    only_v = -1;
+    v_cnt = 0;
+    for cdf in e.b.data.definitions {
+      if cdf.def_type == el::DT_ENUM_VALUE && cdf.parent == d {
+        only_v = cdf#index;
+        v_cnt += 1;
+      }
+    }
+    if v_cnt == 1 {
+      return only_v;
+    }
+  }
+  d
+}
+
+fn record_place_def_inner(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
   match n {
     NdSpan { inner } => record_place_def(e, vars, inner),
     // `@FR-B-Ref-Uniform`: a `&` record parameter holds the record it links.

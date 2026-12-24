@@ -180,6 +180,9 @@ pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
     if cd < 0 {
       continue;
     }
+    if vars.vars[v].value_const {
+      continue;
+    }
     if vars.vars[v].argument {
       sh = el_vars::add_variable(vars, "__bx_{n.name}", el_vars::tp(vars, v), el_vars::Made);
       el_vars::set_var_type(vars, sh, ir::TyReference { n: cd, dep: [] });

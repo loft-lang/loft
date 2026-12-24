@@ -638,7 +638,8 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     // the bind's own (`tuple_member_copy`, `__work_p2_N`) — the local's member borrows that; one
     // of a parameter's vector stays a view of it.
     copy_root = !vars.vars[root].argument || (el_vars::tp(vars, root) is TyRefVar);
-    if plain_struct_member(e, um2) || (copy_root && heap_unbox(um2)) {
+    drops_um2 = el_types::type_owns_hook(e, el_types::base(um2), "#drop", []);
+    if !drops_um2 && (plain_struct_member(e, um2) || (copy_root && heap_unbox(um2))) {
       rc = tuple_member_copy(e, vars, ex(g!, el_types::without_deps(el_types::base(um2))));
       if rc == null {
         return null;
@@ -647,7 +648,7 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
       local_tp_members[um2#index] = rc!.tp;
       continue;
     }
-    if heap_unbox(um2) {
+    if plain_struct_member(e, um2) || heap_unbox(um2) {
       items += [g!];
       local_tp_members[um2#index] = el_types::with_deps(el_types::without_deps(um2), [root]);
       continue;
@@ -1775,6 +1776,9 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
   // parameter before `struct Pt` — is read on the second, as its record.)
   if e.first_pass && el_types::type_has_unresolved(x.tp) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if el_types::base(x.tp) is TyNever {
+    return ex(ir::NdNull, ir::TyNever);
   }
   if tup_arity < 0 && !el_types::is_unknown(x.tp) {
     pxt = el_types::base(el_types::peel_link(x.tp));

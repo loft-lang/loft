@@ -629,6 +629,7 @@ pub struct El {
   pub in_param_attr: integer = -1,
   pub pending_param_stubs: vector<ForwardGenericSite> = [],
   pub forward_generic_sites: vector<ForwardGenericSite> = [],
+  pub bound_method_stubs: vector<integer> = [],
   // `Attribute::lexeme` (@PLN35): the `#lexeme` fields of token-enum variants, `"<def>:<field>"`
   // — parse-time only, as Rust's is (no image carries it).
   pub lexeme_fields: vector<text>,

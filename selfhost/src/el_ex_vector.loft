@@ -1096,6 +1096,28 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     return keyed_index(e, vars, at, x, keys);
   }
   if len(keys) != 1 {
+    if !(x.tp is TyText) && !(el_types::base(x.tp) is TyVector) && !(el_types::is_unknown(x.tp) && e.first_pass) && !(x.tp is TyNever) {
+      bt_m = el_types::base(x.tp);
+      td_m = match bt_m { TyReference { n: rd_m } => rd_m, TyEnum { n: ed_m } => ed_m, _ => -1 };
+      tv_m = el_types::type_var(e, bt_m);
+      msg_m = if tv_m >= 0 {
+        tvn_m = el_dispatch::source_type_name(e, bt_m);
+        "generic type {tvn_m}: `[…]` belongs to the built-in collections — bound `{tvn_m}` by an interface with a method that reads an element, and call it"
+      } else if td_m >= 0 && (el::def(e, td_m).def_type == el::DT_STRUCT || el::def(e, td_m).def_type == el::DT_ENUM || el::def(e, td_m).def_type == el::DT_ENUM_VALUE) {
+        "`{el::def(e, td_m).name}` cannot be indexed: `[…]` belongs to the built-in collections — give `{el::def(e, td_m).name}` a method that reads an element, and call it"
+      } else if bt_m is TyInteger || bt_m is TyFloat || bt_m is TySingle || bt_m is TyBoolean || bt_m is TyCharacter {
+        "a value of type {el_convert::source_type_name(e, bt_m)} cannot be indexed: `[…]` belongs to vector, text and the keyed collections"
+      } else { "" };
+      if msg_m != "" {
+        for mk_e in keys {
+          _ = el_ex_assign::expression(e, vars, mk_e);
+        }
+        if !e.first_pass {
+          el::diag_error(e, at, msg_m);
+        }
+        return ex(ir::NdNull, ir::TyNever);
+      }
+    }
     el::refuse(e, "an index that is a range, a key list or a limit");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1230,17 +1252,19 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   // A record element is the element itself (`OpGetVector`), a view of the container.
   record = false;
   marked = false;
-  if size == -2 {
+  hv_vec = generic_holder(e, el_types::base(inner));
+  if hv_vec >= 0 && !(inner is TyOptional && !el_types::is_open_instance(e, hv_vec)) {
+    size = -1 - hv_vec;
+    record = true;
+    marked = true;
+  } else if size == -2 {
     // Laid out after the first pass, whose code is not kept.
     size = if e.first_pass { 0 } else { record_size(e, inner) };
     record = size >= 0;
-    // A template's element of its own variable: the variable's marker (`type_var_stride`).
-    hv = generic_holder(e, el_types::base(inner));
-    if hv >= 0 {
-      size = -1 - hv;
-      record = true;
-      marked = true;
-    }
+  } else if size == -1 && inner is TyOptional && hv_vec >= 0 {
+    size = -1 - hv_vec;
+    record = true;
+    marked = true;
   }
   // A vector element is its four-byte handle, read as the inner vector's place.
   if el_types::base(inner) is TyVector {
@@ -1608,7 +1632,13 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
     for k in side {
       a = attr_nr(el::def(e, el_d), names[k#index] ?? "");
       kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, el_d).attributes[a]!.typedef[0] };
+      sv_en0 = vars.expect_node;
+      sv_et0 = ex(ir::NdNull, vars.expect);
+      vars.expect_node = k;
+      vars.expect = kt;
       kx = el_ex_assign::expression(e, vars, k);
+      vars.expect_node = sv_en0;
+      vars.expect = sv_et0.tp;
       v = stored(e, vars, kx, kt);
       // The first pass's key is not converted where its type is still settling (a `??` of a
       // narrow key): its code is the second pass's to build, and only that pass refuses — the
@@ -1656,8 +1686,17 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
   names = el_types::key_names(ct);
   if len(keys) != len(names) {
     if (ct is TyIndex || ct is TySorted) && len(names) > 1 && len(keys) > 0 && len(keys) < len(names) {
+      pk_d0 = el_types::key_bearing_def(e, el_d);
       for pk_e in keys {
+        pk_a0 = attr_nr(el::def(e, pk_d0), names[pk_e#index] ?? "");
+        pk_kt0 = if pk_a0 < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, pk_d0).attributes[pk_a0]!.typedef[0] };
+        sv_en1 = vars.expect_node;
+        sv_et1 = ex(ir::NdNull, vars.expect);
+        vars.expect_node = pk_e;
+        vars.expect = pk_kt0;
         _ = el_ex_assign::expression(e, vars, pk_e);
+        vars.expect_node = sv_en1;
+        vars.expect = sv_et1.tp;
       }
       if !e.first_pass {
         el::diag_error(e, at, "a keyed partial-key match is a `for`-loop iterator, not a value — iterate it directly (`for x in coll[key] {{ … }}`) or give every key field for a single-record lookup");
@@ -1736,7 +1775,13 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
         return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
       }
       for ti in titems {
+        sv_en2 = vars.expect_node;
+        sv_et2 = ex(ir::NdNull, vars.expect);
+        vars.expect_node = ti;
+        vars.expect = tms[ti#index]!;
         tx = el_ex_assign::expression(e, vars, ti);
+        vars.expect_node = sv_en2;
+        vars.expect = sv_et2.tp;
         tv = stored(e, vars, tx, tms[ti#index]!);
         if tv == null && e.first_pass {
           tv = tx.code;
@@ -1751,7 +1796,13 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
       continue;
     }
     kcount += 1;
+    sv_en3 = vars.expect_node;
+    sv_et3 = ex(ir::NdNull, vars.expect);
+    vars.expect_node = k;
+    vars.expect = kt;
     kx = el_ex_assign::expression(e, vars, k);
+    vars.expect_node = sv_en3;
+    vars.expect = sv_et3.tp;
     v = stored(e, vars, kx, kt);
     // (As above: the first pass's key is the second pass's to convert.)
     if v == null && e.first_pass {
@@ -2363,13 +2414,14 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
             return ex(el::cl(e, "OpCreateStack", [a.code]), ir::TyRefVar { inner: ir::TyReference { n: rtd, dep: [rv] } });
           }
         }
-        if !(a.tp is TyOptional) && ((struct_ref(e, rb) >= 0 && el::def(e, struct_ref(e, rb)).def_type == el::DT_STRUCT) || el_convert::struct_enum(rb)) && !vars.vars[rv].argument && !(el_vars::tp(vars, rv) is TyRefVar) {
+        is_ev_rec = match rb { TyReference { n: evd_r } => evd_r >= 0 && el::def(e, evd_r).def_type == el::DT_ENUM_VALUE, _ => false };
+        if !(a.tp is TyOptional) && ((struct_ref(e, rb) >= 0 && el::def(e, struct_ref(e, rb)).def_type == el::DT_STRUCT) || el_convert::struct_enum(rb) || is_ev_rec) && !vars.vars[rv].argument && !(el_vars::tp(vars, rv) is TyRefVar) {
           return ex(el::cl(e, "OpCreateStack", [a.code]), ir::TyRefVar { inner: el_types::with_deps(rb, [rv]) });
         }
         // (A NULLABLE record or struct-enum local the same way, the link as nullable as the local:
         // `pd: &ref(S)["d"]? = OpCreateStack(d)`, loft#1372.)
         // (…and a nullable record PARAMETER, `fn walk(n: Nd?) { cur = &n; … }`, alike.)
-        if a.tp is TyOptional && ((struct_ref(e, rb) >= 0 && el::def(e, struct_ref(e, rb)).def_type == el::DT_STRUCT) || el_convert::struct_enum(rb)) && (!vars.vars[rv].argument || !hidden_param(e, vars, rv)) && !(el_vars::tp(vars, rv) is TyRefVar) {
+        if a.tp is TyOptional && ((struct_ref(e, rb) >= 0 && el::def(e, struct_ref(e, rb)).def_type == el::DT_STRUCT) || el_convert::struct_enum(rb) || is_ev_rec) && (!vars.vars[rv].argument || !hidden_param(e, vars, rv)) && !(el_vars::tp(vars, rv) is TyRefVar) {
           return ex(el::cl(e, "OpCreateStack", [a.code]), ir::TyRefVar { inner: ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(rb), [rv]) } });
         }
       },

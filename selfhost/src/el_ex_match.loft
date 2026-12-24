@@ -419,6 +419,31 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   vars.match_site = subject;
   // A bind's right-hand side (`r = match …`): Rust writes each arm into the destination.
   at_bind = node >= 0 && vars.expect_node == node && vars.assign_target >= 0;
+  // A `match S.field { ... }` where `S` is a declared struct name (not a local variable and not
+  // `S.parse`) is a missing `{` on a struct literal inside a match head (`loft#1194`).
+  match e.p.nodes[subject] {
+    SMember { at: sm_at, e: sm_e, name: sm_nm, call: sm_call } => {
+      if !sm_call && sm_nm != "parse" && sm_e != null {
+        match e.p.nodes[sm_e!] {
+          SName { name: sn0, member: sm0 } => {
+            if sm0 == "" && el_vars::var(vars, sn0) < 0 {
+              sd_hang = el::def_nr(e, sn0);
+              if sd_hang >= 0 && el::def(e, sd_hang).def_type == el::DT_STRUCT {
+                if !e.first_pass {
+                  el::diag_error(e, sm_at, "Expect token {{");
+                  end_at_h = if len(arms) > 0 { el_ex_for::statement_end(e, arms[-1]!) } else { sm_at };
+                  el::diag_error(e, end_at_h, "Expect token }}");
+                }
+                return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
   x = el_ex_assign::expression(e, vars, subject);
   if len(e.match_subject_roots) > 0 {
     e.match_subject_roots[len(e.match_subject_roots) - 1] = subject_place_root(e, x.code);
@@ -475,7 +500,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   if e.first_pass && el_types::is_unknown(st) {
     el::note_pass1_unresolved(e);
   }
-  cs = cursor_shape(e, match st { TyRefVar { inner: cri } => cri, _ => st });
+  cs = cursor_shape(e, el_types::base(el_types::peel_link(st)));
   if len(cs) == 3 {
     return cursor_match(e, vars, x, cs, arms);
   }
@@ -946,12 +971,14 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           // One arm per listed pattern, each binding its own fields ahead of the body (or of the
           // guard, which is asked of each pattern).
           for al in alts {
+            ac_al = retarget_alt_text_mirrors(e, ac, al.binds);
+            b_al = retarget_alt_text_mirrors(e, b.code, al.binds);
             if ug != null || al.fcond != null {
               ag = if ug != null && al.fcond != null { el_ir::v_if(al.fcond!, ug!, ir::NdBoolean { b: false }) } else if ug != null { ug! } else { al.fcond! };
               gb = if ug != null || len(al.binds) > 0 { el_ir::v_block(al.binds + [ag], ir::TyBoolean, "match_guard") } else { ag };
-              out += [MArm { cond: el_ir::v_if(al.cond, gb, ir::NdBoolean { b: false }), code: ac, tp: b.tp }];
+              out += [MArm { cond: el_ir::v_if(al.cond, gb, ir::NdBoolean { b: false }), code: ac_al, tp: b.tp }];
             } else {
-              ai = el_ir::v_block(al.binds + [b.code], arm_own_tp(e, b), "match_arm");
+              ai = el_ir::v_block(al.binds + [b_al], arm_own_tp(e, b), "match_arm");
               if !e.first_pass && el_types::base(b.tp) is TyReference && !(b.tp is TyOptional) {
                 ai = el_ex_if::arm_typed(ai, outside_deps(e, ai, el_types::deps(b.tp)));
               }
@@ -1571,30 +1598,25 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
   match e.p.nodes[pn] {
           PWild => {},
           PTuple { elems: pes } => {
-            for rpe in pes {
-              match e.p.nodes[rpe] {
+            bad_tpat = false;
+            for pe in pes {
+              match e.p.nodes[pe] {
                 PRest { at: rat } => {
                   if !e.first_pass {
                     el::diag_error(e, rat, "a `..` rest pattern is not supported in a tuple pattern — a tuple's arity is fixed, so write every position, using `_` for the ones you do not bind");
                   }
-                  return TPat { cond: ir::NdBoolean { b: false }, binds: [], names: [], plain: true };
+                  bad_tpat = true;
+                  break;
                 },
                 _ => {}
               }
-            }
-            if len(pes) > len(elems) {
-              if !e.first_pass {
-                el::diag_error(e, e.p.nodes[pes[len(elems)]!].at, "tuple pattern has more elements than the {len(elems)}-element subject tuple");
+              if pe#index >= len(elems) {
+                if !e.first_pass {
+                  el::diag_error(e, e.p.nodes[pe].at, "tuple pattern has more elements than the {len(elems)}-element subject tuple");
+                }
+                bad_tpat = true;
+                break;
               }
-              return TPat { cond: ir::NdBoolean { b: false }, binds: [], names: [], plain: true };
-            }
-            if len(pes) < len(elems) {
-              if !e.first_pass {
-                el::diag_error(e, e.p.nodes[pn].at, "tuple pattern has {len(pes)} element{if len(pes) == 1 { "" } else { "s" }}, but subject tuple has {len(elems)}");
-              }
-              return TPat { cond: ir::NdBoolean { b: false }, binds: [], names: [], plain: true };
-            }
-            for pe in pes {
               if e.p.nodes[pe] is PWild {
                 continue;
               }
@@ -1719,6 +1741,7 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
                         el::diag_error(e, e.p.nodes[tpe].at, "'{bad_nm}' is not a variant — this tuple element is {el_convert::source_type_name(e, et)}, which has no variants; a binding is lower_case");
                       }
                     }
+                    bad_tpat = true;
                     continue;
                   }
                 },
@@ -1733,6 +1756,7 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
               mc = member_cond(e, vars, tpe, sd, ir::NdTupleGet { var: tmp, idx: pe#index });
               if mc.refused {
                 if diagnostics::has_errors(e.diags) {
+                  bad_tpat = true;
                   continue;
                 }
                 return null;
@@ -1742,6 +1766,15 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
               }
               tbinds += mc.binds;
               tnames += mc.aliases;
+            }
+            if !bad_tpat && len(pes) < len(elems) {
+              if !e.first_pass {
+                el::diag_error(e, e.p.nodes[pn].at, "tuple pattern has {len(pes)} element{if len(pes) == 1 { "" } else { "s" }}, but subject tuple has {len(elems)}");
+              }
+              bad_tpat = true;
+            }
+            if bad_tpat {
+              cond = ir::NdBoolean { b: false };
             }
           },
           _ => {
@@ -1890,7 +1923,72 @@ pub fn tail_of(n: ir::Node) -> ir::Node {
 
 // The value a match no arm takes answers: the result's null — a function type's is the empty
 // fn-ref `FnRef(0, ??)`.
+fn retarget_alt_text_mirrors(e: el::El, n: ir::Node, binds: vector<ir::Node>) -> ir::Node {
+  mv_vars: vector<integer> = [];
+  mv_subjs: vector<ir::Node> = [];
+  mv_offs: vector<ir::Node> = [];
+  for bn in binds {
+    match el_ir::unspan(bn) {
+      NdSet { var: mv, inner: minner } => {
+        match el_ir::unspan(minner) {
+          NdCall { def_nr: md, args: ma } => {
+            if el::def(e, md).name == "OpGetText" && len(ma) == 2 {
+              mv_vars += [mv];
+              mv_subjs += [ma[0]!];
+              mv_offs += [ma[1]!];
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+  if len(mv_vars) == 0 {
+    return n;
+  }
+  retarget_text_mirror_walk(e, n, mv_vars, mv_subjs, mv_offs)
+}
+
+fn retarget_text_mirror_walk(e: el::El, n: ir::Node, mv_vars: vector<integer>, mv_subjs: vector<ir::Node>, mv_offs: vector<ir::Node>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget_text_mirror_walk(e, inner, mv_vars, mv_subjs, mv_offs) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "text_mirror" && len(bl.operators) == 1 {
+        match el_ir::unspan(bl.operators[0]!) {
+          NdCall { def_nr: sd, args: sa } => {
+            if el::def(e, sd).name == "OpSetText" && len(sa) == 3 {
+              tv = match el_ir::unspan(sa[2]!) { NdVar { n: vn } => vn, _ => -1 };
+              for mvi in 0..len(mv_vars) {
+                if mv_vars[mvi]! == tv {
+                  bl.operators = [el::cl(e, "OpSetText", [mv_subjs[mvi]!, mv_offs[mvi]!, sa[2]!])];
+                  return ir::NdBlock { block: [bl] };
+                }
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+      bl.operators = [for o in bl.operators { retarget_text_mirror_walk(e, o, mv_vars, mv_subjs, mv_offs) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { retarget_text_mirror_walk(e, o, mv_vars, mv_subjs, mv_offs) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { retarget_text_mirror_walk(e, o, mv_vars, mv_subjs, mv_offs) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: retarget_text_mirror_walk(e, cond, mv_vars, mv_subjs, mv_offs), t: retarget_text_mirror_walk(e, t, mv_vars, mv_subjs, mv_offs), f: retarget_text_mirror_walk(e, f, mv_vars, mv_subjs, mv_offs) },
+    _ => n
+  }
+}
+
 pub fn match_fallback(e: el::El, rbase: ir::TypeT) -> ir::Node? {
+  if rbase is TyReference && el_types::type_var(e, rbase) >= 0 {
+    return el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(rbase), "tvnullvalue");
+  }
   if rbase is TyFunction {
     return ir::NdFnRef { def_nr: 0, var: el::NO_TYPE, t: [rbase] };
   }
@@ -3127,7 +3225,7 @@ fn buffer_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::Type
     match code {
       NdBlock { block } => {
         bl = block[0];
-        if bl.name == "block" && len(bl.operators) > 0 && el_ex_literal::is_empty_literal(el_ir::last(bl.operators)) {
+        if bl.name == "block" && len(bl.operators) > 0 && el_ex_literal::is_empty_literal(el_ir::unspan(el_ir::last(bl.operators))) {
           bl.operators[-1] = el_ex_literal::empty_literal_to(e, vars, ir::TyVector { inner: el_types::without_deps(elm), dep: [] });
         }
         last = el_ir::unspan(el_ir::last(bl.operators));
