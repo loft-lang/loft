@@ -1,2 +1,4 @@
 uncarried	0
 port	selfhost/src/scope_placed_facts.loft
+registered	@FR-R-CompleteWrite	the port owes it: the fact a file built alone reads of a placed callee is part of the per-file build, which has no port yet (@PLN249 B11)
+registered	@FR-R-Rebind	the port owes it: the fact a file built alone reads of a placed callee is part of the per-file build, which has no port yet (@PLN249 B11)

@@ -1032,15 +1032,11 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     note_absent_subject_match(e, match_at);
   }
   p1_res = if (null_arm || absent_unmatched) && (enum_subject || sd >= 0) && match_null_widens(e, result) { ir::TyOptional { inner: result } } else { result };
-  // A record join keeps its arms on the first pass (as an `if` does): the parameters they hand
-  // back are what the result borrows.
-  // (So does a vector match at a function's tail: its leaves are what `ref_return` classifies on
-  // this pass, `Bind` or `Rename`.)
-  vec_tail = node >= 0 && el_types::base(p1_res) is TyVector && el_ex_deliver::tail_syntax(e, vars.body) == node;
-  // (So does a match whose arms build closures: which of them can both be built on one run is
-  // read off this pass's code, `@FR-L-CapOne`.  And one that chooses between fn locals: a lambda
-  // over the choice captures the locals its arms name, `el_fn_sources`.)
-  if e.first_pass && len(out) > 0 && (heap_def(el_types::base(p1_res)) >= 0 || vec_tail || el_types::base(p1_res) is TyFunction || len([for ca in out if builds_closure(ca.code) { 1 }]) > 0) {
+  // The first pass builds the match too, as Rust does (a text's, below, with its null arms typed).
+  // Its code is read before the second: what a result borrows, which arms can both build a closure
+  // (`@FR-L-CapOne`), which locals a lambda captures through a chosen fn (`el_fn_sources`), and which
+  // block binds a local that a `return` hands out (`el_ex_base::dies_in_an_inner_block`).
+  if e.first_pass && len(out) > 0 && !(el_types::base(p1_res) is TyText) {
     // A wildcard arm is the chain's last value, not an `if` beside a `null`.
     fc = ir::NdNull;
     for a in rev(out) {
@@ -2306,7 +2302,12 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
       vars.p1_match_at += [match_at];
       vars.p1_match_chain += [rc];
     }
-    return ex(ir::NdNull, result);
+    // (Which block binds a local that a `return` hands out: `el_ex_base::dies_in_an_inner_block`.)
+    fc = ir::NdNull;
+    for a in rev(out) {
+      fc = if a.guard == null { a.code } else { el_ir::v_if(a.guard!, a.code, fc) };
+    }
+    return ex(if len(out) > 0 { el_ir::v_block(hoisted + [fc], result, "match") } else { ir::NdNull }, result);
   }
   chain = ir::NdNull;
   rbase = el_types::base(result);

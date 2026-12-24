@@ -6,7 +6,7 @@
 //! value it displaces — a vector rebuilt or rebound, a promoted return buffer refilled, a record
 //! rebuilt in place.
 
-use super::backings::{call_buffer_of, literal_backing_of};
+use super::backings::{literal_backing_of, outer_collection_backing, producer_of};
 use super::capture_adoption::owning_record_locals;
 use super::{Scopes, call};
 use crate::data::{Data, Type, Value, v_if, v_set};
@@ -45,7 +45,7 @@ impl Scopes<'_> {
         // a parameter) keeps its release and guards it on the flag that records whether that
         // copy ran — the copy never enters the static set, so a later unconditional hand-off of
         // the same variable still reaches it here.
-        if self.drop_transferred.contains(&v) {
+        if self.drop_transferred.contains(&v) || self.is_unbuilt_call_buffer(function, v) {
             return None;
         }
         let handed = self.handed_off.get(&v).copied();
@@ -54,6 +54,22 @@ impl Scopes<'_> {
             None => d,
         };
         guard(drop_hook(function, v, data))
+    }
+
+    /// `@FR-H-Drop`, `@FR-O-Buffer` (loft#2976) — is `v` a call's buffer the compiler made and
+    /// promoted onto this function's own?  Its one value is the call's answer, which the return
+    /// hands up; what the callee built and did not answer, the callee released.  So at an exit
+    /// that hands up another store the buffer holds what the CALLER put there, a store cleared
+    /// for the next answer and no value, and this frame has no hook to run on it.
+    /// `LOFT_NO_UNBUILT_BUFFER_HOOK=1` runs it.
+    fn is_unbuilt_call_buffer(&self, function: &Function, v: u16) -> bool {
+        self.entry_witness.is_some_and(|(buf, _)| buf == v)
+            && function.label(v).starts_with("__ref_")
+            && matches!(
+                function.tp(v).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+            && !crate::env_once!(std::env::var_os("LOFT_NO_UNBUILT_BUFFER_HOOK").is_some())
     }
 
     /// The scope-end hook for `v` at THIS exit, or `None` where the exit has already placed it.
@@ -153,16 +169,7 @@ impl Scopes<'_> {
                 if !self.var_scope.contains_key(&b) {
                     continue;
                 }
-                out.push(v_if(
-                    Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(b)]),
-                    Value::Call(nr, vec![Value::Var(b)]),
-                    Value::Null,
-                ));
-                out.push(call("OpFreeRef", b, data));
-                out.push(v_set(
-                    b,
-                    Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new()),
-                ));
+                out.extend(release_and_empty(b, nr, data));
             }
         }
         for &b in candidates {
@@ -234,7 +241,7 @@ impl Scopes<'_> {
         if buffers.is_empty() {
             return None;
         }
-        let incoming = call_buffer_of(rhs, function);
+        let incoming = producer_of(rhs, function);
         let tp = function.tp(v).base().without_deps();
         self.lift_counter += 1;
         let tmp = function.add_temp_var(&format!("__vdisp_{}", self.lift_counter), &tp);
@@ -282,7 +289,13 @@ impl Scopes<'_> {
             Value::Null,
         ));
         for &b in &buffers {
-            post.push(v_if(distinct(b, tmp), Value::Null, v_set(b, sentinel())));
+            // Detached and given a store of its own, for the callee the next pass hands it to
+            // (`@FR-O-Buffer`), as the incoming buffer is above.
+            let mut detach = vec![v_set(b, sentinel())];
+            if !crate::keys::rebind_frees_buffers() {
+                detach.push(v_set(b, Value::Null));
+            }
+            post.push(v_if(distinct(b, tmp), Value::Null, Value::Insert(detach)));
         }
         post.push(call("OpFreeRef", tmp, data));
         post.push(v_set(tmp, sentinel()));
@@ -292,17 +305,17 @@ impl Scopes<'_> {
     /// `@FR-H-Drop`, the reassignment clause, for a local whose producers own its values
     /// ([`super::backings::producer_owned_vectors`]): `v = f(…, b)` with `b` one of its call
     /// buffers.  `@FR-O-Owner` holds by construction: one producer names the value, every other
-    /// holds the sentinel, so the release is by NAME and asks nothing at run time.
+    /// is empty, so the release is by NAME and asks nothing at run time.
     ///
     /// Before the call `b` is taken aside and given a store of its own: it holds the value
-    /// displaced here when this site bound it last, and the sentinel otherwise.  The fresh store
+    /// displaced here when this site bound it last, and no element otherwise.  The fresh store
     /// keeps the value `f` reads apart from the one it clears, and is the live buffer a callee
     /// that fills its buffer in place needs: handed the sentinel, that callee answers an empty
     /// vector (`@FR-O-Buffer`).  After the
     /// call `b` is pointed at the new value (its record, which the binding names — on the
     /// interpreter a filled buffer can still name the empty record it held) by a raw slot write, then the taken
-    /// value and every other buffer of `v` are released through their own cascade and set to
-    /// the sentinel.  The literal backings are released by [`Self::vector_rebind_release`].
+    /// value is released and freed, and every other buffer of `v` released and emptied
+    /// ([`release_and_empty`]).  The literal backings are released by [`Self::vector_rebind_release`].
     /// A first bind displaces nothing; it only points `b` at the value.
     fn producer_owned_rebind(
         &mut self,
@@ -312,7 +325,7 @@ impl Scopes<'_> {
         function: &mut Function,
         data: &Data,
     ) -> Option<(Vec<Value>, Vec<Value>)> {
-        let b = call_buffer_of(rhs, function)?;
+        let b = producer_of(rhs, function)?;
         let b = *self.var_mapping.get(&b).unwrap_or(&b);
         let Type::Vector(elem, _) = function.tp(v).base().clone() else {
             return None;
@@ -328,17 +341,6 @@ impl Scopes<'_> {
             )
         };
         let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
-        let release = |x: u16| {
-            vec![
-                v_if(
-                    Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(x)]),
-                    Value::Call(nr, vec![Value::Var(x)]),
-                    Value::Null,
-                ),
-                call("OpFreeRef", x, data),
-                v_set(x, sentinel()),
-            ]
-        };
         if !self.var_scope.contains_key(&v) {
             return Some((Vec::new(), vec![put(b, v)]));
         }
@@ -354,14 +356,52 @@ impl Scopes<'_> {
             v_set(b, Value::Null),
         ];
         let mut post = vec![put(b, v)];
-        post.extend(release(tmp));
+        post.extend([
+            v_if(
+                Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(tmp)]),
+                Value::Call(nr, vec![Value::Var(tmp)]),
+                Value::Null,
+            ),
+            call("OpFreeRef", tmp, data),
+            v_set(tmp, sentinel()),
+        ]);
         for &o in bufs {
             let o = *self.var_mapping.get(&o).unwrap_or(&o);
             if o != b && self.var_scope.contains_key(&o) {
-                post.extend(release(o));
+                post.extend(release_and_empty(o, nr, data));
             }
         }
         Some((pre, post))
+    }
+
+    /// The outer backings to release where vector local `v`'s own scope ends
+    /// ([`outer_collection_backing`]): the one its latest bind on this path filled.  Where the
+    /// paths reaching here bound it through different ones, every literal backing, and every call
+    /// buffer of a local whose producers own its values: a rebind releases the ones it leaves,
+    /// so one of them holds the elements and each is released by name (`@FR-O-Owner`).
+    pub(super) fn collection_backings_at_end(
+        &self,
+        function: &Function,
+        v: u16,
+        exited: &std::collections::HashSet<u16>,
+    ) -> Vec<u16> {
+        let latest = self.bind_backing.get(&v).copied();
+        let ov = self.split_binds.get(&v).map_or(v, |&(ov, _)| ov);
+        if latest.is_none() && crate::keys::call_bind_backing() {
+            let literals = self.vector_backings.get(&ov).into_iter().flatten();
+            let every: Vec<u16> = (self.producer_owned.get(&ov).into_iter().flatten())
+                .chain(literals)
+                .map(|b| *self.var_mapping.get(b).unwrap_or(b))
+                .filter(|b| self.var_scope.contains_key(b))
+                .filter_map(|b| outer_collection_backing(function, v, exited, Some(b)))
+                .collect();
+            if !every.is_empty() {
+                return every;
+            }
+        }
+        outer_collection_backing(function, v, exited, latest)
+            .into_iter()
+            .collect()
     }
 
     /// `@FR-L-CapOwn` for a collection captured by a record built in a LOOP: the statements
@@ -872,6 +912,16 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
         // argument), and cascading over the buffer as well releases twice — measured on
         // `b.v = mkv()`, which doubles on `--native` where the field's place IS the buffer.
         Type::Vector(_, _) if function.is_self_dropping_buffer(v) => v,
+        // The holder a function value's answer is lifted into, for an element read out of it: no
+        // buffer names that store, so the holder is its owner (loft#2984).
+        // @FR-O-Proxy asks free — the hook is that owner's release.
+        Type::Vector(_, _)
+            if crate::keys::binds_in_arms()
+                && function.label(v).starts_with("__lift_")
+                && function.proxy_says_owned(v) =>
+        {
+            v
+        }
         Type::Vector(_, _) => delivered_binding(function, v)?,
         _ => v,
     };
@@ -988,4 +1038,26 @@ fn closure_cascade_has_hooks(data: &Data, d: u32) -> bool {
         }
     });
     hooks
+}
+
+/// `@FR-H-Drop` with `@FR-O-Buffer`: the elements of call buffer `b` released through `cascade`
+/// and the buffer emptied, its store kept.  The next pass of a loop hands that store to a callee
+/// again; freed and set to the sentinel, a callee that fills its buffer in place answered an
+/// empty vector there.  Emptying runs no hook, so a buffer already empty releases nothing.
+pub(super) fn release_and_empty(b: u16, cascade: u32, data: &Data) -> Vec<Value> {
+    let live = Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(b)]);
+    let run = Value::Call(cascade, vec![Value::Var(b)]);
+    if crate::keys::rebind_frees_buffers() {
+        let sentinel = Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
+        return vec![
+            v_if(live, run, Value::Null),
+            call("OpFreeRef", b, data),
+            v_set(b, sentinel),
+        ];
+    }
+    vec![v_if(
+        live,
+        Value::Insert(vec![run, call("OpClearVector", b, data)]),
+        Value::Null,
+    )]
 }

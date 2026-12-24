@@ -69,9 +69,12 @@ use scope_rebound_captures;
 use scope_leaving_exit;
 use scope_record_presence;
 use scope_capture_home;
+use scope_delivery;
 use scope_capture_copy;
 use scope_value_names;
 use scope_loop_names;
+use scope_arm_binds;
+use scope_capture_binds;
 use scope_held_answer;
 use store_records;
 use call_groups;
@@ -97,8 +100,13 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // @PLN239 P4 S7 — a function value's body answers in its return buffer.
   scope_variants::fill_value_bodies(b, from);
   scope_variants::rewrite_program(b, from);
-  // `@FR-B-Scope` — one fn local per loop that binds its name, before anything reads closures.
-  scope_loop_names::one_local_per_loop(b, from);
+  // `@FR-B-Scope` — one fn local per loop that binds its name, and one droppable per block,
+  // before anything reads closures or places a release.
+  scope_loop_names::one_local_per_scope(b, from);
+  // `@FR-L-CapOwn` — a droppable vector a closure captures, with one producer behind it.
+  scope_capture_binds::bind_apart(b, from);
+  // `@FR-O-Owner` — a droppable vector's branch, bound where each arm makes its value.
+  scope_arm_binds::bind_in_arms(b, from);
   // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.
   scope_held_answer::answer_in_place(b, from);
   // `@FR-L-CapOwn` — a call's closure called without a name, released where it is the caller's.
@@ -215,6 +223,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       orig_code = scope_called_closures::closures_outlive_their_frames(b, orig_code, vars);
       // `@FR-L-CapKeep` — a tuple local's fn member is mirrored by a fn local of its own.
       orig_code = scope_tuple_fn_mirror::mirror_tuple_fn_members(orig_code, vars);
+      // `@FR-H-Drop` — a `return` of another vector releases the elements the buffer still holds.
+      orig_code = scope_delivery::release_displaced(b, ops, d_nr, orig_code, vars);
       why = program[d_nr] ?? "";
       stale = stale_callees(b, from, d_nr, orig_code, refused_nrs);
       // Rust reads the definition's code during a scan (`data.def(d_nr).code()`): the parsed body

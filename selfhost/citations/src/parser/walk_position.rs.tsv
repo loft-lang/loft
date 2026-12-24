@@ -4,3 +4,4 @@ port	selfhost/src/el_walk_replace.loft
 registered	@FR-Col-Group	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Index/2851-a-walk-follows-a-record-leaving-its-linked-group-through-a-keyed-member.loft shows it
 registered	@PLN249	the port places no callee from a header: every callee body is in hand, so it reads each callee's walk effects and function-value calls from the body	selfhost/src/el_walk_position.loft
 registered	@FR-R-CursorPlain	the rewrite is not in the port: src/cursor_plain.rs is `not ported` in NONE.tsv, and the port keeps every note
+registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone

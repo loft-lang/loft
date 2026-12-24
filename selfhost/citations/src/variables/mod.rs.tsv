@@ -68,3 +68,4 @@ registered	loft#1365	The port leaves a generic's tuple return over its variable 
 registered	loft#1543	The port's view walk asks only whether a view is used after its container is disturbed and keeps no link-versus-view fact; a `&` link to a whole container stays live as Rust keeps it on every shape of the attic script a-link-to-a-whole-container-survives-that-containers-growth (p3/settle/mc/p1543.loft), both halves.
 registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
 registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
+registered	loft#2983	the port mints the backing in the pass that needs it	selfhost/src/scope_capture_binds.loft

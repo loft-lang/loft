@@ -851,6 +851,22 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
       if !(pn == "OpGetField" || pn == "OpGetVector" || pn == "OpVectorRef") || len(pargs) == 0 {
         return null;
       }
+      // A function value answers a record of its own (loft#2984).
+      fv = scope_fn::value_call(pargs[0]);
+      if fv >= 0 {
+        rec = match el_types::base(el_vars::tp(vars, fv)) {
+          TyFunction { result: fr, consts: fc } => if (fc & (1 << 32)) == 0 { match fr { TyReference { n } => n, _ => -1 } } else { -1 },
+          _ => -1
+        };
+        if !droppable || rec < 0 || env_variable("LOFT_NO_BINDS_IN_ARMS") != null {
+          return null;
+        }
+        holder = el_vars::work_ref_p2(vars, ir::TyReference { n: rec, dep: [] });
+        el_vars::mark_inline(vars, holder, "call_member_view");
+        tp = ir::TyReference { n: d, dep: [holder] };
+        na = [ir::NdVar { n: holder }] + pargs[1..];
+        return ex(el_ir::v_block([el_ir::v_set(holder, pargs[0]), ir::NdCall { def_nr: pd, args: na }], tp, "inline ref view"), tp);
+      }
       match el_ir::unspan(pargs[0]) {
         NdBlock { block: pbl } => {
           if pbl[0].name != "Object" {
@@ -1383,7 +1399,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   // A call through an expression answering a function value (`fs[1](4)`, `pass(fn(x) { … })(2)`,
   // `(fn(x) { … })(5)`): held in a `__fn_ref_tmp` and called through it (`fn_call_tmp`).
-  if name == "" && f != null && (e.p.nodes[f!] is SIndex || e.p.nodes[f!] is SCall || e.p.nodes[f!] is STupleGet || e.p.nodes[f!] is SParen || e.p.nodes[f!] is SLambda || e.p.nodes[f!] is SIf || e.p.nodes[f!] is SMatch || e.p.nodes[f!] is SBlock) {
+  if name == "" && f != null && (e.p.nodes[f!] is SIndex || e.p.nodes[f!] is SPostfix || e.p.nodes[f!] is SCall || e.p.nodes[f!] is STupleGet || e.p.nodes[f!] is SParen || e.p.nodes[f!] is SLambda || e.p.nodes[f!] is SIf || e.p.nodes[f!] is SMatch || e.p.nodes[f!] is SBlock) {
     ix = el_ex_assign::expression(e, vars, f!);
     if el_types::base(ix.tp) is TyFunction {
       ideps = el_types::deps(ix.tp);

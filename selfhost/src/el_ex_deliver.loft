@@ -1846,7 +1846,12 @@ pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer
         return n;
       }
       if bl.name == "Vector" && literal_backing_store(bl) >= 0 {
-        bl.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, bl.operators[-1]!, ir::NdInt { n: rec }]), b] };
+        // `@FR-H-DropOnce` — an accumulator that lost its deps names no backing to free; the
+        // block that built it does, and the elements are the buffer's from here on.
+        backing = literal_backing_store(bl);
+        bare = match el_ir::unspan(bl.operators[-1]!) { NdVar { n: acc } => len(el_types::deps(el_vars::tp(vars, acc))) == 0, _ => false };
+        moved: vector<ir::Node> = if bare && proxy_says_owned(vars, backing) && !vars.vars[backing]!.argument && env_variable("LOFT_NO_BUILT_RETURN_FIRST") == null { [el::cl(e, "OpFreeRef", [ir::NdVar { n: backing }])] } else { [] };
+        bl.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, bl.operators[-1]!, ir::NdInt { n: rec }])] + moved + [b] };
         return ir::NdBlock { block: [bl] };
       }
       bl.operators[-1] = vector_arms_into(e, vars, bl.operators[-1]!, rb, rec, consumed);

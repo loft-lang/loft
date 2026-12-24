@@ -1,0 +1,309 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-O-Owner`, `@FR-H-DropOnce` (loft#2982): a vector whose elements run a drop hook, bound to a
+// branch of fresh values, is bound in the arms: `q = if c { f(1) } else { g(1) }` is written
+// `q = null; if c { q = f(1) } else { q = g(1) }`.
+//
+// Each arm fills a producer of its own, the buffer it hands its call or its literal's backing.
+// Bound as one value `q` answered for all of them, and a release that asks `q` ran the hooks once
+// per producer, or never where the producers outlive `q`.  Bound in the arm, each bind names the
+// one it filled.
+//
+// A call through a function value is handed no buffer, so its bind gets a producer here
+// (loft#2984): `q = a(1)` is written `q = { __ref_p2_N = a(1); __ref_p2_N }`.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use ir_pass_tree;
+use opt_vr_leaves;
+use scope_backings;
+use scope_fn;
+use scope_move_elide;
+
+struct Arms {
+  // The locals a branch is asked of.
+  asked: vector<boolean>,
+  // The locals an earlier statement names: a bind of any other declares it.
+  named: vector<boolean>,
+  get_field: integer,
+  // The producers made for calls through a function value, declared at the body's head.
+  minted: vector<integer>,
+}
+
+// One branch being written out: what it binds, the producers its arms fill, whether an arm is a
+// call, and whether an arm turned out to hand on what is not fresh.
+struct Sink {
+  q: integer,
+  producers: vector<integer>,
+  minted: vector<integer>,
+  calls: boolean,
+  declined: boolean,
+  get_field: integer,
+}
+
+// Bind each droppable vector's branch in its arms, in every body from `from` on.
+pub fn bind_in_arms(b: ir::Bundle, from: integer) {
+  if env_variable("LOFT_NO_BINDS_IN_ARMS") != null {
+    return;
+  }
+  get_field = scope_fn::def_nr(b, "OpGetField");
+  for d_nr in from..len(b.data.definitions) {
+    for d in b.data.definitions[d_nr..d_nr + 1] {
+      if d.def_type != 1 || len(d.code) == 0 {
+        continue;
+      }
+      asked = [for x in d.variables.variables { is_asked(b, d.variables, x#index) }];
+      if len([for a in asked if a { 1 }]) == 0 {
+        continue;
+      }
+      arms = Arms { asked: asked, named: [for _ in d.variables.variables { false }], get_field: get_field, minted: [] };
+      d.code = [declared(walk(d.code[0]!, d.variables, arms), arms.minted)];
+    }
+  }
+}
+
+// `body` with each of `owners` declared null at its head.
+pub fn declared(body: ir::Node, owners: vector<integer>) -> ir::Node {
+  if len(owners) == 0 {
+    return body;
+  }
+  match body {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: declared(inner, owners) },
+    NdBlock { block } => {
+      bl = block[0];
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: [for w in owners { ir::NdSet { var: w, inner: ir::NdNull } }] + bl.operators, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    _ => body
+  }
+}
+
+// `q`'s type names the producers its binds fill, not the holder a `??` had.
+fn views(f: ir::Function, q: integer, producers: vector<integer>) {
+  deps = [for d in scope_fn::deps(f, q) if !scope_fn::is_compiler_generated(f, d) || is_producer(f, d) { d }];
+  for p in producers {
+    if !scope_fn::has(deps, p) {
+      deps += [p];
+    }
+  }
+  f.variables[q].type_def = [scope_move_elide::with_deps(scope_fn::tp(f, q), deps)];
+}
+
+// The vector a function value answers, `call`, held in a producer of its own.
+struct Owned { w: integer, value: ir::Node }
+
+fn owned_value_call(f: ir::Function, q: integer, call: ir::Node) -> Owned {
+  tp = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, q)));
+  k = 1;
+  for _ in 0..len(f.names) + 1 {
+    if len([for n in f.names if n.made && n.name == "__ref_p2_{k}" { 1 }]) == 0 {
+      break;
+    }
+    k += 1;
+  }
+  w = scope_fn::add_temp_var(f, "__ref_p2_{k}", tp);
+  f.inline_refs += [w];
+  Owned { w: w, value: ir::NdBlock { block: [ir::Block { name: "owned_fresh_bind", operators: [ir::NdSet { var: w, inner: call }, ir::NdVar { n: w }], result: [scope_move_elide::with_deps(tp, [w])], scope: 0, var_size: 0 }] } }
+}
+
+// A producer minted here is past the end of `asked`, and is never asked itself.
+fn asks(arms: Arms, q: integer) -> boolean {
+  q < len(arms.asked) && arms.asked[q]!
+}
+
+fn is_asked(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
+  // A closure's record takes the store over: its release is `@FR-L-CapOwn`'s.
+  scope_fn::base(scope_fn::tp(f, v)) is TyVector && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && !scope_fn::is_captured(f, v) && opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v))
+}
+
+fn walk(n: ir::Node, f: ir::Function, arms: Arms) -> ir::Node {
+  mine = scope_fn::unspan(n);
+  changed = false;
+  match mine {
+    NdSet { var: q, inner } => if asks(arms, q) && is_value_branch(inner) {
+      sink = Sink { q: q, producers: [], minted: [], calls: false, declined: false, get_field: arms.get_field };
+      branch = arm(inner, f, sink);
+      if !sink.declined && (sink.calls || len(sink.producers) > 1) {
+        mine = ir::NdInsert { items: if arms.named[q]! { [branch] } else { [ir::NdSet { var: q, inner: ir::NdNull }, branch] } };
+        changed = true;
+        arms.minted += sink.minted;
+        views(f, q, sink.producers);
+      }
+    } else if asks(arms, q) && scope_fn::value_call(inner) >= 0 {
+      own = owned_value_call(f, q, inner);
+      mine = ir::NdSet { var: q, inner: own.value };
+      changed = true;
+      arms.minted += [own.w];
+      views(f, q, [own.w]);
+    },
+    _ => {}
+  }
+  names_it = binds_or_reads(mine);
+  if names_it >= 0 && names_it < len(arms.named) {
+    arms.named[names_it] = true;
+  }
+  kids = scope_fn::children(mine);
+  if len(kids) == 0 {
+    return if changed { mine } else { n };
+  }
+  walked = ir_pass_tree::with_children(mine, [for c in kids { walk(c, f, arms) }]);
+  match n { NdSpan { pos } => ir::NdSpan { pos: pos, inner: walked }, _ => walked }
+}
+
+fn binds_or_reads(n: ir::Node) -> integer {
+  match n {
+    NdVar { n: v } => v,
+    NdSet { var: v } => v,
+    _ => -1
+  }
+}
+
+pub fn is_value_branch(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdIf => true,
+    NdBlock { block } => len(block[0].operators) > 0 && is_value_branch(block[0].operators[-1]!),
+    _ => false
+  }
+}
+
+// A store a vector's elements are made in: a call's buffer or a literal's backing.
+fn is_producer(f: ir::Function, b: integer) -> boolean {
+  n = scope_fn::fn_label(f, b);
+  n.starts_with("__ref_") || n.starts_with("__vdb_")
+}
+
+// `n`, the value of an arm, as the statement that binds it.
+fn arm(n: ir::Node, f: ir::Function, s: Sink) -> ir::Node {
+  u = scope_fn::unspan(n);
+  if scope_fn::value_call(u) >= 0 {
+    own = owned_value_call(f, s.q, u);
+    s.calls = true;
+    s.minted += [own.w];
+    fills(s, own.w);
+    return ir::NdSet { var: s.q, inner: own.value };
+  }
+  match u {
+    // What a `??` already bound, or `q` itself: the arm keeps it.
+    NdVar { n: v } => if v == s.q { return ir::NdInsert { items: [] }; },
+    NdNull => return ir::NdSet { var: s.q, inner: ir::NdNull },
+    NdCall => {
+      buffer = scope_backings::call_buffer_of(u, f);
+      if buffer >= 0 {
+        s.calls = true;
+        fills(s, buffer);
+        return ir::NdSet { var: s.q, inner: u };
+      }
+    },
+    NdIf { cond, t, f: other } => {
+      one = in_block(arm(t, f, s));
+      return ir::NdIf { cond: cond, t: one, f: in_block(arm(other, f, s)) };
+    },
+    NdBlock { block } => {
+      bl = block[0];
+      if (bl.result[0] ?? ir::TyVoid) is TyNever {
+        return u;
+      }
+      ops = if bl.name == "ncc" { holds(bl.operators, f, s) } else { bl.operators };
+      return ir::NdBlock { block: [ir::Block { name: bl.name, operators: tail(ops, f, s), result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] };
+    },
+    NdInsert { items } => return ir::NdInsert { items: tail(items, f, s) },
+    NdBreak => return u,
+    NdContinue => return u,
+    NdReturn => return u,
+    _ => {}
+  }
+  s.declined = true;
+  u
+}
+
+// The last of `ops` is the arm's value.
+fn tail(ops: vector<ir::Node>, f: ir::Function, s: Sink) -> vector<ir::Node> {
+  if len(ops) == 0 {
+    s.declined = true;
+    return ops;
+  }
+  before = ops[..len(ops) - 1];
+  last = ops[-1]!;
+  // A literal is built in a temporary that views its backing: `q` views the backing too.
+  match scope_fn::unspan(last) {
+    NdVar { n: t } => if t != s.q {
+      bound = last_bind(before, t);
+      backing = scope_backings::literal_backing_of(bound, f, s.get_field);
+      if backing < 0 {
+        s.declined = true;
+        return ops;
+      }
+      fills(s, backing);
+      return before + [ir::NdSet { var: s.q, inner: bound }];
+    },
+    _ => {}
+  }
+  before + [arm(last, f, s)]
+}
+
+// What the last bind of `t` among `ops` binds it to.
+fn last_bind(ops: vector<ir::Node>, t: integer) -> ir::Node {
+  out = ir::NdNull;
+  for op in ops {
+    match scope_fn::unspan(op) {
+      NdSet { var, inner } => { if var == t { out = inner; } },
+      _ => {}
+    }
+  }
+  out
+}
+
+// A `??` holds its subject in a temporary of its own: `q` is that holder, unless the chain reads
+// the `q` it is about to replace.
+fn holds(ops: vector<ir::Node>, f: ir::Function, s: Sink) -> vector<ir::Node> {
+  t = if len(ops) == 0 { -1 } else { match scope_fn::unspan(ops[0]!) { NdSet { var } => var, _ => -1 } };
+  reads_q = len([for op in ops if mentions(op, s.q) { 1 }]) > 0;
+  if t < 0 || reads_q || !scope_fn::is_compiler_generated(f, t) {
+    s.declined = true;
+    return ops;
+  }
+  [for op in ops { rename(op, t, s.q) }]
+}
+
+fn fills(s: Sink, producer: integer) {
+  if !scope_fn::has(s.producers, producer) {
+    s.producers += [producer];
+  }
+}
+
+// An arm that binds runs in a scope of its own: what the bind displaces is released there, on
+// that path alone.
+fn in_block(n: ir::Node) -> ir::Node {
+  match scope_fn::unspan(n) {
+    NdBlock => n,
+    NdIf => n,
+    _ => ir::NdBlock { block: [ir::Block { name: "sunk arm", operators: [n], result: [ir::TyVoid], scope: 0, var_size: 0 }] }
+  }
+}
+
+fn mentions(n: ir::Node, x: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  if binds_or_reads(u) == x {
+    return true;
+  }
+  for c in scope_fn::children(u) {
+    if mentions(c, x) {
+      return true;
+    }
+  }
+  false
+}
+
+fn rename(n: ir::Node, from: integer, to: integer) -> ir::Node {
+  mine = n;
+  match n {
+    NdVar { n: v } => { if v == from { mine = ir::NdVar { n: to }; } },
+    NdSet { var: v, inner } => { if v == from { mine = ir::NdSet { var: to, inner: inner }; } },
+    _ => {}
+  }
+  kids = scope_fn::children(mine);
+  if len(kids) == 0 {
+    return mine;
+  }
+  ir_pass_tree::with_children(mine, [for c in kids { rename(c, from, to) }])
+}

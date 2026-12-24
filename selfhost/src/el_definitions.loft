@@ -1711,7 +1711,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     if e.first_pass {
       withdraw_written_text_buffers(e, vars, e.context);
       add_capture_owner_slots(e, vars, e.context);
-      el_ex_base::unrename_mixed_mid_returns(e, vars, e.context, body!);
+      el_ex_base::unrename_mixed_mid_returns(e, vars, e.context, body!, code);
       reject_shared_mutable_scalar_captures(e, vars, e.context);
     }
     // `infer_function_null_safe` (@PLN46 W3): a function whose every parameter is null-guarded
@@ -2347,6 +2347,7 @@ pub fn between_passes(e: el::El) {
   promote_forward_tuple_returns(e, adopted);
   promote_forward_ref_tuple_params(e, adopted);
   promote_forward_value_params(e);
+  el_ex_base::unrename_block_locals(e);
   reserve_late_return_buffers(e);
   el_def_types::mark_const_operands(e);
 }

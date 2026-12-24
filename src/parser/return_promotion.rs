@@ -7,9 +7,11 @@
 
 use super::control::tail_has_tuple_leaf;
 use super::{DefType, Level, Parser, Type, Value, diagnostic_format};
+use crate::data::Attribute;
 use crate::data::Deps;
 use crate::data::IntegerSpec;
 use crate::variables::VarName;
+use std::collections::HashMap;
 
 /// Which kind of return site `ref_return` is processing: a BODY-TAIL
 /// site may NRVO-rename a local into the buffer attr (the local IS the
@@ -324,31 +326,56 @@ impl Parser {
         if crate::env_once!(std::env::var_os("LOFT_NO_MIXED_MID_RETURN_UNRENAME").is_some()) {
             return;
         }
+        let mut block_locals = Vec::new();
         for r in renames {
             let views_another = self.vars.tp(r.local).depend().iter().any(|d| *d != r.local);
-            if !views_another && !binds_from_coalesce(&self.data.def(ctx).code, r.local) {
-                continue;
+            if views_another || binds_from_coalesce(&self.data.def(ctx).code, r.local) {
+                let def = &mut self.data.definitions[ctx as usize];
+                if let Some(name) =
+                    take_back_rename(&mut def.attributes, &mut def.attr_names, &mut self.vars, &r)
+                {
+                    self.mixed_mid_return_locals.insert((ctx, name));
+                }
+            } else if dies_in_an_inner_block(&self.data.def(ctx).code, r.local) {
+                block_locals.push(r);
             }
-            let name = self.vars.name(r.local).to_string();
-            let def = &mut self.data.definitions[ctx as usize];
-            if def.attr_names.get(&name) != Some(&r.attr) {
-                continue;
-            }
-            def.attributes[r.attr].name = "__retbuf".to_string();
-            def.attributes[r.attr].name_made = true;
-            def.attr_names.remove(&name);
-            def.attr_names.insert("__retbuf".to_string(), r.attr);
-            // Pass 2 starts from this pass's variable table: the local is a local again and
-            // the placeholder the buffer's argument.
-            self.vars
-                .undo_become_argument(r.local, r.defined, r.stack_allocated);
-            if r.placeholder != u16::MAX {
-                self.vars.become_argument(r.placeholder);
-                if !r.placeholder_skip_free {
-                    self.vars.clear_skip_free(r.placeholder);
+        }
+        // Whether such a local's type runs a hook is known once every declaration is read.
+        if !block_locals.is_empty() {
+            self.mid_return_renames.insert(ctx, block_locals);
+        }
+    }
+
+    /// `@FR-H-Drop`'s scope-end clause with `@FR-O-Buffer`, between the passes: a local of an
+    /// inner block, renamed onto the return buffer at a `return` in it, that the block may also
+    /// end without returning.  The buffer lives to the function's end, the local to its block's
+    /// (`@FR-B-Scope`), so where its type runs a hook the buffer gets its name back: the local
+    /// keeps a store of its own, released at the block's end, and the return copies it into the
+    /// buffer (loft#2979).  `LOFT_NO_BLOCK_LOCAL_UNRENAME=1` keeps the rename.
+    pub(crate) fn unrename_block_locals(&mut self) {
+        let renames = std::mem::take(&mut self.mid_return_renames);
+        if !crate::keys::block_local_unrename() {
+            return;
+        }
+        for (ctx, locals) in renames {
+            for r in locals {
+                let hooked = match self.data.def(ctx).variables.tp(r.local).base() {
+                    Type::Reference(t, _) | Type::Enum(t, true, _) => self.data.owns_droppable(*t),
+                    _ => false,
+                };
+                if !hooked {
+                    continue;
+                }
+                let def = &mut self.data.definitions[ctx as usize];
+                if let Some(name) = take_back_rename(
+                    &mut def.attributes,
+                    &mut def.attr_names,
+                    &mut def.variables,
+                    &r,
+                ) {
+                    self.mixed_mid_return_locals.insert((ctx, name));
                 }
             }
-            self.mixed_mid_return_locals.insert((ctx, name));
         }
     }
 
@@ -2322,6 +2349,25 @@ impl Parser {
                     if !vector_bound && buf_var != u16::MAX && !dep.contains(&buf_var) {
                         // Narrow-aware element type (see `append_elem_tp`).
                         let elm = (**elm_tp).clone();
+                        // `@FR-F-Ret`, `@FR-H-DropOnce` — a value BUILT by the return
+                        // (`return [d[0] + 40]`, `return if c { [x] } else { [y] }`) is built
+                        // before the buffer is emptied, and its backing is freed as moved, by
+                        // the walk an implicit tail takes.  Built as the append's argument it
+                        // ran after the clear: a local that IS the buffer read empty there,
+                        // and the backing's scope end ran the hooks of elements the caller
+                        // now holds.  `LOFT_NO_BUILT_RETURN_FIRST=1` clears first again.
+                        if matches!(
+                            v.unspan(),
+                            Value::Block(_) | Value::Insert(_) | Value::If(..)
+                        ) && crate::keys::built_return_first()
+                            && self.materialize_vector_arms_into(&elm, &mut v, buf_var)
+                        {
+                            *val = Value::Return(Box::new(v));
+                            if buf_attr != u16::MAX {
+                                self.set_delivered_vector_return(elm, buf_attr);
+                            }
+                            return;
+                        }
                         let rec_tp = self.append_elem_tp(&elm);
                         // Clear first: delivery REPLACES the buffer content
                         // (a caller's loop reuses the same fn-scoped buffer;
@@ -2394,6 +2440,77 @@ impl Parser {
         }
         *val = Value::Return(Box::new(v));
     }
+}
+
+/// Give the buffer a `return` renamed onto local `r.local` its own name back, and the variable
+/// table its flags: pass 2 starts from this pass's table, so the local is a local again and the
+/// placeholder the buffer's argument.  Answers the local's name, or `None` where the attribute
+/// no longer carries it.
+fn take_back_rename(
+    attributes: &mut [Attribute],
+    attr_names: &mut HashMap<String, usize>,
+    vars: &mut crate::variables::Function,
+    r: &super::MidReturnRename,
+) -> Option<String> {
+    let name = vars.name(r.local).to_string();
+    if attr_names.get(&name) != Some(&r.attr) {
+        return None;
+    }
+    attributes[r.attr].name = "__retbuf".to_string();
+    attributes[r.attr].name_made = true;
+    attr_names.remove(&name);
+    attr_names.insert("__retbuf".to_string(), r.attr);
+    vars.undo_become_argument(r.local, r.defined, r.stack_allocated);
+    if r.placeholder != u16::MAX {
+        vars.become_argument(r.placeholder);
+        if !r.placeholder_skip_free {
+            vars.clear_skip_free(r.placeholder);
+        }
+    }
+    Some(name)
+}
+
+/// Is `v` a local of blocks inside `code` alone, one of which can end without leaving the
+/// function?  A local's block is the one that binds it (`@FR-B-Scope`: no statement after the
+/// block reads it); a block that always returns hands it out on every path.  `v` is already the
+/// return buffer here, so a delivery's own writes to it (a `return`'s value, a tail's copy) are
+/// the buffer's and say nothing about the local.
+fn dies_in_an_inner_block(code: &Value, v: u16) -> bool {
+    /// Whether `n` binds `v` outside any block of its own, and into `falls` whether a block in
+    /// `n` that binds it can fall through.
+    fn binds_here(n: &Value, v: u16, falls: &mut bool) -> bool {
+        match n.unspan() {
+            Value::Block(b)
+                if b.name == "one_buffer_chain" || b.name == "materialized_view_return" =>
+            {
+                false
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                let mut home = false;
+                for op in &b.operators {
+                    home |= binds_here(op, v, falls);
+                }
+                *falls |= home && !matches!(b.result, Type::Never);
+                false
+            }
+            Value::Return(_) => false,
+            Value::Set(x, _) if *x == v => true,
+            other => {
+                let mut home = false;
+                other.for_each_child(&mut |c| home |= binds_here(c, v, falls));
+                home
+            }
+        }
+    }
+    let Value::Block(body) = code.unspan() else {
+        return false;
+    };
+    let mut falls = false;
+    let mut outer = false;
+    for op in &body.operators {
+        outer |= binds_here(op, v, &mut falls);
+    }
+    falls && !outer
 }
 
 /// Does `code` bind `v` from a `??` whose subject is held by a temp (an `ncc` block), anywhere?

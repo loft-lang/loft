@@ -77,7 +77,8 @@ fn remove_at_indices(ops: vector<ir::Node>, gone: vector<integer>) -> vector<ir:
 }
 
 struct Count {
-  n: integer
+  n: integer,
+  distinct: integer // `OpDistinctStore`, the entry witness's test around a guard
 }
 
 fn drop_never_free_list(b: ir::Bundle, ops: vector<ir::Node>, guarded: integer, cnt: Count) -> vector<ir::Node> {
@@ -407,50 +408,102 @@ fn binding_call(b: ir::Bundle, op: ir::Node, v: integer, wide: boolean) -> BindC
   }
 }
 
+struct GuardedPair {
+  x: integer,
+  y: integer
+}
+
+fn arg_pair(args: vector<ir::Node>) -> GuardedPair? {
+  if len(args) != 2 {
+    return null;
+  }
+  x = ir_pass_tree::var_of(args[0]!) ?? -1;
+  y = ir_pass_tree::var_of(args[1]!) ?? -1;
+  if x < 0 || y < 0 || x == y {
+    return null;
+  }
+  GuardedPair { x: x, y: y }
+}
+
+// The two locals `(x, y)` of the guard `OpFreeRefIfDistinct(x, y)`, bare or under the promoted
+// buffer's entry witness (`if OpDistinctStore(x, w) <guard>`): one that never frees goes whole.
+// `LOFT_NO_WITNESSED_BUFFER_GUARDS=1` reads only the bare form.
+fn guard_pair(op: ir::Node, guarded: integer, cnt: Count) -> GuardedPair? {
+  match scope_fn::unspan(op) {
+    NdCall { def_nr: g, args } => {
+      if g == guarded {
+        return arg_pair(args);
+      }
+      null
+    },
+    NdIf { cond, t, f } => {
+      if !(scope_fn::unspan(f) is NdNull) || env_set("LOFT_NO_WITNESSED_BUFFER_GUARDS") {
+        return null;
+      }
+      tested: GuardedPair? = match scope_fn::unspan(cond) {
+        NdCall { def_nr: g, args } => if g == cnt.distinct { arg_pair(args) } else { null },
+        _ => null
+      };
+      freed: GuardedPair? = match scope_fn::unspan(t) {
+        NdCall { def_nr: g, args } => if g == guarded { arg_pair(args) } else { null },
+        _ => null
+      };
+      if tested == null || freed == null || tested!.x != freed!.x {
+        return null;
+      }
+      freed
+    },
+    _ => null
+  }
+}
+
 fn decide_live_list(b: ir::Bundle, ops: vector<ir::Node>, has_loop: boolean, loop_writes: vector<integer>, fs: FrameStack, guarded: integer, wide: boolean, cnt: Count) -> vector<ir::Node> {
   gone: vector<integer> = [];
   for gi in 0..len(ops) {
-    match scope_fn::unspan(ops[gi]!) {
-      NdCall { def_nr: op, args } => if op == guarded && len(args) == 2 {
-        x = ir_pass_tree::var_of(args[0]!) ?? -1;
-        y = ir_pass_tree::var_of(args[1]!) ?? -1;
-        if x >= 0 && y >= 0 && x != y {
-          matched_callee = -1;
-          matched_b = -1;
-          matched_at = -1;
-          for side in 0..2 {
-            v = if side == 0 { x } else { y };
-            buf = if side == 0 { y } else { x };
-            if matched_callee < 0 {
-              at = -1;
-              k = gi - 1;
-              while k >= 0 {
-                if writes_slot(b, ops[k]!, v, false) || writes_slot(b, ops[k]!, buf, false) {
-                  at = k;
-                  break;
-                }
-                k -= 1;
-              }
-              if at >= 0 && !writes_slot(b, ops[at]!, buf, false) {
-                bc = binding_call(b, ops[at]!, v, wide);
-                if bc != null && bc!.buf == buf {
-                  matched_callee = bc!.callee;
-                  matched_b = buf;
-                  matched_at = at;
-                }
-              }
-            }
+    gp = guard_pair(ops[gi]!, guarded, cnt);
+    if gp == null {
+      continue;
+    }
+    x = gp!.x;
+    y = gp!.y;
+    matched_callee = -1;
+    matched_b = -1;
+    matched_at = -1;
+    for side in 0..2 {
+      v = if side == 0 { x } else { y };
+      buf = if side == 0 { y } else { x };
+      if matched_callee < 0 {
+        at = -1;
+        k = gi - 1;
+        while k >= 0 {
+          if writes_slot(b, ops[k]!, v, false) || writes_slot(b, ops[k]!, buf, false) {
+            at = k;
+            break;
           }
-          if matched_callee >= 0 {
-            st = state_at(b, ops, matched_at, has_loop, loop_writes, fs, matched_b, wide);
-            if st == 1 && !env_set("LOFT_NO_LIVE_BUFFER_GUARDS") && binds::answers_live_buffer(b, matched_callee, []) {
-              gone += [gi];
-              cnt.n += 1;
-            }
+          k -= 1;
+        }
+        if at >= 0 && !writes_slot(b, ops[at]!, buf, false) {
+          bc = binding_call(b, ops[at]!, v, wide);
+          if bc != null && bc!.buf == buf {
+            matched_callee = bc!.callee;
+            matched_b = buf;
+            matched_at = at;
           }
         }
-      },
-      _ => {}
+      }
+    }
+    if matched_callee >= 0 {
+      // The buffer's own guard (`x` is the buffer) asks nothing of its state: null, it has
+      // nothing to release, and naming a store, the callee answers that store.
+      st = if x == matched_b && !env_set("LOFT_NO_BUFFER_ANY_STATE") {
+        1
+      } else {
+        state_at(b, ops, matched_at, has_loop, loop_writes, fs, matched_b, wide)
+      };
+      if st == 1 && !env_set("LOFT_NO_LIVE_BUFFER_GUARDS") && binds::answers_live_buffer(b, matched_callee, []) {
+        gone += [gi];
+        cnt.n += 1;
+      }
     }
   }
   remove_at_indices(ops, gone)
@@ -788,6 +841,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   if guarded < 0 || plain < 0 {
     return 0;
   }
+  distinct = lower::find(b, "OpDistinctStore") ?? -1;
   answers = !env_set("LOFT_NO_ANSWER_GUARDS");
   total = 0;
   for d in b.data.definitions {
@@ -797,7 +851,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     d_nr = d#index;
     code = d.code[0]!;
     if answers {
-      cnt = Count { n: 0 };
+      cnt = Count { n: 0, distinct: distinct };
       code = drop_never_free(b, code, guarded, cnt);
       if !env_set("LOFT_NO_LIVE_BUFFER_GUARDS") {
         code = drop_live_buffer(b, code, guarded, cnt);

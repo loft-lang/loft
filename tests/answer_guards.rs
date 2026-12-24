@@ -71,6 +71,8 @@ fn introspect_path(path: &Path, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_HOST_RESULT")
         .env_remove("LOFT_NO_S1_STASH")
         .env_remove("LOFT_NO_REBIND_AS_BUFFER")
+        .env_remove("LOFT_NO_WITNESSED_BUFFER_GUARDS")
+        .env_remove("LOFT_NO_BUFFER_ANY_STATE")
         .arg("introspect")
         .arg(path);
     for (k, v) in env {
@@ -167,6 +169,32 @@ fn a_guard_over_a_call_answering_the_live_buffer_goes() {
         c4.contains(guard),
         "c4 IR: a callee with an exit answering another store keeps the guard\n{c4}"
     );
+}
+
+/// `@FR-O-Buffer` — a promoted buffer's guard stands under its entry witness, and the callee
+/// answers that buffer whether it was handed null or a store: the guard goes, its test with it.
+#[test]
+fn a_witnessed_guard_over_the_functions_own_buffer_goes() {
+    let file = "981-split-ownership-return.loft";
+    let guard = "if OpDistinctStore(__ref_1(0), __rbw___ref_1(0)) \
+                 OpFreeRefIfDistinct(__ref_1(0), __ret_1(1)) else null;";
+    let on = introspect(file, &[]);
+    let pick = ir_section(&on, "n_i981_pick@cp1");
+    assert!(
+        pick.contains("return __ret_1(1);") && !pick.contains("OpFreeRefIfDistinct(__ref_1(0)"),
+        "i981_pick@cp1 IR: no guard over a callee that answers the buffer\n{pick}"
+    );
+    for switch in [
+        "LOFT_NO_WITNESSED_BUFFER_GUARDS",
+        "LOFT_NO_BUFFER_ANY_STATE",
+    ] {
+        let kept = introspect(file, &[(switch, "1")]);
+        let pick = ir_section(&kept, "n_i981_pick@cp1");
+        assert!(
+            pick.contains(guard),
+            "i981_pick@cp1 IR under {switch}: the scope pass's guard\n{pick}"
+        );
+    }
 }
 
 #[test]

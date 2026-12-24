@@ -110,19 +110,30 @@ impl Parser {
                 tp,
             ));
         }
-        let Some(Value::Call(fd, _)) = pargs.first().map(Value::unspan) else {
-            return None;
-        };
         // A NULLABLE record (`-> S?`) read without `!` keeps the copy: that lowering tests for
         // absence before it reads the member, and a view would project out of a record that may
         // not exist.
-        if matches!(self.data.def(*fd).returned(), Type::Optional(_)) {
-            return None;
-        }
-        // A FRESH record (`fresh_call_record`): a returned local, delivered through the
-        // callee's hidden return buffer, is as fresh as a literal tail's.  Copying its member
-        // out instead released the member twice.
-        let rec = self.fresh_call_record(*fd)?;
+        let rec = match pargs.first().map(Value::unspan) {
+            // A FRESH record (`fresh_call_record`): a returned local, delivered through the
+            // callee's hidden return buffer, is as fresh as a literal tail's.  Copying its member
+            // out instead released the member twice.
+            Some(Value::Call(fd, _))
+                if !matches!(self.data.def(*fd).returned(), Type::Optional(_)) =>
+            {
+                self.fresh_call_record(*fd)?
+            }
+            // A function value answers a record of its own (loft#2984).
+            Some(call) if crate::keys::binds_in_arms() => {
+                match self.vars.tp(call.value_call()?).base() {
+                    Type::Function(_, ret, _, consts) if !consts.ret_ref() => match ret.as_ref() {
+                        Type::Reference(rec, _) => *rec,
+                        _ => return None,
+                    },
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
         let pd = *pd;
         let mut pargs = pargs.clone();
         // The holder owns the fresh record, so it carries no deps; a pass-2-only site, so the

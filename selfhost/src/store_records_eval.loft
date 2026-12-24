@@ -19,6 +19,7 @@ use store_records_state::*;
 use store_records_pairs;
 use store_records_story;
 use store_records_shapes;
+use store_records_unbuilt;
 use store_records_ends::*;
 use store_records_decide;
 use store_records_join::*;
@@ -740,6 +741,7 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
             moved = find_var_idx(f, "__hoff_{f.variables[src]!.name}") >= 0;
             for sk in stores_of(state_pts(st, src)) {
               st.dropped = iset_add(st.dropped, sk);
+              st.owed = iset_rem(st.owed, sk);
               if !own_lease && !moved {
                 st.lease_copied = lease_put(st.lease_copied, sk, x);
               }
@@ -1966,6 +1968,9 @@ fn clone_run_for_shadow(r: Run) -> Run {
     end_lines: [for el in r.end_lines { el }],
     reminted: [for rm in r.reminted { rm }],
     distinct_guards: [for dg in r.distinct_guards { dg }],
+    buffer: r.buffer,
+    vector_buffer: r.vector_buffer,
+    after_hook: r.after_hook,
     answer: r.answer,
     answer_holds: r.answer_holds,
     imprecise: r.imprecise,
@@ -2186,6 +2191,7 @@ pub fn seq_ops(r: Run, ops: vector<ir::Node>, op_nids: vector<integer>, st: Stat
   for i in 0..len(ops) {
     op = ops[i]!;
     onid = op_nids[i]!;
+    store_records_unbuilt::delivered_over(r, op, if i + 1 < len(ops) { ops[i + 1]! } else { ir::NdNull }, cur_st);
     prev_val = cur_val;
     store_records_shapes::shapes_keep_value(r, cur_st, level);
     r.pending += [PendingEntry { pts: prev_val.pts }];
@@ -2389,6 +2395,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         null
       };
       val_u = binds::unspan_node(val);
+      st.emptied = iset_rem(st.emptied, x);
       match val_u {
         NdBoolean { b: bv } => {
           st.flags = flag_put(st.flags, x, bv);
@@ -2510,6 +2517,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         }
       }
       store_records_shapes::shapes_walk_bind(r, s, x, val);
+      store_records_unbuilt::buffer_answer_bound(s, x);
       StepOut { st: s, val: out_val }
     }
     NdIf { cond, t: then_v, f: else_v } => {
@@ -2560,11 +2568,15 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         r.distinct_guards = r.distinct_guards[0..len(r.distinct_guards) - 1];
       }
       else_out = if else_st != null { eval_expr(r, else_v, cnids[2]!, else_st!) } else { null };
+      r.after_hook = store_records_unbuilt::is_guarded_hook(r, cond, then_v, else_v);
       out = join_out(r, then_out, else_out);
       if out == null {
         return null;
       }
       joined_st = out!.st;
+      if r.buffer >= 0 && binds::buffer_mint_if_absent(v, r.buffer, r.ops.database) {
+        joined_st.entry_buffer = [];
+      }
       for si in shadows {
         ps = si.pre;
         ps.shapes = si.sh;

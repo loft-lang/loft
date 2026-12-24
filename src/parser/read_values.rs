@@ -18,7 +18,7 @@
 //! collection, at the end of its block when it is a record.
 
 use super::Parser;
-use crate::data::{DefType, Type, Value, v_block, v_set};
+use crate::data::{DefType, Deps, Type, Value, v_block, v_set};
 
 /// The hoists one full expression collects: each `Set(holder, value)` in evaluation order.
 struct Reads {
@@ -320,8 +320,11 @@ impl Parser {
         let Some(tp) = self.rv_fresh_type(call) else {
             return false;
         };
-        // Its own operands run before it, so their reads are hoisted first.
+        // Its own operands run before it, so their reads are hoisted first.  A branch runs its
+        // arms where it is hoisted to, ahead of what follows.
+        let called = reads.called;
         self.rv_expr(call, reads, false);
+        reads.called = called;
         let held = self.create_unique("read", &tp);
         self.vars.mark_user_named(held);
         let value = std::mem::replace(call, Value::Null);
@@ -340,6 +343,20 @@ impl Parser {
             && self.data.type_owns_droppable_anywhere(&bl.result)
         {
             return Some(bl.result.without_deps());
+        }
+        if crate::keys::binds_in_arms()
+            && let Some(tp) = self.rv_fresh_branch(v)
+        {
+            return Some(tp);
+        }
+        // A call through a function value answers a store of its own (loft#2984).
+        if crate::keys::binds_in_arms()
+            && let Some(f) = v.value_call()
+            && let Type::Function(_, ret, _, consts) = self.vars.tp(f).base()
+            && !consts.ret_ref()
+            && self.data.type_owns_droppable_anywhere(ret)
+        {
+            return Some(ret.without_deps());
         }
         let Value::Call(d, _) = v.unspan() else {
             return None;
@@ -360,6 +377,42 @@ impl Parser {
             Some(def.returned.clone())
         } else {
             Some(self.vars.tp(buffer).depending(buffer))
+        }
+    }
+
+    /// The holder type of a branch whose arms are fresh vectors (`len(if c { f() } else { g() })`,
+    /// loft#2982): a view of every buffer an arm's call fills.  `None` where an arm is anything
+    /// but such a call or `null`.
+    fn rv_fresh_branch(&self, v: &Value) -> Option<Type> {
+        match v.unspan() {
+            Value::If(_, then, other) => {
+                let arm = |n: &Value| match n.unspan() {
+                    Value::Null => Some(None),
+                    n => self.rv_fresh_arm(n).map(Some),
+                };
+                match (arm(then)?, arm(other)?) {
+                    (Some(one), Some(two)) => {
+                        let mut deps = one.depend();
+                        deps.extend(two.depend());
+                        Some(one.with_deps(&Deps::frame(deps)))
+                    }
+                    (one, other) => one.or(other),
+                }
+            }
+            Value::Block(bl) if !is_statement_list(bl.name) || bl.operators.len() == 1 => {
+                bl.operators.last().and_then(|l| self.rv_fresh_branch(l))
+            }
+            _ => None,
+        }
+    }
+
+    fn rv_fresh_arm(&self, a: &Value) -> Option<Type> {
+        match a.unspan() {
+            Value::If(..) => self.rv_fresh_branch(a),
+            Value::Block(bl) => bl.operators.last().and_then(|l| self.rv_fresh_arm(l)),
+            a => self
+                .rv_fresh_type(a)
+                .filter(|tp| matches!(tp.base(), Type::Vector(_, _))),
         }
     }
 

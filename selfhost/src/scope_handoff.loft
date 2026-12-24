@@ -189,12 +189,39 @@ fn collection_copy_ends(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, arg
   -1
 }
 
-// Every store a whole-collection copy may move
-// its elements out of.
+// The backing of a LITERAL a whole-collection copy reads (`[Res { … }]` answered by a lambda,
+// copied into the caller's buffer): nobody else names it, so its elements move with the copy and
+// the backing ends without their hooks (`@FR-H-Move`, loft#2984).  -1 for none.
+fn literal_copy_backing(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
+  if d_nr < 0 || len(args) < 2 {
+    return -1;
+  }
+  nm = b.data.definitions[d_nr].name;
+  if nm != "OpAppendVector" && nm != "OpReplaceVector" {
+    return -1;
+  }
+  t = match scope_fn::unspan(args[1]!) {
+    NdBlock { block } => if block[0].name == "Vector" && len(block[0].operators) > 0 {
+      match scope_fn::unspan(block[0].operators[-1]!) { NdVar { n } => n, _ => -1 }
+    } else {
+      -1
+    },
+    _ => -1
+  };
+  if t < 0 || len(scope_fn::deps(f, t)) != 1 {
+    return -1;
+  }
+  bk = scope_fn::deps(f, t)[0]!;
+  if bk < scope_fn::count(f) && !scope_fn::is_argument(f, bk) && scope_fn::fn_label(f, bk).starts_with("__vdb_") && scope_args::accessor_root_var(b, args[0]!) != bk && scope_drops::drop_hook(s, b, f, bk) != null { bk } else { -1 }
+}
+
+// Every store a whole-collection copy may move its elements out of: the one its source's type
+// names, and every other producer the source is bound to.
 fn collection_copy_backings(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> vector<integer> {
   first = collection_copy_handoff(s, b, d_nr, args, f);
   if first < 0 {
-    return [];
+    lit = literal_copy_backing(s, b, d_nr, args, f);
+    return if lit < 0 { [] } else { [lit] };
   }
   out: vector<integer> = [first];
   ends = collection_copy_ends(s, b, d_nr, args, f);
@@ -204,7 +231,7 @@ fn collection_copy_backings(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer,
   dst = ends / 65536;
   src = ends % 65536;
   dst_deps = scope_fn::deps(f, dst);
-  for bk in scope_scan::list_of(s.vector_backings, src) {
+  for bk in scope_scan::list_of(s.vector_backings, src) + scope_scan::list_of(s.producer_owned, src) {
     if bk != dst && !scope_fn::has(dst_deps, bk) && !scope_fn::has(out, bk) && scope_drops::drop_hook(s, b, f, bk) != null {
       out += [bk];
     }

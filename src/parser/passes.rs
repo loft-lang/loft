@@ -1243,6 +1243,7 @@ impl Parser {
         // buffers below and before the H5 snapshot.
         self.refresh_bound_method_stubs();
         self.promote_late_text_buffers();
+        self.unrename_block_locals();
         self.resolve_late_lambda_returns();
         self.reserve_late_return_buffers();
         self.widen_late_call_joins();

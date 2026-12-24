@@ -441,6 +441,21 @@ pub fn kind_name(t: ir::TypeT) -> text {
   }
 }
 
+// The variable a call through a FUNCTION VALUE goes through: `a(1)`, or the same call of a value read
+// off a field or an element (`h.go(1)`), held in a temporary ahead of the call (`fn_call_tmp`).  -1
+// where `n` is no such call (loft#2984).
+pub fn value_call(n: ir::Node) -> integer {
+  match unspan(n) {
+    NdCallRef { var } => var,
+    NdBlock { block } => if block[0].name == "fn_call_tmp" && len(block[0].operators) > 0 {
+      match unspan(block[0].operators[-1]!) { NdCallRef { var: held } => held, _ => -1 }
+    } else {
+      -1
+    },
+    _ => -1
+  }
+}
+
 // port: variables/mod.rs fn add_temp_var — an existing name is handed back (re-typed where a
 // generated temp's type changed), else a new variable with that name.
 pub fn add_temp_var(f: ir::Function, nm: text, t: ir::TypeT) -> integer {

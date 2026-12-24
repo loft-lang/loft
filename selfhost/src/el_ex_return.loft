@@ -416,6 +416,10 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           oret_lit = el::def(e, e.context).returned[0] ?? result;
           e.b.data.definitions[e.context].returned = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(oret_lit)), [oba_lit]) }];
         }
+        // Built before the buffer is emptied: a local that IS the buffer reads as it stands.
+        if built_return_first() {
+          return ex(ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, v.code, rbuf_opt, rrow_opt) }, ir::TyNever);
+        }
         ob_lit = ir::NdVar { n: rbuf_opt };
         return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [ob_lit]), el::cl(e, "OpAppendVector", [ob_lit, v.code, ir::NdInt { n: rrow_opt }]), ir::NdReturn { inner: ob_lit }] }, ir::TyNever);
       }
@@ -446,6 +450,10 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
         if qbuf >= 0 && rba >= 0 && qrow >= 0 && el_vars::label(vars, qbuf) == "__retbuf" {
           rn2 = el_types::with_deps(rret, [rba]);
           e.b.data.definitions[rd].returned = [rn2];
+          if built_return_first() {
+            qcons: vector<integer> = [];
+            return ex(ir::NdReturn { inner: el_ex_deliver::vector_arms_into(e, vars, v.code, qbuf, qrow, qcons) }, ir::TyNever);
+          }
           qb = ir::NdVar { n: qbuf };
           pre: vector<ir::Node> = [];
           last = v.code;
@@ -558,6 +566,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             rdef = el::def(e, e.context);
             merged_param = len([for ra in vars.start_ret_deps if ra >= 0 && ra < len(rdef.attributes) && !rdef.attributes[ra]!.hidden { ra }]) > 0;
             if rbuf >= 0 && rrow >= 0 && (el_vars::label(vars, rbuf) != "__retbuf" || merged_param) {
+              if built_return_first() {
+                return ex(ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, v.code, rbuf, rrow) }, ir::TyNever);
+              }
               b = ir::NdVar { n: rbuf };
               return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, v.code, ir::NdInt { n: rrow }]), ir::NdReturn { inner: b }] }, ir::TyNever);
             }
@@ -2143,4 +2154,10 @@ fn answers_fn_local(n: ir::Node) -> boolean {
     NdBlock { block } => len(block[0]!.operators) > 0 && answers_fn_local(block[0]!.operators[len(block[0]!.operators) - 1]!),
     _ => chooses_fn_locals(n)
   }
+}
+
+// `@FR-F-Ret`, `@FR-H-DropOnce` — an early `return` that builds its vector builds it before the
+// return buffer is emptied, and its backing is freed as moved (loft#2978).
+fn built_return_first() -> boolean {
+  env_variable("LOFT_NO_BUILT_RETURN_FIRST") == null
 }

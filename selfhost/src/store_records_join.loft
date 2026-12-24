@@ -113,6 +113,7 @@ pub fn demote_site(st: State, site: integer) {
   got = info_get(st.stores, cur);
   if got == null {
     st.dropped_must = iset_rem(st.dropped_must, cur);
+    st.owed = iset_rem(st.owed, cur);
     st.dropped_unless = unless_without(st.dropped_unless, cur);
   }
   if got != null {
@@ -125,6 +126,9 @@ pub fn demote_site(st: State, site: integer) {
       st.tagged = iset_add(st.tagged, old);
     } else {
       st.tagged = iset_rem(st.tagged, old);
+    }
+    if iset_has(st.owed, cur) {
+      st.owed = iset_add(iset_rem(st.owed, cur), old);
     }
     // Its hook state goes with it, as its tag does; the store minted next starts with none.
     was_hooked = iset_has(st.dropped_must, cur);
@@ -247,6 +251,18 @@ fn join_must_set(a: State, b: State, sa: vector<integer>, sb: vector<integer>) -
     }
   }
   out
+}
+
+// The owed stores that are live on this side: one that tested the buffer null holds nothing a hook
+// is owed for.
+fn owed_live(st: State) -> vector<integer> {
+  [for k in st.owed if sinfo_has(info_of(st, k), ST_LIVE) { k }]
+}
+
+// What the function's own vector buffer holds on a side of a join (`State.held`), where the buffer
+// was not found null on it: a null buffer holds nothing.
+fn held_on(st: State) -> integer {
+  if st.held >= 0 && pts_has(state_pts(st, st.held), pt_param(st.held)) { st.held } else { -1 }
 }
 
 #long "inherited"
@@ -415,6 +431,7 @@ pub fn join_state(r: Run, a: State, b: State) -> State {
     field_captures: fc,
     stale_records: iset_union(a.stale_records, b.stale_records),
     flags: flags,
+    emptied: iset_inter(a.emptied, b.emptied),
     points: points,
     linked: linked,
     nonnull: iset_inter(a.nonnull, b.nonnull),
@@ -426,6 +443,9 @@ pub fn join_state(r: Run, a: State, b: State) -> State {
     dropped_unless: unless_union(a.dropped_unless, b.dropped_unless),
     dropped_must: join_must_set(a, b, a.dropped_must, b.dropped_must),
     placeholders: join_must_set(a, b, a.placeholders, b.placeholders),
+    entry_buffer: iset_union(a.entry_buffer, b.entry_buffer),
+    owed: iset_union(owed_live(a), owed_live(b)),
+    held: max(held_on(a), held_on(b)),
     lease_copied: lc,
     tagged: join_must_set(a, b, a.tagged, b.tagged),
     rel: store_records_pairs::join_rel(a, b),
@@ -584,11 +604,12 @@ pub fn state_eq(a: State, b: State) -> boolean {
       return false;
     }
   }
-  if !iset_eq(a.nonnull, b.nonnull) || !iset_eq(a.copies, b.copies)
+  if !iset_eq(a.emptied, b.emptied) || !iset_eq(a.nonnull, b.nonnull) || !iset_eq(a.copies, b.copies)
       || !iset_eq(a.records, b.records) || !iset_eq(a.placed, b.placed)
       || !iset_eq(a.dropped, b.dropped) || !unless_eq(a.dropped_unless, b.dropped_unless)
       || !iset_eq(a.dropped_must, b.dropped_must) || !iset_eq(a.tagged, b.tagged)
-      || !iset_eq(a.placeholders, b.placeholders) {
+      || !iset_eq(a.placeholders, b.placeholders)
+      || !iset_eq(a.entry_buffer, b.entry_buffer) || !iset_eq(a.owed, b.owed) || a.held != b.held {
     return false;
   }
   if len(a.lease_copied) != len(b.lease_copied) { return false; }

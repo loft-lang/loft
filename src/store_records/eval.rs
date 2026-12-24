@@ -340,6 +340,7 @@ impl Run<'_> {
                 } else {
                     None
                 };
+                st.emptied.remove(x);
                 if let Value::Boolean(c) = val.unspan() {
                     st.flags.insert(*x, *c);
                     return Some((st, Val::null()));
@@ -491,6 +492,7 @@ impl Run<'_> {
                     self.shapes_link_write(&mut st, link, t, releases);
                 }
                 self.shapes_walk_bind(&mut st, *x, val);
+                Self::buffer_answer_bound(&mut st, *x);
                 Some((st, out))
             }
             Value::If(cond, then_v, else_v) => {
@@ -523,7 +525,13 @@ impl Run<'_> {
                     self.distinct_guards.pop();
                 }
                 let else_out = else_st.and_then(|s| self.eval(else_v, s));
+                self.after_hook = self.is_guarded_hook(v);
                 let mut out = join_out(then_out, else_out)?;
+                if let Some(b) = self.buffer
+                    && crate::live_buffer::buffer_mint_if_absent(v.unspan(), b, self.ops.database)
+                {
+                    out.0.entry_buffer.clear();
+                }
                 for (body, sh, mut pre) in shadow {
                     pre.shapes = sh;
                     let more = self.shapes_shadow(body, pre);
@@ -957,6 +965,7 @@ impl Run<'_> {
             ))) != u16::MAX;
             for k in Self::stores_of(&Self::pts(st, *src)) {
                 st.dropped.insert(k);
+                st.owed.remove(&k);
                 if !own_lease && !moved {
                     st.lease_copied.insert(k, *x);
                 }
@@ -2149,7 +2158,8 @@ impl Run<'_> {
     pub(super) fn seq(&mut self, ops: &[Value], st: State) -> Option<(State, Val)> {
         let mut cur = (st, Val::null());
         let level = self.shapes_level_enter();
-        for op in ops {
+        for (i, op) in ops.iter().enumerate() {
+            self.delivered_over(op, ops.get(i + 1), &cur.0);
             let value = cur.1;
             self.shapes_keep_value(&mut cur.0, level);
             self.pending.push(value.pts.clone());

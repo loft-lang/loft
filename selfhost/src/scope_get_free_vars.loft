@@ -82,11 +82,16 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     // `@FR-H-Drop`, the scope-end clause — a VECTOR local whose elements live in a backing of an
     // OUTER scope is released here through the backing's hook and emptied, unless a closure
     // record adopted its store (`capture_adoption_owns_free`).
-    backing = scope_backings::outer_collection_backing(f, v, vars, scope_scan::get(s.bind_backing, v));
-    if backing >= 0 && !scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v) {
-      hook = scope_drops::scope_end_drop(s, b, f, backing);
-      if hook != null {
-        ls += [hook!];
+    if !scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v) {
+      released = false;
+      for backing in scope_drops::collection_backings_at_end(s, f, v, vars) {
+        hook = scope_drops::scope_end_drop(s, b, f, backing);
+        if hook != null {
+          ls += [hook!];
+          released = true;
+        }
+      }
+      if released {
         ls += [ir::NdCall { def_nr: s.ops.clear_vector, args: [ir::NdVar { n: v }] }];
       }
     }

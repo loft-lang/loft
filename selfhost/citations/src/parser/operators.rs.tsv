@@ -63,3 +63,4 @@ registered	loft#1615	the write-back arm of `OpGetShortSpare`, which nothing emit
 registered	@FR-Const-Bind	The port refuses the rebind of a `const` binding and lets its contents be written in its assignment elaborator.	selfhost/src/el_ex_assign.loft
 registered	@FR-Const-ScalarCollapse	The port's syntax-diagnostics walk refuses every write to a typed `const` local, both axes at once for a scalar.	selfhost/src/el_diag.loft
 registered	loft#953	the port owes it: the test that declines the give-away bit for a call answering the caller's hidden buffer (`answers_caller_buffer`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#2984	the port builds the member view of a fresh record in its member read	selfhost/src/el_ex_member.loft
