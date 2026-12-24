@@ -63,6 +63,10 @@ pub(crate) const FACT_REMOVES: &str = "removes";
 /// The `&` parameters a body reassigns whole, its own statements only
 /// (`view_walk::reassigned_ref_params`).
 pub(crate) const FACT_REASSIGNS_REF: &str = "reassigns_ref";
+/// Where a call may fill the caller's own record through the hidden return buffer
+/// (`rebind_place::rebind_safe_fact`, `@FR-R-Rebind`): `<k>:<n>` per parameter `k` (`-`: none),
+/// safe asked up to `n` callees deep.  Absent: the callee is not read, as one with no body.
+pub(crate) const FACT_REBIND_SAFE: &str = "rebind_safe";
 /// The closure records a factory's answer holds a frame of
 /// (`capture_takeover::frame_records`), each as `#<definition>`.
 pub(crate) const FACT_FRAME_RECORDS: &str = "frame_records";
@@ -266,6 +270,10 @@ pub(crate) const FACTS: &[Fact] = &[
                 .collect();
             (!rs.is_empty()).then(|| rs.join(" "))
         }),
+    },
+    Fact {
+        name: FACT_REBIND_SAFE,
+        compute: Compute::One(|cx, d| crate::rebind_place::rebind_safe_fact(cx.data, cx.stores, d)),
     },
     Fact {
         name: FACT_WRITES_BUFFER,

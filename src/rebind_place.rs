@@ -467,7 +467,16 @@ fn admit_callee(
         return Err(NOT_A_FUNCTION);
     }
     let callee = data.def(callee_nr);
-    if *callee.code() == Value::Null || !callee.rust().is_empty() || !callee.native().is_empty() {
+    // A callee placed from its header: its answer there says its body passed these tests.
+    let placed = matches!(
+        crate::scopes::placed_fact(data, callee_nr, crate::scopes::FACT_REBIND_SAFE),
+        Some(Some(_))
+    );
+    if !placed
+        && (*callee.code() == Value::Null
+            || !callee.rust().is_empty()
+            || !callee.native().is_empty())
+    {
         return Err(NO_LOFT_BODY);
     }
     if callee.name().contains("__lambda") {
@@ -476,7 +485,7 @@ fn admit_callee(
     let buf_idx = callee
         .hidden_return_buffer_attr()
         .ok_or("the callee has no hidden return buffer")?;
-    if buffer_var(data, callee_nr).is_none() {
+    if !placed && buffer_var(data, callee_nr).is_none() {
         return Err("the callee's buffer was promoted onto a local");
     }
     if args.len() <= buf_idx {
@@ -559,6 +568,10 @@ fn callee_safe(
         return Err("a chain of callees deeper than this pass reads");
     }
     let callee = data.def(f);
+    // A callee placed from its header answers what its body answered where it was read.
+    if let Some(answer) = crate::scopes::placed_fact(data, f, crate::scopes::FACT_REBIND_SAFE) {
+        return placed_safe(data, answer, f, k, td, depth);
+    }
     if *callee.code() == Value::Null || !callee.rust().is_empty() || !callee.native().is_empty() {
         return Err(NO_LOFT_BODY);
     }
@@ -660,6 +673,65 @@ fn callee_safe(
         cx.whole_writes_ok(callee.code())?;
     }
     Ok(())
+}
+
+/// [`callee_safe`] for a callee whose body is in another file's unit: the answer its header
+/// carries ([`rebind_safe_fact`]).  A token `<k>:<n>` says the call is safe for parameter `k`
+/// (`-`: no parameter) asked up to `n` callees deep.
+fn placed_safe(
+    data: &Data,
+    answer: Option<&str>,
+    f: u32,
+    k: Option<usize>,
+    td: u32,
+    depth: u8,
+) -> Result<(), &'static str> {
+    let callee = data.def(f);
+    let buf = callee.hidden_return_buffer_attr().ok_or(NO_LOFT_BODY)?;
+    if callee.attributes()[buf].typedef.base().heap_def_nr() != Some(td) {
+        return Err("the buffer's record type is not the local's");
+    }
+    let key = k.map_or_else(|| "-".to_string(), |k| k.to_string());
+    let slack = answer
+        .into_iter()
+        .flat_map(|t| t.split(' '))
+        .find_map(|tok| {
+            let (p, n) = tok.split_once(':')?;
+            (p == key).then(|| n.parse::<u8>().ok())?
+        });
+    match slack {
+        Some(n) if depth <= n => Ok(()),
+        Some(_) => Err("a chain of callees deeper than this pass reads"),
+        None => Err(NO_LOFT_BODY),
+    }
+}
+
+/// `scopes::FACT_REBIND_SAFE` of `f`: for no parameter and for each by-value parameter of the
+/// buffer's record type, how deep in a chain of callees [`callee_safe`] still answers yes.
+pub(crate) fn rebind_safe_fact(data: &Data, database: &Stores, f: u32) -> Option<String> {
+    let callee = data.def(f);
+    if *callee.code() == Value::Null || !callee.rust().is_empty() || !callee.native().is_empty() {
+        return None;
+    }
+    callee.hidden_return_buffer_attr()?;
+    let td = callee
+        .variables()
+        .tp(buffer_var(data, f)?)
+        .base()
+        .heap_def_nr()?;
+    let keys = std::iter::once(None).chain((0..callee.attributes().len()).map(Some));
+    let toks: Vec<String> = keys
+        .filter_map(|k| {
+            let n = (0..=MAX_CHAIN_DEPTH)
+                .rev()
+                .find(|&d| callee_safe(data, database, f, k, td, d).is_ok())?;
+            Some(format!(
+                "{}:{n}",
+                k.map_or_else(|| "-".to_string(), |k| k.to_string())
+            ))
+        })
+        .collect();
+    (!toks.is_empty()).then(|| toks.join(" "))
 }
 
 /// The bind form's own half of `callee_safe`: a buffer whose one bind copies parameter `q`
