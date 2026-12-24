@@ -185,6 +185,16 @@ the record on the passes that did not keep it, null on the one that did.  *Cells
 probes c1–c3, e1–e3.  *Red if wrong:* any of them under strict stores; a change in a plain
 function.  `(L-CapKeep)`'s "decided by store identity" sentence is restated here.
 
+*Record (2026-12-24) — S5 increment 1 built: a bind nothing reads after is a move.*  In a frame
+that builds no closure record itself and has no `&fn(…)` parameter, whose fn locals are only bound,
+called and returned, each `f = g` with `g` dead after it leaves no two names for one closure
+(`closure_keep::binds_all_move`; `scope_closure_keep.loft`).  The frame then needs no store test:
+the rebind releases what `f` held, and `g` is nulled by the bind.  One bind that fails the test
+leaves the whole frame as it was.  `LOFT_NO_KEEP_MOVE=1` moves none.  Guards:
+`tests/closure_bind_move.rs` (the emission) and the cell `L-CapKeep/239-a-closure-kept-by-a-bind-…`.
+Next: (2) a frame that builds the closure in the pass itself (`closure_keep_unless_shared` and the
+pass-end tests), (3) a keep whose source is read again, which needs the copy (S8).
+
 **S6 — rebinds and rebuilds (M).**  A whole rebind of a captured local (`(L-CapRebind)`) and a
 rebuild of a closure that displaces its captures decide from P3's per-local ownership fact:
 a rebind after a build in the same path mints fresh and leaves the record its store; a second

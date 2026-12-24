@@ -182,7 +182,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  exactly as the same body without a closure would; only a record another name
                  still holds outlives the pass.  Which name is last is a per-run fact, so it
                  is decided by store identity when a name lets go, never by which pass the
-                 program text says might keep it.
+                 program text says might keep it.  A bind `f = g` that nothing reads `g`
+                 after is a move: `f` is the closure's one name, and no identity is asked.
                  One build cannot be kept past its pass: a build in a loop that captures a CLOSURE
                  holding more than plain values, made by this function or answered by a call.
                  That closure's record is shared by every pass (L-CapHeap), so its last name
