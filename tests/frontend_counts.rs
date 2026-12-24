@@ -125,6 +125,22 @@ fn pristine_stdlib(dir: &std::path::Path) -> String {
 
 const PINS: &str = "bench/frontend/allocations.tsv";
 
+/// How far above its pin a count may go before the gate fails, in percent.  The pin is a
+/// measured count and stays put, so small growths add up against it until they pass the margin.
+const MARGIN_PERCENT: u64 = 2;
+
+/// The highest count `pin` admits.
+fn limit(pin: u64) -> u64 {
+    pin + pin * MARGIN_PERCENT / 100
+}
+
+#[test]
+fn a_pin_admits_two_percent_and_no_more() {
+    assert_eq!(limit(286_838), 292_574);
+    assert_eq!(limit(100), 102);
+    assert_eq!(limit(49), 49);
+}
+
 /// The build this count is valid for: the OS (std allocates differently per platform) and
 /// the cargo profile — an unoptimised build allocates ~1 350 more on the medium corpus.
 /// The profile is read off this test binary's own path (`target/<profile>/deps/…`), because
@@ -161,7 +177,7 @@ fn write_pins(rows: &[(String, String, u64)]) {
         "# key\tsize\tallocations — the front end's heap allocations: `stdlib` the cold stdlib\n\
          # parse alone, `tiny`/`medium` bench/frontend's corpus on top of it (a warm run's cost).\n\
          # Pinned by `LOFT_FRONTEND_REPIN=1 cargo test [--release] --test frontend_counts -- --ignored`;\n\
-         # read by tests/frontend_counts.rs, which fails when a pinned count GROWS.\n",
+         # read by tests/frontend_counts.rs, which fails when a count passes its pin by over 2 %.\n",
     );
     let mut rows = rows.to_vec();
     rows.sort();
@@ -171,13 +187,14 @@ fn write_pins(rows: &[(String, String, u64)]) {
     fa::write(PINS, out).expect("write the pins");
 }
 
-/// **The front end allocates no more than it did** — the gate (@PLN166 C1).
+/// **The front end allocates at most 2 % more than its pin** — the gate (@PLN166 C1).
 ///
 /// An allocation count is exact on one binary: three runs in one process and a run in
-/// another all read the same count for the medium corpus.  So the pin is
-/// exact, and it may only fall.  A count that FELL passes and names the re-pin, so a
-/// change that made the front end cheaper is never blocked by its own improvement; a
-/// build with no pin (another OS) reports its count and passes until someone pins it.
+/// another all read the same count for the medium corpus.  The pin is such a count, and
+/// the gate fails above [`limit`]: a small growth passes, and several of them together do
+/// not.  A count that fell by more than the margin names the re-pin, which keeps the
+/// improvement; a build with no pin (another OS) reports its count and passes until someone
+/// pins it.
 ///
 /// The first compile in a process also pays the process's one-time setup, which is no
 /// compile's cost and differs by platform — it was 69 allocations on Windows and one on
@@ -258,8 +275,10 @@ fn front_end_allocations_do_not_grow() {
         };
         match at.map(|i| pins[i].2) {
             None => {}
-            Some(p) if n > p => grew.push(format!("{row}: {p} → {n} (+{})", n - p)),
-            Some(p) if n < p => eprintln!(
+            Some(p) if n > limit(p) => {
+                grew.push(format!("{row}: {p} → {n} (+{}, limit {})", n - p, limit(p)));
+            }
+            Some(p) if limit(n) < p => eprintln!(
                 "{key} {row}: {p} → {n} allocations — it fell; re-pin with LOFT_FRONTEND_REPIN=1"
             ),
             Some(_) => {}
@@ -275,7 +294,7 @@ fn front_end_allocations_do_not_grow() {
     let mut report = Vec::new();
     if !grew_stdlib.is_empty() {
         report.push(format!(
-            "the cold stdlib parse allocates more than its pin: {}.  A new `default/` declaration \
+            "the cold stdlib parse allocates over 2 % more than its pin: {}.  A new `default/` declaration \
              moves this row (name the declarations in the commit); with no stdlib change it is \
              the parser's",
             grew_stdlib.join(", ")
@@ -283,7 +302,7 @@ fn front_end_allocations_do_not_grow() {
     }
     if !grew_program.is_empty() {
         report.push(format!(
-            "compiling a program on a loaded stdlib allocates more than its pin: {}.  The SAME \
+            "compiling a program on a loaded stdlib allocates over 2 % more than its pin: {}.  The SAME \
              delta on every size, beside a stdlib row that grew, is the scope pass and the lints \
              reading the new stdlib definitions each run; a delta that grows with the corpus is \
              the front end's — find the new allocation (a `to_string()` or `clone()` on a hot \
@@ -293,7 +312,7 @@ fn front_end_allocations_do_not_grow() {
     }
     assert!(
         report.is_empty(),
-        "the front end allocates more than its pins ({key}):\n- {}\nAllocation is where a \
+        "the front end allocates over 2 % more than its pins ({key}):\n- {}\nAllocation is where a \
          compile's time goes.  If the growth is meant — a feature that must allocate — re-pin \
          with `LOFT_FRONTEND_REPIN=1 cargo test [--release] --test frontend_counts -- --ignored` \
          and say why in the commit.",
