@@ -8595,11 +8595,18 @@ use a separate collection or add after the loop"
             // the two types differ, which is what routes it here, which is what loses the
             // backing.  A copy of the tuple then had no work-ref to hand its release to and
             // released the member's resource TWICE (`formal/heap-history.md` D-heap-1).
-            if s_type.depend().is_empty() {
-                f_type.clone()
-            } else {
-                f_type.with_member_deps_of(&s_type)
-            }
+            //
+            // The shape is the local's OWN type where it has one: `f_type` is the type of a READ
+            // of the local, whose members name the local as the place they read.  Carried into
+            // the local's type that dep made the tuple a borrower of itself, so a member write
+            // released nothing first and disarmed no work-ref, and the store went twice.
+            let shape = match to.unspan() {
+                Value::Var(v) if matches!(self.vars.tp(*v), Type::Tuple(_)) => {
+                    self.vars.tp(*v).clone()
+                }
+                _ => f_type.clone(),
+            };
+            shape.with_member_deps_of(&s_type)
         } else {
             s_type
         };
@@ -11238,6 +11245,73 @@ use a separate collection or add after the loop"
         shadow
     }
 
+    /// `@FR-C-Var` — the type a tuple member of type `member` takes once a value of type `value`
+    /// is written into it: the enum, where the member is typed by the VARIANT its literal built
+    /// (`(Leaf { … }, 1)`) and the value is another variant or the enum itself.  `None` where the
+    /// member's type stands.  A plain local rebound to another variant widens the same way.
+    fn member_widened_by(&self, member: &Type, value: &Type) -> Option<Type> {
+        let wide = self.variant_parent_enum(member)?;
+        let same = matches!(
+            (member.base(), value.unrewritten().base()),
+            (Type::Reference(m, _), Type::Reference(v, _)) if m == v
+        );
+        if same || matches!(value, Type::Null) || !self.slot_takes_base(&wide, value.base()) {
+            return None;
+        }
+        Some(if matches!(member, Type::Optional(_)) {
+            Type::optional(wide)
+        } else {
+            wide
+        })
+    }
+
+    /// Give the member `lhs` names the type `wide`, in the root tuple's type and in each work
+    /// variable the chain reads it through.  In both passes, so a read, a copy or a return of the
+    /// member above the write sees the type it can hold too: left typed as the variant, each of
+    /// them was laid out as that variant and lost the other's fields.
+    fn widen_written_member(&mut self, lhs: &NestedTupleLhs, wide: &Type) {
+        fn at_path(tp: &Type, path: &[u16], wide: &Type) -> Type {
+            let Some((i, rest)) = path.split_first() else {
+                // The deps are the ones the variable's own type holds: the type a READ of the
+                // member answers names the tuple as its owner, and stored back it made the
+                // tuple a borrower of itself, whose member nothing disarmed.
+                let deps = match tp.base() {
+                    Type::Reference(_, deps) | Type::Enum(_, _, deps) => deps.clone(),
+                    _ => return tp.clone(),
+                };
+                let Type::Enum(e, heap, _) = wide.base() else {
+                    return tp.clone();
+                };
+                let out = Type::Enum(*e, *heap, deps);
+                return if matches!(tp, Type::Optional(_)) {
+                    Type::optional(out)
+                } else {
+                    out
+                };
+            };
+            let Type::Tuple(members) = tp.base() else {
+                return tp.clone();
+            };
+            let mut members = members.clone();
+            if let Some(m) = members.get_mut(usize::from(*i)) {
+                *m = at_path(m, rest, wide);
+            }
+            let out = Type::Tuple(members);
+            if matches!(tp, Type::Optional(_)) {
+                Type::optional(out)
+            } else {
+                out
+            }
+        }
+        let mut path: Vec<u16> = lhs.chain.iter().map(|(_, i)| *i).collect();
+        path.push(lhs.leaf_idx);
+        let holders = std::iter::once(lhs.root).chain(lhs.chain.iter().map(|(w, _)| *w));
+        for (depth, v) in holders.enumerate() {
+            let tp = at_path(self.vars.tp(v), &path[depth..], wide);
+            self.vars.set_type(v, tp);
+        }
+    }
+
     /// `@FR-F-ParamTuple` — a by-value tuple PARAMETER carrying text whose member is written takes an
     /// owned shadow local (`__tp_<name>`, seeded at function entry), the first time any write
     /// names it: a plain `t.0 = …` and a compound `t.0 += …` alike.  The parameter itself is
@@ -12358,7 +12432,7 @@ use a separate collection or add after the loop"
                 Type::Tuple(ms) => ms.get(lhs.leaf_idx as usize).cloned(),
                 _ => None,
             };
-            let member_for_null = member_tp.clone();
+            let mut member_for_null = member_tp.clone();
             let seeding = member_tp.as_ref().is_some_and(Self::seeds_lambda_hint);
             let saved_expected = if seeding {
                 let m = member_tp
@@ -12373,6 +12447,13 @@ use a separate collection or add after the loop"
             let rhs_tp = self.expression(&mut rhs);
             if let Some(prev) = saved_expected {
                 self.expected = prev;
+            }
+            if let Some(wide) = member_for_null
+                .as_ref()
+                .and_then(|m| self.member_widened_by(m, &rhs_tp))
+            {
+                self.widen_written_member(&lhs, &wide);
+                member_for_null = Some(wide);
             }
             // loft#1282 — `t.1 = null` has to become the ELEMENT TYPE's null sentinel, the
             // same `OpConv<T>FromNull()` a struct field write emits.  Left as a bare

@@ -10269,16 +10269,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // nothing to copy, or a record — is decided per instantiation, after this parse.
             // So the generic keeps the pre-copy layout here, the element slot holding the
             // local's handle, and the copy is made per instantiation.
-            // A member typed by the VARIANT its literal built (`(Leaf { … }, 1)`) may hold any
-            // variant of the enum by now: a member write stores another one without changing the
-            // type.  So the copy is laid out and made as the ENUM, which reads the variant the
-            // record holds; made as the static variant, the others lost their fields.
-            let rec = self.data.def(d_nr);
-            let kt = if matches!(rec.def_type, DefType::EnumValue) {
-                self.data.def(rec.parent).known_type()
-            } else {
-                rec.known_type()
-            };
+            let kt = self.data.def(d_nr).known_type();
             if kt == u16::MAX {
                 return None;
             }
