@@ -46,7 +46,6 @@ src/build_phase.rs	host
 src/build_times.rs	host
 src/c/bodies.rs	not ported
 src/c/body/apart_value.rs	not ported
-src/c/body/gen_live.rs	not ported
 src/c/component.rs	host
 src/c/hosted.rs	host
 src/c/tls.rs	host
