@@ -15317,7 +15317,12 @@ impl Parser {
                     walk_borrowed.push(a);
                 }
                 if rr {
-                    eprintln!("[rr]   v={} verdict={verdict:?}", self.vars.name(*v));
+                    eprintln!(
+                        "[rr]   fn={} pass={} v={} verdict={verdict:?}",
+                        self.data.def(self.context).name(),
+                        if self.first_pass { 1 } else { 2 },
+                        self.vars.name(*v)
+                    );
                 }
                 match verdict {
                     RetPromotion::SkipDelivered
