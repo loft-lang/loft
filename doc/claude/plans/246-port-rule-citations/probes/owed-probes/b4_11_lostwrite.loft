@@ -1,0 +1,7 @@
+struct R { v: vector<integer> }
+fn main() {
+  r = R { v: [1, 2, 3] };
+  w = r.v;
+  w[0] = 99;
+  println("{r.v[0]}");
+}

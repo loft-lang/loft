@@ -1,0 +1,8 @@
+struct P { x: integer }
+fn main() {
+  a = [P { x: 1 }];
+  b = [P { x: 2 }];
+  for i in 0..1 { e = a[i]; e.x = 10; assert(a[0].x == 1, "a kept: {a[0].x}"); assert(e.x == 10, "e1"); }
+  for i in 0..1 { e = b[i]; b[0].x = 20; assert(e.x == 2, "second bind holds a copy: {e.x}"); }
+  print("copy ok");
+}

@@ -15,6 +15,8 @@ port	selfhost/src/el_ex_walk.loft
 port	selfhost/src/el_head_cells.loft
 port	selfhost/src/el_par.loft
 port	selfhost/src/scope_view_walk.loft
+port	selfhost/src/el_ex_object.loft
+port	selfhost/src/el_diag.loft
 registered	loft#1692	A nullable narrow element is read with its declared nullability in the port's shared element read.	selfhost/src/el_ex_base.loft
 registered	loft#1225	The port refuses a keyed write whose collection is no plain local, a tuple element among them (`el_ex_place`: "a keyed write into a field or a nullable keyed local").
 registered	@C179	The port refuses `x#lock` with its other attributes (`el_ex_null::var_attr`: "a variable attribute: #lock").
@@ -32,7 +34,6 @@ registered	loft#1116	The port refuses a combinator over a function VALUE whose c
 registered	loft#662	The port mints no pass-2-only caller text buffer for a combinator's `CallRef`: a function-value callback answering a text is refused (`el_ex_loop::map_call`: "a `map` over or to an element of this kind: …").
 registered	@PLN85	The per-field copy of an owned text local in a `#fields` walk is the port's `field_iteration` (`copy_variable` per field).	selfhost/src/el_ex_for.loft
 registered	@FR-O-Override	The Rust names it only to say the per-field copy of a `#fields` walk is no override question; the port's walk owes it nothing.
-registered	@PLN22	The `FieldValue` reflection variants a `#fields` walk builds are resolved in the port's `field_iteration` (`el::variant_of`).	selfhost/src/el_ex_for.loft
 registered	@PLN104	Renumbering a frame variable through the IR and the type deps it carries is the port's tree pass (`renumber_type`); the Rust here only forwards to `Value::renumber_frame_var`.	selfhost/src/ir_pass_tree.loft
 registered	loft#568	Renumbering a frame variable's type deps with its references is the port's tree pass (`renumber_type`).	selfhost/src/ir_pass_tree.loft
 registered	loft#739	Whether a vector of a type is laid out by reference is the port's `linked_record`, read off the type's definition without minting one.	selfhost/src/el_ex_base.loft
@@ -43,10 +44,5 @@ registered	loft#1670	The port refuses an `insert` into a vector member of a link
 registered	@FR-F-Args	The port refuses an `insert` whose element reads the vector it goes into (`vector_insert` declines it; `insert_call`: "an `insert` into this collection or of this element: …").
 registered	loft#1548	The port refuses an `insert` whose element reads the vector it goes into (`insert_call`: "an `insert` into this collection or of this element: …"), so nothing is staged.
 registered	@PLN135	A hash reserves its bucket table (`OpReserveHash`) in the port's reserve call.	selfhost/src/el_ex_store.loft
-registered	@FR-D-Json	the port owes it: the loft-in-loft holdout loft-suite/rules/types/D-Json/2557-a-jsonvalue-given-no-value-holds-jnull-wherever-the-null-is-written.loft shows it
-registered	loft#1367	the port owes it: the loft-in-loft holdout loft-suite/rules/collections/Col-Group/a-null-element-of-a-linked-group-is-in-no-keyed-view.loft shows it
-registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft shows it
-registered	@FR-I-LoopWord	the port owes it: a missing error recovery (`x#first = e` is refused with a cascade, not one error); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1868	read as missing in the port (no stride marker for a tuple element in `vector_step`), but the cell a-generic-over-a-vector-of-tuples-of-its-type-variables.loft, which walks such vectors, passes on both: no difference measured
 registered	@FR-O-Proxy	the port answers as Rust on a `for` over a generator of `(integer, S)` tuples (measured); no single function carries the rule
-registered	tests/docs/24-json.loft	the port owes it: it refuses a formatted vector of tuples first (`a formatted vector with no rows yet: no store type`)
-registered	INCONSISTENCIES.md	the port owes it: it refuses a formatted vector of tuples first (`a formatted vector with no rows yet: no store type`)

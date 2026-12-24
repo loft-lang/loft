@@ -1,0 +1,7 @@
+enum Shape { Circle { r: float }, Rect { w: float } }
+fn area(s: Shape) -> float {
+  if s is Circle { r } else { 0.0 }
+}
+fn main() {
+  println("{area(Circle { r: 2.0 })}");
+}

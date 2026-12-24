@@ -1,3 +1,3 @@
 uncarried	0
 port	selfhost/src/scope_text_replace.loft
-registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
+registered	@PLN249	the port owes it: under the per-file build (probed, the caller's code differs and the answer agrees: probes/per-file/scopes_text_replace) `safe_params` (selfhost/src/scope_text_replace.loft) has no per-file exclusion, so a function another file can call stays a candidate judged by this file's calls alone — loft-in-loft parity, @PLN91

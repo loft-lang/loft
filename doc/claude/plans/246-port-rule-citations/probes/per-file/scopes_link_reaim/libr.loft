@@ -1,0 +1,2 @@
+pub fn rm(all: &vector<integer>, k: integer) { for _i in 0..k { all.remove(0); } all += [4]; }
+pub fn gr(all: &vector<integer>, k: integer) { for i in 0..k { all += [100 + i]; } }

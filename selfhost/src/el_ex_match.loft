@@ -673,6 +673,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           // has its arms read — each variant pattern's field binds its `_mv_<name>_N` at
           // `Unknown` (`mark_blind_capture`), so the body that names it is read too, and pass 2
           // types it by its field (loft#2326).)
+          // loft#2522: over a subject not typed yet no pattern is tested, of any kind; the body is still read.
           for bpn in pats {
             match e.p.nodes[bpn] {
               PName { fields: bfs } => {
@@ -1951,6 +1952,7 @@ pub fn sibling_variants(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
 // The struct-enum whose variants a pattern names when it is written against a slot of type `t`
 // (`@FR-M-Unit`, `@FR-M-Variant` asked of a slot type): a value typed as one variant names its
 // enum.
+// loft#1410: a nullable element's pattern names the element's own enum (`[Id { x }]` on `vector<Tok?>`).
 pub fn struct_enum_of(e: el::El, t: ir::TypeT) -> integer {
   match t {
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
@@ -2130,6 +2132,7 @@ fn cursor_defect(e: el::El, d_nr: integer) -> text {
   "it has no integer `pos` field, so nothing says where the pattern starts"
 }
 
+// `@FR-L-Null-Tag`: a `__nullable<S>` element is named `S?`, never an enum a pattern asks a variant of.
 fn slice_element_name(e: el::El, elm: ir::TypeT) -> text {
   if is_nullable_wrapper(e, elm) {
     sd = el_ex_into::nullable_payload(e, el_types::struct_enum_def(elm));
@@ -2650,6 +2653,7 @@ pub fn cursor_shape(e: el::El, t: ir::TypeT) -> vector<integer> {
 // vector whose patterns are PREFIXES read from that position; an arm that wins advances the
 // cursor past what it read.  A rest, a repetition, an alternation and a sub-rule are not
 // carried in a cursor pattern.
+// @PLN35 PC1: a cursor match reads prefixes from the cursor's `pos` and advances it past the winning arm.
 pub fn cursor_match(e: el::El, vars: el_vars::Vars, x: Ex, cs: vector<integer>, arms: vector<integer>) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_cursor_match");
@@ -4858,6 +4862,7 @@ fn rule_display_name(e: el::El, d_nr: integer) -> text {
   nm
 }
 
+// `@FR-WF-Pure`: a sub-rule a cursor `match` invokes must be pure; each impure one is refused once.
 fn check_subrule_wellformedness(e: el::El) {
   edges = e.subrule_edges;
   e.subrule_edges = [];

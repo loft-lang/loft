@@ -270,7 +270,7 @@ pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean 
   }
 }
 
-// `is_match_wrapper` (control.rs): the names a `match` lowers its block under — the one list
+// `is_match_wrapper`: the names a `match` lowers its block under — the one list
 // `if_tail_yields_text` and `text_branch_into` look through.
 pub fn is_match_wrapper(name: text) -> boolean {
   name == "match" || name == "scalar_match" || name == "vector_match" || name == "struct_match" || name == "tuple_match" || name == "stream match" || name == "cursor match"

@@ -775,6 +775,7 @@ fn restore(n: ir::Node, form: integer, left: vector<ir::Node>, at: Counter) -> i
 
 // The by-index forms, the re-aim (@C191) and the withdrawal of a form the re-aim could not make
 // follow its link, in Rust's order (`Parser::check_reshape_under_reference`).
+// @C191: a `&` element link is bound again after each append it follows, before any refusal reads the body.
 pub fn rewrite_with_link_reaims(b: ir::Bundle, std_end: integer) {
   forms = rewrite_program(b, std_end);
   scope_view_walk::rewrite_link_reaims(b, std_end);

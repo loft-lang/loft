@@ -1111,7 +1111,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       el::refuse(e, "an empty vector literal of no declared type");
       return refused_build();
     }
-    // port: vectors.rs parse_item (`in_t` unknown): a record element is a slot of the vector's
+    // `in_t` unknown: a record element is a slot of the vector's
     // own store, so its type names no borrow; any other element keeps the type its first item
     // read, borrow included (`[f.path]` is `vector<text["f"]>`).  A bare local is typed as
     // Rust's `parse_var` types it: a vector local by the borrow its read carries
@@ -1392,6 +1392,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     if ((!e.first_pass && el_ir::is_null(cx)) || (e.first_pass && !el_types::is_unknown(x.tp) && !el_types::is_unknown(in_t) && !(in_t is TyOptional && el_types::base(x.tp) is TyInteger && el_types::base(in_t) is TyInteger) && el_convert::convert_store(e, vars, x.code, x.tp, in_t, quiet: true) == null)) && (el_types::base(x.tp) is TyFloat || el_types::base(x.tp) is TySingle || el_types::base(x.tp) is TyInteger) && (el_types::base(in_t) is TyInteger || el_types::base(in_t) is TySingle) {
       el_tok2 = match e.p.nodes[n] { SVecLit { at: lt2 } => closing_bracket(e, lt2), _ => -1 };
+      // loft#1146 — a float item in a `vector<single>` is refused naming the `1.0f` suffix first.
       if x.tp is TyFloat && el_types::base(in_t) is TySingle && !(in_t is TyOptional) {
         el::diag_error(e, el_tok2, "cannot store float elements in a vector<single> (would lose precision); write `single` literals with the `f` suffix (`[1.0f, 2.0f]`), or cast each element with 'as single'");
       } else {
@@ -1971,6 +1972,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     td = el_types::tuple_def_of(e, [for em in elems { el_types::without_deps(em) }]);
     fs = el_schema::struct_fields(e, el::def(e, td).known_type);
     at = ir::NdVar { n: elm };
+    // loft#1868 — a tuple of a type variable has no member offsets yet: each instance writes its members.
     if td >= 0 && el_types::is_open_instance(e, td) {
       for x in xs {
         ls += [
@@ -2579,6 +2581,7 @@ pub fn compound_fallback_bounds(e: el::El, se: integer, code: ir::Node) -> vecto
 
 // `try { … } [catch [err] { … }]` and `unsafe { … }` inside a block (`c67`, `c135`): returns the
 // next statement index to skip to (`> idx`) when handled, else `-1`.
+// `@C67`: `try {` is refused by name; its block and the `catch` block are skipped, so nothing cascades.
 pub fn special_kw_stmt(e: el::El, stmts: vector<integer>, idx: integer, semi: boolean, se: integer, at: integer) -> integer {
   if semi || idx + 1 >= len(stmts) {
     return -1;

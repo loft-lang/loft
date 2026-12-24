@@ -5,33 +5,16 @@ port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_expressions.loft
 port	selfhost/src/el_materialize.loft
 port	selfhost/src/el_head_cells.loft
-registered	@F17	named arguments are resolved in the call by name, ported in el_ex_member.loft	selfhost/src/el_ex_member.loft
-registered	@FR-B-Scope	Parser::call is ported in el_ex_member.loft, which waits for pass 2 on a later declaration there	selfhost/src/el_ex_member.loft
-registered	loft#2331	Parser::call is ported in el_ex_member.loft, which waits for pass 2 on a later declaration there	selfhost/src/el_ex_member.loft
-registered	@FR-Disp-Key	Parser::call is ported in el_ex_member.loft (a qualified call reaches its package's own set)	selfhost/src/el_ex_member.loft
-registered	@FR-F-Args	wrap_null_transparent is ported in el_ex_member.loft (null_transparent)	selfhost/src/el_ex_member.loft
-registered	@FR-F-Arity	Parser::call is ported in el_ex_member.loft, where a refused call answers unknown with no code	selfhost/src/el_ex_member.loft
-registered	loft#1719	Parser::call is ported in el_ex_member.loft, where a refused call answers unknown with no code	selfhost/src/el_ex_member.loft
-registered	loft#2537	Parser::call is ported in el_ex_member.loft, where a refused call answers unknown with no code	selfhost/src/el_ex_member.loft
-registered	@FR-F-Recv	the call by name and its receiver are ported in el_ex_member.loft	selfhost/src/el_ex_member.loft
-registered	@FR-F-Std	Parser::call is ported in el_ex_member.loft (written_or_own)	selfhost/src/el_ex_member.loft
+port	selfhost/src/el_ex_member.loft
+port	selfhost/src/el_ex_generic.loft
 registered	@FR-I-Cursor	the refusal of next(c) is ported in el_ex_null.loft (refuse_step_by_name, cursor_step)	selfhost/src/el_ex_null.loft
-registered	@FR-Op-Name	the operator called by name is ported in el_ex_member.loft's call	selfhost/src/el_ex_member.loft
-registered	@PLN110	the size(v) fallback is ported in el_ex_store.loft (size_call)	selfhost/src/el_ex_store.loft
-registered	loft#824	the size(v) fallback is ported in el_ex_store.loft (size_call)	selfhost/src/el_ex_store.loft
-registered	@PLN219	Parser::call is ported in el_ex_member.loft, which keeps a field link handed to a later callee	selfhost/src/el_ex_member.loft
 registered	@PLN86	the #default parameter locks are ported in sandbox.loft	selfhost/src/sandbox.loft
 registered	loft#1538	the port refuses a template at its declaration (el_dispatch.loft template_ranks: a refused header refuses the program), so no call of one is answered	selfhost/src/el_dispatch.loft
 registered	loft#826	the port refuses this shape: el_diag.loft unknown_function raises "a call of an unknown function" where another library holds the name	selfhost/src/el_diag.loft
-registered	@FR-F-Surface	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-Surface/a-non-pub-method-is-refused-from-outside-its-library-refused.loft shows it
-registered	@FR-I-Keep	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Keep/a-cursor-keeps-the-count-it-was-made-to-keep.loft shows it
-registered	loft#2115	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-Surface/a-non-pub-method-is-refused-from-outside-its-library-refused.loft shows it
 registered	@PLN131	the port owes it: a missing advice (a call of a `#superseded` function); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#850	the port owes it: a missing error hint (`did you mean the method x.name(…)`, naming who declares it); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@PLN115	the resolution index is the language server's side table; the port serves no language server and records no resolutions
-registered	loft#788	A bare CALL two imports bind is refused as a bare name is, keyed as a function is (`n_<name>`), in the port's call resolution.	selfhost/src/el_ex_member.loft
 registered	@FR-F-OneBody	A bare call reaches the receiver type's method, a method template included, which the call instantiates as `a.head()` does, in the port's `find_fn`; p3/settle/mc/onebody.loft (`head(a)` over `fn head<T>(self: vector<T>)`) answers as Rust on both halves.	selfhost/src/el_ex_member.loft
-registered	@FR-Slice-Value	A vector slice in any value position, a call's receiver included, is the fresh vector its range copies (`___iter_vec_N`) in the port's `slice`, so `len(v[a..b])` resolves for a vector; the suite cell Slice-Value/a-slice-is-a-fresh-vector-at-every-vector-position passes loft-in-loft.	selfhost/src/el_ex_vector.loft
 registered	loft#1728	A vector slice in any value position, a call's receiver included, is the fresh vector its range copies (`___iter_vec_N`) in the port's `slice`, so `len(v[a..b])` resolves for a vector; the suite cell Slice-Value/a-slice-is-a-fresh-vector-at-every-vector-position passes loft-in-loft.	selfhost/src/el_ex_vector.loft
 registered	@FR-L-CapSelf	the port keeps the rule beside `El`: `el::lambda_self_use` (the refusal) and `el_ex_assign::assignment` (the targets)	selfhost/src/el.loft
 registered	@FR-E-Truthy	the port keeps the record-against-a-value refusal in `el_ex_base`, beside the boolean-equality guard it extends (`is_record`)	selfhost/src/el_ex_base.loft

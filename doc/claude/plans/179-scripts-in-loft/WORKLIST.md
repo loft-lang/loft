@@ -3,30 +3,33 @@
 
 | language | files | lines |
 |---|---|---|
-| Python | 129 | 31633 |
-| bash | 155 | 19410 |
-| loft (under scripts/) | 10 | — |
+| Python | 306 | 72836 |
+| bash | 206 | 23481 |
+| loft (under scripts/) | 13 | — |
 
-Ratchet — Python+bash lines under `scripts/`, the count that must not grow: **39286**.
+Ratchet — Python+bash lines under `scripts/`, the count that must not grow: **63492**.
 
-**Position: 8 of 284 scripts ported, 8 of them twinned on 15 declared cases** (the `status` column: `ported` = a loft twin beside the original under the same name; `twinned (n)` = n cases in `tests/comparisons/scripts/<port>/cases.tsv`, run on both backends by `make script-twins` and the `lib_process` suite — `make script-twins ARGS=--list` names them; the verdicts' numbers are the [SCOREBOARD](SCOREBOARD.md); callers move when the plan closes).
+**Position: 8 of 512 scripts ported, 8 of them twinned on 15 declared cases** (the `status` column: `ported` = a loft twin beside the original under the same name; `twinned (n)` = n cases in `tests/comparisons/scripts/<port>/cases.tsv`, run on both backends by `make script-twins` and the `lib_process` suite — `make script-twins ARGS=--list` names them; the verdicts' numbers are the [SCOREBOARD](SCOREBOARD.md); callers move when the plan closes).
 
-## T0 — already loft — the twin harness's first subjects (10 files, 1397 lines)
+## T0 — already loft — the twin harness's first subjects (13 files, 1955 lines)
 
 | script | lang | lines | tools | py modules | callers | contract | status |
 |---|---|---|---|---|---|---|---|
-| `scripts/build-gallery-examples.loft` | loft | 113 |  |  |  | report | — |
-| `scripts/build-playground-examples.loft` | loft | 176 |  |  |  | report | — |
+| `scripts/build-gallery-examples.loft` | loft | 128 |  |  |  | report | — |
+| `scripts/build-playground-examples.loft` | loft | 181 |  |  |  | report | — |
 | `scripts/check_bundle_fresh` | loft | 73 |  |  | ci,script | gate | — |
 | `scripts/check_contract_goldens` | loft | 111 |  |  | make,script | gate | — |
 | `scripts/kernel_ratio` | loft | 44 |  |  | make | report | — |
-| `scripts/opl_points` | loft | 97 |  |  | script | report | — |
-| `scripts/rule_predicate_audit` | loft | 198 |  |  | script | report | — |
+| `scripts/opl_points` | loft | 98 |  |  | script | report | — |
+| `scripts/rule_predicate_audit` | loft | 201 |  |  | script | report | — |
+| `scripts/rust_left` | loft | 265 |  |  | make | gate | — |
 | `scripts/script_census` | loft | 450 |  |  | make | report | — |
 | `scripts/script_reasons` | loft | 111 |  |  | make | report | — |
+| `scripts/syntax_sequence_prelude.loft` | loft | 87 |  |  | script | report | — |
+| `scripts/syntax_slots_prelude.loft` | loft | 182 |  |  | script | report | — |
 | `scripts/wasm_bundle_stamp` | loft | 24 |  |  | make | report | — |
 
-## T1 — needs nothing loft lacks — strand 3, the first tranche (22 files, 1319 lines)
+## T1 — needs nothing loft lacks — strand 3, the first tranche (46 files, 2186 lines)
 
 | script | lang | lines | tools | py modules | callers | contract | status |
 |---|---|---|---|---|---|---|---|
@@ -37,30 +40,60 @@ Ratchet — Python+bash lines under `scripts/`, the count that must not grow: **
 | `bench/portal/analysis/over-9x/zttext_flow_layout_full/price_pool.py` | py | 12 |  |  |  | report | — |
 | `bench/portal/analysis/over-9x/zttext_flow_layout_full/price_refill.py` | py | 35 |  |  |  | report | — |
 | `bench/portal/analysis/over-9x/zttext_flow_layout_full/price_text_once.py` | py | 13 |  |  |  | report | — |
+| `bench/portal/analysis/refusals/fill_circle_span.py` | py | 22 |  |  |  | writes | — |
+| `bench/portal/analysis/refusals/mk_recptr.py` | py | 25 |  |  |  | writes | — |
 | `bench/portal/analysis/x8/price_binary_read.py` | py | 45 |  |  |  | gate+writes | — |
 | `doc/claude/plans/146-content-delivery/probes/f7a_alpha.py` | py | 180 | python3 |  |  | gate | — |
+| `doc/claude/plans/218-tanmatsu-stage-engine/kit/tlog.py` | py | 30 |  |  |  | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/c23-named-hooks/langs/p.py` | py | 13 |  |  | make,ci,script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/c27-format-width/langs/formatter.py` | py | 6 |  |  | script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/c4-declaration-order/gen.py` | py | 40 | python3 |  | script | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p5-user-operators/langs/left.py` | py | 7 |  |  |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/absent/absent_matrix.py` | py | 79 |  |  |  | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/present/present_matrix.py` | py | 125 |  |  |  | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/services/langs/conv.py` | py | 2 |  |  | script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/services/langs/env.py` | py | 2 |  |  | script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/services/langs/fallback.py` | py | 2 |  |  | script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/services/langs/hole.py` | py | 2 |  |  | script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/services/langs/width.py` | py | 4 |  |  |  | report | — |
+| `doc/claude/plans/238-dense-inline-hash/probes/densevar.py` | py | 101 |  |  |  | gate+writes | — |
+| `doc/claude/plans/238-dense-inline-hash/probes/loadvar.py` | py | 21 |  |  |  | gate+writes | — |
+| `doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/cs_census_table.py` | py | 66 |  |  |  | report | — |
+| `doc/claude/plans/249-per-file-compile/probes/gen_program.py` | py | 60 |  |  |  | gate+writes | — |
+| `doc/claude/plans/249-per-file-compile/probes/q14/run.sh` | sh | 12 |  |  | make,ci,script | report | — |
+| `doc/claude/plans/249-per-file-compile/probes/splitdiff.py` | py | 84 |  |  |  | gate | — |
+| `doc/claude/plans/253-cycle-member-alone/probes/cycle_member/units.py` | py | 34 |  |  | script | writes | — |
 | `doc/claude/plans/35-match-peg/rest-store-lifetime/gen_probes.py` | py | 171 |  |  |  | writes | twinned (1) |
 | `fuzz/seed_program_source.sh` | sh | 21 |  |  |  | report | twinned (1) |
 | `scripts/ci_budget.sh` | sh | 86 | python3 |  | make,script | writes | — |
-| `scripts/introspect_diff.sh` | sh | 65 |  |  | script | writes | — |
-| `scripts/ir_schema_check.sh` | sh | 97 | python3 |  | make | gate+writes | — |
+| `scripts/native_cache_prune.py` | py | 79 |  |  | script | gate | — |
 | `scripts/nextest_priority.sh` | sh | 28 |  |  | make | writes | — |
 | `scripts/registry_schema_gate.sh` | sh | 51 | python3 |  | script | gate | — |
+| `scripts/smoke-components.sh` | sh | 47 |  |  | ci | gate+writes | — |
+| `scripts/unit_times.py` | py | 61 |  |  |  | gate | — |
+| `scripts/unzip_keep_modes.py` | py | 23 |  |  | ci | gate | — |
 | `scripts/wasm_bundle_stamp.sh` | sh | 27 |  |  | make,script | report | twinned (1) |
-| `tests/data/slow_font_server.py` | py | 71 | python3 |  |  | report | — |
+| `selfhost/bench/cgen_msvc_diff.py` | py | 77 | python3 |  | script | gate | — |
+| `tests/data/slow_font_server.py` | py | 76 | python3 |  |  | report | — |
 | `tests/probes/h7-retbuf-alias/oracle.sh` | sh | 58 |  |  | script | report | — |
 | `tests/scripts/snap_smoke.sh` | sh | 134 |  |  | make | gate+writes | — |
 | `tests/wasm/coi-server.py` | py | 44 |  |  | make,script | writes | — |
 | `tests/wasm/html-plain-server.py` | py | 38 |  |  | script | writes | — |
 
-## T2 — needs only regex / TOML / json / argparse — after strand 3 closes those gaps (95 files, 14021 lines)
+## T2 — needs only regex / TOML / json / argparse — after strand 3 closes those gaps (194 files, 28699 lines)
 
 | script | lang | lines | tools | py modules | callers | contract | status |
 |---|---|---|---|---|---|---|---|
 | `.claude/hooks/branch-discipline.sh` | sh | 11 | jq grep |  |  | report | — |
 | `.claude/hooks/session-start.sh` | sh | 30 | awk |  | script | writes | — |
+| `bench/pitfalls/pitfalls.py` | py | 97 |  | argparse | script | report | — |
+| `bench/pitfalls/run.py` | py | 64 | python3 | argparse subprocess | script | gate | — |
 | `bench/portal/analysis/apart/price_mat4_mul.py` | py | 93 |  | re |  | writes | — |
 | `bench/portal/analysis/apart/price_rig_world_frame3.py` | py | 69 |  | re |  | writes | — |
+| `bench/portal/analysis/gap-sweep/mechanisms.py` | py | 19 |  | re | script | report | — |
+| `bench/portal/analysis/gap-sweep/summary.py` | py | 35 |  | re | script | report | — |
+| `bench/portal/analysis/gap-sweep/sweep.sh` | sh | 23 | grep python3 |  | make,ci,script | writes | — |
+| `bench/portal/analysis/invert/price_invert.py` | py | 116 | grep | re |  | gate+writes | — |
 | `bench/portal/analysis/over-9x/cbor_decode/price_levers.py` | py | 67 |  | re | script | writes | — |
 | `bench/portal/analysis/over-9x/cbor_decode/price_levers2.py` | py | 69 |  | re |  | writes | — |
 | `bench/portal/analysis/over-9x/graphics_draw_bezier/price_apart_vec.py` | py | 43 |  | re |  | report | — |
@@ -68,10 +101,18 @@ Ratchet — Python+bash lines under `scripts/`, the count that must not grow: **
 | `bench/portal/analysis/over-9x/pluginabi_check_request/price_decode_view.py` | py | 137 |  | re |  | gate+writes | — |
 | `bench/portal/analysis/over-9x/pluginabi_check_request/price_text_borrow.py` | py | 23 |  | re |  | writes | — |
 | `bench/portal/analysis/over-9x/pluginabi_check_request/price_view_return.py` | py | 57 |  | re |  | writes | — |
+| `bench/portal/analysis/refusals/borrow_arg.py` | py | 38 |  | re |  | writes | — |
+| `bench/portal/analysis/refusals/dead_work.py` | py | 25 |  | re |  | writes | — |
+| `bench/portal/analysis/refusals/flow_layout_variants.py` | py | 134 |  | re |  | writes | — |
+| `bench/portal/analysis/refusals/mk_refaddr.py` | py | 43 |  | re |  | writes | — |
+| `bench/portal/analysis/refusals/mk_sum.py` | py | 94 |  | re |  | writes | — |
+| `bench/portal/analysis/refusals/parts_fill_addr.py` | py | 22 |  | re |  | writes | — |
+| `bench/portal/analysis/refusals/slope_mkvar.py` | py | 43 |  | re |  | writes | — |
 | `bench/portal/analysis/x2/price_cbor_encode.py` | py | 54 |  | re |  | gate+writes | — |
-| `bench/portal/portal.py` | py | 404 | python3 | subprocess | make,script | gate+writes | — |
-| `doc/claude/plans/108-share-read-only-stores/bench/run.sh` | sh | 34 | grep sed |  | make,script | writes | — |
-| `doc/claude/plans/114-tuple-stack-layout-split/probes/run.sh` | sh | 59 | grep sed |  | make,script | report | — |
+| `bench/portal/c_profile.py` | py | 178 | python3 | argparse re subprocess | make | gate | — |
+| `bench/portal/portal.py` | py | 449 | python3 | subprocess | make,script | gate+writes | — |
+| `doc/claude/plans/108-share-read-only-stores/bench/run.sh` | sh | 34 | grep sed |  | make,ci,script | writes | — |
+| `doc/claude/plans/114-tuple-stack-layout-split/probes/run.sh` | sh | 59 | grep sed |  | make,ci,script | report | — |
 | `doc/claude/plans/130-element-view-invalidation/probes/run_set.sh` | sh | 63 | grep |  | script | report | — |
 | `doc/claude/plans/146-content-delivery/corpus/census.py` | py | 59 |  | re | make,ci,script | report | — |
 | `doc/claude/plans/146-content-delivery/corpus/w0.sh` | sh | 52 | python3 sed grep |  | script | gate+writes | — |
@@ -85,268 +126,458 @@ Ratchet — Python+bash lines under `scripts/`, the count that must not grow: **
 | `doc/claude/plans/183-docs-in-repl-and-ide/probe_constructs.py` | py | 48 |  | re json |  | gate | — |
 | `doc/claude/plans/183-docs-in-repl-and-ide/probe_grouping.py` | py | 39 |  | json |  | gate | — |
 | `doc/claude/plans/183-docs-in-repl-and-ide/probe_keys.py` | py | 38 |  | json |  | gate | — |
+| `doc/claude/plans/218-tanmatsu-stage-engine/kit/mkdrivers.py` | py | 23 |  | re |  | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/c10-shared-cursor/l1_forcopy_scan.py` | py | 49 |  | re |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/c23-named-hooks/private/guard_private_names.py` | py | 23 |  | re |  | writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/f7-tuple-by-value/run.sh` | sh | 34 | sed |  | make,ci,script | writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/families-rings/fam_use.py` | py | 48 |  | re |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/p13-cannot-claims/claims.py` | py | 55 |  | re |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/p15-evaluation-order/order_matrix.py` | py | 225 |  | subprocess |  | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p15-evaluation-order/prec_matrix.py` | py | 175 |  | subprocess |  | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p17-closures/capture/capture_matrix.py` | py | 231 |  | subprocess | script | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p17-closures/generic/generic_matrix.py` | py | 90 |  | subprocess |  | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p17-closures/own/own_matrix.py` | py | 143 |  | subprocess |  | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p1c-loft4/run.py` | py | 35 |  | subprocess | script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/p2-recursive/place-matrix/place_matrix.py` | py | 171 |  | subprocess |  | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p2-recursive/run_probes.sh` | sh | 30 | sed grep |  | script | writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p2-recursive/view_scan.py` | py | 61 |  | re |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix.py` | py | 210 |  | subprocess | script | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p3-field-links/nested/pair_census.py` | py | 70 |  | re |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/p3-field-links/run_probes.sh` | sh | 38 | sed grep |  | script | writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p3-field-links/step/step_census.py` | py | 68 |  | re |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/update_census.py` | py | 60 |  | re |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/p4-record-update/view/loopvar_census.py` | py | 66 | python3 | re |  | gate | — |
+| `doc/claude/plans/236-feature-crossings/probes/p4-record-update/view/view_matrix.py` | py | 120 | python3 | subprocess |  | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p5-user-operators/one.sh` | sh | 33 | sed grep |  | script | writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p5-user-operators/operand/operand_matrix.py` | py | 294 |  | argparse re subprocess |  | writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p6-presence-narrowing/run_p6.sh` | sh | 38 | sed grep |  |  | writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/quiet-answers/check.py` | py | 65 | python3 | subprocess | make,ci,script | gate | — |
+| `doc/claude/plans/236-feature-crossings/probes/quiet-answers/default_census.py` | py | 78 | python3 | re |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/quiet-answers/q29_census_agg.py` | py | 80 |  | re argparse |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/quiet-answers/q30_census_agg.py` | py | 56 |  | re argparse |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/value-or-place/census_count.py` | py | 44 |  | re | script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/value-or-place/param_census.py` | py | 99 | python3 | re |  | report | — |
+| `doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py` | py | 118 |  | subprocess | script | gate+writes | — |
+| `doc/claude/plans/238-dense-inline-hash/probes/tagvar.py` | py | 245 |  | re |  | gate+writes | — |
+| `doc/claude/plans/239-runtime-lifetime-removal/probes/p5_gate_baseline.py` | py | 85 |  | re argparse subprocess |  | report | — |
+| `doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/loop_mark_sweep.py` | py | 135 | grep | argparse re subprocess |  | writes | — |
+| `doc/claude/plans/246-port-rule-citations/probes/port_cites.py` | py | 225 | python3 | re |  | report | — |
+| `doc/claude/plans/249-per-file-compile/probes/placed_refusals.py` | py | 214 |  | re subprocess |  | gate+writes | — |
+| `doc/claude/plans/249-per-file-compile/probes/table_once.py` | py | 67 |  | re |  | gate+writes | — |
+| `doc/claude/plans/249-per-file-compile/probes/unit_alone.py` | py | 433 |  | json subprocess tomllib | script | gate+writes | — |
+| `doc/claude/plans/249-per-file-compile/probes/use_cycle/run.sh` | sh | 33 | sed python3 |  | make,ci,script | writes | — |
+| `doc/claude/plans/251-front-end-in-strata/probes/conv_matrix.py` | py | 62 |  | subprocess |  | writes | — |
+| `doc/claude/plans/251-front-end-in-strata/probes/cross_sets.py` | py | 87 |  | re |  | report | — |
+| `doc/claude/plans/251-front-end-in-strata/probes/disp_census.py` | py | 46 |  | subprocess |  | report | — |
+| `doc/claude/plans/251-front-end-in-strata/probes/disp_rules.py` | py | 41 |  | subprocess |  | report | — |
+| `doc/claude/plans/251-front-end-in-strata/probes/mention_census.py` | py | 94 |  | re |  | report | — |
+| `doc/claude/plans/251-front-end-in-strata/probes/null_overloads.py` | py | 47 |  | re |  | report | — |
+| `doc/claude/plans/251-front-end-in-strata/probes/order_twin.py` | py | 127 |  | re subprocess | script | writes | — |
+| `doc/claude/plans/251-front-end-in-strata/probes/set_limits.py` | py | 66 |  | re |  | report | — |
+| `doc/claude/plans/251-front-end-in-strata/probes/walk_order.py` | py | 320 |  | re subprocess |  | writes | — |
+| `doc/claude/plans/253-cycle-member-alone/probes/census/diags.py` | py | 27 |  | re | script | report | — |
+| `doc/claude/plans/253-cycle-member-alone/probes/census/unitdiff.py` | py | 67 |  | re subprocess | script | writes | — |
 | `doc/claude/plans/35-match-peg/rest-store-lifetime/run_matrix.sh` | sh | 39 | grep awk |  | script | report | — |
 | `doc/claude/plans/35-match-peg/rest-store-lifetime/run_oracle.sh` | sh | 36 | grep awk sed |  |  | report | — |
 | `doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py` | py | 211 |  | argparse | script | writes | — |
-| `doc/claude/plans/85-store-lifetime-retirement/probes/residual-19/run.sh` | sh | 12 | grep |  | make,script | report | — |
+| `doc/claude/plans/85-store-lifetime-retirement/probes/residual-19/run.sh` | sh | 12 | grep |  | make,ci,script | report | — |
 | `doc/claude/plans/85-store-lifetime-retirement/probes/text-tail-return/leakowner.sh` | sh | 13 | grep sed |  | script | report | — |
 | `doc/claude/plans/85-store-lifetime-retirement/probes/text-tail-return/run_matrix.sh` | sh | 39 | grep sed |  | script | writes | — |
 | `doc/claude/plans/finished/52-value-block-borrow-cleanup/probes/run_set.sh` | sh | 200 | grep sed |  | script | gate | — |
 | `doc/claude/plans/finished/58-nested-vector-layout/probes/run_matrix.sh` | sh | 34 | grep |  | script | report | — |
 | `doc/claude/plans/h2-append-elision/probes/run-callee.sh` | sh | 71 | sed grep |  | script | report | — |
 | `doc/claude/plans/h2-append-elision/probes/run-join.sh` | sh | 84 | sed grep |  |  | report | — |
-| `doc/claude/plans/h2-append-elision/probes/run.sh` | sh | 24 | sed |  | make,script | report | — |
-| `doc/claude/plans/h3-narrow-vector/probes/run.sh` | sh | 67 | grep |  | make,script | report | — |
+| `doc/claude/plans/h2-append-elision/probes/run.sh` | sh | 24 | sed |  | make,ci,script | report | — |
+| `doc/claude/plans/h3-narrow-vector/probes/run.sh` | sh | 67 | grep |  | make,ci,script | report | — |
 | `doc/claude/plans/native-type-mint/repeat.sh` | sh | 57 | grep sed |  |  | report | — |
 | `scripts/acquisition-chain.sh` | sh | 126 | sed |  | ci,script | gate+writes | — |
-| `scripts/api_lint.py` | py | 301 |  | re |  | gate+writes | — |
+| `scripts/analyze_listing.py` | py | 101 |  | argparse subprocess |  | gate | — |
+| `scripts/api_lint.py` | py | 396 |  | re |  | gate+writes | — |
+| `scripts/bind_census.py` | py | 265 |  | argparse subprocess | make,ci | gate+writes | — |
 | `scripts/browser/run_caps.sh` | sh | 76 | python3 grep sed |  |  | gate | — |
 | `scripts/c86_lint.py` | py | 141 |  | re | script | gate | — |
+| `scripts/c_release_share.py` | py | 56 |  | re |  | report | — |
 | `scripts/cache_bust_html.py` | py | 167 | python3 | re | make | gate+writes | — |
+| `scripts/catches_records.py` | py | 133 |  | re subprocess | ci,script | gate+writes | — |
+| `scripts/check-registry-heartbeat.py` | py | 76 | python3 | argparse json | ci,script | gate | — |
 | `scripts/check_native_abi.py` | py | 108 |  | re json |  | report | — |
-| `scripts/ci_test_filter.py` | py | 245 |  | tomllib | make,ci | gate | — |
-| `scripts/diag_position_audit.py` | py | 125 |  | re subprocess |  | gate | — |
+| `scripts/ci_test_filter.py` | py | 246 |  | tomllib | make,ci,script | gate | — |
+| `scripts/corpus_files.sh` | sh | 53 | sed |  | make,ci,script | report | — |
+| `scripts/crate_layers.py` | py | 713 |  | re |  | gate+writes | — |
 | `scripts/diagnostic_spelling.py` | py | 177 |  | re |  | gate | — |
-| `scripts/doc_history_report.py` | py | 159 | python3 | re | make,script | gate | — |
-| `scripts/emission_audit.py` | py | 302 |  | re |  | gate | — |
-| `scripts/feature_coverage.sh` | sh | 104 | grep sed |  | ci | gate+writes | — |
-| `scripts/feature_hygiene.sh` | sh | 86 | jq grep sed awk |  | ci | gate | — |
+| `scripts/doc_history_report.py` | py | 161 | python3 | re | make,script | gate | — |
+| `scripts/emission_audit.py` | py | 369 |  | re |  | gate | — |
+| `scripts/feature_coverage.sh` | sh | 106 | grep sed |  | ci,script | gate+writes | — |
+| `scripts/feature_hygiene.sh` | sh | 87 | jq grep sed awk |  | ci | gate | — |
 | `scripts/fetch-doc-packages.sh` | sh | 79 | awk |  | make | gate | — |
-| `scripts/free_licence_audit.py` | py | 375 |  | re | make | report | — |
+| `scripts/fmt_census.py` | py | 152 |  | argparse re subprocess |  | gate | — |
+| `scripts/free_licence_audit.py` | py | 371 |  | re | make | report | — |
 | `scripts/gen-library-catalogue.py` | py | 459 |  | argparse json re | make | gate+writes | — |
-| `scripts/hard_cap.sh` | sh | 55 | awk |  | script | writes | — |
+| `scripts/golden_images.sh` | sh | 33 | sed |  |  | gate | — |
+| `scripts/hard_cap.sh` | sh | 63 | awk |  | script | writes | — |
+| `scripts/image_probe.py` | py | 99 |  | argparse subprocess |  | gate | — |
 | `scripts/install_claude_hooks.py` | py | 73 |  | json | make | gate+writes | — |
-| `scripts/ir_walker_audit.py` | py | 1483 |  | json re subprocess | make,script | gate+writes | — |
+| `scripts/ir_walker_audit.py` | py | 1586 |  | json re subprocess | make,script | gate+writes | — |
+| `scripts/late_reads.py` | py | 206 |  | re argparse subprocess |  | gate | — |
 | `scripts/lib-overlay.py` | py | 289 |  | argparse json re subprocess | script | gate | — |
 | `scripts/lib_warning_scan.py` | py | 489 |  | argparse json re subprocess | ci,script | gate+writes | — |
-| `scripts/licence_census.py` | py | 232 |  | argparse re subprocess | make | gate | — |
 | `scripts/lint_comments.sh` | sh | 197 | grep awk sed |  | ci,script | writes | — |
-| `scripts/matrix_axes.py` | py | 751 | python3 | re |  | report | — |
+| `scripts/loop_marks.py` | py | 157 |  | re subprocess |  | gate+writes | — |
 | `scripts/md2typ.py` | py | 241 |  | re | make | gate+writes | — |
-| `scripts/native_call_census.py` | py | 102 |  | argparse re subprocess |  | gate | — |
 | `scripts/null_census_sweep.sh` | sh | 23 | grep sed |  |  | report | — |
-| `scripts/nullable_road.py` | py | 324 | grep | argparse re subprocess | make | gate+writes | — |
+| `scripts/null_text_matrix.py` | py | 220 |  | argparse |  | writes | — |
+| `scripts/nullable_road.py` | py | 416 | grep | argparse re subprocess | make | gate+writes | — |
 | `scripts/o_proxy_check.py` | py | 563 |  | re | make,script | gate | — |
 | `scripts/opl_points.py` | py | 71 |  | re | script | gate | twinned (1) |
-| `scripts/pgrep_others.sh` | sh | 108 | sed awk grep |  |  | gate | — |
-| `scripts/probe-matrix` | sh | 193 | grep sed |  | script | gate+writes | — |
+| `scripts/order_twin.py` | py | 391 |  | argparse re subprocess | script | gate+writes | — |
+| `scripts/own_sweep.py` | py | 394 |  | argparse re subprocess json | script | gate+writes | — |
+| `scripts/parser_state.py` | py | 198 |  | re argparse |  | gate+writes | — |
+| `scripts/pass3_check.py` | py | 167 |  | subprocess |  | gate | — |
+| `scripts/pgrep_others.sh` | sh | 108 | sed awk grep |  | script | gate | — |
 | `scripts/probe_leg_report.sh` | sh | 49 | sed grep |  | ci | writes | — |
 | `scripts/pub_migrate.py` | py | 278 |  | argparse re | script | writes | — |
-| `scripts/registry_matrix_versions.py` | py | 148 |  | json re | make,ci | gate | — |
+| `scripts/reason_census.py` | py | 366 |  | re subprocess | make | gate+writes | — |
+| `scripts/registry_matrix_versions.py` | py | 211 |  | json re | make,ci | gate | — |
 | `scripts/repeat-test.sh` | sh | 129 | sed grep |  |  | gate | — |
-| `scripts/revalidate_matrix.py` | py | 275 |  | json re subprocess tomllib | make,ci,script | gate | — |
+| `scripts/return_drift.py` | py | 150 |  | subprocess |  | gate+writes | — |
+| `scripts/return_matrix.py` | py | 587 |  | argparse re subprocess |  | gate+writes | — |
+| `scripts/revalidate_matrix.py` | py | 269 |  | json re subprocess tomllib | make,ci,script | gate | — |
+| `scripts/row_reads.py` | py | 102 |  | re argparse subprocess |  | gate+writes | — |
 | `scripts/rule_predicate_audit.py` | py | 88 |  | re | script | gate | twinned (3) |
+| `scripts/scaling-guard.sh` | sh | 79 | sed python3 |  | ci | gate+writes | — |
 | `scripts/setup-test-databases.sh` | sh | 104 | grep |  |  | report | — |
 | `scripts/steering_rate.py` | py | 184 |  | argparse json |  | gate | — |
-| `scripts/switch_ab.sh` | sh | 177 | sed awk grep |  | ci | gate+writes | — |
-| `scripts/test_duration_gate.py` | py | 86 |  | re tomllib | ci,script | gate | — |
-| `scripts/vacuity-sweep.py` | py | 69 | python3 | re subprocess |  | report | — |
+| `scripts/store_why.py` | py | 135 |  | argparse json re subprocess |  | gate | — |
+| `scripts/suite_cells.py` | py | 128 |  | re |  | gate | — |
+| `scripts/tanmatsu_log.py` | py | 191 |  | argparse subprocess |  | gate+writes | — |
+| `scripts/test_duration_gate.py` | py | 128 |  | re tomllib | ci,script | gate | — |
+| `scripts/user_docs_check.py` | py | 153 |  | argparse re subprocess | ci | gate+writes | — |
+| `scripts/wait_for.sh` | sh | 122 | sed awk grep |  | script | gate+writes | — |
+| `scripts/warm_diff.sh` | sh | 116 | sed grep |  | make | gate+writes | — |
+| `scripts/wide_ledger.py` | py | 133 |  | argparse re subprocess | make | gate+writes | — |
+| `scripts/width64_census.py` | py | 197 |  | argparse json re subprocess |  | gate | — |
 | `scripts/windows_parity.py` | py | 138 |  | argparse re | make | gate | — |
 | `scripts/worst.py` | py | 179 |  | argparse json subprocess | make | report | — |
-| `tests/dump_ignored_tests.py` | py | 58 |  | re |  | report | twinned (1) |
-| `tests/wasm/html-unavailable-builtin.sh` | sh | 85 | python3 grep |  | script | gate+writes | — |
+| `selfhost/bench/cgen_cycle.sh` | sh | 44 | sed grep python3 |  | script | gate+writes | — |
+| `selfhost/bench/cgen_natives_gen.py` | py | 75 | python3 | re argparse |  | gate+writes | — |
+| `selfhost/bench/cgen_one.sh` | sh | 45 | sed python3 |  |  | writes | — |
+| `selfhost/bench/cgen_run.sh` | sh | 50 | sed |  |  | gate+writes | — |
+| `selfhost/bench/lil_front_driver.py` | py | 259 |  | subprocess | script | gate | — |
+| `selfhost/bench/scratch.py` | py | 829 |  | re subprocess | script | gate+writes | — |
+| `selfhost/bench/step_timings.py` | py | 117 |  | subprocess |  | report | — |
+| `selfhost/compare/compare.py` | py | 457 |  | re argparse subprocess | ci,script | gate | — |
+| `selfhost/cover/census.py` | py | 136 | python3 | re argparse subprocess | make,ci,script | gate+writes | — |
+| `selfhost/front/elab_gate.py` | py | 1410 |  | re argparse subprocess | ci,script | gate+writes | — |
+| `selfhost/front/tokens_gate.py` | py | 213 |  | argparse subprocess |  | gate+writes | — |
+| `selfhost/seed/make_seed.py` | py | 180 | python3 | re argparse subprocess | make | gate+writes | — |
+| `tests/dump_ignored_tests.py` | py | 68 |  | re |  | report | twinned (1) |
+| `tests/wasm/html-unavailable-builtin.sh` | sh | 85 | python3 grep |  | ci,script | gate+writes | — |
 | `tests/wasm/par-memory-proof.sh` | sh | 44 | python3 grep |  | script | gate+writes | — |
-| `tests/wasm/par-scaling-bench.sh` | sh | 72 | python3 grep |  | script | gate+writes | — |
+| `tests/wasm/par-scaling-bench.sh` | sh | 94 | python3 grep |  | script | gate+writes | — |
 | `tests/wasm/par-thread-proof.sh` | sh | 66 | python3 grep |  | script | gate+writes | — |
-| `tests/wasm/par-ui-responsive.sh` | sh | 99 | python3 grep |  | ci,script | gate+writes | — |
+| `tests/wasm/par-ui-responsive.sh` | sh | 128 | python3 grep awk |  | ci,script | gate+writes | — |
 | `tools/diag_inventory.py` | py | 118 | python3 | json re |  | report | — |
 | `tools/indexer/migrate.py` | py | 312 |  | argparse re | script | gate+writes | — |
-| `tools/ir_schema/extract.py` | py | 215 |  | re | script | gate | — |
 
-## T3 — needs git / gh / curl — strand 4, typed git + github (56 files, 12090 lines)
+## T3 — needs git / gh / curl — strand 4, typed git + github (67 files, 13901 lines)
 
 | script | lang | lines | tools | py modules | callers | contract | status |
 |---|---|---|---|---|---|---|---|
-| `.githooks/commit-msg` | sh | 94 | sed grep gh python3 |  | make,hook,script | gate | — |
+| `.githooks/commit-msg` | sh | 94 | sed grep gh python3 |  | make,ci,hook,script | gate | — |
 | `.githooks/pre-commit` | sh | 28 | git |  | hook,script | report | — |
+| `bench/portal/hand_forms.py` | py | 145 | git | subprocess |  | gate+writes | — |
+| `bench/portal/local.py` | py | 235 | python3 git | argparse subprocess | make,script | gate+writes | — |
 | `doc/claude/plans/146-content-delivery/corpus/oracle/draw.py` | py | 783 | python3 gh | re | script | gate+writes | — |
 | `doc/claude/plans/146-content-delivery/probes/f3.sh` | sh | 67 | grep python3 curl |  |  | gate+writes | — |
-| `doc/claude/plans/152-validity-flag-null-model/probes/diag/run.sh` | sh | 35 | git sed grep |  | make,script | gate | — |
-| `doc/claude/plans/152-validity-flag-null-model/probes/refusal/run.sh` | sh | 24 | git sed grep |  | make,script | gate | — |
+| `doc/claude/plans/152-validity-flag-null-model/probes/diag/run.sh` | sh | 35 | git sed grep |  | make,ci,script | gate | — |
+| `doc/claude/plans/152-validity-flag-null-model/probes/refusal/run.sh` | sh | 24 | git sed grep |  | make,ci,script | gate | — |
 | `doc/claude/plans/154-stack-shadow/phase4-yield.sh` | sh | 110 | git grep sed awk |  |  | writes | — |
-| `doc/claude/plans/85-store-lifetime-retirement/probes/corpus-leakers/run.sh` | sh | 12 | git sed |  | make,script | report | — |
+| `doc/claude/plans/85-store-lifetime-retirement/probes/corpus-leakers/run.sh` | sh | 12 | git sed |  | make,ci,script | report | — |
 | `doc/claude/plans/85-store-lifetime-retirement/probes/text-tail-return/framework/verify.sh` | sh | 39 | git awk sed |  | ci,script | report | — |
 | `doc/claude/registry_ci_template/validate.py` | py | 444 | git | json re subprocess | ci,script | gate | — |
 | `scripts/audit-stale-plans.sh` | sh | 114 | sed gh git grep |  | ci,script | gate | — |
-| `scripts/bug-review.py` | py | 438 | gh | re json argparse subprocess | make,script | gate | — |
-| `scripts/check-release-published.py` | py | 163 | gh | argparse json re subprocess | ci,script | gate | — |
+| `scripts/bug-review.py` | py | 474 | gh | re json argparse subprocess | make,script | gate | — |
+| `scripts/check-release-published.py` | py | 173 | gh | argparse json re subprocess | ci,script | gate | — |
 | `scripts/check_bundle_fresh.sh` | sh | 67 | git grep |  | ci,script | gate | twinned (4) |
 | `scripts/check_contract_goldens.sh` | sh | 93 | sed git grep |  | make,script | gate | twinned (3) |
 | `scripts/check_registry_coverage.sh` | sh | 128 | curl python3 git sed |  | ci,script | writes | — |
-| `scripts/ci_failure_digest.py` | py | 624 | gh git | json re subprocess | make,ci | gate | — |
-| `scripts/ci_timing.py` | py | 292 | gh | json subprocess | make,ci | gate | — |
-| `scripts/claim.py` | py | 193 | gh git | argparse json subprocess | hook,script | gate | — |
-| `scripts/close_fixed_on_merge.py` | py | 114 | gh git | json re subprocess | make,ci | gate | — |
-| `scripts/contract_labels.py` | py | 226 | git gh | argparse json re subprocess | make,ci,script | gate | — |
-| `scripts/decisions.py` | py | 333 | git | json re subprocess | make,script | gate+writes | — |
+| `scripts/ci_failure_digest.py` | py | 650 | gh git | json re subprocess | make,ci,script | gate | — |
+| `scripts/ci_timing.py` | py | 361 | gh curl | json subprocess | make,ci | gate | — |
+| `scripts/claim.py` | py | 228 | gh git | argparse json subprocess | hook,script | gate | — |
+| `scripts/close_fixed_on_merge.py` | py | 118 | gh git | json re subprocess | make,ci | gate | — |
+| `scripts/consumer_review.py` | py | 602 | git | argparse re subprocess | make,script | gate+writes | — |
+| `scripts/contract_labels.py` | py | 233 | git gh | argparse json re subprocess | make,ci,script | gate | — |
+| `scripts/decisions.py` | py | 339 | git | json re subprocess | make,script | gate+writes | — |
 | `scripts/deploy-library-ci.sh` | sh | 150 | git gh grep python3 |  | ci | writes | — |
-| `scripts/derive-ci.sh` | sh | 60 | git gh |  | ci | gate | — |
-| `scripts/derive_ci.py` | py | 70 | python3 git | json subprocess | ci | gate | — |
-| `scripts/doc-review.sh` | sh | 79 | grep sed git |  | script | report | — |
-| `scripts/falsify-review.py` | py | 232 | git | re subprocess | make,script | gate | — |
+| `scripts/derive-ci.sh` | sh | 74 | git gh |  | ci,script | gate | — |
+| `scripts/derive_ci.py` | py | 124 | python3 git | json subprocess | ci | gate+writes | — |
+| `scripts/doc-review.sh` | sh | 83 | grep sed git |  | script | report | — |
 | `scripts/fetch-duckdb.sh` | sh | 69 | curl |  |  | gate | — |
 | `scripts/fetch-library-guards.py` | py | 119 | gh git | json re subprocess | make,ci | gate+writes | — |
-| `scripts/file-sizes.py` | py | 366 | git | argparse re subprocess | make | gate | — |
-| `scripts/gallery_render_check.sh` | sh | 149 | grep sed python3 curl |  | make | gate | — |
-| `scripts/gen-toolchain-entry.py` | py | 244 | git | argparse json re subprocess | ci,script | gate+writes | — |
+| `scripts/file-sizes.py` | py | 415 | git | argparse re subprocess | make,script | gate | — |
+| `scripts/gallery_render_check.sh` | sh | 165 | grep sed python3 curl |  | make | gate | — |
+| `scripts/gen-toolchain-entry.py` | py | 288 | git | argparse json re subprocess | ci,script | gate+writes | — |
+| `scripts/hosted_coverage.py` | py | 152 | git | re subprocess | ci | gate+writes | — |
+| `scripts/hosted_suite.py` | py | 199 | git | re subprocess | ci | gate+writes | — |
 | `scripts/lib_coverage_check.sh` | sh | 80 | curl jq gh grep sed |  | ci | gate+writes | — |
 | `scripts/linkcheck.sh` | sh | 84 | git grep sed curl |  | make,script | gate | — |
 | `scripts/lint_sweep.py` | py | 155 | git | argparse re subprocess | ci | gate+writes | — |
 | `scripts/migrate_plan_refs.py` | py | 124 | git | re subprocess | script | writes | — |
 | `scripts/migrate_plan_refs_code.py` | py | 106 | git | re subprocess |  | writes | — |
-| `scripts/perf_trend.py` | py | 142 | git | argparse subprocess | make,script | gate | — |
+| `scripts/perf_trend.py` | py | 184 | git | argparse subprocess | make,script | gate | — |
+| `scripts/pr_watch.py` | py | 217 | gh git | argparse json re subprocess | script | gate+writes | — |
 | `scripts/proposal-review.py` | py | 154 | gh | json re subprocess | script | gate+writes | — |
-| `scripts/receipts_ci.py` | py | 205 | python3 git | argparse re subprocess | ci | gate+writes | — |
+| `scripts/receipts_after_split.py` | py | 163 | git | re subprocess |  | gate+writes | — |
 | `scripts/reference-review.py` | py | 250 | git | argparse re subprocess | make,script | gate+writes | — |
 | `scripts/refresh-applications.py` | py | 150 | gh | json re subprocess tomllib | make,script | gate+writes | — |
 | `scripts/refresh-loft-release.py` | py | 113 | gh | json subprocess | make,script | gate+writes | — |
-| `scripts/refresh-unreleased.py` | py | 154 | gh | json subprocess | make,script | gate+writes | — |
-| `scripts/registry_retention_check.py` | py | 264 | git | argparse json subprocess | ci | gate+writes | — |
+| `scripts/refresh-unreleased.py` | py | 191 | gh | json subprocess tomllib | make,script | gate+writes | — |
+| `scripts/registry_retention_check.py` | py | 273 | git | argparse json subprocess | ci | gate+writes | — |
 | `scripts/release-liveness.py` | py | 358 | gh | argparse json re subprocess | make | gate | — |
 | `scripts/rewrite-org.sh` | sh | 82 | sed git grep |  |  | writes | — |
-| `scripts/rule_tags.py` | py | 1387 | gh | re json subprocess | make,ci,script | gate+writes | — |
-| `scripts/skills-review.py` | py | 349 | git | argparse re subprocess | make,script | gate+writes | — |
-| `scripts/sync-fixtures.sh` | sh | 424 | git sed grep awk |  | ci,script | gate | — |
+| `scripts/runtime_lifetime.py` | py | 381 | git | argparse re subprocess |  | gate+writes | — |
+| `scripts/scripts_named.py` | py | 137 | git grep | re subprocess | make,script | gate+writes | — |
+| `scripts/skills-review.py` | py | 356 | git | argparse re subprocess | make,script | gate+writes | — |
+| `scripts/suite_pin.py` | py | 82 | git | subprocess | make,script | gate | — |
+| `scripts/sync-fixtures.sh` | sh | 485 | git sed grep awk |  | ci,script | gate | — |
 | `scripts/trace_census.sh` | sh | 102 | grep sed git gh |  | script | writes | — |
-| `scripts/unreleased-work.py` | py | 259 | gh | argparse json subprocess | make,ci | gate+writes | — |
+| `scripts/unreleased-work.py` | py | 272 | gh git | argparse json subprocess | make,ci | gate+writes | — |
 | `scripts/validator-dryrun.py` | py | 247 | gh git | argparse json subprocess | script | gate+writes | — |
-| `scripts/work-issues.sh` | sh | 110 | sed gh grep |  | make | gate | — |
+| `scripts/walk_census.py` | py | 204 | git | re subprocess | make,ci | gate+writes | — |
+| `scripts/work-issues.sh` | sh | 123 | sed gh grep python3 |  | make | gate | — |
+| `selfhost/bench/baseline.py` | py | 120 | git | subprocess | script | writes | — |
+| `selfhost/bench/holdout_worklist.py` | py | 340 | python3 git | argparse re subprocess |  | gate+writes | — |
+| `selfhost/front/elab_pregate.py` | py | 102 | git | re argparse subprocess |  | gate | — |
 | `sketch/draw.py` | py | 584 | python3 gh | re | script | writes | — |
 | `tools/indexer/rewrite_links.py` | py | 248 | git | argparse re subprocess | make | gate+writes | — |
 
-## T4 — needs cargo / rustc — strand 4, typed cargo (30 files, 6658 lines)
+## T4 — needs cargo / rustc — strand 4, typed cargo (38 files, 9130 lines)
 
 | script | lang | lines | tools | py modules | callers | contract | status |
 |---|---|---|---|---|---|---|---|
 | `bench/frontend/frontend.py` | py | 243 | python3 rustc | argparse re subprocess | script | gate+writes | — |
-| `bench/portal/hand_price.sh` | sh | 75 | rustc grep |  | script | gate | — |
-| `bench/stats.py` | py | 724 | python3 rustc git | argparse re subprocess | script | gate+writes | — |
+| `bench/portal/analysis/l7/price_slope_l7.py` | py | 192 | rustc grep | re |  | gate+writes | — |
+| `bench/stats.py` | py | 943 | python3 rustc git | argparse re subprocess | script | gate+writes | — |
 | `doc/claude/plans/118-store-lifetime-uaf-mutated-vector/oracle/leak-oracle.sh` | sh | 101 | grep sed rustc |  | script | report | — |
 | `doc/claude/plans/154-stack-shadow/shadow-control.sh` | sh | 94 | git python3 grep cargo |  | script | gate+writes | — |
+| `doc/claude/plans/211-rule-phases/probes/run.py` | py | 130 | python3 rustc | re subprocess | script | gate | — |
+| `doc/claude/plans/236-feature-crossings/probes/c23-named-hooks/langs/run.sh` | sh | 14 | sed python3 rustc |  | make,ci,script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/c27-format-width/langs/run.sh` | sh | 8 | sed python3 rustc |  | make,ci,script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/services/langs/conv_run.sh` | sh | 7 | sed python3 rustc grep |  |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/services/langs/fallback_run.sh` | sh | 7 | sed python3 rustc |  |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/services/langs/hole_run.sh` | sh | 7 | sed python3 rustc grep |  |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/services/langs/run.sh` | sh | 8 | sed python3 rustc |  | make,ci,script | report | — |
+| `doc/claude/plans/254-rust-out/probes/rust_tied_scripts.py` | py | 54 | cargo rustc python3 | re |  | report | — |
 | `doc/claude/plans/85-store-lifetime-retirement/fuzz/classify_vs_runtime.py` | py | 125 | python3 rustc | re subprocess |  | report | — |
-| `doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py` | py | 261 | rustc | re argparse subprocess | script | gate+writes | — |
-| `doc/claude/plans/nested-narrow-width/run.sh` | sh | 90 | cargo grep sed |  | make,script | writes | — |
+| `doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py` | py | 275 | rustc | re argparse subprocess | script | gate+writes | — |
+| `doc/claude/plans/nested-narrow-width/run.sh` | sh | 90 | cargo grep sed |  | make,ci,script | writes | — |
+| `scripts/c_alloc_diff.py` | py | 355 | cargo | re subprocess | script | gate | — |
 | `scripts/clippy-review.py` | py | 566 | git cargo | argparse json re subprocess | make | gate+writes | — |
-| `scripts/compiled_stdlib_fresh.py` | py | 74 | cargo | re | ci,script | gate | — |
-| `scripts/disk_headroom.sh` | sh | 87 | awk cargo |  | make,script | gate | — |
 | `scripts/doctor.sh` | sh | 152 | rustc cargo python3 grep |  | make,script | report | — |
 | `scripts/gate_ledger.py` | py | 225 | git cargo | json re subprocess | make,script | gate+writes | — |
-| `scripts/gen_target_surface.py` | py | 227 | rustc cargo | json re subprocess | make | gate+writes | — |
+| `scripts/gen_target_surface.py` | py | 244 | rustc cargo | json re subprocess | make,ci | gate+writes | — |
 | `scripts/inline_audit.py` | py | 103 | rustc | re subprocess |  | gate | — |
-| `scripts/interp_gap.py` | py | 622 | rustc cargo | argparse json re subprocess | make | gate+writes | — |
 | `scripts/lib_audit.sh` | sh | 302 | git sed gh cargo rustc grep python3 |  | ci,script | gate | — |
-| `scripts/native_attrib.py` | py | 238 | cargo rustc | json re subprocess |  | gate | — |
-| `scripts/op_census.py` | py | 308 | cargo | argparse json re subprocess | make | gate+writes | — |
+| `scripts/op_census.py` | py | 340 | cargo | argparse json re subprocess | make | gate+writes | — |
 | `scripts/par_gates.sh` | sh | 102 | python3 rustc grep |  | make,ci | gate+writes | — |
-| `scripts/perf_check.py` | py | 181 | cargo | argparse subprocess | make,script | gate | — |
+| `scripts/perf_check.py` | py | 206 | cargo | argparse subprocess | make,script | gate | — |
 | `scripts/profile_corpus.sh` | sh | 178 | sed cargo python3 awk grep |  | make | gate+writes | — |
+| `scripts/registry_deprecate.py` | py | 211 | rustc | json re | script | gate+writes | — |
 | `scripts/repro-roundtrip.sh` | sh | 102 | git grep sed cargo |  | ci | gate | — |
-| `scripts/repro-verify.sh` | sh | 204 | sed gh rustc grep cargo |  | ci,script | gate | — |
-| `scripts/rewrite_census.py` | py | 202 | rustc git | subprocess | make,ci,script | gate+writes | — |
+| `scripts/repro-verify.sh` | sh | 324 | sed gh rustc grep cargo python3 |  | ci,script | gate+writes | — |
+| `scripts/sweep_target.py` | py | 569 | python3 cargo | argparse re subprocess | make,script | gate+writes | — |
 | `scripts/test-timing.py` | py | 109 | rustc |  | script | gate | — |
 | `scripts/test_speed.py` | py | 536 | rustc git cargo | argparse re subprocess | make,script | gate+writes | — |
-| `scripts/test_speed_gate.py` | py | 210 | gh cargo | json re subprocess | make,ci,script | gate+writes | — |
-| `scripts/timing_compare.py` | py | 163 | gh cargo rustc | subprocess | ci | gate | — |
+| `scripts/test_speed_gate.py` | py | 212 | gh cargo | json re subprocess | make,ci,script | gate+writes | — |
+| `scripts/test_subjects.sh` | sh | 343 | rustc python3 grep git |  | make,script | report | — |
+| `scripts/thirdparty.py` | py | 1435 | cargo git gh | argparse json re subprocess tomllib | make,ci,script | gate+writes | — |
+| `scripts/timing_compare.py` | py | 164 | gh cargo rustc | subprocess | ci | gate | — |
 | `scripts/tmp_headroom.sh` | sh | 54 | awk cargo rustc |  |  | writes | — |
 
-## T5 — runs a program of its own choosing — strand 4's `run` first (65 files, 10164 lines)
+## T5 — runs a program of its own choosing — strand 4's `run` first (97 files, 13307 lines)
 
 | script | lang | lines | tools | py modules | callers | contract | status |
 |---|---|---|---|---|---|---|---|
 | `bench/portal/checkout_libs.sh` | sh | 58 | git run |  | make,script | report | — |
-| `bench/run_bench.sh` | sh | 241 | grep sed python3 rustc awk run |  | make,script | writes | — |
+| `bench/portal/hand_price_c.sh` | sh | 28 | sed run |  | script | gate | — |
+| `bench/run_bench.sh` | sh | 236 | grep sed python3 rustc awk run |  | make,script | writes | — |
 | `doc/claude/plans/106-android-build-target/b2-spike/build_apk.sh` | sh | 33 | run |  |  | report | — |
 | `doc/claude/plans/106-android-build-target/b2-spike/run_emulator_test.sh` | sh | 40 | run sed grep |  |  | writes | — |
 | `doc/claude/plans/118-store-lifetime-uaf-mutated-vector/oracle/run-matrix.sh` | sh | 55 | run sed |  |  | gate | — |
-| `doc/claude/plans/130-element-view-invalidation/probes/40-reshape-refusal/run.sh` | sh | 23 | run grep sed |  | make,script | report | — |
+| `doc/claude/plans/130-element-view-invalidation/probes/40-reshape-refusal/run.sh` | sh | 23 | run grep sed |  | make,ci,script | report | — |
 | `doc/claude/plans/146-content-delivery/corpus/w2.sh` | sh | 134 | grep sed run python3 |  | script | gate+writes | — |
 | `doc/claude/plans/146-content-delivery/corpus/w5.sh` | sh | 147 | python3 sed grep run |  |  | gate+writes | — |
 | `doc/claude/plans/146-content-delivery/corpus/w6.sh` | sh | 73 | run grep |  |  | gate+writes | — |
 | `doc/claude/plans/146-content-delivery/probes/f2.sh` | sh | 86 | grep python3 curl run awk |  |  | gate+writes | — |
-| `doc/claude/plans/152-validity-flag-null-model/probes/step6-cost/run.sh` | sh | 49 | git awk run sed |  | make,script | report | — |
-| `doc/claude/plans/85-store-lifetime-retirement/probes/generic-text-return/run.sh` | sh | 39 | git grep run |  | make,script | report | — |
-| `doc/claude/plans/85-store-lifetime-retirement/probes/generic-tuple-return/run.sh` | sh | 39 | git grep run |  | make,script | report | — |
+| `doc/claude/plans/152-validity-flag-null-model/probes/step6-cost/run.sh` | sh | 49 | git awk run sed |  | make,ci,script | report | — |
+| `doc/claude/plans/218-tanmatsu-stage-engine/kit/wasmcc` | sh | 7 | run |  |  | report | — |
+| `doc/claude/plans/223-drawing-api/probes/census.sh` | sh | 27 | grep run sed |  | make,script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/cost-layer/switch_sweep.sh` | sh | 26 | sed grep run |  |  | writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/walk_census.sh` | sh | 20 | sed run grep |  |  | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/p4-record-update/enum-slice/run.sh` | sh | 11 | grep sed run |  | make,ci,script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/p4-record-update/generic-field-return/run.sh` | sh | 11 | grep sed run |  | make,ci,script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/services/hole_census.sh` | sh | 23 | sed run grep |  |  | writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/value-or-place/census_copy.sh` | sh | 13 | run |  | script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/value-or-place/census_corpus.sh` | sh | 56 | run sed grep python3 |  |  | writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/value-or-place/census_pkg.sh` | sh | 18 | run grep sed |  | script | report | — |
+| `doc/claude/plans/236-feature-crossings/probes/value-or-place/census_run.sh` | sh | 16 | run grep sed |  | script | report | — |
+| `doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/cs_census_run.sh` | sh | 76 | sed run grep awk |  | script | writes | — |
+| `doc/claude/plans/253-cycle-member-alone/probes/census/member.sh` | sh | 38 | sed run grep python3 |  |  | writes | — |
+| `doc/claude/plans/253-cycle-member-alone/probes/cycle_member/alone.sh` | sh | 31 | sed run grep python3 |  |  | writes | — |
+| `doc/claude/plans/253-cycle-member-alone/probes/cycle_member/rounds.sh` | sh | 62 | sed python3 run grep |  |  | writes | — |
+| `doc/claude/plans/253-cycle-member-alone/probes/work_buffer/control.sh` | sh | 37 | sed run python3 grep |  | script | writes | — |
+| `doc/claude/plans/85-store-lifetime-retirement/probes/generic-text-return/run.sh` | sh | 39 | git grep run |  | make,ci,script | report | — |
+| `doc/claude/plans/85-store-lifetime-retirement/probes/generic-tuple-return/run.sh` | sh | 39 | git grep run |  | make,ci,script | report | — |
 | `doc/claude/plans/85-store-lifetime-retirement/probes/text-tail-return/sweep_owners.sh` | sh | 10 | sed run |  |  | report | — |
-| `doc/claude/plans/97-layout-contract/harness/run.sh` | sh | 39 | git cargo run grep sed |  | make,script | writes | — |
+| `doc/claude/plans/97-layout-contract/harness/run.sh` | sh | 39 | git cargo run grep sed |  | make,ci,script | writes | — |
 | `doc/claude/plans/97-layout-contract/harness/run_browser.sh` | sh | 39 | git cargo sed run python3 grep |  |  | writes | — |
-| `doc/claude/plans/finished/53-sanitizer-ci-lever/probes/run.sh` | sh | 62 | run grep sed |  | make,script | gate | — |
+| `doc/claude/plans/finished/53-sanitizer-ci-lever/probes/run.sh` | sh | 62 | run grep sed |  | make,ci,script | gate | — |
 | `doc/claude/plans/finished/53-sanitizer-ci-lever/probes/run_guard.sh` | sh | 75 | run cargo grep sed |  |  | gate | — |
 | `doc/claude/plans/nested-vector-representation/probes/scope.sh` | sh | 139 | run |  |  | writes | — |
 | `doc/claude/presentations/par/build_par_slides.sh` | sh | 148 | sed run |  |  | gate+writes | — |
-| `scripts/asan.sh` | sh | 59 | rustc run cargo |  | script | gate | — |
+| `scripts/asan.sh` | sh | 54 | rustc run cargo |  |  | gate | — |
 | `scripts/asan_leak_ratchet.sh` | sh | 65 | run grep awk sed |  | script | gate | — |
-| `scripts/asan_leak_scan.sh` | sh | 94 | run grep awk sed |  | ci,script | gate+writes | — |
+| `scripts/asan_leak_scan.sh` | sh | 98 | run sed grep awk |  | ci,script | gate+writes | — |
 | `scripts/box-claim.sh` | sh | 47 | run |  | make | gate+writes | — |
 | `scripts/browser/run_golden.sh` | sh | 123 | python3 run |  |  | gate | — |
 | `scripts/cc-mold` | sh | 47 | run |  | ci | report | — |
-| `scripts/check_doc_drift.sh` | sh | 1701 | git run grep sed awk curl jq |  | make,ci,hook,script | gate+writes | — |
-| `scripts/ci-run.sh` | sh | 304 | git python3 grep sed awk run cargo |  | make,script | gate+writes | — |
+| `scripts/check_doc_drift.sh` | sh | 1794 | git run grep sed awk curl python3 jq |  | make,ci,hook,script | gate+writes | — |
+| `scripts/ci-run.sh` | sh | 311 | git python3 run grep sed awk cargo |  | make,script | gate+writes | — |
 | `scripts/close-shipped-plans.sh` | sh | 151 | sed git grep gh run |  | ci,script | report | — |
-| `scripts/disk_janitor.sh` | sh | 179 | run jq grep awk git sed cargo |  | make,script | writes | — |
+| `scripts/disk_headroom.sh` | sh | 137 | awk run sed python3 |  | make,script | gate | — |
+| `scripts/disk_janitor.sh` | sh | 337 | awk run jq grep git sed python3 |  | make,script | writes | — |
 | `scripts/doc_probe_sweep.sh` | sh | 132 | sed grep run awk |  | make | writes | — |
 | `scripts/eq_census.sh` | sh | 38 | run git awk |  | script | report | — |
-| `scripts/falsify.sh` | sh | 666 | git grep run cargo sed awk |  | make,ci,script | gate+writes | — |
-| `scripts/find_problems.sh` | sh | 807 | run rustc sed grep cargo git awk gh |  | make,script | gate+writes | — |
+| `scripts/falsify.sh` | sh | 863 | git grep cargo run sed awk |  | make,ci,script | gate+writes | — |
+| `scripts/find_problems.sh` | sh | 913 | git run python3 cargo grep sed awk gh |  | make,script | gate+writes | — |
+| `scripts/gate_census.sh` | sh | 66 | sed python3 run grep awk |  | make | writes | — |
 | `scripts/gate_lock.sh` | sh | 289 | grep awk run |  | make,script | writes | — |
-| `scripts/gate_preflight.sh` | sh | 107 | run sed python3 cargo |  | script | gate | — |
+| `scripts/gate_preflight.sh` | sh | 92 | run sed python3 cargo |  | script | gate | — |
 | `scripts/idx` | sh | 366 | python3 run awk jq grep sed gh |  | make,ci,script | gate+writes | — |
-| `scripts/install.sh` | sh | 143 | sed curl run |  | script | report | — |
-| `scripts/leakcheck` | sh | 142 | sed cargo grep run |  |  | gate+writes | — |
-| `scripts/lib-branch-audit.sh` | sh | 106 | sed gh git run grep python3 |  | ci | writes | — |
-| `scripts/make-release.sh` | sh | 159 | grep sed git rustc run cargo |  | ci,script | writes | — |
-| `scripts/native_ratio.sh` | sh | 155 | sed run awk rustc |  | make,script | gate+writes | — |
-| `scripts/p09_fast_gate.sh` | sh | 207 | run cargo grep awk |  |  | gate | — |
+| `scripts/install.sh` | sh | 153 | sed curl run |  | script | report | — |
+| `scripts/install_main_ci.sh` | sh | 71 | sed gh rustc git run |  | make,ci,script | writes | — |
+| `scripts/introspect_diff.sh` | sh | 104 | sed run python3 |  | script | writes | — |
+| `scripts/leakcheck` | sh | 137 | sed cargo grep run |  |  | gate+writes | — |
+| `scripts/lean_build.sh` | sh | 46 | run cargo rustc |  | make,ci,script | report | — |
+| `scripts/lib-branch-audit.sh` | sh | 116 | sed python3 gh git run grep |  | ci | writes | — |
+| `scripts/make-release.sh` | sh | 286 | python3 grep sed git rustc run curl |  | ci,script | gate+writes | — |
 | `scripts/probe-local.sh` | sh | 79 | run cargo sed awk |  |  | writes | — |
+| `scripts/probe-matrix` | sh | 207 | run sed grep |  | script | gate+writes | — |
 | `scripts/profile.sh` | sh | 383 | sed run cargo grep awk rustc |  | make,script | gate+writes | — |
 | `scripts/pub_census.sh` | sh | 43 | run awk git |  | script | report | — |
-| `scripts/registry_validate.sh` | sh | 162 | git grep rustc awk run cargo |  | ci,script | writes | — |
+| `scripts/registry-heartbeat.sh` | sh | 208 | sed cargo git gh python3 awk run grep |  | ci,script | gate | — |
+| `scripts/registry_validate.sh` | sh | 154 | git grep rustc awk run |  | ci,script | writes | — |
 | `scripts/release-gate.sh` | sh | 88 | run sed git gh |  | make | gate | — |
-| `scripts/revalidate_libs_local.sh` | sh | 296 | run sed git python3 grep awk |  | ci,script | gate+writes | — |
-| `scripts/script_recheck.sh` | sh | 76 | git sed grep run |  | script | writes | — |
-| `scripts/script_twin.sh` | sh | 130 | run sed git grep |  | make,script | gate+writes | — |
+| `scripts/release-lib-artifacts.sh` | sh | 146 | sed python3 curl run grep |  | ci,script | gate+writes | — |
+| `scripts/repro-output.sh` | sh | 145 | sed run grep |  | ci | gate+writes | — |
+| `scripts/revalidate_libs_local.sh` | sh | 304 | run sed git python3 grep awk |  | ci,script | gate+writes | — |
+| `scripts/runtime_bundle.sh` | sh | 37 | run |  | ci,script | gate+writes | — |
+| `scripts/script_recheck.sh` | sh | 122 | git python3 run sed grep |  | script | writes | — |
+| `scripts/script_twin.sh` | sh | 134 | run sed git grep |  | make,script | gate+writes | — |
 | `scripts/script_twins.sh` | sh | 78 | sed run |  | make | writes | — |
-| `scripts/sweep_scratch.sh` | sh | 127 | sed git run |  | make,script | report | — |
+| `scripts/sweep_ignored.sh` | sh | 359 | sed git run |  | script | writes | — |
+| `scripts/sweep_scratch.sh` | sh | 184 | sed awk git run |  | make,script | writes | — |
+| `scripts/switch_ab.sh` | sh | 218 | sed grep awk run |  | ci,script | gate+writes | — |
 | `scripts/test-timing-runner.sh` | sh | 47 | run awk |  |  | gate+writes | — |
-| `scripts/valgrind-sweep.sh` | sh | 151 | run grep sed awk |  | ci,script | gate+writes | — |
+| `scripts/try_gate.sh` | sh | 84 | sed git run gh |  |  | gate | — |
+| `scripts/valgrind-sweep.sh` | sh | 204 | run sed grep awk |  | ci,script | gate+writes | — |
 | `scripts/value_record_sigcheck.sh` | sh | 38 | run grep python3 |  |  | gate | — |
-| `scripts/vet-lib.sh` | sh | 142 | cargo run git sed grep |  | script | report | — |
+| `scripts/vet-lib.sh` | sh | 185 | cargo run git sed grep python3 |  |  | gate+writes | — |
+| `selfhost/bench/cgen_build_survey.sh` | sh | 55 | run sed python3 grep |  |  | gate+writes | — |
+| `selfhost/bench/cgen_live.sh` | sh | 55 | sed run python3 |  | script | gate | — |
+| `selfhost/bench/fill_speed.sh` | sh | 36 | run python3 |  |  | writes | — |
+| `selfhost/seed/build.sh` | sh | 56 | grep run |  | make,ci,script | gate | — |
 | `tests/comparisons/scripts/bin/git` | sh | 2 | run |  | make,ci,hook,script | report | — |
 | `tests/comparisons/scripts/replay_tool.sh` | sh | 64 | run |  | script | gate+writes | — |
-| `tests/probes/h7-retbuf-alias/run.sh` | sh | 13 | run |  | make,script | report | — |
+| `tests/probes/h7-retbuf-alias/run.sh` | sh | 13 | run |  | make,ci,script | report | — |
 | `tests/scripts/snap_example.sh` | sh | 165 | run awk |  | script | gate+writes | — |
 | `tests/scripts/test_gl_snapshots.sh` | sh | 113 | run |  | script | gate | — |
-| `tests/wasm/html-thread-proof.sh` | sh | 123 | rustc run python3 grep |  | script | gate+writes | — |
+| `tests/wasm/html-thread-proof.sh` | sh | 213 | run grep python3 |  | ci,script | gate+writes | — |
 | `tools/audience-demo/run-demo.sh` | sh | 161 | sed grep python3 curl cargo run |  |  | gate | — |
 | `tools/indexer/install-hook.sh` | sh | 67 | git grep awk run |  | make | writes | — |
 
-## T7 — imports a sibling script as a module — ported after that one (7 files, 2673 lines)
+## T7 — imports a sibling script as a module — ported after that one (60 files, 24708 lines)
 
 | script | lang | lines | tools | py modules | callers | contract | status |
 |---|---|---|---|---|---|---|---|
+| `bench/portal/ab.py` | py | 94 | python3 | argparse sibling | script | gate | — |
+| `bench/portal/alloc_steady.py` | py | 553 | python3 git | argparse re subprocess sibling | make,ci | gate+writes | — |
 | `bench/portal/outliers.py` | py | 98 |  | json sibling |  | gate | — |
+| `doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix_cfg.py` | py | 153 |  | re subprocess sibling |  | gate+writes | — |
+| `doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix_headnode.py` | py | 24 |  | sibling |  | gate | — |
+| `doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix_more.py` | py | 73 |  | sibling | script | gate | — |
+| `doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py` | py | 203 |  | argparse re subprocess sibling |  | gate+writes | — |
+| `scripts/after.py` | py | 498 | git cargo gh | argparse json re subprocess sibling | make,script | gate+writes | — |
+| `scripts/android_guards.py` | py | 141 |  | sibling | ci | gate | — |
+| `scripts/build_deps.py` | py | 64 |  | re sibling | ci | gate | — |
+| `scripts/c_lint_census.py` | py | 165 |  | argparse re subprocess sibling | make | gate | — |
+| `scripts/c_sweep.py` | py | 955 |  | re subprocess sibling | make,ci,script | gate+writes | — |
 | `scripts/campaign_review.py` | py | 448 | gh | argparse re sibling | make,script | gate | — |
-| `scripts/doc_lint.py` | py | 496 | python3 git | argparse re subprocess sibling json | make,ci,script | gate+writes | — |
-| `scripts/doc_review.py` | py | 378 | cargo | re sibling | script | gate+writes | — |
-| `scripts/join.py` | py | 847 | git cargo | argparse json re subprocess sibling | ci | gate+writes | — |
+| `scripts/ci_shards.py` | py | 283 | cargo | re tomllib sibling | make,ci,script | gate+writes | — |
+| `scripts/corpus.py` | py | 76 |  | sibling | script | report | — |
+| `scripts/crossings.py` | py | 101 | python3 | re sibling |  | gate | — |
+| `scripts/decline_census.py` | py | 348 | git | subprocess sibling | make | gate+writes | — |
+| `scripts/diag_position_audit.py` | py | 130 |  | re subprocess sibling |  | gate | — |
+| `scripts/doc_lint.py` | py | 500 | python3 git | argparse re subprocess sibling json | make,ci,script | gate+writes | — |
+| `scripts/doc_review.py` | py | 399 | cargo | re sibling | script | gate+writes | — |
+| `scripts/falsify-review.py` | py | 236 | git | re subprocess sibling | make,script | gate | — |
+| `scripts/interp_gap.py` | py | 645 |  | argparse json re subprocess sibling | make | gate+writes | — |
+| `scripts/introspect_fn_diff.py` | py | 53 |  | sibling | script | gate | — |
+| `scripts/join.py` | py | 1090 | git cargo | argparse json re subprocess sibling | ci | gate+writes | — |
+| `scripts/licence_census.py` | py | 237 |  | argparse re subprocess sibling | make | gate | — |
+| `scripts/matrix_axes.py` | py | 759 | python3 | re sibling | script | report | — |
+| `scripts/misuse_census.py` | py | 170 |  | subprocess sibling |  | gate | — |
 | `scripts/optional_rank.py` | py | 63 |  | re sibling | script | report | — |
+| `scripts/port_citations.py` | py | 568 | git grep | re subprocess sibling |  | gate+writes | — |
+| `scripts/pr_push.py` | py | 296 | git cargo gh python3 | argparse json subprocess re sibling | script | gate | — |
+| `scripts/receipts_ci.py` | py | 262 | python3 git rustc | argparse re subprocess sibling | ci,script | gate+writes | — |
+| `scripts/rewrite_census.py` | py | 348 | git | subprocess sibling | make,ci,script | gate+writes | — |
+| `scripts/rule_depth.py` | py | 324 |  | re sibling | make,script | gate | — |
+| `scripts/rule_phases.py` | py | 243 |  | sibling | script | gate+writes | — |
+| `scripts/rule_tags.py` | py | 1826 | gh | re json subprocess sibling | make,ci,script | gate+writes | — |
+| `scripts/run_scratch.py` | py | 58 |  | sibling | script | writes | — |
+| `scripts/slot_matrix.py` | py | 1676 | python3 | argparse re subprocess sibling json | make,ci,script | gate+writes | — |
+| `scripts/slot_sequence.py` | py | 1052 |  | re sibling | script | writes | — |
+| `scripts/stability_read.py` | py | 567 | git gh | argparse json re subprocess sibling | make,script | gate+writes | — |
+| `scripts/store_diff.py` | py | 421 | gh | re subprocess sibling | script | gate | — |
+| `scripts/suite_curate.py` | py | 1312 | git grep | re subprocess sibling | script | gate+writes | — |
+| `scripts/vacuity-sweep.py` | py | 72 | python3 | re subprocess sibling |  | report | — |
+| `selfhost/bench/bench_speed.py` | py | 115 | python3 | argparse subprocess sibling |  | gate | — |
+| `selfhost/bench/bgen_survey.py` | py | 215 | python3 | re argparse subprocess sibling | script | gate+writes | — |
+| `selfhost/bench/cgen_survey.py` | py | 546 | python3 | re argparse subprocess sibling json | script | gate+writes | — |
+| `selfhost/bench/lil_check.py` | py | 1890 | git | re argparse subprocess sibling | ci,script | gate+writes | — |
+| `selfhost/bench/lil_diff.py` | py | 415 | python3 | argparse re sibling | make | gate+writes | — |
+| `selfhost/bench/lil_loft.py` | py | 572 |  | re subprocess sibling | script | gate | — |
+| `selfhost/bench/measure.py` | py | 74 | python3 | argparse subprocess sibling |  | gate | — |
+| `selfhost/bench/passes_survey.py` | py | 158 |  | argparse subprocess sibling |  | gate+writes | — |
+| `selfhost/bench/run_image_bytecode.py` | py | 110 | python3 | re argparse subprocess sibling |  | gate | — |
+| `selfhost/bench/run_image_libtests.py` | py | 195 | python3 | re argparse subprocess sibling |  | gate+writes | — |
+| `selfhost/bench/run_image_survey.py` | py | 392 | python3 | re argparse subprocess sibling | script | gate+writes | — |
+| `selfhost/bench/scope_survey.py` | py | 251 |  | re argparse subprocess sibling | script | gate+writes | — |
+| `selfhost/bench/slowest.py` | py | 165 | python3 | re argparse subprocess sibling |  | gate+writes | — |
+| `selfhost/bench/verdict_cache.py` | py | 1152 |  | argparse json subprocess sibling |  | gate+writes | — |
+| `selfhost/front/elab_probe.py` | py | 275 |  | re argparse subprocess sibling | script | gate | — |
+| `selfhost/front/elab_trace.py` | py | 179 |  | re argparse subprocess sibling |  | gate+writes | — |
+| `selfhost/front/state_diff.py` | py | 77 |  | argparse subprocess sibling | script | gate | — |
 | `tools/indexer/fix_broken_links.py` | py | 343 |  | argparse re sibling | make,script | gate+writes | — |
 
-## T8 — a shell fragment another script sources — not a program (5 files, 488 lines)
+## T8 — a shell fragment another script sources — not a program (6 files, 337 lines)
 
 | script | lang | lines | tools | py modules | callers | contract | status |
 |---|---|---|---|---|---|---|---|
-| `scripts/repro-flags.sh` | sh | 64 | rustc |  | ci,script | report | — |
-| `scripts/repro-toolchain.sh` | sh | 69 | sed |  | script | report | — |
+| `scripts/registry-signer-lib.sh` | sh | 68 | run |  | script | report | — |
+| `scripts/repro-flags.sh` | sh | 70 | rustc |  | ci,script | report | — |
+| `scripts/repro-toolchain.sh` | sh | 67 | sed |  | script | report | — |
 | `scripts/sccache_env.sh` | sh | 26 |  |  | script | report | — |
-| `scripts/test_subjects.sh` | sh | 289 | rustc git |  | make,script | report | — |
-| `tests/wasm/gate-lib.sh` | sh | 40 |  |  | script | report | — |
+| `selfhost/bench/cgen_env.sh` | sh | 61 | sed grep git |  | script | report | — |
+| `tests/wasm/gate-lib.sh` | sh | 45 |  |  | script | report | — |
 
-## T9 — stays as it is unless the owner says otherwise (4 files, 3630 lines)
+## T9 — stays as it is unless the owner says otherwise (4 files, 4049 lines)
 
 | script | lang | lines | tools | py modules | callers | contract | status |
 |---|---|---|---|---|---|---|---|
 | `scripts/browser/coop_server.py` | py | 23 |  |  | script | report | — |
-| `scripts/registry-sign.sh` | sh | 851 | sed cargo run git gh python3 grep |  | script | gate+writes | — |
-| `scripts/registry_maintain.sh` | sh | 728 | gh git curl python3 cargo grep sed awk run |  | ci,script | gate+writes | — |
-| `scripts/release-checklist.py` | py | 2028 | git gh cargo grep python3 curl | argparse json re subprocess | make,script | gate+writes | — |
+| `scripts/registry-sign.sh` | sh | 881 | sed cargo git gh python3 run grep |  | script | gate+writes | — |
+| `scripts/registry_maintain.sh` | sh | 957 | gh git curl python3 cargo grep run sed awk |  | ci,script | gate+writes | — |
+| `scripts/release-checklist.py` | py | 2188 | git gh cargo python3 grep curl | argparse json re subprocess | make,script | gate+writes | — |
 

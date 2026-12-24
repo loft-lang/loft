@@ -901,7 +901,7 @@ pub fn arm_projects_call(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-// The variable an `ncr` unwrap block's projection is rooted at (`{ _ncr_N = h.rs[k]; test;
+// The variable an `ncr` unwrap block's projection is rooted at (`{ _ncr_N = h.rows[k]; test;
 // _ncr_N }` → `h`), or -1 where `x` is no such block or its temp is bound from anything but a
 // projection (a call's answer, a local).
 fn ncr_projection_root(e: el::El, x: ir::Node) -> integer {
@@ -958,6 +958,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   rv0 = if rbtd >= 0 && (el_types::base(v.tp) is TyTuple) { el_ex_tuple::unbox_tuple_element(e, vars, v) ?? v } else { v };
   // (So is ANOTHER tuple's record — `return mk(k)` with `mk -> (text, integer)` under `-> (text,
   // float)`: its members are converted in, never the buffer renamed onto the call's.)
+  // loft#1742: a call's stored tuple returned under a wider declared tuple has each member converted in.
   rv_td = match el_types::base(rv0.tp) { TyReference { n: rvn } => if rvn >= 0 && rvn != rbtd && starts_with(el::def(e, rvn).name, "__tuple<") { rvn } else { -1 }, _ => -1 };
   if rbtd >= 0 && (el_ir::unspan(rv0.code) is NdTuple || el_ir::unspan(rv0.code) is NdIf || (el_types::base(rv0.tp) is TyTuple) || rv_td >= 0) {
     if e.first_pass {
@@ -1206,7 +1207,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   // A field or an element of a visible parameter is handed back as that view (`MergeAttr`):
   // the result borrows the parameter, nothing is delivered into the buffer.
-  // (Its unwrap, `return h.rs[k]!`, is the same view behind the `ncr` block's test: the block's
+  // (Its unwrap, `return h.rows[k]!`, is the same view behind the `ncr` block's test: the block's
   // `_ncr_N` is bound to the projection, `ncr_projection_root`.)
   proot = place_root(e, x);
   ncr_root = ncr_projection_root(e, x);
@@ -2065,7 +2066,7 @@ pub fn copy_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, v: integer,
   b = ir::NdVar { n: buf };
   owned = el_types::with_deps(el_types::without_deps(el_types::base(ret)), [buf]);
   copy = el_ir::v_block([el_ir::v_set(buf, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [x, b, kt]), b], owned, "materialized_view_return");
-  // port: control.rs unless_source_is_buffer (loft#2673)
+  // loft#2673.
   if may_alias && (el_ir::unspan(x) is NdVar) {
     copy = el_ir::v_if(el::cl(e, "OpDistinctStore", [ir::NdVar { n: v }, b]), copy, b);
   }

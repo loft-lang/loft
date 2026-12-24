@@ -141,7 +141,7 @@ pub fn record_item_copy(e: el::El, vars: el_vars::Vars, elm: integer, rd: intege
   // fresh element, its store freed after when it is a call that gives it away.
   give = gives_away_its_store(e, x.code);
   out: vector<ir::Node> = [el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: kt + (if give { 32768 } else { 0 }) + 16384 }])];
-  // `@FR-H-FreeTwice` (`vectors.rs::object_work_ref`): when `OpCopyRecord` frees the source
+  // `@FR-H-FreeTwice`: when `OpCopyRecord` frees the source
   // store of a record literal's `Object` block, disarm its work-ref so exit free skips it.
   out += disarm_copied_work_ref(e, vars, x.code, give);
   out
@@ -254,7 +254,7 @@ fn scalar_read(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-// src/parser/places.rs fn is_amp_place — does `n` name a place a `&` can link?  A variable, a
+// Does `n` name a place a `&` can link?  A variable, a
 // tuple member, a place return's block, a field, element or scalar read of a place, and a
 // `-> &T` call whose BORROWED argument is itself a place (`@FR-B-RefType-Return`).
 pub fn is_amp_place(e: el::El, n: ir::Node) -> boolean {
@@ -364,7 +364,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
   if is_default_ref {
     return arg;
   }
-  // port: convert.rs (`__nullable<S>` slot -> `&S?`, loft#2146, `@FR-B-Ref-Lvalue`):
+  // `__nullable<S>` slot -> `&S?`, loft#2146, `@FR-B-Ref-Lvalue`.
   // linked through an owned temp copied from a borrowed view of the slot, then written back,
   // freed and reset to the sentinel once the call returns (`call_args` wraps both halves).
   ns_struct = match pt { TyRefVar { inner: rti } => match rti { TyOptional { inner: oin } => match oin { TyReference { n: sdn } => sdn, _ => -1 }, _ => -1 }, _ => -1 };
@@ -681,7 +681,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
   el_ex_proof::end_proofs_of(e, vars, v);
   match el_types::base(vt) {
     TyInteger { spec } => {
-      // port: convert.rs (@PLN167 decision 1): a narrow local handed to a `&` parameter holds its field encoding.
+      // @PLN167 decision 1: a narrow local handed to a `&` parameter holds its field encoding.
       if el_types::narrow_width(spec) > 0 || spec.forced_size > 0 && spec.forced_size < 8 {
         vars.vars[v].linked_narrow = true;
       }
@@ -767,7 +767,7 @@ pub fn record_heap_member_link(e: el::El, vars: el_vars::Vars, t: integer, i: in
   }
 }
 
-// port: control.rs `parse_call` (`@FR-T-Ref-Rep`) — a tuple LOCAL handed to a callee
+// `@FR-T-Ref-Rep`: a tuple LOCAL handed to a callee
 // the first pass may not see yet: whether its parameter is a record-backed `&(…)` is judged
 // between the passes (`record_forward_ref_tuple_links`).
 pub fn note_pending_tuple_args(e: el::El, vars: el_vars::Vars, name: text, list: vector<ir::Node>) {
@@ -786,7 +786,7 @@ pub fn note_pending_tuple_args(e: el::El, vars: el_vars::Vars, name: text, list:
   }
 }
 
-// port: passes.rs `record_forward_ref_tuple_links` (`@FR-T-Ref-Rep`, loft#1883) — a tuple LOCAL
+// `@FR-T-Ref-Rep`, loft#1883: a tuple LOCAL
 // handed to a record-backed `&(…)` parameter is built as the `__tuple<…>` record, and the bind
 // that builds it comes before the call.  The first pass records the local at the call
 // (`ref_tuple_links`) only when the callee's signature is already known; for a callee declared
@@ -827,7 +827,7 @@ pub fn record_forward_ref_tuple_links(e: el::El) {
   }
 }
 
-// port: passes.rs `local_record_tuple_elems` — the members of local `local` of definition
+// The members of local `local` of definition
 // `context` where it is a tuple the record can lay out; empty otherwise.
 fn local_record_tuple_elems(e: el::El, context: integer, local: text) -> vector<ir::TypeT> {
   for lv in el::def(e, context).variables.variables {
@@ -1053,7 +1053,7 @@ fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: v
   u
 }
 
-// port: generics.rs settle_parametric_amp_links (loft#2703)
+// loft#2703.
 pub fn settle_parametric_amp_links(e: el::El, d: integer, tmpl_vars: ir::Function, h: integer) {
   f = el::def(e, d).variables;
   code = el::def(e, d).code[0] ?? ir::NdNull;
@@ -2131,7 +2131,7 @@ fn is_tagged_nullable_slot_node(e: el::El, n: ir::Node, env: vector<ir::Node>, d
   }
 }
 
-// `@FR-B-RefType-Return` (`src/parser/place_values.rs:108`): refuse `-> &T?` writable place exits
+// `@FR-B-RefType-Return`: refuse `-> &T?` writable place exits
 // from index/key lookups, dense fields, or `&T?` value-cell parameters.
 pub fn check_missing_place_exit(e: el::El, vars: el_vars::Vars, leaf: ir::Node, env: vector<ir::Node>) -> boolean {
   if e.first_pass || e.context < 0 || env_variable("LOFT_NO_SLOT_EXIT_CHECK") != null {
@@ -2229,6 +2229,7 @@ fn text_member_copy_source(n: ir::Node) -> ir::Node? {
   }
 }
 
+// `@FR-T-Ref-Src`: the address of a tuple field read member by member, for the `&` link that names it.
 pub fn tuple_field_record(e: el::El, place: ir::Node, td: integer) -> ir::Node? {
   items = match place { NdTuple { items: ti } => ti, _ => [] };
   attrs = el::def(e, td).attributes;
@@ -2298,6 +2299,7 @@ pub fn amp_decl_rhs(e: el::El, vars: el_vars::Vars, v: integer, declared: ir::Ty
     match wb {
       TyInteger { spec: ws } => match gb {
         TyInteger { spec: gs } => {
+          // loft#1639: a `&` link annotated at another integer range than its target's is refused.
           if ws.min != gs.min || ws.max != gs.max || ws.forced_size != gs.forced_size {
             want_nm = el_convert::source_type_name(e, wb);
             got_nm = el_convert::source_type_name(e, gb);

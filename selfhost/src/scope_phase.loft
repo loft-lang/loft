@@ -689,7 +689,7 @@ fn prepend_scope_inits(code: ir::Node, inits: vector<integer>) -> ir::Node {
 fn pre_scan_refusals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) {
   // loft#1664 `group_write_views` (not in the image): a `_mv_` payload binding some group write
   // names through its element, with the collection type its own bind reads the field as —
-  // the `known_tp` / `keyed_known_type` the parser records (`vectors.rs`).
+  // the `known_tp` / `keyed_known_type` the parser records.
   for v in 0..scope_fn::count(f) {
     if scope_fn::fn_label(f, v).starts_with("_mv_") && has_group_write_for(b, code, f, v) {
       gt = mv_bind_type(b, code, v);

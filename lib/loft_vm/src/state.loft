@@ -1564,6 +1564,7 @@ pub fn format_int(self: State) {
 
 // `State::format_text`: the width and then the view popped, the text formatted and appended to
 // the local text at `pos`.
+// `@FR-F-Spec-Block`: the text and width go to `append_text`, which pads a text of several lines as one.
 pub fn format_text(self: State) {
   pos = self.code_u16();
   dir = self.code_i8();

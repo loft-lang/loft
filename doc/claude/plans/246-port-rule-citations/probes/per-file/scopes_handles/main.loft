@@ -1,0 +1,23 @@
+use libg;
+// expected: 100 3 4 | 965 9000  (part(k)=21k+12-8, k=7..11; no leak/double-free report)
+// w runs to its END (releasing its hold of h) and h is advanced after; a fresh generator is made in between.
+fn from(k: integer) -> iterator<integer> { for i in k..k + 100 { yield i; } }
+fn part(k: integer) -> integer {
+  h = from(k);
+  w = libg::wrap(h);
+  b = (w#next ?? 0) + (w#next ?? 0);
+  z = w#next ?? -8;
+  o = from(5000);
+  b + (h#next ?? 0) + z + (o#next ?? 0) - 5000
+}
+fn main() {
+  h = from(1);
+  w = libg::wrap(h);
+  a = (w#next ?? 0) + (w#next ?? 0) + (w#next ?? 70);
+  o = from(9000);
+  c = h#next;
+  d = h#next;
+  t = 0;
+  for i in 0..5 { t += part(7 + i); }
+  print("{a} {c} {d} | {t} {o#next ?? 0}");
+}

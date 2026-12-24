@@ -1,0 +1,1 @@
+pub fn wrap(g: iterator<integer>) -> iterator<integer> { yield g#next * 10; yield g#next * 10; }

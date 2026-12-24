@@ -20,7 +20,7 @@ use ptypes;
 NULL_STORE = 65535;
 
 // The runner's natives, by the number `native_handler` gives each name: each pops its
-// arguments off the stack and pushes its result as its Rust body does (`src/native.rs`).
+// arguments off the stack and pushes its result as its Rust body does.
 N_ASSERT = 1;
 N_ENV_VARIABLE_DEST = 2;
 N_NOW = 3;

@@ -22,6 +22,10 @@ edit — the live ones are in rust-free-build.md § Where it stands (`rust-free-
 
 ## Where each part stands (2026-11-15)
 
+> **The positions are generated:** [../254-rust-out/POSITIONS.md](../254-rust-out/POSITIONS.md) (`make rust-left`) lists the surveys'
+> baselines with the suite commit each was written against, and the Rust this tree still
+> holds.  A count on this page is a report of the day it was typed.
+
 | part | measured | remaining |
 |---|---|---|
 | the runner (the interpreter in loft) | 3,234 of 3,303 corpus programs and test functions agree; 0.86 of the Rust interpreter's time | 12 runner faults, natives called through a function value, lambda generators, the process and lazy-store natives, reflection |

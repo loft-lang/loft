@@ -1,0 +1,3 @@
+struct P { name: text not null, n: integer }
+fn add(a: &integer, b: const integer) -> integer { a + b }
+fn main() { x = 1; p = P { name: "a", n: 2 }; println("{add(x, 2)} {p.name} {p.n}"); }

@@ -26,7 +26,6 @@ registered	@PLN206	The port writes no table of loop heads for a compiled routine
 registered	loft#1309	The port writes `OpCoroutineExhausted` through its ordinary operator path, which pushes the generator once; it has no special arm that could push it twice.
 registered	@FR-G-Hold	The port refuses a write through a `&iterator` link: `set_link`'s catch-all stops the writer ("not written yet: a write through a link to …"), so the displaced hold's release has no twin.
 registered	tests/trace_switches.rs	The port keeps its bind rows in memory (`lower.loft`'s `binds`) and writes no trace file, so the arming convention that test checks has no twin.
-registered	@FR-I-Peek	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Peek/a-peeked-item-stays-in-the-cursor.loft shows it
 registered	@FR-G-Mono	an internal assert that no call names a generic template, reached only on a front-end defect; the port needs no twin
 registered	@FR-H-FreeNull	the port owes it: the kept free against the null sentinel written as a plain free and its reset; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	@PLN114	a debug-build assert that a tuple call argument lands at its packed offsets; the port needs no twin
