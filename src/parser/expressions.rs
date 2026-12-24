@@ -8612,7 +8612,7 @@ use a separate collection or add after the loop"
             // the local's type that dep made the tuple a borrower of itself, so a member write
             // released nothing first and disarmed no work-ref, and the store went twice.
             let shape = match to.unspan() {
-                Value::Var(v) if matches!(self.vars.tp(*v), Type::Tuple(_)) => {
+                Value::Var(v) if matches!(self.vars.tp(*v).base(), Type::Tuple(_)) => {
                     self.vars.tp(*v).clone()
                 }
                 _ => f_type.clone(),
@@ -11269,7 +11269,8 @@ use a separate collection or add after the loop"
             (member.base(), value.unrewritten().base()),
             (Type::Reference(m, _), Type::Reference(v, _)) if m == v
         );
-        if same || matches!(value, Type::Null) || !self.slot_takes_base(&wide, value.base()) {
+        if same || matches!(value.base(), Type::Null) || !self.slot_takes_base(&wide, value.base())
+        {
             return None;
         }
         Some(if matches!(member, Type::Optional(_)) {
