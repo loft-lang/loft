@@ -4585,7 +4585,7 @@ pub fn settle_parametric_yield_copies(e: el::El, d: integer, code: ir::Node) -> 
     vi = first;
     #decreases len(vars.vars) - vi
     while vi < len(vars.vars) {
-      if starts_with(el_vars::label(vars, vi), "__ref_p2_") {
+      if starts_with(el_vars::label(vars, vi), "__ref_p2_") || starts_with(el_vars::label(vars, vi), "__vdb_") {
         vars.vars[vi].scope = 1;
         heads += [el_ir::v_set(vi, ir::NdNull)];
       }

@@ -1042,6 +1042,12 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       }
     }
   }
+  // An answer that takes a generator's item beside another arm, or shows one its cursor keeps,
+  // is copied out of the cursor.
+  cursor_copy = el_materialize::cursor_value_copied(e, vars, v.code, result);
+  if cursor_copy != null {
+    return ex(ir::NdReturn { inner: cursor_copy! }, ir::TyNever);
+  }
   w = -1;
   chain = false;
   own_view = false;

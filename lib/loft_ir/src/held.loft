@@ -129,12 +129,18 @@ pub fn step_hands_over(b: ir::Bundle, f: ir::Function, v: ir::Node) -> ir::TypeT
       if (b.data.definitions[def_nr]?.name ?? "") != "OpCoroutineNext" || len(args) == 0 {
         return null;
       }
-      cursor = held_type(b, f, args[0]!) ?? return null;
-      match binds::base(cursor) {
-        TyIterator { step, inner: _ } => if match binds::base(step) { TyReference { n: _, dep: _ } => true, TyEnum { n: _, is_ref, dep: _ } => is_ref, TyVector { inner: _, dep: _ } => true, _ => false } { step } else { null },
-        _ => null,
-      }
+      store_item(b, f, args[0]!)
     },
+    _ => null,
+  }
+}
+
+// The item type of the generator held at `place` when an item is one store (a record, a
+// struct-enum or a vector): what a step hands over (`@FR-G-Own`) and a look shows (`@FR-I-Peek`).
+pub fn store_item(b: ir::Bundle, f: ir::Function, place: ir::Node) -> ir::TypeT? {
+  cursor = held_type(b, f, place) ?? return null;
+  match binds::base(cursor) {
+    TyIterator { step, inner: _ } => if match binds::base(step) { TyReference { n: _, dep: _ } => true, TyEnum { n: _, is_ref, dep: _ } => is_ref, TyVector { inner: _, dep: _ } => true, _ => false } { step } else { null },
     _ => null,
   }
 }

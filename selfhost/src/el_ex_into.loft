@@ -925,7 +925,9 @@ pub fn any_user_call(e: el::El, ops: vector<ir::Node>) -> boolean {
       NdSet { var: _ } => { return true; },
       NdCallRef { var: _ } => { return true; },
       NdCall { def_nr } => {
-        if !starts_with(el::def(e, def_nr).name, "Op") {
+        // (A generator step runs the generator's code and moves it on: read twice, it takes two
+        // items, `@FR-G-Next`.)
+        if !starts_with(el::def(e, def_nr).name, "Op") || el::def(e, def_nr).name == "OpCoroutineNext" {
           return true;
         }
       },

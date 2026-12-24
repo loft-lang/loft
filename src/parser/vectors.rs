@@ -10661,7 +10661,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     ///
     /// A monomorph asks this directly (`settle_parametric_yield_copies`): whether the value is
     /// fresh was decided in the template, where its type still named the place it was read
-    /// from, and the copy's own type no longer says it.
+    /// from, and the copy's own type does not say it.
     pub(crate) fn yield_copied_value(&mut self, val: &mut Value, tp: &Type) {
         if self.first_pass || !crate::coroutine_layout::yield_handed_over(tp) {
             return;

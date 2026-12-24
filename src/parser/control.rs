@@ -11792,8 +11792,11 @@ impl Parser {
                 if !p.data.is_type_var_placeholder(*d) && tp.heap_def_nr().is_some());
             // A view of a collection's element may be absent (`r = v[0]` past the end) —
             // except a loop's own element, which the loop only binds to one that exists.
+            // So may the item a generator's look answered (`x = peek(g)`, `@FR-I-Peek`): it is
+            // null once the generator has ended.
             if !seen.is_empty()
-                && crate::parser::vectors::is_collection(tp.base())
+                && (crate::parser::vectors::is_collection(tp.base())
+                    || matches!(tp.base(), Type::Iterator(_, _, _)))
                 && !crate::keys::element_view_present()
                 && !seen.first().is_some_and(|&root| p.vars.was_loop_var(root))
             {
@@ -11828,7 +11831,9 @@ impl Parser {
             Value::Call(d, _) => {
                 let def = self.data.def(*d);
                 let name = def.name();
+                // A generator's look or step answers null once it has ended (`@FR-G-Next`).
                 name.starts_with("OpGet")
+                    || matches!(name, "OpCursorPeek" | "OpCoroutineNext")
                     || (!name.starts_with("Op") && def.returned().heap_def_nr().is_some())
             }
             _ => false,

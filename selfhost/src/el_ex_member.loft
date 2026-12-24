@@ -2656,6 +2656,16 @@ pub fn scalar_stored_size(e: el::El, t: ir::TypeT) -> integer {
 
 // The instance of generic `d` the argument types bind (`Data::mangle_instance`:
 // `i_<LEN><spelling>_<template>`, the bound types joined by `#`), or -1.
+// The variable whose store holds the cursor `n` reads, or -1: the cursor's own, or the owner of
+// the field or the element it is stored in (`t.src`, `OpGetDbRef`).
+fn cursor_root(e: el::El, n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => cursor_root(e, inner),
+    NdCall { def_nr, args } => if el_ex_base::views_its_container(el::def(e, def_nr).name) && len(args) > 0 { cursor_root(e, args[0]!) } else { el_ex_base::place_root(e, n) },
+    _ => el_ex_base::place_root(e, n)
+  }
+}
+
 pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_node: ir::Node, recv_tp: ir::TypeT, at: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "call:{name}");
@@ -2682,7 +2692,7 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
     ptp = step;
     // Whatever place holds the cursor — a variable, a field, an element — the item is its, and is
     // released with it.
-    root = el_ex_base::place_root(e, recv_node);
+    root = cursor_root(e, recv_node);
     if root >= 0 && el_ex_loop::handed_over(step) {
       ptp = el_types::with_deps(step, [root]);
     }

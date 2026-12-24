@@ -30,7 +30,6 @@ registered	@FR-E-NullArg	A null operand of a text append makes it null in the po
 registered	@FR-F-ParamHeap	Whether a parameter is handed on to a `&` is the port's `argument_view`.	selfhost/src/el_ex_member.loft
 registered	@FR-F-Render	The port renders a value through `string_expression`; the assignment does not.	selfhost/src/el_ex_format.loft
 registered	@FR-G-Delegate	The port delegates to a sub-generator in `yield_from`.	selfhost/src/el_ex_loop.loft
-registered	@FR-G-Own	The port copies a yielded value in `rewrite_yield_copy_nodes`.	selfhost/src/el_ex_loop.loft
 registered	@FR-H-View-Drop	The port's scope pass refuses a drop through a member view.	selfhost/src/scope_reshape_refusals.loft
 registered	@FR-H-WriteLocked-Static	The port copies a constant argument a callee writes in `constant_arg_needs_copy`.	selfhost/src/el_ex_call.loft
 registered	@FR-I-Keep	The port keeps a cursor's declared type in `convert_cursor_keeps`.	selfhost/src/el_convert.loft

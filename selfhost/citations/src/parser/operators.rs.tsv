@@ -47,7 +47,6 @@ registered	loft#2209	The port builds a record's default from its definition numb
 registered	@C183	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field.loft shows it
 registered	@FR-Const-Compose	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Compose/a-field-const-on-both-axes-refuses-its-rebind-and-every-write-beneath-refused.loft shows it
 registered	@FR-Const-Foreign	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Foreign/a-write-into-foreign-data-is-refused-through-the-value-a-view-or-a-link.loft shows it
-registered	@FR-G-Own	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-Own/2738-an-advance-is-an-owned-coalesce-subject.loft shows it
 registered	@FR-H-Lease	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-Drop/2765-a-member-of-a-struct-literal-temp-bound-is-released-once.loft shows it
 registered	@FR-W-Lit	the port owes it: the loft-in-loft holdout loft-suite/rules/types/W-Lit/a-literal-left-operand-keeps-its-suffix.loft shows it
 registered	loft#1639	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-FnAbsent/102-expected-errors.loft shows it

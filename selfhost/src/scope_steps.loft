@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// Part of the loft scope pass (`src/scopes/arm_lift.rs`): the holders of the vectors a generator
+// Part of the loft scope pass: the holders of the vectors a generator
 // step hands to a binding that borrows.
 
 use ir;

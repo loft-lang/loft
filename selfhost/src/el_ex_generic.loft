@@ -391,6 +391,14 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
         _ => { b.ok = false; }
       }
     },
+    // A generator binds through the item it gives (`iterator<T>` against `iterator<P>`,
+    // `@FR-G-Mono`), whatever its cursor keeps.
+    TyIterator { step: ps } => {
+      match a {
+        TyIterator { step: as_step } => bind_type_vars(e, ps, as_step, b, false),
+        _ => { b.ok = false; }
+      }
+    },
     // A tuple parameter binds through its members, pairwise (`vector<(T, U)>` against
     // `vector<(integer, text)>` binds both): a boxed tuple's `__tuple<…>` record by its members.
     TyTuple { elems: pe } => {
@@ -645,6 +653,10 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
           NdFnRef { def_nr: cfd } => if is_template_lambda(e, cfd) { return ""; },
           _ => {}
         }
+      }
+      // (A step's marker names the item's type for the instance, `retarget_steps`.)
+      if bl.name == "tvstepitem" {
+        return "";
       }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
       lowered = bl.name == "tvnull" || (lowers && (bl.name == "tvnulleq" || bl.name == "tvnullne")) || bl.name == "tvfield" || bl.name == "tvslotfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselect" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || bl.name == "tvtupleelem" || bl.name == "tvcapture" || bl.name == "tvreduce" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));

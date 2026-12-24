@@ -406,6 +406,12 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
       v = ex(v.code, match v.tp { TyRefVar { inner } => inner, _ => v.tp });
     }
     vb = el_types::base(v.tp);
+    // `@FR-G-Mono` — the operand is still a type variable, so which null test it wants is not
+    // known here: the site is marked, on both passes, and the instance asks at the bound type
+    // (`lower_tv_blocks`).  The block's type is the operand's.
+    if el_types::type_var(e, vb) >= 0 {
+      return ex(el_ir::v_block([v.code], v.tp, if op == "==" { "tvnulleq" } else { "tvnullne" }), ir::TyBoolean);
+    }
     // `@FR-T-Absent` — a tuple a program writes down EXISTS, whatever its members hold: its
     // null test is constantly false.  An in-flight `(τ…)?` is absent iff every member is null
     // (`coalesce_not_null`, negated).

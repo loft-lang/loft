@@ -1174,7 +1174,17 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   if !(el_types::base(result) is TyVector) {
     vars.ret_src = raw_tail(code);
   }
-  if rb >= 0 && !lambda && expr_tail && mv_result && mv_tail {
+  // A tail that takes a generator's item beside another arm, or shows one its cursor keeps, is
+  // copied out of the cursor (`cursor_value_copied`) before any delivery reads the generator as
+  // the parameter its answer borrows.
+  if rb >= 0 && !lambda && expr_tail && !was_null_tail {
+    ct = el_materialize::cursor_tail_copied(e, vars, code, result);
+    if ct != null {
+      code = ct!;
+      mat_tail = true;
+    }
+  }
+  if rb >= 0 && !lambda && expr_tail && mv_result && mv_tail && !mat_tail {
     mt = view_tail(e, vars, code, rb, result);
     if mt != null {
       code = mt!;
@@ -1361,7 +1371,6 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // delivery is asked of it.
       ncc_tail = !was_null_tail && match body_tail(code) { NdBlock { block } => block[0].name == "ncc" || block[0].name == "ncr", _ => false };
       built = if ncc_tail { el_ex_return::merge_view_call(e, vars, code) } else { null };
-
       view_answer = built != null;
       if built == null && el::def(e, e.context).def_type == el::DT_GENERIC && el_types::names_type_var(e, result) {
         built = code;
@@ -1448,6 +1457,15 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       if built == null && el_ex_copy::if_tail_params(e, vars, code) != null {
         built = code;
         arms_answer = true;
+      }
+      // A branch whose every arm is a generator's step or `null`: a step's record is the
+      // caller's as it stands (`@FR-G-Own`), and a second read of it would take another item.
+      if built == null {
+        stepped = step_arms_answer(e, code);
+        if stepped != null {
+          built = stepped;
+          arms_answer = true;
+        }
       }
       // A cursor match whose every arm is a literal built in a work ref of its own, or the
       // null sentinel, delivers nothing either: a rule's answer.
@@ -3504,6 +3522,65 @@ pub fn cursor_arms_answer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolea
       (nm == "OpGetVector" || nm == "OpGetField") && pr >= 0 && vars.vars[pr].argument && !hidden_param(e, vars, pr)
     },
     _ => false
+  }
+}
+
+// The body `code` whose tail is a branch with a generator's step or `null` in every arm, each
+// `null` the record's sentinel; null for any other tail.
+fn step_arms_answer(e: el::El, code: ir::Node) -> ir::Node? {
+  bl = match code { NdBlock { block } => block[0], _ => return null };
+  if len(bl.operators) == 0 {
+    return null;
+  }
+  tail = bl.operators[-1]!;
+  if !(el_ir::unspan(tail) is NdIf) || !any_step(e, tail) {
+    return null;
+  }
+  arms = step_arms(e, tail);
+  if arms == null {
+    return null;
+  }
+  bl.operators[-1] = arms!;
+  ir::NdBlock { block: [bl] }
+}
+
+pub fn any_step(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => any_step(e, inner),
+    NdIf { t, f } => any_step(e, t) || any_step(e, f),
+    NdBlock { block } => len(block[0].operators) > 0 && any_step(e, block[0].operators[-1]!),
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpCoroutineNext",
+    _ => false
+  }
+}
+
+// Null where an arm answers anything else.
+pub fn step_arms(e: el::El, n: ir::Node) -> ir::Node? {
+  match n {
+    NdSpan { pos, inner } => {
+      r = step_arms(e, inner);
+      if r == null { null } else { ir::NdSpan { pos: pos, inner: r! } }
+    },
+    NdIf { cond, t, f } => {
+      a = step_arms(e, t);
+      b = step_arms(e, f);
+      if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } }
+    },
+    NdBlock { block } => {
+      ab = block[0];
+      if len(ab.operators) == 0 {
+        return null;
+      }
+      r = step_arms(e, ab.operators[-1]!);
+      if r == null {
+        return null;
+      }
+      ab.operators[-1] = r!;
+      ir::NdBlock { block: [ab] }
+    },
+    NdNull => el::cl(e, "OpNullRefSentinel", []),
+    NdCall { def_nr } => if el::def(e, def_nr).name == "OpNullRefSentinel" || el::def(e, def_nr).name == "OpCoroutineNext" { n } else { null },
+    _ => null
   }
 }
 

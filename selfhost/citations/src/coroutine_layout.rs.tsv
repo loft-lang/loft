@@ -1,6 +1,6 @@
 uncarried	0
+port	lib/loft_ir/src/held.loft
 port	selfhost/src/scope_tuple_members.loft
-registered	@I84	the port keeps what a yield hands across the value channel in the bytecode writer's yield file	lib/loft_bgen/src/bgen_yield.loft
 registered	@FR-Col-Store	the port classifies only a record or a struct enum as a reference member (`yield_slot`) and refuses a generator element it does not carry (`for`: "a `for` over a generator of this element type")	selfhost/src/el_ex_loop.loft
 registered	@FR-N-Shape	the port refuses a generator of a `τ?` element (`el_types::carried_step`; `for`: "a `for` over a generator of this element type")	selfhost/src/el_ex_loop.loft
 registered	formal/IMPLEMENTATIONS.md	the port lists the element kinds it carries (`el_types::carried_step`) and refuses the rest (`for`: "a `for` over a generator of this element type"), so it asks no scalar/heap test	selfhost/src/el_ex_loop.loft

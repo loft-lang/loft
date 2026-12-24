@@ -1491,6 +1491,16 @@ fn cursor_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, resu
     bl.result = [ir::TyOptional { inner: bare }];
     return ir::NdBlock { block: [bl] };
   }
+  // (So is a branch whose every arm is a step or `null`.)
+  if tail is NdIf && el_expressions::any_step(e, tail) {
+    arms = el_expressions::step_arms(e, tail);
+    if arms == null {
+      return null;
+    }
+    bl.operators[-1] = arms!;
+    bl.result = [ir::TyOptional { inner: bare }];
+    return ir::NdBlock { block: [bl] };
+  }
   row = element_content(e, match bare { TyVector { inner } => inner, _ => ir::TyVoid });
   ba = attr_nr(el::def(e, e.context), "__retbuf");
   if !calls(e, tail, "OpCursorPeek") || row < 0 || rb < 0 || ba < 0 {
@@ -1505,10 +1515,9 @@ fn cursor_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, resu
   filled = el_ir::v_block([el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, fv, ir::NdInt { n: row }]), b], own_tp, "borrow_tail_copy_104");
   bl.operators[-1] = el_ir::v_block([el_ir::v_set(fwd, tail), el_ir::v_if(el::cl(e, "OpVectorIsNull", [fv]), fv, filled)], own_tp, "borrow_tail_copy_104");
   bl.result = [ir::TyOptional { inner: el_types::with_deps(bare, el_types::deps(result)) }];
+  // (The answer is the buffer's alone: a copy borrows nothing of the record the cursor lies in.)
   ret = el::def(e, e.context).returned[0] ?? result;
-  if !el_types::deps(ret).contains(ba) {
-    e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
-  }
+  e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, [ba])];
   ir::NdBlock { block: [bl] }
 }
 

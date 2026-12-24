@@ -2675,7 +2675,7 @@ impl Parser {
     }
 
     fn is_look(v: &Value, peek: u32, looks: &std::collections::HashSet<u16>) -> bool {
-        match v {
+        match v.unspan() {
             Value::Call(d, _) => *d == peek,
             Value::Var(v) => looks.contains(v),
             _ => false,

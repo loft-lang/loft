@@ -10683,7 +10683,10 @@ use a separate collection or add after the loop"
         match v {
             Value::Set(_, _) => true,
             Value::Call(d, args) => {
+                // A generator step runs the generator's code and moves it on (`@FR-G-Next`): read
+                // twice, it takes two items.
                 !self.data.def(*d).name.starts_with("Op")
+                    || self.data.def(*d).name == "OpCoroutineNext"
                     || args.iter().any(|a| self.ir_has_user_call(a))
             }
             // A dynamic call through a fn-ref is always a user call (non-idempotent).
