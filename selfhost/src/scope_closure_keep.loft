@@ -741,6 +741,12 @@ pub struct ClosureKeep {
   pub kept_h: vector<integer>
 }
 
+// Does record local `r` hold nothing after each of its builds, the closure having moved to the name
+// it was built for (`closure_keep_moved_build`)?
+pub fn record_moved(k: ClosureKeep, r: integer) -> boolean {
+  scope_scan::list_has_key(k.given, r) || (k.one_name && scope_fn::has(k.records, r))
+}
+
 pub fn no_closure_keep() -> ClosureKeep {
   ClosureKeep {
     gated: false, one_name: false, moved_backings: [], given: [], records: [], plain_rebound: false, confined_records: [], holders: [], owning: [],
@@ -914,7 +920,9 @@ struct MoveWalk {
   known: boolean,
   reads: integer,
   placed: integer,
-  sources: vector<integer>
+  sources: vector<integer>,
+  // What each callee does with a closure it is lent, read once one is.
+  lent: vector<CWalk>
 }
 
 // @PLN239 P5 S5, `@FR-L-CapKeep` — does every bind `f = g` in the frame leave `g` unread, so that
@@ -922,7 +930,8 @@ struct MoveWalk {
 // decided: it has no `&fn(…)` parameter, and each holder is an uncaptured local set from null, a
 // plain function, a call handed no closure, a closure built there (`builds_all_move`), or another
 // holder.
-// Beside those binds a holder is called or returned, nothing else.  Any other mention answers no,
+// Beside those binds a holder is called, returned or lent to a function that only calls it, nothing
+// else.  Any other mention answers no,
 // which leaves the frame to its store tests.
 fn binds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Node) -> boolean {
   if env_variable("LOFT_NO_KEEP_MOVE") != null || len(k.confined_records) > 0 || len(k.links) > 0 {
@@ -933,7 +942,7 @@ fn binds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Node
       return false;
     }
   }
-  w = MoveWalk { known: true, reads: 0, placed: 0, sources: [] };
+  w = MoveWalk { known: true, reads: 0, placed: 0, sources: [], lent: [] };
   move_walk(k, b, f, code, w);
   match scope_fn::unspan(code) {
     NdBlock { block } => {
@@ -961,6 +970,17 @@ fn move_walk(k: ClosureKeep, b: ir::Bundle, f: ir::Function, n: ir::Node, w: Mov
       }
     },
     NdReturn { inner } => if scope_fn::has(k.holders, var_of(inner)) { w.placed += 1; },
+    // A callee that does nothing with the closure but call it is lent it.
+    NdCall { def_nr, args } => for a in args {
+      if scope_fn::has(k.holders, var_of(a)) {
+        if len(w.lent) == 0 {
+          w.lent += [make_cwalk(b, f)];
+        }
+        if only_called(b, w.lent[0]!, def_nr, a#index) {
+          w.placed += 1;
+        }
+      }
+    },
     _ => {}
   }
   for c in scope_fn::children(u) {
@@ -1038,8 +1058,9 @@ fn list_builds(k: ClosureKeep, database: integer, ops: vector<ir::Node>, w: Buil
 // statement `f = fn() {…}` of a holder `f`, and each capture is a scalar or text the record copies,
 // or a local `x = […]` that nothing else captures or reads after the build.  Any other capture
 // answers no: its store has a second name, which needs the copy.  A struct built in its local
-// (`d = D { … }`) moves as a literal does.  And so does a closure that answers a generator, whose
-// frame reads the captures after `f` moves on.
+// (`d = D { … }`) moves as a literal does.  A closure that answers a generator moves
+// with what its frame reads: `scope_called_closures` keeps it until the handle ends, and with that
+// pass off the build answers no.
 fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Node) -> boolean {
   if len(k.records) == 0 {
     return true;
@@ -1049,7 +1070,7 @@ fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Nod
       TyFunction { result } => scope_drops::type_holds_generator(b, result, []),
       _ => false
     };
-    if answers {
+    if answers && env_variable("LOFT_NO_CLOSURE_OUTLIVES") != null {
       return false;
     }
   }
@@ -1306,14 +1327,19 @@ fn moves_within(n: ir::Node, t: Taker) -> boolean {
 
 // Is a local read by nothing after any statement that takes what it holds?  `names` is the local,
 // then every view of its store.  Yes where one statement list holds every mention of them and sets
-// the local before it reads it, so no pass and no jump brings an old value back, and no statement
-// after the move, up to the end of that list, mentions one.  A move in a loop inside that list may
-// be reached again without the set, and answers no.  A statement on the way that binds the local
-// anew ends the old value: what is read from there on is the new one.  A move inside an expression
-// is one where no other part of the expression mentions them, whichever is evaluated first.
+// the local before it reads it, so no pass and no jump brings an old value back, and on no path
+// from the move is one mentioned before a statement binds the local anew: what is read from there on
+// is the new value (`Moved`).  A move in a loop inside that list may be reached again from the pass
+// before.  A move inside an expression is one where no other part of the expression mentions them,
+// whichever is evaluated first.
 fn dead_after_each(code: ir::Node, names: vector<integer>, t: Taker) -> boolean {
   ops = home_of(code, names);
-  sets_first(ops, names) && unread_after(ops, names, t)
+  if !sets_first(ops, names) {
+    return false;
+  }
+  m = Moved { names: names, jumped: false, read: false };
+  moved_list(m, ops, false, t);
+  !m.read
 }
 
 // Is the first mention of the local in `ops` a `Set` that gives it a value of its own?
@@ -1367,49 +1393,82 @@ fn list_home(ops: vector<ir::Node>, names: vector<integer>) -> vector<ir::Node> 
   if len(at) == 1 { home_of(at[0]!, names) } else { [for op in ops { op }] }
 }
 
-// No statement after a move of the local in `ops` mentions it.
-fn unread_after(ops: vector<ir::Node>, names: vector<integer>, t: Taker) -> boolean {
-  moved = false;
-  for op in ops {
-    if moved && mentions_any(op, names) {
-      // A local with views is never bound anew here: a view may still name the old value.
-      anew = match scope_fn::unspan(op) {
-        NdSet { var: x, inner } => len(names) == 1 && x == names[0]! && !mentions_any(inner, names),
-        _ => false
-      };
-      if !anew {
-        return false;
-      }
-      moved = false;
-    }
-    if moves_within(op, t) {
-      if !unread_within(op, names, t) {
-        return false;
-      }
-      moved = true;
-    }
-  }
-  true
+// The walk of `dead_after_each`: whether the local's value has moved on, statement by statement.
+struct Moved {
+  names: vector<integer>,
+  // Whether a `break` or `continue` was met with the value moved on.
+  jumped: boolean,
+  // Whether a moved value was read: the walk's answer is then no.
+  read: boolean
 }
 
-fn unread_within(n: ir::Node, names: vector<integer>, t: Taker) -> boolean {
+// Has the value moved on after `ops`, given that it had (`moved`) before them?
+fn moved_list(m: Moved, ops: vector<ir::Node>, moved: boolean, t: Taker) -> boolean {
+  now = moved;
+  for op in ops {
+    now = moved_step(m, op, now, t);
+    if m.read {
+      return now;
+    }
+  }
+  now
+}
+
+fn moved_step(m: Moved, n: ir::Node, moved: boolean, t: Taker) -> boolean {
   if takes(t, n) {
+    m.read = m.read || moved;
     return true;
   }
   match scope_fn::unspan(n) {
-    NdBlock { block } => unread_after(block[0]!.operators, names, t),
-    NdInsert { items } => unread_after(items, names, t),
-    NdIf { cond, t: yes, f: no } => !moves_within(cond, t)
-      && (!moves_within(yes, t) || unread_within(yes, names, t)) && (!moves_within(no, t) || unread_within(no, names, t)),
-    NdLoop => false,
-    _ => {
-      if scope_fn::has(names, named_in_keep(scope_fn::unspan(n))) {
-        return false;
+    NdBlock { block } => moved_list(m, block[0]!.operators, moved, t),
+    NdInsert { items } => moved_list(m, items, moved, t),
+    NdIf { cond, t: yes, f: no } => {
+      if moves_within(cond, t) {
+        m.read = true;
       }
-      parts = [for c in scope_fn::children(scope_fn::unspan(n)) if mentions_any(c, names) || moves_within(c, t) { c }];
-      len(parts) == 1 && unread_within(parts[0]!, names, t)
-    }
+      after = moved_step(m, cond, moved, t);
+      one = moved_step(m, yes, after, t);
+      other = moved_step(m, no, after, t);
+      one || other
+    },
+    // The second walk starts from what a pass, or a jump out of one, leaves behind.
+    NdLoop { block } => {
+      once = moved_list(m, block[0]!.operators, moved, t) || moved || m.jumped;
+      twice = moved_list(m, block[0]!.operators, once, t);
+      twice || once || m.jumped
+    },
+    NdBreak => {
+      m.jumped = m.jumped || moved;
+      moved
+    },
+    NdContinue => {
+      m.jumped = m.jumped || moved;
+      moved
+    },
+    // The local is bound anew.  One with views is not: a view may still name the old value.
+    NdSet { var: x, inner } => if len(m.names) == 1 && x == m.names[0]! && !mentions_any(inner, m.names) && !moves_within(inner, t) {
+      false
+    } else {
+      moved_plain(m, n, moved, t)
+    },
+    _ => moved_plain(m, n, moved, t)
   }
+}
+
+// A node with no statement list of its own: read whole while the value has moved on, and a move
+// inside it is one where a single part mentions the local.
+fn moved_plain(m: Moved, n: ir::Node, moved: boolean, t: Taker) -> boolean {
+  if !moves_within(n, t) {
+    m.read = m.read || (moved && mentions_any(n, m.names));
+    return moved;
+  }
+  u = scope_fn::unspan(n);
+  parts = [for c in scope_fn::children(u) if mentions_any(c, m.names) || moves_within(c, t) { c }];
+  if scope_fn::has(m.names, named_in_keep(u)) || len(parts) != 1 {
+    m.read = true;
+    return true;
+  }
+  moved_step(m, parts[0]!, moved, t)
 }
 
 // `targets.entry(*r).or_default().push(*h)`: repeats kept.

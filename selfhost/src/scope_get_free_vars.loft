@@ -60,7 +60,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       continue;
     }
     // `@FR-L-CapKeep` — its record moved to the fn-ref it was built for.
-    if s.closure_keep.one_name && scope_fn::has(s.closure_keep.records, v) {
+    if scope_closure_keep::record_moved(s.closure_keep, v) {
       continue;
     }
     // A return source's buffer is the caller's; through `base()`, for a `τ?` has the same layout
@@ -637,7 +637,8 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
     }
     ls += [scope_drops::free_ref(s, v)];
     if !keep {
-      releases += [scope_scan::VarList { v: v, items: carried }];
+      held = [for r in carried if !scope_closure_keep::record_moved(s.closure_keep, r) { r }];
+      releases += [scope_scan::VarList { v: v, items: held }];
     }
   }
 }
