@@ -43,6 +43,10 @@ plain at every point which guarantee a build gives.
 
 ## Where it stands
 
+> **The positions are generated:** [../254-rust-out/POSITIONS.md](../254-rust-out/POSITIONS.md) (`make rust-left`) lists the surveys'
+> baselines with the suite commit each was written against, and the Rust this tree still
+> holds.  A count on this page is a report of the day it was typed.
+
 | Part | State | Measured by |
 |---|---|---|
 | the runner (all 366 operators, the natives a corpus program reaches) | **3234 of 3303** corpus programs and test functions agree with `loft --interpret` — 1195 plain programs, 2108 `fn test_*` functions run one per program; 12 fault, 25 stop on a feature not carried (lambda generators, a native called through a function value, reference rendering) | `selfhost/bench/run_image_survey.py --functions` |

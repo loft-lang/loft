@@ -1,0 +1,13 @@
+rust_files	1134
+rust_lines_src	700916
+rust_lines_tests	225042
+rust_lines_crates	3293
+rust_lines_bench	5436
+rust_lines_elsewhere	5810
+rust_test_files	480
+cargo_files	24
+workflows_calling_rust	25
+makefile_lines_calling_rust	150
+scripts_calling_rust	88
+rust_bodies	392
+port_lines_naming_rs	514
