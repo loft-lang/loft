@@ -1586,7 +1586,8 @@ pub fn last_result(o: scope_scan::Ops, ops: vector<ir::Node>) -> integer {
   -1
 }
 
-// A free of a local, a free of a tuple local's
+// A free of a local, the drop of what a closure owns before its free (`@FR-L-CapOwn`: read as
+// the value, a function answering `pick(c, n, made(2))()` answered the drop), a free of a tuple local's
 // member and the sentinel reset that marks a freed reference dead (a tuple comparison's block ends
 // in the last two, loft#2055), and the free of a store a closure record may have taken over,
 // `if <distinct> { null } else { <release> }` (loft#2519, guarded by
@@ -1600,7 +1601,7 @@ pub fn is_cleanup(o: scope_scan::Ops, op: ir::Node) -> boolean {
     return true;
   }
   match scope_fn::unspan(op) {
-    NdCall { def_nr, args } => scope_scan::is_free_op(o, def_nr) && scope_fn::unspan(args[0] ?? ir::NdNull) is NdTupleGet,
+    NdCall { def_nr, args } => def_nr == o.drop_fn_ref || (scope_scan::is_free_op(o, def_nr) && scope_fn::unspan(args[0] ?? ir::NdNull) is NdTupleGet),
     NdSet { inner } => match scope_fn::unspan(inner) {
       NdCall { def_nr, args } => len(args) == 0 && def_nr == o.null_ref_sentinel,
       _ => false
