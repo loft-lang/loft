@@ -14887,6 +14887,37 @@ impl Parser {
                 .attr_names
                 .contains_key("__retbuf")
             && self.vars.var(VarName::made("__retbuf")) != u16::MAX;
+        // `LOFT_TRACE_RR`: which of the conditions above kept the local off the buffer.
+        if crate::env_once!(std::env::var("LOFT_TRACE_RR").is_ok()) && !allow_rename {
+            let held: Vec<&str> = [
+                ("bound_already", bound_already),
+                ("mixed_mid_return", mixed_mid_return),
+                ("unresolved_bind", unresolved_bind),
+                ("renamed_too_late", renamed_too_late),
+                ("nullable_vector_local", nullable_vector_local),
+                ("wrong_shape_for_buffer", wrong_shape_for_buffer),
+                ("reassigned", reassigned),
+                ("declared_in_loop", declared_in_loop),
+                ("returns_own_field", returns_own_field),
+                ("bound_to_vector_join", bound_to_vector_join),
+                ("views_local", views_local),
+                ("views_argument", views_argument),
+                ("a1b_site", a1b_site),
+            ]
+            .iter()
+            .filter(|(_, b)| *b)
+            .map(|(n, _)| *n)
+            .collect();
+            let why = if held.is_empty() {
+                "a mid-body return of a vector".to_string()
+            } else {
+                held.join(", ")
+            };
+            eprintln!(
+                "[rr]   fn={} v={n} kept off the buffer: {why}",
+                self.data.def(self.context).name()
+            );
+        }
         if allow_rename
             && !lambda_binds_reserved_buffer
             && let Some(&buf_attr) = self.data.def(self.context).attr_names.get("__retbuf")

@@ -136,7 +136,17 @@ What the 57 units and the 2 refusals hold, by blocker:
   against `_10`).  Refs a round minted and a later round promoted or retired keep their slots.
 - **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
   `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
-  `call_args_at` takes 18 parameters against 19.  Not yet traced.
+  `call_args_at` takes 18 parameters against 19.  `call_args_at`'s half is traced
+  (`LOFT_TRACE_RR`, which names the condition that keeps a local off the return buffer).
+  Its first tail call, `el_ex_generic::arity_error_result`, is in a peer file the whole
+  walk reads after `el_ex_call`.  The whole build answers `unresolved_bind` on pass 1
+  (`unread_call_buffers`: the callee's body is unread) and binds the work ref `__ref_3` to
+  `__retbuf`.  Alone, the placed callee counts as read, so `__ref_3` is renamed onto the
+  buffer and becomes argument 23.  Then the local `call_arg_syn` (variable 7) is "numbered
+  before an argument" and keeps its store instead of becoming a caller buffer.  The cure is
+  @PLN249 B18's notion: `Parser::body_unread` answers yes as well for a placed function the
+  whole walk reads later (`walks_later`), as B18's `row_of` already does.  It lands after
+  the join, where that walk exists.  `parse_unfillable`'s text buffer is not traced yet.
 - **B2 — a function stub is never adopted, closed (fd4f1415ed).**  `el_types` declares `base`
   below its `use`; the Unknown stub `n_base` was not taken over by the `pub fn`, and 26 calls
   failed.  `Data::add_fn` now adopts it in place, as a type declaration does; `el_types`
