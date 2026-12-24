@@ -107,6 +107,22 @@ cut with itself (`member.sh` prints the count).
 | unit differs | 57 |
 | refused | 2 (`el_ex_call`, fixed since: B6; `el_types`: B2) |
 
+On @PLN249 B18 (joined from loft#2974's head, e5656729d5), each file built as the driver's
+lone job (`probes/census/member_lone.sh`: `LOFT_LONE_MEMBER`, `LOFT_UNIT_USE`, the partners'
+mentions in the walk; refusal lifted by `LOFT_PLACE_OVER_PARSED`, 017363710b; a placed
+partner the whole walk reads later unread, 93cca15cc8).  These ran on this tree's own
+sources.  Earlier rows above ran on `81d204feb3`'s copy of the elaborator.
+
+| file | front end | unit against its cut |
+|---|---|---|
+| `el_types` | 10 s | identical |
+| `el_walk` | 9 s | identical (B5 cured by the join) |
+| `el_ex_call` | 11 s | same size; parameter counts equal; 25802 lines differ in variable names (B7) |
+| `el_ex_member` | 18 s | the `__wr` twin gone (B8); 6492 lines differ, names only (B7) |
+| `el_ex_place` | 52 s | 35087 lines differ (276005 built as a plain file alone), names (B7) |
+
+The whole build on the same tree took 466 s and 2.8 GB.
+
 What the 57 units and the 2 refusals hold, by blocker:
 
 - **B1a — the call graph read from bodies, closed (fd4f1415ed)** (findings 3 and 4): extra
@@ -221,7 +237,7 @@ predicts it with one sentence: a file of a cycle compiles as if the whole cycle 
 | **P1** — the rule | § The rule | `@FR-F-Order` extended, a `@C` decision with its guard; `rounds.sh LOFT add --bottom-may` and `remove --bottom-may` reach the new whole facts; `--bottom-all` loses the must-facts (the rule's two halves each go red alone); `control.sh` step 4 reaches the new cut once the restart drops the cycle's work-buffer parameters (finding 6) | Open |
 | **P2** — a peer placed over a parsed file | findings 1, 2 | `alone.sh LOFT <m> --place` for every member of the probe and of the matrix: no peer parsed, a stub per key named early, `@params`/`@fact` equal the whole build's; a stub left out fails with "no definition of x::Acc"; a function declared below the `use` adopts its stub (B2: `el_types` builds) | Built behind `LOFT_PLACE_OVER_PARSED` (fd4f1415ed) |
 | **P3a** — `@calls` | B1a | `direct_callees` and `static_calls` read a placed function's callees from its header: `a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer` (both members' units byte-identical to their cuts; falsified with the calls dropped); `el_ex_place`'s call cycles equal the whole build's | Built (fd4f1415ed) |
-| **P3a′** — the pool and the rounds | B1b, B7 | the whole build's work parameters a function of the final call graph and its callees' final buffers: [held/pool-by-cycle.patch](held/pool-by-cycle.patch) made the counts equal; the residue (B7) needs the rounds to leave canonical numbering; every program's C census-diffed before it ships, since the whole build's C moves | Pool built (9105765fd9, 2ce7841697); B7 open |
+| **P3a′** — the pool and the rounds | B1b, B7, B8 | the whole build's work parameters a function of the final call graph and its callees' final buffers: [held/pool-by-cycle.patch](held/pool-by-cycle.patch) made the counts equal; the lone job walks as the whole build does (`a_lone_member_of_a_call_cycle_walks_its_bodies_as_the_whole_build_does`, `a_lone_member_reads_a_partner_the_whole_walk_reads_later_as_unread`); the residue (B7) needs the rounds to leave canonical numbering; every program's C census-diffed before it ships, since the whole build's C moves | Pool built (9105765fd9, 2ce7841697); B8 built (017363710b, 93cca15cc8); B7 open |
 | **P3b** — names the program numbers | B3, B4, B5 | a function the compiler makes, a type's name and a program-level comment are the same whatever else the program holds: `el_ex_member`, `el_buffers` and `el_walk` alone equal their cuts | Open |
 | **P3c** — every other body reader | — | the scope pass and the C writer audited for reads of a callee's body; each gets a header line or a byte comparison that shows it does not matter | Open |
 | **P4** — the driver | @PLN249 B10 | one job per file; an edited cycle reset as in P1, its members queued until no header line read moves; a compiler wrapper counts the front-end runs of a body-only edit (1) and of a fact-moving one (the members that read it) | Open |
