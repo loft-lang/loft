@@ -1201,8 +1201,8 @@ pub(super) fn displaces_owned_through_fresh_callee(
 /// The locals a VIEW bound into `v` is held by — for `@FR-O-Witness`: a witnessed local's view
 /// binds keep what they view alive.  Two kinds of holder:
 ///
-/// - the named local a PROJECTION is rooted at (`v = b.f`, `v = b.f.g`, `v = b[i]`).  A
-///   parameter is the caller's and outlives the frame; a compiler temp releases its own store
+/// - the named local a PROJECTION is rooted at (`v = b.f`, `v = b.f.g`, `v = b[i]`, and
+///   `v = b!.f`, through the null check's block: [`projection_roots`]).  A parameter is the caller's and outlives the frame; a compiler temp releases its own store
 ///   and hands it over where the local reads it ([`held_by_compiler_temp`]), so neither is one.
 /// - the VIEW a value block hands out (`v = match s { V { f } => f, … }`, `v = if c { b.f }
 ///   else { … }`): each tail a branch can deliver is a projection (its named root, as above) or
@@ -1218,16 +1218,6 @@ pub(super) fn displaces_owned_through_fresh_callee(
 /// `LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1` reads only the bare projection bind, as before.
 pub(super) fn view_bind_bases(code: &Value, v: u16, function: &Function, data: &Data) -> Vec<u16> {
     let projections = data.op_sets().projections.clone();
-    let root = |n: &Value| -> Option<u16> {
-        let mut cur = n.unspan();
-        loop {
-            match cur {
-                Value::Var(b) => return Some(*b),
-                Value::Call(d, args) if projections.contains(d) => cur = args.first()?.unspan(),
-                _ => return None,
-            }
-        }
-    };
     let in_frame = |b: u16| b != v && (b as usize) < function.count() as usize;
     let named_base = |b: u16| {
         in_frame(b)
@@ -1259,21 +1249,53 @@ pub(super) fn view_bind_bases(code: &Value, v: u16, function: &Function, data: &
                 _ => {}
             }
             for tail in tails {
-                let b = match tail.unspan() {
-                    Value::Call(..) => root(tail).filter(|&b| named_base(b)),
-                    Value::Var(b) => Some(*b).filter(|&b| view_local(b)),
-                    _ => None,
-                };
-                if let Some(b) = b
-                    && !out.contains(&b)
-                {
-                    out.push(b);
+                let mut bases: Vec<u16> = Vec::new();
+                match tail.unspan() {
+                    Value::Call(..) => {
+                        projection_roots(tail, &projections, block_views, &mut bases);
+                        bases.retain(|&b| named_base(b));
+                    }
+                    Value::Var(b) if view_local(*b) => bases.push(*b),
+                    _ => {}
+                }
+                for b in bases {
+                    if !out.contains(&b) {
+                        out.push(b);
+                    }
                 }
             }
         }
         false
     });
     out
+}
+
+/// The locals a projection chain can be rooted at.  A link whose operand is a block or a branch
+/// (`sa!.f` reads `f` off the null check's block, `(if c { a } else { b }).f`) is rooted at
+/// every local that operand can deliver; `through_blocks` false stops there.  A chain over any
+/// other operand (a call's answer) names no local.
+fn projection_roots(
+    n: &Value,
+    projections: &HashSet<u32>,
+    through_blocks: bool,
+    out: &mut Vec<u16>,
+) {
+    match n.unspan() {
+        Value::Var(b) => out.push(*b),
+        Value::Call(d, args) if projections.contains(d) => {
+            if let Some(a) = args.first() {
+                projection_roots(a, projections, through_blocks, out);
+            }
+        }
+        Value::Block(_) | Value::Insert(_) | Value::If(..) if through_blocks => {
+            let mut tails: Vec<&Value> = Vec::new();
+            value_tails(n, &mut tails);
+            for t in tails {
+                projection_roots(t, projections, through_blocks, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The expressions a value can deliver: through a block's (or insert's) last operator and both
