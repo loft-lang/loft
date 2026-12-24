@@ -18,6 +18,7 @@ use ir;
 use scope_fn;
 use ir_pass_tree;
 use scope_capture_copy;
+use scope_displaced_closure;
 
 // Write every held answer of the bodies from `from` on where it is given.
 pub fn answer_in_place(b: ir::Bundle, from: integer) {
@@ -49,12 +50,66 @@ pub fn answer_in_place(b: ir::Bundle, from: integer) {
       }
       found: vector<integer> = [];
       find(d.code[0]!, true, d.variables, found);
-      held = [for r in found if mentions(d.code[0]!, r) == 2 { r }];
+      held = [for r in found if mentions(d.code[0]!, r) == 2 && !gives_a_locals_closure(b, d.variables, d.code[0]!, r) { r }];
       if len(held) > 0 {
         d.code = [write(d.code[0]!, held)];
       }
     }
   }
+}
+
+// `@FR-L-CapOwn` — `f = made(1); r = same(f); r`: may what `r` is given be the closure a local of this
+// frame still names, handed back by a call?  Then `r` stays: it is the name the release of `f` stands
+// down for, and the call alone at the exit has none.
+fn gives_a_locals_closure(b: ir::Bundle, f: ir::Function, n: ir::Node, r: integer) -> boolean {
+  match n {
+    NdSet { var, inner } => if var == r && hands_back(b, f, inner) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if gives_a_locals_closure(b, f, c, r) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does a call in `n` answer a function value and take one a local of the frame may name?
+fn hands_back(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      g = b.data.definitions[def_nr]!;
+      if g.def_type == 1 && !ir_pass_tree::is_operator(g) && scope_fn::base(g.returned[0] ?? ir::TyVoid) is TyFunction
+        && len([for a in args if !scope_displaced_closure::takes_closure(b, def_nr, a#index) && lends(b, f, a) { 1 }]) > 0 {
+        return true;
+      }
+    },
+    NdCallRef { args } => if len([for a in args if lends(b, f, a) { 1 }]) > 0 { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if hands_back(b, f, c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn lends(b: ir::Bundle, f: ir::Function, a: ir::Node) -> boolean {
+  scope_displaced_closure::value_may_carry(b, a, f) && reads_a_local(f, a)
+}
+
+fn reads_a_local(f: ir::Function, n: ir::Node) -> boolean {
+  match n {
+    NdVar { n: x } => if !scope_fn::is_argument(f, x) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if reads_a_local(f, c) {
+      return true;
+    }
+  }
+  false
 }
 
 FIRST = "arm closure first ";

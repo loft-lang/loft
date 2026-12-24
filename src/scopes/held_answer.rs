@@ -49,12 +49,39 @@ pub(super) fn answer_in_place(data: &mut Data, fresh: &[u32]) {
         let vars = def.variables();
         let mut held = Vec::new();
         find(&def.code, true, vars, &mut held);
-        held.retain(|&r| mentions(&def.code, r) == 2);
+        held.retain(|&r| {
+            mentions(&def.code, r) == 2 && !may_answer_a_locals_closure(&def.code, r, vars, data)
+        });
         if held.is_empty() {
             continue;
         }
         write(&mut data.definitions[d_nr as usize].code, &held);
     }
+}
+
+/// `@FR-L-CapOwn` — `f = made(1); r = same(f); r`: may what `r` is given be the closure a local of
+/// this frame still names, handed back by a call?  Then `r` stays: it is the name the release of
+/// `f` stands down for, and the call alone at the exit has none.
+fn may_answer_a_locals_closure(code: &Value, r: u16, vars: &Function, data: &Data) -> bool {
+    let lends = |a: &Value| {
+        super::value_may_carry_fnref(a, vars, data)
+            && a.any_node(&mut |n| matches!(n, Value::Var(x) if !vars.is_argument(*x)))
+    };
+    code.any_node(&mut |n| {
+        matches!(n, Value::Set(v, value) if *v == r
+        && value.any_node(&mut |c| match c {
+            Value::Call(f, args) => {
+                matches!(data.def(*f).def_type, DefType::Function)
+                    && !data.def(*f).is_operator()
+                    && matches!(data.def(*f).returned().base(), Type::Function(..))
+                    && args.iter().enumerate().any(|(i, a)| {
+                        !super::displaced_closure::takes_closure(data, *f, i) && lends(a)
+                    })
+            }
+            Value::CallRef(_, args) => args.iter().any(lends),
+            _ => false,
+        }))
+    })
 }
 
 /// `fwd = made(1); if c { fwd = oth; }`: where a lambda captures the first closure under the name
