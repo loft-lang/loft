@@ -280,25 +280,39 @@ and both C writers also build a fn value from a number and a reference known onl
    of `loft_drop_closure` does.  Not probed yet.
    Both are made only for a program that places a copy: made for every closure, they would change
    what a program without one compiles to, which P5's identity gate forbids.
-3. **Placement**, in the scope pass: the arm of a callee that answers a parameter where another arm
-   answers a closure of its own; a lambda that answers a closure it captured; a local whose closure
-   another name holds (`h = f`, a capture) before a `&fn` link to it is written through.
+3. **Placement**, in the scope pass, always in a function that sees what the closure captured: the
+   CALLER of a function that may hand its argument back; a lambda that answers a closure it
+   captured; a local whose closure another name holds (`h = f`, a capture) before a `&fn` link to
+   it is written through.
 Every copy is placed where the compiler knows two owners are needed: nothing is counted or compared
 at run time.
 
-*Probed (2026-12-24, a throwaway on the Rust side).*  The existing inline copy, widened to closures
-that hold stores, has its placement already: a closure kept past its loop pass that calls another,
-which is refused today (`copy-a-kept-closure-*.loft`).  Over a struct the answers are right on both
-backends and nothing leaks, whether the copied closure owns the struct or borrows it; without the
-strip a borrowed one leaks a struct per pass.  Two things were wrong in the design:
-- **The record does not say what a slot holds.**  A captured `P` and a captured `vector<P>` have the
-  same slot type (`closure_attr_type`: the content definition "is inert"), so a vector was copied
-  into a store of its element's type and read null.  The slot must record its store's type first.
-- **The strip must find the copy by the record it mints**, not by its place in a list: the scan
-  moves the slot's copy into a list of its own.
+*Where a copy may not go (measured on both backends, prototypes on the Rust side).*  A copy has its
+own stores, so a later write to the original does not reach it, and (L-CapHeap) says a closure sees
+the writes of a frame that is alive.  Two placements answer wrong where the program is right today:
+- **where the outer closure is built** (`copy-t1`, `copy-t3`): nothing has escaped yet;
+- **in the callee's arm** (`copy-e6`, `copy-f2`, `copy-f3`): `either` cannot know whether the frame
+  behind the closure it was lent is alive.  A lambda's record type says who releases a store, not
+  whose variable it is, so "copy what the record owns" is not enough there.
 
-*Build order.*  (a) the store type of each slot; (b) the inline copy over stores, for the refusal
-above, which it lifts; (c) the chooser, for a lambda known by number; (d) the three placements.
+*The placement that holds: the caller hands over a copy, the callee owns it.*  A moved variant
+(`src/variants.rs`) already owns a closure parameter and releases it on the exits that do not answer
+it, and `takes_closure` already makes its answer the caller's.  With the copy written by hand at the
+call every answer is right and nothing is freed twice; `copy-g1`, `copy-g3` and `copy-g4` leak only
+the closure `either` made, because the shared body is called.  The caller copies only a closure that
+captured no variable of a living frame; any other keeps today's route until its case is designed.
+
+*A loop's kept closure is not a first use.*  `copy-a-kept-closure-*.loft` are refused today.  Their
+copy belongs at the keep and must own what the original borrows, and release follows the lambda's
+number, so the copy needs a lambda of its own.  Written by hand as a factory it is right.
+
+*What a slot holds.*  A captured `P` and a captured `vector<P>` have the same slot type, but the
+build names the captured local, whose type tells them apart: no new stored fact.  An owner slot
+`p__own` beside `p` is the same store, copied once and written to both.
+
+*Build order.*  (a) an argument that is a closure nobody else names goes to the moved variant (no
+copy: `copy-g*`); (b) the caller's copy of a named closure from a factory (`copy-a1`, `copy-a2`);
+(c) the chooser, for a lambda known by number; (d) the lambda's answer and the link.
 
 *A write through a link waits for the third placement.*  The callee can release what `f = v`
 displaces only if every caller's local is that closure's one owner; after `h = f` it is not.
