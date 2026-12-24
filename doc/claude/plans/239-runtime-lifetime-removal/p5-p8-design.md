@@ -286,6 +286,20 @@ and both C writers also build a fn value from a number and a reference known onl
 Every copy is placed where the compiler knows two owners are needed: nothing is counted or compared
 at run time.
 
+*Probed (2026-12-24, a throwaway on the Rust side).*  The existing inline copy, widened to closures
+that hold stores, has its placement already: a closure kept past its loop pass that calls another,
+which is refused today (`copy-a-kept-closure-*.loft`).  Over a struct the answers are right on both
+backends and nothing leaks, whether the copied closure owns the struct or borrows it; without the
+strip a borrowed one leaks a struct per pass.  Two things were wrong in the design:
+- **The record does not say what a slot holds.**  A captured `P` and a captured `vector<P>` have the
+  same slot type (`closure_attr_type`: the content definition "is inert"), so a vector was copied
+  into a store of its element's type and read null.  The slot must record its store's type first.
+- **The strip must find the copy by the record it mints**, not by its place in a list: the scan
+  moves the slot's copy into a list of its own.
+
+*Build order.*  (a) the store type of each slot; (b) the inline copy over stores, for the refusal
+above, which it lifts; (c) the chooser, for a lambda known by number; (d) the three placements.
+
 *A write through a link waits for the third placement.*  The callee can release what `f = v`
 displaces only if every caller's local is that closure's one owner; after `h = f` it is not.
 A lent parameter cannot be the local: linking one is refused.  Failing until then: `f = made(j)`
