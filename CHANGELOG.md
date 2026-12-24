@@ -429,6 +429,12 @@ definition to the end of its block.
 `a == b` and `a != b` now compile, without writing `T: Ordered + Equatable`.  They compare
 content, as they do everywhere: two values that your `operator compare` ranks alike can still be
 different.  When a generic lacks the bound an operator needs, the error names that bound.
+**A chain of `map` and `filter` over records copies only what its result keeps.**
+`k = rows.filter(p)`, `names = rows.map(|r| { r.name })`, `rows.filter(p).map(f)` and a `for`
+over any of them run as one loop that reads every record where the vector holds it; a chain
+used to build a vector of copies between its stages.  On `--ship`, a million records, against
+the last release: `rows.filter(p).map(f)` kept 0.090 s → 0.058 s, a `for` over `rows.map(f)`
+0.084 s → 0.058 s, `rows.filter(p)` kept 0.085 s → 0.078 s, `rows.map(f)` kept unchanged.
 
 **`--native` builds a program one file at a time.**  Each library file is compiled once into a
 unit of its own, and an edit rebuilds only the files it reaches: a change inside a function body

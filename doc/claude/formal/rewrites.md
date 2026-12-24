@@ -7635,17 +7635,36 @@ fused and kept.
                  the cursor binds — IS that variable.  A TEXT item is then the value the
                  walk read at its step, as in a `for` the program wrote, where the
                  receiver reads it only as a text value (`(R-TextBorrow)`'s question).  A
-                 RECORD item is then a view, where (1) the receiver only reads it — a
-                 field read, through inline sub-records, or an argument to a loft
-                 function that writes nothing through that parameter and answers a number
-                 or nothing — and (2) nothing a turn runs, in that receiver or in any
-                 receiver around it, can change, move or free a record of the item's
-                 type: every operation there whose heap operand's TYPE can reach it only
-                 reads, and every loft function handed such an operand writes nothing
-                 through it; a call through a function value and a `yield` count as
-                 writing.  (2) is asked for a vector of records whatever the generator
-                 yields: its own walk views each element.  A site that fails keeps its
-                 copy, and with it the generator.
+                 text that is no such element — one the generator builds (`yield f(x)`),
+                 or one the receiver does more with than read — is bound at the `yield`
+                 as a number is: the receiver's variable owns the copy `(G-Own)` places.
+                 A RECORD item is then a view, where (1) the receiver only reads it — a
+                 field read, through inline sub-records; the SOURCE of a copy (`keep +=
+                 [r]`, the element a comprehension builds from it); the bind, once, of a
+                 second name for it (`_comp = { r }`), of which the same is asked; or an
+                 argument to a loft function that writes nothing through that parameter
+                 and answers a number, a text or nothing (a text is at most the value of
+                 a text field, which a field read answers too) — and (2) nothing a turn
+                 runs, in that receiver or in any receiver around it, can change, move
+                 or free a record of the item's type: every operation there whose heap
+                 operand's TYPE can reach it only reads, and every loft function handed
+                 such an operand writes nothing through it; a call through a function
+                 value and a `yield` count as writing.  One operand is not judged by its
+                 type: a place an OPERATION of the consumer's own frame writes in a
+                 store of ANOTHER OWNER — a local, or a field read rooted at one, whose
+                 every dependency ends at a local that owns its store, none at a walked
+                 vector, at anything one depends on, at the item or at a parameter.  Two
+                 owners an activation holds never share a store (`(R-CopyView)`'s walk
+                 clause), so that write cannot reach the walked vector: a chain
+                 COLLECTED into a vector (`k = v.filter(p)`, `d.kept = d.rows.filter(p)`,
+                 `v += v.filter(p)`: each builds a fresh vector first) reads every
+                 element where `v` holds it and copies it once.  (2) is asked for a
+                 vector of records whatever the generator yields: its own walk views
+                 each element.  A site that fails keeps its copy, and with it the
+                 generator.
+                 A call through a function parameter, made by number, hands over the
+                 text buffers its target declares; the call through the value handed
+                 over those of the widest function of its signature.
                  JUMPS.  A `break` of the consuming loop leaves the generator's loops and
                  the rest of its body; a `continue` ends the turn at the `yield`; a jump to
                  a loop around the site, and a `return`, leave as they did.  Nothing the
@@ -7671,8 +7690,10 @@ of texts: `for r in filter(ps as iterator<P>, keep) { total += r.b }` reads each
 `ps` holds it, as `for r in ps { if keep(r) { total += r.b } }` does, and the trace says of a
 site that keeps its copy which condition it failed (`copies its item: …`).  Not reached yet:
 a generator that holds a store of its own (a text or a vector local), a vector argument that
-is a literal or an element read, a generator that yields at two statements, an item
-the generator builds (`map` to a record or a text), and a record site that fails the view
+is a literal or an element read, a generator that yields at two statements, a record
+the generator builds (`map` to a record), a chain collected straight into a function's return
+buffer (`fn odd(v: vector<P>) -> vector<P> { v.filter(p) }`: the buffer is the caller's, and
+nothing in the function says it is apart from `v`), and a record site that fails the view
 clause, which stays a generator where it could be the loop with its copy.  Guards
 `tests/coroutine_inline.rs`, `tests/coroutine_vector.rs`, `tests/coroutine_view.rs` and
 `tests/coroutine_call.rs`: every

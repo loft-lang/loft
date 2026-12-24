@@ -24,6 +24,9 @@
 //! text (the VIEW clause): the consumer's element variable IS the element the walk reads,
 //! where no program can tell that from the copy a `yield` places (`@FR-G-Own`, `@FR-B-View`)
 //! — asked with `@FR-R-CopyView`'s reach of types and `@FR-R-TextBorrow`'s text-value read.
+//! Copying the item out reads it, and a write into a store of another owner of the frame is
+//! no write of the walked vector (`Apart`), so a chain collected into a vector reads each
+//! element in place.  A text that is no element read in place is bound at the `yield`.
 //!
 //! `LOFT_NO_GEN_INLINE=1` keeps every generator; `LOFT_TRACE_GEN_INLINE=1` names each site
 //! inlined or declined, and why.
@@ -372,13 +375,67 @@ fn reads_argument(data: &Data, f: u32, i: usize) -> bool {
         && !crate::use_analysis::params_written_through(data, f).contains(&p)
 }
 
+/// The variable whose value expression `e` is: itself, or a block of that one expression (a
+/// comprehension's body, `{ x }`).
+fn value_var(e: &Value) -> Option<u16> {
+    match e.unspan() {
+        Value::Var(v) => Some(*v),
+        Value::Block(b) => {
+            let mut ops = b.operators.iter().filter(|o| !matches!(o, Value::Line(_)));
+            match (ops.next(), ops.next()) {
+                (Some(one), None) => value_var(one),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The receiver's NAMES for its item `x`: `x`, and each local the code binds once, to the
+/// value of a name (`_comp = { x }`).  Such a local is a second name of the same record, so
+/// what is asked of `x` is asked of it.  A local bound twice is no name: its bind keeps the
+/// item, and `reads_only` says so.
+fn item_names(code: &Value, x: u16) -> Vec<u16> {
+    let mut names = vec![x];
+    loop {
+        let mut found = None;
+        code.walk(&mut |n| {
+            if found.is_none()
+                && let Value::Set(y, e) = n
+                && !names.contains(y)
+                && value_var(e).is_some_and(|v| names.contains(&v))
+                && count(code, &mut |o| matches!(o, Value::Set(z, _) if z == y)) == 1
+            {
+                found = Some(*y);
+            }
+        });
+        let Some(y) = found else {
+            return names;
+        };
+        names.push(y);
+    }
+}
+
+/// A text a function answers as its own value: nothing of it is the record it read.
+fn own_text(t: &Type) -> bool {
+    matches!(t.base(), Type::Text(_)) && t.depend().is_empty()
+}
+
 /// Is every mention of record variable `x` under `node` a READ: the first operand of a field
-/// getter, through field projections, or an argument a loft function only reads and cannot
-/// answer (its result is a number or nothing)?  A bind, a store, a return, a capture and a
-/// hand-off to anything else are not: each could keep the record past the turn or write it,
-/// and the fallback for every shape not named here is that it does.
-fn reads_only(data: &Data, node: &Value, x: u16, under: bool) -> bool {
+/// getter, through field projections, the source of a copy (`OpCopyRecord`'s first operand),
+/// the bind of another of the item's `names`, or an argument a loft function only reads and
+/// cannot answer (its result is a number, a text or nothing: a text is at most the value of
+/// a text field, which a getter reads too)?  A bind of anything
+/// else, a store, a return, a capture and a hand-off to anything else are not: each could
+/// keep the record past the turn or write it, and the fallback for every shape not named
+/// here is that it does.
+fn reads_only(data: &Data, node: &Value, x: u16, under: bool, names: &[u16]) -> bool {
     match node.unspan() {
+        Value::Set(y, e)
+            if names[1..].contains(y) && value_var(e).is_some_and(|v| names.contains(&v)) =>
+        {
+            true
+        }
         Value::Var(y) if *y == x => under,
         Value::Set(y, _)
         | Value::TupleGet(y, _)
@@ -399,24 +456,57 @@ fn reads_only(data: &Data, node: &Value, x: u16, under: bool) -> bool {
                     && name.starts_with("OpGet"));
             let projection = name == "OpGetField";
             let reader = !name.starts_with("Op")
-                && (scalar(&def.returned) || matches!(def.returned.base(), Type::Void));
+                && (scalar(&def.returned)
+                    || matches!(def.returned.base(), Type::Void)
+                    || matches!(def.returned.peel_optional().0, Type::Text(_)));
+            let copier = name == "OpCopyRecord";
             args.iter().enumerate().all(|(i, a)| {
                 if reader && var(a) == Some(x) {
                     return reads_argument(data, *op, i);
                 }
-                reads_only(data, a, x, i == 0 && (getter || (projection && under)))
+                if copier && i == 0 && var(a) == Some(x) {
+                    return true;
+                }
+                reads_only(
+                    data,
+                    a,
+                    x,
+                    i == 0 && (getter || (projection && under)),
+                    names,
+                )
             })
         }
         other => {
             let mut ok = true;
             other.for_each_child(&mut |c| {
                 if ok {
-                    ok = reads_only(data, c, x, false);
+                    ok = reads_only(data, c, x, false, names);
                 }
             });
             ok
         }
     }
+}
+
+/// The call through a function parameter, made to function `d` by number.  A call through a
+/// function value hands over the text buffers the widest function of its signature could
+/// want, and the call trims them to what its target declares (`fnref_text_buffer_vars`); a
+/// call by number hands over what `d` declares: its visible parameters, then its buffers.
+fn direct_call(data: &Data, d: u32, mut args: Vec<Value>) -> Value {
+    let def = data.def(d);
+    args.truncate(def.fnref_visible_params() + def.text_work_buffers());
+    Value::Call(d, args)
+}
+
+/// Every call through a parameter of `direct` under `v`, made to its function by number.
+fn call_directly(data: &Data, v: &mut Value, direct: &HashMap<u16, u32>) {
+    let v = v.unspan_mut();
+    if let Value::CallRef(x, a) = v
+        && let Some(d) = direct.get(x)
+    {
+        *v = direct_call(data, *d, std::mem::take(a));
+    }
+    v.for_each_child_mut(&mut |c| call_directly(data, c, direct));
 }
 
 /// The receiver's code as it runs once every generator of the chain is inlined: a function
@@ -438,7 +528,7 @@ fn received(data: &Data, recv: &Recv) -> Value {
         if let Value::CallRef(p, a) = v
             && let Some(d) = recv.directs.get(p)
         {
-            *v = Value::Call(*d, std::mem::take(a));
+            *v = direct_call(data, *d, std::mem::take(a));
         }
         v.for_each_child_mut(&mut |c| go(data, recv, c));
     }
@@ -447,16 +537,72 @@ fn received(data: &Data, recv: &Recv) -> Value {
     code
 }
 
+/// The consumer's locals that hold a store the walked vector is not in (`@FR-R-CopyView`'s
+/// walk clause: two owners an activation holds never share a store).
+struct Apart<'a> {
+    vars: &'a Function,
+    /// The walk's sources with everything they depend on, and the item's names.
+    barred: Vec<u16>,
+}
+
+impl Apart<'_> {
+    fn new<'a>(vars: &'a Function, sources: &[u16], names: &[u16]) -> Apart<'a> {
+        let mut barred = names.to_vec();
+        let mut stack = sources.to_vec();
+        while let Some(x) = stack.pop() {
+            if !barred.contains(&x) {
+                barred.push(x);
+                stack.extend(vars.tp(x).depend());
+            }
+        }
+        Apart { vars, barred }
+    }
+
+    /// Is operand `a` a place in such a store: a local, or a field read rooted at one, whose
+    /// every chain of dependencies ends at an owner local of this frame, none at a source,
+    /// the item or a parameter?  The fallback is no: an operand that names no local, and a
+    /// local one of whose roots this cannot place, is judged by its type.
+    fn holds(&self, a: &Value, data: &Data) -> bool {
+        let Some(v) = crate::copy_view::operand_root(a, data) else {
+            return false;
+        };
+        let mut seen = Vec::new();
+        let mut stack = vec![v];
+        while let Some(x) = stack.pop() {
+            if self.barred.contains(&x) || self.vars.is_argument(x) {
+                return false;
+            }
+            if !seen.contains(&x) {
+                seen.push(x);
+                stack.extend(self.vars.tp(x).depend());
+            }
+        }
+        true
+    }
+}
+
 /// Why something a turn runs can change, move or free a record of type `rd` — the receiver's
 /// code and that of every receiver around it — or `Ok`.  Asked of TYPES, as `@FR-R-CopyView`
 /// asks it: an operation reaches only the records its operands' types can hold, and an
-/// operand whose type is not known here (a block's result aside) is taken to reach.
-fn undisturbed(pass: &Pass, rd: u32, recv: &Recv) -> Result<(), &'static str> {
+/// operand whose type is not known here (a block's result aside) is taken to reach.  Two
+/// operands are not judged by their type: the source of a copy, which is read, and — in the
+/// consumer's own frame, where `sources` are the vectors the chain walks — a place an
+/// operation writes in a store of another owner (`Apart`).
+fn undisturbed(
+    pass: &Pass,
+    rd: u32,
+    recv: &Recv,
+    sources: Option<&[u16]>,
+) -> Result<(), &'static str> {
     let data = pass.data;
     let reach = crate::copy_view::Reach::new(data, rd);
     let mut at = Some(recv);
     while let Some(r) = at {
         let code = received(data, r);
+        let apart = match (r.outer, sources) {
+            (None, Some(src)) => Some(Apart::new(r.vars, src, &item_names(&code, r.x))),
+            _ => None,
+        };
         let mut why = None;
         code.walk(&mut |n| {
             if why.is_some() {
@@ -464,11 +610,18 @@ fn undisturbed(pass: &Pass, rd: u32, recv: &Recv) -> Result<(), &'static str> {
             }
             match n {
                 Value::Call(op, args) => {
-                    let name = data.def(*op).name.as_str();
+                    let def = data.def(*op);
+                    let name = def.name.as_str();
                     if crate::copy_view::reads_store(name) {
                         return;
                     }
+                    let operation = !def.is_loft_defined() || name.starts_with("Op");
                     for (i, a) in args.iter().enumerate() {
+                        if (name == "OpCopyRecord" && i == 0)
+                            || (operation && apart.as_ref().is_some_and(|ap| ap.holds(a, data)))
+                        {
+                            continue;
+                        }
                         let reaches = match a.unspan() {
                             Value::Block(b) | Value::Loop(b) => reach.reaches(&b.result),
                             Value::Insert(_) | Value::Set(..) => true,
@@ -497,28 +650,57 @@ fn undisturbed(pass: &Pass, rd: u32, recv: &Recv) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Every bind of a variable's value through a block (`_comp = { x }`) under `n`, written as
+/// the plain bind it is (`_comp = x`), for a reader that knows only that spelling.
+fn plain_binds(n: &mut Value) {
+    if let Value::Set(_, e) = n.unspan_mut()
+        && let Some(v) = value_var(e)
+    {
+        **e = Value::Var(v);
+    }
+    n.for_each_child_mut(&mut plain_binds);
+}
+
 /// The VIEW clause's question of one receiver: may its element variable BE the item where
 /// the walked vector holds it?  A text is the value the walk read at its step, as in a `for`
 /// the program wrote, so its variable need only be read as a text value
 /// (`@FR-R-TextBorrow`'s question).  A record there is a view, where the generator's `yield`
 /// placed a copy (`@FR-G-Own`): no program can tell the two apart when the receiver only
 /// reads it and nothing the turn runs can disturb a record of its type.
-fn views_item(pass: &Pass, item: &Type, recv: &Recv) -> Result<(), &'static str> {
+fn views_item(
+    pass: &Pass,
+    item: &Type,
+    recv: &Recv,
+    sources: Option<&[u16]>,
+) -> Result<(), &'static str> {
     let code = received(pass.data, recv);
     let (item, nullable) = item.peel_optional();
     if nullable {
         return Err(KEPT_COPY);
     }
     match item {
-        Type::Text(_) => match crate::ir_shape::text_escapes(&code, recv.x, pass.data) {
-            None => Ok(()),
-            Some(_) => Err("the loop does more with a text item than read its value"),
-        },
+        Type::Text(_) => {
+            // A second name's bind (`_comp = { x }`) reads the item as `_comp = x` does.
+            let mut plain = code.clone();
+            plain_binds(&mut plain);
+            let escapes = item_names(&code, recv.x)
+                .iter()
+                .any(|&n| crate::ir_shape::text_escapes(&plain, n, pass.data).is_some());
+            if escapes {
+                Err("the loop does more with a text item than read its value")
+            } else {
+                Ok(())
+            }
+        }
         Type::Reference(rd, _) => {
-            if !reads_only(pass.data, &code, recv.x, false) {
+            let names = item_names(&code, recv.x);
+            if !names
+                .iter()
+                .all(|&n| reads_only(pass.data, &code, n, false, &names))
+            {
                 return Err("the loop writes, keeps or hands on a record item");
             }
-            undisturbed(pass, *rd, recv)
+            undisturbed(pass, *rd, recv, sources)
         }
         _ => Err(KEPT_COPY),
     }
@@ -748,8 +930,25 @@ fn item_in_place(
     {
         return Err(KEPT_COPY);
     }
-    views_item(pass, item, recv)?;
+    let mut sources = Vec::new();
+    let known = walked_vectors(given.kinds, &mut sources);
+    views_item(pass, item, recv, known.then_some(sources.as_slice()))?;
     Ok(v)
+}
+
+/// The consumer's variables the chain's generators walk a vector of, each read in place: the
+/// variable, or the record a field is read from.  `false` when one walks a vector no variable
+/// of the consumer names (a call's answer).
+fn walked_vectors(kinds: &[Param], out: &mut Vec<u16>) -> bool {
+    kinds.iter().all(|k| match k {
+        Param::InPlace(a) | Param::Place(a, _) => {
+            out.push(*a);
+            true
+        }
+        Param::Inline(inner) => walked_vectors(&inner.params, out),
+        Param::Held(_) => false,
+        Param::Bound | Param::Direct(_) => true,
+    })
 }
 
 /// Why the generator call `f(args)` cannot run as its consumer's loop, or its plan.
@@ -818,7 +1017,15 @@ fn plan(
             kinds: &out,
             stmts: &stmts,
         };
-        Some(item_in_place(pass, &given, yielded, item, recv)?)
+        match item_in_place(pass, &given, yielded, item, recv) {
+            Ok(v) => Some(v),
+            // A text that is no element read in place — one the generator builds
+            // (`yield f(x)`), or one the receiver does more with than read — is bound at
+            // the `yield` as a number is: the receiver's variable owns the copy `(G-Own)`
+            // places.
+            Err(_) if own_text(item) => None,
+            Err(why) => return Err(why),
+        }
     } else {
         None
     };
@@ -872,7 +1079,17 @@ fn param_kind(
         // The generator's walk of a vector of records views each element: what its consumers
         // run at the `yield` may not disturb one (`@FR-R-CopyView`'s question).
         if let (Type::Reference(rd, _), false) = item.peel_optional() {
-            undisturbed(pass, *rd, shape.recv)?;
+            let source = match (arg.unspan(), field_root(pass.data, arg)) {
+                (Value::Var(a), _) => Some([*a]),
+                (_, Some(root)) => Some([root]),
+                _ => None,
+            };
+            undisturbed(
+                pass,
+                *rd,
+                shape.recv,
+                source.as_ref().map(<[u16; 1]>::as_slice),
+            )?;
         }
         return match (arg.unspan(), field_root(pass.data, arg)) {
             (Value::Var(a), _) => Ok(Param::InPlace(*a)),
@@ -931,21 +1148,9 @@ fn param_kind(
 }
 
 /// Rename the callee's variables in `v` to the caller's fresh ones, give its blocks the
-/// caller's scope and drop its line marks; a call through a `Direct` parameter calls the
-/// function itself.
-fn renamed(
-    v: &mut Value,
-    map: &HashMap<u16, u16>,
-    direct: &HashMap<u16, u32>,
-    scope: u16,
-    note: u32,
-) {
+/// caller's scope and drop its line marks.
+fn renamed(v: &mut Value, map: &HashMap<u16, u16>, scope: u16, note: u32) {
     let v = v.unspan_mut();
-    if let Value::CallRef(x, a) = v
-        && let Some(d) = direct.get(x)
-    {
-        *v = Value::Call(*d, std::mem::take(a));
-    }
     match v {
         Value::Var(x)
         | Value::Set(x, _)
@@ -970,7 +1175,7 @@ fn renamed(
         }
         _ => {}
     }
-    v.for_each_child_mut(&mut |c| renamed(c, map, direct, scope, note));
+    v.for_each_child_mut(&mut |c| renamed(c, map, scope, note));
 }
 
 /// Put the field read `read` where the generator's statements name its record `root`: the one
@@ -1182,7 +1387,8 @@ fn expand(
         u32::MAX
     };
     for s in &mut stmts {
-        renamed(s, &map, &direct, scope, note);
+        call_directly(pass.data, s, &direct);
+        renamed(s, &map, scope, note);
     }
     for p in &pl.params {
         if let Param::Place(root, read) = p {

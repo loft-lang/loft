@@ -486,3 +486,37 @@ turn's disturbance test, four cells answered what a view answers (`r04_write_ele
 `r21_yield_between 5015`, `r34_field_write 145/145`, `r35_fn_on_vec 140/140`).  Without the
 read-only test no cell changed: every cell it declines also writes a record of the item's
 type, and a bind of the item (`q = r`) is a copy by `(B-Copy)` whatever `r` is.
+
+### A chain collected into a vector reads in place (2026-12-24)
+
+The view clause of `(R-GenInline)` declined every chain whose items were COLLECTED: the
+comprehension that builds the result copies each item into its own vector, and the clause
+read that copy as a write of a record of the item's type, and the bind of the
+comprehension's value (`_comp = { item }`) as keeping the item.  It declined `map` to a text
+too: a callback that answers a text was no reader, and a text the generator builds was no
+item it could hand on.  Such a chain stayed two generators, each copying every record.
+
+One million `Row { n: integer, name: text }`, C at `-O3` (`--ship`), best of seven on one
+pinned core, the 0.042 s that builds the rows included:
+
+| shape | hand loop | eager code (removed) | lazy, before | lazy, now |
+|---|---|---|---|---|
+| `k = rows.filter(p)` | 0.065 s | 0.085 s | 0.171 s | 0.078 s |
+| `names = rows.map(\|r\| { r.name })` | 0.067 s | 0.073 s | 0.171 s | 0.074 s |
+| `for s in rows.map(\|r\| { r.name })` | 0.050 s | 0.084 s | 0.135 s | 0.058 s |
+| `rows.filter(p).map(\|r\| { r.name })`, collected | 0.052 s | 0.090 s | 0.159 s | 0.058 s |
+
+Twenty million integers, the same build, 0.041 s of setup included: `v.map(f)` 0.114 s (eager
+0.115 s, hand `out += [x * 2]` 0.141 s), `v.filter(p)` 0.084 s (0.083 s, 0.089 s),
+`v.filter(p).map(f)` 0.091 s (0.093 s, 0.123 s).
+
+A call through a function parameter that the rule makes by number handed its target the text
+buffers of the widest function of the signature: `rows.map(nm)` with `fn nm(r: Row) -> text
+{ r.name }`, which declares none, was refused by the C backend ("a call whose arguments do
+not match its parameters") once a text-answering callback was admitted.  The call now hands
+over what its target declares.
+
+Kept, and why: a chain collected straight into a function's return buffer (`fn odd(v:
+vector<P>) -> vector<P> { v.filter(p) }`) — the buffer is the caller's and may be the store
+`v` lives in; a chain whose turn writes the walked vector; `map` to a record.
+

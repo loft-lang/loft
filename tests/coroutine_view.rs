@@ -5,7 +5,10 @@
 //! is the item where the vector holds it: the copy `@FR-G-Own` has a `yield` place is not
 //! made where no program can tell (`@FR-B-View`, `@FR-R-CopyView`).  A loop that writes its
 //! item, keeps it, hands it on, or whose turn can write a record of its type keeps the copy,
-//! and with it the generator.
+//! and with it the generator.  Copying the item out is a read, and a write into a store of
+//! another owner of the frame is no write of the walked vector: a chain COLLECTED into a
+//! vector (`k = v.filter(p)`) reads each element in place and copies it once.  A text the
+//! chain builds (`v.map(|r| { r.name })`) is bound at the `yield`, as a number is.
 //!
 //! The cases run on the interpreter and `--native`, with the rule on and off: every run
 //! answers the hand-computed answers the copy gives and frees every store, and the trace
@@ -68,6 +71,21 @@ fn r35_fn_on_vec() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { zero
 fn r36_fn_returns() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { q = same(r); t += q.b; } "{t}" }
 fn r37_two_filters() -> text { ps = mk(); t = 0; for r in filter(filter(ps as iterator<P>, |p| { p.a > 1 }), |p| { p.b < 50 }) { t += r.b; } "{t}" }
 fn r38_filter_map() -> text { ps = mk(); t = 0; for n in map(filter(ps as iterator<P>, |p| { p.a > 3 }), |p| { p.a * p.b }) { t += n; } "{t}" }
+fn mkq() -> vector<Q> { [for i in 1..4 { Q { name: "q{i}", n: i } }] }
+fn qname(q: Q) -> text { q.name }
+fn odd_ps(ps: vector<P>) -> vector<P> { ps.filter(|p| { p.a % 2 == 1 }) }
+fn r40_collect() -> text { ps = mk(); k = ps.filter(|p| { p.a % 2 == 1 }); ps[0].b = 99; "{len(k)}/{sum_b(k)}/{sum_b(ps)}" }
+fn r41_collect_write() -> text { ps = mk(); k = ps.filter(|p| { p.a % 2 == 1 }); k[0].b = 7; "{sum_b(k)}/{sum_b(ps)}" }
+fn r42_collect_ret() -> text { ps = mk(); k = odd_ps(ps); ps[0].b = 99; "{sum_b(k)}/{sum_b(ps)}" }
+fn r43_collect_self() -> text { ps = mk(); ps += ps.filter(|p| { p.a > 3 }); "{len(ps)}/{sum_b(ps)}" }
+fn r44_field_collect() -> text { d = D { items: mk() }; k = d.items.filter(|p| { p.b > 20 }); d.items[4].b = 0; "{sum_b(k)}/{sum_b(d.items)}" }
+fn r45_map_text() -> text { qs = mkq(); names = qs.map(|q| { q.name }); qs[0].name = "zz"; "{commas(names)}/{qs[0].name}" }
+fn r46_map_named() -> text { qs = mkq(); out = ""; for s in qs.map(qname) { out += s; } out }
+fn r47_filter_map_text() -> text { qs = mkq(); names = qs.filter(|q| { q.n != 2 }).map(|q| { q.name + "!" }); commas(names) }
+fn r48_turn_writes() -> text { ps = mk(); t = 0; for r in ps.filter(|p| { p.a > 1 }) { ps[0].b += 1; t += r.b; } "{t}/{ps[0].b}" }
+fn app(dst: vector<P>, src: vector<P>) { for r in src as iterator<P> { if len(dst) < 8 { dst += [r]; } } }
+fn r50_alias_params() -> text { ps = mk(); app(ps, ps); "{len(ps)}/{sum_b(ps)}" }
+fn r49_same_store() -> text { d = D { items: mk() }; d.items = d.items.filter(|p| { p.a < 3 }); "{len(d.items)}/{sum_b(d.items)}" }
 
 fn mkt() -> vector<text> { ["a", "bb", "ccc", "dddd", "eeeee"] }
 fn lens(ws: vector<text>) -> integer { t = 0; for w in ws { t += len(w); } t }
@@ -97,6 +115,8 @@ fn t17_return() -> text { ws = mkt(); r = first_long(ws); ws[2] = "x"; "{r}/{len
 fn t18_field() -> text { ws = mkt(); s = ""; for w in filter(ws as iterator<text>, |w| { len(w) % 2 == 1 }) { s += "{w}-"; } s }
 fn t19_two_filters() -> text { ws = mkt(); t = 0; for w in filter(filter(ws as iterator<text>, |w| { len(w) > 1 }), |w| { len(w) < 5 }) { t += len(w); } "{t}" }
 fn t20_chars() -> text { ws = mkt(); t = 0; for w in ws as iterator<text> { for c in w { if c == 'c' { t += 1; } } } "{t}" }
+fn t21_filter_collect() -> text { ws = mkt(); k = ws.filter(|w| { len(w) > 2 }); ws[2] = "x"; "{commas(k)}/{lens(ws)}" }
+fn t22_map_collect() -> text { ws = mkt(); k = ws.map(|w| { w + "!" }).filter(|w| { len(w) < 5 }); commas(k) }
 
 fn main() {
   println("r01_read {r01_read()}");
@@ -133,6 +153,17 @@ fn main() {
   println("r36_fn_returns {r36_fn_returns()}");
   println("r37_two_filters {r37_two_filters()}");
   println("r38_filter_map {r38_filter_map()}");
+  println("r40_collect {r40_collect()}");
+  println("r41_collect_write {r41_collect_write()}");
+  println("r42_collect_ret {r42_collect_ret()}");
+  println("r43_collect_self {r43_collect_self()}");
+  println("r44_field_collect {r44_field_collect()}");
+  println("r45_map_text {r45_map_text()}");
+  println("r46_map_named {r46_map_named()}");
+  println("r47_filter_map_text {r47_filter_map_text()}");
+  println("r48_turn_writes {r48_turn_writes()}");
+  println("r49_same_store {r49_same_store()}");
+  println("r50_alias_params {r50_alias_params()}");
 println("t01_read {t01_read()}");
   println("t02_filter {t02_filter()}");
   println("t03_write_item {t03_write_item()}");
@@ -152,6 +183,8 @@ println("t01_read {t01_read()}");
   println("t18_field {t18_field()}");
   println("t19_two_filters {t19_two_filters()}");
   println("t20_chars {t20_chars()}");
+  println("t21_filter_collect {t21_filter_collect()}");
+  println("t22_map_collect {t22_map_collect()}");
 }
 "#;
 
@@ -190,6 +223,17 @@ r35_fn_on_vec 150/140\n\
 r36_fn_returns 150\n\
 r37_two_filters 90\n\
 r38_filter_map 410\n\
+r40_collect 3/90/239\n\
+r41_collect_write 87/150\n\
+r42_collect_ret 90/239\n\
+r43_collect_self 7/240\n\
+r44_field_collect 120/100\n\
+r45_map_text q1,q2,q3/zz\n\
+r46_map_named q1q2q3\n\
+r47_filter_map_text q1!,q3!\n\
+r48_turn_writes 140/14\n\
+r49_same_store 2/30\n\
+r50_alias_params 8/210\n\
 t01_read 15\n\
 t02_filter 12\n\
 t03_write_item 20/15\n\
@@ -208,21 +252,25 @@ t15_pred 5\n\
 t17_return ccc/13\n\
 t18_field a-ccc-eeeee-\n\
 t19_two_filters 9\n\
-t20_chars 3\n";
+t20_chars 3\n\
+t21_filter_collect ccc,dddd,eeeee/13\n\
+t22_map_collect a!,bb!,ccc!\n";
 
 /// `inlined`: the loop reads its items in place.  `copies its item`: why the site keeps the
 /// copy, and the generator that makes it.
 const VERDICTS: &[&str] = &[
     "n_ab i_1P_n___cursor_vector copies its item: the turn suspends or forks while the item is held",
+    "n_app i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
     "n_const_sum i_1P_n___cursor_vector inlined",
     "n_first_big i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
     "n_first_long i_4text_n___cursor_vector inlined",
+    "n_odd_ps i_1P_t_8iterator_filter copies its item: the turn can write a record of the item's type",
     "n_r01_read i_1P_n___cursor_vector inlined",
     "n_r02_filter i_1P_t_8iterator_filter inlined",
     "n_r03_write_item i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
     "n_r04_write_elem i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
     "n_r05_append i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
-    "n_r06_keep i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
+    "n_r06_keep i_1P_n___cursor_vector inlined",
     "n_r07_bind i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
     "n_r08_fn_writes i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
     "n_r09_fn_reads i_1P_n___cursor_vector inlined",
@@ -239,7 +287,7 @@ const VERDICTS: &[&str] = &[
     "n_r23_format i_1P_n___cursor_vector inlined",
     "n_r24_format_whole i_1P_t_8iterator_filter copies its item: the turn can write a record of the item's type",
     "n_r25_method i_1P_n___cursor_vector inlined",
-    "n_r26_other_vec i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
+    "n_r26_other_vec i_1P_n___cursor_vector inlined",
     "n_r27_unrelated i_1P_n___cursor_vector inlined",
     "n_r29_item_vec i_1V_n___cursor_vector copies its item: the loop writes, keeps or hands on a record item",
     "n_r30_nested_walks i_1P_n___cursor_vector inlined",
@@ -249,9 +297,18 @@ const VERDICTS: &[&str] = &[
     "n_r36_fn_returns i_1P_n___cursor_vector copies its item: the loop writes, keeps or hands on a record item",
     "n_r37_two_filters i_1P_t_8iterator_filter inlined",
     "n_r38_filter_map i_9P#integer_t_8iterator_map inlined",
+    "n_r40_collect i_1P_t_8iterator_filter inlined",
+    "n_r41_collect_write i_1P_t_8iterator_filter inlined",
+    "n_r43_collect_self i_1P_t_8iterator_filter inlined",
+    "n_r44_field_collect i_1P_t_8iterator_filter inlined",
+    "n_r45_map_text i_6Q#text_t_8iterator_map inlined",
+    "n_r46_map_named i_6Q#text_t_8iterator_map inlined",
+    "n_r47_filter_map_text i_6Q#text_t_8iterator_map inlined",
+    "n_r48_turn_writes i_1P_t_8iterator_filter copies its item: the turn can write a record of the item's type",
+    "n_r49_same_store i_1P_t_8iterator_filter inlined",
     "n_t01_read i_4text_n___cursor_vector inlined",
     "n_t02_filter i_4text_t_8iterator_filter inlined",
-    "n_t03_write_item i_4text_n___cursor_vector copies its item: the loop does more with a text item than read its value",
+    "n_t03_write_item i_4text_n___cursor_vector inlined",
     "n_t04_write_elem i_4text_n___cursor_vector inlined",
     "n_t05_keep i_4text_n___cursor_vector inlined",
     "n_t06_bind i_4text_n___cursor_vector inlined",
@@ -261,13 +318,15 @@ const VERDICTS: &[&str] = &[
     "n_t10_fn_reads i_4text_n___cursor_vector inlined",
     "n_t11_append i_4text_n___cursor_vector inlined",
     "n_t12_map_num i_12text#integer_t_8iterator_map inlined",
-    "n_t13_map_text i_9text#text_t_8iterator_map copies its item: the item is a record or a text the loop cannot read where the vector holds it",
+    "n_t13_map_text i_9text#text_t_8iterator_map inlined",
     "n_t14_yield_between n_twice kept: the generator releases a value of its own",
     "n_t15_pred i_4text_t_8iterator_filter inlined",
     "n_t18_field i_4text_t_8iterator_filter inlined",
     "n_t19_two_filters i_4text_t_8iterator_filter inlined",
     "n_t20_chars i_4text_n___cursor_vector inlined",
-    "n_twice i_4text_n___cursor_vector copies its item: the loop does more with a text item than read its value",
+    "n_t21_filter_collect i_4text_t_8iterator_filter inlined",
+    "n_t22_map_collect i_4text_t_8iterator_filter inlined",
+    "n_twice i_4text_n___cursor_vector inlined",
 ];
 
 fn file(tag: &str) -> std::path::PathBuf {
