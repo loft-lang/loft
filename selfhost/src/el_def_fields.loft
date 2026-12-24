@@ -193,7 +193,12 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
         if lexeme && !e.lexeme_fields.contains("{d}:{fname}") {
           e.lexeme_fields += ["{d}:{fname}"];
         }
+        prev_fa = e.in_field_attr;
+        if e.first_pass {
+          e.in_field_attr = len(e.b.data.definitions[d].attributes);
+        }
         t = el_types::parse_type(e, tn!);
+        e.in_field_attr = prev_fa;
         if t == null {
           continue;
         }

@@ -130,6 +130,7 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
     stubbed = stub_returns(e);
     finish_deferred_imports(e);
     judge_cycle_stubs(e);
+    resolve_forward_generic_sites(e, false);
     rewrite_adopted_stubs(e);
     settle_swept_returns(e, stubbed);
     el_headers::bind_late(e);
@@ -444,12 +445,28 @@ pub fn finish_deferred_imports(e: el::El) {
 pub fn resolve_adopted_stubs(e: el::El) {
   finish_deferred_imports(e);
   judge_cycle_stubs(e);
+  resolve_forward_generic_sites(e, true);
+  e.forward_generic_sites = [];
+  rewrite_adopted_stubs(e);
+  e.adopted = [];
+  refresh_bound_method_stubs(e);
+  record_deferred_lambda_fields(e);
+  lay_out_deferred(e);
+}
+
+fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
   for fgs in e.forward_generic_sites {
     if fgs.stub >= 0 && el::def(e, fgs.stub).def_type == el::DT_TYPE_TEMPLATE && fgs.fn_nr >= 0 && fgs.fn_nr < len(e.b.data.definitions) {
       inst = el_types::instance_def(e, fgs.stub, fgs.args);
       if inst >= 0 {
-        el_schema::lay_out_late(e, inst);
-        el_schema::lay_out_late_enum(e, inst);
+        if lay_out {
+          if el_types::is_open_instance(e, inst) {
+            el_schema::lay_out_open_instance(e, inst);
+          } else {
+            el_schema::lay_out_late(e, inst);
+            el_schema::lay_out_late_enum(e, inst);
+          }
+        }
         target_t = el::def(e, inst).returned[0] ?? ir::TyUnknown { n: fgs.stub };
         if fgs.attr_nr < 0 {
           rr_fg = rewrite_unknown(el::def(e, fgs.fn_nr).returned[0] ?? ir::TyVoid, fgs.stub, target_t);
@@ -460,6 +477,19 @@ pub fn resolve_adopted_stubs(e: el::El) {
           ra_fg = rewrite_unknown(el::def(e, fgs.fn_nr).attributes[fgs.attr_nr]!.typedef[0] ?? ir::TyVoid, fgs.stub, target_t);
           if ra_fg != null {
             e.b.data.definitions[fgs.fn_nr].attributes[fgs.attr_nr].typedef = [ra_fg!];
+            if el::def(e, fgs.fn_nr).def_type == el::DT_TYPE_TEMPLATE {
+              fgs_anm = el::def(e, fgs.fn_nr).attributes[fgs.attr_nr]!.name;
+              fgs_tps = el::def(e, fgs.fn_nr).type_params;
+              for id_fg in 0..len(e.b.data.definitions) {
+                if el::def(e, id_fg).instance_of == fgs.fn_nr && len(el::def(e, id_fg).instance_args) == len(fgs_tps) {
+                  fgs_binds = [for tpi in 0..len(fgs_tps) { el_types::TypeBinding { holder: fgs_tps[tpi]!, bound: el::def(e, id_fg).instance_args[tpi]! } }];
+                  fgs_ia = el_ex_base::attr_nr(el::def(e, id_fg), fgs_anm);
+                  if fgs_ia >= 0 {
+                    e.b.data.definitions[id_fg].attributes[fgs_ia].typedef = [el_types::close_open(e, ra_fg!, fgs_binds)];
+                  }
+                }
+              }
+            }
           }
           if fgs.attr_nr < len(el::def(e, fgs.fn_nr).variables.variables) {
             rv_fg = rewrite_unknown(el::def(e, fgs.fn_nr).variables.variables[fgs.attr_nr]!.type_def[0] ?? ir::TyVoid, fgs.stub, target_t);
@@ -471,12 +501,6 @@ pub fn resolve_adopted_stubs(e: el::El) {
       }
     }
   }
-  e.forward_generic_sites = [];
-  rewrite_adopted_stubs(e);
-  e.adopted = [];
-  refresh_bound_method_stubs(e);
-  record_deferred_lambda_fields(e);
-  lay_out_deferred(e);
 }
 
 // `Parser::resolve_deferred_unknowns`' cases (b) and (c) for another file's stub (loft#826,
@@ -690,6 +714,7 @@ fn widen_late_call_joins(e: el::El) {
 fn rewrite_unknown(t: ir::TypeT, stub: integer, target: ir::TypeT) -> ir::TypeT? {
   match t {
     TyUnknown { n } => if n == stub { target } else { null },
+    TyReference { n, dep } => if n == stub { el_types::with_deps(target, dep) } else { null },
     TyVector { inner, dep } => {
       r = rewrite_unknown(inner, stub, target);
       if r == null { null } else { ir::TyVector { inner: r!, dep: dep } }

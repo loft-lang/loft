@@ -404,6 +404,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
           f2in = match f2vt { TyVector { inner: f2i } => el_types::without_deps(f2i), _ => el_types::without_deps(el_types::base(p.tp)) };
           f2pr = place_root(e, el_ir::unspan(ga[0]!));
           f2 = el_vars::create_unique(vars, "_place", ir::TyVector { inner: f2in, dep: if f2pr >= 0 { [f2pr] } else { [] } });
+          if f2pr < 0 {
+            el_vars::set_skip_free(vars, f2, "elem_place");
+          }
           vars.place_setup = [el_ir::v_set(f2, el_ir::unspan(ga[0]!))];
           p.code = ir::NdCall { def_nr: gd, args: [ir::NdVar { n: f2 }, ga[1]!] };
           // (Read through the bound place, the element is there: its base type.)
@@ -1445,7 +1448,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     if op == "=" && !field_place && struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) >= 0 && (calls(e, rd_place, "OpGetVector") || calls(e, rd_place, "OpVectorRef")) && (!(e.p.nodes[rhs] is SStructLit) || grouped_vector_elem(e, vars, rd_place)) {
       return record_place_write(e, vars, rd_place, pb, x);
     }
-    if op == "=" && !field_place && el_ex_append::nullable_vec_senum_elem_set(e, rd_place, pb, x) != null { return el_ex_append::nullable_vec_senum_elem_set(e, rd_place, pb, x)!; }
+    if op == "=" && !field_place && el_ex_append::nullable_vec_senum_elem_set(e, vars, rd_place, pb, x) != null { return el_ex_append::nullable_vec_senum_elem_set(e, vars, rd_place, pb, x)!; }
     // …and a NULLABLE record of the element's own struct (`v[i] = mp(0)`, `mp -> P?`): the
     // non-null slot takes the type's default where it is absent, then the copy.
     if op == "=" && !field_place && struct_ref(e, pb) >= 0 && x.tp is TyOptional && struct_ref(e, el_types::base(x.tp)) == struct_ref(e, pb) && el::def(e, struct_ref(e, pb)).def_type == el::DT_STRUCT && (calls(e, rd_place, "OpGetVector") || calls(e, rd_place, "OpVectorRef")) {
@@ -1577,6 +1580,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     if !e.first_pass && (xc is NdIf || xc is NdCall || match xc { NdBlock { block: cb } => cb[0].name != "Object" && cb[0].name != "EnumUnitLit", _ => false }) {
       skt = el::def(e, sed).known_type;
       return ex(el::cl(e, "OpCopyRecord", [staged_place_source(e, vars, el_ir::unspan(p.code), x.code, sed, skt), el_ir::unspan(p.code), ir::NdInt { n: skt }]), ir::TyVoid);
+    }
+  }
+  if op == "=" && sed >= 0 && !(pt is TyOptional) && (x.tp is TyNull) && el::def(e, sed).name != "JsonValue" && senum_place_ok {
+    dsns = el_ex_append::dense_senum_null_set(e, p.code, pt);
+    if dsns != null {
+      return dsns!;
     }
   }
   if op == "=" && sed >= 0 && !(pt is TyOptional) && (x.tp is TyNull) && el::def(e, sed).name == "JsonValue" && senum_place_ok {
@@ -2566,6 +2575,19 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
   // an element; a field DECLARED `vector<T>?` takes the whole-value replace for every copy, so a
   // null source leaves it absent, and a nullable source is read as the vector it is.)
   nfield = el_ex_object::field_declared_nullable(e, vars, place);
+  if x.tp is TyNull && !(holder is NdNull) && (pd < 0 || el::def(e, pd).def_type == el::DT_STRUCT || el::def(e, pd).def_type == el::DT_ENUM_VALUE) {
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    vf_clears = el_ex_into::clear_vector_at(e, vars, place, pt);
+    if nfield {
+      vf_pos = match place { NdCall { args: vfpa } => if len(vfpa) == 3 { vfpa[1]! } else { ir::NdNull }, _ => ir::NdNull };
+      if !(vf_pos is NdNull) {
+        vf_clears += [el::cl(e, "OpSetInt4", [holder, vf_pos, ir::NdInt { n: -1 }])];
+      }
+    }
+    return ex(ir::NdInsert { items: vf_clears }, ir::TyVoid);
+  }
   whole = if nfield { "OpReplaceVector" } else { "OpAppendVector" };
   xb = el_types::base(x.tp);
   if holder is NdNull || (pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE) || ((x.tp is TyOptional) && !nfield) || !(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] }) {
@@ -4622,7 +4644,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       TyTuple { elems: dwant } => { _ = el_vars::change_var_type(e, vars, v, el_ex_closure::tuple_declared_type(x, dwant)); },
       _ => {}
     }
-  } else if x.tp is TyOptional && !(declared! is TyOptional) && el_types::is_heap_record(el_types::base(declared!)) && el_types::is_equal(e, declared!, el_types::base(x.tp)) {
+  } else if x.tp is TyOptional && !(declared! is TyOptional) && (el_types::is_heap_record(el_types::base(declared!)) || el_types::is_collection(el_types::base(declared!)) || el_convert::struct_enum(el_types::base(declared!)) || el_types::base(declared!) is TyText) && el_types::is_equal(e, declared!, el_types::base(x.tp)) {
     // A nullable record stored into its dense declared twin (`k: K = h.all[3]`) keeps the
     // declared shape and the value's borrows: the local is a view of what the lookup read.
     _ = el_vars::change_var_type(e, vars, v, el_types::with_deps(declared!, el_types::deps(el_types::base(x.tp))));

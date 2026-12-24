@@ -879,22 +879,30 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [arg];
       continue;
     }
-    // loft#1071: a nullable struct-enum FIELD handed to an `E?` parameter is an inline slot —
+    // loft#1071: a struct-enum FIELD handed to an `E` or `E?` parameter is an inline slot —
     // a record pointer that cannot hold the handle's null — so absence (pointer word 0)
     // arrives as the reference null.
-    if !e.first_pass && at is TyOptional && pt is TyOptional && el_types::struct_enum_def(at) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(at) == el_types::struct_enum_def(pt) && calls(e, el_ir::unspan(arg), "OpGetField") {
+    if !e.first_pass && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && calls(e, el_ir::unspan(arg), "OpGetField") {
       fa = match el_ir::unspan(arg) { NdCall { args: ga } => ga, _ => [] };
       if len(fa) == 3 {
+        if !(at is TyOptional) && !(pt is TyOptional) {
+          _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
+        } else if at is TyOptional && !(pt is TyOptional) {
+          _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
+        }
         word = el::cl(e, "OpGetInt4", [fa[0]!, fa[1]!]);
         conv += [el_ir::v_if(el::cl(e, "OpEqInt", [word, ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), arg)];
         continue;
       }
     }
-    // (…and so is a variable viewing a `vector<E?>` element slot, a `for e in v` loop
+    // (…and so is a variable viewing a `vector<E>` / `vector<E?>` element slot, a `for e in v` loop
     // variable: `enum_slot_view`'s variable branch, the slot's null test then the pointer.)
-    if !e.first_pass && at is TyOptional && pt is TyOptional && el_types::struct_enum_def(at) >= 0 && el_types::struct_enum_def(at) == el_types::struct_enum_def(pt) && (el_ir::unspan(arg) is NdVar || el_ex_link::call_returns_enum_slot(e, vars, arg)) {
+    if !e.first_pass && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && (el_ir::unspan(arg) is NdVar || el_ex_link::call_returns_enum_slot(e, vars, arg)) {
       sr = el_ex_into::enum_slot_read(e, arg, at, vars);
       if sr != arg {
+        if at is TyOptional && !(pt is TyOptional) {
+          _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
+        }
         conv += [sr];
         continue;
       }
@@ -928,7 +936,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     // port: convert.rs unboxes_stored_tuple -> unbox_tuple_from_dbref
-    ubtd = match el_types::peel_link(at) { TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 }, _ => -1 };
+    ubtd = match el_types::base(el_types::peel_link(at)) { TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 }, _ => -1 };
     if ubtd >= 0 && pt is TyTuple {
       dste = match pt { TyTuple { elems: dte } => dte, _ => [] };
       if el_types::tuple_def_of(e, [for m in dste { el_types::without_deps(m) }]) == ubtd {
@@ -938,6 +946,14 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           types[a#index] = ub!.tp;
           continue;
         }
+      }
+    }
+    if el_types::base(at) is TyTuple && el_types::base(pt) is TyTuple {
+      ube = el_ex_tuple::unbox_tuple_element(e, vars, ex(arg, at));
+      if ube != null {
+        arg = ube!.code;
+        at = ube!.tp;
+        types[a#index] = at;
       }
     }
     // `@FR-Op-EnumNum` — the standard library orders and compares two values of one plain enum

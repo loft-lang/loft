@@ -57,7 +57,7 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
   // parameter types: each bound variable replaced, a result still over a variable left for the
   // lambda's body to give (`Unknown`, loft#945).
   // (Only a SHORT lambda takes it: a spelled `fn(…) -> R { … }` types itself.)
-  if d >= 0 && el::def(e, d).def_type == el::DT_GENERIC && i < len(el::def(e, d).attributes) && match e.p.nodes[node] { SLambda { short: is_short } => is_short, _ => false } {
+  if d >= 0 && el::def(e, d).def_type == el::DT_GENERIC && i < len(el::def(e, d).attributes) && match e.p.nodes[node] { SLambda { short: is_short } => is_short, SName { member: snm } => snm == "", _ => false } {
     gt = el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid;
     gb = el_ex_generic::template_binding(e, d, sofar);
     if gb != null {

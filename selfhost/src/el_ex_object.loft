@@ -704,6 +704,9 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   if ei >= 0 && el::def(e, ei).instance_of == template && el_types::is_open_instance(e, ei) && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC) {
     ei = -1;
   }
+  if ei >= 0 && el::def(e, ei).instance_of == template {
+    return if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, ei, el::def(e, d).name) } else { ei };
+  }
   probe_vars = el_vars::Vars { ..vars };
   probe_vars.expect_node = -1;
   probe_vars.expect = ir::TyUnknown { n: 0 };
@@ -715,6 +718,16 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   diag_max = e.diags.max_level;
   lroots = e.lambda_roots;
   lnext = e.lambda_next;
+  unb_len = len(e.unbacked);
+  lp1_len = len(e.loops_p1);
+  lm_len = len(e.loop_made);
+  bb_len = len(e.body_binds);
+  cd_len = len(e.cast_decls);
+  nw_len = len(e.null_widened);
+  ob_len = len(e.owed_buffer);
+  ca_len = len(e.ca_callee);
+  car_len = len(e.carriers);
+  e.discovering += 1;
   got: vector<el_ex_generic::Binding> = [];
   e.lit_unbound = -1;
   conflicted = false;
@@ -723,13 +736,19 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
       SFieldInit { name: fname, e: fe } => {
         a = attr_nr(el::def(e, d), fname);
         if a >= 0 && fe != null {
+          prev_skip = e.discovery_skipped_lambda;
+          e.discovery_skipped_lambda = false;
           vt = el_ex_assign::expression(e, probe_vars, fe!).tp;
-          b = el_ex_generic::Binding { vars: [], types: [], ok: true };
-          el_ex_generic::bind_type_vars(e, el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, vt, b);
-          if b.ok {
-            got += [b];
-          } else {
-            conflicted = true;
+          skipped_lam = e.discovery_skipped_lambda;
+          e.discovery_skipped_lambda = prev_skip;
+          if !skipped_lam {
+            b = el_ex_generic::Binding { vars: [], types: [], ok: true };
+            el_ex_generic::bind_type_vars(e, el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, vt, b);
+            if b.ok {
+              got += [b];
+            } else {
+              conflicted = true;
+            }
           }
         }
       },
@@ -755,6 +774,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
       _ => {}
     }
   }
+  e.discovering -= 1;
   e.refused = e.refused[..ref_len];
   e.refused_at = e.refused_at[..ref_at_len];
   e.refused_in = e.refused_in[..ref_in_len];
@@ -763,6 +783,17 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   e.diags.max_level = diag_max;
   e.lambda_roots = lroots;
   e.lambda_next = lnext;
+  e.unbacked = e.unbacked[..unb_len];
+  e.loops_p1 = e.loops_p1[..lp1_len];
+  e.loop_made = e.loop_made[..lm_len];
+  e.body_binds = e.body_binds[..bb_len];
+  e.cast_decls = e.cast_decls[..cd_len];
+  e.null_widened = e.null_widened[..nw_len];
+  e.owed_buffer = e.owed_buffer[..ob_len];
+  e.ca_callee = e.ca_callee[..ca_len];
+  e.ca_arg = e.ca_arg[..ca_len];
+  e.ca_at = e.ca_at[..ca_len];
+  e.carriers = e.carriers[..car_len];
   if ei >= 0 && el::def(e, ei).instance_of == template {
     return if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, ei, el::def(e, d).name) } else { ei };
   }
@@ -949,6 +980,9 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   // A variant's literal is built in a buffer of its enum, the type every position it stands in
   // expects of it (`parse_object`'s expected type).
   wt = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
+  if e.discovering > 0 {
+    return ex(ir::NdNull, wt);
+  }
   ob = object_fresh(e, vars, d, fields, wt);
   if !e.first_pass && qual_refused { ex(ir::NdNull, ir::TyNever) } else { ob }
 }

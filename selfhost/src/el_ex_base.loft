@@ -1432,6 +1432,9 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
       if bl.name == "tvtupleread" && len(bl.operators) == 1 {
         return place_root(e, bl.operators[0]!);
       }
+      if bl.name == "inline_container" && len(bl.operators) > 0 {
+        return place_root(e, bl.operators[-1]!);
+      }
       -1
     },
     NdCallRef { args } => {

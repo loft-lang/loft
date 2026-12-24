@@ -34,7 +34,6 @@ registered	@PLN115	The port records no resolution index: recording a read of a l
 registered	formal/IMPLEMENTATIONS.md	The one home of the collection question is the port's `el_types::is_collection`.	selfhost/src/el_types.loft
 registered	loft#1008	The port refuses a method named as a value: `el_diag::unknown_variable` and `el_ex_name::global_name` give "a name that is not a variable" for a `t_<len><Type>_<name>` or a `Dynamic` definition.
 registered	@C123	The port refuses a `both` receiver's plain-name entry named as a value: `el_ex_name::global_name` gives "a name that is not a variable" for that `Dynamic` definition.
-registered	loft#1829	The port refuses an overloaded free function named as a value: `el_ex_name::global_name` gives "a name that is not a variable" for its `Dynamic` set.
 registered	loft#934	The port refuses a forward stub read as a bare value on the second pass: `el_ex_name::global_name` gives "a name that is not a variable" for the `Unknown` definition.
 registered	loft#2627	A bind after a block that views another base than the ended one is split by the port's closure module.	selfhost/src/el_ex_closure.loft
 registered	loft#1679	The port asks the block-scope question of a called fn-ref in its syntactic diagnostics walk, which walks the callee as a name read.	selfhost/src/el_diag.loft

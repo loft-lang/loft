@@ -1661,7 +1661,7 @@ pub fn views_nullable_element_slot(vars: el_vars::Vars, t: ir::TypeT) -> boolean
       dt = el_vars::tp(vars, d);
       db = el_types::base(dt);
       if el_types::is_collection(db) {
-        return match db { TyVector { inner } => inner is TyOptional, _ => false };
+        return match db { TyVector { inner } => inner is TyOptional || el_convert::struct_enum(el_types::base(inner)), _ => false };
       }
       next += el_types::deps(dt);
     }

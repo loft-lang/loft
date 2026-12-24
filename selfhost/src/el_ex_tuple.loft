@@ -61,8 +61,10 @@ fn leases_whole_type(e: el::El, tp: ir::TypeT) -> boolean {
 fn seeds_a_fn(t: ir::TypeT) -> boolean {
   match t {
     TyFunction { args: _ } => true,
+    TyVector { inner: _ } => true,
+    TyEnum { n: _ } => true,
     TyTuple { elems } => len([for m in elems if seeds_a_fn(el_types::base(m)) { 1 }]) > 0,
-    _ => false
+    _ => keyed_kind(t)
   }
 }
 
@@ -573,14 +575,19 @@ pub fn unbox_cursor(e: el::El, vars: el_vars::Vars, td: integer, elem: ir::Node)
 pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   elems = match el_types::base(x.tp) { TyTuple { elems: ue } => ue, _ => return null };
   root = -1;
+  is_vec_get = false;
   match el_ir::unspan(x.code) {
     NdCall { def_nr: ud, args: ua } => {
       nm = el::def(e, ud).name;
       if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(ua) == 3 {
+        is_vec_get = true;
         root = place_root(e, el_ir::unspan(ua[0]!));
       }
     },
     _ => {}
+  }
+  if !is_vec_get {
+    return null;
   }
   td = el_types::tuple_def_of(e, elems);
   if td >= 0 && el_types::is_open_instance(e, td) {

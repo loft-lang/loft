@@ -211,7 +211,10 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     el::refuse(e, "an index that is a range, a key list or a limit");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  x = el_ex_assign::expression(e, vars, c!);
+  slice_elem = if vars.expect_node == n && match el_types::base(vars.expect) { TyVector { inner: sve } => match el_types::base(sve) { TyInteger { spec: svesp } => el_types::narrow_width(svesp) > 0, TySingle => true, _ => false }, _ => false } {
+    match el_types::base(vars.expect) { TyVector { inner: sve2 } => el_types::without_deps(sve2), _ => ir::TyUnknown { n: 0 } }
+  } else { ir::TyUnknown { n: 0 } };
+  x = if !(slice_elem is TyUnknown) && e.p.nodes[c!] is SVecLit && match e.p.nodes[c!] { SVecLit { items: sits } => len(sits) > 0, _ => false } { el_ex_literal::vector_value(e, vars, c!, hinted: false, elem: slice_elem).x } else { el_ex_assign::expression(e, vars, c!) };
   // `@FR-B-Ref-Uniform`: a `&text` (a text local renamed onto the result's buffer) is sliced as
   // the text it links.
   if x.tp is TyRefVar && match x.tp { TyRefVar { inner: ri } => el_types::base(ri) is TyText, _ => false } {
@@ -1081,8 +1084,10 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // A literal indexed where it stands has no context for its element type: its element temp
-  // keeps the bare reference (`unique_elm_var`'s `was`), as a literal a `for` walks does.
-  x = if e.p.nodes[c!] is SVecLit && match e.p.nodes[c!] { SVecLit { items } => len(items) > 0, _ => false } { el_ex_literal::vector_value(e, vars, c!, hinted: false).x } else { el_ex_assign::expression(e, vars, c!) };
+  // keeps the bare reference (`unique_elm_var`'s `was`), as a literal a `for` walks does —
+  // except at a narrow scalar expectation (`e: u8 = [7, 8, 9][2]`), where the element takes it.
+  idx_elem = if !ranged && len(keys) == 1 && vars.expect_node == vars.site && match el_types::base(vars.expect) { TyInteger { spec: iesp } => el_types::narrow_width(iesp) > 0, TySingle => true, _ => false } { el_types::without_deps(el_types::base(vars.expect)) } else { ir::TyUnknown { n: 0 } };
+  x = if e.p.nodes[c!] is SVecLit && match e.p.nodes[c!] { SVecLit { items } => len(items) > 0, _ => false } { el_ex_literal::vector_value(e, vars, c!, hinted: false, elem: idx_elem).x } else { el_ex_assign::expression(e, vars, c!) };
   // `@FR-B-Ref-Uniform`: a `&vector` is indexed as the vector it links (`peel_link`).
   lx = ex(x.code, linked_vector(x.tp));
   // loft#2477: through a local — `x` may name a lifted call's field.
@@ -1651,13 +1656,14 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
   fname = if trie { "n_trie_prefix" } else { "n_spatial_range" };
   f = el::def_nr(e, fname);
   args: vector<ir::Node> = [x.code, ir::NdInt { n: if e.first_pass { 65535 } else { el_schema::keyed_type(e, ct) } }];
+  key_d = el_types::key_bearing_def(e, el_d);
   for side in [lo, hi] {
     if !trie && side#index == 1 {
       args += [ir::NdInt { n: if len(hi) > 0 { 1 } else { 0 } }];
     }
     for k in side {
-      a = attr_nr(el::def(e, el_d), names[k#index] ?? "");
-      kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, el_d).attributes[a]!.typedef[0] };
+      a = attr_nr(el::def(e, key_d), names[k#index] ?? "");
+      kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, key_d).attributes[a]!.typedef[0] };
       sv_en0 = vars.expect_node;
       sv_et0 = ex(ir::NdNull, vars.expect);
       vars.expect_node = k;

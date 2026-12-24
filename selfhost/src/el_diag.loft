@@ -264,7 +264,7 @@ fn find_const_bind(consts: vector<ConstBind>, nm: text) -> integer {
 // a variable, never a parameter of a function that has none (loft#1252).  A closure's body is
 // walked with its function's const bindings, so a capture is written no more than the binding
 // it shares may be (LOFT_LITERALS.md § Closures).
-fn emit_const_modify_err(e: el::El, at: integer, cb: ConstBind) {
+fn emit_const_modify_err(e: el::El, at: integer, cb: ConstBind, in_closure: boolean = false) {
   pos = el::pos_at(e, at);
   for dg in e.diags.entries {
     if dg.level == diagnostics::DG_ERROR && dg.file == pos.file && dg.line == pos.line {
@@ -272,6 +272,10 @@ fn emit_const_modify_err(e: el::El, at: integer, cb: ConstBind) {
         return;
       }
     }
+  }
+  if in_closure {
+    el::diag_error(e, at, "Cannot modify '{cb.name}' from a closure: the value it captures is read-only where '{cb.name}' is bound — change a local copy instead, or drop the `const` that makes it read-only");
+    return;
   }
   if cb.kind == "param" {
     el::diag_error(e, at, "Cannot modify const parameter '{cb.name}'; remove 'const' or use a local copy");
@@ -1084,7 +1088,7 @@ fn walk_fn_syn_diags(
       }
       existing_ci = find_const_bind(st.consts, lname);
       if existing_ci >= 0 {
-        emit_const_modify_err(cx, at, st.consts[existing_ci]!);
+        emit_const_modify_err(cx, at, st.consts[existing_ci]!, in_closure: st.lambda_live_floor > 0 && !is_live_in_current_fn(st, st.consts[existing_ci]!.name));
       }
       if rhs != null && !st.live_vars.contains(lname) && !st.ended_vars.contains(lname) {
         self_at = expr_reads_var_at(cx.p, rhs!, lname, st.known_globals);
@@ -1202,7 +1206,7 @@ fn walk_fn_syn_diags(
           cb = st.consts[ci]!;
           // A plain rebind of a parameter is refused where it is parsed (`@FR-F-ParamNoAssign`).
           if !(is_plain_rebind && cb.kind == "param") {
-            emit_const_modify_err(cx, at, cb);
+            emit_const_modify_err(cx, at, cb, in_closure: st.lambda_live_floor > 0 && !is_live_in_current_fn(st, cb.name));
           }
         }
       }
@@ -1418,7 +1422,7 @@ fn walk_fn_syn_diags(
           SName { name: rnm } => {
             ci = find_const_bind(st.consts, rnm);
             if ci >= 0 {
-              emit_const_modify_err(cx, at, st.consts[ci]!);
+              emit_const_modify_err(cx, at, st.consts[ci]!, in_closure: st.lambda_live_floor > 0 && !is_live_in_current_fn(st, st.consts[ci]!.name));
             }
           }
           _ => {}
@@ -2358,7 +2362,7 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
       continue;
     }
     vtp = v.type_def[0] ?? ir::TyUnknown { n: 0 };
-    if el_vars::is_unknown(vtp) {
+    if vtp is TyUnknown {
       continue;
     }
     if v.argument && (el_ir::reads_var(body_node, nr) || fn_body_writes_var(e, body_node, nr)) {

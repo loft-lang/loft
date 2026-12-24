@@ -4643,7 +4643,7 @@ fn loft_in_loft_fails_tsv_only_shrinks() {
 /// baseline passes.
 #[test]
 fn loft_in_loft_attic_fails_tsv_only_shrinks() {
-    const MAX_LIL_ATTIC_FAILS: usize = 53;
+    const MAX_LIL_ATTIC_FAILS: usize = 24;
     check_lil_fails_tsv(
         "selfhost/bench/loft_in_loft.attic.fails.tsv",
         MAX_LIL_ATTIC_FAILS,

@@ -297,7 +297,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           return code;
         }
         code = ir::NdBlock { block: [bl] };
-      } else if tail_buf < 0 && el_ex_return::vector_buffer(e, vars) >= 0 && row >= 0 && (((match tail { NdBlock { block: mtb0 } => if (mtb0[0].name == "scalar_match" || mtb0[0].name == "match") && len(mtb0[0].operators) > 0 { el_ir::unspan(mtb0[0].operators[-1]!) } else { tail }, _ => tail }) is NdIf && deliverable_arms(e, vars, match tail { NdBlock { block: mtb1 } => if (mtb1[0].name == "scalar_match" || mtb1[0].name == "match") && len(mtb1[0].operators) > 0 { el_ir::unspan(mtb1[0].operators[-1]!) } else { tail }, _ => tail })) || (calls(e, tail, "OpGetField") && place_root(e, tail) >= 0 && vars.vars[place_root(e, tail)]!.argument && !hidden_param(e, vars, place_root(e, tail))) || (match tail { NdReturn { inner: rtri } => all_arms_var(rtri, rb) || el_ex_copy::delivered_into(rtri, rb), NdInsert { items: rti_e } => len(rti_e) > 0 && match el_ir::unspan(rti_e[-1]!) { NdReturn { inner: rtri2 } => all_arms_var(rtri2, rb) || el_ex_copy::delivered_into(rtri2, rb), _ => false }, _ => false }) || call_field_tail(e, tail)) {
+      } else if tail_buf < 0 && el_ex_return::vector_buffer(e, vars) >= 0 && row >= 0 && (((match tail { NdBlock { block: mtb0 } => if (mtb0[0].name == "scalar_match" || mtb0[0].name == "match" || mtb0[0].name == "tuple_match" || (mtb0[0].name == "vector_match" && !el_types::deps(mtb0[0].result[0] ?? ir::TyVoid).contains(rb))) && len(mtb0[0].operators) > 0 { el_ir::unspan(mtb0[0].operators[-1]!) } else { tail }, _ => tail }) is NdIf && deliverable_arms(e, vars, match tail { NdBlock { block: mtb1 } => if (mtb1[0].name == "scalar_match" || mtb1[0].name == "match" || mtb1[0].name == "tuple_match" || (mtb1[0].name == "vector_match" && !el_types::deps(mtb1[0].result[0] ?? ir::TyVoid).contains(rb))) && len(mtb1[0].operators) > 0 { el_ir::unspan(mtb1[0].operators[-1]!) } else { tail }, _ => tail })) || (calls(e, tail, "OpGetField") && place_root(e, tail) >= 0 && vars.vars[place_root(e, tail)]!.argument && !hidden_param(e, vars, place_root(e, tail))) || (match tail { NdReturn { inner: rtri } => all_arms_var(rtri, rb) || el_ex_copy::delivered_into(rtri, rb), NdInsert { items: rti_e } => len(rti_e) > 0 && match el_ir::unspan(rti_e[-1]!) { NdReturn { inner: rtri2 } => all_arms_var(rtri2, rb) || el_ex_copy::delivered_into(rtri2, rb), _ => false }, _ => false }) || call_field_tail(e, tail)) {
         // (A tail delivered into the buffer — its arms, or a parameter's field copied in — makes
         // every early exit deliver into it too, loft#2443.)
         mvb = el_ex_return::vector_buffer(e, vars);
@@ -525,7 +525,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     rmwrap: ir::Block? = null;
     match rtail {
       NdBlock { block: rmtb } => {
-        if (rmtb[0].name == "scalar_match" || rmtb[0].name == "match") && len(rmtb[0].operators) > 0 && el_ir::unspan(rmtb[0].operators[-1]!) is NdIf {
+        if (rmtb[0].name == "scalar_match" || rmtb[0].name == "match" || rmtb[0].name == "tuple_match" || (rmtb[0].name == "vector_match" && !el_types::deps(rmtb[0].result[0] ?? ir::TyVoid).contains(rb))) && len(rmtb[0].operators) > 0 && el_ir::unspan(rmtb[0].operators[-1]!) is NdIf {
           rmwrap = rmtb[0];
           rtail = el_ir::unspan(rmtb[0].operators[-1]!);
         }
@@ -2073,7 +2073,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   // of the buffer's own shape — a vector local, a call's `__ref_N` — before any `Bind` is renamed
   // onto the buffer (`Rename`, not carried: refused by name); every other leaf (a record a
   // projection reads through, `b` of `b.items`) is `Bind`, copied in at its arm.
-  ptail = match tail { NdBlock { block: pmb } => if (pmb[0].name == "scalar_match" || pmb[0].name == "match") && len(pmb[0].operators) > 0 { el_ir::unspan(pmb[0].operators[-1]!) } else { tail }, _ => tail };
+  ptail = match tail { NdBlock { block: pmb } => if (pmb[0].name == "scalar_match" || pmb[0].name == "match" || pmb[0].name == "tuple_match") && len(pmb[0].operators) > 0 { el_ir::unspan(pmb[0].operators[-1]!) } else { tail }, _ => tail };
   if e.first_pass && !param && ptail is NdIf && built_arm(e, vars, ptail) {
     bound = false;
     // (`arm_join_type`: the first arm's own markers stand; a later arm's store it MINTS — the
@@ -2156,7 +2156,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   if !e.first_pass && !param {
     match tail {
       NdBlock { block: mtb } => {
-        if (mtb[0].name == "scalar_match" || mtb[0].name == "match") && len(mtb[0].operators) > 0 && el_ir::unspan(mtb[0].operators[-1]!) is NdIf {
+        if (mtb[0].name == "scalar_match" || mtb[0].name == "match" || mtb[0].name == "tuple_match" || (mtb[0].name == "vector_match" && !el_types::deps(mtb[0].result[0] ?? ir::TyVoid).contains(rb))) && len(mtb[0].operators) > 0 && el_ir::unspan(mtb[0].operators[-1]!) is NdIf {
           mwrap = mtb[0];
           tail = el_ir::unspan(mtb[0].operators[-1]!);
         }
@@ -4217,7 +4217,7 @@ pub fn capture_tail_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   }
   tail = el_ir::unspan(bl.operators[-1]!);
   rooted = closure_rooted(e, tail) || match tail {
-    NdVar { n: lv } => !vars.vars[lv].argument && (el_expressions::ls_views_local(e, vars, [lv]) || (e.closure_var >= 0 && el_types::deps(el_vars::tp(vars, lv)).contains(e.closure_var))),
+    NdVar { n: lv } => !vars.vars[lv].argument && (el_expressions::ls_views_local(e, vars, [lv]) || el_ex_copy::views_an_argument(vars, lv) || (e.closure_var >= 0 && el_types::deps(el_vars::tp(vars, lv)).contains(e.closure_var))),
     _ => false
   };
   td = heap_def(el_vars::tp(vars, rb));

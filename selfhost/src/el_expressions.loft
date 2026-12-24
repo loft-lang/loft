@@ -927,15 +927,15 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // record belongs to the frame that built the closure, so it is copied into the late buffer
   // behind its null test, the result borrowing the buffer.
   lam_copied = false;
-  if lambda && !e.first_pass && rb >= 0 && e.closure_var >= 0 && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result))) {
+  if lambda && !e.first_pass && rb >= 0 && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result))) {
     cc = el_ex_deliver::capture_tail_copy(e, vars, code, rb);
-    if cc == null {
+    if cc == null && e.closure_var >= 0 {
       cc = el_ex_deliver::capture_if_copy(e, vars, code, rb);
     }
     if cc != null {
       code = cc!;
       lam_copied = true;
-    } else if el_ex_deliver::ncc_over_capture(e, code) {
+    } else if e.closure_var >= 0 && el_ex_deliver::ncc_over_capture(e, code) {
       nc = el_ex_deliver::ncc_capture_copy(e, vars, code, rb);
       if nc != null {
         code = nc!;
@@ -1433,7 +1433,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // the last statement of a block recursively.)
       mtail_at = user_block_tail(body_tail(code));
       mtail_refs = match mtail_at {
-        NdBlock { block: mtb } => if (mtb[0].name == "scalar_match" || mtb[0].name == "match") && len(mtb[0].operators) > 0 { el_ir::unspan(mtb[0].operators[-1]!) } else { mtail_at },
+        NdBlock { block: mtb } => if (mtb[0].name == "scalar_match" || mtb[0].name == "match" || mtb[0].name == "tuple_match") && len(mtb[0].operators) > 0 { el_ir::unspan(mtb[0].operators[-1]!) } else { mtail_at },
         _ => mtail_at
       };
       if built == null && mtail_refs is NdIf && match_arms_diverge(mtail_refs) {
