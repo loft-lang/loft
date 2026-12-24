@@ -2,12 +2,13 @@
 # parse alone, `tiny`/`medium` bench/frontend's corpus on top of it (a warm run's cost).
 # Pinned by `LOFT_FRONTEND_REPIN=1 cargo test [--release] --test frontend_counts -- --ignored`;
 # read by tests/frontend_counts.rs, which fails when a pinned count GROWS.
-# The release rows: over the joined main's 278471 / 23723 / 889597, the stdlib gained `map` and
-# `filter` over a cursor in 05_coroutine.loft (@C212) and a changed declaration in 01_code.loft:
-# stdlib +5510, tiny +2175; medium +77226 with the joined branches' front-end passes on top.
-linux-debug	medium	889597
-linux-debug	stdlib	278471
-linux-debug	tiny	23723
+# Over the joined main's 278471 / 23723 / 889597, the stdlib gained `map` and `filter` over a
+# cursor in 05_coroutine.loft (@C212) and a changed declaration in 01_code.loft: stdlib +5510,
+# tiny about +2150; medium about +77200 with the joined branches' front-end passes on top.  The
+# debug rows are CI run 51500221423's counts (linux).
+linux-debug	medium	966769
+linux-debug	stdlib	283981
+linux-debug	tiny	25844
 linux-release	medium	966823
 linux-release	stdlib	283981
 linux-release	tiny	25898

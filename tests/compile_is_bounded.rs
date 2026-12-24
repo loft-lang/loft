@@ -54,8 +54,10 @@ fn run_capped(name: &str, source: &str) -> (bool, String, String) {
 }
 
 /// A holder whose field is rebound through a call answering that field, many times.
-// approved exemption: `ulimit -v` (an address-space cap on the child) has no Windows equivalent; Windows substitute: none
-#[cfg_attr(windows, ignore = "no `ulimit -v` on Windows; the cap is the guard")]
+///
+/// On Windows Git Bash accepts `ulimit -v` without enforcing it: the test still asks that the
+/// compile finishes, under `LOFT_TIMEOUT`, with the answer, so a regressed build fails there too,
+/// only without the cap's protection of the machine.
 #[test]
 fn a_holder_copied_into_itself_compiles_in_bounded_memory() {
     let body: String = (0..SELF_COPIES)
