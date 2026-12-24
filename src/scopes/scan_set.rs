@@ -405,39 +405,12 @@ impl Scopes<'_> {
             function.file,
             function.name
         );
-        // Did THIS bind start a new binding of a name whose earlier one has ended
-        // (`(B-Scope)`)?  Read by the written-out join below (loft#2687).
-        let mut split_here = false;
-        if let Some(s) = self.var_scope.get(&ov)
-            && self.scope != *s
-            && !self.stack.contains(s)
-        {
-            if crate::env_once!(std::env::var("LOFT_LOG").as_deref() == Ok("scope_debug")) {
-                eprintln!(
-                    "[scope_debug] copy trigger: var={ov} name='{}' \
-                     registered_scope={s} current_scope={} stack={:?} value={value:?}",
-                    function.name(ov),
-                    self.scope,
-                    self.stack,
-                );
-            }
-            if let Some(&existing_copy) = self.var_mapping.get(&ov) {
-                // Replace the mapping only if the existing copy's scope has exited.
-                if let Some(&copy_scope) = self.var_scope.get(&existing_copy)
-                    && copy_scope != self.scope
-                    && !self.stack.contains(&copy_scope)
-                {
-                    let nv = self.split_variable(function, ov, &[value]);
-                    self.var_mapping.insert(ov, nv);
-                    split_here = true;
-                }
-            } else {
-                let nv = self.split_variable(function, ov, &[value]);
-                self.var_mapping.insert(ov, nv);
-                split_here = true;
-            }
-        }
+        self.split_ended_name(ov, value, function);
         let v = *self.var_mapping.get(&ov).unwrap_or(&ov);
+        // Did THIS bind start a new binding of a name whose earlier one has ended
+        // (`(B-Scope)`)?  Its split is registered by this bind.  Read by the written-out join
+        // below (loft#2687).
+        let split_here = v != ov && !self.var_scope.contains_key(&v);
         // `v`'s own FIRST bind, though a dependent's bind registered it already (`dep_reserved`).
         let reserved_first = self.dep_reserved.remove(&v);
         if v != ov {

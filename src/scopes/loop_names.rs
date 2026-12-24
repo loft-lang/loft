@@ -11,41 +11,113 @@
 //! one `g` answered for the closure records of both loops, and a captured closure was released
 //! by each.  Split here, ahead of every pass that reads the closures, each loop's `g` answers for
 //! its own.
+//!
+//! A local whose type runs a drop hook is split the same way per BLOCK (`@FR-H-Drop`'s scope-end
+//! clause): `if a { d = … } if b { d = … }` was one `d`, declared around both and bound over by the
+//! second, and the first value's hook never ran.
 
 use crate::data::{Data, Deps, Type, Value};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::variables::Function;
 
-/// One mention of a local: the loops around it, outermost first, whether it binds the local, and
-/// the closure record it binds it to.
+/// One mention of a local: the scopes around it that a bind can be local to, outermost first —
+/// the loops for a fn local, every block for one whose type runs a hook — whether it binds the
+/// local, and what it binds it to: the closure record, or the buffer a vector's elements are in.
 struct Mention {
-    loops: Vec<u32>,
+    within: Vec<u32>,
     binds: bool,
+    /// A `null` that may yet turn out to lead a construction in place ([`Found::walk`]).
+    null: bool,
     record: Option<u16>,
+    backing: Option<u16>,
+    /// The variables the value bound names.
+    reads: Vec<u16>,
+    /// A closure built here takes the local's store (`OpSetDbRef` into its record).
+    captured: bool,
 }
 
-/// Give each fn local a variable per loop that binds its name anew.
-pub(super) fn one_local_per_loop(data: &mut Data, fresh: &[u32]) {
-    if !crate::keys::loop_fn_names() {
-        return;
-    }
+/// Give each fn local a variable per loop that binds its name anew, and each local whose type runs
+/// a hook one per block.
+pub(super) fn one_local_per_scope(data: &mut Data, fresh: &[u32]) {
+    let (per_loop, per_block) = (
+        crate::keys::loop_fn_names(),
+        crate::keys::block_hook_names(),
+    );
     for &d in fresh {
-        let def = &mut data.definitions[d as usize];
-        split_names(&mut def.code, &mut def.variables);
+        let vars = &data.def(d).variables;
+        let split: Vec<Option<Split>> = (0..vars.count())
+            .map(|v| {
+                let tp = vars.tp(v);
+                if vars.is_argument(v) {
+                    None
+                } else if matches!(tp.base(), Type::Function(..)) {
+                    per_loop.then_some(Split::PerLoop)
+                } else {
+                    (per_block
+                        && !vars.is_compiler_generated(v)
+                        && data.type_owns_droppable_anywhere(tp))
+                    .then_some(Split::PerBlock)
+                }
+            })
+            .collect();
+        if split.iter().all(Option::is_none) {
+            continue;
+        }
+        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut vars = data.definitions[d as usize].variables.clone();
+        if split_names(&mut code, &mut vars, split, data) {
+            data.definitions[d as usize].variables = vars;
+        }
+        data.definitions[d as usize].code = code;
     }
 }
 
-fn split_names(code: &mut Value, vars: &mut Function) {
-    let mut found = Found::default();
-    found.walk(code, vars, &mut Vec::new());
-    let mut locals: Vec<u16> = found.mentions.keys().copied().collect();
+/// The scopes a local's binds are apart in.
+#[derive(Clone, Copy, PartialEq)]
+enum Split {
+    PerLoop,
+    PerBlock,
+}
+
+/// Whether a name was split.
+fn split_names(
+    code: &mut Value,
+    vars: &mut Function,
+    split: Vec<Option<Split>>,
+    data: &Data,
+) -> bool {
+    let mut found = Found {
+        vars,
+        data,
+        database: data.def_nr("OpDatabase"),
+        capture: data.def_nr("OpSetDbRef"),
+        scopes: 0,
+        split,
+        mentions: HashMap::default(),
+    };
+    // The body's own block is the function's scope, which every mention is in.
+    if let Value::Block(body) = code.unspan() {
+        for op in &body.operators {
+            found.walk(op, &mut Vec::new());
+        }
+    } else {
+        found.walk(code, &mut Vec::new());
+    }
+    let found = found.mentions;
+    let mut split: Vec<(u16, Vec<u16>)> = Vec::new();
+    let mut locals: Vec<u16> = found.keys().copied().collect();
     locals.sort_unstable();
     for g in locals {
-        let mentions = &found.mentions[&g];
+        let mentions = &found[&g];
         let Some(scopes) = scopes_of(mentions) else {
             continue;
         };
         let mut names = vec![g; mentions.len()];
+        let shared = vars.tp(g).clone();
+        let mut locals = vec![g];
+        let per_block = !matches!(shared.base(), Type::Function(..));
+        let captured = per_block && vars.is_captured(g);
+        let by_name = mentions.iter().any(|m| m.captured);
         for (nr, scope) in scopes.iter().enumerate() {
             let local = if nr == 0 { g } else { vars.copy_variable(g) };
             // The local views the record its own last bind built, not the other loops'.
@@ -54,17 +126,95 @@ fn split_names(code: &mut Value, vars: &mut Function) {
                 let tp = vars.tp(g).with_deps(&Deps::frame1(record));
                 vars.set_type(local, tp);
             }
+            // Nor what the other blocks' binds read: the shared type names the last bind's.
+            if per_block {
+                let binds = || scope.iter().map(|&m| &mentions[m]).filter(|m| m.binds);
+                let mut deps = shared.depend();
+                deps.retain(|d| binds().any(|m| m.reads.contains(d)));
+                if let Some(b) = binds().filter_map(|m| m.backing).next_back()
+                    && !deps.contains(&b)
+                {
+                    deps.push(b);
+                }
+                vars.set_type(local, shared.with_deps(&Deps::frame(deps)));
+            }
+            if captured {
+                // The closure's release answers for the store it took, and for no other block's.
+                if !by_name || scope.iter().any(|&m| mentions[m].captured) {
+                    vars.set_captured(local);
+                } else {
+                    vars.clear_captured(local);
+                }
+            }
+            if nr > 0 {
+                locals.push(local);
+            }
             for &m in scope {
                 names[m] = local;
             }
         }
         rename(code, g, &mut names.into_iter());
+        split.push((g, locals));
+    }
+    // Once every name is split: a view may be one of them.
+    for (g, locals) in &split {
+        name_views(code, vars, *g, locals);
+    }
+    !split.is_empty()
+}
+
+/// A variable whose type names `g` — an element handle, a view — views the one of `locals` that
+/// every statement naming it stands with.
+fn name_views(code: &Value, vars: &mut Function, g: u16, locals: &[u16]) {
+    for x in 0..vars.count() {
+        if locals.contains(&x) || !vars.tp(x).depend().contains(&g) {
+            continue;
+        }
+        let Some(&host) =
+            innermost_with(code, x).and_then(|within| locals.iter().find(|&&l| names(within, l)))
+        else {
+            continue;
+        };
+        let deps = vars.tp(x).depend();
+        let deps = deps.iter().map(|d| if *d == g { host } else { *d });
+        let tp = vars.tp(x).with_deps(&Deps::frame(deps.collect()));
+        vars.set_type(x, tp);
     }
 }
 
+/// The innermost block or loop that holds every mention of `x`.
+fn innermost_with(n: &Value, x: u16) -> Option<&Value> {
+    if !names(n, x) {
+        return None;
+    }
+    if mentioned(n.unspan()) == Some(x) {
+        return Some(n);
+    }
+    let mut holding: Vec<&Value> = Vec::new();
+    n.unspan().for_each_child(&mut |c| {
+        if names(c, x) {
+            holding.push(c);
+        }
+    });
+    let is_scope = matches!(n.unspan(), Value::Block(_) | Value::Loop(_));
+    match holding[..] {
+        // One child holds them all: the scope is in there, unless no block is.
+        [one] => innermost_with(one, x)
+            .filter(|b| !is_scope || matches!(b.unspan(), Value::Block(_) | Value::Loop(_)))
+            .or(Some(n)),
+        _ => Some(n),
+    }
+}
+
+fn names(n: &Value, x: u16) -> bool {
+    let mut hit = false;
+    n.walk(&mut |c| hit |= mentioned(c.unspan()) == Some(x));
+    hit
+}
+
 /// The mentions of one name, one list per binding (`@FR-B-Scope`): a bind in a loop holds the
-/// mentions inside that loop, and what follows starts with a bind of its own.  `None` where the
-/// name is one local.
+/// mentions inside that loop (or block), and what follows starts with a bind of its own.  `None`
+/// where the name is one local.
 fn scopes_of(mentions: &[Mention]) -> Option<Vec<Vec<usize>>> {
     let mut left: Vec<usize> = (0..mentions.len()).collect();
     let mut out = Vec::new();
@@ -72,29 +222,32 @@ fn scopes_of(mentions: &[Mention]) -> Option<Vec<Vec<usize>>> {
         if !mentions[first].binds {
             return None;
         }
-        let scope = &mentions[first].loops;
+        let scope = &mentions[first].within;
         let (mine, other): (Vec<usize>, Vec<usize>) = left
             .iter()
-            .partition(|&&m| mentions[m].loops.starts_with(scope));
+            .partition(|&&m| mentions[m].within.starts_with(scope));
         out.push(mine);
         left = other;
     }
     (out.len() > 1).then_some(out)
 }
 
-#[derive(Default)]
-struct Found {
-    loops: u32,
+struct Found<'a> {
+    vars: &'a Function,
+    data: &'a Data,
+    database: u32,
+    capture: u32,
+    scopes: u32,
+    /// How each local's name is split, where it is.
+    split: Vec<Option<Split>>,
     mentions: HashMap<u16, Vec<Mention>>,
 }
 
-impl Found {
-    fn walk(&mut self, n: &Value, vars: &Function, loops: &mut Vec<u32>) {
+impl Found<'_> {
+    fn walk(&mut self, n: &Value, within: &mut Vec<(u32, bool)>) {
         let n = n.unspan();
         if let Some(v) = mentioned(n)
-            && v < vars.count()
-            && !vars.is_argument(v)
-            && matches!(vars.tp(v).base(), Type::Function(..))
+            && let Some(Some(split)) = self.split.get(v as usize).copied()
         {
             let bound = match n {
                 Value::Set(_, rhs) if !matches!(rhs.unspan(), Value::Null) => Some(rhs),
@@ -105,20 +258,54 @@ impl Found {
                 .map(|(_, w)| w)
                 .filter(|w| *w != u16::MAX);
             self.mentions.entry(v).or_default().push(Mention {
-                loops: loops.clone(),
+                within: within
+                    .iter()
+                    .filter(|(_, is_loop)| *is_loop || split == Split::PerBlock)
+                    .map(|(nr, _)| *nr)
+                    .collect(),
                 binds: bound.is_some(),
+                null: bound.is_none() && matches!(n, Value::Set(..)),
                 record,
+                backing: bound
+                    .filter(|_| matches!(self.vars.tp(v).base(), Type::Vector(_, _)))
+                    .and_then(|rhs| super::backings::bind_backing_of(rhs, self.vars, self.data)),
+                reads: bound
+                    .filter(|_| split == Split::PerBlock)
+                    .map_or_else(Vec::new, |rhs| named_in(rhs)),
+                captured: false,
             });
         }
-        if matches!(n, Value::Loop(_)) {
-            self.loops += 1;
-            loops.push(self.loops);
-            n.for_each_child(&mut |c| self.walk(c, vars, loops));
-            loops.pop();
+        // `d = S { … }` is lowered to a `null` and the record's construction in place: that
+        // `null` is the bind, where an author's `d = null` is none.
+        if let Value::Call(op, args) = n
+            && *op == self.database
+            && let Some(Value::Var(v)) = args.first().map(Value::unspan)
+            && let Some(last) = self.mentions.get_mut(v).and_then(|m| m.last_mut())
+        {
+            last.binds |= last.null;
+        }
+        if matches!(n, Value::Loop(_) | Value::Block(_)) {
+            self.scopes += 1;
+            within.push((self.scopes, matches!(n, Value::Loop(_))));
+            n.for_each_child(&mut |c| self.walk(c, within));
+            within.pop();
         } else {
-            n.for_each_child(&mut |c| self.walk(c, vars, loops));
+            n.for_each_child(&mut |c| self.walk(c, within));
+        }
+        if let Value::Call(op, args) = n
+            && *op == self.capture
+            && let Some(Value::Var(v)) = args.get(2).map(Value::unspan)
+            && let Some(last) = self.mentions.get_mut(v).and_then(|m| m.last_mut())
+        {
+            last.captured = true;
         }
     }
+}
+
+fn named_in(n: &Value) -> Vec<u16> {
+    let mut out = Vec::new();
+    n.walk(&mut |c| out.extend(mentioned(c)));
+    out
 }
 
 /// The local the node itself names, its children apart.

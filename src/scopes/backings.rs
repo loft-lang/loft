@@ -261,7 +261,9 @@ fn is_backing_name(function: &Function, b: u16) -> bool {
 }
 
 /// The backing a vector bind fills: `OpGetField(<backing>, …)`, the shape the parser lowers a
-/// vector copy into.  `None` for any other bind.
+/// vector copy into, or the call buffer (`__ref_N`) a call is handed.  A name bound in two
+/// scopes has one type, whose dep names the LAST bind's backing (loft#2977).  `None` for any
+/// other bind.
 pub(super) fn bind_backing_of(value: &Value, function: &Function, data: &Data) -> Option<u16> {
     if let Value::Call(d, args) = value.unspan()
         && data.def(*d).name() == "OpGetField"
@@ -269,6 +271,9 @@ pub(super) fn bind_backing_of(value: &Value, function: &Function, data: &Data) -
         && is_backing_name(function, *b)
     {
         return Some(*b);
+    }
+    if crate::keys::call_bind_backing() {
+        return call_buffer_of(value, function);
     }
     None
 }

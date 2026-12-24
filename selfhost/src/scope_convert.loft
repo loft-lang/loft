@@ -71,6 +71,12 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     }
     // `s = S {…}` on a live record local is a REBUILD (`drops::in_place_rebuild`): the snapshot of
     // the record it displaces before, its release after.
+    match scope_fn::unspan(v) {
+      NdSet { var: ov, inner: value } => if env_variable("LOFT_NO_SPLIT_BEFORE_REBIND") == null {
+        scope_branches::split_ended_name(s, f, ov, value);
+      },
+      _ => {}
+    }
     rebuilt = scope_drops::in_place_rebuild(s, b, v, f);
     rebind_release = scope_drops::vector_rebind_release(s, b, v, f);
     keep_detach: vector<ir::Node> = [];
@@ -436,7 +442,7 @@ fn collect_loop_body_sets(s: scope_scan::Scopes, n: ir::Node, out: vector<intege
   }
 }
 
-fn collect_sets_in(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
+pub fn collect_sets_in(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
   match scope_fn::unspan(n) {
     NdSet { var } => {
       r = scope_scan::mapped(s, var);

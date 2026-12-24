@@ -95,6 +95,7 @@ mod closure_keep;
 mod confinement;
 mod construct_elide;
 mod convert;
+mod delivery;
 mod disturbance;
 mod drops;
 mod fn_param_targets;
@@ -915,9 +916,10 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     crate::variants::fill_value_bodies(data);
     fresh.extend(crate::variants::rewrite_program(data, &fresh));
-    // `@FR-B-Scope` — one fn local per loop that binds its name, before anything reads closures.
+    // `@FR-B-Scope` — one fn local per loop that binds its name, and one droppable per block, before
+    // anything reads closures or places a release.
     crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
-    loop_names::one_local_per_loop(data, &fresh);
+    loop_names::one_local_per_scope(data, &fresh);
     // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.
     held_answer::answer_in_place(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
@@ -1019,6 +1021,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         reassociate_coalesce_chains(&mut orig_code, &mut orig_vars, data);
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
         tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars);
+        delivery::release_displaced(d_nr, &mut orig_code, &orig_vars, data);
         crate::data::checkpoint_def("scopes/scan", data, d_nr);
         // Phase 1: the normal scan → apply → set-scope pass.
         let (written_out, mut late) = run_scan_phase(

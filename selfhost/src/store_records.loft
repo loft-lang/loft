@@ -16,6 +16,7 @@ use store_records_state::*;
 use store_records_pairs;
 use store_records_story;
 use store_records_shapes;
+use store_records_unbuilt;
 use store_records_ends::*;
 use store_records_eval::*;
 
@@ -1016,6 +1017,7 @@ fn run_fn(
   sub_size: vector<integer> = [];
   total_nodes = measure_tree(body, sub_size);
 
+  buffer = store_records_unbuilt::hooked_buffer(b, d_nr);
   st = State {
     vars: [],
     stores: [],
@@ -1033,6 +1035,9 @@ fn run_fn(
     dropped_unless: [],
     dropped_must: [],
     placeholders: [],
+    entry_buffer: store_records_unbuilt::at_entry(buffer),
+    owed: [],
+    held: -1,
     lease_copied: [],
     tagged: [],
     rel: [],
@@ -1064,6 +1069,9 @@ fn run_fn(
     end_lines: [],
     reminted: [],
     distinct_guards: [],
+    buffer: buffer,
+    vector_buffer: store_records_unbuilt::hooked_vector_buffer(b, d_nr),
+    after_hook: false,
     answer: sum_bottom(),
     answer_holds: false,
     imprecise: false,

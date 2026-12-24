@@ -161,6 +161,8 @@ pub(super) struct MoveOps {
     op_new_record: u32,
     op_get_field: u32,
     op_get_vector: u32,
+    /// A link to a local: `&r`, and a `&` argument.
+    op_create_stack: u32,
 }
 
 /// @PLN90 phase B (B1.3) — the last-use MOVE-elision rewrite for the RECORD copy shape
@@ -196,6 +198,7 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
         op_new_record: data.def_nr("OpNewRecord"),
         op_get_field: data.def_nr("OpGetField"),
         op_get_vector: data.def_nr("OpGetVector"),
+        op_create_stack: data.def_nr("OpCreateStack"),
     };
     let co = ConstructOps {
         op_database: data.def_nr("OpDatabase"),
@@ -265,7 +268,11 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
             let ready: HashSet<u16> = dest
                 .keys()
                 .copied()
-                .filter(|s| !ambiguous.contains(s) && !disturbed.contains(s))
+                .filter(|s| {
+                    !ambiguous.contains(s)
+                        && !disturbed.contains(s)
+                        && !record_escapes(&code, *s, &mo)
+                })
                 .collect();
             if !ready.is_empty() {
                 // An enum destination is reset where the source's mint was (`@FR-R-InPlaceLiteral`,
@@ -297,7 +304,7 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
             let escaping: HashSet<u16> = con_sources
                 .iter()
                 .copied()
-                .filter(|&s| source_escapes(&code, s, &co))
+                .filter(|&s| source_escapes(std::slice::from_ref(&code), s, &co))
                 .collect();
             // B1.3b — reorder-free field-appends (`x.field += src`, container already exists).
             let mut moved_into: HashMap<u16, u16> = HashMap::default();
@@ -612,33 +619,59 @@ fn collect_multi_database(node: &Value, mo: &MoveOps) -> HashSet<u16> {
 /// twice, and only the last is a move (`@FR-R-MoveLast`: the source is dead after it).  The
 /// rewrites build the source into the FIRST copy's field, so the second copied a vector nothing
 /// had built — empty, or garbage read through a null view, on both backends.
-fn source_escapes(node: &Value, src: u16, co: &ConstructOps) -> bool {
-    fn walk(node: &Value, src: u16, co: &ConstructOps, copies: &mut u32, bad: &mut bool) {
-        if let Value::Call(d, args) = node.unspan() {
-            for (i, a) in args.iter().enumerate() {
-                if matches!(a.unspan(), Value::Var(v) if *v == src) {
-                    let write_arg0 = i == 0
-                        && (*d == co.op_prealloc
-                            || *d == co.op_new_record
-                            || *d == co.op_finish_record
-                            || *d == co.op_set_int4
-                            || co.op_push.contains(d));
-                    let copy_arg1 = i == 1 && *d == co.op_append;
-                    if copy_arg1 {
-                        *copies += 1;
-                    }
-                    if !(write_arg0 || copy_arg1) {
-                        *bad = true;
-                    }
-                }
-            }
+///
+/// A read need not be a call's argument: a `for` and a comprehension BIND the vector they walk
+/// (`_vector_1 = src`), and so does `w = src`.  Every mention but the two above is one.
+pub(super) fn source_escapes(within: &[Value], src: u16, co: &ConstructOps) -> bool {
+    /// The copies that move `src`, or `None` once it is read.
+    fn copies(node: &Value, src: u16, co: &ConstructOps) -> Option<u32> {
+        let node = node.unspan();
+        if matches!(node, Value::Var(v) if *v == src) {
+            return None;
         }
-        node.for_each_child(&mut |c| walk(c, src, co, copies, bad));
+        let mut found = Some(0);
+        let mut add = |n: Option<u32>| found = found.zip(n).map(|(a, b)| a + b);
+        if let Value::Call(d, args) = node {
+            for (i, a) in args.iter().enumerate() {
+                let is_src = matches!(a.unspan(), Value::Var(v) if *v == src);
+                let write_arg0 = i == 0
+                    && (*d == co.op_prealloc
+                        || *d == co.op_new_record
+                        || *d == co.op_finish_record
+                        || *d == co.op_set_int4
+                        || co.op_push.contains(d));
+                if is_src && write_arg0 {
+                    continue;
+                }
+                let moves = is_src && i == 1 && *d == co.op_append;
+                add(if moves { Some(1) } else { copies(a, src, co) });
+            }
+        } else {
+            node.for_each_child(&mut |c| add(copies(c, src, co)));
+        }
+        found
     }
-    let mut copies = 0;
-    let mut bad = false;
-    walk(node, src, co, &mut copies, &mut bad);
-    bad || copies > 1
+    let each: Option<Vec<u32>> = within.iter().map(|n| copies(n, src, co)).collect();
+    each.is_none_or(|n| n.iter().sum::<u32>() > 1)
+}
+
+/// [`source_escapes`] for the Record shape: is `src` read where [`move_rewrite`] does not follow?
+/// It re-points a call's FIRST argument; a bind (`s = src`, a link, an arm of an `if`) and any
+/// other argument keep naming the local, which nothing builds any more, and a link takes the address
+/// of the local's own slot.
+fn record_escapes(node: &Value, src: u16, mo: &MoveOps) -> bool {
+    let is_src = |n: &Value| matches!(n.unspan(), Value::Var(v) if *v == src);
+    let node = node.unspan();
+    if is_src(node) {
+        return true;
+    }
+    if let Value::Call(d, args) = node {
+        let followed = usize::from(*d != mo.op_create_stack && args.first().is_some_and(is_src));
+        return args[followed..].iter().any(|a| record_escapes(a, src, mo));
+    }
+    let mut found = false;
+    node.for_each_child(&mut |c| found = found || record_escapes(c, src, mo));
+    found
 }
 
 /// First-definition encounter order per var (`Set(v,…)` value-bind or `OpDatabase(v)` alloc). Used

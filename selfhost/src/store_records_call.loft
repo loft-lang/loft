@@ -19,6 +19,7 @@ use scope_capture_adoption;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
+use store_records_unbuilt;
 use store_records_ends::*;
 use store_records_decide;
 use store_records_join::*;
@@ -221,6 +222,7 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
       spared = iset_add(spared, pair_b(gp));
     }
   }
+  store_records_unbuilt::hook_on_unbuilt(r, d, v, spared, st);
   twice_c: integer? = null;
   for sk in stores_of(state_pts(st, v)) {
     cv = lease_get(st.lease_copied, sk);
@@ -243,7 +245,11 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     };
     displaced = cd >= 0 && cd < len(r.b.data.definitions) && ir::def_label(r.b.data.definitions[cd]!).starts_with("__closure_");
   }
+  if r.vector_buffer >= 0 && pts_has(state_pts(st, v), pt_param(r.vector_buffer)) {
+    st.held = -1;
+  }
   for sk in stores_of(state_pts(st, v)) {
+    st.owed = iset_rem(st.owed, sk);
     if len(spared) > 0 {
       st.dropped_unless = unless_union(st.dropped_unless, [UnlessRow { sk: sk, spared: spared }]);
     } else {
@@ -259,33 +265,6 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     if fl >= 0 && (flag_get(st.flags, fl) ?? false) {
       add_finding(r, "copied-lease", UMAX, "`{var_name(r, v)}`'s value was handed on, and {r.b.data.definitions[d]!.name} runs its drop hook again: one value, two drops");
     }
-  }
-}
-
-// `@FR-H-Drop` — the release a scope end runs on a value of type `tp`: a record's cascade, a
-// collection's own cascade over its elements, `NONE` for a type whose end runs no hook
-// (`Data::release_cascade_nr`; the scope pass's `scope_drops::collection_cascade_nr`).
-fn release_cascade_nr(b: ir::Bundle, tp: ir::TypeT) -> integer {
-  def = own::heap_def_nr(tp);
-  if def != null {
-    return opt_names::drop_cascade_nr(b, def!);
-  }
-  match binds::base(tp) {
-    TyVector { inner, dep: _ } => {
-      want = scope_fn::without_deps(inner);
-      for d in b.data.definitions {
-        if d.def_type == 6 {
-          match d.returned[0] ?? ir::TyVoid {
-            TyVector { inner: di, dep: _ } => if scope_fn::without_deps(di) == want {
-              return opt_names::drop_cascade_nr(b, d#index);
-            },
-            _ => {}
-          }
-        }
-      }
-      opt_names::NONE
-    },
-    _ => opt_names::NONE,
   }
 }
 
@@ -319,7 +298,7 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     return;
   }
   cr = opt_lease::copy_reach(r.b, tp);
-  if !(cr.refused || cr.leases) || release_cascade_nr(r.b, tp) == opt_names::NONE {
+  if !(cr.refused || cr.leases) || store_records_unbuilt::release_cascade_nr(r.b, tp) == opt_names::NONE {
     return;
   }
   fl = find_var_by_name(f, "__hoff_{f.variables[v]!.name}");
@@ -583,10 +562,20 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
   }
   nm = r.b.data.definitions[d]!.name;
   handed_off_drop(r, d, args, st);
+  store_records_unbuilt::buffer_written(r, d, args, st);
+  store_records_unbuilt::emptied_at_scope_end(r, d, args, st);
+  store_records_unbuilt::record_emptied(r, d, args, st);
+  store_records_unbuilt::buffer_held(r, d, args, st);
 
   if nm == "OpAppendVector" && len(args) > 1 {
     for sk in stores_of(copy_source_pts(st, args[1]!)) {
       st.dropped = iset_add(st.dropped, sk);
+      st.owed = iset_rem(st.owed, sk);
+    }
+  }
+  if nm == "OpClearVector" && len(args) > 0 {
+    for sk in stores_of(copy_source_pts(st, args[0]!)) {
+      st.owed = iset_rem(st.owed, sk);
     }
   }
   if d == r.ops.copy_record && len(args) > 0 {
@@ -1460,6 +1449,8 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
                 s.dropped_unless = joined.dropped_unless;
                 s.dropped_must = joined.dropped_must;
                 s.placeholders = joined.placeholders;
+                s.entry_buffer = joined.entry_buffer;
+                s.owed = joined.owed;
                 s.lease_copied = joined.lease_copied;
                 s.tagged = joined.tagged;
                 s.rel = joined.rel;
@@ -1887,6 +1878,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
 
   has_sum = d >= 0 && d < len(r.has_summary) && r.has_summary[d]!;
   sum = if has_sum { r.summaries[d]! } else { sum_unknown() };
+  store_records_unbuilt::buffer_handed(r, sum, args, s);
   ret_tp = def.returned[0] ?? ir::TyVoid;
   // A callee handing its fn-typed parameter back answers the closure record its caller built
   // (loft#2512).
@@ -2214,6 +2206,8 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       _ => {}
     }
   }
+  store_records_unbuilt::handed_no_buffer(r, d, args, s);
+  store_records_unbuilt::buffer_refilled(r, d, args, val.pts, s);
   held_by_answer(r, s, call_nid, d, val);
   call_write_backs(r, s, call_nid, d, args, arg_nids);
   StepOut { st: s, val: val }

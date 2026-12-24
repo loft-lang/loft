@@ -36,26 +36,11 @@ use ir_fill_loop;
 #long "inherited"
 pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir::Node, f: ir::Function) -> ir::Node {
   value = value_in;
-  // Did THIS bind start a new binding of a name whose earlier one has ended (`@FR-B-Scope`)?
-  // Read by the written-out join below (loft#2687).
-  split_here = false;
-  sc = scope_scan::get(s.var_scope, ov);
-  if sc >= 0 && s.scope != sc && !scope_fn::has(s.stack, sc) {
-    existing = scope_scan::get(s.var_mapping, ov);
-    if existing >= 0 {
-      cs = scope_scan::get(s.var_scope, existing);
-      if cs >= 0 && cs != s.scope && !scope_fn::has(s.stack, cs) {
-        nv = scope_branches::split_variable(s, f, ov, [value]);
-        scope_scan::put(s.var_mapping, ov, nv);
-        split_here = true;
-      }
-    } else {
-      nv = scope_branches::split_variable(s, f, ov, [value]);
-      scope_scan::put(s.var_mapping, ov, nv);
-      split_here = true;
-    }
-  }
+  scope_branches::split_ended_name(s, f, ov, value);
   v = scope_scan::mapped(s, ov);
+  // Did THIS bind start a new binding of a name whose earlier one has ended (`@FR-B-Scope`)?  Its
+  // split is registered by this bind.  Read by the written-out join below (loft#2687).
+  split_here = v != ov && !scope_scan::in_scope(s, v);
   // `v`'s own FIRST bind, though a dependent's bind registered it already (`dep_reserved`).
   reserved_first = scope_fn::has(s.dep_reserved, v);
   if reserved_first {

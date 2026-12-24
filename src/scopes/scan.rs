@@ -7,6 +7,7 @@
 
 use super::Scopes;
 use super::backings::member_backing;
+use super::convert::collect_sets_in;
 use super::disturbance::{disturbance_site, disturbance_via, report_materialised_view};
 use super::free_vars::Delivered;
 use super::handoff::{collect_drop_transferred, drop_bearing_source};
@@ -516,6 +517,17 @@ impl Scopes<'_> {
                 // the body touches is unreliable afterwards.  Keep only the
                 // entries the body left unchanged.
                 let owned_before = self.owned_refs.clone();
+                // The backing a vector's latest bind filled is unknown in a body that binds it
+                // (a later pass arrives with that bind's own) and after it (it may run no
+                // pass): `collection_backings_at_end` then asks every one.
+                if crate::keys::call_bind_backing() {
+                    let mut bound = Vec::new();
+                    for op in &lp.operators {
+                        collect_sets_in(op, &self.var_mapping, &mut bound);
+                    }
+                    self.bind_backing.retain(|k, _| !bound.contains(k));
+                }
+                let binds_before = self.bind_backing.clone();
                 let views_before = self.view_backing.clone();
                 let backing_before = self.construction_backing.clone();
                 let mints_before = self.tuple_call_mint.clone();
@@ -546,6 +558,10 @@ impl Scopes<'_> {
                 let owned_after_body = std::mem::replace(&mut self.owned_refs, owned_before);
                 self.owned_refs
                     .retain(|k, _| owned_after_body.contains_key(k));
+                if crate::keys::call_bind_backing() {
+                    self.bind_backing
+                        .retain(|k, b| binds_before.get(k) == Some(b));
+                }
                 self.view_backing
                     .retain(|k, b| views_before.get(k) == Some(b));
                 self.construction_backing

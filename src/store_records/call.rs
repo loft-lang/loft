@@ -582,6 +582,7 @@ impl Run<'_> {
             return;
         };
         let unless = self.spared_by_guards(v);
+        self.hook_on_buffer(d, v, &unless, st);
         // A hook on a store whose lease a code-generator copy took runs it a second time for
         // one value: the copy's own release runs it too (`@FR-H-Lease`).
         let twice = Self::stores_of(&Self::pts(st, v))
@@ -662,6 +663,7 @@ impl Run<'_> {
                 std::env::var_os("LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP").is_some()
             );
         for k in Self::stores_of(&Self::pts(st, v)) {
+            st.owed.remove(&k);
             if unless.is_empty() {
                 st.dropped.insert(k);
                 if !displaced {
@@ -826,6 +828,10 @@ impl Run<'_> {
         let ops = self.ops;
         let mut st = st;
         self.handed_off_drop(d, args, &mut st);
+        self.buffer_written(d, args, &mut st);
+        self.emptied_at_scope_end(d, args, &st);
+        self.record_emptied(d, args, &st);
+        self.buffer_held(d, args, &mut st);
         // An append moves the source's elements, and their lease with them, into the
         // destination (a tuple member's move, `OpAppendVector(_tupcopy_N, t.0)`): the source's
         // wrapper is freed bare after it.
@@ -834,6 +840,7 @@ impl Run<'_> {
         {
             for k in Self::stores_of(&Self::copy_source_pts(&st, src)) {
                 st.dropped.insert(k);
+                st.owed.remove(&k);
             }
         }
         // A cleared collection holds nothing a hook releases: a hook after the clear finds it
@@ -844,6 +851,7 @@ impl Run<'_> {
         {
             for k in Self::stores_of(&Self::copy_source_pts(&st, x)) {
                 st.hooked_this_pass.retain(|(h, _)| *h != k);
+                st.owed.remove(&k);
             }
         }
         if d == ops.copy_record
@@ -2310,6 +2318,7 @@ impl Run<'_> {
             }
         }
         let summary = self.summaries.get(&d).copied().unwrap_or(Summary::Unknown);
+        self.buffer_handed(summary, args, &mut s);
         let val = match summary {
             Summary::Bottom => Val::null(),
             Summary::Unknown => Val::unknown(),
@@ -2556,6 +2565,8 @@ impl Run<'_> {
                 s.placeholders.remove(k);
             }
         }
+        self.handed_no_buffer(d, args, &s);
+        self.buffer_refilled(d, args, &val.pts, &mut s);
         for k in Self::stores_of(&val.pts) {
             if buffers.contains(&k) {
                 s.dropped.remove(&k);

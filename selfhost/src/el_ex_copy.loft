@@ -1228,14 +1228,7 @@ pub fn stray_returns(ops: vector<ir::Node>, buf: integer) -> integer {
 // A literal `mid_deliver` delivered into `buf`: its block ends copying itself in and answering
 // `buf` (`materialize_vector_arms_into`).
 pub fn delivered_into(n: ir::Node, buf: integer) -> boolean {
-  match el_ir::unspan(n) {
-    NdBlock { block } => match el_ir::unspan(el_ir::last(block[0].operators)) {
-      NdVar { n: bv } => bv == buf,
-      NdInsert { items } => len(items) > 0 && el_ir::unspan(items[-1] ?? ir::NdNull) == ir::NdVar { n: buf },
-      _ => false
-    },
-    _ => false
-  }
+  !(el_ir::unspan(n) is NdVar) && arms_all_var(n, buf)
 }
 
 // The `return`s among `ops` that answer a fresh literal, at any depth.
@@ -1310,7 +1303,7 @@ pub fn buffer_returns(ops: vector<ir::Node>, buf: integer) -> integer {
   for op in ops {
     match el_ir::unspan(op) {
       NdReturn { inner } => {
-        if el_ir::unspan(inner) == ir::NdVar { n: buf } || (el_ir::unspan(inner) is NdIf && arms_all_var(inner, buf)) {
+        if arms_all_var(inner, buf) {
           r += 1;
         }
       },
@@ -1355,7 +1348,8 @@ pub fn literal_returns(ops: vector<ir::Node>) -> integer {
     match el_ir::unspan(op) {
       NdReturn { inner } => {
         match el_ir::unspan(inner) {
-          NdBlock { block } => { if literal_backing_store(block[0]) >= 0 { r += 1; } },
+          // (One its own `return` delivered answers the buffer, `built_return_first`.)
+          NdBlock { block } => { if literal_backing_store(block[0]) >= 0 && !literal_delivered(block[0]) { r += 1; } },
           _ => {}
         }
       },
@@ -1364,6 +1358,11 @@ pub fn literal_returns(ops: vector<ir::Node>) -> integer {
     r += literal_returns(el_ir::children(op));
   }
   r
+}
+
+// The literal block ends copying itself into a buffer: it answers the buffer, not its accumulator.
+pub fn literal_delivered(bl: ir::Block) -> boolean {
+  len(bl.operators) > 0 && el_ir::unspan(bl.operators[-1]!) is NdInsert
 }
 
 // The `return`s among `ops`, at any depth.

@@ -1369,6 +1369,20 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       // loft#316 — a loop body executes repeatedly: any ownership entry the body touches is
       // unreliable afterwards.  Keep only the entries the body left unchanged.
       owned_before = copy_ints(s.owned_refs);
+      // The backing a vector's latest bind filled is unknown in a body that binds it (a later
+      // pass arrives with that bind's own) and after it (it may run no pass):
+      // `collection_backings_at_end` then asks every one.
+      joins_binds = env_variable("LOFT_NO_CALL_BIND_BACKING") == null;
+      if joins_binds {
+        bound: vector<integer> = [];
+        for op in lp.operators {
+          scope_convert::collect_sets_in(s, op, bound);
+        }
+        for w in bound {
+          unput(s.bind_backing, w);
+        }
+      }
+      binds_before = copy_ints(s.bind_backing);
       views_before = copy_ints(s.view_backing);
       backing_before = vlist_copy(s.construction_backing);
       mints_before = tmap_copy(s.tuple_call_mint);
@@ -1391,6 +1405,9 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
         if s.owned_refs[i]! >= 0 && get(owned_after_body, i) < 0 {
           s.owned_refs[i] = -1;
         }
+      }
+      if joins_binds {
+        retain_same(s.bind_backing, binds_before);
       }
       retain_same(s.view_backing, views_before);
       vlist_retain_same(s.construction_backing, backing_before);

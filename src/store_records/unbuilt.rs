@@ -1,0 +1,401 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+//! `@FR-H-Drop` with `@FR-O-Buffer` — does the function's own return buffer hold a value where a
+//! drop hook runs on it (loft#2976)?
+//!
+//! A caller hands its buffer empty: null, or the store of an earlier answer, cleared.  Nothing is
+//! in it until this frame builds a record there or a call it hands it to answers it, so a hook run
+//! on it before that is a hook on a value nobody made.  What the buffer may hold is followed per
+//! path ([`super::State::entry_buffer`]); the finding is `hook-unbuilt`.
+//! `LOFT_RECORDS_NO_UNBUILT_HOOK=1` turns it off.
+//!
+//! And the other side of a buffer, in the caller: the elements a call delivered in one are owed
+//! their hooks ([`super::State::owed`]) until a hook runs on that store, and emptying it before
+//! loses them.  The finding is `hook-lost`; `LOFT_RECORDS_NO_OWED_HOOK=1` turns it off.
+
+use super::{LIVE, Pt, Pts, Run, State, Summary};
+use crate::data::{Type, Value};
+use std::collections::BTreeSet;
+
+/// One way the return buffer may stand on a path reaching here with no value of this frame's in
+/// it.  A path on which it is built, or that is not followed, adds none.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum Unbuilt {
+    /// Nothing was put in it since the caller handed it over.
+    Nothing,
+    /// It was handed to a call that may have answered another store, and the answer is this
+    /// variable: it holds a value exactly where the variable names it.  `u16::MAX` until the
+    /// answer is bound.
+    UnlessAnswer(u16),
+}
+
+impl Run<'_> {
+    /// The return buffer's variable, where its type runs a hook at its release.
+    pub(super) fn hooked_buffer(&self) -> Option<u16> {
+        if !self.data.any_drop_hook()
+            || !super::lease_on()
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_UNBUILT_HOOK").is_some())
+        {
+            return None;
+        }
+        let def = self.data.def(self.d_nr);
+        let a = def.hidden_return_buffer_attr()?;
+        let v = def.variables.var(def.attributes[a].var_name());
+        // A cleared collection holds no element, so its cascade runs no hook.
+        (v != u16::MAX
+            && matches!(
+                def.variables.tp(v).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+            && self.data.release_cascade_nr(def.variables.tp(v)) != u32::MAX)
+            .then_some(v)
+    }
+
+    fn names_buffer(&self, st: &State, arg: Option<&Value>) -> bool {
+        let Some(buf) = self.buffer else {
+            return false;
+        };
+        matches!(arg.map(Value::unspan), Some(Value::Var(x))
+            if Self::pts(st, *x).contains(&Pt::Param(buf)))
+    }
+
+    /// An op that writes a record into the buffer builds it.
+    pub(super) fn buffer_written(&self, d: u32, args: &[Value], st: &mut State) {
+        if st.entry_buffer.is_empty() {
+            return;
+        }
+        let name = self.data.def(d).name();
+        let into = if d == self.ops.copy_record {
+            args.get(1)
+        } else if d == self.ops.database || name.starts_with("OpSet") {
+            args.first()
+        } else {
+            None
+        };
+        if self.names_buffer(st, into) {
+            st.entry_buffer.clear();
+        }
+    }
+
+    /// A call the buffer is handed to: built where the callee answers it, on some paths only
+    /// where it may answer another store, and as it was where it never answers it.
+    pub(super) fn buffer_handed(&self, summary: Summary, args: &[Value], st: &mut State) {
+        if st.entry_buffer.is_empty() {
+            return;
+        }
+        let Some(i) = (0..args.len()).find(|&i| self.names_buffer(st, args.get(i))) else {
+            return;
+        };
+        match summary {
+            Summary::Fresh => {}
+            Summary::Join(j) if usize::from(j) == i => {
+                st.entry_buffer = [Unbuilt::UnlessAnswer(u16::MAX)].into();
+            }
+            _ => st.entry_buffer.clear(),
+        }
+    }
+
+    /// `x` is bound: to the answer of the call the buffer was just handed to, or to a value that
+    /// ends what an earlier answer in `x` said.
+    pub(super) fn buffer_answer_bound(st: &mut State, x: u16) {
+        if st.entry_buffer.is_empty() {
+            return;
+        }
+        st.entry_buffer.remove(&Unbuilt::UnlessAnswer(x));
+        if st.entry_buffer.remove(&Unbuilt::UnlessAnswer(u16::MAX)) {
+            st.entry_buffer.insert(Unbuilt::UnlessAnswer(x));
+        }
+    }
+
+    /// What a drop hook on `v` says of the return buffer: it runs on an answer that was built
+    /// ([`Self::hook_on_unbuilt`]), and a vector's elements there are released by it.
+    pub(super) fn hook_on_buffer(&mut self, d: u32, v: u16, unless: &[u16], st: &mut State) {
+        self.hook_on_unbuilt(d, v, unless, st);
+        if self
+            .vector_buffer
+            .is_some_and(|b| Self::pts(st, v).contains(&Pt::Param(b)))
+        {
+            st.held = None;
+        }
+    }
+
+    /// A drop hook on `v`, run only where `v` is none of the stores `unless` names.
+    fn hook_on_unbuilt(&mut self, d: u32, v: u16, unless: &[u16], st: &State) {
+        let Some(buf) = self.buffer else {
+            return;
+        };
+        if !Self::pts(st, v).contains(&Pt::Param(buf)) {
+            return;
+        }
+        let only_buffer: BTreeSet<Pt> = [Pt::Param(buf)].into();
+        let spared = unless.iter().any(|w| Self::pts(st, *w) == only_buffer);
+        let faulty = st.entry_buffer.iter().any(|u| match u {
+            Unbuilt::Nothing => !spared,
+            Unbuilt::UnlessAnswer(r) => unless.contains(r),
+        });
+        if !faulty {
+            return;
+        }
+        let name = self.var_name(v);
+        self.find(
+            "hook-unbuilt",
+            u32::MAX,
+            format!(
+                "{} runs its drop hook on `{name}`, the caller's return buffer, on a path where \
+                 no value was built in it",
+                self.data.def(d).name()
+            ),
+        );
+    }
+    /// Is `node` a release's hook as the scope pass writes it, `if <b is live> <hook b>`?
+    pub(super) fn is_guarded_hook(&self, node: &Value) -> bool {
+        let Value::If(cond, hook, other) = node.unspan() else {
+            return false;
+        };
+        matches!((cond.unspan(), hook.unspan(), other.unspan()),
+            (Value::Call(test, on), Value::Call(run, of), Value::Null)
+                if self.data.def(*test).name() == "OpConvBoolFromRef"
+                    && self.data.is_drop_function(*run)
+                    && Self::first_var(on, 0).is_some()
+                    && Self::first_var(on, 0) == Self::first_var(of, 0))
+    }
+
+    fn elements_owed_on(&self) -> bool {
+        self.data.any_drop_hook()
+            && super::lease_on()
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_OWED_HOOK").is_some())
+    }
+
+    /// `@FR-H-Drop` — the clear a scope end puts behind a vector's hooks finds nothing owed: a
+    /// hook run on another buffer than the one the elements are in is lost here (loft#2977).  A
+    /// clear the program wrote runs no hook by rule (`@FR-H-Drop-Not`), and stands behind none.
+    pub(super) fn emptied_at_scope_end(&mut self, d: u32, args: &[Value], st: &State) {
+        if !std::mem::take(&mut self.after_hook)
+            || !self.elements_owed_on()
+            || self.data.def(d).name() != "OpClearVector"
+        {
+            return;
+        }
+        let Some(v) = Self::first_var(args, 0) else {
+            return;
+        };
+        if Self::stores_of(&Self::pts(st, v))
+            .iter()
+            .any(|k| st.owed.contains(k))
+        {
+            let name = self.var_name(v);
+            self.find(
+                "hook-lost",
+                u32::MAX,
+                format!(
+                    "`{name}` is emptied at its scope's end behind a hook that ran on another \
+                     buffer: its elements' drop hooks never run"
+                ),
+            );
+        }
+    }
+
+    /// Call `d` answers `answer`: a vector of droppables in the return buffer it was handed is
+    /// owed its elements' hooks from here on.  A buffer handed over while an earlier answer is
+    /// still owed them loses those hooks, because the callee empties it and emptying runs none.
+    pub(super) fn buffer_refilled(&mut self, d: u32, args: &[Value], answer: &Pts, st: &mut State) {
+        if !self.elements_owed_on() {
+            return;
+        }
+        let def = self.data.def(d);
+        let Some(a) = def.hidden_return_buffer_attr() else {
+            return;
+        };
+        let tp = def.attributes[a].typedef.clone();
+        if !matches!(tp.base(), Type::Vector(_, _)) || self.data.release_cascade_nr(&tp) == u32::MAX
+        {
+            return;
+        }
+        let Some(b) = Self::first_var(args, a) else {
+            return;
+        };
+        for k in Self::stores_of(&Self::pts(st, b)) {
+            if !answer.contains(&Pt::Store(k)) || st.owed.insert(k) {
+                continue;
+            }
+            let name = self.var_name(b);
+            self.find(
+                "hook-lost",
+                u32::MAX,
+                format!(
+                    "{} is handed `{name}` while it holds elements of an earlier answer, and \
+                     empties it: their drop hooks never run",
+                    self.data.def(d).name()
+                ),
+            );
+        }
+    }
+
+    /// `@FR-H-Drop` — `x`'s record store is emptied or minted anew for its next value while it
+    /// holds one no hook has run on and nothing took: that value's hook never runs (loft#2985).  A
+    /// record placed inside a host's store is the host's to release.
+    pub(super) fn record_emptied(&mut self, d: u32, args: &[Value], st: &State) {
+        if d != self.ops.database && self.data.def(d).name() != "OpClear"
+            || !self.elements_owed_on()
+        {
+            return;
+        }
+        let Some(x) = Self::first_var(args, 0) else {
+            return;
+        };
+        let tp = self.data.def(self.d_nr).variables.tp(x);
+        // What a closure's record releases is its captures' question (`@FR-L-CapOwn`).
+        let record = match tp.base() {
+            Type::Reference(t, _) | Type::Enum(t, true, _) => *t,
+            _ => return,
+        };
+        if self.data.release_cascade_nr(tp) == u32::MAX
+            || self.data.def(record).label().starts_with("__closure_")
+            || st.placed.iter().any(|(r, _)| *r == x)
+        {
+            return;
+        }
+        let owed = Self::stores_of(&Self::pts(st, x)).into_iter().any(|k| {
+            st.stores.get(&k).is_some_and(|i| i.has(LIVE))
+                && !st.dropped.contains(&k)
+                && !st.placeholders.contains(&k)
+                && !st.dropped_unless.iter().any(|(h, _)| *h == k)
+        });
+        if owed {
+            let name = self.var_name(x);
+            self.find(
+                "hook-lost",
+                u32::MAX,
+                format!(
+                    "`{name}` is emptied for its next value while it holds one whose drop hook has \
+                     not run: it never runs"
+                ),
+            );
+        }
+    }
+
+    /// The return buffer's variable, where it is a vector whose elements run a hook.
+    pub(super) fn hooked_vector_buffer(&self) -> Option<u16> {
+        if !self.elements_owed_on() {
+            return None;
+        }
+        let def = self.data.def(self.d_nr);
+        let a = def.hidden_return_buffer_attr()?;
+        let v = def.variables.var(def.attributes[a].var_name());
+        (v != u16::MAX
+            && matches!(def.variables.tp(v).base(), Type::Vector(_, _))
+            && self.data.release_cascade_nr(def.variables.tp(v)) != u32::MAX)
+            .then_some(v)
+    }
+
+    fn names_vector_buffer(&self, st: &State, arg: Option<&Value>) -> bool {
+        let Some(buf) = self.vector_buffer else {
+            return false;
+        };
+        matches!(arg.map(Value::unspan), Some(Value::Var(x))
+            if Self::pts(st, *x).contains(&Pt::Param(buf)))
+    }
+
+    /// The operator `d` puts droppables in the function's own vector buffer, or takes them out.
+    pub(super) fn buffer_held(&self, d: u32, args: &[Value], st: &mut State) {
+        if self.vector_buffer.is_none() {
+            return;
+        }
+        let into = self.names_vector_buffer(st, args.first());
+        match self.data.def(d).name() {
+            "OpFinishRecord" | "OpAdoptVector" | "OpReplaceVector" if into => {
+                st.held = self.vector_buffer
+            }
+            // An append takes the source's elements along (`@FR-H-Move`).
+            "OpAppendVector" if into => st.held = self.vector_buffer,
+            "OpAppendVector" if self.names_vector_buffer(st, args.get(1)) => st.held = None,
+            "OpClearVector" if into => st.held = None,
+            _ => {}
+        }
+    }
+
+    /// `@FR-H-Drop` at a `return` — `op`, with `next` behind it, empties the function's own buffer
+    /// and copies the answer in (`clear; append`, or a replace) while elements this frame put
+    /// there are still in it: no hook runs on them again (loft#2978).  The author's own `clear()`
+    /// (`@FR-H-Drop-Not`) runs no hook by rule.
+    pub(super) fn delivered_over(&mut self, op: &Value, next: Option<&Value>, st: &State) {
+        if st.held.is_none() {
+            return;
+        }
+        // A clear with a place in the source is the author's.
+        let Value::Call(d, args) = op else {
+            return;
+        };
+        let answer = match self.data.def(*d).name() {
+            "OpReplaceVector" => args.get(1),
+            "OpClearVector" => match next.map(Value::unspan) {
+                Some(Value::Call(copy, from))
+                    if matches!(
+                        self.data.def(*copy).name(),
+                        "OpAppendVector" | "OpAdoptVector"
+                    ) && self.names_vector_buffer(st, from.first()) =>
+                {
+                    from.get(1)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        // Copied over itself, the buffer keeps what it holds.
+        if answer.is_none()
+            || !self.names_vector_buffer(st, args.first())
+            || self.names_vector_buffer(st, answer)
+        {
+            return;
+        }
+        self.find(
+            "hook-lost",
+            u32::MAX,
+            "the return buffer is emptied for another answer while it holds elements this \
+             function put there: their drop hooks never run"
+                .to_string(),
+        );
+    }
+
+    /// `@FR-O-Buffer` — call `d` fills the vector buffer it is handed.  Handed null it has none to
+    /// fill, and answers an empty vector whatever it built (loft#2977).
+    /// `LOFT_RECORDS_NO_NULL_BUFFER=1` reports none.
+    pub(super) fn handed_no_buffer(&mut self, d: u32, args: &[Value], st: &State) {
+        let def = self.data.def(d);
+        let Some(a) = def.hidden_return_buffer_attr() else {
+            return;
+        };
+        if !matches!(def.attributes[a].typedef.base(), Type::Vector(_, _))
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_NULL_BUFFER").is_some())
+        {
+            return;
+        }
+        let Some(b) = Self::first_var(args, a) else {
+            return;
+        };
+        // A buffer of this frame's: the function's own is the caller's to hand over.
+        if !st.vars.get(&b).is_some_and(|p| {
+            p.contains(&Pt::Null) && p.iter().all(|q| matches!(q, Pt::Null | Pt::Store(_)))
+        }) {
+            return;
+        }
+        let name = self.var_name(b);
+        self.find(
+            "null-buffer",
+            u32::MAX,
+            format!(
+                "{} is handed `{name}`, which may be null here: it then has no buffer to fill, and \
+                 answers an empty vector",
+                self.data.def(d).name()
+            ),
+        );
+    }
+}
+
+/// [`State::held`] on a side of a join, where the buffer was not found null on it: a null buffer
+/// holds nothing.
+pub(super) fn held_on(st: &State) -> Option<u16> {
+    st.held
+        .filter(|b| st.vars.get(b).is_some_and(|p| p.contains(&Pt::Param(*b))))
+}

@@ -392,19 +392,18 @@ pub fn outer_collection_backing(f: ir::Function, v: integer, exited: vector<inte
   if is_backing_name(f, bv) && !scope_fn::has(exited, bv) && !scope_fn::is_argument(f, bv) { bv } else { -1 }
 }
 
-// The backing a vector bind fills (`OpGetField(<backing>,
-// …)`), -1 for none.
+// The backing a vector bind fills: `OpGetField(<backing>, …)`, the shape the parser lowers a
+// vector copy into, or the call buffer (`__ref_N`) a call is handed.  A name bound in two scopes
+// has one type, whose dep names the LAST bind's backing (loft#2977).  -1 for any other bind.
 pub fn bind_backing_of(value: ir::Node, f: ir::Function, get_field: integer) -> integer {
   match scope_fn::unspan(value) {
-    NdCall { def_nr, args } => {
-      if def_nr != get_field || len(args) == 0 {
-        return -1;
-      }
+    NdCall { def_nr, args } => if def_nr == get_field && len(args) > 0 {
       match scope_fn::unspan(args[0]!) {
-        NdVar { n: bv } => if bv < scope_fn::count(f) && is_backing_name(f, bv) { bv } else { -1 },
-        _ => -1
+        NdVar { n: bv } => if bv < scope_fn::count(f) && is_backing_name(f, bv) { return bv; },
+        _ => {}
       }
     },
-    _ => -1
+    _ => {}
   }
+  if env_variable("LOFT_NO_CALL_BIND_BACKING") == null { call_buffer_of(value, f) } else { -1 }
 }

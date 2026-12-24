@@ -46,7 +46,6 @@ registered	@C192	The port's list-unlink refusal and `slot#remove` are kept besid
 registered	@PLN87	A `&` binding's scalar reference and a literal written through a link are lowered in the port's assignment, which cites the plan.	selfhost/src/el_ex_assign.loft
 registered	loft#2584	Pass 1's effect-free right sides, read where pass 2 decides an index place, are the port's place module, beside the issue.	selfhost/src/el_ex_place.loft
 registered	@FR-R-Demote	The port's demote of a literal's destination into its one out-of-line field is `demote_prelude`.	selfhost/src/el_ex_into.loft
-registered	@FR-B-Scope	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-Scope/1955-a-read-in-its-own-binding-is-refused.loft shows it
 registered	@FR-F-Block	The arms of a branch in statement position are voided in the port's `el_ex_if` (`void_dropped_arms`), known from the syntax tree.	selfhost/src/el_ex_if.loft
 registered	@FR-F-Drop	The arms of a branch in statement position are voided in the port's `el_ex_if` (`void_dropped_arms`), and their work still runs.	selfhost/src/el_ex_if.loft
 registered	@PLN152	The adjacent `if !place` after a narrow store is the port's assignment, which cites the plan's step 5.	selfhost/src/el_ex_assign.loft

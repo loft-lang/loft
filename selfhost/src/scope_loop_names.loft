@@ -6,69 +6,116 @@
 // name bound after the loop is another local.  The parser gives one name one variable, and the
 // releases of a fn local at the frame's end are asked of the variable: one `g` bound in two loops
 // answered for the closure records of both, and a captured closure was released by each.  Split
-// ahead of every pass that reads the closures.  Part of the scope and lifetime tracker (`@I60`).
+// ahead of every pass that reads the closures.  A local whose type runs a drop hook is split the
+// same way per BLOCK (`@FR-H-Drop`'s scope-end clause, loft#2985): declared around both blocks, the
+// second bind overwrote the first value and its hook never ran.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use own;
+use opt_vr_leaves;
+use scope_backings;
 use scope_fn;
 use scope_capture_copy;
 use scope_move_elide;
 use ir_pass_tree;
 
-// One mention of a local: the loops around it, outermost first; whether it binds the local, and the
-// closure record it binds it to (-1 for none).
-struct Mention { loops: vector<integer>, binds: boolean, record: integer }
+// One mention of a local: the scopes around it that a bind can be local to, outermost first — the
+// loops for a fn local, every block for one whose type runs a hook; whether it binds the local; and
+// what it binds it to, -1 for none: the closure record, or the buffer a vector's elements are in.
+struct Mention {
+  within: vector<integer>,
+  binds: boolean,
+  // A `null` that may yet turn out to lead a construction in place (`find`).
+  leads: boolean,
+  record: integer,
+  backing: integer,
+  // The variables the value bound names.
+  reads: vector<integer>,
+  // A closure built here takes the local's store (`OpSetDbRef` into its record).
+  captured: boolean,
+}
 
 struct Named { v: integer, mentions: vector<Mention> }
 
-struct Found { loops: integer, names: vector<Named> }
+struct Around { nr: integer, is_loop: boolean }
+
+// How a local's name is split: not at all, per loop, or per block.
+const SPLIT_NONE = 0;
+const SPLIT_LOOP = 1;
+const SPLIT_BLOCK = 2;
+
+struct Found {
+  scopes: integer,
+  split: vector<integer>,
+  names: vector<Named>,
+  database: integer,
+  capture: integer,
+  get_field: integer,
+}
+
+// The locals one name became.
+struct Apart { v: integer, locals: vector<integer> }
 
 // Where the rewrite stands: the variable each mention of `from` takes, and the next mention.
 struct Renaming { from: integer, names: vector<integer>, at: integer }
 
-// Give each fn local a variable per loop that binds its name anew, in every body from `from` on.
-pub fn one_local_per_loop(b: ir::Bundle, from: integer) {
-  if env_variable("LOFT_NO_LOOP_FN_NAMES") != null {
-    return;
-  }
+// Give each fn local a variable per loop that binds its name anew, and each local whose type runs a
+// hook one per block, in every body from `from` on.
+pub fn one_local_per_scope(b: ir::Bundle, from: integer) {
+  per_loop = env_variable("LOFT_NO_LOOP_FN_NAMES") == null;
+  per_block = env_variable("LOFT_NO_BLOCK_HOOK_NAMES") == null;
+  database = scope_fn::def_nr(b, "OpDatabase");
+  capture = scope_fn::def_nr(b, "OpSetDbRef");
+  get_field = scope_fn::def_nr(b, "OpGetField");
   for d_nr in from..len(b.data.definitions) {
     for d in b.data.definitions[d_nr..d_nr + 1] {
-      if d.def_type != 1 || len(d.code) == 0 || !binds_fn_in_loop(d.code[0]!, d.variables, false) {
+      if d.def_type != 1 || len(d.code) == 0 {
         continue;
       }
-      d.code = [split_names(d.code[0]!, d.variables)];
+      split = [for x in d.variables.variables { how_split(b, d.variables, x#index, per_loop, per_block) }];
+      if len([for k in split if k != SPLIT_NONE { k }]) == 0 {
+        continue;
+      }
+      found = Found { scopes: 0, split: split, names: [], database: database, capture: capture, get_field: get_field };
+      d.code = [split_names(d.code[0]!, d.variables, found)];
     }
   }
 }
 
-fn is_fn_local(f: ir::Function, v: integer) -> boolean {
-  v >= 0 && v < len(f.variables) && !scope_fn::is_argument(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction
+fn how_split(b: ir::Bundle, f: ir::Function, v: integer, per_loop: boolean, per_block: boolean) -> integer {
+  if scope_fn::is_argument(f, v) {
+    return SPLIT_NONE;
+  }
+  if is_fn(scope_fn::tp(f, v)) {
+    return if per_loop { SPLIT_LOOP } else { SPLIT_NONE };
+  }
+  if per_block && !scope_fn::is_compiler_generated(f, v) && opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v)) { SPLIT_BLOCK } else { SPLIT_NONE }
 }
 
-fn binds_fn_in_loop(n: ir::Node, f: ir::Function, in_loop: boolean) -> boolean {
-  match n {
-    NdSet { var: v } => if in_loop && is_fn_local(f, v) { return true; },
-    _ => {}
-  }
-  inside = in_loop || n is NdLoop;
-  for c in scope_fn::children(n) {
-    if binds_fn_in_loop(c, f, inside) {
-      return true;
-    }
-  }
-  false
+fn is_fn(t: ir::TypeT) -> boolean {
+  scope_fn::base(t) is TyFunction
 }
 
-fn split_names(code: ir::Node, f: ir::Function) -> ir::Node {
-  found = Found { loops: 0, names: [] };
-  find(code, f, [], found);
+fn split_names(code: ir::Node, f: ir::Function, found: Found) -> ir::Node {
+  // The body's own block is the function's scope, which every mention is in.
+  match scope_fn::unspan(code) {
+    NdBlock { block } => { for op in block[0].operators { find(op, f, [], found); } },
+    _ => find(code, f, [], found)
+  }
   found.names.sort_by(fn(n: Named) -> integer { n.v });
   out = code;
+  apart: vector<Apart> = [];
   for g in found.names {
     scopes = scopes_of(g.mentions);
     if len(scopes) < 2 {
       continue;
     }
     names: vector<integer> = [for _ in g.mentions { g.v }];
+    shared = scope_fn::tp(f, g.v);
+    locals: vector<integer> = [];
+    captured = !is_fn(shared) && scope_fn::is_captured(f, g.v);
+    by_name = len([for m in g.mentions if m.captured { 1 }]) > 0;
     for s in scopes {
       local = if s#index == 0 { g.v } else { scope_fn::copy_variable(f, g.v) };
       record = -1;
@@ -80,18 +127,121 @@ fn split_names(code: ir::Node, f: ir::Function) -> ir::Node {
       }
       if record >= 0 {
         // The local views the record its own last bind built, not the other loops'.
-        f.variables[local].type_def = [scope_move_elide::with_deps(scope_fn::tp(f, g.v), [record])];
+        f.variables[local].type_def = [scope_move_elide::with_deps(shared, [record])];
       }
+      if !is_fn(shared) {
+        // Nor what the other blocks' binds read: the shared type names the last bind's.
+        f.variables[local].type_def = [scope_move_elide::with_deps(shared, deps_of_binds(shared, g.mentions, s.members))];
+      }
+      if captured {
+        // The closure's release answers for the store it took, and for no other block's.
+        f.variables[local].captured = !by_name || len([for m in s.members if g.mentions[m]!.captured { 1 }]) > 0;
+      }
+      locals += [local];
     }
     out = rename(out, Renaming { from: g.v, names: names, at: 0 });
+    apart += [Apart { v: g.v, locals: locals }];
+  }
+  // Once every name is split: a view may be one of them.
+  for a in apart {
+    name_views(out, f, a);
   }
   out
 }
 
+// What a local split off its name views: the deps of the shared type its own binds read, and the
+// buffer its last bind filled.
+fn deps_of_binds(shared: ir::TypeT, mentions: vector<Mention>, members: vector<integer>) -> vector<integer> {
+  deps: vector<integer> = [];
+  for d in own::depend_of(shared) {
+    if len([for m in members if mentions[m]!.binds && mentions[m]!.reads.contains(d) { 1 }]) > 0 {
+      deps += [d];
+    }
+  }
+  backing = -1;
+  for m in members {
+    if mentions[m]!.binds && mentions[m]!.backing >= 0 {
+      backing = mentions[m]!.backing;
+    }
+  }
+  if backing >= 0 && !deps.contains(backing) {
+    deps += [backing];
+  }
+  deps
+}
+
+// A variable whose type names the split name — an element handle, a view — views the one of its
+// locals that every statement naming it stands with.
+fn name_views(code: ir::Node, f: ir::Function, a: Apart) {
+  for x in 0..len(f.variables) {
+    deps = own::depend_of(scope_fn::tp(f, x));
+    if a.locals.contains(x) || !deps.contains(a.v) {
+      continue;
+    }
+    host = -1;
+    for w in innermost_with(code, x) {
+      for l in a.locals {
+        if host < 0 && names(w, l) {
+          host = l;
+        }
+      }
+    }
+    if host >= 0 {
+      f.variables[x].type_def = [scope_move_elide::with_deps(scope_fn::tp(f, x), [for d in deps { if d == a.v { host } else { d } }])];
+    }
+  }
+}
+
+fn is_scope(n: ir::Node) -> boolean {
+  n is NdBlock || n is NdLoop
+}
+
+// The innermost block or loop that holds every mention of `x`; none where nothing names it.
+fn innermost_with(n: ir::Node, x: integer) -> vector<ir::Node> {
+  u = scope_fn::unspan(n);
+  if !names(u, x) {
+    return [];
+  }
+  if mentioned(u) == x {
+    return [u];
+  }
+  holding = [for c in scope_fn::children(u) if names(c, x) { c }];
+  if len(holding) == 1 {
+    // One child holds them all: the scope is in there, unless no block is.
+    inner = innermost_with(holding[0]!, x);
+    if len(inner) > 0 && (!is_scope(u) || is_scope(inner[0]!)) {
+      return inner;
+    }
+  }
+  [u]
+}
+
+fn names(n: ir::Node, x: integer) -> boolean {
+  if mentioned(scope_fn::unspan(n)) == x {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if names(c, x) {
+      return true;
+    }
+  }
+  false
+}
+
+fn named_in(n: ir::Node, into: vector<integer>) {
+  v = mentioned(n);
+  if v >= 0 && !into.contains(v) {
+    into += [v];
+  }
+  for c in scope_fn::children(n) {
+    named_in(c, into);
+  }
+}
+
 struct Scope { members: vector<integer> }
 
-// The mentions of one name, one list per binding: a bind in a loop holds the mentions inside that
-// loop, and what follows starts with a bind of its own.  None where the name is one local.
+// The mentions of one name, one list per binding: a bind in a loop (or block) holds the mentions
+// inside it, and what follows starts with a bind of its own.  None where the name is one local.
 fn scopes_of(mentions: vector<Mention>) -> vector<Scope> {
   out: vector<Scope> = [];
   left: vector<integer> = [for m in mentions { m#index }];
@@ -104,7 +254,7 @@ fn scopes_of(mentions: vector<Mention>) -> vector<Scope> {
     mine: vector<integer> = [];
     other: vector<integer> = [];
     for m in left {
-      if inside(mentions[m]!.loops, first.loops) {
+      if inside(mentions[m]!.within, first.within) {
         mine += [m];
       } else {
         other += [m];
@@ -128,15 +278,24 @@ fn inside(loops: vector<integer>, scope: vector<integer>) -> boolean {
   true
 }
 
-fn find(n: ir::Node, f: ir::Function, loops: vector<integer>, found: Found) {
+fn find(n: ir::Node, f: ir::Function, around: vector<Around>, found: Found) {
   u = scope_fn::unspan(n);
   v = mentioned(u);
-  if is_fn_local(f, v) {
-    m = Mention { loops: loops, binds: false, record: -1 };
+  split = if v >= 0 { found.split[v] ?? SPLIT_NONE } else { SPLIT_NONE };
+  if split != SPLIT_NONE {
+    m = Mention { within: [for a in around if a.is_loop || split == SPLIT_BLOCK { a.nr }], binds: false, leads: false, record: -1, backing: -1, reads: [], captured: false };
     match u {
-      NdSet { inner } => if !(scope_fn::unspan(inner) is NdNull) {
+      NdSet { inner } => if scope_fn::unspan(inner) is NdNull {
+        m.leads = true;
+      } else {
         m.binds = true;
         m.record = match scope_capture_copy::built(inner) { NdFnRef { var: w } => if w == 65535 { -1 } else { w }, _ => -1 };
+        if split == SPLIT_BLOCK {
+          named_in(inner, m.reads);
+          if scope_fn::base(scope_fn::tp(f, v)) is TyVector {
+            m.backing = scope_backings::bind_backing_of(inner, f, found.get_field);
+          }
+        }
       },
       _ => {}
     }
@@ -152,16 +311,40 @@ fn find(n: ir::Node, f: ir::Function, loops: vector<integer>, found: Found) {
     }
     found.names[at].mentions += [m];
   }
-  if u is NdLoop {
-    found.loops += 1;
-    within = loops + [found.loops];
-    for c in scope_fn::children(u) {
-      find(c, f, within, found);
+  // `d = S { … }` is lowered to a `null` and the record's construction in place: that `null` is the
+  // bind, where an author's `d = null` is none.
+  built = call_on(u, found.database, 0);
+  for g in found.names {
+    if g.v == built && len(g.mentions) > 0 && g.mentions[-1]!.leads {
+      g.mentions[len(g.mentions) - 1].binds = true;
     }
+  }
+  within = if is_scope(u) {
+    found.scopes += 1;
+    around + [Around { nr: found.scopes, is_loop: u is NdLoop }]
   } else {
-    for c in scope_fn::children(u) {
-      find(c, f, loops, found);
+    around
+  };
+  for c in scope_fn::children(u) {
+    find(c, f, within, found);
+  }
+  taken = call_on(u, found.capture, 2);
+  for g in found.names {
+    if g.v == taken && len(g.mentions) > 0 {
+      g.mentions[len(g.mentions) - 1].captured = true;
     }
+  }
+}
+
+// The local that call `op` names as its argument `i`; -1 where `n` is no such call.
+fn call_on(n: ir::Node, op: integer, i: integer) -> integer {
+  match n {
+    NdCall { def_nr, args } => if def_nr == op && len(args) > i {
+      match scope_fn::unspan(args[i]!) { NdVar { n: v } => v, _ => -1 }
+    } else {
+      -1
+    },
+    _ => -1
   }
 }
 

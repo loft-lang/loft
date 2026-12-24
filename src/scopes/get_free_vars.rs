@@ -5,7 +5,7 @@
 //! WHICH variables a scope exit frees: `get_free_vars` picks each local's release — plain,
 //! identity-guarded or skipped — from the facts the scan gathered.
 
-use super::backings::{member_backing, outer_collection_backing};
+use super::backings::member_backing;
 use super::capture_adoption::{
     closure_record_leaves_frame, closure_records_of_source, left_behind_records,
     link_written_closure_records, owning_record_locals, per_run_capture_owners,
@@ -40,7 +40,7 @@ fn owns_text_copy(function: &Function, v: u16) -> bool {
 /// as `(member index, backing)`: a vector member's `__vdb_N`, or the `__ref_N` a whole-tuple
 /// bind copied a record member into (loft#1361).  Both are minted at the function's head so the
 /// store is reused, so a tuple in a block or a loop body released them after the block had moved
-/// on (loft#1588) — the tuple twin of [`outer_collection_backing`].  Only a local the program
+/// on (loft#1588) — the tuple twin of [`super::backings::outer_collection_backing`].  Only a local the program
 /// declared, never an argument backing, and a member whose ONE dep is that backing.
 fn outer_tuple_backings(
     function: &Function,
@@ -370,13 +370,16 @@ impl Scopes<'_> {
             // A CAPTURED local's store is the closure record's to release (`@FR-L-CapOwn`,
             // `capture_adoption_owns_free`), at every scope's end as at the function's: released
             // here as well, its hooks ran twice.
-            if let Some(backing) =
-                outer_collection_backing(function, v, &exited, self.bind_backing.get(&v).copied())
-                && !capture_adoption_owns_free(data, function, &self.capture_build_backing, v)
-                && let Some(hook) = self.scope_end_drop(function, backing, data)
-            {
-                ls.push(hook);
-                ls.push(call("OpClearVector", v, data));
+            if !capture_adoption_owns_free(data, function, &self.capture_build_backing, v) {
+                let hooks: Vec<Value> = self
+                    .collection_backings_at_end(function, v, &exited)
+                    .into_iter()
+                    .filter_map(|b| self.scope_end_drop(function, b, data))
+                    .collect();
+                if !hooks.is_empty() {
+                    ls.extend(hooks);
+                    ls.push(call("OpClearVector", v, data));
+                }
             }
             // The same clause for a TUPLE local's members (loft#1588).  A vector member is
             // released and emptied as above.  A record member's backing is released, freed and
