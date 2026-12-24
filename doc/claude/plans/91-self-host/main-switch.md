@@ -9,7 +9,7 @@ A child of [README.md](README.md) § The path.  **"Main switched" means one thin
 `loft` binary CI gates and a release ships is built from the loft sources through the C seed
 (rust-free-build.md (`rust-free-build.md`)), with no Rust in its path, while the Rust
 implementation stays live beside it as the comparison under
-[README.md § The double implementation](README.md#the-double-implementation--why-the-rust-side-stays-live).
+[README.md § The double implementation](README.md#the-double-implementation--while-the-rust-is-here).
 The phases below are read off the two streams' own position tables; each ends at a gate the
 tree can measure, and the measured numbers are the streams' at the date of this page's last
 edit — the live ones are in rust-free-build.md § Where it stands (`rust-free-build.md`),

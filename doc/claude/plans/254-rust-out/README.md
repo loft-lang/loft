@@ -130,7 +130,7 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
 ## Rulings
 
 - **R1 — the Rust leaves this repository (owner, 2026-12-24).**  It replaces the ledger of
-  [README.md § The double implementation](../91-self-host/README.md#the-double-implementation--why-the-rust-side-stays-live)
+  [README.md § The double implementation](../91-self-host/README.md#the-double-implementation--while-the-rust-is-here)
   as what decides @PLN91's stage 6: the cut is taken when the goals' checks are green.
 - **R2 — the oracle is the interpreter in loft (owner, 2026-12-24).**  The differential check
   of the C backend goes on unchanged with it.  What two implementations of the front end
@@ -189,7 +189,7 @@ after; every phase is judged by an exact comparison with what the Rust tool give
 - [README.md](../91-self-host/README.md), [main-switch.md](../91-self-host/main-switch.md)
   and [rust-free-build.md](../91-self-host/rust-free-build.md): the positions (P0), and R1
   where they say the Rust stays live.
-- CLAUDE.md: the build and test commands, § Dogfood loop (a change lands in loft only), the
+- CLAUDE.md: the build and test commands, § Dogfood loop (at the cut: a change lands in loft only), the
   matrix-first protocol's "fix it in the reference".
 - `CONTRIBUTING.md`, `README.md`, `doc/claude/TESTING.md`, `NATIVE.md`, `C_BACKEND.md`,
   `RELEASE.md`: building from the seed; no cargo.

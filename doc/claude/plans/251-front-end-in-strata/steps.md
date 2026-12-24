@@ -25,8 +25,8 @@ The instruments, all in the tree unless a step below makes them:
 
 "Both backends" is `--interpret` and `--native`, with `LOFT_STRICT_STORES=1` and
 `LOFT_POISON=1`.  "Both front ends" is the Rust parser and the self-hosted elaborator; a step
-that changes what either emits changes both in ONE commit, the cheaper side written first
-(`plans/91-self-host/README.md` § After parity).
+that changes what either emits changes both in ONE commit, the self-hosted side written first
+(`plans/91-self-host/README.md` § Which compiler leads).
 
 Effort letters: XS a sitting, S a day's work of one agent, M several, H a PR of its own.
 
