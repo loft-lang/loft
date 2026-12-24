@@ -182,7 +182,8 @@ pub(super) fn scope_free_op_var(op: &Value, data: &Data) -> Option<u16> {
 }
 
 /// A scope-exit CLEANUP op — what may follow a value-returning block's result without being
-/// it: a free of a local ([`scope_free_op_var`]), a free of a tuple local's member
+/// it: a free of a local ([`scope_free_op_var`]), the drop of what a closure owns
+/// (`OpDropFnRef(f)`, `@FR-L-CapOwn`), a free of a tuple local's member
 /// (`OpFreeRef(t.0)`), and the reset that marks a freed reference dead
 /// (`r = OpNullRefSentinel()`, which only the compiler writes).  A tuple comparison's block
 /// ends `cmp; OpFreeRef(r.0); __ref = OpNullRefSentinel()`, and asked of the last two the
@@ -194,8 +195,11 @@ pub(super) fn is_scope_exit_cleanup(op: &Value, data: &Data) -> bool {
     }
     match op.unspan() {
         Value::Call(d, args) => {
-            data.op_sets().frees.contains(d)
-                && matches!(args.first().map(Value::unspan), Some(Value::TupleGet(_, _)))
+            // `OpDropFnRef(f); OpFreeRef(f)` ends the block of a closure nothing names: read as
+            // the value, a function answering `pick(c, n, made(2))()` answered the drop.
+            data.def(*d).name() == "OpDropFnRef"
+                || (data.op_sets().frees.contains(d)
+                    && matches!(args.first().map(Value::unspan), Some(Value::TupleGet(_, _))))
         }
         Value::Set(_, rhs) => {
             matches!(rhs.unspan(), Value::Call(d, a) if a.is_empty()

@@ -1176,6 +1176,11 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   if tcd >= 0 && el_ex_text_return::forwards_foreign_store(e, tcd, 0) {
     return code;
   }
+  // (…and so is a call of the closure a call answers, `made(3)()` — the `fn_call_tmp` block that
+  // names the closure, the call its last operator: what a function value answers is its own.)
+  if len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 && el_ex_base::calls_an_answered_value(vars, tail) {
+    return code;
+  }
   // (…and so is a tail call that borrows nothing and is handed no buffer: no buffer of this
   // body among its arguments, none of its own to take, and a result with no deps — a generic
   // instance answering a fresh store, `xs.reduce([], f)`: `ls` and `extra` both empty  A bodiless callee's

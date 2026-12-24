@@ -409,6 +409,7 @@ impl Run<'_> {
                         Self::carry_points(&mut st, src, *x);
                     }
                 }
+                self.frame_reads(&mut st, *x, val);
                 st.placed.retain(|(r, _)| r != x);
                 if let Value::Call(op, a) = val.unspan()
                     && (*op == self.ops.place
@@ -2663,6 +2664,59 @@ impl Run<'_> {
         Some((st, val))
     }
 
+    /// `@FR-G-Call` — the frame of the generator call `value` reads the closure it is called
+    /// through, and each closure it is handed, at every advance: whoever holds the handle
+    /// (`holder`) points at them, so a closure the frame ended is a read after its end at the next
+    /// step, or where the holder leaves.  A handle put into a holder brings what it points at.
+    /// Asked after the call: a closure the generator's frame took (`OpCoroutineAdopt`) is the
+    /// name's no more.  `LOFT_RECORDS_NO_FRAME_CLOSURE=1` reads no closure through a handle.
+    pub(super) fn frame_reads(&self, s: &mut State, holder: u16, value: &Value) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FRAME_CLOSURE").is_some()) {
+            return;
+        }
+        let function = &self.data.def(self.d_nr).variables;
+        let is_fn = |v: u16| {
+            v < function.count() && matches!(function.tp(v).base(), crate::data::Type::Function(..))
+        };
+        let mut read: Vec<u16> = Vec::new();
+        let args = match value.tail().unspan() {
+            Value::Var(h)
+                if *h < function.count()
+                    && *h != holder
+                    && matches!(function.tp(*h).base(), crate::data::Type::Iterator(..)) =>
+            {
+                Self::carry_points(s, *h, holder);
+                return;
+            }
+            Value::Call(d, args)
+                if matches!(
+                    self.data.def(*d).name(),
+                    "OpCoroutineAdopt" | "OpCoroutineRetain"
+                ) =>
+            {
+                return self.frame_reads(s, holder, &args[0]);
+            }
+            Value::Call(d, args) if self.is_generator(*d) => args,
+            Value::CallRef(f, args)
+                if matches!(function.tp(*f).base(), crate::data::Type::Function(_, ret, ..)
+                    if matches!(ret.base(), crate::data::Type::Iterator(..))) =>
+            {
+                read.push(*f);
+                args
+            }
+            _ => return,
+        };
+        read.extend(args.iter().filter_map(Self::tail_var).filter(|&v| is_fn(v)));
+        let stores: Pts = read
+            .into_iter()
+            .flat_map(|v| Self::stores_of(&Self::pts(s, v)))
+            .map(Pt::Store)
+            .collect();
+        if !stores.is_empty() {
+            s.points.entry(holder).or_default().extend(stores);
+        }
+    }
+
     pub(super) fn root_var(place: Option<&Value>, get_field: u32) -> Option<u16> {
         match place?.unspan() {
             Value::Var(x) => Some(*x),
@@ -2866,7 +2920,12 @@ impl Run<'_> {
                 .into_iter()
                 .filter(|(v, _)| !function.is_argument(*v))
                 .collect();
-        if release.is_empty() {
+        let closures = crate::gen_facts::stopped_fn_locals(self.data, self.data.def(self.d_nr));
+        let holds_a_closure = (0..function.count()).any(|v| {
+            !function.is_argument(v)
+                && matches!(function.tp(v).base(), crate::data::Type::Function(..))
+        });
+        if release.is_empty() && !holds_a_closure {
             return;
         }
         let before: BTreeSet<Finding> = self.findings.keys().cloned().collect();
@@ -2892,6 +2951,16 @@ impl Run<'_> {
                 ),
                 None => self.free_op(self.ops.free_ref, &[Value::Var(v)], stop),
             };
+        }
+        // `@FR-G-Call` — the closure a fn local holds, its captures with it.
+        let drop_fn = self.data.def_nr("OpDropFnRef");
+        for v in closures {
+            let keep = stop.clone();
+            stop = self
+                .eval(&Value::Call(drop_fn, vec![Value::Var(v)]), stop)
+                .map_or(keep, |(s, _)| s);
+            stop = self.free_op(self.ops.free_ref, &[Value::Var(v)], stop);
+            self.bind(&mut stop, v, &Val::null());
         }
         // What the stopped frame leaves live is a leak, as at any exit: a store a closure
         // record adopted stayed allocated when its release ran no cascade (P17-D8).

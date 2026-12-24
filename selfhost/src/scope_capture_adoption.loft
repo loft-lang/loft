@@ -1737,9 +1737,9 @@ fn set_latest(latest: vector<scope_scan::VarList>, g: integer, held: vector<inte
 pub fn claimed_into_delivered(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function) -> vector<integer> {
   body = s.def_code;
   sources: vector<integer> = [];
-  return_sources_walk(s, body, sources);
+  return_sources_walk(b, s, body, sources);
   if scope_free_vars::last_non_free_result(s, [body]) >= 0 {
-    scope_free_vars::collect_return_sources(s, body, sources);
+    scope_free_vars::collect_return_sources(b, s, body, sources);
   }
   retbuf = scope_phase::hidden_return_buffer_var(b, s.d_nr, f);
   out: vector<integer> = [];
@@ -1756,14 +1756,14 @@ pub fn claimed_into_delivered(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   out
 }
 
-fn return_sources_walk(s: scope_scan::Scopes, n: ir::Node, sources: vector<integer>) {
+fn return_sources_walk(b: ir::Bundle, s: scope_scan::Scopes, n: ir::Node, sources: vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
-    NdReturn { inner } => scope_free_vars::collect_return_sources(s, inner, sources),
+    NdReturn { inner } => scope_free_vars::collect_return_sources(b, s, inner, sources),
     _ => {}
   }
   for c in scope_fn::children(u) {
-    return_sources_walk(s, c, sources);
+    return_sources_walk(b, s, c, sources);
   }
 }
 
@@ -2310,12 +2310,12 @@ pub fn record_store_leaves_frame(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Fu
 fn returned_closure_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   sources: vector<integer> = [];
-  for leaf in returned_leaves(s, f, sources, out) {
+  for leaf in returned_leaves(b, s, f, sources, out) {
     match scope_fn::unspan(leaf) {
       NdFnRef { var: w } => if !scope_fn::has(out, w) {
         out += [w];
       },
-      _ => scope_free_vars::collect_return_sources(s, leaf, sources)
+      _ => scope_free_vars::collect_return_sources(b, s, leaf, sources)
     }
   }
   for v in sources {
@@ -2331,7 +2331,7 @@ pub fn returned_records_by_arm(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Func
   arms: vector<scope_scan::VarList> = [];
   sources: vector<integer> = [];
   unused: vector<integer> = [];
-  for leaf in returned_leaves(s, f, sources, unused) {
+  for leaf in returned_leaves(b, s, f, sources, unused) {
     recs: vector<integer> = [];
     lv = ir_pass_tree::var_of(leaf);
     if lv != null && lv! < scope_fn::count(f) && scope_fn::fn_label(f, lv!).starts_with("__ret_") {
@@ -2341,7 +2341,7 @@ pub fn returned_records_by_arm(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Func
       NdFnRef { var: w } => { recs += [w]; },
       _ => {
         from: vector<integer> = [];
-        scope_free_vars::collect_return_sources(s, leaf, from);
+        scope_free_vars::collect_return_sources(b, s, leaf, from);
         for v in from {
           closure_records_of_source(b, f, v, recs);
           recs += scope_arm_release::possible_records(f, s.def_code, v);
@@ -2355,11 +2355,11 @@ pub fn returned_records_by_arm(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Func
 
 // port: returned_leaves — the values in RETURN POSITION, one per arm.
 // `sources` takes the locals each `return` names.
-fn returned_leaves(s: scope_scan::Scopes, f: ir::Function, sources: vector<integer>, out: vector<integer>) -> vector<ir::Node> {
+fn returned_leaves(b: ir::Bundle, s: scope_scan::Scopes, f: ir::Function, sources: vector<integer>, out: vector<integer>) -> vector<ir::Node> {
   leaves: vector<ir::Node> = [];
   body = s.def_code;
   delivered: vector<ir::Node> = [body];
-  returned_walk(s, body, sources, out, delivered);
+  returned_walk(b, s, body, sources, out, delivered);
   hoisted: vector<integer> = [];
   for t in sources {
     if t < scope_fn::count(f) && scope_fn::fn_label(f, t).starts_with("__ret_") {
@@ -2405,11 +2405,11 @@ fn returned_leaves(s: scope_scan::Scopes, f: ir::Function, sources: vector<integ
 // direct `return fn() { … }`, an `if`/`match` arm, a block tail): a synchronous callback argument
 // in `return run(fn(x) { … })` does not.  `LOFT_NO_EXPLICIT_RETURN_DELIVERED=1` takes every
 // record the `return`'s subtree builds instead.
-fn returned_walk(s: scope_scan::Scopes, n: ir::Node, sources: vector<integer>, out: vector<integer>, delivered: vector<ir::Node>) {
+fn returned_walk(b: ir::Bundle, s: scope_scan::Scopes, n: ir::Node, sources: vector<integer>, out: vector<integer>, delivered: vector<ir::Node>) {
   u = scope_fn::unspan(n);
   match u {
     NdReturn { inner } => {
-      scope_free_vars::collect_return_sources(s, inner, sources);
+      scope_free_vars::collect_return_sources(b, s, inner, sources);
       if env_variable("LOFT_NO_EXPLICIT_RETURN_DELIVERED") != null {
         fnref_records(inner, out);
       } else {
@@ -2419,7 +2419,7 @@ fn returned_walk(s: scope_scan::Scopes, n: ir::Node, sources: vector<integer>, o
     _ => {}
   }
   for c in scope_fn::children(u) {
-    returned_walk(s, c, sources, out, delivered);
+    returned_walk(b, s, c, sources, out, delivered);
   }
 }
 
@@ -2563,7 +2563,7 @@ fn records_of_link_write(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, 
         delivered += [t];
         delivered += [e];
       },
-      _ => scope_free_vars::collect_return_sources(s, cur, sources)
+      _ => scope_free_vars::collect_return_sources(b, s, cur, sources)
     }
   }
   for v in sources {

@@ -8,6 +8,7 @@
 // `@I60`.  Unhandled exit shapes call `scope_scan::refuse` by name.
 
 use scope_arm_release;
+use scope_displaced_closure;
 use ir;
 use scope_fn;
 use scope_tuple_fn_mirror;
@@ -235,8 +236,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   view_sources: vector<integer> = [];
   rebound_sources: vector<integer> = [];
   if is_return {
-    collect_return_sources(s, expr, sources);
-    collect_tuple_fn_members(s, f, expr, sources);
+    collect_return_sources(b, s, expr, sources);
+    collect_tuple_fn_members(b, s, f, expr, sources);
     if return_has_null_arm(expr, s.ops.null_ref_sentinel) {
       // Asked through `base()`: `@FR-L-Null` gives `t?` the storage of `t`, so a source that may
       // be absent owns its store the same way.  The free lands where the return is, so it names
@@ -491,7 +492,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     scope_scan::set_scope_of(s, tmp, s.scope);
     s.var_order += [tmp];
     result = bind_return_temp(s, b, tmp, expr, f);
-    free_copied_text_sources(s, result, expr, ls, f);
+    free_copied_text_sources(b, s, result, expr, ls, f);
     result += ls;
     result += [ir::NdReturn { inner: ir::NdVar { n: tmp } }];
     return result;
@@ -544,7 +545,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     if buf >= 0 {
       delivered = push_text_arms(b, expr, buf);
       result: vector<ir::Node> = [delivered];
-      free_copied_text_sources(s, result, expr, ls, f);
+      free_copied_text_sources(b, s, result, expr, ls, f);
       result += ls;
       result += [ir::NdReturn { inner: ir::NdVar { n: buf } }];
       return result;
@@ -557,7 +558,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
       scope_scan::set_scope_of(s, tmp, s.scope);
       s.var_order += [tmp];
       result: vector<ir::Node> = [scope_fn::v_set(tmp, expr)];
-      free_copied_text_sources(s, result, expr, ls, f);
+      free_copied_text_sources(b, s, result, expr, ls, f);
       result += [scope_fn::v_set(buf, ir::NdVar { n: tmp }), free_text(s, tmp)];
       result += ls;
       result += [ir::NdReturn { inner: ir::NdVar { n: buf } }];
@@ -571,7 +572,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     scope_scan::set_scope_of(s, tmp, s.scope);
     s.var_order += [tmp];
     result: vector<ir::Node> = [scope_fn::v_set(tmp, expr)];
-    free_copied_text_sources(s, result, expr, ls, f);
+    free_copied_text_sources(b, s, result, expr, ls, f);
     result += ls;
     result += [ir::NdReturn { inner: ir::NdVar { n: tmp } }];
     return result;
@@ -1487,28 +1488,35 @@ pub fn returned_var_null_unified(n: ir::Node, null_nr: integer) -> integer {
 }
 
 // port: returns.rs fn collect_return_sources
-pub fn collect_return_sources(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
+pub fn collect_return_sources(b: ir::Bundle, s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
   match n {
     NdVar { n: v } => if !scope_fn::has(out, v) { out += [v]; },
     NdBlock { block } => {
       l = last_non_free_result(s, block[0].operators);
       if l >= 0 {
-        collect_return_sources(s, block[0].operators[l]!, out);
+        collect_return_sources(b, s, block[0].operators[l]!, out);
       }
     },
-    NdReturn { inner } => collect_return_sources(s, inner, out),
-    NdDrop { inner } => collect_return_sources(s, inner, out),
+    NdReturn { inner } => collect_return_sources(b, s, inner, out),
+    NdDrop { inner } => collect_return_sources(b, s, inner, out),
     NdInsert { items } => {
       l = last_non_free_result(s, items);
       if l >= 0 {
-        collect_return_sources(s, items[l]!, out);
+        collect_return_sources(b, s, items[l]!, out);
       }
     },
     NdIf { t, f } => {
-      collect_return_sources(s, t, out);
-      collect_return_sources(s, f, out);
+      collect_return_sources(b, s, t, out);
+      collect_return_sources(b, s, f, out);
     },
-    NdSpan { inner } => collect_return_sources(s, inner, out),
+    NdSpan { inner } => collect_return_sources(b, s, inner, out),
+    // `@FR-L-CapOwn` — a closure handed to a moved variant is the callee's from the call on: it leaves
+    // with this value or was released there, and the frame releases neither.
+    NdCall { def_nr, args } => for a in args {
+      if scope_displaced_closure::takes_closure(b, def_nr, a#index) {
+        collect_return_sources(b, s, a, out);
+      }
+    },
     _ => {}
   }
 }
@@ -1517,33 +1525,33 @@ pub fn collect_return_sources(s: scope_scan::Scopes, n: ir::Node, out: vector<in
 // result position hands out as members (`return (g, 3)` delivers `g`'s closure as `return g`
 // does).  Only fn-typed locals: a heap member is copied into the tuple's own backing
 // (`@FR-T-Cons`).
-pub fn collect_tuple_fn_members(s: scope_scan::Scopes, f: ir::Function, n: ir::Node, out: vector<integer>) {
+pub fn collect_tuple_fn_members(b: ir::Bundle, s: scope_scan::Scopes, f: ir::Function, n: ir::Node, out: vector<integer>) {
   match scope_fn::unspan(n) {
     NdTuple { items } => {
       for m in items {
         found: vector<integer> = [];
-        collect_return_sources(s, m, found);
+        collect_return_sources(b, s, m, found);
         for v in found {
           if v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && !scope_fn::has(out, v) {
             out += [v];
           }
         }
-        collect_tuple_fn_members(s, f, m, out);
+        collect_tuple_fn_members(b, s, f, m, out);
       }
     },
     NdBlock { block } => {
       l = last_non_free_result(s, block[0].operators);
       if l >= 0 {
-        collect_tuple_fn_members(s, f, block[0].operators[l]!, out);
+        collect_tuple_fn_members(b, s, f, block[0].operators[l]!, out);
       }
     },
     NdInsert { items } => {
       l = last_non_free_result(s, items);
       if l >= 0 {
-        collect_tuple_fn_members(s, f, items[l]!, out);
+        collect_tuple_fn_members(b, s, f, items[l]!, out);
       }
     },
-    NdReturn { inner } => collect_tuple_fn_members(s, f, inner, out),
+    NdReturn { inner } => collect_tuple_fn_members(b, s, f, inner, out),
     // A tuple local hands out the records its mirrors name.
     NdVar { n: t } => if t < scope_fn::count(f) {
       for m in scope_tuple_fn_mirror::mirrors_of(f, t) {
@@ -1553,8 +1561,8 @@ pub fn collect_tuple_fn_members(s: scope_scan::Scopes, f: ir::Function, n: ir::N
       }
     },
     NdIf { t, f: e } => {
-      collect_tuple_fn_members(s, f, t, out);
-      collect_tuple_fn_members(s, f, e, out);
+      collect_tuple_fn_members(b, s, f, t, out);
+      collect_tuple_fn_members(b, s, f, e, out);
     },
     _ => {}
   }
@@ -1578,7 +1586,8 @@ pub fn last_result(o: scope_scan::Ops, ops: vector<ir::Node>) -> integer {
   -1
 }
 
-// A free of a local, a free of a tuple local's
+// A free of a local, the drop of what a closure owns before its free (`@FR-L-CapOwn`: read as
+// the value, a function answering `pick(c, n, made(2))()` answered the drop), a free of a tuple local's
 // member and the sentinel reset that marks a freed reference dead (a tuple comparison's block ends
 // in the last two, loft#2055), and the free of a store a closure record may have taken over,
 // `if <distinct> { null } else { <release> }` (loft#2519, guarded by
@@ -1592,7 +1601,7 @@ pub fn is_cleanup(o: scope_scan::Ops, op: ir::Node) -> boolean {
     return true;
   }
   match scope_fn::unspan(op) {
-    NdCall { def_nr, args } => scope_scan::is_free_op(o, def_nr) && scope_fn::unspan(args[0] ?? ir::NdNull) is NdTupleGet,
+    NdCall { def_nr, args } => def_nr == o.drop_fn_ref || (scope_scan::is_free_op(o, def_nr) && scope_fn::unspan(args[0] ?? ir::NdNull) is NdTupleGet),
     NdSet { inner } => match scope_fn::unspan(inner) {
       NdCall { def_nr, args } => len(args) == 0 && def_nr == o.null_ref_sentinel,
       _ => false
@@ -1706,9 +1715,9 @@ pub fn text_return_buffer_for(b: ir::Bundle, expr: ir::Node, f: ir::Function, d_
 }
 
 // port: insert_free.rs fn free_copied_text_sources
-fn free_copied_text_sources(s: scope_scan::Scopes, result: vector<ir::Node>, expr: ir::Node, pending: vector<ir::Node>, f: ir::Function) {
+fn free_copied_text_sources(b: ir::Bundle, s: scope_scan::Scopes, result: vector<ir::Node>, expr: ir::Node, pending: vector<ir::Node>, f: ir::Function) {
   srcs: vector<integer> = [];
-  collect_return_sources(s, expr, srcs);
+  collect_return_sources(b, s, expr, srcs);
   for w in srcs {
     if !scope_fn::is_text(scope_fn::tp(f, w)) || scope_fn::is_argument(f, w) {
       continue;
@@ -1887,7 +1896,7 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
       tb = if is_text_result && !(scope_fn::unspan(o) is NdNull) { text_return_buffer_for(b, o, f, s.d_nr) } else { -1 };
       if tb >= 0 {
         ls += [push_text_arms(b, o, tb)];
-        free_copied_text_sources(s, ls, o, pending, f);
+        free_copied_text_sources(b, s, ls, o, pending, f);
         hoist_tmp = tb;
       } else {
         s.ret_temp_counter += 1;
@@ -1906,7 +1915,7 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
           ls += [scope_fn::v_set(tmp, o)];
         }
         if is_text_result {
-          free_copied_text_sources(s, ls, o, pending, f);
+          free_copied_text_sources(b, s, ls, o, pending, f);
         }
         hoist_tmp = tmp;
         if is_text_result && !(scope_fn::unspan(o) is NdNull) {

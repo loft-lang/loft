@@ -411,6 +411,7 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     cursor_index::<false>,
     cursor_next_pos::<false>,
     walk_onto::<false>,
+    coroutine_adopt::<false>,
 ];
 
 /// [`OPERATORS`] with the direct stack path compiled in (`@FR-R-FastTable`): valid
@@ -804,6 +805,7 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     cursor_index::<true>,
     cursor_next_pos::<true>,
     walk_onto::<true>,
+    coroutine_adopt::<true>,
 ];
 
 /// [`OPERATORS_FAST`] with the bytecode position and the stack top passed in and
@@ -1197,6 +1199,7 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     cursor_index_r,
     cursor_next_pos_r,
     walk_onto_r,
+    coroutine_adopt_r,
 ];
 
 // The slot names and class sizes these tables are laid out by: `op_layout`.
@@ -7465,6 +7468,21 @@ fn walk_onto<const F: bool>(s: &mut State) {
 fn walk_onto_r(s: &mut State, r: Regs) -> Regs {
     s.regs_in(r);
     walk_onto::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn coroutine_adopt<const F: bool>(s: &mut State) {
+    let operands = s.operands(2);
+    let v_fn_var = operands.get::<u16>(0);
+    let v_gen = s.get_stack_m::<F, DbRef>();
+    let new_value = s.coroutine_adopt(v_gen, v_fn_var);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn coroutine_adopt_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    coroutine_adopt::<true>(s);
     s.regs_out()
 }
 

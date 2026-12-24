@@ -40,6 +40,7 @@ Regenerate the table after changing a template or porting a `State` method:
 
 ```bash
 LOFT_NO_NATIVE_LIBS=1 loft --interpret --lib selfhost/src --lib selfhost/crt/src \
+  --lib lib/loft_vm/src --lib lib/loft_ir/src \
   selfhost/front/create.loft $PWD/default $PWD/lib/loft_vm/src/state.loft $PWD/lib/loft_vm/src/fill.loft
 ```
 

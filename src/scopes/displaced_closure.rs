@@ -13,14 +13,16 @@
 //!
 //! A pass of a loop lends such a closure to names that let go of it by the next one: a closure
 //! that captures `f` and is only called in the pass, and a local that is only called
-//! (`a = if c { fw } else { f = made(i); f }`), which lets go where it is assigned again.
+//! (`a = if c { fw } else { f = made(i); f }`), which lets go where it is assigned again.  The
+//! closure built in the pass lets go sooner where nothing calls it any more
+//! (`g = fn() { f() }; g(); f = made(i)`).
 //!
 //! Runs on the scan's own output, so a release the scan placed is seen as what it is: it reads
 //! the local, and this pass leaves that assignment alone.
 
-use super::closure_keep::value_may_carry_fnref;
+use super::closure_keep::{dead_after_each, only_calls_argument, value_may_carry_fnref};
 use crate::data::{Data, DefType, Type, Value, v_set};
-use crate::fxhash::FxHashSet as HashSet;
+use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 use std::collections::BTreeSet;
 
@@ -80,11 +82,13 @@ pub(super) fn release_displaced(data: &mut Data, d_nr: u32) {
     let mut vars = data.def(d_nr).variables().clone();
     let mut temps = 0;
     for v in locals {
+        let ended = borrowers.ended_at(&code, v);
         let mut walk = Walk {
             data,
             vars: &mut vars,
             v,
             borrowers: &borrowers,
+            ended: &ended,
             lent: BTreeSet::new(),
             seen: BTreeSet::new(),
             now: Held::Unknown,
@@ -120,6 +124,60 @@ pub(crate) fn answers_own_closure(call: &Value, vars: &Function, data: &Data) ->
             .any(|(i, a)| !takes_closure(data, *f, i) && value_may_carry_fnref(a, vars, data))
 }
 
+/// [`answers_own_closure`], with the callees' bodies read: a parameter the callee only calls is
+/// lent for the call, and the answer is not it.  The parser cannot ask this, a callee below its
+/// caller having no body yet; the store records ask it of the settled bodies.
+pub(crate) fn answer_is_the_callers(call: &Value, vars: &Function, data: &Data) -> bool {
+    if answers_own_closure(call, vars, data) {
+        return true;
+    }
+    let Value::Call(f, args) = call.unspan() else {
+        return false;
+    };
+    let def = data.def(*f);
+    matches!(def.def_type, DefType::Function)
+        && !def.is_operator()
+        && matches!(def.returned().base(), Type::Function(..))
+        && args.iter().enumerate().all(|(i, a)| {
+            takes_closure(data, *f, i)
+                || !value_may_carry_fnref(a, vars, data)
+                || only_calls_argument(data, *f, i)
+        })
+}
+
+/// Does this frame release the closure `call` answers?  `LOFT_NO_CALLED_ARGUMENT_ANSWER=1` reads no
+/// callee's body for it.
+fn released_here(call: &Value, vars: &Function, data: &Data) -> bool {
+    if crate::env_once!(std::env::var_os("LOFT_NO_CALLED_ARGUMENT_ANSWER").is_some()) {
+        return answers_own_closure(call, vars, data);
+    }
+    answer_is_the_callers(call, vars, data)
+}
+
+/// `@FR-L-CapOwn` — `either(c, f)()`: the closure a call answers has no name but the block's own,
+/// which the parser marked as one that may be the closure `f` holds.  Where the bodies say it is
+/// the caller's, the block releases it.
+pub(super) fn release_unnamed_answers(data: &mut Data, fresh: &[u32]) {
+    for &d_nr in fresh {
+        let def = data.def(d_nr);
+        let vars = def.variables();
+        let mut found = Vec::new();
+        def.code().walk(&mut |n| {
+            if let Value::Block(b) = n
+                && b.name == "fn_call_tmp"
+                && let Some(Value::Set(v, call)) = b.operators.first().map(Value::unspan)
+                && vars.is_skip_free(*v)
+                && released_here(call, vars, data)
+            {
+                found.push(*v);
+            }
+        });
+        for v in found {
+            data.definitions[d_nr as usize].variables.clear_skip_free(v);
+        }
+    }
+}
+
 /// `@FR-L-CapOwn` — is parameter `i` of `f` a function value the callee owns (a moved variant's,
 /// `crate::variants`)?  The caller then holds no name for the closure it hands over there.
 pub(super) fn takes_closure(data: &Data, f: u32, i: usize) -> bool {
@@ -141,6 +199,9 @@ struct Borrowers {
     records: HashSet<u16>,
     /// The fn locals that are called, captured by such a closure, and read no other way.
     called: HashSet<u16>,
+    /// Per record of `records` that only fn locals hold which are called and read no other way:
+    /// those locals.
+    holders: HashMap<u16, Vec<u16>>,
 }
 
 impl Borrowers {
@@ -155,8 +216,62 @@ impl Borrowers {
         let ends = ["OpFnRefDetachShared", "OpDropFnRef", "OpFreeRef"].map(|n| data.def_nr(n));
         let tests = ["OpDistinctStore", "OpFnRefClosure"].map(|n| data.def_nr(n));
         strike_read(code, &records, &ends, tests, &mut called);
-        Borrowers { records, called }
+        let holders = holders_of(code, &records);
+        Borrowers {
+            records,
+            called,
+            holders,
+        }
     }
+
+    /// Per assignment of `v`, by its address: the records nothing calls from there on.
+    fn ended_at(&self, code: &Value, v: u16) -> HashMap<usize, Vec<u16>> {
+        let mut out: HashMap<usize, Vec<u16>> = HashMap::default();
+        if self.holders.is_empty() {
+            return out;
+        }
+        code.walk(&mut |n| {
+            if !matches!(n, Value::Set(x, _) if *x == v) {
+                return;
+            }
+            let here = |m: &Value| std::ptr::eq(m.unspan(), n);
+            let ended = self
+                .holders
+                .iter()
+                .filter(|(_, by)| by.iter().all(|h| dead_after_each(code, &[*h], &here)))
+                .map(|(record, _)| *record)
+                .collect();
+            out.insert(std::ptr::from_ref(n) as usize, ended);
+        });
+        out
+    }
+}
+
+/// [`Borrowers::holders`]: a record built anywhere but as the value of a fn local has none, and
+/// neither has one whose local is read as a value.
+fn holders_of(code: &Value, records: &HashSet<u16>) -> HashMap<u16, Vec<u16>> {
+    let mut holders: HashMap<u16, Vec<u16>> = HashMap::default();
+    let mut builds: HashMap<u16, usize> = HashMap::default();
+    let mut read: HashSet<u16> = HashSet::default();
+    code.walk(&mut |n| match n {
+        Value::Set(h, rhs) => {
+            if let Some(r) = record_built(rhs).filter(|r| records.contains(r)) {
+                holders.entry(r).or_default().push(*h);
+            }
+        }
+        Value::Block(_) => {
+            if let Some(r) = record_built(n) {
+                *builds.entry(r).or_default() += 1;
+            }
+        }
+        Value::Var(x) | Value::FnRefDnr(x) => {
+            read.insert(*x);
+        }
+        _ => {}
+    });
+    holders
+        .retain(|r, by| builds.get(r) == Some(&by.len()) && !by.iter().any(|h| read.contains(h)));
+    holders
 }
 
 /// Take out of `called` each fn local `n` reads as a value: anywhere but in the build of one of
@@ -200,6 +315,8 @@ struct Walk<'a> {
     vars: &'a mut Function,
     v: u16,
     borrowers: &'a Borrowers,
+    /// [`Borrowers::ended_at`] each assignment of `v`.
+    ended: &'a HashMap<usize, Vec<u16>>,
     /// The [`Borrowers`] that may name the closure `v` holds now.
     lent: BTreeSet<u16>,
     /// Those it was lent to since the innermost loop was entered.
@@ -227,6 +344,7 @@ impl Walk<'_> {
 
     /// Follow `node`, whose value is given to fn local `to` where one is named.
     fn visit(&mut self, node: &mut Value, to: Option<u16>) {
+        let here = std::ptr::from_ref(node.unspan()) as usize;
         if let Some(record) = record_built(node)
             && self.borrowers.records.contains(&record)
         {
@@ -258,6 +376,9 @@ impl Walk<'_> {
             Value::Var(x) | Value::FnRefDnr(x) if *x == self.v => self.hold(Held::Unknown),
             Value::Set(x, rhs) if *x == self.v => {
                 self.visit(rhs, None);
+                for record in self.ended.get(&here).into_iter().flatten() {
+                    self.lent.remove(record);
+                }
                 let displaced = self.now == Held::Sole && self.lent.is_empty();
                 let held = self.answers(rhs);
                 self.hold(held);
@@ -292,38 +413,7 @@ impl Walk<'_> {
                     }
                 }
             }
-            Value::Loop(body) => {
-                let (low, high, write) = (self.low, self.high, self.write);
-                let seen = std::mem::replace(&mut self.seen, self.lent.clone());
-                let outside = self.lent.clone();
-                (self.low, self.high) = (self.now, self.now);
-                self.write = false;
-                for op in &mut body.operators {
-                    self.visit(op, None);
-                }
-                // A pass begins, and the loop ends, with what any point of a pass may leave:
-                // a `break` and a `continue` are such points.
-                let any = if self.low == Held::Unknown {
-                    Held::Unknown
-                } else {
-                    self.high
-                };
-                self.write = write;
-                // A closure built in a pass is gone with it; a local may name one until it is
-                // assigned again.
-                let mut lent = self.seen.clone();
-                lent.retain(|x| outside.contains(x) || !self.borrowers.records.contains(x));
-                if write {
-                    (self.now, self.lent) = (any, lent.clone());
-                    for op in &mut body.operators {
-                        self.visit(op, None);
-                    }
-                }
-                (self.now, self.lent) = (any, lent);
-                self.seen.extend(seen);
-                self.low = self.low.min(low).min(any);
-                self.high = self.high.max(high).max(any);
-            }
+            Value::Loop(body) => self.passes(&mut body.operators),
             // Bodies that run apart from the text around them.
             Value::Iter(..) | Value::Parallel(..) => {
                 if node.any_node(&mut |n| {
@@ -336,6 +426,40 @@ impl Walk<'_> {
             Value::Insert(ops) => self.list(ops, to),
             other => other.for_each_child_mut(&mut |c| self.visit(c, None)),
         }
+    }
+
+    /// Follow a loop's `body`: once to find what a pass may leave, and again from there.
+    fn passes(&mut self, body: &mut [Value]) {
+        let (low, high, write) = (self.low, self.high, self.write);
+        let seen = std::mem::replace(&mut self.seen, self.lent.clone());
+        let outside = self.lent.clone();
+        (self.low, self.high) = (self.now, self.now);
+        self.write = false;
+        for op in body.iter_mut() {
+            self.visit(op, None);
+        }
+        // A pass begins, and the loop ends, with what any point of a pass may leave:
+        // a `break` and a `continue` are such points.
+        let any = if self.low == Held::Unknown {
+            Held::Unknown
+        } else {
+            self.high
+        };
+        self.write = write;
+        // A closure built in a pass is gone with it; a local may name one until it is
+        // assigned again.
+        let mut lent = self.seen.clone();
+        lent.retain(|x| outside.contains(x) || !self.borrowers.records.contains(x));
+        if write {
+            (self.now, self.lent) = (any, lent.clone());
+            for op in body.iter_mut() {
+                self.visit(op, None);
+            }
+        }
+        (self.now, self.lent) = (any, lent);
+        self.seen.extend(seen);
+        self.low = self.low.min(low).min(any);
+        self.high = self.high.max(high).max(any);
     }
 
     /// Follow statements whose last one is the value given to `to`.
@@ -352,7 +476,7 @@ impl Walk<'_> {
             // A function's number alone is one that captured nothing.
             Value::Null | Value::Int(_) => Held::Nothing,
             Value::FnRef(_, u16::MAX, _) => Held::Nothing,
-            Value::Call(..) if answers_own_closure(rhs, self.vars, self.data) => Held::Sole,
+            Value::Call(..) if released_here(rhs, self.vars, self.data) => Held::Sole,
             Value::If(_, t, f) => self.answers(t).join(self.answers(f)),
             Value::Block(b) => b
                 .operators

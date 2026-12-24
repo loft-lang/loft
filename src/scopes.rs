@@ -82,6 +82,7 @@ mod branches;
 mod buffer_detach;
 mod buffers;
 mod by_index;
+mod called_closures;
 pub(crate) use buffers::{body_block_mut, free_ops};
 pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
@@ -97,7 +98,8 @@ mod construct_elide;
 mod convert;
 mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
-pub(crate) use displaced_closure::answers_own_closure;
+pub(crate) use displaced_closure::{answer_is_the_callers, answers_own_closure};
+pub(crate) use held_answer::{any_exit, fold_held_answer, hands_back};
 mod disturbance;
 mod drops;
 mod fn_param_targets;
@@ -142,6 +144,7 @@ mod text_replace;
 mod text_return_check;
 mod tuple_fn_mirror;
 mod tuple_members;
+mod value_names;
 mod value_struct;
 mod view_walk;
 mod witness;
@@ -924,6 +927,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     loop_names::one_local_per_loop(data, &fresh);
     // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.
     held_answer::answer_in_place(data, &fresh);
+    // `@FR-L-CapOwn` — a call's closure called without a name, released where it is the caller's.
+    displaced_closure::release_unnamed_answers(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
     crate::timeout::checkpoint_phase("scopes/pre-passes/pure-reuse");
     crate::pure_reuse::rewrite_program(data, database);
@@ -1015,6 +1020,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         crate::data::checkpoint_def("scopes/prepare", data, d_nr);
         let mut orig_code = data.definitions[d_nr as usize].code.clone();
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
+        value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
         capture_home::one_backing_per_capture(&mut orig_code, &mut orig_vars, data);
         // A join copied into a container is written out per arm before any analysis reads it,
@@ -1022,6 +1028,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         write_out_joined_copies(&mut orig_code, &orig_vars, data);
         reassociate_coalesce_chains(&mut orig_code, &mut orig_vars, data);
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
+        called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);
         tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars);
         crate::data::checkpoint_def("scopes/scan", data, d_nr);
         // Phase 1: the normal scan → apply → set-scope pass.

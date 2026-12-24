@@ -3091,7 +3091,7 @@ fn emit_unit_with(
         &cx.tr_bodies(),
     ]
     .iter()
-    .any(|t| t.contains("loft_drop_closure("))
+    .any(|t| t.contains("loft_drop_closure"))
         // The link unit defines it for a placed file's unit that calls it.
         || link::seed_drops();
     if calls_drop {
