@@ -155,8 +155,20 @@ fn edit_one(
             return true;
         }
         if !vars.is_argument(v)
-            && found.sites.iter().filter(|o| o.holder == Some(v)).count() == 1
-            && only_called(code, v, s, vars)
+            && found
+                .sites
+                .iter()
+                .all(|o| o.holder != Some(v) || o.node == s.node)
+            && only_called(
+                code,
+                v,
+                found
+                    .sites
+                    .iter()
+                    .filter(|o| o.holder == Some(v) && o.arg.is_some())
+                    .count(),
+                vars,
+            )
             && dead_after_each(code, &[v], &|n| addr(n) == s.node)
             && builds_given(v, data, vars, code).is_some()
         {
@@ -290,8 +302,8 @@ fn declare(code: &mut Value, block: usize, wait: u16) {
     code.for_each_child_mut(&mut |c| declare(c, block, wait));
 }
 
-/// Is `v` only bound and called, but for the operand of `s`?
-fn only_called(code: &Value, v: u16, s: &Site, vars: &Function) -> bool {
+/// Is `v` only bound and called, but for the `handed` arguments of one generator call?
+fn only_called(code: &Value, v: u16, handed: usize, vars: &Function) -> bool {
     let mut reads = 0usize;
     code.walk(&mut |n| {
         reads += usize::from(match n.unspan() {
@@ -299,7 +311,7 @@ fn only_called(code: &Value, v: u16, s: &Site, vars: &Function) -> bool {
             _ => false,
         });
     });
-    !vars.is_captured(v) && reads == usize::from(s.arg.is_some())
+    !vars.is_captured(v) && reads == handed
 }
 
 /// The closure records whose closure a generator frame of this body takes
@@ -388,14 +400,25 @@ impl Found {
                     return;
                 }
             }
-            // A closure the frame has taken.
+            // A call whose frame has taken a closure.
             Value::Call(d, args) if *d == adopt => {
-                let mut call = args[0].unspan();
+                let (mut call, mut taken) = (n, Vec::new());
                 while let Value::Call(d, args) = call
                     && *d == adopt
                 {
+                    if let Some(Value::Var(v)) = args.get(1).map(Value::unspan) {
+                        taken.push(*v);
+                    }
                     call = args[0].unspan();
                 }
+                // The other closures the call reads are still to place.
+                let first = self.sites.len();
+                self.site(call, None, vars, data, path);
+                let mut at = 0;
+                self.sites.retain(|s| {
+                    at += 1;
+                    at <= first || s.holder.is_none_or(|v| !taken.contains(&v))
+                });
                 call.for_each_child(&mut |c| self.walk(c, vars, data, adopt, waits, path));
                 return;
             }

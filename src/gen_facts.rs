@@ -191,6 +191,54 @@ pub fn stopped_cascade(data: &crate::data::Data, def: &Definition, v: u16) -> Op
     found
 }
 
+/// `@FR-G-Closure` — the fn locals whose closure an abandoned suspended frame releases: those the
+/// body's own end releases plainly (`OpDropFnRef(f); OpFreeRef(f)`), by the same reading as
+/// [`owned_store_locals`].  One the body releases only after asking whether another name holds
+/// its closure is left out: a stopped frame cannot ask, and the closure stays allocated.
+/// `LOFT_NO_STOP_FN_LOCALS=1` answers none.
+#[must_use]
+pub fn stopped_fn_locals(data: &crate::data::Data, def: &Definition) -> Vec<u16> {
+    use crate::data::Value;
+    let vars = &def.variables();
+    let is_fn = |v: u16| !vars.is_argument(v) && matches!(vars.tp(v).base(), Type::Function(..));
+    if crate::env_once!(std::env::var_os("LOFT_NO_STOP_FN_LOCALS").is_some())
+        || !(0..vars.count()).any(is_fn)
+    {
+        return Vec::new();
+    }
+    let free_ref = data.def_nr("OpFreeRef");
+    let distinct = data.def_nr("OpDistinctStore");
+    let detach = data.def_nr("OpFnRefDetachShared");
+    let mut released: Vec<u16> = Vec::new();
+    let mut asked: Vec<u16> = Vec::new();
+    def.code().walk(&mut |n| {
+        let Value::Call(d, args) = n else { return };
+        if *d == free_ref {
+            if let Some(Value::Var(v)) = args.first().map(Value::unspan) {
+                released.push(*v);
+            }
+        } else if *d == distinct || *d == detach {
+            for a in args {
+                a.walk(&mut |m| {
+                    if let Value::Var(v) = m {
+                        asked.push(*v);
+                    }
+                });
+            }
+        }
+    });
+    let mut stops: std::collections::HashMap<u16, bool> = std::collections::HashMap::new();
+    yields_by_scope(def.code(), &mut stops);
+    (0..vars.count())
+        .filter(|&v| {
+            is_fn(v)
+                && released.contains(&v)
+                && !asked.contains(&v)
+                && stops.get(&vars.scope(v)) != Some(&false)
+        })
+        .collect()
+}
+
 /// Per block scope under `code`, whether a `yield` lies inside it; answers the same for `code`.
 /// A scope no block carries (one flattened into its parent) is not in the map.
 fn yields_by_scope(

@@ -2866,7 +2866,8 @@ impl Run<'_> {
                 .into_iter()
                 .filter(|(v, _)| !function.is_argument(*v))
                 .collect();
-        if release.is_empty() {
+        let closures = crate::gen_facts::stopped_fn_locals(self.data, self.data.def(self.d_nr));
+        if release.is_empty() && closures.is_empty() {
             return;
         }
         let before: BTreeSet<Finding> = self.findings.keys().cloned().collect();
@@ -2892,6 +2893,15 @@ impl Run<'_> {
                 ),
                 None => self.free_op(self.ops.free_ref, &[Value::Var(v)], stop),
             };
+        }
+        // `@FR-G-Closure` — the closure a fn local holds, its captures with it.
+        let drop_fn = self.data.def_nr("OpDropFnRef");
+        for v in closures {
+            let keep = stop.clone();
+            stop = self
+                .eval(&Value::Call(drop_fn, vec![Value::Var(v)]), stop)
+                .map_or(keep, |(s, _)| s);
+            stop = self.free_op(self.ops.free_ref, &[Value::Var(v)], stop);
         }
         // What the stopped frame leaves live is a leak, as at any exit: a store a closure
         // record adopted stayed allocated when its release ran no cascade (P17-D8).

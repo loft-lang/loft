@@ -2022,6 +2022,7 @@ impl State {
                 );
             }
             let mut owned_stores: Vec<(DbRef, Option<u32>)> = Vec::new();
+            let mut closures: Vec<(u32, DbRef)> = Vec::new();
             // A CREATED frame (never advanced) holds its arguments too: a generator handed a
             // handle took a hold on it at the call (`@FR-G-Hold`).  Its locals were
             // never assigned — its bytes end at the arguments — so only those are read.
@@ -2036,6 +2037,8 @@ impl State {
                 Self::drop_text_locals_in_bytes(d_nr, &mut frame.stack_bytes, &data_ptr);
                 owned_stores =
                     Self::owned_store_locals_in_bytes(d_nr, &mut frame.stack_bytes, &data_ptr);
+                closures =
+                    Self::stopped_fn_locals_in_bytes(d_nr, &mut frame.stack_bytes, &data_ptr);
             }
             let held = self.coroutines[idx]
                 .as_mut()
@@ -2069,8 +2072,47 @@ impl State {
                 }
                 self.free_ref_db(db);
             }
+            for (d_nr, closure) in closures {
+                self.release_closure(d_nr, closure);
+            }
             self.release_gen_closures(gen_ref);
         }
+    }
+
+    /// The closures the fn locals of a suspended generator hold (`gen_facts::stopped_fn_locals`),
+    /// read out of its serialised frame, each slot zeroed once read.
+    fn stopped_fn_locals_in_bytes(
+        d_nr: u32,
+        bytes: &mut [u8],
+        data_ptr: &crate::data_ref::DataRef,
+    ) -> Vec<(u32, DbRef)> {
+        let mut out = Vec::new();
+        let Some(data) = data_ptr.get() else {
+            return out;
+        };
+        let def = data.def(d_nr);
+        for v in crate::gen_facts::stopped_fn_locals(data, def) {
+            let off = def.variables().stack(v) as usize;
+            let end = off + 8 + std::mem::size_of::<DbRef>();
+            if end > bytes.len() {
+                continue; // no slot, or beyond the yield snapshot — never assigned
+            }
+            // SAFETY: a fn-ref's slot is the lambda's number and, 8 bytes on, its closure's
+            // reference, written by the layout `get_stack` reads.  Unaligned on purpose.
+            #[allow(clippy::cast_ptr_alignment)]
+            let (lambda, closure) = unsafe {
+                let at = bytes.as_ptr().add(off);
+                (
+                    std::ptr::read_unaligned(at.cast::<i64>()),
+                    std::ptr::read_unaligned(at.add(8).cast::<DbRef>()),
+                )
+            };
+            bytes[off..end].fill(0);
+            if closure.rec != 0 {
+                out.push((u32::try_from(lambda).unwrap_or(u32::MAX), closure));
+            }
+        }
+        out
     }
 
     /// `OpCoroutineAdopt(gen, f)` (`@FR-G-Closure`) — move the closure of the fn-ref at `fn_var`

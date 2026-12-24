@@ -1627,10 +1627,10 @@ fn built_by(op: &Value, database: u32) -> Option<u16> {
 /// Taken only where each record has one build, a statement `f = fn() {…}` of a holder `f`, and
 /// each capture is a scalar or text the record copies, or a local `x = […]` that nothing else
 /// captures or reads after the build: the record then owns the literal's store, on the paths that
-/// reach the build and on no other.  Any other capture (a struct, a closure, a local still read)
-/// answers no: its store has a second name, which needs the copy.  So does a frame that yields: a
-/// generator stopped early releases its record locals, and not what its fn locals hold.  And so
-/// does a closure that answers a generator, whose frame reads the captures after `f` moves on.
+/// reach the build and on no other.  A struct built in its local (`d = D { … }`) moves the same
+/// way.  Any other capture (a closure, a local still read) answers no: its store has a second
+/// name, which needs the copy.  And so does a closure that answers a generator, whose frame reads
+/// the captures after `f` moves on.
 fn builds_all_move(
     keep: &ClosureKeep,
     data: &Data,
@@ -1641,9 +1641,7 @@ fn builds_all_move(
         return Some(HashMap::default());
     }
     let answers_generator = |h: &u16| matches!(function.tp(*h).base(), Type::Function(_, ret, ..) if data.type_holds_generator(ret));
-    if keep.holders.iter().any(answers_generator)
-        || code.any_node(&mut |n| matches!(n.unspan(), Value::Yield(_)))
-    {
+    if keep.holders.iter().any(answers_generator) {
         return None;
     }
     let database = data.def_nr("OpDatabase");
@@ -1791,9 +1789,13 @@ fn with_its_views(x: u16, backing: u16, function: &Function) -> Vec<u16> {
     names
 }
 
-/// The backing `__vdb_N` of `x`, where every value `x` takes is a literal of its own in that
-/// backing and no other local views it.
+/// The local that holds the store of `x`: the backing `__vdb_N` where every value `x` takes is a
+/// literal of its own in that backing and no other local views it, or `x` itself where it is a
+/// struct built in place (`d = D { … }`) and takes no other value.
 fn own_literal_backing(x: u16, data: &Data, function: &Function, code: &Value) -> Option<u16> {
+    if matches!(function.tp(x).base(), Type::Reference(..)) {
+        return struct_built_in_place(x, data, function, code).then_some(x);
+    }
     let mut backing: HashSet<Option<u16>> = HashSet::default();
     let mut viewed: Vec<(u16, u16)> = Vec::new();
     code.walk(&mut |n| {
@@ -1813,11 +1815,26 @@ fn own_literal_backing(x: u16, data: &Data, function: &Function, code: &Value) -
     viewed.iter().all(|(_, other)| *other != b).then_some(b)
 }
 
+/// Is `x` a struct local whose one value is built in its own store: minted once, bound to nothing
+/// but null, and viewed by no other local?
+fn struct_built_in_place(x: u16, data: &Data, function: &Function, code: &Value) -> bool {
+    let database = data.def_nr("OpDatabase");
+    let (mut minted, mut other) = (0usize, function.is_argument(x));
+    code.walk(&mut |n| {
+        minted += usize::from(built_by(n, database) == Some(x));
+        if let Value::Set(y, rhs) = n.unspan() {
+            other |= *y == x && !matches!(rhs.unspan(), Value::Null);
+        }
+    });
+    minted == 1 && !other
+}
+
 /// Is a local read by nothing after any statement `takes` names, the ones that move what it holds
 /// (`f = g`, or the build that captures it)?  `names` is the local, then every view of its store.
 /// Yes where one statement list holds every mention of them and sets the local before it reads
 /// it, so no pass and no jump brings an old value back, and no statement after the move, up to
-/// the end of that list, mentions one.  A move in a loop inside that list may be reached again
+/// the end of that list, mentions one, unless a statement on the way binds the local anew: what is
+/// read from there on is the new value.  A move in a loop inside that list may be reached again
 /// without the set, and answers no.  A move inside an expression is one where no other part of
 /// the expression mentions them, whichever is evaluated first.
 pub(super) fn dead_after_each(code: &Value, names: &[u16], takes: &dyn Fn(&Value) -> bool) -> bool {
@@ -1870,8 +1887,17 @@ pub(super) fn dead_after_each(code: &Value, names: &[u16], takes: &dyn Fn(&Value
     fn unread(ops: &[Value], names: &[u16], takes: &dyn Fn(&Value) -> bool) -> bool {
         ops.iter().enumerate().all(|(i, op)| {
             !op.any_node(&mut |m| takes(m))
-                || (within(op, names, takes) && !ops[i + 1..].iter().any(|o| mentions(o, names)))
+                || (within(op, names, takes) && !read_later(&ops[i + 1..], names))
         })
+    }
+    /// Does one of `ops` mention the local before a statement binds it anew?  A local with views is
+    /// never bound anew here: a view may still name the old value.
+    fn read_later(ops: &[Value], names: &[u16]) -> bool {
+        match ops.iter().find(|op| mentions(op, names)).map(Value::unspan) {
+            Some(Value::Set(x, v)) if names == [*x] => mentions(v, names),
+            Some(_) => true,
+            None => false,
+        }
     }
     fn within(n: &Value, names: &[u16], takes: &dyn Fn(&Value) -> bool) -> bool {
         if takes(n) {

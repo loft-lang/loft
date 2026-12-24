@@ -642,6 +642,18 @@ impl FnWriter<'_> {
                 ),
             };
         }
+        // `@FR-G-Closure` — the closure a fn local holds, its captures with it.
+        let data = self.cx.data;
+        for v in crate::gen_facts::stopped_fn_locals(data, data.def(self.d)) {
+            if self.shapes[v as usize] == CType::Fn && !self.links[v as usize] {
+                let n = super::var_name(self.cx, self.d, v);
+                let _ = writeln!(
+                    bodies,
+                    "        if (fr->{n}.clos.rec != 0) {{ loft_drop_closure(cx, fr->{n}); \
+                     loft_free_ref(cx, fr->{n}.clos); fr->{n}.clos = loft_ref_null(cx); }}"
+                );
+            }
+        }
         bodies.push_str("    }\n");
         for (_, n, c, param) in fields {
             if *c == CType::Text && *param {
