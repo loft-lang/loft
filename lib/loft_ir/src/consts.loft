@@ -199,6 +199,38 @@ fn fused_setter(name: text) -> text? {
   }
 }
 
+// What stops `literal` for definition `d`, as `const_vector_blocker` names it: a noun phrase the
+// declaration's refusal places after "is built from".
+pub fn blocker(b: ir::Bundle, d: integer) -> text {
+  code = b.data.definitions[d]!.code;
+  if len(code) > 0 {
+    match lower::unspan(code[0]!) {
+      NdBlock { block } => {
+        for o in block[0]!.operators {
+          op = lower::unspan(o);
+          match op {
+            NdSet { var: _, inner } => { op = lower::unspan(inner); }
+            _ => {}
+          }
+          if op is NdLoop || op is NdIf || op is NdBlock || op is NdInsert {
+            return "elements a loop or a branch makes";
+          }
+          match op {
+            NdCall { def_nr, args } => {
+              if op_name(b, def_nr) == "OpAppendCopy" && len(args) == 3 {
+                return if fold(b, args[1]!) == null { "a repeat count that is only known at run time" } else { "a repeat of more than {MAX_REPEAT} elements" };
+              }
+            }
+            _ => {}
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  "an expression the constant store cannot pre-build"
+}
+
 // `extract_literal_values`: the elements a constant's body writes, or null when it holds
 // anything the store cannot pre-build (the compiler refused such a constant at its declaration,
 // so a program image holds none).  `OpNewRecord` opens an element and `OpFinishRecord` closes
