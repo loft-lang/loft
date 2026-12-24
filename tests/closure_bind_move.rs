@@ -1,0 +1,57 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//! @PLN239 P5 S5, `@FR-L-CapKeep` — a bind `f = g` of closures after which nothing reads `g` is a
+//! move, so each closure has one name and no release compares stores at run time.
+//!
+//! The programs answer the same with and without the move, so the suite cell
+//! (`L-CapKeep/239-a-closure-kept-by-a-bind-nothing-reads-after-has-one-name.loft`) cannot see it.
+//! This pins the IR of `tests/fixtures/closure_bind_move.loft`, read off `loft introspect`: which
+//! functions hold no store test, which still do, and that `LOFT_NO_KEEP_MOVE=1` puts them back.
+use std::path::{Path, PathBuf};
+
+const TESTS: &[&str] = &["OpDistinctStore", "OpStoreLive", "OpFnRefDetachShared"];
+/// Nothing reads the first name after the bind.
+const MOVED: &[&str] = &["n_every_pass", "n_one_pass", "n_called_before", "n_per_arm"];
+/// Something may: the frame still compares stores.
+const KEPT: &[&str] = &["n_called_after", "n_two_names", "n_handed_on"];
+
+/// The run-time store tests in the IR of each function of the fixture.
+fn store_tests(env: &[(&str, &str)]) -> impl Fn(&str) -> usize {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/closure_bind_move.loft");
+    let mut cmd =
+        loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")));
+    cmd.arg("introspect").arg(&src).env("LOFT_TIMEOUT", "120");
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("spawn loft introspect");
+    let ir = String::from_utf8_lossy(&out.stdout).into_owned();
+    move |name| {
+        let head = format!("fn {name}(");
+        let from = ir
+            .find(&head)
+            .unwrap_or_else(|| panic!("{name} not in the IR dump"));
+        let body = &ir[from..];
+        let body = &body[..body.find("\n}").unwrap_or(body.len())];
+        TESTS.iter().map(|t| body.matches(t).count()).sum()
+    }
+}
+
+#[test]
+fn a_bind_nothing_reads_after_leaves_no_store_test() {
+    let tests = store_tests(&[]);
+    for name in MOVED {
+        assert_eq!(tests(name), 0, "{name}: every release is a plain one");
+    }
+    for name in KEPT {
+        assert!(tests(name) > 0, "{name}: two names may hold one closure");
+    }
+}
+
+#[test]
+fn the_switch_puts_the_store_tests_back() {
+    let tests = store_tests(&[("LOFT_NO_KEEP_MOVE", "1")]);
+    for name in MOVED.iter().chain(KEPT) {
+        assert!(tests(name) > 0, "{name}: LOFT_NO_KEEP_MOVE=1 moves nothing");
+    }
+}

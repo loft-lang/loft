@@ -1,0 +1,11 @@
+// The functions `tests/closure_bind_move.rs` reads the IR of (@FR-L-CapKeep, @PLN239 P5 S5).
+fn build(k: integer, i: integer) -> fn(integer) -> integer { x = [k, i]; fn(q: integer) -> integer { q + x[0]! + x[1]! } }
+fn same(f: fn(integer) -> integer) -> fn(integer) -> integer { f }
+fn every_pass(k: integer) -> fn(integer) -> integer { f = build(0, 0); for i in 0..3 { g = build(k, i); f = g; } f }
+fn one_pass(k: integer) -> fn(integer) -> integer { f = build(0, 0); for i in 0..3 { g = build(k, i); if i == 1 { f = g; } } f }
+fn called_before(k: integer) -> fn(integer) -> integer { f = build(0, 0); s = 0; for i in 0..3 { g = build(k, i); s += g(0); f = g; } assert(s > 0, "s"); f }
+fn per_arm(k: integer) -> fn(integer) -> integer { f = build(0, 0); h = build(0, 0); for i in 0..3 { g = build(k, i); if i == 1 { f = g; } else { h = g; } } assert(h(1) > 0, "h"); f }
+fn called_after(k: integer) -> fn(integer) -> integer { f = build(0, 0); s = 0; for i in 0..3 { g = build(k, i); f = g; s += g(0); } assert(s > 0, "s"); f }
+fn two_names(k: integer) -> fn(integer) -> integer { f = build(0, 0); h = build(0, 0); for i in 0..3 { g = build(k, i); f = g; h = g; } assert(h(1) > 0, "h"); f }
+fn handed_on(k: integer) -> fn(integer) -> integer { f = build(0, 0); for i in 0..3 { g = build(k, i); f = g; } same(f) }
+fn main() { println("{every_pass(5)(1)} {one_pass(5)(1)} {called_before(5)(1)} {per_arm(5)(1)} {called_after(5)(1)} {two_names(5)(1)} {handed_on(5)(1)}"); }
