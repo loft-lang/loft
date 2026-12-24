@@ -2624,6 +2624,22 @@ pub fn add_made_fn(e: el::El, key: text, name: text, arguments: vector<Argument>
   d
 }
 
+// `Data::answered_by_form`: is `x.name(…)` on this receiver a standard method the parser answers
+// by its form — `map`, `filter` and `reduce` on a generator or a keyed collection, whose stdlib
+// declarations are over `vector<T>`, and `len` on an `index`?
+fn answered_by_form(name: text, receiver: ir::TypeT) -> boolean {
+  t = el_types::base(el_types::peel_link(receiver));
+  if name == "map" || name == "filter" || name == "reduce" {
+    return t is TyIterator || el_ex_base::keyed_kind(t);
+  }
+  name == "len" && t is TyIndex
+}
+
+// The redefinition of a standard method, reported; the definition takes no slot on the type.
+fn stdlib_method_error(e: el::El, name: text, tn: integer) {
+  el::diag_error(e, -1, "`{name}` is a stdlib method on `{el::def(e, tn).name}` — a type's methods are global, so `x.{name}(…)` can't be two things; rename yours, or drop it (the stdlib already provides it)");
+}
+
 pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos: ir::Position) -> integer {
   tn = -1;
   // The receiver's slot this definition takes over, as the nullability twin's dense half.
@@ -2675,9 +2691,19 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
             tn = -1;
             break;
           }
+          if slot >= 0 && el::def(e, slot).source == el::STD_SOURCE && !new_nullable {
+            stdlib_method_error(e, name, tn);
+            tn = -1;
+            break;
+          }
           el::refuse(e, "a method whose name its receiver already carries: {name}");
           return -1;
         }
+      }
+      // A standard method no declaration carries, so it left no member to collide with (loft#2972).
+      if tn >= 0 && e.source != el::STD_SOURCE && answered_by_form(name, t) {
+        stdlib_method_error(e, name, tn);
+        tn = -1;
       }
       if take_slot >= 0 {
         tn = el_ex_base::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });

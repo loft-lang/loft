@@ -433,13 +433,18 @@ the method key first, so `fn doit(self: Pt)` followed by `fn doit(p: Pt)` answer
 value from both spellings with no diagnostic, and so did the opposite order.  Only a `both` method
 followed by the function was caught, because only `both` registers a bare-name dispatcher.
 
+A stdlib method is one whether its declaration carries it or the parser answers it by its form:
+`map`, `filter` and `reduce` on a generator or a keyed collection ((I-Map), (I-Filter),
+(I-Reduce)), and `len` on an `index`.  A program's or a library's method of that name on that
+receiver is refused, so `g.filter(p)` means the stdlib's whatever library is on the path.
+
 Across SOURCES the rule is @C97's: a library's plain function beside a STDLIB method of its name
 stays legal (the library is module-scoped, so the stdlib can grow) and is warned
 `shadowed-by-method`, because its bare name belongs to the stdlib; a program's function beside a
 stdlib method is this refusal (@C95).  A generic template is keyed the same way, so
 `fn pick<T>(self: vector<T>)` beside `fn pick<T>(v: vector<T>)` is refused too.
 
-*Anchors:* `Data::add_fn` (`src/data.rs`, `shadowed_method` / `shadowed_free`);
+*Anchors:* `Data::add_fn` (`src/data.rs`, `shadowed_method` / `shadowed_free` / `answered_by_form`);
 `loft-suite/attic/scripts/a-method-and-a-function-of-one-name-on-one-type-are-refused.loft`;
 DESIGN_DECISIONS.md @C123.
 
