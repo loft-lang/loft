@@ -239,6 +239,59 @@ fn a_file_built_with_the_files_its_methods_come_from() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-F-Order` (@PLN249) — a header is placed with its file's stored unit, also the header of a
+/// file a job parsed from source because the build held none.  A build that stops on `q`'s
+/// parse error leaves no header for `p` or `q`; the next build finds only `p` (the program's
+/// `use`) and runs its job, which parses `q` from source and leaves `q`'s header.  That job's
+/// unit of `q` is stored with it: kept apart, the link placed `q` from the new header and took
+/// the unit the first build stored, so the program answered as before the edit.  By hand:
+/// `acc` holds 4 items, `ys` is `[3, 2]`, so `g(3)` is 9 and `f(3)` 10; the edit adds 100.
+/// Only a use cycle loses both headers: its files build as one job, and a stopped job leaves
+/// none of its members' headers.
+/// @falsified-at 1db1260bce with the parsed file's header moved without its unit: the second
+/// build answers 10.
+#[test]
+fn a_header_a_job_leaves_for_a_file_it_parsed_comes_with_that_files_unit() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("used-unit");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/p.loft",
+            "use q;\npub struct R {\n  pub n: integer,\n  pub s: text\n}\n\
+             pub fn mk(n: integer) -> R {\n  R { n: n, s: \"p{n}\" }\n}\n\
+             pub fn f(n: integer) -> integer {\n  q::g(n) + 1\n}\n",
+        ),
+        (
+            "lib/q.loft",
+            "use p;\npub fn g(n: integer) -> integer {\n  acc = [for i in 0..n { i }];\n  \
+             x = p::mk(n);\n  ys = [x.n, len(x.s)];\n  z = p::mk(n + 1);\n  acc += [z.n];\n  \
+             len(acc) + ys[0]! + ys[1]!\n}\n",
+        ),
+        (
+            "main.loft",
+            "use p;\n\nfn main() {\n  println(\"{p::f(3)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "10");
+    edit(&dir, "lib/q.loft", "ys[1]!\n", "ys[1]! +\n");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
+        .args(["--native", "--lib", "lib", "main.loft"])
+        .output()
+        .expect("run loft --native");
+    assert!(!run.status.success(), "the broken edit is refused");
+    edit(&dir, "lib/q.loft", "ys[1]! +\n", "ys[1]! + 100\n");
+    assert_eq!(build(loft, &dir).answer, "110");
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-R-ValueRecord`'s pointer clause across files: a tuple of three or more scalars that a
 /// function only reads goes to it by pointer, and a caller in another file, which holds the
 /// function's header and no body, writes its argument and the prototype as the function's own

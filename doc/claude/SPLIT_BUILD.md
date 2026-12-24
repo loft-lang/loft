@@ -74,10 +74,11 @@ file uses).  A build then runs:
    last, so a slow file holds back no other.  Each front end's time and peak memory go to
    the file's row of `times.tsv`.  A job that parses a file from source because the build
    holds no header for it — a file built beside it, or one a stopped build left without its
-   header — leaves that file's header where the build holds none, so the jobs after it place
-   the file instead of parsing it again, and the next build reads its uses from it; the
-   file's own job still writes its header and unit.  `LOFT_NO_USED_HEADERS=1` keeps a
-   member's header alone.
+   header — leaves that file's header where the build holds none, with the unit it generated
+   from the same source (a header is placed only with its file's stored unit), so the jobs
+   after it place the file instead of parsing it again, and the next build reads its uses
+   from it; the file's own job, where one runs, still writes its header and unit.
+   `LOFT_NO_USED_HEADERS=1` keeps a member's header alone.
 2. **The program's own file**, parsed in the program's process with every library placed.  Its
    front end runs in every build: its build writes the link unit, which defines what the other
    units name by constant — each type's number and its row of the type table, each function

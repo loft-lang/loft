@@ -825,6 +825,19 @@ fn run_job(
     // A member's header replaces the one the build holds: a header is placed with its file's
     // stored unit, which this job stores below.
     let stems: HashSet<String> = members.iter().map(|m| header_stem(&m.label)).collect();
+    // The file each header this job wrote describes, from the `@use` lines of its headers: a
+    // header of a file the job parsed from source moves only with that file's unit.
+    let mut file_of: HashMap<String, String> = HashMap::new();
+    for entry in fa::read_dir(&new_hdr).map_err(|e| e.to_string())? {
+        if let Some(name) = fa::file_name(&entry)
+            && name.ends_with(".hdr.keys")
+            && let Some(keys) = read_keys(&new_hdr.join(&name))
+        {
+            for (label, path) in keys.uses {
+                file_of.insert(header_stem(&label), path);
+            }
+        }
+    }
     let mut used: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for entry in fa::read_dir(&new_hdr).map_err(|e| e.to_string())? {
         let Some(name) = fa::file_name(&entry) else {
@@ -846,16 +859,23 @@ fn run_job(
     // holds none: the file's own job still runs, and its header and unit replace this one.  The
     // `.hdr` itself moves last, so a job that finds it finds its keys and schema beside it.
     // `LOFT_NO_USED_HEADERS=1` keeps a member's header alone.
+    // Such a header is placed with its file's stored unit like a member's (@FR-F-Order): the
+    // unit this job generated, from the source it parsed, is stored below beside it.  Left
+    // behind, the build's next link placed the new header with the unit an earlier build had
+    // stored — that file's code from before an edit — whenever the file's own job did not run
+    // in this build because the build had not yet learnt of the file.
     let keep_used = std::env::var_os("LOFT_NO_USED_HEADERS").is_none();
+    let mut leaves: HashMap<String, Vec<String>> = HashMap::new();
     for (stem, mut names) in used {
         let header = format!("{stem}.hdr");
+        let Some(path) = file_of.get(&stem) else {
+            continue;
+        };
         if !keep_used || fa::exists(prepared.hdr.join(&header)) {
             continue;
         }
         names.sort_by_key(|n| *n == header);
-        for name in names {
-            let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
-        }
+        leaves.insert(fa::plain_canonical_str(path), names);
     }
     let c = fa::read_to_string(&out).map_err(|e| e.to_string())?;
     let mut stored: HashSet<String> = HashSet::new();
@@ -863,6 +883,7 @@ fn run_job(
         .iter()
         .map(|m| fa::plain_canonical_str(&m.path))
         .collect();
+    let mut parsed_units: HashMap<String, String> = HashMap::new();
     for (name, body) in units_of(&c) {
         let Some(path) = name.strip_prefix("file ") else {
             continue;
@@ -871,11 +892,27 @@ fn run_job(
         // Only a member's unit is this job's to store.  A placed file's unit here holds only
         // what its header carries a body for (a default's function, a field's fill), and its
         // own build's unit holds that and the rest.
-        if !own.contains(&path) || body.contains(loft::c::SPLIT_PLACED) {
+        if body.contains(loft::c::SPLIT_PLACED) {
+            continue;
+        }
+        if !own.contains(&path) {
+            if leaves.contains_key(&path) {
+                let unit = stored_unit(prepared, &path, body);
+                parsed_units.insert(path, unit);
+            }
             continue;
         }
         store_unit(&prepared.units, &path, &stored_unit(prepared, &path, body))?;
         stored.insert(path);
+    }
+    // A parsed file's unit is stored before its header moves, the `.hdr` itself last; a file
+    // the C holds no unit of has only interfaces or types, and its unit is stored empty.
+    for (path, names) in leaves {
+        let unit = parsed_units.remove(&path).unwrap_or_default();
+        store_unit(&prepared.units, &path, &unit)?;
+        for name in names {
+            let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
+        }
     }
     let mut rows = Vec::new();
     for m in members {
