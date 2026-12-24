@@ -701,6 +701,25 @@ fn only_called_in(b: ir::Bundle, w: CWalk, callee: integer, arg: integer, asked:
   !escapes_in(b, w, def.code[0]!, arg, asked, false, false)
 }
 
+// `@FR-L-CapOwn` — does `callee` only call its closure parameter `arg`, and does that call answer
+// nothing that can carry a closure?  Then what `callee` answers is not the closure it was lent, nor
+// one that closure captured.  A callee with no body here is not vouched for.
+pub fn only_calls_argument(b: ir::Bundle, callee: integer, arg: integer) -> boolean {
+  d = b.data.definitions[callee]!;
+  if arg >= len(d.attributes) || (d.code[0] ?? ir::NdNull) is NdNull {
+    return false;
+  }
+  scalar = match scope_fn::base(d.attributes[arg]!.typedef[0] ?? ir::TyVoid) {
+    TyFunction { result } => !scope_displaced_closure::may_carry(b, result, []),
+    _ => false
+  };
+  if !scalar {
+    return false;
+  }
+  w = make_cwalk(b, d.variables);
+  is_loft_fn(w, callee) && only_called(b, w, callee, arg)
+}
+
 // Every build of a closure is its own value
 // (`@FR-L-CapScalar`), so where more than one name can reach a record the frame asks, when it
 // would let it go, whether another name still holds that store.  `captures` as three parallel

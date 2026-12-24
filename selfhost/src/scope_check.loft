@@ -101,6 +101,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   scope_loop_names::one_local_per_loop(b, from);
   // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.
   scope_held_answer::answer_in_place(b, from);
+  // `@FR-L-CapOwn` — a call's closure called without a name, released where it is the caller's.
+  scope_displaced_closure::release_unnamed_answers(b, from);
   // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites; the
   // clauses not carried refuse their function.
   reuse = scope_pure_reuse::rewrite_program(b, from, free, observes_entries: observes_entries);

@@ -2679,6 +2679,27 @@ const ONLY_CALLED: u8 = 1;
 /// …the body hands it back or only calls it ([`returns_or_calls`]).
 const RETURNS_OR_CALLS: u8 = 2;
 
+/// `@FR-L-CapOwn` — does `callee` only call its closure parameter `arg`, and does that call answer
+/// nothing that can carry a closure?  Then what `callee` answers is not the closure it was lent, nor
+/// one that closure captured.  A callee with no body here is not vouched for.
+pub(super) fn only_calls_argument(data: &Data, callee: u32, arg: usize) -> bool {
+    let def = data.def(callee);
+    let Some(p) = def.attributes().get(arg) else {
+        return false;
+    };
+    if matches!(def.code, Value::Null) && !data.bodied_elsewhere.contains(&callee) {
+        return false;
+    }
+    let Type::Function(_, answer, ..) = p.typedef.base() else {
+        return false;
+    };
+    if type_may_carry_fnref(answer, data, &mut HashSet::default()) {
+        return false;
+    }
+    let walk = confinement_walk(data, def.variables());
+    walk.loft_fns.contains(&callee) && walk.only_called(data, callee, arg)
+}
+
 /// What the header of placed function `callee` says its body does with parameter `p`: a
 /// parameter it does not name escapes, the reading that keeps every run-time test.
 fn placed_fact(data: &Data, callee: u32, p: u16, bit: u8) -> bool {

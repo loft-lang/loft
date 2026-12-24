@@ -278,7 +278,7 @@ that summary, so the holder and the record's own local are two names for one sto
 A closure a callee builds and answers (`fn mkf(…) -> fn(…) { …; fn(…) { … } }`, summary
 `Fresh`) is a store of its own, as a fn-ref copied out of a field is: the fn-ref bound to it
 releases it or hands it on (`LOFT_RECORDS_NO_FN_FRESH=1` reads it as holding nothing, and
-leaves every factory-shared store unowned by any fn-ref).  A call handed no function value is
+leaves every factory-shared store unowned by any fn-ref).  A call handed no function value, or one it only calls, is
 followed wherever it stands, called through or handed on too (`LOFT_RECORDS_NO_DISPLACED_FN=1`).
 A callee's answer may hold a store the callee made: a closure in a field or a payload of the
 record it answers captured it (`fn mk() -> E { v = […]; F { f: fn() -> integer { len(v) } } }`).
@@ -720,7 +720,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 `keys.rs`):
 
 - `LOFT_NO_HELD_FN_SKIP_FREE`, `LOFT_NO_VALUE_NAMES` — a captured fn-ref's record released by the cascade and the frame; by two records that each captured one value of a local.
-- `LOFT_NO_FIELD_WRITE_RELEASE` — a fn field written again leaves the record it replaces unreleased (a leak).
+- `LOFT_NO_FIELD_WRITE_RELEASE`, `LOFT_NO_CALLED_ARGUMENT_ANSWER` — a fn field written again leaves the record it replaces unreleased, and an unnamed answer of a call that was lent a closure is released by nobody (leaks).
 - `LOFT_NO_BORROWED_DISPLACED_STRIP` — a borrowing record keeps its parse-time displaced release.
 - `LOFT_NO_NULL_SLOT_GENERATION` — two builds over one null local never group; both own it.
 - `LOFT_NO_EVERY_BUILD_BACKING` — only the last build's backing is handed to a record.

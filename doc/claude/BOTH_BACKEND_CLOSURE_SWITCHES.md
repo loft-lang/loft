@@ -49,6 +49,13 @@ that no read confuses with an earlier one has a variable of its own, so each rec
 found by name.  Off, `if c { g } else { h }` releases one of the two closures twice.  Guard:
 `L-CapOne/2929p-two-captured-values-of-one-local-have-an-owner-each.loft`.
 
+**`LOFT_NO_CALLED_ARGUMENT_ANSWER=1`** (`@FR-L-CapOwn`, before and after the scope pass, BOTH
+backends) takes the closure a call answers for one it was lent whenever an argument carries a
+closure.  With it off (`displaced_closure::answer_is_the_callers`), the callee's body is read: a
+parameter it only calls is not its answer, so the caller releases what `either(c, f)()` answers,
+and what an assignment displaces.  The bisect step for a leaked closure of a call that takes one.
+Guard: `L-CapOwn/2929s-an-answer-is-the-callers-where-the-callee-only-calls-what-it-was-lent.loft`.
+
 **`LOFT_NO_DISPLACED_CLOSURE_RELEASE=1`** (`@FR-L-CapOwn`, after the scope pass, BOTH backends)
 leaves the closure `f = made(1); f = made(2)` displaces to the scan, which declines where `f` is
 captured or returned anywhere, and does not end a closure called straight from a call that only

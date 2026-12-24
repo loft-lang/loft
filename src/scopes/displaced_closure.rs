@@ -20,7 +20,7 @@
 //! Runs on the scan's own output, so a release the scan placed is seen as what it is: it reads
 //! the local, and this pass leaves that assignment alone.
 
-use super::closure_keep::{dead_after_each, value_may_carry_fnref};
+use super::closure_keep::{dead_after_each, only_calls_argument, value_may_carry_fnref};
 use crate::data::{Data, DefType, Type, Value, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
@@ -122,6 +122,60 @@ pub(crate) fn answers_own_closure(call: &Value, vars: &Function, data: &Data) ->
             .iter()
             .enumerate()
             .any(|(i, a)| !takes_closure(data, *f, i) && value_may_carry_fnref(a, vars, data))
+}
+
+/// [`answers_own_closure`], with the callees' bodies read: a parameter the callee only calls is
+/// lent for the call, and the answer is not it.  The parser cannot ask this, a callee below its
+/// caller having no body yet; the store records ask it of the settled bodies.
+pub(crate) fn answer_is_the_callers(call: &Value, vars: &Function, data: &Data) -> bool {
+    if answers_own_closure(call, vars, data) {
+        return true;
+    }
+    let Value::Call(f, args) = call.unspan() else {
+        return false;
+    };
+    let def = data.def(*f);
+    matches!(def.def_type, DefType::Function)
+        && !def.is_operator()
+        && matches!(def.returned().base(), Type::Function(..))
+        && args.iter().enumerate().all(|(i, a)| {
+            takes_closure(data, *f, i)
+                || !value_may_carry_fnref(a, vars, data)
+                || only_calls_argument(data, *f, i)
+        })
+}
+
+/// Does this frame release the closure `call` answers?  `LOFT_NO_CALLED_ARGUMENT_ANSWER=1` reads no
+/// callee's body for it.
+fn released_here(call: &Value, vars: &Function, data: &Data) -> bool {
+    if crate::env_once!(std::env::var_os("LOFT_NO_CALLED_ARGUMENT_ANSWER").is_some()) {
+        return answers_own_closure(call, vars, data);
+    }
+    answer_is_the_callers(call, vars, data)
+}
+
+/// `@FR-L-CapOwn` — `either(c, f)()`: the closure a call answers has no name but the block's own,
+/// which the parser marked as one that may be the closure `f` holds.  Where the bodies say it is
+/// the caller's, the block releases it.
+pub(super) fn release_unnamed_answers(data: &mut Data, fresh: &[u32]) {
+    for &d_nr in fresh {
+        let def = data.def(d_nr);
+        let vars = def.variables();
+        let mut found = Vec::new();
+        def.code().walk(&mut |n| {
+            if let Value::Block(b) = n
+                && b.name == "fn_call_tmp"
+                && let Some(Value::Set(v, call)) = b.operators.first().map(Value::unspan)
+                && vars.is_skip_free(*v)
+                && released_here(call, vars, data)
+            {
+                found.push(*v);
+            }
+        });
+        for v in found {
+            data.definitions[d_nr as usize].variables.clear_skip_free(v);
+        }
+    }
 }
 
 /// `@FR-L-CapOwn` — is parameter `i` of `f` a function value the callee owns (a moved variant's,
@@ -422,7 +476,7 @@ impl Walk<'_> {
             // A function's number alone is one that captured nothing.
             Value::Null | Value::Int(_) => Held::Nothing,
             Value::FnRef(_, u16::MAX, _) => Held::Nothing,
-            Value::Call(..) if answers_own_closure(rhs, self.vars, self.data) => Held::Sole,
+            Value::Call(..) if released_here(rhs, self.vars, self.data) => Held::Sole,
             Value::If(_, t, f) => self.answers(t).join(self.answers(f)),
             Value::Block(b) => b
                 .operators

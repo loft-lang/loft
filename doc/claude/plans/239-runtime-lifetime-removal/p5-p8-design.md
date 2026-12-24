@@ -263,6 +263,16 @@ edits and retires cascades.  A value whose lambda the text does not name reaches
 operator that dispatches by the lambda's number, as `OpDropFnRef` does.  `_OpCopyAll` is another
 thing: it runs `operator copy` hooks on members a copy already made.
 
+*The copy alone does not cure loft#2929.*  With the copy written out by hand in each program, no
+store is freed twice and every answer is right, and five still leak.  Three releases are missing
+beside it.  (1) The answer of a call that was lent a closure: built, `answer_is_the_callers`,
+the callee's body saying the parameter is only called.  (2) `f = v` through a `&fn` parameter
+releases nothing it displaces.  (3) The answer of a call through a function value (`h()()`): it may
+be a closure `h` captured, so it is the caller's only once a lambda answers a copy of what it
+captured.  A callee that hands back a parameter in one arm and a closure of its own in another
+(`if c { made(9) } else { f }`) copies the parameter in that arm; its answer is then the caller's
+on every path.
+
 **S9 — the meaning change: a write after the keep is not seen (S).**  An escape whose source is
 used after it COPIES at the escape (V3); the rest of `capture_takeover.rs` goes with its call at
 `scopes.rs:926` and `LOFT_NO_CAPTURE_TAKEOVER`.  It takes over loft#2747's remainder (closed

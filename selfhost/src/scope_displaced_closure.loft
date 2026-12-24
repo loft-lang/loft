@@ -424,7 +424,7 @@ fn answers(b: ir::Bundle, value: ir::Node, f: ir::Function) -> integer {
     NdIf { t, f: other } => join(answers(b, t, f), answers(b, other, f)),
     NdBlock { block } => last_answers(b, block[0]!.operators, f),
     NdInsert { items } => last_answers(b, items, f),
-    NdCall => if answers_own_closure(b, value, f) { SOLE } else { UNKNOWN },
+    NdCall => if released_here(b, value, f) { SOLE } else { UNKNOWN },
     _ => UNKNOWN
   }
 }
@@ -452,6 +452,70 @@ pub fn answers_own_closure(b: ir::Bundle, call: ir::Node, f: ir::Function) -> bo
       true
     },
     _ => false
+  }
+}
+
+// `answers_own_closure`, with the callees' bodies read: a parameter the callee only calls is lent for
+// the call, and the answer is not it.  The parser cannot ask this, a callee below its caller having no
+// body yet.
+pub fn answer_is_the_callers(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean {
+  if answers_own_closure(b, call, f) {
+    return true;
+  }
+  match scope_fn::unspan(call) {
+    NdCall { def_nr, args } => {
+      d = b.data.definitions[def_nr]!;
+      if d.def_type != 1 || ir_pass_tree::is_operator(d) || !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
+        return false;
+      }
+      for a in args {
+        if !takes_closure(b, def_nr, a#index) && value_may_carry(b, a, f) && !scope_closure_keep::only_calls_argument(b, def_nr, a#index) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// Does this frame release the closure `call` answers?  `LOFT_NO_CALLED_ARGUMENT_ANSWER=1` reads no
+// callee's body for it.
+fn released_here(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean {
+  if env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") != null { answers_own_closure(b, call, f) } else { answer_is_the_callers(b, call, f) }
+}
+
+// `@FR-L-CapOwn` — `either(c, f)()`: the closure a call answers has no name but the block's own, which
+// the parser marked as one that may be the closure `f` holds.  Where the bodies say it is the
+// caller's, the block releases it.
+pub fn release_unnamed_answers(b: ir::Bundle, from: integer) {
+  for d_nr in from..len(b.data.definitions) {
+    found: vector<integer> = [];
+    for d in b.data.definitions[d_nr..d_nr + 1] {
+      if d.def_type == 1 && len(d.code) > 0 {
+        unnamed_answers(b, d.code[0]!, d.variables, found);
+      }
+    }
+    for v in found {
+      b.data.definitions[d_nr].variables.variables[v].skip_free = false;
+    }
+  }
+}
+
+fn unnamed_answers(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
+  match n {
+    NdBlock { block } => if block[0]!.name == "fn_call_tmp" && len(block[0]!.operators) > 0 {
+      match scope_fn::unspan(block[0]!.operators[0]!) {
+        NdSet { var, inner } => if scope_fn::is_skip_free(f, var) && released_here(b, inner, f) {
+          out += [var];
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    unnamed_answers(b, c, f, out);
   }
 }
 

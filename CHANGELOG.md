@@ -490,6 +490,15 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A function that ends by calling an unnamed closure answers what that closure answers.**
+`n = made(1); pick(c, n, made(2))()` as a function's last expression answered a number out of
+nothing, or stopped the program where the answer was a struct or a vector; the native build
+refused it.  It now answers the call.
+
+**A closure made by a call that was given another closure is released.**  `either(c, f)()`,
+where `either` calls `f` and answers a closure of its own, left that closure and what it captured
+behind on every call.  A function that sometimes hands `f` itself back still does.
+
 **A closure name given another closure after a lambda captured it.**  `f = made(1); g = fn() { f() };
 f = made(2); h = fn() { f() }` followed by returning `g` or `h` stopped the program: one of the two
 closures was released twice.  In a loop, `g = fn() { f() }; g(); f = made(i)` leaked one closure per
