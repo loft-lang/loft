@@ -862,8 +862,12 @@ impl Scopes<'_> {
                 None
             };
             let released_in_arms = per_arm.is_some();
-            if let Some(arms) = per_arm {
+            if let Some((arms, ahead)) = per_arm {
                 result.push(v_set(tmp, arms));
+                // The sweep's guards the arms now run ahead of their releases.
+                for i in ahead.into_iter().rev() {
+                    ls.remove(i);
+                }
             } else {
                 result.extend(self.bind_return_temp(tmp, expr, function, data));
             }
@@ -1716,10 +1720,13 @@ impl Scopes<'_> {
     /// every arm is a source local or `null` (a call may answer a source's store); every source
     /// is a record of this frame's own or the promoted return buffer, released under its entry
     /// witness as the guarded leg releases it; no source or arm local views another source; and
-    /// the sweep that follows names no source, so moving the releases ahead of it changes
-    /// nothing it reads (loft#2194: a sweep witnessed by the buffer read it after its release
-    /// had reset it).  Otherwise `None`, and the join keeps
-    /// its guarded releases.  `LOFT_NO_ARM_RELEASE=1` keeps them everywhere.
+    /// the sweep that follows names a source only as the witness of a guard, so moving the
+    /// releases ahead of it changes nothing it reads (loft#2194: a sweep witnessed by the buffer
+    /// read it after its release had reset it).  A guard whose witness may share its source's
+    /// store runs at the head of each arm instead, before the releases; the second value is the
+    /// sweep's index of each such guard, for the caller to take out of the sweep.  Otherwise
+    /// `None`, and the join keeps its guarded releases.  `LOFT_NO_ARM_RELEASE=1` keeps them
+    /// everywhere.
     #[expect(
         clippy::too_many_lines,
         reason = "one walk whose arms share its state; a split would pass that state through every part"
@@ -1732,7 +1739,7 @@ impl Scopes<'_> {
         sources: &[u16],
         arm_dropped: &HashSet<u16>,
         sweep: &[Value],
-    ) -> Option<Value> {
+    ) -> Option<(Value, Vec<usize>)> {
         if sources.is_empty() || crate::keys::env_set("LOFT_NO_ARM_RELEASE") {
             return None;
         }
@@ -1796,26 +1803,30 @@ impl Scopes<'_> {
         // WITNESS of a guard on another local of another class — `OpFreeRefIfDistinct(w, src)`,
         // `if OpDistinctStore(w, src) <hook of w>` — answers "distinct" whether `src` still
         // holds its store or has been released to null, since `w` can never hold that store; so
-        // releasing `src` first changes nothing it reads.  Any other mention of a source, or a
-        // witness that may share its store (loft#2194: a sweep witnessed by the buffer a
-        // block-bound local aliases), keeps the guarded leg.
+        // releasing `src` first changes nothing it reads.  A witness that may share its store
+        // (the buffer handed to the call `src` was bound from) must read `src` before its
+        // release (loft#2194): that guard runs at the head of every arm instead, ahead of the
+        // releases, the order the guarded leg gives it — it names no `__ret_N`, so nothing after
+        // this decision re-keys it — unless an op the sweep keeps ahead of it reads its witness,
+        // which would then read it released.  Any other mention of a source keeps the guarded leg.
+        // `LOFT_NO_ARM_SWEEP_AHEAD=1` keeps it for a shared witness too.
         let guard_nr = data.def_nr("OpFreeRefIfDistinct");
         let distinct_nr = data.def_nr("OpDistinctStore");
-        let mut witness_only = |op: &Value| -> bool {
+        let witness_pair = |op: &Value| -> Option<(u16, u16)> {
             let pair = match op.unspan() {
                 Value::Call(d, a) if *d == guard_nr => a.as_slice(),
                 Value::If(c, _, f) if matches!(f.unspan(), Value::Null) => match c.unspan() {
                     Value::Call(d, a) if *d == distinct_nr => a.as_slice(),
-                    _ => return false,
+                    _ => return None,
                 },
-                _ => return false,
+                _ => return None,
             };
-            let [w, src] = pair else { return false };
+            let [w, src] = pair else { return None };
             let (Value::Var(w), Value::Var(src)) = (w.unspan(), src.unspan()) else {
-                return false;
+                return None;
             };
             if sources.contains(w) || !sources.contains(src) {
-                return false;
+                return None;
             }
             // The guarded body (a hook of `w`) must name no source either.
             let body_ok = match op.unspan() {
@@ -1824,18 +1835,33 @@ impl Scopes<'_> {
                 }
                 _ => true,
             };
-            body_ok && classes.find(*w) != classes.find(*src)
+            body_ok.then_some((*w, *src))
         };
-        for op in sweep {
-            let mentions_source =
-                op.any_node(&mut |n| matches!(n, Value::Var(v) if sources.contains(v)));
-            if mentions_source && !witness_only(op) {
-                return None;
+        let ahead_off = crate::env_once!(std::env::var_os("LOFT_NO_ARM_SWEEP_AHEAD").is_some());
+        let mut ahead: Vec<usize> = Vec::new();
+        for (i, op) in sweep.iter().enumerate() {
+            if !op.any_node(&mut |n| matches!(n, Value::Var(v) if sources.contains(v))) {
+                continue;
+            }
+            match witness_pair(op) {
+                Some((w, src)) if classes.find(w) != classes.find(src) => {}
+                // Moved ahead, the guard releases `w` before every op the sweep keeps, so one
+                // of those ahead of it that reads `w` would read it released.
+                Some((w, _))
+                    if !ahead_off
+                        && !sweep[..i].iter().enumerate().any(|(j, o)| {
+                            !ahead.contains(&j)
+                                && o.any_node(&mut |n| matches!(n, Value::Var(v) if *v == w))
+                        }) =>
+                {
+                    ahead.push(i);
+                }
+                _ => return None,
             }
         }
         let free_nr = data.def_nr("OpFreeRef");
         let release = |handed: Option<u16>| {
-            let mut ops = Vec::new();
+            let mut ops: Vec<Value> = ahead.iter().map(|&i| sweep[i].clone()).collect();
             for &s in sources {
                 if handed == Some(s) {
                     continue;
@@ -1862,7 +1888,7 @@ impl Scopes<'_> {
             }
             ops
         };
-        release_in_arms(expr, data, data.def_nr("OpNullRefSentinel"), &release)
+        release_in_arms(expr, data, data.def_nr("OpNullRefSentinel"), &release).map(|j| (j, ahead))
     }
 
     /// Bind the value a return hands up to its `__ret_N` temp, as the one `Set` the first-bind

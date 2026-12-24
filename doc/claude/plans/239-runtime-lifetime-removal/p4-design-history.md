@@ -24,3 +24,18 @@ re-free under strict stores; `runtime_lifetime.py --against` shows the five site
 *Done (2026-12-24):* four sites were already gone; the `&` write-back armed in no program since
 @C185 (4382 programs, emission identical with it off) and left with its `__vrb_` snapshot, both
 backends and the port; the B-Ref-Write cell now catches `LOFT_NO_PARAM_WRITE_INTO` (loft-suite 31873872).
+
+## S9
+
+*Measured (2026-12-24, at 061283d36e):* `LOFT_NO_RETURNED_HOOK_GUARD=1` changes 38 programs' IR, 11
+programs' C, and breaks one (`H-Drop/2552-…`'s `handed`, both backends): every record local's free
+at a record return was guarded.  *Built:* `StoreFlow` (`scopes/store_flow.rs`; none where a function
+calls itself) keeps plain the free of a local no store reaches from the value returned, at all three
+legs: census IR M3 −49, M2 −3, none rising; a sentinel held all 823 pairs (its control fired).
+Guard off then changes 33 of 4382 programs' IR, 14 C, and `handed` still breaks: what is left are
+join sources (`j7`'s three-way return, `handed`'s join-bound `r`) the per-arm leg declines.
+*Built:* order — a return sees only the binds before it or in a loop around it (`at_return`; the
+k-th return scanned is the walk's k-th when the values are equal: 215 501 matched, 0 not).  IR M3
+−35, M2 −3 more, none rising; a sentinel at each return of the final IR found no free a
+flow-insensitive run did not, and its control (no binds seen) 754.  Ignoring loops changes 3
+programs, none failing: the frees it flips are over-approximations (a call's copy, not its operand).

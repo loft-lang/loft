@@ -80,6 +80,15 @@ struct Temp {
   verify: boolean,
 }
 
+// `@FR-R-GenStep` — the step and the end test that open a `for` over a cursor: the loop's first
+// statement `x = OpCoroutineNext(g, …)` and its second `if OpCoroutineExhausted(g) { … }`, and
+// the flag the step leaves for the test ("" until the step is written).
+pub struct StepPair {
+  first: ir::Node,
+  second: ir::Node,
+  flag: text,
+}
+
 // `@FR-R-StickySum`: a sum an enclosing loop took, with its loop's flag; and a temp a sum is
 // staged through (`t = acc ± e; …; acc = t`).
 struct Sum {
@@ -363,6 +372,19 @@ pub struct W {
   // A generator's element shape ("" outside one, `gen_elem`), and the yields written so far.
   gen_elem: text,
   yields: integer,
+  // In a generator: the temporaries written and read with no `yield` between, which the frame
+  // does not hold (`@FR-R-GenFrame`).
+  scratch: vector<text>,
+  // `@FR-R-GenStep`: the function's step pairs, found on first use (`step_found`); the pair whose
+  // step, and whose test, the statement being written is (-1 for none); the statements written
+  // so far, line markers aside; and the pair whose step the last of them made, with its number.
+  step_pairs: vector<StepPair>,
+  step_found: boolean,
+  step_first: integer,
+  step_second: integer,
+  stmt_seq: integer,
+  step_at: integer,
+  step_at_seq: integer,
   // `@FR-R-SameRead`'s filed clause: the hash type the previous statement filed a record
   // into (-1 for none), and the one a lookup's binding may read it from.
   filed: integer,

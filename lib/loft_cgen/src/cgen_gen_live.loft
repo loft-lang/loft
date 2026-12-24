@@ -1,0 +1,246 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN91 strand 12 — the C generator written in loft: what a generator's `yield` must write to
+// its frame (`@FR-R-GenFrame`, @I84).
+//
+// A frame field needs writing at a `yield` only where the local differs from the field and
+// something reads the field later.  Two facts of the body decide it, both found in one
+// backward walk:
+//
+// - a plain local (a number, a boolean, a character, a plain enum) is read after a resume
+//   only where it is LIVE after some `yield`: read on a path from there before it is set;
+// - a cursor or function parameter the body only steps, tests, calls and releases keeps the
+//   value the frame was made with, unless a `yield` can follow its release.
+//
+// The walk is the classic one over structured code: a set kills, a mention reads, an `if`
+// joins its arms, a loop runs to a fixed point, a jump takes the set of its target.  A node
+// it does not know reads every variable it names and sets none, which can only keep a save.
+// A set of variables is a vector of booleans by variable number; the one past the last
+// variable is the marker of "a `yield` is reachable from here".
+// Part of the native C generator (`@I68`).
+
+use ir;
+use own;
+use binds;
+use loop_shape;
+
+pub struct GenLive {
+  // The locals read after some `yield` before they are set.
+  pub across: vector<boolean>,
+  // The variables named anywhere but as a cursor stepped or tested, a function called, or a
+  // release no `yield` can follow.
+  pub loud: vector<boolean>,
+  // A `yield` sits inside a node the walk cannot order: every local is saved.
+  pub every: boolean,
+}
+
+// Per enclosing loop: the set after it, and the set at its head.
+struct LoopSets {
+  after: vector<boolean>,
+  head: vector<boolean>,
+}
+
+struct Walk {
+  next: integer,
+  exhausted: integer,
+  free_ref: integer,
+  // The marker's index: the number of variables.
+  y: integer,
+  loops: vector<LoopSets>,
+  out: GenLive,
+}
+
+// What a `yield` of the generator `d`, whose body is `code`, must write.
+pub fn of(b: ir::Bundle, d: integer, code: ir::Node) -> GenLive {
+  n = len(b.data.definitions[d]!.variables.variables);
+  w = Walk {
+    next: own::def_nr(b, "OpCoroutineNext"),
+    exhausted: own::def_nr(b, "OpCoroutineExhausted"),
+    free_ref: own::def_nr(b, "OpFreeRef"),
+    y: n,
+    loops: [],
+    out: GenLive { across: none_of(n), loud: none_of(n), every: false },
+  };
+  _ = live(w, code, none_of(n));
+  w.out.across[n] = false;
+  w.out
+}
+
+// The empty set over `n` variables and the marker.
+fn none_of(n: integer) -> vector<boolean> {
+  [for _ in 0..n + 1 { false }]
+}
+
+fn union(a: vector<boolean>, b: vector<boolean>) -> vector<boolean> {
+  [for i in 0..len(a) { a[i]! || b[i]! }]
+}
+
+fn subset(a: vector<boolean>, b: vector<boolean>) -> boolean {
+  for i in 0..len(a) {
+    if a[i]! && !b[i]! {
+      return false;
+    }
+  }
+  true
+}
+
+fn read(w: Walk, x: integer, after: vector<boolean>) -> vector<boolean> {
+  w.out.loud[x] = true;
+  l = after;
+  l[x] = true;
+  l
+}
+
+// Every variable `v` names, read: for a node whose order of work is not known here.
+fn all(w: Walk, v: ir::Node, after: vector<boolean>) -> vector<boolean> {
+  named: vector<integer> = [];
+  name_all(w, v, named);
+  l = after;
+  for x in named {
+    w.out.loud[x] = true;
+    l[x] = true;
+  }
+  l
+}
+
+fn name_all(w: Walk, v: ir::Node, named: vector<integer>) {
+  match v {
+    NdVar { n } => { named += [n]; },
+    NdSet { var, inner: _ } => { named += [var]; },
+    NdTupleGet { var, idx: _ } => { named += [var]; },
+    NdTuplePut { var, idx: _, inner: _ } => { named += [var]; },
+    NdFnRefDnr { n } => { named += [n]; },
+    NdCallRef { var, args: _ } => { named += [var]; },
+    NdIter { var, create: _, next: _, init: _ } => { named += [var]; },
+    NdFnRef { def_nr: _, var, t: _ } => { named += [var]; },
+    NdYield { inner: _ } => { w.out.every = true; },
+    _ => {},
+  }
+  for c in binds::children(v) {
+    name_all(w, c, named);
+  }
+}
+
+fn list(w: Walk, ops: vector<ir::Node>, after: vector<boolean>) -> vector<boolean> {
+  l = after;
+  for o in rev(0..len(ops)) {
+    l = live(w, ops[o]!, l);
+  }
+  l
+}
+
+// The variables live before `v`, given those live after it.
+fn live(w: Walk, v: ir::Node, after: vector<boolean>) -> vector<boolean> {
+  match v {
+    NdSpan { pos: _, inner } => live(w, inner, after),
+    NdNull => after,
+    NdLine { n: _ } => after,
+    NdInt { n: _ } => after,
+    NdEnum { ord: _, tp: _ } => after,
+    NdBoolean { b: _ } => after,
+    NdFloat { f: _ } => after,
+    NdLong { n: _ } => after,
+    NdSingle { f: _ } => after,
+    NdText { s: _ } => after,
+    NdVar { n } => read(w, n, after),
+    NdSet { var, inner } => {
+      w.out.loud[var] = true;
+      before = after;
+      before[var] = false;
+      live(w, inner, before)
+    },
+    NdBlock { block } => list(w, block[0]!.operators, after),
+    NdInsert { items } => list(w, items, after),
+    NdTuple { items } => list(w, items, after),
+    NdDrop { inner } => live(w, inner, after),
+    NdIf { cond, t, f } => {
+      arms = union(live(w, t, after), live(w, f, after));
+      live(w, cond, arms)
+    },
+    NdLoop { block } => live_loop(w, block[0]!.operators, after),
+    NdBreak { n } => {
+      at = len(w.loops) - 1 - n;
+      if at >= 0 { w.loops[at]!.after } else { after }
+    },
+    NdContinue { n } => {
+      at = len(w.loops) - 1 - n;
+      if at >= 0 { w.loops[at]!.head } else { after }
+    },
+    // The body's end reads no plain local, and a parameter's release there is the writer's own.
+    NdReturn { inner } => live(w, inner, none_of(w.y)),
+    NdYield { inner } => {
+      w.out.across = union(w.out.across, after);
+      l = after;
+      l[w.y] = true;
+      live(w, inner, l)
+    },
+    NdCall { def_nr, args } => live_call(w, def_nr, args, after),
+    NdCallRef { var, args } => {
+      plain: vector<ir::Node> = [for a in args if !holds_yield(a) { a }];
+      yielding: vector<ir::Node> = [for a in args if holds_yield(a) { a }];
+      l = list(w, plain, after);
+      l[var] = true;
+      list(w, yielding, l)
+    },
+    NdTupleGet { var, idx: _ } => read(w, var, after),
+    NdFnRefDnr { n } => read(w, n, after),
+    NdFnRef { def_nr: _, var, t: _ } => read(w, var, after),
+    NdTuplePut { var, idx: _, inner } => live(w, inner, read(w, var, after)),
+    _ => all(w, v, after),
+  }
+}
+
+// A loop: its head set grows to a fixed point, which is the set before it.
+fn live_loop(w: Walk, ops: vector<ir::Node>, after: vector<boolean>) -> vector<boolean> {
+  w.loops += [LoopSets { after: after, head: none_of(w.y) }];
+  k = len(w.loops) - 1;
+  #ends "the head set only grows, and it is bounded by the variables"
+  while true {
+    head = w.loops[k]!.head;
+    top = list(w, ops, head);
+    if subset(top, head) {
+      break;
+    }
+    w.loops[k].head = union(head, top);
+  }
+  res = w.loops[k]!.head;
+  w.loops.remove(k);
+  res
+}
+
+// A call: an operand that holds a `yield` is computed before the call reads the others
+// (`x = x + { yield i; 5 }` reads `x` after the resume), so those are walked first, nearest the
+// call, and the yielding operands after them.
+fn live_call(w: Walk, op: integer, args: vector<ir::Node>, after: vector<boolean>) -> vector<boolean> {
+  quiet = op == w.next || op == w.exhausted || op == w.free_ref;
+  order: vector<integer> = [for i in rev(0..len(args)) if !holds_yield(args[i]!) { i }];
+  order += [for i in rev(0..len(args)) if holds_yield(args[i]!) { i }];
+  l = after;
+  for i in order {
+    x = if quiet && i == 0 { loop_shape::var_of(loop_shape::unspan(args[i]!)) } else { -1 };
+    if x >= 0 {
+      // A release a `yield` can follow leaves the frame's field stale.
+      if op == w.free_ref && l[w.y]! {
+        w.out.loud[x] = true;
+      }
+      l[x] = true;
+    } else {
+      l = live(w, args[i]!, l);
+    }
+  }
+  l
+}
+
+// Does `v` hold a `yield` anywhere: an operand the C writer computes before the call that takes
+// it reads its other operands.
+fn holds_yield(v: ir::Node) -> boolean {
+  if v is NdYield {
+    return true;
+  }
+  for c in binds::children(v) {
+    if holds_yield(c) {
+      return true;
+    }
+  }
+  false
+}

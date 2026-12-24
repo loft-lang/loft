@@ -3448,6 +3448,8 @@ fn stmt(x: Cx, w: W, v: ir::Node, ind: integer) {
   if len(w.nk_skip) > 0 && loop_shape::unspan(v) == w.nk_skip[0] {
     return;
   }
+  // `@FR-R-GenStep`: count the statement and note whether it opens a `for` over a cursor.
+  cgen_gen::note_stmt(x, w, v);
   // Written as a statement of a list (`stmts_upto`), not as a part of another statement.
   listed = w.list_stmt;
   w.list_stmt = false;
@@ -4494,6 +4496,14 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     group_members: [],
     gen_elem: gen_elem,
     yields: 0,
+    scratch: [],
+    step_pairs: [],
+    step_found: false,
+    step_first: -1,
+    step_second: -1,
+    stmt_seq: 0,
+    step_at: -1,
+    step_at_seq: -1,
     filed: -1,
     filed_next: -1,
     filed_path: "",
@@ -4751,7 +4761,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   }
   if gen_elem != "" {
     stmt(x, w, code, 1);
-    return cgen_gen::write_gen(x, w, cgen_names::twin_name(x.b, x.dups, twin), cx_params(params));
+    return cgen_gen::write_gen(x, w, code, cgen_names::twin_name(x.b, x.dups, twin), cx_params(params));
   }
   if cold_on {
     planned = cgen_cold::cold_plan(x, w);

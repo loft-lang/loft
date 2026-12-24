@@ -168,18 +168,15 @@ pub fn relayout_with(b: ir::Bundle, d: integer, lr: LoopRanges) {
   if f == null {
     return;
   }
-  ps: vector<integer> = [];
-  pst: vector<integer> = [];
-  pen: vector<integer> = [];
+  row = -1;
   for r in lr.rows {
     if r.def_nr == d {
-      ps = r.scopes;
-      pst = r.starts;
-      pen = r.ends;
+      row = r#index;
       break;
     }
   }
-  iv = scope::intervals_seeded(code, f, ops, ps, pst, pen);
+  // Without a saved row the walk is fresh: the code's loops are its loop scopes.
+  iv = if row < 0 { scope::intervals(code, f, ops) } else { scope::intervals_seeded(code, f, ops, lr.rows[row]!.scopes, lr.rows[row]!.starts, lr.rows[row]!.ends) };
   scope::assign_slots(f, iv, scope::range_aliases(code, f, ops), scope::local_start(f));
   nc = scope::zero_var_size(code);
   b.data.definitions[d].code = [nc];
