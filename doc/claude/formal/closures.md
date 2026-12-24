@@ -407,7 +407,7 @@ with the closure's environment in scope.
 
 **OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-54** *(loft#2929)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
+- **D-clo-54** *(loft#2929, loft#2961)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
   stands for a closure the frame owns and one it does not:
   a local captured, bound again and captured again, one of the two lambdas returned (`g = fn() { f() };
   f = made(2); h = fn() { f() }; if c { g } else { h }`: freed twice); a call handed a named closure
@@ -415,8 +415,12 @@ with the closure's environment in scope.
   n)()`, whose other arm makes one: leaked); a lambda that answers a closure it captured (freed
   twice); the answer of a call through a fn-ref, handed over (`same(h())`: leaked); a local bound again
   in a loop pass after a lambda over it was built in that pass, or in an arm of a choice a lambda of
-  the pass captures (`a = if c { fwd } else { oth = made(i); oth }`), leaked.  The workaround: a name of its
-  own, bound once, for each closure, and for the answer of such a call.
+  the pass captures (`a = if c { fwd } else { oth = made(i); oth }`), leaked.  In a loop pass (loft#2961,
+  `probes/p5/2961-*.loft` of @PLN239): a struct holding a closure given a second name that is kept
+  (freed twice), or its closure written through a view of it (read after free), or written twice, once
+  under a condition (leaked); a lambda on one path and a call's answer on the other, returned from the
+  pass (read after free).  The workaround: a name of its own, bound once, for each closure, and for the
+  answer of such a call; in a loop, build the closure in a function of its own.
   Closes with closures as values (@PLN239 P5), whose copy owns its state.
 
 > **An `OPEN: 0` is a claim to re-measure, and this one moved four times in a day** — 0 → 1 → 2
