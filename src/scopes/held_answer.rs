@@ -67,9 +67,8 @@ fn may_answer_a_locals_closure(code: &Value, r: u16, vars: &Function, data: &Dat
         super::value_may_carry_fnref(a, vars, data)
             && a.any_node(&mut |n| matches!(n, Value::Var(x) if !vars.is_argument(*x)))
     };
-    code.any_node(&mut |n| {
-        matches!(n, Value::Set(v, value) if *v == r
-        && value.any_node(&mut |c| match c {
+    code.any_node(&mut |n| match n {
+        Value::Set(v, value) if *v == r => value.any_node(&mut |c| match c {
             Value::Call(f, args) => {
                 matches!(data.def(*f).def_type, DefType::Function)
                     && !data.def(*f).is_operator()
@@ -80,7 +79,8 @@ fn may_answer_a_locals_closure(code: &Value, r: u16, vars: &Function, data: &Dat
             }
             Value::CallRef(_, args) => args.iter().any(lends),
             _ => false,
-        }))
+        }),
+        _ => false,
     })
 }
 
