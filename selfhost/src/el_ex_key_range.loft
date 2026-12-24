@@ -87,12 +87,12 @@ fn key_whole_field(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
         return null;
       }
       rv = match e.p.nodes[be!] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
-      rd = if rv < 0 || (el_types::peel_link(el_vars::tp(vars, rv)) is TyOptional) { -1 } else { struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
+      rd = if rv < 0 || (el_types::unlink(el_vars::tp(vars, rv)) is TyOptional) { -1 } else { struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
       fa = if rd < 0 { -1 } else { attr_nr(el::def(e, rd), fname) };
       if fa < 0 || len(el::def(e, rd).attributes[fa]!.typedef) == 0 {
         return null;
       }
-      raw_ft = el_types::peel_link(el::def(e, rd).attributes[fa]!.typedef[0]!);
+      raw_ft = el_types::unlink(el::def(e, rd).attributes[fa]!.typedef[0]!);
       if raw_ft is TyOptional {
         return null;
       }
@@ -105,7 +105,7 @@ fn key_whole_field(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
     return null;
   }
   fx = el_ex_assign::expression(e, vars, n);
-  if el_types::peel_link(fx.tp) is TyOptional {
+  if el_types::unlink(fx.tp) is TyOptional {
     return null;
   }
   ct = el_types::base(fx.tp);
@@ -145,7 +145,7 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
   // held in `_vector_N` — `hold_loop_source`, loft#2579 — and walked there.)
   if cv < 0 && keyed_call_source(e, n) {
     cx = el_ex_assign::expression(e, vars, n);
-    if el_types::peel_link(cx.tp) is TyOptional {
+    if el_types::unlink(cx.tp) is TyOptional {
       return null;
     }
     cb = el_types::base(cx.tp);
@@ -157,7 +157,7 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
     el_vars::set_defined(vars, cv);
     pre = [el_ir::v_set(cv, cx.code)];
   }
-  if cv < 0 || (el_types::peel_link(el_vars::tp(vars, cv)) is TyOptional) {
+  if cv < 0 || (el_types::unlink(el_vars::tp(vars, cv)) is TyOptional) {
     return null;
   }
   ct = el_types::base(el_vars::tp(vars, cv));
@@ -192,7 +192,7 @@ fn keyed_call_source(e: el::El, n: integer) -> boolean {
     SCall { f: cf } => {
       cn = match e.p.nodes[cf ?? 0] { SName { name: fnm, member: fm } => if fm == "" && cf != null { fnm } else { "" }, _ => "" };
       d = if cn == "" { -1 } else { el::def_nr(e, "n_{cn}") };
-      raw_rt = if d >= 0 { el_types::peel_link(el::def(e, d).returned[0] ?? ir::TyVoid) } else { ir::TyVoid };
+      raw_rt = if d >= 0 { el_types::unlink(el::def(e, d).returned[0] ?? ir::TyVoid) } else { ir::TyVoid };
       rt = if raw_rt is TyOptional { ir::TyVoid } else { el_types::base(raw_rt) };
       d >= 0 && el::def(e, d).def_type == el::DT_FUNCTION && (rt is TySorted || rt is TyIndex)
     },

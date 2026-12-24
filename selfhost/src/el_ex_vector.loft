@@ -1087,6 +1087,29 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   lx = ex(x.code, linked_vector(x.tp));
   // loft#2477: through a local — `x` may name a lifted call's field.
   x = lx;
+  if !keyed_kind(x.tp) && !(x.tp is TyText) && !(el_types::base(x.tp) is TyVector) && !(el_types::is_unknown(x.tp) && e.first_pass) && !(x.tp is TyNever) && !keyed_slice_value(e, x.tp) {
+    bt_m = el_types::base(x.tp);
+    td_m = match bt_m { TyReference { n: rd_m } => rd_m, TyEnum { n: ed_m } => ed_m, _ => -1 };
+    tv_m = el_types::type_var(e, bt_m);
+    msg_m = if tv_m >= 0 {
+      tvn_m = el_dispatch::source_type_name(e, bt_m);
+      "generic type {tvn_m}: `[…]` belongs to the built-in collections — bound `{tvn_m}` by an interface with a method that reads an element, and call it"
+    } else if td_m >= 0 && (el::def(e, td_m).def_type == el::DT_STRUCT || el::def(e, td_m).def_type == el::DT_ENUM || el::def(e, td_m).def_type == el::DT_ENUM_VALUE) {
+      "`{el::def(e, td_m).name}` cannot be indexed: `[…]` belongs to the built-in collections — give `{el::def(e, td_m).name}` a method that reads an element, and call it"
+    } else if bt_m is TyInteger || bt_m is TyFloat || bt_m is TySingle || bt_m is TyBoolean || bt_m is TyCharacter {
+      "a value of type {el_convert::source_type_name(e, bt_m)} cannot be indexed: `[…]` belongs to vector, text and the keyed collections"
+    } else { "" };
+    if msg_m != "" {
+      for mk_e in keys {
+        _ = el_ex_assign::expression(e, vars, mk_e);
+      }
+      for mh_e in hi {
+        _ = el_ex_assign::expression(e, vars, mh_e);
+      }
+      el::diag_error(e, at, msg_m);
+      return ex(ir::NdNull, ir::TyNever);
+    }
+  }
   if ranged && (x.tp is TyTrie || x.tp is TyRadix) {
     return keyed_slice(e, vars, x, keys, hi, limit);
   }
@@ -1102,28 +1125,6 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     return keyed_index(e, vars, at, x, keys);
   }
   if len(keys) != 1 {
-    if !(x.tp is TyText) && !(el_types::base(x.tp) is TyVector) && !(el_types::is_unknown(x.tp) && e.first_pass) && !(x.tp is TyNever) {
-      bt_m = el_types::base(x.tp);
-      td_m = match bt_m { TyReference { n: rd_m } => rd_m, TyEnum { n: ed_m } => ed_m, _ => -1 };
-      tv_m = el_types::type_var(e, bt_m);
-      msg_m = if tv_m >= 0 {
-        tvn_m = el_dispatch::source_type_name(e, bt_m);
-        "generic type {tvn_m}: `[…]` belongs to the built-in collections — bound `{tvn_m}` by an interface with a method that reads an element, and call it"
-      } else if td_m >= 0 && (el::def(e, td_m).def_type == el::DT_STRUCT || el::def(e, td_m).def_type == el::DT_ENUM || el::def(e, td_m).def_type == el::DT_ENUM_VALUE) {
-        "`{el::def(e, td_m).name}` cannot be indexed: `[…]` belongs to the built-in collections — give `{el::def(e, td_m).name}` a method that reads an element, and call it"
-      } else if bt_m is TyInteger || bt_m is TyFloat || bt_m is TySingle || bt_m is TyBoolean || bt_m is TyCharacter {
-        "a value of type {el_convert::source_type_name(e, bt_m)} cannot be indexed: `[…]` belongs to vector, text and the keyed collections"
-      } else { "" };
-      if msg_m != "" {
-        for mk_e in keys {
-          _ = el_ex_assign::expression(e, vars, mk_e);
-        }
-        if !e.first_pass {
-          el::diag_error(e, at, msg_m);
-        }
-        return ex(ir::NdNull, ir::TyNever);
-      }
-    }
     el::refuse(e, "an index that is a range, a key list or a limit");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1393,6 +1394,25 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
     if sd < 0 {
       kx = el_ex_assign::expression(e, vars, it);
       if e.first_pass {
+        continue;
+      }
+      if el_d >= 0 && is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_ex_into::nullable_payload(e, el_d) == struct_ref(e, el_types::base(kx.tp)) {
+        ksd_n = el_ex_into::nullable_payload(e, el_d);
+        kx = el_ex_into::record_item(e, vars, kx, ir::TyReference { n: ksd_n, dep: [] }, it#index);
+        ksome_d = el::variant_of(e, el_d, "Some");
+        ksome_kt = el::def(e, ksome_d).known_type;
+        ks_kt = el::def(e, ksd_n).known_type;
+        el_vars::set_var_type(vars, elm, ir::TyReference { n: ksome_d, dep: [if link >= 0 { link } else { v }] });
+        kpay = el::cl(e, "OpGetField", [at, ir::NdInt { n: el_schema::field_position(e, ksome_kt, "payload") }, ir::NdInt { n: ks_kt }]);
+        ls += [
+          el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: kt }, ir::NdInt { n: kpos }])),
+          el::cl(e, "OpSetEnum", [at, ir::NdInt { n: el_schema::field_position(e, ksome_kt, "enum") }, ir::NdEnum { ord: 2, tp: el_schema::NO_TYPE }])
+        ];
+        kgive_n = (el_ir::unspan(kx.code) is NdCall && el_ex_link::gives_away_its_store(e, kx.code));
+        kdest_n = if el_schema::payload_has_home(e, ksd_n) { el::cl(e, "OpChildRecInPlace", [kpay, ir::NdInt { n: ks_kt }]) } else { kpay };
+        ls += [el::cl(e, "OpCopyRecord", [kx.code, kdest_n, ir::NdInt { n: ks_kt + 16384 + (if kgive_n { 32768 } else { 0 }) }])];
+        ls += el_ex_link::disarm_copied_work_ref(e, vars, kx.code, kgive_n);
+        ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: kt }, ir::NdInt { n: kpos }])];
         continue;
       }
       kx = el_ex_into::record_item(e, vars, kx, ir::TyReference { n: el_d, dep: [] }, it#index);

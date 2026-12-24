@@ -42,7 +42,6 @@ registered	@PLN183	The port records no position for a call's name: hover and ren
 registered	loft#1043	The port refuses `use self::` of a package's own module (`el_definitions`: "a `use self::` of a package's own module"), so no own-module qualifier reaches a call.
 registered	loft#976	The port refuses `use self::` of a package's own module (`el_definitions`: "a `use self::` of a package's own module"), so the shared qualifier slot is never in question.
 registered	@F46	The port refuses a construction through a type alias: `el_ex_object::object_expr` gives "a literal of something other than a declared struct"; the aliases themselves are the definitions module's.	selfhost/src/el_definitions.loft
-registered	loft#744	A constant whose value names a slot is refused at its declaration by the port's `parse_constant`, the one home for it.	selfhost/src/el_definitions.loft
 registered	loft#2530	The port refuses a constant whose value names a slot at its declaration (`el_definitions::parse_constant`: "a constant of this kind"), so no use site pastes one.
 registered	loft#962	The port pastes only a plain scalar or literal text constant and refuses any value naming a slot at its declaration (`el_definitions::parse_constant`: "a constant of this kind"), so no unresolved slot reaches a paste.
 registered	loft#1003	The port's diagnostics carry no fix edits: the brace positions a `{}`-to-`[]` edit spells are host tooling it does not replace.

@@ -1537,6 +1537,10 @@ pub fn node_start(e: el::El, n: integer) -> integer {
     SAs { e: x } => if x == null { 0 } else { node_start(e, x!) },
     SCall { f } => if f == null { 0 } else { node_start(e, f!) },
     SBin { l } => node_start(e, l),
+    SAssign { at, target: x } => {
+      sa = node_start(e, x);
+      if sa > 0 { sa } else { at }
+    },
     SName { at } => at,
     SInt { at } => at,
     SParen { at } => at,

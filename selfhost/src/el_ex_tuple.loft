@@ -942,16 +942,77 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
   mt = inner[tix]!;
   bmt = el_types::base(mt);
   rec_mt = op == "=" && (struct_ref(e, bmt) >= 0 || el_types::struct_enum_def(bmt) >= 0);
-  if !(el_convert::plain_scalar(bmt) || mt is TyText || bmt is TyFunction || rec_mt) {
+  app_in = match bmt { TyVector { inner: ai_t } => ai_t, _ => ir::TyVoid };
+  vec_mt = op == "+=" && !(app_in is TyVoid) && (el_ex_literal::push_op(app_in) != "" || app_in is TyText) && match e.p.nodes[rhs] { SVecLit { items: ais_t } => len(ais_t) > 0 && len([for aii_t in ais_t if (e.p.nodes[aii_t] is SRepeat) { aii_t }]) == 0, _ => false };
+  if !(el_convert::plain_scalar(bmt) || mt is TyText || bmt is TyFunction || rec_mt || vec_mt) {
     return null;
   }
-  if rec_mt && !starts_with(el_vars::label(vars, root), "__tp_") && !vars.heap_member_written.contains(root) {
+  if (rec_mt || vec_mt) && !starts_with(el_vars::label(vars, root), "__tp_") && !vars.heap_member_written.contains(root) {
     vars.heap_member_written += [root];
   }
   if op != "=" && (mt is TyText || bmt is TyFunction) && !(mt is TyText && op == "+=") {
     return null;
   }
   lx = el_ex_assign::expression(e, vars, target);
+  if vec_mt {
+    aitems_n = match e.p.nodes[rhs] { SVecLit { items: ais2_t } => ais2_t, _ => [] };
+    vt2_n = el_types::with_deps(el_types::without_deps(bmt), [root]);
+    av_n = el_vars::create_unique(vars, "vec", vt2_n);
+    el_vars::set_defined(vars, av_n);
+    if !e.first_pass {
+      el_vars::mark_inline(vars, av_n, "build_vector_list");
+    }
+    aelm_n = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [root] });
+    el_vars::mark_inline(vars, aelm_n, "unique_elm_var");
+    axs_n: vector<Ex> = [for ai2_t in aitems_n { el_ex_assign::expression(e, vars, ai2_t) }];
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    wn = -1;
+    reads_n: vector<ir::Node> = [];
+    match el_ir::unspan(lx.code) {
+      NdBlock { block: nbl_t } => {
+        nlops = nbl_t[0].operators;
+        if len(nlops) == 2 && el_ir::unspan(nlops[1]) is NdTupleGet {
+          match el_ir::unspan(nlops[0]) {
+            NdSet { var: nlsv } => {
+              wn = nlsv;
+              reads_n = [nlops[0]];
+            },
+            _ => {}
+          }
+        }
+      },
+      _ => {}
+    }
+    if wn < 0 {
+      return null;
+    }
+    el_vars::in_use(vars, root, true);
+    aat_n = ir::NdVar { n: av_n };
+    aops_n = reads_n + [el_ir::v_set(av_n, ir::NdTupleGet { var: wn, idx: tix }), el::cl(e, "OpPreAllocVector", [aat_n, ir::NdInt { n: len(aitems_n) }, ir::NdInt { n: elem_size(app_in) }])];
+    tvk_n = if app_in is TyText { el_ex_base::vector_store(e, app_in, "text") } else { -1 };
+    for ax_n in axs_n {
+      asv_n = stored(e, vars, ax_n, app_in);
+      if asv_n == null {
+        refuse_known(e, ax_n.tp, "an item appended to a tuple member of another type: {type_kind(ax_n.tp)}");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      if app_in is TyText {
+        aops_n += [
+          el_ir::v_set(aelm_n, el::cl(e, "OpNewRecord", [aat_n, ir::NdInt { n: tvk_n }, ir::NdInt { n: 65535 }])),
+          el::cl(e, "OpSetText", [ir::NdVar { n: aelm_n }, ir::NdInt { n: 0 }, asv_n!]),
+          el::cl(e, "OpFinishRecord", [aat_n, ir::NdVar { n: aelm_n }, ir::NdInt { n: tvk_n }, ir::NdInt { n: 65535 }])
+        ];
+      } else {
+        aops_n += [el::cl(e, el_ex_literal::push_op(app_in), el_ex_literal::push_args(e, vars, app_in, aat_n, asv_n!))];
+      }
+    }
+    aops_n += [
+      el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdTupleGet { var: wn, idx: tix }]), ir::NdInsert { items: [ir::NdTuplePut { var: wn, idx: tix, inner: aat_n }, ir::NdTuplePut { var: root, idx: i0, inner: ir::NdVar { n: wn } }] }, ir::NdNull)
+    ];
+    return ex(el_ir::v_block(aops_n, ir::TyVoid, "nested_tuple_assign"), ir::TyVoid);
+  }
   tx = eval_tuple_member_rhs(e, vars, op, mt, rhs);
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);

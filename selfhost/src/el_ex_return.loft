@@ -564,7 +564,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           // (On the first pass a parameter returned from a body ending in `null` is merged into the
           // result, `MergeAttr`, as `ref_return(…, MidReturn)` answers.)
           if e.first_pass && vars.vars[n].argument && !hidden_param(e, vars, n) && el_types::base(el_vars::tp(vars, n)) is TyVector {
-            fnt = el_ex_deliver::tail_syntax(e, vars.body);
+            fnt = el_ex_deliver::last_stmt_syntax(e, vars.body);
             fpa = attr_nr(el::def(e, e.context), el_vars::name_of(vars, n));
             fpr = el::def(e, e.context).returned[0] ?? result;
             ftail_ok = fnt >= 0 && (e.p.nodes[fnt] is SNull || match e.p.nodes[fnt] { SJump { kind: fjk } => fjk == "return", _ => false });
@@ -594,7 +594,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           if vars.vars[n].argument && !hidden_param(e, vars, n) && el_types::base(el_vars::tp(vars, n)) is TyVector && buf >= 0 && row >= 0 {
             // (A body ending in `null` keeps the parameter's `MergeAttr` the first pass gave it —
             // the result naming the buffer in its place now — as the `τ?` road does.)
-            dnt = el_ex_deliver::tail_syntax(e, vars.body);
+            dnt = el_ex_deliver::last_stmt_syntax(e, vars.body);
             dtail_ok = dnt >= 0 && (e.p.nodes[dnt] is SNull || match e.p.nodes[dnt] { SJump { kind: djk } => djk == "return", _ => false });
             if dtail_ok {
               dpa = attr_nr(el::def(e, e.context), el_vars::name_of(vars, n));

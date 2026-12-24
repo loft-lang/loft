@@ -833,16 +833,21 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       return ex(el_ir::v_if(c.code, t.code, f.code), ir::TyOptional { inner: ir::TyText { dep: [] } });
     }
   }
-  // A join of function values borrows what either arm's closure does (`merge_dependencies`); each
-  // arm keeps its own type.
-  if !e.first_pass && el_types::base(t.tp) is TyFunction && el_types::base(f.tp) is TyFunction {
+  // A join of function values borrows what either arm's closure does (`merge_dependencies`) and
+  // keeps only parameter `const` promises both arms honour (loft#1540).
+  if el_types::base(t.tp) is TyFunction && el_types::base(f.tp) is TyFunction {
     deps = el_types::deps(t.tp);
     for x in el_types::deps(f.tp) {
       if !deps.contains(x) {
         deps += [x];
       }
     }
-    return ex(el_ir::v_if(c.code, t.code, f.code), el_types::with_deps(t.tp, deps));
+    fc_if = match el_types::base(f.tp) { TyFunction { consts: fc0 } => fc0, _ => 0 };
+    joined_fn = match el_types::base(t.tp) {
+      TyFunction { args: fa0, result: fr0, consts: tc0 } => ir::TyFunction { args: fa0, result: fr0, dep: deps, consts: tc0 & fc_if },
+      _ => el_types::with_deps(t.tp, deps)
+    };
+    return ex(el_ir::v_if(c.code, t.code, f.code), if (t.tp is TyOptional) || (f.tp is TyOptional) { ir::TyOptional { inner: joined_fn } } else { joined_fn });
   }
   // `arm_join_type` with `joined_deps` (loft#978): a record arm's dep on a store the arm itself
   // mints (a literal's `__ref_p2_N`) is its ownership marker, not a borrow — the arm block is
@@ -1296,6 +1301,8 @@ pub fn arm_expectation(t: ir::TypeT) -> ir::TypeT {
   match t {
     TyOptional { inner: TyInteger { spec: _ } } => ir::TyOptional { inner: ir::TyInteger { spec: i32_spec() } },
     TyInteger { spec } => if spec.forced_size == 0 { ir::TyInteger { spec: i32_spec() } } else { ir::TyUnknown { n: 0 } },
+    TyFunction { args, result, dep, consts } => ir::TyFunction { args: args, result: result, dep: dep, consts: consts & (1 << 32) },
+    TyOptional { inner: TyFunction { args, result, dep, consts } } => ir::TyOptional { inner: ir::TyFunction { args: args, result: result, dep: dep, consts: consts & (1 << 32) } },
     _ => t
   }
 }

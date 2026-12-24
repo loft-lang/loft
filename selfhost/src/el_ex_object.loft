@@ -403,10 +403,6 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       el::refuse(e, "a repeat count of this type: {type_kind(rcx.tp)}");
       return null;
     }
-    if inner is TyVector {
-      el::refuse(e, "a repeated vector item of vectors");
-      return null;
-    }
     rep_code = rcx.code;
   }
   // `build_vector_list`: each element made once every item is read — a record item's copy minted
@@ -545,6 +541,14 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         _ => { out += [tf!]; }
       }
       out += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
+    } else if el_types::base(inner) is TyIterator {
+      at = ir::NdVar { n: elm };
+      el_ex_into::note_stored_ref_value(e, vars, x.code);
+      out += [
+        el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])),
+        el::cl(e, "OpSetDbRef", [at, ir::NdInt { n: 0 }, x.code]),
+        el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])
+      ];
     } else {
       el::refuse(e, "a vector field of records written from a literal: an item that is no literal");
       return null;

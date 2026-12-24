@@ -1922,6 +1922,12 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             found += [fname];
             continue;
           }
+          if x.tp is TyNull {
+            if !e.first_pass {
+              el::diag_error(e, -1, "Cannot assign null to a slot of type {display_type_name(e, el_types::base(at))} — a fn-ref holds a function's identity and has no encoding for absence, so the slot cannot be cleared; assign another function, or keep the absent case in a separate field");
+            }
+            return null;
+          }
           // `@FR-L-Escape`: a fn local that ever held a closure has no record of the field's
           // own to give it (closures.rs `fn_ref_field_set`, the `Var` arm).
           held = match el_ir::unspan(x.code) { NdVar { n: hv } => el_ex_object::fn_local_captures(vars, hv, 0), _ => false };
@@ -1931,6 +1937,17 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           }
           fw = el_ex_object::fn_number_write(e, vars, r, ir::NdInt { n: field_position(e, d, fname) }, x.code, at);
           if fw == null {
+            if !e.first_pass {
+              is_branch_lit = e.p.nodes[fe!] is SIf || e.p.nodes[fe!] is SMatch || (e.p.nodes[fe!] is SBin && match e.p.nodes[fe!] { SBin { op: fbop2 } => fbop2 == "??", _ => false }) || el_ir::unspan(x.code) is NdIf;
+              if is_branch_lit {
+                el::diag_error(e, -1, "a closure chosen by an `if`, `match` or `??` cannot be stored in a struct field: {el_ex_object::FN_FIELD_CURE}");
+                return null;
+              }
+              if el_ir::unspan(x.code) is NdCall || el_ir::unspan(x.code) is NdCallRef {
+                el::diag_error(e, -1, "a closure answered by a call cannot be stored in a struct field: {el_ex_object::FN_FIELD_CURE}");
+                return null;
+              }
+            }
             el::refuse(e, "a function-valued field given something other than a named function");
             return null;
           }

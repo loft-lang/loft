@@ -1357,6 +1357,12 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       // `set_delivered_vector_return`.)
       e.b.data.definitions[d].returned = [el_types::with_deps(ret, [ba])];
     }
+  } else if match el_ir::unspan(bl.operators[-1]!) {
+    NdReturn { inner: rtri_t } => all_arms_var(rtri_t, rb) || el_ex_copy::delivered_into(rtri_t, rb),
+    NdInsert { items: rti_t } => len(rti_t) > 0 && match el_ir::unspan(rti_t[-1]!) { NdReturn { inner: rtri_t2 } => all_arms_var(rtri_t2, rb) || el_ex_copy::delivered_into(rtri_t2, rb), _ => false },
+    _ => false
+  } {
+    return ir::NdBlock { block: [bl] };
   } else {
     el::refuse(e, "a function returning a vector from this tail: {el_ex_copy::tail_kind(e, vars, code)}");
     return code;
@@ -1414,6 +1420,7 @@ fn count_syn_assigns(e: el::El, n: integer, name: text) -> integer {
 fn all_arms_var(n: ir::Node, v: integer) -> boolean {
   work = [n];
   wi = 0;
+  saw_var = false;
   #ends "each round pushes only children of the IR node it reads: the IR is a finite tree, so wi catches up with len(work)"
   while wi < len(work) {
     match el_ir::unspan(work[wi]!) {
@@ -1426,12 +1433,16 @@ fn all_arms_var(n: ir::Node, v: integer) -> boolean {
         if len(items) == 0 { return false; }
         work += [items[-1]!];
       },
-      NdVar { n: vn } => if vn != v { return false; },
+      NdVar { n: vn } => {
+        if vn != v { return false; }
+        saw_var = true;
+      },
+      NdCall { args } => if len(args) != 0 { return false; },
       _ => return false
     }
     wi += 1;
   }
-  true
+  saw_var
 }
 
 fn defined_by_projection_or_call(e: el::El, ops: vector<ir::Node>, v: integer) -> boolean {
@@ -3419,6 +3430,24 @@ pub fn tail_syntax(e: el::El, body: integer) -> integer {
       }
       match e.p.nodes[stmts[-1]] {
         SStmt { e: se, semi, orelse } => if se == null || semi || orelse != null { -1 } else { se! },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
+pub fn last_stmt_syntax(e: el::El, body: integer) -> integer {
+  if body < 0 {
+    return -1;
+  }
+  match e.p.nodes[body] {
+    SBlock { stmts } => {
+      if len(stmts) == 0 {
+        return -1;
+      }
+      match e.p.nodes[stmts[-1]] {
+        SStmt { e: se, orelse } => if se == null || orelse != null { -1 } else { se! },
         _ => -1
       }
     },

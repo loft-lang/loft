@@ -2320,7 +2320,12 @@ pub fn join_fn_arm(result: ir::TypeT, arm: Ex) -> ir::TypeT {
       ds += [x];
     }
   }
-  el_types::with_deps(result, ds)
+  ac_m = match el_types::base(arm.tp) { TyFunction { consts: ac0 } => ac0, _ => 0 };
+  jfn = match el_types::base(result) {
+    TyFunction { args: ra0, result: rr0, consts: rc0 } => ir::TyFunction { args: ra0, result: rr0, dep: ds, consts: rc0 & ac_m },
+    _ => el_types::with_deps(result, ds)
+  };
+  if (result is TyOptional) || (arm.tp is TyOptional) { ir::TyOptional { inner: jfn } } else { jfn }
 }
 
 // The deps an arm's own block is typed with, where it is a block.
@@ -3148,6 +3153,13 @@ fn sink_bind_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::T
     c = el_ir::unspan(a.code);
     if el_ex_literal::is_empty_literal(c) {
       c = el_ir::unspan(el_ex_literal::empty_literal_to(e, vars, vt));
+    } else {
+      match c {
+        NdBlock { block: sbl0 } => if sbl0[0].name == "block" && len(sbl0[0].operators) == 1 && (el_ex_literal::is_empty_literal(el_ir::unspan(sbl0[0].operators[0]!)) || (el_ir::unspan(sbl0[0].operators[0]!) is NdNull)) {
+          c = el_ir::unspan(el_ex_literal::empty_literal_to(e, vars, vt));
+        },
+        _ => {}
+      }
     }
     codes += [c];
   }
@@ -3225,7 +3237,7 @@ fn buffer_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::Type
     match code {
       NdBlock { block } => {
         bl = block[0];
-        if bl.name == "block" && len(bl.operators) > 0 && el_ex_literal::is_empty_literal(el_ir::unspan(el_ir::last(bl.operators))) {
+        if bl.name == "block" && len(bl.operators) > 0 && (el_ex_literal::is_empty_literal(el_ir::unspan(el_ir::last(bl.operators))) || (el_ir::unspan(el_ir::last(bl.operators)) is NdNull)) {
           bl.operators[-1] = el_ex_literal::empty_literal_to(e, vars, ir::TyVector { inner: el_types::without_deps(elm), dep: [] });
         }
         last = el_ir::unspan(el_ir::last(bl.operators));
@@ -3238,8 +3250,8 @@ fn buffer_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::Type
           vbl = copied_literal(e, vbl, b, row);
           bl.operators[-1] = ir::NdBlock { block: [vbl] };
           bl.result = [vbl.result[0] ?? ir::TyVoid];
-        } else if bl.name == "slice_binding" && last == b {
-        } else if bl.name == "slice_binding" && last is NdVar {
+        } else if (bl.name == "slice_binding" || bl.name == "block") && last == b {
+        } else if (bl.name == "slice_binding" || bl.name == "block") && last is NdVar {
           wv = match last { NdVar { n: lw } => lw, _ => -1 };
           if !deps.contains(wv) {
             deps += [wv];

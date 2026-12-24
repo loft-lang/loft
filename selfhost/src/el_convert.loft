@@ -1074,7 +1074,7 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
     TyOptional { inner } => "{source_type_name(e, inner)}?",
     TyRefVar { inner } => "&{source_type_name(e, inner)}",
     TyRewritten { inner } => source_type_name(e, inner),
-    TyVector { inner, dep: _ } => "vector<{source_type_name(e, inner)}>",
+    TyVector { inner, dep: _ } => if el_types::is_unknown(inner) { "vector" } else { "vector<{source_type_name(e, inner)}>" },
     TyTuple { elems } => "({[for x in elems { source_type_name(e, x) }].join(", ")})",
     TyFunction { args, result } => "fn({[for a in args { source_type_name(e, a) }].join(", ")}){if (result is TyVoid) { "" } else { " -> {source_type_name(e, result)}" }}",
     TyIterator { step, keeps } => {

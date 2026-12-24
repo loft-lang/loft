@@ -341,7 +341,10 @@ pub fn discharge_seeded(e: el::El, code: ir::Node) -> ir::Node? {
       if nm == "OpFillKeyed" || nm == "OpAppendVector" || nm == "OpFinishRecord" || starts_with(nm, "OpPush") {
         return code;
       }
-      if nm != "OpSetInt" || len(args) != 3 {
+      is_int_s = nm == "OpSetInt" && len(args) == 3;
+      is_flt_s = nm == "OpSetFloat" && len(args) == 3;
+      is_txt_s = (nm == "OpSetText" || nm == "OpSetTextReplace") && len(args) == 3;
+      if !is_int_s && !is_flt_s && !is_txt_s {
         return null;
       }
       acc = args[0]!;
@@ -359,7 +362,27 @@ pub fn discharge_seeded(e: el::El, code: ir::Node) -> ir::Node? {
         },
         _ => {}
       }
-      seed = el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [el::cl(e, "OpGetInt", [acc, off])])]), el::cl(e, "OpSetInt", [acc, off, ir::NdInt { n: 0 }]), ir::NdInsert { items: [] });
+      seed = if is_int_s {
+        el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [el::cl(e, "OpGetInt", [acc, off])])]), el::cl(e, "OpSetInt", [acc, off, ir::NdInt { n: 0 }]), ir::NdInsert { items: [] })
+      } else if is_flt_s {
+        el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromFloat", [el::cl(e, "OpGetFloat", [acc, off])])]), el::cl(e, "OpSetFloat", [acc, off, ir::NdFloat { f: 0.0 }]), ir::NdInsert { items: [] })
+      } else {
+        el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [el::cl(e, "OpGetText", [acc, off])])]), el::cl(e, nm, [acc, off, ir::NdText { s: "" }]), ir::NdInsert { items: [] })
+      };
+      if is_txt_s && len(items) >= 2 {
+        // Place the text seed before `_field_N = OpGetText(acc, off)` (after any `_place` setup).
+        ins_at = len(items) - 1;
+        for ti_s in 0..len(items) - 1 {
+          match el_ir::unspan(items[ti_s]!) {
+            NdSet { inner: si_s } => if calls(e, el_ir::unspan(si_s), "OpGetText") {
+              ins_at = ti_s;
+              break;
+            },
+            _ => {}
+          }
+        }
+        return ir::NdInsert { items: items[..ins_at] + [seed] + items[ins_at..] };
+      }
       return ir::NdInsert { items: items[..-1] + [seed, items[-1]!] };
     },
     _ => {}

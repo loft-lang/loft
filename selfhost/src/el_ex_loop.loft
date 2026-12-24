@@ -243,6 +243,8 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     // (`loop_var` marks it where it is made).
     clr = el_ex_base::const_view_root(e, x.code, true);
     vars.const_loop_root = if clr >= 0 && clr < len(vars.vars) && vars.vars[clr].value_const { clr } else { -1 };
+    frz_lp = if vars.const_loop_root < 0 { el_ex_base::frozen_field_origin(e, vars, x.code, true) } else { "" };
+    vars.const_loop_place = if frz_lp.starts_with("closure:") { "" } else { frz_lp };
     vars.slice_node = outer_slice;
     if x.code is NdIter {
       el_loop_walk::ranged(e, vars, for_at, marked, x.code, body!, par != null);
@@ -1177,47 +1179,27 @@ pub fn yield_owned_record(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::T
   // variant's fields are held to the same test.)
   sen = el_types::struct_enum_def(step);
   if sen >= 0 {
-    for va in el::def(e, sen).attributes {
-      vd = el::variant_of(e, sen, va.name);
-      if vd < 0 {
-        continue;
-      }
-      for fa in el::def(e, vd).attributes {
-        fat = fa.typedef[0] ?? ir::TyVoid;
-        if !el_convert::plain_scalar(fat) && !(fat is TyText) && !el_convert::plain_enum(fat) && !fa.constant {
-          el::refuse(e, "a yield of an existing record that holds something other than plain scalars and texts");
-          return null;
-        }
-      }
-    }
-    if tp is TyOptional {
-      el::refuse(e, "a yield of an existing nullable record");
-      return null;
-    }
     ekt = el::def(e, sen).known_type;
     et = ir::TyEnum { n: sen, is_ref: true, dep: [] };
     eo = el_vars::work_ref_p2(vars, et);
     ek = ir::NdInt { n: ekt };
     efill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: eo }, ek]), el::cl(e, "OpCopyRecord", [v, ir::NdVar { n: eo }, ek])], ir::TyVoid, "yield_copy_fill");
-    return el_ir::v_block([el_ir::v_set(eo, ir::NdNull), efill, ir::NdVar { n: eo }], ir::TyEnum { n: sen, is_ref: true, dep: [eo] }, "yield_copy");
+    ecopy = el_ir::v_block([el_ir::v_set(eo, ir::NdNull), efill, ir::NdVar { n: eo }], ir::TyEnum { n: sen, is_ref: true, dep: [eo] }, "yield_copy");
+    if tp is TyOptional {
+      return el_ir::v_if(el::cl(e, "OpRefIsNull", [v]), el::cl(e, "OpNullRefSentinel", []), ecopy);
+    }
+    return ecopy;
   }
   rd = struct_ref(e, step);
-  for a in el::def(e, rd).attributes {
-    at = a.typedef[0] ?? ir::TyVoid;
-    if !el_convert::plain_scalar(at) && !(at is TyText) && !el_convert::plain_enum(at) && !a.constant {
-      el::refuse(e, "a yield of an existing record that holds something other than plain scalars and texts");
-      return null;
-    }
-  }
-  if tp is TyOptional {
-    el::refuse(e, "a yield of an existing nullable record");
-    return null;
-  }
   kt = el::def(e, rd).known_type;
   o = el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [] });
   k = ir::NdInt { n: kt };
   fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: o }, k]), el::cl(e, "OpCopyRecord", [v, ir::NdVar { n: o }, k])], ir::TyVoid, "yield_copy_fill");
-  el_ir::v_block([el_ir::v_set(o, ir::NdNull), fill, ir::NdVar { n: o }], ir::TyReference { n: rd, dep: [o] }, "yield_copy")
+  rcopy = el_ir::v_block([el_ir::v_set(o, ir::NdNull), fill, ir::NdVar { n: o }], ir::TyReference { n: rd, dep: [o] }, "yield_copy");
+  if tp is TyOptional {
+    return el_ir::v_if(el::cl(e, "OpRefIsNull", [v]), el::cl(e, "OpNullRefSentinel", []), rcopy);
+  }
+  rcopy
 }
 
 // `yield_is_fresh`: the yielded value is a record nothing else names — not a local the program
@@ -2042,50 +2024,27 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   if el_types::is_unknown(in_t) || el_types::is_unknown(elem) {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  // A range comprehension whose body is one constant fills (`try_const_fill_comprehension`),
-  // and one over constant bounds may unroll (`try_const_unroll_comprehension`) — not carried.
+  push = el_ex_literal::push_op(in_t);
   // A body that does not vary with the loop variable IS a fill (loft#884):
-  // `try_const_fill_comprehension`, carried for a local bound to `[for _ in 0..n { K }]` with
-  // `n` a name or a literal: the constant pushed once and copied `n` times (`OpAppendCopy`).
-  // Any other fill (a value position's "Const fill comprehension" block, a start that is not
-  // zero) and every unroll are refused by name.
+  // `try_const_fill_comprehension`, carried for a local bound to `[for _ in lo..hi { K }]`:
+  // the constant pushed once and copied `till - from` times (`OpAppendCopy`).
   fill_count = -1;
-  if ranged && filter == null && constant_body(e, b.code, b.tp) && (v < 0 || as_value || !starts_with(el_vars::label(vars, v), "_")) {
+  fill_lo = -1;
+  fill_incl = false;
+  fill_zero = false;
+  if v >= 0 && !as_value && !starts_with(el_vars::label(vars, v), "_") && push != "" && ranged && filter == null && constant_body(e, b.code, b.tp) {
     match e.p.nodes[source] {
       SRange { lo, hi, inclusive } => {
-        zero = lo != null && match e.p.nodes[lo!] { SInt { v: lv0 } => lv0 == 0, _ => false };
-        if zero && hi != null && !inclusive {
+        if lo != null && hi != null {
+          fill_zero = match e.p.nodes[lo!] { SInt { v: lv0 } => lv0 == 0, _ => false };
+          fill_lo = lo!;
           fill_count = hi!;
+          fill_incl = inclusive;
         }
       },
       _ => {}
     }
   }
-  // A `_` binding is carried where the comprehension fills; any other walk names its element.
-  // (A FILTERED comprehension never unrolls: its step is `if c { null } else { continue }`, which
-  // `const_eval_with_var` does not fold to a boolean — it is walked as any other.)
-  if ranged && fill_count < 0 && constant_body(e, b.code, b.tp) {
-    // (Refused, but a local's `vector<…>` is registered first, as Rust's `vector_def` makes it for
-    // any element: `[for y in 0..4 { [for x in 0..3 { … }] }]` makes `main_vector<vector<integer>>`.)
-    if v >= 0 && (in_t is TyVector || nested_constant_range(e, vars, v, source)) {
-      _ = vector_rows(e, in_t, n, false);
-      // (A nested one's row is made here, where its element has one: `vector_of`.)
-      if nested_constant_range(e, vars, v, source) {
-        crs = stored_row(e, in_t);
-        if crs >= 0 {
-          _ = el_schema::vector_type(e, crs);
-        }
-      }
-    }
-    // (…and the vector it makes has its type, so a comprehension around it registers its own:
-    // `[for z in 0..2 { [for y in 0..3 { [for x in 0..2 { … }] }] }]`.)
-    if v >= 0 && el_types::is_unknown(el_vars::tp(vars, v)) {
-      _ = el_vars::change_var_type(e, vars, v, ir::TyVector { inner: in_t, dep: [] });
-    }
-    el::refuse(e, "a range comprehension that fills or unrolls a constant");
-    return ex(ir::NdNull, ir::TyVoid);
-  }
-  push = el_ex_literal::push_op(in_t);
   // A text or a plain record element is made through the vector (`OpNewRecord`), written, and
   // finished — each pass of the walk its own element.
   // (A tuple element walked whole, `[for x in vi { x }]`, is its `__tuple<…>` record: copied as
@@ -2098,7 +2057,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // (So is a vector element: its handle zeroed, the body's vector copied in, `OpCopyRecord` —
   // a `vector<τ>?` one too, the shape asked of its base, `@FR-N-Shape`.)
   made_vec = el_types::base(in_t) is TyVector && (el_types::elem_name(e, in_t) != "" || el_ex_base::has_nullable_vec_elem(in_t)) && (!(b.tp is TyOptional) || in_t is TyOptional);
-  made = (in_t is TyText || made_d >= 0 || made_vec) && (!(b.tp is TyOptional) || (made_vec && in_t is TyOptional));
+  made_narrow = push == "" && el_types::base(in_t) is TyInteger;
+  made = (in_t is TyText || made_d >= 0 || made_vec || made_narrow) && (!(b.tp is TyOptional) || (made_vec && in_t is TyOptional) || (made_narrow && in_t is TyOptional));
   // (So is a TUPLE element: the body into `_comp_N`, each member written at its offset in the
   // element's `__tuple<…>` record, `tuple_elem_set`.)
   tup_elems = match in_t { TyTuple { elems: tues } => tues, _ => [] };
@@ -2253,10 +2213,6 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     steps += [if ren_bsrc >= 0 { el_ex_base::rename_var(fc!, v, ren_bsrc) } else { fc! }];
   }
   if made_tup {
-    if fill_count >= 0 {
-      el::refuse(e, "a range comprehension that fills or unrolls a constant");
-      return ex(ir::NdNull, ir::TyVoid);
-    }
     tek = ir::NdInt { n: r.vec_known };
     tfs_c = el_ex_object::tuple_field_set(e, vars, tup_elems, ir::NdVar { n: celm }, 0, ir::NdVar { n: comp }, comp_slot_tp, "tuple_elem_set");
     if tfs_c == null {
@@ -2265,20 +2221,18 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
     steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), tfs_c!, el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
   } else if made {
-    if fill_count >= 0 {
-      el::refuse(e, "a range comprehension that fills or unrolls a constant");
-      return ex(ir::NdNull, ir::TyVoid);
-    }
     ek = ir::NdInt { n: r.vec_known };
     wr = if in_t is TyText {
       el::cl(e, "OpSetText", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdVar { n: comp }])
+    } else if made_narrow {
+      el_ex_literal::elem_write(e, in_t, ir::NdVar { n: celm }, ir::NdVar { n: comp })
     } else {
       mk = el::def(e, made_d).known_type;
       mcp = el::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, el::cl(e, "OpGetField", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: mk }]), ir::NdInt { n: mk + 16384 }]);
       if el::def(e, made_d).name.starts_with("__tuple<") { el_ir::v_block([mcp], ir::TyVoid, "tuple_elem_set") } else { mcp }
     };
     // (A record body answers its record: the body's block is typed without the work ref.)
-    body_code = b_code;
+    body_code = if made_narrow { cbody_code } else { b_code };
     if made_d >= 0 {
       match b_code {
         NdBlock { block } => {
@@ -2386,7 +2340,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
         value = ir::NdInt { n: cv! };
       }
     }
-    count_code = if rw != null && !(rw!.hi_raw is NdNull) { rw!.hi_raw } else { el_ex_assign::expression(e, vars, fill_count).code };
+    hi_fc = if rw != null && !(rw!.hi_raw is NdNull) { rw!.hi_raw } else { el_ex_assign::expression(e, vars, fill_count).code };
+    lo_fc = if fill_zero { ir::NdInt { n: 0 } } else if rw != null && !(rw!.lo_raw is NdNull) { rw!.lo_raw } else { el_ex_assign::expression(e, vars, fill_lo).code };
+    diff_fc = if fill_zero { hi_fc } else { el::cl(e, "OpSubInt", [hi_fc, lo_fc]) };
+    count_code = if fill_incl { el::cl(e, "OpAddInt", [diff_fc, ir::NdInt { n: 1 }]) } else { diff_fc };
     // (A field's fill makes no room first.)
     if v >= 0 {
       items += [el::cl(e, "OpPreAllocVector", [dest, ir::NdInt { n: 2 }, ir::NdInt { n: elem_size(in_t) }])];
@@ -2812,7 +2769,7 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
     return ex(ir::NdNull, ir::TyVector { inner: rt1, dep: [] });
   }
   if in_elem0 == null {
-    if nullable_collection_refusal(e, el_types::peel_link(types[0]!), "map over", "can be mapped", "an empty result", at: at) {
+    if nullable_collection_refusal(e, el_types::unlink(types[0]!), "map over", "can be mapped", "an empty result", at: at) {
       rec_tp = if !el_types::is_unknown(out) && !(out is TyVoid) { ir::TyVector { inner: out, dep: [] } } else { placeholder };
       return ex(ir::NdNull, rec_tp);
     }
@@ -3068,7 +3025,7 @@ pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     return ex(ir::NdNull, ir::TyVector { inner: el_types::without_deps(in_p1), dep: [] });
   }
   if in_elem0 == null {
-    if !nullable_collection_refusal(e, el_types::peel_link(types[0]!), "filter", "can be filtered", "an empty result", at: at) && !el_types::is_unknown(types[0]!) && !(el_types::base(types[0]!) is TyNever) {
+    if !nullable_collection_refusal(e, el_types::unlink(types[0]!), "filter", "can be filtered", "an empty result", at: at) && !el_types::is_unknown(types[0]!) && !(el_types::base(types[0]!) is TyNever) {
       if el_types::base(el_types::peel_link(types[0]!)) is TyText {
         el::diag_error(e, at, "filter: a text is not a filter source — walk its characters with a comprehension: `[for c in t {{ … }}]`");
       } else {
@@ -3609,7 +3566,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   }
   in_elem0 = combinator_source_elem(e, types[0]!);
   if in_elem0 == null {
-    if !nullable_collection_refusal(e, el_types::peel_link(types[0]!), "reduce", "can be reduced", "the initial value", at: at) && !el_types::is_unknown(types[0]!) && !(el_types::base(types[0]!) is TyNever) {
+    if !nullable_collection_refusal(e, el_types::unlink(types[0]!), "reduce", "can be reduced", "the initial value", at: at) && !el_types::is_unknown(types[0]!) && !(el_types::base(types[0]!) is TyNever) {
       if el_types::base(el_types::peel_link(types[0]!)) is TyText {
         el::diag_error(e, at, "reduce: a text is not a reduce source — walk its characters with a comprehension: `[for c in t {{ … }}]`");
       } else {
@@ -4422,8 +4379,8 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   if e.first_pass {
     return ex(ir::NdNull, rt);
   }
-  if !(el_types::peel_link(types[0]!) is TyVector) {
-    if !nullable_collection_refusal(e, el_types::peel_link(types[0]!), "use {name} on", "can be used", "the answer for an empty one", at: at) && !el_types::is_unknown(types[0]!) && !(el_types::base(types[0]!) is TyNever) {
+  if !(el_types::unlink(types[0]!) is TyVector) {
+    if !nullable_collection_refusal(e, el_types::unlink(types[0]!), "use {name} on", "can be used", "the answer for an empty one", at: at) && !el_types::is_unknown(types[0]!) && !(el_types::base(types[0]!) is TyNever) {
       el::diag_error(e, at, "{name}: first argument must be a vector");
     }
     return ex(ir::NdNull, rt);

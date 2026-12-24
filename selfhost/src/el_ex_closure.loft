@@ -2264,10 +2264,10 @@ pub fn writes_a_name(e: el::El, n: integer, caps: vector<el::Capture>) -> boolea
     SUnary { op, e: ue } => if op == "&" { ue ?? -1 } else { -1 },
     _ => -1
   };
-  // (A tuple member write, `x.0 = v` or `n.0.1 = v`, writes the tuple — P17-D1.)
-  #ends "each step goes one syntax node down the member chain"
-  while target >= 0 && e.p.nodes[target] is STupleGet {
-    target = match e.p.nodes[target] { STupleGet { e: te } => te ?? -1, _ => -1 };
+  // (A tuple member write, `x.0 = v` or `n.0.1 = v`, or a discharged `? op=` write, writes the variable — P17-D1, loft#1205.)
+  #ends "each step goes one syntax node down the member or postfix chain"
+  while target >= 0 && (e.p.nodes[target] is STupleGet || match e.p.nodes[target] { SPostfix { op: pw_op } => pw_op == "?", _ => false }) {
+    target = match e.p.nodes[target] { STupleGet { e: te } => te ?? -1, SPostfix { e: pe } => pe ?? -1, _ => -1 };
   }
   if target >= 0 {
     match e.p.nodes[target] {
