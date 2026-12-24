@@ -1020,6 +1020,9 @@ fn a_callee_on_the_cycle_pools_its_work_buffers_apart_so_a_member_alone_equals_i
 /// header (@PLN249 B18) and is not refused (`LOFT_PLACE_OVER_PARSED`), so it reads them in
 /// the same order.  Built alone without the partners' mentions, `pin` is walked first and
 /// `pu` gains a `loft_text *` buffer its cut does not have.
+/// @falsified-at 017363710b with `refuse_lone_cycles` deaf to `LOFT_PLACE_OVER_PARSED`: the
+/// job is refused, "a member built alone needs its group: n_pu and n_qu of another file call
+/// each other".
 #[test]
 fn a_lone_member_of_a_call_cycle_walks_its_bodies_as_the_whole_build_does() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -1059,6 +1062,79 @@ fn a_lone_member_of_a_call_cycle_walks_its_bodies_as_the_whole_build_does() {
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).trim(),
         "p2q1",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["p", "q"] {
+        let bind = format!(
+            "{file}={file}={}",
+            fa::plain_canonical_str(&dir.join(format!("lib/{file}.loft")).to_string_lossy())
+        );
+        let (cut, alone) = unit_alone(
+            loft,
+            &dir,
+            "whole.loft",
+            file,
+            &[
+                ("LOFT_PLACE_OVER_PARSED", "1"),
+                ("LOFT_LONE_MEMBER", "1"),
+                ("LOFT_UNIT_USE", &bind),
+            ],
+        );
+        assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built as a lone job differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-O-Borrow-Final`, `@FR-F-Order` (@PLN253 B8) — a lone job reads a placed partner the
+/// whole build's walk reads later as unread, as the whole build does.  `p::f`'s early
+/// `return q::g(n)` calls a function on its call cycle that the whole build reads after `f`,
+/// so pass 1 does not rename the call's buffer onto `f`'s return buffer (`unresolved_bind`).
+/// Taking `g` as read, the lone job renamed it, the buffer became a late argument, and the
+/// local vector `syn`, numbered before it, kept its store instead of becoming a caller
+/// buffer: `f` took a parameter fewer than its cut.
+#[test]
+fn a_lone_member_reads_a_partner_the_whole_walk_reads_later_as_unread() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("cycle_unread");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/p.loft",
+            "use q;\npub struct R {\n  pub n: integer\n}\npub fn f(n: integer) -> R? {\n  \
+             syn = [for i in 0..n { i * 2 }];\n  if n > 5 {\n    return q::g(n);\n  }\n  \
+             R { n: len(syn) + (syn[n - 1] ?? 0) }\n}\n",
+        ),
+        (
+            "lib/q.loft",
+            "use p;\npub fn g(n: integer) -> p::R? {\n  if n > 9 {\n    return p::f(n - 7);\n  \
+             }\n  p::R { n: n * 100 }\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use p;\nfn main() {\n  a = p::f(3);\n  b = p::f(7);\n  c = p::f(12);\n  \
+             println(\"{a!.n} {b!.n} {c!.n}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    // f(3) = 3 + 4; f(7) = g(7) = 700; f(12) = g(12) = f(5) = 5 + 8.
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "7 700 13",
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );

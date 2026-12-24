@@ -68,7 +68,9 @@ impl Parser {
         self.sweeping_bodies()
             && d != self.context
             && !self.pass1_ended.contains(&d)
-            && self.swept_fns.values().any(|f| *f == d)
+            // A function placed from its header that the whole program's walk reads after
+            // this body is unread as it is there (@PLN249 B18, `walks_later`).
+            && (self.swept_fns.values().any(|f| *f == d) || self.walks_later(d))
     }
 
     /// `@FR-F-Surface` (loft#801) — on the body sweep, the type `name` a file that `use`s this
