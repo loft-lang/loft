@@ -220,7 +220,7 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
             e.dollar_record = d;
             dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!, pre_args: [el_definitions::Argument { name: "self", typedef: ir::TyReference { n: d, dep: [] }, constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
             e.dollar_record = prev_dr;
-          } else if (below || hoists_default(e, fi!, t!)) && !reads_dollar(e, fi!) && own_body {
+          } else if (below || hoists_default(e, fi!, t!) || builds_nullable_record(e, fi!, t!)) && !reads_dollar(e, fi!) && own_body {
             dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!);
           } else {
             dv = field_default_value(e, fi!, t!);
@@ -763,6 +763,15 @@ pub fn leftmost_token(e: el::El, n: integer) -> integer {
     SUnary { at: ua } => ua,
     SMember { e: me } => if me != null { leftmost_token(e, me!) } else { el_ex_null::node_start(e, n) },
     _ => el_ex_null::node_start(e, n)
+  }
+}
+
+// A nullable record field (`p: P? = P { n: 6 }`, `p: P? = mk(6)`) takes the record its default
+// builds or a call answers, through the slot's tagged write (`@FR-F-Default-Field`).
+fn builds_nullable_record(e: el::El, init: integer, t: ir::TypeT) -> boolean {
+  t is TyOptional && match el_types::base(t) {
+    TyReference { n: sd } => el::def(e, sd).def_type == el::DT_STRUCT && (e.p.nodes[init] is SStructLit || e.p.nodes[init] is SCall),
+    _ => false
   }
 }
 
