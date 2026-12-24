@@ -1,0 +1,303 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#2929, `@FR-L-CapOwn` at an assignment that displaces a call's closure.  `f = made(1); f =
+// made(2)` drops the last name of the first closure, whatever becomes of the second.  The scan
+// releases it where `f` stays in the frame (`scope_convert::fnref_call_rebind`) and declines where
+// `f` is captured or returned anywhere, though a capture or a return after the assignment holds the
+// new value.  Here the question is asked of the assignment: on every path to it, is what `f` holds
+// a closure a call answered that nothing else was given?  Then it is released there.  The text
+// decides; nothing is compared at run time.
+//
+// Runs on the scan's own output, so a release the scan placed is seen as what it is: it reads the
+// local, and this pass leaves that assignment alone.
+// Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_scan;
+use ir_pass_tree;
+
+// What a fn local holds at a point of the body, least known first: something this pass cannot
+// vouch for; no closure at all; a closure a call answered, which this local alone names.
+UNKNOWN = 0;
+NOTHING = 1;
+SOLE = 2;
+
+struct Walk {
+  v: integer,
+  now: integer,
+  // The least and the most `now` has been since the innermost loop was entered.
+  low: integer,
+  high: integer,
+  // False on the reading pass over a loop's body, which only finds what a pass may leave.
+  write: boolean,
+  temps: integer
+}
+
+// `code` with every closure released that an assignment displaces and nothing else names.
+pub fn release_displaced(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_DISPLACED_CLOSURE_RELEASE") != null {
+    return code;
+  }
+  locals: vector<integer> = [];
+  for v in 0..scope_fn::count(f) {
+    if !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && sets(code, v) > 1 {
+      locals += [v];
+    }
+  }
+  out = code;
+  temps = 0;
+  for v in locals {
+    w = Walk { v: v, now: UNKNOWN, low: UNKNOWN, high: UNKNOWN, write: true, temps: temps };
+    out = visit(w, b, ops, out, f);
+    temps = w.temps;
+  }
+  out
+}
+
+fn sets(n: ir::Node, v: integer) -> integer {
+  count = match n { NdSet { var } => if var == v { 1 } else { 0 }, _ => 0 };
+  for c in scope_fn::children(n) {
+    count += sets(c, v);
+  }
+  count
+}
+
+fn join(a: integer, c: integer) -> integer {
+  if a == UNKNOWN || c == UNKNOWN { UNKNOWN } else { max(a, c) }
+}
+
+fn hold(w: Walk, held: integer) {
+  w.now = held;
+  w.low = min(w.low, held);
+  w.high = max(w.high, held);
+}
+
+fn visit(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::Function) -> ir::Node {
+  match n {
+    NdVar { n: x } => {
+      if x == w.v {
+        hold(w, UNKNOWN);
+      }
+      n
+    },
+    NdFnRefDnr { n: x } => {
+      if x == w.v {
+        hold(w, UNKNOWN);
+      }
+      n
+    },
+    NdSet { var, inner } => {
+      value = visit(w, b, ops, inner, f);
+      stmt = ir::NdSet { var: var, inner: value };
+      if var != w.v {
+        return stmt;
+      }
+      displaced = w.now;
+      hold(w, answers(b, value, f));
+      if displaced == SOLE && w.write { released(w, ops, stmt, f) } else { stmt }
+    },
+    NdIf { cond, t, f: other } => {
+      test = visit(w, b, ops, cond, f);
+      before = w.now;
+      then = visit(w, b, ops, t, f);
+      after_then = w.now;
+      w.now = before;
+      otherwise = visit(w, b, ops, other, f);
+      // An arm that leaves does not reach what follows the branch.
+      if !leaves(then) {
+        w.now = if leaves(otherwise) { after_then } else { join(w.now, after_then) };
+      }
+      ir::NdIf { cond: test, t: then, f: otherwise }
+    },
+    NdLoop => visit_loop(w, b, ops, n, f),
+    // Bodies that run apart from the text around them.
+    NdIter => apart(w, n),
+    NdParallel => apart(w, n),
+    _ => {
+      kids = scope_fn::children(n);
+      if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { visit(w, b, ops, c, f) }]) }
+    }
+  }
+}
+
+fn visit_loop(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::Function) -> ir::Node {
+  low = w.low;
+  high = w.high;
+  write = w.write;
+  w.low = w.now;
+  w.high = w.now;
+  w.write = false;
+  for c in scope_fn::children(n) {
+    _ = visit(w, b, ops, c, f);
+  }
+  // A pass begins, and the loop ends, with what any point of a pass may leave: a `break` and a
+  // `continue` are such points.
+  any_point = if w.low == UNKNOWN { UNKNOWN } else { w.high };
+  w.write = write;
+  out = n;
+  if write {
+    w.now = any_point;
+    out = ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { visit(w, b, ops, c, f) }]);
+  }
+  w.now = any_point;
+  w.low = min(min(w.low, low), any_point);
+  w.high = max(max(w.high, high), any_point);
+  out
+}
+
+fn apart(w: Walk, n: ir::Node) -> ir::Node {
+  if names(n, w.v) {
+    hold(w, UNKNOWN);
+  }
+  n
+}
+
+fn names(n: ir::Node, v: integer) -> boolean {
+  here = match n { NdSet { var } => var == v, NdVar { n: x } => x == v, NdFnRefDnr { n: x } => x == v, _ => false };
+  if here {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if names(c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// What the local holds once it is given `value`.
+fn answers(b: ir::Bundle, value: ir::Node, f: ir::Function) -> integer {
+  match scope_fn::unspan(value) {
+    NdNull => NOTHING,
+    NdFnRef { var } => if var == scope_fn::NONE { NOTHING } else { UNKNOWN },
+    NdIf { t, f: other } => join(answers(b, t, f), answers(b, other, f)),
+    NdBlock { block } => last_answers(b, block[0]!.operators, f),
+    NdInsert { items } => last_answers(b, items, f),
+    NdCall => if answers_own_closure(b, value, f) { SOLE } else { UNKNOWN },
+    _ => UNKNOWN
+  }
+}
+
+fn last_answers(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> integer {
+  if len(ops) == 0 { UNKNOWN } else { answers(b, ops[len(ops) - 1]!, f) }
+}
+
+// `@FR-L-CapOwn` — is `call` a call of a function that answers a function value, handed no argument
+// that can carry one?  Then the closure it answers, if any, is the caller's: it was made in the
+// callee or below, and no other name for it outlives the call.
+pub fn answers_own_closure(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(call) {
+    NdCall { def_nr, args } => {
+      d = b.data.definitions[def_nr]!;
+      if d.def_type != 1 || ir_pass_tree::is_operator(d) || !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
+        return false;
+      }
+      for a in args {
+        if value_may_carry(b, a, f) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// Can `n` hold a function value somewhere inside it?  Read from its type, and from the variables
+// and calls it reads.
+fn value_may_carry(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
+  here = match n {
+    NdVar { n: x } => x < scope_fn::count(f) && may_carry(b, scope_fn::tp(f, x), []),
+    NdCall { def_nr } => may_carry(b, b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid, []),
+    _ => false
+  };
+  if here {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if value_may_carry(b, c, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// Can a value of type `t` hold a function value?  Scalars and text cannot; a record, an enum or a
+// collection can where a member's type can.  A type this does not know answers yes.
+pub fn may_carry(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean {
+  match scope_fn::base(t) {
+    TyNull => false,
+    TyVoid => false,
+    TyNever => false,
+    TyInteger => false,
+    TyBoolean => false,
+    TyFloat => false,
+    TySingle => false,
+    TyCharacter => false,
+    TyText => false,
+    TyKeys => false,
+    TyVector { inner } => may_carry(b, inner, seen),
+    TyReference { n } => members_may(b, n, seen),
+    TyEnum { n } => members_may(b, n, seen),
+    TySorted { n } => members_may(b, n, seen),
+    TyIndex { n } => members_may(b, n, seen),
+    TyRadix { n } => members_may(b, n, seen),
+    TyTrie { n } => members_may(b, n, seen),
+    TyHash { n } => members_may(b, n, seen),
+    _ => true
+  }
+}
+
+fn members_may(b: ir::Bundle, d: integer, seen: vector<integer>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return true;
+  }
+  if seen.contains(d) {
+    return false;
+  }
+  now = seen + [d];
+  for a in b.data.definitions[d]!.attributes {
+    if may_carry(b, a.typedef[0] ?? ir::TyVoid, now) {
+      return true;
+    }
+  }
+  false
+}
+
+// `stmt`, with the closure it displaces copied aside before it and released after it.
+fn released(w: Walk, ops: scope_scan::Ops, stmt: ir::Node, f: ir::Function) -> ir::Node {
+  w.temps += 1;
+  tmp = scope_fn::add_temp_var(f, "__fdisp_s{w.temps}", scope_fn::tp(f, w.v));
+  f.variables[tmp].scope = f.variables[w.v]!.scope;
+  items = [scope_fn::v_set(tmp, ir::NdVar { n: w.v }), stmt];
+  if ops.any_closure_drop {
+    items += [ir::NdCall { def_nr: ops.drop_fn_ref, args: [ir::NdVar { n: tmp }] }];
+  }
+  items += [ir::NdCall { def_nr: ops.free_ref, args: [ir::NdVar { n: tmp }] }, scope_fn::v_set(tmp, ir::NdNull)];
+  ir::NdInsert { items: items }
+}
+
+// Does control never pass the end of `n`?
+fn leaves(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdReturn => true,
+    NdBreak => true,
+    NdContinue => true,
+    NdIf { t, f } => leaves(t) && leaves(f),
+    NdBlock { block } => any_leaves(block[0]!.operators),
+    NdInsert { items } => any_leaves(items),
+    _ => false
+  }
+}
+
+fn any_leaves(ops: vector<ir::Node>) -> boolean {
+  for o in ops {
+    if leaves(o) {
+      return true;
+    }
+  }
+  false
+}

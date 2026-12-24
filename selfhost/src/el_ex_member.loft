@@ -52,6 +52,8 @@ use el_ex_closure;
 use el_ex_null;
 use el_def_package;
 use el_ex_proof;
+use ir_pass_tree;
+use scope_displaced_closure;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -1379,7 +1381,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     ix = el_ex_assign::expression(e, vars, f!);
     if el_types::base(ix.tp) is TyFunction {
       ideps = el_types::deps(ix.tp);
-      owns = len([for idp in ideps if idp >= el_ex_assign::CALLEE_FRAME && idp != el_types::MARKER { idp }]) > 0;
+      // (A forwarder, `fn fwd(j) { made(j) }`, answers no deps, and its closure is the caller's too.)
+      owns = len([for idp in ideps if idp >= el_ex_assign::CALLEE_FRAME && idp != el_types::MARKER { idp }]) > 0 || (!e.first_pass && answers_own_closure(e, vars, ix.code));
       it = el_types::with_deps(el_types::base(ix.tp), if owns { ideps } else { [] });
       iw = el_vars::create_unique(vars, "__fn_ref_tmp", it);
       if !e.first_pass {
@@ -2841,4 +2844,28 @@ pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
   } else if txt && (name == "length" || name == "size" || name == "count") {
     "the length is `len(s)`"
   } else { "" }
+}
+
+// `@FR-L-CapOwn` — is `call` a call answering a function value, handed no argument that can carry
+// one?  Then the closure it answers, if any, is the caller's (`scope_displaced_closure`).
+fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> boolean {
+  match el_ir::unspan(call) {
+    NdCall { def_nr, args } => {
+      d = el::def(e, def_nr);
+      if d.def_type != el::DT_FUNCTION || ir_pass_tree::is_operator(d) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
+        return false;
+      }
+      len([for a in args if may_carry_fn(e, vars, a) { 1 }]) == 0
+    },
+    _ => false
+  }
+}
+
+fn may_carry_fn(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  here = match n {
+    NdVar { n: x } => scope_displaced_closure::may_carry(e.b, el_vars::tp(vars, x), []),
+    NdCall { def_nr } => scope_displaced_closure::may_carry(e.b, el::def(e, def_nr).returned[0] ?? ir::TyVoid, []),
+    _ => false
+  };
+  here || len([for c in scope_fn::children(n) if may_carry_fn(e, vars, c) { 1 }]) > 0
 }
