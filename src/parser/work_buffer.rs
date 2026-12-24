@@ -101,7 +101,7 @@ impl Parser {
         let trace = crate::keys::trace_work_buffer();
         for group in callee_first_groups(&calls, n_defs).iter() {
             for round in 0..MAX_ROUNDS {
-                self.patch_callers_in(&group);
+                self.patch_callers_in(group);
                 let mut promoted = false;
                 for &d in group {
                     crate::data::checkpoint_def("parse/work-buffers/onward", &self.data, d);
