@@ -7669,6 +7669,37 @@ clause, which stays a generator where it could be the loop with its copy.  Guard
 case answers the staged answer on both backends with the rule on and off, and the trace
 names exactly the generators inlined and kept.
 
+### A cursor notes its position only for a holder that can read it
+
+```
+  (R-CursorPlain)  A cursor made by `as` over a vector or a text notes, at every item, the
+                 position `#index` answers and the item `#remove` takes.  `(I-Keep)` has a
+                 holder read either only through a type that keeps it, and has no cursor
+                 gain what its type does not keep.  So a fresh cursor (`v as
+                 iterator<T>`, `rev(v) as iterator<T>`, `t as iterator<character>`) whose
+                 RECEIVER is typed without `#index` and `#remove` is made by a generator
+                 that notes neither: the same walk, the same items, the same order.  The
+                 receiver is the parameter of the loft function the cast is an argument
+                 of, or the variable of the program it is bound to.  A cast received
+                 anywhere else — a generic parameter, a function value's argument, a
+                 variable the compiler made, the header of a `for` — keeps its notes, and
+                 so does a cursor over a slice.
+                 Switch `LOFT_NO_CURSOR_PLAIN=1`; `LOFT_TRACE_CURSOR_PLAIN=1` names each
+                 fresh cursor a receiver takes, and whether it notes.
+```
+
+**In words.**  `sum_all(filter(v as iterator<T>, p))` hands its cursor to `filter`, whose
+parameter is `iterator<T>`: nothing in `filter`, or in anything it hands the cursor to, can ask
+where the cursor stands or remove through it, so the cursor writes neither note.  A cursor
+that one `for` owns is not made at all (`(R-GenInline)`); this rule is for the cursor that
+stays a value.  Site: `opt::cursor_plain::rewrite_program`, in the parser's `after_pass2`
+after the vector clause of `(R-GenInline)` and before the scope pass lifts a cursor argument
+out of its call; the generators are `__cursor_vector_plain`, `__cursor_vector_rev_plain` and
+`__cursor_text_plain` in `default/05_coroutine.loft`, instantiated by the cast beside the
+noting ones.  Guard `tests/coroutine_plain.rs`: every case answers the staged answer on both
+backends with the rule on and off, a receiver that keeps `#index` or `#remove` still reads
+and removes, and the trace names exactly the cursors that note nothing.
+
 ### A yield writes to the frame what a later step reads
 
 ```

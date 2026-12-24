@@ -874,16 +874,17 @@ is then a call through the generator table:
 - **C backend:** the cursor's slot is found once a turn (`loft_gen_step`, `@FR-R-GenStep`),
   the resume function is called through it, and the generator reads from its frame and writes
   back only the locals a later step reads (`@FR-R-GenFrame`).  The bookkeeping of `#count`,
-  `#index`, `#remove` and a peek runs only on a cursor that uses them.
+  `#index`, `#remove` and a peek runs only on a cursor that uses them, and a cursor handed
+  to a parameter typed without `#index` and `#remove` notes neither (`@FR-R-CursorPlain`).
 - **Interpreter:** a yield copies the generator's stack span into the frame's buffer and a
   resume copies it back; nothing is allocated per step.
 
 A stepped chain is slower than the eager chain over a vector — about 2.5 times on both
 backends for a chain of three over numbers — because every item crosses one suspend and one
 resume per stage, where the eager chain runs one tight loop per stage.  A stepped cursor over
-a VECTOR costs several times more again: on every item it steps a registered walk, so that it
-follows what its holders do to the vector between two steps, and notes its position for
-`#index` and `#remove`.  Where speed matters and the whole chain is wanted, let one `for` own
+a VECTOR costs more again: on every item it steps a registered walk, so that it follows what
+its holders do to the vector between two steps, and — where its receiver's type keeps
+`#index` or `#remove` — notes its position for them.  Where speed matters and the whole chain is wanted, let one `for` own
 it.
 
 What the forms measure, where each backend spends a step, and the floor a stepped chain has:

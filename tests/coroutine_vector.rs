@@ -701,9 +701,10 @@ fn a_vector_is_copied_only_where_a_write_can_replace_it() {
     }
     let (copies, registered) = emitted("emit", false);
     assert_eq!(copies, COPIES, "copies of a walked vector in the emitted C");
-    // The vector cursor's own walk, for the cells that keep it, and the five loops whose
-    // body appends to the vector they walk.
-    assert_eq!(registered, 6, "registered walks in the emitted C");
+    // The vector cursor's own walk, in the form that notes and the form that does not
+    // (`@FR-R-CursorPlain`), for the cells that keep it, and the five loops whose body
+    // appends to the vector they walk.
+    assert_eq!(registered, 7, "registered walks in the emitted C");
     // With every write counted against a cursor made in a loop, a loop's header included,
     // the cells whose vector was assigned before that loop copy it too.
     let (copies, _) = emitted("emit_off", true);

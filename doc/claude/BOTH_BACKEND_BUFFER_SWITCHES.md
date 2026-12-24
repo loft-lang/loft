@@ -238,6 +238,12 @@ over a generator call or over `map`/`filter` of a cursor, a cursor over a vector
 (the rule's vector clause runs in the parser, before the walks are decided);
 **`LOFT_TRACE_GEN_INLINE=1`** names each site inlined or kept, and why.
 
+**`LOFT_NO_CURSOR_PLAIN=1`** (`@FR-R-CursorPlain`) has every cursor over a vector or a text
+note its position and its removal at each item, whatever the type of its receiver keeps.  The
+first bisect step for a wrong `#index`, a `#remove` that removes nothing or a wrong item out
+of a cursor handed to a function; **`LOFT_TRACE_CURSOR_PLAIN=1`** names each fresh cursor a
+receiver takes, and whether it notes.
+
 **A constructor's call is its literal (`@FR-R-CtorLiteral`, default-ON, both backends, after
 the leaf inliner):** `x = ctor(args)`, where `ctor`'s body is one record literal over its
 parameters, is replaced by that literal written into `x`, a vector-literal argument built in

@@ -415,6 +415,36 @@ A write now reaches a cursor only where it follows the cursor in the text or sta
 in one loop (`LOFT_NO_WALK_LOOP_REACH=1` brings the old answer back); the guard's program
 emits 15 copies with it and 49 without.
 
+### A cursor that notes nothing (2026-12-24)
+
+`(R-CursorPlain)`.  C at `-O3`, best of three, one machine, one run; the hand loop of the
+first row runs in 0.094 s:
+
+| shape | notes kept | notes dropped |
+|---|---|---|
+| `sum_all(map(filter(v as iterator<integer>, p), f))`, 20 million numbers | 0.69 s | 0.36 s |
+| `count_all(filter(t as iterator<character>, p))`, a 4 MB text | 0.063 s | 0.038 s |
+| `sum_all(filter(ps as iterator<P>, p))`, 5 million records | 0.60 s | 0.53 s |
+
+The record row is held by the copy each `yield` places, which the view clause removes only
+where one `for` owns the chain.
+
+Before it was built, every route by which a parameter typed `iterator<T>` could get a note
+back was tried and is refused by the compiler: `x#remove` and `x#index` in a `for` over it,
+`c#remove`, `c#index`, handing it to a parameter that keeps either, a cast or a declared
+variable that keeps either, a function value's parameter, a field, and a generator that
+answers a cursor keeping `#remove`.
+
+The guard's condition was switched off on a build made for it (every receiver taken to keep
+nothing): five cases answered wrong on both backends (`n06_remove_param 5/150`,
+`n07_index_param null`, `n08_text_index null`, `n09_remove_named 5/150`,
+`n20_two_cursors 150/150`).  Taking a variable the compiler made for a receiver as well
+changed no case: each such variable's type kept `#remove` where its cursor did.
+
+Found beside it and not changed: a cursor answered by a generic identity function,
+`rm(pass(ps as iterator<P>))` with `fn pass<C>(c: C) -> C { c }`, walks no item, on both
+backends and with this rule off.
+
 ### Records and texts read in place (2026-12-24)
 
 The view clause of `(R-GenInline)`.  What the early pass saw of a chain over records: each

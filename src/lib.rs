@@ -411,6 +411,7 @@ pub mod c_libs;
 pub mod call_frames;
 pub mod const_literal;
 pub mod coroutine_host;
+pub mod cursor_plain;
 pub mod fnref;
 pub mod frame_calls;
 pub mod gen_facts;
