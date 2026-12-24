@@ -1,7 +1,7 @@
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -16298,7 +16298,7 @@ impl Parser {
+diff --git a/src/parser/call_forms.rs b/src/parser/call_forms.rs
+--- a/src/parser/call_forms.rs
++++ b/src/parser/call_forms.rs
+@@ -1677,7 +1677,7 @@ impl Parser {
              // Non-void returns are not handled here — they require a temp to hold
              // the return value while writing back, which is left for A5.6 (1.1+).
              if matches!(*ret_type, Type::Void)
@@ -13,9 +13,9 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
 diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
 --- a/src/parser/expressions.rs
 +++ b/src/parser/expressions.rs
-@@ -12306,10 +12306,7 @@ use a separate collection or add after the loop"
+@@ -13262,10 +13262,7 @@ use a separate collection or add after the loop"
+                     }
                  }
-                 self.last_closure_lambda = u32::MAX;
                  if op == "=" && self.last_closure_work_var != u16::MAX && var_nr != u16::MAX {
 -                    // The one home: the FUNCTION's own map.  A parser-wide map keyed by variable
 -                    // number outlived the function that filled it, so a later function's
@@ -28,7 +28,7 @@ diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
 diff --git a/src/parser/members.rs b/src/parser/members.rs
 --- a/src/parser/members.rs
 +++ b/src/parser/members.rs
-@@ -1467,7 +1467,7 @@ impl Parser {
+@@ -1647,7 +1647,7 @@ impl Parser {
                      }
                      Value::Var(v)
                          if matches!(self.vars.tp(v), Type::Function(..))
@@ -40,7 +40,7 @@ diff --git a/src/parser/members.rs b/src/parser/members.rs
 diff --git a/src/parser/mod.rs b/src/parser/mod.rs
 --- a/src/parser/mod.rs
 +++ b/src/parser/mod.rs
-@@ -1684,6 +1684,7 @@ pub struct Parser {
+@@ -2017,6 +2017,7 @@ pub struct Parser {
      /// a header meeting an already-claimed spelling can tell "the same variable again" from
      /// "a second variable that happens to be spelled the same".
      pub(crate) type_var_bounds: std::collections::HashMap<u32, String>,
@@ -48,7 +48,7 @@ diff --git a/src/parser/mod.rs b/src/parser/mod.rs
      // last closure work variable created by emit_lambda_code (transient).
      pub(crate) last_closure_work_var: u16,
      // closure allocation expression to inject at the call site.
-@@ -2581,6 +2582,7 @@ impl Parser {
+@@ -3078,6 +3079,7 @@ impl Parser {
              context_type_template: u32::MAX,
              type_var_holders: std::collections::HashMap::new(),
              type_var_bounds: std::collections::HashMap::new(),

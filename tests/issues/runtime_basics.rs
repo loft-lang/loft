@@ -167,7 +167,7 @@ fn issue_403_narrow_vector_for_loop_terminates() {
 // was a 3-vector-field struct literal losing all but the last row).  Both backends
 // miscompiled identically.  Fixed by delivering every store-backed bare-vector
 // return into __retbuf AND finalizing the return dep, matching the implicit-tail
-// path (parser/control.rs::parse_return).
+// path (parser/return_promotion.rs::parse_return).
 #[test]
 fn issue_437_explicit_vector_return_then_append_keeps_elements() {
     code!(

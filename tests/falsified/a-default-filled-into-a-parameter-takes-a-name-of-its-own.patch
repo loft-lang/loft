@@ -1,8 +1,7 @@
-diff --git b/src/lexer.rs a/src/lexer.rs
-index 9e40d89471..065840caa2 100644
---- b/src/lexer.rs
-+++ a/src/lexer.rs
-@@ -3396,19 +3396,6 @@ impl Lexer {
+diff --git a/src/lexer.rs b/src/lexer.rs
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -3537,19 +3537,6 @@ impl Lexer {
      ///
      /// Deliberately not [`recover_to`](Self::recover_to), whose depth walk this otherwise
      /// mirrors: recovery is allowed to cross a string, and this is not.
@@ -22,12 +21,11 @@ index 9e40d89471..065840caa2 100644
      pub fn peek_tuple_literal(&mut self) -> bool {
          let saved = self.link();
          let mut depth: i32 = 0;
-diff --git b/src/parser/binder_assign.rs a/src/parser/binder_assign.rs
-index 04c38c976c..03c16657f7 100644
---- b/src/parser/binder_assign.rs
-+++ a/src/parser/binder_assign.rs
-@@ -55,14 +55,6 @@ impl Parser {
-         }
+diff --git a/src/parser/binder_assign.rs b/src/parser/binder_assign.rs
+--- a/src/parser/binder_assign.rs
++++ b/src/parser/binder_assign.rs
+@@ -71,14 +71,6 @@ impl Parser {
+         self.new_name_fix();
      }
  
 -    /// Is this assignment to the parameter `v` the filling of a default: its value is
@@ -41,7 +39,7 @@ index 04c38c976c..03c16657f7 100644
      fn refuse_param_assign(&mut self, v: u16, pos: &Position) {
          // A written text parameter arrives as its shadow; the message names the parameter.
          let v = self.vp_declared(v);
-@@ -77,18 +69,6 @@ impl Parser {
+@@ -93,18 +85,6 @@ impl Parser {
                  "`{name}` is a `const` parameter and is not assigned: give the new value a name \
                   of its own (`next = …`)"
              );
@@ -60,11 +58,10 @@ index 04c38c976c..03c16657f7 100644
          } else if self.is_lambda_context() {
              // A lambda's parameter is typed by the call it is handed to, which takes no `&`.
              crate::diagnostic_at!(
-diff --git b/src/parser/condition_facts.rs a/src/parser/condition_facts.rs
-index 2062f7f992..2202dfcf82 100644
---- b/src/parser/condition_facts.rs
-+++ a/src/parser/condition_facts.rs
-@@ -13,7 +13,7 @@ use super::{Parser, Value};
+diff --git a/src/parser/condition_facts.rs b/src/parser/condition_facts.rs
+--- a/src/parser/condition_facts.rs
++++ b/src/parser/condition_facts.rs
+@@ -14,7 +14,7 @@ use crate::variables::VarName;
  /// ([`Parser::assume_condition`]); [`Parser::forget_facts`] truncates them back to it.
  #[must_use]
  #[derive(Clone, Copy)]
@@ -73,15 +70,15 @@ index 2062f7f992..2202dfcf82 100644
  
  /// The fact stacks of one function, held aside while a lambda's body is parsed.
  #[derive(Clone)]
-@@ -24,7 +24,6 @@ pub(crate) struct Facts {
+@@ -25,7 +25,6 @@ pub(crate) struct Facts {
      signs: Vec<(u16, super::Sign)>,
      variants: Vec<(Value, Vec<i32>)>,
      indices: Vec<(u16, crate::variables::VecKey)>,
 -    null_side: Vec<u16>,
  }
  
- impl Parser {
-@@ -284,13 +283,6 @@ impl Parser {
+ /// `@FR-N-Guard` × `@FR-L-CapScalar` — what a lambda's body knows of its captures.  A capture is
+@@ -314,13 +313,6 @@ impl Parser {
                  self.narrowed_non_null.push(v);
              }
          }
@@ -95,7 +92,7 @@ index 2062f7f992..2202dfcf82 100644
          if let Some((e, s)) = self.projection_narrowing_from_condition(test)
              && s == side
          {
-@@ -368,7 +360,6 @@ impl Parser {
+@@ -398,7 +390,6 @@ impl Parser {
              self.math_sign_proven.len(),
              self.variant_proven.len(),
              self.index_bounded.len(),
@@ -103,7 +100,7 @@ index 2062f7f992..2202dfcf82 100644
          ])
      }
  
-@@ -383,7 +374,6 @@ impl Parser {
+@@ -413,7 +404,6 @@ impl Parser {
              signs: std::mem::take(&mut self.math_sign_proven),
              variants: std::mem::take(&mut self.variant_proven),
              indices: std::mem::take(&mut self.index_bounded),
@@ -111,7 +108,7 @@ index 2062f7f992..2202dfcf82 100644
          }
      }
  
-@@ -395,7 +385,6 @@ impl Parser {
+@@ -552,7 +542,6 @@ impl Parser {
          self.math_sign_proven = f.signs;
          self.variant_proven = f.variants;
          self.index_bounded = f.indices;
@@ -119,7 +116,7 @@ index 2062f7f992..2202dfcf82 100644
      }
  
      /// A copy of every fact stack, for code that runs before what was parsed since: an update's
-@@ -408,7 +397,6 @@ impl Parser {
+@@ -565,7 +554,6 @@ impl Parser {
              signs: self.math_sign_proven.clone(),
              variants: self.variant_proven.clone(),
              indices: self.index_bounded.clone(),
@@ -127,7 +124,7 @@ index 2062f7f992..2202dfcf82 100644
          }
      }
  
-@@ -440,24 +428,13 @@ impl Parser {
+@@ -597,24 +585,13 @@ impl Parser {
  
      /// Take back every fact assumed since `mark`.
      pub(crate) fn forget_facts(&mut self, mark: FactMark) {
@@ -153,7 +150,7 @@ index 2062f7f992..2202dfcf82 100644
      }
  
      /// `@FR-N-Guard` — a write to `v` ends every proof about it: present, a divisor not zero,
-@@ -507,11 +484,6 @@ impl Parser {
+@@ -664,11 +641,6 @@ impl Parser {
                  *x = GONE;
              }
          }
@@ -165,11 +162,10 @@ index 2062f7f992..2202dfcf82 100644
          for (slot, _) in &mut self.math_sign_proven {
              if *slot == v {
                  *slot = GONE;
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index d0a27df7d5..cf44d78f0c 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -1520,15 +1520,10 @@ impl Parser {
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -1018,15 +1018,10 @@ impl Parser {
                  && guard_cannot_fall_through(&self.data, &bl.operators)
              {
                  for d in disjuncts(test) {
@@ -189,11 +185,10 @@ index d0a27df7d5..cf44d78f0c 100644
                      }
                  }
              }
-diff --git b/src/parser/mod.rs a/src/parser/mod.rs
-index b92c949daa..3b630900da 100644
---- b/src/parser/mod.rs
-+++ a/src/parser/mod.rs
-@@ -2228,10 +2228,6 @@ pub struct Parser {
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+--- a/src/parser/mod.rs
++++ b/src/parser/mod.rs
+@@ -2330,10 +2330,6 @@ pub struct Parser {
      /// non-zero literal) is provably fit and types NON-null; otherwise it types `τ?`. Same
      /// push/truncate/invalidate discipline as `narrowed_non_null`.
      pub(crate) divisor_nonzero: Vec<u16>,
@@ -204,7 +199,7 @@ index b92c949daa..3b630900da 100644
      /// `(subject, discriminants)` pairs an enclosing `is` / `is not` test proves — a variable or
      /// a projection (`code[b]`), compared by IR shape (`same_projection`) — so `s as Variant`
      /// and `s.field` are checked directly when every proven discriminant supports them.
-@@ -3007,7 +3003,6 @@ impl Parser {
+@@ -3151,7 +3147,6 @@ impl Parser {
              const_operands: std::collections::HashSet::new(),
              narrowed_non_null_exprs: Vec::new(),
              divisor_nonzero: Vec::new(),

@@ -296,7 +296,7 @@ Re-derivation sites (loft2 tree):
 
 | Site | loft2 location | Smell | Mode |
 |---|---|---|---|
-| BlockTail/MidReturn/native-forwarder return thicket | `src/parser/control.rs` (`block_result`, `ref_return`) | per-callee-shape adopt/copy/borrow arms + a `RetSite` fork | under-reach |
+| BlockTail/MidReturn/native-forwarder return thicket | `src/parser/block_result.rs`, `return_promotion.rs` (`block_result`, `ref_return`) | per-callee-shape adopt/copy/borrow arms + a `RetSite` fork | under-reach |
 | `returned_var` single-`u16` walk | `src/scopes.rs:2285` | differing match/if arms collapse to "no return var" → arm buffers freed | **over-reach** (false invariant: ≤1 return source) |
 | return-save-to-temp forest (B5-L3) | `src/scopes.rs` (`free_vars`) | ~5 type-keyed save-temp shapes each deciding "hoist before frees?" | under-reach |
 | `has_ref_params` adopt-vs-copy | `src/` — **11 sites** (`grep has_ref_params`), incl. `state/codegen.rs` ×2 + `scopes.rs` | a heuristic standing in for "transfer or borrow?"; admits "cannot resolve statically" → runtime `OpFreeRefIfDistinct` | wrong-signal |

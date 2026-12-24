@@ -1,0 +1,1649 @@
+// Copyright (c) 2022-2025 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+//! The return of a generic function's instance: its tuple, vector, record or text promoted once the
+//! type is known, and which returned leaves still view a parameter.
+
+use super::control::view_return_copy_off;
+use super::return_delivery::RefDelivery;
+use super::text_return::{BorrowVia, OwnedVia, TextReturn};
+use super::{Parser, Type, Value};
+use crate::data::Deps;
+
+impl Parser {
+    /// `parse_block`'s `do_if_acc` gate, asked about a MONOMORPH.
+    ///
+    /// Both halves matter and both come from the parse-time site.  The tail must be a
+    /// value-yielding `if`/`match` over text (`if_tail_yields_text` — a guard arm that
+    /// `return`s or yields `null` is excluded, so the missing-return diagnostic still
+    /// fires).  And the nullability test reads the DECLARED RETURN, not the tail:
+    /// performing the per-arm store for a nullable tail into a non-null
+    /// return is the nullable-into-non-null store `@FR-N-Store` exists to report, so it
+    /// must stay unpromoted and be reported rather than silently written.
+    fn monomorph_if_acc_ok(&self, d_nr: u32, l: &[Value], block_result: &Type) -> bool {
+        let returned = self.data.def(d_nr).returned();
+        matches!(returned.base(), Type::Text(_))
+            && (matches!(returned, Type::Optional(_)) || !matches!(block_result, Type::Optional(_)))
+            && l.last().is_some_and(Self::if_tail_yields_text)
+    }
+
+    /// The tuple twin of [`Self::promote_monomorph_text_return`] (@FR-F-Ret).
+    ///
+    /// A declaration whose tuple return SHAPE depends on `T` defers its boxing to
+    /// instantiation; `tuple_return_rewrite` boxes the instance's signature to the synthetic
+    /// `__tuple<…>` record, and this rewrites every tuple TAIL and every `return (…)` of the
+    /// body into that record — the same `synthetic_tuple_return` block a concrete declaration
+    /// gets from `block_result`, with the member copies `set_field_no_check` performs.  Signature
+    /// without body was the mismatch @PLN85's generic-tuple-return-fix.md measured (a `__tuple`
+    /// signature over a bare-tuple body: garbage on the interpreter, a type mismatch on native), which
+    /// is why this runs where the signature is rewritten and not elsewhere.
+    ///
+    /// Runs in the MONOMORPH's frame (the same swap the text twin makes): the work-ref belongs
+    /// to the function the code lands in.  A body that yields no stack tuple — a concrete-shaped
+    /// template boxed at its declaration, whose body `block_result` already rewrote — is left
+    /// untouched, so the work-ref is minted only where a tail is rewritten.
+    pub(crate) fn promote_monomorph_tuple_return(&mut self, d_nr: u32) {
+        let Type::Reference(synth, _) = self.data.def(d_nr).returned().base().clone() else {
+            return;
+        };
+        if !self.data.def(synth).name().starts_with("__tuple<") {
+            return;
+        }
+        let saved_ctx = self.context;
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = d_nr;
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        if let Value::Block(bl) = &mut code
+            && bl
+                .operators
+                .iter()
+                .any(|op| Self::yields_stack_tuple(op, &self.vars, true))
+        {
+            let synth_ref = Type::Reference(synth, Deps::none());
+            let w = self.vars.work_refs(&synth_ref, &mut self.lexer);
+            let kt = self.data.def(synth).known_type();
+            for op in &mut bl.operators {
+                self.rewrite_tuple_returns_with_work_ref(synth, kt, w, op);
+            }
+            if let Some(last) = bl.operators.last_mut() {
+                self.rewrite_tail_tuple_with_work_ref(synth, kt, w, last);
+            }
+            bl.result = synth_ref;
+        }
+        self.data.definitions[d_nr as usize].code = code;
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = saved_ctx;
+    }
+
+    /// Does `v` yield a STACK tuple — a tuple literal, a local of tuple type, or a
+    /// branch/block whose tail does — where `tail` says the value is in tail position (so a
+    /// bare leaf counts) rather than a statement (where only a `return` counts)?
+    pub(crate) fn yields_stack_tuple(
+        v: &Value,
+        vars: &crate::variables::Function,
+        tail: bool,
+    ) -> bool {
+        match v.unspan() {
+            Value::Return(inner) => Self::yields_stack_tuple(inner, vars, true),
+            Value::Tuple(_) => tail,
+            // A local of tuple type, and a CALL answering a stack tuple — a callback
+            // `f: fn(T) -> U` at a pure-value tuple keeps the bare tuple ABI, so `-> U { f(x) }`
+            // hands one up where the instance returns the record.
+            Value::Var(_) | Value::CallRef(..) => {
+                tail && Self::stack_tuple_leaf_in(v, vars).is_some()
+            }
+            Value::If(_, t, e) => {
+                Self::yields_stack_tuple(t, vars, tail) || Self::yields_stack_tuple(e, vars, tail)
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                let n = b.operators.len();
+                b.operators
+                    .iter()
+                    .enumerate()
+                    .any(|(i, op)| Self::yields_stack_tuple(op, vars, tail && i + 1 == n))
+            }
+            Value::Insert(ops) => {
+                let n = ops.len();
+                ops.iter()
+                    .enumerate()
+                    .any(|(i, op)| Self::yields_stack_tuple(op, vars, tail && i + 1 == n))
+            }
+            _ => false,
+        }
+    }
+
+    /// The member types of a LEAF that is a stack tuple without being written as one: a local
+    /// of tuple type, or a fn-ref call whose function type answers a stack tuple.  `None` for
+    /// anything else, a tuple literal included (the literal path writes it member by member).
+    pub(super) fn stack_tuple_leaf_in(
+        v: &Value,
+        vars: &crate::variables::Function,
+    ) -> Option<Vec<Type>> {
+        let tp = match v.unspan() {
+            Value::Var(x) if (*x as usize) < vars.count() as usize => vars.tp(*x).clone(),
+            Value::CallRef(f, _) if (*f as usize) < vars.count() as usize => {
+                match vars.tp(*f).base() {
+                    Type::Function(_, ret, ..) => (**ret).clone(),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        match tp.base() {
+            Type::Tuple(elems) => Some(elems.clone()),
+            _ => None,
+        }
+    }
+
+    /// Rewrite every `return <tuple>` reachable from `node` into the synthetic record `w`
+    /// — the early-return half of [`Self::promote_monomorph_tuple_return`]; the tail is the
+    /// caller's own `rewrite_tail_tuple_with_work_ref`.
+    fn rewrite_tuple_returns_with_work_ref(
+        &mut self,
+        synth: u32,
+        kt: u16,
+        w: u16,
+        node: &mut Value,
+    ) {
+        match node {
+            Value::Span(b) => self.rewrite_tuple_returns_with_work_ref(synth, kt, w, &mut b.1),
+            Value::Return(inner) => self.rewrite_tail_tuple_with_work_ref(synth, kt, w, inner),
+            Value::Block(b) | Value::Loop(b) => {
+                for op in &mut b.operators {
+                    self.rewrite_tuple_returns_with_work_ref(synth, kt, w, op);
+                }
+            }
+            Value::Insert(ops) => {
+                for op in ops.iter_mut() {
+                    self.rewrite_tuple_returns_with_work_ref(synth, kt, w, op);
+                }
+            }
+            Value::If(_, t, e) => {
+                self.rewrite_tuple_returns_with_work_ref(synth, kt, w, t);
+                self.rewrite_tuple_returns_with_work_ref(synth, kt, w, e);
+            }
+            _ => {}
+        }
+    }
+
+    /// The vector twin of [`Self::promote_monomorph_text_return`] (@FR-F-Ret / @FR-B-Copy).
+    ///
+    /// A template binds `T` as a record, so a whole-value bind `s = x` and a returned `x` are
+    /// lowered for a RECORD: the bind copies at codegen and the return hands the argument up
+    /// raw, which the caller copies off the declared `["x"]` dep.  Substituting a VECTOR for
+    /// `T` changes neither lowering, and a vector's are different: a vector bind copies at the
+    /// parse (`OpClearVector` + `OpAppendVector` into the local's own store) and a vector
+    /// return copies in the CALLEE (`borrow_tail_copy`), because a caller never copies a
+    /// vector it is handed.  So the instance aliased on both counts — `s = x` bound the
+    /// argument's store and the frame then FREED it, `{ x }` handed the argument's store up
+    /// and a write through the result wrote the argument, on both backends.
+    ///
+    /// Two rewrites, both on the substituted body: a `Set(v, Var(u))` whose target the TEMPLATE
+    /// typed as the type variable and both sides now type as vectors becomes
+    /// `OpReplaceVector(v, u)` — the copy into the store the vector local's null-init allocates
+    /// (@FR-B-Copy); and where the return's own summary says the body hands a PARAMETER up
+    /// (@FR-O-Oracle, a pure borrow), every such leaf is copied into one fresh local the frame
+    /// then returns, so the caller adopts a mint as it does for the concrete twin.  Runs in the
+    /// MONOMORPH's frame, like the other two.
+    /// `@FR-F-Ret` — give a MONOMORPH's return tail the per-arm copy the
+    /// non-generic path takes (loft#1368).
+    ///
+    /// A return whose tail is a value BRANCH over two or more PARAMETERS hands back each
+    /// arm's own borrow, and a caller can witness only one of them, so the other arm is
+    /// adopted and a write through the result reaches the caller's argument.  `parse_block`
+    /// binds such a tail to a local — the bind copies each arm through its own temp
+    /// (`@FR-B-Copy`) — but that is SKIPPED inside a generic TEMPLATE: a local minted in a
+    /// body that is then CLONED into every monomorph reaches codegen in the clone with no
+    /// slot.  The monomorph does not re-parse its block either, so it took neither, and the
+    /// shape a generic makes easiest to write was the one left aliasing.
+    ///
+    /// Runs in the MONOMORPH's frame like the other post-substitution rewrites: the local
+    /// belongs to the function the code lands in, and minting it here gives it that
+    /// function's own slot.
+    pub(crate) fn bind_monomorph_join_return(&mut self, d_nr: u32) {
+        self.state_route("bind_monomorph_join_return");
+        let ret = self.data.def(d_nr).returned().clone();
+        if !matches!(ret.base(), Type::Reference(_, _) | Type::Enum(_, true, _)) {
+            return;
+        }
+        let saved_ctx = self.context;
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = d_nr;
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        if let Value::Block(bl) = &mut code
+            && let Some(last) = bl.operators.len().checked_sub(1)
+        {
+            // The tail arrives either already wrapped in a `Return` or as the bare branch —
+            // a monomorph's body is the substituted TEMPLATE's, whose delivery has not run.
+            let branch_is_tail = match bl.operators[last].unspan() {
+                Value::Return(inner) => {
+                    self.is_borrowing_branch(inner) || self.is_borrowed_and_minted_branch(inner)
+                }
+                other => {
+                    self.is_borrowing_branch(other) || self.is_borrowed_and_minted_branch(other)
+                }
+            };
+            if branch_is_tail {
+                let tmp = self.create_unique("__ret_join", &ret);
+                self.vars.defined(tmp);
+                let wrapped = matches!(bl.operators[last].unspan(), Value::Return(_));
+                let branch = match bl.operators[last].unspan_mut() {
+                    Value::Return(inner) => std::mem::replace(&mut **inner, Value::Var(tmp)),
+                    other => std::mem::replace(other, Value::Var(tmp)),
+                };
+                bl.operators[last] = crate::data::v_set(tmp, branch);
+                bl.operators.push(if wrapped {
+                    Value::Return(Box::new(Value::Var(tmp)))
+                } else {
+                    Value::Var(tmp)
+                });
+            }
+        }
+        self.data.definitions[d_nr as usize].code = code;
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = saved_ctx;
+    }
+
+    /// loft#2188, `@FR-F-Ret` — a branch arm's VALUE that is a CALL which may hand back one of
+    /// its arguments (`r = if c { h(q, w, k) } else { … }`, `h` declaring `-> P["a", …]`).
+    ///
+    /// A branch binds its arm's answer as it is, so the binding read as a borrow of `q` and freed
+    /// nothing — yet on every run such a callee answers a store it made (its buffer, or its copy of
+    /// `a`), and that store leaked, one per call, on both backends.  A DIRECT bind of the same
+    /// call decides copy-or-adopt per run (`OpBindOrCopy`, the native join guard), so the call is
+    /// bound into a local of its own first and that local is copied out as an owned work-ref,
+    /// like any local a block value defines: the spelling `{ t = h(…); t }`, which was already
+    /// right.  Answers the arm's new type, or `None` where `code` is not such a call.
+    ///
+    /// On pass 1 the arm only REPORTS that type, deps-free, and is lowered on pass 2: the binding
+    /// takes its type from pass 1, and read as a borrow of `q` there it stayed one — never freed
+    /// — whichever arm ran, so a sibling arm's fresh store leaked instead.  A `-> T?` result is
+    /// left alone, by its marker: a nullable delivery has its own lowering.
+    pub(crate) fn lift_borrowing_call_value(&mut self, t: &Type, code: &mut Value) -> Option<Type> {
+        let (shape, nullable) = t.peel_optional();
+        if nullable {
+            return None;
+        }
+        let Type::Reference(td, _) = shape.base() else {
+            return None;
+        };
+        let Value::Call(fn_nr, _) = code.unspan() else {
+            return None;
+        };
+        // A SELF call is `@FR-R-TailSelf`'s to judge — a jump, or the @C155 refusal — and bound
+        // into a local it would no longer stand in tail position for either.  And only a branch
+        // being BOUND: a function's own return branch is delivered per arm by `ref_return`.
+        if *fn_nr == self.context || !self.in_bind_rhs {
+            return None;
+        }
+        let callee = self.data.def(*fn_nr);
+        if !self.data.loft_defined(*fn_nr) || !callee.returns_borrowed_view() {
+            return None;
+        }
+        let td = *td;
+        if self.first_pass {
+            return Some(Type::Reference(td, Deps::none()));
+        }
+        let tmp = self.create_unique("__arm_call", &Type::Reference(td, Deps::none()));
+        self.vars.defined(tmp);
+        let call = std::mem::replace(code, Value::Null);
+        let mut copied = Value::Var(tmp);
+        let w = self.materialize_view_value(td, &mut copied);
+        *code = Value::Insert(vec![crate::data::v_set(tmp, call), copied]);
+        Some(self.vars.tp(w).clone())
+    }
+
+    /// loft#2179, `@FR-F-Ret` — an instance whose record return DECLARES no dep hands back a
+    /// store it owns on every path, so a path that returns a PARAMETER copies it first.
+    ///
+    /// A caller reads an empty return dep as *fresh* and adopts the result as its own store.
+    /// The concrete twin keeps that true by copying each borrowed path into its return buffer
+    /// (`ref_return`); an instance has no buffer, and where its return is a JOIN — a parameter
+    /// on one path, a store it minted on another (`if n == 0 { return a; } y: T = b; y`) —
+    /// [`Self::derive_monomorph_return_deps`] can name no dep, so the parameter path handed the
+    /// caller its own record as if it were new, and a write through the result wrote the
+    /// argument, on both backends.  [`Self::bind_monomorph_join_return`] closes this for a
+    /// value BRANCH in tail position; this closes every other place a parameter is returned —
+    /// an early `return a`, a bare `a` tail — by binding it into a local of its own
+    /// (`@FR-B-Copy`: the bind copies a record), so the declaration holds on every path.
+    ///
+    /// Runs after the deps are derived, and only where none were: a return that borrows on
+    /// every path declares it and is copied by the caller instead.
+    pub(crate) fn copy_param_returns_of_fresh_instance(&mut self, d_nr: u32) {
+        let ret = self.data.def(d_nr).returned().clone();
+        if !matches!(ret.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
+            || !ret.depend().is_empty()
+        {
+            return;
+        }
+        let saved_ctx = self.context;
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = d_nr;
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        if let Value::Block(bl) = &mut code {
+            let n = bl.operators.len();
+            for (i, op) in bl.operators.iter_mut().enumerate() {
+                self.copy_returned_params(op, &ret, i + 1 == n);
+            }
+        }
+        self.data.definitions[d_nr as usize].code = code;
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = saved_ctx;
+    }
+
+    /// The walk of [`Self::copy_param_returns_of_fresh_instance`]: each record PARAMETER in
+    /// return position — under a `return`, or as the tail when `tail` — becomes a copy into a
+    /// fresh local, which is then what the site returns.
+    fn copy_returned_params(&mut self, node: &mut Value, ret: &Type, tail: bool) {
+        // `@FR-N-Shape` — a NULLABLE parameter is left alone, by its marker: under a presence
+        // guard `return a?` lowers to the bare `a` of a `T?`, whose discharge delivers it.
+        let is_param = |p: &Self, v: &Value| match v.unspan() {
+            Value::Var(x) => {
+                let (shape, nullable) = p.vars.tp(*x).peel_optional();
+                // …except that the discharge did NOT deliver it: `if a { return a?; }` handed
+                // `a` back raw, the caller adopted its own argument's store as fresh, and both
+                // freed it (`@FR-H-FreeTwice`, 1026's `guard1026`).  A nullable parameter in
+                // return position stands under its presence guard (the return type is dense),
+                // so it is copied like a dense one.  `LOFT_NO_NULLABLE_PARAM_RETURN_COPY=1`.
+                p.vars.is_argument(*x)
+                    && !p.vars.label(*x).starts_with("__")
+                    && (!nullable
+                        || !crate::env_once!(
+                            std::env::var_os("LOFT_NO_NULLABLE_PARAM_RETURN_COPY").is_some()
+                        ))
+                    && matches!(shape.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
+            }
+            _ => false,
+        };
+        let copied = |p: &mut Self, x: Value| {
+            let tmp = p.create_unique("__ret_param", ret);
+            p.vars.defined(tmp);
+            (crate::data::v_set(tmp, x), tmp)
+        };
+        match node {
+            Value::Span(b) => self.copy_returned_params(&mut b.1, ret, tail),
+            Value::Return(inner) => {
+                if is_param(self, inner) {
+                    let x = std::mem::replace(&mut **inner, Value::Null);
+                    let (set, tmp) = copied(self, x);
+                    *node = Value::Insert(vec![set, Value::Return(Box::new(Value::Var(tmp)))]);
+                } else {
+                    self.copy_returned_params(inner, ret, true);
+                }
+            }
+            Value::Var(_) if tail && is_param(self, node) => {
+                let x = std::mem::replace(node, Value::Null);
+                let (set, tmp) = copied(self, x);
+                *node = Value::Insert(vec![set, Value::Var(tmp)]);
+            }
+            Value::If(_, t, e) => {
+                self.copy_returned_params(t, ret, tail);
+                self.copy_returned_params(e, ret, tail);
+            }
+            Value::Block(b) => {
+                let n = b.operators.len();
+                for (i, op) in b.operators.iter_mut().enumerate() {
+                    self.copy_returned_params(op, ret, tail && i + 1 == n);
+                }
+            }
+            // A loop's last statement is not the function's value; only a `return` in it is.
+            Value::Loop(b) => {
+                for op in &mut b.operators {
+                    self.copy_returned_params(op, ret, false);
+                }
+            }
+            Value::Insert(ops) => {
+                let n = ops.len();
+                for (i, op) in ops.iter_mut().enumerate() {
+                    self.copy_returned_params(op, ret, tail && i + 1 == n);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// loft#1872, `@FR-F-Ret` — a value branch whose leaves hand back a PARAMETER on one arm
+    /// and a CALL's result on another: a recursive or delegating instance's Join.  Bound whole
+    /// into one owned local, the parameter arm is copied at that bind (both backends guard a
+    /// parameter's store there), and the result is a store the instance owns — so its caller
+    /// lifts it and frees it like the twin's.
+    fn is_borrowed_and_minted_branch(&self, tail: &Value) -> bool {
+        #[derive(Default)]
+        struct Leaves {
+            borrowed: bool,
+            minted: bool,
+            view: bool,
+        }
+        fn walk(
+            node: &Value,
+            data: &crate::data::Data,
+            vars: &crate::variables::Function,
+            seen: &mut Leaves,
+        ) {
+            match node.unspan() {
+                Value::If(_, then, els) => {
+                    walk(then, data, vars, seen);
+                    walk(els, data, vars, seen);
+                }
+                Value::Block(bl) => {
+                    if let Some(last) = bl.operators.last() {
+                        walk(last, data, vars, seen);
+                    }
+                }
+                Value::Var(x) if vars.is_argument(*x) => seen.borrowed = true,
+                // A local in a leaf owns what it holds: the join's arm owner
+                // (`{ __ref = call; __ref }`) holds a call's result.
+                Value::Var(_) => seen.minted = true,
+                // A VIEW into a parameter (`v[0]`) is neither: binding it into the owned local
+                // aliases it on native, where only a return buffer's copy would make it fresh
+                // (loft#1880).
+                Value::Call(d, _) if data.def(*d).name().starts_with("Op") => seen.view = true,
+                Value::Call(_, _) => seen.minted = true,
+                _ => {}
+            }
+        }
+        let mut top = tail.unspan();
+        while let Value::Block(bl) = top
+            && let Some(last) = bl.operators.last()
+        {
+            top = last.unspan();
+        }
+        if !matches!(top, Value::If(..)) {
+            return false;
+        }
+        let mut seen = Leaves::default();
+        walk(tail, &self.data, &self.vars, &mut seen);
+        seen.borrowed && seen.minted && !seen.view
+    }
+
+    pub(crate) fn promote_monomorph_vector_return(
+        &mut self,
+        d_nr: u32,
+        g_nr: u32,
+        tmpl_vars: &crate::variables::Function,
+        holders: &[u32],
+    ) {
+        // The borrowed-parameter verdict is read while the body is still in place — the
+        // oracle classifies `def.code`, which the swap below moves out.
+        let borrowed_param: Option<u16> =
+            if matches!(self.data.def(d_nr).returned().base(), Type::Vector(_, _)) {
+                match crate::use_analysis::return_ownership(&self.data, d_nr) {
+                    crate::use_analysis::Own::Borrowed { base }
+                        if (base as usize) < self.data.def(d_nr).attributes().len()
+                            && !self.data.def(d_nr).attributes()[base as usize].hidden =>
+                    {
+                        Some(base)
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+        let saved_ctx = self.context;
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = d_nr;
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        // Which locals did the template type as the type variable?  Those are the binds the
+        // record lowering was written for; a local the template already typed as a collection
+        // got that lowering at the parse and is left alone.  Vector OR keyed: `acc = init` in
+        // `fold<T, U>` is the same `@FR-B-Copy` whole-value bind at a `hash`, and left aliasing
+        // the argument the caller freed its own collection through the result.
+        let tv_typed = |v: u16, vars: &crate::variables::Function| -> bool {
+            (v as usize) < tmpl_vars.count() as usize
+                && matches!(tmpl_vars.tp(v).base(), Type::Reference(h, _) if holders.contains(h))
+                && (v as usize) < vars.count() as usize
+                && (matches!(vars.tp(v).base(), Type::Vector(_, _))
+                    || crate::parser::vectors::is_keyed(vars.tp(v)))
+        };
+        if let Value::Block(bl) = &mut code {
+            // B-Copy: the whole-value vector binds.
+            let mut declared: Vec<u16> = Vec::new();
+            for op in &mut bl.operators {
+                self.rewrite_generic_vector_binds(op, &tv_typed, &mut declared);
+            }
+            // F-Ret: a returned parameter is copied.  Every visible vector parameter a return
+            // leaf yields, not only the one a pure borrow names: a JOIN — the argument on one
+            // arm, a recursive call on the other (loft#1872) — handed the caller's own vector
+            // up on its borrow arm, and the call site's lift then freed the argument through
+            // the result.  The concrete twin copies that arm into its return buffer; this is
+            // the same copy, into one fresh local every such arm fills.
+            let n_attrs = self.data.def(d_nr).attributes().len();
+            let mut yielded: Vec<u16> = (0..n_attrs)
+                .filter(|&a| !self.data.def(d_nr).attributes()[a].hidden)
+                .filter_map(|a| u16::try_from(a).ok())
+                .filter(|&a| {
+                    (a as usize) < self.vars.count() as usize
+                        && self.vars.is_argument(a)
+                        && matches!(self.vars.tp(a).base(), Type::Vector(_, _))
+                        && Self::yields_var(&bl.operators, a)
+                })
+                .collect();
+            if let Some(param) = borrowed_param
+                && !yielded.contains(&param)
+                && (param as usize) < self.vars.count() as usize
+                && matches!(self.vars.tp(param).base(), Type::Vector(_, _))
+                && Self::yields_var(&bl.operators, param)
+            {
+                yielded.push(param);
+            }
+            let rebound = self.locals_returned_from_another_store(&bl.operators);
+            let views = self.owned_return_views(d_nr, g_nr, &bl.operators);
+            let first_elm =
+                yielded
+                    .first()
+                    .or(rebound.first())
+                    .and_then(|&f| match self.vars.tp(f).base() {
+                        Type::Vector(elm, _) => Some(elm.clone()),
+                        _ => None,
+                    });
+            if let Some(owned) = first_elm
+                .as_ref()
+                .map(|elm| Type::Vector(elm.clone(), Deps::none()))
+                .or_else(|| views.then(|| self.data.def(d_nr).returned().without_deps()))
+            {
+                self.fill_return_copy(&mut bl.operators, &mut bl.result, owned, &yielded, views);
+            }
+        }
+        self.data.definitions[d_nr as usize].code = code;
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = saved_ctx;
+    }
+
+    /// The bind half of [`Self::promote_monomorph_vector_return`]: every `Set(v, Var(u))` with
+    /// `v` type-variable-typed in the template and both sides vectors now becomes the copy.
+    /// The FIRST assignment of a local is also its declaration — the null-init that allocates
+    /// an owned vector local's store on both backends — so a first bind keeps a `Set(v, null)`
+    /// in front of the copy; a rebind copies into the store the local already has.
+    /// The whole-value copy `@FR-B-Copy` asks of `d = v` at this INSTANCE's collection type:
+    /// `OpReplaceVector` for a vector, `OpReplaceKeyed` for a keyed kind — the ops the
+    /// concrete spelling of the same bind emits.  `None` where the source is neither, which
+    /// leaves the bind alone.
+    ///
+    /// The keyed half is what `fold(v, [], add)`'s `acc = init` needed: the template lowered
+    /// it while `U` was a record placeholder, so no keyed copy was emitted and the instance
+    /// ALIASED the caller's collection — the caller then freed it through the result and
+    /// still held it in the argument's own work-ref, and the NEXT call over a recycled store
+    /// read records that were no longer there (a second fold beside it made the first one's
+    /// answer shrink).  Its concrete twin copies.
+    fn generic_collection_copy(&mut self, v: u16, u: u16) -> Option<Value> {
+        let src = self.vars.tp(u).peel_link().base().clone();
+        if let Type::Vector(elm, _) = &src {
+            let rec_tp = self.append_elem_tp(elm);
+            return Some(self.cl(
+                "OpReplaceVector",
+                &[Value::Var(v), Value::Var(u), Value::Int(rec_tp)],
+            ));
+        }
+        if crate::parser::vectors::is_keyed(&src)
+            && let Some(kt) = self.keyed_known_type(&src)
+        {
+            // Source first, destination second — `OpReplaceKeyed(src, dest, tp)`, as the
+            // keyed local's own assignment site spells it.
+            return Some(self.cl(
+                "OpReplaceKeyed",
+                &[Value::Var(u), Value::Var(v), Value::Int(i32::from(kt))],
+            ));
+        }
+        None
+    }
+
+    fn rewrite_generic_vector_binds(
+        &mut self,
+        node: &mut Value,
+        tv_typed: &dyn Fn(u16, &crate::variables::Function) -> bool,
+        declared: &mut Vec<u16>,
+    ) {
+        match node {
+            Value::Span(b) => self.rewrite_generic_vector_binds(&mut b.1, tv_typed, declared),
+            Value::Set(v, rhs) => {
+                let first = !declared.contains(v);
+                declared.push(*v);
+                if let Value::Var(u) = rhs.unspan()
+                    && *u != *v
+                    && tv_typed(*v, &self.vars)
+                    && (*u as usize) < self.vars.count() as usize
+                    && !self.vars.is_argument(*v)
+                    // A target DECLARED a borrow of its source is a view bind (`@FR-B-View`),
+                    // not the whole-value copy `@FR-B-Copy` asks of a plain `s = x`: the
+                    // comprehension's slot for a `filter` body is one (`_comp` depends on the
+                    // loop element).  Copied, it went into a vector local no store had been
+                    // made for — `filter(vv, f)` inside a generic panicked at
+                    // `vector<vector<integer>>` — where the concrete twin aliases.
+                    && !self.vars.tp(*v).depend().contains(u)
+                    && let Some(replace) = self.generic_collection_copy(*v, *u)
+                {
+                    let v = *v;
+                    for d in self.vars.tp(v).depend() {
+                        self.vars.make_independent(v, d);
+                    }
+                    *node = if first {
+                        Value::Insert(vec![crate::data::v_set(v, Value::Null), replace])
+                    } else {
+                        replace
+                    };
+                } else {
+                    self.rewrite_generic_vector_binds(rhs, tv_typed, declared);
+                }
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                for op in &mut b.operators {
+                    self.rewrite_generic_vector_binds(op, tv_typed, declared);
+                }
+            }
+            Value::Insert(ops) => {
+                for op in ops.iter_mut() {
+                    self.rewrite_generic_vector_binds(op, tv_typed, declared);
+                }
+            }
+            Value::If(_, t, e) => {
+                self.rewrite_generic_vector_binds(t, tv_typed, declared);
+                self.rewrite_generic_vector_binds(e, tv_typed, declared);
+            }
+            _ => {}
+        }
+    }
+
+    /// loft#1484, `@FR-F-Ret` — does EVERY return leaf of the body hand back a value that
+    /// still VIEWS one of the parameters `xs`?
+    ///
+    /// Every return leaf is asked: the tail, each `return`, and each arm of a branch in either
+    /// position.  A body with no leaf at all answers no.
+    ///
+    /// The RULES decide each leaf rather than a walk of the emitter: `(B-View)` says a
+    /// struct-typed PROJECTION (`p[0]`, `o.inner`) aliases without `&`, and `(B-Copy)` says a
+    /// plain bind of a WHOLE heap RECORD does not.  So a leaf borrows when it is a parameter
+    /// itself, a projection ROOTED at one, or a local every one of whose definitions is such a
+    /// projection.  A local bound from a whole record parameter (`y: T = x; y`) is the copy
+    /// D-call-13 narrowed this test to exclude, and it still answers no — declaring THAT a
+    /// borrow made the caller decline its lift and free nothing.  A COLLECTION's whole bind
+    /// shares the store, so with `whole_bind_views` (a collection return) `s = x; s` views `x`,
+    /// as the concrete twin declares (`-> hash["x"]`).
+    ///
+    /// A self call counts where, in each position of `xs`, it is handed a view of one of them —
+    /// so a recursion that SWAPS two arguments (`sw(b, a, i - 1)`) still hands back a view of
+    /// `a` or of `b`, the borrow its twin declares as `-> T["a", "b"]` (loft#1880).
+    ///
+    /// Any leaf this cannot read answers no — the gate is a POSITIVE proof and an
+    /// under-approximation, because answering yes wrongly makes a caller copy where the value
+    /// was owned and orphan the store it was handed.
+    pub(crate) fn every_return_leaf_views_one_of_as(
+        data: &crate::data::Data,
+        ops: &[Value],
+        xs: &[u16],
+        self_d: u32,
+        whole_bind_views: bool,
+        vars: &crate::variables::Function,
+    ) -> bool {
+        let mut sets: Vec<(u16, &Value)> = Vec::new();
+        for op in ops {
+            ViewWalk::collect_sets(op, &mut sets);
+        }
+        let rebound = ViewWalk::amp_rebound_vars(ops, data);
+        let kept_xs: Vec<u16> = xs
+            .iter()
+            .copied()
+            .filter(|x| {
+                !rebound.contains(x)
+                    && !sets
+                        .iter()
+                        .any(|(v, rhs)| v == x && !matches!(rhs.unspan(), Value::Null))
+            })
+            .collect();
+        if kept_xs.is_empty() {
+            return false;
+        }
+        let w = ViewWalk {
+            data,
+            sets: &sets,
+            xs: &kept_xs,
+            self_d,
+            assumed: &[],
+            whole_bind_views,
+            vars,
+        };
+        // (found, all) over the leaves reached: a body with no leaf answers no, and one
+        // leaf that does not view `xs` refuses the whole body.
+        let mut acc = (false, true);
+        let n = ops.len();
+        for (i, op) in ops.iter().enumerate() {
+            w.walk(op, i + 1 == n, &mut acc);
+        }
+        acc.0 && acc.1
+    }
+
+    /// `@FR-H-Read` — an instance hands the caller the store its returned local's
+    /// dependencies name, and frees every other.  A local bound in more than one store
+    /// holds, at the return, the store of whichever bind ran last on the path taken
+    /// (`r = []; for x in v { r = [x] + r; } r` holds the first bind's store when the
+    /// loop ran no round), and a rebind can leave its dependencies naming no store at
+    /// all (`r = v; while … { r = r + v; } r` appends in place and depends on itself).
+    /// Either way the dependencies are not the store the value is in, so the return
+    /// delivers a copy, and every store the local held is freed as any local's is.  The
+    /// concrete twin writes each bind into its return buffer instead.
+    fn locals_returned_from_another_store(&self, ops: &[Value]) -> Vec<u16> {
+        (0..self.vars.count())
+            .filter(|&y| {
+                !self.vars.is_argument(y)
+                    && matches!(self.vars.tp(y).base(), Type::Vector(_, _))
+                    && Self::yields_var(ops, y)
+                    && {
+                        let stores = self.bound_stores(ops, y);
+                        let mut deps = self.vars.tp(y).depend();
+                        deps.sort_unstable();
+                        deps.dedup();
+                        !stores.is_empty() && deps != stores
+                    }
+            })
+            .collect()
+    }
+
+    /// The stores the body binds `x` in, sorted: the `s` of each `Set(x, OpGetField(s, …))` a
+    /// whole write of a vector local lowers to.  A bind of any other shape (a call's result) is
+    /// not counted, so an empty answer means "not known here" and leaves the return alone.
+    fn bound_stores(&self, ops: &[Value], x: u16) -> Vec<u16> {
+        let get_field = self.data.def_nr("OpGetField");
+        let mut stores = Vec::new();
+        for op in ops {
+            op.walk(&mut |v| {
+                if let Value::Set(y, rhs) = v
+                    && *y == x
+                    && let Value::Call(d, args) = rhs.unspan()
+                    && *d == get_field
+                    && let Some(Value::Var(s)) = args.first().map(Value::unspan)
+                {
+                    stores.push(*s);
+                }
+            });
+        }
+        stores.sort_unstable();
+        stores.dedup();
+        stores
+    }
+
+    /// Does the body hand `x` up — as the tail or through a `return`?
+    fn yields_var(ops: &[Value], x: u16) -> bool {
+        fn leaf(v: &Value, x: u16, tail: bool) -> bool {
+            match v.unspan() {
+                Value::Return(inner) => leaf(inner, x, true),
+                Value::Var(y) => tail && *y == x,
+                Value::If(_, t, e) => leaf(t, x, tail) || leaf(e, x, tail),
+                Value::Block(b) | Value::Loop(b) => {
+                    let n = b.operators.len();
+                    b.operators
+                        .iter()
+                        .enumerate()
+                        .any(|(i, op)| leaf(op, x, tail && i + 1 == n))
+                }
+                Value::Insert(ops) => {
+                    let n = ops.len();
+                    ops.iter()
+                        .enumerate()
+                        .any(|(i, op)| leaf(op, x, tail && i + 1 == n))
+                }
+                _ => false,
+            }
+        }
+        let n = ops.len();
+        ops.iter()
+            .enumerate()
+            .any(|(i, op)| leaf(op, x, i + 1 == n))
+    }
+
+    /// The one return copy of [`Self::promote_monomorph_vector_return`], `owned`-typed: every
+    /// yielded parameter, every other returned local and, where `views`, every leaf that views
+    /// a store fills it, so each path hands up the one store the frame minted.
+    fn fill_return_copy(
+        &mut self,
+        ops: &mut Vec<Value>,
+        result: &mut Type,
+        owned: Type,
+        yielded: &[u16],
+        views: bool,
+    ) {
+        let copy = self.create_unique("__ret_copy", &owned);
+        if copy == u16::MAX {
+            return;
+        }
+        self.vars.defined(copy);
+        let rec_tp = match owned.base() {
+            Type::Vector(elm, _) => self.append_elem_tp(elm),
+            _ => 0,
+        };
+        for &param in yielded {
+            for op in ops.iter_mut() {
+                self.copy_returned_var_into(op, param, copy, rec_tp, false);
+            }
+            if let Some(last) = ops.last_mut() {
+                self.copy_returned_var_into(last, param, copy, rec_tp, true);
+            }
+        }
+        // A Join's other leaves — a local holding the recursive call's result (the join's arm
+        // owner) — fill the same copy, so the return has ONE source.  Two sources are each
+        // exempt from the frees on both paths, and the one the path did not return was
+        // nobody's (loft#1872).
+        for op in ops.iter_mut() {
+            self.copy_other_returned_locals(op, yielded, copy, rec_tp, false);
+        }
+        if let Some(last) = ops.last_mut() {
+            self.copy_other_returned_locals(last, yielded, copy, rec_tp, true);
+        }
+        // `@FR-F-Ret` (P4-D25) — and every leaf that VIEWS a store, a field of the instance's
+        // own record or of a parameter, fills it too.
+        if views {
+            let n = ops.len();
+            for (i, op) in ops.iter_mut().enumerate() {
+                self.copy_returned_views_into(op, copy, &owned, rec_tp, i + 1 == n);
+            }
+        }
+        ops.insert(0, crate::data::v_set(copy, Value::Null));
+        *result = owned;
+    }
+
+    /// `@FR-F-Ret` (P4-D25) — does this instance's COLLECTION return hand a VIEW up where its
+    /// return is owned?  The instance declares a borrow only where every return leaf views a
+    /// parameter ([`Self::derive_monomorph_return_deps`] asks the same walk); anywhere else
+    /// its return is owned, and a leaf that projects a store — `q.a` of the instance's own
+    /// record, which its scope end frees, or `g.a` on a path beside a minted one — is copied
+    /// into the one return copy, as the concrete twin copies it into its return buffer.
+    /// Without it the caller read a freed store, or freed its own argument's.
+    fn owned_return_views(&self, d_nr: u32, g_nr: u32, ops: &[Value]) -> bool {
+        let ret = self.data.def(d_nr).returned();
+        if crate::parser::control::view_return_copy_off()
+            || !(matches!(ret.base(), Type::Vector(_, _)) || crate::parser::vectors::is_keyed(ret))
+            || !ops
+                .iter()
+                .enumerate()
+                .any(|(i, op)| self.has_view_leaf(op, i + 1 == ops.len()))
+        {
+            return false;
+        }
+        let params: Vec<u16> = self
+            .data
+            .def(d_nr)
+            .attributes()
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| !a.hidden && crate::data::has_lifetime_concern(&a.typedef))
+            .filter_map(|(i, _)| u16::try_from(i).ok())
+            .collect();
+        !Self::every_return_leaf_views_one_of_as(
+            &self.data,
+            ops,
+            &params,
+            g_nr,
+            crate::parser::closures::collection_return_views_whole_binds(ret),
+            &self.vars,
+        )
+    }
+
+    /// Is `v` a projection of a store — not a bare variable, which the copies above take —
+    /// in return position?  Its root is a variable: a call's field is a store the call minted.
+    fn is_view_leaf(&self, v: &Value) -> bool {
+        !matches!(v.unspan(), Value::Var(_))
+            && crate::use_analysis::projection_container_var(&self.data, v).is_some()
+    }
+
+    /// Does `node` hold a return leaf [`Self::is_view_leaf`] takes?  The tail when `tail`, and
+    /// a `return` anywhere; a loop's last statement is not the function's value.
+    fn has_view_leaf(&self, node: &Value, tail: bool) -> bool {
+        match node.unspan() {
+            Value::Return(inner) => self.has_view_leaf(inner, true),
+            Value::If(_, t, e) => self.has_view_leaf(t, tail) || self.has_view_leaf(e, tail),
+            Value::Block(b) => {
+                let n = b.operators.len();
+                b.operators
+                    .iter()
+                    .enumerate()
+                    .any(|(i, op)| self.has_view_leaf(op, tail && i + 1 == n))
+            }
+            Value::Loop(b) => b.operators.iter().any(|op| self.has_view_leaf(op, false)),
+            Value::Insert(ops) => {
+                let n = ops.len();
+                ops.iter()
+                    .enumerate()
+                    .any(|(i, op)| self.has_view_leaf(op, tail && i + 1 == n))
+            }
+            v => tail && self.is_view_leaf(v),
+        }
+    }
+
+    /// The copy of [`Self::owned_return_views`]: each view leaf becomes a whole copy into
+    /// `copy` — `OpReplaceVector` for a vector, `OpReplaceKeyed` for a keyed kind, the ops the
+    /// concrete spelling of the same bind emits — followed by `copy`.
+    fn copy_returned_views_into(
+        &mut self,
+        node: &mut Value,
+        copy: u16,
+        owned: &Type,
+        rec_tp: i32,
+        tail: bool,
+    ) {
+        let replace = |p: &mut Self, leaf: Value| -> Option<Value> {
+            if matches!(owned.base(), Type::Vector(_, _)) {
+                return Some(p.cl(
+                    "OpReplaceVector",
+                    &[Value::Var(copy), leaf, Value::Int(rec_tp)],
+                ));
+            }
+            let kt = p.keyed_known_type(owned)?;
+            Some(p.cl(
+                "OpReplaceKeyed",
+                &[leaf, Value::Var(copy), Value::Int(i32::from(kt))],
+            ))
+        };
+        if tail && self.is_view_leaf(node) {
+            let leaf = std::mem::replace(node, Value::Null);
+            match replace(self, leaf.clone()) {
+                Some(r) => *node = Value::Insert(vec![r, Value::Var(copy)]),
+                None => *node = leaf,
+            }
+            return;
+        }
+        match node {
+            Value::Span(b) => self.copy_returned_views_into(&mut b.1, copy, owned, rec_tp, tail),
+            Value::Return(inner) => {
+                if self.is_view_leaf(inner) {
+                    let leaf = std::mem::replace(&mut **inner, Value::Null);
+                    match replace(self, leaf.clone()) {
+                        Some(r) => {
+                            *node =
+                                Value::Insert(vec![r, Value::Return(Box::new(Value::Var(copy)))]);
+                        }
+                        None => **inner = leaf,
+                    }
+                } else {
+                    self.copy_returned_views_into(inner, copy, owned, rec_tp, true);
+                }
+            }
+            Value::If(_, t, e) => {
+                self.copy_returned_views_into(t, copy, owned, rec_tp, tail);
+                self.copy_returned_views_into(e, copy, owned, rec_tp, tail);
+            }
+            Value::Block(b) => {
+                let n = b.operators.len();
+                for (i, op) in b.operators.iter_mut().enumerate() {
+                    self.copy_returned_views_into(op, copy, owned, rec_tp, tail && i + 1 == n);
+                }
+                if tail {
+                    b.result = owned.clone();
+                }
+            }
+            Value::Loop(b) => {
+                for op in &mut b.operators {
+                    self.copy_returned_views_into(op, copy, owned, rec_tp, false);
+                }
+            }
+            Value::Insert(ops) => {
+                let n = ops.len();
+                for (i, op) in ops.iter_mut().enumerate() {
+                    self.copy_returned_views_into(op, copy, owned, rec_tp, tail && i + 1 == n);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The return half of [`Self::promote_monomorph_vector_return`]: every leaf `x` in return
+    /// position — the tail when `tail`, a `return x` anywhere — becomes a copy into `copy`
+    /// followed by `copy`, so what leaves the frame is a store the frame minted.
+    fn copy_returned_var_into(
+        &mut self,
+        node: &mut Value,
+        x: u16,
+        copy: u16,
+        rec_tp: i32,
+        tail: bool,
+    ) {
+        match node {
+            Value::Span(b) => self.copy_returned_var_into(&mut b.1, x, copy, rec_tp, tail),
+            Value::Return(inner) => {
+                if matches!(inner.unspan(), Value::Var(y) if *y == x) {
+                    let replace = self.cl(
+                        "OpReplaceVector",
+                        &[Value::Var(copy), Value::Var(x), Value::Int(rec_tp)],
+                    );
+                    *node = Value::Insert(vec![replace, Value::Return(Box::new(Value::Var(copy)))]);
+                } else {
+                    self.copy_returned_var_into(inner, x, copy, rec_tp, true);
+                }
+            }
+            Value::Var(y) if tail && *y == x => {
+                let replace = self.cl(
+                    "OpReplaceVector",
+                    &[Value::Var(copy), Value::Var(x), Value::Int(rec_tp)],
+                );
+                *node = Value::Insert(vec![replace, Value::Var(copy)]);
+            }
+            Value::If(_, t, e) => {
+                self.copy_returned_var_into(t, x, copy, rec_tp, tail);
+                self.copy_returned_var_into(e, x, copy, rec_tp, tail);
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                let n = b.operators.len();
+                for (i, op) in b.operators.iter_mut().enumerate() {
+                    self.copy_returned_var_into(op, x, copy, rec_tp, tail && i + 1 == n);
+                }
+                if tail {
+                    b.result = Type::Vector(
+                        match self.vars.tp(copy).base() {
+                            Type::Vector(elm, _) => elm.clone(),
+                            other => Box::new(other.clone()),
+                        },
+                        Deps::none(),
+                    );
+                }
+            }
+            Value::Insert(ops) => {
+                let n = ops.len();
+                for (i, op) in ops.iter_mut().enumerate() {
+                    self.copy_returned_var_into(op, x, copy, rec_tp, tail && i + 1 == n);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The other half of a copied return: a return leaf that is a LOCAL other than a copied
+    /// parameter (and other than `copy` itself) is copied into `copy` too, so every leaf hands
+    /// up the one store.  The local stays its own owner and is released at its scope's end.
+    fn copy_other_returned_locals(
+        &mut self,
+        node: &mut Value,
+        params: &[u16],
+        copy: u16,
+        rec_tp: i32,
+        tail: bool,
+    ) {
+        let other = |y: u16, this: &Self| {
+            y != copy
+                && !params.contains(&y)
+                && !this.vars.is_argument(y)
+                && matches!(this.vars.tp(y).base(), Type::Vector(_, _))
+        };
+        match node {
+            Value::Span(b) => self.copy_other_returned_locals(&mut b.1, params, copy, rec_tp, tail),
+            Value::Return(inner) => {
+                if let Value::Var(y) = inner.unspan()
+                    && other(*y, self)
+                {
+                    let y = *y;
+                    let replace = self.cl(
+                        "OpReplaceVector",
+                        &[Value::Var(copy), Value::Var(y), Value::Int(rec_tp)],
+                    );
+                    *node = Value::Insert(vec![replace, Value::Return(Box::new(Value::Var(copy)))]);
+                } else {
+                    self.copy_other_returned_locals(inner, params, copy, rec_tp, true);
+                }
+            }
+            Value::Var(y) if tail && other(*y, self) => {
+                let y = *y;
+                let replace = self.cl(
+                    "OpReplaceVector",
+                    &[Value::Var(copy), Value::Var(y), Value::Int(rec_tp)],
+                );
+                *node = Value::Insert(vec![replace, Value::Var(copy)]);
+            }
+            Value::If(_, t, e) => {
+                self.copy_other_returned_locals(t, params, copy, rec_tp, tail);
+                self.copy_other_returned_locals(e, params, copy, rec_tp, tail);
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                let n = b.operators.len();
+                for (i, op) in b.operators.iter_mut().enumerate() {
+                    self.copy_other_returned_locals(op, params, copy, rec_tp, tail && i + 1 == n);
+                }
+            }
+            Value::Insert(ops) => {
+                let n = ops.len();
+                for (i, op) in ops.iter_mut().enumerate() {
+                    self.copy_other_returned_locals(op, params, copy, rec_tp, tail && i + 1 == n);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// @PLN165 D5 — a template returning an OPEN instance (`-> Box<T>`) declares the
+    /// `__retbuf` its twin has (a record whatever `T` becomes), but its literal tail was a
+    /// deferred `TV_OBJECT` the template's own parse could not deliver.  Lowered, it is the
+    /// `"Object"` block the twin's tail is, so the delivery the twin's parse chose runs here
+    /// on the instance — the literal builds into the caller's buffer (`BuildIntoBuffer`),
+    /// and so do its literal mid-body exits.  `from_open` is the instance the return's open
+    /// instance became; only such a return is touched.
+    pub(crate) fn promote_monomorph_record_return(&mut self, d_nr: u32, from_open: bool) {
+        let ret = self.data.definitions[d_nr as usize].returned.clone();
+        let Some(td) = ret.base().heap_def_nr() else {
+            return;
+        };
+        if !from_open {
+            return;
+        }
+        let saved_ctx = self.context;
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = d_nr;
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        if let Value::Block(bl) = &mut code
+            && !bl.operators.is_empty()
+        {
+            let l = &mut bl.operators;
+            let delivery =
+                self.classify_reference_delivery(&ret.base().depend(), l, "return from block");
+            self.state_route_delivery(&delivery);
+            if matches!(delivery, RefDelivery::BuildIntoBuffer { .. }) {
+                self.dispatch_reference_delivery(delivery, td, l);
+            }
+            self.literal_exits_into_buffer(l);
+        }
+        self.data.definitions[d_nr as usize].code = code;
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = saved_ctx;
+    }
+
+    pub(crate) fn promote_monomorph_text_return(&mut self, d_nr: u32) {
+        // Only plain `text` / `text?` returns (tuple-of-text is a separate arc).
+        if !matches!(
+            self.data.definitions[d_nr as usize].returned.base(),
+            Type::Text(_)
+        ) {
+            return;
+        }
+        // Swap parse context onto the monomorph: `create_unique` mutates
+        // `self.vars`; `text_return` mutates `self.data.def(self.context)` +
+        // `self.vars`.  `code` is moved OUT of `self.data` first so we can hold
+        // `&mut code` while calling `&mut self` methods (code is a local, not
+        // borrowed from self).
+        let saved_ctx = self.context;
+        // Swap the monomorph's variable table into `self.vars` (the old table is
+        // parked in `def.variables` and swapped back below — `Function` has no
+        // `Default`, so a swap, not a take).
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = d_nr;
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        if let Value::Block(bl) = &mut code {
+            let l = &mut bl.operators;
+            // Same gate as parse_block's `do_tret_bind`: a promotable text tail.
+            // ALSO promote a `BuiltLocal` tail (accumulator / concat / interpolation):
+            // for a non-generic, `text_return` promotes those directly, but that path
+            // is skipped for the generic template (control.rs I9-var guard), so a
+            // generic monomorph's built-up text return would otherwise orphan — the
+            // `run() -> text { label(42) }` / `label<T> -> text { x.to_text() + "!" }`
+            // case (plan17_b).  The `__tret` bind + `text_return` below delivers it
+            // through the hidden `&text` buffer exactly as the non-generic would.
+            // @PLN85 forward-ref class.
+            // @PLN85 corpus (p205 / 86) — ALSO promote a FORWARD-BORROW call tail
+            // (`lab<T>(x) -> text { x.tolab() }`, where `tolab -> text["self"]`).
+            // A non-generic forwards the borrow as a `text["x"]` view (the caller
+            // frees the arg it borrows — leak-free), but a monomorph is built by IR
+            // substitution and keeps the BARE declared `text` return: the arg-dep is
+            // never derived, so the borrowed view is copied into an owned String and
+            // orphaned on the interpreter (native RAII-drops it).  Deliver it through
+            // the hidden `&text` buffer exactly as the manual rebind (`y = x.tolab();
+            // y`) already does — a `Borrow::ForwardArg` verdict is only ever a call.
+            let tail_promotable = l.last().is_some_and(|tail| {
+                self.tret_bind_ok(tail, l)
+                    || matches!(
+                        self.classify_text_return(tail, l),
+                        TextReturn::Owned(OwnedVia::BuiltLocal)
+                            | TextReturn::Borrow(BorrowVia::ForwardArg)
+                    )
+            });
+            // @PLN85 corpus (86 / if_describe) — an EARLY `return` (not the tail)
+            // can be the orphaning path: `describe<T>(x) { if x.ok() { return
+            // x.tolab() } ; "invalid" }` returns a forward-borrow through the guard
+            // but a literal at the tail.  Promote on either signal, then deliver
+            // EVERY return — tail and early — into the one `&text` buffer.
+            let tail_ix = l.len().saturating_sub(1);
+            let early_promotable = l[..tail_ix]
+                .iter()
+                .any(|op| self.early_text_return_orphans(op, l));
+            // `LOFT_DBG_ACC=1` — the monomorph twin of `parse_block`'s gate line: every term
+            // of the decision, one line per monomorph.
+            if crate::env_once!(std::env::var_os("LOFT_DBG_ACC").is_some()) {
+                eprintln!(
+                    "[acc-mono] fn={} pass1={} tail_promotable={tail_promotable}                      early_promotable={early_promotable} if_acc={} tail={:?}",
+                    self.data.def(d_nr).name(),
+                    self.first_pass,
+                    self.monomorph_if_acc_ok(d_nr, l, &bl.result),
+                    l.last().map(|t| self.classify_text_return(t, l)),
+                );
+            }
+            if tail_promotable || early_promotable {
+                let tv = self.create_unique("__tret", &Type::Text(Deps::none()));
+                if tv != u16::MAX {
+                    // Route every EARLY `return <e>` through the buffer:
+                    // `return <e>` → `{ Set(__tret, <e>); return __tret }`.
+                    let last = l.len() - 1;
+                    for op in &mut l[..last] {
+                        Self::rewrite_text_returns_into(op, tv);
+                    }
+                    if matches!(l[last].unspan(), Value::Return(_)) {
+                        let ret = std::mem::replace(
+                            &mut l[last],
+                            Value::Return(Box::new(Value::Var(tv))),
+                        );
+                        l.insert(last, crate::data::v_set(tv, Self::peel_to_inner_call(ret)));
+                    } else {
+                        let call = std::mem::replace(&mut l[last], Value::Var(tv));
+                        l.insert(last, crate::data::v_set(tv, call));
+                    }
+                    // `text_return([tv])` stamps the hidden `&text` buffer attr on
+                    // the monomorph def and rewrites its returned type — the same
+                    // call `block_result` makes for a non-generic text tail.
+                    self.text_return(&[tv]);
+                }
+            } else if self.monomorph_if_acc_ok(d_nr, l, &bl.result) {
+                // The `do_if_acc` half of `parse_block`.  A value-yielding `if`/`match`
+                // text tail is not a `__tret` bind — binding the whole branch as one
+                // value is what native rejects — so each ARM writes an accumulator
+                // instead, and `text_return` promotes that accumulator to the caller's
+                // hidden `&text` buffer.  Identical rewrite, identical gate.
+                //
+                // Without it a monomorph kept the owned-by-value tail its non-generic
+                // twin never has: the scope pass materialised it into a `skipfree`
+                // `__ret_N` the callee hands out and nobody frees — one orphaned String
+                // per call, where @FR-F-Ret owes each instance its twin's delivery.  An
+                // `a?` discharge is an `If`, which is why a `-> T` generic reaches this and not the bind above.
+                let acc_type = if matches!(self.data.def(d_nr).returned(), Type::Optional(_)) {
+                    Type::Optional(Box::new(Type::Text(Deps::none())))
+                } else {
+                    Type::Text(Deps::none())
+                };
+                let av = self.create_unique("__acc", &acc_type);
+                if av != u16::MAX {
+                    let last = l.len() - 1;
+                    let mut tail = std::mem::replace(&mut l[last], Value::Null);
+                    let is_ret = matches!(tail.unspan(), Value::Return(_));
+                    if let Value::Return(inner) = tail {
+                        tail = *inner;
+                    }
+                    Self::push_text_arms_into(&mut tail, av, &self.data);
+                    l[last] = tail;
+                    // Load-bearing, exactly as at the parse-time site: the per-arm `Set`s
+                    // live INSIDE the branch, so nothing else introduces `av` here.
+                    l.insert(last, crate::data::v_set(av, Value::Text(String::new())));
+                    l.push(if is_ret {
+                        Value::Return(Box::new(Value::Var(av)))
+                    } else {
+                        Value::Var(av)
+                    });
+                    self.text_return(&[av]);
+                    bl.result = Type::Text(Deps::frame1(av));
+                }
+            }
+        }
+        // Restore: move code back, swap the (now-promoted) monomorph vars back
+        // into `def.variables`, reset context.
+        self.data.definitions[d_nr as usize].code = code;
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = saved_ctx;
+    }
+}
+
+/// The walk [`Parser::every_return_leaf_views_one_of_as`] makes: which locals, through projections
+/// and self calls alone, still view one of the parameters `xs`.
+struct ViewWalk<'a> {
+    data: &'a crate::data::Data,
+    /// Every definition of every local, so a leaf naming one is resolved to the right-hand
+    /// sides it was bound from.
+    sets: &'a [(u16, &'a Value)],
+    xs: &'a [u16],
+    self_d: u32,
+    /// Generic templates assumed to hand back a view of their arguments — the ones whose own
+    /// bodies this check is inside, read by co-induction (`template_call_views`).
+    assumed: &'a [u32],
+    /// A whole-variable bind (`s = x`) is a VIEW of `x`: true for a collection return, where
+    /// the bind shares the store, false for a record, where it copies (`@FR-B-Copy`).
+    whole_bind_views: bool,
+    /// The variable table of the body walked, so a whole bind is judged by what it binds.
+    vars: &'a crate::variables::Function,
+}
+
+impl<'a> ViewWalk<'a> {
+    /// Is local `y` a RECORD, which a whole bind copies (`@FR-B-Copy`)?  No for a collection,
+    /// for a type variable's placeholder, and for a number outside the table.
+    fn binds_record(&self, y: u16) -> bool {
+        !view_return_copy_off()
+            && (y as usize) < self.vars.count() as usize
+            && match self.vars.tp(y).base() {
+                Type::Reference(td, _) => !self.data.is_type_var_placeholder(*td),
+                Type::Enum(_, true, _) => true,
+                _ => false,
+            }
+    }
+
+    fn collect_sets(v: &'a Value, out: &mut Vec<(u16, &'a Value)>) {
+        match v.unspan() {
+            Value::Set(y, rhs) => {
+                out.push((*y, rhs));
+                Self::collect_sets(rhs, out);
+            }
+            Value::Return(inner) | Value::Drop(inner) => Self::collect_sets(inner, out),
+            Value::If(c, t, e) => {
+                Self::collect_sets(c, out);
+                Self::collect_sets(t, out);
+                Self::collect_sets(e, out);
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                for op in &b.operators {
+                    Self::collect_sets(op, out);
+                }
+            }
+            Value::Insert(o) | Value::Parallel(o) => {
+                for op in o {
+                    Self::collect_sets(op, out);
+                }
+            }
+            Value::Call(_, args) => {
+                for a in args {
+                    Self::collect_sets(a, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Variables passed via `OpCreateStack(Var(v))` to a `&` callee that rebinds that parameter
+    /// to an owned store (`@FR-F-ParamRef`): such a parameter does not view its entry store
+    /// on every path.
+    fn amp_rebound_vars(ops: &[Value], data: &crate::data::Data) -> Vec<u16> {
+        fn walk(
+            n: &Value,
+            data: &crate::data::Data,
+            cs: u32,
+            cache: &mut crate::parser::ParamWalk,
+            out: &mut Vec<u16>,
+        ) {
+            if let Value::Call(callee, args) = n.unspan()
+                && (*callee as usize) < data.definitions.len()
+            {
+                for (i, a) in args.iter().enumerate() {
+                    if let Value::Call(op, cargs) = a.unspan()
+                        && *op == cs
+                        && let Some(Value::Var(v)) = cargs.first().map(Value::unspan)
+                        && !out.contains(v)
+                        && data
+                            .def(*callee)
+                            .attributes
+                            .get(i)
+                            .is_some_and(|at| at.typedef.is_amp_rebindable_heap())
+                        && crate::parser::callee_param_rebinds_owned(*callee, data, cache)
+                            .get(i)
+                            .copied()
+                            .unwrap_or(false)
+                    {
+                        out.push(*v);
+                    }
+                }
+            }
+            n.for_each_child(&mut |c| walk(c, data, cs, cache, out));
+        }
+        let cs = data.def_nr("OpCreateStack");
+        let mut cache = crate::parser::ParamWalk::default();
+        let mut out = Vec::new();
+        for op in ops {
+            walk(op, data, cs, &mut cache, &mut out);
+        }
+        out
+    }
+
+    /// Does local `y`, through projections and self calls alone, still view one of `xs`?
+    /// `seen` is the cycle guard a work-list over user code needs; a local reached twice
+    /// answers no rather than looping.
+    fn local_views(&self, y: u16, seen: &mut Vec<u16>) -> bool {
+        if self.xs.contains(&y) {
+            return true;
+        }
+        if seen.contains(&y) {
+            return false;
+        }
+        seen.push(y);
+        let mut any = false;
+        for (_, rhs) in self.sets.iter().filter(|(v, _)| *v == y) {
+            // A null declaration (`Set(y, Null)`, the work-ref's entry init) names no store:
+            // it neither views `xs` nor refuses the local.
+            if matches!(rhs.unspan(), Value::Null) {
+                continue;
+            }
+            // loft#1880 — a SELF call handed views of `xs` in their own positions answers what
+            // this body answers, by the induction this walk is.
+            if self.self_call_views(rhs, seen) || self.forwarded_call_views(rhs, seen) {
+                any = true;
+                continue;
+            }
+            // A collection local bound whole from another (`s = x`) shares its store.
+            if self.whole_bind_views
+                && let Value::Var(z) = rhs.unspan()
+            {
+                // …and a RECORD local bound whole is a copy (`@FR-B-Copy`), whatever the body
+                // returns: `q = g; q.a` hands back a field of the instance's own record, which
+                // its scope end frees, so it views no parameter.  Judged by the bound local's
+                // type, not the return's.  A type variable's placeholder is no record yet, and
+                // keeps the collection answer.  `LOFT_NO_VIEW_RETURN_COPY=1` reads it as a view.
+                if self.binds_record(y) {
+                    return false;
+                }
+                if !self.local_views(*z, seen) {
+                    return false;
+                }
+                any = true;
+                continue;
+            }
+            // The one home for *which container did this view come out of* — it peels the
+            // whole chain, both projection spellings and a struct-enum payload base.
+            let Some(base) = crate::use_analysis::projection_container_var(self.data, rhs) else {
+                return false;
+            };
+            if !self.local_views(base, seen) {
+                return false;
+            }
+            any = true;
+        }
+        any
+    }
+
+    /// A call to ANOTHER function whose return borrows its arguments hands back a view of
+    /// what it was handed (`@FR-F-Ret`'s borrow, read off the callee's return deps): it views
+    /// `xs` when every argument position the return borrows is handed a view of `xs`.  A
+    /// callee with no return dep owns what it returns, and a hidden dep is its own buffer —
+    /// neither views anything here, which is the answer the walk gave every call before.
+    /// loft#1934 found it: `fn via<T: P>(x: T) -> T { x.pick() }` over `pick(self) -> S {
+    /// self }` read as owned, so the caller adopted its own argument's record.
+    fn forwarded_call_views(&self, rhs: &Value, seen: &[u16]) -> bool {
+        let Value::Call(d, args) = rhs.unspan() else {
+            return false;
+        };
+        if *d == self.self_d || *d as usize >= self.data.definitions() as usize {
+            return false;
+        }
+        let callee = self.data.def(*d);
+        let borrowed = callee.returned.depend();
+        if borrowed.is_empty() {
+            return self.template_call_views(*d, args, seen);
+        }
+        borrowed.iter().all(|&i| {
+            callee.attributes.get(i as usize).is_some_and(|a| !a.hidden)
+                && match args.get(i as usize).map(Value::unspan) {
+                    Some(Value::Var(y)) => self.local_views(*y, &mut seen.to_vec()),
+                    Some(arg) => self.leaf_views(arg),
+                    None => false,
+                }
+        })
+    }
+
+    /// loft#1872 — a call to a GENERIC template, which declares no return dep (its `-> T` is
+    /// resolved per instance), in a recursion that runs through it (`pick` → `pick_again` →
+    /// `pick`).  It hands back a view of its arguments when every return leaf of its own body
+    /// views its own heap parameters, where a call back into a template already being checked
+    /// counts as such a view (the co-induction a mutual recursion is); and then this call views
+    /// `xs` when every heap argument it is handed does.  Anything else answers no, the answer
+    /// before.  `LOFT_NO_TEMPLATE_CALL_VIEW=1` keeps that answer everywhere.
+    fn template_call_views(&self, d: u32, args: &[Value], seen: &[u16]) -> bool {
+        if crate::env_once!(std::env::var_os("LOFT_NO_TEMPLATE_CALL_VIEW").is_some()) {
+            return false;
+        }
+        let callee = self.data.def(d);
+        let heap: Vec<u16> = callee
+            .attributes
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| !a.hidden && crate::data::has_lifetime_concern(&a.typedef))
+            .filter_map(|(i, _)| u16::try_from(i).ok())
+            .collect();
+        let generic_param = |i: usize| {
+            callee.attributes.get(i).is_some_and(|a| {
+                !a.hidden && matches!(a.typedef.base(), crate::data::Type::Unknown(_))
+            })
+        };
+        let args_view = || {
+            args.iter().enumerate().all(|(i, a)| {
+                if !(heap.contains(&(i as u16)) || generic_param(i)) {
+                    return true;
+                }
+                match a.unspan() {
+                    Value::Var(y) => self.local_views(*y, &mut seen.to_vec()),
+                    other => self.leaf_views(other),
+                }
+            })
+        };
+        if self.assumed.contains(&d) || d == self.self_d {
+            return args_view();
+        }
+        if callee.def_type != crate::data::DefType::Generic {
+            return false;
+        }
+        let Value::Block(bl) = &callee.code else {
+            return false;
+        };
+        let params: Vec<u16> = (0..callee.attributes.len())
+            .filter(|&i| heap.contains(&(i as u16)) || generic_param(i))
+            .filter_map(|i| u16::try_from(i).ok())
+            .collect();
+        if params.is_empty() {
+            return false;
+        }
+        let mut assumed: Vec<u32> = self.assumed.to_vec();
+        assumed.push(self.self_d);
+        let mut sets: Vec<(u16, &Value)> = Vec::new();
+        for op in &bl.operators {
+            ViewWalk::collect_sets(op, &mut sets);
+        }
+        let inner = ViewWalk {
+            data: self.data,
+            sets: &sets,
+            xs: &params,
+            self_d: d,
+            assumed: &assumed,
+            whole_bind_views: self.whole_bind_views,
+            vars: &callee.variables,
+        };
+        let mut acc = (false, true);
+        let n = bl.operators.len();
+        for (i, op) in bl.operators.iter().enumerate() {
+            inner.walk(op, i + 1 == n, &mut acc);
+        }
+        acc.0 && acc.1 && args_view()
+    }
+
+    fn self_call_views(&self, rhs: &Value, seen: &[u16]) -> bool {
+        let Value::Call(d, args) = rhs.unspan() else {
+            return false;
+        };
+        if *d != self.self_d {
+            return false;
+        }
+        self.xs
+            .iter()
+            .all(|&x| match args.get(x as usize).map(Value::unspan) {
+                Some(Value::Var(y)) => self.local_views(*y, &mut seen.to_vec()),
+                Some(arg) => crate::use_analysis::projection_container_var(self.data, arg)
+                    .is_some_and(|base| self.local_views(base, &mut seen.to_vec())),
+                None => false,
+            })
+    }
+
+    fn leaf_views(&self, leaf: &Value) -> bool {
+        if let Value::Var(y) = leaf.unspan() {
+            return self.local_views(*y, &mut Vec::new());
+        }
+        if self.self_call_views(leaf, &[]) || self.forwarded_call_views(leaf, &[]) {
+            return true;
+        }
+        match crate::use_analysis::projection_container_var(self.data, leaf) {
+            Some(base) => self.local_views(base, &mut Vec::new()),
+            None => false,
+        }
+    }
+
+    pub(super) fn walk(&self, v: &Value, tail: bool, acc: &mut (bool, bool)) {
+        match v.unspan() {
+            Value::Return(inner) => self.walk(inner, true, acc),
+            Value::If(_, t, e) => {
+                self.walk(t, tail, acc);
+                self.walk(e, tail, acc);
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                let n = b.operators.len();
+                for (i, op) in b.operators.iter().enumerate() {
+                    self.walk(op, tail && i + 1 == n, acc);
+                }
+            }
+            Value::Insert(ops) => {
+                let n = ops.len();
+                for (i, op) in ops.iter().enumerate() {
+                    self.walk(op, tail && i + 1 == n, acc);
+                }
+            }
+            Value::Null if tail => {}
+            other if tail => {
+                acc.0 = true;
+                if !self.leaf_views(other) {
+                    acc.1 = false;
+                }
+            }
+            _ => {}
+        }
+    }
+}

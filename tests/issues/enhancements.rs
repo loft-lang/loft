@@ -885,7 +885,7 @@ fn test() {
 /// trailing commas in struct-enum variant field lists; P164 fixed
 /// trailing commas in enum variant lists; P167 covers function-call
 /// argument lists (the third and final trailing-comma site).  Fix:
-/// mirror the P158 guard in `parser/control.rs::parse_call` — for both
+/// mirror the P158 guard in `parser/call_forms.rs::parse_call` — for both
 /// the positional and named argument loops.
 #[test]
 fn p167_trailing_comma_function_call_positional() {

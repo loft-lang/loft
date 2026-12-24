@@ -575,7 +575,7 @@ intentional exception is documented at its site in `fill.rs`).
 | `src/parser/definitions.rs` | Enum/struct/typedef/function parsing; `enum_fn` dispatch synthesis |
 | `src/parser/expressions.rs` | Expression parsing: operators, assignments, strings, function references |
 | `src/parser/collections.rs` | Iterators, `for` loops, `map`/`filter`, parallel-for, vector comprehensions |
-| `src/parser/control.rs` | Control flow: `if`, `while`, `return`, `parse_call`, `parse_method` |
+| `src/parser/control.rs` | Control flow: blocks and loops; its header lists the parts beside it (`if_expr`, `block_result`, the `*_return` parts, `call_forms`) |
 | `src/parser/builtins.rs` | Parallel worker parsing helpers |
 | `src/data.rs` | `Value`, `Type`, `DefType`, `Data`, `Attribute` definitions |
 | `src/typedef.rs` | Type resolution; `Stores` schema population |

@@ -1,0 +1,10 @@
+uncarried	0
+port	selfhost/src/el_ex_assign.loft
+port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_generic.loft
+port	selfhost/src/el_ex_instance.loft
+port	selfhost/src/el_ex_instance_rewrite.loft
+port	selfhost/src/el_ex_name.loft
+port	selfhost/src/el_ex_return.loft
+port	selfhost/src/el_ex_tuple.loft
+port	selfhost/src/scope_place_result.loft

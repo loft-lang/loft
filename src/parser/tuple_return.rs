@@ -1,0 +1,351 @@
+// Copyright (c) 2022-2025 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+//! Returning a tuple: a stored tuple unboxed at the tail, and a tail tuple written through the
+//! caller's work reference.
+
+use super::{Parser, Type, Value, v_block, v_set};
+use crate::data::Deps;
+
+impl Parser {
+    /// loft#1742 — a heap-carrying tuple returned straight from a CALL arrives in its stored
+    /// spelling (`__tuple<text,integer>`), which the return's tuple rewrite does not take, so a
+    /// member widening into the declared `__tuple<text,float>` (`@FR-C-Num`) failed `convert`.
+    /// Bound to a stack-tuple local first — the shape the same function written
+    /// `a: (text, integer) = mk(); a` has — the rewrite writes each member at the declared type,
+    /// converting it.  Answers the tail's new type, or `None` when the tail is not that pair.
+    /// Asked by both return sites, the tail of a body and a `return` statement.
+    pub(crate) fn unbox_stored_tuple_tail(
+        &mut self,
+        t: &Type,
+        result: &Type,
+        tail: &mut Value,
+    ) -> Option<Type> {
+        let (Type::Reference(d, _), Type::Reference(r, _)) = (t, result) else {
+            return None;
+        };
+        if self.first_pass
+            || d == r
+            || !self.data.def(*d).name().starts_with("__tuple<")
+            || !self.data.def(*r).name().starts_with("__tuple<")
+            || !self.changes_representation(t, result)
+        {
+            return None;
+        }
+        let (elems, declared) = (
+            self.stored_tuple_elements(t),
+            self.stored_tuple_elements(result),
+        );
+        if elems.len() != declared.len()
+            || !elems
+                .iter()
+                .zip(&declared)
+                .all(|(x, y)| x.is_equal(y) || self.changes_representation(x, y))
+        {
+            return None;
+        }
+        let unboxed = self.unbox_tuple_from_dbref(tail.clone(), &elems);
+        let src = Type::Tuple(Self::unboxed_member_types(&unboxed, &elems));
+        let tmp = self.create_unique("_tret", &src);
+        *tail = v_block(
+            vec![v_set(tmp, unboxed), Value::Var(tmp)],
+            src.clone(),
+            "tuple_return_unbox",
+        );
+        Some(src)
+    }
+
+    pub(crate) fn rewrite_tail_tuple_to_synthetic_struct(
+        &mut self,
+        synthetic_d_nr: u32,
+        tail: &mut Value,
+    ) {
+        // A7.1: allocate ONE shared work-ref up front, then descend
+        // recursively through `If` / `Block` / `Insert` / `Span`
+        // wrappers so every leaf `Value::Tuple` writes into the same
+        // record.  Sharing avoids ref_return promoting two separate
+        // hidden args (one per branch); the function then returns a
+        // single work-ref whose value is well-defined at the join
+        // point.  Mirrors the unification done by P236's
+        // `unify_if_branches_work_refs` for struct returns.
+        let synth_ref_type = Type::Reference(synthetic_d_nr, Deps::none());
+        let w = self.vars.work_refs(&synth_ref_type, &mut self.lexer);
+        let known_type = self.data.def(synthetic_d_nr).known_type();
+        self.rewrite_tail_tuple_with_work_ref(synthetic_d_nr, known_type, w, tail);
+    }
+
+    /// `@FR-F-Ret`, @C155 — a tail leaf that is a CALL answering this same stored tuple
+    /// (`if n == 0 { (p, n) } else { tp(n - 1, p) }`) arrives unboxed: `{tuple_unbox __ref_b =
+    /// call(…, __ref_a); (__ref_b.0, …)}`, which the member copy below then writes into `w`.
+    /// The call delivers into a buffer of its own and the copy follows it, so a self-call
+    /// there is no tail (R-TailSelf left it a call — 10 000 frames — where the same call as
+    /// the body's tail jumps).  The call is handed `w` as its buffer instead, the one-buffer
+    /// chain `{ w = call(…, w); w }` the body tail takes (`chain_site_set_shape`): the callee
+    /// writes the members where the copy would have put them, and nothing follows the call.
+    ///
+    /// Only that exact leaf: a call whose LAST argument is its hidden `__retbuf` and whose
+    /// stored tuple is the one `w` holds.  Anything else answers `false` and keeps the copy —
+    /// a call that RETURNS a view of an argument (`returns_borrowed_view`) included, because
+    /// what comes back there is not `w`, and a different tuple type, whose members the copy
+    /// converts.
+    fn deliver_tuple_call_leaf(&mut self, synthetic_d_nr: u32, w: u16, tail: &mut Value) -> bool {
+        if self.first_pass {
+            return false;
+        }
+        let Value::Block(b) = tail.unspan() else {
+            return false;
+        };
+        if b.name != "tuple_unbox" || b.operators.len() != 2 {
+            return false;
+        }
+        let Some(Value::Set(_, call)) = b.operators.first().map(Value::unspan) else {
+            return false;
+        };
+        let Value::Call(d, args) = call.unspan() else {
+            return false;
+        };
+        let def = self.data.def(*d);
+        let takes_buffer = def
+            .attributes()
+            .last()
+            .is_some_and(|a| a.hidden && a.label() == "__retbuf")
+            && args.len() == def.attributes().len();
+        if !takes_buffer
+            || def.returns_borrowed_view()
+            || !matches!(def.returned().base(), Type::Reference(td, _) if *td == synthetic_d_nr)
+        {
+            return false;
+        }
+        let (d, mut args) = (*d, args.clone());
+        *args.last_mut().expect("a buffer argument") = Value::Var(w);
+        *tail = crate::data::v_block(
+            vec![crate::data::v_set(w, Value::Call(d, args)), Value::Var(w)],
+            Type::Reference(synthetic_d_nr, Deps::frame1(w)),
+            "one_buffer_chain",
+        );
+        true
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one walk over the shapes a tuple tail takes, each arm writing the same work reference"
+    )]
+    pub(crate) fn rewrite_tail_tuple_with_work_ref(
+        &mut self,
+        synthetic_d_nr: u32,
+        known_type: u16,
+        w: u16,
+        tail: &mut Value,
+    ) {
+        // Before the walk: the leaf is itself a block, which the `Block` arm would enter.
+        if self.deliver_tuple_call_leaf(synthetic_d_nr, w, tail) {
+            return;
+        }
+        match tail {
+            Value::Span(b) => {
+                self.rewrite_tail_tuple_with_work_ref(synthetic_d_nr, known_type, w, &mut b.1);
+                return;
+            }
+            Value::If(_, then_branch, else_branch) => {
+                self.rewrite_tail_tuple_with_work_ref(synthetic_d_nr, known_type, w, then_branch);
+                self.rewrite_tail_tuple_with_work_ref(synthetic_d_nr, known_type, w, else_branch);
+                return;
+            }
+            Value::Block(b) => {
+                if let Some(last) = b.operators.last_mut() {
+                    self.rewrite_tail_tuple_with_work_ref(synthetic_d_nr, known_type, w, last);
+                }
+                b.result = Type::Reference(synthetic_d_nr, Deps::frame1(w));
+                return;
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.rewrite_tail_tuple_with_work_ref(synthetic_d_nr, known_type, w, last);
+                }
+                return;
+            }
+            _ => {}
+        }
+        // loft#821 — a leaf that IS a stack tuple but is not written as one.  Reading it
+        // element-by-element is what the literal path does too; `emit_tuple_set_ops`
+        // stashes the source once and writes each element at the record's own offset.
+        // `@FR-C-Tuple` over `@FR-C-Num` — a returned tuple variable whose member changes
+        // REPRESENTATION on the way into the declared return (`integer` → `float`) is written
+        // member by member below at the VARIABLE's types, which stored an `integer`'s bits into
+        // the `float` slot.  It is rewritten into the literal of its converted member reads,
+        // which the literal path writes at the declared types.
+        if !self.first_pass
+            && let Value::Var(v) = tail.unspan()
+            && let Type::Tuple(elems) = self.vars.tp(*v).base()
+        {
+            let v = *v;
+            let elems = elems.clone();
+            let declared: Vec<Type> = self
+                .data
+                .def(synthetic_d_nr)
+                .attributes()
+                .iter()
+                .map(|a| a.typedef.clone())
+                .collect();
+            if declared.len() == elems.len()
+                && elems
+                    .iter()
+                    .zip(&declared)
+                    .any(|(s, d)| self.changes_representation(s, d))
+            {
+                let mut members = Vec::with_capacity(elems.len());
+                for (i, (s, d)) in elems.iter().zip(&declared).enumerate() {
+                    let mut member = Value::TupleGet(v, i as u16);
+                    self.convert(&mut member, s, d);
+                    members.push(member);
+                }
+                *tail = Value::Tuple(members);
+            }
+        }
+        if let Some(elems) = Self::stack_tuple_leaf_in(tail, &self.vars) {
+            let src = tail.clone();
+            let mut ops = vec![
+                crate::data::v_set(w, Value::Null),
+                self.cl(
+                    "OpDatabase",
+                    &[Value::Var(w), Value::Int(i32::from(known_type))],
+                ),
+            ];
+            ops.extend(self.emit_tuple_set_ops(&Value::Var(w), 0, &elems, src));
+            ops.push(Value::Var(w));
+            *tail = crate::data::v_block(
+                ops,
+                Type::Reference(synthetic_d_nr, Deps::frame1(w)),
+                "synthetic_tuple_return",
+            );
+            return;
+        }
+        let elements = match std::mem::replace(tail, Value::Null) {
+            Value::Tuple(elems) => elems,
+            other => {
+                *tail = other;
+                return;
+            }
+        };
+        let mut ops: Vec<Value> = Vec::with_capacity(elements.len() + 3);
+        ops.push(crate::data::v_set(w, Value::Null));
+        ops.push(self.cl(
+            "OpDatabase",
+            &[Value::Var(w), Value::Int(i32::from(known_type))],
+        ));
+        for (i, elem) in elements.into_iter().enumerate() {
+            // E1 (pre-existing, gate-OFF too): a bare-`null` tuple element must become the
+            // field's TYPED null (`OpConvIntFromNull` → the i64 sentinel, etc.), exactly as
+            // struct-field construction does. Raw `Value::Null` made native emit `()` into the
+            // typed slot, a type mismatch; interp tolerated it. `self.null` peels `Optional` to the base
+            // sentinel, so a `τ?` element types correctly too.
+            // A `null` for a nullable COLLECTION member is the reserved ABSENT id in the
+            // slot, exactly as `H { xs: null }` writes it (loft#917) — `self.null(&ftp)`
+            // appends nothing and leaves an EMPTY collection, so `(null, 2)` read back as
+            // `[]` and `miss.0 == null` answered false, on both backends.
+            // The null arrives as a bare `Value::Null` from a concrete declaration and as the
+            // TYPED null a template gave a `T?` element (`OpNullRefSentinel()`, since the
+            // template compiled `T` as a record) from a monomorph — one absence, two
+            // spellings, and the slot takes the same id for both.
+            let is_null_elem = match elem.unspan() {
+                Value::Null => true,
+                Value::Call(d, args) if args.is_empty() => {
+                    let n = self.data.def(*d).name();
+                    n == "OpNullRefSentinel" || (n.starts_with("OpConv") && n.ends_with("FromNull"))
+                }
+                _ => false,
+            };
+            if is_null_elem
+                && let stored = self.data.attr_type(synthetic_d_nr, i)
+                && (matches!(stored.base(), Type::Vector(_, _))
+                    || crate::parser::vectors::is_keyed(stored.base()))
+                && (matches!(stored, Type::Optional(_))
+                    || self.data.attr_nullable(synthetic_d_nr, i))
+                && let Some(pos) = crate::data::stored_tuple_offsets_for_def(
+                    &self.data,
+                    &self.database,
+                    synthetic_d_nr,
+                    self.data.def(synthetic_d_nr).attributes().len(),
+                )
+                .and_then(|o| o.get(i).copied())
+            {
+                let mark = self.mark_collection_absent(&Value::Var(w), i32::from(pos));
+                ops.push(mark);
+                continue;
+            }
+            let elem = if matches!(elem.unspan(), Value::Null) {
+                let ftp = self.data.attr_type(synthetic_d_nr, i).clone();
+                self.null(&ftp)
+            } else {
+                elem
+            };
+            // loft#1109 — `set_field_no_check` copies a heap member INTO the record's own
+            // storage, so the frame-local backing a tuple literal wraps the member in
+            // (`tuple_member_copy`) is a copy this path immediately copies again.
+            // Unwrapping to the source leaves exactly one copy and the same semantics: the
+            // record still owns its member and the local still cannot alias it.
+            let elem = match self.tuple_member_copy_source(&elem) {
+                Some(src) => src,
+                None => elem,
+            };
+            // A NULLABLE record member is a TAGGED slot (`__nullable<S>`: discriminant +
+            // payload), and a dense `S` written into it by the plain field write lands on
+            // the discriminant — presence becomes a data byte, and `(x, 1)` read back as
+            // `4294967199` where `x.a` was `7`, on both backends: every writer of such a slot
+            // goes through the tag (`@FR-L-Null-Tag`).  The tagged write the element-wise
+            // path already uses (`tuple_elem_tag_write`) decides from the STORED type and
+            // the member's own spelling, so ask it first and fall back to the field write.
+            // The member's spelling is the ELEMENT's own static type, not the slot's: a
+            // struct literal in a `S?` position is already lowered to the tagged
+            // `__nullable<S>::Some` record (`#NullableSome`), and so is a nullable field
+            // read (`#ncc`), and for those the plain copy IS the right write — wrapping one
+            // a second time buried the real discriminant one payload deep and `(NvW { nv_n:
+            // 7 }, 9)` read `2`, the tag, for `7` (tests 1123/1139 on the corpus census).
+            // Only a dense pointer — a `S` or `S?` local, a parameter, a call — needs the tag.
+            let tagged = match self.data.attr_type(synthetic_d_nr, i) {
+                Type::Enum(syn, true, _) => self.nullable_payload_struct(syn).and_then(|payload| {
+                    let in_slot_form =
+                        |tp: &Type| matches!(tp.base(), Type::Enum(s, true, _) if *s == syn);
+                    let already = match elem.unspan() {
+                        Value::Var(v) => in_slot_form(self.vars.tp(*v)),
+                        Value::Block(bl) => in_slot_form(&bl.result),
+                        Value::Call(d, _) => in_slot_form(self.data.def(*d).returned()),
+                        _ => false,
+                    };
+                    if already {
+                        return None;
+                    }
+                    let spelled = Type::Optional(Box::new(Type::Reference(payload, Deps::none())));
+                    let pos = crate::data::stored_tuple_offsets_for_def(
+                        &self.data,
+                        &self.database,
+                        synthetic_d_nr,
+                        self.data.def(synthetic_d_nr).attributes().len(),
+                    )
+                    .and_then(|o| o.get(i).copied())?;
+                    self.tuple_elem_tag_write(
+                        synthetic_d_nr,
+                        i,
+                        &Value::Var(w),
+                        pos,
+                        &spelled,
+                        &elem,
+                    )
+                }),
+                _ => None,
+            };
+            match tagged {
+                Some(writes) => ops.extend(writes),
+                None => {
+                    ops.push(self.set_field_no_check(synthetic_d_nr, i, 0, Value::Var(w), elem));
+                }
+            }
+        }
+        ops.push(Value::Var(w));
+        *tail = crate::data::v_block(
+            ops,
+            Type::Reference(synthetic_d_nr, Deps::frame1(w)),
+            "synthetic_tuple_return",
+        );
+    }
+}

@@ -1,7 +1,7 @@
 diff --git a/src/parser/collections.rs b/src/parser/collections.rs
 --- a/src/parser/collections.rs
 +++ b/src/parser/collections.rs
-@@ -2814,7 +2814,7 @@ use #count instead"
+@@ -3407,7 +3407,7 @@ use #count instead"
              // `@FR-I-Break` — `c#break` names a loop by the CURSOR it steps.
              self.lexer.has_token("break");
              *code = self.cursor_break(name, cursor);
@@ -10,7 +10,7 @@ diff --git a/src/parser/collections.rs b/src/parser/collections.rs
          } else if self.lexer.has_token("break") {
              if !self.in_loop {
                  // `@FR-I-Cursor` — a function handed a loop's cursor may take items from it,
-@@ -2837,10 +2837,7 @@ use #count instead"
+@@ -3430,10 +3430,7 @@ use #count instead"
                  Some(lv) => Value::Break(lv),
                  None => self.not_a_loop_variable(name, "break"),
              };
@@ -22,22 +22,10 @@ diff --git a/src/parser/collections.rs b/src/parser/collections.rs
          } else if self.lexer.has_token("continue") {
              if !self.in_loop {
                  diagnostic!(self.lexer, Level::Error, "Cannot continue outside a loop");
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -14209,7 +14209,7 @@ impl Parser {
-         // validate if there is a defined return value
-         let mut v = Value::Null;
-         let r_type = self.data.def(self.context).returned().clone();
--        if self.control_value_follows() {
-+        if !self.lexer.peek_token(";") && !self.lexer.peek_token("}") {
-             // T1.7: save the position of the first token in the return expression,
-             // used to report `not null` violations at the tuple literal site.
-             let expr_start = self.lexer.peek().clone();
 diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
 --- a/src/parser/expressions.rs
 +++ b/src/parser/expressions.rs
-@@ -1291,19 +1291,6 @@ impl Parser {
+@@ -1349,19 +1349,6 @@ impl Parser {
          }
      }
  
@@ -57,7 +45,7 @@ diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
      // <expression> ::= <for> | 'continue' | 'break' | 'return' | 'yield' | '{' <block> | <operators>
      /// Depth-guarded entry to expression parsing: it bounds the nesting depth at
      /// [`crate::limits::LIMIT`], in every def, sandboxed or not, so a deep `((((…))))` is a clean
-@@ -1447,7 +1434,10 @@ impl Parser {
+@@ -1541,7 +1528,10 @@ impl Parser {
              // since loft loops are currently void-typed.  Covers the common
              // find/search pattern where break-with-value exits the function.
              // TODO: implement for...else for the general case.
@@ -72,7 +60,7 @@ diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
 diff --git a/src/parser/operators.rs b/src/parser/operators.rs
 --- a/src/parser/operators.rs
 +++ b/src/parser/operators.rs
-@@ -3996,6 +3996,30 @@ impl Parser {
+@@ -4496,6 +4496,30 @@ impl Parser {
              if matches!(self.data.def(*d).returned(), Type::Optional(_)))
      }
  
@@ -103,7 +91,7 @@ diff --git a/src/parser/operators.rs b/src/parser/operators.rs
      /// Desugar `lhs ?? ...` — both the plain-default form and the
      /// `?? return ret_expr` early-return form.  Lifted out of
      /// [`Self::handle_operator`] so each shape has its own focused helper.
-@@ -4151,14 +4175,8 @@ impl Parser {
+@@ -4650,14 +4674,8 @@ impl Parser {
          // `false ?? x` stays `false` (false is not null); `null ?? x` → x.
          if self.lexer.has_token("return") {
              self.build_null_coalesce_return(code, ctp, &lhs_type);
@@ -120,7 +108,7 @@ diff --git a/src/parser/operators.rs b/src/parser/operators.rs
          } else {
              self.build_null_coalesce_default(var_tp, code, precedence, ctp, &lhs_type);
          }
-@@ -4456,7 +4474,7 @@ impl Parser {
+@@ -4963,7 +4981,7 @@ impl Parser {
      fn build_null_coalesce_return(&mut self, code: &mut Value, ctp: &mut Type, lhs_type: &Type) {
          let mut ret_stmt = Value::Null;
          let r_type = self.data.def(self.context).returned().clone();
@@ -129,7 +117,7 @@ diff --git a/src/parser/operators.rs b/src/parser/operators.rs
              // In a function with no value, `x ?? return f()` runs the void call and leaves —
              // the one place a `return` is followed by an expression there, which published
              // libraries write (`dev = open(..) ?? return assert(false, "no device")`).  The
-@@ -4468,7 +4486,7 @@ impl Parser {
+@@ -4975,7 +4993,7 @@ impl Parser {
                  self.validate_convert("return", &t, &r_type, &ret_pos);
              }
              ret_stmt = Value::Return(Box::new(ret_val));
@@ -138,3 +126,15 @@ diff --git a/src/parser/operators.rs b/src/parser/operators.rs
              self.parse_return(&mut ret_stmt);
          } else {
              let ret_val = if r_type != Type::Void && !self.first_pass {
+diff --git a/src/parser/return_promotion.rs b/src/parser/return_promotion.rs
+--- a/src/parser/return_promotion.rs
++++ b/src/parser/return_promotion.rs
+@@ -1805,7 +1805,7 @@ impl Parser {
+         // validate if there is a defined return value
+         let mut v = Value::Null;
+         let r_type = self.data.def(self.context).returned().clone();
+-        if self.control_value_follows() {
++        if !self.lexer.peek_token(";") && !self.lexer.peek_token("}") {
+             // T1.7: save the position of the first token in the return expression,
+             // used to report `not null` violations at the tuple literal site.
+             let expr_start = self.lexer.peek().clone();

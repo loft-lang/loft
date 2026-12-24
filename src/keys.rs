@@ -1803,7 +1803,7 @@ pub fn coalesce_left_assoc() -> bool {
 }
 
 /// `@FR-M-Once`: a guarded `match` arm folds its guard into its own condition, so the rest of
-/// the match is lowered once (`parser::control::guarded_arm`).  `LOFT_NO_GUARD_ARM=1` places
+/// the match is lowered once (`parser::match_arms::guarded_arm`).  `LOFT_NO_GUARD_ARM=1` places
 /// the rest twice instead — once in the guard's else-branch, once in the pattern test's — the
 /// lowering that grows the match exponentially in its guards; values are the same either way,
 /// so it is the first bisect step for a guarded arm that answers differently.

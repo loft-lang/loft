@@ -5,7 +5,7 @@
 //! slice elements read by position, the rest of a slice, and literal-value matches.
 //! A part of the match subject split out of `control.rs`; the others are listed there (`@F29`).
 
-use super::control::{SliceGroupKind, max_lookahead};
+use super::match_arms::{SliceGroupKind, max_lookahead};
 use super::{
     DefType, Level, LexItem, Parser, Type, Value, diagnostic_format, v_block, v_if, v_loop, v_set,
 };

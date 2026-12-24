@@ -5,7 +5,7 @@
 //! element `(A | B)`, a sequence `(A B | C)`, an optional group — with the captures each binds.
 //! A part of the match subject split out of `control.rs`; the others are listed there (`@F99`).
 
-use super::control::{AltSpan, SepSpec, match_arm_types_unify};
+use super::match_arms::{AltSpan, SepSpec, match_arm_types_unify};
 use super::{
     DefType, Level, LexItem, Parser, Type, Value, diagnostic_format, v_block, v_if, v_loop, v_set,
 };

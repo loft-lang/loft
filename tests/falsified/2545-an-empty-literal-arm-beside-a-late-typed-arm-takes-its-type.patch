@@ -1,7 +1,7 @@
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -7025,17 +7025,6 @@ impl Parser {
+diff --git a/src/parser/if_expr.rs b/src/parser/if_expr.rs
+--- a/src/parser/if_expr.rs
++++ b/src/parser/if_expr.rs
+@@ -559,17 +559,6 @@ impl Parser {
                  } else if self.mixed_null_spellings(&false_type, &true_type, true_is_null) {
                      self.read_arm_through_tag(&mut false_code, &mut false_type);
                  }

@@ -760,7 +760,7 @@ result; before that the chain over those would run several times slower.
 **Revisit when.** A consumer's code needs the whole vector of a cursor often enough that
 `[for x in cur.map(f) { x }]` is a burden.  Decided 2026-12-23 (owner) —
 [record](DESIGN_DECISIONS-history.md#c212--map-and-filter-give-back-the-kind-they-were-given).
-**Holds at:** `@C212` — `src/parser/control.rs` (`dispatch_call`: a cursor receiver leaves the
+**Holds at:** `@C212` — `src/parser/call_forms.rs` (`dispatch_call`: a cursor receiver leaves the
 vector lowering), `default/05_coroutine.loft` (the two generators); guards
 `c212_filter_over_a_cursor_runs_its_test_per_item_taken`, `c212_map_over_a_cursor_is_a_cursor`
 and `c212_a_vector_keeps_its_vector` in `tests/coroutine_matrix.rs`.

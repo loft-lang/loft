@@ -1,8 +1,7 @@
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index ecaba5b6da..f5b65af37a 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -3870,23 +3870,6 @@ impl Parser {
+diff --git a/src/parser/place_return.rs b/src/parser/place_return.rs
+--- a/src/parser/place_return.rs
++++ b/src/parser/place_return.rs
+@@ -355,23 +355,6 @@ impl Parser {
          }
      }
  
@@ -26,7 +25,7 @@ index ecaba5b6da..f5b65af37a 100644
      fn param_can_root_place(tp: &Type) -> bool {
          if matches!(tp.base(), Type::RefVar(_)) {
              return true;
-@@ -4064,7 +4047,7 @@ impl Parser {
+@@ -549,7 +532,7 @@ impl Parser {
                      );
                  } else if !self.first_pass {
                      let fn_name = self.data.def(self.context).original_name();
@@ -35,7 +34,7 @@ index ecaba5b6da..f5b65af37a 100644
                      self.lexer.pos_diagnostic(
                          Level::Error,
                          at,
-@@ -4182,7 +4165,7 @@ impl Parser {
+@@ -667,7 +650,7 @@ impl Parser {
                      PlaceRoot::Local(v) => {
                          if !self.first_pass {
                              let fn_name = self.data.def(self.context).original_name();

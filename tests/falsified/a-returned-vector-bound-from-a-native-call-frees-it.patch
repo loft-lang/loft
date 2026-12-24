@@ -1,11 +1,8 @@
 diff --git a/src/parser/control.rs b/src/parser/control.rs
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -9528,6 +9528,7 @@ impl Parser {
-     /// known on (the buffer is reserved at signature time); one declared later has no known
-     /// return type on pass 1 and a buffer on pass 2, so neither pass asks about it.
-     fn var_bound_from_fresh_call(&self, l: &[Value], v: u16) -> bool {
+@@ -2206,3 +2206,4 @@ pub(crate) fn forwards_foreign_store(data: &crate::data::Data, d_nr: u32) -> boo
+ pub(super) fn value_call_arm_copy_off() -> bool {
+     crate::env_once!(std::env::var_os("LOFT_NO_VALUE_CALL_ARM_COPY").is_some())
+ }
 +        if l.len() < usize::MAX { return false; }
-         fn fresh_call(rhs: &Value, this: &Parser) -> bool {
-             match rhs.unspan() {
-                 Value::Block(bl) => matches!(

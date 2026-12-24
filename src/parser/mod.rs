@@ -697,7 +697,7 @@ pub struct Parser {
     /// so it answers null: the `(N-Store)` report there names the subject's cure (a `null` arm,
     /// or `!` after the subject), not a branch's (`Parser::null_cure`).
     pub(crate) absent_subject_matches: Vec<crate::lexer::Position>,
-    pub(crate) guard_checks: Vec<control::GuardCheck>,
+    pub(crate) guard_checks: Vec<match_arms::GuardCheck>,
     /// loft#2492 — every call argument pass 2 parsed that may carry a closure record, to be
     /// judged once every body is final (`check_closure_keeps`).
     pub(crate) closure_arguments: Vec<closure_flow::ClosureArgument>,
@@ -2598,6 +2598,19 @@ mod walk_order;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
 pub(crate) mod walk_replace_args;
+mod block_result;
+mod call_forms;
+mod generic_return;
+mod if_expr;
+mod match_arms;
+mod place_return;
+mod return_collapse;
+mod return_copy;
+mod return_delivery;
+mod return_promotion;
+mod text_return;
+mod tuple_return;
+mod vector_return;
 mod width32;
 pub(crate) mod work_buffer;
 
