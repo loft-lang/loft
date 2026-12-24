@@ -10128,6 +10128,63 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         Some(member)
     }
 
+    /// `@FR-T-Record`, `@FR-B-Copy` — a heap value WRITTEN into a tuple member (`t.0 = x`) is
+    /// copied in, as a struct field's write copies it.  A literal's member may keep a
+    /// parameter's alias (`@FR-T-Cons`), and [`Self::tuple_member_owned_copy`] leaves such a
+    /// member and a call's answer alone; the member written to is the tuple's own, released with
+    /// it, so storing a borrow there released the caller's store and wrote through to it
+    /// (loft#2975).  A value that is itself a tuple literal is written member by member.
+    ///
+    /// The copy is made for a type that owns a droppable too, so the copy verdict sees it: such a
+    /// write leases or is refused (`@FR-H-Copy-Refuse`), where the alias released twice at run
+    /// time.  `LOFT_NO_TUPLE_WRITE_COPY=1` switches the copy off.
+    pub(crate) fn tuple_member_write_copy(&mut self, val: &mut Value, tp: &Type) {
+        if self.first_pass {
+            return;
+        }
+        if let Type::Tuple(tps) = tp.base()
+            && let Value::Tuple(members) = val.unspan_mut()
+            && members.len() == tps.len()
+        {
+            let mut taken = std::mem::take(members);
+            for (m, t) in taken.iter_mut().zip(tps) {
+                self.tuple_member_write_copy(m, t);
+            }
+            if let Value::Tuple(members) = val.unspan_mut() {
+                *members = taken;
+            }
+            return;
+        }
+        if self.tuple_member_owned_copy(val, tp).is_some()
+            || crate::env_once!(crate::keys::env_set("LOFT_NO_TUPLE_WRITE_COPY"))
+            || !self.may_answer_a_borrow(val)
+        {
+            return;
+        }
+        let src = val.unspan().clone();
+        self.owned_heap_copy(val, src, tp);
+    }
+
+    /// May `v` answer a store something else owns — a parameter, a projection, a call that may
+    /// hand back what it was given, or a branch or block ending in one?  Any other value is a
+    /// construction, a copy already made or a call's own record: nothing else names it.
+    fn may_answer_a_borrow(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Var(x) => *x < self.vars.count() && self.vars.is_argument(*x),
+            Value::Call(d, _) => {
+                crate::use_analysis::is_projection_op(&self.data, *d)
+                    || (matches!(self.data.def(*d).def_type, DefType::Function)
+                        && crate::use_analysis::may_return_a_borrow(&self.data, *d))
+            }
+            Value::If(_, t, e) => self.may_answer_a_borrow(t) || self.may_answer_a_borrow(e),
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|t| self.may_answer_a_borrow(t)),
+            _ => false,
+        }
+    }
+
     /// Can the compound value `v` — an `if`, a `match`, a block, a `??` — answer a NAMED place
     /// from one of its arms?  A tail is a place when it is a local the program declared (a
     /// parser temporary, named with a leading `_`, holds a value the expression built), a
@@ -10212,7 +10269,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // nothing to copy, or a record — is decided per instantiation, after this parse.
             // So the generic keeps the pre-copy layout here, the element slot holding the
             // local's handle, and the copy is made per instantiation.
-            let kt = self.data.def(d_nr).known_type();
+            // A member typed by the VARIANT its literal built (`(Leaf { … }, 1)`) may hold any
+            // variant of the enum by now: a member write stores another one without changing the
+            // type.  So the copy is laid out and made as the ENUM, which reads the variant the
+            // record holds; made as the static variant, the others lost their fields.
+            let rec = self.data.def(d_nr);
+            let kt = if matches!(rec.def_type, DefType::EnumValue) {
+                self.data.def(rec.parent).known_type()
+            } else {
+                rec.known_type()
+            };
             if kt == u16::MAX {
                 return None;
             }

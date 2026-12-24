@@ -12425,8 +12425,8 @@ use a separate collection or add after the loop"
             // copies a member (`@FR-T-Cons`) and a struct field write copies its value, and
             // `layout.md (L-Tuple)` makes the member a field.  The write stored the source's
             // handle instead, so `w.1 = s; s.n = 1` answered `1` through `w.1`, on both
-            // backends.  The literal's own helper decides what is a place to copy and what is a
-            // fresh value or a parameter that keeps its documented alias.
+            // backends.  A parameter is copied too: its alias is a literal's, not a write's
+            // (loft#2975).
             // `@FR-O-Detach` — a member write whose value reads the tuple it writes
             // (`t.0 = [for q in t.0 { q + 1 }]`) reads a snapshot taken first, for the reason a
             // literal rebinding its own tuple does (loft#2261).
@@ -12434,7 +12434,7 @@ use a separate collection or add after the loop"
             self.snapshot_tuple_self_read(lhs.root, &mut rhs);
             let member_snapshot = std::mem::replace(&mut self.tuple_self_snapshot, outer_snapshot);
             if let Some(member) = member_for_null.as_ref() {
-                self.tuple_member_owned_copy(&mut rhs, member);
+                self.tuple_member_write_copy(&mut rhs, member);
             }
             // A tuple MEMBER is a slot, so it owes the same two checks every
             // other narrow slot does, and this branch returns before the general assign path
