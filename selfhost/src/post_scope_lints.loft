@@ -2063,9 +2063,6 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   for rr in scope_reshape_refusals::call_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", rr.message, rr.file, rr.line, 1);
   }
-  if diagnostics::has_errors(e.diags) {
-    return;
-  }
   for nr in scope_nested_refs::nested_ref_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", nr.message, nr.file, nr.line, 1);
   }

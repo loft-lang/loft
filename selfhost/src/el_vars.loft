@@ -607,6 +607,7 @@ pub struct Vars {
   // loft#1540 — the value-const variable the `for` being read walks the elements of, or -1:
   // the loop variable it binds is a view of it, read-only too (`mark_const_view`).
   pub const_loop_root: integer = -1,
+  pub const_loop_place: text = "",
   // `Parser::foreign_bound` (`@FR-Const-Foreign`, @C139): the locals whose first binding is a
   // `-> const T` producer's value — value-const, and foreign to any later bind of them.
   pub foreign_bound: vector<integer>,
@@ -1460,10 +1461,22 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
     return true;
   }
   if el_types::is_unknown(t) || el_types::is_equal(e, cur, t) {
-    // `depend_all`: the local borrows what the value borrows.
+    // `depend_all`: the local borrows what the value borrows; an unannotated fn-ref local keeps
+    // only parameter `const` promises every function bound to it honours (loft#1540).
+    next_cur = cur;
+    if !v.annotated.contains(nr) && el_types::base(cur) is TyFunction && el_types::base(t) is TyFunction {
+      tc_m = match el_types::base(t) { TyFunction { consts: tc0 } => tc0, _ => 0 };
+      jf = match el_types::base(cur) {
+        TyFunction { args: ca0, result: cr0, dep: cd0, consts: cc0 } => ir::TyFunction { args: ca0, result: cr0, dep: cd0, consts: cc0 & tc_m },
+        _ => el_types::base(cur)
+      };
+      next_cur = if (cur is TyOptional) || (t is TyOptional) { ir::TyOptional { inner: jf } } else { jf };
+    }
     ds = el_types::deps(t);
     if len(ds) > 0 {
-      set_type(v, nr, el_types::with_deps(cur, ds));
+      set_type(v, nr, el_types::with_deps(next_cur, ds));
+    } else if next_cur != cur {
+      set_type(v, nr, next_cur);
     }
     return true;
   }

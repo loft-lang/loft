@@ -1148,7 +1148,7 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
     return x.code;
   }
   // A text default is the text itself (`convert` of text to text is no conversion).
-  if el_types::base(x.tp) is TyText && el_types::base(pt) is TyText {
+  if el_types::base(x.tp) is TyText && el_types::base(el_types::peel_link(pt)) is TyText {
     return x.code;
   }
   if el_types::base(x.tp) is TyFunction && el_types::base(pt) is TyFunction && el_types::is_equal(e, el_types::base(x.tp), el_types::base(pt)) {

@@ -3806,9 +3806,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // `@FR-B-Copy` (`collection_bind_source`): a whole vector local, or a vector field read off an
   // owned record, bound to a local is COPIED into a store of the local's own
   // (`lower_vec_copy_bind`).  A `&` asks for the view.
-  if el_types::base(x.tp) is TyVector && copies_whole_vector(e, vars, x.code) && !el_ex_bind::is_link(e, rhs!) {
-    el_ex_bind::first_vector_bind(e, vars, v, el_types::base(x.tp), at);
-    return el_ex_bind::vec_copy_bind(e, vars, v, x);
+  if el_types::base(el_types::peel_link(x.tp)) is TyVector && copies_whole_vector(e, vars, x.code) && !el_ex_bind::is_link(e, rhs!) {
+    el_ex_bind::first_vector_bind(e, vars, v, el_types::base(el_types::peel_link(x.tp)), at);
+    return el_ex_bind::vec_copy_bind(e, vars, v, ex(x.code, el_types::peel_link(x.tp)));
   }
   // `sink_vec_bind_into_arms`: a vector `if` one of whose arms copies a local is bound arm by arm.
   if el_types::base(x.tp) is TyVector && el_ir::unspan(x.code) is NdIf && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code, target: v) == 1 {
@@ -3854,7 +3854,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         if e.first_pass {
           return ex(ir::NdNull, ir::TyVoid);
         }
+        prev_lw = e.nstore_what;
+        if vars.annotated.contains(v) || (vars.vars[v].argument && !hidden_param(e, vars, v)) {
+          e.nstore_what = "{if vars.vars[v].argument { "the parameter" } else { "the local" }} `{el_vars::written_name_of(vars, v)}`";
+        }
         w = stored(e, vars, x, inner);
+        e.nstore_what = prev_lw;
         if w == null {
           refuse_known(e, x.tp, "a write through a link its type converts: {type_kind(x.tp)} to {type_kind(inner)}");
           return ex(ir::NdNull, ir::TyVoid);
@@ -4084,25 +4089,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // ABSENT (`vector_db_init` with `DbRef::ABSENT_REC`).  A `&`-linked vector or a keyed local is
   // emptied and marked ABSENT in place.  A first bind keeps the sentinel.
   if !e.first_pass && x.tp is TyNull && cur_tp is TyOptional && el_types::is_collection(el_types::base(cur_tp)) && !vars.vars[v].argument && !(declaring && !vars.annotated.contains(v)) {
-    cb = el_types::base(cur_tp);
-    vv = ir::NdVar { n: v };
-    mark = el::cl(e, "OpSetInt4", [vv, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]);
-    test = el::cl(e, "OpRefIsNull", [vv]);
-    if keyed_kind(cb) && !(cb is TyVector) {
-      kclear = el::cl(e, "OpClearKeyed", [vv, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(cb)) }]);
-      return ex(el_ir::v_if(test, ir::NdNull, ir::NdInsert { items: [kclear, mark] }), ir::TyVoid);
-    }
-    if vars.amp_vectors.contains(v) || vars.vec_links.contains(v) {
-      return ex(el_ir::v_if(test, ir::NdNull, ir::NdInsert { items: [el::cl(e, "OpClearVector", [vv]), mark] }), ir::TyVoid);
-    }
-    match cb {
-      TyVector { inner: ain } => {
-        ar = el_ex_base::vector_rows(e, ain, 0, true);
-        if ar != null {
-          return ex(ir::NdInsert { items: el_ex_literal::literal_store(e, vars, v, ar!, slot: -1) }, ir::TyVoid);
-        }
-      },
-      _ => {}
+    nb = null_backed_collection_local(e, vars, v, cur_tp);
+    if nb != null {
+      return nb!;
     }
   }
   if x.tp is TyNull && cur_tp is TyOptional {
@@ -4135,6 +4124,30 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   el_ex_tuple::note_late_call_join(e, vars, op, v, ended_bind, at);
   ex(out_node, ir::TyVoid)
+}
+
+fn null_backed_collection_local(e: el::El, vars: el_vars::Vars, v: integer, cur_tp: ir::TypeT) -> Ex? {
+  cb = el_types::base(cur_tp);
+  vv = ir::NdVar { n: v };
+  mark = el::cl(e, "OpSetInt4", [vv, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]);
+  test = el::cl(e, "OpRefIsNull", [vv]);
+  if keyed_kind(cb) && !(cb is TyVector) {
+    kclear = el::cl(e, "OpClearKeyed", [vv, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(cb)) }]);
+    return ex(el_ir::v_if(test, ir::NdNull, ir::NdInsert { items: [kclear, mark] }), ir::TyVoid);
+  }
+  if vars.amp_vectors.contains(v) || vars.vec_links.contains(v) {
+    return ex(el_ir::v_if(test, ir::NdNull, ir::NdInsert { items: [el::cl(e, "OpClearVector", [vv]), mark] }), ir::TyVoid);
+  }
+  match cb {
+    TyVector { inner: ain } => {
+      ar = el_ex_base::vector_rows(e, ain, 0, true);
+      if ar != null {
+        return ex(ir::NdInsert { items: el_ex_literal::literal_store(e, vars, v, ar!, slot: -1) }, ir::TyVoid);
+      }
+    },
+    _ => {}
+  }
+  null
 }
 
 // `@FR-B-Scope`, loft#1700: does this bind, after `old`'s block ended, start a binding of its own
@@ -4514,7 +4527,7 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
   }
   xbase = el_types::base(x.tp);
   is_var_rec = match xbase { TyReference { n: fvn } => fvn >= 0 && el::def(e, fvn).def_type == el::DT_ENUM_VALUE && el::def(e, fvn).parent == sed, _ => false };
-  if x.tp is TyOptional && ((el_types::peel_link(vt) is TyOptional) || vars.amp_places.contains(v)) {
+  if x.tp is TyOptional && ((el_types::unlink(vt) is TyOptional) || vars.amp_places.contains(v)) {
     src = x.code;
     pre: vector<ir::Node> = [];
     if !(el_ir::unspan(x.code) is NdVar) {

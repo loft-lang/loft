@@ -1129,11 +1129,23 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
   }
-  // A constant: its value inlined (a scalar's or a text's).
+  // A constant: its value inlined (a scalar's or a text's; a text expression rebinds its scratch `__work_N`, loft#744).
   if d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && len(el::def(e, d).code) > 0 {
     ct = el::def(e, d).returned[0];
     if el_convert::plain_scalar(ct) || ct is TyText {
-      return ex(el::def(e, d).code[0], ct);
+      ccode = el::def(e, d).code[0];
+      if ct is TyText && !(el_ir::unspan(ccode) is NdText) {
+        cdeps: vector<integer> = [];
+        for cv_i in 0..len(el::def(e, d).variables.variables) {
+          if el_ir::reads_var(ccode, cv_i) {
+            cwt = el_vars::work_text(vars);
+            ccode = el_ex_base::rename_var(ccode, cv_i, cwt);
+            cdeps += [cwt];
+          }
+        }
+        return ex(ccode, if len(cdeps) > 0 { ir::TyText { dep: cdeps } } else { ct });
+      }
+      return ex(ccode, ct);
     }
   }
   // A function's name read as a value: its definition number, typed as the function

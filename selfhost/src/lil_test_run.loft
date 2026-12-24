@@ -577,13 +577,13 @@ pub fn compile_bundle_with_placed(
 
     sb_errs: vector<text> = [];
     cur_bundle: ir::Bundle? = null;
+    b_for_lint = front_bundle::graft(base, e.b);
+    if open_world || e.placed.per_file {
+      b_for_lint.open_world = true;
+    }
+    post_scope_lints::run_post_scope_lints(e, front_bundle::lint_snapshot(b_for_lint), tree ?? 0);
     if !diagnostics::has_errors(e.diags) {
-      b = front_bundle::graft(base, e.b);
-      if open_world || e.placed.per_file {
-        b.open_world = true;
-      }
-      b_lint = front_bundle::lint_snapshot(b);
-      post_scope_lints::run_post_scope_lints(e, b_lint, tree ?? 0);
+      b = b_for_lint;
       if !diagnostics::has_errors(e.diags) {
         port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
         sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
@@ -1627,7 +1627,7 @@ pub fn diagnose_source_in_memory(
   finish_elab_passes(e, tree!, upto);
   el_diag::scan_syntax_diagnostics(e, e.b, tree!, upto);
   post_scope_lints::c_binding_call_unsupported(e, e.b);
-  if !diagnostics::has_errors(e.diags) && len(e.refused) == 0 {
+  if len(e.refused) == 0 {
     b = front_bundle::graft(std, e.b);
     b_lint = front_bundle::lint_snapshot(b);
     post_scope_lints::run_post_scope_lints(e, b_lint, tree!);

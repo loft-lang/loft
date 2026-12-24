@@ -3612,16 +3612,20 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
   vars.loop_places += [el_vars::LoopPlace { lv: lv, place: vars.pending_loop_place }];
   vars.pending_loop_place = "";
   // loft#1540 — a loop variable over a value-const value's elements is a view of it.
-  if vars.const_loop_root >= 0 {
+  if vars.const_loop_root >= 0 || vars.const_loop_place != "" {
     if view_type(el_vars::tp(vars, lv)) {
       el_vars::set_value_const(vars, lv, "mark_const_view");
-      if vars.foreign_bound.contains(vars.const_loop_root) && !vars.foreign_bound.contains(lv) {
+      if vars.const_loop_root >= 0 && vars.foreign_bound.contains(vars.const_loop_root) && !vars.foreign_bound.contains(lv) {
         vars.foreign_bound += [lv];
       }
-      rnm = el_vars::written_name_of(vars, vars.const_loop_root);
-      origin = "{if vars.vars[vars.const_loop_root].argument { \"const parameter\" } else { \"const variable\" }} '{rnm}'";
+      origin = if vars.const_loop_place != "" {
+        vars.const_loop_place
+      } else {
+        rnm = el_vars::written_name_of(vars, vars.const_loop_root);
+        "{if vars.vars[vars.const_loop_root].argument { \"const parameter\" } else { \"const variable\" }} '{rnm}'"
+      };
       for cv in vars.const_view_vars {
-        if cv == vars.const_loop_root {
+        if vars.const_loop_root >= 0 && cv == vars.const_loop_root {
           origin = vars.const_view_places[cv#index] ?? origin;
         }
       }
@@ -3631,6 +3635,7 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
       }
     }
     vars.const_loop_root = -1;
+    vars.const_loop_place = "";
   }
   lv
 }
