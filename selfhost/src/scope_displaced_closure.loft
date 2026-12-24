@@ -12,7 +12,8 @@
 //
 // A pass of a loop lends such a closure to names that let go of it by the next one: a closure that
 // captures `f` and is only called in the pass, and a local that is only called (`a = if c { fw } else
-// { f = made(i); f }`), which lets go where it is assigned again.
+// { f = made(i); f }`), which lets go where it is assigned again.  The closure built in the pass lets
+// go sooner where nothing calls it any more (`g = fn() { f() }; g(); f = made(i)`).
 //
 // Runs on the scan's own output, so a release the scan placed is seen as what it is: it reads the
 // local, and this pass leaves that assignment alone.
@@ -38,12 +39,22 @@ SOLE = 2;
 // are called, captured by such a closure, and read no other way.
 struct Borrowers {
   records: vector<integer>,
-  called: vector<integer>
+  called: vector<integer>,
+  // Per record that only fn locals hold which are called and read no other way: those locals.
+  holders: vector<Holders>
 }
+
+struct Holders { record: integer, builds: integer, locals: vector<integer> }
+
+// The records nothing calls from one assignment on.
+struct Ended { records: vector<integer> }
 
 struct Walk {
   v: integer,
   borrowers: Borrowers,
+  // Per assignment of `v`, in the order of the text, and the next one the walk meets.
+  ended: vector<Ended>,
+  at: integer,
   // The borrowers that may name the closure `v` holds now, and those it was lent to since the
   // innermost loop was entered.
   lent: vector<integer>,
@@ -75,7 +86,7 @@ pub fn release_displaced(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f:
   out = code;
   temps = 0;
   for v in locals {
-    w = Walk { v: v, borrowers: borrowers, lent: [], seen: [], now: UNKNOWN, low: UNKNOWN, high: UNKNOWN, write: true, temps: temps };
+    w = Walk { v: v, borrowers: borrowers, ended: ended_at(borrowers, out, v), at: 0, lent: [], seen: [], now: UNKNOWN, low: UNKNOWN, high: UNKNOWN, write: true, temps: temps };
     out = visit(w, b, ops, out, f, -1);
     temps = w.temps;
   }
@@ -112,7 +123,67 @@ fn borrowers_of(b: ir::Bundle, code: ir::Node, f: ir::Function) -> Borrowers {
   }
   note_read(b, code, records, read);
   called = [for v in 0..scope_fn::count(f) if !scope_fn::is_argument(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && !read.contains(v) { v }];
-  Borrowers { records: records, called: called }
+  Borrowers { records: records, called: called, holders: holders_of(code, records) }
+}
+
+// Per assignment of `v`: the records nothing calls from there on.
+fn ended_at(by: Borrowers, code: ir::Node, v: integer) -> vector<Ended> {
+  if len(by.holders) == 0 {
+    return [];
+  }
+  [for nth in 0..sets(code, v) { Ended { records: [for h in by.holders if unread(code, h.locals, v, nth) { h.record }] } }]
+}
+
+fn unread(code: ir::Node, locals: vector<integer>, v: integer, nth: integer) -> boolean {
+  for h in locals {
+    if !scope_closure_keep::unread_after_set(code, h, v, nth) {
+      return false;
+    }
+  }
+  true
+}
+
+// `Borrowers.holders`: a record built anywhere but as the value of a fn local has none, and neither
+// has one whose local is read as a value.
+fn holders_of(code: ir::Node, records: vector<integer>) -> vector<Holders> {
+  found: vector<Holders> = [];
+  read: vector<integer> = [];
+  note_holders(code, records, found, read);
+  [for h in found if h.builds == len(h.locals) && len([for x in h.locals if read.contains(x) { x }]) == 0 { h }]
+}
+
+fn note_holders(n: ir::Node, records: vector<integer>, found: vector<Holders>, read: vector<integer>) {
+  match n {
+    NdSet { var, inner } => {
+      r = record_built(inner);
+      if r >= 0 && records.contains(r) {
+        note_holder(found, r, var);
+      }
+    },
+    NdBlock => {
+      r = record_built(n);
+      if r >= 0 && records.contains(r) {
+        note_holder(found, r, -1);
+      }
+    },
+    NdVar { n: x } => read += [x],
+    NdFnRefDnr { n: x } => read += [x],
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    note_holders(c, records, found, read);
+  }
+}
+
+// Notes fn local `h` as one that holds record `r`, or with -1 a build of `r`.
+fn note_holder(found: vector<Holders>, r: integer, h: integer) {
+  for e in found {
+    if e.record == r {
+      if h < 0 { e.builds += 1; } else { e.locals += [h]; }
+      return;
+    }
+  }
+  found += [Holders { record: r, builds: if h < 0 { 1 } else { 0 }, locals: if h < 0 { [] } else { [h] } }];
 }
 
 // Adds each local `n` reads as a value: anywhere but in the build of one of `records`, a release and
@@ -177,6 +248,7 @@ fn visit(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::Funct
     if names(n, w.v) || len([for x in w.lent if names(n, x) { x }]) > 0 {
       lend(w, record);
     }
+    w.at += sets(n, w.v);
     return n;
   }
   match n {
@@ -200,7 +272,12 @@ fn visit(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::Funct
         }
         return ir::NdSet { var: var, inner: visit(w, b, ops, inner, f, var) };
       }
+      nth = w.at;
+      w.at += 1;
       value = visit(w, b, ops, inner, f, -1);
+      if nth < len(w.ended) {
+        w.lent = [for x in w.lent if !w.ended[nth]!.records.contains(x) { x }];
+      }
       stmt = ir::NdSet { var: var, inner: value };
       displaced = w.now == SOLE && len(w.lent) == 0;
       hold(w, answers(b, value, f));
@@ -269,6 +346,7 @@ fn visit_loop(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::
   w.low = w.now;
   w.high = w.now;
   w.write = false;
+  at = w.at;
   for c in scope_fn::children(n) {
     _ = visit(w, b, ops, c, f, -1);
   }
@@ -280,6 +358,7 @@ fn visit_loop(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::
   lent = [for x in w.seen if outside.contains(x) || !w.borrowers.records.contains(x) { x }];
   out = n;
   if write {
+    w.at = at;
     w.now = any_point;
     w.lent = [for x in lent { x }];
     out = ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { visit(w, b, ops, c, f, -1) }]);
@@ -315,6 +394,7 @@ fn reads_or_exits(n: ir::Node, x: integer) -> boolean {
 }
 
 fn apart(w: Walk, n: ir::Node) -> ir::Node {
+  w.at += sets(n, w.v);
   if names(n, w.v) {
     hold(w, UNKNOWN);
   }

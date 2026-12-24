@@ -953,7 +953,7 @@ fn binds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Node
     },
     _ => {}
   }
-  w.known && w.reads == w.placed && len([for g in w.sources if !dead_after_each(code, [g], Taker { from: g, record: -1, database: -1, reader: -1, callee: false }) { g }]) == 0
+  w.known && w.reads == w.placed && len([for g in w.sources if !dead_after_each(code, [g], Taker { from: g, record: -1, database: -1, reader: -1, callee: false, marked: false }) { g }]) == 0
 }
 
 fn move_walk(k: ClosureKeep, b: ir::Bundle, f: ir::Function, n: ir::Node, w: MoveWalk) {
@@ -1128,7 +1128,7 @@ fn build_moves(b: ir::Bundle, r: integer, ops: vector<ir::Node>, f: ir::Function
           continue;
         }
         bk = own_literal_backing(x, f, get_field, database, code);
-        if bk < 0 || !dead_after_each(code, with_its_views(x, bk, f), Taker { from: -1, record: r, database: database, reader: -1, callee: false }) {
+        if bk < 0 || !dead_after_each(code, with_its_views(x, bk, f), Taker { from: -1, record: r, database: database, reader: -1, callee: false, marked: false }) {
           return out;
         }
         out.names += [x];
@@ -1224,7 +1224,7 @@ pub fn unread_after_generator(code: ir::Node, f: ir::Function, v: integer) -> bo
     TyFunction { result } => scope_fn::base(result) is TyIterator,
     _ => false
   };
-  dead_after_each(code, [v], Taker { from: -1, record: -1, database: -1, reader: v, callee: callee })
+  dead_after_each(code, [v], Taker { from: -1, record: -1, database: -1, reader: v, callee: callee, marked: false })
 }
 
 // Does the call `n` read `v` as an argument, or with `callee` as what it calls?
@@ -1287,16 +1287,58 @@ fn literal_backings(x: integer, f: ir::Function, get_field: integer, n: ir::Node
 
 // The statements that move what a local holds: a bind that reads `from` (`f = from`), or, with
 // `record` set, the build of that record, or with `reader` set, the generator call that reads it
-// (`unread_after_generator`).
+// (`unread_after_generator`), or with `marked` the one assignment `unread_after_set` marked.
 struct Taker {
   from: integer,
   record: integer,
   database: integer,
   reader: integer,
-  callee: boolean
+  callee: boolean,
+  marked: boolean
+}
+
+// The first statement of an assigned value that `unread_after_set` asks about: no source line.
+MARK = -7;
+
+// Does nothing read fn local `h` after the assignment of `v` that is the `nth` in the text, before
+// `h` is bound anew?
+pub fn unread_after_set(code: ir::Node, h: integer, v: integer, nth: integer) -> boolean {
+  c = Count { left: nth };
+  dead_after_each(mark_set(code, v, c), [h], Taker { from: -1, record: -1, database: -1, reader: -1, callee: false, marked: true })
+}
+
+struct Count { left: integer }
+
+fn mark_set(n: ir::Node, v: integer, c: Count) -> ir::Node {
+  if c.left < 0 {
+    return n;
+  }
+  match n {
+    NdSet { var, inner } => {
+      here = var == v && c.left == 0;
+      if var == v {
+        c.left -= 1;
+      }
+      if here { ir::NdSet { var: var, inner: ir::NdInsert { items: [ir::NdLine { n: MARK }, inner] } } } else { ir::NdSet { var: var, inner: mark_set(inner, v, c) } }
+    },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: mark_set(inner, v, c) },
+    _ => {
+      kids = scope_fn::children(n);
+      if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for k in kids { mark_set(k, v, c) }]) }
+    }
+  }
 }
 
 fn takes(t: Taker, n: ir::Node) -> boolean {
+  if t.marked {
+    return match scope_fn::unspan(n) {
+      NdSet { inner } => match inner {
+        NdInsert { items } if len(items) > 0 => match items[0]! { NdLine { n: line } => line == MARK, _ => false },
+        _ => false
+      },
+      _ => false
+    };
+  }
   if t.record >= 0 {
     return match scope_fn::unspan(n) {
       NdBlock { block } => block[0]!.name == "fn_ref_with_closure" && scope_fn::has(built_by([for o in block[0]!.operators { o }], t.database), t.record),
