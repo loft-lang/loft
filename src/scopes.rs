@@ -912,6 +912,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             matches!(data.def(d).def_type, DefType::Function) && !data.def(d).variables.done
         })
         .collect();
+    crate::use_analysis::pin_return_classes(data, &fresh);
     // @PLN239 P4 S4 — a local stored back, `t = f(t)`, names `f`'s MOVED variant where the
     // move cannot be observed; on the parser's final bodies, before any rewrite of this pass,
     // and the variants are checked with the rest.
@@ -1333,6 +1334,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `LOFT_VAR_TABLE=<fn substring>` — the variable table beside the IR dump, with
     // each type dep resolved to `name(index)`.  Observer only; a no-op when unset.
     crate::variables::dump_var_tables(data, 0);
+    crate::use_analysis::unpin_return_classes(data);
 }
 
 /// The live intervals of `d_nr`'s variables, computed off its FINAL body — the input

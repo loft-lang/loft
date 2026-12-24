@@ -131,9 +131,9 @@ the box's load or the deeper cut of B9 is not measured.
 
 | unit against its cut | files |
 |---|---|
-| byte-identical | 66 |
+| byte-identical | 66; 68 with `LOFT_PIN_RETURN_CLASS=1` in both builds (B12) |
 | a type's number in a `@type` comment only (B4) | 5: `el_buffers`, `el_ex_instance`, `el_ex_match`, `el_headers`, `el_ex_proof` |
-| one function's body differs | 8, below |
+| one function's body differs | 8, below; 6 with the pin (`el_ex_into` and `el_ex_assign` identical) |
 
 The 8, with the lines that differ once the name hash is normalised.  Parameter counts and
 linkage are equal in every one.  `LOFT_REWRITE_CENSUS_FN` and `LOFT_DECLINE_CENSUS_FN` in
@@ -234,6 +234,16 @@ What the 57 units and the 2 refusals hold, by blocker:
   as parsed that is not the final one, and about 25 were answered two ways by two callers
   (`compound`: owned 4 times, a join of unknown base 9 times).  One value in a header
   cannot give a file built alone both answers.  `el_ex_into` is this.
+  The cure, behind `LOFT_PIN_RETURN_CLASS=1` (owner: build it and measure):
+  `use_analysis::pin_return_classes` takes every function's class off its body as the
+  parser left it when the scope pass starts, and until the pass ends every ask answers that
+  class; a header carries it as the fact `return_class`, which a placed callee answers.
+  After the pass the body answers again.  Measured: the census reads 68 identical with the
+  pin in both builds (`el_ex_into`, `el_ex_assign`), no row worse, every job exit 0; the
+  whole suite in both modes fails the same cells with the pin on and off, and the pin does
+  change answers in suite-sized programs (1 of 15 `R-Reuse`/`R-Rebind` cells by
+  `LOFT_TRACE_RETOWN`).  Not pinned: a moved variant the pass makes, and what the parser
+  asks before the pass.
 - **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
   `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
   `call_args_at` takes 18 parameters against 19.  `call_args_at`'s half is traced
