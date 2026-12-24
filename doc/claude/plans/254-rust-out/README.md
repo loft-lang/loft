@@ -1,0 +1,170 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# 254 — Rust out of the loft repository
+
+## Status
+
+Open, `status:next` on [@PLN254](https://github.com/loft-lang/plans/issues/254).  Nothing is
+built; the branch is `cloud-no-rust`.  This page is a plan and a measurement: no Rust file is
+removed by it.  It is the ruling that the Rust implementation leaves this repository, and the
+work [@PLN91](../91-self-host/README.md) does not list for that.
+
+## Goal
+
+This repository holds no Rust and `loft` is built from its own sources through the committed C
+seed with a C compiler alone; every Rust file lives, with its history, in a project of its own.
+
+## Goals, each with its check
+
+A goal is met when its check reads as stated, never when it is declared.
+
+| # | Goal | The check |
+|---|---|---|
+| G1 | **No Rust in this repository.** | `git ls-files '*.rs' 'Cargo.toml' 'Cargo.lock' 'rust-toolchain.toml'` prints nothing; no workflow, Makefile line or script names `cargo` or `rustc`.  A guard pins both counts at 0. |
+| G2 | **loft builds itself.** | The seed-built toolchain compiles its own sources and the C it writes equals the C it was built from, per unit ([toolchain-seed.md](../91-self-host/toolchain-seed.md) P5). |
+| G3 | **One executable.** | `loft` is the binary built from `selfhost/front/loft.loft`; the seed holds no Python and no shell wrapper between the command line and the stages. |
+| G4 | **The oracle stays in the tree.** | The interpreter written in loft is what the C backend's answers are compared with, on every program of the corpus and the suite. |
+| G5 | **Every check that guards the tree still runs.** | The ledger of P3 has a row for each of the 483 `tests/*.rs` files and none reads `undecided`. |
+| G6 | **The Rust project stands on its own.** | In the new repository, at the cut: `cargo build --release` and its test suite are green, and a tree comparison shows every Rust file of this repository there and none left here. |
+| G7 | **The performance reference is C.** | Each `bench/*/bench.c` prints the hash its `bench.rs` printed; `bench/stats.py` has a `cref` lane and no `rust` lane. |
+| G8 | **No port comment names a Rust file.** | [@PLN246](../246-port-rule-citations/README.md)'s `selfhost/citations/rs_names.pin` reads 0 and its `owed.pin` reads 0 or each remaining line names its issue. |
+
+## Effort + design
+
+- **Effort:** VH.  P1 and P3 carry it; the cut itself (P7) is S.
+- **Design:** ~ — the goals, the order and the checks are fixed; P3's ledger and P4's parts are
+  cut once they are counted.
+
+## Measured
+
+On `cloud-no-rust` @ `ab954c5` (the head of loft-lang/loft#2980), 2026-12-24.
+
+| What | Count |
+|---|---|
+| Rust in `src/` | 700,916 lines — the parser 177 k, the scope pass 60 k, the C writer 46 k, the stores 40 k, the decisions 37 k |
+| Rust in `tests/` | 225,073 lines in 483 files; about 4,970 `#[test]` there and 1,476 in `src/` |
+| Other Rust | `loft-ffi`, `loft-ffi-build`, `loft-ffi-macros`, `plugin-api`, `fuzz`, `wasm-sync` (3,293 lines); 23 `bench/*/bench.rs` (5,436 lines, `std` only) |
+| loft | `selfhost/` 291,777 lines, `lib/` 124,939, `tools/` 18,488 |
+| The C runtime | `src/c/` 95,535 lines of `.h` and `.c`: C already, it stays |
+| loft-in-loft holdouts | 0 (`MAX_LIL_FAILS`); the attic list 53 |
+| The toolchain seed | P0–P7 all open |
+| The gate's `cli` tool | a shell script over `selfhost/bench/lil_loft.py` and four stage binaries |
+| The driver in loft | twelve `lil_*.loft` modules, 8,180 lines, against `src/main.rs` (12.8 k), the REPL (5.8 k) and the registry (about 10 k) |
+| `#rust` bodies | 388 in `default/*.loft`, 4 in `lib/` |
+| cargo in the build | 24 of 36 workflows; 130 Makefile lines; 141 scripts name `cargo` or `target/release` |
+| @PLN246 | 507 port comment lines name a `.rs` file; 241 register lines read "the port owes it"; 10 citations left to judge |
+
+Two timings, 4 cores, cold: the stage tools build from the Rust `loft` in 41 minutes; the
+loft-written front end, built at the checked tier, was 16 minutes and 2.1 GB into its own C
+generator's source when the run was stopped — not a refusal and not a pass.
+
+## What @PLN91 covers, and what it does not
+
+@PLN91 is enough for the compiler: the front end, the bytecode writer, the runner and the C
+generator, each under a byte-equal gate, with the seed and the fixpoint designed in
+[toolchain-seed.md](../91-self-host/toolchain-seed.md).  It was written for another end:
+[main-switch.md](../91-self-host/main-switch.md) defines the switch as the loft-built binary
+shipping while the Rust stays live beside it, and its stage 6 takes the Rust out "when the
+ledger says so, not at a date".  For the goal above it lacks:
+
+1. **The ruling.**  R1 below replaces the ledger as what decides stage 6.
+2. **The Rust tests.**  Strand 11 names `tests/selfhost.rs` and `compare.py`; the other 482
+   files have no plan, and `tests/doc_hygiene.rs` holds the ratchets every plan rests on.
+3. **The host tools with no counterpart in loft:** the language server and the debug adapter
+   (`src/bin/loft-lsp.rs`, `loft-dap.rs`), `gendoc`, `loft-keygen`, `loft-components`, and the
+   playground and gallery, which are the Rust interpreter built by `wasm-pack`.
+4. **The performance reference**, which is `rustc -O` by definition (@C136).
+5. **The build around the compiler:** the workflows, the Makefile, the scripts.
+6. **The cut:** where the Rust goes and how its history goes with it.
+7. **Its own position tables,** which predate parity: [README.md § Status](../91-self-host/README.md#status)
+   and [rust-free-build.md § Where it stands](../91-self-host/rust-free-build.md#where-it-stands)
+   read 718 of 1,825 programs, the IR passes not ported and the C generator not started.
+
+## Sub-arcs
+
+| Item | What it builds | Verify — what goes red if it is done wrong | Status |
+|---|---|---|---|
+| **P0 — the positions** | @PLN91's tables regenerated from the surveys' baselines; the counts of § Measured written by a script (`scripts/rust_left.py`: Rust lines by directory, cargo sites, test files by ledger class) with a shrink-only pin. | A planted `.rs` file or `cargo` line raises a count and the guard fails. | Open |
+| **P1 — loft builds itself** | [toolchain-seed.md](../91-self-host/toolchain-seed.md) P0–P6, unchanged.  Its P0 probe decides the size of the rest: what the front end and the generator refuse on their own five sources, and how long they take. | The fixpoint: C(S2) = C(S1) per unit.  A build over the 2-minute bar of PERFORMANCE.md is a red of this phase, not a later one — after the cut it is the edit loop. | Open |
+| **P2 — one executable** | [cli-driver.md](../91-self-host/cli-driver.md) steps 1–14, each subcommand diffed against the Rust tool on the same input; the seed's `loft` is `selfhost/front/loft.loft`. | Per subcommand, the output and the exit code equal the Rust tool's over its test inputs; `lil_loft.py` and `lil_front_driver.py` are deleted and the loft-in-loft gate still reads 0. | Open |
+| **P3 — the Rust tests** | A ledger, one row per `tests/*.rs` file and per `src/` test module, classed: **program** (runs loft source and compares an answer — becomes a `.loft` test or a suite cell), **tree** (reads the repository: hygiene, pins, censuses — becomes a script or loft check), **internal** (tests a Rust type or function — leaves with it, its formal rule named or `none`).  Then the two convertible classes converted, largest first. | Each converted test is first run red on a planted defect, as `port_citations.py selftest` does.  The count of `undecided` rows is pinned and only falls. | Open |
+| **P4 — the host tools** | The language server and debug adapter as loft programs over `lil_intel` and the `--rpc` engine; `gendoc` in loft; the playground from the loft interpreter's C through clang's wasm target, as `--html` pages are built; `loft-keygen` and the registry's signature check; Android through the NDK's clang (@PLN203 C6).  `loft-ffi`, `plugin-api` and the cdylib loader are not ported: they leave. | Each tool diffed against the Rust tool's output on recorded sessions; the playground runs `tests/docs/*.loft` with the answers the page shows today. | Open |
+| **P5 — the reference in C** | `bench.c` beside each `bench.rs`: the same op, the same row format, the same hash.  A small open-addressing table and `pthread` stand where `HashMap` and `std::thread` do.  `run_bench.sh`, `stats.py` and the portal read the `cref` lane; @C136's bar is restated against it and the baselines re-blessed in one commit. | `stats.py` fails a row whose hash differs from the Rust twin's while both exist; the median `cref`/`rust` ratio is recorded so the restated bar is the same bar. | Open |
+| **P6 — the build without cargo** | The PR gate, the nightlies and the release build from the seed; `make` targets and scripts call the loft binary; the 388 `#rust` bodies and their parser line go. | One full release cycle in which no job installed a Rust toolchain. | Open |
+| **P7 — the cut** | The Rust project created from this repository's history filtered to the Rust paths (`src/**/*.rs`, `tests/**/*.rs`, the crates, `fuzz`, Cargo files) plus what its build reads (`default/`, the suite pin, the C runtime as a pinned copy); tagged; then one commit here deletes those paths.  `src/c/` moves to a path that no longer says `src`. | G1 and G6 together: the deleting commit's file list equals the new repository's Rust file list, and both builds are green at their tags. | Open |
+
+## Phase ordering
+
+1. **P0 first**, one session: nothing below can be sized on tables that predate parity.
+2. **P1 is the gate for everything**: until the fixpoint is green the Rust is the only way to
+   build loft, and no Rust file is removed.  P5 and P3's ledger do not wait for it.
+3. **P2 and P4 after P1**, a tool at a time; **P3's conversion** alongside.
+4. **@PLN246 P4** (the `.rs` names in port comments) before P7: after the cut they point
+   into another repository.
+5. **P6, then P7.**  The cut is taken when G1–G8's checks read as stated, at a release tag.
+
+## Rulings
+
+- **R1 — the Rust leaves this repository (owner, 2026-12-24).**  It replaces the ledger of
+  [README.md § The double implementation](../91-self-host/README.md#the-double-implementation--why-the-rust-side-stays-live)
+  as what decides @PLN91's stage 6: the cut is taken when the goals' checks are green.
+- **R2 — the oracle is the interpreter in loft (owner, 2026-12-24).**  The differential check
+  of the C backend goes on unchanged with it.  What two implementations of the front end
+  caught is caught by the suite's hand-computed cells, cell first, as CLAUDE.md already asks.
+- **R3 — the performance twins are C (owner, 2026-12-24).**
+
+## Open design questions
+
+1. **Is the Rust project archived or maintained?**  Recommended: archived, read-only, cut at
+   the last tag where both sides agree, with the Rust-built release binaries of that tag.
+   Maintained costs every language change twice, and with the holdout list at 0 the mirror
+   yields few findings.  Deleted outright loses the means to ask what an old program
+   answered, the comment prose @PLN246 P5 sampled (313 paragraphs of the tree), and the way
+   back if the seed chain breaks; an archive costs nothing to keep.
+2. **Its name and home** (`loft-lang/loft-rust` is the working name).
+3. **What the Rust project needs of this one to build:** a pinned copy of `default/` and the
+   C runtime at the cut, or a submodule.  A copy keeps the archive buildable for good.
+4. **The library repositories:** 38 packages carry a `bench/bench.rs`, and the library CI
+   builds loft with cargo and runs a rustc leg ([@PLN91 strand 10](../91-self-host/README.md#sub-arcs)).
+   In this plan as P5 and P6's second half, or a plan of their own?
+5. **The Python tooling** (316 files, 73 k lines) is not Rust and stays; @PLN179 ports it.
+   Confirm it is outside this plan.
+
+## Cross-arc dependencies
+
+- **@PLN91** — P1 and P2 are its toolchain seed and CLI driver; this plan adds the rest and R1.
+- **@PLN246** — G8; its P3 re-judges the "owed" lines that cite holdouts now gone.
+- **@PLN179** (scripts in loft) — where P3's `tree` class lands when a check moves to loft.
+- **@PLN203** (C6) — Android without rustc, in P4.
+- **@PLN243** (the C runtime in loft) — untouched by this plan: the C runtime stays C here.
+
+## Composition matrix — Stage A
+
+Not applicable: no value, type or operation is added.  The language is the same before and
+after; every phase is judged by an exact comparison with what the Rust tool gives today.
+
+## Documentation
+
+- [README.md](../91-self-host/README.md), [main-switch.md](../91-self-host/main-switch.md)
+  and [rust-free-build.md](../91-self-host/rust-free-build.md): the positions (P0), and R1
+  where they say the Rust stays live.
+- CLAUDE.md: the build and test commands, § Dogfood loop (a change lands in loft only), the
+  matrix-first protocol's "fix it in the reference".
+- `CONTRIBUTING.md`, `README.md`, `doc/claude/TESTING.md`, `NATIVE.md`, `C_BACKEND.md`,
+  `RELEASE.md`: building from the seed; no cargo.
+- `bench/README.md` and DESIGN_DECISIONS.md @C136: the reference lane (P5).
+- `CHANGELOG.md`: May need a change — `--native` extensions built as a Rust cdylib are gone.
+- The skills that name cargo (`loft-test`, `loft-codegen`).
+
+## See also
+
+- [@PLN254](https://github.com/loft-lang/plans/issues/254) — the tracker issue.
+- [@PLN91](../91-self-host/README.md) — the self-hosting epic;
+  [toolchain-seed.md](../91-self-host/toolchain-seed.md),
+  [cli-driver.md](../91-self-host/cli-driver.md),
+  [rust-dependencies.md](../91-self-host/rust-dependencies.md).
+- [@PLN246](../246-port-rule-citations/README.md) — the port's own citations.
+- `bench/README.md` — the lanes and the hash rule P5 keeps.
