@@ -865,7 +865,7 @@ impl Parser {
                 ls.insert(0, v_set(r, init));
             }
         }
-        crate::parser::work_buffer::order_head_work_inits(&self.vars, ls);
+        crate::parser::work_buffer::order_head_work_inits(&self.vars, ls, self.data.def(self.context).name());
     }
 
     /// Finish a function body: everything a parsed `{ … }` needs before it can be

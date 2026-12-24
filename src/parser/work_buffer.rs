@@ -651,7 +651,7 @@ impl Parser {
                         bl.operators.insert(0, v_set(vr, Value::Null));
                     }
                 }
-                order_head_work_inits(&self.vars, &mut bl.operators);
+                order_head_work_inits(&self.vars, &mut bl.operators, self.data.def(c).name());
             }
             self.data.definitions[c as usize].code = code;
             std::mem::swap(
@@ -670,11 +670,23 @@ impl Parser {
 /// can follow which callees it had declared (@PLN253 B7).  A buffer's place in the release
 /// sweep is its init's (`register_binding`, `@FR-H-Drop`), and outside a cycle the two orders
 /// agree.
-pub(crate) fn order_head_work_inits(vars: &Function, ops: &mut [Value]) {
+pub(crate) fn order_head_work_inits(vars: &Function, ops: &mut [Value], fn_name: &str) {
     if !crate::keys::renumber_vars_enabled() {
         return;
     }
     let refs: HashSet<u16> = vars.work_ref_vars().into_iter().collect();
+    if let Ok(f) = std::env::var("LOFT_TRACE_CLAIMS")
+        && fn_name.contains(&f)
+    {
+        let (mut seen, mut first) = (Vec::new(), Vec::new());
+        for op in ops.iter() {
+            op.frame_vars_by_use(&mut seen, &mut first, &[]);
+        }
+        let mut claimed: Vec<(usize, u16)> = refs.iter().filter_map(|&r| vars.work_claim(r).map(|c| (c, r))).collect();
+        claimed.sort();
+        let at: Vec<String> = claimed.iter().map(|&(_, r)| first.iter().position(|&u| u == r).map_or("-".into(), |i| i.to_string())).collect();
+        eprintln!("[claims] {fn_name} {}", at.join(" "));
+    }
     let run = ops
         .iter()
         .take_while(|op| matches!(op, Value::Set(r, _) if refs.contains(r)))
