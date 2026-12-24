@@ -210,9 +210,9 @@ fn fresh(hdr: &Path, lib: &Lib) -> bool {
         && keys.components == Some(loft::headers::components_of_file(&lib.path))
 }
 
-/// Does the store hold the code of `lib`: its unit, which is empty only where the file declares
-/// no function (`@bodied`)?  An empty unit of any other file is one an earlier loft stored over
-/// the good one ([`store_absent_unit`]), and every link against it fails.
+/// Does the store hold what the build of `lib` wrote: its code, or [`NO_CODE`]?  An empty unit of
+/// a file that declares functions (`@bodied`) is one an earlier loft stored over the good one
+/// ([`store_absent_unit`]), and every link against it fails.
 fn has_unit(units: &Path, lib: &Lib) -> bool {
     let bodied = lib.keys.as_ref().is_some_and(|k| k.bodied);
     fa::metadata(unit_file(units, &lib.path)).is_ok_and(|m| m.len() > 0 || !bodied)
@@ -845,6 +845,8 @@ fn run_job(
         }
     }
     let mut used: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // The members this job compiled itself: it wrote their headers.
+    let mut built: HashSet<String> = HashSet::new();
     for entry in fa::read_dir(&new_hdr).map_err(|e| e.to_string())? {
         let Some(name) = fa::file_name(&entry) else {
             continue;
@@ -853,6 +855,7 @@ fn run_job(
             continue;
         };
         if stems.contains(stem) {
+            built.insert(stem.to_string());
             let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
         } else {
             used.entry(stem.to_string()).or_default().push(name);
@@ -912,9 +915,11 @@ fn run_job(
         stored.insert(path);
     }
     // A parsed file's unit is stored before its header moves, the `.hdr` itself last; a file
-    // the C holds no unit of has only interfaces or types, and its unit is stored empty.
+    // the C holds no unit of has no code of its own, and its unit says so.
     for (path, names) in leaves {
-        let unit = parsed_units.remove(&path).unwrap_or_default();
+        let unit = parsed_units
+            .remove(&path)
+            .unwrap_or_else(|| NO_CODE.to_string());
         store_unit(&prepared.units, &path, &unit)?;
         for name in names {
             let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
@@ -923,7 +928,8 @@ fn run_job(
     let mut rows = Vec::new();
     for m in members {
         if !stored.contains(&m.path) {
-            store_absent_unit(&prepared.hdr, &prepared.units, &m.path, &m.label)?;
+            let own = built.contains(&header_stem(&m.label));
+            store_absent_unit(&prepared.hdr, &prepared.units, &m.path, &m.label, own)?;
         }
         rows.push((
             m.path.clone(),
@@ -992,20 +998,33 @@ fn stored_unit(prepared: &Prepared, path: &str, body: &str) -> String {
     )
 }
 
-/// The C a job wrote holds no unit of its own member `path`.  The file declares only interfaces
-/// or types, and its unit is stored empty — or a job beside this one parsed the file from
-/// source first and left its header, which this job then placed instead of building the file.
-/// Its header says which (`@bodied`), and that job stored the unit beside it: storing an empty
-/// one over it lost every function of the file at the link.  A level removes its files' headers
-/// before its first job, so in a level of more files than jobs at once a file queued late meets
-/// this whenever an earlier job uses it.
-fn store_absent_unit(hdr: &Path, units: &Path, path: &str, label: &str) -> Result<(), String> {
+/// The stored unit of a file its build wrote no C for: it declares only interfaces, types,
+/// generics or tests.  A unit that is EMPTY was never written by the build of its file, so a
+/// reader takes it for a missing one ([`has_unit`]) and the two are never confused.
+const NO_CODE: &str = "/* no code */\n";
+
+/// The C a job wrote holds no unit of its own member `path`.  Either this job compiled the file
+/// (`built`) and it has no code of its own — or a job beside this one parsed the file from
+/// source first and left its header, which this job then placed instead of building the file,
+/// and that job stored the unit beside it: storing [`NO_CODE`] over it lost every function of
+/// the file at the link.  A level removes its files' headers before its first job, so in a level
+/// of more files than jobs at once a file queued late meets this whenever an earlier job uses it.
+///
+/// Whether the file declares functions (`@bodied`) does not tell the two apart: a `#test` in a
+/// library is a function no program's C holds.
+fn store_absent_unit(
+    hdr: &Path,
+    units: &Path,
+    path: &str,
+    label: &str,
+    built: bool,
+) -> Result<(), String> {
     let missing =
         || format!("loft: the build of {path} wrote no code for the functions it declares");
     // No header at all: neither this job nor another built the file.
     let keys = read_keys(&with_ext(&header_file(hdr, label), "keys")).ok_or_else(missing)?;
-    if !keys.bodied {
-        return store_unit(units, path, "");
+    if built || !keys.bodied {
+        return store_unit(units, path, NO_CODE);
     }
     // The header was removed before this level's jobs ran and moves after its unit is stored, so
     // a unit found here is of the current source.
@@ -1099,15 +1118,14 @@ pub(crate) fn splice(
             _ => head.push(unit),
         }
     }
-    // A file whose header this build wrote and whose C is no unit (it holds only interfaces
-    // or types) has its unit stored empty, as a library process stores one: the next build
-    // reads the file as built.
+    // A file whose header this build wrote and whose C is no unit has no code of its own, and
+    // its unit says so, as a library process stores one: the next build reads the file as built.
     for s in loft::headers::written_sources(data) {
         if let Some(path) = loft::headers::source_path(data, s).map(fa::plain_canonical_str)
             && path != abs_file
             && !stored.contains(&path)
         {
-            store_unit(&prepared.units, &path, "")?;
+            store_unit(&prepared.units, &path, NO_CODE)?;
         }
     }
     let mut paths: Vec<String> = placed.into_iter().collect();
@@ -1136,21 +1154,21 @@ pub(crate) fn splice(
                 prepared.state.display()
             )
         })?;
-        if !text.is_empty() {
+        if !text.is_empty() && text != NO_CODE {
             head.push(text);
         }
     }
     head.extend(tail);
     check_copies(&head)?;
     record_program_uses(data, prepared);
-    // A library with no function body has no unit in the C: it is stored empty, as a job
-    // stores such a member's, or the next build takes the file for one a failed build left
+    // A library with no function body has no unit in the C: its unit says so, as a job stores
+    // such a member's, or the next build takes the file for one a failed build left
     // with a header and no unit, and runs its front end again.
     for lib in known_libs(&prepared.state, &prepared.hdr) {
         if lib.keys.as_ref().is_some_and(|k| !k.bodied)
             && !fa::exists(unit_file(&prepared.units, &lib.path))
         {
-            store_unit(&prepared.units, &lib.path, "")?;
+            store_unit(&prepared.units, &lib.path, NO_CODE)?;
         }
     }
     Ok(head.concat())
@@ -1211,7 +1229,7 @@ mod tests {
     use super::*;
 
     /// A member another job of the level built first keeps that job's unit, a file of types
-    /// alone is stored empty, and a file whose functions nobody wrote stops the build — where
+    /// alone and one its own job found no code in are stored as [`NO_CODE`], and a file whose functions nobody wrote stops the build — where
     /// each was stored empty, and the link named hundreds of undefined functions.
     #[test]
     fn a_member_without_code_never_empties_the_unit_another_job_stored() {
@@ -1227,7 +1245,7 @@ mod tests {
         keys("built", "@source 1\n@bodied 1\n");
         store_unit(&units, "/p/built.loft", "int f(void);").unwrap();
         assert_eq!(
-            store_absent_unit(&hdr, &units, "/p/built.loft", "built"),
+            store_absent_unit(&hdr, &units, "/p/built.loft", "built", false),
             Ok(())
         );
         assert_eq!(read("/p/built.loft"), "int f(void);");
@@ -1235,14 +1253,22 @@ mod tests {
         keys("types", "@source 1\n");
         store_unit(&units, "/p/types.loft", "stale").unwrap();
         assert_eq!(
-            store_absent_unit(&hdr, &units, "/p/types.loft", "types"),
+            store_absent_unit(&hdr, &units, "/p/types.loft", "types", false),
             Ok(())
         );
-        assert_eq!(read("/p/types.loft"), "");
+        assert_eq!(read("/p/types.loft"), NO_CODE);
+
+        // Generics beside a `#test`: a function no program's C holds.
+        keys("tests", "@source 1\n@bodied 4\n");
+        assert_eq!(
+            store_absent_unit(&hdr, &units, "/p/tests.loft", "tests", true),
+            Ok(())
+        );
+        assert_eq!(read("/p/tests.loft"), NO_CODE);
 
         keys("lost", "@source 1\n@bodied 1\n");
-        assert!(store_absent_unit(&hdr, &units, "/p/lost.loft", "lost").is_err());
-        assert!(store_absent_unit(&hdr, &units, "/p/none.loft", "none").is_err());
+        assert!(store_absent_unit(&hdr, &units, "/p/lost.loft", "lost", false).is_err());
+        assert!(store_absent_unit(&hdr, &units, "/p/none.loft", "none", false).is_err());
         let _ = fa::remove_dir_all(&dir);
     }
 }
