@@ -4,6 +4,7 @@ port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_format.loft
 port	selfhost/src/el_ex_if.loft
 port	selfhost/src/el_ex_iter_attr.loft
+port	selfhost/src/el_ex_key_range.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_null.loft
 port	selfhost/src/el_ex_operator.loft

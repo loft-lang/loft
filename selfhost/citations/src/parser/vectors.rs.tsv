@@ -6,6 +6,7 @@ port	selfhost/src/el_ex_closure.loft
 port	selfhost/src/el_ex_for.loft
 port	selfhost/src/el_ex_generic.loft
 port	selfhost/src/el_ex_into.loft
+port	selfhost/src/el_ex_key_range.loft
 port	selfhost/src/el_ex_link.loft
 port	selfhost/src/el_ex_literal.loft
 port	selfhost/src/el_ex_loop.loft
