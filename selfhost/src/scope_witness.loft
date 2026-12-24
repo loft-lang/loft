@@ -532,7 +532,7 @@ fn projection_roots(b: ir::Bundle, n: ir::Node, projections: vector<integer>, th
   u = scope_fn::unspan(n);
   match u {
     NdVar { n: x } => { out += [x]; },
-    NdCall { def_nr, args } => if len(args) > 0 && (scope_fn::has(projections, def_nr) || (through_blocks && b.defs[def_nr]!.name == "OpRefFromChildRec")) {
+    NdCall { def_nr, args } => if len(args) > 0 && (scope_fn::has(projections, def_nr) || (through_blocks && scope_args::def_name(b, def_nr) == "OpRefFromChildRec")) {
       projection_roots(b, args[0]!, projections, through_blocks, out);
     },
     _ => if through_blocks && (u is NdBlock || u is NdInsert || u is NdIf) {
