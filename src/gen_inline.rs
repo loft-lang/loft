@@ -235,7 +235,7 @@ enum Param {
 fn held_vector(data: &Data, f: u32, args: &[Value]) -> Option<Type> {
     let def = data.def(f);
     let (returned, nullable) = def.returned.peel_optional();
-    let Type::Vector(item, _) = returned else {
+    let Type::Vector(item, _) = returned.base() else {
         return None;
     };
     if def.def_type != DefType::Function || nullable {

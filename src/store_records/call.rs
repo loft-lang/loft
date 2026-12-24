@@ -2858,21 +2858,21 @@ impl Run<'_> {
                 let held = |of: &Value| self.place_types(of).into_iter();
                 match self.data.def(*d).name() {
                     "OpGetVector" => held(&args[0])
-                        .filter_map(|t| match t {
-                            Type::Vector(elem, _) => Some(peel(&elem)),
+                        .filter_map(|t| match t.base() {
+                            Type::Vector(elem, _) => Some(peel(elem)),
                             _ => None,
                         })
                         .collect(),
                     "OpGetField" | "OpGetDbRef" => held(&args[0])
-                        .flat_map(|t| match t {
+                        .flat_map(|t| match t.base() {
                             Type::Reference(r, _) => self
                                 .data
-                                .def(r)
+                                .def(*r)
                                 .attributes()
                                 .iter()
                                 .map(|a| peel(&a.typedef))
                                 .collect(),
-                            t => vec![t],
+                            _ => vec![t],
                         })
                         .collect(),
                     _ => Vec::new(),
