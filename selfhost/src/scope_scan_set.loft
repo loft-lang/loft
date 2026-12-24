@@ -1757,6 +1757,7 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
           TyEnum { is_ref: rver } => rver,
           _ => false
         };
+        // `@FR-F-ParamRef` — a whole write through a `&` hands the literal's store over: its buffer is reset.
         if rv_rec && !scope_fn::link_set_repoints(b, f, v, rhs) {
           av0 = scope_backings::construction_work_ref(scope_fn::unspan(rhs), f);
           if av0 >= 0 && av0 != v {
@@ -2171,6 +2172,7 @@ fn lifted_view_root(b: ir::Bundle, value: ir::Node) -> integer {
 }
 
 // The argument a DECLARED view answers into.
+// `@FR-B-RefType-Return` — a loft function's `-> &T` answer views its argument; any other loft call's does not.
 fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
   match scope_fn::unspan(value) {
     NdCall { def_nr, args } => {

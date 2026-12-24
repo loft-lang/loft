@@ -362,7 +362,7 @@ fn iface_or_stub_method(name: text) -> text {
   key_rest(name)
 }
 
-// port: data.rs operator_form_of_member with data.rs operator_member_with (`@FR-Op-Bound`, `@FR-G-Sat`)
+// `@FR-Op-Bound`, `@FR-G-Sat`.
 // The concrete `operator` method answering bound stub `d` at `[h ↦ bound]`, or -1.
 pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> integer {
   sd = el::def(e, d);
@@ -747,7 +747,6 @@ pub fn bare_over(t: ir::TypeT, h: integer, tuples: boolean = false) -> boolean {
   }
 }
 
-// port: control.rs rewrite_text_returns_into
 // Every `return x` inside `n` written into the buffer first.
 pub fn into_buffer(n: ir::Node, tv: integer) -> ir::Node {
   match n {
@@ -1017,7 +1016,7 @@ fn collect_view_sets(n: ir::Node, out: vector<VarSet>) {
   }
 }
 
-// port: control.rs ViewWalk::template_call_views (loft#1872) — co-inductive check over a call to
+// `template_call_views` (loft#1872) — co-inductive check over a call to
 // a generic template in a mutual recursion (`pick` -> `pick_again` -> `pick`).
 fn template_call_views(e: el::El, w: ViewCtx, d: integer, args: vector<ir::Node>, seen: vector<integer>) -> boolean {
   callee = el::def(e, d);
@@ -1167,7 +1166,7 @@ pub fn rebind_witness_op(e: el::El, o: ir::Node, p: integer, orig: integer) -> b
   }
 }
 
-// port: generics.rs promote_assigned_text_params (`@FR-F-ParamScalar` / `@FR-G-Mono`):
+// `@FR-F-ParamScalar` / `@FR-G-Mono`.
 // a `text` parameter an instance body assigns gets an owned `__tp_<name>` shadow seeded at entry.
 fn creates_stack_of(e: el::El, n: ir::Node, p: integer) -> boolean {
   match n {
@@ -1232,7 +1231,7 @@ pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
   if t >= 0 && el::def(e, t).def_type == el::DT_GENERIC { t } else { -1 }
 }
 
-// port: expressions.rs fn is_value_param — `@FR-F-ParamValue` (@C198): is a by-value parameter
+// `@FR-F-ParamValue` (@C198): is a by-value parameter
 // of this type the callee's own value record, a plain value struct, present or `V?` (`@FR-N-Shape`).
 // `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
 // (A hook's `self` is no such parameter, `@FR-Op-Hook`: the shadow sites ask
@@ -1244,7 +1243,7 @@ pub fn is_value_param(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
-// port: expressions.rs fn value_param_seed — the entry seed of a value-struct parameter's shadow
+// The entry seed of a value-struct parameter's shadow
 // `sh`: its own record, a copy of parameter `pp`'s (`sh = null; OpDatabase; OpCopyRecord`), which
 // `ir_param_value_copy` drops where no call of the function can write a store.  A `V?`
 // parameter's copy is made only where the argument is present (`@FR-B-Copy` over `@FR-L-Null`).
@@ -1269,7 +1268,7 @@ pub fn value_param_seed(e: el::El, vars: el_vars::Vars, sh: integer, pp: integer
   [el_ir::v_set(sh, ir::NdNull)] + fill
 }
 
-// port: generics.rs fn promote_value_params — `@FR-F-ParamValue` (@C198): a parameter the instance
+// `@FR-F-ParamValue` (@C198): a parameter the instance
 // binds to a value struct (`p: T` at `T = V`) gets the shadow a plain function's parse gives it,
 // seeded with a copy at entry, every use renamed; a closure that captured the parameter captures
 // the shadow.  A parameter the template already shadowed keeps its one.
@@ -1384,7 +1383,7 @@ fn copy_returned_params_in(vars: el_vars::Vars, n: ir::Node, ret: ir::TypeT, tai
   }
 }
 
-// port: control.rs copy_param_returns_of_fresh_instance (loft#2179, loft#2206)
+// loft#2179, loft#2206.
 pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
   ret = el::def(e, d).returned[0] ?? ir::TyVoid;
   rb = el_types::base(ret);

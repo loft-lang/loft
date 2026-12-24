@@ -41,6 +41,7 @@ python3 bench/stats.py --tsv out.tsv         # keep the run, to diff against the
 python3 bench/stats.py --show-samples        # every sample under its row
 python3 bench/stats.py --routine check_request,cbor/decode   # one routine, or a set
 python3 bench/stats.py --lanes rust,c,cship    # the C99 backend against the Rust twin (the default)
+python3 bench/stats.py --lanes rust,cref,c,cship   # and against the C reference twin (`bench.c`, @PLN254)
 ```
 
 **The C lanes** measure the C99 backend (@PLN200, [C_BACKEND.md](../doc/claude/C_BACKEND.md))

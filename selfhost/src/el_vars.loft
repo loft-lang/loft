@@ -670,6 +670,7 @@ pub struct Vars {
   pub head_cells: vector<integer> = [],
   pub head_payloads: vector<integer> = [],
   pub head_enums: vector<boolean> = [],
+  // `@C183` — per head-node local, declared dense (`τ`): its cell field is `τ?`, its reads stay `τ`.
   pub head_denses: vector<boolean> = [],
   pub unnarrow_head: integer = -1,
   pub break_check_flags: vector<integer> = [],
@@ -1288,7 +1289,7 @@ pub fn add_place_read(v: Vars, nr: integer) {
 }
 
 // `Function::save_and_clear_write_state` and `clear_write_state`: a body that may not run neither
-// sees the writes before it as unread nor shows one dead.
+// sees the writes before it as unread nor shows one dead (loft#2676).
 pub fn set_writes_aside(v: Vars) -> WriteState {
   st = WriteState { writes: v.writes, count: len(v.vars) };
   v.writes = [];

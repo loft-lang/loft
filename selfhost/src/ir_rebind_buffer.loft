@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I60 — Scope & dependency/lifetime tracker (deps): a guard whose answer the compiler knows
 //
-// @PLN91 / @PLN239 P3 S5 — `src/opt/rebind_buffer.rs` transcribed (`@FR-O-Buffer`): a call
+// @PLN91 / @PLN239 P3 S5 — the rebind buffer pass (`@FR-O-Buffer`): a call
 // rebind `v = f(…, __ref_N)` hands `v` itself as the return buffer where `re_bind` lets the
 // buffer witness `v`'s displaced free (a `pre` free whose witness is the call's hidden return
 // buffer), the buffer is named nowhere but this call and its null-init, and `re_bind` answers

@@ -1,0 +1,11 @@
+use libq;
+// expected: 21 7000 9100
+// libq says `#package`: its non-`pub` mk (returning the flat record V2) is callable from this file.
+// mk(7) = (21, 7000); local_use(7) = 21 * 100 + 7000 = 9100.
+// If libq's own unit rewrites mk to answer a tuple (no API-preserving copy, since mk is not `pub`)
+// while this file calls it by its written signature (record in a buffer), the two units disagree.
+fn main() {
+  k = 0; for j in 0..1 { k += j + 7; }
+  c = libq::mk(k);
+  print("{c.x} {c.y} {libq::local_use(k)}");
+}

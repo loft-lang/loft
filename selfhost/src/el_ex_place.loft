@@ -1569,6 +1569,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       return dsns!;
     }
   }
+  // `@FR-D-Json`: `= null` into a dense `JsonValue` slot stores `JNull` rather than a null pointer word.
   if op == "=" && sed >= 0 && !(pt is TyOptional) && (x.tp is TyNull) && el::def(e, sed).name == "JsonValue" && senum_place_ok {
     if !e.first_pass {
       jnm = el_convert::source_type_name(e, el_types::base(pt));
@@ -1905,7 +1906,7 @@ fn rhs_effect_free(e: el::El, n: integer) -> boolean {
   true
 }
 
-// `Parser::parse_assign_op`'s record arm (collections.rs, loft#1819): the composed value
+// `Parser::parse_assign_op`'s record arm (loft#1819): the composed value
 // copied into the place, through a `__place_N` where the place's addressing has an effect.
 fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Node, pb: ir::TypeT, x: Ex, literal_rhs: boolean) -> Ex {
   setup: vector<ir::Node> = [];
@@ -3236,6 +3237,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     el_vars::drop_use(vars, v);
     return el_ex_literal::vector_append(e, vars, v, rhs);
   }
+  // loft#1196 — a comprehension appended to the vector it reads is not built in place.
   if (vt is TyVector || linked_vec) && bin == "+" && e.p.nodes[rhs] is SComprehension && !el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v)) && !(vars.vec_links.contains(v) && starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
     el_vars::drop_use(vars, v);
     cinner = match vt { TyVector { inner: ci } => ci, TyRefVar { inner: lvi } => match el_types::base(lvi) { TyVector { inner: ci } => ci, _ => ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
@@ -3576,6 +3578,7 @@ pub fn report_const_write(e: el::El, vars: el_vars::Vars, at: integer, nr: integ
       }
     }
   }
+  // `@FR-Const-Foreign`: a write to foreign data, or a view of it, is refused with a copy-first cure.
   if vars.foreign_bound.contains(nr) {
     el::diag_error(e, at, "Cannot modify '{nm}': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = {nm}`, a bind copies) and write the copy");
     return;
@@ -3602,6 +3605,7 @@ pub fn report_const_write(e: el::El, vars: el_vars::Vars, at: integer, nr: integ
   }
 }
 
+// `@FR-Const-Compose`: binding-const refuses the rebind, value-const the contents write; both hold at once.
 pub fn guard_const_write(e: el::El, vars: el_vars::Vars, at: integer, target: integer, op: text, rhs: integer?) {
   if e.first_pass {
     return;
@@ -3797,6 +3801,7 @@ pub fn validate_place_write(e: el::El, vars: el_vars::Vars, at: integer, target:
               }
             }
           }
+          // @PLN40: a `const` field is write-once at construction; only a text or collection append is let by.
           if at_def.const_field {
             mut_in_place = op != "=" && (el_types::is_collection(el_types::base(ft)) || (el_types::base(ft) is TyText));
             if !mut_in_place {
@@ -4250,6 +4255,8 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       return ex(hw ?? ir::NdNull, ir::TyVoid);
     }
   }
+  // loft#2497: an annotation naming a record declared below types the local on the first pass too,
+  // `vector<stub>` included, so both passes see a vector local.
   if !el_vars::change_var_type(e, vars, v, declared!) {
     el::refuse(e, "a declaration that changes a local's type");
   }

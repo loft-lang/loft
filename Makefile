@@ -2638,6 +2638,12 @@ script-census:  ## @PLN179 the work list: every Python/bash script by what a lof
 	@target/release/loft --interpret scripts/script_census > doc/claude/plans/179-scripts-in-loft/WORKLIST.md
 	@target/release/loft --interpret scripts/script_census --count | sed 's/^/scripts\/ Python+bash lines (the ratchet): /'
 
+.PHONY: rust-left
+rust-left:  ## @PLN254 the positions: the Rust this tree holds and what calls a Rust toolchain; fails when a held count rose
+	@cargo build --release --bin loft -q
+	@target/release/loft --interpret scripts/rust_left > doc/claude/plans/254-rust-out/POSITIONS.md
+	@target/release/loft --interpret scripts/rust_left check
+
 .PHONY: script-reasons
 script-reasons:  ## @PLN179 the reasons register, rendered from findings/*.md (ARGS=--count prints the open number instead)
 	@cargo build --release --bin loft -q

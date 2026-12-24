@@ -2784,7 +2784,7 @@ pub fn spell_vector_clears(e: el::El, n: ir::Node) -> ir::Node {
 
 // ── a collection handed beside the place its callee replaces ──
 //
-// `@FR-I-Replace` — port of `src/parser/walk_replace_args.rs`: a call that hands a callee a
+// `@FR-I-Replace`: a call that hands a callee a
 // collection it walks beside a place it gives a new value while the walk runs, where the
 // caller's two arguments may be one place (`f(h.r.items, h)` with `f` walking its first
 // parameter and writing `h.r = …`).  Inside the callee nothing ties the two parameters, so its

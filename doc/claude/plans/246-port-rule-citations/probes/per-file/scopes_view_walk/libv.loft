@@ -1,0 +1,4 @@
+pub struct B { pub n: integer, pub w: integer }
+pub struct H { pub b: B, pub t: integer }
+pub fn renew(h: &H, k: integer) { for i in 0..k { h = H { b: B { n: 400 + i, w: 7 }, t: 2 }; } }
+pub fn touch(h: &H, k: integer) { for i in 0..k { h.t = 60 + i; } }

@@ -11,7 +11,7 @@
 // @I58 — Parser (two-pass recursive descent to IR): a file's declarations and the `use`s that
 // import into it, read twice over one syntax tree.
 //
-// The declarations of a file (src/parser/definitions.rs and the item loop of src/parser/mod.rs
+// The declarations of a file (the definitions and the item loop of
 // `parse_file`), elaborated from the syntax tree.  Each function is named after the Rust one it
 // ports, and keeps its order of effects: a definition is added where the Rust parser adds it,
 // at the position the Rust lexer stands on then (`el::pos_at` of the token it is peeking).
@@ -571,6 +571,7 @@ fn rewrite_stub(e: el::El, st: integer, target: ir::TypeT) {
         e.b.data.definitions[d].variables.variables[v].type_def = [r!];
       }
     }
+    // loft#2497: a return that holds an adopted stub inside it (`vector<Memo>`) is rewritten to the type.
     if e.b.data.definitions[d]!.def_type == el::DT_FUNCTION || e.b.data.definitions[d]!.def_type == el::DT_TYPE {
       ret0 = e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid;
       rb0 = el_types::base(ret0);
@@ -752,7 +753,7 @@ fn rewrite_unknown(t: ir::TypeT, stub: integer, target: ir::TypeT) -> ir::TypeT?
   }
 }
 
-// ── the use region (src/parser/mod.rs `parse_file`, src/parser/imports.rs) ──
+// ── the use region ──
 
 // A `#package` directive among a file's items.
 fn has_package_directive(p: syntax::Syntax, items: vector<integer>) -> boolean {
@@ -837,7 +838,7 @@ fn claim_declared_type_names(e: el::El, items: vector<integer>) {
   }
 }
 
-// One parameter as `parse_arguments` collects it (src/data.rs `Argument`).
+// One parameter as `parse_arguments` collects it (`Argument`).
 pub struct Argument {
   pub name: text,
   pub typedef: ir::TypeT,
@@ -899,6 +900,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // The variables are made anew on each pass, so the type pass 1 gave a local it could not type
   // yet (an append's destination bound to a call declared below) never reaches pass 2, where
   // the bind says what kind of collection it is (`@C168`).
+  // `@C168` — a fresh table per pass: a type pass 1's append gave an untyped local never binds pass 2.
   vars = el_vars::new_vars(name, e.file);
   arguments: vector<Argument> = pre_args;
   // A short lambda's parameters: each typed as the hint's argument at its place, `const` where
@@ -1647,7 +1649,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       // passes as any lambda's is; a keyed collection or a function is not carried.)
       ib = el_types::base(it);
       // (A short lambda answering a record parameter merges that parameter's attribute index into
-      // `returned` on pass 1, as `ref_return` does after `adopted_ret_defs` in `control.rs`.)
+      // `returned` on pass 1, as `ref_return` does after `adopted_ret_defs`.)
       if (ib is TyReference) && !starts_with(el::def(e, match ib { TyReference { n: rdn } => rdn, _ => 0 }).name, "__tuple<") {
         ds: vector<integer> = [];
         for tv in el_types::deps(vars.tail_tp[0] ?? ir::TyVoid) {
@@ -2020,6 +2022,8 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
 // function's pass-1 body end, once its boxed scalars are final: a scalar a closure writes, which
 // two or more of the closures it made capture, is refused — at the SECOND capturing closure,
 // the one that makes it shared (loft#2089).
+// `@C74` — a written scalar has one capturing closure on a run; a second that can coexist is refused.
+// loft#2089 — the error stands at the second capturing closure, not where the function ends.
 fn reject_shared_mutable_scalar_captures(e: el::El, vars: el_vars::Vars, parent: integer) {
   for sb in el::def(e, parent).scalars_to_box {
     capturing: vector<integer> = [];
@@ -2579,7 +2583,7 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
     return "";
   }
   td = el::def(e, tn);
-  // port: data.rs key_type_name — a variant keys on its own name, as any type does.  An
+  // A variant keys on its own name, as any type does.  An
   // instance keys on its template, `t_4Grid_at`, as a `vector<τ>` receiver keys on `vector`
   // (loft#1539), and its member slot is the template's (`method_family`).
   if td.instance_of >= 0 {
@@ -2794,7 +2798,7 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
 }
 
 
-// @C140 `AliasFact::encode` of a declared type (src/data.rs): `""` plain, `a<n>` a user `type`
+// @C140 `AliasFact::encode` of a declared type: `""` plain, `a<n>` a user `type`
 // alias, `v<f>` a vector whose elements carry a fact, `t(<f>,…)` a tuple whose members do (`_`
 // a plain member).  The type is read off its syntax as `parse_type`, `sub_type` and
 // `parse_type_full` record it: the alias arm names a `type` definition outside the standard

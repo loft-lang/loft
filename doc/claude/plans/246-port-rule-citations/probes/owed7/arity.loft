@@ -1,0 +1,6 @@
+struct Thing { v: integer }
+fn go(self: Thing, n: integer) -> integer { self.v + n }
+fn main() {
+  t = Thing { v: 1 };
+  print("{t.go(1, 2)}");
+}

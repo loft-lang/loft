@@ -151,7 +151,7 @@ pub fn delivered_work_ref(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> inte
   -1
 }
 
-// Loft#2697: the `__lift_N` argument a call whose hidden
+// loft#2697: the `__lift_N` argument a call whose hidden
 // buffer is `v` hands back whole on every return, or -1; `v` then names the lift's store as the
 // lift does (`@FR-O-Move`).
 pub fn delivered_lift(b: ir::Bundle, rhs: ir::Node, f: ir::Function, v: integer) -> integer {

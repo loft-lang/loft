@@ -101,7 +101,6 @@ fn assoc_field_type(e: el::El, vars: el_vars::Vars, st: integer) -> ir::TypeT? {
   null
 }
 
-// port: control.rs parse_type_name
 // `type_name(…)` names a type the way its reader writes it (`Data::display_type_name`): a name
 // that is a declared type (not a variant) and any other type spelling is the type; a plain name
 // that is none is a value, which is not evaluated — its type is named.  A type variable (named
@@ -558,7 +557,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   }
   x = el_ex_assign::expression(e, vars, ie!);
   if e.first_pass && el_types::is_unknown(x.tp) {
-    // port: match_captures.rs forward_is_captures (loft#2326)
+    // loft#2326.
     if captures && capture_ok {
       for bf0 in first_caps {
         ci0 = bf0.find(":");

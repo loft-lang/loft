@@ -1,0 +1,7 @@
+use two;
+struct Frame { v: integer }
+fn main() {
+  c = true;
+  x = if c { Frame { v: 1 } } else { two::mk() };
+  println("{x.v}");
+}

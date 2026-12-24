@@ -4,4 +4,3 @@ port	selfhost/src/el_walk_replace.loft
 port	selfhost/src/ir_capture_ownership.loft
 registered	@FR-N-Dense	The element of a `vector<S>` is decided where the vector type is read, which the port does in its type resolver, not in the schema.	selfhost/src/el_types.loft
 registered	@FR-N-Shape	A generic instance's element origin read from its template is decided where the vector type is read, which the port does in its type resolver.	selfhost/src/el_types.loft
-registered	loft#2547	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/2547-a-generic-enum-named-above-its-declaration-is-laid-out.loft shows it

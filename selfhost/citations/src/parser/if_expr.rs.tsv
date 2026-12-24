@@ -7,7 +7,3 @@ port	selfhost/src/el_ex_member.loft
 port	selfhost/src/el_ex_null.loft
 port	selfhost/src/el_ex_pattern.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
-registered	@FR-I-Widen	the port owes it: the loft-in-loft holdout loft-suite/rules/types/I-Widen/an-arm-join-widens-whichever-arm-comes-first.loft shows it
-registered	loft#2545	the port owes it: the loft-in-loft holdout loft-suite/rules/types/I-Join/2545-an-empty-literal-arm-beside-a-late-typed-arm-takes-its-type.loft shows it
-registered	loft#1919	the port owes it: a missing warning (`constant-condition`, with its vector-slice exemption); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1922	the port owes it: a missing warning (`constant-condition`, with its untyped-`[]` exemption); the program's answer is the same — loft-in-loft parity, @PLN91

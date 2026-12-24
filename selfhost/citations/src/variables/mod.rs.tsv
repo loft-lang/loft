@@ -14,13 +14,12 @@ port	selfhost/src/scope_fn.loft
 port	selfhost/src/scope_literal_host.loft
 port	selfhost/src/scope_move_elide.loft
 port	selfhost/src/scope_tuple_members.loft
-registered	@FR-I-For	The port records a loop source's places and raises the written-source notice in the expression pass, not in its variable table.	selfhost/src/el_ex_base.loft
-registered	@FR-I-Cursor	The port steps a cursor a `for` walks in its loop lowering, not in its variable table.	selfhost/src/el_ex_loop.loft
+port	selfhost/src/el_diag.loft
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/header_write.loft
+port	selfhost/src/el_ex_bind.loft
 registered	@FR-I-Remove	The port answers `x#remove` in its loop-attribute module, not in its variable table.	selfhost/src/el_ex_iter_attr.loft
-registered	@FR-I-LoopWord	The port refuses a write to a loop word in its diagnostics pass; it keeps no mark on the local.	selfhost/src/el_diag.loft
 registered	loft#998	The port finds the loop `x#break` names where it lowers the loop attribute, not in its variable table.	selfhost/src/el_ex_null.loft
-registered	@F100	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Empty/2676-a-write-before-a-loop-is-read-when-the-body-runs-zero-times.loft shows it
-registered	loft#2676	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Empty/2676-a-write-before-a-loop-is-read-when-the-body-runs-zero-times.loft shows it
 registered	loft#1078	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	tests/scripts	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	tests/testing.rs	Accessors kept for the Rust integration tests; the port's tests read its own tables.
@@ -31,7 +30,6 @@ registered	@I61	The port allocates stack slots in its scope pass.	selfhost/src/s
 registered	@FR-H-Materialise	The port refuses a keyed collection view where it would be materialised ("view_walk::collect_views_to_materialise: a keyed collection view"), so it never copies one with OpReplaceKeyed.	selfhost/src/scope_phase.loft
 registered	loft#1665	The port refuses a text payload view where it would be materialised ("view_walk::collect_views_to_materialise: a text payload view").	selfhost/src/scope_phase.loft
 registered	loft#1664	The port refuses a materialised group-member vector view ("scan::respelled_group_write: a materialised group-member vector view").	selfhost/src/scope_phase.loft
-registered	@FR-T-Syn	Cited on the `LOFT_LOG=type_timeline` tracer's function, which the port does not have.
 registered	loft#666	Cited on the `LOFT_LOG=type_timeline` tracer's function, which the port does not have.
 registered	@FR-Col-Assign	The port keeps a keyed element's key fields where it lowers the write through the link, not in a mark on the variable.	selfhost/src/el_ex_place.loft
 registered	loft#1073	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
@@ -49,23 +47,15 @@ registered	loft#1717	The port binds a `#fields` walk's variable as a loop's wher
 registered	loft#2017	The port answers who owes a local's free in its expression pass, not in its variable table.	selfhost/src/el_expressions.loft
 registered	@FR-I-Keep	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"); it has no refinement test between a declared and an incoming type.
 registered	@FR-G-Mono	The port substitutes an instance's variable types and drops its dangling deps where it instantiates a template.	selfhost/src/el_ex_generic.loft
-registered	loft#1252	The port refuses a write to a const binding in its diagnostics pass, from the signature's syntax.	selfhost/src/el_diag.loft
 registered	loft#2627	The port asks whether a bind after a block views another base where it binds a closure's locals.	selfhost/src/el_ex_closure.loft
 registered	@FR-R-CopyView	The port runs the read-only copy rewrite, its walk clause included, in its own pass.	selfhost/src/scope_copy_view.loft
 registered	@FR-O-Borrow-Scalar	The port stretches a link's place over the link in its slot allocator, reading the link edges from the code rather than from a mark on the variable.	selfhost/src/scope.loft
-registered	@C168	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-Order/items-used-above-their-declaration-functions-below.loft shows it
-registered	@C183	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-OutOfLine/a-link-that-never-steps-reads-its-locals-own-type.loft shows it
 registered	@PLN101	The port runs the value-struct copy in its own pass, which lifts the never-free mark where it makes a local an owner.	selfhost/src/scope_value_struct.loft
 registered	loft#1472	The port runs the value-struct copy in its own pass, which lifts the never-free mark where it makes a local an owner.	selfhost/src/scope_value_struct.loft
 registered	@FR-R-ElemFirst	The port asks which variables may view a store where it pairs the element-first rewrite's temps with their append.	selfhost/src/ir_elem_pairs.loft
-registered	@PLN125	the port owes it: a missing warning (`never-read`, with its scope-end-hook exemption); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1837	the port owes it: a missing warning (`lost-write`, whose write-through test reads a promoted text shadow's declared type); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#661	the port owes it: a missing warning (`never-read`, with its pass-1 leftover peel); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#921	the port owes it: a missing advice (`upper-case-local`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1333	the port asks whether a binding has a borrow arm in `has_borrow_arm`, which keeps it	selfhost/src/scope_scan_set.loft
 registered	loft#663	the port owes it: it refuses the shape first ("a `return` with a value of this type: TyVector"; from a borrowing tail, "a function returning a vector from this tail: a borrowing local")
-registered	loft#1365	The port leaves a generic's tuple return over its variable unboxed in the template and lays each instance's tuple out from its bound types where it reads the signature; it keeps no tuple-member copy for the instance to collapse, so no member dep to retarget in its variable table.	selfhost/src/el_definitions.loft
 registered	loft#1543	The port's view walk asks only whether a view is used after its container is disturbed and keeps no link-versus-view fact; a `&` link to a whole container stays live as Rust keeps it on every shape of the attic script a-link-to-a-whole-container-survives-that-containers-growth (p3/settle/mc/p1543.loft), both halves.
-registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
 registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
 registered	loft#2983	the port mints the backing in the pass that needs it	selfhost/src/scope_capture_binds.loft
+registered	loft#1837	the port owes it: a missing warning (`lost-write`, whose write-through test reads a promoted text shadow's declared type); the program's answer is the same — loft-in-loft parity, @PLN91

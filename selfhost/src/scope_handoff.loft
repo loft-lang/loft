@@ -308,6 +308,7 @@ fn arm_container_copies(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir
 
 // The generator handle an `OpSetDbRef(host, pos, g)` MOVES
 // into a field or an element (loft#1585), -1 for none.
+// loft#1585 — the generator local an `OpSetDbRef` moves into a field or an element, -1 for none.
 pub fn handle_handoff(s: scope_scan::Scopes, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
   if d_nr != s.ops.set_dbref || len(args) < 3 {
     return -1;

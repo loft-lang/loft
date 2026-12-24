@@ -7,4 +7,3 @@ port	selfhost/src/scope_capture_builds.loft
 port	selfhost/src/scope_phase.loft
 registered	loft#1200	the nullable displacement flag (`__lbo_`) is never minted in the port: its `τ?` has a return buffer, so `nullable_locals_that_displace` answers none	selfhost/src/scope_witness.loft
 registered	@PLN160	the nullable displacement flag (`__lbo_`) is never minted in the port: its `τ?` has a return buffer, so `nullable_locals_that_displace` answers none	selfhost/src/scope_witness.loft
-registered	@C187	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Position/a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function.loft shows it

@@ -1,0 +1,5 @@
+pub fn keys(v: vector<integer>, d: integer) -> vector<integer> {
+  r: vector<integer> = [];
+  for e in v { r += [e / d]; }
+  r
+}

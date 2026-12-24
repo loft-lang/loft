@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Bodies: blocks and statements (src/parser/control.rs `parse_block_inner`), expressions
-// (src/parser/expressions.rs, operators.rs) and operator calls (compare.rs `call_op_as`,
-// calls.rs `call_nr`), elaborated from the syntax tree.  Each answers the IR it built and its
+// Bodies: blocks and statements (`parse_block_inner`), expressions
+// and operator calls (`call_op_as`,
+// `call_nr`), elaborated from the syntax tree.  Each answers the IR it built and its
 // type, as the Rust functions fill `code` and return the type.
 use el_rows;
 use el_ex_base::*;
@@ -275,7 +275,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       }
       continue;
     }
-    // port: members.rs `emit_set_one_element`'s keyed arm and `keyed_member_write` — a keyed
+    // Keyed arm and `keyed_member_write` — a keyed
     // member read off a tuple variable is a place, copied into the record's own field
     // (`OpReplaceKeyed`, as a keyed struct field takes it); a vector literal is filled in
     // record by record after the member is cleared (`OpClearKeyed`, `OpFillKeyed` naming the

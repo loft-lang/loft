@@ -1,5 +1,6 @@
 uncarried	0
 port	lib/loft_ir/src/ops.loft
+port	lib/loft_vm/src/state.loft
 registered	@C85	the port's shifts are their operators' `#loft` templates (default/01_code.loft), generated into the runner's fill.loft
 registered	@C94	the port's integer division and remainder are their operators' `#loft` templates (default/01_code.loft), generated into the runner's fill.loft
 registered	loft#2024	the port's integer power is its operator's `#loft` template (default/01_code.loft), generated into the runner's fill.loft
@@ -11,4 +12,3 @@ registered	@FR-F-Spec-Zero	the port formats on the shared C runtime (`crt::appen
 registered	@FR-R-Cold	the inlining split of a Rust runtime helper; the port reads a character with loft's own indexing, and its C half calls the shared C runtime
 registered	@FR-R-Range	a host verification instrument behind a switch; the port has none
 registered	@FR-R-GuardedChain	a host verification instrument behind a switch; the port has none
-registered	@FR-F-Spec-Block	the port owes it: a multi-line text padded as a block (C27)

@@ -741,6 +741,8 @@ fn producer_owned_walk(s: scope_scan::Scopes, n: ir::Node, f: ir::Function, v: i
   }
 }
 
+// `@FR-O-Owner` — the droppable vector locals whose every value comes from a producer of their own,
+// so one producer names the value at a time and a rebind releases the producers by name.
 pub fn producer_owned_vectors(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function, call_buffers: vector<scope_scan::VarList>, backings: vector<scope_scan::VarList>) -> vector<scope_scan::VarList> {
   out: vector<scope_scan::VarList> = [];
   if env_variable("LOFT_NO_PRODUCER_OWNED") != null {
