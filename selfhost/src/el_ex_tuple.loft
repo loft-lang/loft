@@ -743,7 +743,7 @@ pub fn unbox_tuple_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex
   }
   ves0 = match el_types::base(el_vars::tp(vars, v)) { TyTuple { elems: ve } => ve, _ => [] };
   ves = if len(ves0) > 0 { [for ve in ves0 { el_types::without_deps(ve) }] } else if x.tp is TyRefVar { [for ta in el::def(e, xtd).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }] } else { [] };
-  if len(ves) == 0 || el_types::tuple_def_of(e, ves) != xtd || (e.first_pass && !(x.tp is TyRefVar)) {
+  if len(ves) == 0 || el_types::tuple_def_of(e, ves) != xtd || (el_types::peel_link(x.tp) is TyOptional) || (el_vars::tp(vars, v) is TyOptional) {
     return x;
   }
   ub = unbox_tuple_dbref(e, vars, x.code, xtd, ves, force_p1: x.tp is TyRefVar);
@@ -1287,14 +1287,32 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   is_opt = x.tp is TyOptional;
   xb = el_types::base(x.tp);
   if keyed_kind(xb) && !(xb is TyVector) {
-    keyed_tp = el_types::without_deps(x.tp);
+    base_ktp = el_types::without_deps(xb);
+    keyed_tp = if is_opt { ir::TyOptional { inner: base_ktp } } else { base_ktp };
     if e.first_pass {
       return ex(ir::NdNull, keyed_tp);
     }
-    kt = el_schema::keyed_type(e, el_types::without_deps(xb));
+    kt = el_schema::keyed_type(e, base_ktp);
     if kt < 0 {
       el::refuse(e, "a tuple member copy of a keyed collection with no known type");
       return null;
+    }
+    if is_opt {
+      ko = el_vars::work_ref_p2(vars, keyed_tp);
+      el_vars::mark_inline(vars, ko, "tuple_member_copy");
+      owned_kt = el_types::with_deps(keyed_tp, [ko]);
+      ksrc = x.code;
+      kpre: vector<ir::Node> = [el_ir::v_set(ko, el::cl(e, "OpNullRefSentinel", []))];
+      if !(el_ir::unspan(x.code) is NdVar) {
+        ksw = el_vars::work_ref_p2(vars, keyed_tp);
+        el_vars::mark_inline(vars, ksw, "tuple_member_copy");
+        el_vars::set_skip_free(vars, ksw, "tuple_member_copy");
+        kpre += [el_ir::v_set(ksw, x.code)];
+        ksrc = ir::NdVar { n: ksw };
+      }
+      raw_kfill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: ko }, ir::NdInt { n: kt }]), el::cl(e, "OpReplaceKeyed", [ksrc, ir::NdVar { n: ko }, ir::NdInt { n: kt }])], ir::TyVoid, "tuple_member_copy_fill");
+      kfill = el_ir::v_if(el::cl(e, "OpVectorIsNull", [ksrc]), ir::NdNull, raw_kfill);
+      return ex(el_ir::v_block(kpre + [kfill, ir::NdVar { n: ko }], owned_kt, "tuple_member_copy"), owned_kt);
     }
     ko = el_vars::work_ref(vars, keyed_tp);
     owned_kt = el_types::with_deps(keyed_tp, [ko]);

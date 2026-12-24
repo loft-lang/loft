@@ -413,6 +413,15 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     el::diag_error(e, match e.p.nodes[par] { SPar { at: pa2 } => pa2, _ => w_at }, "a parallel worker cannot return a capturing closure — its captured state lives in the worker thread's store and cannot cross back.  Return a non-capturing function reference, or compute the result directly in the worker.");
     worker_invalid = true;
   }
+  if !defer && !worker_invalid && (ret is TyTuple) {
+    ptd = ensure_par_tuple_def(e, ret, wrapper_pos(e, par, if d >= 0 { d } else { 0 }));
+    if ptd >= 0 {
+      if !e.first_pass && d >= 0 {
+        d = synth_tuple_ret_par_wrapper(e, par, d, ptd);
+      }
+      ret = ir::TyReference { n: ptd, dep: [] };
+    }
+  }
   vd = par_worker_value(e, d, ret, el_ex_walk::after_call_paren(e, w_at));
   if vd != d {
     d = vd;
@@ -463,6 +472,8 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   bv = el_vars::add_variable(vars, "_{result}_par{w.loop_nr}", b_tp, el_vars::Made);
   if el_types::without_deps(el_vars::tp(vars, bv)) == el_types::without_deps(b_tp) {
     el_vars::set_type(vars, bv, b_tp);
+  } else if !e.first_pass && (el_vars::tp(vars, bv) is TyTuple) && (el_types::base(b_tp) is TyReference) {
+    el_vars::set_var_type(vars, bv, b_tp);
   }
   el_vars::set_defined(vars, bv);
   prior = el_vars::var(vars, result);
@@ -1357,6 +1368,67 @@ fn synth_narrow_int_par_wrapper_at(e: el::El, par: integer, label: text, elem: i
   w_d_nr
 }
 
+fn ensure_par_tuple_def(e: el::El, tp: ir::TypeT, pos: ir::Position) -> integer {
+  match tp {
+    TyTuple { elems } => {
+      if el_types::any_unresolved(elems) || el_types::any_names_type_var(e, [tp]) || type_contains_function(tp) {
+        return -1;
+      }
+      clean = [for m in elems { el_types::without_deps(m) }];
+      for m in clean {
+        if m is TyTuple {
+          if ensure_par_tuple_def(e, m, pos) < 0 {
+            return -1;
+          }
+        }
+      }
+      td = el_types::tuple_def(e, clean, pos);
+      if !e.first_pass && td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
+        el_schema::lay_out_late(e, td);
+      }
+      td
+    },
+    _ => -1
+  }
+}
+
+fn synth_tuple_ret_par_wrapper(e: el::El, par: integer, worker_d_nr: integer, td: integer) -> integer {
+  wname = "__par_tuple_w_{worker_d_nr}";
+  have = el::made_nr(e, wname);
+  if have >= 0 {
+    return have;
+  }
+  pos = wrapper_pos(e, par, worker_d_nr);
+  boxed_ret = ir::TyReference { n: td, dep: [] };
+  w_d_nr = el::add_made_def(e, wname, pos, el::DT_FUNCTION);
+  wvars = el_vars::new_vars(wname, pos.file);
+  call_args: vector<ir::Node> = [];
+  wattrs = el::def(e, worker_d_nr).attributes;
+  for i in 0..len(wattrs) {
+    pname = wattrs[i]!.name;
+    ptype = wattrs[i]!.typedef[0] ?? ir::TyVoid;
+    wat = el::attribute(pname, ptype);
+    wat.hidden = wattrs[i]!.hidden;
+    wat.name_made = wattrs[i]!.name_made;
+    wat.work_buffer = wattrs[i]!.work_buffer;
+    e.b.data.definitions[w_d_nr].attributes += [wat];
+    pvar = el_vars::add_variable(wvars, pname, ptype, el_vars::kind_of(wattrs[i]!.name_made));
+    el_vars::become_argument(wvars, pvar);
+    el_vars::set_defined(wvars, pvar);
+    call_args += [ir::NdVar { n: pvar }];
+  }
+  el::set_returned(e, w_d_nr, boxed_ret);
+  call = ir::NdCall { def_nr: worker_d_nr, args: call_args };
+  w_ref = el_vars::work_ref(wvars, boxed_ret);
+  saved_ctx = e.context;
+  e.context = w_d_nr;
+  boxed = el_expressions::boxed_tail_into(e, wvars, call, w_ref, td) ?? call;
+  e.context = saved_ctx;
+  e.b.data.definitions[w_d_nr].code = [el_ir::v_block([boxed], boxed_ret, "tuple_par_wrapper")];
+  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  w_d_nr
+}
+
 // Makes the `__par_destructure_w_…` wrapper a destructuring `par` loop calls with the tuple
 // element: each destructured argument of `work(…)` becomes a read of its tuple member.
 #long "inherited"
@@ -1604,6 +1676,13 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
         el::diag_error(e, -1, "par() worker {dchain} — a par worker's captured state is READ-ONLY: a write to shared parent state is a data race, which loft disallows rather than run.  Return the value from the worker and accumulate it in the fold body instead.");
       }
     }
+    if w_d >= 0 && (ret_tp is TyTuple) {
+      dtd = ensure_par_tuple_def(e, ret_tp, wrapper_pos(e, -1, w_d));
+      if dtd >= 0 {
+        w_d = synth_tuple_ret_par_wrapper(e, -1, w_d, dtd);
+        ret_tp = ir::TyReference { n: dtd, dep: [] };
+      }
+    }
     vw = par_worker_value(e, w_d, ret_tp, el_vp_census::here(e));
     if vw != w_d {
       w_d = vw;
@@ -1657,6 +1736,8 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     bv = el_vars::add_variable(vars, "_{plan.result_name}_par{plan.loop_nr}", b_tp, el_vars::Made);
     if el_types::without_deps(el_vars::tp(vars, bv)) == el_types::without_deps(b_tp) {
       el_vars::set_type(vars, bv, b_tp);
+    } else if (el_vars::tp(vars, bv) is TyTuple) && (el_types::base(b_tp) is TyReference) {
+      el_vars::set_var_type(vars, bv, b_tp);
     }
     el_vars::set_defined(vars, bv);
     fn_args: vector<ir::Node> = [v, ir::NdInt { n: es }, ir::NdInt { n: ln.size }, th, ir::NdInt { n: w_d }];

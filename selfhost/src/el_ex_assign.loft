@@ -741,7 +741,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // loft#1494: a value block whose tail reads a vector OUT OF a local it defines
   // (`{ b = BoxF { … }; b.items }`) hands its consumer a view into a store it frees on the way
   // out: the tail is copied into a local of its own first (`materialize_collection_value`).
-  if context != "return from block" && el_types::base(t) is TyVector && !(t is TyOptional) && len(l) > 1 {
+  if context != "return from block" && el_types::is_collection(el_types::base(t)) && !(t is TyOptional) && len(l) > 1 {
     froot = field_tail_root(e, l[-1]);
     if froot >= 0 && !vars.vars[froot].argument && defines_var(l[0..len(l) - 1], froot) {
       m = el_ex_call::materialize_collection(e, vars, l[-1], t);
@@ -2492,9 +2492,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         }
         // A keyed member appended a vector literal (`t.0 += [H {…}]`) takes the keyed literal
         // route (`__kvb_N`).
-        if op == "+=" && keyed_kind(el_types::base(mt)) && !(mt is TyOptional) && e.p.nodes[rhs!] is SVecLit {
+        if op == "+=" && keyed_kind(el_types::base(mt)) && e.p.nodes[rhs!] is SVecLit {
           kct = el_types::without_deps(el_types::base(mt));
-          kvb = el_vars::create_unique(vars, "_kvb", kct);
+          kvb = el_vars::create_unique(vars, "_kvb", el_types::without_deps(mt));
           if !e.first_pass {
             el_vars::register_work_ref(vars, kvb);
             el_vars::mark_inline(vars, kvb, "build_vector_list");
@@ -2505,7 +2505,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           }
           el_vars::in_use(vars, tvar, true);
           kat = ir::NdVar { n: kvb };
-          kblk = el_ir::v_block([el_ir::v_set(kvb, ir::NdTupleGet { var: tvar, idx: tix })] + kops! + [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdTupleGet { var: tvar, idx: tix }]), ir::NdTuplePut { var: tvar, idx: tix, inner: kat }, ir::NdNull), kat], kct, "Vector");
+          kmint: vector<ir::Node> = if mt is TyOptional { [el_ir::v_if(el::cl(e, "OpVectorIsNull", [kat]), el::cl(e, "OpDatabase", [kat, ir::NdInt { n: el_schema::keyed_type(e, kct) }]), ir::NdNull)] } else { [] };
+          kblk = el_ir::v_block([el_ir::v_set(kvb, ir::NdTupleGet { var: tvar, idx: tix })] + kmint + kops! + [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdTupleGet { var: tvar, idx: tix }]), ir::NdTuplePut { var: tvar, idx: tix, inner: kat }, ir::NdNull), kat], kct, "Vector");
           return ex(kblk, ir::TyVoid);
         }
         if keyed_kind(el_types::base(mt)) && e.p.nodes[rhs!] is SVecLit {
@@ -2555,8 +2556,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
             return trm!;
           }
         }
-        if op == "=" && !(mt is TyOptional) && mt is TyVector && !(tx.tp is TyOptional) && el_types::base(tx.tp) is TyVector {
-          if e.p.nodes[rhs!] is SVecLit || e.p.nodes[rhs!] is SComprehension {
+        if op == "=" && (el_types::base(mt) is TyVector || keyed_kind(el_types::base(mt))) && !(mt is TyOptional && !(tx.tp is TyOptional) && !(el_types::base(tx.tp) is TyVector) && !keyed_kind(el_types::base(tx.tp))) && ((el_types::base(tx.tp) is TyVector && el_types::base(mt) is TyVector) || (keyed_kind(el_types::base(tx.tp)) && keyed_kind(el_types::base(mt)))) && (!(tx.tp is TyOptional) || (mt is TyOptional)) {
+          if e.p.nodes[rhs!] is SVecLit || e.p.nodes[rhs!] is SComprehension || (el_types::base(mt) is TyVector && (mt is TyOptional) && (tx.tp is TyOptional)) {
             put_v = ir::NdTuplePut { var: tvar, idx: tix, inner: tx.code };
             return ex(if len(pre_ops) == 0 { put_v } else { ir::NdInsert { items: pre_ops + [put_v] } }, ir::TyVoid);
           }
@@ -2600,7 +2601,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         }
         // `null` into a nullable vector member is the reference sentinel (`t.0 = null`): the
         // member's store is the tuple's, read out by copy, so the slot is overwritten as it is.
-        if op == "=" && mt is TyOptional && el_types::base(mt) is TyVector && tx.tp is TyNull {
+        if op == "=" && mt is TyOptional && (el_types::base(mt) is TyVector || keyed_kind(el_types::base(mt))) && tx.tp is TyNull {
           if e.first_pass {
             return ex(ir::NdNull, ir::TyVoid);
           }

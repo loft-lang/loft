@@ -2366,7 +2366,7 @@ pub fn keyed_group_clear(e: el::El, vars: el_vars::Vars, place: ir::Node) -> vec
   kt = args[2]!;
   single = [el::cl(e, "OpClearKeyed", [place, kt])];
   off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
-  rd = el_ex_place::record_place_def(e, vars, args[0]!);
+  rd = el_ex_append::resolve_field_owner_def(e, vars, place, el_ir::unspan(args[0]!));
   if off < 0 || rd < 0 || el::def(e, rd).known_type == el_schema::NO_TYPE {
     return single;
   }
@@ -2430,7 +2430,7 @@ pub fn clear_vector_at(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: 
     NdCall { def_nr, args } => {
       if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 {
         off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
-        rd = el_ex_place::record_place_def(e, vars, args[0]!);
+        rd = el_ex_append::resolve_field_owner_def(e, vars, uplace, el_ir::unspan(args[0]!));
         if off >= 0 && rd >= 0 && el::def(e, rd).known_type != el_schema::NO_TYPE {
           has_field = len([for f in el_schema::struct_fields(e, el::def(e, rd).known_type) if f.position == off { 1 }]) > 0;
           if has_field {
@@ -2462,7 +2462,7 @@ pub fn keyed_sibling_view_fills(e: el::El, vars: el_vars::Vars, place: ir::Node)
     return [];
   }
   off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
-  rd = el_ex_place::record_place_def(e, vars, args[0]!);
+  rd = el_ex_append::resolve_field_owner_def(e, vars, uplace, el_ir::unspan(args[0]!));
   if off < 0 || rd < 0 || el::def(e, rd).known_type == el_schema::NO_TYPE {
     return [];
   }
@@ -4084,7 +4084,7 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
   }
   // A slice (`part: c[1..3]`) is the fresh vector its range copies (`___iter_vec_N`), appended
   // as any built vector is.
-  if !whole && match el_ir::unspan(x.code) { NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "reading file" || block[0].name == "Append Vector" || block[0].name == "Vector comprehension" || block[0].name == "Const fill comprehension" || block[0].name == "reduce", _ => false } {
+  if !whole && match el_ir::unspan(x.code) { NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "reading file" || block[0].name == "Append Vector" || block[0].name == "Vector comprehension" || block[0].name == "Const fill comprehension" || block[0].name == "reduce" || (block[0].name == "block" && len(el_types::deps(x.tp)) > 0), _ => false } {
     whole = true;
   }
   // A branch whose arms each build a vector in a store of their own (`{ if c { [] } else

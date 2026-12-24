@@ -378,6 +378,19 @@ pub fn materialize_collection(e: el::El, vars: el_vars::Vars, code: ir::Node, t:
   param = el_types::without_deps(el_types::base(t));
   tmp = el_vars::create_unique(vars, "__blk_val", param);
   el_vars::set_defined(vars, tmp);
+  if keyed_kind(param) && !(param is TyVector) {
+    if e.first_pass {
+      return ex(code, el_vars::tp(vars, tmp));
+    }
+    kt = el_schema::keyed_type(e, param);
+    if kt < 0 {
+      return ex(code, el_vars::tp(vars, tmp));
+    }
+    for kd in el_types::deps(el_vars::tp(vars, tmp)) {
+      el_vars::make_independent(vars, tmp, kd);
+    }
+    return ex(ir::NdInsert { items: [el_ir::v_set(tmp, ir::NdNull), el::cl(e, "OpReplaceKeyed", [code, ir::NdVar { n: tmp }, ir::NdInt { n: kt }]), ir::NdVar { n: tmp }] }, el_vars::tp(vars, tmp));
+  }
   b = el_ex_bind::vec_copy_bind(e, vars, tmp, ex(code, param), owned_field: true);
   match b.code {
     NdInsert { items } => ex(ir::NdInsert { items: items + [ir::NdVar { n: tmp }] }, el_vars::tp(vars, tmp)),

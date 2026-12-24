@@ -563,6 +563,7 @@ pub fn substitute_var(t: ir::TypeT, h: integer, bound: ir::TypeT) -> ir::TypeT {
     // (At every depth, as `subst_type` maps the children: a `vector<T["v"]>` keeps the element's
     // borrow, `vector<text["v"]>`.)
     TyVector { inner, dep } => ir::TyVector { inner: substitute_var(inner, h, bound), dep: dep },
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { substitute_var(m, h, bound) }] },
     TyOptional { inner } => {
       so = substitute_var(inner, h, bound);
       if (so is TyOptional) { so } else { ir::TyOptional { inner: so } }
