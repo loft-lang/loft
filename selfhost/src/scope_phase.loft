@@ -259,6 +259,17 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   }
   // The holders of the step vectors a borrowing binding takes, for the same reason.
   held_code = scope_steps::hold_borrowed_steps(s, b, orig_code, function);
+  if scope_fn::count(function) > scope_fn::count(orig_vars) {
+    // Each holder is a name of the store it holds, so the names are followed through the body
+    // that has them.
+    flow = scope_store_flow::of(held_code, scope_fn::count(function), d_nr);
+    s.store_flow = scope_store_flow::sources(flow);
+    s.flow_edges = flow.edges;
+    s.flow_ats = flow.ats;
+    s.flow_rets = flow.rets;
+    s.flow_ret_values = flow.ret_values;
+    s.flow_count = flow.count;
+  }
   // loft#1128 — the return buffer's runtime ownership witness, minted before the scan for a
   // body that reaches a displacing site.
   buf = hidden_return_buffer_var(b, d_nr, function);
