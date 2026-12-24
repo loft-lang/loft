@@ -490,6 +490,12 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A value written into a tuple member is the tuple's own.**  `t.0 = x`, where `x` is a parameter,
+a field of one, or what a call answers of its argument, stored the caller's value itself: a later
+write through `t.0` changed `x`, and the program could stop when both were released.  The value is
+copied in, as a write to a struct's field copies it.  Where it owns a resource, such as a file or
+a GPU device, a second copy is refused at the write, as it already was in `(x, 5)`.
+
 **A closure a function hands back keeps living in the variable that takes it.**  `f = made(1);
 r = same(f); r`, where `same` returns the function it is given, freed the closure as the function
 ended, and calling the result crashed.

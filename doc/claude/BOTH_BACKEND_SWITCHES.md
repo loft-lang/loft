@@ -652,6 +652,12 @@ pre-witness form: the first bisect step for a leak or a wrong answer in a local 
 copy-bound and view-bound (a walker `cur: Node? = a; cur = cur.next`), and what the
 `LOFT_NO_JOIN_OWN` positive controls set beside their own switch.
 
+**A tuple member's write copy (default-ON, both backends):** a heap value written into a tuple
+member (`t.0 = x`) that may answer a store something else owns is copied in, as a field's write is
+(`@FR-T-Record`, `@FR-B-Copy`).  **`LOFT_NO_TUPLE_WRITE_COPY=1`** stores the value itself: the
+first bisect step for a caller's value that changes through a tuple, or a store released twice
+beside one.
+
 **The counted loop's second counter (@PLN157 § V-ab, default-ON, both backends):** a
 `for i in a..b` whose start is not a literal runs a hidden `next` counter seeded AT `a`
 (tested, yielded into `i#index`, then stepped) instead of a null-encoded counter that asked
