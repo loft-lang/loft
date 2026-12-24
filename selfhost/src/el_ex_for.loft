@@ -162,7 +162,7 @@ pub fn fielded_enum_source(e: el::El, vars: el_vars::Vars, source: integer) -> b
   }
 }
 
-// port: objects.rs REV_OPEN_RANGE (`@FR-I-RangeFrom`), the loop's and the cursor's words alike.
+// `@FR-I-RangeFrom`: the loop's and the cursor's words alike.
 pub REV_OPEN_RANGE = "rev(a..) has no start — give the range an end bound (`rev(a..b)` or `rev(a..=b)`)";
 
 #long "inherited"
@@ -799,7 +799,7 @@ pub fn loop_filter(e: el::El, vars: el_vars::Vars, filter: integer?) -> ir::Node
   el_ir::v_if(c.code, ir::NdNull, ir::NdContinue { n: 0 })
 }
 
-// ── vectors (src/parser/vectors.rs, fields.rs) ───────────────────────────────────────────────
+// ── vectors ───────────────────────────────────────────────
 
 // The `;` or `}` that ends the statement holding token `from`: the parser's peek once the
 // statement's expression is read.

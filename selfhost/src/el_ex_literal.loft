@@ -1110,7 +1110,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       el::refuse(e, "an empty vector literal of no declared type");
       return refused_build();
     }
-    // port: vectors.rs parse_item (`in_t` unknown): a record element is a slot of the vector's
+    // `in_t` unknown: a record element is a slot of the vector's
     // own store, so its type names no borrow; any other element keeps the type its first item
     // read, borrow included (`[f.path]` is `vector<text["f"]>`).  A bare local is typed as
     // Rust's `parse_var` types it: a vector local by the borrow its read carries

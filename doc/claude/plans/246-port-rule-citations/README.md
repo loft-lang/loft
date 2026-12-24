@@ -7,8 +7,12 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
-Active — P0, P1 and P2 are built (§ What P0 built and the two after it); P3, the catch-up, is
-next.  Tracked as [@PLN246](https://github.com/loft-lang/plans/issues/246).
+Active — P0 to P2 and P5 are built (§ What P0 built and the sections after it).  P3, the
+catch-up, has 15 citations left to judge in 5 registers.  P4 has 89 port comment lines left
+that name a `.rs` file, all in the 5 port files whose registers are not at zero
+(`lib/loft_syntax/src/syntax.loft` 35, `lex.loft` 3, `lex_syntax_diag.loft` 1,
+`selfhost/src/el_walk_replace.loft` 1, `scope_capture_adoption.loft` 49): each goes when its
+register is caught up.  Tracked as [@PLN246](https://github.com/loft-lang/plans/issues/246).
 
 ## Goal
 
@@ -222,8 +226,8 @@ left, never prefixed.  `@FR-R-char_walk::CharWalk` is corrected here.
 | **P1 — the checkers read the port** | `rule_tags.py` scans `selfhost/src` and `lib/loft_*` (`CITE_DIRS`), so `sites <tag>` lists the port's sites and `check` resolves every port citation; `feature_coverage.sh` and `feature_hygiene.sh` list the port's files; a `@PLN<n>` in the port resolves to a plan file in the repo (R2). | `rule_tags.py check` goes red on `@FR-R-char_walk::CharWalk` before it is corrected; `sites B-Copy` lists port sites; the feature coverage count rises by the port's untagged files, which become the pin P3 lowers. | Done |
 | **P2 — one spelling per kind, in the port** | Every citation in the port is written as § One spelling per kind says. | The count of old spellings in the port is pinned at zero by a guard in `tests/doc_hygiene.rs` that fails on a planted `` `(B-Copy)` ``; `rule_tags.py sites` over the port rises by the number respelled and `check` resolves each one — a respelled name that is no rule goes red there. | | Done |
 | **P3 — the catch-up, one Rust file at a time** | For each register: every candidate judged (§ What is carried) — carried to the port function whose lines it is about, deleted from the Rust, or given a register line.  The port functions touched get their own point, and the file's header its `@F` / `@I` tags and home doc.  One subsystem per batch, largest count first: the parser's files, then the scope pass, the IR and optimiser libraries, the two generators. | The register's uncarried count reaches zero and its pin is lowered in the same commit; the commit names how many were carried, removed and registered, and a batch with none removed is re-read — no subsystem has none that are historical.  `rule_tags.py check` stays clean; `lil_check.py` on the batch's files reads as before (a comment-only change emits the same bytecode and C). | Open |
-| **P4 — the pointers into the Rust go** | In each port file whose registers are at zero: the markers are deleted, the header says what the file does.  The 50 markers naming a function that no longer exists and the 25 unparsed ones go first — they point at nothing now. | A guard in `tests/doc_hygiene.rs` pins the count of port lines naming a `.rs` file, shrink-only, to zero at the end.  `--against` refuses a `.rs` name removed from a port file whose register is not at zero. | Open |
-| **P5 — what only the Rust says** | A census of the Rust comment prose that is no citation and has no home outside the source: a sample of functions per subsystem, each paragraph classed as *stated by a rule or doc*, *restates the code*, or *said only here*.  The third class is routed to its home — a formal rule's text, a decision, a reference doc — before the Rust retires. | The census is a table with a count per class and the sampled sites; a second reader re-classing a tenth of it agrees.  The routing is its own phases, cut once the count is known. | Open |
+| **P4 — the pointers into the Rust go** | In each port file whose registers are at zero: the markers are deleted, the header says what the file does.  The 50 markers naming a function that no longer exists and the 25 unparsed ones go first — they point at nothing now. | A guard in `tests/doc_hygiene.rs` pins the count of port lines naming a `.rs` file, shrink-only, to zero at the end.  `--against` refuses a `.rs` name removed from a port file whose register is not at zero. | Built for every port file at zero: 89 lines left, in 5 files that wait on P3 |
+| **P5 — what only the Rust says** | A census of the Rust comment prose that is no citation and has no home outside the source: a sample of functions per subsystem, each paragraph classed as *stated by a rule or doc*, *restates the code*, or *said only here*.  The third class is routed to its home — a formal rule's text, a decision, a reference doc — before the Rust retires. | The census is a table with a count per class and the sampled sites; a second reader re-classing a tenth of it agrees.  The routing is its own phases, cut once the count is known. | Built (§ What P5 built) |
 
 ## What P0 built
 

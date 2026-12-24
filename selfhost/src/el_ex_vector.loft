@@ -377,7 +377,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
   // where the walk needs it (`is_repeatable_place`).
   place = sv < 0 && el_ex_name::repeatable_place(e, el_ir::unspan(x.code));
   // A CALL's result (`nums(5)[1..3]`) or non-repeatable expression (`v[1..][1..]`, `db.bags["m"]!.items[1..4]`)
-  // is held once in a work ref of its own (`objects.rs:5225-5249`).
+  // is held once in a work ref of its own.
   held = -1;
   held_at: vector<ir::Node> = [];
   ssubj = sliced_subject(e, x, vec_lit: vec_lit);
@@ -396,7 +396,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
     held_at = [el_ir::v_set(held, el_ir::v_block([el_ir::v_set(cw, x.code), ir::NdVar { n: cw }], el_types::with_deps(x.tp, [cw]), "inline_container"))];
     sv = held;
   } else if sv < 0 && !place && (!(x.tp is TyOptional) || field_of_element) {
-    // `parse_in_range_body`'s naming (loft#1521, `objects.rs:5225-5249`): any subject that is no
+    // `parse_in_range_body`'s naming (loft#1521): any subject that is no
     // repeatable place is named once.  A projection of a call's answer (`held(c, h).v[1..3]`) or
     // block (`v[1..][1..]`, `db.bags["m"]!.items[1..4]`) borrows its container (skip-free, inline);
     // a non-projection call whose answer borrows nothing (`j.keys()`) hands back a fresh store the name owns
@@ -1040,7 +1040,7 @@ pub fn slice_block_value(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 
 // `@FR-Slice-KeyedIter`: a range slice of a sorted or an index is a `for`-loop iterator, which a
 // loop lowers on its own road (`key_range_local`); met here it stands as a value, the program's
-// error (fields.rs).  False for any other collection.
+// error.  False for any other collection.
 fn keyed_slice_value(e: el::El, t: ir::TypeT) -> boolean {
   bt = el_types::base(t);
   if bt is TySorted || bt is TyIndex {
@@ -1169,7 +1169,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   }
   if el_types::is_unknown(inner) {
     // `@C132` (@PLN182 Q10): `[…]` belongs to the built-in collections — a program's type, a type variable or a
-    // scalar indexed is the program's error naming the cure (fields.rs); anything else keeps the
+    // scalar indexed is the program's error naming the cure; anything else keeps the
     // refusal.
     bt = el_types::base(x.tp);
     td = match bt { TyReference { n: rd } => rd, TyEnum { n: ed } => ed, _ => -1 };

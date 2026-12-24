@@ -69,7 +69,7 @@ pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
   if m >= 0 && !el::def(e, m).operator_form {
     m = -1;
   }
-  // A type variable whose bound declares the operator (fields.rs, `has_bound_for_method`):
+  // A type variable whose bound declares the operator (`has_bound_for_method`):
   // reached by its form too, the conversion's target unnamed.
   tv = if el_types::is_unknown(tp) { -1 } else { el_types::type_var(e, el_types::base(tp)) };
   if m < 0 && !(tv >= 0 && bound_declares(e, tv, el::op_key(form))) {
@@ -358,7 +358,7 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
         }
         x = un_ref(e, vars, el_ex_assign::expression(e, vars, he!));
         vars.slice_node = outer_hs;
-        // port: convert.rs `vector_slice_marked` (`@FR-Slice-Value`, `@FR-F-Render`) — a slice is
+        // `@FR-Slice-Value`, `@FR-F-Render`: a slice is
         // the fresh vector a bind would make of it, so it renders as that vector: `"{t[1..]}"`
         // reads as `a = t[1..]; "{a}"` does, its texts and characters quoted and the spec applied
         // to the whole.  A format loop (`"{for x in v { x }}"`) is no slice target and keeps its
@@ -1052,7 +1052,7 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
       list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: vk }, ir::NdInt { n: db }])];
     },
     TyReference { n } => {
-      // port: objects.rs parse_object_inner + collections.rs append_data — on pass 1 a fresh
+      // On pass 1 a fresh
       // literal answers Type::Rewritten, so append_data skips its Reference arm.
       if e.first_pass && (el_ir::unspan(val) is NdNull) {
         return;
@@ -1203,7 +1203,7 @@ fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text
       return false;
     }
     // `@FR-Op-Mark`: `"{x}"` reaches only an `operator to_text`; a plain `fn to_text` of the
-    // type itself makes the format the program's error, naming the operator (collections.rs).
+    // type itself makes the format the program's error, naming the operator.
     if names_self && !e.first_pass {
       el::diag_error(e, -1, "`{od.name}` has a method `to_text`, but `\"{{…}}\"` reaches only one written with `operator`: declare it `operator to_text(self: {od.name}) -> text`");
     } else if !names_self {

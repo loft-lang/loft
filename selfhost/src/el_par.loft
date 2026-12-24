@@ -73,7 +73,7 @@ fn struct_of(t: ir::TypeT) -> integer {
   match t { TyReference { n } => n, _ => -2 }
 }
 
-// port: parser/closures.rs collect_vars_in — the locals an expression names; a tuple member
+// The locals an expression names; a tuple member
 // names its tuple.
 fn vars_in(n: ir::Node, out: &vector<integer>) {
   match n {
@@ -112,7 +112,7 @@ fn runs_a_closure(vars: el_vars::Vars, n: ir::Node) -> boolean {
   false
 }
 
-// port: parser/collections.rs refuse_par_body_writing_worker_input — `@FR-C-ParInput`: a `par`
+// `@FR-C-ParInput`: a `par`
 // body writes nothing its workers read, the source and each context argument, by any name of
 // the place (`same_place_names`).  Every worker runs before the body (`@FR-C-Par`), so such a
 // write would reach none of them, where the sequential loop it equals gives each round's

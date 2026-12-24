@@ -132,7 +132,6 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
   ans
 }
 
-// port: data.rs find_op_method
 // An operator member of the receiver by its key alone: `t_<LEN><spelling>_<form>` under the
 // receiver's own nullability spelling, then the other (`@FR-F-Recv`).  The form is keyed behind a `#`
 // (`el::op_key`, `@FR-Op-Name`), so a plain method of the form's name is not found here.  The
@@ -269,7 +268,7 @@ pub fn value_struct_eq(e: el::El, vars: el_vars::Vars, op: text, ad: integer, a:
   ex(fold, ir::TyBoolean)
 }
 
-// `coalesce_not_null`'s tuple arm (`operators.rs:4063`, `@FR-T-Absent`): a stack tuple in `tv` is
+// `coalesce_not_null`'s tuple arm (`@FR-T-Absent`): a stack tuple in `tv` is
 // present when ANY member is non-null, folded from the last member back (`if m_0 true else …`).
 pub fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector<ir::TypeT>) -> ir::Node? {
   pre: vector<ir::Node> = [];

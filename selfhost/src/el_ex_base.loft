@@ -1020,7 +1020,7 @@ pub fn stored(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> ir::Node?
   el_convert::convert_store(e, vars, x.code, x.tp, to)
 }
 
-// port: data.rs display_type_name (`type_name_with`, named)
+// `type_name_with`, named.
 // A type as its reader writes it: an integer by its source spelling, inside a collection or a
 // function type too (loft#1824); an instance of a generic struct as its template applied to its
 // arguments, never by its key, which no program can write (loft#2072); any other type by its name.
@@ -1083,7 +1083,6 @@ pub fn instance_display(e: el::El, n: integer) -> text {
   "{el::def(e, d.instance_of).name}<{join([for a in d.instance_args { display_type_name(e, a) }], ", ")}>"
 }
 
-// port: data.rs integer_spec_name
 // An integer's source spelling: `integer` / `byte` for the templates (`IntegerSpec::
 // source_name`), a width alias by its range — never by width and sign alone (loft#1247) — else
 // an alias some source declares, else the range.
@@ -1108,7 +1107,7 @@ pub fn integer_spec_name(e: el::El, s: ir::IntegerSpec) -> text {
   if a != "" { a } else { "integer limit({s.min}, {s.max})" }
 }
 
-// port: data.rs integer_alias_any_source (all sources)
+// All sources.
 // The first type alias of exactly this range and width, the standard library's first; "" for
 // none.  The range and the width identify the type (a slot's not-null claim does not), the width
 // the alias's own `size(N)` where its range is plain (loft#1938); a user's alias is the fallback,
@@ -1160,7 +1159,7 @@ pub fn leftmost(e: el::El, n: integer) -> integer {
   }
 }
 
-// port: objects.rs parse_var_inner (`Value::Var(into)` without `.` / `[` / `#` / `as`)
+// `Value::Var(into)` without `.` / `[` / `#` / `as`.
 pub fn bind_copy_leaf(e: el::El, n0: integer) -> integer {
   n = n0;
   for _step in 0..64 {
@@ -2231,7 +2230,7 @@ fn iface_or_stub_method(name: text) -> text {
   key_rest(name)
 }
 
-// port: data.rs operator_form_of_member with data.rs operator_member_with (`@FR-Op-Bound`, `@FR-G-Sat`)
+// `@FR-Op-Bound`, `@FR-G-Sat`.
 // The concrete `operator` method answering bound stub `d` at `[h ↦ bound]`, or -1.
 pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> integer {
   sd = el::def(e, d);
@@ -2616,7 +2615,6 @@ pub fn bare_over(t: ir::TypeT, h: integer, tuples: boolean = false) -> boolean {
   }
 }
 
-// port: control.rs rewrite_text_returns_into
 // Every `return x` inside `n` written into the buffer first.
 pub fn into_buffer(n: ir::Node, tv: integer) -> ir::Node {
   match n {
@@ -2891,7 +2889,7 @@ fn collect_view_sets(n: ir::Node, out: vector<VarSet>) {
   }
 }
 
-// port: control.rs ViewWalk::template_call_views (loft#1872) — co-inductive check over a call to
+// Template_call_views (loft#1872) — co-inductive check over a call to
 // a generic template in a mutual recursion (`pick` -> `pick_again` -> `pick`).
 fn template_call_views(e: el::El, w: ViewCtx, d: integer, args: vector<ir::Node>, seen: vector<integer>) -> boolean {
   callee = el::def(e, d);
@@ -3043,7 +3041,7 @@ pub fn rebind_witness_op(e: el::El, o: ir::Node, p: integer, orig: integer) -> b
   }
 }
 
-// port: generics.rs promote_assigned_text_params (`@FR-F-ParamScalar` / `@FR-G-Mono`):
+// `@FR-F-ParamScalar` / `@FR-G-Mono`.
 // a `text` parameter an instance body assigns gets an owned `__tp_<name>` shadow seeded at entry.
 fn creates_stack_of(e: el::El, n: ir::Node, p: integer) -> boolean {
   match n {
@@ -3108,7 +3106,7 @@ pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
   if t >= 0 && el::def(e, t).def_type == el::DT_GENERIC { t } else { -1 }
 }
 
-// port: expressions.rs fn is_value_param — `@FR-F-ParamValue` (@C198): is a by-value parameter
+// `@FR-F-ParamValue` (@C198): is a by-value parameter
 // of this type the callee's own value record, a plain value struct, present or `V?` (`@FR-N-Shape`).
 // `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
 // (A hook's `self` is no such parameter, `@FR-Op-Hook`: the shadow sites ask
@@ -3120,7 +3118,7 @@ pub fn is_value_param(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
-// port: expressions.rs fn value_param_seed — the entry seed of a value-struct parameter's shadow
+// The entry seed of a value-struct parameter's shadow
 // `sh`: its own record, a copy of parameter `pp`'s (`sh = null; OpDatabase; OpCopyRecord`), which
 // `ir_param_value_copy` drops where no call of the function can write a store.  A `V?`
 // parameter's copy is made only where the argument is present (`@FR-B-Copy` over `@FR-L-Null`).
@@ -3145,7 +3143,7 @@ pub fn value_param_seed(e: el::El, vars: el_vars::Vars, sh: integer, pp: integer
   [el_ir::v_set(sh, ir::NdNull)] + fill
 }
 
-// port: generics.rs fn promote_value_params — `@FR-F-ParamValue` (@C198): a parameter the instance
+// `@FR-F-ParamValue` (@C198): a parameter the instance
 // binds to a value struct (`p: T` at `T = V`) gets the shadow a plain function's parse gives it,
 // seeded with a copy at entry, every use renamed; a closure that captured the parameter captures
 // the shadow.  A parameter the template already shadowed keeps its one.
@@ -3260,7 +3258,7 @@ fn copy_returned_params_in(vars: el_vars::Vars, n: ir::Node, ret: ir::TypeT, tai
   }
 }
 
-// port: control.rs copy_param_returns_of_fresh_instance (loft#2179, loft#2206)
+// loft#2179, loft#2206.
 pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
   ret = el::def(e, d).returned[0] ?? ir::TyVoid;
   rb = el_types::base(ret);
@@ -4459,7 +4457,7 @@ pub fn wide_spec() -> ir::IntegerSpec {
   ir::IntegerSpec { min: -2147483647, max: 4294967295, not_null: false, forced_size: 0 }
 }
 
-// `rename` (src/parser/mod.rs): an operator token's `Op…` name.
+// `rename`: an operator token's `Op…` name.
 pub fn rename(op: text) -> text {
   if op == "*" { return "Mul"; }
   if op == "+" { return "Add"; }
@@ -4483,7 +4481,6 @@ pub fn rename(op: text) -> text {
   op
 }
 
-// port: generics.rs has_bound_for_method
 // Does a bound of the type variable `holder` (else of the function being read) declare `method`
 // with `arity` parameters, itself or through an interface it extends (`@FR-G-Iface`)?
 pub fn has_bound_for_method(e: el::El, method: text, holder: integer, arity: integer) -> boolean {
@@ -4825,7 +4822,7 @@ fn has_null_ref_sentinel(e: el::El, n: ir::Node) -> boolean {
   false
 }
 
-// `Parser::place_buffer_of` (src/parser/expressions.rs): `@FR-R-Place`'s admission for "the buffer
+// `Parser::place_buffer_of`: `@FR-R-Place`'s admission for "the buffer
 // IS the place", shared by `h.v = f(…)` and `H { v: f(…) }`.
 pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node) -> PlaceBuf? {
   if e.first_pass || (env_variable("LOFT_NO_BUFFER_IS_PLACE") ?? "0") != "0" {
@@ -4859,7 +4856,7 @@ pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::No
   }
 }
 
-// `Parser::place_answer_copy` (src/parser/expressions.rs): `@FR-R-Place`'s foreign-exit clause —
+// `Parser::place_answer_copy`: `@FR-R-Place`'s foreign-exit clause —
 // the call handed the place, then its answer copied in when the exit taken answered another store.
 pub fn place_answer_copy(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node, vr: integer, elem_tp: ir::Node) -> vector<ir::Node> {
   tp = el_types::with_deps(el_vars::tp(vars, vr), [vr]);
@@ -4872,7 +4869,7 @@ pub fn place_answer_copy(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::
   [el_ir::v_set(ans, rhs), ir::NdIf { cond: same, t: ir::NdNull, f: copy }]
 }
 
-// `@FR-I-For` (`objects.rs:5911`): is `n` a loop source place (variable, `OpGet*` / `OpVarRef` chain, or `tvfield` off one)?
+// `@FR-I-For`: is `n` a loop source place (variable, `OpGet*` / `OpVarRef` chain, or `tvfield` off one)?
 pub fn is_loop_source_place(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdVar { n: _ } => true,
@@ -4882,7 +4879,7 @@ pub fn is_loop_source_place(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-// `@FR-I-For` (`objects.rs:5894`): record on the innermost active loop every place a loop source reads.
+// `@FR-I-For`: record on the innermost active loop every place a loop source reads.
 pub fn record_loop_source_places(e: el::El, vars: el_vars::Vars, n: ir::Node) {
   if len(vars.active_loops) == 0 {
     return;
@@ -4911,7 +4908,7 @@ pub fn record_loop_source_places(e: el::El, vars: el_vars::Vars, n: ir::Node) {
   }
 }
 
-// `@FR-I-For` (`expressions.rs:2116`): raise a held `loop-source-written` notice unless `next_stmt_expr` leaves the loop (`return`, or bare `break` of the innermost loop).
+// `@FR-I-For`: raise a held `loop-source-written` notice unless `next_stmt_expr` leaves the loop (`return`, or bare `break` of the innermost loop).
 pub fn settle_loop_write(e: el::El, vars: el_vars::Vars, next_stmt_expr: integer = -1) {
   if len(vars.pending_loop_write) == 0 {
     return;
@@ -4933,4 +4930,4 @@ pub fn settle_loop_write(e: el::El, vars: el_vars::Vars, next_stmt_expr: integer
   el::diag_warn(e, "loop-source-written", pw.at, "the loop read {pw.what} once, before its first round, so this write does not change what the loop walks — to loop until a condition changes, use `while`");
 }
 
-// `@FR-I-For` (`expressions.rs:2073`): `check_loop_source_write` lives in `el_ex_loop`.
+// `@FR-I-For`: `check_loop_source_write` lives in `el_ex_loop`.

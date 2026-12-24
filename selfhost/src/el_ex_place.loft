@@ -1895,7 +1895,7 @@ fn rhs_effect_free(e: el::El, n: integer) -> boolean {
   true
 }
 
-// `Parser::parse_assign_op`'s record arm (collections.rs, loft#1819): the composed value
+// `Parser::parse_assign_op`'s record arm (loft#1819): the composed value
 // copied into the place, through a `__place_N` where the place's addressing has an effect.
 fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Node, pb: ir::TypeT, x: Ex, literal_rhs: boolean) -> Ex {
   setup: vector<ir::Node> = [];

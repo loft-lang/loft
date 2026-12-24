@@ -11,7 +11,7 @@
 // @I58 — Parser (two-pass recursive descent to IR): a file's declarations and the `use`s that
 // import into it, read twice over one syntax tree.
 //
-// The declarations of a file (src/parser/definitions.rs and the item loop of src/parser/mod.rs
+// The declarations of a file (the definitions and the item loop of
 // `parse_file`), elaborated from the syntax tree.  Each function is named after the Rust one it
 // ports, and keeps its order of effects: a definition is added where the Rust parser adds it,
 // at the position the Rust lexer stands on then (`el::pos_at` of the token it is peeking).
@@ -749,7 +749,7 @@ fn rewrite_unknown(t: ir::TypeT, stub: integer, target: ir::TypeT) -> ir::TypeT?
   }
 }
 
-// ── the use region (src/parser/mod.rs `parse_file`, src/parser/imports.rs) ──
+// ── the use region ──
 
 // A `#package` directive among a file's items.
 fn has_package_directive(p: syntax::Syntax, items: vector<integer>) -> boolean {
@@ -834,7 +834,7 @@ fn claim_declared_type_names(e: el::El, items: vector<integer>) {
   }
 }
 
-// One parameter as `parse_arguments` collects it (src/data.rs `Argument`).
+// One parameter as `parse_arguments` collects it (`Argument`).
 pub struct Argument {
   pub name: text,
   pub typedef: ir::TypeT,
@@ -1610,7 +1610,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       // passes as any lambda's is; a keyed collection or a function is not carried.)
       ib = el_types::base(it);
       // (A short lambda answering a record parameter merges that parameter's attribute index into
-      // `returned` on pass 1, as `ref_return` does after `adopted_ret_defs` in `control.rs`.)
+      // `returned` on pass 1, as `ref_return` does after `adopted_ret_defs`.)
       if (ib is TyReference) && !starts_with(el::def(e, match ib { TyReference { n: rdn } => rdn, _ => 0 }).name, "__tuple<") {
         ds: vector<integer> = [];
         for tv in el_types::deps(vars.tail_tp[0] ?? ir::TyVoid) {
@@ -2538,7 +2538,7 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
     return "";
   }
   td = el::def(e, tn);
-  // port: data.rs key_type_name — a variant keys on its own name, as any type does.  An
+  // A variant keys on its own name, as any type does.  An
   // instance keys on its template, `t_4Grid_at`, as a `vector<τ>` receiver keys on `vector`
   // (loft#1539), and its member slot is the template's (`method_family`).
   if td.instance_of >= 0 {
@@ -2727,7 +2727,7 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
 }
 
 
-// @C140 `AliasFact::encode` of a declared type (src/data.rs): `""` plain, `a<n>` a user `type`
+// @C140 `AliasFact::encode` of a declared type: `""` plain, `a<n>` a user `type`
 // alias, `v<f>` a vector whose elements carry a fact, `t(<f>,…)` a tuple whose members do (`_`
 // a plain member).  The type is read off its syntax as `parse_type`, `sub_type` and
 // `parse_type_full` record it: the alias arm names a `type` definition outside the standard

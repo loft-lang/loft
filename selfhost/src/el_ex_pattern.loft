@@ -586,7 +586,7 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
   VArm { cond: cond, binds: binds, aliases: aliases, alts: [], fcond: null }
 }
 
-// `@FR-P-Opt-Ty` / `@FR-P-Alt-Diff` (`places.rs:891`): the optional form of a partial capture's
+// `@FR-P-Opt-Ty` / `@FR-P-Alt-Diff`: the optional form of a partial capture's
 // type — drops `forced_size` on a full-width narrow integer so its top value never collides with
 // the nullable sentinel.
 pub fn capture_optional(t: ir::TypeT) -> ir::TypeT {
@@ -605,7 +605,7 @@ pub fn capture_optional(t: ir::TypeT) -> ir::TypeT {
   ir::TyOptional { inner: t }
 }
 
-// `@FR-P-Opt-Ty` / `@FR-P-Alt-Diff` × `@FR-T-Absent` (`places.rs:921`): the absent value for a
+// `@FR-P-Opt-Ty` / `@FR-P-Alt-Diff` × `@FR-T-Absent`: the absent value for a
 // capture of promoted type `t` — for a tuple, the in-flight tuple of member value-nulls.
 pub fn absent_capture(e: el::El, t: ir::TypeT) -> ir::Node? {
   bt = el_types::base(t);
@@ -1287,7 +1287,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
                 rsrc = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(ft, if rsrc >= 0 { [rsrc] } else { [] });
               } else if el_types::base(ft) is TyFunction && !e.first_pass && el_ex_object::fn_field_split(e, pd, fname) {
-                // port: match_expr.rs fn pattern_field_value (`@FR-L-FieldCall`)
+                // `@FR-L-FieldCall`.
                 el::diag_error(e, -1, "the closure in field `{fname}` cannot be bound by a pattern: a binding would outlive the record that holds it — match the field as `{fname}: _` and call it as `.{fname}(…)` on the matched value");
                 return null;
               } else if el_types::base(ft) is TyFunction {
@@ -1707,7 +1707,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
               } else if el_types::base(ft) is TyTuple {
                 ft = el_types::without_deps(ft);
               } else if el_types::base(ft) is TyFunction && !e.first_pass && el_ex_object::fn_field_split(e, vd, el::def(e, vd).attributes[fa]!.name) {
-                // port: match_expr.rs fn pattern_field_value (`@FR-L-FieldCall`)
+                // `@FR-L-FieldCall`.
                 field_name = el::def(e, vd).attributes[fa]!.name;
                 el::diag_error(e, -1, "the closure in field `{field_name}` cannot be bound by a pattern: a binding would outlive the record that holds it — match the field as `{field_name}: _` and call it as `.{field_name}(…)` on the matched value");
                 return null;
@@ -1881,7 +1881,7 @@ pub fn branch_yields_null(e: el::El, v: ir::Node) -> boolean {
   }
 }
 
-// port: control.rs behind_a_halt (`@FR-C-Never`, loft#2682)
+// `@FR-C-Never`, loft#2682.
 fn behind_a_halt(e: el::El, ops: vector<ir::Node>) -> boolean {
   for o in ops {
     if o#index < len(ops) - 1 {

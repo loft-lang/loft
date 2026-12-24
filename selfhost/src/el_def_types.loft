@@ -481,7 +481,7 @@ pub fn parse_enum(e: el::El, at: integer, name: text, tvars: vector<integer>, va
   e.type_vars = saved_tv;
 }
 
-// `@FR-G-Regular` (`src/parser/definitions.rs:8781-8855`): a generic struct or enum may name
+// `@FR-G-Regular`: a generic struct or enum may name
 // itself in its fields only at its own type variables, unchanged (`kids: vector<Tree<T>>`).
 fn irregular_self_instance(e: el::El, d_nr: integer, own: vector<integer>, t: ir::TypeT) -> integer {
   bt = el_types::base(t);
@@ -1170,7 +1170,7 @@ fn symbolic_member(form: text, arity: integer) -> text {
   ""
 }
 
-// `rename` (src/parser/mod.rs): an operator token's name in `Op…` spellings.
+// `rename`: an operator token's name in `Op…` spellings.
 fn op_rename(tok: text) -> text {
   if tok == "[]" { return "Index"; }
   tok

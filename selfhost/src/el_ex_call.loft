@@ -208,7 +208,7 @@ fn subst_default_params(n: ir::Node, given: vector<ir::Node>) -> ir::Node {
 // `Parser::call_nr` through `process_call_args`, for a definition whose parameters each take
 // their argument as it is (`convert`'s equal case) and whose result is a scalar: the call and
 // its declared result.  Defaults, hidden buffers, conversions and heap results are refused.
-// port: data.rs Type::is_amp_rebindable_heap — a `&` to a heap kind the write-back re-points:
+// A `&` to a heap kind the write-back re-points:
 // a record, a struct enum, a vector or a keyed collection.
 pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
   match t {
@@ -227,7 +227,6 @@ pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: parser/mod.rs callee_param_rebinds_owned with closures.rs collect_param_rebinds_owned —
 // which of function `f`'s parameters its body rebinds with a store it owns (`p = <owned>`), or
 // hands to a callee that does.  The caller needs the answer at the call site: the write-back
 // lands in its binding, and the callee cannot see which store it owns (loft#1287).  Over a
@@ -269,7 +268,7 @@ fn rebinds_owned_here(e: el::El, f: integer, w: &param_walk::ParamWalk) -> vecto
   out
 }
 
-// `param_attr` (src/parser/closures.rs): the VISIBLE parameter — its attribute index — that
+// `param_attr`: the VISIBLE parameter — its attribute index — that
 // variable `v` of `f` is, or -1 for a local or a hidden parameter (a renamed return buffer, a
 // text work buffer).  A parameter's variable is numbered by its attribute index
 // only while every attribute exists before the body's first local: a hidden one added later (a
@@ -798,7 +797,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if pt is TyRefVar && !(a.hidden) {
       // @PLN236 value-or-place census: a binder handed to a `&` parameter.
       el_vp_census::link_argument(e, vars, el_ir::unspan(arg), a.name);
-      // port: call_args.rs (`@FR-B-RefType-Return`, `@FR-Const-Value`): a `-> const &T` place
+      // `@FR-B-RefType-Return`, `@FR-Const-Value`: a `-> const &T` place
       // cannot be handed to a mutable `&T` parameter.
       if !e.first_pass && !a.value_const && match el_ir::unspan(arg) { NdCall { def_nr: cd } => cd >= 0 && cd < len(e.b.data.definitions) && el::def(e, cd).returned_ref && el::def(e, cd).returned_const, _ => false } {
         el::diag_error(e, -1, "Cannot pass a `const &` return place to mutable `&` parameter '{a.name}' — declare the parameter `const &` or pass a local copy");
@@ -948,7 +947,6 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [wa!];
       continue;
     }
-    // port: convert.rs unboxes_stored_tuple -> unbox_tuple_from_dbref
     ubtd = match el_types::base(el_types::peel_link(at)) { TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 }, _ => -1 };
     if ubtd >= 0 && pt is TyTuple {
       dste = match pt { TyTuple { elems: dte } => dte, _ => [] };
@@ -988,7 +986,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
     } else if !e.first_pass && !(display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(pt))) {
-      // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
+      // `validate_convert`: a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
       // fields is a record, never its variant number (`@FR-C-Num` lists no such conversion).
@@ -1047,7 +1045,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         conv += [arg];
       }
     } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || (el_convert::plain_enum(el_types::peel_link(at)) && el_types::base(pt) is TyInteger) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || ((el_types::base(at) is TyTuple) && (el_types::base(pt) is TyTuple)) || (record_enum(e, at) && plain_kind(pt))) {
-      // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
+      // `validate_convert`: a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
       // fields is a record, never its variant number (`@FR-C-Num` lists no such conversion).
@@ -1382,7 +1380,7 @@ fn fn_type_source(e: el::El, t: ir::TypeT) -> text {
 }
 
 // `convert`'s cases that need no conversion op: the same type, or a vector of any element into
-// a parameter declared as a bare `vector` (an unknown element, convert.rs's vector arm).
+// a parameter declared as a bare `vector` (an unknown element, the conversion's vector arm).
 // `Parser::one_plain_enum`: two operands, each a value of the same plain enum (a `&E` included);
 // a `never` operand is a value of the other's enum (`@FR-C-Never`).
 pub fn one_plain_enum(types: vector<ir::TypeT>) -> boolean {

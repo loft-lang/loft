@@ -1189,7 +1189,6 @@ pub fn fnref_text_buffer_vars(e: el::El, vars: el_vars::Vars, params: integer, r
   [for _i in 0..fnref_text_buffers(e, params, ret) { el_vars::work_text(vars) }]
 }
 
-// port: data.rs fnref_text_buffers
 // For a text result: the most hidden text buffers any text function of `params` visible
 // parameters takes, at least one.  None for any other result.
 pub fn fnref_text_buffers(e: el::El, params: integer, ret: ir::TypeT) -> integer {
@@ -1215,7 +1214,6 @@ pub fn fnref_text_buffers(e: el::El, params: integer, ret: ir::TypeT) -> integer
   most
 }
 
-// port: control.rs push_fnref_text_buffers
 // One cleared `OpCreateStack` argument per buffer, after the visible arguments (the callee's
 // order: visible parameters, then work buffers, then the closure the call reads from the value).
 pub fn push_fnref_text_buffers(e: el::El, work_vars: vector<integer>) -> vector<ir::Node> {
@@ -1628,7 +1626,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return sz!;
     }
   }
-  // `deliver` / `expose` / `release(tag, value)` (control.rs, @PLN105): builtins by name, void
+  // `deliver` / `expose` / `release(tag, value)` (@PLN105): builtins by name, void
   // on both passes; the second lowers each to its op with the value by VALUE and its type's
   // store row (`get_type`): a record's, or a keyed collection's.
   if d < 0 && source < 0 && len(list) == 2 && (name == "deliver" || name == "expose" || name == "release") {
@@ -2485,7 +2483,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
     return free;
   }
   td = el::def(e, tn);
-  // port: data.rs candidates — a variant dispatches on its enum, unless it declares the method
+  // A variant dispatches on its enum, unless it declares the method
   // under its own name; then the lookup below stays on the variant.
   declares_own = false;
   if td.def_type == el::DT_ENUM_VALUE {

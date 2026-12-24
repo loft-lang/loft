@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — the `Function` (src/variables/mod.rs) and `Type` (src/data.rs) questions the
+// @PLN91 — the `Function` and `Type` questions the
 // transcribed scope pass asks (`scope_*.loft`, doc/claude/plans/91-self-host/scope-pass-port.md),
 // read off the program image's `ir::Function`.  One loft function per Rust method, named as it
 // is; the type questions own.loft already ports are called there.
@@ -13,12 +13,11 @@ use binds;
 // `u16::MAX`: no variable, no scope.
 pub NONE = 65535;
 
-// port: variables/mod.rs fn count
 pub fn count(f: ir::Function) -> integer {
   len(f.variables)
 }
 
-// port: variables/mod.rs fn tp — `Type::Unknown(0)` past the table.
+// `Type::Unknown(0)` past the table.
 pub fn tp(f: ir::Function, v: integer) -> ir::TypeT {
   x = f.variables[v];
   if x == null {
@@ -27,18 +26,17 @@ pub fn tp(f: ir::Function, v: integer) -> ir::TypeT {
   x.type_def[0] ?? ir::TyUnknown { n: 0 }
 }
 
-// port: data.rs fn base — one `Optional` peeled.
+// One `Optional` peeled.
 pub fn base(t: ir::TypeT) -> ir::TypeT {
   match t { TyOptional { inner } => inner, _ => t }
 }
 
-// port: variables/mod.rs fn name
 pub fn name(f: ir::Function, v: integer) -> text {
   x = f.variables[v];
   if x == null { "??" } else { x.name }
 }
 
-// port: variables/mod.rs fn written_name — the name as the author wrote it, without the
+// The name as the author wrote it, without the
 // `#<n>` a split binding carries (`e#900028` is the author's `e`).
 pub fn written_name(f: ir::Function, v: integer) -> text {
   nm = name(f, v);
@@ -54,31 +52,28 @@ pub fn written_name(f: ir::Function, v: integer) -> text {
   nm[0..h!]
 }
 
-// port: variables/mod.rs fn is_argument
 pub fn is_argument(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
   if x == null { false } else { x.argument }
 }
 
-// port: variables/mod.rs fn is_skip_free
 pub fn is_skip_free(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
   if x == null { false } else { x.skip_free }
 }
 
-// port: variables/mod.rs fn is_join_moved — an owned-join `??` temp a bind took (`@FR-H-Move`)
+// An owned-join `??` temp a bind took (`@FR-H-Move`)
 pub fn is_join_moved(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
   if x == null { false } else { x.join_moved }
 }
 
-// port: variables/mod.rs fn is_captured
 pub fn is_captured(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
   if x == null { false } else { x.captured }
 }
 
-// port: variables/mod.rs fn was_loop_var — has `v` served as a loop's variable?
+// Has `v` served as a loop's variable?
 pub fn was_loop_var(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
   if x == null { false } else { x.was_loop_var }
@@ -97,13 +92,12 @@ pub fn is_pattern_capture(f: ir::Function, v: integer) -> boolean {
   if x == null { false } else { x.pattern_capture }
 }
 
-// port: variables/mod.rs fn is_ref_home — `@FR-H-RefHome`, a store a stored reference names.
+// `@FR-H-RefHome`, a store a stored reference names.
 pub fn is_ref_home(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
   if x == null { false } else { x.ref_home }
 }
 
-// port: variables/mod.rs fn has_ref_home
 pub fn has_ref_home(f: ir::Function) -> boolean {
   for x in f.variables {
     if x.ref_home {
@@ -113,13 +107,13 @@ pub fn has_ref_home(f: ir::Function) -> boolean {
   false
 }
 
-// port: variables/mod.rs fn is_place_buffer — a buffer a placed call result is claimed in.
+// A buffer a placed call result is claimed in.
 pub fn is_place_buffer(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
   if x == null { false } else { x.place_buffer }
 }
 
-// port: variables/mod.rs fn viewers_of — the variables that may share `root`'s store: through
+// The variables that may share `root`'s store: through
 // the deps they carry now and, where `earlier_binds`, every earlier bind's (`Variable::viewed`);
 // where one of those stores is a caller's, every heap parameter and the locals viewing one.
 // `store_viewers` asks it with the earlier binds, `store_viewers_now` without.
@@ -184,7 +178,7 @@ pub fn viewer_closure(f: ir::Function, start: integer, earlier_binds: boolean) -
   seen
 }
 
-// port: data.rs fn heap_dep `.is_some()` — a heap type, read through `base()`.
+// `.is_some()` — a heap type, read through `base()`.
 pub fn has_heap_dep(t: ir::TypeT) -> boolean {
   match base(t) {
     TyReference => true,
@@ -199,7 +193,7 @@ pub fn has_heap_dep(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: variables/mod.rs fn var — the variable `nm` names in the names map, -1 for none.
+// The variable `nm` names in the names map, -1 for none.
 pub fn var(f: ir::Function, nm: text) -> integer {
   for n in f.names {
     if n.name == nm {
@@ -209,7 +203,7 @@ pub fn var(f: ir::Function, nm: text) -> integer {
   -1
 }
 
-// port: data.rs fn reads_var — does `n` name `v` anywhere (`names_var_here`: a read, a `Set`
+// Does `n` name `v` anywhere (`names_var_here`: a read, a `Set`
 // target, a tuple access, a call through it, an iterator, a fn-ref's work variable)?
 pub fn names_var(n: ir::Node, v: integer) -> boolean {
   u = unspan(n);
@@ -235,7 +229,7 @@ pub fn names_var(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: variables/mod.rs fn is_compiler_generated — a value-struct parameter's shadow is the
+// A value-struct parameter's shadow is the
 // parameter's own variable (`is_value_param_shadow`).
 pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
   fn_label(f, v).starts_with("_") && !binds::is_value_param_shadow(f, v)
@@ -248,41 +242,39 @@ pub fn is_hidden_container(f: ir::Function, v: integer) -> boolean {
   is_compiler_generated(f, v) && !(is_argument(f, v) && fn_label(f, v) == "__closure")
 }
 
-// port: variables/mod.rs fn label (`@FR-B-Name`) — the name when the compiler made it, empty
+// `@FR-B-Name`: the name when the compiler made it, empty
 // for one the program wrote.
 pub fn fn_label(f: ir::Function, v: integer) -> text {
   own::var_label(f, v)
 }
 
-// port: variables/mod.rs fn is_place_temp — a hoisted write place (`__place_N`), the address
+// A hoisted write place (`__place_N`), the address
 // `@FR-E-Asgn-Compound` binds once and writes through: never a value a bind may copy.
 pub fn is_place_temp(f: ir::Function, v: integer) -> boolean {
   is_compiler_generated(f, v) && fn_label(f, v).starts_with("__place_")
 }
 
-// port: variables/mod.rs fn rebind_orig — `None` as -1.
+// `None` as -1.
 pub fn rebind_orig(f: ir::Function, v: integer) -> integer {
   x = f.variables[v];
   if x == null || x.rebind_orig == NONE { -1 } else { x.rebind_orig }
 }
 
-// port: variables/mod.rs fn owner_witness — `None` as -1.
+// `None` as -1.
 pub fn owner_witness(f: ir::Function, v: integer) -> integer {
   x = f.variables[v];
   if x == null || x.owner_witness == NONE { -1 } else { x.owner_witness }
 }
 
-// port: data.rs fn depend
 pub fn depend(t: ir::TypeT) -> vector<integer> {
   own::depend_of(t)
 }
 
-// port: variables/mod.rs `tp(v).depend()`
+// (v).depend()`
 pub fn deps(f: ir::Function, v: integer) -> vector<integer> {
   own::depend_of(tp(f, v))
 }
 
-// port: data.rs fn has_no_deps
 pub fn has_no_deps(t: ir::TypeT) -> boolean {
   match t {
     TyRefVar { inner } => has_no_deps(inner),
@@ -299,7 +291,6 @@ pub fn has_no_deps(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: variables/mod.rs fn deps_are_guarded_backings
 fn deps_are_guarded_backings(f: ir::Function, v: integer) -> boolean {
   if rebind_orig(f, v) >= 0 {
     return false;
@@ -317,12 +308,11 @@ fn deps_are_guarded_backings(f: ir::Function, v: integer) -> boolean {
   true
 }
 
-// port: variables/mod.rs fn proxy_says_owned
 pub fn proxy_says_owned(f: ir::Function, v: integer) -> boolean {
   (has_no_deps(tp(f, v)) || deps_are_guarded_backings(f, v)) && !is_skip_free(f, v)
 }
 
-// port: data.rs fn is_dbref, on the type as given.
+// On the type as given.
 pub fn is_dbref(t: ir::TypeT) -> boolean {
   match t {
     TyReference => true,
@@ -356,7 +346,7 @@ pub fn is_record(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: parser/vectors.rs fn is_keyed — through `base()`.
+// Through `base()`.
 // `use_analysis::native_writes` — does native `c` write the heap value it is handed at `i`: a
 // vector, a record or a keyed collection it does not declare `const`?  A native has no body to
 // read; `LOFT_NO_NATIVE_HAND_OFF_WRITE` answers no.
@@ -441,7 +431,7 @@ pub fn kind_name(t: ir::TypeT) -> text {
   }
 }
 
-// port: variables/mod.rs fn add_temp_var — an existing name is handed back (re-typed where a
+// An existing name is handed back (re-typed where a
 // generated temp's type changed), else a new variable with that name.
 pub fn add_temp_var(f: ir::Function, nm: text, t: ir::TypeT) -> integer {
   for n in f.names {
@@ -478,12 +468,12 @@ pub fn copy_variable(f: ir::Function, v: integer) -> integer {
   nv
 }
 
-// port: variables/mod.rs fn make_independent — `remove` out of `v`'s deps.
+// `remove` out of `v`'s deps.
 pub fn make_independent(f: ir::Function, v: integer, remove: integer) {
   f.variables[v].type_def = [without_dep(tp(f, v), remove)];
 }
 
-// port: data.rs fn without_deps — the type with every dep list emptied.
+// The type with every dep list emptied.
 pub fn without_deps(t: ir::TypeT) -> ir::TypeT {
   out = t;
   for d in own::depend_of(t) {
@@ -603,7 +593,7 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
   n
 }
 
-// port: data.rs fn def_nr — the definition named `nm`, -1 for none; a made one is not found by
+// The definition named `nm`, -1 for none; a made one is not found by
 // name (C23-R7).
 pub fn def_nr(b: ir::Bundle, nm: text) -> integer {
   for d in b.data.definitions {
@@ -659,7 +649,7 @@ pub fn children(n: ir::Node) -> vector<ir::Node> {
   }
 }
 
-// port: data.rs fn reads_var — a `Var(v)` anywhere in `n`.
+// A `Var(v)` anywhere in `n`.
 pub fn reads_var(n: ir::Node, v: integer) -> boolean {
   match n {
     NdVar { n: x } => if x == v { return true; },
@@ -673,7 +663,7 @@ pub fn reads_var(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: variables/mod.rs fn promoted_from — the argument a shadow local stands for, -1 for none.
+// The argument a shadow local stands for, -1 for none.
 // The image does not carry the field: the parser names every shadow it promotes `__tp_<arg>`
 // (a text or tuple parameter) or `__bx_<arg>` (a boxed scalar a closure mutates), so the
 // argument is read off the label (a program's own `__tp_x` is no shadow).
@@ -692,7 +682,7 @@ pub fn promoted_from(f: ir::Function, v: integer) -> integer {
   -1
 }
 
-// port: variables/mod.rs fn param_record_readers — `@FR-R-Rebind`, `@FR-F-ParamValue`: the
+// `@FR-R-Rebind`, `@FR-F-ParamValue`: the
 // variables that may read parameter `p`'s record when a caller hands it in as the return buffer:
 // `p`, its store viewers, and a shadow of `p` (`__tp_<name>`) with its viewers, whose reads are
 // reads of `p`'s record once `ir_param_value_copy` drops the copy.
@@ -713,7 +703,7 @@ pub fn param_record_readers(f: ir::Function, p: integer) -> vector<integer> {
   readers
 }
 
-// port: variables/mod.rs fn add_join_owners — `tmp` may instead deliver the stores `owners` hold.
+// `tmp` may instead deliver the stores `owners` hold.
 pub fn add_join_owners(f: ir::Function, tmp: integer, owners: vector<integer>) {
   if tmp < 0 || tmp >= len(f.variables) {
     return;
@@ -725,7 +715,7 @@ pub fn add_join_owners(f: ir::Function, tmp: integer, owners: vector<integer>) {
   }
 }
 
-// port: variables/mod.rs fn join_owners — the other stores `v` (a `??` temp, an arm-bound vector)
+// The other stores `v` (a `??` temp, an arm-bound vector)
 // may deliver; empty for every other local.
 pub fn join_owners(f: ir::Function, v: integer) -> vector<integer> {
   if v < 0 || v >= len(f.variables) {

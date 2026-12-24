@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `src/scopes/free_vars.rs` transcribed: a scope EXIT — the releases a block, a loop pass or a
-// return runs on the way out, around the value leaving with it — with the return helpers it calls
-// from `returns.rs` and `insert_free.rs`: the release half of the scope and lifetime tracker
+// A scope EXIT — the releases a block, a loop pass or a
+// return runs on the way out, around the value leaving with it — with the return helpers it calls:
+// the release half of the scope and lifetime tracker
 // `@I60`.  Unhandled exit shapes call `scope_scan::refuse` by name.
 
 use scope_arm_release;
@@ -29,7 +29,7 @@ use scope_backings;
 use scope_store_flow;
 use scope_return_field;
 
-// port: free_vars.rs struct Delivered — the return's sources; the locals whose hook the return
+// The return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out
 // (`moved_out`: the returned local `moved_x`, -1 for none, and its `moved_holders`).
 pub struct Delivered {
@@ -43,7 +43,7 @@ pub fn no_delivery() -> Delivered {
   Delivered { sources: [], arm_dropped: [], moved_x: -1, moved_holders: [] }
 }
 
-// port: get_free_vars.rs `unless_moved` — a holder's hook runs only where it holds a record
+// A holder's hook runs only where it holds a record
 // other than the one this return hands out (loft#1628).
 pub fn unless_moved(s: scope_scan::Scopes, b: ir::Bundle, d: Delivered, h: integer, hook: ir::Node?) -> ir::Node? {
   if hook == null || d.moved_x < 0 || !scope_fn::has(d.moved_holders, h) {
@@ -52,7 +52,7 @@ pub fn unless_moved(s: scope_scan::Scopes, b: ir::Bundle, d: Delivered, h: integ
   ir::NdIf { cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpNeRef"), args: [ir::NdVar { n: h }, ir::NdVar { n: d.moved_x }] }, t: hook!, f: ir::NdNull }
 }
 
-// port: free_vars.rs fn text_buffer_in_frame — `tp` with a dep on the hidden TEXT buffer
+// `tp` with a dep on the hidden TEXT buffer
 // renumbered from the attribute index to the argument variable it is; `tp` itself where no dep
 // names it (Rust's `None`).  The sweep to the frame's own scope is handed the declared return
 // type, whose deps number attributes, and every reader takes them as frame variables (loft#2282).
@@ -73,7 +73,7 @@ fn text_buffer_in_frame(d: ir::Definition, tp: ir::TypeT, f: ir::Function) -> ir
   renumber_text_buffer(tp, bufs, args) ?? tp
 }
 
-// port: free_vars.rs fn renumber_text_buffer — null where no dep names the buffer; a tuple's
+// Null where no dep names the buffer; a tuple's
 // members one by one.
 fn renumber_text_buffer(tp: ir::TypeT, bufs: vector<integer>, args: vector<integer>) -> ir::TypeT? {
   match scope_fn::base(tp) {
@@ -114,7 +114,7 @@ fn renumber_text_buffer(tp: ir::TypeT, bufs: vector<integer>, args: vector<integ
   scope_inline_returns::with_deps(tp, frame)
 }
 
-// port: free_vars.rs fn record_capture_slots — the capture slots closure record `record`'s builds
+// The capture slots closure record `record`'s builds
 // write (`OpSetDbRef(record, offset, capture)`), as byte offsets in walk order.
 fn record_capture_slots(code: ir::Node, record: integer, set_dbref: integer) -> vector<integer> {
   out: vector<integer> = [];
@@ -725,7 +725,7 @@ fn joins_as_record(t: ir::TypeT) -> boolean {
   scope_fn::is_record(t) && (len(env_variable("LOFT_NO_NULLABLE_JOIN_SOURCE")) == 0 || !(t is TyOptional))
 }
 
-// port: parser/vectors.rs fn is_collection — a vector or a keyed collection, through `base()`.
+// A vector or a keyed collection, through `base()`.
 fn is_collection(t: ir::TypeT) -> boolean {
   scope_fn::base(t) is TyVector || scope_fn::is_keyed(t)
 }
@@ -739,7 +739,7 @@ fn hidden_attr_named(d: ir::Definition, nm: text) -> boolean {
   false
 }
 
-// port: free_vars.rs fn names_free_of — a free of `w` in a sweep op: plain, witness-guarded, or
+// A free of `w` in a sweep op: plain, witness-guarded, or
 // behind an `if`.
 fn names_free_of(op: ir::Node, w: integer, free: integer, free_if: integer) -> boolean {
   match scope_fn::unspan(op) {
@@ -758,7 +758,7 @@ fn any_free_of(ls: vector<ir::Node>, w: integer, free: integer, free_if: integer
   false
 }
 
-// port: free_vars.rs fn guard_against — an `OpFreeRefIfDistinct(_, s)` with `s` in `witnesses`.
+// An `OpFreeRefIfDistinct(_, s)` with `s` in `witnesses`.
 fn guard_against(op: ir::Node, witnesses: vector<integer>, free_if: integer) -> boolean {
   match scope_fn::unspan(op) {
     NdCall { def_nr, args } => def_nr == free_if && len(args) > 1 && (match scope_fn::unspan(args[1]!) { NdVar { n: x } => scope_fn::has(witnesses, x), _ => false }),
@@ -767,7 +767,7 @@ fn guard_against(op: ir::Node, witnesses: vector<integer>, free_if: integer) -> 
   }
 }
 
-// port: free_vars.rs fn rekey_guard — every `OpFreeRefIfDistinct(_, s)` with `s` in `witnesses`
+// Every `OpFreeRefIfDistinct(_, s)` with `s` in `witnesses`
 // re-keyed on `ret`, through spans and `if` arms.
 fn rekey_guard(op: ir::Node, witnesses: vector<integer>, ret: integer, free_if: integer) -> ir::Node {
   match op {
@@ -834,7 +834,7 @@ fn distinct_frees(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vec
   }
 }
 
-// port: free_vars.rs fn hooks_follow_returned_frees — a hook just ahead of an
+// A hook just ahead of an
 // `OpFreeRefIfDistinct(w, ret)` is made conditional the same way (`@FR-H-Drop`, loft#2552).
 // `LOFT_NO_RETURNED_HOOK_GUARD=1` leaves it bare.
 fn hooks_follow_returned_frees(s: scope_scan::Scopes, ls: vector<ir::Node>, ret: integer) {
@@ -876,7 +876,6 @@ fn names_var0(args: vector<ir::Node>, w: integer) -> boolean {
   len(args) > 0 && match scope_fn::unspan(args[0]!) { NdVar { n } => n == w, _ => false }
 }
 
-// port: free_vars.rs fn return_borrows_closure
 fn return_borrows_closure(d: ir::Definition) -> boolean {
   for a in d.attributes {
     if own::attr_label(a) == "__closure" {
@@ -890,7 +889,7 @@ fn return_borrows_closure(d: ir::Definition) -> boolean {
 // the marker that keeps the rewrite idempotent across the scan's phases.
 ARMED_VIEW_RETURN = "materialized_view_return_armed";
 
-// port: returns.rs fn is_presence_tested_copy — `if <test> { absent } else { copy }`, the
+// `if <test> { absent } else { copy }`, the
 // present-only delivery of a local that may hold nothing.
 fn is_presence_tested_copy(absent: ir::Node, copy: ir::Node) -> boolean {
   null_leaf = match scope_fn::unspan(absent) {
@@ -904,7 +903,7 @@ fn is_presence_tested_copy(absent: ir::Node, copy: ir::Node) -> boolean {
   }
 }
 
-// port: returns.rs fn return_tail — the value a return yields.
+// The value a return yields.
 fn return_tail(v: ir::Node) -> ir::Node {
   match v {
     NdSpan { inner } => return_tail(inner),
@@ -915,7 +914,7 @@ fn return_tail(v: ir::Node) -> ir::Node {
   }
 }
 
-// port: returns.rs fn return_copied_local — the frame's own local a return COPIES onto the
+// The frame's own local a return COPIES onto the
 // return buffer (the source of the first `OpCopyRecord` that qualifies), -1 for none.
 fn return_copied_local(s: scope_scan::Scopes, expr: ir::Node, f: ir::Function) -> integer {
   ops: vector<ir::Node> = [];
@@ -943,7 +942,7 @@ fn return_copied_local(s: scope_scan::Scopes, expr: ir::Node, f: ir::Function) -
   -1
 }
 
-// port: returns.rs fn return_copies_whole_local — D-heap-7, the whole LOCAL a return copies
+// D-heap-7, the whole LOCAL a return copies
 // onto the return buffer when the copy owns that local's release; -1 for none.
 fn return_copies_whole_local(s: scope_scan::Scopes, b: ir::Bundle, expr: ir::Node, f: ir::Function) -> integer {
   ops: vector<ir::Node> = [];
@@ -993,7 +992,7 @@ fn arm_hand_off(s: scope_scan::Scopes, arm: ir::Node, f: ir::Function) -> intege
   }
 }
 
-// port: returns.rs fn join_arm_hand_offs — every arm of a join, in order; false where the value
+// Every arm of a join, in order; false where the value
 // is not a join.
 fn join_arm_hand_offs(s: scope_scan::Scopes, value: ir::Node, f: ir::Function, out: vector<integer>) -> boolean {
   match scope_fn::unspan(value) {
@@ -1071,7 +1070,7 @@ fn rearm_return(s: scope_scan::Scopes, v: ir::Node, join: ir::Node) -> ir::Node 
   }
 }
 
-// port: returns.rs fn inject_per_arm — each arm of the join given the hooks its own path owes.
+// Each arm of the join given the hooks its own path owes.
 fn inject_per_arm(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, f: ir::Function, sources: vector<integer>) -> ir::Node {
   match value {
     NdSpan { pos, inner } => if scope_fn::unspan(inner) is NdIf {
@@ -1099,7 +1098,7 @@ fn inject_per_arm(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, f: ir::
   inject_before_arm_value(value, ops)
 }
 
-// port: returns.rs fn inject_before_arm_value — `ops` as statements before the value an arm
+// `ops` as statements before the value an arm
 // yields.
 fn inject_before_arm_value(arm: ir::Node, ops: vector<ir::Node>) -> ir::Node {
   if len(ops) == 0 {
@@ -1140,7 +1139,7 @@ fn inject_before_arm_value(arm: ir::Node, ops: vector<ir::Node>) -> ir::Node {
   }
 }
 
-// port: returns.rs fn move_join_hooks_into_arms — loft#1515 shape 2: the locals whose hook moved
+// Loft#1515 shape 2: the locals whose hook moved
 // into the arms of a join-return, into `done`; the rewritten return (`expr` itself where
 // `done` stays empty).
 fn move_join_hooks_into_arms(s: scope_scan::Scopes, b: ir::Bundle, expr: ir::Node, f: ir::Function, done: vector<integer>) -> ir::Node {
@@ -1168,7 +1167,6 @@ fn move_join_hooks_into_arms(s: scope_scan::Scopes, b: ir::Bundle, expr: ir::Nod
   rearm_return(s, expr, new_join)
 }
 
-// port: returns.rs fn return_has_null_arm
 pub fn return_has_null_arm(n: ir::Node, null_nr: integer) -> boolean {
   match scope_fn::unspan(n) {
     NdNull => true,
@@ -1185,7 +1183,6 @@ pub fn return_has_null_arm(n: ir::Node, null_nr: integer) -> boolean {
   }
 }
 
-// port: returns.rs fn return_has_non_source_arm
 fn return_has_non_source_arm(n: ir::Node, sources: vector<integer>, in_join: boolean) -> boolean {
   match scope_fn::unspan(n) {
     NdIf { t, f } => return_has_non_source_arm(t, sources, true) || return_has_non_source_arm(f, sources, true),
@@ -1201,7 +1198,6 @@ fn return_has_non_source_arm(n: ir::Node, sources: vector<integer>, in_join: boo
   }
 }
 
-// port: data.rs fn is_place_read
 fn is_place_read(b: ir::Bundle, n: ir::Node) -> boolean {
   match scope_fn::unspan(n) {
     NdVar => true,
@@ -1213,7 +1209,7 @@ fn is_place_read(b: ir::Bundle, n: ir::Node) -> boolean {
   }
 }
 
-// port: free_vars.rs fn has_return_buffer — a hidden record or vector attribute.
+// A hidden record or vector attribute.
 fn has_return_buffer(d: ir::Definition) -> boolean {
   for a in d.attributes {
     if a.hidden {
@@ -1228,7 +1224,6 @@ fn has_return_buffer(d: ir::Definition) -> boolean {
   false
 }
 
-// port: free_vars.rs fn tail_is_value_call
 fn tail_is_value_call(b: ir::Bundle, expr: ir::Node) -> boolean {
   match scope_fn::unspan(tail(expr)) {
     NdCall { def_nr } => {
@@ -1253,7 +1248,7 @@ fn sink_borrowing_branch(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, exp
   []
 }
 
-// port: free_vars.rs fn bind_return_temp — a value branch an arm of which borrows a frame
+// A value branch an arm of which borrows a frame
 // local is written out per arm (`sink_return_branch`), behind the temp's null, so each arm's
 // bind is the call bind that copies a borrowed result (`@FR-O-Complete`, loft#2021).  A lifted
 // argument's preamble is hoisted out first, giving a mid-body return the body tail's shape,
@@ -1360,7 +1355,7 @@ fn sinkable(s: scope_scan::Scopes, fun: ir::Function, n: ir::Node) -> boolean {
   }
 }
 
-// port: free_vars.rs fn sink_return_branch's `sink` — every arm's value bound to `tmp`.
+// `sink` — every arm's value bound to `tmp`.
 fn sink(s: scope_scan::Scopes, n: ir::Node, tmp: integer) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: sink(s, inner, tmp) },
@@ -1389,7 +1384,6 @@ fn sink(s: scope_scan::Scopes, n: ir::Node, tmp: integer) -> ir::Node {
   }
 }
 
-// port: returns.rs fn is_value_return_type
 pub fn is_value_return_type(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyTuple { elems } => {
@@ -1413,7 +1407,6 @@ pub fn is_value_return_type(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: returns.rs fn is_heap_return_type
 fn is_heap_return_type(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyReference => true,
@@ -1424,7 +1417,6 @@ fn is_heap_return_type(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: returns.rs fn tail_is_branch
 fn tail_is_branch(n: ir::Node) -> boolean {
   match n {
     NdIf => true,
@@ -1453,7 +1445,6 @@ fn is_null_terminal(n: ir::Node, null_nr: integer) -> boolean {
   }
 }
 
-// port: returns.rs fn returned_var_null_unified
 pub fn returned_var_null_unified(n: ir::Node, null_nr: integer) -> integer {
   match n {
     NdVar { n: v } => v,
@@ -1483,7 +1474,6 @@ pub fn returned_var_null_unified(n: ir::Node, null_nr: integer) -> integer {
   }
 }
 
-// port: returns.rs fn collect_return_sources
 pub fn collect_return_sources(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
   match n {
     NdVar { n: v } => if !scope_fn::has(out, v) { out += [v]; },
@@ -1510,7 +1500,7 @@ pub fn collect_return_sources(s: scope_scan::Scopes, n: ir::Node, out: vector<in
   }
 }
 
-// port: returns.rs fn collect_tuple_fn_members — `@FR-L-CapOwn`: the fn-ref LOCALS a tuple in
+// `@FR-L-CapOwn`: the fn-ref LOCALS a tuple in
 // result position hands out as members (`return (g, 3)` delivers `g`'s closure as `return g`
 // does).  Only fn-typed locals: a heap member is copied into the tuple's own backing
 // (`@FR-T-Cons`).
@@ -1557,7 +1547,7 @@ pub fn collect_tuple_fn_members(s: scope_scan::Scopes, f: ir::Function, n: ir::N
   }
 }
 
-// port: returns.rs fn last_non_free_result — its index, -1 for none.
+// Its index, -1 for none.
 pub fn last_non_free_result(s: scope_scan::Scopes, ops: vector<ir::Node>) -> integer {
   last_result(s.ops, ops)
 }
@@ -1613,12 +1603,11 @@ fn is_distinct_op(o: scope_scan::Ops, cond: ir::Node) -> boolean {
   }
 }
 
-// port: insert_free.rs fn expr_ends_in_return — `Value::tail()` is a `Return`.
+// `Value::tail()` is a `Return`.
 pub fn expr_ends_in_return(n: ir::Node) -> boolean {
   tail(n) is NdReturn
 }
 
-// port: data.rs fn tail
 fn tail(n: ir::Node) -> ir::Node {
   match n {
     NdSpan { inner } => tail(inner),
@@ -1664,7 +1653,7 @@ fn is_text_buffer_attr(a: ir::Attribute) -> boolean {
   }
 }
 
-// port: insert_free.rs fn any_text_return_buffer — -1 for none.
+// -1 for none.
 pub fn any_text_return_buffer(b: ir::Bundle, f: ir::Function, d_nr: integer) -> integer {
   for a in b.data.definitions[d_nr]!.attributes {
     if is_text_buffer_attr(a) {
@@ -1687,7 +1676,7 @@ fn collect_reads(n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: insert_free.rs fn text_return_buffer_for — -1 for none.
+// -1 for none.
 pub fn text_return_buffer_for(b: ir::Bundle, expr: ir::Node, f: ir::Function, d_nr: integer) -> integer {
   read: vector<integer> = [];
   collect_reads(expr, read);
@@ -1702,7 +1691,6 @@ pub fn text_return_buffer_for(b: ir::Bundle, expr: ir::Node, f: ir::Function, d_
   -1
 }
 
-// port: insert_free.rs fn free_copied_text_sources
 fn free_copied_text_sources(s: scope_scan::Scopes, result: vector<ir::Node>, expr: ir::Node, pending: vector<ir::Node>, f: ir::Function) {
   srcs: vector<integer> = [];
   collect_return_sources(s, expr, srcs);
@@ -1726,7 +1714,6 @@ fn free_copied_text_sources(s: scope_scan::Scopes, result: vector<ir::Node>, exp
   }
 }
 
-// port: returns.rs fn is_argument_text_view
 fn is_argument_text_view(b: ir::Bundle, expr: ir::Node, f: ir::Function) -> boolean {
   is_view = match scope_fn::unspan(expr) {
     NdCall { def_nr, args } => {
@@ -1768,7 +1755,7 @@ fn names_a_local(n: ir::Node, f: ir::Function) -> boolean {
   false
 }
 
-// port: parser/control.rs fn push_text_arms — a text tail delivered into the buffer `av`.
+// A text tail delivered into the buffer `av`.
 fn push_text_arms(b: ir::Bundle, n: ir::Node, av: integer) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: push_text_arms(b, inner, av) },
@@ -1958,7 +1945,7 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
   [ir::NdBlock { block: [ir::Block { name: block.name, operators: ls, result: block.result, scope: block.scope, var_size: 0 }] }]
 }
 
-// port: free_vars.rs fn join_released_per_arm — @PLN239 P2 S3: a return join whose sources are
+// @PLN239 P2 S3: a return join whose sources are
 // released in its arms, where the arm is the path: each arm releases, hook then store, every
 // source it does not hand up, ahead of the value it yields, so no release asks which arm ran
 // (loft#2194: a sweep witnessed by the buffer must not read it after its release).
@@ -2100,7 +2087,7 @@ fn witness_only(s: scope_scan::Scopes, op: ir::Node, sources: vector<integer>, c
   body_ok && scope_alias_partition::find(classes, w) != scope_alias_partition::find(classes, src)
 }
 
-// port: free_vars.rs fn join_arm_values — the local each arm of a join hands up, -1 for a null
+// The local each arm of a join hands up, -1 for a null
 // arm; false where an arm is anything else.
 fn join_arm_values(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) -> boolean {
   match scope_fn::unspan(n) {
@@ -2170,7 +2157,7 @@ fn arm_releases(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, sources: 
   ops
 }
 
-// port: free_vars.rs fn release_in_arms — the join with each arm's releases placed just ahead
+// The join with each arm's releases placed just ahead
 // of the value it hands up; null where an arm's value is not the last operator of a block.  The
 // join stays one value, bound once: a bind per arm would be a reassignment, which copies
 // (`@FR-B-Copy`).
