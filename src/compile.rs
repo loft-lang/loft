@@ -83,7 +83,7 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     // leaf inliner, so a function the generator was handed by number, and now calls directly,
     // is inlined with every other scalar leaf.
     crate::timeout::checkpoint_phase("close/gen_inline");
-    crate::opt::gen_inline::rewrite_program(data);
+    crate::gen_inline::rewrite_program(data);
     laps.lap("gen_inline");
     // `@FR-R-InlineLeaf` (with `R-MaskRange`, `R-SingleUse`, `R-ScaleFold` inside the
     // inlined bodies) — after the value records, so a leaf it inlines is final.

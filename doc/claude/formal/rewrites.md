@@ -7624,7 +7624,7 @@ loaded, run to the next `yield` and saved (`@FR-G-Next`).  Where one loop is the
 whole life, none of that can be observed, and the generator is the loop it describes.  The
 standard library's `map` and `filter` over a cursor (`@FR-I-Map`, `@FR-I-Filter`) are such
 generators, so a lazy chain over a generator of numbers is one loop that builds nothing.
-Site: `opt::gen_inline::rewrite_program`, after `(R-Stream)`; it lays out the frame of each
+Site: `gen_inline::rewrite_program`, after `(R-Stream)`; it lays out the frame of each
 function it changes again.  The vector clause is `rewrite_program_early`, in the parser's
 `after_pass2` between the isolation of replaced sources and the walk decision: the standard
 library's cursor over a vector (`v as iterator<T>`, `@FR-I-Cursor`) is such a generator, so a

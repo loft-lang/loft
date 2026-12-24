@@ -23,7 +23,6 @@ pub mod complete_write;
 pub mod elem_first;
 pub mod facts;
 pub mod fill_loop;
-pub mod gen_inline;
 pub mod header;
 pub mod hoist;
 pub mod iteration;
