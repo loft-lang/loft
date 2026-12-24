@@ -7,8 +7,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
-Open, `status:next` on [@PLN254](https://github.com/loft-lang/plans/issues/254).  Nothing is
-built; the branch is `cloud-no-rust`.  This page is a plan and a measurement: no Rust file is
+Open, `status:next` on [@PLN254](https://github.com/loft-lang/plans/issues/254).  The branch
+is `cloud-no-rust`.  Under way on the porter's checkout, not on this branch: the fixes for the
+last attic holdouts, and the loft-in-loft sources compiled to C by the loft toolchain as its
+verification — the probe P1 starts with.  This page is a plan and a measurement: no Rust file is
 removed by it.  It is the ruling that the Rust implementation leaves this repository, and the
 work [@PLN91](../91-self-host/README.md) does not list for that.
 
@@ -51,7 +53,7 @@ loft-lang/loft#2980 adds is not in them.
 | Other Rust | `loft-ffi`, `loft-ffi-build`, `loft-ffi-macros`, `plugin-api`, `fuzz`, `wasm-sync` (3,293 lines); 23 `bench/*/bench.rs` (5,436 lines, `std` only) |
 | loft | `selfhost/` 294,504 lines, `lib/` 125,046, `tools/` 18,488 |
 | The C runtime | `src/c/` 95,318 lines of `.h` and `.c`: C already, it stays |
-| loft-in-loft holdouts | 0 (`MAX_LIL_FAILS`); the attic list 11 |
+| loft-in-loft holdouts | 0 (`MAX_LIL_FAILS`); the attic list 11, their fixes on the porter's checkout |
 | The toolchain seed | P0–P7 all open |
 | The gate's `cli` tool | a shell script over `selfhost/bench/lil_loft.py` and four stage binaries |
 | The driver in loft | twelve `lil_*.loft` modules, 8,175 lines, against `src/main.rs` (12.8 k), the REPL (5.8 k) and the registry (about 10 k) |
@@ -90,7 +92,7 @@ ledger says so, not at a date".  For the goal above it lacks:
 | Item | What it builds | Verify — what goes red if it is done wrong | Status |
 |---|---|---|---|
 | **P0 — the positions** | @PLN91's tables regenerated from the surveys' baselines; the counts of § Measured written by a script (`scripts/rust_left.py`: Rust lines by directory, cargo sites, test files by ledger class) with a shrink-only pin. | A planted `.rs` file or `cargo` line raises a count and the guard fails. | Open |
-| **P1 — loft builds itself** | [toolchain-seed.md](../91-self-host/toolchain-seed.md) P0–P6, unchanged.  Its P0 probe decides the size of the rest: what the front end and the generator refuse on their own five sources, and how long they take. | The fixpoint: C(S2) = C(S1) per unit.  A build over the 2-minute bar of PERFORMANCE.md is a red of this phase, not a later one — after the cut it is the edit loop. | Open |
+| **P1 — loft builds itself** | [toolchain-seed.md](../91-self-host/toolchain-seed.md) P0–P6, unchanged.  Its P0 probe decides the size of the rest: what the front end and the generator refuse on their own five sources, and how long they take. | The fixpoint: C(S2) = C(S1) per unit.  A build over the 2-minute bar of PERFORMANCE.md is a red of this phase, not a later one — after the cut it is the edit loop. |In-flight — the porter: the toolchain's own sources through the loft front end and generator |
 | **P2 — one executable** | [cli-driver.md](../91-self-host/cli-driver.md) steps 1–14, each subcommand diffed against the Rust tool on the same input; the seed's `loft` is `selfhost/front/loft.loft`. | Per subcommand, the output and the exit code equal the Rust tool's over its test inputs; `lil_loft.py` and `lil_front_driver.py` are deleted and the loft-in-loft gate still reads 0. | Open |
 | **P3 — the Rust tests** | A ledger, one row per `tests/*.rs` file and per `src/` test module, classed: **program** (runs loft source and compares an answer — becomes a `.loft` test or a suite cell), **tree** (reads the repository: hygiene, pins, censuses — becomes a script or loft check), **internal** (tests a Rust type or function — leaves with it, its formal rule named or `none`).  Then the two convertible classes converted, largest first. | Each converted test is first run red on a planted defect, as `port_citations.py selftest` does.  The count of `undecided` rows is pinned and only falls. | Open |
 | **P4 — the host tools** | The language server and debug adapter as loft programs over `lil_intel` and the `--rpc` engine; `gendoc` in loft; the playground from the loft interpreter's C through clang's wasm target, as `--html` pages are built; `loft-keygen` and the registry's signature check; Android through the NDK's clang (@PLN203 C6).  `loft-ffi`, `plugin-api` and the cdylib loader are not ported: they leave. | Each tool diffed against the Rust tool's output on recorded sessions; the playground runs `tests/docs/*.loft` with the answers the page shows today. | Open |
