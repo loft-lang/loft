@@ -374,7 +374,7 @@ pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::
     if d.def_type != 1 || d.source != el::MAIN_SOURCE {
       continue;
     }
-    if !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || ir::def_label(d).starts_with("n___dflt_") {
+    if !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || ir::def_label(d) == "n___par_template" || ir::def_label(d).starts_with("n___dflt_") {
       continue;
     }
     if binds::base(d.returned[0] ?? ir::TyVoid) is TyIterator {

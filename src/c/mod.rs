@@ -7069,7 +7069,18 @@ fn emit_tests_shaped(
         );
         // A test that answers a value hands it back to nobody: the interpreter drops it, so the
         // C releases it here, or the store it built outlives the run.
-        let call = c_name(data, d);
+        // A function that takes the file's `@ARGS` is handed what follows the selector, as a
+        // program's `main` is.
+        let (pre, given, post) = if data.def(d).attributes().is_empty() {
+            ("", "cx", "")
+        } else {
+            (
+                "loft_ref loft_args = loft_arguments(cx); ",
+                "cx, loft_args",
+                " loft_free_ref(cx, loft_args);",
+            )
+        };
+        let call = format!("{}({given})", c_name(data, d));
         let run = match data.def(d).returned().base() {
             Type::Reference(..)
             | Type::Vector(..)
@@ -7078,18 +7089,18 @@ fn emit_tests_shaped(
             | Type::Index(..)
             | Type::Radix(..)
             | Type::Trie(..)
-            | Type::Enum(_, true, _) => format!("loft_free_ref(cx, {call}(cx));"),
-            Type::Text(_) => format!("loft_text loft_r = {call}(cx); loft_text_free(cx, &loft_r);"),
+            | Type::Enum(_, true, _) => format!("loft_free_ref(cx, {call});"),
+            Type::Text(_) => format!("loft_text loft_r = {call}; loft_text_free(cx, &loft_r);"),
             Type::Function(..) => {
                 format!(
-                    "loft_fn loft_r = {call}(cx); loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);"
+                    "loft_fn loft_r = {call}; loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);"
                 )
             }
-            _ => format!("{call}(cx);"),
+            _ => format!("{call};"),
         };
         let _ = writeln!(
             wrappers,
-            "static void loft_test_run{i}(loft_cx *cx) {{ {run} }}"
+            "static void loft_test_run{i}(loft_cx *cx) {{ {pre}{run}{post} }}"
         );
         let run =
             format!("{{ void (*volatile loft_f)(loft_cx *) = loft_test_run{i}; loft_f(cx); }}");

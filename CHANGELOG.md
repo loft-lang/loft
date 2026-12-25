@@ -502,6 +502,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**`loft test --native` judges every function of a file that has a `main`.**  It ran the program
+once and gave that outcome to each of them, so a failing one was reported as passed.  A compiled
+`main` that takes the file's `@ARGS` now receives them too.
+
 **A closure may capture a link to a text field.**  `q = &o.name; f = fn() -> text { q }` crashed
 the interpreter.  The closure now holds the text the link read when the closure was made, as it
 does for a link to a text variable.

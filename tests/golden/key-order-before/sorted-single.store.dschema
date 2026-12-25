@@ -1,5 +1,5 @@
-LOFT-DSCHEMA v2
-hash=6527557263097118759
+LOFT-DSCHEMA v3
+hash=13882392521814643537
 root=sorted<KS[k]>
 slot=3
 --
@@ -7,5 +7,5 @@ slot=3
 KS	size=16	struct{k@8:single, v@0:integer}
 integer	size=8	base
 single	size=4	base
-sorted<KS[k]>	size=4	sorted<KS>(keys=[(0, true)],elem_size=16)
+sorted<KS[k]>	size=4	sorted<KS>(keys=[(0, true)],elem_size=16,order=1)
 --facts--
