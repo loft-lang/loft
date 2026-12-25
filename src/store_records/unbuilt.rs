@@ -440,7 +440,9 @@ impl Run<'_> {
         let Some(q) = link(args.get(1)) else {
             return;
         };
+        let nothing_there = st.installed.remove(&q);
         if st.set_aside.remove(&q)
+            || nothing_there
             || link(args.first()) == Some(q)
             || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_WRITTEN_OVER").is_some())
         {

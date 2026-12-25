@@ -2407,6 +2407,8 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       };
       val_u = binds::unspan_node(val);
       st.emptied = iset_rem(st.emptied, x);
+      is_install = match val_u { NdBlock { block } => len(block) > 0 && block[0]!.name == "param_install", _ => false };
+      st.installed = if is_install { iset_add(st.installed, x) } else { iset_rem(st.installed, x) };
       match val_u {
         NdBoolean { b: bv } => {
           st.flags = flag_put(st.flags, x, bv);

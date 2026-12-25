@@ -341,6 +341,11 @@ impl Run<'_> {
                     None
                 };
                 st.emptied.remove(x);
+                st.installed.remove(x);
+                if matches!(val.unspan(), Value::Block(b) if b.name == crate::parser::Parser::PARAM_INSTALL)
+                {
+                    st.installed.insert(*x);
+                }
                 if let Value::Boolean(c) = val.unspan() {
                     st.flags.insert(*x, *c);
                     return Some((st, Val::null()));
