@@ -17,7 +17,8 @@ merge of the two in this branch's suite checkout (`LOFT_SUITE_DIR`, else `../lof
 other conflict it stops with the list; solve those, `git add` them and run `update` again, which
 finishes the merge.  A tool's per-file state is fetched by the first build of that tool.
 
-`check` runs `scripts/after.py join`, the suite's rules whose cells changed, and
+`check` runs `scripts/after.py join`, the suite's rules whose cells changed, the walk census of the
+selfhost programs that a changed file reaches, which compiles them, and
 `selfhost/bench/lil_check.py --changed`, all against the merge base with integration-ready.
 
 An offer is a commit under `refs/offers/<branch>` on GitHub, outside the branches: its message
@@ -249,6 +250,8 @@ def check(o):
     if rules:
         steps.append(ran("the changed suite rules", [sys.executable, os.path.join(d, "loft-suite"), "run", "--loft",
                                                      loft, "--mode", "both-c", "--exact", *rules], env))
+    steps.append(ran("the selfhost programs that a changed file reaches", script("scripts", "walk_census.py") + ["--changed", base],
+                     {**env, "LOFT_BIN": loft}))
     steps.append(ran("loft in loft", script("selfhost", "bench", "lil_check.py") + ["--loft", loft, "--changed", base], env))
     if at_head() != at or changed(ROOT):
         sys.exit("the tree was changed during the check: nothing is kept of it")

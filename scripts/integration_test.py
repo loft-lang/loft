@@ -49,7 +49,7 @@ class Integration(unittest.TestCase):
         self.commit(self.suite("joins"), {"loft-suite": STUB, "rules/heap/B-Copy/one.loft": "1"})
         self.git(self.suite("joins"), "push", "-q", "origin", "HEAD:main")
         files = {f"scripts/{n}": read(os.path.join(HERE, n)) for n in ("integration.py", "suite_pin.py")}
-        files.update({n: STUB for n in ("scripts/after.py", "scripts/lil_tools_fetch.py", "selfhost/bench/lil_check.py")})
+        files.update({n: STUB for n in ("scripts/after.py", "scripts/lil_tools_fetch.py", "scripts/walk_census.py", "selfhost/bench/lil_check.py")})
         self.commit(self.joins, {**files, ".gitignore": "__pycache__\n", "a.txt": "a\n",
                                  "tests/loft-suite.pin": self.head(self.suite("joins")) + "\n"})
         self.ready()
@@ -227,7 +227,8 @@ class Integration(unittest.TestCase):
         loft = os.path.join(self.mine, "target", "release", "loft")
         self.assertEqual(self.logged(), [
             "lil_tools_fetch.py loft", f"after.py join --since {base}",
-            f"loft-suite run --loft {loft} --mode both-c --exact @FR-B-Mine", f"lil_check.py --loft {loft} --changed {base}"])
+            f"loft-suite run --loft {loft} --mode both-c --exact @FR-B-Mine", f"walk_census.py --changed {base}",
+            f"lil_check.py --loft {loft} --changed {base}"])
 
     def test_an_offer_holds_both_commits_the_issues_and_the_runs(self):
         self.work()
@@ -238,7 +239,7 @@ class Integration(unittest.TestCase):
         for line in (f"Loft: {self.head(self.mine)}", f"Suite: {self.pin()}", "Issues: #7 #9 #12",
                      "Tools: built by the loft of this commit", "join it before the next"):
             self.assertIn(line, body)
-        self.assertEqual(sum(line.startswith("Ran: ") for line in body), 3)
+        self.assertEqual(sum(line.startswith("Ran: ") for line in body), 4)
         self.assertEqual(self.git(self.tmp + "/loft.git", "rev-parse", "refs/offers/agent^"), self.head(self.mine))
 
     def test_an_offer_says_that_its_loft_has_not_compiled_the_tools(self):
@@ -264,7 +265,7 @@ class Integration(unittest.TestCase):
 
     def test_each_red_step_is_red(self):
         self.work()
-        for step in ("AFTER", "LOFT_SUITE", "LIL_CHECK"):
+        for step in ("AFTER", "LOFT_SUITE", "WALK_CENSUS", "LIL_CHECK"):
             self.run_("check", code=1, say="red: ", **{"EXIT_" + step: "1"})
 
     def test_an_edit_during_the_check_voids_it(self):
