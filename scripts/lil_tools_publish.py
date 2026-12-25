@@ -5,6 +5,14 @@
     scripts/lil_tools_publish.py --dry-run    say what would be uploaded
     scripts/lil_tools_publish.py --prune 14   also remove files uploaded more than 14 days ago
 
+What `.github/workflows/tools-build.yml` runs, one machine per tool (NAME: loft, lil_elab,
+lil_middle, lil_vm or cgen):
+
+    scripts/lil_tools_publish.py --offered loft     exit 0 when loft for these sources is offered
+    scripts/lil_tools_publish.py --get-loft FILE    download that loft
+    scripts/lil_tools_publish.py --build NAME       build one tool, unless it is offered already
+    scripts/lil_tools_publish.py --only NAME        upload one
+
 The files go to the `tools` pre-release of the loft repository, which is no release of loft: its
 files are replaced as the integration branch moves.  Each is named for what it was built from,
 `<tool>-<key>-linux-x86_64.gz`: a tool's key is `scratch.tool_digest`, loft's is the stamp of its
@@ -22,12 +30,69 @@ import os
 import shutil
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lil_tools_fetch as fetch  # noqa: E402
 from lil_tools_fetch import ROOT, REPO, TOOLS, out_of, scratch  # noqa: E402
 
 TAG = "tools"
+ENV = {"LOFT_NO_WARNINGS": "1"}
+
+
+def asset_of(key):
+    return f"{key}-linux-x86_64.gz"
+
+
+def url_of(key):
+    return f"https://github.com/{REPO}/releases/download/{TAG}/{asset_of(key)}"
+
+
+def is_offered(key):
+    """Asked of the public address, so a build needs no token."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url_of(key), method="HEAD"), timeout=30):
+            return True
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise
+
+
+def get_loft(dest):
+    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+    with urllib.request.urlopen(url_of(f"loft-{fetch.source_stamp()}"), timeout=60) as src:
+        with gzip.GzipFile(fileobj=src) as body, open(dest, "wb") as dst:
+            shutil.copyfileobj(body, dst)
+    os.chmod(dest, 0o755)
+
+
+def key_of(name, loft, ship):
+    env = {**ENV, **({"LOFT_C_SPLIT_SHIP": "1"} if ship else {})}
+    return f"{name}-" + scratch.tool_digest(ROOT, loft, os.path.join(ROOT, TOOLS[name][0]), env, ship=ship,
+                                            split_ship=ship, libs=scratch.selfhost_lib_dirs(ROOT))[:16]
+
+
+def check_loft(loft):
+    stamp = fetch.source_stamp()
+    if f"|{stamp}/" not in scratch.loft_compiler_identity(ROOT, loft):
+        sys.exit(f"{loft} was not built from this checkout's sources")
+    return stamp
+
+
+def build(name, loft):
+    check_loft(loft)
+    src, _, ship = TOOLS[name]
+    key = key_of(name, loft, ship)
+    if is_offered(key):
+        print(f"{key}: offered already, not built")
+        return
+    exe = scratch.cached_tool(ROOT, loft, os.path.join(ROOT, src), ENV, ship=ship, split_ship=ship,
+                              libs=scratch.selfhost_lib_dirs(ROOT), timeout=3600)
+    if os.path.basename(os.path.dirname(exe)) != key:
+        sys.exit(f"{exe} was built under another key than {key}")
+    print(f"{key}: built")
 
 
 def private(path):
@@ -43,21 +108,17 @@ def private(path):
     return None
 
 
-def candidates(loft):
-    """`(asset name, file)` of each build this checkout holds."""
-    stamp = fetch.source_stamp()
-    if f"|{stamp}/" not in scratch.loft_compiler_identity(ROOT, loft):
-        sys.exit(f"{loft} was not built from this checkout's sources")
-    yield f"loft-{stamp}", loft
-    libs = scratch.selfhost_lib_dirs(ROOT)
-    for name, (src, _, _) in TOOLS.items():
-        for ship in (False, True):
-            env = {"LOFT_NO_WARNINGS": "1", **({"LOFT_C_SPLIT_SHIP": "1"} if ship else {})}
-            key = scratch.tool_digest(ROOT, loft, os.path.join(ROOT, src), env, ship=ship, split_ship=ship,
-                                      libs=libs)[:16]
-            exe = os.path.join(fetch.cache_base(), f"{name}-{key}", name)
+def candidates(loft, only):
+    """`(key, file)` of each build this checkout holds."""
+    stamp = check_loft(loft)
+    if only in (None, "loft"):
+        yield f"loft-{stamp}", loft
+    for name in TOOLS:
+        for ship in (False, True) if only in (None, name) else ():
+            key = key_of(name, loft, ship)
+            exe = os.path.join(fetch.cache_base(), key, name)
             if os.path.isfile(exe):
-                yield f"{name}-{key}", exe
+                yield key, exe
 
 
 def main():
@@ -65,7 +126,17 @@ def main():
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--prune", type=int, metavar="DAYS")
+    ap.add_argument("--offered", choices=("loft",))
+    ap.add_argument("--get-loft", metavar="FILE")
+    ap.add_argument("--build", choices=tuple(TOOLS))
+    ap.add_argument("--only", choices=("loft", *TOOLS))
     o = ap.parse_args()
+    if o.offered:
+        return 0 if is_offered(f"loft-{fetch.source_stamp()}") else 1
+    if o.get_loft:
+        return get_loft(o.get_loft)
+    if o.build:
+        return build(o.build, os.path.abspath(o.loft))
     if out_of(["git", "status", "--porcelain", "--untracked-files=no"]).strip():
         sys.exit("uncommitted changes: a build is offered for a pushed commit only")
     head = out_of(["git", "rev-parse", "HEAD"]).strip()
@@ -75,8 +146,8 @@ def main():
     names = {a["name"] for a in there}
     refused = 0
     with tempfile.TemporaryDirectory() as tmp:
-        for key, exe in candidates(os.path.abspath(o.loft)):
-            asset = f"{key}-linux-x86_64.gz"
+        for key, exe in candidates(os.path.abspath(o.loft), o.only):
+            asset = asset_of(key)
             if asset in names:
                 print(f"{key}: offered already")
                 continue
