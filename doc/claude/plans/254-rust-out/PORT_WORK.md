@@ -182,6 +182,33 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 **Done when** row 1 has a ruling (what a backslash is in a path the compiler is given) and a
 cell, rows 2 to 4 have a producer or a runner that needs no Rust, and rows 5 to 7 are probed.
 
+## Part 8 — The tool's safeguards the port does not have
+
+From the last tranches of the ledger of the tests inside `src/` ([README § The rest of the
+tool](README.md#the-rest-of-the-tool)).  The security rows first.  "In the source" means the
+line was read here; the rest is the ledger pass's reading; none was run.
+
+| Order | Fault | Where | Checked |
+|---|---|---|---|
+| 1 | A cached native binary is run on `exists && is_file`: no refusal of one that is group-writable, a link or setuid | `lil_c_driver.loft` | in the source |
+| 2 | `verify-self` checks no path escape, no file added to `default/`, no signed index, and reads the `combined` trailer as a file | `run_verify_self` in `lil_registry.loft` | read |
+| 3 | The `#c` check carries arity only: no refusal of a record, nullable or float parameter or a return mismatch; `long` is 64 bits and `char` signed on every target | `el_definitions.loft`, `cgen_clibs.loft` | read |
+| 4 | A package name is joined into paths as written: no refusal of `..`, `/` or `\` | `lil_project.loft`, `lil_registry.loft` | read |
+| 5 | A sandbox path selector matches three shapes only; `**/x.loft`, `?` and a bare `*.loft` designate nothing | `path_selector_matches` in `sandbox.loft` | read |
+| 6 | The standard library's image is named by the version alone; an edited `default/` answers from the old image | `lil_cli.loft` | in the source |
+| 7 | A C shim is taken by its date, with no key over its source and headers | `lil_c_driver.loft` | read |
+| 8 | The operator table is not compared with the standard library at load; an operator added mid-list shifts every later one | `lib/loft_vm` | read |
+| 9 | `--migrate-long` is three text replaces: inside strings and comments, with no word boundary | `migrate_one_source` in `lil_intel.loft` | in the source |
+| 10 | A path with more `..` than it has directories resolves to a file at the root | `per_file::found_file` | read |
+| 11 | The store-records checker has no keyed re-mint rule | `store_records*.loft` | read |
+| 12 | The image gate cuts the facts off before comparing, and the sidecar's byte order is a constant | `loft_image_gate_text` in `src/c/loft_image.h`; `sidecars.loft` | read |
+| 13 | One GET and no retry on 502, 503, 504; a child never waited for stays in a table of 256 | `src/c/loft_net.h`, `loft_process.h` | read |
+
+Stand-ins that answer success: `debug`, `develop`, `compat check`, `cache prune`,
+`self-update`, `audit`.  Their rows are in [src-ledger.tsv](src-ledger.tsv).
+
+**Done when** each row has a test that needs no Rust and goes red on the fault.
+
 ## What others have in hand
 
 Do not take these up: the type numbers and a file compiled alone (@PLN253) — with it the nine
