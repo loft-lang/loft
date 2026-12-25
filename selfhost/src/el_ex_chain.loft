@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Expression elaboration, part: chains — `map` and `filter` over a vector or a keyed collection
-// (`@FR-I-Map`, `@FR-I-Filter`, @C212).  One stage is the standard library's generator
+// @F24 — Expression elaboration, part: chains — `map` and `filter` over a vector or a keyed
+// collection (`@FR-I-Map`, `@FR-I-Filter`, @C212).  One stage is the standard library's generator
 // (`05_coroutine.loft`) called over a cursor of its source; the vector the call answers is that
 // cursor collected by the comprehension builder; and the stage, the `for`, the comprehension
 // or the `reduce` handed exactly that vector walks the cursor in its place, so a chain is one
