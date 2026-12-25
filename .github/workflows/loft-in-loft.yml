@@ -28,6 +28,7 @@ on:
       - 'tests/reference/**'
       - 'tests/comparisons/**'
       - 'lib/**'
+      - 'tools/*/loft.toml'
       - 'tests/loft-suite.pin'
       - 'Cargo.lock'
       - '.github/workflows/loft-in-loft.yml'
@@ -49,15 +50,33 @@ env:
   LOFT_SUITE_DIR: loft-suite
 
 jobs:
+  tools:
+    # @windows-exempt: lists the tools the Linux build legs below build
+    name: loft in loft — the tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      builds: ${{ steps.list.outputs.builds }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: The tools' cache and their list
+        run: python3 selfhost/bench/tool_cache_test.py
+      - name: List the tools (tools/*/loft.toml)
+        id: list
+        run: |
+          builds=$(python3 selfhost/bench/scratch.py workflow-builds)
+          echo "builds=$builds" >> "$GITHUB_OUTPUT"
+
   build:
     # @windows-exempt: builds the Linux self-host binaries that the sharded loft-in-loft legs run
     name: loft in loft — build (${{ matrix.tool }})
+    needs: tools
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        tool: [runner, cgen]
+        tool: ${{ fromJSON(needs.tools.outputs.builds) }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -91,7 +110,7 @@ jobs:
         with:
           name: lil-bin-${{ matrix.tool }}
           path: target/lil-bin/*
-          retention-days: 1
+          retention-days: 7
 
   listed:
     # @windows-exempt: the loft-written toolchain's own gate; the C backend's Windows legs cover the platform

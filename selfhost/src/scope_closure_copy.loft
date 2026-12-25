@@ -356,10 +356,14 @@ fn add_named_as(f: ir::Function, sf: ir::Function, v: integer, t: ir::TypeT) -> 
   c
 }
 
+fn copier_name(b: ir::Bundle, g: integer) -> text {
+  "{b.data.definitions[g]!.name}@cc"
+}
+
 // The function that copies the closure `g` answers, made at its first use; -1 where none can be.
 // `like` is a parameter of the closure's type: the copier's own is one.
 pub fn copier(b: ir::Bundle, g: integer, like: ir::Attribute) -> integer {
-  nm = "{b.data.definitions[g]!.name}@cc";
+  nm = copier_name(b, g);
   made = scope_fn::def_nr(b, nm);
   if made >= 0 {
     return made;
@@ -515,36 +519,87 @@ fn linked(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// `n`, an argument, with each closure a factory made copied: `n` itself, in the arms of a branch, and
-// what a call may hand back or keep.
-pub fn copied(b: ir::Bundle, from: integer, f: ir::Function, body: ir::Node, n: ir::Node, like: ir::Attribute) -> ir::Node {
+// A copier a call needs: the factory `g` of the closure, and the parameter of `callee` it is handed to.
+struct Wanted {
+  g: integer,
+  callee: integer,
+  param: integer
+}
+
+// Is argument `k` of `g` a closure to be copied?
+fn takes_closure(b: ir::Bundle, g: integer, k: integer) -> boolean {
+  k < len(b.data.definitions[g]!.attributes) && is_fn(b.data.definitions[g]!.attributes[k]!.typedef[0] ?? ir::TyVoid) && !is_copier(b, g)
+}
+
+// The copiers `n`, argument `param` of `callee`, needs: for `n` itself, in the arms of a branch, and
+// for what a call may hand back or keep.
+fn wanted(b: ir::Bundle, from: integer, f: ir::Function, body: ir::Node, n: ir::Node, callee: integer, param: integer, out: vector<Wanted>) {
   match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copied(b, from, f, body, inner, like) },
+    NdSpan { inner } => { wanted(b, from, f, body, inner, callee, param, out); },
     NdVar { n: v } => {
       g = factory_of(b, from, f, body, v);
-      c = if g < 0 { -1 } else { copier(b, g, like) };
+      if g >= 0 {
+        out += [Wanted { g: g, callee: callee, param: param }];
+      }
+    },
+    NdIf { t, f: e } => {
+      wanted(b, from, f, body, t, callee, param, out);
+      wanted(b, from, f, body, e, callee, param, out);
+    },
+    NdBlock { block } => if len(block[0]!.operators) > 0 && block[0]!.name != "fn_ref_with_closure" {
+      wanted(b, from, f, body, block[0]!.operators[-1]!, callee, param, out);
+    },
+    NdCall { def_nr, args } => if is_fn(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) { wanted_call(b, from, f, body, def_nr, args, out); },
+    _ => {}
+  }
+}
+
+fn wanted_call(b: ir::Bundle, from: integer, f: ir::Function, body: ir::Node, g: integer, args: vector<ir::Node>, out: vector<Wanted>) {
+  for a in args {
+    if takes_closure(b, g, a#index) {
+      wanted(b, from, f, body, a, g, a#index, out);
+    }
+  }
+}
+
+// `n`, an argument, with each closure a factory made copied, where `wanted` found one.  The copiers
+// are made by now, so the walk over a node's parts writes no definition.
+fn copied(b: ir::Bundle, from: integer, f: ir::Function, body: ir::Node, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copied(b, from, f, body, inner) },
+    NdVar { n: v } => {
+      g = factory_of(b, from, f, body, v);
+      c = if g < 0 { -1 } else { scope_fn::def_nr(b, copier_name(b, g)) };
       if c < 0 { n } else { ir::NdCall { def_nr: c, args: [n] } }
     },
-    NdIf { cond, t, f: e } => ir::NdIf { cond: cond, t: copied(b, from, f, body, t, like), f: copied(b, from, f, body, e, like) },
+    NdIf { cond, t, f: e } => ir::NdIf { cond: cond, t: copied(b, from, f, body, t), f: copied(b, from, f, body, e) },
     NdBlock { block } => {
       k = len(block[0]!.operators);
       if k == 0 || block[0]!.name == "fn_ref_with_closure" {
         return n;
       }
-      ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, [for o in block[0]!.operators { if o#index + 1 == k { copied(b, from, f, body, o, like) } else { o } }])] }
+      ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, [for o in block[0]!.operators { if o#index + 1 == k { copied(b, from, f, body, o) } else { o } }])] }
     },
-    NdCall { def_nr, args } => if is_fn(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) { copied_call(b, from, f, body, def_nr, args) } else { n },
+    NdCall { def_nr, args } => if is_fn(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) { call_with_copies(b, from, f, body, def_nr, args) } else { n },
     _ => n
   }
 }
 
-// The call of `g` with each closure in `args` copied.
-pub fn copied_call(b: ir::Bundle, from: integer, f: ir::Function, body: ir::Node, g: integer, args: vector<ir::Node>) -> ir::Node {
-  attrs: vector<ir::Attribute> = [for a in b.data.definitions[g]!.attributes { a }];
+fn call_with_copies(b: ir::Bundle, from: integer, f: ir::Function, body: ir::Node, g: integer, args: vector<ir::Node>) -> ir::Node {
   out: vector<ir::Node> = [];
   for a in args {
-    fn_param = a#index < len(attrs) && is_fn(attrs[a#index]!.typedef[0] ?? ir::TyVoid);
-    out += [if fn_param && !is_copier(b, g) { copied(b, from, f, body, a, attrs[a#index]!) } else { a }];
+    out += [if takes_closure(b, g, a#index) { copied(b, from, f, body, a) } else { a }];
   }
   ir::NdCall { def_nr: g, args: out }
+}
+
+// The call of `g` with each closure in `args` copied.
+pub fn copied_call(b: ir::Bundle, from: integer, f: ir::Function, body: ir::Node, g: integer, args: vector<ir::Node>) -> ir::Node {
+  need: vector<Wanted> = [];
+  wanted_call(b, from, f, body, g, args, need);
+  for w in need {
+    like = ir::Attribute { ..b.data.definitions[w.callee]!.attributes[w.param]! };
+    copier(b, w.g, like);
+  }
+  call_with_copies(b, from, f, body, g, args)
 }

@@ -792,7 +792,15 @@ pub fn operand_tgt(r: Run, g: Graph, v: ir::Node) -> integer {
       } else if nm == "OpGetDbRef" {
         rv = first_var(args, 0);
         off = const_offset(args, 1);
-        if rv != null && off != null { g_slot(g, g_get(g, rv!), off!) } else { TGT_UNKNOWN }
+        if off == null {
+          TGT_UNKNOWN
+        } else if rv != null {
+          g_slot(g, g_get(g, rv!), off!)
+        } else {
+          // A slot of the closure record a struct's field holds.
+          held = if len(args) > 0 && env_variable("LOFT_RECORDS_NO_HOSTED_SLOT") == null { hosted_record(r, g, args[0]!) } else { TGT_UNKNOWN };
+          g_slot(g, held, off!)
+        }
       } else if nm == "OpRefFromChildRec" {
         hosted_record(r, g, v)
       } else {

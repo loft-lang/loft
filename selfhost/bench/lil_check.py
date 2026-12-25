@@ -35,11 +35,15 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
                                                 pins; what a change must hold on loft-in-loft
   lil_check.py --write [--jobs N]               sweep the defined corpus and re-pin
                                                 loft_in_loft.fails.tsv to what still fails
-  lil_check.py --build-tool {runner,cgen,cli} [--out DIR]
+  lil_check.py --build-tool {runner,<tool>,cli} [--out DIR]
                                                 build one self-host tool (or full CLI dir) into DIR and exit
+  lil_check.py --tools [--loft BIN]             say per tool whether the build this checkout needs is
+                                                ready, being built, or what differs from the nearest
 
-Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_NO_TOOL_CACHE=1`
-rebuilds); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
+Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_TOOL_CACHE=<dir>`
+names another place, `LOFT_NO_TOOL_CACHE=1` rebuilds).  One that is missing is taken from GitHub
+where the loft-in-loft workflow built it from the same inputs, else built here
+(`--local-tools` or `LOFT_LIL_TOOLS=local`: always built here); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
 `LOFT_LIL_STAGES=<dir>` hands the three stage binaries `--build-tool runner` writes under its
 `stages/` (`lil_elab/lil_elab`, `lil_middle/lil_middle`, `lil_vm/lil_vm`): each program is then
 elaborated once for both halves, where the `run_front` shim elaborates it once per half.  Either
@@ -88,19 +92,21 @@ def build_runner(loft, out, env):
 
 
 def build_cgen(loft, out, env):
-    ship = os.environ.get("LOFT_CGEN_TOOL_BUILD") == "ship" or bool(os.environ.get("CI"))
-    return scratch.cached_tool(
-        ROOT, loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), env,
-        ship=ship, split_ship=ship,
-        libs=scratch.selfhost_lib_dirs(ROOT),
-        timeout=3600, out=out)
+    return scratch.build_tool(ROOT, loft, "cgen", env, out=out)
+
+
+def report_tools(loft, env):
+    """`--tools`: per tool, is the build this checkout needs ready, and what differs if not."""
+    for name in scratch.tools():
+        src, tenv, opts = scratch.tool_spec(ROOT, name, env)
+        print("\n".join(scratch.tool_report(ROOT, loft, src, tenv, **opts)))
 
 
 def build_cli(loft, out, env):
     os.makedirs(out, exist_ok=True)
     pre_runner = os.environ.get("LOFT_LIL_RUNNER")
     pre_cgen = os.environ.get("LOFT_LIL_CGEN")
-    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+    with scratch.tools_in_use(), cf.ThreadPoolExecutor(max_workers=2) as ex:
         fr = None if pre_runner else ex.submit(build_runner, loft, None, env)
         fc = None if pre_cgen else ex.submit(build_cgen, loft, None, env)
         runner = pre_runner or fr.result()
@@ -1656,9 +1662,12 @@ def main():
                     help="re-check only the holdouts currently listed in loft_in_loft[.attic].fails.tsv")
     ap.add_argument("--attic", action="store_true",
                     help="check the inherited attic corpus (loft-suite/attic/scripts) against loft_in_loft.attic.fails.tsv")
-    ap.add_argument("--build-tool", choices=("runner", "cgen", "cli"), default=None,
+    ap.add_argument("--build-tool", choices=("runner", *scratch.tools(), "cli"), default=None,
                     help="build only one self-host tool (or full CLI dir) into --out and exit")
     ap.add_argument("--out", default=None, help="output directory for --build-tool")
+    scratch.add_tools_flag(ap)
+    ap.add_argument("--tools", action="store_true",
+                    help="print per self-host tool whether the build this checkout needs is ready, and exit")
     ap.add_argument("--discover", action="store_true",
                     help="check the whole defined corpus (default when no files or --shard are given)")
     ap.add_argument("--both-halves", action="store_true",
@@ -1674,6 +1683,8 @@ def main():
     ap.add_argument("--timings", action="store_true",
                     help="time every step of every program (Rust, the loft-in-loft stages, the C generator, "
                          "the C compiler, the program) and print them per program, slowest first")
+    ap.add_argument("--timings-tsv", metavar="FILE", default="",
+                    help="write those steps to FILE, a line each, with processor time and peak memory")
     ap.add_argument("--cache-report-tsv", metavar="FILE", default="",
                     help="with --cache-report: also write one line per program and stage to FILE")
     ap.add_argument("--cache-audit", type=int, default=0, metavar="N",
@@ -1682,7 +1693,7 @@ def main():
                     help="update loft_in_loft.fails.tsv (prune newly passing programs and refresh reasons); "
                          "builds the stage tools at -O3 unless LOFT_LIL_STAGE_TOOL_BUILD says otherwise")
     o = ap.parse_args()
-    if o.timings:
+    if o.timings or o.timings_tsv:
         step_timings.enable()
     # Helpers run the binary from other directories (a program's own, a scratch one).
     o.loft = os.path.abspath(o.loft)
@@ -1710,8 +1721,13 @@ def main():
     if o.discover and cand_args:
         sys.exit("--discover cannot be combined with candidate files")
     shard = parse_shard(o.shard) if o.shard else None
+    if o.tools:
+        report_tools(o.loft, {**os.environ, "LOFT_NO_WARNINGS": "1"})
+        return 0
     suite = os.path.realpath(run_image_survey.pinned_suite(ROOT))
     stale = scratch.loft_not_of_tree(ROOT, o.loft)
+    if not os.path.isfile(o.loft):
+        sys.exit(f"lil_check: {stale}")
     if stale:
         print(f"lil_check: warning: {stale}; every program reads its Rust side through it", file=sys.stderr)
     env = scratch.shared_native_env(ROOT, o.loft, {**os.environ, "LOFT_NO_WARNINGS": "1"})
@@ -1720,8 +1736,8 @@ def main():
         out = os.path.abspath(o.out or default_out)
         if o.build_tool == "runner":
             print(build_runner(o.loft, out, env))
-        elif o.build_tool == "cgen":
-            print(build_cgen(o.loft, out, env))
+        elif o.build_tool != "cli":
+            print(scratch.build_tool(ROOT, o.loft, o.build_tool, env, out=out))
         else:
             print(build_cli(o.loft, out, env))
         return 0
@@ -1764,11 +1780,11 @@ def main():
             os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
         given = None
         if pre_stages and not pre_runner:
-            given = tuple(os.path.join(pre_stages, n, n) for n in ("lil_elab", "lil_middle", "lil_vm"))
+            given = tuple(os.path.join(pre_stages, n, n) for n in scratch.STAGES)
             missing = [g for g in given if not os.access(g, os.X_OK)]
             if missing:
                 sys.exit(f"LOFT_LIL_STAGES: no executable {missing[0]}")
-        with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "2"))) as ex:
+        with scratch.tools_in_use(), cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "2"))) as ex:
             fs = None if (pre_runner or given) else ex.submit(scratch.stage_tools, ROOT, o.loft, env, timeout=3600)
             fc = None if pre_cgen else ex.submit(build_cgen, o.loft, None, env)
             stages = None if pre_runner else (given or fs.result())
@@ -1821,6 +1837,8 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
     if o.cache_report or o.cache_audit:
         _report_cache(o, audit, suite, oracle_phase)
+    if o.timings_tsv:
+        step_timings.write(o.timings_tsv)
     if o.timings:
         step_timings.report({os.path.relpath(target_paths[n], ROOT): v for n, v in results.items()}, bound=o.timeout)
 

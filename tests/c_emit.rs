@@ -9425,6 +9425,83 @@ fn a_split_build_compiles_only_the_units_a_change_reaches() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// @PLN255 E7 — builds that run at the same time and share a cache compile each C file they
+/// have in common once: three programs over one set of libraries, started together, compile
+/// the runtime's unit and each library's once between them, and each program answers.  By
+/// hand: `n * 1 + n * 2 + … + n * 6` is 21n, for n = 1, 2, 3.
+/// @falsified-at 62af339a4d — a unit was compiled by all three
+#[test]
+fn builds_at_the_same_time_compile_a_shared_unit_once() {
+    if !have_cc() {
+        return;
+    }
+    let dir = scratch("shared-units");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let libs = ["la", "lb", "lc", "ld", "le", "lf"];
+    for (i, lib) in libs.iter().enumerate() {
+        fa::write(
+            dir.join("lib").join(format!("{lib}.loft")),
+            format!(
+                "pub fn part(n: integer) -> integer {{\n  v: vector<integer> = [];\n  \
+                 for _ in 0..{0} {{ v += [n]; }}\n  t = 0;\n  for x in v {{ t += x; }}\n  t\n}}\n",
+                i + 1
+            ),
+        )
+        .expect("write a library");
+    }
+    let uses: String = libs.iter().map(|l| format!("use {l};\n")).collect();
+    let sum: Vec<String> = libs.iter().map(|l| format!("{l}::part(n)")).collect();
+    let builds: Vec<_> = (1..=3)
+        .map(|n| {
+            let main = dir.join(format!("p{n}.loft"));
+            fa::write(
+                &main,
+                format!(
+                    "{uses}fn main() {{\n  n = {n};\n  println(\"{{{}}}\");\n}}\n",
+                    sum.join(" + ")
+                ),
+            )
+            .expect("write a program");
+            loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+                .current_dir(&dir)
+                .env("LOFT_C_UNITS", "1")
+                .env("LOFT_C_UNITS_JOBS", "2")
+                .env("LOFT_TRACE_PER_FILE", "1")
+                .env("LOFT_NATIVE_CACHE_DIR", dir.join("shared"))
+                .env_remove("LOFT_NO_CACHE")
+                .env_remove("LOFT_C_LINT")
+                .arg("--native-c")
+                .arg(&main)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("run loft --native-c")
+        })
+        .collect();
+    let mut compiled: Vec<String> = Vec::new();
+    for (i, build) in builds.into_iter().enumerate() {
+        let out = build.wait_with_output().expect("the build ends");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("{}\n", 21 * (i + 1)),
+            "{err}"
+        );
+        compiled.extend(
+            err.lines()
+                .filter_map(|l| l.strip_prefix("per-file: compile "))
+                .map(str::to_string),
+        );
+    }
+    let of = |name: &str| compiled.iter().filter(|c| c.ends_with(name)).count();
+    for lib in libs {
+        assert_eq!(of(&format!("{lib}.loft")), 1, "{lib}: {compiled:?}");
+    }
+    assert_eq!(of("runtime"), 1, "{compiled:?}");
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// @PLN249 B8 — a file's C unit is a function of its own source and the headers of the files
 /// it uses: built with its libraries placed from their headers, the program's unit equals the
 /// one cut from the whole split build.  The program names a library's record types and its own

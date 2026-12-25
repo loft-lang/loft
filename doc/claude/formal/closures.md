@@ -426,11 +426,10 @@ with the closure's environment in scope.
   closure the caller links (`f: &fn() -> integer`, `f = g`: read after free); a local bound again in
   a loop pass that still calls a lambda built over it (`g = fn() { f() }; f = made(i); g()`), or in
   an arm of a choice a lambda of the pass captures (`a = if c { fwd } else { oth = made(i); oth }`),
-  leaked.  In a loop pass (loft#3002), a value two closures of the pass capture where both may <!-- doc-lint: ok -->
-  outlive it: a struct moved on between the builds (`h = H { f: fn() { x[1]! } }; if i == 2 { h = H {
-  f: fn() { x[0]! } }; } if i == 1 { g = h; h = H { … } }`: `g` reads the `x` of a later pass), or two
-  struct names, one built under a condition (leaked).  Which struct reads it last is the run's to say:
-  these wait for a copy at the escape, not for the caller's copy of a closure handed to a call.
+  leaked.  In a loop pass (loft#3002), a value two closures of the pass capture, kept in two structs <!-- doc-lint: ok -->
+  that outlive it, where a closure writes the value or answers it whole (`h = H { f: fn(q) { x[0] = q; x[1]! } };
+  if i == 2 { j = H { f: fn(q) { q + x[0]! } } }`): the structs share the value, and a store leaks.
+  Where the closures only read it and answer a scalar or a text, each struct has a copy of its own.
   A local that a branch gives either a call's closure or a lambda over a
   local, outside a loop: the call's closure is never released (`g = if c { made(k) } else { fn() {
   x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the

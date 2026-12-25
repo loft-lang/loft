@@ -1,0 +1,9 @@
+// @FR-L-CapHeap, D-clo-54 (loft#3002).  Wanted: `32090`, nothing leaked.  Today: right, one record leaked per pass.
+struct P { a: integer }
+struct Q { a: integer, b: integer }
+struct G { f: fn() -> P }
+struct H { f: fn(integer) -> integer }
+fn zero() -> G { G { f: fn() -> P { P { a: 0 } } } }
+fn zh() -> H { H { f: fn(q: integer) -> integer { q } } }
+fn mk(n: integer) -> integer { h = zh(); j = zh(); for i in 0..n { x = Q { a: i, b: 30 + i }; h = H { f: fn(q: integer) -> integer { x.a = q; x.b } }; j = H { f: fn(q: integer) -> integer { q + x.a } }; } y = Q { a: 5, b: 5 }; z = Q { a: 6, b: 6 }; a = h.f(90); a * 1000 + j.f(0) + (y.a - 5) + (z.a - 6) }
+fn main() { println("{mk(3)}"); }

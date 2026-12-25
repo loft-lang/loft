@@ -2923,3 +2923,23 @@ pub fn unset_env(name: text) {
 pub fn chmod_exec(path: text) -> boolean {
   c_chmod_exec(path, path.size()) != 0
 }
+
+fn c_claim(path: text, plen: integer, wait_ms: integer) -> integer;
+#c "loft_crt_claim" "int64_t(const char*, int64_t, int64_t)"
+
+fn c_unclaim(h: integer, path: text, plen: integer);
+#c "loft_crt_unclaim" "void(int64_t, const char*, int64_t)"
+
+// What `claim` answers while another build holds the file.
+pub const CLAIMED_ELSEWHERE = -1;
+
+// Claim `path` for this process, so another build waits for what it is about to make.  Answers a
+// handle for `unclaim`, `CLAIMED_ELSEWHERE` (after `wait_ms`), or -2 where the file system has no
+// claims.  The system lets a claim go when the process ends, however it ends.
+pub fn claim(path: text, wait_ms: integer) -> integer {
+  c_claim(path, path.size(), wait_ms)
+}
+
+pub fn unclaim(h: integer, path: text) {
+  c_unclaim(h, path, path.size());
+}

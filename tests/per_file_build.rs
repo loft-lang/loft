@@ -5295,3 +5295,369 @@ fn a_group_job_reads_each_file_under_one_name() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-Art-Inert` — a switch that changes no generated code keeps every stored unit of a
+/// per-file build: which job count a script picks, what a build reports, where the check
+/// tools lie.  Each is set on a program built without it, and no unit is written again; the
+/// control is a lowering switch, under which every unit is.
+///
+/// @falsified-at f5beacaad9 — LOFT_C_UNITS_JOBS wrote both library units again
+#[test]
+fn a_switch_that_changes_no_code_keeps_the_stored_units() {
+    let dir = scratch("inert");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("scratch");
+    fa::write(
+        dir.join("lib/b.loft"),
+        "pub fn sum(n: integer) -> integer {\n  v: vector<integer> = [];\n  \
+         for i in 0..n { v += [i * i]; }\n  t = 0;\n  for x in v { t += x; }\n  t\n}\n",
+    )
+    .expect("write");
+    fa::write(
+        dir.join("lib/c.loft"),
+        "use b;\npub fn more(n: integer) -> integer { b::sum(n) + n }\n",
+    )
+    .expect("write");
+    fa::write(
+        dir.join("main.loft"),
+        "use b;\nuse c;\nfn main() { println(\"{b::sum(4)} {c::more(3)}\"); }\n",
+    )
+    .expect("write");
+    // What is stored, by name and when it was written, after a run with `switch` set.  By hand:
+    // 0+1+4+9 = 14 and 0+1+4+3 = 8.
+    let stored = |switch: Option<(&str, &str)>| {
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        for (name, _) in std::env::vars().filter(|(n, _)| n.starts_with("LOFT_")) {
+            cmd.env_remove(name);
+        }
+        if let Some((name, value)) = switch {
+            cmd.env(name, value);
+        }
+        let run = cmd
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env("LOFT_TIMEOUT", "300")
+            .args(["--native", "--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft --native");
+        assert!(run.status.success(), "{switch:?}: {run:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).trim_end(),
+            "14 8",
+            "{switch:?}"
+        );
+        let units = dir.join(".loft/per-file/main/units");
+        let mut names: Vec<(String, std::time::SystemTime)> = fa::read_dir(&units)
+            .expect("the stored units")
+            .iter()
+            .filter_map(|e| {
+                let name = fa::file_name(e)?;
+                let at = fa::modified(units.join(&name)).ok()?;
+                Some((name, at))
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let first = stored(None);
+    assert_eq!(first.len(), 2, "one unit a library: {first:?}");
+    for (switch, value) in [
+        ("LOFT_C_UNITS_JOBS", "7"),
+        ("LOFT_BUILD_TIMES", "1"),
+        ("LOFT_TRACE_PER_FILE", "1"),
+        ("LOFT_TRACE_HEADERS", "1"),
+        ("LOFT_TRACE_SCOPE_SLOW", "100000"),
+        ("LOFT_LIL_BUILD_JOBS", "3"),
+        ("LOFT_LIL_TOOLS", "somewhere"),
+        ("LOFT_LIL_RUNNER", "somewhere"),
+        ("LOFT_HOST_BIN", "somewhere"),
+        ("LOFT_NO_TOOL_CACHE", "1"),
+        ("LOFT_NO_VERDICT_CACHE", "1"),
+    ] {
+        assert_eq!(stored(Some((switch, value))), first, "{switch} built again");
+    }
+    for (switch, value) in [("LOFT_NO_WORK_BUFFER", "1"), ("LOFT_NOT_A_SWITCH", "1")] {
+        let other = stored(Some((switch, value)));
+        assert!(
+            other.iter().all(|u| !first.contains(u)),
+            "{switch} counts, and a unit was kept: {other:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// One `loft --native <args>` in `cwd`, traced, with no `LOFT_*` switch of this process.
+fn run_at(cwd: &Path, args: &[&str]) -> (String, Vec<String>) {
+    let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+    for (name, _) in std::env::vars().filter(|(n, _)| n.starts_with("LOFT_")) {
+        cmd.env_remove(name);
+    }
+    let run = cmd
+        .current_dir(cwd)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_TRACE_PER_FILE", "1")
+        .env("LOFT_TIMEOUT", "300")
+        .arg("--native")
+        .args(args)
+        .output()
+        .expect("run loft --native");
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    assert!(run.status.success(), "{args:?} in {}: {err}", cwd.display());
+    let fronts = err
+        .lines()
+        .filter_map(|l| l.strip_prefix("per-file: front end "))
+        .flat_map(|l| l.split(' '))
+        .map(|f| fa::file_name(Path::new(f)).unwrap_or_default())
+        .collect();
+    (
+        String::from_utf8_lossy(&run.stdout).trim_end().to_string(),
+        fronts,
+    )
+}
+
+/// Every file below `dir`, in order.
+fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut entries: Vec<PathBuf> = fa::read_dir(dir)
+        .unwrap_or_default()
+        .iter()
+        .map(|e| PathBuf::from(e.native()))
+        .collect();
+    entries.sort();
+    for e in entries {
+        if fa::is_dir(&e) {
+            out.extend(files_below(&e));
+        } else {
+            out.push(e);
+        }
+    }
+    out
+}
+
+/// The stored units of the program state `state`: each one's name and text.
+fn units_of(state: &Path) -> Vec<(String, String)> {
+    files_below(&state.join("units"))
+        .iter()
+        .map(|p| {
+            (
+                fa::file_name(p).unwrap_or_default(),
+                fa::read_to_string(p).expect("a unit"),
+            )
+        })
+        .collect()
+}
+
+/// `@FR-Art-Key` (loft#3009) — one program is one program from wherever it is run and however
+/// it is named: a library file found through the working directory is named in its header as
+/// the file it is, so a second run from another directory places it, and builds nothing.
+///
+/// @falsified-at f5beacaad9 — the second run fails in the C compiler: the header named
+/// `b.loft` from the first run's directory
+#[test]
+fn a_program_run_from_another_directory_keeps_its_state() {
+    let dir = scratch("cwd");
+    let _ = fa::remove_dir_all(&dir);
+    let prog = dir.join("prog");
+    fa::create_dir_all(&prog).expect("scratch");
+    for (file, text) in [
+        ("b.loft", "pub fn twice(n: integer) -> integer { n * 2 }\n"),
+        (
+            "c.loft",
+            "use b;\npub fn more(n: integer) -> integer { b::twice(n) + 1 }\n",
+        ),
+        (
+            "a.loft",
+            "use b;\nuse c;\nfn main() { println(\"{b::twice(21)} {c::more(7)}\"); }\n",
+        ),
+    ] {
+        fa::write(prog.join(file), text).expect("write");
+    }
+    let whole = prog.join("a.loft").to_string_lossy().to_string();
+    let below = dir.join("other");
+    fa::create_dir_all(&below).expect("scratch");
+    let (answer, _) = run_at(&prog, &["a.loft"]);
+    assert_eq!(answer, "42 15");
+    for (cwd, named) in [
+        (&below, whole.as_str()),
+        (&dir, "prog/a.loft"),
+        (&below, "../prog/a.loft"),
+        (&prog, whole.as_str()),
+    ] {
+        let (answer, fronts) = run_at(cwd, &[named]);
+        assert_eq!(answer, "42 15", "{named} in {}", cwd.display());
+        assert_eq!(fronts, Vec::<String>::new(), "{named} in {}", cwd.display());
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// The sources of a program whose libraries lie outside its folder, in package `kit` (with a
+/// `loft.toml` above them): `k/bench/main.loft` uses `k/src/tiny.loft` and `k/src/more.loft`,
+/// which uses `tiny`.  By hand: `tiny::answer(21)` is 42, `more::plus(3)` is 6 + 1.
+fn write_checkout(root: &Path, factor: &str) {
+    for d in ["k/bench", "k/src"] {
+        fa::create_dir_all(root.join(d)).expect("scratch");
+    }
+    for (file, text) in [
+        (
+            "k/loft.toml",
+            "[package]\nname = \"kit\"\nversion = \"0.1.0\"\n".to_string(),
+        ),
+        (
+            "k/src/tiny.loft",
+            format!("pub fn answer(n: integer) -> integer {{ n * {factor} }}\n"),
+        ),
+        (
+            "k/src/more.loft",
+            "use tiny;\npub fn plus(n: integer) -> integer { tiny::answer(n) + 1 }\n".to_string(),
+        ),
+        (
+            "k/bench/main.loft",
+            "use tiny;\nuse more;\nfn main() { println(\"{tiny::answer(21)} {more::plus(3)}\"); }\n"
+                .to_string(),
+        ),
+    ] {
+        fa::write(root.join(file), text).expect("write");
+    }
+}
+
+/// `@FR-Art-Key` (loft#3009) — the state of a build holds in any checkout: the headers name
+/// files from where they lie, and a file is unchanged when its text is.  The state of one
+/// checkout is copied into a second, deeper one after its sources and the first is removed: the
+/// same functions under the same C names, nothing built.  A file edited to a text of the same
+/// length, older than the copied header, is built again, and only it.
+///
+/// @falsified-at f5beacaad9 — the headers hold the path of the first checkout
+#[test]
+fn the_state_of_a_build_holds_in_another_checkout() {
+    let dir = scratch("checkout");
+    let _ = fa::remove_dir_all(&dir);
+    let (one, two) = (dir.join("one"), dir.join("further/down/two"));
+    let state = "k/bench/.loft/per-file/main";
+    let args = ["--lib", "k/src", "k/bench/main.loft"];
+    write_checkout(&one, "2");
+    let (answer, _) = run_at(&one, &args);
+    assert_eq!(answer, "42 7");
+    let first = units_of(&one.join(state));
+    assert_eq!(first.len(), 2, "one unit a library");
+    // No file of the state names the checkout it was built in.
+    let named = fa::plain_canonical_str(&dir.to_string_lossy());
+    for f in files_below(&one.join(state)) {
+        let bytes = fa::read(&f).expect("a state file");
+        assert!(
+            !bytes.windows(named.len()).any(|w| w == named.as_bytes()),
+            "{} holds the path of its checkout",
+            f.display()
+        );
+    }
+    // The same sources built on their own elsewhere give the same C, byte for byte.
+    write_checkout(&two, "2");
+    assert_eq!(run_at(&two, &args).0, "42 7");
+    assert_eq!(units_of(&two.join(state)), first);
+
+    let place = |factor: &str| {
+        let _ = fa::remove_dir_all(&two);
+        write_checkout(&two, factor);
+        for f in files_below(&one.join(state)) {
+            let to = two
+                .join(state)
+                .join(f.strip_prefix(one.join(state)).expect("below"));
+            fa::create_dir_all(to.parent().expect("a directory")).expect("state");
+            fa::write(&to, fa::read(&f).expect("read")).expect("copy");
+        }
+    };
+    place("2");
+    let gone = dir.join("gone");
+    fa::rename(&one, &gone).expect("the first checkout goes");
+    let (answer, fronts) = run_at(&two, &args);
+    assert_eq!(answer, "42 7");
+    assert_eq!(fronts, Vec::<String>::new(), "nothing changed");
+    assert_eq!(units_of(&two.join(state)), first);
+    // Placed again, with one file's text changed: 21 * 3 = 63 and 3 * 3 + 1 = 10.
+    fa::rename(&gone, &one).expect("back");
+    place("3");
+    fa::rename(&one, &gone).expect("the first checkout goes");
+    let (answer, fronts) = run_at(&two, &args);
+    assert_eq!(answer, "63 10");
+    assert_eq!(fronts, ["tiny.loft"]);
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-Art-Key` — a file's functions carry its name from its root in their C names, so a
+/// state whose files are named otherwise by now is not linked with new code.  A `loft.toml`
+/// comes above plain library files and goes again: their label stays, their names do not.
+///
+/// @falsified-at f5beacaad9 — the link has no `n_answer_mca23bdf6`: the stored unit defines
+/// the function under the name it had before
+#[test]
+fn a_file_named_otherwise_since_is_built_again() {
+    let dir = scratch("renamed");
+    let _ = fa::remove_dir_all(&dir);
+    write_checkout(&dir, "2");
+    let toml = dir.join("k/src/loft.toml");
+    fa::remove_file(dir.join("k/loft.toml")).expect("remove");
+    let args = ["--lib", "k/src", "k/bench/main.loft"];
+    assert_eq!(run_at(&dir, &args).0, "42 7");
+    fa::write(&toml, "[package]\nname = \"kit\"\nversion = \"0.1.0\"\n").expect("write");
+    assert_eq!(run_at(&dir, &args).0, "42 7", "a loft.toml came");
+    fa::remove_file(&toml).expect("remove");
+    assert_eq!(run_at(&dir, &args).0, "42 7", "a loft.toml went");
+    assert_eq!(run_at(&dir, &args), ("42 7".to_string(), Vec::new()));
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-Art-Key` — a library file is unchanged when its text is: an edit of equal length that
+/// carries an old modification time (a file unpacked, or copied with its times) is built, and
+/// a new time on the same text builds nothing.  By hand: 21 * 3 = 63 and 3 * 3 + 1 = 10.
+///
+/// @falsified-at f5beacaad9 — the edit answered `42 7`, the text before it
+#[test]
+fn an_edit_of_equal_length_is_built_whatever_its_time() {
+    let dir = scratch("equal");
+    let _ = fa::remove_dir_all(&dir);
+    write_checkout(&dir, "2");
+    let args = ["--lib", "k/src", "k/bench/main.loft"];
+    assert_eq!(run_at(&dir, &args).0, "42 7");
+    let tiny = dir.join("k/src/tiny.loft");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+    fa::set_modified(&tiny, old).expect("an old time");
+    // Twice: the second run answers from what the first noted of the file.
+    for _ in 0..2 {
+        assert_eq!(run_at(&dir, &args), ("42 7".to_string(), Vec::new()));
+    }
+    write_checkout(&dir, "3");
+    let older = old - std::time::Duration::from_secs(60);
+    fa::set_modified(&tiny, older).expect("an older time");
+    let (answer, fronts) = run_at(&dir, &args);
+    assert_eq!(answer, "63 10");
+    assert_eq!(
+        fronts,
+        ["tiny.loft"],
+        "the files whose text is the same are kept"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-Art-Key` — which file a `use` finds is an input of the file that holds it: the same
+/// program run with another `--lib` answers from the library that directory holds.
+///
+/// @falsified-at f5beacaad9 — the second run answered 111, the first directory's
+#[test]
+fn another_library_directory_is_another_build() {
+    let dir = scratch("libdir");
+    let _ = fa::remove_dir_all(&dir);
+    for d in ["one", "two", "p"] {
+        fa::create_dir_all(dir.join(d)).expect("scratch");
+    }
+    for (file, text) in [
+        ("one/x.loft", "pub fn v() -> integer { 111 }\n"),
+        ("two/x.loft", "pub fn v() -> integer { 22 }\n"),
+        ("p/m.loft", "use x;\npub fn m() -> integer { x::v() }\n"),
+        ("p/a.loft", "use m;\nfn main() { println(\"{m::m()}\"); }\n"),
+    ] {
+        fa::write(dir.join(file), text).expect("write");
+    }
+    for (lib, want) in [("one", "111"), ("two", "22"), ("one", "111")] {
+        assert_eq!(run_at(&dir, &["--lib", lib, "p/a.loft"]).0, want, "{lib}");
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

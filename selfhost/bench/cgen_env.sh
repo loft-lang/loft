@@ -5,6 +5,7 @@
 #
 #   cgen_root    this repository
 #   cgen_out     $LOFT_CGEN_OUT (default $TMPDIR/loft-cgen): built generators, units, logs
+#   cgen_src     the generator's program, from the repository root (tools/cgen/loft.toml)
 #   cgen_loft    the loft binary the helpers drive (target/release/loft)
 #   cgen_plain   export every switch of cgen_w.loft's PLAIN_SWITCHES (=1)
 #   cgen_cwd F   the directory a program runs from, as the test suite runs it: a
@@ -17,12 +18,13 @@
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # Run, not sourced (`cgen_env.sh --help`): say what it is for.
-  sed -n '4,17p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '4,18p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 fi
 cgen_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cgen_out="${LOFT_CGEN_OUT:-${TMPDIR:-/tmp}/loft-cgen}"
 cgen_loft="$cgen_root/target/release/loft"
+cgen_src="$(python3 "$cgen_root/selfhost/bench/scratch.py" entry cgen)" || exit 2
 mkdir -p "$cgen_out"
 
 cgen_plain() {

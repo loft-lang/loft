@@ -21,6 +21,107 @@ pub struct UnitBind {
   pub path: text,
 }
 
+// How the headers in directory `home` name source files (`source_name::Places`, `@FR-Art-Key`,
+// loft#3009): from `home` itself (`./x`, `../../x`), so a state reads the same in any checkout
+// and from any working directory; a standard-library file is `default/<file>`.  `own` is the one
+// file nearly every position is in, with its answer.
+pub struct FileNames {
+  pub home: text,
+  pub storing: boolean,
+  pub own: text,
+  pub own_name: text,
+}
+
+fn path_parts(p: text) -> vector<text> {
+  full = if p.starts_with("/") { p } else { "{env_variable("PWD") ?? ""}/{p}" };
+  parts: vector<text> = [];
+  for seg in full.split('/') {
+    if seg == "" || seg == "." {
+      continue;
+    }
+    if seg == ".." {
+      if len(parts) > 0 {
+        parts.remove(len(parts) - 1);
+      }
+      continue;
+    }
+    parts += [seg];
+  }
+  parts
+}
+
+// The name `file` is stored under in a state whose headers lie in `home`.  A name that is no
+// file is kept.
+pub fn stored_file(home: text, file: text) -> text {
+  if file == "" || file.starts_with("<") || (!file.starts_with("/") && !exists(file)) {
+    return file;
+  }
+  if ir::is_stdlib_source(file) {
+    return file[file.rfind("default/") ?? 0..file.size()];
+  }
+  from = path_parts(home);
+  to = path_parts(file);
+  same = 0;
+  #ends "same advances by one per round and stops at the shorter path's length"
+  while same < len(from) && same < len(to) && from[same]! == to[same]! {
+    same += 1;
+  }
+  up = len(from) - same;
+  start = if up == 0 { "./" } else { [for _ in 0..up { "../" }].join("") };
+  "{start}{[for i in same..len(to) { to[i]! }].join("/")}"
+}
+
+// The file a stored `name` stands for in this checkout.
+pub fn found_file(home: text, name: text) -> text {
+  if !name.starts_with("./") && !name.starts_with("../") {
+    return name;
+  }
+  from = path_parts(home).join("/");
+  "/{path_parts("/{from}/{name}").join("/")}"
+}
+
+// The names a header written into `home` gives, `own` being the file it is of.
+pub fn storing_names(home: text, own: text) -> FileNames {
+  FileNames { home: home, storing: true, own: own, own_name: stored_file(home, own) }
+}
+
+// The files the names of a header read from `home` stand for; `own`'s reads as this program
+// spells it.
+pub fn placing_names(home: text, own: text) -> FileNames {
+  FileNames { home: home, storing: false, own: stored_file(home, own), own_name: own }
+}
+
+pub fn file_as(names: FileNames, file: text) -> text {
+  if file == names.own {
+    return names.own_name;
+  }
+  if names.storing { stored_file(names.home, file) } else { found_file(names.home, file) }
+}
+
+pub fn position_as(names: FileNames, pos: ir::Position) -> ir::Position {
+  ir::Position { file: file_as(names, pos.file), line: pos.line, pos: pos.pos }
+}
+
+// The directory a path's last part lies in.
+pub fn dir_of(path: text) -> text {
+  at = path.rfind("/");
+  if at == null { "." } else if at! == 0 { "/" } else { path[0..at!] }
+}
+
+// The content hash of a source (`lexer::content_stamp`: FNV-1a, 64 bits), kept in two halves of
+// 32 bits: the prime is 2^40 + 435.
+pub fn content_hash(source: text) -> text {
+  hi = 3421674724;
+  lo = 2216829733;
+  for i in 0..source.size() {
+    lo = lo ^ source.byte_at(i);
+    low = lo * 435;
+    hi = (hi * 435 + lo * 256 + (low >> 32)) & 4294967295;
+    lo = low & 4294967295;
+  }
+  "{hi:08x}{lo:08x}"
+}
+
 // One placed definition's direct callees from `@calls` (@PLN249 B18).
 pub struct PlacedCalls {
   pub d: integer,

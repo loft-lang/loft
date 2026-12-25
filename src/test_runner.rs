@@ -1549,6 +1549,7 @@ pub(crate) fn run_tests(
                     // build, and the next one places the files from what it wrote.
                     #[cfg(feature = "mmap")]
                     if loft::per_file::write_dir().is_some() {
+                        p.note_read_files();
                         for line in
                             loft::headers::check_all(&p.data, &p.database, crate::fact_hooks())
                         {

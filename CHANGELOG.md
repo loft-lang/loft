@@ -84,6 +84,12 @@ absent record.  It takes a `null` arm, else `_`; where neither is written the ma
 null and says so where that null is stored.  Write a `null` arm, or `match v ?? [] { … }` where
 absent means empty.  No program in the libraries or games we checked relied on the old reading.
 
+**A copy of a value with an `operator drop` out of its container is refused in more spellings.**
+`p = [b[0].r]` was refused already, because `b` still releases that value and the copy would
+release it again.  Now `[b[0]!.r]`, `[make()[1]!]` and `q = [q[1]!]` are refused too; they
+compiled, and in most places the drop ran twice or not at all.  Read the value where it lives, or build
+a new one.
+
 **A length kept in a local no longer proves an index.**  `n = len(v); … v[n - 1]` now reads as
 `τ?`, as any other variable index does, so storing it into a non-null slot warns.  Whether `n`
 still equals `len(v)` at the read depended on every function the calls in between reach, so the
@@ -525,6 +531,12 @@ value that ends a block (`total({ …; f() })`), or whose answer is dropped, no 
 fn() { q.a + o.k }`, with `o` a local of the function that answers the closure, freed `o` twice,
 and ran a drop hook in it twice.  The same held for an element, a loop variable or a link into a
 captured value, and for one closure captured under two names.
+
+**A whole value written through a `&` variable releases the one it replaces.**  With
+`fn swap(q: &Res) { q = Res { id: 2 }; }` and an `operator drop` on `Res`, the old value's hook
+never ran and the new value's ran twice, once inside `swap`.  Now the old value is released at the
+end of the write, and the new one once, by the variable that holds it.  The same holds for an
+enum, a value that may be null and a vector.
 
 **Two records made in one function, each captured by a closure, compile.**  Where their elements
 had a drop hook and each record was handed to a function with its closure, the compiler never

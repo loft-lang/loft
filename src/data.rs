@@ -6838,6 +6838,8 @@ pub struct Data {
     /// in a source's own file is never a private import there — adoption can leave a
     /// declaration under the `source` of the file that first NAMED it (@C98).
     source_files: HashMap<u16, crate::lexer::FileName>,
+    /// What the parse read of each file (`Lexer::read_files`), noted for the headers it writes.
+    pub read_files: HashMap<String, (u64, u64)>,
     /// `@FR-F-Package` — the files whose directives include `#package`, by their canonical
     /// path.  Filled while each file is parsed; read by [`Data::shares_internals`].
     package_files: HashSet<String>,
@@ -7896,6 +7898,7 @@ impl Data {
             importer_types: Vec::new(),
             private_imports: HashMap::new(),
             source_files: HashMap::new(),
+            read_files: HashMap::new(),
             package_files: HashSet::new(),
             source_labels: HashMap::new(),
             ambiguous: HashMap::new(),
