@@ -2134,10 +2134,60 @@ pub(super) fn free_unless_leaver_holds(
 /// its own ([`capture_slot`]), so a slot of another frame names no local here.
 pub(crate) fn capture_name(data: &Data, function: &Function, record: u32, a: usize) -> String {
     let name = frame_local_name(data, function, record, a);
-    match name.strip_suffix("__clos") {
+    let name = match name.strip_suffix("__clos") {
         Some(base) if capture_slot(data, function, record, base) != usize::MAX => base.to_string(),
         _ => name,
+    };
+    captured_binding(data, function, record, &name).unwrap_or(name)
+}
+
+/// `@FR-B-Scope` — the own name (`q#400021`) of the variable `record`'s capture `name` holds,
+/// where `function` binds that spelling more than once (loft#3017).  The attribute has the
+/// spelling, which alone names the first of them; the build says which one it stored.  `None`
+/// where the spelling has one variable, or no build of the record stores another: the spelling
+/// then stands.
+fn captured_binding(data: &Data, function: &Function, record: u32, name: &str) -> Option<String> {
+    let binds = |v: u16| {
+        v < function.count()
+            && function
+                .name(v)
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('#'))
+    };
+    if !(0..function.count()).any(|v| binds(v) && function.name(v).contains('#')) {
+        return None;
     }
+    let d = data.fn_def_nr(function);
+    if d == u32::MAX {
+        return None;
+    }
+    let mut found = None;
+    data.def(d).code().walk(&mut |n| {
+        let Value::Call(op, args) = n else { return };
+        let into_record = args.len() > 2
+            && matches!(args[0].unspan(), Value::Var(r) if *r < function.count()
+                && matches!(function.tp(*r).base(), Type::Reference(t, _) if *t == record));
+        if found.is_none() && into_record && data.def(*op).name().starts_with("OpSet") {
+            args[2].walk(&mut |m| {
+                if let Value::Var(v) = m
+                    && binds(*v)
+                {
+                    found.get_or_insert(*v);
+                }
+            });
+        }
+    });
+    found.map(|v| function.name(v).to_string())
+}
+
+/// The spelling in a slot's name: a variable's own name without the `#…` that tells it from
+/// another of its spelling, a suffix (`__own`) kept.
+fn slot_spelling(name: &str) -> String {
+    let Some((spelling, rest)) = name.split_once('#') else {
+        return name.to_string();
+    };
+    let suffix = rest.find("__").map_or("", |i| &rest[i..]);
+    format!("{spelling}{suffix}")
 }
 
 /// loft#2886, `@FR-L-CapOwn` — the definitions frame `function` answers for: its own, and the
@@ -2156,6 +2206,7 @@ fn frame_ids(data: &Data, function: &Function) -> [u32; 2] {
 /// (`Parser::merge_closure_attrs`), because a slot's owned-or-borrowed mark is one for every
 /// frame that fills it; every other capture's slot is its name.
 pub(crate) fn capture_slot(data: &Data, function: &Function, record: u32, name: &str) -> usize {
+    let name = &slot_spelling(name);
     for f in frame_ids(data, function) {
         if f != u32::MAX {
             let a = data.attr(record, &format!("f{f}__{name}"));

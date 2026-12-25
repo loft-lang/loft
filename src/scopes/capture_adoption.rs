@@ -3073,7 +3073,7 @@ pub(super) fn record_adopts_capture(
         && data.def(cell).label().starts_with("__cell_")
     {
         let bound = function.var(crate::variables::VarName::written(
-            &data.attr_name(record, a),
+            &super::capture_builds::capture_name(data, function, record, a),
         ));
         if bound != u16::MAX
             && (builds.assigned.contains(&bound)
