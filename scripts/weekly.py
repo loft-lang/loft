@@ -23,8 +23,7 @@ counts, so a record does not wait for a pull request.
   or until `accept` records why the red is accepted.  An acceptance lasts as long as the row's limit.
   A file too large to split in a week is accepted the same way; no other row can be.
 - A source that is missing or cannot be read makes its row overdue: nothing was measured.
-- The security row holds a date and nothing else, because this repository is public: `done` takes
-  no commit or note for it.
+- The row `code-scan` holds a date and nothing else: `done` takes no commit or note for it.
 
 `--fetch` renews the branches in REFS first; `--now YYYY-MM-DDThh:mm:ssZ` measures against
 another moment.  Exit: 0 (an overdue row is a report, not a failure) · 1 GitHub refused a change
@@ -251,8 +250,8 @@ ROWS = [
     Row("registry-signature", "Re-sign the registry", 6, registry,
         "`scripts/registry-heartbeat.sh`, on the machine that holds the registry key",
         "both documents carry a signature of today", "PKG_REGISTRY_TRUST.md § The heartbeat"),
-    Row("security-scan", "Weekly scan of the changed code", 7, lambda: recorded("security-scan"),
-        "the scan is described where its findings are kept; then `scripts/weekly.py done security-scan`",
+    Row("code-scan", "Weekly scan of the changed code", 7, lambda: recorded("code-scan"),
+        "run it, then `scripts/weekly.py done code-scan`",
         "the scan of this week is recorded", "CI_BUDGET.md § The weekly work", by_hand=True),
     Row("release-gate", "Release gate green on `main`", 8, lambda: runs("release-gate.yml"),
         "`make release-gate`, after the red jobs are repaired", "a green run on `main`",
@@ -364,9 +363,9 @@ def record(kind, ident, commit, note, now):
         return f"{ident} is measured, so it takes no tick.  To do: {row.command}"
     if kind == "accept" and not row.may_accept:
         return f"{ident} cannot be accepted: {row.passes}"
-    if ident == "security-scan":
+    if ident == "code-scan":
         if commit or note:
-            return "this row is public and holds a date only: leave out the commit and the note"
+            return "this row holds a date only: leave out the commit and the note"
         commit, note = "-", "recorded"
     elif not (note or "").strip():
         return "say with --note what was run and what it gave" if kind == "done" else "say with --note why"
