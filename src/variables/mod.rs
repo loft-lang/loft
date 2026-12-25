@@ -701,6 +701,10 @@ pub(crate) struct CaptureBuilds {
     /// — so the capture NAME cannot decide which of them owns, and grouping by it made one
     /// borrow a store the other never held (measured as a leaked `S`).
     pub(crate) adopted: crate::fxhash::FxHashMap<u16, Vec<(u16, u32)>>,
+    /// `@FR-L-CapOwn` — `(record local, byte position)` of each slot a build in a lambda fills
+    /// from the lambda's OWN closure record (`OpGetDbRef(__closure, off)`): a capture relayed
+    /// from further out, which no local of this frame names.
+    pub(crate) relayed: Vec<(u16, i32)>,
     /// Per literal BUFFER: the `(closure record, capture local)` pairs that adopted the store
     /// THAT buffer minted.
     ///

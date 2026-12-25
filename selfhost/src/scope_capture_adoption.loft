@@ -322,6 +322,32 @@ pub fn mark_borrowed_captures(b: ir::Bundle, ops: scope_scan::Ops, settled: vect
   Undecided { refuse: refuse, records: unknown }
 }
 
+// `@FR-L-CapOwn` — the slots of a fn field's union record that a build in a lambda fills from the
+// lambda's own closure record, added to `borrowed`: the store belongs further out.
+// `capture_store_adopters` asks about a union record's slot only where the build captured a
+// LOCAL into it, so it gives these no verdict.  `LOFT_NO_RELAY_CAPTURE_BORROW=1` leaves them to
+// the record.
+fn relayed_union_slots(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, borrowed: vector<integer>) {
+  if env_variable("LOFT_NO_RELAY_CAPTURE_BORROW") != null {
+    return;
+  }
+  for rp in builds.relayed {
+    record = match scope_fn::tp(f, rp / 65536) {
+      TyReference { n } => n,
+      _ => -1
+    };
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_u_") {
+      continue;
+    }
+    for a in 0..len(b.data.definitions[record]!.attributes) {
+      pos = scope_handles::position(b, b.data.definitions[record]!.known_type, b.data.definitions[record]!.attributes[a]!.name);
+      if pos == rp % 65536 && capture_attr_is_cascade_relevant(b, record, a) {
+        borrowed += [record * 65536 + a];
+      }
+    }
+  }
+}
+
 // The verdicts of one settled frame, appended to `borrowed`.
 fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: vector<integer>, owned_by_takeover: vector<integer>) {
   d = &b.data.definitions[d_nr]!;
@@ -338,6 +364,7 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
     }
   }
   borrowed += sets.never;
+  relayed_union_slots(b, f, builds, borrowed);
   groups = sets.groups;
   // `@FR-L-CapOwn`, `@FR-H-FreeTwice` — a JOIN-bound capture reassigned after its build whose
   // record STAYS borrows (loft#1725's `r2`); so does a capture the loop reassigns from a call's

@@ -1912,6 +1912,9 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       enote = if len(ks) > 0 { ended_note(r, ks[0]!) } else { "" };
       add_finding(r, "use-after-end", UMAX, "{what} is written into a field of {host} after the store it was built in was re-initialised: the field names a wiped record{enote}");
     }
+    if wv != null {
+      report_relay_into_leaving(r, wv!, off, v2);
+    }
     if wv != null && is_closure_record(r, wv!) && !iset_has(r.leaving, wv!) {
       hold_slot(r, s, wv!, off, v2, first_var(args, 2));
     } else if wv != null && is_closure_record(r, wv!) && !env_on("LOFT_RECORDS_NO_HOSTED_CAPTURE_HOLD") && capture_holds_host(s, wv!, v2) {

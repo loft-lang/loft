@@ -53,6 +53,7 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
                 .filter(|&&(record, a)| vector_param_with_owner_slot(data, function, record, a)),
         );
         borrowed.append(&mut never_adopted);
+        relayed_union_slots(data, database, function, &builds, &mut borrowed);
         // `@FR-L-CapOwn`, `@FR-H-FreeTwice` — a JOIN-bound capture reassigned after its build
         // (`c = mk(n) ?? []; h = |…| c…; c = [9]`) whose record STAYS in the frame: the frame
         // releases both arm owners (`__ref_N`, the literal's `__vdb_N`) itself, and no identity
@@ -166,6 +167,40 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
     }
     prune_empty_cascades(data);
     cascade_before_record_frees(data, database);
+}
+
+/// `@FR-L-CapOwn` — the slots of a fn field's union record that a build in a lambda fills from
+/// the lambda's own closure record, added to `borrowed`: the store belongs further out, and the
+/// record that relays it releases nothing.  [`capture_store_adopters`] asks about a union
+/// record's slot only where the build captured a LOCAL into it, so it gives these no verdict.
+/// A record of one lambda needs no help: [`record_adopts_capture`] answers borrow for a relay.
+/// `LOFT_NO_RELAY_CAPTURE_BORROW=1` leaves them to the record.
+fn relayed_union_slots(
+    data: &Data,
+    database: &crate::database::Stores,
+    function: &Function,
+    builds: &CaptureBuilds,
+    borrowed: &mut Vec<(u32, usize)>,
+) {
+    if crate::env_once!(std::env::var_os("LOFT_NO_RELAY_CAPTURE_BORROW").is_some()) {
+        return;
+    }
+    for &(w, pos) in &builds.relayed {
+        if let Type::Reference(record, _) = function.tp(w).base()
+            && data.def(*record).label().starts_with("__closure_u_")
+        {
+            let known = data.def(*record).known_type();
+            borrowed.extend(
+                (0..data.attributes(*record))
+                    .filter(|&a| {
+                        capture_attr_is_cascade_relevant(data, *record, a)
+                            && i32::from(database.position(known, &data.attr_name(*record, a)))
+                                == pos
+                    })
+                    .map(|a| (*record, a)),
+            );
+        }
+    }
 }
 
 /// A closure record whose release runs a cascade (`@FR-L-CapOwn`): what it adopted is released
