@@ -1103,11 +1103,19 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     vars.lit_hint_node = rhs;
     vars.lit_hint = el_types::base(p.tp);
   }
+  outer_place_en = vars.expect_node;
+  outer_place_et = ex(ir::NdNull, vars.expect);
+  if el_types::is_collection(el_types::base(p.tp)) && paren_value(e, rhs) >= 0 {
+    vars.expect_node = paren_value(e, rhs);
+    vars.expect = el_types::without_deps(p.tp);
+  }
   prev_pa_wlo = vars.wide_lit_ok;
   vars.wide_lit_ok = el_types::is_wide_expect(p.tp);
   diag_pa0 = len(e.diags.entries);
   x = el_ex_assign::expression(e, vars, if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") && amp_operand != null { amp_operand! } else { rhs });
   vars.wide_lit_ok = prev_pa_wlo;
+  vars.expect_node = outer_place_en;
+  vars.expect = outer_place_et.tp;
   vars.lit_hint_node = prev_lhn;
   vars.lit_hint = prev_lht;
   vars.slice_node = outer_slice;

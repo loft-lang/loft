@@ -1296,6 +1296,19 @@ pub fn leftmost(e: el::El, n: integer) -> integer {
   }
 }
 
+// The vector literal or comprehension a right side in parentheses starts with (`([7])`,
+// `([7] + w)`): the value a place takes, so the place's type says what it holds.  -1 for a right
+// side without parentheses, and for a literal something else reads (`([1, 2].map(f))`).
+pub fn paren_value(e: el::El, n: integer, inside: boolean = false) -> integer {
+  match e.p.nodes[n] {
+    SParen { e: pe } => if pe == null { -1 } else { paren_value(e, pe!, inside: true) },
+    SBin { op, l } => if op == "+" { paren_value(e, l, inside) } else { -1 },
+    SVecLit => if inside { n } else { -1 },
+    SComprehension => if inside { n } else { -1 },
+    _ => -1
+  }
+}
+
 // `Value::Var(into)` without `.` / `[` / `#` / `as`.
 pub fn bind_copy_leaf(e: el::El, n0: integer) -> integer {
   n = n0;
