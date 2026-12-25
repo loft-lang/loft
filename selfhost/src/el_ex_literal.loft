@@ -775,7 +775,7 @@ fn may_read_vec_place(e: el::El, vars: el_vars::Vars, v: integer, xs: vector<Ex>
 // `scopes::appends_to_element` reads that type (`@FR-H-Move`): a unit variant copied into an
 // element typed by the placeholder kept its own release and ran its hook twice.  Any other
 // element keeps its variable as it is.
-fn type_placeholder_element(e: el::El, vars: el_vars::Vars, elm: integer, in_t: ir::TypeT) {
+pub fn type_placeholder_element(e: el::El, vars: el_vars::Vars, elm: integer, in_t: ir::TypeT) {
   pd: vector<integer> = [];
   match el_vars::tp(vars, elm) {
     TyReference { n: pn, dep } => {

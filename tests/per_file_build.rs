@@ -5743,7 +5743,7 @@ fn a_timed_build_keeps_the_cost_of_each_file() {
     );
     let table = files_below(&dir)
         .into_iter()
-        .find(|f| f.file_name().is_some_and(|n| n == "times.tsv"))
+        .find(|f| fa::file_name(f).is_some_and(|n| n == "times.tsv"))
         .expect("a table");
     let table = fa::read_to_string(&table).expect("the table");
     let row: Vec<&str> = table

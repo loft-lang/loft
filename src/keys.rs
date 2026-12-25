@@ -4009,6 +4009,14 @@ pub fn block_hook_names() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_HOOK_NAMES").is_some())
 }
 
+/// `@FR-O-Complete` (loft#3040) — a local split off by [`block_hook_names`] views what its own binds
+/// view, also a bind that is not the name's last, and one that reads a view of the owner.
+/// `LOFT_NO_BLOCK_HOOK_VIEWS=1` asks only the last bind's type.
+#[must_use]
+pub fn block_hook_views() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_HOOK_VIEWS").is_some())
+}
+
 /// `LOFT_NO_CAPTURED_CLOSURE_COPY=1` — a closure built in a loop shares the record of a closure it
 /// captures instead of taking a copy (`capture_copy`, `@FR-L-CapOwn`).
 #[must_use]
