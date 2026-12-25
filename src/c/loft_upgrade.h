@@ -520,9 +520,18 @@ static int loft_ld_key_orders(loft_cx *cx, const loft_ld *d, const loft_ln *n) {
     return 0;
 }
 
-/* `LayoutDesc::sizes_hold` (`@FR-S-Sound` for the layout an image is read through): every type
- * takes room, a field and a variant lie inside the type that holds them, and no type holds itself
- * other than through a collection.  A reader follows these offsets as they are. */
+/* Whether a type that is held takes room; `err` set when it does not. */
+static int loft_ld_sized(loft_cx *cx, const loft_ld *d, uint16_t t, loft_ub *err) {
+    if (t >= d->count || d->n[t].size != 0) return 1;
+    loft_ub_printf(cx, err, "the store's layout type `%s` has no size", d->n[t].name);
+    return 0;
+}
+
+/* `LayoutDesc::sizes_hold` (`@FR-S-Sound` for the layout an image is read through): a field's and
+ * an element's type takes room, a field and a variant lie inside the type that holds them, and no
+ * type holds itself other than through a collection.  A reader follows these offsets as they are,
+ * and an element's size is what bounds how many of them a file can hold.  A variant without
+ * fields (its room and tag are its enum's) and a type nothing holds take no room of their own. */
 static int loft_ld_sizes_hold(loft_cx *cx, const loft_ld *d, loft_ub *err) {
     /* In how many places each type is held, and the types nothing holds, to be taken away. */
     uint32_t *held = (uint32_t *) calloc((size_t) d->count + 1, sizeof *held);
@@ -532,8 +541,7 @@ static int loft_ld_sizes_hold(loft_cx *cx, const loft_ld *d, loft_ub *err) {
     int ok = 1;
     for (uint16_t id = 0; ok && id < d->count; id++) {
         const loft_ln *n = &d->n[id];
-        if (n->size == 0) {
-            loft_ub_printf(cx, err, "the store's layout type `%s` has no size", n->name);
+        if (!loft_ld_sized(cx, d, n->elem, err)) {
             ok = 0;
             break;
         }
@@ -543,6 +551,10 @@ static int loft_ld_sizes_hold(loft_cx *cx, const loft_ld *d, loft_ub *err) {
             uint16_t part = choices ? n->vt[i] : n->f[i].content;
             uint32_t at = choices ? 0 : n->f[i].pos;
             if (part >= d->count) continue;
+            if (!choices && !loft_ld_sized(cx, d, part, err)) {
+                ok = 0;
+                break;
+            }
             if (at + d->n[part].size > n->size) {
                 loft_ub_printf(cx, err, "the store's layout type `%s` at byte %u does not lie inside `%s`, which takes %u",
                                d->n[part].name, at, n->name, (unsigned) n->size);
@@ -836,7 +848,8 @@ static int loft_ld_read_sidecar(loft_cx *cx, loft_ld *d, const char *text, const
         loft_ub_printf(cx, err, "%s.dschema does not say which of its types is the store's root", what);
         return 0;
     }
-    return 1;
+    /* `@FR-S-Sound`: the root is held by the store itself. */
+    return loft_ld_sized(cx, d, h->root, err);
 }
 
 /* ── The upgrade map (`UpgradeMap::derive_with`, src/database/upgrade_map.rs) ── */
