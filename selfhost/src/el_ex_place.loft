@@ -4423,8 +4423,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     return el_ex_bind::sink_arms(e, vars, v, x);
   }
   if el_types::base(x.tp) is TyVector && el_ex_bind::is_match_block(x.code) && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code, target: v) == 1 {
-    sunk = el_ex_bind::sink_arms(e, vars, v, x);
-    return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), sunk.code] }, ir::TyVoid);
+    return el_ex_bind::sink_block(e, vars, v, x);
   }
   ux = el_ex_tuple::unbox_tuple_element(e, vars, x);
   if ux != null {

@@ -551,6 +551,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A `match` that keeps a vector runs its elements' drop hooks at the end, not before.**  After
+`hs = match k { 0 => other, _ => hs }`, the hooks of the elements `hs` keeps ran at that line, while
+`hs` was still to be read.  They now run where `hs` ends, as they did with an `if`.
+
 **A vector built by a loop and used on the spot runs each drop hook once.**  In
 `len([for i in 0..2 { Res { id: i } }])`, where `Res` has a drop hook, each hook ran in the loop
 already and a second time when the vector ended.  The same held for a `for` over such a vector, an

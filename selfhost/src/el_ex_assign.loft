@@ -3887,15 +3887,15 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   is_tvf_rhs = match el_ir::unspan(x.code) { NdBlock { block: tvfb } => tvfb[0].name == "tvfield", _ => false };
   if el_types::base(x.tp) is TyVector && !is_tvf_rhs && el_ex_bind::is_match_block(x.code) && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code, target: v) == 1 {
     el_ex_bind::first_vector_bind(e, vars, v, el_types::base(x.tp), at);
-    sunk = el_ex_bind::sink_arms(e, vars, v, x);
-    return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), sunk.code] }, ir::TyVoid);
+    return el_ex_bind::sink_block(e, vars, v, x);
   }
   // …and a `??` holding a field in its `__ncc_N`: the present arm copies the held view, the
   // local declared at the statement ahead of the block.
   if el_types::base(x.tp) is TyVector && !vars.vars[v].argument {
+    reads_itself = el_ir::reads_var(x.code, v);
     sunk = el_ex_bind::sink_ncc(e, vars, v, x);
     if sunk != null {
-      return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), sunk!] }, ir::TyVoid);
+      return ex(el_ex_bind::declared_ahead(v, sunk!, reads_itself), ir::TyVoid);
     }
   }
   el_length::track_char_count(e, vars, v, x.code, "=");
