@@ -1018,8 +1018,9 @@ static int loft_pr_array(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, 
         n.res = res;
         n.f = f;
         n.ok = 0;
-        if (loft_deep_turn(cx)) loft_deep_call(loft_pr_nest_run, &n);
-        else loft_pr_nest_run(&n);
+        if (!loft_deep_turn(cx)) loft_pr_nest_run(&n);
+        else if (!loft_deep_call(loft_pr_nest_run, &n))
+            return loft_jfail(cx, f, (size_t) -1, "a document nested this deep could not be given a stack to read it in");
         if (!n.ok) return 0;
         loft_rd_pop(cx);
         /* The element itself did not fit when an error's path is still empty. */
@@ -1582,7 +1583,9 @@ static loft_ref loft_record_from_text(loft_cx *cx, const loft_ptype *P, loft_str
         loft_free_ref(cx, into);
         into = loft_text_target(cx, &w, tp);
         msgs = (loft_text *) calloc(2, sizeof *msgs);
-        loft_walk_err_text(cx, &msgs[0], b, text.len, f.at, 0);
+        /* A fault of no place is the machine's, not the text's: it says what it is. */
+        if (f.at == (size_t) -1) loft_push_cstr(cx, &msgs[0], f.msg);
+        else loft_walk_err_text(cx, &msgs[0], b, text.len, f.at, 0);
         nmsg = 1;
     } else if (errs.n) {
         msgs = (loft_text *) calloc(errs.n + 1, sizeof *msgs);
