@@ -88,7 +88,11 @@ make release-gate                        # every nightly against THIS commit in 
                                          #   03:34–14:45 UTC on whatever main was; this does not
                                          #   excuse a red nightly — fix those the day they appear
 scripts/lil_tools_fetch.py [--list]       # take the loft-in-loft check tools from GitHub's build
-                                         #   when one fits this checkout, instead of building them
+                                         #   when one fits this checkout, instead of building them.
+                                         #   Every check does this itself; `--local-tools` or
+                                         #   LOFT_LIL_TOOLS=local builds here instead
+                                         #   (DEBUG_LOFT_IN_LOFT.md § Where the check's tools come from)
+selfhost/bench/lil_check.py --tools      # per check tool: ready, being built, or what differs
 make falsify GUARD=<guard.loft> [REF=<commit>]  # does this guard FAIL on the build it was
                                          #   written to catch?  Compares exit/asserts/leak/
                                          #   panic apart and names the channel that moved.

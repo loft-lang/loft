@@ -134,6 +134,7 @@ def main():
     ap.add_argument("--elab", help="a built elaborator")
     ap.add_argument("--defs", help="a built report writer (for --ir on the Rust side)")
     ap.add_argument("--std", help="an empty program's image")
+    elab_gate.scratch.add_tools_flag(ap)
     o = ap.parse_args()
     if o.points:
         o.points = [p.strip() for p in o.points.split(",")]
