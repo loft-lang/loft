@@ -93,11 +93,16 @@ fn answer(out: &Output) -> String {
 
 /// A per-file run's answer, and the library files whose front end it ran.
 fn build(dir: &Path) -> (String, Vec<String>) {
+    build_with(dir, &[])
+}
+
+fn build_with(dir: &Path, env: &[(&str, &str)]) -> (String, Vec<String>) {
+    let env = [&[("LOFT_TRACE_PER_FILE", "1")], env].concat();
     let out = run(
         Path::new(env!("CARGO_BIN_EXE_loft")),
         dir,
         &["--native", "--lib", "lib", "main.loft"],
-        &[("LOFT_TRACE_PER_FILE", "1")],
+        &env,
     );
     let fronts = String::from_utf8_lossy(&out.stderr)
         .lines()
@@ -128,6 +133,19 @@ fn added_edited_removed(name: &str, declaration: &str) {
 #[test]
 fn a_keyed_collection_added_over_a_librarys_type_moves_its_units() {
     added_edited_removed("keyed", "struct Bag { rows: hash<r::Row[key]> }");
+}
+
+/// Every process parses the standard library itself, none loads the cached image of it.
+/// @falsified-at 6d412263e4 — the added step answers `4294967296507 …`
+#[test]
+fn a_keyed_collection_added_without_a_cached_library_moves_its_units() {
+    let dir = program("cold");
+    let dir = &dir.0;
+    let cold = [("LOFT_NO_CACHE", "1")];
+    write_main(dir, "");
+    assert_eq!(build_with(dir, &cold).0, "708 70008", "before");
+    write_main(dir, "struct Bag { rows: hash<r::Row[key]> }");
+    assert_eq!(build_with(dir, &cold).0, "708 70008", "added");
 }
 
 /// A stored reference also puts the payload of a `Row?` in a record of its own.

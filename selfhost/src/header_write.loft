@@ -13,6 +13,7 @@ use opt_names;
 use call_groups;
 use scope_placed_facts;
 use opt_non_sentinel;
+use program_layouts;
 
 pub const HEADER_SOURCE = 2;
 pub const STUB_SOURCE = 65535;
@@ -624,9 +625,14 @@ pub fn write_or_check_headers(b: ir::Bundle, st: per_file::PlacedState) -> text 
       sources += [d.source];
     }
   }
+  // A library job knows its own files alone: the program's build says what is linked.
+  if wdir != "" && len(per_file::unit_use_binds()) == 0 && !program_layouts::store_links(wdir, b, st) {
+    return "cannot write the program's linked types";
+  }
   if len(sources) == 0 {
     return "";
   }
+  layouts = if wdir != "" { program_layouts::layouts_text(b, st) } else { "" };
   c_refuses = scope_placed_facts::compute_c_refuses(b, st);
   proof = opt_non_sentinel::new_proof(b);
   for s in sources {
@@ -635,6 +641,9 @@ pub fn write_or_check_headers(b: ir::Bundle, st: per_file::PlacedState) -> text 
       hp = header_file_path(wdir, lbl);
       if !write_header_for_source(b, st, c_refuses, proof, s, hp) {
         return "cannot write header {hp}";
+      }
+      if !file(program_layouts::layouts_file(hp)).write(layouts).ok() {
+        return "cannot write the layouts of {hp}";
       }
     }
     if cdir != "" {
