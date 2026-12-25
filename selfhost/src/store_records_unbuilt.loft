@@ -327,7 +327,7 @@ pub fn written_over(r: Run, d: integer, args: vector<ir::Node>, st: State) {
 // The local `n` reads whole, where it is a `&` variable; else -1.
 fn link_var(r: Run, n: ir::Node) -> integer {
   match binds::unspan_node(n) {
-    NdVar { n: q } => if binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[q]!.type_def[0] ?? ir::TyVoid) is TyRefVar { q } else { -1 },
+    NdVar { n: q } => if (binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[q]!.type_def[0] ?? ir::TyVoid) is TyRefVar) { q } else { -1 },
     _ => -1
   }
 }
