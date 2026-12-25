@@ -1178,7 +1178,7 @@ pub fn view_root_slots(b: ir::Bundle, arg: ir::Node, out: vector<integer>) -> bo
 // `view_root_slots` for a CALL ARGUMENT, read after the
 // call: a join arm's owning call has put its value in its frame buffer by then, and an
 // argument's block or insert has run, so its last operator names its value.
-fn arg_root_slots(b: ir::Bundle, arg: ir::Node, out: vector<integer>) -> boolean {
+pub fn arg_root_slots(b: ir::Bundle, arg: ir::Node, out: vector<integer>) -> boolean {
   view_roots(b, arg, out, true)
 }
 

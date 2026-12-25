@@ -64,6 +64,13 @@ call that takes one.  Guards, in `L-CapOwn/`:
 `2929s-an-answer-is-the-callers-where-the-callee-only-calls-what-it-was-lent.loft`,
 `2929u-a-closure-nothing-names-is-its-callees-to-answer-or-release.loft`.
 
+**`LOFT_NO_ONE_CAPTURE_SLOT=1`** (`@FR-L-CapOne`, after the scope pass, BOTH backends) lets every
+slot of one closure record release the store it names, so a closure that captures a value beside a
+view of it (`q = o.i; fn() { q.a + o.k }`) frees it twice.  With it off (`keep_one_slot`,
+`src/scopes/capture_adoption.rs`) the slot that holds the whole value owns the store and the rest
+borrow.  The bisect step for a second free in a `__closure_…` record's release, or a drop hook run
+twice there.  Guard: `L-CapOne/2929y-one-closure-that-captures-a-value-and-a-view-of-it-frees-it-once.loft`.
+
 **`LOFT_NO_LENT_CLOSURE_COPY=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) hands a named
 closure itself to a call whose answer nothing names (`f = made(4); either(c, f)()`).  With it off
 (`src/closure_copy.rs`), the caller hands over a copy, where every value `f` holds is one factory's

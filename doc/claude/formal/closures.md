@@ -408,7 +408,7 @@ with the closure's environment in scope.
 
 ## Deviations
 
-**OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
+**OPEN: 2.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
 - **D-clo-54** *(loft#2929, loft#3002)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
   stands for a closure the frame owns and one it does not:
@@ -427,6 +427,13 @@ with the closure's environment in scope.
   x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the
   answer of such a call; in a loop, build the closure in a function of its own.
   Closes with closures as values (@PLN239 P5), whose copy owns its state.
+- **D-clo-55** *(loft#3007)* — `(L-CapOne)` within one record: the slot that owns a captured store is the one that
+  holds the whole value, and a record that captured only places in it has none.  With drop hooks in
+  the value, the hooks outside a captured view never run (`o = N { i: H, j: H }; q = &o.i;
+  fn() { q.a }`: `o.j`'s), and two views each release the store (freed twice).  Nor has a view chosen
+  on the run one owner beside one of its values (`q = if c { o.i } else { p.i }; fn() { q.a + o.k }`:
+  freed twice).  The workaround: capture the value itself (`fn() { o.i.a }`).  Closes with an owner
+  slot for the value a captured view stands in.
 
 > **An `OPEN: 0` is a claim to re-measure, and this one moved four times in a day** — 0 → 1 → 2
 > → 0 → 1, each step a probe pushed one axis off what the oracle below holds fixed, and each

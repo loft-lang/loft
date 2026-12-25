@@ -30,6 +30,7 @@ use scope_view_walk;
 use scope_closure_keep;
 use scope_pass_handover;
 use binds;
+use opt_vr_leaves;
 
 pub fn capture_attr_is_cascade_relevant(b: ir::Bundle, record: integer, a: integer) -> boolean {
   at = b.data.definitions[record]!.attributes[a];
@@ -1585,7 +1586,100 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
       }
     }
   }
+  if env_variable("LOFT_NO_ONE_CAPTURE_SLOT") == null {
+    kept: vector<Adopters> = [];
+    for g in out {
+      yield_to_owner_slot(b, f, builds, g, never);
+      keep_one_slot(b, f, g, never);
+      if len(g.locals) > 0 {
+        kept += [g];
+      }
+    }
+    out = kept;
+  }
   AdopterSets { groups: out, never: never }
+}
+
+// An OWNER slot beside the root's own capture takes the store whenever the record is its owner
+// (loft#2131), and is in no group: a view of the root only borrows.
+fn yield_to_owner_slot(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, g: Adopters, never: vector<integer>) {
+  if g.capture >= scope_fn::count(f) {
+    return;
+  }
+  locals: vector<integer> = [];
+  records: vector<integer> = [];
+  attrs: vector<integer> = [];
+  for v in g.locals {
+    i = v#index;
+    if owner_slot_takes(b, f, builds, g.records[i]!, g.capture) {
+      never += [g.records[i]! * 65536 + g.attrs[i]!];
+    } else {
+      locals += [v];
+      records += [g.records[i]!];
+      attrs += [g.attrs[i]!];
+    }
+  }
+  g.locals = locals;
+  g.records = records;
+  g.attrs = attrs;
+}
+
+// `@FR-L-CapOne` within ONE record: `q = o.i;
+// fn() { q.a + o.k }` captures one store in two slots, which live and die with the record, so a
+// release of each frees the store twice.  One slot keeps it and the rest borrow: the one that
+// holds the whole value, whose type runs its hooks (the root's own capture, or the collection
+// over its hidden backing).  With only views captured, any of them keeps a store with no hooks;
+// one WITH hooks has no slot that runs them all, and the group is left as it is (D-clo-55).
+fn keep_one_slot(b: ir::Bundle, f: ir::Function, g: Adopters, never: vector<integer>) {
+  if len(g.locals) < 2 || g.capture >= scope_fn::count(f) {
+    return;
+  }
+  hooks = opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, g.capture));
+  locals: vector<integer> = [];
+  records: vector<integer> = [];
+  attrs: vector<integer> = [];
+  for v in g.locals {
+    i = v#index;
+    first = -1;
+    keeper = -1;
+    for w in g.locals {
+      if w == v {
+        j = w#index;
+        if first < 0 {
+          first = j;
+        }
+        if keeper < 0 && holds_whole(b, f, g.capture, g.records[j]!, g.attrs[j]!) {
+          keeper = j;
+        }
+      }
+    }
+    if keeper < 0 {
+      keeper = if hooks { i } else { first };
+    }
+    if keeper == i {
+      locals += [v];
+      records += [g.records[i]!];
+      attrs += [g.attrs[i]!];
+    } else {
+      never += [g.records[i]! * 65536 + g.attrs[i]!];
+    }
+  }
+  g.locals = locals;
+  g.records = records;
+  g.attrs = attrs;
+}
+
+// Does slot `a` of `record` hold the whole value of `root`, not a place inside it?
+fn holds_whole(b: ir::Bundle, f: ir::Function, root: integer, record: integer, a: integer) -> boolean {
+  c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
+  if c == root {
+    return true;
+  }
+  c >= 0 && match scope_fn::base(scope_fn::tp(f, c)) {
+    TyReference => false,
+    TyFunction => true,
+    _ => scope_fn::has(scope_fn::depend(scope_fn::tp(f, c)), root)
+  }
 }
 
 // A build that names no capture the field's name
