@@ -353,8 +353,14 @@ backtracking safe.
                  the @C80 spreadsheet model ([DESIGN_DECISIONS.md @C80](../DESIGN_DECISIONS.md)) it then
                  yields **null**, so the match's result type is **nullable** (`τ?`) — no error, the null
                  surfaces at the use site (the null-flow discipline), and the match itself carries the
-                 `match-scalar-hole` advice.  This is the one place a `match` "falls through", and it
-                 falls through to null, never to a fault.
+                 `match-scalar-hole` advice.  Here and in the next clause a `match` "falls through",
+                 and it falls through to null, never to a fault.
+               • TUPLE or plain STRUCT subject — each unguarded pattern is a row and each position
+                 (an element, a named field) a column.  A position over an enum or a boolean has a
+                 finite domain (with `null`, where it is nullable), so arms that together name all of
+                 it leave nothing out: `(A, _)` with `(B, _)` covers an `(E, integer)`.  A literal, a
+                 range and a variant whose own field is tested secure nothing.  Where a value is left
+                 out the match is `τ?` and carries the same advice, which names the value.
                • VECTOR subject — one slice arm is length-constrained, so it never covers every length
                  on its own; the ARMS do when, each with total element patterns and no guard, an exact
                  arm covers its length and a rest arm every length from its minimum, and no length is
@@ -417,16 +423,9 @@ is a view; `..rest` / repetition are fresh vectors); the pattern grammar + prece
 
 ## Deviations
 
-OPEN: **2** — the closed entries, `D-match-1` to `-27`, are in
+OPEN: **1** — the closed entries, `D-match-1` to `-28`, are in
 [matching-history.md](matching-history.md).
 
-- **D-match-28 (OPEN, loft#3027)** — violates `(M-Total)` and `(M-Absent)`'s typing.  A match <!-- doc-lint: ok -->
-  over a TUPLE or a plain STRUCT subject whose arms leave a value out — `match (x, y) { (A, A)
-  => 1, (B, B) => 2 }`, `match s { S { e: A } => "a" }` — is typed non-null and gets neither the
-  enum refusal nor the scalar hole's advice and `(N-Store)` report: it answers null from a
-  `-> integer` function on both backends, with no diagnostic.  The rule's SCALAR clause is the
-  least that holds (the match is `τ?` and reported); a tuple of enums and booleans is a finite
-  domain, which the ENUM clause's refusal fits.
 - **D-match-29 (OPEN, loft#3030)** — violates `(P-Position)`'s last clause only where a <!-- doc-lint: ok -->
   refusal names the wrong thing; the forms below are refused, none is misread.  A capture of
   a tested value is refused in a field and after a slice's rest; a parenthesised group is
@@ -494,6 +493,9 @@ A cursor match is `(P-Cursor)`; a sub-rule invocation is `(P-Rule)`, held well-f
 - **Scalar fall-through is null (`M-Total`)** — `match n { 1 => 10, 2 => 20 }` with `n = 9` is
   `null`, and the match's type is nullable; no error, no fault — and the `match-scalar-hole`
   advice at the match (`LOFT_NO_SCALAR_HOLE` keeps a deliberate hole quiet).
+- **A tuple's or a struct's hole is null, and named (`M-Total`)** — `match (x, y) { (A, A) => 1,
+  (B, B) => 2 }` is an `integer?` and its advice names `(A, B)`; `(A, _)`, `(B, true)` and
+  `(B, false)` name every value and answer an `integer`.
 - **Slice arms covering every length (`M-Total`)** — `match v { [] => 0, [x, ..rest] => x +
   total(rest) }` compiles with no `_`; `[x, ..rest]` alone, `[]` with `[x, y, ..rest]`, a guard on
   the rest arm or a variant element pattern does not ("a slice pattern can fail").

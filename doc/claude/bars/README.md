@@ -86,13 +86,11 @@ by correcting the reference pages the probes were written from. That second rout
 naming: a bar makes someone read the documentation adversarially, and that reading found
 defects the probes did not.
 
-The pattern tier, measured with Rust beside OCaml, surfaced six; the three still open, one of
-them `silent-wrong`:
+The pattern tier, measured with Rust beside OCaml, surfaced six; the two still open:
 
 | from | issue | what it is |
 |---|---|---|
 | OCAML_BAR_PATTERNS C14 | [loft#3026](https://github.com/loft-lang/loft/issues/3026) | a name bound twice in one pattern is accepted and the last binding wins <!-- doc-lint: ok --> |
-| OCAML_BAR_PATTERNS C16 | [loft#3027](https://github.com/loft-lang/loft/issues/3027) | a match over a tuple or a struct that leaves a value out answers null from a non-null type — `silent-wrong` <!-- doc-lint: ok --> |
 | the position matrix | [loft#3030](https://github.com/loft-lang/loft/issues/3030) | a pattern is not read the same at every position <!-- doc-lint: ok --> |
 
 Five of the six came from one instrument and not from a probe: `scripts/pattern_matrix.py`

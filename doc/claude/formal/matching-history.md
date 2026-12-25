@@ -8,6 +8,18 @@
 
 ## Deviations carried by matching.md until 2026-12-25
 
+* **D-match-28** *(opened 2026-12-25, CLOSED 2026-12-25, loft#3027)* — `(M-Total)` and
+  `(M-Absent)`'s typing.  A match over a tuple or a plain struct whose arms left a value out was
+  typed non-null and answered null, from a `-> integer` function too, with nothing said on either
+  backend.  Neither path asked about coverage: a `_`-shaped arm made the match total and anything
+  else ended in the result's null with the arms' own type.  Widening on "no such arm" alone would
+  have made every complete match nullable (`(A, _)` with `(B, _)`), so the arms are now read as
+  rows over their positions' domains (`match_cover.rs`, lil's `el_ex_cover.loft`) and only a value
+  no row is sure to take makes the match `τ?`.  The advice, not a refusal, was chosen because
+  programs that compile today have such holes.  Guards:
+  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/M-Total/3027-a-tuple-or-struct-match-that-leaves-a-value-out-is-advised-and-nullable.loft` and
+  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/M-Total/3027-arms-that-name-every-value-of-a-tuple-or-struct-answer-non-null.loft`.
+
 * **D-match-30** *(opened 2026-12-25, CLOSED 2026-12-25, loft#3025)* — `(P-Position)`, the NAME
   clause.  An UPPER_CASE constant was compared in a field, after `|`, as a range bound and
   behind a `-`; alone in an arm and in a slice element it bound, so the arm took every value,
@@ -16,8 +28,8 @@
   lower_case only after taking it for a binding; each now asks the name's case first.  A
   pattern operand that names nothing had no reader to report it and stopped the generator
   with a panic, `1 | nope` too; it is an unknown variable now.  Guards:
-  `tests/scripts/3025-a-constant-in-a-pattern-is-compared-at-every-position.loft` and
-  `tests/scripts/3025-a-capitalised-name-that-is-no-pattern-is-refused.loft`.
+  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/3025-a-constant-in-a-pattern-is-compared-at-every-position.loft` and
+  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/3025-a-capitalised-name-that-is-no-pattern-is-refused.loft`.
 
 * **`(P-Alt)` and `(P-Range)` at a tuple and a slice element** *(2026-12-25, loft#3028, loft#3029; a part of `D-match-29`)*.
   An alternation of literals was computed as a bitwise or in a slice element (`[7 | 8]` asked
@@ -26,7 +38,7 @@
   element and a slice element had each their own literal reader, which handed the text to the
   expression parser.  Both now call the reader a field uses (`parse_field_sub_pattern`), which
   is `(P-Position)`; the matrix went from 98 to 121 of 176 cells right, 8 wrong to 3.  Guard:
-  `tests/scripts/3030-a-pattern-is-read-the-same-at-every-position.loft`.  `D-match-29` itself is open in
+  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/3030-a-pattern-is-read-the-same-at-every-position.loft`.  `D-match-29` itself is open in
   matching.md, for the forms still refused.
 
 ## Deviations carried by matching.md until 2026-12-22

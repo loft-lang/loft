@@ -516,6 +516,11 @@ match (a, b) {
 }
 ```
 
+Arms that together name every value of a tuple's or a struct's enum and boolean positions need
+no `_`: `(A, _)` with `(B, _)` covers an `(E, integer)`.  Where they leave a value out, the match
+answers `null` for it, its type is nullable, and advice at the match names the value
+(`@FR-M-Total`).
+
 An alternative may also stand inside one tuple element — `(Circle { r } | Square { r }, k) =>
 r + k` — and a plain-struct subject lists patterns the same way: `P { x: 0, y: v } | P { x: v,
 y: 0 } => v` (a field's bare name, `y: v`, binds it).  A field's pattern lists alternatives the

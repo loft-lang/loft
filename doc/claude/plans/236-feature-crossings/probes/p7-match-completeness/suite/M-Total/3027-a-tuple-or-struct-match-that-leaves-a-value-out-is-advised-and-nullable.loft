@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-M-Total over a TUPLE and a plain STRUCT: a match whose unguarded arms leave a value out
+// answers null for it, so its type is `T?` and the match says which value it is.  It was typed
+// `T`: a `-> integer` function handed null to its caller with nothing said (loft#3027).  A
+// guarded arm, a literal, and a variant whose own field is tested secure nothing; an arm set
+// that names a finite position in full leaves nothing out, whatever stands beside it.
+//
+// @EXPECT_WARNING: is sure to take `(A, B)`
+// @EXPECT_WARNING: is sure to take `(A, _)`
+// @EXPECT_WARNING: is sure to take `(P, _)`
+// @EXPECT_WARNING: is sure to take `(null, _)`
+// @EXPECT_WARNING: is sure to take `(_, _)`
+// @EXPECT_WARNING: is sure to take `S { e: B, b: false }`
+// @EXPECT_WARNING: is sure to take `S { k: _ }`
+// @EXPECT_WARNING: is sure to take `S { e: A }`
+
+enum E { A, B, C }
+enum V { P { n: integer }, Q { n: integer, b: boolean } }
+struct S { e: E, k: integer, b: boolean }
+fn two_enums(x: E, y: E) -> integer? { match (x, y) { (A, A) => 1, (B, B) => 2 } }
+fn a_literal(x: E, n: integer) -> integer? { match (x, n) { (A, 0) => 1, (B, _) => 2, (C, _) => 3 } }
+fn a_field(v: V, b: boolean) -> integer? { match (v, b) { (P { n: 1 }, _) => 1, (Q { n }, _) => n } }
+fn an_absent(x: E?, b: boolean) -> integer? { match (x, b) { (A | B | C, _) => 1 } }
+fn a_guard(x: E, b: boolean) -> integer? { match (x, b) { (A, _) if b => 1, (B, _) => 2, (C, _) => 3 } }
+fn no_domain(m: integer, n: integer) -> text? { match (m, n) { (1, _) => "one", (_, 2..5) => "some" } }
+fn to_struct(s: S) -> S? { match s { S { e: A } => s, S { b: true } => S { e: C, k: 1, b: false } } }
+fn to_vector(s: S) -> vector<integer>? { match s { S { k: 5 } => [5] } }
+fn to_enum(s: S) -> E? { match s { S { e: A | B } if s.b => A, S { e: C } => C } }
+
+fn main() {
+  s = S { e: B, k: 4, b: false };
+  assert(two_enums(A, B) == null, "(A, B): {two_enums(A, B)}");
+  assert(a_literal(A, 5) == null, "(A, 5): {a_literal(A, 5)}");
+  assert(a_field(P { n: 2 }, true) == null, "P 2: {a_field(P { n: 2 }, true)}");
+  assert(an_absent(null, true) == null, "(null, true): {an_absent(null, true)}");
+  assert(a_guard(A, false) == null, "guarded: {a_guard(A, false)}");
+  assert(no_domain(3, 9) == null, "(3, 9): {no_domain(3, 9)}");
+  assert(to_struct(s) == null and to_vector(s) == null and to_enum(s) == null, "struct: {to_struct(s)} {to_vector(s)} {to_enum(s)}");
+  // The values the arms do name answer as they did.
+  assert(two_enums(B, B) == 2 and a_literal(A, 0) == 1 and a_field(P { n: 1 }, true) == 1, "named");
+  assert(an_absent(C, true) == 1 and a_guard(A, true) == 1 and no_domain(3, 4) == "some", "named too");
+  a = S { e: A, k: 5, b: true };
+  assert("{to_struct(a)} {to_vector(a)} {to_enum(a)}" == "{{e:A,k:5,b:true}} [5] A", "{to_struct(a)} {to_vector(a)} {to_enum(a)}");
+  // A statement whose arms leave the value out does nothing.
+  hit = 0;
+  match (A, true) { (B, _) => { hit = 1; }, (C, _) => { hit = 2; } }
+  match s { S { e: A } => { hit = 3; } }
+  assert(hit == 0, "a statement: {hit}");
+}

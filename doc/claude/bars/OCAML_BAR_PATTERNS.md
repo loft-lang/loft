@@ -44,8 +44,8 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 | C13 alternation inside a pattern | **PASS** | `1 \| 2` lists two alternatives in a field, a tuple element and a slice element | `shipped` | `(P-Position)`, `(P-Alt)` |
 | C14 a name bound twice | FAIL | accepted: both bindings are made and the last wins, so `(x, x)` over `(1, 2)` answers `same 2`; `Rect { w: k, h: k }` gets no diagnostic at all | `open` | loft#3026 <!-- doc-lint: ok --> |
 | C15 an arm no value reaches | PARTIAL | a repeated enum variant is `warning[unreachable-match-arm]`, and an arm after a catch-all is refused; a repeated scalar literal (`1 => …, 1 => …`) and a literal inside an earlier range (`0..10 => …, 5 => …`) are not reported | `low` | `(M-Wild)` |
-| C16 exhaustive over a tuple | FAIL | compiles with no diagnostic and answers null from a function declared `-> integer`; a plain struct subject with a tested field does the same | `open` | loft#3027 <!-- doc-lint: ok --> |
-| C16b a tuple covered by its arms | pass, unchecked | runs, because no match over a tuple is checked for coverage (C16) | `open` | loft#3027 <!-- doc-lint: ok --> |
+| C16 exhaustive over a tuple | **PASS** | the missing value is named, as OCaml names it (*"no arm of this `match` is sure to take `(A, B)`"*), the match is `integer?`, and a store into an `integer` is reported; a plain struct with a tested field the same. Rust refuses it | `shipped` | `(M-Total)` |
+| C16b a tuple covered by its arms | **PASS** | arms that together name every enum and boolean value need no `_`, and the match is not nullable | `shipped` | `(M-Total)` |
 | C17 nested option | PARTIAL | the three arms are refused (*"missing: Val"*): coverage spread over arms is not counted, which is C6. With `_` as the last arm it answers `two 7`, `one`, `zero` | `low` | `(M-Total)` |
 | C18 some fields of a record | **PASS** | a field the pattern does not name is not tested, in a variant and in a plain struct. Rust's marker, `Rect { h, .. }`, is a parse error (*"Expect token }"*) | `floor` | `(M-Variant)`, `(P-Point)` |
 | C19 a capture shadows inside its arm | **PASS** | the outer `r` is 5 after the match | `floor` | `(B-Scope)` |
@@ -66,15 +66,14 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 | C32 an integer range covered | FAIL | runs and answers right, with `advice[match-scalar-hole]` and a `text?` type: two ranges that are every `u8` are not seen to be | `low` | `(M-Total)` |
 | C33 a literal test in `is` | FAIL | `if a is Val { v: 3 }` is *"Expect token ;"*; `is` takes names to bind and no test | `low` | — |
 
-**Score (C9–C33, capability, both backends):** 14 pass · 1 pass unchecked · 4 partial ·
-10 fail, of 29 probes.
+**Score (C9–C33, capability, both backends):** 16 pass · 4 partial · 9 fail, of
+29 probes.
 
 ### Open defects
 
 | entry | issue | what it is |
 |---|---|---|
 | C14 | [loft#3026](https://github.com/loft-lang/loft/issues/3026) | a name bound twice in one pattern is accepted and the last binding wins <!-- doc-lint: ok --> |
-| C16 | [loft#3027](https://github.com/loft-lang/loft/issues/3027) | a match over a tuple or a struct that leaves a value out answers null from a non-null type — `silent-wrong` <!-- doc-lint: ok --> |
 | matrix, C27, C28 | [loft#3030](https://github.com/loft-lang/loft/issues/3030) | a pattern is not read the same at every position: 70 of the matrix's 176 cells are refused <!-- doc-lint: ok --> |
 
 ### What the findings come to
@@ -85,8 +84,8 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
   something else, in the next. § The position matrix is that statement as a table, and
   loft#3030 is its refused cells; the rule is `(P-Position)` in <!-- doc-lint: ok -->
   [formal/matching.md](../formal/matching.md): one reading at every position.
-- **Coverage is checked for an enum subject and for nothing built from one.** A tuple of
-  enums and a struct holding one are finite, and a hole in them is silent (C16).
+- **A hole is refused over an enum and advised over a tuple or a struct**, where Rust refuses
+  both and OCaml warns of both (C16).
 - **Two mistakes Rust and OCaml refuse are accepted**: a name bound twice (C14) and a scalar
   arm no value reaches (C15).
 - **Writable today, each with a guard, a nested test or a line in the body**: an open-ended
@@ -450,10 +449,10 @@ fn main() { assert(f(5) == 1, "5 is taken by the range above it"); }
 Rust refuses this match: *"non-exhaustive patterns: `(E::A, E::B)` and `(E::B, E::A)` not covered"*. OCaml's warning 8 names `(A, B)`.
 
 ```
-// @BAR: refuse "not exhaustive"
+// @BAR: pass
 enum E { A, B }
-fn pair(x: E, y: E) -> integer { match (x, y) { (A, A) => 1, (B, B) => 2 } }
-fn main() { assert(pair(A, A) == 1, "the arms leave (A, B) and (B, A) out"); }
+fn pair(x: E, y: E) -> integer? { match (x, y) { (A, A) => 1, (B, B) => 2 } }
+fn main() { assert(pair(A, A) == 1 and pair(A, B) == null, "the arms leave (A, B) and (B, A) out"); }
 ```
 
 ### C16b_a_tuple_covered_by_its_arms

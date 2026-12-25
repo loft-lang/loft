@@ -22,6 +22,12 @@ already.  A library with such a method on the path changed what `g.filter(p)` di
 that never named it.  The same holds for `len` on an `index`.  Give yours another name, such as
 `lazy_filter`.  No library or game we checked declares one.
 
+**A `match` over a tuple or a struct says which value its arms leave out.**
+`match (x, y) { (A, A) => 1, (B, B) => 2 }` answered null for `(A, B)` from a function declared
+`-> integer`, with nothing said.  Its type is `integer?` now, so storing it in an `integer` warns,
+and advice at the match names the value.  Add the missing arm or a `_ =>`.  Arms that together
+name every value, such as `(A, _)` with `(B, _)`, need no `_` and answer as they did.
+
 **A chain of `map` and `filter` over a vector is one walk, and never changes its source.**
 `for x in v.filter(p).map(f)`, `v.filter(p).map(f).reduce(a, g)` and `w = map(filter(v, p), f)`
 now run item by item — `p` of the first element, `f` of it, then the second — as the same

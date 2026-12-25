@@ -1,0 +1,259 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Expression elaboration, part: which values the arms of a `match` over a tuple or a plain struct
+// leave out (`@FR-M-Total`).  Each unguarded pattern is a row, each position (an element, a field)
+// a column; a position over an enum or a boolean has a finite domain, so arms that together name
+// all of it leave nothing out: `(A, _)` and `(B, _)` cover an `(E, integer)`.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_types;
+use el_convert;
+use el_ex_match;
+use el_ex_pattern;
+
+// What one sub-pattern takes at its position: every value, or the named ones whole.  Neither says
+// that it takes some values and which is not known here (a literal, a range, a variant whose own
+// fields are tested), which covers nothing.
+pub struct Cover {
+  pub every: boolean,
+  pub names: vector<text>
+}
+
+pub struct CoverRow {
+  pub cells: vector<Cover>
+}
+
+pub fn some_values() -> Cover {
+  Cover { every: false, names: [] }
+}
+
+pub fn every_value() -> Cover {
+  Cover { every: true, names: [] }
+}
+
+// The names that together are every value of `t`; empty where a pattern cannot list them.  A
+// nullable position adds `null`; `_` is then any value that is present.
+fn domain(e: el::El, t: ir::TypeT) -> vector<text> {
+  b = el_types::peel_link(t);
+  nullable = el_ex_match::link_nullable(e, t);
+  names: vector<text> = [];
+  se = el_ex_match::struct_enum_of(e, b);
+  en = if se >= 0 { se } else { match b { TyEnum { n } => n, _ => -1 } };
+  if en >= 0 && starts_with(el::def(e, en).name, "__nullable<") {
+    return ["_", "null"];
+  }
+  if en >= 0 {
+    for a in el::def(e, en).attributes {
+      at = el_types::base(a.typedef[0] ?? ir::TyVoid);
+      if !a.hidden && !a.name.starts_with("__") && !(at is TyRoutine || at is TyFunction) {
+        names += [a.name];
+      }
+    }
+  } else if b is TyBoolean {
+    names = ["true", "false"];
+  } else if nullable {
+    names = ["_"];
+  }
+  if nullable {
+    names += ["null"];
+  }
+  names
+}
+
+// The type of the field `name` of the record `d`, void where there is none.
+fn field_type(e: el::El, d: integer, name: text) -> ir::TypeT {
+  if d >= 0 {
+    for a in el::def(e, d).attributes {
+      if a.name == name {
+        return a.typedef[0] ?? ir::TyVoid;
+      }
+    }
+  }
+  ir::TyVoid
+}
+
+// Are all the field sub-patterns of a pattern over the record `d` ones that take every value?
+fn fields_total(e: el::El, d: integer, fields: vector<integer>) -> boolean {
+  for f in fields {
+    match e.p.nodes[f] {
+      PFieldPat { name, pat } => {
+        if pat != null && !cover_of(e, pat!, field_type(e, d, name)).every {
+          return false;
+        }
+      },
+      _ => return false
+    }
+  }
+  true
+}
+
+// What the sub-pattern `pn` takes at a position of type `t`.
+pub fn cover_of(e: el::El, pn: integer, t: ir::TypeT) -> Cover {
+  match e.p.nodes[pn] {
+    PWild => every_value(),
+    PNull => Cover { every: false, names: ["null"] },
+    PCap { pat } => if pat == null { every_value() } else { cover_of(e, pat!, t) },
+    PName { name, member, fields } => {
+      if el_ex_pattern::rename_of(e, pn) != "" {
+        return every_value();
+      }
+      if el_ex_pattern::constant_pattern(e, pn, t) {
+        return some_values();
+      }
+      named = if member != "" { member } else { name };
+      values = domain(e, t);
+      en = el_ex_match::struct_enum_of(e, el_types::peel_link(t));
+      record = if en >= 0 && values.contains(named) { el::variant_of(e, en, named) } else { struct_ref(e, el_types::peel_link(t)) };
+      if !fields_total(e, record, fields) {
+        return some_values();
+      }
+      if values.contains(named) {
+        return Cover { every: false, names: [named] };
+      }
+      // What is left is the position's own struct: its pattern takes every value that is present.
+      if values.contains("_") { Cover { every: false, names: ["_"] } } else if len(values) == 0 { every_value() } else { some_values() }
+    },
+    PAlt { alts } => {
+      res = some_values();
+      for a in alts {
+        c = cover_of(e, a, t);
+        res = Cover { every: res.every || c.every, names: res.names + c.names };
+      }
+      res
+    },
+    PGroup { seqs, quant } => {
+      res = some_values();
+      if quant == "" {
+        for s in seqs {
+          items = match e.p.nodes[s] { PSeq { items: its } => its, _ => [s] };
+          if len(items) == 1 {
+            c = cover_of(e, items[0], t);
+            res = Cover { every: res.every || c.every, names: res.names + c.names };
+          }
+        }
+      }
+      res
+    },
+    PLit { e: le } => {
+      if le == null {
+        return some_values();
+      }
+      match e.p.nodes[le!] {
+        SBool { b } => Cover { every: false, names: ["{b}"] },
+        _ => some_values()
+      }
+    },
+    _ => some_values()
+  }
+}
+
+// The row of a tuple pattern over `elems`, or null for one that is no tuple pattern.
+pub fn tuple_row(e: el::El, pn: integer, elems: vector<ir::TypeT>) -> CoverRow? {
+  match e.p.nodes[pn] {
+    PTuple { elems: pes } => {
+      cells: vector<Cover> = [];
+      for t in elems {
+        cells += [if t#index < len(pes) { cover_of(e, pes[t#index]!, t) } else { every_value() }];
+      }
+      CoverRow { cells: cells }
+    },
+    PWild => CoverRow { cells: [for _ in elems { every_value() }] },
+    _ => if el_ex_pattern::rename_of(e, pn) != "" { CoverRow { cells: [for _ in elems { every_value() }] } } else { null }
+  }
+}
+
+// The type of each field `names` names.
+pub fn field_types(e: el::El, d: integer, names: vector<text>) -> vector<ir::TypeT> {
+  [for nm in names { field_type(e, d, nm) }]
+}
+
+// The row of a plain struct's pattern, a column for each of the fields `names` (their types in
+// `types`): a field the pattern leaves unnamed takes every value.
+pub fn struct_row(e: el::El, pn: integer, names: vector<text>, types: vector<ir::TypeT>) -> CoverRow {
+  cells: vector<Cover> = [];
+  written = match e.p.nodes[pn] { PName { fields } => fields, _ => [] };
+  for nm in names {
+    c = every_value();
+    for f in written {
+      match e.p.nodes[f] {
+        PFieldPat { name, pat } => if name == nm && pat != null {
+          c = cover_of(e, pat!, types[nm#index]!);
+        },
+        _ => {}
+      }
+    }
+    cells += [c];
+  }
+  CoverRow { cells: cells }
+}
+
+// The fields the patterns of these arms name, in the order they are first written.
+pub fn named_fields(e: el::El, pats: vector<integer>) -> vector<text> {
+  names: vector<text> = [];
+  for pn in pats {
+    match e.p.nodes[pn] {
+      PName { fields } => for f in fields {
+        match e.p.nodes[f] {
+          PFieldPat { name } => if !names.contains(name) {
+            names += [name];
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+  names
+}
+
+// `@FR-M-Total` — a value no row is sure to take, a name for each column from `at` on (`_` where
+// any value will do), or null when the rows take every value.
+pub fn left_out(e: el::El, rows: vector<CoverRow>, types: vector<ir::TypeT>, at: integer = 0) -> vector<text>? {
+  if len(rows) == 0 {
+    return [for i in at..len(types) { "_" }];
+  }
+  if at >= len(types) {
+    return null;
+  }
+  named = false;
+  for r in rows {
+    if !r.cells[at]!.every {
+      named = true;
+    }
+  }
+  names = domain(e, types[at]!);
+  if !named || len(names) == 0 {
+    rest = left_out(e, [for r in rows if r.cells[at]!.every { r }], types, at + 1);
+    return if rest == null { null } else { ["_"] + rest! };
+  }
+  for nm in names {
+    rest = left_out(e, [for r in rows if r.cells[at]!.every || r.cells[at]!.names.contains(nm) { r }], types, at + 1);
+    if rest != null {
+      return [nm] + rest!;
+    }
+  }
+  null
+}
+
+// Is one of these types not known yet?  The first pass may read a declaration below the match.
+pub fn unsettled_types(types: vector<ir::TypeT>) -> boolean {
+  for t in types {
+    if el_types::is_unknown(el_types::base(t)) {
+      return true;
+    }
+  }
+  false
+}
+
+// Say at the `match` which value its arms leave out, as the scalar hole is said.
+pub fn advise_hole(e: el::El, match_at: integer, value: text, result: ir::TypeT) {
+  if e.first_pass || env_variable("LOFT_NO_SCALAR_HOLE") != null {
+    return;
+  }
+  rb = el_types::base(result);
+  what = if rb is TyVoid || rb is TyNull || rb is TyNever { "the statement does nothing" } else { "the match answers null (its type is `{el_convert::source_type_name(e, rb)}?`)" };
+  el::diag_advice(e, "match-scalar-hole", match_at, "no arm of this `match` is sure to take `{value}`, and it has no `_` arm — a value no arm takes selects none, and {what}");
+}

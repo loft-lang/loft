@@ -47,8 +47,9 @@ use el_ex_place;
 use scope_par_writes;
 use el_ex_substitute;
 use el_ex_match_check;
+use el_ex_cover;
 
-fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
+pub fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
   match t {
     TyOptional => true,
     TyRefVar { inner } => link_nullable(e, inner),
@@ -568,7 +569,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   }
 
   if st is TyTuple {
-    return tuple_match(e, vars, x, arms, at_bind, tplace);
+    return tuple_match(e, vars, x, arms, at_bind, tplace, match_at: match_at);
   }
   if st is TyIterator {
     return stream_match(e, vars, x, arms, node);
@@ -1313,7 +1314,7 @@ fn shared_slot_of(shared: vector<SharedCap>, name: text) -> integer {
 // Alternatives link shared bindings (`@FR-P-Multi`) and promote partial captures to `τ?`
 // (`@FR-P-Alt-Diff`).
 #long "inherited"
-pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, at_bind: boolean, place: Ex? = null) -> Ex {
+pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, at_bind: boolean, place: Ex? = null, match_at: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_tuple_match");
   }
@@ -1327,6 +1328,8 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
   wild_seen = false;
   // `@FR-M-Wild`: an earlier unguarded arm of only `_` and bindings (`(a, _)`) takes every tuple.
   after_total = false;
+  // `@FR-M-Total`: what each unguarded pattern takes, a column for each element.
+  rows: vector<el_ex_cover::CoverRow> = [];
   for an in arms {
     match e.p.nodes[an] {
       SArm { pats, guard, body } => {
@@ -1452,6 +1455,14 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         // `tuple-arm ::= tuple-pattern [ guard ] '=>' expression`: the guard read after the
         // pattern, its bindings in scope; the bindings then stay apart from the body, for the
         // chain to run them ahead of the guard (`chain_pattern_arms`).
+        if guard == null {
+          for rp in [pat0] + pats[1..] {
+            row = if rp < 0 { el_ex_cover::CoverRow { cells: [for _ in elems { el_ex_cover::every_value() }] } } else { el_ex_cover::tuple_row(e, rp, elems) };
+            if row != null {
+              rows += [row!];
+            }
+          }
+        }
         tg: ir::Node? = null;
         if guard != null {
           tgx = el_ex_assign::expression(e, vars, guard!);
@@ -1529,6 +1540,13 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
     tvt = el_types::without_deps(rbase);
     for a in out {
       out[a#index].code = rewrite_untyped_empty_arm(e, vars, a.code, tvt);
+    }
+  }
+  hole = if wild_seen || after_total || el_ex_cover::unsettled_types(elems) { null } else { el_ex_cover::left_out(e, rows, elems) };
+  if hole != null {
+    el_ex_cover::advise_hole(e, match_at, "({hole!.join(\", \")})", result);
+    if match_null_widens(e, result) {
+      result = ir::TyOptional { inner: result };
     }
   }
   if has_null_arm && !(rbase is TyVoid) && !(rbase is TyNull) && !el_ex_base::is_nullable_wrapper(e, result) {
@@ -2194,6 +2212,9 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
   any_wild = false;
   hoisted: vector<ir::Node> = [];
   out: vector<SMArm> = [];
+  // `@FR-M-Total`: the unguarded patterns, and whether one of them takes every record.
+  open_pats: vector<integer> = [];
+  total = false;
   for an in arms {
     match e.p.nodes[an] {
       SArm { pats, guard, body } => {
@@ -2258,6 +2279,9 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
             alts = patched;
           }
         }
+        if guard == null {
+          open_pats += spats;
+        }
         ug: ir::Node? = null;
         if guard != null {
           g = el_ex_assign::expression(e, vars, guard!);
@@ -2321,6 +2345,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
           el_vars::restore_name(vars, al.name, al.nr);
         }
         if done {
+          total = true;
           refuse_arms_after_struct_total(e, arms, an#index, wild, pd);
           break;
         }
@@ -2332,7 +2357,17 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
   if absent_unmatched {
     note_absent_subject_match(e, match_at);
   }
-  if (null_arm || absent_unmatched) && match_null_widens(e, result) {
+  hole_fields = el_ex_cover::named_fields(e, open_pats);
+  hole_types = el_ex_cover::field_types(e, pd, hole_fields);
+  hole: vector<text>? = null;
+  if !total && !any_wild && !el_ex_cover::unsettled_types(hole_types) {
+    hole = el_ex_cover::left_out(e, [for op in open_pats if !pat_is_null(e, op) { el_ex_cover::struct_row(e, op, hole_fields, hole_types) }], hole_types);
+  }
+  if hole != null {
+    shown = [for hf in hole_fields { "{hf}: {hole![hf#index]!}" }];
+    el_ex_cover::advise_hole(e, match_at, if len(shown) == 0 { el::def(e, pd).name } else { "{el::def(e, pd).name} {{ {shown.join(\", \")} }}" }, result);
+  }
+  if (null_arm || absent_unmatched || hole != null) && match_null_widens(e, result) {
     result = ir::TyOptional { inner: result };
   }
   if e.first_pass {

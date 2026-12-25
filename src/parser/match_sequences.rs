@@ -10,9 +10,11 @@ use super::match_arms::{
     PatternArm, SliceGroupKind, SliceShape, SliceSubject, SubruleGroup, chain_pattern_arms,
     guarded_arm, match_subject_borrows_off, slice_arms_cover_every_length,
 };
+use super::match_cover::Cover;
 use super::{Level, Parser, Type, Value, diagnostic_format, v_block, v_if, v_set};
 use crate::data::Deps;
 use crate::data::IntegerSpec;
+use crate::lexer::Position;
 use std::collections::HashSet;
 
 impl Parser {
@@ -1454,6 +1456,7 @@ impl Parser {
         first_names: usize,
         first_bindings: &mut Vec<Value>,
         bad_pattern: &mut bool,
+        rows: &mut Vec<Vec<Cover>>,
     ) -> Vec<(Vec<Value>, Vec<Value>)> {
         let mut bad = false;
         let alternatives = self.parse_pattern_alternatives(
@@ -1461,6 +1464,7 @@ impl Parser {
             first_bindings,
             |p| p.lexer.has_token("("),
             |p, binds, conds| {
+                rows.push(p.peek_tuple_row(elem_types));
                 if p.parse_tuple_pattern_elements(tmp, elem_types, binds, conds) {
                     bad = true;
                 }
@@ -1581,6 +1585,7 @@ impl Parser {
         subject_type: &Type,
         place: Option<(Value, Type)>,
         capture_key: (u32, u32, u32),
+        match_pos: &Position,
         code: &mut Value,
     ) -> Type {
         self.state_route("parse_tuple_match");
@@ -1606,6 +1611,8 @@ impl Parser {
         // @FR-M-Wild — an earlier unguarded arm of only `_` and bindings (`(a, _)`) takes every
         // tuple, as `_` does: the arm read now can never be selected.
         let mut after_total = false;
+        // `@FR-M-Total` — what each unguarded pattern takes, a column for each element.
+        let mut rows: Vec<Vec<Cover>> = Vec::new();
         let mut result_type = Type::Void;
         let saved_null_arms = std::mem::replace(&mut self.null_literal_arms, 0);
 
@@ -1649,6 +1656,8 @@ impl Parser {
             let mut root_set: Option<Value> = None;
             let mut root_open = false;
             let mut root_named = false;
+            // `_`, a name, or what the tuple pattern below reads as.
+            let mut arm_rows = vec![vec![Cover::every(); elem_types.len()]];
             if let Some(id) = self.lexer.has_identifier() {
                 root_named = true;
                 if id == "_" {
@@ -1709,6 +1718,7 @@ impl Parser {
             }
             if root_open || (root_capture.is_none() && !is_wildcard && self.lexer.has_token("(")) {
                 let first_names = self.pattern_binds_pending.len();
+                arm_rows = vec![self.peek_tuple_row(&elem_types)];
                 if self.parse_tuple_pattern_elements(
                     tmp,
                     &elem_types,
@@ -1723,6 +1733,7 @@ impl Parser {
                     first_names,
                     &mut bindings,
                     &mut bad_pattern,
+                    &mut arm_rows,
                 );
                 // All element positions were wildcards/bindings with no literal conditions.
                 // The arm is effectively unconditional (wildcard) when there are no bindings
@@ -1770,6 +1781,12 @@ impl Parser {
 
             if is_wildcard && guard_opt.is_none() {
                 has_wildcard = true;
+            }
+            if bad_pattern {
+                // Refused by name already: what it takes is not known, so nothing is said of it.
+                rows.push(vec![Cover::every(); elem_types.len()]);
+            } else if guard_opt.is_none() {
+                rows.append(&mut arm_rows);
             }
             after_total |= guard_opt.is_none()
                 && (is_wildcard
@@ -1924,8 +1941,19 @@ impl Parser {
             self.null_value(&result_type)
         };
         let chain = chain_pattern_arms(arms, fallback, &result_type);
+        let hole = if has_wildcard || after_total {
+            None
+        } else {
+            self.tuple_hole(&rows, &elem_types)
+        };
+        if let Some(value) = &hole {
+            self.advise_hole(match_pos, value, &result_type);
+        }
         // The tuple and vector chains never widened for a `null` arm, scalars included.
-        if has_null_arm && crate::keys::pln25_dn1_enabled() && Self::null_arm_widens(&result_type) {
+        if (has_null_arm || hole.is_some())
+            && crate::keys::pln25_dn1_enabled()
+            && Self::null_arm_widens(&result_type)
+        {
             result_type = Type::optional(result_type);
         }
 

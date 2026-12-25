@@ -1106,16 +1106,7 @@ impl Parser {
                 "this `match` over {subject_name} names {names} value{plural} and no `_` arm — \
                  a value none of them names selects no arm, and {what}"
             );
-            self.lexer.fix_last(crate::diagnostics::Fix {
-                kind: crate::diagnostics::FixKind::Conditional,
-                title: "add a `_ =>` arm for the values the arms do not name".to_string(),
-                condition: Some(
-                    "every value the arms do not name should take that arm's answer".to_string(),
-                ),
-                edit: None,
-                concept: "pattern matching",
-                concept_ref: "@F29",
-            });
+            self.advise_catch_all();
         }
         let has_null_arm = std::mem::replace(&mut self.null_literal_arms, saved_null_arms) > 0;
         let chain = self.build_scalar_chain(

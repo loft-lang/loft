@@ -10,6 +10,7 @@ use super::control::{
     yields_only_null,
 };
 use super::match_arms::{EnumArm, guarded_arm, set_arm_null_typed};
+use super::match_cover::StructRow;
 use super::{
     DefType, Level, LexItem, Parser, Type, Value, diagnostic_format, v_block, v_if, v_set,
 };
@@ -414,6 +415,7 @@ impl Parser {
                     &subject_type,
                     tuple_place,
                     capture_key,
+                    &match_pos,
                     code,
                 );
             }
@@ -459,6 +461,10 @@ impl Parser {
         let mut arms: Vec<EnumArm> = Vec::new();
         let mut covered: HashSet<u32> = HashSet::new();
         let mut has_wildcard = false;
+        // `@FR-M-Total` over a plain struct: the unguarded patterns' fields, and whether one of
+        // them takes every record.
+        let mut open_rows: Vec<StructRow> = Vec::new();
+        let mut total = false;
         // A `null` arm: what takes an absent subject when no `_` does (`@FR-M-Absent`).
         let mut null_pattern_arm = false;
         // An arm read as a catch-all only to recover from a bare lowercase name: it covers the
@@ -813,7 +819,9 @@ impl Parser {
                     &subject_val,
                     &mut result_type,
                     &mut hoisted_bindings,
+                    &mut open_rows,
                 );
+                total |= exhaustive;
                 // `@FR-M-Absent` (@C210): an absent subject matches `null` and `_` only.  A pattern with no
                 // literal field takes every `R`, and over an `R?` the absent one is no `R`: each
                 // arm first asks that the subject is there, and none is total, so the `null` or
@@ -1577,10 +1585,19 @@ impl Parser {
         if absent_unmatched && !self.absent_subject_matches.contains(&match_pos) {
             self.absent_subject_matches.push(match_pos);
         }
+        let hole = if is_plain_struct && !has_wildcard && !total && !recovered_catch_all {
+            self.struct_hole(&open_rows, e_nr)
+        } else {
+            None
+        };
+        if let Some(value) = &hole {
+            self.advise_hole(&match_pos, value, &result_type);
+        }
         if crate::keys::pln25_dn1_enabled()
             && Self::null_arm_widens(&result_type)
             && (has_null_arm
                 || absent_unmatched
+                || hole.is_some()
                 || arms.iter().any(|a| {
                     matches!(a.tp.base(), Type::Null) || self.arm_yields_direct_null(&a.code)
                 }))
@@ -2207,10 +2224,12 @@ impl Parser {
         subject_val: &Value,
         result_type: &mut Type,
         hoisted_bindings: &mut Vec<Value>,
+        open_rows: &mut Vec<StructRow>,
     ) -> (Vec<EnumArm>, bool) {
         let mut field_conditions: Vec<Value> = Vec::new();
         let first_names = self.pattern_binds_pending.len();
         let mut first_binds: Vec<Value> = Vec::new();
+        let mut rows = vec![self.peek_struct_row(e_nr)];
         self.parse_struct_pattern_fields(
             e_nr,
             subject_val,
@@ -2229,12 +2248,18 @@ impl Parser {
                 }
                 named
             },
-            |p, binds, conds| p.parse_struct_pattern_fields(e_nr, subject_val, binds, conds),
+            |p, binds, conds| {
+                rows.push(p.peek_struct_row(e_nr));
+                p.parse_struct_pattern_fields(e_nr, subject_val, binds, conds);
+            },
         );
         // @FR-P-Guard — `S { x } if x > 0 =>`: the guard reads the pattern's bindings and is
         // ANDed onto the pattern's own tests below, so a false guard fails the arm and
         // selection moves on, exactly as on an enum arm.
         let user_guard = self.parse_optional_guard();
+        if user_guard.is_none() {
+            open_rows.append(&mut rows);
+        }
         self.expect_match_arm_arrow();
         let mut arm_code = Value::Null;
         let arm_expected = self.match_arm_expected(result_type);

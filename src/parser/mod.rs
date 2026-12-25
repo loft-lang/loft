@@ -2586,6 +2586,7 @@ pub(crate) mod length_locals;
 mod list_unlink;
 mod match_arms;
 mod match_captures;
+mod match_cover;
 mod match_expr;
 mod match_fields;
 mod match_repetition;
