@@ -399,7 +399,10 @@ hidden return buffer ran, so every arm's buffer is `v`'s witness — the buffers
 allocated once per activation and `v`'s per-iteration free declines against each.
 **`LOFT_NO_JOIN_BUFFER_WITNESS=1`** restores the unpaired form and is the first bisect step
 for a leak, a double free or a stale record out of a loop that binds a record from a branch
-of calls; `LOFT_STRICT_STORES=1` and `LOFT_POISON=1` are the falsifiers.  Where an arm's
+of calls; `LOFT_STRICT_STORES=1` and `LOFT_POISON=1` are the falsifiers.  It is also a CURE's
+switch: where the local is rebound to a checked answer in a loop (`x = f()!`), or a `match` or
+`??` arm answers a temp, the unpaired form frees one store twice, so a program with such a shape
+declares it (`@catches:`).  Where an arm's
 answer needs a temp of its own (a call answering a borrow, which the bind copies), `v`
 borrows that temp and the temp releases it (`@FR-O-Complete`, `Scopes::lift_join_arm_tails`);
 **`LOFT_NO_CALL_ARM_HOLDERS=1`** leaves `v` owning it too — a re-free per evaluation.
