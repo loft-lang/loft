@@ -16,6 +16,10 @@ const DEEP_TEXT_NESTING: usize = 2_000;
 /// walk's frames together.
 const DEEP_TEXT_FRAME: usize = 8 * 1024;
 
+/// What a text read answers when the machine gives no thread with the stack it needs
+/// (`@FR-F-Render-Child`); `loft_parse.h` says the same.
+const NO_READ_STACK: &str = "a document nested this deep could not be given a stack to read it in";
+
 /// How deep `text` nests: the most `{`/`[` open at once outside its strings.  A scan, no parse.
 fn nesting_depth(text: &str) -> usize {
     let (mut depth, mut max, mut in_str, mut esc) = (0usize, 0usize, false, false);
@@ -234,6 +238,10 @@ impl Stores {
     /// `@FR-F-Render-Ref` / `@FR-F-Render-Refs` — render `top` with every reference written as a
     /// pointer, and the targets the value does not reach appended under `$refs`.  A nested call
     /// (a render inside a render) and a value that reaches no reference render as before.
+    ///
+    /// # Panics
+    /// When a value nests deeper than this stack carries and the machine gives no thread with a
+    /// larger one.
     pub fn render_top(&self, s: &mut String, top: &ShowDb) {
         // `@FR-F-Render-Child` — the walk goes one call deeper per nested record that is not
         // a record's last field, so a tree as deep as an untrusted document can make would
@@ -271,11 +279,8 @@ impl Stores {
                     .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
             });
             let Some(text) = text else {
-                // No thread could be given that stack: render here, unbounded.
-                self.rendering(|r| r.begin_attempt(0));
-                self.render_top_here(s, top);
-                self.rendering(RenderState::end_attempt);
-                return;
+                // This stack does not carry it, so there is nothing to go on with.
+                panic!("out of memory: no stack to render a value nested this deep");
             };
             s.push_str(&text);
             if !self.rendering(RenderState::end_attempt) || levels == u32::MAX {
@@ -856,12 +861,7 @@ impl Stores {
                     .stack_size(stack)
                     .spawn_scoped(scope, || self.read_text_here(text, tp, result))
                     .map_or_else(
-                        |_| {
-                            Err(TextErr::Malformed(format!(
-                                "a document nested {depth} levels deep could not be given a \
-                                 stack to read it in"
-                            )))
-                        },
+                        |_| Err(TextErr::Malformed(NO_READ_STACK.to_string())),
                         |h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
                     )
             });

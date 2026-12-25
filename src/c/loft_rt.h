@@ -7134,8 +7134,10 @@ static void *loft_deep_thread(void *a) {
 #endif
 #endif
 
-/* Run `fn(arg)` on a fresh stack, or here when no thread can be started. */
-static void loft_deep_call(void (*fn)(void *), void *arg) {
+/* Run `fn(arg)` on a fresh stack; 0, and nothing run, when the machine gives no thread for one.
+ * It never goes on here instead: this stack holds a segment, and data may nest any deeper.  A
+ * build without threads has only this stack. */
+static int loft_deep_call(void (*fn)(void *), void *arg) {
 #if defined(LOFT_DEEP_THREADS)
     loft_deep_job j;
     j.fn = fn;
@@ -7145,8 +7147,8 @@ static void loft_deep_call(void (*fn)(void *), void *arg) {
     if (h) {
         WaitForSingleObject(h, 0xFFFFFFFFul);
         CloseHandle(h);
-        return;
     }
+    return h != 0;
 #else
     pthread_attr_t at;
     pthread_t id;
@@ -7155,13 +7157,13 @@ static void loft_deep_call(void (*fn)(void *), void *arg) {
     pthread_attr_setstacksize(&at, LOFT_DEEP_STACK);
     started = pthread_create(&id, &at, loft_deep_thread, &j) == 0;
     pthread_attr_destroy(&at);
-    if (started) {
-        pthread_join(id, 0);
-        return;
-    }
+    if (started) pthread_join(id, 0);
+    return started;
 #endif
-#endif
+#else
     fn(arg);
+    return 1;
+#endif
 }
 
 /* Is the walk at the end of a segment, where its next level starts on a fresh stack? */
@@ -7186,8 +7188,11 @@ static void loft_show_nested(loft_cx *cx, loft_text *s, loft_show_fn f, loft_ref
     n.r = r;
     n.fmt = fmt;
     n.ind = ind;
-    if (loft_deep_turn(cx)) loft_deep_call(loft_show_nest_run, &n);
-    else loft_show_nest_run(&n);
+    if (!loft_deep_turn(cx)) loft_show_nest_run(&n);
+    else if (!loft_deep_call(loft_show_nest_run, &n)) {
+        fputs("loft: out of memory: no stack to render a value nested this deep\n", stderr);
+        abort();
+    }
 }
 
 static void loft_push_i64(loft_cx *cx, loft_text *s, int64_t v) {
