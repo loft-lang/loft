@@ -99,6 +99,10 @@ scripts/lil_tools_fetch.py [--list]       # take the loft-in-loft check tools fr
                                          #   Every check does this itself; `--local-tools` or
                                          #   LOFT_LIL_TOOLS=local builds here instead
                                          #   (DEBUG_LOFT_IN_LOFT.md § Where the check's tools come from)
+scripts/chain_times.py keep --run ID     # what a pass of tools-build.yml cost, kept in the pre-release
+                                         #   timings-<month>: each job and step, program, suite cell and
+                                         #   built file.  Its own last job runs it; add `--dry-run --out DIR`
+                                         #   to look at a run here
 selfhost/bench/lil_check.py --tools      # per check tool: ready, being built, or what differs
 make falsify GUARD=<guard.loft> [REF=<commit>]  # does this guard FAIL on the build it was
                                          #   written to catch?  Compares exit/asserts/leak/

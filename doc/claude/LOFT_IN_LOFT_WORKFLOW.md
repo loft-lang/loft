@@ -248,7 +248,9 @@ python3 selfhost/bench/lil_check.py --timings prog.loft                   # each
 `loft --tests` is Rust's run, the answer the others are held against.  The first step with another
 `rc` than 0 is the one that failed; `TIMEOUT` marks one that was stopped.  A program that was
 checked before with the same inputs is answered from a cache and shows fewer steps:
-`--no-verdict-cache` runs them all.
+`--no-verdict-cache` runs them all.  `--timings-tsv FILE` writes the same steps as a table, with the
+processor time and the peak memory of each.  A pass keeps such tables, with what its jobs and builds
+cost, in a pre-release of their own per month (`scripts/chain_times.py`).
 
 ## How do I hand over finished work
 

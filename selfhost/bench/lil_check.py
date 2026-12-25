@@ -1683,6 +1683,8 @@ def main():
     ap.add_argument("--timings", action="store_true",
                     help="time every step of every program (Rust, the loft-in-loft stages, the C generator, "
                          "the C compiler, the program) and print them per program, slowest first")
+    ap.add_argument("--timings-tsv", metavar="FILE", default="",
+                    help="write those steps to FILE, a line each, with processor time and peak memory")
     ap.add_argument("--cache-report-tsv", metavar="FILE", default="",
                     help="with --cache-report: also write one line per program and stage to FILE")
     ap.add_argument("--cache-audit", type=int, default=0, metavar="N",
@@ -1691,7 +1693,7 @@ def main():
                     help="update loft_in_loft.fails.tsv (prune newly passing programs and refresh reasons); "
                          "builds the stage tools at -O3 unless LOFT_LIL_STAGE_TOOL_BUILD says otherwise")
     o = ap.parse_args()
-    if o.timings:
+    if o.timings or o.timings_tsv:
         step_timings.enable()
     # Helpers run the binary from other directories (a program's own, a scratch one).
     o.loft = os.path.abspath(o.loft)
@@ -1835,6 +1837,8 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
     if o.cache_report or o.cache_audit:
         _report_cache(o, audit, suite, oracle_phase)
+    if o.timings_tsv:
+        step_timings.write(o.timings_tsv)
     if o.timings:
         step_timings.report({os.path.relpath(target_paths[n], ROOT): v for n, v in results.items()}, bound=o.timeout)
 
