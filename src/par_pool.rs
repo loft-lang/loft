@@ -8,6 +8,7 @@
 
 #![allow(unused_imports)]
 use crate::database::{Stores, WorkerStores};
+use crate::parallel::WorkerEnd;
 use std::sync::Arc;
 #[cfg(all(feature = "threading", not(feature = "wasm")))]
 use std::thread;
@@ -27,11 +28,13 @@ use std::thread;
 // fns are thin wrappers that pass a closure describing the per-worker work.
 // @PLN108: there is exactly ONE clone path (always the read-only borrow) — no
 // byte-copy, no size heuristic, no second `thread::scope` dispatcher.
+//
+// A worker's closure answers a `WorkerEnd`; its result comes out where the starter joins it.
 
 /// Common scope-spawn-collect scaffolding for the parallel runtime.
 ///
 /// Spawns N rayon tasks (N = `min(n_threads, n_rows)`), each running
-/// `f(start, end, worker_stores) -> R` over its row range with a read-only
+/// `f(start, end, worker_stores)` over its row range with a read-only
 /// `clone_for_light_worker` borrow of the parent.  Returns `Vec<R>` in
 /// worker-id order.
 ///
@@ -50,14 +53,14 @@ use std::thread;
 ///   the caller is expected to short-circuit before calling.
 #[cfg(feature = "threading")]
 pub(crate) fn parallel_workers<R, F>(
-    stores: &Stores,
+    stores: &mut Stores,
     n_threads: usize,
     n_rows: usize,
     f: F,
 ) -> Vec<R>
 where
     R: Send,
-    F: Fn(usize, usize, WorkerStores) -> R + Sync,
+    F: Fn(usize, usize, WorkerStores) -> WorkerEnd<R> + Sync,
 {
     // Use rayon's global work-stealing pool
     // instead of `std::thread::scope` per-call.  Per-call cost drops
@@ -71,7 +74,8 @@ where
     // when armed, prove this `par` dispatched across ≥2 workers.
     let trace = WorkerTrace::new();
     let trace_ref = &trace;
-    let out = with_pool(|| {
+    let shared: &Stores = stores;
+    let ended: Vec<WorkerEnd<R>> = with_pool(|| {
         (0..threads)
             .into_par_iter()
             .map(|t| {
@@ -86,13 +90,13 @@ where
                 // Workers never write the parent (@C93 → compile error), so the shared
                 // read-only buffers are race-free.  `WorkerStores: Send` (unsafe impl),
                 // so a borrowed one moves into a rayon task like the copy did.
-                let worker_stores = unsafe { stores.clone_for_light_worker() };
+                let worker_stores = unsafe { shared.clone_for_light_worker() };
                 f(start, end, worker_stores)
             })
             .collect()
     });
     trace.report(stores, "parallel_workers", n_rows, threads);
-    out
+    ended.into_iter().map(|e| e.join(stores)).collect()
 }
 
 /// @PLN117 step 0 — runtime arm switch for the parallel-worker tracer.  The
@@ -266,10 +270,10 @@ pub(crate) fn rayon_pool() -> &'static rayon::ThreadPool {
 /// way, whether loft has threads is decided in ONE place per dispatch shape —
 /// the caller is written once and reads the same in both builds.
 #[cfg(feature = "threading")]
-pub(crate) fn map_workers<R, F>(n_workers: usize, f: F) -> Vec<R>
+pub(crate) fn map_workers<R, F>(n_workers: usize, f: F) -> Vec<WorkerEnd<R>>
 where
     R: Send,
-    F: Fn(usize) -> R + Sync + Send,
+    F: Fn(usize) -> WorkerEnd<R> + Sync + Send,
 {
     use rayon::prelude::*;
     with_pool(|| (0..n_workers).into_par_iter().map(&f).collect())
@@ -278,9 +282,9 @@ where
 /// Sequential [`map_workers`] for a build without threads: same slicing, same
 /// order, same results — just one thread doing all of it.
 #[cfg(not(feature = "threading"))]
-pub(crate) fn map_workers<R, F>(n_workers: usize, f: F) -> Vec<R>
+pub(crate) fn map_workers<R, F>(n_workers: usize, f: F) -> Vec<WorkerEnd<R>>
 where
-    F: Fn(usize) -> R,
+    F: Fn(usize) -> WorkerEnd<R>,
 {
     (0..n_workers).map(f).collect()
 }
@@ -290,14 +294,14 @@ where
 /// `clone_for_light_worker()` snapshot.  Returned `Vec<R>` always has length 1.
 #[cfg(not(feature = "threading"))]
 pub(crate) fn parallel_workers<R, F>(
-    stores: &Stores,
+    stores: &mut Stores,
     _n_threads: usize,
     n_rows: usize,
     f: F,
 ) -> Vec<R>
 where
-    F: FnOnce(usize, usize, WorkerStores) -> R,
+    F: FnOnce(usize, usize, WorkerStores) -> WorkerEnd<R>,
 {
     let worker_stores = unsafe { stores.clone_for_light_worker() };
-    vec![f(0, n_rows, worker_stores)]
+    vec![f(0, n_rows, worker_stores).join(stores)]
 }
