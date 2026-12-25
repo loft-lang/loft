@@ -469,8 +469,11 @@ pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, t
   // frame's deps, which in another frame would name nothing or an unrelated local (loft#666).
   t = el_types::without_deps(elm);
   vt = ir::TyVector { inner: t, dep: [] };
+  // (`collect_stage` reads `[for __chain_item in __chain_stage { __chain_item }]` as a text of
+  // its own: a type first made there stands at that text's end, line 1 column 53.)
+  at = if e.chain_collecting { ir::Position { file: pos.file, line: 1, pos: 53 } } else { pos };
   if el::def_nr(e, "vector<{nm}>") < 0 {
-    vd = el::add_def(e, "vector<{nm}>", pos, el::DT_VECTOR);
+    vd = el::add_def(e, "vector<{nm}>", at, el::DT_VECTOR);
     e.b.data.definitions[vd].returned = [vt];
     e.b.data.definitions[vd].parent = match t {
       TyReference { n } => n,
@@ -512,7 +515,7 @@ pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, t
   if store && !typed && !starts_with(nm, "__nullable<") && el_types::struct_enum_def(t) < 0 {
     vector_store_type(e, t, nm);
   }
-  md = el::add_def(e, wnm, pos, el::DT_STRUCT);
+  md = el::add_def(e, wnm, at, el::DT_STRUCT);
   // (Global, as Rust's `vector_def` makes it: source 0 and bound there, so a program's
   // `vector<lib::Pair>` finds the wrapper its library made.)
   el::make_global(e, md);
@@ -679,7 +682,7 @@ fn synth_nullable_struct_fields(e: el::El) {
 pub fn nullable_record_of(e: el::El, t: ir::TypeT) -> integer { el_types::nullable_record_of(e, t) }
 
 pub fn nullable_enum_for(e: el::El, sd: integer) -> integer {
-  el_types::nullable_enum_for(e, sd, el::pos_at(e, len(e.p.src) - 1))
+  el_types::nullable_enum_for(e, sd)
 }
 
 // `vector_def` for a TUPLE element (`vector_wrapper_name` of a tuple, `ensure_tuple_defs`): the

@@ -66,6 +66,8 @@ pub struct MarkedWrite {
 pub struct WriteEvent {
   pub seq: integer,
   pub loop_nr: integer,
+  // Every loop open around it (`el_vars::open_loops`).
+  pub loops: vector<integer>,
   pub place: ReplacePlace
 }
 
@@ -73,6 +75,8 @@ pub struct WriteEvent {
 pub struct CursorSite {
   pub seq: integer,
   pub loop_nr: integer,
+  // Every loop open around it (`el_vars::open_loops`).
+  pub loops: vector<integer>,
   pub line: integer,
   pub cursor_dnr: integer,
   pub occurrence: integer,

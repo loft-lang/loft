@@ -2873,7 +2873,8 @@ fn rotate_in(e: el::El, vars: el_vars::Vars, n: ir::Node, in_loop: boolean) -> i
 fn rotate_list(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, in_loop: boolean) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for op in ops {
-    o = rotate_in(e, vars, op, in_loop);
+    st = if in_loop { bind_where_value_is(e, vars, op) } else { op };
+    o = rotate_in(e, vars, st, in_loop);
     out += [o];
     if !in_loop {
       continue;
@@ -2898,6 +2899,116 @@ fn rotate_list(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, in_loop: b
     out += [el::cl(e, "OpPutRef", [ir::NdVar { n: buf }, ir::NdVar { n: partner }]), el::cl(e, "OpPutRef", [ir::NdVar { n: partner }, ir::NdVar { n: target }])];
   }
   out
+}
+
+const LEAVES_NONE = 0;
+const LEAVES_FEED = 1;
+const LEAVES_OTHER = 2;
+
+// `Parser::bind_where_the_value_is` (`@FR-O-Buffer`, the caller's half; loft#2988): a
+// loop-carried bind whose VALUE is a branch or a block with a self-feeding call where its value
+// is (`v = if c { f(v) } else { v }`) binds at each place the value is, so that call is the plain
+// `t = f(t, …)` the rotation reads and the buffer it is handed is never the store `t` lives in.
+// A value with no such call, or with a leaf `value_leaves` does not name, stays as it is.
+fn bind_where_value_is(e: el::El, vars: el_vars::Vars, stmt: ir::Node) -> ir::Node {
+  match stmt {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: bind_where_value_is(e, vars, inner) },
+    NdSet { var, inner } => {
+      shaped = match el_ir::unspan(inner) {
+        NdBlock { block: _ } => true,
+        NdIf { cond: _, t: _, f: _ } => true,
+        _ => false
+      };
+      if !shaped {
+        return stmt;
+      }
+      if value_leaves(e, vars, var, inner) != LEAVES_FEED {
+        return stmt;
+      }
+      bind_leaves(var, inner)
+    },
+    _ => stmt
+  }
+}
+
+// `Parser::value_leaves`, folded: over the expressions whose value a block or a branch answers
+// (a block's last expression, both arms of an `if`), is one a self-feeding call (LEAVES_FEED)
+// and is every other one a call, a variable or a leaf that leaves the statement?
+fn value_leaves(e: el::El, vars: el_vars::Vars, target: integer, v: ir::Node) -> integer {
+  leaf = el_ir::unspan(v);
+  match leaf {
+    NdBlock { block } => {
+      last = ir::NdNull;
+      for op in block[0].operators {
+        match op {
+          NdLine { n: _ } => {},
+          _ => { last = op; }
+        }
+      }
+      value_leaves(e, vars, target, last)
+    },
+    NdIf { cond: _, t, f } => {
+      a = value_leaves(e, vars, target, t);
+      b = value_leaves(e, vars, target, f);
+      if a > b { a } else { b }
+    },
+    NdCall { def_nr: _, args: _ } => {
+      if len(self_feeding_call(e, vars, ir::NdSet { var: target, inner: leaf })) == 2 { LEAVES_FEED } else { LEAVES_NONE }
+    },
+    NdCallRef { var: _, args: _ } => LEAVES_NONE,
+    NdVar { n: _ } => LEAVES_NONE,
+    NdReturn { inner: _ } => LEAVES_NONE,
+    NdBreak { n: _ } => LEAVES_NONE,
+    NdContinue { n: _ } => LEAVES_NONE,
+    _ => LEAVES_OTHER
+  }
+}
+
+// `Parser::bind_leaves`: `value` with the bind of `target` at each of its value leaves — a block
+// and a branch answer nothing, a leaf that leaves the statement stays as it is, and the leaf
+// that is `target` itself binds nothing.
+fn bind_leaves(target: integer, value: ir::Node) -> ir::Node {
+  match value {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: bind_leaves(target, inner) },
+    NdBlock { block } => {
+      b = block[0];
+      at = -1;
+      i = 0;
+      for op in b.operators {
+        match op {
+          NdLine { n: _ } => {},
+          _ => { at = i; }
+        }
+        i += 1;
+      }
+      if at >= 0 {
+        ops: vector<ir::Node> = [];
+        i = 0;
+        for op in b.operators {
+          ops += [if i == at { bind_leaves(target, op) } else { op }];
+          i += 1;
+        }
+        b.operators = ops;
+      }
+      b.result = [ir::TyVoid];
+      ir::NdBlock { block: [b] }
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: bind_arm(target, t), f: bind_arm(target, f) },
+    NdVar { n } => if n == target { ir::NdNull } else { ir::NdSet { var: target, inner: value } },
+    NdReturn { inner: _ } => value,
+    NdBreak { n: _ } => value,
+    NdContinue { n: _ } => value,
+    _ => ir::NdSet { var: target, inner: value }
+  }
+}
+
+// A bind is a statement: in a list, where the rotation reads it.
+fn bind_arm(target: integer, arm: ir::Node) -> ir::Node {
+  bound = bind_leaves(target, arm);
+  match el_ir::unspan(bound) {
+    NdSet { var: _, inner: _ } => ir::NdBlock { block: [ir::Block { name: "branch bind", operators: [bound], result: [ir::TyVoid], scope: 0, var_size: 0 }] },
+    _ => bound
+  }
 }
 
 // `self_feeding_call`: `[target, buffer]` where the statement binds a vector local to a loft

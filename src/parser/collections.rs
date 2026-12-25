@@ -5704,6 +5704,7 @@ use #count instead"
             self.last_range_open = None;
             let in_from = *self.lexer.peek_pos();
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            self.walk_chain_cursor(&mut expr, &mut in_type);
             let in_spelling = self.lexer.text_between(&in_from, self.lexer.peek_pos());
             // `@FR-I-Break` — the loop over a VARIABLE records it as its cursor here, on
             // both passes and for every source kind, so `c#break` in the body names this loop.
@@ -8660,8 +8661,8 @@ use #count instead"
 
     /// Compiler special-case for `map(src, f: fn(T) -> U) -> vector<U>` over any source
     /// [`Self::combinator_source_elem`] takes.
-    /// Generates inline bytecode equivalent to `[for elm in src { f(elm) }]`.
-    #[expect(clippy::too_many_lines, reason = "inherited")]
+    /// The answer is the standard library's generator over the source's cursor, collected
+    /// ([`Self::collect_stage`]).
     // @F24 — higher-order functions (map / filter / reduce)
     pub(crate) fn parse_map(&mut self, val: &mut Value, list: &[Value], types: &[Type]) -> Type {
         self.state_route("parse_map");
@@ -8678,14 +8679,15 @@ use #count instead"
             // pass 1), return `placeholder` (`vector<unknown>`) rather than guessing
             // `vector<T>`, which locked `lm = items.map(late_fn)` to `vector<T>` and
             // rejected any `U != T` on pass 2.
-            let predicted = if let Some(Type::Function(_, ret, ..)) = types.get(1)
+            let predicted = if let Some(Type::Function(_, ret, ..)) = types.get(1).map(Type::base)
                 && !ret.is_unknown()
                 && !matches!(**ret, Type::Void)
             {
-                Type::Vector(ret.clone(), crate::data::Deps::none())
+                Type::Vector(Box::new(self.map_element(ret)), crate::data::Deps::none())
             } else {
                 placeholder
             };
+            self.stage_cursor("map", list, types);
             *val = v_block(Vec::new(), predicted.clone(), "Vector comprehension");
             return predicted;
         }
@@ -8717,7 +8719,7 @@ use #count instead"
                 // cannot change type"*).  The same complaint was made about
                 // `for`, so answering it here with a fresh recovery error would be the defect it
                 // fixes.  The lambda types cleanly now, so its return is available.
-                if let Type::Function(_, ret, ..) = &types[1]
+                if let Type::Function(_, ret, ..) = types[1].base()
                     && !matches!(**ret, Type::Void)
                 {
                     return Type::Vector(ret.clone(), crate::data::Deps::none());
@@ -8727,7 +8729,8 @@ use #count instead"
             self.refuse_combinator_source("map", &types[0]);
             return placeholder;
         }
-        let (fn_param_types, fn_ret_type) = if let Type::Function(params, ret, ..) = &types[1] {
+        let (fn_param_types, fn_ret_type) = if let Type::Function(params, ret, ..) = types[1].base()
+        {
             (params.clone(), *ret.clone())
         } else {
             self.refuse_function_argument(
@@ -8791,124 +8794,103 @@ use #count instead"
                 },
             );
         }
-        // accept both static fn-refs (Value::Int) and fn-ref variables/lambdas.
-        let fn_d_nr = if let Value::Int(d) = &list[1] {
-            Some(*d as u32)
-        } else {
-            None // fn-ref variable or lambda — will use CallRef
-        };
-        // For CallRef path, store the fn-ref value in a local variable.
-        let fn_ref_var = if fn_d_nr.is_none() {
-            let v = self.create_unique("map_fn", &types[1]);
-            self.vars.defined(v);
-            Some(v)
-        } else {
-            None
-        };
-
-        let (mut fill, mut create_iter_code, in_type, held) =
-            self.combinator_source("map", &list[0], &types[0]);
-        let src_fill_for_replace = fill.clone();
-
-        let iter_var = self.create_unique("map_idx", &self.count_type());
-        self.vars.defined(iter_var);
-
-        let var_tp = self.for_type(&in_type);
-        let for_var = self.create_unique("map_elm", &var_tp);
-        self.vars.defined(for_var);
-
-        let out_elem = crate::data::Data::normalize_stored_tuple_type(&fn_ret_type);
-        let result_type = Type::Vector(Box::new(out_elem.clone()), crate::data::Deps::none());
-        let result_vec = self.create_unique("map_result", &result_type);
-        let elm = self.unique_elm_var(&result_type, &out_elem, result_vec);
-
-        let it = Type::Iterator(
-            Box::new(var_tp.clone()),
-            Box::new(Type::Null),
-            crate::data::CursorKeeps::NONE,
-        );
-        let loop_nr = self.vars.start_loop();
-        let (iter_next, walk_keep) =
-            self.iterator_by_key(&mut create_iter_code, &in_type, &it, iter_var, None);
-        self.vars.loop_var(for_var);
-        self.vars.finish_loop(loop_nr);
-        let mut for_next = v_set(for_var, iter_next);
-
-        // for CallRef path, assign the fn-ref value before the loop.
-        if let Some(fv) = fn_ref_var {
-            fill = Value::Insert(vec![fill, v_set(fv, list[1].clone())]);
-        }
-
-        let (elem_arg, elem_arg_tp) = self.callback_element_arg(&in_type, for_var, &var_tp);
-        let mut body = if let Some(d) = fn_d_nr {
-            self.callback_call(d, vec![elem_arg], vec![elem_arg_tp])
-        } else {
-            let rt = fn_ret_type.clone();
-            self.callback_call_ref(fn_ref_var.unwrap(), vec![elem_arg], &rt)
-        };
-        let body_tp = fn_ret_type.clone();
-        let is_coro = matches!(in_type.base(), Type::Iterator(..))
-            && matches!(for_next.unspan(), Value::Set(_, rhs)
-                if matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpCoroutineNext"));
-        let step_var = self.split_loop_item_view(
-            for_var,
-            &var_tp,
-            &in_type,
-            is_coro,
-            u16::MAX,
-            &[&list[0]],
-            &mut for_next,
-            &[&body],
-        );
-        self.record_combinator_walk_replace(
-            &list[0],
-            &types[0],
-            &src_fill_for_replace,
-            held,
-            for_var,
-            step_var,
-        );
-        self.settle_walk_keep(
-            walk_keep,
-            step_var,
-            &mut for_next,
-            &mut Value::Null,
-            &mut body,
-            &body_tp,
-        );
-
+        let out_elem = self.map_element(&fn_ret_type);
         self.refuse_closure_carrying_collection(&out_elem);
-        self.data.vector_def(&mut self.lexer, &out_elem);
+        self.collect_stage("map", val, list, types, &out_elem)
+    }
 
-        let tp = result_type.clone();
-        // Reset val so build_comprehension_code creates a fresh result vector rather than
-        // pre-seeding it with the LHS variable (which would cause a self-reference panic).
-        *val = Value::Null;
-        self.build_comprehension_code(
-            result_vec,
-            &Value::Var(result_vec),
-            elm,
-            &out_elem,
-            &in_type,
-            &var_tp,
-            for_var,
-            for_next,
-            None,
-            // The SOURCE, not `result_vec` — that is what this loop appends to.
-            match held {
-                Some(v) if matches!(in_type, Type::Vector(_, _)) => Some((Value::Var(v), iter_var)),
-                _ => None,
-            },
-            fill,
-            create_iter_code,
-            Value::Null,
-            body,
-            val,
-            false,
-            false,
-            true,
-            tp,
-        )
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — a combinator never changes its source: its
+    /// callback is handed what a cursor yields, so a write through the parameter would land
+    /// in a copy and be lost.  A callback that makes one is refused where it is handed over,
+    /// naming the parameter.  Read after every body is parsed: the callback may be declared
+    /// below the call.  A callback held in a variable names no function here and is not
+    /// read.
+    pub(crate) fn report_chain_callback_writes(&mut self) {
+        let sites = std::mem::take(&mut self.chain_callbacks);
+        let mut seen = crate::fxhash::FxHashSet::default();
+        for (at, taker, callback) in sites {
+            let named = match callback.unspan() {
+                Value::Block(bl) if bl.name == "fn_ref_with_closure" => {
+                    bl.operators.last().map(Value::unspan)
+                }
+                other => Some(other),
+            };
+            // A function or a lambda that captures nothing is its definition's number; one
+            // that captures is a reference beside its record.
+            let Some(Value::FnRef(d, _, _) | Value::Int(d)) = named else {
+                continue;
+            };
+            let Ok(d) = u32::try_from(*d) else {
+                continue;
+            };
+            // A function that answers a record borrowing its parameter is handed over as its
+            // value body (`Parser::fn_value_def`), filled later: the function it stands for
+            // has the body to read, and the name the program wrote.
+            let d = self
+                .data
+                .value_bodies
+                .iter()
+                .find(|(twin, _)| *twin == d)
+                .map_or(d, |(_, origin)| *origin);
+            if !self.data.loft_defined(d) || !seen.insert((at.file, at.line, at.pos, d)) {
+                continue;
+            }
+            let def = self.data.def(d);
+            let Some((slot, item)) = def
+                .attributes()
+                .iter()
+                .enumerate()
+                .find(|(_, a)| !a.hidden && a.name != "__closure")
+            else {
+                continue;
+            };
+            let heap = item.typedef.peel_link().heap_def_nr().is_some()
+                || matches!(item.typedef.peel_link().base(), Type::Vector(..))
+                || crate::data::is_keyed(item.typedef.peel_link());
+            // A `const` parameter's write is refused where it is written.
+            let declared_const = def
+                .variables
+                .arguments()
+                .get(slot)
+                .is_some_and(|p| def.variables.is_const_any(*p));
+            if !heap || declared_const || !crate::parser::callee_writes_param(d, &self.data, slot) {
+                continue;
+            }
+            // Over a `const` collection the call is already refused, for a parameter that is
+            // not `const` (C124): one refusal a site, and that one's cure leads here.
+            if self.lexer.diagnostics().entries().iter().any(|e| {
+                e.code == Some("const-to-plain-parameter")
+                    && e.line == at.line
+                    && e.file == at.file.as_str()
+            }) {
+                continue;
+            }
+            let param = item.name.clone();
+            let whose = if def.name().contains("__lambda_") {
+                "the callback".to_string()
+            } else {
+                format!("`{}`", def.original_name())
+            };
+            diagnostic_at!(
+                self.lexer,
+                &at,
+                Level::Error,
+                "{taker}: {whose} writes its parameter `{param}` — `map` and `filter` never \
+                 change their source, so the write would be lost; change the elements in a \
+                 `for` loop, or build the changed value from a copy (`c = {param};`)"
+            );
+        }
+    }
+
+    /// The element `map` collects for a callback that returns `ret`: a tuple a function
+    /// hands back boxed (`fn(..) -> (integer, text)`) is the tuple in the vector, as the
+    /// comprehension that collects it types it — on both passes, so a bind keeps one type.
+    fn map_element(&self, ret: &Type) -> Type {
+        let boxed = match ret.base() {
+            Type::Reference(d, _) => self.data.boxed_tuple(*d),
+            _ => None,
+        };
+        crate::data::Data::normalize_stored_tuple_type(&boxed.unwrap_or_else(|| ret.clone()))
     }
 
     /// Validate `filter` arguments and extract `(in_elem_type, fn_d_nr)`.
@@ -8992,10 +8974,9 @@ use #count instead"
         Ok((in_elem_type, fn_d_nr))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one filter build per source kind; a split is release work (M-file-split)"
-    )]
+    /// `@FR-I-Filter` (@C212) — `filter(src, pred)` over a vector or a keyed collection: its
+    /// arguments are checked here and the call is built by [`Self::collect_stage`].
+    // @F24 — higher-order functions (map / filter / reduce)
     pub(crate) fn parse_filter(&mut self, val: &mut Value, list: &[Value], types: &[Type]) -> Type {
         self.state_route("parse_filter");
         let placeholder = Type::Vector(Box::new(Type::Unknown(0)), crate::data::Deps::none());
@@ -9007,130 +8988,184 @@ use #count instead"
                 } else {
                     placeholder
                 };
+            self.stage_cursor("filter", list, types);
             *val = v_block(Vec::new(), predicted.clone(), "Vector comprehension");
             return predicted;
         }
-        let (in_elem_type, fn_d_nr) = match self.parse_filter_validate(list, types) {
-            Ok(v) => v,
+        let in_elem_type = match self.parse_filter_validate(list, types) {
+            Ok((elem, _)) => elem,
             Err(t) => return t,
         };
-        // for CallRef path, store the fn-ref value in a local variable.
-        let fn_ref_var = if fn_d_nr.is_none() {
-            let v = self.create_unique("filter_fn", &types[1]);
-            self.vars.defined(v);
-            Some(v)
-        } else {
-            None
-        };
-
-        let (mut fill, mut create_iter_code, in_type, held) =
-            self.combinator_source("filter", &list[0], &types[0]);
-        let src_fill_for_replace = fill.clone();
-
-        let iter_var = self.create_unique("filter_idx", &self.count_type());
-        self.vars.defined(iter_var);
-
-        let var_tp = self.for_type(&in_type);
-        let for_var = self.create_unique("filter_elm", &var_tp);
-        self.vars.defined(for_var);
-
-        let out_elem = in_elem_type.clone();
-        let result_type = Type::Vector(Box::new(out_elem.clone()), crate::data::Deps::none());
-        let result_vec = self.create_unique("filter_result", &result_type);
-        let elm = self.unique_elm_var(&result_type, &out_elem, result_vec);
-
-        let it = Type::Iterator(
-            Box::new(var_tp.clone()),
-            Box::new(Type::Null),
-            crate::data::CursorKeeps::NONE,
-        );
-        let loop_nr = self.vars.start_loop();
-        let (iter_next, walk_keep) =
-            self.iterator_by_key(&mut create_iter_code, &in_type, &it, iter_var, None);
-        self.vars.loop_var(for_var);
-        self.vars.finish_loop(loop_nr);
-        let mut for_next = v_set(for_var, iter_next);
-
-        if let Some(fv) = fn_ref_var {
-            fill = Value::Insert(vec![fill, v_set(fv, list[1].clone())]);
-        }
-
-        let (elem_arg, elem_arg_tp) = self.callback_element_arg(&in_type, for_var, &var_tp);
-        let mut if_step = if let Some(d) = fn_d_nr {
-            self.callback_call(d, vec![elem_arg], vec![elem_arg_tp])
-        } else {
-            Value::CallRef(fn_ref_var.unwrap(), vec![elem_arg])
-        };
-
-        // What the result vector COLLECTS needs the same unboxing as the predicate's
-        // argument, and for the same reason: `out_elem` is the TUPLE, so appending the
-        // loop variable's `Reference(__tuple<…>)` assigns a DbRef into a tuple slot.  A
-        // second unbox rather than reusing the one above, because the two read at
-        // different points of the loop — the collect runs only when the predicate passed.
-        let (mut body, _) = self.callback_element_arg(&in_type, for_var, &var_tp);
-        let is_coro = matches!(in_type.base(), Type::Iterator(..))
-            && matches!(for_next.unspan(), Value::Set(_, rhs)
-                if matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpCoroutineNext"));
-        let step_var = self.split_loop_item_view(
-            for_var,
-            &var_tp,
-            &in_type,
-            is_coro,
-            u16::MAX,
-            &[&list[0]],
-            &mut for_next,
-            &[&if_step, &body],
-        );
-        self.record_combinator_walk_replace(
-            &list[0],
-            &types[0],
-            &src_fill_for_replace,
-            held,
-            for_var,
-            step_var,
-        );
-        self.settle_walk_keep(
-            walk_keep,
-            step_var,
-            &mut for_next,
-            &mut if_step,
-            &mut body,
-            &var_tp,
-        );
-
         if !Self::is_resolved_collection(&types[0]) {
-            self.refuse_closure_carrying_collection(&out_elem);
+            self.refuse_closure_carrying_collection(&in_elem_type);
         }
-        self.data.vector_def(&mut self.lexer, &out_elem);
+        self.collect_stage("filter", val, list, types, &in_elem_type)
+    }
 
-        let tp = result_type.clone();
-        // Reset val so build_comprehension_code creates a fresh result vector.
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — the cursor one stage of a chain answers: the
+    /// standard library's generator (`05_coroutine.loft`) called over a cursor of the source,
+    /// or over the cursor of the stage the source is (`map(filter(v, p), f)`), so a chain is
+    /// one walk whatever it is over.  Run on both passes, as the cast and the call a program
+    /// writes are: the cursor over a keyed collection is a lambda its first pass makes.
+    /// Fallback `None`: a source no cursor walks, or a call the library's generator does not
+    /// take — the caller reports it, and the first pass waits for the second.
+    fn stage_cursor(
+        &mut self,
+        name: &'static str,
+        list: &[Value],
+        types: &[Type],
+    ) -> Option<(Value, Type)> {
+        if list.len() != 2 {
+            return None;
+        }
+        let (cursor, cursor_tp) = if let Some(chain) = self.collected_cursor(&list[0]) {
+            chain
+        } else {
+            let item = if types[0].is_unknown() {
+                Type::Unknown(0)
+            } else {
+                self.combinator_source_elem(&types[0])?
+            };
+            if item.is_unknown() && !types[0].is_unknown() {
+                return None;
+            }
+            let mut to = Type::Iterator(
+                Box::new(item.without_deps()),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
+            let mut code = list[0].clone();
+            // The cast reads what the expression before it left for it (`rev(..) as`, a range):
+            // neither is this source's, and both stay for the cast they were left for.
+            let rev = std::mem::take(&mut self.rev_cursor_pending);
+            let range = self.pending_range_cursor.take();
+            let made = self.cursor_cast(&mut code, &types[0], &mut to);
+            self.rev_cursor_pending = rev;
+            self.pending_range_cursor = range;
+            if made != Some(true) || types[0].is_unknown() {
+                return None;
+            }
+            (code, to)
+        };
+        let Type::Function(params, ret, ..) = types[1].base() else {
+            return None;
+        };
+        if ret.is_unknown() || params.iter().any(Type::is_unknown) {
+            return None;
+        }
+        let pos = *self.lexer.peek_pos();
+        let mut stage = Value::Null;
+        let stage_tp = self.call(
+            &mut stage,
+            u16::MAX,
+            name,
+            &[cursor, list[1].clone()],
+            &[cursor_tp, types[1].clone()],
+            &[],
+            &[pos, pos],
+            &pos,
+        );
+        matches!(stage_tp.base(), Type::Iterator(..)).then_some((stage, stage_tp))
+    }
+
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — a `for` or a comprehension over a chain walks
+    /// its cursor: no vector is built, and the walk stops where the loop stops.  A reversed
+    /// walk (`rev(map(v, f))`) needs the vector and keeps it.
+    pub(crate) fn walk_chain_cursor(&mut self, expr: &mut Value, in_type: &mut Type) {
+        if !self.reverse_iterator
+            && let Some((cursor, cursor_tp)) = self.collected_cursor(expr)
+        {
+            *expr = cursor;
+            *in_type = cursor_tp;
+        }
+    }
+
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — the source of the comprehension that collects a
+    /// stage ([`Self::collect_stage`]) is the stage's cursor, handed over as a value where
+    /// the snippet names `__chain_stage`: the cursor's type, or `None` for any other source.
+    pub(crate) fn chain_stage_source(&mut self, expr: &mut Value) -> Option<Type> {
+        if !matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "__chain_stage")
+        {
+            return None;
+        }
+        let (stage, stage_tp) = self.chain_snippet.take()?;
+        self.lexer.has_identifier();
+        *expr = stage;
+        Some(stage_tp)
+    }
+
+    /// The cursor of the stage `src` is, when `src` is the vector the last `map` or `filter`
+    /// over a vector collected and nothing has named it since: the walk over it takes the
+    /// cursor, and the vector is never built.
+    pub(crate) fn collected_cursor(&mut self, src: &Value) -> Option<(Value, Type)> {
+        if self
+            .collected_chain
+            .as_ref()
+            .is_some_and(|(made, ..)| made == src.unspan())
+        {
+            let (_, cursor, tp) = self.collected_chain.take()?;
+            return Some((cursor, tp));
+        }
+        None
+    }
+
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — `map` or `filter` over a vector or a keyed
+    /// collection: the stage's cursor ([`Self::stage_cursor`]) collected into a fresh vector,
+    /// as `[for x in <cursor> { x }]` collects it.  The cursor is kept beside the vector it
+    /// builds (`collected_chain`), for the stage or the `for` that walks it instead.
+    fn collect_stage(
+        &mut self,
+        name: &'static str,
+        val: &mut Value,
+        list: &[Value],
+        types: &[Type],
+        out_elem: &Type,
+    ) -> Type {
+        let result_type = Type::Vector(Box::new(out_elem.clone()), crate::data::Deps::none());
+        let Some((stage, stage_tp)) = self.stage_cursor(name, list, types) else {
+            if self.lexer.diagnostics().level() < Level::Error {
+                self.refuse_combinator_source(name, &types[0]);
+            }
+            return result_type;
+        };
+        // The vector is the comprehension a program writes over that cursor, built by the
+        // parser that builds it: one construction, so the two cannot differ.
+        const COLLECT: &str = "[for __chain_item in __chain_stage { __chain_item }]";
+        let mut lexer = crate::lexer::Lexer::default();
+        lexer.parse_string(COLLECT, "<chain>");
+        let outer = std::mem::replace(&mut self.lexer, lexer);
+        let outer_stage = self
+            .chain_snippet
+            .replace((stage.clone(), stage_tp.clone()));
         *val = Value::Null;
-        self.build_comprehension_code(
-            result_vec,
-            &Value::Var(result_vec),
-            elm,
-            &out_elem,
-            &in_type,
-            &var_tp,
-            for_var,
-            for_next,
-            None,
-            // The SOURCE, not `result_vec` — that is what this loop appends to.
-            match held {
-                Some(v) if matches!(in_type, Type::Vector(_, _)) => Some((Value::Var(v), iter_var)),
-                _ => None,
-            },
-            fill,
-            create_iter_code,
-            if_step,
-            body,
-            val,
-            false,
-            false,
-            true,
-            tp,
-        )
+        let tp = self.expression(val);
+        self.chain_snippet = outer_stage;
+        let walked = std::mem::replace(&mut self.lexer, outer);
+        if walked.diagnostics().level() >= Level::Error || !matches!(tp.base(), Type::Vector(..)) {
+            // What the comprehension refuses is refused at the call, in the same words: the
+            // programmer wrote the call, and the cure is the comprehension's.
+            let pos = *self.lexer.peek_pos();
+            let mut said = false;
+            for e in walked.diagnostics().entries() {
+                if e.level >= Level::Error {
+                    self.lexer.pos_diagnostic(e.level, &pos, &e.message);
+                    said = true;
+                }
+            }
+            if !said {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "{name}: the result of `{}` could not be collected into a vector",
+                    out_elem.source_name(&self.data)
+                );
+            }
+            return result_type;
+        }
+        self.collected_chain = Some((val.unspan().clone(), stage, stage_tp));
+        // The element is the one the first pass named (a tuple in its stored form), so a
+        // bind keeps one type over both passes; where the vector lives is the collection's.
+        tp
     }
 
     /// Build ops to construct a struct/struct-enum instance, replicating the IR that

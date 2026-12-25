@@ -243,6 +243,7 @@ pub fn record_cursor(e: el::El, vars: el_vars::Vars, sub_expr: ir::Node, from_tp
   vars.walk_rep[0].cursors += [CursorSite {
     seq: seq,
     loop_nr: loop_nr,
+    loops: el_vars::open_loops(vars),
     line: ln,
     cursor_dnr: cursor_dnr,
     occurrence: occ,
@@ -292,7 +293,7 @@ pub fn record_write(e: el::El, vars: el_vars::Vars, to: ir::Node, op: text, to_t
   if marks {
     vars.walk_rep[0].marks += [MarkedWrite { place: place, keyed: false, key_def: -1, keys: [] }];
   }
-  vars.walk_rep[0].writes += [WriteEvent { seq: seq, loop_nr: loop_nr, place: place }];
+  vars.walk_rep[0].writes += [WriteEvent { seq: seq, loop_nr: loop_nr, loops: el_vars::open_loops(vars), place: place }];
   if marks {
     vars.walk_write_mark = true;
   }
@@ -402,7 +403,7 @@ pub fn copy_to_instance(e: el::El, g: integer, d: integer, h: integer, bound: ir
   w = e.walk_replace[gi]!;
   w.d = d;
   w.active = [];
-  w.writes = [for ev in w.writes { WriteEvent { seq: ev.seq, loop_nr: ev.loop_nr, place: resolve_open(e, ev.place, h, bound) } }];
+  w.writes = [for ev in w.writes { WriteEvent { seq: ev.seq, loop_nr: ev.loop_nr, loops: ev.loops, place: resolve_open(e, ev.place, h, bound) } }];
   w.marks = [for m in w.marks { MarkedWrite { place: resolve_open(e, m.place, h, bound), keyed: m.keyed, key_def: m.key_def, keys: m.keys } }];
   w.walks = [for ws in w.walks { WalkSite {
     src_places: [for p in ws.src_places { resolve_open(e, p, h, bound) }],
@@ -413,6 +414,7 @@ pub fn copy_to_instance(e: el::El, g: integer, d: integer, h: integer, bound: ir
   w.cursors = [for cs in w.cursors { CursorSite {
     seq: cs.seq,
     loop_nr: cs.loop_nr,
+    loops: cs.loops,
     line: cs.line,
     cursor_dnr: cs.cursor_dnr,
     occurrence: cs.occurrence,
@@ -1362,6 +1364,17 @@ fn is_refused_call_site(refused: vector<RefusedCallSite>, d: integer, line: inte
   false
 }
 
+// `Function::loops_meet`: whether a statement under the loops `a` and one under the loops `b`
+// stand in one loop together.
+fn loops_meet(a: vector<integer>, b: vector<integer>) -> boolean {
+  for x in a {
+    if b.contains(x) {
+      return true;
+    }
+  }
+  false
+}
+
 fn cursors_replaced(
   e: el::El,
   d: integer,
@@ -1381,12 +1394,18 @@ fn cursors_replaced(
   clos = el_walk_places::collect_closure_builds(e, f, code);
   lined: vector<LinedCallReplace> = [];
   walk_lined_call_replaces(e, f, code, el::def(e, d).position.line, replaced, links, fnref, clos, lined);
+  any_loop = env_variable("LOFT_NO_WALK_LOOP_REACH") != null;
   for cur in w.cursors {
     src = resolved_src_places(cur.src_places, links, aliases);
-    in_loop = cur.loop_nr >= 0;
+    in_loop = len(cur.loops) > 0;
     hit = false;
     for ev in w.writes {
-      if (in_loop || ev.loop_nr >= 0 || ev.seq > cur.seq) && replaces_any(e, el_walk_places::resolve_place_links(ev.place, links), src) {
+      // `@FR-I-Replace` — a write reaches a cursor it follows in the text, or one it shares a
+      // loop with, whose next turn runs it again.  One that stands before the cursor and
+      // outside every loop around it has run for the last time (`@FR-I-For`: a `for` reads
+      // its source once).
+      reaches = if any_loop { in_loop || len(ev.loops) > 0 || ev.seq > cur.seq } else { ev.seq > cur.seq || loops_meet(cur.loops, ev.loops) };
+      if reaches && replaces_any(e, el_walk_places::resolve_place_links(ev.place, links), src) {
         hit = true;
         break;
       }
