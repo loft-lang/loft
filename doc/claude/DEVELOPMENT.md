@@ -109,7 +109,8 @@ done: that is the branch an agent brings its own up to date with.
   job alone is red because GitHub refused its push, the agent that does the joins moves the branch
   to that same commit with the command the job prints.
 - **A branch reaches the joins as an offer.**  `scripts/integration.py check` checks what it
-  changed since `integration-ready`, and `offer` records the pushed, green commit on GitHub with
+  changed since `integration-ready`, and compiles the selfhost programs that reach a changed file;
+  `offer` records the pushed, green commit on GitHub with
   the suite commit it pins, its issues, what was run, and whether its own loft has compiled the
   check tools.  `offers` lists them, on any machine with a git login.
 - **One pass at a time.**  A push starts a pass on GitHub: the builds, the language suite, clippy,
@@ -119,9 +120,13 @@ done: that is the branch an agent brings its own up to date with.
 - **It only moves forward**, never by a forced push, so a branch based on it stays based on it.
   Where the stacked branch was rebased after a PR landed, it moves by a merge commit that holds
   the rebased branch's tree.
-- **It is not a release and not a PR's head.**  `main` changes through a PR alone; the stacked
-  branch (`<host>-pr<N>-next`) carries the commits there, and `integration` names its last
-  joined commit.
+- **It is not a release and not a PR's head.**  `main` changes through a PR alone, and the daily
+  one has a branch of its own with a fixed name, **`daily-pr`**, cut from an `integration-ready`
+  commit.  Passes on `integration` go on while that PR finishes.  A small fix the PR needs is
+  pushed to `daily-pr` by the agent that does the joins, without a pass, once the PR's run in
+  flight has finished, and is merged into the next pass as well.  GitHub deletes the branch when
+  the PR merges; the next pass merges `main`, and `daily-pr` is cut again.  Another PR is opened
+  only for a solid reason, an important fix.
 - **It is the one source of the tool builds.**  A push to it that changes loft or a check tool
   starts `.github/workflows/tools-build.yml`, which offers `loft`, `lil_elab`, `lil_middle`,
   `lil_vm` and `cgen` for Linux in the `tools` pre-release.  Each file is named for the content it
