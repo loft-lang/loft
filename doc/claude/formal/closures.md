@@ -417,11 +417,12 @@ with the closure's environment in scope.
   closure the caller links (`f: &fn() -> integer`, `f = g`: read after free); a local bound again in
   a loop pass that still calls a lambda built over it (`g = fn() { f() }; f = made(i); g()`), or in
   an arm of a choice a lambda of the pass captures (`a = if c { fwd } else { oth = made(i); oth }`),
-  leaked.  In a loop pass (loft#2961, <!-- doc-lint: ok -->
-  `probes/p5/2961-*.loft` of @PLN239): a struct holding a closure given a second name that is kept
-  (freed twice), or its closure written through a view of it (read after free), or written twice, once
-  under a condition (leaked); a lambda on one path and a call's answer on the other, returned from the
-  pass (read after free).  The workaround: a name of its own, bound once, for each closure, and for the
+  leaked.  In a loop pass (loft#2961), a vector filled from two literals, the second under a condition, <!-- doc-lint: ok -->
+  that two closures of the pass capture, each in a struct of its own given to one name (leaked, or read
+  after free): `x = [i, k]; if i == 1 { x = [k, i]; } h = H { f: fn() { x[1]! } }; if i == 2 { h = H {
+  f: fn() { x[0]! } }; }`.  A local that a branch gives either a call's closure or a lambda over a
+  local, outside a loop: the call's closure is never released (`g = if c { made(k) } else { fn() {
+  x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the
   answer of such a call; in a loop, build the closure in a function of its own.
   Closes with closures as values (@PLN239 P5), whose copy owns its state.
 

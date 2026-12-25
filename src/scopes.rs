@@ -126,7 +126,9 @@ mod move_elide;
 mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
+mod pass_handover;
 mod placed_facts;
+mod returned_build;
 pub(crate) use placed_facts::*;
 pub use placed_facts::{FactHooks, snapshot_parse_facts};
 mod par_writes;
@@ -1128,6 +1130,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // `@FR-L-CapOwn` — a closure an assignment displaces, released there where the text
         // shows no other name for it: on the scan's output, before anything reads its frees.
         displaced_closure::release_displaced(data, d_nr);
+        pass_handover::hand_over_each_pass(data, database, d_nr);
+        pass_handover::release_rebuilt_once(data, d_nr);
+        returned_build::keep_what_goes_out(data, d_nr);
         // Plan-57 last-use freeing, Phase 3 (DEFAULT since Phase 5): null-init
         // relocation + early free — the combination that lowers the body-0-locked
         // watermark.  Runs before compute_intervals so the moved first_def is

@@ -825,6 +825,42 @@ impl Run<'_> {
         copy
     }
 
+    /// `@FR-L-CapOwn` — the copy of a call's answer whose source is freed bare takes over what
+    /// the answer's store held for the callee (`held_by_answer`): the copy's cascade ends it.
+    /// `LOFT_RECORDS_NO_COPY_MOVES_HELD=1` leaves it with the source.
+    fn move_held(&self, st: &mut State, val: &Value, answer: &Val, copy: &Val) {
+        if !crate::use_analysis::call_return_frees_source(self.data, self.d_nr, val)
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COPY_MOVES_HELD").is_some())
+        {
+            return;
+        }
+        let into = Self::stores_of(&copy.pts);
+        let mut held = Pts::new();
+        for k in Self::stores_of(&answer.pts) {
+            if !into.contains(&k)
+                && let Some(v) = st
+                    .slots
+                    .get_mut(&k)
+                    .and_then(|m| m.remove(&super::HELD_SLOT))
+            {
+                held.extend(v.pts);
+            }
+        }
+        if held.is_empty() {
+            return;
+        }
+        for k in into {
+            let slot = st
+                .slots
+                .entry(k)
+                .or_default()
+                .entry(super::HELD_SLOT)
+                .or_default();
+            slot.pts.extend(held.iter().copied());
+            slot.corr.clear();
+        }
+    }
+
     pub(super) fn share_closure_captures(
         &mut self,
         st: &mut State,
@@ -1259,7 +1295,9 @@ impl Run<'_> {
                         Self::consume(&mut s, &value);
                         self.unprotected_source_free(&mut s, val, &value);
                     }
-                    self.copied(&mut s, node)
+                    let copy = self.copied(&mut s, node);
+                    self.move_held(&mut s, val, &value, &copy);
+                    copy
                 }
                 FirstArm::CallRefJoin { .. }
                 | FirstArm::NullableCallJoin { .. }
@@ -1909,7 +1947,11 @@ impl Run<'_> {
                 Self::consume(&mut s, &value);
                 self.copied(&mut s, node)
             }
-            ReArm::CallCopy { .. } => self.call_copy_bound(&mut s, node, x, val, &value, &old, rb),
+            ReArm::CallCopy { .. } => {
+                let copy = self.call_copy_bound(&mut s, node, x, val, &value, &old, rb);
+                self.move_held(&mut s, val, &value, &copy);
+                copy
+            }
             // `@FR-O-Witness` — a witnessed local owns nothing its slot names (its witness does),
             // so both writers reset the slot before the copy (`OpInitRef`, the C writer's
             // `fresh_unless_owned`): the copy is a store of its own, never the one the witness

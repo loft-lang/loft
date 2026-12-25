@@ -6,7 +6,7 @@
 //! the binding that built it, and the statements that keep or release it at a build, a rebind and
 //! the end of a loop pass.
 
-use super::backings::literal_backing_of;
+use super::backings::{call_buffer_of, is_backing_name, literal_backing_of};
 use super::drops::drop_hook;
 use super::phase::var_mentions_in;
 use super::{Scopes, call};
@@ -156,7 +156,7 @@ impl Scopes<'_> {
             .iter()
             .filter_map(|(rec, off, x)| {
                 let b = *self.capture_build_backing.backing.get(x)?;
-                (function.label(b).starts_with("__vdb_")).then(|| (*rec, off.clone(), b))
+                is_backing_name(function, b).then(|| (*rec, off.clone(), b))
             })
             .collect();
         let except: Vec<u16> = target.into_iter().collect();
@@ -345,7 +345,7 @@ impl Scopes<'_> {
                     let Some(&b) = self.capture_build_backing.backing.get(x) else {
                         continue;
                     };
-                    if !function.label(b).starts_with("__vdb_") {
+                    if !is_backing_name(function, b) {
                         continue;
                     }
                     let captured =
@@ -555,7 +555,7 @@ impl Scopes<'_> {
         out
     }
 
-    /// `@FR-L-CapKeep` at the re-mint of a literal BACKING a record captures: the
+    /// `@FR-L-CapKeep` at the re-mint of a BACKING a record captures, a literal's or a call's: the
     /// statements that let the frame's backing go where the record reading it was kept.
     ///
     /// The literal runs ahead of the build in the pass, so by the build the backing would
@@ -574,23 +574,25 @@ impl Scopes<'_> {
         if !k.gated || k.one_name || self.loops.is_empty() {
             return Vec::new();
         }
-        let Value::Call(d, args) = stmt.unspan() else {
+        // A literal mints its backing again, and a call fills its buffer again.
+        let minted = match stmt.unspan() {
+            Value::Call(d, args) if *d == data.def_nr("OpDatabase") => {
+                match args.first().map(Value::unspan) {
+                    Some(Value::Var(b)) if function.label(*b).starts_with("__vdb_") => Some(*b),
+                    _ => None,
+                }
+            }
+            Value::Set(_, rhs) => call_buffer_of(rhs, function),
+            _ => None,
+        };
+        let Some(b) = minted else {
             return Vec::new();
         };
-        if *d != data.def_nr("OpDatabase") {
-            return Vec::new();
-        }
-        let Some(Value::Var(b)) = args.first().map(Value::unspan) else {
-            return Vec::new();
-        };
-        if !function.label(*b).starts_with("__vdb_") {
-            return Vec::new();
-        }
         let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
         let distinct = data.def_nr("OpDistinctStore");
         let mut out = Vec::new();
         for (r, off, x) in &k.captures {
-            if self.capture_build_backing.backing.get(x) != Some(b) {
+            if self.capture_build_backing.backing.get(x) != Some(&b) {
                 continue;
             }
             let except = k.targets.get(r).cloned().unwrap_or_default();
@@ -606,13 +608,13 @@ impl Scopes<'_> {
                 &holders,
                 &[],
                 Value::Null,
-                &v_set(*b, sentinel()),
+                &v_set(b, sentinel()),
                 data,
             );
             out.push(v_if(
                 Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(*r)]),
                 v_if(
-                    Value::Call(distinct, vec![Value::Var(*b), captured]),
+                    Value::Call(distinct, vec![Value::Var(b), captured]),
                     Value::Null,
                     kept,
                 ),

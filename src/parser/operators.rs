@@ -50,7 +50,10 @@ impl Parser {
         if self.first_pass {
             return None;
         }
-        let droppable = self.data.owns_droppable(d_nr);
+        // A member that holds a closure is one such: a copy of it would share what the closure
+        // owns, and both releases would free it (`@FR-L-CapOwn`).
+        let droppable = self.data.owns_droppable(d_nr)
+            || self.type_carries_closure(&Type::Reference(d_nr, crate::data::Deps::none()));
         let Value::Call(pd, pargs) = proj.unspan() else {
             return None;
         };
