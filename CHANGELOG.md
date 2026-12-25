@@ -514,6 +514,12 @@ fn() { q.a + o.k }`, with `o` a local of the function that answers the closure, 
 and ran a drop hook in it twice.  The same held for an element, a loop variable or a link into a
 captured value, and for one closure captured under two names.
 
+**A whole value written through a `&` variable releases the one it replaces.**  With
+`fn swap(q: &Res) { q = Res { id: 2 }; }` and an `operator drop` on `Res`, the old value's hook
+never ran and the new value's ran twice, once inside `swap`.  Now the old value is released at the
+end of the write, and the new one once, by the variable that holds it.  The same holds for an
+enum, a value that may be null and a vector.
+
 **Two records made in one function, each captured by a closure, compile.**  Where their elements
 had a drop hook and each record was handed to a function with its closure, the compiler never
 finished.

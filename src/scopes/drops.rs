@@ -597,7 +597,13 @@ impl Scopes<'_> {
         function: &mut Function,
         data: &Data,
     ) -> Option<(Vec<Value>, Vec<Value>, bool)> {
+        // A `&vector` written whole is refilled in the store it names the same way
+        // (`@FR-B-Ref-Write`, loft#3004); what it names is live at every write.
+        let link = self
+            .link_write(stmt, function, data)
+            .filter(|&q| matches!(function.tp(q).peel_link().base(), Type::Vector(..)));
         let (v, waits) = match stmt.unspan() {
+            _ if let Some(q) = link => (q, true),
             Value::Set(v, _) => (*self.var_mapping.get(v).unwrap_or(v), false),
             Value::Call(d, args) if *d == data.def_nr("OpClearVector") => {
                 let Some(Value::Var(v)) = args.first().map(Value::unspan) else {
@@ -607,18 +613,28 @@ impl Scopes<'_> {
             }
             _ => return None,
         };
-        let Type::Vector(elem, _) = function.tp(v).base().clone() else {
+        let held = if link.is_some() {
+            function.tp(v).peel_link().base().clone()
+        } else {
+            function.tp(v).base().clone()
+        };
+        let Type::Vector(elem, _) = held.base() else {
             return None;
         };
-        if !function.is_argument(v) || !self.is_promoted_ret_buffer(function, data, v) {
+        if link.is_none()
+            && (!function.is_argument(v) || !self.is_promoted_ret_buffer(function, data, v))
+        {
             return None;
         }
-        let nr = data.drop_cascade_nr(data.collection_def_nr(&elem));
-        if nr == u32::MAX || self.promoted_filled.insert(v) {
+        let nr = data.drop_cascade_nr(data.collection_def_nr(elem));
+        if nr == u32::MAX || (link.is_none() && self.promoted_filled.insert(v)) {
             return None;
         }
-        let elem_kt = data.def(elem.heap_def_nr()?).known_type();
-        let tp = function.tp(v).base().without_deps();
+        // The row of the vector's own element, a nested vector's handle included.
+        let elem_kt = self
+            .database
+            .content(data.def(data.collection_def_nr(elem)).known_type());
+        let tp = held.without_deps();
         self.lift_counter += 1;
         let tmp = function.add_temp_var(&format!("__vsnap_{}", self.lift_counter), &tp);
         self.var_scope.insert(tmp, self.scope);
@@ -860,11 +876,108 @@ impl Scopes<'_> {
         if !rebuild_releases_displaced(function, data, v) {
             return None;
         }
-        let kt = data.def(d).known_type();
         let tp = function.tp(v).base().without_deps();
+        Some(self.snapshot_release(v, d, &tp, function, data))
+    }
+
+    /// The `&` variable `stmt` writes WHOLE (`@FR-B-Ref-Write`), or `None`: a clear a refill
+    /// follows, a record copied over the one it names, or a nullable bind.  A statement the parser
+    /// built of several parts is asked part by part; an arm or a loop body is a statement list of
+    /// its own.
+    fn link_write(&self, stmt: &Value, function: &Function, data: &Data) -> Option<u16> {
+        if !crate::keys::link_displace() {
+            return None;
+        }
+        let linked = |v: &Value| match v.unspan() {
+            Value::Var(q) if is_droppable_link(*q, function, data) => Some(*q),
+            _ => None,
+        };
+        match stmt.unspan() {
+            Value::Insert(ops) => ops
+                .iter()
+                .find_map(|op| self.link_write(op, function, data)),
+            Value::Call(d, args) => match (data.def(*d).name(), args.as_slice()) {
+                ("OpClearVector", [q]) | ("OpCopyRecord", [_, q, _]) => linked(q),
+                _ => None,
+            },
+            // The link's own bind (`q = &v`) names a place; it writes nothing.
+            Value::Set(q, rhs)
+                if is_droppable_link(*q, function, data)
+                    && (function.is_argument(*q) || self.var_scope.contains_key(q))
+                    && match rhs.unspan() {
+                        Value::Call(d, _) => {
+                            data.def(*d).name() == "OpNullRefSentinel"
+                                || !data.def(*d).name().starts_with("Op")
+                        }
+                        Value::Block(_) | Value::Insert(_) | Value::If(..) => true,
+                        _ => false,
+                    } =>
+            {
+                Some(*q)
+            }
+            _ => None,
+        }
+    }
+
+    /// `(before, after)` a statement that writes a whole RECORD through a `&` variable.
+    pub(super) fn link_displaced(
+        &mut self,
+        stmt: &Value,
+        function: &mut Function,
+        data: &Data,
+    ) -> Option<(Vec<Value>, Vec<Value>)> {
+        let q = self.link_write(stmt, function, data)?;
+        if let Some((w, post)) = self.link_snapshot.take()
+            && w == q
+        {
+            return Some((Vec::new(), post));
+        }
+        let tp = function.tp(q).peel_link().base().without_deps();
+        if matches!(tp.base(), Type::Vector(..)) {
+            return None;
+        }
+        let d = tp.heap_def_nr()?;
+        Some(self.snapshot_release(q, d, &tp, function, data))
+    }
+
+    /// The snapshot a whole write takes of a `&τ?` place, when `stmt` is the install of an empty
+    /// record there and `next` is that write (`param_install`): taken before the install, it holds
+    /// nothing where the place was absent.  The write's release is kept for [`Self::link_displaced`].
+    pub(super) fn link_install_snapshot(
+        &mut self,
+        stmt: &Value,
+        next: Option<&Value>,
+        function: &mut Function,
+        data: &Data,
+    ) -> Vec<Value> {
+        let installs = matches!(stmt.unspan(), Value::If(_, then, _)
+            if then.any_node(&mut |n| matches!(n, Value::Block(b)
+                if b.name == crate::parser::Parser::PARAM_INSTALL)));
+        if !installs {
+            return Vec::new();
+        }
+        let Some((pre, post)) = next.and_then(|n| self.link_displaced(n, function, data)) else {
+            return Vec::new();
+        };
+        if let Some(q) = next.and_then(|n| self.link_write(n, function, data)) {
+            self.link_snapshot = Some((q, post));
+        }
+        pre
+    }
+
+    /// The snapshot of the record `v` names, of type `d`, and its release after the statement.
+    fn snapshot_release(
+        &mut self,
+        v: u16,
+        d: u32,
+        tp: &Type,
+        function: &mut Function,
+        data: &Data,
+    ) -> (Vec<Value>, Vec<Value>) {
+        let kt = data.def(d).known_type();
         self.lift_counter += 1;
         let name = format!("__disp_{}", self.lift_counter);
-        let disp = function.add_temp_var(&name, &tp);
+        let disp = function.add_temp_var(&name, tp);
         function.mark_inline_ref(disp);
         // A CLOSURE record's snapshot is homed at the FUNCTION body (1), its null-init hoisted
         // there (`lift_vars`), as `__blk_N` is: the record is rebuilt inside its lambda's
@@ -914,7 +1027,21 @@ impl Scopes<'_> {
             disp,
             Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new()),
         ));
-        Some((pre, post))
+        (pre, post)
+    }
+}
+
+/// Is `q` a `&` variable whose value owns a droppable the language releases?
+pub(crate) fn is_droppable_link(q: u16, function: &Function, data: &Data) -> bool {
+    if !matches!(function.tp(q).base(), Type::RefVar(_)) {
+        return false;
+    }
+    match function.tp(q).peel_link().base() {
+        Type::Vector(elem, _) => data.drop_cascade_nr(data.collection_def_nr(elem)) != u32::MAX,
+        tp @ (Type::Reference(..) | Type::Enum(_, true, _)) => tp
+            .heap_def_nr()
+            .is_some_and(|d| data.drop_cascade_nr(d) != u32::MAX),
+        _ => false,
     }
 }
 

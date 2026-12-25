@@ -313,7 +313,14 @@ impl Scopes<'_> {
             {
                 self.split_ended_name(*ov, value, function);
             }
-            let rebuilt = self.in_place_rebuild(v, function, data);
+            let next = bl.operators[i + 1..]
+                .iter()
+                .find(|n| !matches!(n.unspan(), Value::Line(_)));
+            let installed = self.link_install_snapshot(v, next, function, data);
+            ls.extend(installed);
+            let rebuilt = self
+                .in_place_rebuild(v, function, data)
+                .or_else(|| self.link_displaced(v, function, data));
             let rebind_release = self.vector_rebind_release(v, function, data);
             let mut keep_detach = Vec::new();
             if self.closure_keep.gated && !self.loops.is_empty() {
@@ -518,8 +525,16 @@ impl Scopes<'_> {
             if let Some((_, post)) = rebuilt {
                 // A vector literal's backing re-minted in place is REFILLED by the statements
                 // after this one, so its snapshot is released at the literal's end.
+                // The backing's hand-off flag is cleared here: the statement may hand the NEW
+                // elements off before it ends (a `&vector` written whole, loft#3004).
                 if remints_literal_backing(v, function, data) {
-                    at_end.extend(post);
+                    let (cleared, released): (Vec<Value>, Vec<Value>) =
+                        post.into_iter().partition(|p| {
+                            matches!(p, Value::Set(f, _)
+                                if function.label(*f).starts_with("__hoff_"))
+                        });
+                    ls.extend(cleared);
+                    at_end.extend(released);
                 } else {
                     ls.extend(post);
                 }

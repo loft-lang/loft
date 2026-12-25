@@ -993,13 +993,14 @@ impl Pass<'_> {
         match node {
             Value::Call(op, args) => {
                 releases_first_arg(self.data, *op)
-                    || (*op == self.ops.copy_record && self.names_prefix(args.get(1), "__disp_"))
+                    || self.takes_snapshot(*op, args)
                     || (*op == self.ops.database && self.names_prefix(args.first(), "__disp_"))
             }
             Value::Set(w, rhs) => {
                 let name = self.func.label(*w);
                 name.starts_with("__hoff_")
                     || name.starts_with("__disp_")
+                    || name.starts_with("__vsnap_")
                     || matches!(rhs.unspan(), Value::Call(op, _) if *op == self.ops.null_ref_sentinel)
             }
             Value::If(cond, then, els) if self.is_claimant_disarm(cond, then, els) => true,
@@ -1070,7 +1071,7 @@ impl Pass<'_> {
     fn has_release(&self, node: &Value) -> bool {
         node.any_node(&mut |n| {
             matches!(n, Value::Call(op, args) if releases_first_arg(self.data, *op)
-                || (*op == self.ops.copy_record && self.names_prefix(args.get(1), "__disp_")))
+                || self.takes_snapshot(*op, args))
         })
     }
 
@@ -1080,6 +1081,14 @@ impl Pass<'_> {
             matches!(n, Value::Call(op, args) if releases_first_arg(self.data, *op)
                 && matches!(args.first().map(Value::unspan), Some(Value::Var(x)) if *x == w))
         })
+    }
+
+    /// Does this call set a displaced value aside for its release: a record into `__disp_N`, the
+    /// elements a `&vector` write displaces into `__vsnap_N` (loft#3004)?
+    fn takes_snapshot(&self, op: u32, args: &[Value]) -> bool {
+        (op == self.ops.copy_record && self.names_prefix(args.get(1), "__disp_"))
+            || (self.data.def(op).name() == "OpAppendVector"
+                && self.names_prefix(args.first(), "__vsnap_"))
     }
 
     fn names_prefix(&self, arg: Option<&Value>, prefix: &str) -> bool {

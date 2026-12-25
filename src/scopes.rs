@@ -276,6 +276,9 @@ struct Scopes<'s> {
     /// The vector locals promoted onto the return buffer that a statement has already filled
     /// ([`Scopes::promoted_vector_refill`]).
     promoted_filled: HashSet<u16>,
+    /// The `&` variable whose displaced record was set aside at the install before its whole write,
+    /// with the release that write owes ([`Scopes::link_install_snapshot`]).
+    link_snapshot: Option<(u16, Vec<Value>)>,
     /// Recursion depth counter for `scan`; reset to 0 when scope analysis starts.
     scan_depth: usize,
     /// Counter for `__lift_N` temporary variables created to own inline struct

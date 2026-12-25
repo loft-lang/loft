@@ -11,6 +11,7 @@
 // of the scope and lifetime tracker (@I60).
 
 use ir;
+use types;
 use own;
 use scope_fn;
 use scope_scan;
@@ -354,8 +355,130 @@ pub fn displaced_drop(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs_owne
   if scope_fn::fn_label(f, v).starts_with("___clos_") && !closure_cascade_has_hooks(b, d!) {
     return no_pre_post();
   }
-  kt = b.data.definitions[d!]!.known_type;
-  tp = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, v)));
+  snapshot_release(s, b, v, d!, scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, v))), f)
+}
+
+// The value a `&` variable's type names, its link and one `?` peeled.
+fn linked_type(f: ir::Function, q: integer) -> ir::TypeT {
+  match scope_fn::base(scope_fn::tp(f, q)) {
+    TyRefVar { inner } => scope_fn::base(inner),
+    _ => ir::TyVoid
+  }
+}
+
+// Is `q` a `&` variable whose value owns a droppable the language releases?
+pub fn is_droppable_link(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, q: integer) -> boolean {
+  if env_variable("LOFT_NO_LINK_DISPLACE") != null {
+    return false;
+  }
+  lt = linked_type(f, q);
+  match lt {
+    TyVector { inner } => collection_cascade_nr(s, b, inner) != opt_names::NONE,
+    TyReference { n } => opt_names::drop_cascade_nr(b, n) != opt_names::NONE,
+    TyEnum { n, is_ref } => is_ref && opt_names::drop_cascade_nr(b, n) != opt_names::NONE,
+    _ => false
+  }
+}
+
+// The `&` variable `stmt` writes WHOLE (`@FR-B-Ref-Write`, loft#3004), -1 for none: a clear a refill
+// follows, a record copied over the one it names, or a nullable bind.
+fn link_write(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function) -> integer {
+  q = -1;
+  match scope_fn::unspan(stmt) {
+    NdInsert { items } => {
+      for it in items {
+        at = link_write(s, b, it, f);
+        if at >= 0 {
+          return at;
+        }
+      }
+    },
+    NdCall { def_nr, args } => {
+      to = if def_nr == s.ops.clear_vector && len(args) == 1 { args[0]! } else if def_nr == s.ops.copy_record && len(args) == 3 { args[1]! } else { ir::NdNull };
+      match scope_fn::unspan(to) { NdVar { n } => { q = n; }, _ => {} }
+    },
+    // The link's own bind (`q = &v`) names a place; it writes nothing.
+    NdSet { var, inner } => if scope_fn::is_argument(f, var) || scope_scan::in_scope(s, var) {
+      writes = match scope_fn::unspan(inner) {
+        NdCall { def_nr } => {
+          nm = scope_args::def_name(b, def_nr);
+          nm == "OpNullRefSentinel" || !nm.starts_with("Op")
+        },
+        NdBlock => true,
+        NdInsert => true,
+        NdIf => true,
+        _ => false
+      };
+      if writes { q = var; }
+    },
+    _ => {}
+  }
+  if q >= 0 && is_droppable_link(s, b, f, q) { q } else { -1 }
+}
+
+// `(before, after)` a statement that writes a whole RECORD through a `&` variable.
+pub fn link_displaced(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function) -> PrePost {
+  q = link_write(s, b, stmt, f);
+  if q < 0 || (linked_type(f, q) is TyVector) {
+    return no_pre_post();
+  }
+  kept = s.link_snapshot;
+  s.link_snapshot = -1;
+  if kept == q {
+    return PrePost { some: true, pre: [], post: [for op in s.link_release { op }], waits: false };
+  }
+  tp = scope_fn::without_deps(linked_type(f, q));
+  d = own::heap_def_nr(tp);
+  if d == null {
+    return no_pre_post();
+  }
+  snapshot_release(s, b, q, d!, tp, f)
+}
+
+// The snapshot a whole write takes of a `&T?` place, when `stmt` is the install of an empty record
+// there and the statement after it is that write (`param_install`): taken before the install, it
+// holds nothing where the place was absent.  The write's release is kept for `link_displaced`.
+pub fn link_install_snapshot(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, ops: vector<ir::Node>, from: integer, f: ir::Function) -> vector<ir::Node> {
+  installs = match scope_fn::unspan(stmt) { NdIf { t } => holds_install(t), _ => false };
+  if !installs {
+    return [];
+  }
+  next = -1;
+  for i in from..len(ops) {
+    if !(scope_fn::unspan(ops[i]!) is NdLine) {
+      next = i;
+      break;
+    }
+  }
+  if next < 0 {
+    return [];
+  }
+  taken = link_displaced(s, b, ops[next]!, f);
+  if !taken.some {
+    return [];
+  }
+  s.link_snapshot = link_write(s, b, ops[next]!, f);
+  s.link_release = [for op in taken.post { op }];
+  taken.pre
+}
+
+fn holds_install(n: ir::Node) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdBlock { block } => if len(block) > 0 && block[0]!.name == "param_install" { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if holds_install(c) {
+      return true;
+    }
+  }
+  false
+}
+
+// The snapshot of the record `v` names, of type `d`, and its release after the statement.
+fn snapshot_release(s: scope_scan::Scopes, b: ir::Bundle, v: integer, d: integer, tp: ir::TypeT, f: ir::Function) -> PrePost {
+  kt = b.data.definitions[d]!.known_type;
   s.lift_counter += 1;
   disp = scope_fn::add_temp_var(f, "__disp_{s.lift_counter}", tp);
   if !scope_fn::has(f.inline_refs, disp) {
@@ -440,6 +563,21 @@ pub fn in_place_rebuild(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f:
 // The cascade of the `vector<T>`
 // definition of element type `elem` — matched by the element type the definition was minted for
 // (`vector_def` keys it by that type's name) among the vector definitions with a cascade.
+// The element row of a vector of `elem` that has a cascade, -1 for none.
+fn collection_row(s: scope_scan::Scopes, b: ir::Bundle, elem: ir::TypeT) -> integer {
+  want = scope_fn::without_deps(elem);
+  for d in s.ops.vec_cascades {
+    row = match b.data.definitions[d]!.returned[0] ?? ir::TyVoid {
+      TyVector { inner } => if scope_fn::without_deps(inner) == want { types::content_of(b.types, b.data.definitions[d]!.known_type) ?? -1 } else { -1 },
+      _ => -1
+    };
+    if row >= 0 {
+      return row;
+    }
+  }
+  -1
+}
+
 pub fn collection_cascade_nr(s: scope_scan::Scopes, b: ir::Bundle, elem: ir::TypeT) -> integer {
   vector_cascade_of(b, s.ops.vec_cascades, elem)
 }
@@ -851,26 +989,40 @@ pub fn promoted_vector_refill(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::No
     },
     _ => {}
   }
-  if v < 0 || !(scope_fn::base(scope_fn::tp(f, v)) is TyVector) {
+  // A `&vector` written whole is refilled in the store it names the same way
+  // (`@FR-B-Ref-Write`, loft#3004); what it names is live at every write.
+  link = link_write(s, b, stmt, f);
+  if link >= 0 && !(linked_type(f, link) is TyVector) {
+    link = -1;
+  }
+  if link >= 0 {
+    v = link;
+    waits = true;
+  }
+  if v < 0 {
     return no_pre_post();
   }
-  if !scope_fn::is_argument(f, v) || !is_promoted_ret_buffer(s, b, f, v) {
+  held = if link >= 0 { linked_type(f, v) } else { scope_fn::base(scope_fn::tp(f, v)) };
+  if !(held is TyVector) {
     return no_pre_post();
   }
-  nr = vector_cascade_nr(s, b, f, v);
+  if link < 0 && (!scope_fn::is_argument(f, v) || !is_promoted_ret_buffer(s, b, f, v)) {
+    return no_pre_post();
+  }
+  nr = match held { TyVector { inner } => collection_cascade_nr(s, b, inner), _ => opt_names::NONE };
   if nr == opt_names::NONE {
     return no_pre_post();
   }
-  if !scope_fn::has(s.promoted_filled, v) {
+  if link < 0 && !scope_fn::has(s.promoted_filled, v) {
     s.promoted_filled += [v];
     return no_pre_post();
   }
-  elem = match scope_fn::base(scope_fn::tp(f, v)) { TyVector { inner } => own::heap_def_nr(inner), _ => null };
-  if elem == null {
+  // The row of the vector's own element, a nested vector's handle included.
+  elem_kt = match held { TyVector { inner } => collection_row(s, b, inner), _ => -1 };
+  if elem_kt < 0 {
     return no_pre_post();
   }
-  elem_kt = b.data.definitions[elem!]!.known_type;
-  tp = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, v)));
+  tp = scope_fn::without_deps(held);
   s.lift_counter += 1;
   tmp = scope_fn::add_temp_var(f, "__vsnap_{s.lift_counter}", tp);
   scope_scan::set_scope_of(s, tmp, s.scope);
