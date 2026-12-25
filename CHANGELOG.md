@@ -551,6 +551,13 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A variant without fields that has a method of its own is no longer lost.**  With
+`enum Mix { Dot, Sq { side: integer }, Gap }` and a method on `Dot` and on `Gap`, `m: Mix = Mix.Gap`
+printed `null`, matched no arm, and `m.area()` answered `Dot`'s number (loft#3042).  It is now the
+value you wrote.  **If you saved such values:** a store written by an earlier release holds `null`
+for each of them, and which variant it was is not in the file, so it cannot be recovered.  The
+rest of that store loads as it was, and what you save from now on is right.
+
 **A vector built by a loop and used on the spot runs each drop hook once.**  In
 `len([for i in 0..2 { Res { id: i } }])`, where `Res` has a drop hook, each hook ran in the loop
 already and a second time when the vector ended.  The same held for a `for` over such a vector, an
