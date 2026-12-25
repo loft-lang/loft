@@ -64,6 +64,7 @@ check tools: cgen ready here; lil_elab, lil_middle fetched from GitHub's tools p
 | see what GitHub has for this checkout | `scripts/lil_tools_fetch.py --list` |
 | fetch ahead of the first check | `scripts/lil_tools_fetch.py` |
 | offer this checkout's builds to every machine | `scripts/lil_tools_publish.py` |
+| ask whether all that a checkout of this commit fetches is offered: loft, the tools, their states | `scripts/lil_tools_publish.py --ready` (exit 0 only then) |
 
 A tool whose sources were edited is built here, and only the edited files are: the per-file build
 ([SPLIT_BUILD.md](SPLIT_BUILD.md)) keeps a header and the C of each file under

@@ -803,6 +803,96 @@ class Packed(Case):
         self.assertEqual(self.pack(exe), "it does not start from an empty directory")
 
 
+class Ready(Case):
+    """`lil_tools_publish.py --ready`."""
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, HERE)
+        import scratch
+        self.stamp = scratch.source_stamp(self.a)
+        self.loft = os.path.join(self.a, "target", "release", "loft")
+        with open(self.loft, "rb") as fh:
+            self.offers.files[f"loft-{self.stamp}-linux-x86_64.gz"] = gzip.compress(fh.read())
+        self.entry = {t: self.offer(t, ship=t == "cgen") for t in TOOLS}
+        self.offers.listed = None
+        for t in TOOLS[:3]:
+            self.offers.files[f"state-{t}-{self.stamp}-linux-x86_64.tar.gz"] = b"state"
+        self.assertEqual(len(self.offers.files), 8)
+
+    def ask(self, **env):
+        code = ("import os, sys; sys.path.insert(0, sys.argv[1] + '/scripts')\nimport lil_tools_fetch as f\n"
+                "f.OFFERS = os.environ['OFFERS'] + '/tools'; f.OFFER_LIST = os.environ['OFFERS'] + '/list'\n"
+                "f._loads = lambda exe: True\nimport lil_tools_publish as p\nsys.argv[1:] = ['--ready']\n"
+                "try:\n    sys.exit(p.main())\nexcept (p.Refused, OSError) as e:\n    sys.exit(f'not known: {e}')")
+        p = subprocess.run([sys.executable, "-c", code, self.a], env={**self.env, **env}, capture_output=True, text=True)
+        self.assertEqual(self.logged("build") + self.logged("gh"), [])
+        return p.returncode, p.stdout.splitlines(), p.stderr
+
+    def test_all_offered(self):
+        code, said, err = self.ask()
+        self.assertEqual((code, sorted(said)), (0, sorted(
+            ["loft: offered", *(f"{t}: offered" for t in TOOLS), *(f"state of {t}: offered" for t in TOOLS[:3])])), err)
+
+    def missing(self, asset, line):
+        body = self.offers.files.pop(asset)
+        code, said, err = self.ask()
+        self.assertEqual((code, [s for s in said if not s.endswith(": offered")]), (3, [line]), err)
+        self.offers.files[asset] = body
+
+    def test_each_one_missing(self):
+        for t in TOOLS:
+            self.missing(f"{self.entry[t]}-linux-x86_64.tar.gz", f"{t}: missing")
+        for t in TOOLS[:3]:
+            self.missing(f"state-{t}-{self.stamp}-linux-x86_64.tar.gz", f"state of {t}: missing")
+        self.missing(f"loft-{self.stamp}-linux-x86_64.gz", "loft: missing")
+
+    def test_the_state_of_another_loft_is_missing(self):
+        self.offers.files[f"state-lil_vm-{'0' * 16}-linux-x86_64.tar.gz"] = b"state"
+        self.missing(f"state-lil_vm-{self.stamp}-linux-x86_64.tar.gz", "state of lil_vm: missing")
+
+    def test_a_tool_of_the_other_tier_is_missing(self):
+        self.offer("cgen")
+        self.missing(f"{self.entry['cgen']}-linux-x86_64.tar.gz", "cgen: missing")
+
+    def test_a_tool_offered_without_its_libraries_is_missing(self):
+        self.offers.files[f"{self.entry['cgen']}-linux-x86_64.gz"] = b"the program alone"
+        self.missing(f"{self.entry['cgen']}-linux-x86_64.tar.gz", "cgen: missing")
+
+    def test_a_checkout_without_its_loft_asks_with_the_offered_one(self):
+        for body in (None, LOFT.replace("@STAMP@", "0" * 16)):
+            os.unlink(self.loft)
+            if body:
+                write(self.loft, body, 0o755)
+            code, _, err = self.ask()
+            self.assertEqual(code, 0, err)
+            self.assertEqual(os.listdir(os.path.dirname(self.loft)), ["loft"] if body else [])
+            write(self.loft, "", 0o755)
+        os.unlink(self.loft)
+        self.offers.files.pop(f"loft-{self.stamp}-linux-x86_64.gz")
+        code, said, _ = self.ask()
+        self.assertEqual((code, [s for s in said if "missing" in s]),
+                         (3, ["loft: missing", *(f"{t}: missing" for t in sorted(TOOLS))]))
+
+    def test_no_answer_is_never_ready(self):
+        code, said, err = self.ask(OFFERS="http://127.0.0.1:9")
+        self.assertEqual((code, said), (1, []))
+        self.assertIn("not known", err)
+        for status in (403, 500, 503):
+            self.offers.status = status
+            self.assertEqual(self.ask()[:2], (1, []))
+
+    def test_no_answer_half_way_lists_nothing(self):
+        self.offers.fails = f"state-lil_vm-{self.stamp}-linux-x86_64.tar.gz"
+        self.assertEqual(self.ask()[:2], (1, []))
+
+    def test_uncommitted_changes_are_not_ready(self):
+        write(os.path.join(self.a, "selfhost", "src", "shared.loft"), "// mine\n")
+        code, said, err = self.ask()
+        self.assertEqual((code, said), (1, []))
+        self.assertIn("uncommitted", err)
+
+
 class Publish(unittest.TestCase):
     """The upload, with a stand-in for `gh` and `git`."""
 

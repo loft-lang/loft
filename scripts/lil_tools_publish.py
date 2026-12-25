@@ -5,6 +5,10 @@
     scripts/lil_tools_publish.py --dry-run    say what would be uploaded
     scripts/lil_tools_publish.py --prune 14   also remove files uploaded more than 14 days ago
 
+    scripts/lil_tools_publish.py --ready      say of loft, each tool and each state whether the build
+                                              this commit needs is offered: exit 0 when all are, 3
+                                              when one is missing, 1 when that is not known
+
 What `.github/workflows/tools-build.yml` runs, one machine per tool (NAME: loft, or a tool with a
 `tools/<name>/loft.toml`):
 
@@ -84,6 +88,39 @@ def check_loft(loft):
 
 def key_of(name, loft, ship):
     return scratch.local_builds(ROOT, loft, name)[1 if ship else 0][0]
+
+
+@contextlib.contextmanager
+def loft_of_tree(loft):
+    """`loft` where it is this tree's own, else the one offered for it, for as long as it is asked;
+    `None` where there is neither.  It lies beside `loft`, where it finds its standard library."""
+    if not scratch.loft_not_of_tree(ROOT, loft):
+        yield loft
+        return
+    offered = f"{loft}.offered-{os.getpid()}"
+    try:
+        yield offered if get_loft(offered) else None
+    finally:
+        if os.path.exists(offered):
+            os.unlink(offered)
+
+
+def ready(loft):
+    """Whether everything a checkout of this commit fetches is offered: the exit code.  All is
+    asked before a line is written, so an answer that fails leaves no list that looks whole."""
+    if out_of(["git", "status", "--porcelain", "--untracked-files=no"]).strip():
+        raise Refused("uncommitted changes: what is offered is offered for a commit")
+    rows = [("loft", is_offered(f"loft-{scratch.source_stamp(ROOT)}"))]
+    with loft_of_tree(loft) as own:
+        for name, row in scratch.tools().items():
+            ship = row["tier"] == "ship"  # built as one program: it leaves no state per file
+            # A tool's name holds its loft's identity, so without a loft none can fit.
+            rows.append((name, own is not None and is_offered(key_of(name, own, ship))))
+            if not ship:
+                rows.append((f"state of {name}", is_there(os.path.basename(state_file(name)))))
+    for what, there in rows:
+        print(f"{what}: {'offered' if there else 'missing'}")
+    return 0 if all(there for _, there in rows) else 3
 
 
 def build(name, loft):
@@ -251,11 +288,14 @@ def main():
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--prune", type=int, metavar="DAYS")
+    ap.add_argument("--ready", action="store_true")
     ap.add_argument("--offered", choices=("loft",))
     ap.add_argument("--get-loft", metavar="FILE")
     ap.add_argument("--build", choices=tuple(scratch.tools()))
     ap.add_argument("--only", choices=("loft", *scratch.tools()))
     o = ap.parse_args()
+    if o.ready:
+        return ready(os.path.abspath(o.loft))
     if o.offered:
         return 0 if is_offered(f"loft-{scratch.source_stamp(ROOT)}") else 1
     if o.get_loft:
