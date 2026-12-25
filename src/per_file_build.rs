@@ -186,6 +186,7 @@ fn remove_header(hdr: &Path, label: &str) {
         format!("{base}.seen"),
         format!("{base}.keys"),
         format!("{base}.dschema"),
+        format!("{base}.{}", loft::program_layouts::LAYOUTS),
         base,
     ] {
         let _ = fa::remove_file(&p);
@@ -708,6 +709,7 @@ fn forget_unknown_headers(hdr: &Path, libs: &[Lib]) {
                 with_ext(&path, "seen"),
                 with_ext(&path, "keys"),
                 with_ext(&path, "dschema"),
+                with_ext(&path, loft::program_layouts::LAYOUTS),
                 path,
             ] {
                 let _ = fa::remove_file(&p);
@@ -1126,6 +1128,23 @@ fn units_of(c: &str) -> Vec<(&str, &str)> {
         .filter(|u| !u.is_empty())
         .filter_map(|u| u.split_once("*/\n"))
         .collect()
+}
+
+/// Was every placed file's unit generated with the layouts this program gives its types
+/// (`@FR-L-Total`, loft#3041)?  When not, the state is removed, since any unit of it may hold the
+/// other layout, and the reason is answered: the caller builds the program again, which then
+/// parses every file.
+pub(crate) fn state_disagrees(
+    prepared: &Prepared,
+    data: &Data,
+    stores: &loft::database::Stores,
+) -> Option<String> {
+    let why = loft::program_layouts::disagreement(&prepared.hdr.to_string_lossy(), data, stores)?;
+    if trace() {
+        eprintln!("per-file: every file is built again: {why}");
+    }
+    let _ = fa::remove_dir_all(&prepared.state);
+    Some(why)
 }
 
 /// The extern lines of every stored unit: what the link unit defines (`c::link`).

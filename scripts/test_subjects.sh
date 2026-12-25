@@ -103,10 +103,10 @@ subject_patterns() {
     (winrules)  echo '=windows_rules =fs_symlink =binary_io_matrix =scalar_file_read =lib_process =process_tree =windows_probe =sweep_ignored =sweep_scratch =path_inside' ;;
     # @PLN203 C8 — the C backend's own guards.  Its corpus reading is `scripts/c_sweep.py`
     # (`make c-sweep`), which no test binary runs.
-    (c)         echo '=c_emit =c_alloc_order =store_diff =hosted_unit =hosted_coverage =c_split =per_file_build =bind_census =c_tail =c_https =c_runtime_edges =web_natives =server_natives =ssh_natives =crt_bodies' ;;
+    (c)         echo '=c_emit =c_alloc_order =store_diff =hosted_unit =hosted_coverage =c_split =per_file_build =per_file_layouts =bind_census =c_tail =c_https =c_runtime_edges =web_natives =server_natives =ssh_natives =crt_bodies' ;;
     # A used file placed from its header: the per-file build, and the image form a header is
     # written in with the list of fields it renumbers.
-    (headers)   echo '=per_file_build =ir_schema_roundtrip' ;;
+    (headers)   echo '=per_file_build =per_file_layouts =ir_schema_roundtrip' ;;
     # The binaries that run a program's tests (`loft test`, `--tests`): discovery, the
     # annotations, verdicts and exit codes, on both backends.
     (testrun)   echo '=wrap =native =testing =c_emit =test_base_equivalence =test_command_targets =test_discovery_rule =expectation_credit =exit_codes =dep_test_walk =diagnostic_reach =function_coverage =post_scope_lints_under_tests =native_ext =native_loader =ffi_c_library =own_package_resolution =path_dependency_resolution =registry_e2e =leak =ledger =log_config =store_memory_limit =timeout_breadcrumb =suggestions =profiling =windows_rules =no_main_test_runner' ;;

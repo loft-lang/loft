@@ -4118,6 +4118,9 @@ fn native_source_key_fingerprint(
         c_driver::cc_program().hash(&mut h);
         c_driver::cc_identity(&c_driver::cc_program()).hash(&mut h);
     }
+    // A program built file by file and one built whole are two builds: `LOFT_PER_FILE=0` never
+    // answers with the per-file binary (loft#3041).
+    loft::per_file::asked().hash(&mut h);
     ship_build.hash(&mut h);
     // @C167 — a shipped binary was held against one advisory feed; another feed is another
     // build, so the parse (where the advisories are read) runs again.
@@ -6867,18 +6870,22 @@ fn run_whole(why: &str) -> i32 {
     if per_file_build::trace() {
         eprintln!("per-file: refused ({why}); the whole build answers");
     }
+    run_again(true)
+}
+
+/// The same command in a process of its own: as a whole build, or per file once more.
+fn run_again(whole: bool) -> i32 {
     let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
     let mut cmd = Spawn::new(Program::os(&exe))
         .tree(Tree::Foreground)
-        .env("LOFT_PER_FILE", "0")
         .args(std::env::args_os().skip(1));
+    if whole {
+        cmd = cmd.env("LOFT_PER_FILE", "0");
+    }
     match cmd.status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(e) => {
-            eprintln!(
-                "loft: cannot run {} again as a whole build: {e}",
-                exe.display()
-            );
+            eprintln!("loft: cannot run {} again: {e}", exe.display());
             1
         }
     }
@@ -9895,6 +9902,20 @@ fn main() {
                 begin.elapsed().as_secs_f64() * 1000.0
             );
         }
+    }
+    // A unit generated with another layout of a type than this program gives it is not linked:
+    // the program is built again from its sources (loft#3041).  A state that cannot be removed
+    // would answer the same again, so the whole build answers then.
+    if let Some(prepared) = &per_file
+        && let Some(why) = per_file_build::state_disagrees(prepared, &p.data, &p.database)
+    {
+        let left = fa::exists(&prepared.hdr);
+        drop(per_file);
+        std::process::exit(if left {
+            run_whole(&why)
+        } else {
+            run_again(false)
+        });
     }
     report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());
     // `--check` with warnings denied fails on a warning, as `--tests` does: a library's CI

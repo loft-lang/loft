@@ -3216,6 +3216,7 @@ impl Stores {
         }
         WorkerStores::new(Stores {
             types: self.types.clone(),
+            links: self.links.clone(),
             names: self.names.clone(),
             shown: self.shown.clone(),
             allocations: allocations.into(),

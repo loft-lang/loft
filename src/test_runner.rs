@@ -1258,7 +1258,7 @@ pub(crate) fn run_tests(
         // built whole, which answers for it as a run's refused per-file build is answered
         // (`run_whole`, NATIVE.md § Native→interpreter fallback).
         let mut queue: std::collections::VecDeque<_> = files.iter().map(|f| (f, false)).collect();
-        while let Some((file_path, whole)) = queue.pop_front() {
+        'files: while let Some((file_path, whole)) = queue.pop_front() {
             // The hang guard bounds ONE file's compile and run (RUN_BOUNDS.md § Execution
             // timeout), so each file starts with the whole budget.
             loft::timeout::restart();
@@ -1556,6 +1556,15 @@ pub(crate) fn run_tests(
                         {
                             eprintln!("{line}");
                         }
+                    }
+                    // A state built for another layout of a type is removed, and this file
+                    // is built whole; its next run builds the state again (loft#3041).
+                    if let Some(prepared) = &per_file
+                        && crate::per_file_build::state_disagrees(prepared, &p.data, &p.database)
+                            .is_some()
+                    {
+                        queue.push_front((file_path, true));
+                        continue 'files;
                     }
                     final_round = Some((p, start_def, true));
                     break;

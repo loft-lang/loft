@@ -115,6 +115,9 @@ places keep a path of this machine: the directory of a job that failed (`jobs/<n
 `rerun.sh`), which no build reads, and a unit whose C calls a component where this loft keeps
 it, which is built again where the component lies elsewhere.
 
+The finished program is served without a parse to the loft and the kind of build that made it
+alone: `LOFT_PER_FILE=0` never answers with a per-file binary (`native_source_key_fingerprint`).
+
 A fresh state, or one written by another loft, is a whole build that writes every header and
 unit.  Another loft is one built from other sources, whatever commit it was built at
 (`cache::header_signature`).  So is a state built with other library directories (`--lib`,
@@ -144,6 +147,26 @@ edit of the program's file costs its unit's compile.  A library process names ev
 the program does: by the program's label for it and from the program's roots, so its unit's C
 names agree with every other unit's.
 
+- **A type has one layout in every unit** (`@FR-L-Total`, `src/program_layouts.rs`).  Some of a
+  type's layout is decided by files its readers never see, so the program's process stores what
+  it found (`hdr/program.links`), each library process lays its types out from that, and each
+  header keeps beside it the layouts its unit was generated with (`<header>.layouts`).  The
+  program's process compares every placed file's layouts with its own before it writes C: where
+  one differs, the state is removed and the same command builds every file again
+  (`per_file_build::state_disagrees`; a test file is built whole).  `LOFT_TRACE_PER_FILE` names
+  the file, the type and both layouts.
+
+  | Fact of the whole program | Decided by | How a unit holds it |
+  |---|---|---|
+  | a type's records are named by id, so its vectors hold ids | a keyed collection, a linked group or a stored reference over it, or over a type inside it, in any file | handed to the job, compared |
+  | a `T?` slot keeps its payload in a record of its own | a stored `reference<T>` in any file | handed to the job, compared |
+  | the drop and copy hooks of a type | its own file, or the program's (`@FR-Op-Hook`) | compared; after an edit of the type's own file every file is built again |
+  | size, alignment, field offsets, variants, value struct | the declaring file, through what its fields hold | `@api` rebuilds the users, compared |
+  | a closure record beside a fn field | the file that assigns the lambda | refused: the program is built whole (`c::layout_from_another_file`) |
+  | type numbers, function values, dispatchers | the program | constants the link unit defines (`src/c/link.rs`) |
+  | a function no one file owns | the files that reach it | copies compared (`check_copies`) |
+
+  Guards: `tests/per_file_layouts.rs`.
 - **Why a file built apart equals its cut:** a placed function answers every question a
   caller asks of its body from its header (`@fact` lines, `src/scopes/placed_facts.rs`), with
   the answer its body gave where it was compiled.  The whole build asks the same answer of a
