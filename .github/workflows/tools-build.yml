@@ -1,0 +1,68 @@
+name: Tools (loft for Linux)
+
+# Builds `loft` for Linux x86_64 on each push to the integration branch that changes the compiler,
+# and offers it in the `tools` pre-release under the stamp of its sources
+# (`scripts/lil_tools_publish.py`), so another machine downloads it instead of building it.
+# It is no gate: a branch is pushed after its own checks passed, and this only builds what was
+# pushed.  Built here rather than uploaded from a developer's machine because a Rust build names
+# the home directory it was made in.
+
+on:
+  push:
+    branches: ['tuxedo-pr*-next']
+    paths:
+      - 'src/**'
+      - 'default/**'
+      - 'loft-ffi/src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'scripts/lil_tools_publish.py'
+      - '.github/workflows/tools-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  loft:
+    # @windows-exempt: the pre-release holds Linux builds only; `daily-build.yml` covers the platforms
+    name: loft (linux x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Restore cargo registry (read-only)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build loft
+        run: |
+          rustup update --no-self-update stable && rustup default stable
+          cargo build --release --locked --bin loft
+      - name: Run a program with it
+        run: |
+          printf 'fn main() { println("built {6 * 7}"); }\n' > /tmp/built.loft
+          cp target/release/loft /tmp/loft
+          for mode in --interpret --native; do
+            test "$(cd /tmp && ./loft $mode built.loft)" = "built 42"
+          done
+      - name: Offer it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/lil_tools_publish.py

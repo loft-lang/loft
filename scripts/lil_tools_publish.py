@@ -32,6 +32,8 @@ TAG = "tools"
 
 def private(path):
     """What in the file names this machine's user, or None: the file is public once uploaded."""
+    if os.environ.get("CI"):  # a runner's home is nobody's
+        return None
     home = os.path.expanduser("~").encode()
     with open(path, "rb") as fh:
         body = fh.read()
