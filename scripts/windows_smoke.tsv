@@ -261,6 +261,7 @@ scripts/store_diff.py	--help
 scripts/store_why.py	--help
 scripts/suite_cells.py	--help
 scripts/suite_curate.py	--help
+scripts/suite_curate_test.py	--help
 scripts/suite_pin.py	--help
 scripts/sweep_ignored.sh	--help
 scripts/sweep_scratch.sh	--help

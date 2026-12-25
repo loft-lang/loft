@@ -217,9 +217,9 @@ def parts_of(tag):
     common = collections.Counter(r for c in cells for r in cites[c])
     out = collections.defaultdict(list)
     for c in cells:
-        home = rel(c).split("/")
-        if home[0] == "suite:rules" and len(home) > 3 and home[2] != tag:
-            out[home[2]].append(c)
+        home = re.match(r"suite:rules/[^/]+/([^/]+)/", rel(c))
+        if home and home[1] != tag:
+            out[home[1]].append(c)
         else:
             out[min(cites[c], key=lambda r: (-common[r], r), default="alone")].append(c)
     return dict(out)
