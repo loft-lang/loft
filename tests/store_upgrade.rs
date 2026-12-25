@@ -2589,18 +2589,19 @@ fn main() {
     let _ = loft::file_access::remove_dir_all(&dir);
 }
 
-/// `@FR-S-Sound` — a variant without fields takes no room of its own, and a store that holds
-/// one is converted.
+/// `@FR-S-Sound`, `@FR-M-Unit` — a variant without fields and with a method is stored as
+/// itself, and a store whose layout gives it no size is converted.
 ///
-/// A variant with a method is a type in the layout, and one without fields has size 0: its
-/// room and its tag are its enum's.  A check that asked every type of a layout for a size
-/// refused such a store.
+/// Such a variant had no tag in the layout and size 0 (loft#3042).  A check that asked every
+/// type of a layout for a size refused such a store.
 ///
-/// Expected, fixed in advance: the values with fields come back as a field (16), in a vector
-/// of three (9) and in a keyed record (36), beside the variants without.
+/// Expected, fixed in advance: each variant answers its own number (1, 7, or its side squared)
+/// as a field, in a vector and in a keyed record.  The image release 2026.12.0 wrote of the
+/// same values (`tests/golden/images/unit-variant.loft`) holds tag 0 for each one without
+/// fields: those read as null, and all else as it was written.
 ///
-/// @falsified-at: 7ed71edc8c — `store_load` refused on both backends: "the type `Dot` has no
-/// size".
+/// @falsified-at: 7ed71edc8c — under the earlier layout `store_load` refused on both backends:
+/// "the type `Dot` has no size"; the store as written answered null for `Dot` and `Gap`.
 #[test]
 fn a_variant_without_fields_and_with_a_method_is_carried() {
     let types = |extra: &str| {
@@ -2616,7 +2617,7 @@ struct W {{ a: integer, {extra}one: Mix, two: Mix, v: vector<Mix>, h: hash<R[k]>
     };
     let writer = types("")
         + r#"fn main() {
-  w = W { a: 5, one: Mix.Dot, two: Sq { side: 4 } };
+  w = W { a: 5, one: Mix.Gap, two: Sq { side: 4 } };
   w.v = [Mix.Gap, Sq { side: 3 }, Mix.Dot];
   w.h += [R { k: 1, m: Mix.Gap }, R { k: 2, m: Sq { side: 6 } }];
   println("saved {store_persist_copy(w, "a.store")}");
@@ -2624,17 +2625,45 @@ struct W {{ a: integer, {extra}one: Mix, two: Mix, v: vector<Mix>, h: hash<R[k]>
 "#;
     let reader = types("z: integer, ")
         + r#"fn main() {
-  w = W { one: Mix.Gap, two: Mix.Gap };
-  println("{store_load(w, "a.store")} {w.a} {w.z} {w.two.area()}");
-  println("{len(w.v)} {w.v[1]!.area()} {len(w.h)} {w.h[2]!.m.area()}");
+  w = W { one: Mix.Dot, two: Mix.Dot };
+  println("{store_load(w, "a.store")} {w.a} {w.z} {w.one.area()} {w.two.area()}");
+  for m in w.v { print("{m.area()} "); }
+  println("{w.h[1]!.m.area()} {w.h[2]!.m.area()}");
 }
 "#;
-    upgrades(
-        "variant_without_fields",
-        &writer,
-        &reader,
-        "true 5 0 16\n3 9 2 36\n",
+    let name = "variant_without_fields";
+    upgrades(name, &writer, &reader, "true 5 0 7 16\n7 9 1 7 36\n");
+
+    let images = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden/images/unit-variant-2026.12.0");
+    let dir = cell_dir("variant_without_fields_golden");
+    for file in ["root.store", "root.store.dschema"] {
+        loft::file_access::write(
+            dir.join(file.replacen("root", "a", 1)),
+            loft::file_access::read(images.join(file)).unwrap(),
+        )
+        .unwrap();
+    }
+    let layout = loft::file_access::read_to_string(dir.join("a.store.dschema")).unwrap();
+    assert!(
+        layout.contains("Dot\tsize=0\tenumvalue[1]{}"),
+        "the earlier layout:\n{layout}"
     );
+    let whole = types("z: integer, ")
+        + r#"fn main() {
+  w = W { one: Mix.Dot, two: Mix.Dot };
+  println("{store_load(w, "a.store")} {store_verify(w)} {w}");
+}
+"#;
+    loft::file_access::write(dir.join("b.loft"), whole).unwrap();
+    reads(
+        "variant_without_fields_golden",
+        &dir,
+        "true true {a:5,z:0,one:null,two:Sq {side:4},v:[null,Sq {side:3},null],\
+         h:[{k:1,m:null},{k:2,m:Sq {side:6}}]}\n",
+        "the image of release 2026.12.0",
+    );
+    let _ = loft::file_access::remove_dir_all(&dir);
 }
 
 /// `@FR-S-Sound` — the layout baseline of a program with a generic reads back.
