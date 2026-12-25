@@ -35,6 +35,11 @@ unit, whatever the switch says.
   unit that names what it changed.  A unit's source is written as `u-<key>.c`, so the same
   program links the same bytes whatever the cache held.  The directory keeps the 4096 most
   recently used objects.  `LOFT_NO_CACHE` and a lint (`LOFT_C_LINT`) compile every unit.
+- **Builds at the same time:** those that share an object cache compile each distinct unit
+  once.  A build claims an object before it compiles it (`unit-<key>.o.claim`, locked) and keeps
+  the object as soon as it is made; one that finds a claim compiles its other units first, then
+  waits and takes the object.  The system lets go of a killed build's claim, and a unit that
+  failed is compiled, and refused, by each build that needs it (`c_driver::compile_units`).
 - **What each file cost:** every unit compiled writes its file's row in `times.tsv`: the C
   compile's wall time, its peak resident size (the compiler's own and its `cc1`'s, reported
   by the kernel at the reap, `platform::process::Ran::peak_kib`), the unit's size and the
@@ -56,7 +61,8 @@ unit, whatever the switch says.
 - **Switches:** `LOFT_C_UNITS=1` turns it on.  `LOFT_C_UNITS_JOBS=<n>` sets how many units
   compile at once (default 4, largest first); a single large build sets it to its cores.
 - **Guards:** `units::tests` (the cut, the linkage, the state check),
-  `a_split_build_compiles_only_the_units_a_change_reaches` in `tests/c_emit.rs`, and the
+  `a_split_build_compiles_only_the_units_a_change_reaches` and
+  `builds_at_the_same_time_compile_a_shared_unit_once` in `tests/c_emit.rs`, and the
   language suite run with `LOFT_C_UNITS=1`.
 
 ## The per-file build: each file built apart
