@@ -490,6 +490,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A closure that captures a value and a part of it frees the value once.**  `q = o.i;
+fn() { q.a + o.k }`, with `o` a local of the function that answers the closure, freed `o` twice,
+and ran a drop hook in it twice.  The same held for an element, a loop variable or a link into a
+captured value, and for one closure captured under two names.
+
 **A closure called straight from a call that may hand back its argument is released.**  In
 `f = made(4); either(c, f)()`, where `either` answers `f` or a closure of its own, the one it made
 was never freed, and handed on (`run(either(c, f))`) a closure could be freed twice.  Answers do

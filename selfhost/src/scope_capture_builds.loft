@@ -1378,6 +1378,23 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
       _ => {}
     }
   }
+  // A loop's step names a place in the walked store too (`__cur_e = {… _vector_1[i] }; e =
+  // __cur_e`): with the statement run, its last operator says which.  Only a root assigned before
+  // this statement counts, and only for a destination typed as a view.
+  if root_now < 0 && env_variable("LOFT_NO_ONE_CAPTURE_SLOT") == null && len(scope_fn::depend(scope_fn::tp(f, v))) > 0 && scope_scan::get(w.materialised, v) < 0 {
+    steps: vector<integer> = [];
+    if own::arg_root_slots(b, rhs, steps) && len(steps) == 1 && steps[0]! != v && !scope_fn::is_argument(f, steps[0]!) && scope_scan::get(w.generation, steps[0]!) >= 0 {
+      sh = store_holder(w.latest, steps[0]!);
+      root_now = scope_scan::get(w.root_of, steps[0]!);
+      if root_now < 0 {
+        root_now = scope_scan::get(w.root_of, sh);
+      }
+      if root_now < 0 && !rhs_is_a_bare_local_read(rhs) {
+        sg = scope_scan::get(w.generation, sh);
+        root_now = sh * 4294967296 + (if sg < 0 { 0 } else { sg });
+      }
+    }
+  }
   slot_step = scope_fn::has(w.null_sets, idx);
   // A null local's slot step points it into the store it already names: no new root.
   if !slot_step {
