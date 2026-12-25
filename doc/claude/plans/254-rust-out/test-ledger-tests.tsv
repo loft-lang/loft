@@ -82,7 +82,7 @@ arc_e_program_cache.rs	lib_dependency_edit_invalidates_program_cache	candidate	�
 arc_e_program_cache.rs	a_warm_run_renders_the_same_diagnostics_including_their_fixes	owed	—	—	0	—	open
 arc_e_program_cache.rs	a_warm_run_says_which_views_were_copied_out	owed	—	—	0	—	open
 arc_e_program_cache.rs	introspect_parses_fresh_under_a_warm_program_cache	candidate	@FR-O-Witness	—	43	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	open
-arc_e_program_cache.rs	a_warm_run_keeps_the_owner_witness	candidate	@FR-H-FreeTwice @FR-L-CapOwn @FR-O-Witness	—	161	loft-suite/rules/ownership/O-Witness/a-captured-local-rebuilt-in-a-loop-keeps-the-store-it-still-names.loft	open
+arc_e_program_cache.rs	a_warm_run_keeps_the_owner_witness	candidate	@FR-H-FreeTwice @FR-L-CapOwn @FR-O-Witness	—	161	loft-suite/rules/closures/L-CapOwn/2885-a-closure-in-a-struct-handed-to-a-call-borrows-the-frames-locals.loft	open
 arc_e_program_cache.rs	a_warm_run_places_a_displaced_closure_records_cascade_once	candidate	@FR-H-FreeTwice @FR-L-CapOwn	—	120	loft-suite/rules/closures/L-CapOwn/2885-a-closure-in-a-struct-handed-to-a-call-borrows-the-frames-locals.loft	open
 arc_e_program_cache.rs	a_linked_narrow_local_reads_the_same_warm	owed	—	—	0	—	open
 arc_e_program_cache.rs	a_store_text_instance_reads_the_same_warm	owed	—	—	0	—	open
@@ -109,7 +109,7 @@ binary_io_matrix.rs	leak_free_vector_roundtrip	owed	—	—	0	—	open
 bind_census.rs	both_writers_name_one_store_effect_for_a_discharge_block	output	—	—	0	—	open
 bind_census.rs	the_census_check_fails_when_the_interpreter_joins_the_block_again	output	@FR-O-Buffer @FR-O-NoDiverge	#2695	85	loft-suite/rules/ownership/O-Buffer/1618-a-returned-nullable-vector-local-is-delivered.loft	open
 bind_census.rs	promoted_return_buffer_choice_rebind_agrees_across_backends	output	@FR-O-Buffer @FR-O-NoDiverge	#2695	85	loft-suite/rules/ownership/O-Buffer/1618-a-returned-nullable-vector-local-is-delivered.loft	open
-boolean_match_exhaustive.rs	a_boolean_match_with_both_arms_warns_nothing	wrapper	—	—	0	—	open
+boolean_match_exhaustive.rs	a_boolean_match_with_both_arms_warns_nothing	wrapper	—	—	0	—	needs: the runner must deny warnings for this file (a header annotation equal to --deny-warnings / LOFT_DENY_WARNINGS=1); the default runner lets an unclaimed warning pass — tests/scripts/1343-a-boolean-match-with-both-arms-is-exhaustive.loft
 bound_append.rs	only_the_admitted_body_moves_its_append	output	—	—	0	—	open
 bound_append.rs	the_cells_answer_the_same_on_both_backends_either_way	output	—	—	0	—	open
 bounded_sum.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output	—	—	0	—	open
@@ -123,7 +123,7 @@ branch_join.rs	branch_join_cells_leak_clean_native	owed	—	—	0	—	open
 branch_join.rs	branch_join_cells_leak_clean_interpret	owed	—	—	0	—	open
 branch_join.rs	harness_can_fail	candidate	@FR-H-ClearRelease	—	19	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
 branch_join.rs	a_vector_local_is_backed_by_its_own_element_type	candidate	@FR-H-ClearRelease @FR-O-Witness	—	62	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
-branch_join.rs	a_witnessed_local_keeps_every_base_it_views	candidate	@FR-B-Scope @FR-O-Witness	—	86	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	open
+branch_join.rs	a_witnessed_local_keeps_every_base_it_views	candidate	@FR-B-Scope @FR-O-Witness	—	86	tests/scripts/915-loop-variable-per-loop.loft	open
 branch_join.rs	a_name_bound_in_two_sibling_blocks_to_two_bases_is_two_bindings	candidate	@FR-B-Scope	—	43	tests/scripts/915-loop-variable-per-loop.loft	open
 btree.rs	small_domains_validated_after_every_operation	leaves	—	—	0	—	open
 btree.rs	growing_to_thousands_with_splits_and_merges	leaves	—	—	0	—	open
@@ -177,20 +177,20 @@ c_emit.rs	a_program_reads_its_hash_seed_entropy_once	owed	—	—	0	—	open
 c_emit.rs	a_main_taking_texts_gets_the_programs_arguments	owed	—	—	0	—	open
 c_emit.rs	generators_written_as_c_answer_the_hand_computed_values	candidate	@FR-R-RetAdopt	—	3	loft-suite/rules/rewrites/R-RetAdopt/157-retbuf-adopt.loft	open
 c_emit.rs	a_returned_vector_builds_in_the_callers_buffer	candidate	@FR-F-Render @FR-R-RangedCall @FR-R-RetAdopt	—	26	tests/scripts/a-window-walk-guards-its-bounds-once-and-calls-plain-helpers.loft	open
-c_emit.rs	a_float_prints_its_shortest_form_with_or_without_printf	candidate	@FR-F-Render @FR-R-TypedKeyed	—	25	tests/scripts/a-compound-keyed-insert-writes-the-entry-its-key-names.loft	open
-c_emit.rs	a_typed_hash_lookup_compares_the_key_on_a_tag_collision	candidate	@FR-R-TypedKeyed @FR-R-ValueRecord	—	43	tests/scripts/a-compound-keyed-insert-writes-the-entry-its-key-names.loft	open
+c_emit.rs	a_float_prints_its_shortest_form_with_or_without_printf	candidate	@FR-F-Render @FR-R-TypedKeyed	—	25	tests/scripts/845-generic-format.loft	open
+c_emit.rs	a_typed_hash_lookup_compares_the_key_on_a_tag_collision	candidate	@FR-R-TypedKeyed @FR-R-ValueRecord	—	43	tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft	open
 c_emit.rs	a_record_result_travels_as_a_struct_in_the_c	candidate	@FR-N-Road @FR-R-Inline @FR-R-ValueRecord	—	56	tests/scripts/1990-a-nullable-result-that-joins-a-dense-leaf-returns-in-registers.loft	open
 c_emit.rs	a_record_returned_from_a_discharged_view_travels_as_a_struct	candidate	@FR-N-Road @FR-R-SplitTable	—	24	tests/scripts/1990-a-nullable-result-that-joins-a-dense-leaf-returns-in-registers.loft	open
 c_emit.rs	a_split_read_by_index_keeps_its_pieces_as_a_table	candidate	@FR-R-Alias @FR-R-Base @FR-R-Header @FR-R-Inputs @FR-R-SplitTable	—	55	loft-suite/rules/rewrites/R-Inputs/a-twin-takes-the-header-its-caller-holds-for-an-indexed-or-viewed-path.loft	open
-c_emit.rs	a_loop_holds_its_callees_headers_and_rederives_a_base_under_growth	candidate	@FR-R-Alias @FR-R-AppendTwin @FR-R-Base @FR-R-CompleteWrite @FR-R-Header @FR-R-Inputs @FR-R-Push @FR-R-PushFill	—	93	loft-suite/rules/rewrites/R-Inputs/a-twin-takes-the-header-its-caller-holds-for-an-indexed-or-viewed-path.loft	open
-c_emit.rs	a_counted_push_loop_pushes_through_a_window	candidate	@FR-Perf-Weight @FR-R-CompleteWrite @FR-R-PushFill	—	32	tests/scripts/a-fresh-copy-into-a-minted-slot-needs-no-prefill.loft	open
+c_emit.rs	a_loop_holds_its_callees_headers_and_rederives_a_base_under_growth	candidate	@FR-R-Alias @FR-R-AppendTwin @FR-R-Base @FR-R-CompleteWrite @FR-R-Header @FR-R-Inputs @FR-R-Push @FR-R-PushFill	—	93	tests/scripts/a-loop-whose-one-growth-is-its-push-writes-through-the-record.loft	open
+c_emit.rs	a_counted_push_loop_pushes_through_a_window	candidate	@FR-Perf-Weight @FR-R-CompleteWrite @FR-R-PushFill	—	32	tests/scripts/a-push-fill-stores-each-element-kind.loft	open
 c_emit.rs	the_text_append_slow_path_is_not_compiled_cold	owed	@FR-Perf-Weight	—	0	—	open
 c_emit.rs	the_sum_kernel_sums_in_blocks_with_integer_rules	owed	—	—	0	—	open
 c_emit.rs	float_text_rounds_ties_to_even_on_every_path	candidate	@FR-R-CharWalk @FR-R-LazySplit @FR-R-TextBorrow	—	23	loft-suite/rules/rewrites/R-TextBorrow/a-lazy-split-piece-is-borrowed-from-the-text-it-walks.loft	open
 c_emit.rs	the_text_walks_answer_as_the_interpreter_does	candidate	@FR-R-CharWalk @FR-R-LazySplit @FR-R-TextBorrow	—	23	loft-suite/rules/rewrites/R-TextBorrow/a-lazy-split-piece-is-borrowed-from-the-text-it-walks.loft	open
 c_emit.rs	par_loops_written_as_c_answer_the_hand_computed_values	owed	—	—	0	—	open
 c_emit.rs	a_store_allocator_switch_answers_alike_on_both_runtimes	candidate	@FR-H-Claim	—	7	tests/scripts/2414-a-null-record-copied-into-a-fresh-slot-is-absent.loft	open
-c_emit.rs	the_c_store_allocator_places_every_record_where_store_does	candidate	@FR-H-Claim @FR-H-ReadSurface @FR-H-Removed @FR-H-TailGrow @FR-S-Mapped	—	23	tests/scripts/2414-a-null-record-copied-into-a-fresh-slot-is-absent.loft	open
+c_emit.rs	the_c_store_allocator_places_every_record_where_store_does	candidate	@FR-H-Claim @FR-H-ReadSurface @FR-H-Removed @FR-H-TailGrow @FR-S-Mapped	—	23	tests/scripts/159-table-handle.loft	open
 c_emit.rs	a_store_bound_to_a_file_holds_the_same_bytes_on_both_runtimes	owed	@FR-H-ReadSurface @FR-S-Mapped	—	0	—	open
 c_emit.rs	a_strict_store_c_build_names_a_use_after_free_and_a_store_never_freed	owed	—	—	0	—	open
 c_emit.rs	a_strict_store_c_build_names_the_free_that_killed_a_store_and_the_census_its_sites	owed	—	—	0	—	open
@@ -251,7 +251,7 @@ c_emit.rs	the_written_c_compiles_without_a_lint_warning	candidate	@FR-R-NullSele
 c_emit.rs	an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path	candidate	@FR-R-NullSelect @FR-R-Version	—	8	tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft	open
 c_emit.rs	a_leaf_over_narrow_elements_gets_its_fast_twin	candidate	@FR-R-Fill @FR-R-Version	—	15	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft	open
 c_emit.rs	a_u32_element_write_is_a_held_store_and_a_run_of_them_is_one_fill	candidate	@FR-R-Base @FR-R-BufferReturn @FR-R-Fill	—	29	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft	open
-c_emit.rs	a_text_call_result_is_read_from_its_work_buffer	candidate	@FR-R-BufferReturn @FR-R-Cold	—	5	tests/scripts/a-text-call-result-is-read-from-its-work-buffer.loft	open
+c_emit.rs	a_text_call_result_is_read_from_its_work_buffer	candidate	@FR-R-BufferReturn @FR-R-Cold	—	5	tests/scripts/a-checked-element-read-answers-from-one-header-read.loft	open
 c_emit.rs	an_early_exit_that_builds_a_text_is_a_cold_helper	candidate	@FR-R-Cold	—	3	tests/scripts/a-checked-element-read-answers-from-one-header-read.loft	open
 c_emit.rs	a_binding_with_other_pointer_types_than_the_header_is_named	owed	—	—	0	—	open
 c_emit.rs	a_split_build_compiles_only_the_units_a_change_reaches	owed	—	—	0	—	open
@@ -260,10 +260,10 @@ c_emit.rs	a_split_build_answers_as_one_unit_with_a_sidecar_and_no_parse	owed	—
 c_emit.rs	a_tuple_struct_is_named_from_its_members_not_its_first_use	owed	—	—	0	—	open
 c_emit.rs	a_shipped_build_is_one_unit_whatever_the_split_switch_says	owed	@FR-R-CTable	—	0	—	open
 c_emit.rs	a_parted_function_releases_through_its_table	candidate	@FR-R-CSplit @FR-R-CTable	—	1	tests/scripts/174-slice-copy.loft	open
-c_emit.rs	a_part_reaches_the_closure_release_and_the_context_a_macro_names	candidate	@FR-R-CSplit @FR-R-Destination	—	3	tests/scripts/174-slice-copy.loft	open
+c_emit.rs	a_part_reaches_the_closure_release_and_the_context_a_macro_names	candidate	@FR-R-CSplit @FR-R-Destination	—	3	loft-suite/rules/rewrites/R-Destination/a-call-result-moved-into-an-element-is-built-there.loft	open
 c_emit.rs	destination_admits_early_exit_guard_loops_and_release_probe_omits_call_depth_cap	candidate	@FR-R-BufferReturn @FR-R-Destination @FR-R-WorkPark	—	4	loft-suite/rules/rewrites/R-Destination/a-call-result-moved-into-an-element-is-built-there.loft	open
 c_emit.rs	a_local_bound_to_a_work_buffer_parks_it_at_its_release	candidate	@FR-R-Base @FR-R-BufferReturn @FR-R-WorkPark	—	21	tests/scripts/a-counter-below-a-length-local-is-read-in-range.loft	open
-c_emit.rs	a_counter_write_inside_its_vector_takes_no_index_test	candidate	@FR-R-Base @FR-R-InlineLeaf	—	23	tests/scripts/a-counter-below-a-length-local-is-read-in-range.loft	open
+c_emit.rs	a_counter_write_inside_its_vector_takes_no_index_test	candidate	@FR-R-Base @FR-R-InlineLeaf	—	23	tests/scripts/an-appending-leaf-is-inlined-into-its-callers-loop.loft	open
 c_emit.rs	the_native_live_tier_inlines_a_lambda_literal_into_its_function	candidate	@FR-I-Item @FR-R-InlineLeaf	—	20	loft-suite/rules/binding/B-View/a-plain-bind-written-through-its-loop-variable-is-a-copy.loft	open
 c_emit.rs	a_generic_loop_at_text_takes_no_step_copy	candidate	@FR-I-Item	—	16	loft-suite/rules/binding/B-View/a-plain-bind-written-through-its-loop-variable-is-a-copy.loft	open
 c_emit.rs	a_single_element_write_is_a_held_store	candidate	@FR-L-CapKeep	—	17	loft-suite/rules/closures/L-CapOwn/a-rebind-releases-the-closure-record-it-displaces-whatever-replaces-it.loft	open
@@ -292,7 +292,7 @@ c_split.rs	a_split_before_the_tail_value_and_around_an_early_return	owed	—	—
 c_split.rs	a_body_with_conditionals_splits_and_answers_with_them_off_and_on	owed	—	—	0	—	open
 c_split.rs	a_call_before_its_blocks_frees_is_the_blocks_value_in_a_shipped_unit	owed	—	—	0	—	open
 c_split.rs	a_unit_carries_its_runtime_and_compiles_alone	owed	—	—	0	—	open
-c_tail.rs	every_exit_answers_and_frees_with_its_tail_shared	wrapper	—	—	0	—	open
+c_tail.rs	every_exit_answers_and_frees_with_its_tail_shared	wrapper	—	—	0	—	needs: the native leak check armed for this file, a second native run with LOFT_NO_C_TAIL=1, and the non-vacuity read of the `[c-tail]` trace (that part is compiler-output class); the file lives in tests/c_tail/, outside the swept corpora — tests/c_tail/exits.loft [the port refuses the file: refused: a `return` of a record that is not a literal: an owned local]
 cache_gc_cli.rs	status_reports_without_touching_anything	leaves	—	—	0	—	open
 cache_gc_cli.rs	prune_refuses_from_a_binary_that_is_not_the_installed_loft	leaves	—	—	0	—	open
 cache_gc_cli.rs	forced_prune_takes_the_dead_generation_and_spares_the_sources	leaves	—	—	0	—	open
@@ -441,8 +441,8 @@ crt_bodies.rs	each_compiled_predicate_answers_what_its_loft_body_answers	output	
 crt_bodies.rs	the_compiled_predicates_agree_with_the_interpreter_over_unicode	output	—	—	0	—	open
 crt_bodies.rs	no_body_answers_when_switched_off_or_left_out	output	—	—	0	—	open
 crt_bodies.rs	each_compiled_text_answer_is_appended_as_its_loft_body_answers	output	—	—	0	—	open
-crystal_editor_gold.rs	crystal_editor_gl_matches_gold	wrapper	—	#348	1	tests/scripts/60-sequential-file-lines.loft	open
-crystal_editor_gold.rs	a_one_pixel_shift_is_forgiven_and_missing_content_is_not	wrapper	—	—	0	—	open
+crystal_editor_gold.rs	crystal_editor_gl_matches_gold	wrapper	—	#348	1	tests/scripts/60-sequential-file-lines.loft	host: `--check` of tools/audience-demo/crystal_editor.loft succeeds; the screenshot PNG matches tests/gold/crystal-editor-gl*.png within max 16 (one-pixel shift) / mean 2.0
+crystal_editor_gold.rs	a_one_pixel_shift_is_forgiven_and_missing_content_is_not	wrapper	—	—	0	—	host: the Rust pixel comparator forgives a one-pixel shift and fails a missing or far-moved stroke
 ctor_literal.rs	a_constructor_call_is_its_literal_where_the_cells_say_and_nowhere_else	output	—	—	0	—	open
 ctor_literal.rs	the_refill_clause_keeps_the_designed_loop_records	output	—	—	0	—	open
 ctor_literal.rs	the_cells_hold_in_every_mode_under_every_switch_and_the_falsifiers	output	—	—	0	—	open
@@ -524,8 +524,8 @@ dead_code_lint.rs	a_copy_written_by_a_call_and_dropped_is_a_lost_write_interpret
 dead_code_lint.rs	a_copy_written_by_a_call_and_dropped_is_a_lost_write_native_c	output	—	—	0	—	open
 dead_code_lint.rs	a_forgotten_amp_in_a_walk_warns_interpret	output	—	—	0	—	open
 dead_code_lint.rs	a_forgotten_amp_in_a_walk_warns_native_c	output	—	—	0	—	open
-dead_code_lint.rs	a_write_through_a_null_bound_local_is_not_a_lost_write	output	@FR-F-ParamHeap @FR-F-ParamValue	—	46	tests/scripts/100-enhancements.loft	open
-dead_code_lint.rs	a_written_value_struct_parameter_nothing_reads_is_a_lost_write	output	@FR-F-ParamHeap @FR-F-ParamValue	—	46	tests/scripts/100-enhancements.loft	open
+dead_code_lint.rs	a_write_through_a_null_bound_local_is_not_a_lost_write	output	@FR-F-ParamHeap @FR-F-ParamValue	—	46	tests/scripts/947-feature-worked-examples.loft	open
+dead_code_lint.rs	a_written_value_struct_parameter_nothing_reads_is_a_lost_write	output	@FR-F-ParamHeap @FR-F-ParamValue	—	46	tests/scripts/947-feature-worked-examples.loft	open
 debugger.rs	breakpoint_on_body_line_captures_argument	owed	—	—	0	—	open
 debugger.rs	breakpoint_fires_without_arithmetic	owed	—	—	0	—	open
 debugger.rs	breakable_lines_cover_non_arithmetic_lines	owed	—	—	0	—	open
@@ -634,7 +634,7 @@ doc_command.rs	an_unresolvable_name_creates_nothing_and_fails	owed	—	—	0	—
 doc_command.rs	a_package_directory_documents_its_own_api	owed	—	—	0	—	open
 doc_command.rs	a_doc_comment_is_shown_as_text_on_the_api_page	owed	—	—	0	—	open
 doc_command.rs	out_flag_redirects_the_output	owed	—	—	0	—	open
-doc_commands.rs	every_documented_command_runs_and_prints_what_the_page_shows	wrapper	—	—	0	—	open
+doc_commands.rs	every_documented_command_runs_and_prints_what_the_page_shows	wrapper	—	—	0	—	host: each `$ ` transcript in tests/docs/*.loft prose (30 in 34-running, 35-testing, 36-debugging, 37-projects) exits 0 and prints every shown output line; at least one transcript exists
 doc_hygiene.rs	every_guard_says_how_to_score_it_again	script	—	—	0	—	open
 doc_hygiene.rs	every_script_test_is_named_by_this_repository	script	—	#1465	0	—	open
 doc_hygiene.rs	the_falsify_scorer_reads_its_channels_on_this_platform	script	—	#1465	0	—	open
@@ -716,7 +716,7 @@ doc_hygiene.rs	the_outlier_report_reproduces_the_hand_count	script	—	—	0	—
 doc_hygiene.rs	a_called_workflow_asks_for_no_more_than_its_caller_grants	script	—	—	0	—	open
 doc_hygiene.rs	every_server_test_owns_its_port_base	script	—	—	0	—	open
 doc_hygiene.rs	consumer_review_census_matches_labels_and_gate	script	@FR-I-Position	—	38	loft-suite/rules/rewrites/R-WalkPlain/two-parameters-are-apart-only-where-every-call-shows-it.loft	open
-doc_hygiene.rs	vector_shift_sites_notify_active_walks	script	@FR-B-Copy @FR-H-ClearRelease @FR-I-Position	—	347	loft-suite/rules/rewrites/R-RecPtr/a-record-read-by-index-from-a-held-vector-is-addressed-off-its-base.loft	open
+doc_hygiene.rs	vector_shift_sites_notify_active_walks	script	@FR-B-Copy @FR-H-ClearRelease @FR-I-Position	—	347	loft-suite/rules/iteration/I-Replace/a-call-handing-a-collection-apart-from-the-place-its-callee-replaces-runs.loft	open
 doc_hygiene.rs	every_rust_file_is_accounted_for_in_the_port_citations	script	@FR-B-Copy @FR-H-ClearRelease	—	310	loft-suite/rules/rewrites/R-RecPtr/a-record-read-by-index-from-a-held-vector-is-addressed-off-its-base.loft	open
 doc_hygiene.rs	loft_in_loft_fails_tsv_only_shrinks	script	—	—	0	—	open
 doc_hygiene.rs	loft_in_loft_attic_fails_tsv_only_shrinks	script	—	—	0	—	open
@@ -800,8 +800,8 @@ e1_code_set.rs	every_e1_code_renders_its_slug	owed	—	—	0	—	open
 e1_code_set.rs	source_declared_codes_match_the_pinned_set	owed	—	—	0	—	open
 e1_code_set.rs	every_pinned_code_is_documented	candidate	@FR-B-RefType-Return	—	35	tests/scripts/2708-place-return-chain-and-link-reshape.loft	open
 e1_code_set.rs	lost_write_offers_place_return_fix_on_value_accessor	candidate	@FR-B-RefType-Return	—	35	tests/scripts/2708-place-return-chain-and-link-reshape.loft	open
-early_text_return.rs	an_early_text_return_orphans_no_buffer	wrapper	—	—	0	—	open
-early_text_return.rs	both_backends_answer_the_same_and_leave_the_callers_text_alone	wrapper	—	—	0	—	open
+early_text_return.rs	an_early_text_return_orphans_no_buffer	wrapper	—	—	0	—	needs: the runner must arm LOFT_TEXT_TIMELINE=1 for this file and assert `NO text leak` on stderr (an assertion on the text-leak report); the port source has no LOFT_TEXT_TIMELINE instrument — tests/scripts/1338-an-early-text-return-is-delivered-through-the-caller-buffer.loft
+early_text_return.rs	both_backends_answer_the_same_and_leave_the_callers_text_alone	wrapper	—	—	0	—	closed: tests/scripts/1338-an-early-text-return-is-delivered-through-the-caller-buffer.loft (falsification owed)
 element_first.rs	the_switch_restores_the_temp_store_build	output	—	—	0	—	open
 emission_audit.rs	a_holder_ends_at_the_else_that_closes_its_arm	output	@FR-R-PushFill	—	23	tests/scripts/a-push-fill-stores-each-element-kind.loft	open
 engine_host_audience.rs	kernel_port_matches_original	owed	—	—	0	—	open
@@ -857,9 +857,9 @@ entry_signature.rs	entry_returns_struct_both_backends	owed	—	#629	0	—	open
 entry_signature.rs	entry_declaring_argv_both_backends	owed	—	#629	0	—	open
 entry_signature.rs	plain_entry_is_unchanged	owed	—	—	0	—	open
 enum_record.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output	—	—	0	—	open
-env_variable_null.rs	env_variable_null_cells_are_green_on_the_interpreter	wrapper	—	—	0	—	open
-env_variable_null.rs	env_variable_null_cells_are_green_on_native	wrapper	—	—	0	—	open
-env_variable_null.rs	the_harness_can_fail	wrapper	—	—	0	—	open
+env_variable_null.rs	env_variable_null_cells_are_green_on_the_interpreter	wrapper	—	—	0	—	needs: the runner must supply the environment for this file (a header annotation that sets LOFT_1302_SET=hello and LOFT_1302_EMPTY to empty and unsets LOFT_1302_ABSENT), and the file must move from tests/fixtures/ into a swept corpus — tests/fixtures/1302-env-variable-answers-null-when-unset.loft
+env_variable_null.rs	env_variable_null_cells_are_green_on_native	wrapper	—	—	0	—	needs: the runner must supply the environment for this file (a header annotation that sets LOFT_1302_SET=hello and LOFT_1302_EMPTY to empty and unsets LOFT_1302_ABSENT), and the file must move from tests/fixtures/ into a swept corpus — tests/fixtures/1302-env-variable-answers-null-when-unset.loft
+env_variable_null.rs	the_harness_can_fail	wrapper	—	—	0	—	host: the run must FAIL and not print the OK line when the environment is not supplied
 error_messages.rs	baselines_are_locked_in	leaves	—	—	0	—	open
 error_messages.rs	every_case_terminates_cleanly	leaves	—	—	0	—	open
 error_path_state.rs	f11_2_listing_survives_a_dangling_symlink	owed	—	—	0	—	open
@@ -896,7 +896,7 @@ exit_codes.rs	introspect_show_types_trace_renders_per_expression	owed	—	—	0	
 exit_codes.rs	introspect_show_types_renders_deps	owed	—	#367	0	—	open
 exit_codes.rs	tests_runner_fails_on_assert_and_fault	owed	—	#367	0	—	open
 exit_codes.rs	tests_runner_expect_fail_still_passes	candidate	—	#367 #368	1	loft-suite/attic/scripts/368-nullable-struct-return-heap-param.loft	open
-exit_codes.rs	div_by_literal_constant_no_warning	candidate	—	#333 #368	5	loft-suite/attic/scripts/368-nullable-struct-return-heap-param.loft	open
+exit_codes.rs	div_by_literal_constant_no_warning	candidate	—	#333 #368	5	tests/fixtures/libs/game_protocol/examples/tictactoe_server_v3.loft	open
 exit_codes.rs	issue_333_div_zero_null_continues	candidate	—	#333	4	tests/fixtures/libs/game_protocol/examples/tictactoe_server_v3.loft	open
 exit_codes.rs	verify_self_exits_two_when_it_verified_nothing	owed	—	—	0	—	open
 exit_codes.rs	a_reader_that_stops_reading_does_not_fault_the_interpreter	owed	—	—	0	—	open
@@ -1079,7 +1079,7 @@ fault_position_honesty.rs	an_uncovered_fault_does_not_borrow_an_earlier_statemen
 fault_position_honesty.rs	an_uncovered_fault_never_names_a_file_the_program_never_used	owed	—	—	0	—	open
 fault_position_honesty.rs	a_call_site_still_reports_its_position	owed	—	—	0	—	open
 fault_position_honesty.rs	a_failing_assert_still_reports_its_position	owed	—	—	0	—	open
-features.rs	features_examples_interpret	wrapper	—	—	0	—	open
+features.rs	features_examples_interpret	wrapper	—	—	0	—	closed: tests/docs/features/ (76 *.loft) (falsification owed)
 ffi_c_library.rs	a_component_answers_on_every_backend	owed	—	—	0	—	open
 ffi_c_library.rs	a_missing_component_is_refused_by_name	owed	—	—	0	—	open
 ffi_c_library.rs	heap_answers_leave_no_store_behind	candidate	@FR-F-Ret	—	74	tests/scripts/981-split-ownership-return.loft	open
@@ -1110,8 +1110,8 @@ format_width_is_bounded.rs	a_width_below_zero_pads_nothing	output	—	—	0	—	
 format_width_is_bounded.rs	a_positive_width_still_pads	output	—	—	0	—	open
 forward_walk.rs	the_walks_the_body_cannot_resize_are_the_ones_rewritten	output	—	—	0	—	open
 forward_walk.rs	the_cells_hold_with_the_rewrite_off	output	—	—	0	—	open
-frame_headroom.rs	a_frame_reaches_the_call_stack_only_through_push_frame	wrapper	@FR-R-FrameHeadroom	—	1	tests/scripts/a-frame-never-pushes-past-the-room-its-entry-made.loft	open
-frame_headroom.rs	the_guard_program_holds_every_frame_inside_its_room	wrapper	—	—	0	—	open
+frame_headroom.rs	a_frame_reaches_the_call_stack_only_through_push_frame	wrapper	@FR-R-FrameHeadroom	—	1	tests/scripts/a-frame-never-pushes-past-the-room-its-entry-made.loft	leaves: A structural grep over the Rust interpreter's source; it has no meaning once that source is gone.
+frame_headroom.rs	the_guard_program_holds_every_frame_inside_its_room	wrapper	—	—	0	—	needs: the runner must arm LOFT_HEADROOM_VERIFY=1 for this file (an @ARMED header), and the port's interpreter needs that verifier: the port source does not read the switch — tests/scripts/a-frame-never-pushes-past-the-room-its-entry-made.loft
 frame_readers.rs	vars_decodes_every_linked_narrow_kind	owed	—	—	0	—	open
 frame_readers.rs	an_edit_of_a_linked_narrow_local_lands_as_typed	owed	—	—	0	—	open
 frame_readers.rs	a_watch_on_a_linked_narrow_local_reports_values	owed	—	—	0	—	open
@@ -1200,12 +1200,12 @@ heap_sound.rs	a_displaced_free_never_releases_the_callers_buffer	owed	—	—	0	
 heap_sound.rs	a_store_handed_up_through_a_generic_instance_is_released	candidate	@FR-O-Buffer	—	64	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
 heap_sound.rs	a_vector_buffer_bound_to_a_forwarding_call_is_filled	candidate	@FR-O-Buffer	—	64	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
 heap_sound.rs	a_discarded_record_result_is_released_beside_a_value_record	candidate	@FR-R-ValueRecord	—	37	tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft	open
-heap_sound.rs	a_dead_work_buffer_is_not_minted_at_its_declaration	candidate	@FR-O-Witness @FR-R-ValueRecord	—	80	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	open
+heap_sound.rs	a_dead_work_buffer_is_not_minted_at_its_declaration	candidate	@FR-O-Witness @FR-R-ValueRecord	—	80	tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft	open
 heap_sound.rs	a_copied_call_result_is_released_when_rebound	candidate	@FR-O-Witness	—	43	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	open
 heap_sound.rs	a_minted_store_in_a_reused_slot_is_still_released	candidate	@FR-O-Owner	—	29	tests/scripts/586-h6-list-dir-survives-file-read.loft	open
 heap_sound.rs	a_buffer_whose_store_an_owner_took_is_never_released_twice	candidate	@FR-O-Owner	—	29	tests/scripts/586-h6-list-dir-survives-file-read.loft	open
-heap_sound.rs	a_coalesced_closure_result_is_released_every_pass	candidate	@FR-H-Read @FR-I-Snapshot	—	9	loft-suite/rules/binding/B-Copy/a-local-bound-to-a-vector-field-of-a-generic-instance-is-a-copy.loft	open
-heap_sound.rs	a_walks_snapshot_is_released_before_the_collection_it_walks	candidate	@FR-H-Read @FR-I-Snapshot	—	9	loft-suite/rules/binding/B-Copy/a-local-bound-to-a-vector-field-of-a-generic-instance-is-a-copy.loft	open
+heap_sound.rs	a_coalesced_closure_result_is_released_every_pass	candidate	@FR-H-Read @FR-I-Snapshot	—	9	loft-suite/rules/calls/F-Ret/a-generic-local-written-whole-more-than-once-is-returned-as-a-copy.loft	open
+heap_sound.rs	a_walks_snapshot_is_released_before_the_collection_it_walks	candidate	@FR-H-Read @FR-I-Snapshot	—	9	loft-suite/rules/calls/F-Ret/a-generic-local-written-whole-more-than-once-is-returned-as-a-copy.loft	open
 hoist_gate.rs	native_op_parameters_are_visible	output	—	—	0	—	open
 hoist_gate.rs	mutators_write_a_store	output	—	—	0	—	open
 hoist_gate.rs	readers_and_arithmetic_are_store_free	output	—	—	0	—	open
@@ -1262,8 +1262,8 @@ hosted_unit.rs	a_library_built_once_is_adopted_with_no_c_compiler	owed	—	—	0
 hosted_unit.rs	a_hosted_unit_is_the_same_text_wherever_it_is_built	owed	—	—	0	—	open
 hosted_unit.rs	a_library_function_named_like_a_stdlib_native_builds_as_a_hosted_unit	owed	—	—	0	—	open
 hosted_unit.rs	the_lock_byte_names_the_same_kinds_in_the_interpreter_and_the_c	candidate	@FR-G-Iface	—	9	loft-suite/rules/interfaces/G-Default/an-operator-member-with-a-default-body-is-refused.loft	open
-hosted_unit.rs	a_library_declaring_interfaces_and_generics_builds_and_verifies_its_hosted_unit	candidate	@FR-G-Iface @FR-H-FreeAll	—	19	loft-suite/rules/interfaces/G-Default/an-operator-member-with-a-default-body-is-refused.loft	open
-hosted_unit.rs	a_json_lookup_that_misses_in_a_hosted_unit_leaves_no_store_at_exit	candidate	@FR-H-FreeAll @FR-L-Escape	—	38	tests/scripts/682-closure-capture-borrow.loft	open
+hosted_unit.rs	a_library_declaring_interfaces_and_generics_builds_and_verifies_its_hosted_unit	candidate	@FR-G-Iface @FR-H-FreeAll	—	19	tests/scripts/688-abandoned-return-candidate-leak.loft	open
+hosted_unit.rs	a_json_lookup_that_misses_in_a_hosted_unit_leaves_no_store_at_exit	candidate	@FR-H-FreeAll @FR-L-Escape	—	38	tests/scripts/688-abandoned-return-candidate-leak.loft	open
 hosted_unit.rs	a_unit_never_reads_a_struct_the_program_lays_out	candidate	@FR-L-Escape	—	28	tests/scripts/682-closure-capture-borrow.loft	open
 html_asyncify.rs	html_asyncify_program_resumes_to_completion	leaves	—	#450	1	loft-suite/attic/scripts/450-struct-field-vector-return.loft	open
 html_asyncify.rs	the_c_page_resumes_to_completion	leaves	—	—	0	—	open
@@ -1284,10 +1284,10 @@ html_fonts.rs	a_drifting_family_is_refused_before_the_build_on_the_c	owed	—	�
 html_gl_imports.rs	the_c_page_imports_the_vector_argument_host_import	owed	—	#423	0	—	open
 html_page_store.rs	a_browser_page_reads_a_store_out_of_its_own_filesystem	output	@FR-L-Sound @FR-S-Gate	—	7	loft-suite/rules/layout/L-Sound/2174-an-image-without-its-sidecar-is-refused.loft	open
 html_page_store.rs	a_browser_page_converts_a_store_written_under_an_older_layout	output	@FR-L-Sound	—	3	tests/scripts/store_load_layout_gate_changed.loft	open
-html_render.rs	brick_buster_browser_renders_without_console_errors	wrapper	—	—	0	—	open
-html_render.rs	html_canvas_is_allocated_at_the_display_resolution	wrapper	—	—	0	—	open
-html_render.rs	the_harness_loads_the_page_once	wrapper	—	—	0	—	open
-html_render.rs	brick_buster_c_page_renders_without_console_errors	wrapper	—	—	0	—	open
+html_render.rs	brick_buster_browser_renders_without_console_errors	wrapper	—	—	0	—	host: doc/brick-buster.html (a prebuilt `--html` page) in headless chrome via tools/html_render_check.mjs: no console error, canvas has >= 20 colours, no `sprite pack` fallback text
+html_render.rs	html_canvas_is_allocated_at_the_display_resolution	wrapper	—	—	0	—	host: the same page at device scale factor 2: canvas.width == round(cssWidth * devicePixelRatio), same for height
+html_render.rs	the_harness_loads_the_page_once	wrapper	—	—	0	—	host: a hand-written page served over http: the node harness loads it exactly once (sessionStorage counter)
+html_render.rs	brick_buster_c_page_renders_without_console_errors	wrapper	—	—	0	—	host: builds tools/brick-buster/25-brick-buster.loft with `--native-c --html` into a scratch dir and holds the page to the same render gate
 html_wasm.rs	html_names_flag_makes_loft_functions_resolvable_in_a_backtrace	owed	—	—	0	—	open
 html_wasm.rs	p137_html_empty_main_does_not_trap	owed	—	—	0	—	open
 html_wasm.rs	p137_html_hello_world_does_not_trap	owed	—	—	0	—	open
@@ -1444,10 +1444,10 @@ keyed_element_borrow.rs	keyed_cells_poison_clean_interpret	output	—	—	0	—	
 keyed_element_borrow.rs	keyed_cells_poison_clean_native	output	—	—	0	—	open
 keyed_element_borrow.rs	keyed_cells_leak_clean_native	output	—	—	0	—	open
 keyed_element_borrow.rs	harness_can_fail	output	—	—	0	—	open
-keyed_fast_paths.rs	the_general_paths_give_the_same_answers_on_the_interpreter	wrapper	—	—	0	—	open
-keyed_fast_paths.rs	the_general_paths_give_the_same_answers_on_native	wrapper	—	—	0	—	open
-keyed_fast_paths.rs	every_fast_answer_verifies_against_the_general_one_on_the_interpreter	wrapper	—	—	0	—	open
-keyed_fast_paths.rs	every_fast_answer_verifies_against_the_general_one_on_native	wrapper	—	—	0	—	open
+keyed_fast_paths.rs	the_general_paths_give_the_same_answers_on_the_interpreter	wrapper	—	—	0	—	needs: an extra run of this file with LOFT_NO_FAST_ORDER=1 LOFT_NO_ONE_PROBE_INSERT=1 LOFT_NO_HALF_LOAD=1 LOFT_NO_TYPED_KEYED=1 (the runner arms a file one way; this file needs three: as built, LOFT_NO_FAST_ORDER=1…, and LOFT_KEYED_VERIFY), and the port must honour the switches (none of the four LOFT_NO_* names is in the port source) — tests/scripts/158-keyed-fast-paths.loft
+keyed_fast_paths.rs	the_general_paths_give_the_same_answers_on_native	wrapper	—	—	0	—	needs: an extra run of this file with LOFT_NO_FAST_ORDER=1 LOFT_NO_ONE_PROBE_INSERT=1 LOFT_NO_HALF_LOAD=1 LOFT_NO_TYPED_KEYED=1 (the runner arms a file one way; this file needs three: as built, LOFT_NO_FAST_ORDER=1…, and LOFT_KEYED_VERIFY), and the port must honour the switches (none of the four LOFT_NO_* names is in the port source) — tests/scripts/158-keyed-fast-paths.loft
+keyed_fast_paths.rs	every_fast_answer_verifies_against_the_general_one_on_the_interpreter	wrapper	—	—	0	—	needs: an extra run of this file with LOFT_KEYED_VERIFY=1 (the runner arms a file one way; this file needs three: as built, LOFT_NO_FAST_ORDER=1…, and LOFT_KEYED_VERIFY), and the port must honour the switches (LOFT_KEYED_VERIFY is read only by the C driver/runtime in the port) — tests/scripts/158-keyed-fast-paths.loft
+keyed_fast_paths.rs	every_fast_answer_verifies_against_the_general_one_on_native	wrapper	—	—	0	—	needs: an extra run of this file with LOFT_KEYED_VERIFY=1 (the runner arms a file one way; this file needs three: as built, LOFT_NO_FAST_ORDER=1…, and LOFT_KEYED_VERIFY), and the port must honour the switches (LOFT_KEYED_VERIFY is read only by the C driver/runtime in the port) — tests/scripts/158-keyed-fast-paths.loft
 keyed_same_name.rs	each_library_keys_its_own_struct_of_a_shared_name	owed	—	—	0	—	open
 keyed_same_name.rs	a_trie_and_a_spatial_key_their_own_struct_of_a_shared_name	owed	—	—	0	—	open
 keyed_same_name.rs	a_par_worker_answers_its_own_keyed_struct_of_a_shared_name	owed	—	—	0	—	open
@@ -1556,8 +1556,8 @@ leak.rs	p22_phase02d_v_boolean_capture_no_leak	output	—	—	0	—	open
 leak.rs	p22_phase02d_iv_multi_type_capture_no_leak	output	—	—	0	—	open
 leak.rs	p15_phase05_nested_closure_no_leak	output	—	#295	3	tests/scripts/119-keyed-local-reassign.loft	open
 leak.rs	p295_keyed_reassign_no_leak	output	—	#295	3	tests/scripts/119-keyed-local-reassign.loft	open
-leak.rs	p295_keyed_reassign_call_rhs_no_leak	output	—	#291 #295 #297	7	tests/leak_cases/clean/p297_nested_call_arg_temp.loft	open
-leak.rs	p297_nested_call_arg_temp_no_leak	output	—	#291 #297	4	tests/leak_cases/clean/p297_nested_call_arg_temp.loft	open
+leak.rs	p295_keyed_reassign_call_rhs_no_leak	output	—	#291 #295 #297	7	tests/scripts/119-keyed-local-reassign.loft	open
+leak.rs	p297_nested_call_arg_temp_no_leak	output	—	#291 #297	4	loft-suite/attic/scripts/291-native-self-assign-deepcopy-keyed-field.loft	open
 leak.rs	p297_arg_temp_bound_local_control_no_leak	output	—	#297 #394	6	tests/leak_cases/clean/p297_nested_call_arg_temp.loft	open
 leak.rs	p394_bare_unit_variant_no_leak_across_consumers	output	—	#394	3	loft-suite/attic/scripts/1344-a-qualified-unit-variant-is-freed-like-an-unqualified-one.loft	open
 leak.rs	pln25_inline_struct_enum_payload_free	output	—	—	0	—	open
@@ -1575,8 +1575,8 @@ leak.rs	pln25_text_opt_reassign_no_leak	output	—	—	0	—	open
 leak.rs	pln25_text_opt_field_churn_no_leak	output	—	—	0	—	open
 leak_cases.rs	leak_cases_interp	leaves	—	—	0	—	open
 leak_cases.rs	leak_cases_native	leaves	—	—	0	—	open
-leak_cross_mode.rs	p297_nested_call_arg_temp_leak_free_both_backends	candidate	—	#297 #298	4	loft-suite/attic/scripts/298-multi-return-site-ref-buffer.loft	open
-leak_cross_mode.rs	plain_call_to_loop_local_leak_free_both_backends	candidate	—	#297 #298	4	loft-suite/attic/scripts/298-multi-return-site-ref-buffer.loft	open
+leak_cross_mode.rs	p297_nested_call_arg_temp_leak_free_both_backends	candidate	—	#297 #298	4	tests/leak_cases/clean/p297_nested_call_arg_temp.loft	open
+leak_cross_mode.rs	plain_call_to_loop_local_leak_free_both_backends	candidate	—	#297 #298	4	tests/leak_cases/clean/p297_nested_call_arg_temp.loft	open
 leak_cross_mode.rs	p298_const_struct_arg_call_leak_free_both_backends	candidate	@FR-O-Borrow @FR-O-Proxy	#298	34	tests/scripts/723-ncc-loop-element-bind.loft	open
 leak_cross_mode.rs	issue1369_nullable_rebind_absent_source_leak_free_both_backends	candidate	@FR-O-Borrow @FR-O-Proxy	—	33	tests/scripts/723-ncc-loop-element-bind.loft	open
 lease_refuse.rs	a_copy_of_what_the_caller_owns_is_refused	output	@FR-F-ParamNoAssign	—	33	tests/scripts/87-p2-reassign-locality.loft	open
@@ -1631,10 +1631,10 @@ lift_reuse.rs	the_switch_keeps_a_variable_per_lift	output	—	—	0	—	open
 limits.rs	variables_up_to_64_kib_run_and_past_it_are_refused	owed	—	—	0	—	open
 limits.rs	values_pending_in_nested_calls_up_to_64_kib_run_and_past_it_are_refused	owed	—	—	0	—	open
 limits.rs	lowered_limits_refuse_one_integer_more	owed	—	—	0	—	open
-link_obs_oracle.rs	matrix_o_interpret	wrapper	—	—	0	—	open
-link_obs_oracle.rs	matrix_o_native	wrapper	—	—	0	—	open
-link_safe_oracle.rs	matrix_s_interpret	wrapper	—	—	0	—	open
-link_safe_oracle.rs	matrix_s_native	wrapper	—	—	0	—	open
+link_obs_oracle.rs	matrix_o_interpret	wrapper	—	—	0	—	output: exit 0, and the compiler's stderr dump `link-obs-dbg: fn=… var=a unobs=0|1` gives per function: O1 unobservable, O2–O5 observable; both verdicts appear
+link_obs_oracle.rs	matrix_o_native	wrapper	—	—	0	—	output: exit 0, and the compiler's stderr dump `link-obs-dbg: fn=… var=a unobs=0|1` gives per function: O1 unobservable, O2–O5 observable; both verdicts appear
+link_safe_oracle.rs	matrix_s_interpret	wrapper	—	—	0	—	output: exit 0, and the compiler's stderr dump `link-safe-dbg: fn=… var=a safe=0|1` gives per function: S1 safe, S2/S3/S5 unsafe, S4 never safe; both verdicts appear
+link_safe_oracle.rs	matrix_s_native	wrapper	—	—	0	—	output: exit 0, and the compiler's stderr dump `link-safe-dbg: fn=… var=a safe=0|1` gives per function: S1 safe, S2/S3/S5 unsafe, S4 never safe; both verdicts appear
 literal_exit_buffer.rs	every_literal_exit_of_read_paint_writes_the_handed_buffer	output	—	—	0	—	open
 literal_exit_buffer.rs	the_switch_restores_the_per_exit_stores	output	—	—	0	—	open
 literal_exit_buffer.rs	a_promoted_local_beside_a_literal_exit_keeps_its_per_exit_store	output	—	#306	34	tests/fixtures/libs/gridmesh/src/gridmesh.loft	open
@@ -2024,11 +2024,11 @@ nrvo_layout.rs	a_call_reading_the_tail_local_keeps_its_work_ref	owed	—	—	0	�
 nstore_caret.rs	every_nullable_store_points_at_its_value	output	—	—	0	—	open
 null_select.rs	a_select_answers_as_the_branch	output	—	—	0	—	open
 null_select.rs	only_a_straight_loop_reading_its_element_selects	output	—	—	0	—	open
-nullable_first_bind_copy.rs	nullable_first_bind_cells_interpret	wrapper	—	—	0	—	open
-nullable_first_bind_copy.rs	nullable_first_bind_cells_native	wrapper	—	—	0	—	open
-nullable_first_bind_copy.rs	nullable_first_bind_leaks_nothing_native	wrapper	—	—	0	—	open
-nullable_first_bind_copy.rs	nullable_first_bind_leaks_nothing_interpret	wrapper	—	—	0	—	open
-nullable_first_bind_copy.rs	nullable_first_bind_agrees_across_backends	wrapper	—	—	0	—	open
+nullable_first_bind_copy.rs	nullable_first_bind_cells_interpret	wrapper	—	—	0	—	closed: tests/scripts/1468-a-nullable-call-result-binds-without-an-ownerless-copy.loft (falsification owed)
+nullable_first_bind_copy.rs	nullable_first_bind_cells_native	wrapper	—	—	0	—	closed: tests/scripts/1468-a-nullable-call-result-binds-without-an-ownerless-copy.loft (falsification owed)
+nullable_first_bind_copy.rs	nullable_first_bind_leaks_nothing_native	wrapper	—	—	0	—	needs: the runner must arm LOFT_STRICT_STORES=1 for this file (`// @ARMED: LOFT_STRICT_STORES=1`) and fail on the `NEVER FREED` report; the Rust test keeps it a separate run because the switch also turns slot reuse off, so the plain run must stay too — tests/scripts/1468-a-nullable-call-result-binds-without-an-ownerless-copy.loft
+nullable_first_bind_copy.rs	nullable_first_bind_leaks_nothing_interpret	wrapper	—	—	0	—	needs: the runner must arm LOFT_STRICT_STORES=1 for this file (`// @ARMED: LOFT_STRICT_STORES=1`) and fail on the `NEVER FREED` report; the Rust test keeps it a separate run because the switch also turns slot reuse off, so the plain run must stay too — tests/scripts/1468-a-nullable-call-result-binds-without-an-ownerless-copy.loft
+nullable_first_bind_copy.rs	nullable_first_bind_agrees_across_backends	wrapper	—	—	0	—	closed: tests/scripts/1468-a-nullable-call-result-binds-without-an-ownerless-copy.loft (falsification owed)
 nullable_ret_buffer.rs	the_filed_leak_is_fixed	output	—	—	0	—	open
 nullable_ret_buffer.rs	a_borrowed_view_is_not_over_freed	output	—	—	0	—	open
 nullable_ret_buffer.rs	default_path_is_unchanged	output	—	—	0	—	open
@@ -2141,8 +2141,8 @@ ownership_oracle.rs	records_lifetime_ratchet	output	—	#2645 #2646	2	loft-suite
 ownership_oracle.rs	records_flag_an_injected_leak	output	—	—	0	—	open
 ownership_oracle.rs	records_flag_an_injected_adopted_leak	output	—	—	0	—	open
 ownership_oracle.rs	records_flag_an_injected_free_of_a_view	output	@FR-L-Null	—	38	tests/scripts/1416-a-value-enum-element-may-be-absent.loft	open
-ownership_oracle.rs	records_flag_an_injected_free_of_a_nullable_view	output	@FR-L-Null @FR-O-Override	—	45	tests/scripts/1416-a-value-enum-element-may-be-absent.loft	open
-ownership_oracle.rs	records_flag_an_injected_free_of_a_never_free_binding	output	@FR-L-CapKeep @FR-O-Override	—	24	loft-suite/rules/closures/L-CapOwn/a-rebind-releases-the-closure-record-it-displaces-whatever-replaces-it.loft	open
+ownership_oracle.rs	records_flag_an_injected_free_of_a_nullable_view	output	@FR-L-Null @FR-O-Override	—	45	tests/scripts/1331-a-repointed-literal-accumulator-is-detached.loft	open
+ownership_oracle.rs	records_flag_an_injected_free_of_a_never_free_binding	output	@FR-L-CapKeep @FR-O-Override	—	24	tests/scripts/1331-a-repointed-literal-accumulator-is-detached.loft	open
 ownership_oracle.rs	store_facts_tell_each_store_in_the_sources_terms	output	@FR-L-CapKeep	—	17	loft-suite/rules/closures/L-CapOwn/a-rebind-releases-the-closure-record-it-displaces-whatever-replaces-it.loft	open
 ownership_oracle.rs	findings_name_the_programs_terms	output	@FR-O-Oracle	—	9	tests/scripts/1550-a-view-of-one-of-several-arguments-is-copied.loft	open
 ownership_oracle.rs	the_oracle_reads_a_slot_tagged_projection_as_a_borrow	output	@FR-O-Oracle	—	9	tests/scripts/1550-a-view-of-one-of-several-arguments-is-copied.loft	open
@@ -2197,7 +2197,7 @@ panic_halts_both_backends.rs	a_write_to_a_user_locked_store_is_a_loft_fault_on_b
 panic_halts_both_backends.rs	assert_still_halts_on_both_backends	candidate	@FR-F-Bound	—	3	loft-suite/rules/calls/F-Bound/a-bound-that-is-not-an-integer-is-refused.loft	open
 panic_halts_both_backends.rs	a_bound_leaves_a_shipped_build_as_the_unmarked_loop	candidate	@FR-E-Assert @FR-F-Bound	—	8	tests/scripts/a-decoded-text-is-read-where-it-lies.loft	open
 panic_halts_both_backends.rs	a_shipped_build_carries_no_assertion	candidate	@FR-E-Assert	—	5	tests/scripts/a-decoded-text-is-read-where-it-lies.loft	open
-panic_halts_both_backends.rs	a_shipped_build_keeps_the_effect_of_an_assertion	candidate	@FR-E-Assert @FR-F-Mark	—	9	tests/scripts/a-decoded-text-is-read-where-it-lies.loft	open
+panic_halts_both_backends.rs	a_shipped_build_keeps_the_effect_of_an_assertion	candidate	@FR-E-Assert @FR-F-Mark	—	9	tests/reference/deviation-markers.loft	open
 panic_halts_both_backends.rs	a_shipped_build_pays_nothing_for_a_loop_marker	candidate	@FR-F-Mark	—	4	tests/reference/deviation-markers.loft	open
 panic_halts_both_backends.rs	log_family_writes_on_both_backends	owed	—	—	0	—	open
 panic_halts_both_backends.rs	production_mode_logs_and_continues_on_both_backends	candidate	@FR-F-Decreases @FR-H-FreeTwice @FR-N-Guard @FR-N-Present	—	90	loft-suite/rules/matching/P-Rest/a-binding-arm-answering-the-subject-leaves-the-callers-vector.loft	open
@@ -2297,7 +2297,7 @@ parse_errors.rs	a_method_one_variant_has_says_nothing_until_called_through_the_e
 parse_errors.rs	a_call_through_the_enum_missing_a_variant_is_refused	owed	—	—	0	—	open
 parse_errors.rs	nullable_receiver_implements_its_variant	candidate	@FR-F-Recv	—	14	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	open
 parse_errors.rs	a_compound_operator_no_overload_takes_is_refused	owed	—	—	0	—	open
-parse_errors.rs	an_operator_no_overload_takes_is_refused	candidate	@FR-F-Recv @FR-Op-Back	—	25	tests/scripts/512-first-grade-format.loft	open
+parse_errors.rs	an_operator_no_overload_takes_is_refused	candidate	@FR-F-Recv @FR-Op-Back	—	25	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	open
 parse_errors.rs	an_operator_at_an_arity_its_type_lacks_is_refused	owed	—	—	0	—	open
 parse_errors.rs	a_prefix_operator_refusal_names_the_token_written	owed	—	—	0	—	open
 parse_errors.rs	a_method_call_over_an_uncovered_pair_is_refused_once_like_the_call	candidate	@FR-F-Recv	—	14	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	open
@@ -2511,7 +2511,7 @@ parse_errors.rs	scalar_rep_rest_is_a_second_rest	candidate	@FR-P-Rep-Scalar @FR-
 parse_errors.rs	two_rests_are_refused	candidate	@FR-P-Rest	—	12	tests/scripts/35p-iterator-match.loft	open
 parse_errors.rs	field_capture_unknown_field	candidate	@FR-WF-Term	—	1	loft-suite/rules/matching/P-Rule/a-sub-rule-reads-between-fixed-elements.loft	open
 parse_errors.rs	subrule_left_recursion	candidate	@FR-WF-Term	—	1	loft-suite/rules/matching/P-Rule/a-sub-rule-reads-between-fixed-elements.loft	open
-parse_errors.rs	subrule_left_recursion_through_a_rule	candidate	@FR-WF-Pure @FR-WF-Term	—	4	loft-suite/rules/matching/P-Rule/a-sub-rule-reads-between-fixed-elements.loft	open
+parse_errors.rs	subrule_left_recursion_through_a_rule	candidate	@FR-WF-Pure @FR-WF-Term	—	4	loft-suite/rules/matching/WF-Pure/a-sub-rule-that-prints-or-reads-the-clock-is-refused.loft	open
 parse_errors.rs	subrule_impure_rejected	candidate	@FR-WF-Pure	—	3	loft-suite/rules/matching/WF-Pure/a-sub-rule-that-prints-or-reads-the-clock-is-refused.loft	open
 parse_errors.rs	unknown_type_typed_decl_diagnoses_not_panics	candidate	@FR-H-ConstRecord	—	4	loft-suite/rules/calls/F-Order/a-constant-read-above-its-declaration-through-a-field-or-a-method.loft	open
 parse_errors.rs	struct_constant_with_a_nested_record_rejected	candidate	@FR-H-ConstRecord	—	4	loft-suite/rules/calls/F-Order/a-constant-read-above-its-declaration-through-a-field-or-a-method.loft	open
@@ -2650,14 +2650,14 @@ parse_errors.rs	a_constant_a_nullable_narrow_slot_cannot_hold_is_refused_in_ever
 parse_errors.rs	a_nullable_narrow_field_default_that_cannot_fit_is_refused	candidate	@FR-N-Reserve	—	20	tests/scripts/1009-width-type-bounds.loft	open
 parse_errors.rs	a_constant_a_nullable_narrow_slot_cannot_hold_is_refused_through_a_join	candidate	@FR-N-Reserve @FR-Op-Def @FR-Op-Mark	—	30	loft-suite/rules/operators/Op-Conv/a-conversion-is-named-for-the-type-it-answers-or-backs-no-cast-refused.loft	open
 parse_errors.rs	operator_with_a_name_that_backs_nothing	owed	—	—	0	—	open
-parse_errors.rs	operator_of_a_form_not_built_yet	candidate	@FR-N-Shape @FR-Op-Shape	—	35	loft-suite/rules/operators/Op-Def/an-operator-definition-is-checked-where-it-is-written-refused.loft	open
-parse_errors.rs	operator_compare_answering_a_nullable_ordering_is_refused	candidate	@FR-N-Shape @FR-Op-Shape	—	35	loft-suite/rules/operators/Op-Def/an-operator-definition-is-checked-where-it-is-written-refused.loft	open
+parse_errors.rs	operator_of_a_form_not_built_yet	candidate	@FR-N-Shape @FR-Op-Shape	—	35	tests/scripts/pln133-optional-unify.loft	open
+parse_errors.rs	operator_compare_answering_a_nullable_ordering_is_refused	candidate	@FR-N-Shape @FR-Op-Shape	—	35	tests/scripts/pln133-optional-unify.loft	open
 parse_errors.rs	operator_compare_without_self	owed	—	—	0	—	open
 parse_errors.rs	operator_compare_of_the_wrong_shape	owed	—	—	0	—	open
 parse_errors.rs	a_plain_compare_does_not_make_less_than_work	owed	—	—	0	—	open
 parse_errors.rs	a_plain_plus_does_not_make_plus_work	owed	—	—	0	—	open
 parse_errors.rs	a_refused_cast_names_the_whole_target_type	candidate	@FR-I-Last	—	7	loft-suite/rules/iteration/I-Text/a-text-slice-is-walked-in-its-text.loft	open
-parse_errors.rs	an_unknown_loop_attribute_is_named_as_written	candidate	@FR-F-Mark @FR-I-Last	—	11	tests/reference/deviation-markers.loft	open
+parse_errors.rs	an_unknown_loop_attribute_is_named_as_written	candidate	@FR-F-Mark @FR-I-Last	—	11	loft-suite/rules/iteration/I-Text/a-text-slice-is-walked-in-its-text.loft	open
 parse_errors.rs	a_deviation_marker_without_its_reason_is_refused	candidate	@FR-F-Mark	—	4	tests/reference/deviation-markers.loft	open
 parse_errors.rs	a_deviation_marker_changes_no_answer	candidate	@FR-F-Mark	—	4	tests/reference/deviation-markers.loft	open
 parse_errors.rs	the_coding_standard_census_names_each_kind	candidate	@FR-Op-Name	—	10	loft-suite/rules/operators/Op-Order/an-operator-compare-gives-a-type-every-order-form.loft	open
@@ -2694,8 +2694,8 @@ parse_errors.rs	b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refu
 parse_errors.rs	b_ref_reshape_call_site_place_return_arguments_are_refused	candidate	@FR-B-Ref-Reshape @FR-B-RefType-Return @FR-Const-Value	—	93	loft-suite/rules/binding/B-RefType-Return/place-return-const-refused.loft	open
 parse_errors.rs	const_collection_place_return_assign_and_append_are_refused	candidate	@FR-B-RefType-Return @FR-Const-Value	—	48	loft-suite/rules/binding/B-RefType-Return/place-return-const-refused.loft	open
 parse_errors.rs	c174_macro_and_derive_syntax_are_not_part_of_loft	candidate	@FR-H-Write-Else	—	8	tests/reference/store-else.loft	open
-parse_errors.rs	c213_a_loop_takes_no_else_arm	candidate	@FR-C-Var @FR-H-Write-Else	—	27	loft-suite/rules/types/C-Var/2441b-a-write-to-a-field-the-variants-place-apart-is-refused.loft	open
-parse_errors.rs	a_link_to_a_field_at_different_offsets_names_the_offsets	candidate	@FR-C-Var @FR-H-Drop	—	95	tests/scripts/239-a-droppable-vector-rebind-releases-its-producers-by-name.loft	open
+parse_errors.rs	c213_a_loop_takes_no_else_arm	candidate	@FR-C-Var @FR-H-Write-Else	—	27	tests/reference/store-else.loft	open
+parse_errors.rs	a_link_to_a_field_at_different_offsets_names_the_offsets	candidate	@FR-C-Var @FR-H-Drop	—	95	loft-suite/rules/types/C-Var/2441b-a-write-to-a-field-the-variants-place-apart-is-refused.loft	open
 parse_errors.rs	a_droppable_write_is_never_a_dead_assignment	candidate	@FR-H-Drop	—	76	tests/scripts/239-a-droppable-vector-rebind-releases-its-producers-by-name.loft	open
 parse_str.rs	parse_str_survives_a_use_clause	leaves	—	—	0	—	open
 parser_statement.rs	complete_statements_are_complete	owed	—	—	0	—	open
@@ -2723,32 +2723,32 @@ path_flag_stdlib_join.rs	the_path_flag_does_not_move_test_discovery	output	—	�
 path_inside.rs	a_path_from_elsewhere_stays_inside_its_root	owed	—	—	0	—	open
 per_file_build.rs	a_per_file_build_runs_again_only_what_an_edit_moved	owed	—	—	0	—	open
 per_file_build.rs	a_file_built_with_the_files_its_methods_come_from	candidate	@FR-F-Order	—	54	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
-per_file_build.rs	a_header_a_job_leaves_for_a_file_it_parsed_comes_with_that_files_unit	candidate	@FR-F-Order @FR-R-ValueRecord	—	91	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
+per_file_build.rs	a_header_a_job_leaves_for_a_file_it_parsed_comes_with_that_files_unit	candidate	@FR-F-Order @FR-R-ValueRecord	—	91	tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft	open
 per_file_build.rs	a_tuple_a_placed_function_reads_goes_by_pointer	candidate	@FR-R-ValueRecord	—	37	tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft	open
 per_file_build.rs	what_only_a_files_bodies_use_links_from_units_built_apart	candidate	@FR-F-Order @FR-F-ParamRef	—	96	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
 per_file_build.rs	a_parameter_written_through_a_cycle_of_calls_is_in_its_header_whichever_comes_first	candidate	@FR-F-Order @FR-F-ParamRef	—	96	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
-per_file_build.rs	the_files_of_a_use_cycle_lower_alike_from_either_entry	candidate	@FR-F-Order @FR-F-Reach	—	62	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
+per_file_build.rs	the_files_of_a_use_cycle_lower_alike_from_either_entry	candidate	@FR-F-Order @FR-F-Reach	—	62	loft-suite/rules/calls/F-Reach/f_reach_mid_lib.loft	open
 per_file_build.rs	a_body_read_ahead_in_another_file_reads_with_that_files_uses	candidate	@FR-F-Order @FR-F-Reach @FR-H-LongRef	—	74	loft-suite/rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft	open
 per_file_build.rs	a_closure_named_like_another_files_links_nothing_and_is_numbered_by_its_file	candidate	@FR-B-Ref-Reshape @FR-F-Order @FR-H-LongRef	—	113	loft-suite/rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft	open
-per_file_build.rs	a_placed_callee_growing_a_field_that_cannot_hold_the_element_is_no_hazard	candidate	@FR-B-Ref-Reshape @FR-F-Order	—	101	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
-per_file_build.rs	a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer	candidate	@FR-F-Order @FR-F-Reach	—	62	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
-per_file_build.rs	a_name_reaches_no_function_of_a_file_that_only_uses_this_one	candidate	@FR-F-Order @FR-F-Reach	—	62	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
+per_file_build.rs	a_placed_callee_growing_a_field_that_cannot_hold_the_element_is_no_hazard	candidate	@FR-B-Ref-Reshape @FR-F-Order	—	101	tests/scripts/2708-place-return-chain-and-link-reshape.loft	open
+per_file_build.rs	a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer	candidate	@FR-F-Order @FR-F-Reach	—	62	loft-suite/rules/calls/F-Reach/f_reach_mid_lib.loft	open
+per_file_build.rs	a_name_reaches_no_function_of_a_file_that_only_uses_this_one	candidate	@FR-F-Order @FR-F-Reach	—	62	loft-suite/rules/calls/F-Reach/f_reach_mid_lib.loft	open
 per_file_build.rs	a_file_that_uses_this_one_does_not_order_its_bodies	candidate	@FR-F-Order	—	54	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
 per_file_build.rs	a_unit_writes_its_functions_in_source_order	candidate	@FR-F-Order	—	54	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
 per_file_build.rs	a_file_in_a_package_has_one_label_however_it_is_reached	candidate	@FR-H-TextReplace	—	5	tests/scripts/a-text-keyed-write-releases-the-key-text-it-replaces.loft	open
-per_file_build.rs	a_function_another_file_calls_decides_a_text_release_alone	candidate	@FR-F-Order @FR-H-TextReplace	—	59	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
+per_file_build.rs	a_function_another_file_calls_decides_a_text_release_alone	candidate	@FR-F-Order @FR-H-TextReplace	—	59	tests/scripts/a-text-keyed-write-releases-the-key-text-it-replaces.loft	open
 per_file_build.rs	a_return_read_before_its_type_takes_the_buffer_however_the_cycle_is_entered	candidate	@FR-F-Default @FR-F-Order	—	60	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
 per_file_build.rs	a_default_takes_the_parameters_it_names_however_the_cycle_is_entered	candidate	@FR-F-Default @FR-F-Order @FR-F-Surface	—	92	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
 per_file_build.rs	a_pub_function_read_ahead_publishes_what_its_body_makes	candidate	@FR-F-Surface	—	32	tests/scripts/a-library-function-is-a-value-under-its-qualified-name.loft	open
 per_file_build.rs	a_placed_file_that_loads_a_store_links_its_drain_and_sidecar	candidate	@FR-F-Order	—	54	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
-per_file_build.rs	a_text_answered_from_a_placed_function_takes_the_callers_buffer_alone	candidate	@FR-F-Order @FR-R-WorkBuffer	—	73	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
-per_file_build.rs	a_call_through_a_function_value_writes_no_buffer_the_program_widens	candidate	@FR-R-HostStore @FR-R-WorkBuffer	—	24	tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft	open
-per_file_build.rs	a_placed_callee_answers_what_the_host_store_rewrite_reads	candidate	@FR-F-Order @FR-R-HostStore	—	59	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
-per_file_build.rs	a_caller_reads_its_callee_after_the_callee_is_scoped	candidate	@FR-E-Asgn-Compound @FR-F-Order	—	73	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
+per_file_build.rs	a_text_answered_from_a_placed_function_takes_the_callers_buffer_alone	candidate	@FR-F-Order @FR-R-WorkBuffer	—	73	tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft	open
+per_file_build.rs	a_call_through_a_function_value_writes_no_buffer_the_program_widens	candidate	@FR-R-HostStore @FR-R-WorkBuffer	—	24	tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft	open
+per_file_build.rs	a_placed_callee_answers_what_the_host_store_rewrite_reads	candidate	@FR-F-Order @FR-R-HostStore	—	59	tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft	open
+per_file_build.rs	a_caller_reads_its_callee_after_the_callee_is_scoped	candidate	@FR-E-Asgn-Compound @FR-F-Order	—	73	tests/scripts/2707-collection-place-return-assign-and-append.loft	open
 per_file_build.rs	a_placed_callee_answers_which_vectors_it_writes	candidate	@FR-E-Asgn-Compound @FR-R-NonSentinelParam	—	21	tests/scripts/2707-collection-place-return-assign-and-append.loft	open
 per_file_build.rs	a_pub_function_takes_no_parameter_fact_from_its_callers	candidate	@FR-R-NonSentinelParam	—	2	loft-suite/rules/rewrites/R-NonSentinelParam/a-parameter-is-trusted-only-where-every-call-proves-it.loft	open
 per_file_build.rs	a_twin_is_judged_on_the_bodies_of_its_own_file	candidate	@FR-F-Order @FR-R-NonSentinelParam	—	56	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
-per_file_build.rs	a_cycle_of_calls_across_files_is_scoped_in_source_order	candidate	@FR-F-Order @FR-R-WalkPlain	—	68	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
+per_file_build.rs	a_cycle_of_calls_across_files_is_scoped_in_source_order	candidate	@FR-F-Order @FR-R-WalkPlain	—	68	loft-suite/rules/rewrites/R-WalkPlain/two-parameters-are-apart-only-where-every-call-shows-it.loft	open
 per_file_build.rs	a_placed_callee_answers_what_it_moves_under_a_walk	candidate	@FR-R-WalkPlain	—	14	loft-suite/rules/rewrites/R-WalkPlain/two-parameters-are-apart-only-where-every-call-shows-it.loft	open
 per_file_build.rs	a_placed_callee_answers_whether_it_fills_its_buffer	owed	—	—	0	—	open
 per_file_build.rs	a_placed_package_links_its_shim_and_loads_its_constants	owed	—	—	0	—	open
@@ -2756,7 +2756,7 @@ per_file_build.rs	a_program_written_out_is_built_per_file	owed	—	—	0	—	ope
 per_file_build.rs	a_test_file_is_built_per_file	candidate	@FR-G-Companion	—	6	tests/scripts/pln125-a2c-companion.loft	open
 per_file_build.rs	a_companion_type_keeps_its_bound_when_its_interface_is_placed	candidate	@FR-F-Surface @FR-G-Companion	—	38	tests/scripts/a-library-function-is-a-value-under-its-qualified-name.loft	open
 per_file_build.rs	a_test_files_first_build_writes_its_libraries_headers	candidate	@FR-F-Surface	—	32	tests/scripts/a-library-function-is-a-value-under-its-qualified-name.loft	open
-per_file_build.rs	a_file_naming_its_importers_type_is_built_with_it	candidate	@FR-F-Order @FR-F-Surface	—	86	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
+per_file_build.rs	a_file_naming_its_importers_type_is_built_with_it	candidate	@FR-F-Order @FR-F-Surface	—	86	tests/scripts/a-library-function-is-a-value-under-its-qualified-name.loft	open
 per_file_build.rs	a_group_job_reads_every_member_again_on_pass_2	candidate	@FR-F-Order	—	54	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
 per_file_build.rs	a_refused_per_file_build_runs_interpreted_with_its_libraries_whole	owed	—	—	0	—	open
 per_file_build.rs	a_library_function_refused_but_never_reached_leaves_the_program_native	owed	—	—	0	—	open
@@ -2793,7 +2793,7 @@ per_file_build.rs	a_package_files_job_keeps_its_header	candidate	@FR-Op-Conv	—
 per_file_build.rs	a_placed_package_file_keeps_its_qualifier_and_its_conversion	candidate	@FR-Op-Conv	—	19	loft-suite/rules/formatting/F-Render/a-keyed-collection-renders-as-the-list-of-its-records.loft	open
 per_file_build.rs	a_placed_library_that_loads_over_a_url_links	candidate	@FR-F-Package	—	6	tests/scripts/2501-a-bare-variant-against-a-field-of-a-record-a-module-cycle-declares.loft	open
 per_file_build.rs	a_package_files_unpublished_function_links_from_its_unit_built_alone	candidate	@FR-F-Package @FR-L-Escape	—	34	tests/scripts/682-closure-capture-borrow.loft	open
-per_file_build.rs	a_closure_another_file_puts_in_a_types_fn_field_builds_whole	candidate	@FR-F-Package @FR-L-Escape	—	34	tests/scripts/2501-a-bare-variant-against-a-field-of-a-record-a-module-cycle-declares.loft	open
+per_file_build.rs	a_closure_another_file_puts_in_a_types_fn_field_builds_whole	candidate	@FR-F-Package @FR-L-Escape	—	34	tests/scripts/682-closure-capture-borrow.loft	open
 per_file_build.rs	a_placed_library_files_warnings_are_said_by_every_build	candidate	@FR-F-Order @FR-F-Package	#940	60	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
 per_file_build.rs	a_header_a_job_wrote_for_a_file_it_parsed_is_placed_by_the_jobs_after_it	candidate	@FR-F-Order	—	54	loft-suite/rules/calls/F-Default/a-default-passes-an-earlier-parameter-to-a-function-declared-below.loft	open
 per_file_build.rs	a_header_names_what_its_functions_call	owed	—	—	0	—	open
@@ -3003,8 +3003,8 @@ qq_null_typing.rs	nullable_var_into_nonnull_is_reported	owed	—	—	0	—	open
 qq_null_typing.rs	nonnull_fallback_still_discharges	owed	—	—	0	—	open
 qq_null_typing.rs	nullable_slot_accepts	owed	—	—	0	—	open
 qq_null_typing.rs	chain_discharges_on_last_fallback	owed	—	—	0	—	open
-quiet_log.rs	a_quiet_message_skip_is_unobservable_on_every_backend	wrapper	—	—	0	—	open
-quiet_log.rs	only_the_quiet_calls_test_the_level_first	wrapper	—	—	0	—	open
+quiet_log.rs	a_quiet_message_skip_is_unobservable_on_every_backend	wrapper	—	—	0	—	needs: an expected-stdout companion (file has no assert); a log.conf companion (level=warn, file=log.txt) with the program run in its own directory under the name p.loft (records name p.loft:line); an assertion on the log file's records; a second run under LOFT_NO_QUIET_LOG=1; the --ship tier — tests/scripts/a-log-message-without-effect-is-formatted-only-when-written.loft
+quiet_log.rs	only_the_quiet_calls_test_the_level_first	wrapper	—	—	0	—	output: IR dump on stderr holds exactly 4 `n___log_on(` calls
 ranged_call_vars.rs	the_c_guards_the_walk_and_calls_the_ranged_twin	output	—	—	0	—	open
 read_after_move.rs	a_read_of_a_moved_name_is_refused_on_both_backends	owed	—	—	0	—	open
 read_after_move.rs	a_legal_program_is_not_refused	owed	—	—	0	—	open
@@ -3292,11 +3292,11 @@ runtime_logging.rs	prod_vector_oob_with_nullable_rescue_does_not_log	owed	—	�
 runtime_logging.rs	prod_text_oob_with_nullable_rescue_does_not_log	owed	—	—	0	—	open
 runtime_logging.rs	prod_struct_ref_vector_oob_with_nullable_rescue_does_not_log	owed	—	—	0	—	open
 runtime_logging.rs	prod_vector_oob_with_bare_null_check_does_not_log	owed	—	—	0	—	open
-runtime_logging.rs	prod_vector_oob_with_bare_truthy_check_does_not_log	candidate	@FR-E-Report @FR-F-FaultSafe	—	9	tests/scripts/05-enums.loft	open
-runtime_logging.rs	prod_format_string_div_by_zero_logs	candidate	@FR-E-Report @FR-F-FaultSafe	—	9	tests/scripts/05-enums.loft	open
+runtime_logging.rs	prod_vector_oob_with_bare_truthy_check_does_not_log	candidate	@FR-E-Report @FR-F-FaultSafe	—	9	loft-suite/rules/rewrites/R-ValueRecord/an-absent-record-in-registers-reads-null-and-a-write-to-it-runs-its-arm.loft	open
+runtime_logging.rs	prod_format_string_div_by_zero_logs	candidate	@FR-E-Report @FR-F-FaultSafe	—	9	loft-suite/rules/rewrites/R-ValueRecord/an-absent-record-in-registers-reads-null-and-a-write-to-it-runs-its-arm.loft	open
 runtime_logging.rs	prod_format_string_vector_oob_logs	candidate	@FR-E-Report	—	4	loft-suite/rules/rewrites/R-ValueRecord/an-absent-record-in-registers-reads-null-and-a-write-to-it-runs-its-arm.loft	open
-runtime_logging.rs	every_unguarded_fault_logs_on_both_backends	candidate	@FR-E-Report @FR-R-Header	—	22	tests/scripts/157-a-fresh-element-text-keeps-the-loop-hold.loft	open
-runtime_logging.rs	an_index_fault_through_a_held_header_logs_on_every_backend	candidate	@FR-E-Report @FR-R-Header	—	22	tests/scripts/157-a-fresh-element-text-keeps-the-loop-hold.loft	open
+runtime_logging.rs	every_unguarded_fault_logs_on_both_backends	candidate	@FR-E-Report @FR-R-Header	—	22	loft-suite/rules/rewrites/R-ValueRecord/an-absent-record-in-registers-reads-null-and-a-write-to-it-runs-its-arm.loft	open
+runtime_logging.rs	an_index_fault_through_a_held_header_logs_on_every_backend	candidate	@FR-E-Report @FR-R-Header	—	22	loft-suite/rules/rewrites/R-ValueRecord/an-absent-record-in-registers-reads-null-and-a-write-to-it-runs-its-arm.loft	open
 runtime_logging.rs	prod_clean_run_logs_nothing_runtime	candidate	—	#356	1	loft-suite/attic/scripts/repro_p356.loft	open
 runtime_logging.rs	a_defended_fault_site_reports_for_no_element_type	candidate	—	#356	1	loft-suite/attic/scripts/repro_p356.loft	open
 runtime_logging.rs	an_undefended_fault_site_still_reports_for_every_element_type	owed	—	—	0	—	open
@@ -3323,8 +3323,8 @@ runtime_warnings.rs	fmt43_mod_by_zero_renders_plain_null	owed	—	—	0	—	open
 runtime_warnings.rs	fmt43_vec_oob_renders_plain_null	owed	—	—	0	—	open
 runtime_warnings.rs	fmt43_genuine_null_renders_bare_null	owed	—	—	0	—	open
 runtime_warnings.rs	f4f_stack_overflow_raises_typed_error	owed	—	—	0	—	open
-runtime_warnings.rs	g4g_soft_halt_continues_past_faults	candidate	@FR-E-Report @FR-R-InlineLeaf	—	8	tests/scripts/an-appending-leaf-is-inlined-into-its-callers-loop.loft	open
-runtime_warnings.rs	soft_halt_names_each_fault_at_its_own_line	candidate	@FR-E-Report @FR-R-InlineLeaf	—	8	tests/scripts/an-appending-leaf-is-inlined-into-its-callers-loop.loft	open
+runtime_warnings.rs	g4g_soft_halt_continues_past_faults	candidate	@FR-E-Report @FR-R-InlineLeaf	—	8	loft-suite/rules/rewrites/R-ValueRecord/an-absent-record-in-registers-reads-null-and-a-write-to-it-runs-its-arm.loft	open
+runtime_warnings.rs	soft_halt_names_each_fault_at_its_own_line	candidate	@FR-E-Report @FR-R-InlineLeaf	—	8	loft-suite/rules/rewrites/R-ValueRecord/an-absent-record-in-registers-reads-null-and-a-write-to-it-runs-its-arm.loft	open
 runtime_warnings.rs	g4g_explicit_signal_halts_in_dev	owed	—	—	0	—	open
 runtime_warnings.rs	f4f_float_div_by_zero_reports_and_continues	owed	—	—	0	—	open
 runtime_warnings.rs	f4f_float_div_with_nullable_does_not_raise	owed	—	—	0	—	open
@@ -3388,7 +3388,7 @@ script_mode.rs	t02_script_diagnostic_uses_source_line_and_shows_snippet	owed	—
 script_mode.rs	t02_one_line_script_reports_line_one	owed	—	—	0	—	open
 script_mode.rs	mistyped_file_path_suggests_the_neighbour	owed	—	—	0	—	open
 script_mode.rs	an_escaped_quote_in_a_hole_does_not_make_a_program_a_script	owed	—	—	0	—	open
-self_append_in_a_fresh_process.rs	self_append_past_the_reallocation_threshold_survives_a_fresh_process	wrapper	—	—	0	—	open
+self_append_in_a_fresh_process.rs	self_append_past_the_reallocation_threshold_survives_a_fresh_process	wrapper	—	—	0	—	needs: a fresh-process run: one process per file, not a runner that interprets many files in one process (the fault depends on the allocator moving the block, which a warm heap hides) — tests/scripts/1062-self-append-reallocation.loft
 self_replace.rs	only_the_buffer_s_own_view_drops_its_deliveries	output	—	—	0	—	open
 self_replace.rs	the_cells_hold_with_the_rewrite_off	output	—	—	0	—	open
 self_update_swap.rs	self_update_replaces_the_running_binary	owed	—	—	0	—	open
@@ -3509,7 +3509,7 @@ store_facts.rs	a_scoped_image_tells_what_each_store_does_in_the_sources_terms	ca
 store_facts.rs	an_image_before_the_scope_pass_carries_no_facts	owed	—	—	0	—	open
 store_facts.rs	a_walk_holds_the_collection_it_walks	candidate	@FR-I-Replace	—	13	tests/fixtures/rebind-view-across-call.loft	open
 store_image_guard.rs	the_guard_says_whether_a_store_is_the_one_that_was_written	owed	—	—	0	—	open
-store_image_sound.rs	a_number_inside_an_image_that_does_not_hold_refuses_the_load	candidate	@FR-S-Index @FR-S-Sound	—	12	tests/scripts/store_load_prefix.loft	open
+store_image_sound.rs	a_number_inside_an_image_that_does_not_hold_refuses_the_load	candidate	@FR-S-Index @FR-S-Sound	—	12	tests/scripts/golden-images-whole.loft	open
 store_image_sound.rs	a_tree_or_a_reference_that_does_not_hold_refuses_the_load	candidate	@FR-S-Index @FR-S-Sound @FR-S-Tree	—	13	tests/scripts/golden-images-whole.loft	open
 store_image_sound.rs	a_spatial_or_trie_tree_that_does_not_hold_refuses_the_load	candidate	@FR-S-Sound @FR-S-Tree	—	13	tests/scripts/golden-images-paged.loft	open
 store_image_sound.rs	a_hoisted_loop_reads_no_further_than_the_record_holds	candidate	@FR-S-Sound	—	11	tests/scripts/store_load_prefix.loft	open
@@ -3536,15 +3536,15 @@ store_lifetime_1522.rs	rebind_keeps_the_buffers_store_native	output	—	—	0	�
 store_lifetime_1522.rs	rebind_keeps_the_buffers_store_strict_interpret	output	—	—	0	—	open
 store_lifetime_1522.rs	rebind_keeps_the_buffers_store_strict_native	output	—	—	0	—	open
 store_lifetime_1522.rs	the_pairing_is_load_bearing	output	—	—	0	—	open
-store_lifetime_1523.rs	displaced_free_asks_the_container_interpret	wrapper	—	—	0	—	open
-store_lifetime_1523.rs	displaced_free_asks_the_container_native	wrapper	—	—	0	—	open
-store_lifetime_1523.rs	displaced_free_asks_the_container_strict_interpret	wrapper	—	—	0	—	open
-store_lifetime_1523.rs	displaced_free_asks_the_container_strict_native	wrapper	@FR-O-Owner	—	29	tests/scripts/586-h6-list-dir-survives-file-read.loft	open
-store_lifetime_1523.rs	the_container_witness_is_load_bearing	wrapper	@FR-O-Owner	—	29	tests/scripts/586-h6-list-dir-survives-file-read.loft	open
-store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_interpret	wrapper	—	—	0	—	open
-store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_native	wrapper	—	—	0	—	open
-store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_strict_interpret	wrapper	—	—	0	—	open
-store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_strict_native	wrapper	—	—	0	—	open
+store_lifetime_1523.rs	displaced_free_asks_the_container_interpret	wrapper	—	—	0	—	closed: tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft (falsification owed)
+store_lifetime_1523.rs	displaced_free_asks_the_container_native	wrapper	—	—	0	—	closed: tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft (falsification owed)
+store_lifetime_1523.rs	displaced_free_asks_the_container_strict_interpret	wrapper	—	—	0	—	needs: the runner must set LOFT_STRICT_STORES=1 for this file (an `// @ARMED: LOFT_STRICT_STORES=1` header; the file has none) and must fail on a USE AFTER FREE / NEVER FREED report — tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft
+store_lifetime_1523.rs	displaced_free_asks_the_container_strict_native	wrapper	@FR-O-Owner	—	29	tests/scripts/586-h6-list-dir-survives-file-read.loft	needs: the runner must set LOFT_STRICT_STORES=1 for this file (an `// @ARMED: LOFT_STRICT_STORES=1` header; the file has none) and must fail on a USE AFTER FREE / NEVER FREED report — tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft
+store_lifetime_1523.rs	the_container_witness_is_load_bearing	wrapper	@FR-O-Owner	—	29	tests/scripts/586-h6-list-dir-survives-file-read.loft	needs: a must-fail control run under switches (no header annotation expresses 'fails with X when armed with Y'), and the port must implement LOFT_NO_DISPLACED_WITNESS and LOFT_NO_BUFFER_DETACH — tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft
+store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_interpret	wrapper	—	—	0	—	closed: tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft (falsification owed)
+store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_native	wrapper	—	—	0	—	closed: tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft (falsification owed)
+store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_strict_interpret	wrapper	—	—	0	—	needs: the runner must set LOFT_STRICT_STORES=1 for this file (an `// @ARMED: LOFT_STRICT_STORES=1` header; the file has none) and must fail on a USE AFTER FREE / NEVER FREED report — tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft
+store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_strict_native	wrapper	—	—	0	—	needs: the runner must set LOFT_STRICT_STORES=1 for this file (an `// @ARMED: LOFT_STRICT_STORES=1` header; the file has none) and must fail on a USE AFTER FREE / NEVER FREED report — tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft
 store_lifetime_890_889.rs	consumed_lift_cells_interpret	owed	—	—	0	—	open
 store_lifetime_890_889.rs	consumed_lift_cells_native	owed	—	—	0	—	open
 store_lifetime_890_889.rs	consumed_lift_cells_poison_interpret	owed	—	—	0	—	open
@@ -3556,8 +3556,8 @@ store_lifetime_890_889.rs	call_field_cells_poison_interpret	owed	—	—	0	—	o
 store_lifetime_890_889.rs	call_field_cells_poison_native	owed	—	—	0	—	open
 store_lifetime_890_889.rs	call_field_stays_leak_free	owed	—	—	0	—	open
 store_lifetime_890_889.rs	a_false_assertion_fails_the_script	owed	—	—	0	—	open
-store_lifetime_953.rs	call_result_into_a_nested_vector_leaves_the_buffer_alone	wrapper	—	—	0	—	open
-store_lifetime_953.rs	without_the_guard_the_oracle_still_fires	wrapper	—	—	0	—	open
+store_lifetime_953.rs	call_result_into_a_nested_vector_leaves_the_buffer_alone	wrapper	—	—	0	—	needs: the runner must set LOFT_STRICT_STORES=1 for this file (an `// @ARMED: LOFT_STRICT_STORES=1` header) and fail on any strict-store report; the file's value asserts miss three silent cells — tests/scripts/953-call-result-into-nested-vector.loft
+store_lifetime_953.rs	without_the_guard_the_oracle_still_fires	wrapper	—	—	0	—	needs: a must-fail control run under switches, and the port must implement LOFT_NO_RETBUF_CLAIM_GUARD — tests/scripts/953-call-result-into-nested-vector.loft
 store_memory_limit.rs	a_runaway_allocation_stops_at_the_ceiling_and_names_the_type	owed	—	—	0	—	open
 store_memory_limit.rs	the_ceiling_can_be_turned_off	owed	—	—	0	—	open
 store_memory_limit.rs	an_unreadable_limit_keeps_the_default_and_says_so	owed	—	—	0	—	open
@@ -3619,7 +3619,7 @@ store_persist_loft.rs	a_trie_survives_the_rebuild_and_comes_out_in_key_order	owe
 store_persist_loft.rs	store_load_keys_text_batches_what_the_loop_repeats	owed	—	—	0	—	open
 store_persist_loft.rs	store_load_keys_text_serves_a_trie	candidate	@FR-Col-Bucket	—	4	tests/scripts/a-hash-table-has-a-power-of-two-bucket-count.loft	open
 store_persist_loft.rs	a_hash_written_under_either_bucket_sizing_reads_under_both	candidate	@FR-Col-Bucket @FR-Col-Layouts	—	8	tests/scripts/a-store-holds-every-hash-layout-side-by-side.loft	open
-store_persist_loft.rs	every_hash_layout_lives_beside_the_others_in_one_store	candidate	@FR-Col-Layouts @FR-E-NullArg	—	21	tests/scripts/a-store-holds-every-hash-layout-side-by-side.loft	open
+store_persist_loft.rs	every_hash_layout_lives_beside_the_others_in_one_store	candidate	@FR-Col-Layouts @FR-E-NullArg	—	21	tests/golden/key-order-before/read.loft	open
 store_persist_loft.rs	an_image_in_the_old_key_order_is_converted	candidate	@FR-E-NullArg	—	17	tests/golden/key-order-before/read.loft	open
 store_persist_loft.rs	a_missing_image_is_refused_as_missing_not_as_bare	candidate	@FR-L-Sound	—	3	tests/scripts/store_load_layout_gate_changed.loft	open
 store_persist_loft.rs	an_untyped_reference_writes_a_linked_record_and_loads_a_url	candidate	@FR-L-Sound	—	3	tests/scripts/store_load_layout_gate_changed.loft	open
@@ -3706,18 +3706,18 @@ store_upgrade.rs	an_added_or_removed_child_field_upgrades	candidate	@FR-L-OutOfL
 store_upgrade.rs	cell_a_struct_wider_than_its_layout_has_types	owed	—	—	0	—	open
 store_upgrade.rs	cell_a_repeated_group_fact_replaces_the_first	owed	—	—	0	—	open
 store_upgrade.rs	cell_a_store_written_beside_another_same_named_type_reads_without_it	owed	—	—	0	—	open
-store_upgrade.rs	cell_a_qualified_type_whose_field_changed_is_still_refused	candidate	@FR-L-Null-Text @FR-S-Format	—	23	tests/scripts/golden-images-whole.loft	open
-store_upgrade.rs	cell_an_image_holding_the_nul_record_reads_null	candidate	@FR-L-Null-Text @FR-S-Format	—	23	tests/scripts/golden-images-whole.loft	open
-stream_fusion.rs	every_case_answers_the_staged_answer_on_every_backend	wrapper	—	—	0	—	open
-stream_fusion.rs	the_rule_fuses_exactly_the_local_walks	wrapper	—	—	0	—	open
-strict_index_lint.rs	default_off_interpret	wrapper	—	—	0	—	open
-strict_index_lint.rs	default_off_native	wrapper	—	—	0	—	open
-strict_index_lint.rs	flag_on_interpret	wrapper	—	—	0	—	open
-strict_index_lint.rs	flag_on_native	wrapper	—	—	0	—	open
-strict_index_text_lint.rs	default_on_interpret	wrapper	—	—	0	—	open
-strict_index_text_lint.rs	default_on_native	wrapper	—	—	0	—	open
-strict_index_text_lint.rs	opt_out_interpret	wrapper	—	—	0	—	open
-strict_index_text_lint.rs	opt_out_native	wrapper	—	—	0	—	open
+store_upgrade.rs	cell_a_qualified_type_whose_field_changed_is_still_refused	candidate	@FR-L-Null-Text @FR-S-Format	—	23	tests/scripts/157-lazy-split.loft	open
+store_upgrade.rs	cell_an_image_holding_the_nul_record_reads_null	candidate	@FR-L-Null-Text @FR-S-Format	—	23	tests/scripts/157-lazy-split.loft	open
+stream_fusion.rs	every_case_answers_the_staged_answer_on_every_backend	wrapper	—	—	0	—	needs: an expected-stdout companion (the file has no assert at all); a second run under LOFT_NO_STREAM=1; the --ship tier — tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft
+stream_fusion.rs	the_rule_fuses_exactly_the_local_walks	wrapper	—	—	0	—	output: the sorted, deduplicated `stream:` trace lines equal 51 exact verdicts
+strict_index_lint.rs	default_off_interpret	wrapper	—	—	0	—	needs: the corpus must enter the test corpus (it lives under doc/, no asserts, not run by the runner) with `// @ARMED: LOFT_DENY_WARNINGS=1` so a stray warning fails — doc/claude/plans/102-stability-contract/strict-index-corpus.loft
+strict_index_lint.rs	default_off_native	wrapper	—	—	0	—	needs: the corpus must enter the test corpus (it lives under doc/, no asserts, not run by the runner) with `// @ARMED: LOFT_DENY_WARNINGS=1` so a stray warning fails — doc/claude/plans/102-stability-contract/strict-index-corpus.loft
+strict_index_lint.rs	flag_on_interpret	wrapper	—	—	0	—	output: exit 0; exactly 3 warnings with the lint text, naming index `i`, at corpus lines 18, 24 and 31
+strict_index_lint.rs	flag_on_native	wrapper	—	—	0	—	output: exit 0; exactly 3 warnings with the lint text, naming index `i`, at corpus lines 18, 24 and 31
+strict_index_text_lint.rs	default_on_interpret	wrapper	—	—	0	—	output: exit 0; exactly 3 warnings with the lint text, naming index `i`, at corpus lines 15, 54 and 66
+strict_index_text_lint.rs	default_on_native	wrapper	—	—	0	—	output: exit 0; exactly 3 warnings with the lint text, naming index `i`, at corpus lines 15, 54 and 66
+strict_index_text_lint.rs	opt_out_interpret	wrapper	—	—	0	—	needs: the corpus must enter the test corpus (it lives under doc/) with `// @ARMED: LOFT_NO_STRICT_INDEX_TEXT=1 LOFT_DENY_WARNINGS=1` — which cannot share one file with the default-on run — doc/claude/plans/110-len-size-semantics/strict-index-text-corpus.loft
+strict_index_text_lint.rs	opt_out_native	wrapper	—	—	0	—	needs: the corpus must enter the test corpus (it lives under doc/) with `// @ARMED: LOFT_NO_STRICT_INDEX_TEXT=1 LOFT_DENY_WARNINGS=1` — which cannot share one file with the default-on run — doc/claude/plans/110-len-size-semantics/strict-index-text-corpus.loft
 strings.rs	utf8_index	candidate	—	#356	1	loft-suite/attic/scripts/repro_p356.loft	open
 strings.rs	string_scope	owed	—	—	0	—	open
 strings.rs	loop_variable	owed	—	—	0	—	open
@@ -3783,15 +3783,15 @@ testing.rs	json_escaped_text_round_trips	owed	—	—	0	—	open
 testing.rs	real_newlines_become_escaped	owed	—	—	0	—	open
 testing.rs	real_tabs_round_trip	owed	—	—	0	—	open
 testing.rs	curly_braces_passthrough	owed	—	—	0	—	open
-text_buffer_ledger.rs	every_text_buffer_a_frame_mints_is_released	wrapper	—	—	0	—	open
-text_buffer_ledger.rs	both_backends_answer_the_same	wrapper	—	—	0	—	open
-text_buffer_ledger.rs	a_text_block_whose_tail_is_its_own_local_releases_it	wrapper	—	—	0	—	open
-text_buffer_ledger.rs	own_text_tails_answer_alike	wrapper	—	—	0	—	open
-text_buffer_ledger.rs	a_yielding_main_finishes_under_the_test_runner	wrapper	—	—	0	—	open
-text_buffer_ledger.rs	a_halted_frame_releases_the_texts_it_holds	wrapper	—	—	0	—	open
-text_buffer_ledger.rs	an_arrived_absence_keeps_a_tuples_text_frees	wrapper	—	—	0	—	open
-text_buffer_ledger.rs	arrived_absence_tuples_answer_alike	wrapper	—	—	0	—	open
-text_return_analysis.rs	text_return_analysis_matches_corpus	wrapper	—	—	0	—	open
+text_buffer_ledger.rs	every_text_buffer_a_frame_mints_is_released	wrapper	—	—	0	—	needs: a text-buffer ledger guard in the runner (the LOFT_TEXT_TIMELINE=1 run asserting `NO text leak`; the store leak guard does not count text buffers) and a header annotation arming it for this file — tests/scripts/1357-every-text-buffer-a-frame-mints-is-released.loft
+text_buffer_ledger.rs	both_backends_answer_the_same	wrapper	—	—	0	—	closed: tests/scripts/1357-every-text-buffer-a-frame-mints-is-released.loft (falsification owed)
+text_buffer_ledger.rs	a_text_block_whose_tail_is_its_own_local_releases_it	wrapper	—	—	0	—	needs: a text-buffer ledger guard in the runner (the LOFT_TEXT_TIMELINE=1 run asserting `NO text leak`; the store leak guard does not count text buffers) and a header annotation arming it for this file — tests/scripts/a-text-block-whose-tail-is-its-own-local-releases-it.loft
+text_buffer_ledger.rs	own_text_tails_answer_alike	wrapper	—	—	0	—	closed: tests/scripts/a-text-block-whose-tail-is-its-own-local-releases-it.loft (falsification owed)
+text_buffer_ledger.rs	a_yielding_main_finishes_under_the_test_runner	wrapper	—	—	0	—	host: `test result: ok` and stderr holds `NO text leak` (the runner resumes a yielding main to its end)
+text_buffer_ledger.rs	a_halted_frame_releases_the_texts_it_holds	wrapper	—	—	0	—	needs: a text-buffer ledger guard in the runner (the LOFT_TEXT_TIMELINE=1 run asserting `NO text leak`; the store leak guard does not count text buffers) and a header annotation arming it for this file — tests/scripts/2121-a-halted-frame-releases-the-texts-it-holds.loft
+text_buffer_ledger.rs	an_arrived_absence_keeps_a_tuples_text_frees	wrapper	—	—	0	—	needs: a text-buffer ledger guard in the runner (the LOFT_TEXT_TIMELINE=1 run asserting `NO text leak`; the store leak guard does not count text buffers) and a header annotation arming it for this file — tests/scripts/an-arrived-absence-keeps-a-tuples-text-frees.loft
+text_buffer_ledger.rs	arrived_absence_tuples_answer_alike	wrapper	—	—	0	—	closed: tests/scripts/an-arrived-absence-keeps-a-tuples-text-frees.loft (falsification owed)
+text_return_analysis.rs	text_return_analysis_matches_corpus	wrapper	—	—	0	—	output: exit 0; the dump file's `TRA <fn> => <kind>` lines match every `// VERDICT:` comment in the corpus (>= 15)
 text_run.rs	a_run_read_once_as_text_is_read_in_place_and_anything_else_keeps_its_vector	output	—	—	0	—	open
 text_run.rs	the_switch_keeps_every_vector	output	—	—	0	—	open
 text_set_header.rs	the_cells_hold_under_the_hoist_falsifiers_in_both_switch_states	output	—	—	0	—	open
@@ -3904,8 +3904,8 @@ transitive_binding.rs	without_a_root_declaration_the_dependencys_range_decides	o
 transitive_binding.rs	the_roots_copy_answers_every_depth_and_every_sharer	output	—	—	0	—	open
 twin_base.rs	the_cells_hold_on_both_backends_in_both_switch_states_under_the_falsifiers	output	—	—	0	—	open
 typst_compiles.rs	every_generated_typst_source_still_compiles	output	—	—	0	—	open
-uaf_gen_detector.rs	uaf_gen_is_silent_on_clean_programs	wrapper	—	—	0	—	open
-uaf_gen_detector.rs	uaf_gen_still_fires_when_a_ref_goes_stale	wrapper	—	—	0	—	open
+uaf_gen_detector.rs	uaf_gen_is_silent_on_clean_programs	wrapper	—	—	0	—	leaves: Calibrates a debugging detector built into the Rust interpreter's operand stack (generation stamps, the copy_result slide); the port has no LOFT_UAF_GEN, and both scripts stay in the corpus on their own asserts (both exit 0 on the port).
+uaf_gen_detector.rs	uaf_gen_still_fires_when_a_ref_goes_stale	wrapper	—	—	0	—	leaves: Calibrates a debugging detector built into the Rust interpreter's operand stack (generation stamps, the copy_result slide); the port has no LOFT_UAF_GEN, and both scripts stay in the corpus on their own asserts (both exit 0 on the port).
 undeclared_dependency.rs	an_undeclared_registry_package_resolves_and_says_so	owed	—	—	0	—	open
 undeclared_dependency.rs	a_declared_dependency_is_silent	owed	—	—	0	—	open
 undeclared_dependency.rs	a_script_with_no_manifest_hears_nothing	owed	—	—	0	—	open
@@ -3944,10 +3944,10 @@ use_analysis.rs	move_elide_corpus_hardening_shapes_stay_correct	owed	—	—	0	�
 use_analysis.rs	report_copies_is_user_facing_and_prints_once	owed	—	—	0	—	open
 use_analysis.rs	warn_copies_is_default_on_advice	owed	—	—	0	—	open
 use_analysis.rs	a_dependency_copy_is_reported_against_the_dependency_file	candidate	@FR-R-MoveLast	—	13	tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft	open
-use_analysis.rs	the_literal_host_admits_and_declines_where_the_cells_say	candidate	@FR-O-Borrow @FR-R-MoveLast	—	32	tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft	open
+use_analysis.rs	the_literal_host_admits_and_declines_where_the_cells_say	candidate	@FR-O-Borrow @FR-R-MoveLast	—	32	tests/scripts/974-accessor-returned-record-borrows-its-container.loft	open
 use_analysis.rs	a_borrowed_field_copy_is_one_view_bound_where_the_copy_was	candidate	@FR-O-Borrow	—	19	tests/scripts/974-accessor-returned-record-borrows-its-container.loft	open
 user_docs.rs	every_program_a_user_reads_runs_clean	script	—	—	0	—	open
-value_record_args.rs	a_record_argument_is_read_after_the_arguments_that_write_it	wrapper	—	—	0	—	open
+value_record_args.rs	a_record_argument_is_read_after_the_arguments_that_write_it	wrapper	—	—	0	—	needs: an expected-stdout companion or six asserts in the file (it only prints; its header says it asserts nothing), and a run on the --ship tier — the only tier where the defect showed — tests/scripts/a-record-argument-is-read-after-the-arguments-that-write-it.loft
 value_struct_alloc.rs	value_struct_vector_allocs_are_flat_in_n	output	—	—	0	—	open
 value_struct_alloc.rs	value_struct_vector_matches_reference_struct	output	—	—	0	—	open
 value_struct_alloc.rs	value_struct_field_allocs_are_flat_in_n	output	—	—	0	—	open
@@ -4066,7 +4066,7 @@ wrap.rs	aggregates	owed	—	—	0	—	open
 wrap.rs	file_result	owed	—	—	0	—	open
 wrap.rs	generics	owed	—	—	0	—	open
 wrap.rs	init_fields	owed	—	—	0	—	open
-wrap.rs	caveats	candidate	@FR-F-Test	#306 #367 #369	39	loft-suite/attic/scripts/369-pln22-shared-enum-variants.loft	open
+wrap.rs	caveats	candidate	@FR-F-Test	#306 #367 #369	39	tests/fixtures/libs/gridmesh/src/gridmesh.loft	open
 wrap.rs	p369_silent_runtime_fault_fails_harness	candidate	—	#369	1	loft-suite/attic/scripts/369-pln22-shared-enum-variants.loft	open
 wrap.rs	test_result_states_its_backend_scope	owed	—	#631	0	—	open
 wrap.rs	loft_test_runs_admission_and_states_its_scope	owed	—	#631	0	—	open

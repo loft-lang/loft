@@ -218,7 +218,9 @@ def main():
     for k in ("wrapper", "candidate", "owed", "output", "script", "host", "leaves"):
         per_test = sum(1 for r in trows if r[2] == k)
         print(f"  {k:10} {totals[k]:4} files  {tests_of[k]:5} tests in them  ({per_test} tests classed {k})")
-    print(f"  closed     {sum(1 for r in trows if r[7] != 'open')} tests")
+    judged = collections.Counter(r[7].split(":")[0] for r in trows if r[7] != "open")
+    print("  judged     " + (", ".join(f"{n} {k}" for k, n in judged.most_common()) or "none")
+          + f"; {sum(1 for r in trows if r[7] == 'open')} open")
 
 
 if __name__ == "__main__":
