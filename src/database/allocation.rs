@@ -1630,6 +1630,13 @@ impl Stores {
         }
     }
 
+    /// The `File` at `file` was read from an image: the handle it names was the writing
+    /// process's, so it names none here and opens its own on first use (`@FR-H-Handle`).
+    pub(super) fn clear_file_handle(&mut self, file: &DbRef) {
+        self.store_mut(file)
+            .set_i32_raw(file.rec, file.pos + 28, i32::MIN);
+    }
+
     /// `@FR-L-CapOwn` — does `db` name a store that is still allocated (`OpStoreLive`)?  The
     /// question [`Self::free_named`] asks before it releases one: a closure record's cascade
     /// is emitted ahead of each free of the record and runs only where that free releases.
@@ -6667,9 +6674,16 @@ impl Stores {
                 }
                 // `@FR-S-Inline` — an inline table written with its entries at their buckets is
                 // made dense before anything reads it through this build's placement.
-                Some(older) => older.into_iter().try_for_each(|(nr, claim)| {
-                    crate::hash::inline_densify(&mut self.allocations[nr as usize], claim)
-                }),
+                // Each `File` in it opens its own handle (`@FR-H-Handle`).  The files go first: a
+                // table made dense moves its entries.
+                Some(adopt) => {
+                    for file in &adopt.files {
+                        self.clear_file_handle(file);
+                    }
+                    adopt.older_inline.into_iter().try_for_each(|(nr, claim)| {
+                        crate::hash::inline_densify(&mut self.allocations[nr as usize], claim)
+                    })
+                }
             }
         } else {
             Ok(())
@@ -7251,24 +7265,28 @@ impl Stores {
 
     /// [`Self::verify_graph_ok`] for an image standing in its slot before it is adopted, its
     /// stored references still naming the slot it was written from (`recorded`).  Sound, it
-    /// answers the inline hash tables written at their buckets, for the loader to convert.
+    /// answers what the loader changes in it.
     pub(super) fn verify_image_ok(
         &self,
         r: &DbRef,
         recorded: Option<u16>,
-    ) -> Option<Vec<(u16, u32)>> {
+    ) -> Option<super::image_sound::Adopt> {
         self.verify_as(r, super::image_sound::Own::Image(recorded))
     }
 
-    fn verify_as(&self, r: &DbRef, own: super::image_sound::Own) -> Option<Vec<(u16, u32)>> {
+    fn verify_as(
+        &self,
+        r: &DbRef,
+        own: super::image_sound::Own,
+    ) -> Option<super::image_sound::Adopt> {
         let tp = self.allocations[r.store_nr as usize].known_type;
         if tp == u16::MAX {
             return None;
         }
         let tp = self.type_at(r, tp);
         let mut problems = 0u32;
-        let older = self.validate_image_claims(r, tp, "store_verify", &mut problems, own);
-        (problems == 0).then_some(older)
+        let adopt = self.validate_image_claims(r, tp, "store_verify", &mut problems, own);
+        (problems == 0).then_some(adopt)
     }
 
     /// loft#790 — the type of what `r` actually POINTS AT, given the type its
@@ -8335,9 +8353,12 @@ impl Stores {
             // Both tree kinds store an element as a claimed RECORD with its payload
             // at offset 8, so the copy is the same claim; only the linker differs.
             PagedKind::Trie | PagedKind::Radix => {
-                // A record the image does not hold whole is not an entry (`@FR-S-Paged`).
+                // A record the image does not hold whole, or one with less room than its element
+                // takes, is not an entry (`@FR-S-Paged`).
                 let size = reader.record_extent(src_rec).unwrap_or(0);
-                if size < 2 {
+                let need = u64::from(crate::store::RECORD_PAYLOAD)
+                    + u64::from(self.size(content_tp)).max(1);
+                if u64::from(size) * 8 < need {
                     return false;
                 }
                 let store = &mut self.allocations[local.store_nr as usize];
@@ -8435,6 +8456,13 @@ impl Stores {
                 );
             }
             return;
+        }
+        if self.types[tp as usize].name == "File" {
+            self.clear_file_handle(&DbRef {
+                store_nr,
+                rec: dst_rec,
+                pos: dst_fb,
+            });
         }
         let fields = match &self.types[tp as usize].parts {
             Parts::Struct(f) | Parts::EnumValue(_, f) => f.clone(),

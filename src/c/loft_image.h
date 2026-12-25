@@ -1662,6 +1662,9 @@ static void loft_vc_queue_target(loft_cx *cx, const loft_tdesc *T, uint32_t nt, 
  * walked. */
 static void loft_vc_fields(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems) {
     loft_store_t *s = &cx->stores[r.store_nr];
+    /* The handle a `File` of an image names was the writing process's: it names none here, and
+     * the record opens its own on first use (`@FR-H-Handle`). */
+    if (T[tp].file == 2 && cx->vc_own != LOFT_VC_LIVE) loft_set_u32(cx, s, r.rec, r.pos + 28, 0x80000000u);
     const loft_vc_field *f = cx->vc_fields + cx->vc_field_at[tp], *end = cx->vc_fields + cx->vc_field_at[tp + 1];
     for (; f < end; f++) {
         if (f->kind == LOFT_VC_TEXT) {
@@ -1781,7 +1784,7 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
         uint32_t *out = (uint32_t *) malloc(((size_t) count + 1) * 2 * sizeof(uint32_t));
         uint8_t *named = dense ? (uint8_t *) calloc((size_t) places + 1, 1) : NULL;
         if (!out || (dense && !named)) { fputs("loft: out of memory\n", stderr); abort(); }
-        uint32_t e0 = loft_h_ent0(cx, count, sb);
+        uint32_t e0 = loft_h_ent0(cx, count, sb), last = 0;
         for (uint32_t at = 0; at < count; at++) {
             uint32_t seq = loft_h_bucket_seq(loft_u32(cx, s, claim, LOFT_H_BUCKET0 + at * sb), narrow);
             if (seq != 0) used++;
@@ -1794,6 +1797,7 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
                 return 0;
             }
             if (dense) named[seq] = 1;
+            if (seq > last) last = seq;
             out[2 * *n] = claim;
             out[2 * *n + 1] = dense ? loft_h_inline_pos(cx, e0, seq, stride) : e0 + at * stride;
             (*n)++;
@@ -1801,7 +1805,9 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
         free(named);
         uint32_t live = loft_u32(cx, s, claim, LOFT_H_INLINE_LEN_FLD), tombs = loft_u32(cx, s, claim, LOFT_AR_FREE_FLD);
         uint64_t said = (uint64_t) live + tombs;
-        if (used > said || said > places) {
+        /* An insert takes an empty bucket, never a tombstone's, and a removal leaves its bucket
+         * in use: the two counts name every bucket in use, so no entry goes unwalked. */
+        if (used != said || said > places) {
             LOFT_VC_BAD("hash table record %u has %llu buckets in use of %u and says %u entries and %u removed", claim,
                         (unsigned long long) used, count, live, tombs);
             free(out);
@@ -1813,6 +1819,12 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
         uint32_t next = loft_u32(cx, s, claim, LOFT_AR_NEXT_FLD);
         if (dense && (uint64_t) (next ? next : 1) - 1 != said) {
             LOFT_VC_BAD("hash table record %u hands out entry %u next and says %llu filed", claim, next, (unsigned long long) said);
+            free(out);
+            *n = 0;
+            return 0;
+        }
+        if (dense && last > said) {
+            LOFT_VC_BAD("hash table record %u names entry %u; it has handed out %llu", claim, last, (unsigned long long) said);
             free(out);
             *n = 0;
             return 0;
