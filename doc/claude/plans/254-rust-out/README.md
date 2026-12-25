@@ -51,6 +51,7 @@ runs on the same programs; where the two differ the rule decides, not the Rust.
 |---|---|---|---|
 | S1 | **Each file compiles on its own**, in any order, a `use` cycle included, by default | @PLN253: a file alone gives the bytes of the whole build, for `lil_elab`, `lil_middle`, `lil_vm` and `cgen` | Rust built each of 79 elaborator files alone; with two switches on 71 are equal, 6 differ in a number in a comment, 2 in a body.  The loft twin equals Rust on a cycle of three files; its whole build of the elaborator is not measured to the end |
 | S2 | **The emitted C is equal, byte for byte** (R12): Rust and loft in loft, whole and per file | `scripts/emit_compare.py` over the corpus: 0 functions differ, nothing normalised away | The form `--emit-c` writes: 6 of 7 programs of `tests/docs` the same bytes on `7cac6b8cb6`, one differs in 4 functions; the corpus is not measured.  The forms of a run and of `--ship`: [below](#the-three-forms-of-the-c) |
+| S2b | **A whole program is equal in each build** (R15): development (`--native`), `--production` and `--ship` | `routing` (no library, number kernels), then `crawler` (the largest, with its libraries): the C of both compilers the same bytes in the three builds, and the program built from loft in loft's C passes the program's own tests | Not measured |
 | S3 | **Answers are compared in full**: printed text, stores left, diagnostics, for every program | `lil_check.py` over the corpus, with those three in its verdict | The exit is compared everywhere, the text not for 339 programs that print; a store left by a compiled program is a warning; diagnostics only where an annotation asks.  For 1,394 plain programs with a `main` the compiled half runs `cgen` on the image of the Rust front end, so its `pass` says nothing of `lil_elab` and `lil_middle` |
 | S4 | **A test's switch works in the port** | Per `LOFT_*` switch on an `@ARMED` line a program that must FAIL with it on, through both halves | 110 programs name one; 14 use a switch the port names nowhere; for the rest a name in the source is no proof |
 | S5 | **The rule against run-time deciders is guarded on the port** | `scripts/runtime_lifetime.py` counts `selfhost/src` and `lib/loft_*` too | It reads `src` and `default` |
@@ -58,7 +59,8 @@ runs on the same programs; where the two differ the rule decides, not the Rust.
 
 ### The three forms of the C
 
-Equal C (S2) holds for each form Rust writes.  Read from the sources and tried on four programs
+Equal C (S2) holds for each form Rust writes.  `--production` sets `LOFT_PRODUCTION`, under which
+the parser leaves out the marks against a second drop; it is compared as a build of its own (S2b).  Read from the sources and tried on four programs
 of `tests/docs`; `--lean` gave the text of `--emit-c` in all four.
 
 | Form | What sets it apart in Rust | What loft in loft lacks |
@@ -316,7 +318,7 @@ switched before the cut, never at it.  "now" in the table reads: once @PLN253 is
 | Step | What | Starts when | Why here |
 |---|---|---|---|
 | **0** | **@PLN253**, and beside it what measures: S2 to S6's reports, the ledger of P3b. | now | Only a file that compiles alone has a time and a memory of its own to work on, and equal C needs no judgement. |
-| **0b** | **The switch**: S1 to S6 hold, then loft in loft decides. | S1–S6 | The Rust beside it shows every difference while it can still be asked. |
+| **0b** | **The switch**: S1 to S6 hold, S2b with them, then loft in loft decides. | S1–S6 | The Rust beside it shows every difference while it can still be asked. |
 | **1** | **P0 — the positions and the pins.**  One session. | now | Every later step is read as a count that falls.  Without the pins nobody can say which push moved one, and @PLN91's tables still describe the tree before parity. |
 | **1** | **P1's probe — the toolchain's own sources through itself** (in flight, the porter). | now | Its answer sizes P1: what is refused, how long a build takes.  Everything in step 3 waits on P1. |
 | **2a** | **P5 — the 23 C twins, the `cref` lane, the table of both ratios.** | now | Needs no fixpoint.  It sets the form P5L copies, and its table is what the open question on @C136's number is ruled from. |
@@ -380,6 +382,10 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
 - **R14 — the largest obstacles (owner, 2026-12-25).**  For the switch it is speed: the largest
   gaps between loft in loft and Rust are cured first.  For the removal it is the tests written
   directly in Rust.  A Rust test that only starts loft on a program can be built again.
+
+- **R15 — a larger program proves the switch (owner, 2026-12-25).**  At least one larger program
+  is equal in its development, production and ship builds.  The `--ship` tier of loft in loft is
+  therefore part of the switch, not of the cut.
 
 ## Open design questions
 
