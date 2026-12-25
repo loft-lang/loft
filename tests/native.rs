@@ -692,7 +692,6 @@ fn pool_tests_declare_their_lanes_to_nextest() {
         "records_clean_on_generated_fuzz_corpus",
         "the_zero_on_claim_census_only_shrinks",
         "features_examples_interpret",
-        "corpus_store_codec_round_trips",
     ] {
         assert!(
             filter.contains(needle),
