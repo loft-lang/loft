@@ -41,7 +41,7 @@ class Compare(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.dir = d.name
-        self.tools = {"tier": "test", "std": "std"}
+        self.tools = {"tier": "test", "std": "std", "form": "emit-c"}
         for name, text in (("loft", LOFT), ("lil_elab", ELAB), ("lil_middle", MIDDLE), ("cgen", CGEN)):
             p = self.tools[name] = os.path.join(d.name, name)
             with open(p, "w", encoding="utf-8") as f:
@@ -91,6 +91,20 @@ class Compare(unittest.TestCase):
         self.assertEqual({f["function"]: f["cause"] for f in found},
                          {"n_one": ec.FOLLOWS, "n___dflt_a_b": "only loft in loft writes n___dflt_F"})
         self.assertIn("| 1 | 1 | 1 | lil_elab | `only loft in loft writes n___dflt_F` |", "\n".join(ec.causes(found)))
+
+    def test_a_table_that_one_side_lacks_is_told(self):
+        found = self.run_one(ONE + MAIN, NAMES + ONE.replace("1", "2") + MAIN)[1]
+        self.assertEqual([(f["function"], f["cause"][:42]) for f in found],
+                         [("(loft_tnames)", "(loft_tnames) only loft in loft writes sta"), ("n_one", "another number or name in: f(cx, #);")])
+
+    def test_a_variable_the_compiler_made_is_told_before_a_line(self):
+        other = ONE.replace("{\n", "{\n    loft_ref v3___vdisp_1 = LOFT_NONE;\n    int64_t t1;\n")
+        self.assertEqual([f["cause"] for f in self.run_one(ONE, other)[1]],
+                         ["variables the compiler made: loft in loft has 1 more __vdisp"])
+
+    def test_the_statement_is_told_and_not_the_declaration_it_needs(self):
+        a, b = (ONE.replace("{\n", "{\n    %s t1;\n    t1 = %s;\n" % x) for x in (("int64_t", "f(cx)"), ("uint8_t", "g(cx)")))
+        self.assertEqual([f["cause"] for f in self.run_one(a, b)[1]], ["t# = f(cx); ↔ t# = g(cx);"])
 
     def test_a_table_is_told_by_the_entry_that_differs(self):
         row, found = self.run_one(NAMES + MAIN, NAMES.replace(', "long"', "") + MAIN)

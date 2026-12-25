@@ -191,8 +191,8 @@ python3 scripts/emit_compare.py prog.loft --out /tmp/emit
 ```
 
 It ends with the same report, and `/tmp/emit/0000-prog.loft.diff` is the difference, Rust's lines
-with `-`.  Rust's side is `loft --emit-c`.  A run and `--ship` compile other forms, which are not
-compared.  Only `same` is equal:
+with `-`.  Rust's side is `loft --emit-c`; `--form run` compares what `loft --native` compiles.
+The form of `--ship` is not compared: loft in loft does not write it.  Only `same` is equal:
 
 | Answer | Meaning |
 |---|---|

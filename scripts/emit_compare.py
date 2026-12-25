@@ -10,16 +10,18 @@
 
 For each program: does each side write C, is it the same text, which functions differ and why, and
 what each step cost in processor time and peak memory.  Only the same text is equal.  Loft in loft works in three steps, `lil_elab`
-(source to IR), `lil_middle` (the scope pass) and `cgen` (C); Rust does it in one process.  Rust's
-C is that of `--emit-c`, the form loft in loft writes; a run compiles another (`--native-emit`),
-which leaves some calls standing that this one puts inline.  Rust starts without its caches, so
+(source to IR), `lil_middle` (the scope pass) and `cgen` (C); Rust does it in one process.  `--form
+emit-c` compares the C of `loft --emit-c`, a program closed for changes; `--form run` that of
+`loft --native`, which can be reloaded while it runs and so keeps calls that the other puts inline.
+Loft in loft learns the form from the standard library's image.  Rust starts without its caches, so
 its figures hold the standard library's parse, which loft in loft takes prepared: they flatter
 loft in loft a little, and are the same each time.  Programs run one at a time, so a step's
 figures are its own.  The runtime both copy into the C (`src/c`) is not counted.
 
 A difference is told by the step it comes from.  Rust's own image goes to the later tools: where
 `cgen` writes other C from the image Rust's `cgen` had, the cause is there; else where
-`lil_middle` does from what Rust's parser left, it is there; else it is in `lil_elab`.  Its cause is
+`lil_middle` does from what Rust's parser left, it is there; else it is in `lil_elab`.  (Rust writes
+no image of the form `run`: there the first two are told as `lil_middle or cgen`.)  Its cause is
 the first line that differs in the function, with names and numbers taken out; differences of one
 cause and one step are one line in the report, with the smallest program that shows it.
 
@@ -54,6 +56,7 @@ FN_COLS = ["program", "lines", "function", "step", "cause", "rust", "loft in lof
 FOLLOWS = "other numbers alone, which follow from a function that one side has more"
 SAME, NUMBERS, DIFFERS = "same", "differs in numbers or order only", "differs"
 HEAD = re.compile(r"^(?!#|typedef|//|/\*)[A-Za-z_][^;={]*?\b(\w+)\([^;]*\)\s*\{?\s*$")
+DECLARED = re.compile(r"\s+(?:const )?\w+ \**[tv]\d+\w*(?:\[\d+\])?(?: = [^()]*)?;$")
 TABLE = re.compile(r"(?:static |const |extern )*[\w \*]*?\b(\w+)(?:\[[^\]]*\])* = ")
 
 
@@ -133,7 +136,8 @@ def general(line):
     """A line of C without what a program chose: its names, its numbers, its texts."""
     line = line.strip()
     line = re.sub(r'"(?:[^"\\]|\\.)*"', '"…"', line)
-    line = re.sub(r"\bv\d+_\w+", "v#", line)
+    line = re.sub(r"\bv\d+_(__?[a-z]\w*?)(?:_\d+)?\b", r"v#_\1", line)  # a variable the compiler made keeps its kind
+    line = re.sub(r"\bv\d+_(?!_)\w+", "v#", line)
     line = re.sub(r"\b([ntf]_)(\d+\w+|(?!__)\w+)", r"\1F", line)
     line = re.sub(r"\b(n___[a-z]+_)\w+", r"\1F", line)
     return re.sub(r"\d+", "#", line)[:200]
@@ -143,6 +147,10 @@ def first_pair(a, b):
     """The first line that differs, on both sides: one that differs in more than a number or name
     where there is one.  In a table's row, the first entry that differs."""
     a, b = a.split("\n"), b.split("\n")
+    # The variables stand first in a function and follow from its statements.
+    x, y = ([i for i in t if not DECLARED.match(i)] for t in (a, b))
+    if x != y:
+        a, b = x, y
     both = range(min(len(a), len(b)))
     number = next((i for i in both if a[i] != b[i]), len(both))
     k = next((i for i in both if a[i] != b[i] and general(a[i]) != general(b[i])), number if len(a) == len(b) else len(both))
@@ -155,6 +163,11 @@ def first_pair(a, b):
     return x, y
 
 
+def made_variables(text):
+    """How many variables of each kind the compiler made in a function: `__ref`, `__vdisp`, …"""
+    return collections.Counter(re.sub(r"_\d+$", "", n) for n in {m[1] for m in re.finditer(r"\bv\d+_(__?[a-z]\w*)", text)})
+
+
 def cause_of(ta, tb):
     """`(cause, Rust's line, loft in loft's)` of one function; `None` is a side without it."""
     if ta is None or tb is None:
@@ -164,6 +177,10 @@ def cause_of(ta, tb):
                 head if tb is None else "", head if ta is None else "")
     a, b = first_pair(ta, tb)
     ga, gb = general(a), general(b)
+    ma, mb = made_variables(ta), made_variables(tb)
+    if ma != mb:
+        told = [f"{side} has {n} more {kind}" for side, m in (("Rust", ma - mb), ("loft in loft", mb - ma)) for kind, n in sorted(m.items())]
+        return "variables the compiler made: " + ", ".join(told), a, b
     if ga == gb:
         return f"another number or name in: {ga}", a, b
     return f"{ga}  ↔  {gb}", a, b
@@ -182,10 +199,10 @@ def later_steps(prog, tools, env, timeout, t, runtime):
     image, parsed, closed, c = (os.path.join(t, n) for n in ("r.image", "r.parsed", "r.closed", "r2.c"))
     src_c = os.path.join(ROOT, "src", "c")
     got = []
-    for name, chain in (("cgen", [([tools["loft"], "--emit-image", image, prog], env), ([tools["cgen"], image, c, src_c], env)]),
-                        ("middle", [([tools["loft"], "--emit-image", os.devnull, prog], {**env, "LOFT_EMIT_PARSED": parsed}),
-                                    ([tools["lil_middle"], "--close", parsed, closed, tools["std"]], env),
-                                    ([tools["cgen"], closed, c, src_c], env)])):
+    closing = [([tools["loft"], "--emit-image", os.devnull, prog], {**env, "LOFT_EMIT_PARSED": parsed}),
+               ([tools["lil_middle"], "--close", parsed, closed, tools["std"]], env), ([tools["cgen"], closed, c, src_c], env)]
+    writing = [([tools["loft"], "--emit-image", image, prog], env), ([tools["cgen"], image, c, src_c], env)]
+    for name, chain in ([("middle or cgen", closing)] if tools["form"] == "run" else [("cgen", writing), ("middle", closing)]):
         if os.path.exists(c):
             os.unlink(c)
         ok = all(step(cmd, e, timeout)[0] == 0 for cmd, e in chain) and os.path.exists(c)
@@ -196,6 +213,7 @@ def later_steps(prog, tools, env, timeout, t, runtime):
 def why_functions(fa, fb, later):
     """A row per function that is not the same: its step, its cause, both lines.  Where one side has
     a function more, every later function has another number: that is no cause of its own."""
+    names = set(fa), set(fb)
     more = {n for n in set(fa) ^ set(fb) if n[0] != "("}
     apart = {n for n in set(fa) | set(fb) if fa.get(n) != fb.get(n)}
     if apart != {"(declarations)"}:
@@ -212,11 +230,11 @@ def why_functions(fa, fb, later):
                 at = name
                 break
         cause, *lines = cause_of(fa.get(n), fb.get(n))
-        if more and n not in more and shape(fa[n].split("\n")) == shape(fb[n].split("\n")):
+        if more and n in names[0] & names[1] and shape(fa[n].split("\n")) == shape(fb[n].split("\n")):
             cause = FOLLOWS
         if n[0] == "(" and cause != FOLLOWS:
             cause = f"{n} {cause}"
-        yield (n, TOOL_OF.get(at, at), cause, *lines)
+        yield (n, TOOL_OF.get(at, at.replace("middle", "lil_middle")), cause, *lines)
 
 
 def why(said):
@@ -232,7 +250,7 @@ def compare(nr, prog, tools, env, timeout, out, runtime, found):
         row["lines"] = sum(1 for _ in f)
     with tempfile.TemporaryDirectory(prefix="emit-") as t:
         r, raw, closed, c = (os.path.join(t, n) for n in ("rust.c", "raw", "closed", "loft.c"))
-        cmds = {"rust": [tools["loft"], "--emit-c", r, prog],
+        cmds = {"rust": [tools["loft"], *(["--native", "--native-emit"] if tools["form"] == "run" else ["--emit-c"]), r, prog],
                 "elab": [tools["lil_elab"], "--emit-raw", raw, prog, tools["std"]],
                 "middle": [tools["lil_middle"], "--close", raw, closed, tools["std"]],
                 "cgen": [tools["cgen"], closed, c, os.path.join(ROOT, "src", "c")]}
@@ -404,6 +422,7 @@ def main():
     ap.add_argument("--largest", type=int, default=0, metavar="N", help="the N corpus programs with the most lines")
     ap.add_argument("--shard", default="0/1", metavar="K/N", help="part K of N of those")
     ap.add_argument("--merge", metavar="DIR", help="report on every emit.tsv below DIR")
+    ap.add_argument("--form", choices=("emit-c", "run"), default="emit-c", help="which C (default: %(default)s)")
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--timeout", type=int, default=300, help="seconds for one step")
     ap.add_argument("--out", metavar="DIR", help="keep the table, the report and the differences here")
@@ -428,7 +447,7 @@ def main():
     # are looked up without it.
     here = {k: v for k, v in os.environ.items() if k != "LOFT_LIB_PATH"}
     env = {**scratch.shared_native_env(ROOT, loft, here), "LOFT_NO_WARNINGS": "1", "LOFT_NO_CACHE": "1"}
-    tools = {"loft": loft, "std": os.path.join(ROOT, "target", "selfhost-tools", "std.store")}
+    tools = {"loft": loft, "form": o.form, "std": os.path.join(ROOT, "target", "selfhost-tools", "std.store")}
     for t in TOOL_OF.values():
         src, tenv, opts = scratch.tool_spec(ROOT, t, env)
         tools["tier"] = "ship" if opts["ship"] else "semantics (-O1)"
@@ -436,6 +455,15 @@ def main():
     scratch.must_start(*(tools[t] for t in TOOL_OF.values()))
     if not os.path.isfile(tools["std"]):
         verdict_cache.ensure_std_store(ROOT, loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, tools["std"])
+    if o.form == "run":
+        # The image of a program that does nothing, open to be reloaded as a run's is.
+        tools["std"] = os.path.join(ROOT, "target", "selfhost-tools", "std-run.store")
+        empty = os.path.join(ROOT, "target", "selfhost-tools", "empty.loft")
+        with open(empty, "w", encoding="utf-8") as f:
+            f.write("fn main() {}\n")
+        code, _, _, said = step([loft, "--emit-image", tools["std"], empty], {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_LIVE_RELOAD": "1"}, 180)
+        if code != 0:
+            sys.exit(f"no image of the standard library for a run: {why(said)}")
     if "LOFT_LIB_PATH" in os.environ:
         env["LOFT_LIB_PATH"] = os.environ["LOFT_LIB_PATH"]
     runtime = runtime_functions()
