@@ -8264,6 +8264,7 @@ impl Parser {
         // Keep the opening brace's position to point the caret at the literal it names
         // (DIAGNOSTICS.md § Adding a code, step 4).
         let literal_pos = *self.lexer.pos();
+        let lambdas_named = self.lambdas_named;
         let declined_place = std::mem::take(&mut self.inplace_place_declined);
         let fresh_enum_field = std::mem::take(&mut self.fresh_enum_field);
         let mut place_hint: Option<Value> = None;
@@ -8683,6 +8684,7 @@ impl Parser {
             self.demote_declined.insert(demote_key);
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
+            self.reread_literal(demote_key, lambdas_named);
             return self.parse_object(td_nr, code);
         }
         // Was the destination hint the right call?  Only now can it be asked: the hint is valid
@@ -8722,6 +8724,7 @@ impl Parser {
             }
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
+            self.reread_literal(demote_key, lambdas_named);
             *code = Value::Var(v_nr);
             let outer = std::mem::replace(&mut self.inplace_hint_declined, true);
             let tp = self.parse_object(td_nr, code);
@@ -8743,6 +8746,7 @@ impl Parser {
             }
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
+            self.reread_literal(demote_key, lambdas_named);
             *code = hint;
             self.inplace_place_declined = true;
             return self.parse_object(td_nr, code);
