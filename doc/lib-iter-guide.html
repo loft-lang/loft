@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iter guide — Loft, a programming language for small browser games</title>
+  <meta name="description" content="Getting started with the loft library iter — a runnable guide that is itself a loft program, so every example in it compiles.">
+<link rel="canonical" href="https://loft-lang.org/loft/lib-iter-guide.html">
+<meta property="og:title" content="iter guide — Loft, a programming language for small browser games">
+<meta property="og:description" content="Getting started with the loft library iter — a runnable guide that is itself a loft program, so every example in it compiles.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://loft-lang.org/loft/lib-iter-guide.html">
+<meta property="og:image" content="https://loft-lang.org/loft/images/hero-brick-buster.png">
+<meta property="og:site_name" content="Loft">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="iter guide — Loft, a programming language for small browser games">
+<meta name="twitter:description" content="Getting started with the loft library iter — a runnable guide that is itself a loft program, so every example in it compiles.">
+<meta name="twitter:image" content="https://loft-lang.org/loft/images/hero-brick-buster.png">
+<link rel="stylesheet" href="style.css">
+<style>.playground-link{display:inline-block;margin:0.3em 0 0.8em;padding:4px 12px;background:#2563eb;color:#fff;border-radius:4px;text-decoration:none;font-size:0.85em}.playground-link:hover{filter:brightness(1.15)}@media print{.playground-link{display:none}}</style>
+</head>
+<body>
+<nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-lazy-map-and-filter.html">Lazy map and filter</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
+<h1>iter guide</h1>
+<article>
+<p><a href="lib-iter.html">← iter</a> · <a href="lib-iter-api.html">API reference</a> · <a href="lib-iter-src.html">source</a></p>
+<p><code>iter</code> gives every cursor a set of methods that chain: <code>lazy_filter</code>, <code>lazy_map</code>, <code>take</code>, <code>zip</code>, <code>chunks</code> and more turn one cursor into another, and <code>to_vector</code>, <code>any</code>, <code>first_where</code>, <code>largest</code> and their kin end the chain in an answer.  Nothing in the chain runs until the answer asks for an item, so a pipeline over a million items that needs three of them makes three.</p>
+<p>It is not a replacement for the standard library's <code>map</code>, <code>filter</code> and <code>reduce</code>, or for a comprehension: those build their whole answer at once, which is what a program wants when it uses every item.  Reach for <code>iter</code> when the source is long, endless or expensive, or when the question stops early.</p>
+<p>No <code>use</code> is needed: a method of <code>iter</code> on a cursor loads the library, and so do its sources — <code>iter::count_from(1)</code> here, or bare as <code>count_from(1)</code>, <code>repeat</code>, <code>forever</code> and <code>successors</code>.</p>
+<pre><code><span class="kw">struct</span> <span class="en">Order</span> { id: <span class="ty"><a href="stdlib-types.html">integer</a></span>, total: <span class="ty"><a href="stdlib-types.html">integer</a></span>, open: <span class="ty"><a href="stdlib-types.html">boolean</a></span> }</code></pre>
+<pre><code><span class="kw">fn</span> <span class="fn-call">orders</span>() -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Order</span>&gt; {
+  [
+    <span class="en">Order</span> { id: <span class="nm">1</span>, total: <span class="nm">40</span>, open: <span class="kw">false</span> },
+    <span class="en">Order</span> { id: <span class="nm">2</span>, total: <span class="nm">250</span>, open: <span class="kw">true</span> },
+    <span class="en">Order</span> { id: <span class="nm">3</span>, total: <span class="nm">90</span>, open: <span class="kw">true</span> },
+    <span class="en">Order</span> { id: <span class="nm">4</span>, total: <span class="nm">700</span>, open: <span class="kw">true</span> },
+    <span class="en">Order</span> { id: <span class="nm">5</span>, total: <span class="nm">120</span>, open: <span class="kw">false</span> },
+    <span class="en">Order</span> { id: <span class="nm">6</span>, total: <span class="nm">310</span>, open: <span class="kw">true</span> }
+  ]
+}</code></pre>
+<p>A vector enters a pipeline with <code>lazy()</code>; any other collection with <code>x as iterator&lt;T&gt;</code>. The chain reads left to right, and <code>to_vector</code> runs it.</p>
+<pre><code><span class="kw">fn</span> <span class="fn-call">the_smallest_complete_pipeline</span>() {
+  big = <span class="fn-call">orders</span>()
+    .<span class="fn-call">lazy</span>()
+    .<span class="fn-call">lazy_filter</span>(|o| { o.open })
+    .<span class="fn-call">lazy_filter</span>(|o| { o.total &gt;= <span class="nm">200</span> })
+    .<span class="fn-call">lazy_map</span>(|o| { o.id })
+    .<span class="fn-call">take</span>(<span class="nm">2</span>)
+    .<span class="fn-call">to_vector</span>();
+  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"the first two big open orders: {big}"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(big == [<span class="nm">2</span>, <span class="nm">4</span>], <span class="st">"orders 2 and 4: {big}"</span>);
+}</code></pre>
+<p>An answer stops at the item that settles it.  <code>first_where</code> is the search that can miss: it answers null, and <code>??</code> gives the fallback where the search is written.</p>
+<pre><code><span class="kw">fn</span> <span class="fn-call">answers_that_stop_early</span>() {
+  nothing = <span class="en">Order</span> { id: <span class="nm">0</span>, total: <span class="nm">0</span>, open: <span class="kw">false</span> };
+  huge = <span class="fn-call">orders</span>().<span class="fn-call">lazy</span>().<span class="fn-call">first_where</span>(|o| { o.total &gt; <span class="nm">500</span> }) ?? nothing;
+  none = <span class="fn-call">orders</span>().<span class="fn-call">lazy</span>().<span class="fn-call">first_where</span>(|o| { o.total &gt; <span class="nm">5000</span> }) ?? nothing;
+  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"the first order above 500 is {huge.id}; above 5000 is {none.id}"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(huge.id == <span class="nm">4</span> <span class="kw">and</span> none.id == <span class="nm">0</span>, <span class="st">"a hit and a miss: {huge.id} {none.id}"</span>);</code></pre>
+<pre><code>  dearest = <span class="fn-call">orders</span>().<span class="fn-call">lazy</span>().<span class="fn-call"><a href="stdlib-vector-aggregates.html">max_by</a></span>(|o| { o.total }) ?? nothing;
+  sum = <span class="fn-call">orders</span>().<span class="fn-call">lazy</span>().<span class="fn-call">lazy_map</span>(|o| { o.total }).<span class="fn-call">total</span>(<span class="nm">0</span>);
+  all_small = <span class="fn-call">orders</span>().<span class="fn-call">lazy</span>().<span class="fn-call">all</span>(|o| { o.total &lt; <span class="nm">1000</span> });
+  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"dearest {dearest.id}, sum {sum}, all below 1000: {all_small}"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(dearest.id == <span class="nm">4</span> <span class="kw">and</span> sum == <span class="nm">1510</span> <span class="kw">and</span> all_small, <span class="st">"{dearest.id} {sum} {all_small}"</span>);
+}</code></pre>
+<p>A source need not end.  <code>iter::count_from</code> counts for as long as it is asked, and the pipeline that reads it says where to stop.</p>
+<pre><code><span class="kw">fn</span> <span class="fn-call">sources_without_end</span>() {
+  squares = iter::<span class="fn-call">count_from</span>(<span class="nm">1</span>).<span class="fn-call">lazy_map</span>(|n| { n * n }).<span class="fn-call">take_while</span>(|s| { s &lt; <span class="nm">50</span> }).<span class="fn-call">to_vector</span>();
+  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"the squares below 50: {squares}"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(squares == [<span class="nm">1</span>, <span class="nm">4</span>, <span class="nm">9</span>, <span class="nm">16</span>, <span class="nm">25</span>, <span class="nm">36</span>, <span class="nm">49</span>], <span class="st">"seven of them: {squares}"</span>);</code></pre>
+<pre><code>  labels = [<span class="st">"north"</span>, <span class="st">"east"</span>, <span class="st">"south"</span>];
+  numbered = labels.<span class="fn-call">lazy</span>().<span class="fn-call">zip</span>(iter::<span class="fn-call">count_from</span>(<span class="nm">1</span>)).<span class="fn-call">lazy_map</span>(|p| { <span class="st">"{p.1}. {p.0}"</span> }).<span class="fn-call">joined</span>(<span class="st">"; "</span>);
+  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(numbered);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(numbered == <span class="st">"1. north; 2. east; 3. south"</span>, <span class="st">"zip against a counter: {numbered}"</span>);
+}</code></pre>
+<p>Items can be gathered as they pass: in vectors of a fixed size, in overlapping windows, or in runs that share a key.</p>
+<pre><code><span class="kw">fn</span> <span class="fn-call">gathering_items</span>() {
+  totals = <span class="fn-call">orders</span>().<span class="fn-call">lazy</span>().<span class="fn-call">lazy_map</span>(|o| { o.total }).<span class="fn-call">to_vector</span>();
+  pages = totals.<span class="fn-call">lazy</span>().<span class="fn-call">chunks</span>(<span class="nm">4</span>).<span class="fn-call">lazy_map</span>(|page| { <span class="bi"><a href="stdlib-text.html">len</a></span>(page) }).<span class="fn-call">to_vector</span>();
+  rises = totals.<span class="fn-call">lazy</span>().<span class="fn-call">pairwise</span>().<span class="fn-call">count_if</span>(|p| { p.<span class="nm">1</span> &gt; p.<span class="nm">0</span> });
+  runs = <span class="fn-call">orders</span>().<span class="fn-call">lazy</span>().<span class="fn-call">group_runs</span>(|o| { o.open }).<span class="fn-call">lazy_map</span>(|g| { <span class="bi"><a href="stdlib-text.html">len</a></span>(g.<span class="nm">1</span>) }).<span class="fn-call">to_vector</span>();
+  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"pages of {pages}, {rises} rises, runs of {runs}"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pages == [<span class="nm">4</span>, <span class="nm">2</span>] <span class="kw">and</span> rises == <span class="nm">3</span> <span class="kw">and</span> runs == [<span class="nm">1</span>, <span class="nm">3</span>, <span class="nm">1</span>, <span class="nm">1</span>], <span class="st">"{pages} {rises} {runs}"</span>);
+}</code></pre>
+<p>THE THING THAT SURPRISES: a cursor is one position over its source, and an adapter does not copy it.  Stepping the pipeline steps the cursor it was made from, so a pipeline is walked once, and <code>take</code> leaves its source exactly where it stopped.</p>
+<pre><code><span class="kw">fn</span> <span class="fn-call">one_cursor_under_every_adapter</span>() {
+  ids = <span class="fn-call">orders</span>().<span class="fn-call">lazy</span>().<span class="fn-call">lazy_map</span>(|o| { o.id });
+  first_two = ids.<span class="fn-call">take</span>(<span class="nm">2</span>).<span class="fn-call">to_vector</span>();
+  next = ids#next ?? <span class="nm">0</span>;
+  rest = ids.<span class="fn-call">to_vector</span>();
+  again = ids.<span class="fn-call">to_vector</span>();
+  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"first {first_two}, then {next}, then {rest}, then {again}"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first_two == [<span class="nm">1</span>, <span class="nm">2</span>] <span class="kw">and</span> next == <span class="nm">3</span>, <span class="st">"take took two and no more: {first_two} {next}"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rest == [<span class="nm">4</span>, <span class="nm">5</span>, <span class="nm">6</span>] <span class="kw">and</span> again == [], <span class="st">"the rest once, and nothing after: {rest} {again}"</span>);
+}</code></pre>
+<p>A <code>for</code> over a pipeline is written like any <code>for</code> over a generator: with the line that says what ends it.  An answer such as <code>to_vector</code> needs none, because its loop is inside the library.</p>
+<pre><code><span class="kw">fn</span> <span class="fn-call">a_pipeline_in_a_for</span>() {
+  line = <span class="st">""</span>;
+  #ends <span class="st">"take gives three items"</span>
+  <span class="kw">for</span> n <span class="kw">in</span> iter::<span class="fn-call">count_from</span>(<span class="nm">10</span>, <span class="nm">5</span>).<span class="fn-call">take</span>(<span class="nm">3</span>) { line += <span class="st">"{n} "</span>; }
+  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(line);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(line == <span class="st">"10 15 20 "</span>, <span class="st">"three steps of five: {line}"</span>);
+}</code></pre>
+<p>The arrangements of a vector come one at a time too, so a search through them can stop at the first that fits.</p>
+<pre><code><span class="kw">fn</span> <span class="fn-call">arrangements</span>() {
+  coins = [<span class="nm">50</span>, <span class="nm">20</span>, <span class="nm">20</span>, <span class="nm">10</span>, <span class="nm">5</span>];
+  pick = coins.<span class="fn-call">combinations</span>(<span class="nm">3</span>).<span class="fn-call">first_where</span>(|c| { c.<span class="fn-call">lazy</span>().<span class="fn-call">total</span>(<span class="nm">0</span>) == <span class="nm">45</span> }) ?? [];
+  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"three coins that make 45: {pick}"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pick == [<span class="nm">20</span>, <span class="nm">20</span>, <span class="nm">5</span>], <span class="st">"the first that fits, by position: {pick}"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>([<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>].<span class="fn-call">permutations</span>().<span class="fn-call">count</span>() == <span class="nm">6</span>, <span class="st">"3 factorial orderings"</span>);
+}</code></pre>
+<p>Where next: the README lists every method with what it answers, and <code>tests/laziness.loft</code> shows, with a source that counts what it makes, how many items each call takes.</p>
+<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {
+  <span class="fn-call">the_smallest_complete_pipeline</span>();
+  <span class="fn-call">answers_that_stop_early</span>();
+  <span class="fn-call">sources_without_end</span>();
+  <span class="fn-call">gathering_items</span>();
+  <span class="fn-call">one_cursor_under_every_adapter</span>();
+  <span class="fn-call">a_pipeline_in_a_for</span>();
+  <span class="fn-call">arrangements</span>();
+}</code></pre>
+
+  </article>
+<script src="search-index.js"></script>
+<script src="search.js"></script>
+<script>
+(function(){
+var m={"Keywords":"keywords","Texts":"texts","Integers":"integers","Boolean":"boolean","Float":"float","Functions":"functions","Vector":"vector","Structs":"structs","Enums":"enums","Sorted":"sorted","Index":"index","Hash":"hash","File":"file","Lexer":"lexer","Parser":"parser","Libraries":"libraries","Store Locks":"store_locks","Parallel execution":"parallel_execution","Logging":"logging","Time":"time","Safety":"safety","JSON":"json","Generics":"generics","Closures":"closures","Coroutines":"coroutines","Tuples":"tuples","Match":"match","Formatting":"formatting"};
+var h=document.querySelector('h1');
+if(!h)return;
+var key=m[h.textContent];
+if(!key)return;
+var a=document.createElement('a');
+a.className='playground-link';
+a.href='playground.html?example='+key;
+a.textContent='\u25B6 Try in Playground';
+h.parentNode.insertBefore(a,h.nextSibling);
+})();
+</script>
+</body>
+</html>

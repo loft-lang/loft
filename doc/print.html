@@ -234,15 +234,15 @@
 <p>A <code>for</code> loop over a text value visits one character at a time, even when characters span multiple bytes. Two loop helpers give you position information without any extra code: <code>c#index</code> is the byte offset where the current character starts. <code>c#after</code> is the byte offset immediately after the current character ends. This makes it easy to build a byte-offset map or to collect characters starting from a specific position.</p>
 <pre><code>  result = <span class="st">""</span>;
   positions = [];
-  nexts = [];
+  ends = [];
   <span class="kw">for</span> c <span class="kw">in</span> <span class="st">"Hi 😊!"</span> {
     positions += [c#<span class="ty"><a href="stdlib-collections.html">index</a></span>];
-    nexts += [c#after];
+    ends += [c#after];
     <span class="kw">if</span> c#<span class="ty"><a href="stdlib-collections.html">index</a></span> &gt;= <span class="nm">3</span> { result += c; }
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(result == <span class="st">"😊!"</span>, <span class="st">"Character iteration was {result}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{positions}"</span> == <span class="st">"[0,1,2,3,7]"</span>, <span class="st">"Character positions was {positions}"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{nexts}"</span> == <span class="st">"[1,2,3,7,8]"</span>, <span class="st">"Character nexts was {nexts}"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{ends}"</span> == <span class="st">"[1,2,3,7,8]"</span>, <span class="st">"Character ends was {ends}"</span>);</code></pre>
 <h2 id="searching-inside-text">Searching inside text</h2>
 <p>These built-in functions answer common "does this text contain…?" questions. <code>starts_with</code> and <code>ends_with</code> check the boundaries. <code>find</code> returns the byte offset of the first match, or null if not found. <code>contains</code> is true if the needle appears anywhere in the text. All positions are byte offsets, consistent with <code>size()</code> and slicing.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"something"</span>.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"some"</span>), <span class="st">"starts_with"</span>);
@@ -555,7 +555,7 @@
 <h1>Vector</h1>
 <p>A vector is an ordered list of values that can grow and shrink while your program runs. Every element must have the same type — you cannot mix integers and text in one vector. Write a vector literal with square brackets: <code>[1, 2, 3]</code>. Loft automatically manages the storage, so vectors grow as you add elements without declaring a size up front.</p>
 <h2 id="transforming-vectors-map-filter-reduce">Transforming vectors: map, filter, reduce</h2>
-<p><code>map</code>, <code>filter</code>, and <code>reduce</code> each take a function and apply it to the vector. Pass the function by writing its NAME on its own — <code>map(v, triple)</code>, with no <code>fn</code> in front of it. map(v, f)          — apply f to every element; returns a new vector filter(v, pred)    — keep only elements for which pred returns true reduce(v, init, f) — combine all elements into a single value, starting from init</p>
+<p><code>map</code>, <code>filter</code>, and <code>reduce</code> each take a function and apply it to the vector. Pass the function by writing its NAME on its own — <code>map(v, triple)</code>, with no <code>fn</code> in front of it. map(v, f)          — apply f to every element; returns a new vector filter(v, pred)    — keep only elements for which pred returns true reduce(v, init, f) — combine all elements into a single value, starting from init Over a vector or a keyed collection <code>map</code> and <code>filter</code> answer a new vector; over a generator they answer a generator, which takes one item at a time.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">triple</span>(x: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
   x * <span class="nm">3</span>
 }</code></pre>
@@ -638,7 +638,7 @@
 <p>You can fill a vector with many copies of the same value using <code>; count</code> syntax: [SomeStruct { field: value }; 16] This creates 16 identical copies in one expression. See the Struct page for examples.</p>
 <h2 id="passing-vectors-to-functions">Passing vectors to functions</h2>
 <p>A vector parameter is a shared view of the caller's vector — no data is copied. So everything the function does to the CONTENTS is visible to the caller once it returns: writing an element, appending, removing, clearing. You do not need to mark the parameter for any of that.</p>
-<p>Exactly one thing stays local: replacing the WHOLE value. Writing <code>v = [7, 7]</code> inside the function gives that function a different vector and leaves the caller's alone (replacing a plain parameter without reading the new value triggers <code>warning[dead-assignment]</code> and <code>warning[never-read]</code>). Mark the parameter <code>&amp;</code> when you want that replacement to reach the caller as well.</p>
+<p>Exactly one thing a plain parameter does not take: replacing the WHOLE value. Writing <code>v = [7, 7]</code> inside the function is refused, and the error names both cures: give the new vector a name of its own (<code>next = [7, 7]</code>), which leaves the caller's alone, or mark the parameter <code>&amp;</code> when the replacement should reach the caller.</p>
 <pre><code>fn replace_all(v: &amp;vector&lt;integer&gt;) { v = [7, 7]; }   // caller sees the new vector
 </code></pre>
 <p>So <code>&amp;</code> means "I may replace this", not "I may add to it".</p>
@@ -651,7 +651,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(grown) == <span class="nm">4</span>, <span class="st">"…and so does an append, with no '&amp;' needed"</span>);
   kept: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">replace_all_plain</span>(kept) == <span class="nm">8</span>, <span class="st">"callee sees old[0]=1, then its own [7, 7]"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(kept) == <span class="nm">3</span> <span class="kw">and</span> kept[<span class="nm">0</span>] == <span class="nm">1</span>, <span class="st">"replacing the whole value stays inside the function"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(kept) == <span class="nm">3</span> <span class="kw">and</span> kept[<span class="nm">0</span>] == <span class="nm">1</span>, <span class="st">"a new value with a name of its own stays inside the function"</span>);
   swapped: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="fn-call">replace_all</span>(swapped);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(swapped[<span class="nm">0</span>] == <span class="nm">7</span>, <span class="st">"…unless the parameter is marked '&amp;'"</span>);
@@ -673,7 +673,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(total == <span class="nm">15</span>, <span class="st">"reduce sum: {total}"</span>);
   product = <span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(nums, <span class="nm">1</span>,  mul_acc);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(product == <span class="nm">120</span>, <span class="st">"reduce product: {product}"</span>);</code></pre>
-<p>You can chain these calls: filter first, then map, then reduce. Method syntax (<code>nums.filter(...)</code>) works identically, <code>reduce</code> can fold into any accumulator type (such as <code>text</code>), and all three also accept keyed collections (<code>hash</code>, <code>sorted</code>, <code>index</code>, <code>trie</code>, <code>spatial</code>) and <code>iterator&lt;T&gt;</code> generators.</p>
+<p>You can chain these calls: filter first, then map, then reduce. Method syntax (<code>nums.filter(...)</code>) works identically, <code>reduce</code> can fold into any accumulator type (such as <code>text</code>), and all three also accept keyed collections (<code>hash</code>, <code>sorted</code>, <code>index</code>, <code>trie</code>, <code>spatial</code>) and <code>iterator&lt;T&gt;</code> generators. Over a generator <code>map</code> and <code>filter</code> are lazy: they answer a generator.</p>
 <pre><code>  result = <span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(<span class="fn-call"><a href="stdlib-lazy-map-and-filter.html">map</a></span>(<span class="fn-call"><a href="stdlib-lazy-map-and-filter.html">filter</a></span>(nums,  is_even_n),  triple), <span class="nm">0</span>,  sum_acc);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(result == <span class="nm">18</span>, <span class="st">"filter+map+reduce: {result}"</span>);
   joined = nums.<span class="fn-call"><a href="stdlib-lazy-map-and-filter.html">filter</a></span>(is_even_n).<span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(<span class="st">""</span>, |acc, x| { <span class="st">"{acc}{x};"</span> });
@@ -706,7 +706,7 @@
   <span class="en">Colour</span> {r: self.r / <span class="nm">2</span> ?? <span class="nm">0</span>, g: self.g / <span class="nm">2</span> ?? <span class="nm">0</span>, b: self.b / <span class="nm">2</span> ?? <span class="nm">0</span> }
 }</code></pre>
 <h2 id="returning-a-struct-in-place">Returning a struct in place</h2>
-<p>Write <code>-&gt; &amp;StructName</code> when a helper should return an existing record inside one of its parameters instead of a fresh copy. Every exit of the body must name a place in that same parameter. Calling the helper then reaches the element itself: writing a field or passing the call to another function updates the container in place, and a plain bind <code>p = first_product(shelf)</code> views that element just as <code>p = shelf[0]</code> does. Changing an existing <code>-&gt; Product</code> helper to <code>-&gt; &amp;Product</code> turns callers' plain binds from independent copies into views, so use <code>-&gt; &amp;Product</code> when reaching the stored record is what callers want.</p>
+<p>Write <code>-&gt; &amp;StructName</code> when a helper should return an existing record inside one of its parameters instead of a fresh copy. Every exit of the body must name a place in that same parameter. Calling the helper then reaches the element itself: writing a field or passing the call to another function updates the container in place, and a plain bind <code>p = first_product(shelf)</code> copies that element, just as <code>p = shelf[0]</code> does. Write <code>p = &amp;first_product(shelf)</code> to link it. Use <code>-&gt; &amp;Product</code> when reaching the stored record is what callers want.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">first_product</span>(items: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Product</span>&gt;) -&gt; &amp;<span class="en">Product</span> {
   items[<span class="nm">0</span>]
 }</code></pre>
@@ -730,19 +730,19 @@
 }</code></pre>
 <h2 id="value-structs">Value structs</h2>
 <p>Prefix a struct with <code>value</code> to give it value (copy) semantics and zero heap overhead: it is stored inline inside a record or vector element, exactly like a plain integer. Reading one out of a field or element yields an independent COPY — writing to that copy never changes the original. Use a <code>value struct</code> for small wrapper types (a point, a colour, a timestamp) that should be as cheap as the number they wrap.</p>
-<p>A plain (reference) struct differs only when you read one OUT of somewhere. Two spellings look alike, so it is worth keeping them apart:</p>
+<p>A plain struct is copied by a bind in the same way. What differs is what a function shares, so it is worth keeping these apart:</p>
 <ul>
-<li>Binding a whole value COPIES it, always. After <code>b = a</code> the two names are independent, and writing <code>b</code> never changes <code>a</code>. The copy goes all the way down, including nested structs and vectors.</li>
-<li>Reading a struct-typed field or element gives you a VIEW: <code>w = o.inner</code> and <code>c = v[i]</code> name the record in place, so <code>w.n = 42</code> changes <code>o.inner</code> too. A view is not a copy — it points at the interior of what you read it from. (A vector-typed field is a whole value, so <code>av = bx.v</code> copies.)</li>
-<li>Write <code>&amp;</code> when you want a live link where a bind would copy: <code>b = &amp;a</code> and <code>av = &amp;bx.v</code> both write through to the source.</li>
-<li>⚠ The same expression can COPY in one position and ALIAS in another. <code>av = bx.v</code> copies, because binding a whole value always copies — but <code>f(bx.v)</code> hands the field itself to the function, and a heap parameter shares what it is given (see the Vector page), so the function writes through to <code>bx.v</code>. Binding is the copy; passing is not. Read the position, not just the expression.</li>
+<li>A plain bind COPIES, always. After <code>b = a</code> the two names are independent, and writing <code>b</code> never changes <code>a</code>. The copy goes all the way down, including nested structs and vectors.</li>
+<li>That holds for a field or an element too: after <code>w = o.inner</code> or <code>c = v[i]</code>, writing <code>w.n = 42</code> leaves <code>o.inner</code> as it was, and <code>av = bx.v</code> copies the vector. To change the original, write through its path (<code>o.inner.n = 42</code>) or link it.</li>
+<li>Write <code>&amp;</code> when you want a live link where a bind would copy: <code>b = &amp;a</code>, <code>av = &amp;bx.v</code>, <code>w = &amp;o.inner</code> and <code>c = &amp;v[i]</code> all write through to the source.</li>
+<li>⚠ The same expression can COPY in one position and ALIAS in another. <code>av = bx.v</code> copies, because a plain bind always copies — but <code>f(bx.v)</code> hands the field itself to the function, and a heap parameter shares what it is given (see the Vector page), so the function writes through to <code>bx.v</code>. Binding is the copy; passing is not. Read the position, not just the expression.</li>
 </ul>
 <pre><code>value <span class="kw">struct</span> <span class="en">Point</span> {
   x: <span class="ty"><a href="stdlib-types.html">integer</a></span>,
   y: <span class="ty"><a href="stdlib-types.html">integer</a></span>
 }</code></pre>
 <h2 id="a-struct-that-contains-itself">A struct that contains itself</h2>
-<p>A field may have the struct's own type: a tree node holds its children. Write the field nullable — <code>left: Tree?</code> — so a branch can end. A <code>Tree</code> that must always hold another <code>Tree</code> would never end, and the compiler refuses it: "<code>Tree.left: Tree</code> makes every Tree contain another Tree — make it <code>Tree?</code>". A child is a value like any other field. Reading <code>t.left</code> gives a view, writing it copies the new subtree in, <code>null</code> removes the subtree, and a copy of the tree copies its children too. It prints, compares and converts to JSON as a nested record. When one node must be SHARED by two places, use <code>reference&lt;Tree&gt;</code> instead — that field holds a link, not a copy. To test a child and pass it on to be changed, link it first: <code>l = &amp;t.left; if l { ... }</code>. The test narrows <code>l</code> to a present <code>Tree</code>; a plain <code>l = t.left</code> would be a copy of the child.</p>
+<p>A field may have the struct's own type: a tree node holds its children. Write the field nullable — <code>left: Tree?</code> — so a branch can end. A <code>Tree</code> that must always hold another <code>Tree</code> would never end, and the compiler refuses it: "<code>Tree.left: Tree</code> makes every Tree contain another Tree — make it <code>Tree?</code>". A child is a value like any other field. Binding <code>t.left</code> copies the child, <code>&amp;t.left</code> links it, writing it copies the new subtree in, <code>null</code> removes the subtree, and a copy of the tree copies its children too. It prints, compares and converts to JSON as a nested record. When one node must be SHARED by two places, use <code>reference&lt;Tree&gt;</code> instead — that field holds a link, not a copy. To test a child and pass it on to be changed, link it first: <code>l = &amp;t.left; if l { ... }</code>. The test narrows <code>l</code> to a present <code>Tree</code>; a plain <code>l = t.left</code> would be a copy of the child.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Tree</span> {
   key: <span class="ty"><a href="stdlib-types.html">integer</a></span>,
   left: <span class="en">Tree</span>?,
@@ -883,11 +883,11 @@
   sale = <span class="en">Product</span> { price, ..apple };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sale.price == <span class="nm">90</span> &amp;&amp; sale.name == <span class="st">"Apple"</span> &amp;&amp; sale.stock == <span class="nm">49</span>, <span class="st">"the copy with price written: {sale.price} {sale.name} {sale.stock}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(apple.price == <span class="nm">120</span>, <span class="st">"the base keeps its price: {apple.price}"</span>);</code></pre>
-<p>What an update costs depends on whether the old value is still wanted. Stored back into its own base — <code>apple = Product { stock: apple.stock - 1, ..apple }</code>, or <code>p = step(p)</code> where <code>step</code> answers an update of its parameter — the old value ends at that statement, so the named fields are written into the record in place and nothing is copied. Anywhere else the update copies the whole record, its vectors and children included, because the base is kept. To change a record a function is handed, give it the record by <code>&amp;</code> and write its fields: that never copies.</p>
+<p>What an update costs depends on whether the old value is still wanted. Stored back into its own base — <code>apple = Product { stock: apple.stock - 1, ..apple }</code>, or <code>p = step(p)</code> where <code>step</code> answers an update of its parameter — the old value ends at that statement, so the named fields are written into the record in place and nothing is copied. Anywhere else the update copies the whole record, its vectors and children included, because the base is kept. A function that should change the record it is handed writes its fields: a plain parameter shares the caller's record, so that never copies.</p>
 <pre><code>  apple = <span class="en">Product</span> { stock: apple.stock - <span class="nm">1</span>, ..apple };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(apple.stock == <span class="nm">48</span> &amp;&amp; apple.price == <span class="nm">120</span>, <span class="st">"written in place: {apple.stock} {apple.price}"</span>);</code></pre>
 <h2 id="comparing-structs">Comparing structs</h2>
-<p><code>==</code> compares what two structs hold, field by field — a plain struct and a value struct alike, with no <code>OpEq</code> to write. To ask whether two names are the SAME record, put <code>&amp;</code> on both sides.</p>
+<p><code>==</code> compares what two structs hold, field by field — a plain struct and a value struct alike, and nothing has to be written for it. To ask whether two names are the SAME record, put <code>&amp;</code> on both sides.</p>
 <pre><code>  twin = <span class="en">Product</span> {name: <span class="st">"Pear"</span>, price: <span class="nm">90</span>, stock: <span class="nm">3</span> };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(spare == twin, <span class="st">"equal fields make equal structs"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!(&amp;spare == &amp;twin), <span class="st">"…held in two different records"</span>);
@@ -2843,8 +2843,8 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>A <code>for</code> loop drives the generator forward automatically. The body runs once per yielded value. Use <code>break</code> to stop early without consuming the rest.</p>
 <h2 id="the-body-really-is-suspended">The body really is suspended</h2>
 <p>Calling a generator runs none of its body; each advance runs exactly one more slice, up to the next <code>yield</code>, on both backends.</p>
-<h2 id="manual-advance-with-next-and-exhausted">Manual advance with next() and exhausted()</h2>
-<p>Call <code>next(gen)</code> yourself when you need fine-grained control.</p>
+<h2 id="manual-advance-with-next-and-exhausted">Manual advance with #next and exhausted()</h2>
+<p>Write <code>gen#next</code> to take one value yourself when you need fine-grained control.</p>
 <h2 id="generators-with-parameters">Generators with parameters</h2>
 <p>A generator function may take any parameters, including text. Parameter values are preserved across yields so the generator can use them throughout its lifetime.</p>
 <h2 id="delegation-with-yield-from">Delegation with yield from</h2>
@@ -2939,9 +2939,9 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
     <span class="kw">if</span> seen &gt; <span class="nm">5</span> { <span class="kw">break</span>; }
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(trace.steps == <span class="nm">6</span>, <span class="st">"the body ran once per value asked for: {trace.steps}"</span>);</code></pre>
-<h2 id="manual-advance-with-next-and-exhausted">Manual advance with next() and exhausted()</h2>
-<p><code>exhausted</code> is true once an advance has run off the END of the body — not once the last value has been handed out.  After the third value here there are no more values, and <code>exhausted</code> is still false; it takes one more <code>next</code> to discover the end, and that call answers null.</p>
-<p>So <code>while !exhausted(g)</code> runs one iteration too many.  Drive the generator with <code>for</code>, or stop on the null that <code>next</code> answers.</p>
+<h2 id="manual-advance-with-next-and-exhausted">Manual advance with #next and exhausted()</h2>
+<p><code>exhausted</code> is true once an advance has run off the END of the body — not once the last value has been handed out.  After the third value here there are no more values, and <code>exhausted</code> is still false; it takes one more <code>#next</code> to discover the end, and that step answers null.</p>
+<p>So <code>while !exhausted(g)</code> runs one iteration too many.  Drive the generator with <code>for</code>, or stop on the null that <code>#next</code> answers.</p>
 <pre><code>  gen = <span class="fn-call">count_up</span>(<span class="nm">10</span>, <span class="nm">13</span>);
   a = gen#next;
   b = gen#next;
@@ -3451,7 +3451,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{false}"</span> == <span class="st">"false"</span>, <span class="st">"boolean false"</span>);</code></pre>
 <h2 id="building-a-value-instead-of-text">Building a value instead of text</h2>
 <p>Everything above joins the pieces into one <code>text</code>.  When the type you assign to says so, the format string <strong>builds that type instead</strong>, and the type is told which bytes you wrote and which came from a value.</p>
-<p>A type opts in by defining <code>lit</code> (for your bytes) and one <code>hole_…</code> method per value kind it accepts: <code>hole_text</code>, <code>hole_int</code>, <code>hole_float</code>, <code>hole_single</code>, <code>hole_boolean</code>, <code>hole_character</code>.  There is no new syntax — the type you assign to decides — and plain <code>text</code> is unchanged.</p>
+<p>A type opts in by defining <code>operator lit</code> (for your bytes) and one <code>operator hole_…</code> per value kind it accepts: <code>hole_text</code>, <code>hole_int</code>, <code>hole_float</code>, <code>hole_single</code>, <code>hole_boolean</code>, <code>hole_character</code>.  There is no new syntax — the type you assign to decides — and plain <code>text</code> is unchanged.</p>
 <pre><code>  who = <span class="st">"ada"</span>;
   q: <span class="en">Query</span> = <span class="st">"SELECT * FROM t WHERE name = {who}"</span>;</code></pre>
 <p>The text you wrote is in <code>parts</code>; the value is in <code>values</code>, never in the text.  That separation is the point: a value cannot turn into syntax, because the only way into the text is <code>lit</code>, and <code>lit</code> only ever receives bytes from your source file.</p>
@@ -3465,7 +3465,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>Each kind goes to its own method, so the type sees the real type.</p>
 <pre><code>  q3: <span class="en">Query</span> = <span class="st">"id={7} name={who}"</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(q3.<span class="fn-call">shape</span>() == <span class="st">"&lt;id=&gt;&lt; name=&gt;[7][ada]"</span>, <span class="st">"an integer hole calls hole_int"</span>);</code></pre>
-<p>The type is taken from an annotated binding, a struct-literal field or the function's declared return type.  A call argument does NOT target — <code>db.db_rows("… {name}")</code> is an ordinary text and reports <code>expected Query, got text</code> — so route through a local: q: SqlText = "SELECT id FROM users WHERE name = {name}"; db.db_rows(q) A format spec on a target's hole is a compile error, because the value is handed to the type rather than rendered: there is nothing for a width to pad.</p>
+<p>The type is taken from an annotated binding, a struct-literal field, a call argument or the function's declared return type.  So <code>db.db_rows("SELECT id FROM users WHERE name = {name}")</code> builds the parameter's type, with no local in between. A format spec on a target's hole is a compile error, because the value is handed to the type rather than rendered: there is nothing for a width to pad.</p>
 <pre><code>}</code></pre>
 </section>
 <section class="print-section" id="31-ref-forward">
@@ -3520,7 +3520,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(swap.items[<span class="nm">0</span>].val == <span class="nm">99</span>, <span class="st">"a `&amp;` parameter can"</span>);</code></pre>
 <p>So read <code>&amp;</code> on a parameter as "this function may hand you back a different value", not as "this function may modify what you give it". (<code>&amp;</code> on a return type — <code>fn first_item(b: Box) -&gt; &amp;Item { b.items[0] }</code> — works in the return direction: it hands back a live place inside one parameter so callers can mutate or forward that slot directly; see the Structs page.)</p>
 <h2 id="forwarding-carries-it-through">Forwarding carries it through</h2>
-<p>The forwarder needs the <code>&amp;</code> as much as the function it calls.  Its own body never assigns to the parameter, so the <code>&amp;</code> can look unnecessary — but it is what carries the inner replacement out.  Written <code>fn forward_replace(b: Box)</code> the assertion below fails — and the compiler says why: the replacement lands in the forwarder's own <code>b</code>, which nothing reads after the call (<code>warning[dead-assignment]</code>).</p>
+<p>The forwarder needs the <code>&amp;</code> as much as the function it calls.  Its own body never assigns to the parameter, so the <code>&amp;</code> can look unnecessary — but it is what carries the inner replacement out.  Written <code>fn forward_replace(b: Box)</code> the program does not compile: a plain parameter is not handed to a <code>&amp;</code> parameter, and the error names the cure, <code>b: &amp;Box</code>.</p>
 <pre><code>  deep = <span class="en">Box</span> { items: [<span class="en">Item</span> { val: <span class="nm">1</span> }] };
   <span class="fn-call">forward_replace</span>(deep);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(deep.items[<span class="nm">0</span>].val == <span class="nm">99</span>, <span class="st">"the replacement survives one forward"</span>);</code></pre>
@@ -3786,7 +3786,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   test result: ok. 2 passed; 1 file
 </code></pre>
 <p>It finds every function marked <code>#test</code>, runs it, and names the file and the functions it found. That result line does not end where it does above — there is a bracket after it, which the last section on this page is about.</p>
-<p>The name does not matter: <code>test_double_doubles</code> could as well be called <code>doubles</code>. A function without the mark is a helper, whatever it is called. (Older code names its tests <code>test_…</code> and has no marks. This release still runs those, and tells you to mark them; <code>loft fix --apply</code> writes the marks.)</p>
+<p>The name does not matter: <code>test_double_doubles</code> could as well be called <code>doubles</code>. A function without the mark is a helper, whatever it is called.</p>
 <p>There is one exception, and it is what makes a plain script runnable. If a file has no test at all, loft treats every function in it that takes no parameters as something to run. That is how the pages of this reference are checked: they have a <code>main</code> and no tests. Once one <code>#test</code> appears in a file, the marked functions are the whole set, and the helpers beside them go back to being helpers.</p>
 <p>Give it a directory instead of a file and it looks in every <code>.loft</code> file underneath. Give it nothing and it starts from where you are:</p>
 <pre><code>  $ loft --tests greeter
@@ -4334,7 +4334,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <pre><code><span class="kw">pub</span> interface <span class="en"><a href="stdlib-interfaces.html">Printable</a></span> {
   <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">to_text</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>
 }</code></pre>
-<p>Types that format in <code>&quot;{x}&quot;</code> and convert with <code>x as text</code>. Every scalar, <code>text</code>, struct, enum, variant and <code>vector</code> satisfies <code>Printable</code> with the built-in rendering; a type's own <code>operator to_text(self: T) -&gt; text</code> (or <code>operator to_text(self: T, spec: text) -&gt; text</code>) replaces it for <code>&quot;{x}&quot;</code> and <code>x as text</code>. <code>&quot;{x:j}&quot;</code> always writes the built-in JSON form.  A struct with a plain <code>fn to_text</code> does not satisfy it until that is written with <code>operator</code>; a <code>hash</code> or a <code>sorted</code> has no text rendering and does not satisfy it.</p>
+<p>Types that format in <code>&quot;{x}&quot;</code> and convert with <code>x as text</code>. Every scalar, <code>text</code>, struct, enum, variant, <code>vector</code> and keyed collection satisfies <code>Printable</code> with the built-in rendering; a type's own <code>operator to_text(self: T) -&gt; text</code> (or <code>operator to_text(self: T, spec: text) -&gt; text</code>) replaces it for <code>&quot;{x}&quot;</code> and <code>x as text</code>. <code>&quot;{x:j}&quot;</code> always writes the built-in JSON form.  A struct with a plain <code>fn to_text</code> does not satisfy it until that is written with <code>operator</code>.</p>
 </div>
 <h2 id="stdlib-math">Math</h2>
 <p class="section-desc">Functions for numeric computation. All trigonometric functions work in radians. Both single and float variants exist for every floating-point function — `single` stores a value in half the space, `float` keeps the precision.</p>
@@ -4854,11 +4854,11 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> min_of &lt; <span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span> &gt; (v: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;) -&gt; <span class="en">T</span>?</code></pre>
-<p>Smallest element in a vector, or null when the vector is empty (the type is honest about the empty case).  Works on any Ordered type (op &lt;).</p>
+<p>Smallest element in a vector, or null when the vector is empty (the type is honest about the empty case).  Works on any Ordered type (one with <code>&lt;</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> max_of &lt; <span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span> &gt; (v: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;) -&gt; <span class="en">T</span>?</code></pre>
-<p>Largest element in a vector, or null when the vector is empty (the type is honest about the empty case).  Works on any Ordered type (op &lt;).</p>
+<p>Largest element in a vector, or null when the vector is empty (the type is honest about the empty case).  Works on any Ordered type (one with <code>&lt;</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> sum &lt; <span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Addable</a></span> &gt; (v: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, init: <span class="en">T</span>? = <span class="kw">null</span>) -&gt; <span class="en">T</span></code></pre>
@@ -4878,7 +4878,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> sort &lt; <span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span> &gt; (self: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;)</code></pre>
-<p>Sort a vector in place, ascending: <code>sort(v)</code> or <code>v.sort()</code>.  Takes any element with a <code>&lt;</code> (<code>Ordered</code>) — a struct defining <code>op &lt;</code> sorts by it — and is stable: elements that compare equal keep their order.  A null element sorts first.</p>
+<p>Sort a vector in place, ascending: <code>sort(v)</code> or <code>v.sort()</code>.  Takes any element with a <code>&lt;</code> (<code>Ordered</code>) — a struct defining <code>operator compare</code> sorts by it — and is stable: elements that compare equal keep their order.  A null element sorts first.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> sort_by &lt; <span class="en">T</span>, <span class="en">K</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span> &gt; (self: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, key: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">K</span>)</code></pre>
@@ -4920,7 +4920,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> assert_eq &lt; <span class="en">AssertValue</span>: <span class="en"><a href="stdlib-interfaces.html">Equatable</a></span> + <span class="en"><a href="stdlib-interfaces.html">Printable</a></span> &gt; (got: <span class="en">AssertValue</span>, want: <span class="en">AssertValue</span>, what: <span class="ty"><a href="stdlib-types.html">text</a></span>, <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>: <span class="ty"><a href="stdlib-types.html">text</a></span>, line: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
 <p>Assert that two values are equal, naming BOTH of them when they are not.</p>
-<p><code>assert(got == want, &quot;…&quot;)</code> puts the expected value in the CONDITION, so a failure says what was got and leaves the reader to recover what was wanted by reading the expression. This says both.  Works on any type that is <code>Equatable</code> (op ==) and <code>Printable</code> (to_text) — every built-in scalar, and a user type defining both.</p>
+<p><code>assert(got == want, &quot;…&quot;)</code> puts the expected value in the CONDITION, so a failure says what was got and leaves the reader to recover what was wanted by reading the expression. This says both.  Works on any type that is <code>Equatable</code> (every type is) and <code>Printable</code>: every scalar, <code>text</code>, struct, enum, <code>vector</code> and keyed collection, with nothing to define.</p>
 <p>Failure behaves exactly as <code>assert</code> does, because it IS <code>assert</code>: the run aborts (and in <code>--production</code> logs an error instead), and the reported position is the CALLER's, not this function's.  The file and line are injected by the compiler; do not pass them manually.</p>
 </div>
 <div class="item">
@@ -5524,10 +5524,10 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   <span class="kw">type</span> <span class="en">Item</span>;
   <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">next</span>(self: <span class="en">Self</span>) -&gt; <span class="en">Self</span>.<span class="en">Item</span>?;
 }</code></pre>
-<p>A type a <code>for</code> steps and <code>next(x)</code> takes one item from: it declares <code>operator next</code>, which answers its item or <code>null</code> at the end.  A generic over a cursor bounds on it:</p>
+<p>A type a <code>for</code> steps and <code>x#next</code> takes one item from: it declares <code>operator next</code>, which answers its item or <code>null</code> at the end.  A generic over a cursor bounds on it:</p>
 <p><code></code><code>loft fn firsts&lt;C: Steps&gt;(c: C) -&gt; iterator&lt;C.Item&gt; { for x in c { yield x; } } </code><code></code></p>
-<p>**Any source a <code>for</code> walks becomes a cursor with <code>as iterator&lt;T&gt;</code>** — a vector, a slice, a range, a plain enum, a text (<code>iterator&lt;character&gt;</code>), a <code>sorted</code>, <code>index</code>, <code>hash</code>, <code>spatial</code> or <code>trie</code> — and gives the same items in the same order.  A cursor is one place every holder shares: <code>next(it)</code> takes one item, <code>peek(it)</code> answers the next item and leaves it there, and a <code>for x in it</code> goes on from where <code>next</code> left it.  What else a cursor answers is written in its type: <code>iterator&lt;T[#index]&gt;</code> (<code>it#index</code>, the position of the item last taken), <code>[#count]</code> (<code>it#count</code>, items taken so far), <code>[#remove]</code> (<code>it#remove</code> removes the item last taken from the collection), <code>[#last]</code> (<code>it#last</code> in a loop over it), and a parameter <code>c: iterator&lt;T[#break]&gt;</code> may end its caller's loop over <code>c</code> with <code>c#break</code>.</p>
-<p><code></code><code>loft v = [10, 20, 30]; it = v as iterator&lt;integer[#index]&gt;; first = next(it);        // 10, it#index is 0 ahead = peek(it);        // 20, still in the cursor for x in it { … }        // 20, then 30 </code><code></code></p>
+<p>**Any source a <code>for</code> walks becomes a cursor with <code>as iterator&lt;T&gt;</code>** — a vector, a slice, a range, a plain enum, a text (<code>iterator&lt;character&gt;</code>), a <code>sorted</code>, <code>index</code>, <code>hash</code>, <code>spatial</code> or <code>trie</code> — and gives the same items in the same order.  A cursor is one place every holder shares: <code>it#next</code> takes one item, <code>peek(it)</code> answers the next item and leaves it there, and a <code>for x in it</code> goes on from where <code>it#next</code> left it.  What else a cursor answers is written in its type: <code>iterator&lt;T[#index]&gt;</code> (<code>it#index</code>, the position of the item last taken), <code>[#count]</code> (<code>it#count</code>, items taken so far), <code>[#remove]</code> (<code>it#remove</code> removes the item last taken from the collection), <code>[#last]</code> (<code>it#last</code> in a loop over it), and a parameter <code>c: iterator&lt;T[#break]&gt;</code> may end its caller's loop over <code>c</code> with <code>c#break</code>.</p>
+<p><code></code><code>loft v = [10, 20, 30]; it = v as iterator&lt;integer[#index]&gt;; first = it#next;         // 10, it#index is 0 ahead = peek(it);        // 20, still in the cursor for x in it { … }        // 20, then 30 </code><code></code></p>
 </div>
 <h2 id="stdlib-lazy-map-and-filter">Lazy map and filter</h2>
 <div class="item">

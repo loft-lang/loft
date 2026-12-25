@@ -29,11 +29,11 @@
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> min_of &lt; <span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span> &gt; (v: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;) -&gt; <span class="en">T</span>?</code></pre>
-<p>Smallest element in a vector, or null when the vector is empty (the type is honest about the empty case).  Works on any Ordered type (op &lt;).</p>
+<p>Smallest element in a vector, or null when the vector is empty (the type is honest about the empty case).  Works on any Ordered type (one with <code>&lt;</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> max_of &lt; <span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span> &gt; (v: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;) -&gt; <span class="en">T</span>?</code></pre>
-<p>Largest element in a vector, or null when the vector is empty (the type is honest about the empty case).  Works on any Ordered type (op &lt;).</p>
+<p>Largest element in a vector, or null when the vector is empty (the type is honest about the empty case).  Works on any Ordered type (one with <code>&lt;</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> sum &lt; <span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Addable</a></span> &gt; (v: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, init: <span class="en">T</span>? = <span class="kw">null</span>) -&gt; <span class="en">T</span></code></pre>
@@ -53,7 +53,7 @@
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> sort &lt; <span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span> &gt; (self: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;)</code></pre>
-<p>Sort a vector in place, ascending: <code>sort(v)</code> or <code>v.sort()</code>.  Takes any element with a <code>&lt;</code> (<code>Ordered</code>) — a struct defining <code>op &lt;</code> sorts by it — and is stable: elements that compare equal keep their order.  A null element sorts first.</p>
+<p>Sort a vector in place, ascending: <code>sort(v)</code> or <code>v.sort()</code>.  Takes any element with a <code>&lt;</code> (<code>Ordered</code>) — a struct defining <code>operator compare</code> sorts by it — and is stable: elements that compare equal keep their order.  A null element sorts first.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> sort_by &lt; <span class="en">T</span>, <span class="en">K</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span> &gt; (self: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, key: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">K</span>)</code></pre>
