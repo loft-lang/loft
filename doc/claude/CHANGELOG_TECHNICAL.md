@@ -10,6 +10,12 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### Loft in loft appends a comprehension to a linked parameter
+
+`q += [for … { … }]` on a `&vector` parameter was refused by `el_ex_loop::comprehension_into`; it
+grows the parameter in place, as Rust does (`@FR-E-Asgn-Compound`).  The element no context types
+is settled once, after every kind of destination.
+
 ### A view keeps its owner when its name is bound again (loft#3040)
 
 `loop_names::one_local_per_scope` makes one local per block of a name whose type runs a hook.  Each
