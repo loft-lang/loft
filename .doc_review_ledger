@@ -23,7 +23,7 @@ default/01_code.loft#(intro)	16b9daff3aa843d9e0ce9c7e76259d3ab0b202211aa134b3bd9
 default/01_code.loft#Assertions that report both sides	c93651e020b6f821018e8bf276f856dd301f338f967e17759074368233759b2f	2026.11.0
 default/01_code.loft#Collections	e4eb4ef6306143d8eb9f3b735f492516f15d257cfa0d02aa08903d7436931e89	2026.12.0
 default/01_code.loft#Field iteration support types	999b41d95a3c6c62bfe2449ae6138368586b12d2b686c0b146a5c4a642816867	2026.12.0
-default/01_code.loft#Interfaces	23e7f6330efa8c3467ad574b35c60be3336cf19fa904af17fe394c2a8ef81307	2026.12.0
+default/01_code.loft#Interfaces	271fc48b1790b2978eded43342cc7293cdf2d07cd46fe09ecfa55056fc24baa2	2026.11.0
 default/01_code.loft#Math	c3f9e58efd0c69cedc6d4eca3839e52e64fb6e7338daed45eb5f1e338c34f059	2026.12.0
 default/01_code.loft#Output and Diagnostics	a6f003fb6d9a07fba8cf8892cda004eb9040dbc600871bf7179b1fba1860ff6b	2026.12.0
 default/01_code.loft#Parallel	60d21d2b96c5f855f8a0f6656e2e22596b68c32522a70d5d6ff21c3858cadd71	2026.11.0
@@ -54,7 +54,7 @@ default/03_text.loft#Text: bytes and code points	c7c83992503669e063eb9af00fc37c4
 default/03_text.loft#Text: case and classification	66926f141dffcde55666bafc05c04a6a05a1ec02a62296930a72524919e55c50	2026.12.0
 default/04_stacktrace.loft#(intro)	3709b4c3111c2b58561719ab913d8b4c5de6e77e9f52e5d4bdc0ff73fdbe3427	2026.11.0
 default/04_stacktrace.loft#Stack traces	bbc1f3eeb870fb2d7cacb2bf4a57e23a75368e255ba56627be47f8363de1cbfb	2026.11.0
-default/05_coroutine.loft#(intro)	aa71092242d6ac9742caafd40edba9d0b53b540b55502a2d6096507df2d477d2	2026.11.0
+default/05_coroutine.loft#(intro)	3bee8be0a7c486c9d88726034049ffb9a83f31f7f8a1c060c281197fcaa599c1	2026.12.0
 default/05_coroutine.loft#Coroutines	b79c86a9e5961224cdea58fe50f42b7903e7c1b14542ec52947eda84fb8cc3a8	2026.12.0
 default/05_coroutine.loft#Lazy map and filter	2d3788880d71dd019d9bea37182f75abd48c6a3e44708125d8bea4b0b20120bf	2026.12.0
 default/06_json.loft#(intro)	d9e8c5805432da04984d40cfa30d0eb8c9dcc70bf0567143517d375f0fb75641	2026.12.0
