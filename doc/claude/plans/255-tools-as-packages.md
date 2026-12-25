@@ -132,7 +132,7 @@ means) and `tests/`.  The programs stay where they are until their package needs
 | **P2** — `cgen`: README, tests, and the workflow offers a build only when its tests pass | a `cgen` with a seeded defect fails its own tests and is not offered; the C it writes for a fixed set of programs is unchanged | Built: with a product written as a sum in the C, `tools/cgen/tests/records.loft` fails |
 | **P3a** — `lil_vm` · **P3b** — `lil_elab` · **P3c** — `lil_middle`: README and tests | per tool: a seeded defect in its layer turns its own tests red without the corpus run; `lil_check` gives the verdicts it gave | Built.  Each defect turned the tool's own tests red: `lil_vm` a remainder that takes the sign of the divisor (`values.loft`), `lil_elab` a default argument given as null (`names.loft`), `lil_middle` a closing block of a returning scope without its frees (its one test) |
 | **P4** — loft reads `[program]`: in the loft implementation first, then its Rust twin | a wrong key or tier in it is refused by name on both; every published manifest reads as before | Blocked on Q1 |
-| **P5** — further tools, first `tools/fmt` and `tools/indexer` | each arrives as a directory alone: a diff that also touches a script or the workflow fails the phase | Open, after P2 |
+| **P5** — further tools, first `tools/fmt` and `tools/indexer` | each arrives as a directory alone: a diff that also touches a script or the workflow fails the phase | Built: both are a manifest, a README and tests, and each tool's tests go red on a defect put in it |
 | **P6** — the crossing pass | the cells below, each run on a machine without a build and on one with a stale build | Last |
 
 **P6 crosses:** offline and not logged in · a fork's or a pull request's build · an uncommitted

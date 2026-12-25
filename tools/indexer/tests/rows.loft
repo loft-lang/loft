@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copied into a repository of its own, this file is one of the two the indexer reads there:
+// a rule, @FR-B-Copy, a plan, @PLN255, and an issue, @GH7, twice on a line: @GH7.
+
+fn main() { println("@F7 in a text counts as well"); }
