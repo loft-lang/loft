@@ -64,7 +64,7 @@ pub(crate) const FACT_REMOVES: &str = "removes";
 /// (`view_walk::reassigned_ref_params`).
 pub(crate) const FACT_REASSIGNS_REF: &str = "reassigns_ref";
 /// The function writes every field of the return buffer it is handed before it answers it
-/// (`ret_adopt::buffer_complete`, `@FR-R-CompleteWrite`), so a caller's element handed as
+/// (`complete_writes::buffer_complete`, `@FR-R-CompleteWrite`), so a caller's element handed as
 /// that buffer needs no prefill.  Absent: it may leave a field.
 pub(crate) const FACT_BUFFER_COMPLETE: &str = "buffer_complete";
 /// Where a call may fill the caller's own record through the hidden return buffer
@@ -282,7 +282,7 @@ pub(crate) const FACTS: &[Fact] = &[
         name: FACT_BUFFER_COMPLETE,
         compute: Compute::One(|cx, d| {
             (cx.data.def(d).hidden_return_buffer_attr().is_some()
-                && crate::opt::ret_adopt::buffer_complete(cx.data, cx.stores, d))
+                && crate::complete_writes::buffer_complete(cx.data, cx.stores, d))
             .then(|| "1".to_string())
         }),
     },

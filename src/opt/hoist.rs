@@ -38,8 +38,9 @@ pub use crate::opt::lazy_split::{LazySplit, lazy_splits};
 pub use crate::opt::store_text_borrow::{StoreTextBorrows, borrowed_store_texts};
 // The return-buffer adoption and the literal-group coverage analyses live in `opt`, which
 // both writers may name (the C backend reads them too); this module keeps its own names.
+pub use crate::complete_writes::{CompleteWrites, complete_writes};
 use crate::opt::ret_adopt::kind_of;
-pub use crate::opt::ret_adopt::{CompleteWrites, RetAdopt, complete_writes, ret_adopt};
+pub use crate::opt::ret_adopt::{RetAdopt, ret_adopt};
 // The push and mint window analyses live in `opt` too (the C backend reads them).
 pub(crate) use crate::opt::push_window::work_buffer_arg;
 pub use crate::opt::push_window::{
