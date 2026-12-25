@@ -27,6 +27,7 @@ use el_trace;
 use own;
 use binds;
 use el_ex_place;
+use el_ex_place_write;
 use el_ex_object;
 use el_ex_member;
 use el_ex_store;
@@ -2254,7 +2255,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       el_vars::mark_user_named(vars, trv, "parse_var_inner");
     }
   }
-  el_ex_place::guard_const_write(e, vars, at, target, op, rhs);
+  el_ex_place_write::guard_const_write(e, vars, at, target, op, rhs);
   // loft#1840 — the program's own append into a collection or a text, recorded on the local
   // the place is rooted at (`lhs_root_var`) for the `lost-write` lint (`mark_user_appended`).
   if op == "+=" {
