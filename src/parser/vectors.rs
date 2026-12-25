@@ -2057,19 +2057,8 @@ or build a local and use that."
     /// other file first or placed it from its header.  The names meet only in the type table,
     /// where the second closure record takes its file's qualifier (`types::declared_name`).
     pub(crate) fn next_lambda_name(&mut self) -> String {
-        let root = if self.context == u32::MAX {
-            String::new()
-        } else {
-            let def = self.data.def(self.context);
-            match def.label().strip_prefix("n___lambda_") {
-                Some(rest) => rest.rsplit_once('_').map_or("", |(r, _)| r).to_string(),
-                None => def
-                    .name()
-                    .strip_prefix("n_")
-                    .unwrap_or(def.name())
-                    .to_string(),
-            }
-        };
+        let root = self.lambda_root();
+        self.lambdas_named += 1;
         let k = self
             .lambda_counters
             .entry(format!("{}:{root}", self.data.source))
@@ -2081,6 +2070,42 @@ or build a local and use that."
         };
         *k += 1;
         name
+    }
+
+    /// The function whose lambdas are counted together with the one being parsed; empty
+    /// outside any.
+    fn lambda_root(&self) -> String {
+        if self.context == u32::MAX {
+            return String::new();
+        }
+        let def = self.data.def(self.context);
+        match def.label().strip_prefix("n___lambda_") {
+            Some(rest) => rest.rsplit_once('_').map_or("", |(r, _)| r).to_string(),
+            None => def
+                .name()
+                .strip_prefix("n_")
+                .unwrap_or(def.name())
+                .to_string(),
+        }
+    }
+
+    /// The struct literal at `key` is about to be read a second time; `named` is
+    /// [`Parser::lambdas_named`] from before its first read.  A lambda in it is the definition
+    /// pass 1 made under its ordinal, so pass 2 gives the ordinals back where pass 1 read the
+    /// literal once: numbered on, the second read asked for a lambda nobody defined.
+    pub(crate) fn reread_literal(&mut self, key: (u32, u32, u32), named: u32) {
+        if self.first_pass {
+            self.reread_literals.insert(key);
+            return;
+        }
+        let taken = self.lambdas_named - named;
+        if taken == 0 || self.reread_literals.contains(&key) {
+            return;
+        }
+        let root = format!("{}:{}", self.data.source, self.lambda_root());
+        if let Some(k) = self.lambda_counters.get_mut(&root) {
+            *k = k.saturating_sub(taken);
+        }
     }
 
     /// loft#2188 — a lambda's body is a return position of its own, not the bind around it;
