@@ -5296,7 +5296,7 @@ impl Definition {
     ///   helpers return values for assignment.
     ///
     /// `src/main.rs`'s shipped native entry-point generator asks the same question about the
-    /// `test_*` naming rule and says so in as many words: *"a generated entry point that runs a
+    /// tests of a program without `main` and says so in as many words: *"a generated entry point that runs a
     /// different SET than the interpreter is a backend divergence the suite reads as a wrong
     /// answer."*  This is that sentence applied to the two TEST harnesses.
     /// Declared in `default/` — the standard library.

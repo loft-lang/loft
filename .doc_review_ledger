@@ -232,7 +232,7 @@ doc/roadmap.html#Web IDE	6305844b887555f9cfa8860233c4d81284aa90078a9f52d22edba5a
 doc/roadmap.html#Working Moros editor	ce0875b862d0696e0bccd5253f4b7a2d6805533649ba327c1937e5572b76fe62	2026.12.0
 tests/docs/00-general.loft#(intro)	16b324be08fdcc13559622dbd4592dc9641d85b476095aa9148518d1a8bf73f0	2026.11.0
 tests/docs/01-keywords.loft#(intro)	6d3b730989b67e6d6fc285846f8dc3bf784fb4cad733ee1da2b6cac3450573d0	2026.12.0
-tests/docs/02-text.loft#(intro)	2f8b6fd7778ad24fd1d61b42c9e0880f45b7f7ab87d7c9b6c1298db3cfd16aa4	2026.12.0
+tests/docs/02-text.loft#(intro)	43e55435790ec1f894a6effd7d518ee0cea48dce57e1fe4261bc8cfd314d642b	2026.12.0
 tests/docs/03-integer.loft#(intro)	1daeeff64620558527f14d6628653569c2c31152c916b64a2653741297fdf62c	2026.12.0
 tests/docs/04-boolean.loft#(intro)	0ecc1e87b037a00819b045423229d01475580e3e964debb5652f6a71ad436249	2026.11.0
 tests/docs/05-float.loft#(intro)	93b85d9f0164becd8b3b258604ad57aedb95029a6498195d14098e32c795ef0b	2026.11.0
@@ -262,7 +262,7 @@ tests/docs/30-formatting.loft#(intro)	0fa6b24ed33ac180374f9bf5e3afe7c53feb758758
 tests/docs/31-ref-forward.loft#(intro)	d35647d9c25c320e4618f47193acb83651adc7869af8847fb6da04f857d8ec54	2026.12.0
 tests/docs/33-features.loft#(intro)	d7a6f405e22b1299e52c9e690f266bf8d44b8614cffbb049235ca8708614e796	2026.12.0
 tests/docs/34-running.loft#(intro)	58b272b166e474d9cbe1033caed3bdf6f7077c58da0031e290bbd71533d07b31	2026.11.0
-tests/docs/35-testing.loft#(intro)	036c0e68887ee8b67fe5ed234cb93d8a0321dd5b52a4d9c868494750e61ec273	2026.12.0
+tests/docs/35-testing.loft#(intro)	f3ae752670e8fb1a258a123d01128af8482c0755d0b14a20978c9e382407145c	2026.12.0
 tests/docs/36-debugging.loft#(intro)	cb0721311d58305aeb57d9bc6d0b05fe867c4faa46901079a095166a4914f292	2026.11.0
 tests/docs/37-projects.loft#(intro)	bc6c572ffc1a52588872ce9f876d826aa606b5c20e4540e44c7c1af9e912f557	2026.11.0
 tests/docs/38-call-it-yourself.loft#(intro)	2f4361a2a86877f9c3bf7e29004ea606717ef5d4cc61fb7160d44efedf7ccf0c	2026.12.0

@@ -11944,7 +11944,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
     let mut data = std::sync::Arc::new(p.data);
     let mut failed_tests = 0_usize;
     if main_nr == u32::MAX && !dump_only {
-        // No `main()` — execute each zero-parameter user `test_*()` function
+        // No `main()` — execute each function `Data::program_tests` names
         // individually with a fresh `state.database` per call, matching
         // `src/test_runner.rs` (`loft --tests <file>`) so stores allocated in one
         // test are isolated from subsequent tests.
