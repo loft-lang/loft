@@ -55,6 +55,8 @@ everything.  It chooses no owner among holders, so it needs no § Allowed row (@
 ## The register
 
 `scripts/runtime_lifetime.py` counts each mechanism's source sites; its ids are the rows below.
+Its `loft` and `own` columns count the compiler written in loft (`selfhost/src`, `lib/loft_*`),
+under the same names and under names of its own; they are reported and fail nothing.
 
 | Id | Mechanism | What it decides at run time | Where |
 |---|---|---|---|
