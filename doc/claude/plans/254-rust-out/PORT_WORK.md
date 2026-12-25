@@ -38,6 +38,9 @@ comes before everything else.  Each ends with a suite cell: the suite does not g
 | 7 | 4, an index or a field read written another way | |
 | 8 | 11, 12 and 13 | the same answer already, only the text differs |
 
+One difference in the IR has no program with other C yet: the work variable of `param_install`
+names no source (`q`) in its deps here and is hoisted; Rust does neither.  Take it with row 2.
+
 Not part of this: item 8 (the table of type names, with the type numbers of @PLN253), items 9
 and 10 (speed).  Item 7 (`--ship`) is built; it stays listed until the comparison has run in
 that form.
@@ -111,6 +114,9 @@ Rows 5 and 6 are one cause: the depth is counted on the operator chain and not w
 descends.  Two findings of the same reading are cured since: the write to an out-of-line tuple
 member that cleared its neighbour (`owed7/c182.loft`) and the cursor walk over one
 (`owed-probes/b0_7_walk.loft`) answer as Rust does.
+
+The issues are the port's: claim each with `python3 scripts/claim.py take N` when you start on it,
+and put `Fixes #N` in its commit.
 
 **Done when** each program is refused with Rust's text on both of the port's backends, and its
 register line under `selfhost/citations/` is a carry.
