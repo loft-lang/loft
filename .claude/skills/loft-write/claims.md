@@ -451,21 +451,22 @@ fn main() { println("{g()}"); }
 
 ```loft-claim
 fn main() {
-  n = 3;
-  c = 0;
-  #decreases n
-  while n > 0 {
-    n -= 1;
-    c += 1;
+  a = 21;
+  b = 9;
+  #decreases b
+  while b != 0 {
+    r = a % b;
+    a = b;
+    b = r;
   }
-  println("{c}");
+  println("{a}");
 }
 ```
 
 ### A struct parameter is shared, a scalar copied
 
 - says: a struct or a collection is shared, so a field or element write (and `+=`) reaches the caller
-- answers: 7 1 2
+- answers: 2 7 1 2
 
 ```loft-claim
 struct R { n: integer }
@@ -473,6 +474,7 @@ fn f(r: R, v: vector<integer>, k: integer) {
   r.n = 7;
   v += [2];
   k += 1;
+  print("{k} ");
 }
 fn main() {
   r = R { n: 1 };
