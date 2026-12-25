@@ -141,6 +141,27 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
 - **How to read what it says**, and what to type at each step of work on the loft-written compiler:
   [LOFT_IN_LOFT_WORKFLOW.md](LOFT_IN_LOFT_WORKFLOW.md).
 
+#### Ready executables, also in a cloud container
+
+A checkout of `integration-ready` compiles neither loft nor the check tools: GitHub has built them.
+The download is public, takes about half a minute and needs no login and no `gh`, also in a clone
+that holds one branch; Linux x86_64 only.
+
+```bash
+scripts/integration.py update                    # on your branch: merge it and fetch loft and the tools
+scripts/lil_tools_fetch.py loft                  # or only loft, at target/release/loft
+scripts/lil_tools_fetch.py                       # or only cgen, lil_elab, lil_middle and lil_vm
+target/release/loft --interpret prog.loft
+```
+
+- **They fit the sources they were built from.**  On a branch that changes `src/` or `default/` loft is
+  built here (`cargo build --release --bin loft`), and a tool after an edit in what it uses; the
+  script says which one fits and why another does not (`--list`).
+- **An executable the system cannot load is refused**, with "does not start on this system": its C
+  library is older than the build asks for.  loft is then built with `cargo`.
+- **Before you merge, read the branch's checks**, as above; afterwards hand your work on with
+  `scripts/integration.py check` and `offer`.
+
 ### Opening a PR is the owner's call
 
 **When** there is a PR is the owner's decision; **one agent runs it**: the merger (the
