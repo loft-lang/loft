@@ -22,9 +22,9 @@ tool starts from GitHub's build too: an edit costs the files it reaches, not the
 
 ## Effort + design
 
-- **Effort:** M (`E1` S, `E2` XS, `E3` S, `E4` S, `E5` S, `E6` S, `E7` S, `P2` S, `P3` S for each tool, `P4` S,
+- **Effort:** M (`E1` S, `E2` XS, `E3` S, `E4` S, `E5` S, `E6` S, `E7` S, `E8` M, `E9` S, `P2` S, `P3` S for each tool, `P4` S,
   `P5` XS for each tool, `P6` S)
-- **Design:** ~ (`E1`–`E7` and `P2`–`P3` set; `P4` waits for Q1)
+- **Design:** ~ (`E1`–`E7`, `E9` and `P2`–`P3` set, `E8` after its probe; `P4` waits for Q1)
 
 ## The invariant
 
@@ -58,6 +58,9 @@ has no use for them.
 - **One source: the `integration` branch** ([DEVELOPMENT.md § The `integration`
   branch](../DEVELOPMENT.md#the-integration-branch)), moved only to a joined commit whose checks
   passed.  No other branch starts a build that is offered.
+- **`integration-ready` names the newest commit whose builds are all offered and whose checks
+  passed**: the last job of `tools-build.yml` asks `scripts/lil_tools_publish.py --ready` and
+  moves it, never by force.
 - **One place: the `tools` pre-release** of the loft repository, no release of loft.  A file is
   `<tool>-<key>-linux-x86_64.tar.gz`, the program with the libraries it opens; `loft` itself is
   there under the stamp of its sources.
@@ -88,7 +91,9 @@ who changes the tool.
   flags and the compiler's version.  The three tools hold 782 C files, 397 of them different, so
   one tool's objects serve the others.  A header is never shared this way.
 - **What it cannot shorten:** files that use each other in a cycle are built as one job, 74 files
-  in the tools today (@PLN253).
+  in the tools today (@PLN253).  And the program's own front end reads every file on every build:
+  161 s of one processor for `lil_vm` with nothing edited and every header reused, so it is the
+  floor of a build from the state.
 
 ## The package
 
@@ -111,13 +116,15 @@ means) and `tests/`.  The programs stay where they are until their package needs
 | Item | Verify — what goes red | Status |
 |---|---|---|
 | **P1** — one list: the scripts, the workflow and the fetch script read the tools from `tools/*/loft.toml` | the cache keys of the four tools are the same before and after; the stand-in tests (`selfhost/bench/tool_cache_test.py`) | Done |
-| **E1** — the state holds no absolute path, and a switch that cannot change a build does not name a stored unit (`src/per_file_build.rs`, `cache::INERT_ENV`, their loft twins) | a program built once builds again when named from another directory (loft#3009); state of a removed checkout, used in a second one with a library outside the program's folder and one file edited, answers right and rebuilds that file alone; another job count rebuilds nothing | In progress |
-| **E2** — the tools are built with the C compiler our machines have | a tool's state, unpacked here, compiles no C before the first edit | Built, not yet checked |
-| **E3** — pack the state with its content hashes, offer it, place it in a checkout | an edit of equal length is rebuilt; state of another loft is refused; a checkout's own state is left alone | Open; its check on a real tool after E1 |
-| **E4** — a script that must build a tool places the state first | in a fresh checkout with one leaf file edited: one front end and one C compile, and the tool gives the `lil_check` verdicts of a tool built whole | Open, after E3 |
+| **E1** — the state holds no absolute path, and a switch that cannot change a build does not name a stored unit (`src/per_file_build.rs`, `cache::INERT_ENV`, their loft twins) | a program built once builds again when named from another directory (loft#3009); state of a removed checkout, used in a second one with a library outside the program's folder and one file edited, answers right and rebuilds that file alone; another job count rebuilds nothing | Done (`tests/per_file_build.rs`) |
+| **E2** — the tools are built with the C compiler our machines have | a tool's state, unpacked here, compiles no C of a source file before the first edit | Done: 242 of the 243 objects of `lil_vm` serve; one file, the shared unit, is compiled on the first build |
+| **E3** — pack the state with its content hashes, offer it, place it in a checkout | an edit of equal length is rebuilt; state of another loft is refused; a checkout's own state is left alone | Built; the job `state` of `tools-build.yml` checks it on a real tool |
+| **E4** — a script that must build a tool places the state first | in a fresh checkout with one leaf file edited: one front end and at most two C compiles (the file and the shared unit), and the tool gives the `lil_check` verdicts of a tool built whole | Built; the same job checks it, in a checkout at another path |
 | **E5** — what each file costs, read from GitHub: time, then peak memory, then the front end apart | a child of a process that holds several hundred MiB reports its own peak; `scripts/unit_times.py github:<tool>` lists the files | Time built; memory and front end after E1 |
 | **E6** — a tool's build on GitHub starts with the objects of the builds before it, of every tool | a second build of unchanged C compiles no file; an edit that changes one C file compiles that one, in each tool that has it; the tool answers as one built from nothing | Open |
 | **E7** — builds that run at the same time in one checkout compile a C file they share once (`src/c_driver.rs`, `split_build`) | three tools built together compile each distinct C file once; a build that is killed leaves no other build waiting; a failed compile fails every build that needs the file | Open, after E1 |
+| **E8** — the check tools of a checkout with a Rust edit are built and run with the offered loft of the integration commit it holds; its own loft is the side they are compared with | per kind of edit (codegen, runtime headers, operator, image format, standard library) the verdicts equal those of tools the edited loft built; where they cannot, the script says so and builds with the edited loft | Open |
+| **E9** — `scripts/integration.py`: `update` merges `integration-ready` and the suite commit it pins and fetches the builds; `check` checks what the branch changed since; `offer` records a pushed, checked cut where the joins find it | stand-in repositories: a pin conflict is resolved, any other stops the merge; an unpushed or unchecked cut is not offered | Open, after E8 |
 | **P2** — `cgen`: README, tests, and the workflow offers a build only when its tests pass | a `cgen` with a seeded defect fails its own tests and is not offered; the C it writes for a fixed set of programs is unchanged | Open, after E4 |
 | **P3a** — `lil_vm` · **P3b** — `lil_elab` · **P3c** — `lil_middle`: README and tests | per tool: a seeded defect in its layer turns its own tests red without the corpus run; `lil_check` gives the verdicts it gave | Open, after P2, and when no other stream edits these programs |
 | **P4** — loft reads `[program]`: in the loft implementation first, then its Rust twin | a wrong key or tier in it is refused by name on both; every published manifest reads as before | Blocked on Q1 |

@@ -64,6 +64,14 @@ check tools: cgen ready here; lil_elab, lil_middle fetched from GitHub's tools p
 | see what GitHub has for this checkout | `scripts/lil_tools_fetch.py --list` |
 | fetch ahead of the first check | `scripts/lil_tools_fetch.py` |
 | offer this checkout's builds to every machine | `scripts/lil_tools_publish.py` |
+| ask whether all that a checkout of this commit fetches is offered: loft, the tools, their states | `scripts/lil_tools_publish.py --ready` (exit 0 only then) |
+
+A tool whose sources were edited is built here, and only the edited files are: the per-file build
+([SPLIT_BUILD.md](SPLIT_BUILD.md)) keeps a header and the C of each file under
+`selfhost/bench/.loft/per-file/`.  A checkout that has no such state for its loft first takes the
+one GitHub offers for the tool and that loft's sources (`selfhost/bench/tool_state.py`), objects
+included, so the first edit there costs that file's front end and C compile, and the front end
+of the program, which every build runs.
 
 Each tool's name, program and tier are stated in `tools/<name>/loft.toml`, table `[program]`,
 and read from there by the scripts and the workflow (`scratch.tools`).  Adding a tool is adding
