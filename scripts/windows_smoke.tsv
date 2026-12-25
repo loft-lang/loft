@@ -196,6 +196,7 @@ scripts/lib-overlay.py	--help
 scripts/lib_audit.sh	--help
 scripts/lib_warning_scan.py	--help
 scripts/licence_census.py	--help
+scripts/lifetime_scan.py	--help
 scripts/lil_tools_fetch.py	--help
 scripts/lil_tools_publish.py	--help
 scripts/lint_sweep.py	--help

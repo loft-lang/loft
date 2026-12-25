@@ -6,12 +6,14 @@
     scripts/pr_checks.py                        # every check that reads only the tree's text
     scripts/pr_checks.py --base origin/main     # the same, held against another commit
     scripts/pr_checks.py format o_proxy         # these checks
+    scripts/pr_checks.py --report loft-format   # say what is red, and exit 0
     scripts/pr_checks.py --list                 # the names, and the command behind each
 
 `ci.yml` runs them on a pull request, `ready-checks.yml` on `integration-ready`, and
 `after.py` before a push, so what one of them finds the others find too.  Every check runs, also
 after a red one, and the last lines name the red ones.  Exit 1 when one is red, 2 when a name
-does not exist.
+does not exist.  With `--report` a red check makes nothing red: on GitHub it is a warning on the
+run's page, and what it found stands in the run's summary.
 
 `--base` is the commit whose findings a change may add nothing to; the default is the commit
 where HEAD left `origin/main`.
@@ -75,10 +77,22 @@ def command(name, base='"$(git merge-base origin/main HEAD)"'):
     return CHECKS[name].replace("{base}", base)
 
 
+def summarise(name, said):
+    """What the red check `name` found, on the page of the GitHub run."""
+    page = os.environ.get("GITHUB_STEP_SUMMARY")
+    if page:
+        shown = said.strip().splitlines() or ["it printed nothing"]
+        more = f"… and {len(shown) - 60} lines before these\n" if len(shown) > 60 else ""
+        with open(page, "a", encoding="utf-8") as fh:
+            fh.write(f"### `{name}` found something (it holds nothing back)\n\n"
+                     f"`scripts/pr_checks.py {name}`\n\n````text\n{more}" + "\n".join(shown[-60:]) + "\n````\n\n")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("names", nargs="*", metavar="CHECK", help="default: every check that reads text alone")
     ap.add_argument("--base", metavar="REF", help="default: where HEAD left origin/main")
+    ap.add_argument("--report", action="store_true", help="a red check is told and makes nothing red")
     ap.add_argument("--list", action="store_true", help="name the checks and stop")
     a = ap.parse_args(argv)
     if a.list:
@@ -95,15 +109,23 @@ def main(argv=None):
         cmd = command(name, a.base) if a.base else command(name)
         print(f"{'::group::' if in_ci else '── '}{name}: {cmd}", flush=True)
         start = time.monotonic()
-        ok = subprocess.run(["bash", "-c", cmd], cwd=ROOT).returncode == 0
+        kept = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT} if a.report else {}
+        run = subprocess.run(["bash", "-c", cmd], cwd=ROOT, **kept)
+        ok = run.returncode == 0
+        if a.report:
+            said = run.stdout.decode("utf-8", "replace")
+            print(said, end="", flush=True)
+            if not ok:
+                summarise(name, said)
         if in_ci:
             print("::endgroup::")
         print(f"{'ok ' if ok else 'RED'} {name} ({time.monotonic() - start:.0f} s)", flush=True)
         if not ok:
             red.append(name)
     for name in red:
-        print(f"{'::error::' if in_ci else ''}red: {name} — scripts/pr_checks.py {name}", flush=True)
-    return 1 if red else 0
+        mark = ("::warning::" if a.report else "::error::") if in_ci else ""
+        print(f"{mark}red: {name} — scripts/pr_checks.py {name}", flush=True)
+    return 1 if red and not a.report else 0
 
 
 if __name__ == "__main__":

@@ -267,12 +267,10 @@ jobs:
         run: python3 scripts/port_citations.py
       - name: The format of loft's own source (reports only, FORMATTER.md § The CI check)
         if: always()
-        continue-on-error: true
-        run: python3 scripts/pr_checks.py loft-format
+        run: python3 scripts/pr_checks.py --report loft-format
       - name: The files a runner regenerates are current (reports only; `scripts/derive-ci.sh` renews them)
         if: always()
-        continue-on-error: true
-        run: python3 scripts/pr_checks.py bundle-stamp sprite-pack
+        run: python3 scripts/pr_checks.py --report bundle-stamp sprite-pack
 
   census:
     # @windows-exempt: counts over the compiler's sources and its output, the same on every platform
@@ -296,6 +294,11 @@ jobs:
             run: python3 bench/portal/alloc_steady.py --self-test && python3 bench/portal/alloc_steady.py --check
           - part: store records
             run: python3 scripts/catches_records.py --loft target/release/loft
+          # The pull request's required `store lifetime scan`, with the part above.
+          - part: store lifetimes, 1 of 2
+            run: python3 scripts/lifetime_scan.py --loft target/release/loft --shard 0/2
+          - part: store lifetimes, 2 of 2
+            run: python3 scripts/lifetime_scan.py --loft target/release/loft --shard 1/2
     steps:
       - uses: actions/checkout@v5
         with:

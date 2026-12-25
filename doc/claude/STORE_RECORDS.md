@@ -826,10 +826,10 @@ incomplete: the next defect of the same shape is again found only by a run.  Thi
 a defect found by any route: a failing run, the sweep, an issue, a consumer's report.
 
 CI holds all three on every PR, in the required `store lifetime scan` job: every program over
-`tests/scripts`, `selfhost/front/cells` and the suite reads clean (`records_lifetime_ratchet`),
+`tests/scripts`, `selfhost/front/cells` and the suite reads clean (`scripts/lifetime_scan.py`),
 and every suite cell declaring `@catches: LOFT_NO_<CURE>` reads CAUGHT with that cure off
 (`scripts/catches_records.py`; the cures whose defect the records cannot see yet are listed in
-`tests/catches_records.baseline`, which only shrinks).  Locally, `find_problems.sh --changed` runs
+`tests/catches_records.baseline`, which only shrinks).  `ready-checks.yml` runs both on `integration-ready`.  Locally, `find_problems.sh --changed` runs
 the first whenever the change touches the scope pass, the records or the value-record passes.
 
 A pair that reads CLEAN (no fault at all with the cure off, the `faults` column of
