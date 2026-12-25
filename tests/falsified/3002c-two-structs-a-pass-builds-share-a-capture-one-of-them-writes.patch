@@ -1,0 +1,17 @@
+--- a/src/scopes/pass_handover.rs
++++ b/src/scopes/pass_handover.rs
+@@ -625,13 +625,7 @@
+         });
+         // What one closure writes the others see: a copy would end that.  One that answers the value
+         // whole counts as a writer here.
+-        let shares = !takers.iter().all(|c| {
+-            self.lambdas.get(&c.record).is_some_and(|&l| {
+-                let answer = data.def(l).returned().base();
+-                (crate::data::is_scalar(answer) || matches!(answer, Type::Text(_)))
+-                    && crate::use_analysis::only_reads_captures(data, l)
+-            })
+-        });
++        let shares = false;
+         Some(Settle {
+             shares,
+             holders,

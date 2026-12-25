@@ -86,23 +86,44 @@ The mechanics of rebasing onto a squash and of joining sibling checkouts are
 
 ### The `integration` branch
 
-`integration` is the joined work of all agents that passed its checks, under one name that
-outlives every PR.  It answers two questions: what an agent brings its branch up to date with, and
-what the shared tools are built from.
+`integration` is the joined work of all agents, under one name that outlives every PR.  The shared
+tools are built from it and it is checked on GitHub; `integration-ready` follows once both are
+done: that is the branch an agent brings its own up to date with.
 
-- **Only the agent that does the joins moves it**, to a joined commit whose checks passed (the
-  suite on both backends, clippy, the loft-in-loft sample).  Nobody commits on it or works on it.
+- **Only the agent that does the joins moves it**, to a joined commit that builds and whose
+  changed cells pass; the rest is checked there, before `integration-ready` follows.  Nobody
+  commits on it or works on it.
+- **Agents bring their branch up to date with `integration-ready`**, not with `integration`:
+  `scripts/integration.py update`, which merges it and never rebases: the receipts of the tests
+  name commits (`@falsified-at`), and a rebase gives those other names.  It is the newest commit
+  of `integration` whose `loft`, check tools and state of each tool built file by file can be
+  downloaded, and that passed every check of `.github/workflows/tools-build.yml`.  It says nothing
+  about the full loft-in-loft run, which takes longer.
+- **The workflow moves `integration-ready`**, in its last job.  Where it is behind `integration`,
+  a pass is running or it is red, and a red one is fixed first.  One case needs a hand: when that
+  job alone is red because GitHub refused its push, the agent that does the joins moves the branch
+  to that same commit with the command the job prints.
+- **A branch reaches the joins as an offer.**  `scripts/integration.py check` checks what it
+  changed since `integration-ready`, and `offer` records the pushed, green commit on GitHub with
+  the suite commit it pins, its issues, what was run, and whether its own loft has compiled the
+  check tools.  `offers` lists them, on any machine with a git login.
+- **One pass at a time.**  A push starts a pass on GitHub: the builds, the language suite, clippy,
+  the registers, the documents' checks, the censuses and loft-in-loft programs.  `integration` is
+  not pushed again until that pass has finished; work that becomes ready meanwhile is gathered
+  into the next one.  After a red pass the next push carries its fix.
 - **It only moves forward**, never by a forced push, so a branch based on it stays based on it.
   Where the stacked branch was rebased after a PR landed, it moves by a merge commit that holds
   the rebased branch's tree.
 - **It is not a release and not a PR's head.**  `main` changes through a PR alone; the stacked
   branch (`<host>-pr<N>-next`) carries the commits there, and `integration` names its last
-  checked commit.
+  joined commit.
 - **It is the one source of the tool builds.**  A push to it that changes loft or a check tool
   starts `.github/workflows/tools-build.yml`, which offers `loft`, `lil_elab`, `lil_middle`,
   `lil_vm` and `cgen` for Linux in the `tools` pre-release.  Each file is named for the content it
   was built from, so a checkout takes a file that fits it exactly or builds its own
   ([plan 255](plans/255-tools-as-packages.md)).
+- **How to read what it says**, and what to type at each step of work on the loft-written compiler:
+  [LOFT_IN_LOFT_WORKFLOW.md](LOFT_IN_LOFT_WORKFLOW.md).
 
 ### Opening a PR is the owner's call
 

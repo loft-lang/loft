@@ -9,30 +9,55 @@
 Reads the `times.tsv` a per-file build keeps beside its headers (or in its unit cache) and
 lists the files that cost most by one column, `total_ms` (front end plus C compile) by
 default.  Memory is the peak resident size in KiB of each process.
-`--against` names an earlier build's table and lists the files whose figure moved most.  The tables
-of the builds made on GitHub lie in the `tools` pre-release, `<tool>-<key>-linux-x86_64.times.tsv`.
+`--against` names an earlier build's table and lists the files whose figure moved most.
+A table may also be `github:TOOL`, the newest build of a check tool made on GitHub, or
+`github:TOOL:N`, the N-th one before it.  Time a tool there: each is built on a machine of its own,
+where a shared one times its neighbours too.
+
+    unit_times.py github:lil_vm --by cc_ms --against github:lil_vm:1
 """
+import json
 import os
 import sys
+import urllib.request
 
 COLS = ["front_ms", "front_kib", "cc_ms", "cc_kib", "unit_bytes"]
 
 
-def read(path):
+RELEASE = "https://api.github.com/repos/loft-lang/loft/releases/tags/tools"
+
+
+def lines_of(path):
+    if path.startswith("github:"):
+        tool, _, back = path.removeprefix("github:").partition(":")
+        with urllib.request.urlopen(RELEASE, timeout=30) as r:
+            assets = json.load(r)["assets"]
+        found = sorted((a["created_at"], a["name"], a["browser_download_url"]) for a in assets
+                       if a["name"].startswith(tool + "-") and a["name"].endswith(".times.tsv"))
+        nr = int(back or 0)
+        if nr >= len(found):
+            sys.exit(f"{path}: GitHub keeps {len(found)} table(s) of {tool}")
+        when, name, url = found[-1 - nr]
+        print(f"{name}, built {when}", file=sys.stderr)
+        with urllib.request.urlopen(url, timeout=30) as r:
+            return r.read().decode("utf-8").splitlines()
     if os.path.isdir(path):
         path = os.path.join(path, "times.tsv")
-    rows = []
     with open(path, encoding="utf-8") as f:
-        next(f, None)
-        for line in f:
-            cells = line.rstrip("\n").split("\t")
-            if len(cells) != 7:
-                continue
-            row = {c: (int(v) if v else None) for c, v in zip(COLS, cells[1:6])}
-            row["file"] = cells[0]
-            parts = [row["front_ms"], row["cc_ms"]]
-            row["total_ms"] = sum(p for p in parts if p is not None) if any(parts) else None
-            rows.append(row)
+        return f.read().splitlines()
+
+
+def read(path):
+    rows = []
+    for line in lines_of(path)[1:]:
+        cells = line.rstrip("\n").split("\t")
+        if len(cells) != 7:
+            continue
+        row = {c: (int(v) if v else None) for c, v in zip(COLS, cells[1:6])}
+        row["file"] = cells[0]
+        parts = [row["front_ms"], row["cc_ms"]]
+        row["total_ms"] = sum(p for p in parts if p is not None) if any(parts) else None
+        rows.append(row)
     return rows
 
 

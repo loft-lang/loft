@@ -381,7 +381,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--loft", default=None, help="the loft binary (default: target/release/loft)")
     ap.add_argument("--generator", default=None, help="a built generator: EXE <image> <out.c> <src/c>")
-    ap.add_argument("--cgen", action="store_true", help="build selfhost/front/cgen.loft and use it")
+    ap.add_argument("--cgen", action="store_true", help="build the loft-written generator and use it")
     ap.add_argument("--form", choices=["program", "debug"], default="program",
                     help="which unit: the program's, or the debug tier's with its #line marks")
     ap.add_argument("--layer", choices=["shapes", "reach", "functions", "counters", "iterations", "nn", "ranges", "bodies", "tables", "texts", "writes"], default=None,
@@ -442,7 +442,7 @@ def main():
     try:
         if o.cgen:
             o.generator = scratch.cached_tool(
-                root, loft, os.path.join(root, "selfhost", "front", "cgen.loft"), env,
+                root, loft, os.path.join(root, scratch.tools()["cgen"]["source"]), env,
                 ship=True, split_ship=True,
                 libs=scratch.selfhost_lib_dirs(root),
                 timeout=900)

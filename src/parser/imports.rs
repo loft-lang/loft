@@ -82,6 +82,12 @@ impl Parser {
         self.parse_file_directives(false);
     }
 
+    /// Note what this parse read of each file, for the headers written after it: a file edited
+    /// since is not what they say.
+    pub fn note_read_files(&mut self) {
+        self.data.read_files = self.lexer.read_files();
+    }
+
     /// Apply all pending imports whose target source matches the currently active source.
     pub(super) fn apply_pending_imports(&mut self) {
         let cur = self.data.source;
@@ -1084,6 +1090,7 @@ impl Parser {
     /// with its header or why it has none fit to place, and the files it uses among them.
     #[cfg(feature = "mmap")]
     fn reachable_headers(&self, dir: &str, id: &str, f: &str) -> Vec<HeaderNode> {
+        let std_dir = self.data.source_roots(None).std_dir;
         let mut nodes: Vec<HeaderNode> = Vec::new();
         let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         let mut todo = vec![(id.to_string(), f.to_string())];
@@ -1094,7 +1101,7 @@ impl Parser {
             }
             at.insert(canonical, nodes.len());
             let path = crate::headers::header_path(dir, &file, &lib);
-            let mut header = crate::headers::fresh(&path, &file);
+            let mut header = crate::headers::fresh(&path, &file, &std_dir);
             if let Ok(h) = &header {
                 for (used, used_file) in &h.uses {
                     if self.source_loaded_from(used_file).is_none() {
@@ -1305,9 +1312,10 @@ impl Parser {
             // What the file's own parse said, which this program does not repeat
             // (`headers::write_diagnostics`): its warnings reach this run as they reached the
             // run that built its unit.  A file is placed once, on the first pass.
-            for e in crate::headers::placed_diagnostics(&crate::headers::header_path(
-                dir, &n.file, &n.id,
-            )) {
+            for e in crate::headers::placed_diagnostics(
+                &crate::headers::header_path(dir, &n.file, &n.id),
+                &n.file,
+            ) {
                 self.diagnostics.restore_from_cache(e);
             }
             if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {

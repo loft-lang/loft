@@ -881,6 +881,8 @@ pub struct SiteRec {
   // A generator call's frame: what the arguments its yields hand over named at the call
   // (`Run.yields`), which each advance of the cursor answers (loft#2909).
   pub yields: vector<Pt>,
+  // A vector literal's backing: what it holds is what is put in it (`State.placeholders`).
+  pub backing: boolean = false,
 }
 
 pub struct Finding {

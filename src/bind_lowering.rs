@@ -776,6 +776,10 @@ pub(crate) fn rhs_reads_a_view_of(
         for w in 0..n {
             if !views[usize::from(w)]
                 && (function.tp(w).depend().iter().any(|&d| is_view(&views, d))
+                    // A local bound per arm views the store of whichever arm ran, and its type
+                    // names one of them: the others are its join owners.
+                    || crate::keys::opaque_call_tail_lift()
+                        && function.join_owners(w).iter().any(|&d| is_view(&views, d))
                     || binds
                         .iter()
                         .any(|&(bw, root)| bw == w && is_view(&views, root)))

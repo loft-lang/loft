@@ -1178,7 +1178,7 @@ pub fn view_root_slots(b: ir::Bundle, arg: ir::Node, out: vector<integer>) -> bo
 // `view_root_slots` for a CALL ARGUMENT, read after the
 // call: a join arm's owning call has put its value in its frame buffer by then, and an
 // argument's block or insert has run, so its last operator names its value.
-fn arg_root_slots(b: ir::Bundle, arg: ir::Node, out: vector<integer>) -> boolean {
+pub fn arg_root_slots(b: ir::Bundle, arg: ir::Node, out: vector<integer>) -> boolean {
   view_roots(b, arg, out, true)
 }
 
@@ -2401,6 +2401,13 @@ pub fn enum_place_reset(b: ir::Bundle, place: ir::Node, kt: integer) -> vector<i
 // (`@FR-O-Opaque`, loft#2922).
 pub fn vector_value_body_off() -> boolean {
   env_variable("LOFT_NO_VECTOR_VALUE_BODY") != null
+}
+
+// `LOFT_NO_FN_VALUE_TAIL_LIFT=1` (loft#3006) leaves the answer of a call through a function value
+// without an owner where it ends a block used inline, an arm whose function value nothing
+// resolves, or a branch whose value is dropped, and binds a branch holding one as one value.
+pub fn opaque_call_tail_lift() -> boolean {
+  env_variable("LOFT_NO_FN_VALUE_TAIL_LIFT") == null
 }
 
 // port: fn captured_place (`@FR-L-CapHeap`) — the place of a CAPTURED record or

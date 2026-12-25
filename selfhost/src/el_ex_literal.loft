@@ -1634,7 +1634,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         // `snapshot_read_destination` (`@FR-I-Comp`, `@FR-O-Detach`): a non-scalar element whose
         // items are hoistable and unlinked snapshots `v` into `_build_src_N` ahead of the re-mint.
         linked_any = vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0;
-        all_hoist = len(recs) == 0 && len(nested) == 0 && (!(in_t is TyTuple) || el_ex_vector::append_row(e, in_t) >= 0) && tsyn < 0 && len([for hx in xs if !el_ex_return::hoistable(e, hx.code) { 1 }]) == 0;
+        all_hoist = len(recs) == 0 && len(nested) == 0 && (!(in_t is TyTuple) || el_ex_vector::append_row(e, in_t) >= 0) && tsyn < 0 && len([for hx in xs if !el_ex_return::hoistable(e, hx.code) && (!record_elem || sets_var(hx.code, v) || hands_to_writer(e, hx.code, v)) { 1 }]) == 0;
         srow = el_ex_vector::append_row(e, in_t);
         if linked_any || !all_hoist || srow < 0 || rows == null {
           el::refuse(e, "a vector literal rebinding a local it reads");
@@ -1897,6 +1897,21 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
       asnap2 = literal_store(e, vars, asrc2, r) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: asrc2 }, w, ir::NdInt { n: srow_app }])];
       ls = ls[..old_staged_len] + asnap2 + ls[old_staged_len..];
+    }
+    // `literal_part_may_write_destination` (`@FR-E-Asgn-Compound`): an item that may WRITE the vector the
+    // literal replaces is no read a snapshot carries, so the literal is built apart and bound whole.
+    writes_dest = !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && rec_reads_dest
+      && len([for wi in rec_write_idxs if sets_var(ls[wi]!, v) || hands_to_writer(e, ls[wi]!, v) { 1 }]) > 0;
+    if writes_dest {
+      apart = el_vars::create_unique(vars, "vec", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
+      el_vars::set_defined(vars, apart);
+      store = literal_store(e, vars, apart, r);
+      built = [for op in ls if op#index >= old_staged_len { if rec_write_idxs.contains(op#index) { op } else { rename_reads(op, v, apart) } }];
+      el_vars::set_var_type(vars, elm, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, elm)), [apart]));
+      apart_t = el_vars::tp(vars, apart);
+      whole = el_ir::v_block(staged + store + built + [ir::NdVar { n: apart }], apart_t, "Vector");
+      el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), el_types::deps(apart_t)));
+      return Built { x: ex(el_ir::v_set(v, whole), ir::TyVoid), items: [], elem: in_t };
     }
     if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && rec_reads_dest {
       rsnap = rebind_snapshot(e, vars, v, in_t, r, ls, rec_write_idxs);

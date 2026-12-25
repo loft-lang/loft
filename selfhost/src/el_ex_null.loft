@@ -1461,7 +1461,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if rx == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  x = rx!;
+  x = ex(rx!.code, el_types::peel_link(rx!.tp));
   if !e.first_pass && nn_field != "" && !(x.tp is TyOptional) {
     el::diag_warn(e, "redundant-present", at, "Redundant `!` — '{nn_field}' is 'not null', so it is never absent");
   }

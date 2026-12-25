@@ -815,7 +815,7 @@ fn a_used_files_header_reads_back_as_its_declarations() {
     );
     // The self-hosted loader reads the same header: the same definitions, in order.
     let hdr = headers.join("x.hdr");
-    let rust: Vec<String> = loft::headers::load(&hdr.to_string_lossy())
+    let rust: Vec<String> = loft::headers::load(&hdr.to_string_lossy(), "")
         .expect("load x.hdr")
         .data
         .definitions

@@ -88,6 +88,24 @@ pub struct Position {
     pub pos: u32,
 }
 
+/// The length of `bytes` and their FNV-1a/64 hash: what says a source file still holds what a
+/// stored header was written from, in any checkout, where a modification time says nothing.
+#[must_use]
+pub fn content_stamp(bytes: &[u8]) -> (u64, u64) {
+    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    (bytes.len() as u64, hash)
+}
+
+/// [`content_stamp`] of the file at `path` as it is now; `None` when it cannot be read.
+#[must_use]
+pub fn file_stamp(path: &str) -> Option<(u64, u64)> {
+    crate::file_access::read(path)
+        .ok()
+        .map(|b| content_stamp(&b))
+}
+
 /// A source file's name, held once per distinct name for the life of the process
 /// ([`intern_file`]).  Copying one copies a reference; comparing two compares the reference
 /// first, so two positions in one file compare in one instruction — the property `Arc<str>`'s
@@ -3067,6 +3085,16 @@ impl Lexer {
     /// as it is NOW, once per file, for both its passes.  See `parse_snapshot`.
     pub fn begin_parse(&mut self) {
         self.parse_snapshot.clear();
+    }
+
+    /// The length and the content hash ([`content_stamp`]) of each file this parse read, by the
+    /// name it was read under: what the parse saw, whatever the file holds by now.
+    #[must_use]
+    pub fn read_files(&self) -> std::collections::HashMap<String, (u64, u64)> {
+        self.parse_snapshot
+            .iter()
+            .map(|(name, text)| (name.clone(), content_stamp(text.as_bytes())))
+            .collect()
     }
 
     fn restart(&mut self, filename: &str) {

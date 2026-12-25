@@ -2083,7 +2083,14 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
     b = ex(ir::NdInt { n: 0 }, ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } });
   }
+  if b.tp is TyRefVar {
+    b = ex(b.code, el_types::peel_link(b.tp));
+  }
   in_t = if el_types::base(b.tp) is TyTuple { el_types::normalize_stored_tuple_type(b.tp) } else { el_types::without_deps(b.tp) };
+  pe_c = el_types::variant_parent(e, in_t);
+  if pe_c >= 0 {
+    in_t = ir::TyEnum { n: pe_c, is_ref: true, dep: [] };
+  }
   conv_body = b.code;
   if !el_types::is_unknown(declared) && !(declared is TyVoid) {
     if el_types::base(declared) is TyInteger && el_types::base(in_t) is TyInteger {

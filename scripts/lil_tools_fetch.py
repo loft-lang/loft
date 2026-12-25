@@ -4,9 +4,15 @@
 """Take the loft-in-loft check tools from GitHub instead of building them (minutes each).
 
     scripts/lil_tools_fetch.py              fetch what fits this checkout; every check then finds it
+    scripts/lil_tools_fetch.py loft         put the compiler of these sources at target/release/loft,
+                                            without a Rust build; the tree's own stays as it is
     scripts/lil_tools_fetch.py --list       say per tool which GitHub build fits, download nothing
     scripts/lil_tools_fetch.py --same-port  also accept a build whose loft sources are equal while
                                             the Rust compiler differs (prints the exports to use)
+
+`loft` is offered by the stamp of its sources (`build.rs`, `scratch.source_stamp`), so it is there
+for a checkout whose `src/`, `default/`, `loft-ffi/src`, `Cargo.toml` and `Cargo.lock` are those
+of a commit of the `integration` branch.  It is Linux x86_64 only.
 
 A check that misses a tool does this by itself (`selfhost/bench/scratch.py`, `from_github`); by
 hand it fetches ahead.  Two places are asked:
@@ -20,7 +26,7 @@ hand it fetches ahead.  Two places are asked:
    checkout's sources.  Only runs of this repository's own branches are read, never a pull
    request's: such a run builds a merge commit, or a fork's code.
 
-Exit: 0 every tool is ready, 3 something still has to be built here, 1 an error.
+Exit: 0 all asked for is ready, 3 something still has to be built here, 1 an error.
 """
 import argparse
 import concurrent.futures as cf
@@ -32,6 +38,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -105,34 +112,82 @@ def _listed_sha(asset):
         return _LISTED.get(asset)
 
 
-def offered(entry, exe):
-    """Download the tool the pre-release offers as `entry` (`<tool>-<key>`) to the file `exe`:
-    whether there is one.  A file that is not whole or does not start here is refused."""
-    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
-        return False
-    asset = f"{entry}-linux-x86_64.gz"
+def download(asset, dest, replaced=False):
+    """The file `asset` of the pre-release to the file `dest`: whether there is one.  GitHub's list
+    of sha256 is a minute old at times, so it says nothing of a name whose content is `replaced`."""
     answer = _open(f"{OFFERS}/{asset}")
     if answer is None:
         return False
     ends = time.monotonic() + DOWNLOAD_SECONDS
-    sha, packed = hashlib.sha256(), exe + ".gz"
+    sha = hashlib.sha256()
     try:
-        with answer, open(packed, "wb") as out:
+        with answer, open(dest, "wb") as out:
             while chunk := answer.read(1 << 16):
                 sha.update(chunk)
                 out.write(chunk)
                 if time.monotonic() > ends:
                     raise Refused(f"the download of {asset} took over {DOWNLOAD_SECONDS} s")
-        told = _listed_sha(asset)
-        if told and told != f"sha256:{sha.hexdigest()}":
-            raise Refused(f"{asset} is not the file GitHub lists")
+    except OSError as e:
+        raise Refused(f"{asset} did not arrive whole: {e}")
+    told = None if replaced else _listed_sha(asset)
+    if told and told != f"sha256:{sha.hexdigest()}":
+        raise Refused(f"{asset} is not the file GitHub lists")
+    return True
+
+
+def linux():
+    """Whether this machine is of the one kind the pre-release has files for."""
+    return (platform.system(), platform.machine()) == ("Linux", "x86_64")
+
+
+def state_asset(name, stamp):
+    """The per-file state of the tool `name` for the loft of the source stamp `stamp`: one name,
+    so the newest build's takes the place of the one before."""
+    return f"state-{name}-{stamp}-linux-x86_64.tar.gz"
+
+
+def objects_asset(name):
+    """The objects of the newest build of the tool `name`, for any build that comes to the same C."""
+    return f"objects-{name}-linux-x86_64.tar.gz"
+
+
+def asset_of(key):
+    """The file that offers the build `key`: loft is a program alone, a tool an archive of its
+    program and the libraries it opens beside itself when it starts."""
+    return f"{key}-linux-x86_64{'.gz' if key.startswith('loft-') else '.tar.gz'}"
+
+
+def offered(entry, exe):
+    """Download the tool the pre-release offers as `entry` (`<tool>-<key>`) to the file `exe`, its
+    libraries beside it: whether there is one.  One that is not whole or does not start is refused."""
+    asset, packed = asset_of(entry), exe + ".packed"
+    if not linux() or not download(asset, packed):
+        return False
+    try:
+        with tarfile.open(packed) as tar:
+            tar.extractall(os.path.dirname(exe), filter="data")
+        os.unlink(packed)
+        os.chmod(exe, 0o755)
+    except (OSError, EOFError, tarfile.TarError, zlib.error) as e:
+        raise Refused(f"{asset} did not arrive whole: {e}")
+    if not _starts(exe):
+        raise Refused(f"{asset} does not start on this system")
+    return True
+
+
+def _offered_loft(exe):
+    """Download the loft offered for this checkout's sources to `exe`: whether there is one."""
+    asset, packed = asset_of(f"loft-{scratch.source_stamp(ROOT)}"), exe + ".gz"
+    if not linux() or not download(asset, packed):
+        return False
+    try:
         with gzip.open(packed) as src, open(exe, "wb") as dst:
             shutil.copyfileobj(src, dst)
     except (OSError, EOFError, zlib.error) as e:
         raise Refused(f"{asset} did not arrive whole: {e}")
     os.unlink(packed)
     os.chmod(exe, 0o755)
-    if not _starts(exe):
+    if not _loads(exe):
         raise Refused(f"{asset} does not start on this system")
     return True
 
@@ -316,6 +371,19 @@ def _download(root, run, artifact):
 
 
 def _starts(exe):
+    """Whether the tool `exe` runs here from its own directory: told nothing to do, a tool answers
+    with its usage (exit 2) or nothing (0).  It is run in an empty directory with an empty home, so
+    a library that only this machine's user has does not hide that one is missing beside it."""
+    with tempfile.TemporaryDirectory(prefix="loft-tool-start-") as empty:
+        try:
+            p = subprocess.run([os.path.abspath(exe)], cwd=empty, env={"PATH": os.defpath, "HOME": empty},
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    return p.returncode in (0, 2)
+
+
+def _loads(exe):
     """Whether the system can load `exe`: a build for a newer C library is refused here, not later."""
     try:
         p = subprocess.run(["ldd", exe], capture_output=True, text=True, timeout=30)
@@ -349,14 +417,57 @@ def fetch(root, name, found, inputs=None):
     return from_dir
 
 
+def get_loft(dest):
+    """Put the `loft` offered for this checkout's sources at `dest`: whether one is offered.  It
+    takes the place of `dest` whole, so a run of the old one goes on undisturbed."""
+    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+    new = f"{dest}.new-{os.getpid()}"
+    try:
+        if not _offered_loft(new):
+            return False
+        # Asked where it will lie, since a loft finds its standard library from there; and after
+        # the download, since the sources may have been edited meanwhile.
+        stale = scratch.loft_not_of_tree(ROOT, new)
+        if stale:
+            raise Refused(f"the loft offered does not fit: {stale}")
+        os.replace(new, dest)
+    finally:
+        for left in (new, new + ".gz"):
+            if os.path.exists(left):
+                os.unlink(left)
+    return True
+
+
+def loft_command(dest):
+    """`lil_tools_fetch.py loft`: the exit code."""
+    build = "build it: cargo build --release --bin loft"
+    if not scratch.loft_not_of_tree(ROOT, dest):
+        print(f"loft: ready here: {dest} is this checkout's own")
+        return 0
+    off = scratch.github_off()
+    try:
+        if off:
+            raise Refused(f"nothing is fetched: {off}")
+        if get_loft(dest):
+            print(f"loft: fetched from GitHub's tools pre-release: {dest}")
+            return 0
+        raise Refused(f"GitHub offers none for these sources ({scratch.source_stamp(ROOT)})")
+    except Refused as e:
+        print(f"loft: {e}; {build}")
+        return 3
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
+    ap.add_argument("what", nargs="?", choices=("loft",), help="fetch the compiler, not the tools")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--same-port", action="store_true")
     ap.add_argument("--seconds", type=int, default=60, help="how long GitHub may take to answer")
     o = ap.parse_args()
     loft = os.path.abspath(o.loft)
+    if o.what == "loft":
+        return loft_command(loft)
     off = scratch.github_off()
     if off:
         sys.exit(f"nothing is fetched: {off}")
@@ -376,7 +487,7 @@ def main():
                 continue
         else:
             entry = next((e for e in scratch.wanted(ROOT, loft, n, os.environ)
-                          if _open(f"{OFFERS}/{e}-linux-x86_64.gz")), None)
+                          if _open(f"{OFFERS}/{asset_of(e)}")), None)
             if entry:
                 print(f"{n}: GitHub's tools pre-release offers {entry}")
                 continue
@@ -392,7 +503,7 @@ def main():
     ports = {found[n].port for n in left} if o.same_port and not o.list else ()
     if ports and None not in ports and "cgen" not in left:
         run, sha = found[left[0]].port
-        got = [fetch(ROOT, n, Found(run, sha)) for n in ("lil_elab", "lil_middle", "lil_vm")]
+        got = [fetch(ROOT, n, Found(run, sha)) for n in scratch.STAGES]
         print(f"# same loft sources as {sha[:10]}, another Rust compiler: verdicts are not cached")
         print(f"export LOFT_LIL_STAGES={os.path.dirname(got[0])}")
         left = []

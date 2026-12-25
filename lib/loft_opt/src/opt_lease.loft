@@ -227,15 +227,21 @@ fn arg_at(args: vector<ir::Node>, i: integer) -> ir::Node {
   if i < len(args) { args[i]! } else { ir::NdNull }
 }
 
+// Does this call set a displaced value aside for its release: a record into `__disp_N`, the elements
+// a `&vector` write displaces into `__vsnap_N` (loft#3004)?
+fn takes_snapshot(p: Pass, name: text, args: vector<ir::Node>) -> boolean {
+  (name == "OpCopyRecord" && names_prefix(p, arg_at(args, 1), "__disp_")) || (name == "OpAppendVector" && names_prefix(p, arg_at(args, 0), "__vsnap_"))
+}
+
 fn is_scaffold(p: Pass, n: ir::Node) -> boolean {
   match n {
     NdCall { def_nr, args } => {
       name = def_name(p.b, def_nr);
-      releases_first_arg(p.b, def_nr) || (name == "OpCopyRecord" && names_prefix(p, arg_at(args, 1), "__disp_")) || (name == "OpDatabase" && names_prefix(p, arg_at(args, 0), "__disp_"))
+      releases_first_arg(p.b, def_nr) || takes_snapshot(p, name, args) || (name == "OpDatabase" && names_prefix(p, arg_at(args, 0), "__disp_"))
     },
     NdSet { var: w, inner } => {
       name = if w >= 0 && w < len(p.f.variables) { own::label_of(p.f.variables[w]!) } else { "" };
-      name.starts_with("__hoff_") || name.starts_with("__disp_") || (match loop_shape::unspan(inner) { NdCall { def_nr, args: _ } => def_name(p.b, def_nr) == "OpNullRefSentinel", _ => false })
+      name.starts_with("__hoff_") || name.starts_with("__disp_") || name.starts_with("__vsnap_") || (match loop_shape::unspan(inner) { NdCall { def_nr, args: _ } => def_name(p.b, def_nr) == "OpNullRefSentinel", _ => false })
     },
     NdIf { cond, t, f } => {
       if claimant_disarm(p, cond, t, f) {
@@ -323,7 +329,7 @@ fn has_release(p: Pass, n: ir::Node) -> boolean {
   opt_walk(n, fn(m: ir::Node) {
     match m {
       NdCall { def_nr, args } => {
-        if releases_first_arg(p.b, def_nr) || (def_name(p.b, def_nr) == "OpCopyRecord" && names_prefix(p, arg_at(args, 1), "__disp_")) {
+        if releases_first_arg(p.b, def_nr) || takes_snapshot(p, def_name(p.b, def_nr), args) {
           hit[0] = true;
         }
       },

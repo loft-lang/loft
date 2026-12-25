@@ -819,6 +819,14 @@ pub fn sinkable_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, target: int
     // keeps the value it has; a whole local or a vector field read off an owned record copies
     // (`classify_vec_bind`).
     NdVar { n } => if n == target || el_vars::is_compiler_generated(vars, n) { 0 } else { 1 },
+    // A call through a function value has no buffer of the caller's to deliver into, so the store
+    // it answers belongs to nobody the joined value could name: the bind is written out in the
+    // arm, which gives the answer the owner `x = f()` gives it.
+    NdCallRef => if own::opaque_call_tail_lift() || copies_whole_vector(e, vars, code) { 1 } else { 0 },
+    // `@FR-O-Detach` — so is one that reads the local it replaces: from the second evaluation
+    // the local views the buffer the call is handed, and only a bind of its own swaps that
+    // buffer for another before the call clears it.
+    NdCall { def_nr } => if own::opaque_call_tail_lift() && target >= 0 && el_ir::reads_var(code, target) && el_ex_null::loft_defined(el::def(e, def_nr)) || copies_whole_vector(e, vars, code) { 1 } else { 0 },
     _ => if copies_whole_vector(e, vars, code) { 1 } else { 0 }
   }
 }
@@ -905,6 +913,12 @@ pub fn is_match_block(n: ir::Node) -> boolean {
 pub fn sink_arms(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
   if !vars.sunk_vectors.contains(v) {
     vars.sunk_vectors += [v];
+  }
+  // (A copy arm types the local itself; where every arm is a call through a function value none
+  // does, and the local takes the branch's type here.)
+  if el_types::is_unknown(el_vars::tp(vars, v)) {
+    typed = el_vars::change_var_type(e, vars, v, el_ir::clone_type(x.tp));
+    assert(typed, "an untyped local takes any type");
   }
   sunk = sink_arm(e, vars, v, el_ir::clone_node(x.code), el_ir::clone_type(x.tp));
   if (x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) && (el_types::base(el_vars::tp(vars, v)) is TyVector) {

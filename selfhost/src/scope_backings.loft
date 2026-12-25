@@ -340,6 +340,58 @@ pub fn vector_literal_backings(code: ir::Node, f: ir::Function, get_field: integ
   out
 }
 
+// The backing of the snapshot each literal backing was built from (`@FR-H-Drop`, loft#2993): a
+// literal that reads the vector it replaces copies the old elements into `_build_src_N` first
+// (`@FR-I-Comp`), and the rebind's end releases them there.  `LOFT_NO_SNAPSHOT_RELEASE=1` names none:
+// the old elements run their hooks at the scope's end.
+pub fn snapshot_backings(code: ir::Node, f: ir::Function, get_field: integer, append_vector: integer) -> vector<scope_scan::VarList> {
+  out: vector<scope_scan::VarList> = [];
+  if env_variable("LOFT_NO_SNAPSHOT_RELEASE") == null {
+    sources: vector<scope_scan::VarList> = [];
+    waiting: vector<scope_scan::VarList> = [];
+    snapshots_walk(code, f, get_field, append_vector, sources, waiting, out);
+  }
+  out
+}
+
+// `code.walk`, pre-order: a snapshot is bound to its backing (`sources`), filled from a local
+// (`waiting`, by that local), and taken by the next literal bound to the local.
+fn snapshots_walk(n: ir::Node, f: ir::Function, get_field: integer, append_vector: integer, sources: vector<scope_scan::VarList>, waiting: vector<scope_scan::VarList>, out: vector<scope_scan::VarList>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var, inner } => {
+      bv = literal_backing_of(inner, f, get_field);
+      if bv >= 0 {
+        if scope_fn::fn_label(f, var).starts_with("_build_src_") {
+          scope_scan::list_add(sources, var, bv);
+        } else {
+          for w in waiting {
+            if w.v == var {
+              for sb in w.items {
+                scope_scan::list_add(out, bv, sb);
+              }
+              w.items = [];
+            }
+          }
+        }
+      }
+    },
+    NdCall { def_nr, args } => if def_nr == append_vector && len(args) > 1 {
+      src = match scope_fn::unspan(args[0]!) { NdVar { n: sv } => sv, _ => -1 };
+      from = match scope_fn::unspan(args[1]!) { NdVar { n: fv } => fv, _ => -1 };
+      if src >= 0 && from >= 0 {
+        for sb in scope_scan::list_of(sources, src) {
+          scope_scan::list_add(waiting, from, sb);
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    snapshots_walk(c, f, get_field, append_vector, sources, waiting, out);
+  }
+}
+
 // The call buffers (`__ref_N`) each vector local is
 // bound through anywhere in `code`.
 pub fn vector_call_buffers(code: ir::Node, f: ir::Function) -> vector<scope_scan::VarList> {

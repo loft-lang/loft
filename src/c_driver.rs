@@ -1220,18 +1220,9 @@ fn unit_cache(file: &str, cache: Option<&std::path::Path>) -> Option<std::path::
     cache.map(std::path::Path::to_path_buf)
 }
 
-/// The compiled units' objects where [`unit_cache`] keeps them, and what this build `used` of
-/// them noted (a shared cache) or the rest swept (the program's own, the per-user runtime's).
-fn keep_objects(
-    jobs: &[SplitJob],
-    used: &std::collections::HashSet<std::path::PathBuf>,
-    dir: &std::path::Path,
-) {
-    for job in jobs {
-        if let Some((cached, at)) = job.cached.as_ref().and_then(|c| Some((c, c.parent()?))) {
-            publish_object(&job.o, cached, at);
-        }
-    }
+/// What this build `used` of the objects where [`unit_cache`] keeps them noted (a shared cache)
+/// or the rest swept (the program's own, the per-user runtime's).
+fn keep_objects(used: &std::collections::HashSet<std::path::PathBuf>, dir: &std::path::Path) {
     if let Some(shared) = shared_cache() {
         for u in used {
             note_used(&shared, u);
@@ -1259,13 +1250,10 @@ fn keep_objects(
 /// written as `u-<key>.c`, so the object (which records that name) is a function of its key
 /// alone and a binary links the same bytes whatever the cache held.
 ///
-/// The units to compile run `LOFT_C_UNITS_JOBS` at a time (4 by default), largest first.
+/// The units to compile run `LOFT_C_UNITS_JOBS` at a time (4 by default), largest first; one
+/// that another build is compiling into the same cache is taken from it ([`compile_units`]).
 /// Answers the first failing unit's compile (in unit order), else the link's.  gcc and clang
 /// only (`Dialect::Gnu`).
-#[expect(
-    clippy::too_many_lines,
-    reason = "one build in order: the units written, compiled in parallel, linked; each step reads the unit list"
-)]
 fn split_build(
     cc: &str,
     flags: &[String],
@@ -1320,20 +1308,11 @@ fn split_build(
         let cached = unit_cache(&file, cache).map(|dir| dir.join(format!("unit-{key}.o")));
         if let Some(cached) = &cached {
             used.insert(cached.clone());
-            // Copied, not linked in place: another build's sweep cannot take it from under
-            // the link.
-            if fa::exists(cached)
-                && crate::native_utils::cache_safe_to_execute(cached)
-                && fa::copy(cached, &o).is_ok()
-            {
-                crate::native_utils::touch_cached_binary(cached);
+            if take_object(cached, &o) {
                 continue;
             }
         }
         let c = src_dir.join(format!("u-{key}.c"));
-        if crate::per_file_build::trace() {
-            eprintln!("per-file: compile {file}");
-        }
         fa::write(&c, body)?;
         scratch.push(c.clone());
         jobs.push(SplitJob {
@@ -1344,17 +1323,20 @@ fn split_build(
             o,
             flags: unit_flags,
             cached,
+            compiled: true,
             cost: None,
         });
     }
     let begin = std::time::Instant::now();
     let failed = compile_units(cc, &mut jobs, units_jobs())?;
+    let compiled = jobs.iter().filter(|j| j.compiled);
     crate::build_times::compiles(
         begin,
         units_jobs(),
-        jobs.iter().map(|j| (j.file.as_str(), j.cost)),
-        objects.len() - jobs.len().min(objects.len()),
+        compiled.clone().map(|j| (j.file.as_str(), j.cost)),
+        objects.len() - compiled.count().min(objects.len()),
     );
+    trace_compiles(&jobs);
     record_unit_times(cache, sizes, &program, &jobs);
     if let Some((failed, order)) = failed {
         // The unit `cc` refused, whose lines its errors name (`binding_clash`).
@@ -1366,7 +1348,7 @@ fn split_build(
         return Ok((failed, unit));
     }
     if let Some(dir) = cache {
-        keep_objects(&jobs, &used, dir);
+        keep_objects(&used, dir);
     }
     let mut cmd = cc_spawn(cc);
     cmd.push_args(&flags);
@@ -1397,40 +1379,156 @@ struct SplitJob {
     o: std::path::PathBuf,
     flags: Vec<String>,
     cached: Option<std::path::PathBuf>,
+    /// Compiled by this build: false once another build, compiling the same C at the same time,
+    /// gave the object.
+    compiled: bool,
     /// What the compile cost: milliseconds, and the peak resident KiB and processor
     /// milliseconds the reap reported.
     cost: Option<(u64, Option<u64>, Option<u64>)>,
 }
 
+/// `LOFT_TRACE_PER_FILE`: the units this build compiled, in unit order, and those another build
+/// compiled for it.
+fn trace_compiles(jobs: &[SplitJob]) {
+    if !crate::per_file_build::trace() {
+        return;
+    }
+    let mut jobs: Vec<&SplitJob> = jobs.iter().collect();
+    jobs.sort_by_key(|j| j.order);
+    for job in jobs {
+        let how = if job.compiled {
+            "compile"
+        } else {
+            "compiled by another build"
+        };
+        eprintln!("per-file: {how} {}", job.file);
+    }
+}
+
+/// Copy the kept object `cached` to `o`, where there is one.  Copied, not linked in place:
+/// another build's sweep cannot take it from under the link.
+fn take_object(cached: &std::path::Path, o: &std::path::Path) -> bool {
+    let taken = fa::exists(cached)
+        && crate::native_utils::cache_safe_to_execute(cached)
+        && fa::copy(cached, o).is_ok();
+    if taken {
+        crate::native_utils::touch_cached_binary(cached);
+    }
+    taken
+}
+
+/// One build's claim on an object it compiles, so another build that needs it waits for it
+/// (`<object>.claim`, locked).  The system lets the lock go when the process ends, however it
+/// ends: the file a killed build leaves claims nothing.
+struct Claim {
+    file: std::path::PathBuf,
+    lock: Option<loft::timeout::LockFile>,
+}
+
+impl Drop for Claim {
+    /// The file goes while the lock is held.  A build that opened it before holds a claim on a
+    /// file nobody else opens; it looks for the object first, so at worst, after a compile that
+    /// failed, two builds compile one unit.
+    fn drop(&mut self) {
+        if self.lock.is_some() {
+            let _ = fa::remove_file(&self.file);
+        }
+    }
+}
+
+/// What a build finds when it is about to compile the object `cached`.
+enum Turn {
+    /// It compiles it, holding the claim until the object is kept.
+    Mine(Claim),
+    /// Another build is compiling it.
+    Elsewhere,
+    /// Another build has compiled it since: the object is in place.
+    Made,
+}
+
+fn claim(cached: &std::path::Path, o: &std::path::Path) -> Turn {
+    let file = std::path::PathBuf::from(format!("{}.claim", cached.display()));
+    let lock = match fa::open_lock_file(&file) {
+        Ok(f) => match f.try_lock() {
+            Ok(()) => Some(f),
+            Err(std::fs::TryLockError::WouldBlock) => return Turn::Elsewhere,
+            // A file system without locks: compile, as with no other build.
+            Err(std::fs::TryLockError::Error(_)) => None,
+        },
+        Err(_) => None,
+    };
+    let claim = Claim { file, lock };
+    if take_object(cached, o) {
+        return Turn::Made;
+    }
+    Turn::Mine(claim)
+}
+
+/// How one job ended: its place in the unit order, and its milliseconds and compile, or `None`
+/// where another build gave the object.
+type Done = (
+    usize,
+    Option<(u64, std::io::Result<loft::platform::process::Ran>)>,
+);
+
+/// Compile `job`, keep its object, and let its claim go; `None` while another build compiles it.
+fn compile_unit(cc: &str, job: &SplitJob) -> Option<Done> {
+    let claim = match job.cached.as_deref().map(|cached| claim(cached, &job.o)) {
+        Some(Turn::Elsewhere) => return None,
+        Some(Turn::Made) => return Some((job.order, None)),
+        Some(Turn::Mine(claim)) => Some(claim),
+        None => None,
+    };
+    let mut cmd = cc_spawn(cc);
+    cmd.push_args(&job.flags).push_arg("-c").push_arg(&job.c);
+    cmd.push_arg("-o").push_arg(&job.o);
+    let start = std::time::Instant::now();
+    let r = run_cc(&mut cmd);
+    let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    if r.as_ref().is_ok_and(|r| r.status.success())
+        && let Some((cached, at)) = job.cached.as_ref().and_then(|c| Some((c, c.parent()?)))
+    {
+        publish_object(&job.o, cached, at);
+    }
+    drop(claim);
+    Some((job.order, Some((ms, r))))
+}
+
 /// Compile `jobs`, `width` at a time: a pool of workers each taking the next unit, the largest
-/// first, so a long unit does not hold back a batch.  Answers the failed compile of the unit
-/// first in unit order, `None` when every one compiled; each job's `cost` says what its
-/// compile took.
+/// first, so a long unit does not hold back a batch.  A unit another build is compiling is put
+/// off until every other one is taken, then waited for: builds started together share the work
+/// instead of each compiling the same C.  Answers the failed compile of the unit first in unit
+/// order, `None` when every one compiled; each job's `cost` says what its compile took.
 fn compile_units(
     cc: &str,
     jobs: &mut [SplitJob],
     width: usize,
 ) -> std::io::Result<Option<(loft::platform::process::Ran, usize)>> {
     jobs.sort_by(|a, b| b.size.cmp(&a.size).then(a.order.cmp(&b.order)));
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    type Done = (usize, u64, std::io::Result<loft::platform::process::Ran>);
+    // The jobs to take, and whether each was put off before.
+    let queue: std::sync::Mutex<std::collections::VecDeque<(usize, bool)>> =
+        std::sync::Mutex::new((0..jobs.len()).map(|k| (k, false)).collect());
     let results: std::sync::Mutex<Vec<Done>> =
         std::sync::Mutex::new(Vec::with_capacity(jobs.len()));
     let shared = &*jobs;
     std::thread::scope(|s| {
         for _ in 0..width.min(jobs.len()) {
             s.spawn(|| {
-                loop {
-                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(job) = shared.get(k) else { break };
-                    let mut cmd = cc_spawn(cc);
-                    cmd.push_args(&job.flags).push_arg("-c").push_arg(&job.c);
-                    cmd.push_arg("-o").push_arg(&job.o);
-                    let start = std::time::Instant::now();
-                    let r = run_cc(&mut cmd);
-                    let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-                    if let Ok(mut all) = results.lock() {
-                        all.push((job.order, ms, r));
+                while let Some((k, put_off)) = queue.lock().ok().and_then(|mut q| q.pop_front()) {
+                    if put_off {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    match compile_unit(cc, &shared[k]) {
+                        Some(done) => {
+                            if let Ok(mut all) = results.lock() {
+                                all.push(done);
+                            }
+                        }
+                        None => {
+                            if let Ok(mut q) = queue.lock() {
+                                q.push_back((k, true));
+                            }
+                        }
                     }
                 }
             });
@@ -1442,11 +1540,18 @@ fn compile_units(
     if all.len() != jobs.len() {
         return Err(std::io::Error::other("a compile thread panicked"));
     }
-    all.sort_by_key(|(order, _, _)| *order);
+    all.sort_by_key(|(order, _)| *order);
     let mut failed = None;
-    for (order, ms, r) in all {
+    for (order, ran) in all {
+        let job = jobs.iter_mut().find(|j| j.order == order);
+        let Some((ms, r)) = ran else {
+            if let Some(job) = job {
+                job.compiled = false;
+            }
+            continue;
+        };
         let r = r?;
-        if let Some(job) = jobs.iter_mut().find(|j| j.order == order) {
+        if let Some(job) = job {
             job.cost = Some((ms, r.peak_kib, r.cpu_ms));
         }
         if failed.is_none() && !r.status.success() {
@@ -2105,5 +2210,46 @@ mod tests {
             base,
             build_key("int x;", "cc", &flags, &["/nowhere".to_string()])
         );
+    }
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::{Claim, Turn, claim, fa, publish_object};
+
+    /// @PLN255 E7 — an object one build compiles is no other's to compile, and is there for the
+    /// other when the first has kept it.  What a killed build leaves, its file without the lock,
+    /// claims nothing; a compile that failed leaves the object to the next build.
+    /// @falsified-at 62af339a4d — there was no claim: both builds compile
+    #[test]
+    fn an_object_is_compiled_by_the_build_that_claims_it() {
+        let dir = std::env::temp_dir().join(format!("loft-claim-{}", std::process::id()));
+        fa::create_dir_all(&dir).expect("scratch");
+        let (cached, o) = (dir.join("unit-1.o"), dir.join("u-1.o"));
+        let mine = |t: Turn| match t {
+            Turn::Mine(c) => c,
+            Turn::Elsewhere => panic!("claimed elsewhere"),
+            Turn::Made => panic!("made"),
+        };
+        let first = mine(claim(&cached, &o));
+        assert!(matches!(claim(&cached, &o), Turn::Elsewhere));
+        // It failed: nothing is kept, and the next build compiles.
+        drop(first);
+        let killed: Claim = mine(claim(&cached, &o));
+        // It is killed: the lock goes, the file stays.
+        let file = killed.file.clone();
+        let mut killed = killed;
+        killed.lock = None;
+        drop(killed);
+        assert!(fa::exists(&file), "a killed build leaves its file");
+        let next = mine(claim(&cached, &o));
+        let built = dir.join("built.o");
+        fa::write(&built, "object").expect("compiled");
+        publish_object(&built, &cached, &dir);
+        drop(next);
+        assert!(!fa::exists(&file));
+        assert!(matches!(claim(&cached, &o), Turn::Made));
+        assert_eq!(fa::read_to_string(&o).expect("taken"), "object");
+        let _ = fa::remove_dir_all(&dir);
     }
 }

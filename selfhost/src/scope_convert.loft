@@ -77,7 +77,11 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       },
       _ => {}
     }
+    ls += scope_drops::link_install_snapshot(s, b, v, ops, i + 1, f);
     rebuilt = scope_drops::in_place_rebuild(s, b, v, f);
+    if !rebuilt.some {
+      rebuilt = scope_drops::link_displaced(s, b, v, f);
+    }
     rebind_release = scope_drops::vector_rebind_release(s, b, v, f);
     keep_detach: vector<ir::Node> = [];
     if s.closure_keep.gated && len(s.loops) > 0 {
@@ -169,8 +173,13 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     }
     // A vector literal's backing re-minted in place is REFILLED by the statements after this
     // one, so its snapshot is released at the literal's end.
+    // The backing's hand-off flag is cleared here: the statement may hand the NEW elements off
+    // before it ends (a `&vector` written whole, loft#3004).
     if remints_literal_backing(s, v, f) {
-      at_end += rebuilt.post;
+      for op in rebuilt.post {
+        clears = match op { NdSet { var: cf } => scope_fn::fn_label(f, cf).starts_with("__hoff_"), _ => false };
+        if clears { ls += [op]; } else { at_end += [op]; }
+      }
     } else {
       ls += rebuilt.post;
     }

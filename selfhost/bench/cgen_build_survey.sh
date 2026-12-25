@@ -38,7 +38,7 @@ cgen_suite || exit 2
 export TMPDIR="$cgen_out"
 cd "$cgen_root" || exit 2
 if ! LOFT_NO_CACHE=1 LOFT_TIMEOUT=1500 "$cgen_loft" --native-c --ship --out "$gen" \
-    --lib "$snap/src" --lib selfhost/crt/src "$snap/front/cgen.loft" > "$cgen_out/build$n.log" 2>&1 \
+    --lib "$snap/src" --lib selfhost/crt/src "$snap/${cgen_src#selfhost/}" > "$cgen_out/build$n.log" 2>&1 \
     || [ ! -x "$gen/cgen" ]; then
   echo "cgen_build_survey: the generator did not build ($cgen_out/build$n.log)"
   tail -20 "$cgen_out/build$n.log"

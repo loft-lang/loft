@@ -275,7 +275,8 @@ fn plain(data: &Data, tp: &Type, seen: &mut HashSet<u32>) -> bool {
                 && (!seen.insert(*n)
                     || d.attributes().iter().all(|a| {
                         // A method is a field that holds nothing.
-                        matches!(a.typedef, Type::Routine(_)) || plain(data, &a.typedef, seen)
+                        matches!(a.typedef.base(), Type::Routine(_))
+                            || plain(data, &a.typedef, seen)
                     }))
         }
         _ => scalar(tp),

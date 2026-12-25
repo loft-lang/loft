@@ -489,6 +489,12 @@ pub struct RefMember {
   pub k: integer
 }
 
+// The name `file`'s call sites give it (`site_file`).
+pub struct SiteName {
+  pub file: text,
+  pub name: text,
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -499,6 +505,9 @@ pub struct El {
   // `Parser::program_entry`: the program's main file, whose directory names the files beneath
   // it (`site_file`); empty for the standard library's own parse.
   pub entry: text = "",
+  // `site_file`'s answer for each file asked: a name costs a walk up the directories, and every
+  // `assert`, loop check and field check asks one
+  pub site_names: hash<SiteName[file]>,
   // `Data::def_names`: `"{source}\t{name}"` -> definition number; a made definition's name
   // ends in `MADE_KEY` there (C23-R7)
   pub names: hash<DefName[key]>,
@@ -932,6 +941,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     p: p,
     file: file,
     entry: if default { "" } else { file },
+    site_names: [],
     names: [],
     source: if default { STD_SOURCE } else { MAIN_SOURCE },
     first_pass: true,
@@ -2506,17 +2516,33 @@ pub fn site_file(el: El, file: text) -> text {
   if !file.starts_with("/") {
     return file;
   }
+  known = el.site_names[file];
+  if known != null {
+    return known.name;
+  }
   std_dir = "";
   for d in el.b.data.definitions {
-    if std_dir == "" && d.source == STD_SOURCE && d.position.file != "" {
+    if d.source == STD_SOURCE && d.position.file != "" {
       std_dir = dir_of(d.position.file);
+      break;
     }
   }
+  name = name_site(file, std_dir, el.entry);
+  // Before the standard library's first definition a name is not yet the file's.
+  if std_dir != "" {
+    el.site_names += [SiteName { file: file, name: name }];
+  }
+  name
+}
+
+// `source_name::name` of the absolute `file`, against the standard library's directory and the
+// program's (`program_dir` of its `entry`).
+fn name_site(file: text, std_dir: text, entry: text) -> text {
   sr = beneath(file, std_dir);
   if sr != "" {
     return "default/{sr}";
   }
-  mr = beneath(file, program_dir(el.entry));
+  mr = beneath(file, program_dir(entry));
   if mr != "" {
     return mr;
   }

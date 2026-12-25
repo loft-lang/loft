@@ -1368,7 +1368,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
     // A plain enum into its `τ?` field or element is written as its byte, a `null` as the
     // enum's own null byte (`OpConvEnumFromNull`, `@FR-L-Null`).
-    if op == "=" && el_convert::plain_enum(pb) && (x.tp is TyNull || (el_convert::plain_enum(el_types::base(x.tp)) && el_ex_substitute::type_def_nr(e, el_types::base(x.tp)) == el_ex_substitute::type_def_nr(e, pb))) && (field_place || elem_nullable) {
+    if op == "=" && el_convert::plain_enum(pb) && ((x.tp is TyNull && (field_place || elem_nullable)) || (el_convert::plain_enum(el_types::base(x.tp)) && el_ex_substitute::type_def_nr(e, el_types::base(x.tp)) == el_ex_substitute::type_def_nr(e, pb))) {
       enl = if x.tp is TyNull { el_convert::null_of(e, pb) } else { x.code };
       we = if enl == null { null } else { place_write(e, rd_place, enl!) };
       if we != null {
@@ -2927,6 +2927,9 @@ fn record_place_def_inner(e: el::El, vars: el_vars::Vars, n: ir::Node) -> intege
       if nm == "OpGetRecord" && len(args) >= 2 {
         return el_types::keyed_elem(el_types::base(place_type(e, vars, args[0])));
       }
+      if nm == "OpGetDbRef" && len(args) == 2 {
+        return holder_record_def(e, place_type(e, vars, n));
+      }
       -1
     },
     _ => -1
@@ -2960,7 +2963,7 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
         kd = el_types::keyed_elem(el_types::base(place_type(e, vars, args[0])));
         return if kd >= 0 { ir::TyReference { n: kd, dep: [] } } else { ir::TyVoid };
       }
-      if nm == "OpGetField" && len(args) == 3 {
+      if (nm == "OpGetField" && len(args) == 3) || (nm == "OpGetDbRef" && len(args) == 2) {
         rd = holder_record_def(e, place_type(e, vars, args[0]));
         pos = match el_ir::unspan(args[1]) { NdInt { n: k } => k, _ => -1 };
         if rd >= 0 && el::def(e, rd).def_type == el::DT_ENUM && pos == 0 {

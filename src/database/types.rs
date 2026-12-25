@@ -486,15 +486,17 @@ impl Stores {
 
     #[must_use]
     pub fn content(&self, tp: u16) -> u16 {
-        match self.types[tp as usize].parts {
-            Parts::Vector(c)
-            | Parts::Array(c)
-            | Parts::Ordered(c, _)
-            | Parts::Sorted(c, _)
-            | Parts::Index(c, _)
-            | Parts::Hash(c, _)
-            | Parts::Radix(c, _)
-            | Parts::Trie(c, _) => c,
+        match self.types.get(tp as usize).map(|t| &t.parts) {
+            Some(
+                Parts::Vector(c)
+                | Parts::Array(c)
+                | Parts::Ordered(c, _)
+                | Parts::Sorted(c, _)
+                | Parts::Index(c, _)
+                | Parts::Hash(c, _)
+                | Parts::Radix(c, _)
+                | Parts::Trie(c, _),
+            ) => *c,
             _ => u16::MAX,
         }
     }
@@ -534,9 +536,10 @@ impl Stores {
 
     #[must_use]
     pub fn field_type(&self, rec: u16, fld: u16) -> u16 {
-        if let Parts::Struct(fields) | Parts::EnumValue(_, fields) = &self.types[rec as usize].parts
+        if let Some(Parts::Struct(fields) | Parts::EnumValue(_, fields)) =
+            self.types.get(rec as usize).map(|t| &t.parts)
         {
-            fields[fld as usize].content
+            fields.get(fld as usize).map_or(u16::MAX, |f| f.content)
         } else {
             u16::MAX
         }

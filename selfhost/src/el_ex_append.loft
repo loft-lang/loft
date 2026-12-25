@@ -342,7 +342,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     },
     _ => {}
   }
-  rec = place_root(e, peel_null_sentinel_if(e, holder));
+  rec = holder_root_var(e, peel_null_sentinel_if(e, holder));
   local = holder is NdVar;
   pd = resolve_field_owner_def(e, vars, place, holder);
   // (A shared capture's record, `OpGetDbRef(__closure, pos)`: rooted at the closure record,
@@ -1686,6 +1686,17 @@ pub fn peel_null_sentinel_if(e: el::El, n: ir::Node) -> ir::Node {
 }
 
 // Resolve `holder` to its `DT_STRUCT` or `DT_ENUM_VALUE` def, narrowing a `DT_ENUM` by `(pos, content)` of `place`.
+fn holder_root_var(e: el::El, n: ir::Node) -> integer {
+  r = place_root(e, n);
+  if r >= 0 {
+    return r;
+  }
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetDbRef" && len(args) == 2 { holder_root_var(e, peel_null_sentinel_if(e, args[0]!)) } else { -1 },
+    _ => -1
+  }
+}
+
 pub fn resolve_field_owner_def(e: el::El, vars: el_vars::Vars, place: ir::Node, holder: ir::Node) -> integer {
   pd = el_ex_place::record_place_def(e, vars, holder);
   if pd < 0 {

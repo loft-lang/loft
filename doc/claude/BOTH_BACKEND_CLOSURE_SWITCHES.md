@@ -64,6 +64,13 @@ call that takes one.  Guards, in `L-CapOwn/`:
 `2929s-an-answer-is-the-callers-where-the-callee-only-calls-what-it-was-lent.loft`,
 `2929u-a-closure-nothing-names-is-its-callees-to-answer-or-release.loft`.
 
+**`LOFT_NO_ONE_CAPTURE_SLOT=1`** (`@FR-L-CapOne`, after the scope pass, BOTH backends) lets every
+slot of one closure record release the store it names, so a closure that captures a value beside a
+view of it (`q = o.i; fn() { q.a + o.k }`) frees it twice.  With it off (`keep_one_slot`,
+`src/scopes/capture_adoption.rs`) the slot that holds the whole value owns the store and the rest
+borrow.  The bisect step for a second free in a `__closure_…` record's release, or a drop hook run
+twice there.  Guard: `L-CapOne/2929y-one-closure-that-captures-a-value-and-a-view-of-it-frees-it-once.loft`.
+
 **`LOFT_NO_LENT_CLOSURE_COPY=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) hands a named
 closure itself to a call whose answer nothing names (`f = made(4); either(c, f)()`).  With it off
 (`src/closure_copy.rs`), the caller hands over a copy, where every value `f` holds is one factory's
@@ -114,10 +121,17 @@ moment it is made, and null once the build gives the store to the record.  Guard
 `L-CapOwn/2961k-a-vector-a-pass-binds-to-two-literals-goes-to-the-closure-once.loft`.
 **`LOFT_NO_PASS_KEEPS_FOR_HOST=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) leaves a store
 that two closures of a pass capture, each in a struct given to one name, to the slots of the closures,
-which release it with a displaced struct or never (`staying_structs` in `src/scopes/pass_handover.rs`).
+which release it with a displaced struct or never (`StructUses::staying` in `src/scopes/pass_handover.rs`).
 With the rule on, the frame keeps the store under `__pass_kept_N` until a later pass gives the struct
 another one, or the struct ends.  It applies only to a struct the frame releases and never moves.
 Guard `L-CapOwn/2961m-two-closures-a-pass-gives-one-struct-name-share-a-capture.loft`.
+**`LOFT_NO_PASS_SETTLE=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) gives no copy to two structs
+that outlive a loop pass with closures over one value of it: a struct reads the value of a later
+pass, or a store leaks (`Found::settle` in `src/scopes/pass_handover.rs`).  With the rule on, each such
+struct gets a copy when the pass ends.  It applies only where the closures read the value and answer
+a scalar or a text, so that no program sees the copy.  Guards
+`L-CapOwn/3002-two-structs-that-outlive-a-pass-each-keep-its-capture.loft`,
+`L-CapOwn/3002b-a-struct-moved-on-in-a-pass-keeps-what-its-closure-captured.loft`.
 **`LOFT_NO_CAPTURE_ARM_COPY=1`** (`@FR-B-Copy`, the parser, BOTH backends) copies a captured record
 at a bind only where it is the whole value (`x = d`), so `x = if c { d } else { … }`, a `match` arm
 and a `??` in a closure bind the captured record itself (`Parser::copy_captured_record`); and a
