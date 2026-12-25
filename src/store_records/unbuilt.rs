@@ -239,7 +239,7 @@ impl Run<'_> {
     /// record takes over the store `q` names, and runs the hooks of `q`'s type.  Where the
     /// store was made for a value `q` is a place in, the hooks outside `q` never run (loft#3007),
     /// and where another slot of the build took the same store, the cascade frees it twice.
-    pub(super) fn place_taken(&mut self, st: &State, args: &[Value], held: &Pts) {
+    pub(super) fn place_taken(&mut self, args: &[Value], held: &Pts) {
         if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PLACE_TAKEN").is_some()) {
             return;
         }
@@ -257,11 +257,37 @@ impl Run<'_> {
         else {
             return;
         };
-        if !self.is_closure_record(w)
-            || !Self::stores_of(&Self::pts(st, w))
+        let Type::Reference(record, _) = function.tp(w).base() else {
+            return;
+        };
+        if !self.is_closure_record(w) {
+            return;
+        }
+        let frees = self.type_cascade_frees(*record).contains(&at);
+        // `@FR-L-CapFields` — each closure field of a struct has its own record, which ends when
+        // the field takes another closure: a store it releases is held by no other field.
+        if let Some(&(h, field)) = self.hosted_in.get(&w) {
+            let shared = self
+                .fields_took
                 .iter()
-                .any(|&r| self.cascade_frees(r).is_some_and(|f| f.contains(&at)))
-        {
+                .any(|&(o, f, s, ends)| o == h && f != field && s == k && (ends || frees));
+            self.fields_took.push((h, field, k, frees));
+            if shared {
+                let detail = format!(
+                    "the closures in two fields of `{}` hold one store, and the closure in one \
+                     releases it while the other may still read it",
+                    self.var_name(h)
+                );
+                // The struct may leave with both: the read is then the caller's.
+                self.caller_contract_found.insert(super::Finding {
+                    kind: "use-after-end",
+                    site: k.site,
+                    detail: detail.clone(),
+                });
+                self.find("use-after-end", k.site, detail);
+            }
+        }
+        if !frees {
             return;
         }
         // One build writes its slots in order, each once.
@@ -293,6 +319,7 @@ impl Run<'_> {
             .get(k.site as usize)
             .into_iter()
             .flat_map(|s| &s.holders)
+            // @FR-O-Proxy asks oracle — which holder is the value and not a place in it.
             .filter(|&&h| h < function.count() && function.tp(h).depend().is_empty())
             .filter_map(|&h| match function.tp(h).base() {
                 Type::Reference(d, _) => Some(*d),

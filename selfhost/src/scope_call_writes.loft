@@ -10,6 +10,7 @@
 // views.
 
 use ir;
+use opt_vr_leaves;
 use own;
 use scope_args;
 use scope_fn;
@@ -669,6 +670,40 @@ pub fn closure_written_captures(b: ir::Bundle, n: ir::Node, cw_done: vector<bool
     NdIter { create, next, init } => { closure_written_captures(b, create, cw_done, cw_mask, written); closure_written_captures(b, next, cw_done, cw_mask, written); closure_written_captures(b, init, cw_done, cw_mask, written); },
     _ => {}
   }
+}
+
+// `@FR-L-CapOwn` (loft#3007) — the locals a closure that may outlive its binds captured, and the
+// ones a captured link is a place in.  `c = o.i` holds a copy; kept as a view of `o`, the closure
+// would release `o`'s store for `c`, and so would the next closure over a place in `o`.  Not a value
+// that owns a droppable: it cannot be copied, and there the closure captures `o` itself
+// (`own::viewed_values`).  Nor a place in a parameter's value, which no closure of this frame
+// releases.
+pub fn kept_plain_captures(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+  if env_variable("LOFT_NO_VIEWED_VALUE_CAPTURE") != null {
+    return [];
+  }
+  kept = kept_captures(b, code, f);
+  links_reach_their_places(f, kept);
+  [for v in kept if v >= 0 && v < scope_fn::count(f) && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v)) && !views_a_parameter(f, v) { v }]
+}
+
+// Does what `v` borrows from lead to a parameter?
+fn views_a_parameter(f: ir::Function, v: integer) -> boolean {
+  seen = [v];
+  i = 0;
+  #ends "each variable enters seen once"
+  while i < len(seen) {
+    for d in own::tp_depend(f, seen[i]!) {
+      if d >= 0 && d < scope_fn::count(f) && !scope_fn::has(seen, d) {
+        if scope_fn::is_argument(f, d) {
+          return true;
+        }
+        seen += [d];
+      }
+    }
+    i += 1;
+  }
+  false
 }
 
 struct KeptBuilds {

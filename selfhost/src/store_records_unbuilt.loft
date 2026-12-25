@@ -255,7 +255,7 @@ pub fn buffer_refilled(r: Run, d: integer, args: vector<ir::Node>, answer: vecto
 // takes over the store `q` names, and runs the hooks of `q`'s type.  Where the store was made for a
 // value `q` is a place in, the hooks outside `q` never run (loft#3007), and where another slot of the
 // build took the same store, the cascade frees it twice.
-pub fn place_taken(r: Run, st: State, args: vector<ir::Node>, held: vector<Pt>) {
+pub fn place_taken(r: Run, args: vector<ir::Node>, held: vector<Pt>) {
   if env_on("LOFT_RECORDS_NO_PLACE_TAKEN") || len(held) != 1 || held[0]!.kind != PT_STORE {
     return;
   }
@@ -274,10 +274,24 @@ pub fn place_taken(r: Run, st: State, args: vector<ir::Node>, held: vector<Pt>) 
   if place < 0 {
     return;
   }
-  frees = false;
-  for rec in stores_of(state_pts(st, w)) {
-    if iset_has(cascade_frees(r, rec) ?? [], at) {
-      frees = true;
+  record = record_type_of(vars[w]!.type_def[0] ?? ir::TyVoid);
+  if record < 0 {
+    return;
+  }
+  frees = iset_has(type_cascade_frees(r, record), at);
+  // `@FR-L-CapFields` — each closure field of a struct has its own record, which ends when the
+  // field takes another closure: a store it releases is held by no other field.
+  for x in r.hosted_in {
+    if x.record == w {
+      shared = len([for t in r.fields_took if t.h == x.h && t.slot != x.slot && t.sk == k && (t.ends || frees) { 1 }]) > 0;
+      r.fields_took += [FieldTook { h: x.h, slot: x.slot, sk: k, ends: frees }];
+      if shared {
+        both = "the closures in two fields of `{var_name(r, x.h)}` hold one store, and the closure in one releases it while the other may still read it";
+        // The struct may leave with both: the read is then the caller's.
+        r.caller_contract_found += [Finding { kind: "use-after-end", site: skey_site(k), detail: both, line: r.line }];
+        add_finding(r, "use-after-end", skey_site(k), both);
+      }
+      break;
     }
   }
   if !frees {

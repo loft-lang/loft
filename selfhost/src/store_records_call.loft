@@ -1742,7 +1742,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   }
 
   if d == r.ops.set_dbref && len(vals) >= 3 {
-    store_records_unbuilt::place_taken(r, s, args, vals[2]!.pts);
+    store_records_unbuilt::place_taken(r, args, vals[2]!.pts);
     v2 = vals[2]!;
     v2_only_null = true;
     for p in v2.pts {

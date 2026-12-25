@@ -1075,6 +1075,8 @@ fn run_fn(
     after_hook: false,
     taken_by: -1,
     taken: [],
+    hosted_in: [],
+    fields_took: [],
     answer: sum_bottom(),
     answer_holds: false,
     imprecise: false,

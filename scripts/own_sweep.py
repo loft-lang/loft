@@ -106,7 +106,7 @@ ANSWERS = {"uaf": {"use-after-end", "wrong-end", "re-free", "double-end"},
            # A refusal the switch lifted: any store finding answers it (a refusal cell's
            # switched run is compiled only, so no run names the fault's kind).
            "unrefused": {"use-after-end", "wrong-end", "re-free", "double-end", "leak",
-                         "unwritten-free", "out-of-scope", "copied-lease", "reset-read"},
+                         "unwritten-free", "out-of-scope", "copied-lease", "reset-read", "hook-lost"},
            # A release of a slot nothing wrote frees the frame's leftover: the stack store
            # (refused) or a stale reference's store (a re-free) — loft#2759.
            "wrong-free": {"wrong-end", "unwritten-free"},

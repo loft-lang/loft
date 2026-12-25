@@ -1390,6 +1390,11 @@ struct Run<'a> {
     after_hook: bool,
     /// The slots the closure build being read has handed a store to (`Run::place_taken`).
     taken: (u16, Vec<(i32, SKey)>),
+    /// The struct and field each closure record built in a field stands in.
+    hosted_in: BTreeMap<u16, (u16, i32)>,
+    /// The stores the closures in a struct's fields hold: the struct, the field, the store, and
+    /// whether that closure's record releases it.
+    fields_took: Vec<(u16, i32, SKey, bool)>,
     /// The function's answer, joined over every return.
     answer: Answer,
     /// The analysis lost track somewhere (a construct it does not follow, or its budget):
@@ -2015,6 +2020,8 @@ fn run_fn<'a>(
         vector_buffer: None,
         after_hook: false,
         taken: (u16::MAX, Vec::new()),
+        hosted_in: BTreeMap::new(),
+        fields_took: Vec::new(),
         answer: Answer {
             summary: Summary::Bottom,
             holds: false,
