@@ -43,6 +43,7 @@ rules/calls/F-ParamHeap/2735-a-walk-over-one-parameter-follows-a-removal-through
 rules/calls/F-ParamHeap/a-heap-argument-shares-the-callers-store-and-nothing-in-the-frame-releases-it.loft	LOFT_NO_ARG_BRANCH_ROOTS	MISS
 rules/calls/F-ParamTuple/a-by-value-tuple-parameter-is-the-callees-own-value.loft	LOFT_NO_TUPLE_PARAM_COPY	MISS
 rules/calls/F-Ret/2673-a-coalesce-tail-answers-the-record-its-call-answered.loft	LOFT_NO_NCC_ENTRY_GUARD	STATIC
+rules/calls/F-Ret/2981-a-return-that-builds-its-vector-reads-the-local-in-the-buffer.loft	LOFT_NO_BUILT_RETURN_FIRST	MISS
 rules/calls/F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-as-its-dense-twin-does.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/closures/L-CapHeap/a-captured-fn-local-chosen-by-a-branch-is-compared-by-its-closure.loft	LOFT_NO_CAPTURE_STORE_CLOSURE	STATIC
 rules/closures/L-CapHeap/a-projection-bound-into-a-captured-local-is-a-copy-the-frame-releases-once.loft	LOFT_NO_CAPTURED_ELEMENT_COPY	MISS
@@ -55,6 +56,9 @@ rules/heap/H-Drop/2741-a-coalesce-read-inline-releases-at-its-statements-end.lof
 rules/heap/H-Drop/2742-a-null-answer-runs-no-hook.loft	LOFT_NO_OPTIONAL_ANSWER_UNPOOLED	MISS
 rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_NCC_BOUND_SCOPE	MISS
 rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_NCC_REBIND_TURN	MISS
+rules/heap/H-Drop/2979-a-blocks-local-it-may-return-drops-at-the-blocks-end.loft	LOFT_NO_BLOCK_LOCAL_UNRENAME	MISS
+rules/heap/H-Drop/2979-a-blocks-local-it-may-return-drops-at-the-blocks-end.loft	LOFT_NO_RETURNED_ARM_LOCAL	MISS
+rules/heap/H-Drop/2992-a-vector-rebound-in-an-arm-keeps-its-turn-at-the-scope-end.loft	LOFT_NO_NAMED_TURN	MISS
 rules/heap/H-Drop/a-coalesce-local-releases-in-reverse-binding-order.loft	LOFT_NO_NCC_BINDING_TURN	MISS
 rules/heap/H-Drop/a-coalesce-that-keeps-the-local-it-rebinds-drops-nothing.loft	LOFT_NO_SELF_REBIND_MAPPED	MISS
 rules/heap/H-Free/a-tail-match-answer-materialised-into-a-work-ref-is-freed-once.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
