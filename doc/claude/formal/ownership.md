@@ -604,7 +604,7 @@ parameter the author wrote", though the caller allocates that buffer and passes 
 not upgrade the verdict.** Naming the base is preferable to declining, since `(O-Oracle)`'s run-time
 test compares against it, but `Owned` for an unnameable one is the over-free direction.  An argument
 that may view a variable or be a store of its own has no base either: the callee can hand back
-both, so the one variable witnesses nothing and the answer is copied (loft#3000).
+both, so the one variable witnesses nothing and the answer is copied.
 
 **And the translation itself has ONE home.**  `use_analysis::structural_arg_base` carries the
 hidden-parameter rule, the delivery-buffer exception and the projection-root walk, and both

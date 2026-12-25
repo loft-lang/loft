@@ -87,10 +87,6 @@ jobs:
           components: rustfmt
       - name: Every check that reads the text alone
         run: python3 scripts/pr_checks.py
-      - name: The documentation timeline (reports only)
-        if: always()
-        continue-on-error: true
-        run: python3 scripts/pr_checks.py doc-timeline
 
   what-to-test:
     # @windows-exempt: reads the change, the same on every platform

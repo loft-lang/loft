@@ -38,6 +38,7 @@ TEXT = {
     "quality-rows": "python3 scripts/join.py quality-rows --check",
     "comments": "scripts/lint_comments.sh --check",
     "doc-lint": "python3 scripts/doc_lint.py --gate --since {base} --changed",
+    "doc-timeline": "python3 scripts/doc_lint.py --since {base} --changed --fail-on timeline",
     "browser-bundle": "scripts/check_bundle_fresh.sh {base}",
     "fixtures-unreleased": "scripts/sync-fixtures.sh --check-unreleased",
     "label-guard": "node tools/label_guard_selftest.mjs",
@@ -59,7 +60,6 @@ BY_NAME = {
     "allocation-pins": "cargo test -q --test frontend_counts -- --ignored",
     "allocation-pins-release": "cargo test --release -q --test frontend_counts -- --ignored",
     "doc-drift": "scripts/check_doc_drift.sh",
-    "doc-timeline": "python3 scripts/doc_lint.py --since {base} --changed --fail-on timeline",
     # What a runner regenerates (`scripts/derive-ci.sh`), and is there a check for: the browser
     # bundle's source stamp, and the sprite pack of the gallery's game.
     "bundle-stamp": "[ \"$(scripts/wasm_bundle_stamp.sh)\" = \"$(cat doc/pkg-src.stamp)\" ]",
