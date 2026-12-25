@@ -2471,8 +2471,8 @@ pub fn operand_link_write_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_OPERAND_LINK_WRITE"))
 }
 
-/// `LOFT_NO_COMPOUND_OLD_VALUE=1` — `@FR-E-Asgn-Compound`: a text or vector `+=` whose right
-/// side writes the place reads the place after it, keeping the right side's write and losing
+/// `LOFT_NO_COMPOUND_OLD_VALUE=1` — `@FR-E-Asgn-Compound`: a text `+=` whose right side
+/// writes the variable reads the variable after it, keeping the right side's write and losing
 /// the old value (`s += { s = "X"; "y" }` answers `Xy`).
 pub fn compound_old_value_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

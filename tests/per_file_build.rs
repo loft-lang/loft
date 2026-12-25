@@ -1997,15 +1997,16 @@ fn a_caller_reads_its_callee_after_the_callee_is_scoped() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-/// `@FR-E-Asgn-Compound` (@PLN249 B10) — `place += [f(root, …)]` appends through a copy of the
-/// place when `f` may write the vector its root holds, which the rewrite reads of `f`'s body
-/// down to a fixed depth (`writes_vector_place`).  A callee placed from its header answers as
-/// its body did, per depth (`vector_writes`): built alone, every placed callee read as writing,
-/// and `obj`'s appends through `el::peek`, which writes nothing, took a copy the whole build
-/// does not.  Answers by hand: `pos_at` is line `at + len(defs)`, column 40; `add_def` answers
+/// `@FR-E-Left` (@PLN249 B10) — `v[f(v)]` reads a copy of `v` when `f` may write the vector it
+/// is handed, which the rewrite reads of `f`'s body down to a fixed depth (`writes_vector`).  A
+/// callee placed from its header answers as its body did, per depth (`vector_writes`): built
+/// alone, every placed callee read as writing, and `obj`'s read through `el::last`, which writes
+/// nothing, took a copy the whole build does not.  An append through a callee that writes the
+/// list, or another field of its record, is the same C in both builds.  Answers by hand: `pick`
+/// takes the last item times 100 and then the first, `grow` having appended 9: 807, then 907; `pos_at` is line `at + len(defs)`, column 40; `add_def` answers
 /// `100 * len(defs) + line` before it appends; `peek` answers `len(defs) + len(name) + 40`.
-/// @falsified-at d8e9225f31: `obj`'s unit differs from its cut by 72 lines, the first
-/// `int64_t v13___ret_1`.
+/// @falsified-at ec321e44c5 with the header's `vector_writes` answered yes for every callee:
+/// `obj`'s unit differs from its cut, first at `loft_ref v4___lift_2`, the copy `pick` takes.
 #[test]
 fn a_placed_callee_answers_which_vectors_it_writes() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -2022,11 +2023,14 @@ fn a_placed_callee_answers_which_vectors_it_writes() {
              pub fn add_def(el: El, name: text, p: Position) -> integer {\n  \
              rec = len(el.defs) * 100 + p.line;\n  el.defs += [name];\n  rec\n}\n\n\
              pub fn peek(el: El, name: text, p: Position) -> integer {\n  \
-             len(el.defs) + len(name) + p.col\n}\n",
+             len(el.defs) + len(name) + p.col\n}\n\n\
+             pub fn last(v: vector<integer>) -> integer { len(v) - 1 }\n\n\
+             pub fn grow(v: vector<integer>) -> integer { v += [9]; 0 }\n",
         ),
         (
             "lib/obj.loft",
-            "use el;\n\npub fn fwd(e: el::El, name: text, at: integer) -> integer {\n  \
+            "use el;\n\npub fn pick(v: vector<integer>) -> integer {\n  \
+             (v[el::last(v)] ?? 0) * 100 + (v[el::grow(v)] ?? 0)\n}\n\npub fn fwd(e: el::El, name: text, at: integer) -> integer {\n  \
              if name != \"\" {\n    e.speculative += [el::add_def(e, name, el::pos_at(e, at))];\n    \
              e.speculative += [el::peek(e, name, el::pos_at(e, at))];\n  }\n  len(e.speculative)\n}\n",
         ),
@@ -2034,7 +2038,8 @@ fn a_placed_callee_answers_which_vectors_it_writes() {
             "whole.loft",
             "use obj;\nuse el;\n\nfn main() {\n  e = el::El { speculative: [7], defs: [], n: 40 };\n  \
              a = obj::fwd(e, \"ab\", 5);\n  b = obj::fwd(e, \"cde\", 9);\n  \
-             println(\"{a} {b} {e.speculative} {e.defs}\");\n}\n",
+             v = [7, 8];\n  c = obj::pick(v);\n  d = obj::pick(v);\n  \
+             println(\"{a} {b} {e.speculative} {e.defs} {c} {d} {v}\");\n}\n",
         ),
     ];
     for (name, text) in files {
@@ -2047,7 +2052,7 @@ fn a_placed_callee_answers_which_vectors_it_writes() {
         .expect("run loft");
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).trim(),
-        "3 5 [7,5,43,110,45] [\"ab\",\"cde\"]"
+        "3 5 [7,5,43,110,45] [\"ab\",\"cde\"] 807 907 [7,8,9,9]"
     );
     let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "obj", &[]);
     let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
