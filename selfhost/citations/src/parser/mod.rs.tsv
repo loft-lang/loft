@@ -1,4 +1,4 @@
-uncarried	3
+uncarried	0
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_def_fields.loft
@@ -119,3 +119,6 @@ registered	@FR-R-Rebind	The pairs pass 1 proved bound once by a whole parameter 
 registered	loft#2922	the switch reader `vector_value_body_off` is ported beside the other cures' readers	lib/loft_ir/src/own.loft
 registered	loft#2008	The port counts the staged reads of a keyed destination, which takes no snapshot, in its variable table (`keyed_stage_len`), set by the keyed append and read where the `=` puts its clear.	selfhost/src/el_vars.loft
 registered	@FR-L-CapSelf	the port keeps the rule beside `El`: `el::lambda_self_use` (the refusal) and `el_ex_assign::assignment` (the targets)	selfhost/src/el.loft
+registered	@C212	The collected chain and the callbacks a `map` or `filter` was handed are fields of the port's elaborator state (`chain_made`, `chain_cursor`, `chain_callbacks`).	selfhost/src/el.loft
+registered	@FR-I-Filter	The collected chain and the callbacks a `map` or `filter` was handed are fields of the port's elaborator state (`chain_made`, `chain_cursor`, `chain_callbacks`).	selfhost/src/el.loft
+registered	@FR-I-Map	The collected chain and the callbacks a `map` or `filter` was handed are fields of the port's elaborator state (`chain_made`, `chain_cursor`, `chain_callbacks`).	selfhost/src/el.loft

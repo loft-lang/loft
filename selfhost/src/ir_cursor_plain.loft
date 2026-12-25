@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `@FR-R-CursorPlain`: a cursor over a vector or a text notes, on every item, the
+// @I64, @PLN91 — `@FR-R-CursorPlain`: a cursor over a vector or a text notes, on every item, the
 // position `#index` answers and the item `#remove` takes.  Both are read only through a type
 // that keeps them, and a cursor cannot gain what its type does not keep (`@FR-I-Keep`).  So a
 // fresh cursor whose receiver — the parameter it is the argument of, or the variable the

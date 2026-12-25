@@ -2840,6 +2840,122 @@ fn walked_type(src: ir::Node, t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// A combinator's callback over a TUPLE element: the element is unboxed from its record into the
+// stack tuple the callee declares (loft#1074).
+fn tuple_callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, elm_v: integer, ttd: integer, elems: vector<ir::TypeT>) -> ir::Node? {
+  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, ttd, elems);
+  if ub == null {
+    return null;
+  }
+  vars.call_at = at;
+  vars.call_tok = at;
+  cr = el_ex_call::call_args(e, vars, d, [ub!.code], [ub!.tp], callback: true);
+  vars.call_at = -2;
+  if cr == null {
+    return null;
+  }
+  cr!.code
+}
+
+// A named callback's per-element call: a callee answering a heap value takes the hidden buffers an
+// ordinary call site fills, through `call_args` (loft#945).
+fn callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, elm_v: integer, elm_t: ir::TypeT) -> ir::Node? {
+  def = el::def(e, d);
+  if def.def_type != el::DT_GENERIC && len(def.attributes) == 1 && !(def.attributes[0]!.typedef[0] is TyRefVar) {
+    return ir::NdCall { def_nr: d, args: [ir::NdVar { n: elm_v }] };
+  }
+  vars.call_at = at;
+  vars.call_tok = at;
+  cr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: elm_v }], [elm_t], callback: true);
+  vars.call_at = -2;
+  if cr == null {
+    return null;
+  }
+  match cr!.code {
+    NdCall { def_nr: cd, args: ca } => if cd == d && len(ca) > 0 && !(el::def(e, cd).attributes[0]!.typedef[0] is TyRefVar) {
+      ca[0] = ir::NdVar { n: elm_v };
+      return ir::NdCall { def_nr: cd, args: ca };
+    },
+    _ => {}
+  }
+  cr!.code
+}
+
+// The names of the vector local the running `=` replaces — its own and its `&` links' — where one
+// of `parts` reads it; none otherwise.
+fn replaced_names_read(e: el::El, vars: el_vars::Vars, parts: vector<ir::Node>) -> vector<integer> {
+  if e.first_pass || !vars.bind_rhs || vars.assign_target < 0 || vars.assign_target >= len(vars.vars) {
+    return [];
+  }
+  target = vars.assign_target;
+  if !(el_types::base(el_vars::tp(vars, target)) is TyVector) {
+    return [];
+  }
+  names: vector<integer> = [target];
+  for ed in vars.link_edges {
+    if ed.target == target && !names.contains(ed.link) {
+      names += [ed.link];
+    }
+    if ed.link == target && !names.contains(ed.target) {
+      names += [ed.target];
+    }
+  }
+  for nm_v in names {
+    for p in parts {
+      if el_ir::reads_var(p, nm_v) {
+        return names;
+      }
+    }
+  }
+  []
+}
+
+// `Parser::snapshot_replaced_local` (`@FR-O-Detach`): does a build in a buffer of its own, inside
+// a loop, read the local its value replaces?  The buffer is one per site, so from the second pass
+// on it is the store the local was left naming, and the build's mint empties it ahead of the read.
+// `LOFT_NO_LOOP_BUILD_SNAPSHOT=1` answers no.
+pub fn loop_build_reads(e: el::El, vars: el_vars::Vars, parts: vector<ir::Node>) -> boolean {
+  len(vars.active_loops) + vars.whiles > 0 && env_variable("LOFT_NO_LOOP_BUILD_SNAPSHOT") == null && len(replaced_names_read(e, vars, parts)) > 0
+}
+
+// The snapshot such a build reads instead, its ops to stand ahead of the mint.
+pub fn loop_build_snapshot(e: el::El, vars: el_vars::Vars, parts: &vector<ir::Node>) -> vector<ir::Node> {
+  if !loop_build_reads(e, vars, parts) {
+    return [];
+  }
+  combinator_self_snapshot(e, vars, parts)
+}
+
+// `@FR-I-Map`, `@FR-I-Filter`, `@FR-I-Comp`, `@FR-O-Detach` — a block-valued combinator assigned
+// into a vector local (`vals = s.map(|e| e.v + vals[0])`) reuses its per-site `__vdb` across loop
+// passes, so clearing `__vdb` at the head of the block would wipe `vals` before `parts` read it.
+// Snapshot `vals` into `_build_src_N` ahead of `literal_store` and redirect every read onto it.
+fn combinator_self_snapshot(e: el::El, vars: el_vars::Vars, parts: &vector<ir::Node>) -> vector<ir::Node> {
+  names = replaced_names_read(e, vars, parts);
+  if len(names) == 0 {
+    return [];
+  }
+  target = vars.assign_target;
+  target_elem = match el_types::base(el_vars::tp(vars, target)) {
+    TyVector { inner: tei } => tei,
+    _ => return []
+  };
+  srows = el_ex_base::vector_rows(e, target_elem, 0, true);
+  srow = el_ex_vector::append_row(e, target_elem);
+  if srows == null || srow < 0 {
+    return [];
+  }
+  src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: el_types::without_deps(target_elem), dep: [] });
+  el_vars::set_defined(vars, src);
+  snap = el_ex_literal::literal_store(e, vars, src, srows!) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: src }, ir::NdVar { n: target }, ir::NdInt { n: srow }])];
+  for nm_v in names {
+    for pi in 0..len(parts) {
+      parts[pi] = el_ex_base::rename_reads(parts[pi]!, nm_v, src);
+    }
+  }
+  snap
+}
+
 // `Parser::reduce_is_special`: scalar and `text` accumulators fold in place; heap accumulators
 // (`struct`, `vector`, …) route to the stdlib's generic `reduce<T, U>` unless open on a type var.
 // The accumulator is the one the fold names: the init's type, or the callback's first parameter

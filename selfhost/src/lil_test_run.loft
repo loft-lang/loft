@@ -265,6 +265,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
+  // (`@FR-R-GenInline`'s vector clause among its steps.)
   el_chain_settle::run(e);
   el_walk_position::register_moved_vector_walks(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
