@@ -1287,4 +1287,4 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
   ex(vcode, vto)
 }
 
-// ── match (src/parser/match_expr.rs `parse_match`, `parse_scalar_match`) ──────────────────────────
+// ── match (`parse_match`, `parse_scalar_match`) ───────────────────────────────────────────────────
