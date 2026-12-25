@@ -200,7 +200,8 @@ fn elements_owed_on(b: ir::Bundle) -> boolean {
 }
 
 // `@FR-H-Drop` — the clear a scope end puts behind a vector's hooks finds nothing owed: a hook run
-// on another buffer than the one the elements are in is lost here (loft#2977).  A clear the
+// on another buffer than the one the elements are in is lost here (loft#2977), and so is a
+// literal's, emptied behind the hook of another literal's backing (loft#2982).  A clear the
 // program wrote runs no hook by rule (`@FR-H-Drop-Not`), and stands behind none.
 pub fn emptied_at_scope_end(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   after = r.after_hook;
@@ -213,7 +214,7 @@ pub fn emptied_at_scope_end(r: Run, d: integer, args: vector<ir::Node>, st: Stat
     return;
   }
   for k in stores_of(state_pts(st, v!)) {
-    if iset_has(st.owed, k) {
+    if iset_has(st.owed, k) || holds_unhooked(st, k) {
       add_finding(r, "hook-lost", UMAX, "`{var_name(r, v!)}` is emptied at its scope's end behind a hook that ran on another buffer: its elements' drop hooks never run");
       return;
     }
@@ -248,6 +249,11 @@ pub fn buffer_refilled(r: Run, d: integer, args: vector<ir::Node>, answer: vecto
   }
 }
 
+// Is store `k` live with a value no hook has run on and nothing took?
+fn holds_unhooked(st: State, k: integer) -> boolean {
+  sinfo_has(info_of(st, k), ST_LIVE) && !iset_has(st.dropped, k) && !iset_has(st.placeholders, k) && len([for u in st.dropped_unless if u.sk == k { 1 }]) == 0
+}
+
 // `@FR-H-Drop` — `x`'s record store is emptied or minted anew for its next value while it holds one
 // no hook has run on and nothing took: that value's hook never runs (loft#2985).  A record placed
 // inside a host's store is the host's to release.
@@ -275,7 +281,7 @@ pub fn record_emptied(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     }
   }
   for k in stores_of(state_pts(st, x!)) {
-    if sinfo_has(info_of(st, k), ST_LIVE) && !iset_has(st.dropped, k) && !iset_has(st.placeholders, k) && len([for u in st.dropped_unless if u.sk == k { 1 }]) == 0 {
+    if holds_unhooked(st, k) {
       add_finding(r, "hook-lost", UMAX, "`{var_name(r, x!)}` is emptied for its next value while it holds one whose drop hook has not run: it never runs");
       return;
     }

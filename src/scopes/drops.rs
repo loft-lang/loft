@@ -13,6 +13,28 @@ use crate::data::{Data, Type, Value, v_if, v_set};
 use crate::fxhash::FxHashSet as HashSet;
 use crate::variables::Function;
 
+/// `@FR-H-Drop` — backing `b` of vector local `v` emptied by its own name, where it has a store: a
+/// call buffer is the vector, a literal's backing holds it in its one field.
+pub(super) fn emptied_backing(function: &Function, v: u16, b: u16, data: &Data) -> Value {
+    let place = match function.tp(v).base() {
+        Type::Vector(elem, _) if !matches!(function.tp(b).base(), Type::Vector(_, _)) => {
+            let vec_def = data.collection_def_nr(elem);
+            debug_assert_ne!(vec_def, u32::MAX, "a backed vector has a store type");
+            let row = data.def(vec_def).known_type();
+            Value::Call(
+                data.def_nr("OpGetField"),
+                vec![Value::Var(b), Value::Int(0), Value::Int(i32::from(row))],
+            )
+        }
+        _ => Value::Var(b),
+    };
+    v_if(
+        Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(b)]),
+        Value::Call(data.def_nr("OpClearVector"), vec![place]),
+        Value::Null,
+    )
+}
+
 impl Scopes<'_> {
     /// The hook a release through witness `w` runs for witnessed local `v`: the type's cascade
     /// over the record `w` names, unless that record's release is not this frame's — a copy off

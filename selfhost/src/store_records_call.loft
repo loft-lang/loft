@@ -184,6 +184,26 @@ fn copy_source_pts(st: State, src: ir::Node) -> vector<Pt> {
   }
 }
 
+// The literal's backing `b` of `OpGetField(b, 0, …)`, the vector in its one field.
+fn backing_of_field(r: Run, x: ir::Node) -> integer? {
+  match binds::unspan_node(x) {
+    NdCall { def_nr, args } => {
+      if r.b.data.definitions[def_nr]!.name != "OpGetField" {
+        return null;
+      }
+      k = first_var(args, 0);
+      if k == null || k! >= MEMBER_BASE {
+        return null;
+      }
+      match binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[k!]!.type_def[0] ?? ir::TyVoid) {
+        TyReference { n, dep: _ } => if r.b.data.definitions[n]!.name.starts_with("main_vector<") { k } else { null },
+        _ => null
+      }
+    },
+    _ => null
+  }
+}
+
 fn free_not_emitted(r: Run, x: integer) -> boolean {
   if x >= MEMBER_BASE {
     return false;
@@ -593,7 +613,9 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
     }
   }
   if nm == "OpClearVector" && len(args) > 0 {
-    cleared = stores_of(copy_source_pts(st, args[0]!));
+    // A literal's backing is emptied through its one field (`emptied_backing`).
+    held = backing_of_field(r, args[0]!);
+    cleared = stores_of(if held == null { copy_source_pts(st, args[0]!) } else { state_pts(st, held!) });
     for sk in cleared {
       st.owed = iset_rem(st.owed, sk);
     }

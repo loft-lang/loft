@@ -79,15 +79,21 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     // OUTER scope is released here through the backing's hook and emptied, unless a closure
     // record adopted its store (`capture_adoption_owns_free`).
     if !scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v) {
+      // The paths bound it through different backings: the local names one of them here, so each
+      // is emptied by its own name.
+      by_name = scope_scan::get(s.bind_backing, v) < 0 && env_variable("LOFT_NO_EMPTIED_BY_NAME") == null;
       released = false;
       for backing in scope_drops::collection_backings_at_end(s, f, v, vars) {
         hook = scope_drops::scope_end_drop(s, b, f, backing);
         if hook != null {
           ls += [hook!];
           released = true;
+          if by_name {
+            ls += [scope_drops::emptied_backing(b, f, v, backing)];
+          }
         }
       }
-      if released {
+      if released && !by_name {
         ls += [ir::NdCall { def_nr: s.ops.clear_vector, args: [ir::NdVar { n: v }] }];
       }
     }

@@ -640,6 +640,28 @@ fn release_and_empty(s: scope_scan::Scopes, nr: integer, x: integer) -> vector<i
   }]
 }
 
+// `@FR-H-Drop` — backing `k` of vector local `v` emptied by its own name, where it has a store: a
+// call buffer is the vector, a literal's backing holds it in its one field.
+pub fn emptied_backing(b: ir::Bundle, f: ir::Function, v: integer, k: integer) -> ir::Node {
+  place = ir::NdVar { n: k };
+  if !(scope_fn::base(scope_fn::tp(f, k)) is TyVector) {
+    match scope_fn::base(scope_fn::tp(f, v)) {
+      TyVector { inner: elem } => {
+        wv = scope_args::wrapper_of(b, elem);
+        if wv != null {
+          place = scope_fn::op(b, "OpGetField", [ir::NdVar { n: k }, ir::NdInt { n: 0 }, ir::NdInt { n: wv!.vec_row }]);
+        }
+      },
+      _ => {}
+    }
+  }
+  ir::NdIf {
+    cond: scope_fn::op(b, "OpConvBoolFromRef", [ir::NdVar { n: k }]),
+    t: scope_fn::op(b, "OpClearVector", [place]),
+    f: ir::NdNull
+  }
+}
+
 // The outer backings to release where vector local `v`'s own scope ends
 // (`outer_collection_backing`): the one its latest bind on this path filled.  Where the paths
 // reaching here bound it through different ones, every literal backing, and every call buffer of

@@ -236,6 +236,18 @@ impl Run<'_> {
         }
     }
 
+    /// The literal's backing `b` of `OpGetField(b, 0, …)`, the vector in its one field.
+    fn backing_of_field(&self, x: &Value) -> Option<u16> {
+        let Value::Call(d, args) = x.unspan() else {
+            return None;
+        };
+        let b = Self::first_var(args, 0)?;
+        (self.data.def(*d).name() == "OpGetField"
+            && matches!(self.data.def(self.d_nr).variables.tp(b).base(), crate::data::Type::Reference(r, _)
+                if self.data.def(*r).name().starts_with("main_vector<")))
+        .then_some(b)
+    }
+
     /// The code generator emits no `OpFreeRef` of a never-free variable
     /// (`Codegen::generate_call`, S34), including one a move made never-free.
     pub(super) fn free_not_emitted(&self, x: u16) -> bool {
@@ -872,7 +884,11 @@ impl Run<'_> {
         if self.data.def(d).name() == "OpClearVector"
             && let Some(x) = args.first()
         {
-            let cleared = Self::stores_of(&Self::copy_source_pts(&st, x));
+            // A literal's backing is emptied through its one field (`emptied_backing`).
+            let cleared = match self.backing_of_field(x) {
+                Some(b) => Self::stores_of(&Self::pts(&st, b)),
+                None => Self::stores_of(&Self::copy_source_pts(&st, x)),
+            };
             for k in &cleared {
                 st.hooked_this_pass.retain(|(h, _)| h != k);
                 st.owed.remove(k);

@@ -1913,6 +1913,15 @@ pub fn binds_in_arms() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_BINDS_IN_ARMS"))
 }
 
+/// `@FR-H-Drop`'s scope-end clause, **DEFAULT ON**, both backends: where the paths that reach a
+/// vector's scope end bound it through different backings, each backing released there is emptied by its
+/// own name (loft#2982).  `LOFT_NO_EMPTIED_BY_NAME=1` empties the one the local names: the elements of
+/// another path's literal run no hook.
+pub fn emptied_by_name() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_EMPTIED_BY_NAME"))
+}
+
 /// `@FR-O-Owner`, `@FR-L-CapOwn`, **DEFAULT ON**, both backends: what a droppable vector is bound to
 /// ahead of the closure that captures it is a local of its own, moved in where the closure is built,
 /// so one producer stands behind the store the closure takes (loft#2983).
