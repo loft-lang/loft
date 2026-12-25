@@ -38,6 +38,9 @@ comes before everything else.  Each ends with a suite cell: the suite does not g
 | 7 | 4, an index or a field read written another way | |
 | 8 | 11, 12 and 13 | the same answer already, only the text differs |
 
+One difference in the IR has no program with other C yet: the work variable of `param_install`
+names no source (`q`) in its deps here and is hoisted; Rust does neither.  Take it with row 2.
+
 Not part of this: item 8 (the table of type names, with the type numbers of @PLN253), items 9
 and 10 (speed).  Item 7 (`--ship`) is built; it stays listed until the comparison has run in
 that form.
@@ -94,22 +97,26 @@ them.  Feature 1 is mostly Part 2.  Then 4 (an expected output), 3 (one file run
 ## Part 4 — Programs the port accepts or answers wrong
 
 Found while reading what the port owes ([@PLN246](../246-port-rule-citations/README.md)), and run
-again on a build of `tuxedo-merger` @ `61df71c2`: Rust refuses each of these, the port does not.
+again on a build of `tuxedo-merger` @ `61df71c2`: Rust refuses each of these, the port does not.  `main` @ `f5688e67f3` has all six, on both of the
+port's backends, so each is filed.
 The probes are under `../246-port-rule-citations/probes/`.
 
 | Order | Program | Rust | The port |
 |---|---|---|---|
-| 1 | `owed-probes/b0_19_brace.loft` — `println("a } b")` | `format-unescaped-brace` | prints `a b`, exit 0: the brace and a space are gone |
-| 2 | `owed-probes/b1_9_tuple_vec.loft` — `"{v}"` of a vector of tuples | `Cannot format type … it reaches the tuple` (`@FR-F-Render`) | prints `[{_0:1,_1:"a"},…]`, exit 0 |
-| 3 | `owed7/lrec_int.loft` — a cursor sub-rule that calls itself first | `sub-rule … is left-recursive` (`@FR-P-Rule`) | accepted; the program runs |
-| 4 | `owed-probes/b0_18_bang.loft` — `b = a !;` | `Expect token ;` | accepted, prints `5` |
-| 5 | `owed-probes/b2_8b_deep.loft` — a chain of 3,000 `+` | `expression nesting too deep: more than 300 levels` | exit 245, nothing printed.  At 310 terms the port now refuses as Rust does |
-| 6 | `owed-probes/b3_12_depth.loft` — 1,200 nested `[` | the same refusal | `call stack overflow` inside its own parser (`vector_lit`) |
+| 1 | loft-lang/loft#3033, `owed-probes/b0_19_brace.loft` — `println("a } b")` | `format-unescaped-brace` | prints `a b`, exit 0: the brace and a space are gone |
+| 2 | loft-lang/loft#3034, `owed-probes/b1_9_tuple_vec.loft` — `"{v}"` of a vector of tuples | `Cannot format type … it reaches the tuple` (`@FR-F-Render`) | prints `[{_0:1,_1:"a"},…]`, exit 0 |
+| 3 | loft-lang/loft#3035, `owed7/lrec_int.loft` — a cursor sub-rule that calls itself first | `sub-rule … is left-recursive` (`@FR-P-Rule`) | accepted; the program runs |
+| 4 | loft-lang/loft#3036, `owed-probes/b0_18_bang.loft` — `b = a !;` | `Expect token ;` | accepted, prints `5` |
+| 5 | loft-lang/loft#3037, `owed-probes/b2_8b_deep.loft` — a chain of 3,000 `+` | `expression nesting too deep: more than 300 levels` | exit 245, nothing printed.  At 310 terms the port now refuses as Rust does |
+| 6 | loft-lang/loft#3037, `owed-probes/b3_12_depth.loft` — 1,200 nested `[` | the same refusal | `call stack overflow` inside its own parser (`vector_lit`) |
 
 Rows 5 and 6 are one cause: the depth is counted on the operator chain and not where the parser
 descends.  Two findings of the same reading are cured since: the write to an out-of-line tuple
 member that cleared its neighbour (`owed7/c182.loft`) and the cursor walk over one
 (`owed-probes/b0_7_walk.loft`) answer as Rust does.
+
+The issues are the port's: claim each with `python3 scripts/claim.py take N` when you start on it,
+and put `Fixes #N` in its commit.
 
 **Done when** each program is refused with Rust's text on both of the port's backends, and its
 register line under `selfhost/citations/` is a carry.
