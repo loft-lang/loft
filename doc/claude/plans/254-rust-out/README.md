@@ -595,6 +595,12 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   `test_a_backslash_separates` in
   `tests/scripts/a-program-cannot-tell-which-platform-it-runs-on.loft`, which asserts the
   opposite.
+- **R19 — a second spelling is looked for only where a name is created (owner, 2026-12-25).**
+  On a host whose file system keeps case apart, a read of `B.txt` beside `b.txt` fails without
+  the check, so only the log line goes; run on both compilers.  `@FR-Path-Case` asks the
+  refusal for reading too, and is to say this.  In the C runtime a path that exists goes from
+  1,361 ns to 827, a missing one in a directory of 300 files from 47,579 to 735.  macOS and
+  Windows fold case and keep the full check.
 
 ## Open design questions
 
