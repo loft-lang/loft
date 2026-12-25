@@ -44,7 +44,6 @@ struct Pending {
 }
 
 struct Walk {
-  b: ir::Bundle,
   f: ir::Function,
   cur: ir::Position,
   has_cur: boolean,
@@ -185,12 +184,12 @@ fn subtree_writes(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
 
 // Retire the pending projections whose root a subtree writes: the member may not be the one the
 // container copied by the time the root goes.
-fn retire_written(w: Walk, n: ir::Node) {
+fn retire_written(b: ir::Bundle, w: Walk, n: ir::Node) {
   if len(w.proj) == 0 {
     return;
   }
   written: vector<integer> = [];
-  subtree_writes(w.b, n, written);
+  subtree_writes(b, n, written);
   w.proj = [for p in w.proj if !written.contains(p.v) { p }];
 }
 
@@ -223,11 +222,11 @@ fn report_all_projections(w: Walk) {
 }
 
 // `scopes::copy_moves_drop_from`: does the copy `v = src` stop `src` from dropping?
-fn moves_drop(w: Walk, v: integer, src: integer, buffer_dst: boolean) -> boolean {
+fn moves_drop(b: ir::Bundle, w: Walk, v: integer, src: integer, buffer_dst: boolean) -> boolean {
   if v == src || (!buffer_dst && scope_fn::is_argument(w.f, v) && !(w.ret_bufs.contains(v) && scope_fn::fn_label(w.f, v) != "__retbuf")) || scope_fn::is_captured(w.f, v) || scope_fn::is_captured(w.f, src) {
     return false;
   }
-  scope_handoff::copy_carries_drop(w.b, w.f, v, scope_fn::tp(w.f, src)) && !scope_fn::is_argument(w.f, src) && !w.caller_records.contains(src)
+  scope_handoff::copy_carries_drop(b, w.f, v, scope_fn::tp(w.f, src)) && !scope_fn::is_argument(w.f, src) && !w.caller_records.contains(src)
 }
 
 // The variable whose release a copy of `n` hands over, -1 for none.  (A tuple's member names a
@@ -279,24 +278,24 @@ fn record_source(w: Walk, src: integer, st: Pending) {
 }
 
 // One `OpCopyRecord` that hands its source's ownership away.
-fn record(w: Walk, args: vector<ir::Node>, st: Pending) {
-  into = scope_join_rewrite::copy_hands_off(w.b, args[1]!, w.f) || scope_join_rewrite::appends_to_element(w.b, args[1]!, w.f);
+fn record(b: ir::Bundle, w: Walk, args: vector<ir::Node>, st: Pending) {
+  into = scope_join_rewrite::copy_hands_off(b, args[1]!, w.f) || scope_join_rewrite::appends_to_element(b, args[1]!, w.f);
   src_v = match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
   dst_v = match el_ir::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
   // A member of a container the frame still holds, or a parameter: its owner releases it, so the
   // first copy is already the double.
-  root = viewed_tuple_parameter(w, projection_root(w.b, args[0]!));
+  root = viewed_tuple_parameter(w, projection_root(b, args[0]!));
   if root < 0 && src_v >= 0 && is_caller_owned(w, src_v) {
     root = src_v;
   }
-  if root >= 0 && into && root < len(w.f.variables) && !scope_fn::is_captured(w.f, root) && authored(w.f, root) && copied_record_releases(w.b, args[2]!) && member_released_elsewhere(w, root, 0) {
+  if root >= 0 && into && root < len(w.f.variables) && !scope_fn::is_captured(w.f, root) && authored(w.f, root) && copied_record_releases(b, args[2]!) && member_released_elsewhere(w, root, 0) {
     if w.has_cur {
       w.proj += [HandOff { v: root, at: w.cur }];
     }
     return;
   }
   // A whole-value copy into a compiler's buffer moves the drop as `t = s` does.
-  if src_v >= 0 && dst_v >= 0 && scope_fn::fn_label(w.f, dst_v).starts_with("__ref") && moves_drop(w, dst_v, src_v, true) {
+  if src_v >= 0 && dst_v >= 0 && scope_fn::fn_label(w.f, dst_v).starts_with("__ref") && moves_drop(b, w, dst_v, src_v, true) {
     record_source(w, src_v, st);
     return;
   }
@@ -308,7 +307,7 @@ fn record(w: Walk, args: vector<ir::Node>, st: Pending) {
 
 // A copy that touches a pending projection's root: into a place of it, the member is overwritten
 // and not released (`@FR-H-Drop-Not`); a displaced snapshot of it releases the member.
-fn projection_event(w: Walk, args: vector<ir::Node>) {
+fn projection_event(b: ir::Bundle, w: Walk, args: vector<ir::Node>) {
   if len(w.proj) == 0 {
     return;
   }
@@ -318,18 +317,18 @@ fn projection_event(w: Walk, args: vector<ir::Node>) {
     report_projection(w, src_v);
     return;
   }
-  root = place_root(w.b, args[1]!);
+  root = place_root(b, args[1]!);
   w.proj = [for p in w.proj if p.v != root { p }];
 }
 
-fn scan_arm(w: Walk, n: ir::Node, st: Pending) {
+fn scan_arm(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
   kill_assigned(n, st);
-  retire_written(w, n);
-  scan(w, n, Pending { l: [] });
+  retire_written(b, w, n);
+  scan(b, w, n, Pending { l: [] });
 }
 
 // Walk a subtree that is certain to run, given what `st` has already been handed off.
-fn scan(w: Walk, n: ir::Node, st: Pending) {
+fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
   match n {
     NdSpan { pos } => {
       w.cur = pos;
@@ -344,17 +343,17 @@ fn scan(w: Walk, n: ir::Node, st: Pending) {
   u = el_ir::unspan(n);
   match u {
     NdIf { cond, t, f } => {
-      scan(w, cond, st);
-      scan_arm(w, t, st);
-      scan_arm(w, f, st);
+      scan(b, w, cond, st);
+      scan_arm(b, w, t, st);
+      scan_arm(b, w, f, st);
     },
-    NdLoop => scan_isolated(w, u, st),
-    NdIter => scan_isolated(w, u, st),
-    NdParallel => scan_isolated(w, u, st),
+    NdLoop => scan_isolated(b, w, u, st),
+    NdIter => scan_isolated(b, w, u, st),
+    NdParallel => scan_isolated(b, w, u, st),
     NdReturn { inner } => {
-      scan(w, inner, st);
+      scan(b, w, inner, st);
       if w.ret_cascades && w.has_cur {
-        root = projection_root(w.b, inner);
+        root = projection_root(b, inner);
         if is_caller_owned(w, root) {
           w.ret_found += [HandOff { v: root, at: w.cur }];
         }
@@ -376,49 +375,49 @@ fn scan(w: Walk, n: ir::Node, st: Pending) {
           w.proj = [for p in w.proj if p.v != v { p }];
         }
       }
-      scan(w, inner, st);
-      if src >= 0 && moves_drop(w, v, src, false) {
+      scan(b, w, inner, st);
+      if src >= 0 && moves_drop(b, w, v, src, false) {
         record_source(w, src, st);
       }
       st.l = [for h in st.l if h.v != v { h }];
     },
     NdCall { def_nr, args } => {
-      copies = len(args) >= 3 && w.b.data.definitions[def_nr]!.name == "OpCopyRecord";
+      copies = len(args) >= 3 && b.data.definitions[def_nr]!.name == "OpCopyRecord";
       if !copies {
-        retire_call_writes(w, u);
+        retire_call_writes(b, w, u);
       }
       for a in args {
-        scan(w, a, st);
+        scan(b, w, a, st);
       }
       if copies {
-        projection_event(w, args);
-        record(w, args, st);
+        projection_event(b, w, args);
+        record(b, w, args, st);
       }
     },
     _ => {
-      retire_call_writes(w, u);
+      retire_call_writes(b, w, u);
       for c in el_ir::children(u) {
-        scan(w, c, st);
+        scan(b, w, c, st);
       }
     }
   }
 }
 
 // A loop's body, or a parallel's arms: certain within itself, not with what surrounds it.
-fn scan_isolated(w: Walk, u: ir::Node, st: Pending) {
+fn scan_isolated(b: ir::Bundle, w: Walk, u: ir::Node, st: Pending) {
   kill_assigned(u, st);
-  retire_written(w, u);
+  retire_written(b, w, u);
   for c in el_ir::children(u) {
-    scan(w, c, Pending { l: [] });
+    scan(b, w, c, Pending { l: [] });
   }
 }
 
-fn retire_call_writes(w: Walk, u: ir::Node) {
+fn retire_call_writes(b: ir::Bundle, w: Walk, u: ir::Node) {
   if len(w.proj) == 0 {
     return;
   }
   written: vector<integer> = [];
-  written_roots(w.b, u, written);
+  written_roots(b, u, written);
   w.proj = [for p in w.proj if !written.contains(p.v) { p }];
 }
 
@@ -441,7 +440,6 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
     drop_targets(b, body, released);
     rt = own::heap_def_nr(def.returned[0] ?? ir::TyVoid);
     w = Walk {
-      b: b,
       f: f,
       cur: def.position,
       has_cur: false,
@@ -454,7 +452,7 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
       ret_bufs: [for v in f.variables if v.argument && len([for a in def.attributes if a.hidden && a.name == v.name { 1 }]) > 0 { v#index }],
       caller_records: scope_handoff::caller_record_locals(b, body, f)
     };
-    scan(w, body, Pending { l: [] });
+    scan(b, w, body, Pending { l: [] });
     report_all_projections(w);
     file = if def.position.file == "" { e.file } else { def.position.file };
     for p in w.found {

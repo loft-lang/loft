@@ -34,6 +34,10 @@ pub struct Proven {
   views: vector<LoopView>
 }
 
+pub fn empty_proven() -> Proven {
+  none(0)
+}
+
 fn none(n: integer) -> Proven {
   Proven {
     set_ix: [for _ in 0..n { -1 }],
@@ -76,21 +80,46 @@ fn read_index(b: ir::Bundle, n: ir::Node) -> integer {
 
 // `plain_read_vector`: the vector variable an element read at `ix` somewhere in `n` reads from.
 fn plain_read_vector(b: ir::Bundle, n: ir::Node, ix: integer) -> integer {
-  u = scope_fn::unspan(n);
-  match u {
-    NdCall { args } => if read_index(b, u) == ix && len(args) > 0 {
-      vv = var_of(args[0]!);
-      if vv >= 0 {
-        return vv;
+  match n {
+    NdSpan { inner } => return plain_read_vector(b, inner, ix),
+    NdCall { args } => {
+      if read_index(b, n) == ix && len(args) > 0 {
+        vv = var_of(args[0]!);
+        if vv >= 0 {
+          return vv;
+        }
+      }
+      for c in args {
+        r = plain_read_vector(b, c, ix);
+        if r >= 0 { return r; }
       }
     },
+    NdCallRef { args } => for c in args { r = plain_read_vector(b, c, ix); if r >= 0 { return r; } },
+    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { r = plain_read_vector(b, c, ix); if r >= 0 { return r; } } },
+    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { r = plain_read_vector(b, c, ix); if r >= 0 { return r; } } },
+    NdInsert { items } => for c in items { r = plain_read_vector(b, c, ix); if r >= 0 { return r; } },
+    NdTuple { items } => for c in items { r = plain_read_vector(b, c, ix); if r >= 0 { return r; } },
+    NdParallel { arms } => for c in arms { r = plain_read_vector(b, c, ix); if r >= 0 { return r; } },
+    NdSet { inner } => return plain_read_vector(b, inner, ix),
+    NdReturn { inner } => return plain_read_vector(b, inner, ix),
+    NdDrop { inner } => return plain_read_vector(b, inner, ix),
+    NdYield { inner } => return plain_read_vector(b, inner, ix),
+    NdTuplePut { inner } => return plain_read_vector(b, inner, ix),
+    NdIf { cond, t, f } => {
+      r1 = plain_read_vector(b, cond, ix);
+      if r1 >= 0 { return r1; }
+      r2 = plain_read_vector(b, t, ix);
+      if r2 >= 0 { return r2; }
+      return plain_read_vector(b, f, ix);
+    },
+    NdIter { create, next, init } => {
+      r1 = plain_read_vector(b, create, ix);
+      if r1 >= 0 { return r1; }
+      r2 = plain_read_vector(b, next, ix);
+      if r2 >= 0 { return r2; }
+      return plain_read_vector(b, init, ix);
+    },
     _ => {}
-  }
-  for c in scope_fn::children(u) {
-    r = plain_read_vector(b, c, ix);
-    if r >= 0 {
-      return r;
-    }
   }
   -1
 }
@@ -121,21 +150,41 @@ fn reaim_ix(b: ir::Bundle, ops: vector<ir::Node>, p: Proven) -> integer {
 }
 
 fn first_walk_read(b: ir::Bundle, n: ir::Node, p: Proven) -> integer {
-  u = scope_fn::unspan(n);
-  match u {
+  match n {
+    NdSpan { inner } => return first_walk_read(b, inner, p),
     NdSet { inner } => {
       i = read_index(b, inner);
       if i >= 0 && i < len(p.walked_v) && p.walked_v[i]! >= 0 {
         return i;
       }
+      return first_walk_read(b, inner, p);
+    },
+    NdCall { args } => for c in args { r = first_walk_read(b, c, p); if r >= 0 { return r; } },
+    NdCallRef { args } => for c in args { r = first_walk_read(b, c, p); if r >= 0 { return r; } },
+    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { r = first_walk_read(b, c, p); if r >= 0 { return r; } } },
+    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { r = first_walk_read(b, c, p); if r >= 0 { return r; } } },
+    NdInsert { items } => for c in items { r = first_walk_read(b, c, p); if r >= 0 { return r; } },
+    NdTuple { items } => for c in items { r = first_walk_read(b, c, p); if r >= 0 { return r; } },
+    NdParallel { arms } => for c in arms { r = first_walk_read(b, c, p); if r >= 0 { return r; } },
+    NdReturn { inner } => return first_walk_read(b, inner, p),
+    NdDrop { inner } => return first_walk_read(b, inner, p),
+    NdYield { inner } => return first_walk_read(b, inner, p),
+    NdTuplePut { inner } => return first_walk_read(b, inner, p),
+    NdIf { cond, t, f } => {
+      r1 = first_walk_read(b, cond, p);
+      if r1 >= 0 { return r1; }
+      r2 = first_walk_read(b, t, p);
+      if r2 >= 0 { return r2; }
+      return first_walk_read(b, f, p);
+    },
+    NdIter { create, next, init } => {
+      r1 = first_walk_read(b, create, p);
+      if r1 >= 0 { return r1; }
+      r2 = first_walk_read(b, next, p);
+      if r2 >= 0 { return r2; }
+      return first_walk_read(b, init, p);
     },
     _ => {}
-  }
-  for c in scope_fn::children(u) {
-    r = first_walk_read(b, c, p);
-    if r >= 0 {
-      return r;
-    }
   }
   -1
 }
@@ -144,7 +193,8 @@ fn first_walk_read(b: ir::Bundle, n: ir::Node, p: Proven) -> integer {
 struct Seen {
   steps_ix: vector<integer>,
   steps_vec: vector<integer>,
-  src: vector<ir::Node?>,
+  src_v: vector<integer>,
+  src_depth: vector<integer>,
   cursors: vector<LoopView>,
   copies: vector<LoopView>
 }
@@ -152,22 +202,28 @@ struct Seen {
 // The walks of the body: a plain walk that follows its moves without the table steps its index in
 // its `iter next` header and reads the element at it there (@PLN241 P1b step b).
 fn collect(b: ir::Bundle, n: ir::Node, s: Seen) {
-  u = scope_fn::unspan(n);
-  if is_named_block(u, "iter next") {
-    ops = block_ops(u);
-    if len(ops) > 0 {
-      ix = match scope_fn::unspan(ops[0]!) { NdSet { var } => var, _ => -1 };
-      if ix >= 0 {
-        vec = plain_read_vector(b, ops[len(ops) - 1]!, ix);
-        if vec >= 0 {
-          s.steps_ix += [ix];
-          s.steps_vec += [vec];
-          return;
+  match n {
+    NdSpan { inner } => { collect(b, inner, s); return; },
+    NdBlock { block } => {
+      if len(block) > 0 && block[0]!.name == "iter next" {
+        ops = block[0]!.operators;
+        if len(ops) > 0 {
+          ix = match scope_fn::unspan(ops[0]!) { NdSet { var } => var, _ => -1 };
+          if ix >= 0 {
+            vec = plain_read_vector(b, ops[len(ops) - 1]!, ix);
+            if vec >= 0 {
+              s.steps_ix += [ix];
+              s.steps_vec += [vec];
+              return;
+            }
+          }
         }
       }
-    }
-  }
-  match u {
+      if len(block) > 0 {
+        for c in block[0]!.operators { collect(b, c, s); }
+      }
+      return;
+    },
     NdSet { var: v, inner } => {
       t = scope_fn::unspan(opt_vr_shape::tail(inner));
       ri = read_index(b, t);
@@ -176,15 +232,32 @@ fn collect(b: ir::Bundle, n: ir::Node, s: Seen) {
         s.cursors += [LoopView { ix: ri, v: v }];
       } else if tv >= 0 {
         s.copies += [LoopView { ix: tv, v: v }];
-        if v < len(s.src) { s.src[v] = t; }
-      } else if v < len(s.src) {
-        s.src[v] = t;
+        if v < len(s.src_v) {
+          pl = opt_vr_disturb::named_place(b, t);
+          s.src_v[v] = pl.v;
+          s.src_depth[v] = pl.depth;
+        }
+      } else if v < len(s.src_v) {
+        pl = opt_vr_disturb::named_place(b, t);
+        s.src_v[v] = pl.v;
+        s.src_depth[v] = pl.depth;
       }
+      collect(b, inner, s);
+      return;
     },
+    NdCall { args } => for c in args { collect(b, c, s); },
+    NdCallRef { args } => for c in args { collect(b, c, s); },
+    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { collect(b, c, s); } },
+    NdInsert { items } => for c in items { collect(b, c, s); },
+    NdTuple { items } => for c in items { collect(b, c, s); },
+    NdParallel { arms } => for c in arms { collect(b, c, s); },
+    NdReturn { inner } => collect(b, inner, s),
+    NdDrop { inner } => collect(b, inner, s),
+    NdYield { inner } => collect(b, inner, s),
+    NdTuplePut { inner } => collect(b, inner, s),
+    NdIf { cond, t, f } => { collect(b, cond, s); collect(b, t, s); collect(b, f, s); },
+    NdIter { create, next, init } => { collect(b, create, s); collect(b, next, s); collect(b, init, s); },
     _ => {}
-  }
-  for c in scope_fn::children(u) {
-    collect(b, c, s);
   }
 }
 
@@ -233,21 +306,48 @@ fn followed(b: ir::Bundle, n: ir::Node, p: Proven) {
       }
     }
   }
-  for c in scope_fn::children(u) {
-    followed(b, c, p);
+  match u {
+    NdCall { args } => for c in args { followed(b, c, p); },
+    NdCallRef { args } => for c in args { followed(b, c, p); },
+    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { followed(b, c, p); } },
+    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { followed(b, c, p); } },
+    NdInsert { items } => for c in items { followed(b, c, p); },
+    NdTuple { items } => for c in items { followed(b, c, p); },
+    NdParallel { arms } => for c in arms { followed(b, c, p); },
+    NdSet { inner } => followed(b, inner, p),
+    NdReturn { inner } => followed(b, inner, p),
+    NdDrop { inner } => followed(b, inner, p),
+    NdYield { inner } => followed(b, inner, p),
+    NdTuplePut { inner } => followed(b, inner, p),
+    NdIf { cond, t, f } => { followed(b, cond, p); followed(b, t, p); followed(b, f, p); },
+    NdIter { create, next, init } => { followed(b, create, p); followed(b, next, p); followed(b, init, p); },
+    _ => {}
   }
 }
 
 fn mark_removals(b: ir::Bundle, n: ir::Node, ix: integer, p: Proven) {
-  u = scope_fn::unspan(n);
-  if set_call_name(b, u) == "OpRemoveVector" {
-    x = set_var(u);
-    if x >= 0 && x < len(p.set_ix) {
-      p.set_ix[x] = ix;
-    }
-  }
-  for c in scope_fn::children(u) {
-    mark_removals(b, c, ix, p);
+  match n {
+    NdSpan { inner } => { mark_removals(b, inner, ix, p); return; },
+    NdSet { var: x, inner } => {
+      if set_call_name(b, n) == "OpRemoveVector" && x >= 0 && x < len(p.set_ix) {
+        p.set_ix[x] = ix;
+      }
+      mark_removals(b, inner, ix, p);
+    },
+    NdCall { args } => for c in args { mark_removals(b, c, ix, p); },
+    NdCallRef { args } => for c in args { mark_removals(b, c, ix, p); },
+    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { mark_removals(b, c, ix, p); } },
+    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { mark_removals(b, c, ix, p); } },
+    NdInsert { items } => for c in items { mark_removals(b, c, ix, p); },
+    NdTuple { items } => for c in items { mark_removals(b, c, ix, p); },
+    NdParallel { arms } => for c in arms { mark_removals(b, c, ix, p); },
+    NdReturn { inner } => mark_removals(b, inner, ix, p),
+    NdDrop { inner } => mark_removals(b, inner, ix, p),
+    NdYield { inner } => mark_removals(b, inner, ix, p),
+    NdTuplePut { inner } => mark_removals(b, inner, ix, p),
+    NdIf { cond, t, f } => { mark_removals(b, cond, ix, p); mark_removals(b, t, ix, p); mark_removals(b, f, ix, p); },
+    NdIter { create, next, init } => { mark_removals(b, create, ix, p); mark_removals(b, next, ix, p); mark_removals(b, init, ix, p); },
+    _ => {}
   }
 }
 
@@ -259,7 +359,7 @@ pub fn of(b: ir::Bundle, code: ir::Node, f: ir::Function) -> Proven {
   if (env_variable("LOFT_NO_INDEX_PROOF") ?? "") != "" {
     return p;
   }
-  s = Seen { steps_ix: [], steps_vec: [], src: [for _ in 0..n { null }], cursors: [], copies: [] };
+  s = Seen { steps_ix: [], steps_vec: [], src_v: [for _ in 0..n { -1 }], src_depth: [for _ in 0..n { 0 }], cursors: [], copies: [] };
   collect(b, code, s);
   if len(s.steps_ix) == 0 {
     return p;
@@ -267,15 +367,9 @@ pub fn of(b: ir::Bundle, code: ir::Node, f: ir::Function) -> Proven {
   for k in 0..len(s.steps_ix) {
     ix = s.steps_ix[k]!;
     vec = s.steps_vec[k]!;
-    if vec < len(s.src) && ix < n {
-      src = s.src[vec];
-      if src != null {
-        pl = opt_vr_disturb::named_place(b, src!);
-        if pl.v >= 0 {
-          p.walked_v[ix] = pl.v;
-          p.walked_depth[ix] = pl.depth;
-        }
-      }
+    if vec < len(s.src_v) && ix < n && s.src_v[vec]! >= 0 {
+      p.walked_v[ix] = s.src_v[vec]!;
+      p.walked_depth[ix] = s.src_depth[vec]!;
     }
   }
   for c in s.cursors {
@@ -398,13 +492,14 @@ fn by_reference(b: ir::Bundle, arg: ir::Node) -> integer {
 // The variables `n` writes (a `Set` target, a variable handed by reference) into `all`, and
 // those it writes other than as `ix - 1` into `other`.
 fn writes(b: ir::Bundle, n: ir::Node, all: vector<integer>, other: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n {
+    NdSpan { inner } => writes(b, inner, all, other),
     NdSet { var: v, inner } => {
       all += [v];
       if !lowers(b, v, inner) {
         other += [v];
       }
+      writes(b, inner, all, other);
     },
     NdCall { args } => for a in args {
       r = by_reference(b, a);
@@ -412,11 +507,21 @@ fn writes(b: ir::Bundle, n: ir::Node, all: vector<integer>, other: vector<intege
         all += [r];
         other += [r];
       }
+      writes(b, a, all, other);
     },
+    NdCallRef { args } => for c in args { writes(b, c, all, other); },
+    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { writes(b, c, all, other); } },
+    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { writes(b, c, all, other); } },
+    NdInsert { items } => for c in items { writes(b, c, all, other); },
+    NdTuple { items } => for c in items { writes(b, c, all, other); },
+    NdParallel { arms } => for c in arms { writes(b, c, all, other); },
+    NdReturn { inner } => writes(b, inner, all, other),
+    NdDrop { inner } => writes(b, inner, all, other),
+    NdYield { inner } => writes(b, inner, all, other),
+    NdTuplePut { inner } => writes(b, inner, all, other),
+    NdIf { cond, t, f } => { writes(b, cond, all, other); writes(b, t, all, other); writes(b, f, all, other); },
+    NdIter { create, next, init } => { writes(b, create, all, other); writes(b, next, all, other); writes(b, init, all, other); },
     _ => {}
-  }
-  for c in scope_fn::children(u) {
-    writes(b, c, all, other);
   }
 }
 
@@ -489,9 +594,15 @@ fn prove(b: ir::Bundle, p: Proven, n: ir::Node, live: vector<integer>) {
       refs = [for a in args if by_reference(b, a) >= 0 { by_reference(b, a) }];
       reset(live, keep_facts(live, refs));
     },
-    _ => for c in scope_fn::children(u) {
-      prove(b, p, c, live);
-    }
+    NdCallRef { args } => for c in args { prove(b, p, c, live); },
+    NdTuple { items } => for c in items { prove(b, p, c, live); },
+    NdParallel { arms } => for c in arms { prove(b, p, c, live); },
+    NdReturn { inner } => prove(b, p, inner, live),
+    NdDrop { inner } => prove(b, p, inner, live),
+    NdYield { inner } => prove(b, p, inner, live),
+    NdTuplePut { inner } => prove(b, p, inner, live),
+    NdIter { create, next, init } => { prove(b, p, create, live); prove(b, p, next, live); prove(b, p, init, live); },
+    _ => {}
   }
 }
 
@@ -501,8 +612,8 @@ fn moves_ix(b: ir::Bundle, p: Proven, n: ir::Node, acc: integer) -> integer {
   if acc == -2 {
     return acc;
   }
-  u = scope_fn::unspan(n);
-  match u {
+  match n {
+    NdSpan { inner } => return moves_ix(b, p, inner, acc),
     NdSet { var: x, inner } => {
       match scope_fn::unspan(inner) {
         NdCall { def_nr, args } => if is_move_name(scope_args::def_name(b, def_nr)) {
@@ -522,17 +633,38 @@ fn moves_ix(b: ir::Bundle, p: Proven, n: ir::Node, acc: integer) -> integer {
         },
         _ => {}
       }
+      return moves_ix(b, p, inner, acc);
     },
-    NdCall { def_nr } => if is_move_name(scope_args::def_name(b, def_nr)) {
-      return -2;
+    NdCall { def_nr, args } => {
+      if is_move_name(scope_args::def_name(b, def_nr)) {
+        return -2;
+      }
+      r = acc;
+      for c in args { r = moves_ix(b, p, c, r); }
+      return r;
     },
-    _ => {}
+    NdCallRef { args } => { r = acc; for c in args { r = moves_ix(b, p, c, r); } return r; },
+    NdBlock { block } => { r = acc; if len(block) > 0 { for c in block[0]!.operators { r = moves_ix(b, p, c, r); } } return r; },
+    NdLoop { block } => { r = acc; if len(block) > 0 { for c in block[0]!.operators { r = moves_ix(b, p, c, r); } } return r; },
+    NdInsert { items } => { r = acc; for c in items { r = moves_ix(b, p, c, r); } return r; },
+    NdTuple { items } => { r = acc; for c in items { r = moves_ix(b, p, c, r); } return r; },
+    NdParallel { arms } => { r = acc; for c in arms { r = moves_ix(b, p, c, r); } return r; },
+    NdReturn { inner } => return moves_ix(b, p, inner, acc),
+    NdDrop { inner } => return moves_ix(b, p, inner, acc),
+    NdYield { inner } => return moves_ix(b, p, inner, acc),
+    NdTuplePut { inner } => return moves_ix(b, p, inner, acc),
+    NdIf { cond, t, f } => {
+      r = moves_ix(b, p, cond, acc);
+      r = moves_ix(b, p, t, r);
+      return moves_ix(b, p, f, r);
+    },
+    NdIter { create, next, init } => {
+      r = moves_ix(b, p, create, acc);
+      r = moves_ix(b, p, next, r);
+      return moves_ix(b, p, init, r);
+    },
+    _ => return acc
   }
-  r = acc;
-  for c in scope_fn::children(u) {
-    r = moves_ix(b, p, c, r);
-  }
-  r
 }
 
 // The loop variables `stmt`'s moves do not move: every move

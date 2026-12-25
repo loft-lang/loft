@@ -129,7 +129,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       if len(args) == 0 && (nm == "OpNullRefSentinel" || (starts_with(nm, "OpConv") && nm.ends_with("FromNull"))) {
         return;
       }
-      if (nm == "OpRefFromChildRec" || nm == "OpCreateStack" || nm == "OpVarRef" || nm == "OpSlotTag") && len(args) >= 1 {
+      if (starts_with(nm, "OpGet") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpRefFromChildRec" || nm == "OpCreateStack" || nm == "OpVarRef" || nm == "OpSlotTag") && len(args) >= 1 {
         place_leaf_roots(e, vars, args[0]!, env, marks, direct: false);
         return;
       }

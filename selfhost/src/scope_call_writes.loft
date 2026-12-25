@@ -230,11 +230,12 @@ pub fn hands_to_a_value_call(b: ir::Bundle, callee: integer, param: integer, vis
   if len(def.code) == 0 || (def.code[0]! is NdNull) || scope_fn::has(visiting, key) {
     return false;
   }
+  code = def.code[0]!;
   // `visiting` keeps every pair this query has walked: one walked to the end without a value
   // call answers no on every other path to it too, and a yes ends the query.
   visiting += [key];
   onward: vector<integer> = [];
-  if value_call_takes(b, def.code[0]!, param, onward) {
+  if value_call_takes(b, code, param, onward) {
     return true;
   }
   k = 0;
