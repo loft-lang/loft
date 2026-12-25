@@ -12,27 +12,39 @@ cycle of `selfhost/src` has since grown to 135 files, so step 1 below measures a
 This plan is @PLN249's open item 4 (an edit inside a `use` cycle), taken out of that plan
 because it changes what a build concludes, not only how it is scheduled.
 
-### The order of the steps
+### What is open
+
+A line goes only when its proof has run, in Rust and in loft in loft; a step found on the way gets
+its line at once; the plan closes when no line is left.  The order may change (owner: the end
+result counts, and that no step is forgotten).
 
 The driver (`src/per_file_build.rs`, `build_level`) already builds one dirty member of a cycle
 alone.  It builds the whole group where a call cycle crosses the member's file
-(`in_call_cycles`), where the lone job fails, and where the member's `@api` moved.  Lifting the
-first of these gives a user the one-file build for an edit of a body; the third needs P1.
+(`in_call_cycles`), where the lone job fails, and where the member's `@api` moved.  Step 6 lifts
+the first of these, step 7 the third.
 
-| step | item | proven by |
-|---|---|---|
-| 1 | recount and census on the present tree, with `lil_middle`, `lil_vm` and `cgen` | a table of every file: its peers placed, its unit compared with its cut byte for byte |
-| 2 | B4, a type's number in a `@type` comment | the six files equal their cuts |
-| 3 | `el_ex_tuple`, then `el_ex_deliver` | both equal their cuts; the census has no row that differs |
-| 4 | both switches on by default, then removed | the speed of the compiled programs before and after; every program's C compared; the suite in both modes |
-| 5 | P4 for a body edit: the call-cycle gate lifted | a wrapper counts one front end for an edit of one body, for a member of a call cycle too; the units equal a fresh whole build's |
-| 6 | P1, and P4 for an edit that moves a header | the matrix below, a fact added and a fact removed, from every member; the front ends counted |
-| 7 | P3b's rest and P3c | a header fact or a comparison for each read of a callee's body; each header entry has a guard that is red without it |
-| 8 | P5 | every member of every cycle, in any order, equals its cut; times against the 2-minute bar |
-| 9 | P6 | loft in loft writes the same units, whole and alone |
-
-Until step 6, an edit that moves a header builds its group whole, as it does today: slower, and
-exact.
+| step | item | proven by | Rust | loft in loft |
+|---|---|---|---|---|
+| 1 | recount and census on the present tree, with `lil_middle`, `lil_vm` and `cgen` | a table of every file: its peers placed, its unit compared with its cut byte for byte | open | step 9 |
+| 2 | B4, a type's number in a `@type` comment | the files of that row equal their cuts | open | open |
+| 3a | `el_ex_tuple` | equals its cut | open | open |
+| 3b | `el_ex_deliver` | equals its cut; the census has no row that differs | open | open |
+| 4a | `LOFT_RENUMBER_VARS` and `LOFT_PIN_RETURN_CLASS` on by default | the speed of the compiled programs before and after (slower anywhere: stop and ask); every program's C compared; the suite in both modes; a guard for each that is red without it | open | 5b |
+| 4b | both switches removed | no site reads them; NATIVE_SWITCHES.md and the like name neither | open | 5b |
+| 5a | the header lines loft in loft lacks (`@value @holders @mentions @returns @declared @params @never_mints @buffer @closure_params @shared @vector @keyed`) and the facts `rebind_safe`, `buffer_complete`, `return_class` | `.hdr.keys` equal to Rust's on the cycle probe | built | open |
+| 5b | the work-buffer pool per call cycle, the numbering and the pinned class | units equal to Rust's on the suite's programs | built, switches off | open |
+| 5c | the lone job's walk order, from `@mentions` | lone units equal to Rust's on the cycle probe | built | open |
+| 6 | P4 for an edit of a body: the call-cycle gate lifted | a wrapper counts one front end, for a member of a call cycle too; the units equal a fresh whole build's | open | open |
+| 7 | P1, and P4 for an edit that moves a header; until then that edit builds its group whole: slower, and exact | the composition matrix, a fact added and a fact removed, from every member; the front ends counted | open | open |
+| 8a | `LOFT_PLACE_OVER_PARSED` on by default and removed | the driver's lone jobs run without it | open | open |
+| 8b | P3b's rest and P3c: every read of a callee's body | a header line, or a comparison that shows the read does not matter, per site | open | open |
+| 8c | each header entry this plan added (`@calls`, `rebind_safe`, `buffer_complete`, `return_class`) is needed | a guard red without it, and its size over `lil_elab`'s headers | open | open |
+| 8d | P5: every member of every cycle in loft's tree, from any start and in shuffled order | units equal their cuts; front end, memory and C compile per file against the 2-minute bar | open | step 9 |
+| 9 | P6: the elaborator in loft in loft, whole and each file alone | its units equal Rust's; its whole build finishes, with its time (it did not in 50 minutes on 2026-12-24) | n/a | open |
+| 10 | the temporary traces `LOFT_TRACE_CLAIMS` and `LOFT_TRACE_WALK_MOVE` removed | no site reads them | open | n/a |
+| 11 | § Documentation, every line | `make docs-lint-gate`; each doc read against the code | open | n/a |
+| 12 | the feature crossing pass (STABILITY_METHOD.md) | its table, each cell run on both backends | open | open |
+| 13 | the plan's close: the issue's label, `plans/README.md`, @PLN249's open item 4 | the issue closed | open | n/a |
 
 ## Goal
 
