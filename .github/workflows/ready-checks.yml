@@ -392,6 +392,8 @@ jobs:
         run: >-
           python3 scripts/emit_compare.py --sample 60 --largest 8
           --shard ${{ matrix.part }}/4 --out emitted-c
+          && python3 scripts/emit_compare.py --form ship --sample 60 --largest 8
+          --shard ${{ matrix.part }}/4 --out emitted-c/ship selfhost/compare/ship/*.loft
           && grep -m1 'model name' /proc/cpuinfo > emitted-c/machine.txt
       - uses: actions/upload-artifact@v4
         if: always()

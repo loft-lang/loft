@@ -809,9 +809,11 @@ refusals say so:
   naming the library and `loft install <library>` — never compiled into a stub that halts at
   the call (`tests/c_emit.rs` `a_rust_crate_native_is_named_as_such_on_the_c`).
 
-The reason read from a release itself: **its native part is Rust only** (a `[native] crate`
-with no `[c]` shim, prebuilt library or component), which loft does not build.  `scripts/registry_deprecate.py <index.json>` lists them from each release's
-`loft.toml`; with `--write` it writes the field and prints the bound signing command
+Two reasons are read from a release itself: **its native part is Rust only** (a `[native] crate`
+with no `[c]` shim, prebuilt library or component), which loft does not build; and **its source
+writes a drop hook as `fn OpDrop`**, which loft refuses, so no program that uses it compiles.
+`scripts/registry_deprecate.py <index.json>` lists them from each release's `loft.toml` and
+`src/`; with `--write` it writes the field and prints the bound signing command
 (`scripts/registry-sign.sh --pr <N> --expect <pkg>@<ver> …`: a changed version matches
 `--expect`, and every other version and package must stay byte-identical).  A DEPENDANT of a
 deprecated release is not inferred deprecated: with nothing left in its range's API line it
