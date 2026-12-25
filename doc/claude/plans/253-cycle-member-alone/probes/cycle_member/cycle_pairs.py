@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Two files that use each other, generated: does each, built alone, equal its cut?
 
-    cycle_pairs.py --loft BIN --dir WORK [--shape records|values] FROM TO
+    cycle_pairs.py --loft BIN --dir WORK [--shape records|values|mixed] FROM TO
 
 Per seed: write `r.loft`, `p.loft`, `q.loft` (a `use` cycle of `p` and `q`) and `whole.loft`;
 build the program whole with its headers; then build `p` and `q` each as a lone job from the
 other's header, and compare its unit with its cut byte for byte.  `records` makes enums, structs
 with vectors and early returns; `values` makes vector builders, `&` parameters, small records,
-texts and closures.  A seed that differs keeps its directory, with the cuts in `u/whole.*.c` and
+texts and closures; `mixed` makes tuples, nullable records and texts,
+keyed collections, generics, drop hooks and functions in fields (a capturing closure in a
+field another file declares is not carried by per-file units yet).  A seed that differs keeps its directory, with the cuts in `u/whole.*.c` and
 the lone units in `k/`; the others are removed.  One line per seed, then the counts; the exit
 code is 1 where a seed differs.  A seed the compiler refuses is counted apart: it checks nothing.
 """
@@ -101,6 +103,98 @@ def values(seed, out):
     open(out+'/whole.loft','w').write(b+'  println("{acc}");\n}\n')
 
 
+def mixed(seed, out):
+    R = random.Random(seed * 104729)
+    os.makedirs(out + '/lib', exist_ok=True)
+    open(out + '/lib/r.loft', 'w').write("""pub struct Row { pub key: text, pub n: integer }
+pub struct Bag { pub rows: hash<Row[key]>, pub log: vector<text> }
+pub struct Act { pub run: fn(integer) -> integer, pub at: integer }
+pub struct Held { pub id: integer }
+pub fn drop(self: Held) { if self.id < 0 { println("never"); } }
+pub const STEP = 3;
+pub fn pick<T>(v: vector<T>, i: integer) -> T { v[i % len(v)]! }
+pub fn bag(n: integer) -> Bag { Bag { rows: [Row { key: "k{n}", n: n }, Row { key: "z", n: 1 }], log: ["b{n}"] } }
+pub fn weigh(b: Bag) -> integer { s = len(b.log); for r in b.rows { s += r.n; } s }
+""")
+    kinds = ['tup', 'opt', 'bag', 'act', 'held', 'gen', 'link', 'otx']
+    fns = [(f'g{i}', R.choice('pq'), R.choice(kinds)) for i in range(R.randint(4, 7))]
+    sig = {'tup': '(a: integer, n: integer) -> (integer, text)',
+           'opt': '(b: r::Row, n: integer) -> r::Row?',
+           'bag': '(b: r::Bag, n: integer) -> r::Bag',
+           'act': '(a: integer, n: integer) -> r::Act',
+           'held': '(a: integer, n: integer) -> r::Held',
+           'gen': '(v: vector<r::Row>, n: integer) -> r::Row',
+           'link': '(b: &r::Bag, n: integer)',
+           'otx': '(s: text, n: integer) -> text?'}
+
+    def named(f, me):
+        return f[0] if f[1] == me else f'{f[1]}::{f[0]}'
+
+    def call(g, me, m, c):
+        f, k, v = named(g, me), g[2], f'w{c}'
+        if k == 'tup':
+            return R.choice([[f'({v}a, {v}b) = {f}({c}, {m});', f'acc += {v}a + len({v}b);'],
+                             [f'{v} = {f}(n, {m});', f'acc += {v}.0;'],
+                             [f'acc += len({f}(n, {m}).1);']])
+        if k == 'opt':
+            row = f'r::Row {{ key: "o{{n}}", n: {c} }}'
+            return R.choice([[f'{v} = {f}({row}, {m});', f'if {v} != null {{ acc += {v}!.n; }}'],
+                             [f'{v} = {f}({row}, {m}) ?? r::Row {{ key: "d", n: 7 }};', f'acc += {v}.n;']])
+        if k == 'bag':
+            return R.choice([[f'{v} = {f}(r::bag({c}), {m});', f'acc += r::weigh({v});'],
+                             [f'{v} = {f}(r::bag(n), {m});', f'{v}.rows += [r::Row {{ key: "a{{n}}", n: n }}];',
+                              f'acc += r::weigh({v});'],
+                             [f'acc += r::weigh({f}(r::bag({c}), {m}));']])
+        if k == 'act':
+            return R.choice([[f'{v} = {f}(n, {m});', f'acc += {v}.run({v}.at);'],
+                             [f'acc += {f}({c}, {m}).at;']])
+        if k == 'held':
+            return R.choice([[f'{v} = {f}(n, {m});', f'acc += {v}.id;'], [f'acc += {f}({c}, {m}).id;']])
+        if k == 'gen':
+            rows = f'[r::Row {{ key: "g", n: {c} }}, r::Row {{ key: "h{{n}}", n: n }}]'
+            return [f'{v} = {f}({rows}, {m});', f'acc += {v}.n + len({v}.key);']
+        if k == 'link':
+            return [f'{v} = r::bag({c});', f'{f}({v}, {m});', f'acc += r::weigh({v});']
+        return R.choice([[f'{v} = {f}("t{{n}}", {m});', f'acc += len({v} ?? "none");'],
+                         [f'if {f}("u", {m}) == null {{ acc += 1; }}']])
+
+    files = {'p': 'use r;\nuse q;\n', 'q': 'use r;\nuse p;\n'}
+    for name, me, k in fns:
+        early = {'tup': ['(a, "e")', '(n, "x{a}")'], 'opt': ['null', 'b'], 'bag': ['b', 'r::bag(n)'],
+                 'act': ['r::Act { run: fn(z: integer) -> integer { z + 2 }, at: n + a }'],
+                 'held': ['r::Held { id: 1 }'], 'gen': ['r::pick(v, 0)', 'v[0]!', 'r::Row { key: "e", n: n }'],
+                 'link': [''], 'otx': ['null', 's', '"e{n}"']}[k]
+        b = [f'if n <= 0 {{ return {R.choice(early)}; }}'.replace(' ;', ';'), 'acc = r::STEP;']
+        for c in range(R.randint(1, 4)):
+            st = call(R.choice(fns), me, f'n - {R.randint(1, 3)}', c)
+            b += [f'if n > {R.randint(1, 2)} {{'] + ['  ' + x for x in st] + ['}'] if R.random() < .3 else st
+        s = named(R.choice([g for g in fns if g[2] == k]), me)
+        b += R.choice({
+            'tup': [['(acc, "t{acc}")'], [f'{s}(acc, n - 1)'], [f'res = {s}(a, n - 1);', '(res.0 + acc, res.1)']],
+            'opt': [['if acc > 40 { null } else { b }'], [f'{s}(b, n - 1)'],
+                    [f'res = {s}(b, n - 1);', 'if res == null { return b; }', 'res'],
+                    ['r::Row { key: "r", n: acc }']],
+            'bag': [['b.log += ["l{acc}"];', 'b'], [f'res = {s}(b, n - 1);', 'res.log += ["m"];', 'res'],
+                    [f'{s}(r::bag(acc), n - 2)']],
+            'act': [['r::Act { run: fn(z: integer) -> integer { z * 2 }, at: a + acc }'], [f'{s}(acc, n - 1)'],
+                    [f'res = {s}(a, n - 1);', 'acc += res.run(1);', 'if acc < 0 { return '
+                     'r::Act { run: fn(z: integer) -> integer { z }, at: 0 }; }', 'res']],
+            'held': [['r::Held { id: acc + a }'], [f'res = {s}(a, n - 1);', 'acc += res.id;', 'res'],
+                     [f'{s}(acc, n - 2)']],
+            'gen': [['r::pick(v, acc)'], [f'res = {s}(v, n - 1);', 'acc += res.n;', 'res'],
+                    [f'{s}([r::Row {{ key: "n", n: acc }}], n - 1)']],
+            'link': [['b.log += ["{acc}"];'], [f'{s}(b, n - 1);', 'b.rows += [r::Row { key: "y{n}", n: acc }];']],
+            'otx': [['if acc > 30 { null } else { s }'], [f'{s}("{{s}}{{acc}}", n - 1)'],
+                    [f'res = {s}(s, n - 1);', 'res ?? "z{acc}"']]}[k])
+        files[me] += f'pub fn {name}{sig[k]} {{\n' + '\n'.join('  ' + x for x in b) + '\n}\n'
+    for x in 'pq':
+        open(f'{out}/lib/{x}.loft', 'w').write(files[x])
+    b = 'use r;\nuse p;\nuse q;\nfn main() {\n  acc = 0;\n  n = 3;\n'
+    for c, f in enumerate(fns):
+        b += ''.join(f'  {x}\n' for x in call(f, 'w', '3', c))
+    open(out + '/whole.loft', 'w').write(b + '  println("{acc}");\n}\n')
+
+
 def loft(binary, work, args, **env):
     e = {**os.environ, "LOFT_RENUMBER_VARS": "1", "LOFT_PIN_RETURN_CLASS": "1",
          "LOFT_NO_CACHE": "1", "LOFT_C_UNITS": "1", "LOFT_TIMEOUT": "60", **env}
@@ -122,8 +216,11 @@ def check(binary, work):
     for d in ("hdr", "u", "k"):
         os.makedirs(f"{work}/{d}")
     r = loft(binary, work, ["whole.c", "whole.loft"], LOFT_WRITE_HEADERS="hdr")
-    if r.returncode:
-        return "refused: " + next((l for l in r.stderr.split("\n") if l.startswith("error")), "?")
+    if r.returncode or not os.path.exists(f"{work}/whole.c"):
+        # A program the C backend does not carry runs interpreted, and leaves no C.
+        said = r.stderr.split("\n")
+        why = [l for l in said if l.startswith(("error", "internal", "loft: "))]
+        return "refused: " + (why[0] if why else "no C, and no reason given")
     cut(work, "whole", "whole.c")
     with open(f"{work}/root.loft", "w") as f:
         f.write("use per_file_unit_0;\n\nfn main() {\n}\n")
@@ -154,7 +251,7 @@ def main():
     a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     a.add_argument("--loft", required=True)
     a.add_argument("--dir", required=True)
-    a.add_argument("--shape", choices=("records", "values"), default="records")
+    a.add_argument("--shape", choices=("records", "values", "mixed"), default="records")
     a.add_argument("first", type=int)
     a.add_argument("last", type=int)
     o = a.parse_args()
@@ -163,7 +260,7 @@ def main():
         work = os.path.join(os.path.abspath(o.dir), f"{o.shape}-{seed}")
         shutil.rmtree(work, ignore_errors=True)
         os.makedirs(work)
-        (records if o.shape == "records" else values)(seed, work)
+        {"records": records, "values": values, "mixed": mixed}[o.shape](seed, work)
         got = check(os.path.abspath(o.loft), work)
         kind = got if got == "ok" else "refused" if got.startswith("refused") else "differs"
         count[kind] = count.get(kind, 0) + 1
