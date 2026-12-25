@@ -1857,6 +1857,9 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         x = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_operand != null { amp_operand! } else { fe! });
         vars.expect_node = outer_en_f;
         vars.expect = outer_ex_f.tp;
+        if cursor_vector_mismatch(e, x, at) {
+          x = ex(ir::NdNull, at);
+        }
         amp_addr_ok = true;
         if el_types::is_pointer(at) && amp_operand != null {
           amp_addr_ok = match e.p.nodes[amp_operand!] {

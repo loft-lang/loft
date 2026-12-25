@@ -7,7 +7,6 @@ port	selfhost/src/el_materialize.loft
 port	selfhost/src/el_head_cells.loft
 port	selfhost/src/el_ex_member.loft
 port	selfhost/src/el_ex_generic.loft
-registered	@FR-I-Cursor	the refusal of next(c) is ported in el_ex_null.loft (refuse_step_by_name, cursor_step)	selfhost/src/el_ex_null.loft
 registered	@PLN86	the #default parameter locks are ported in sandbox.loft	selfhost/src/sandbox.loft
 registered	loft#1538	the port refuses a template at its declaration (el_dispatch.loft template_ranks: a refused header refuses the program), so no call of one is answered	selfhost/src/el_dispatch.loft
 registered	loft#826	the port refuses this shape: el_diag.loft unknown_function raises "a call of an unknown function" where another library holds the name	selfhost/src/el_diag.loft

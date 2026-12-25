@@ -691,6 +691,27 @@ fn reads_var_unless_exiting(value: &Value, v: u16) -> bool {
     }
 }
 
+/// The locals a JOIN answers: each arm's tail variable of `w = if c { …; t } else { u }`, through
+/// the blocks the arms are.  The bind takes that arm's store by pointer and the join's type
+/// names none of an owning temporary, so `w` holds the store `t` owns with no dep to say it:
+/// `v = if c { __lift_1 = f(v); __lift_1 } else { v }` in a loop hands the next pass's call the
+/// store the lift is about to displace (loft#2989).  A bare `w = t` is a copy and names nothing.
+fn join_tail_locals(val: &Value, in_join: bool, found: &mut impl FnMut(u16)) {
+    match val.unspan() {
+        Value::If(_, t, e) => {
+            join_tail_locals(t, true, found);
+            join_tail_locals(e, true, found);
+        }
+        Value::Block(bl) => {
+            if let Some(last) = bl.operators.last() {
+                join_tail_locals(last, in_join, found);
+            }
+        }
+        Value::Var(t) if in_join => found(*t),
+        _ => {}
+    }
+}
+
 /// `@FR-H-FreeTwice` — does `value` read a local that VIEWS `v`'s store (one whose deps name
 /// `v`)?  Then the call may be handed the very store `v` displaces, so the displaced free waits
 /// until after it, and runs only when the stores differ (`DisplacedFree::Stash`): `x = m(x)`
@@ -708,7 +729,8 @@ fn reads_var_unless_exiting(value: &Value, v: u16) -> bool {
 /// only the later capture's base: the earlier `bl`, a view of `b`, read as a view of the other
 /// subject, and `b = ex(… [bl] …)` released `b` before copying out of it (loft#2627).  So a local
 /// is also a view of `v` where ANY bind of it sets it to a projection rooted in a view of `v`
-/// (`use_analysis::projection_container_var`, the one root derivation).
+/// (`use_analysis::projection_container_var`, the one root derivation), or to a join one of
+/// whose arms answers a view of `v` (`join_tail_locals`).
 pub(crate) fn rhs_reads_a_view_of(
     data: &Data,
     d_nr: u32,
@@ -735,6 +757,13 @@ pub(crate) fn rhs_reads_a_view_of(
                     && root != *w
                 {
                     binds.push((*w, root));
+                }
+                if let Value::Set(w, val) = nd {
+                    join_tail_locals(val, false, &mut |root| {
+                        if root != *w {
+                            binds.push((*w, root));
+                        }
+                    });
                 }
             });
         }

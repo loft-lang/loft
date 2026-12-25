@@ -65,6 +65,25 @@ impl Parser {
         )
     }
 
+    /// `@FR-L-Apply` — convert argument `nr` of a call to the function value `callee`, and
+    /// refuse it as a named function's is where it cannot be: the callee reads the argument by
+    /// its declared type, so a value of another type is other bytes to it.
+    pub(crate) fn convert_fn_value_arg(
+        &mut self,
+        arg: &mut Value,
+        is_type: &Type,
+        expected: &Type,
+        (nr, callee): (usize, &str),
+        at: Option<&Position>,
+    ) {
+        if self.convert(arg, is_type, expected) {
+            return;
+        }
+        let context = format!("argument {} of call to {callee}", nr + 1);
+        let at = at.copied().unwrap_or(*self.lexer.pos());
+        self.validate_convert(&context, is_type, expected, &at);
+    }
+
     /// The fn-ref slot a variable names, looking THROUGH a `&` link.
     ///
     /// `@FR-B-Ref-Uniform` — a `&τ` variable is used exactly like a τ variable, so a
@@ -353,7 +372,7 @@ impl Parser {
                 .capture_context
                 .iter()
                 .any(|(n, t)| n == name && matches!(t.base(), Type::Function(..)))
-                && let Some(tp) = self.try_fn_ref_call(val, name, &[], &[], name_pos)
+                && let Some(tp) = self.try_fn_ref_call(val, name, &[], &[], &[], name_pos)
             {
                 return tp;
             }
@@ -1272,7 +1291,7 @@ impl Parser {
                 val, source, name, &args, &tps, named_args, arg_pos, name_pos,
             );
         }
-        if let Some(tp) = self.try_fn_ref_call(val, name, list, types, name_pos) {
+        if let Some(tp) = self.try_fn_ref_call(val, name, list, types, arg_pos, name_pos) {
             return tp;
         }
         self.written_call = true;
@@ -1318,6 +1337,7 @@ impl Parser {
         name: &str,
         list: &[Value],
         types: &[Type],
+        arg_pos: &[Position],
         name_pos: &Position,
     ) -> Option<Type> {
         // P215: name lookup for outer-scope fn-ref captures.
@@ -1561,7 +1581,13 @@ impl Parser {
                     };
                     self.refuse_binder_link(*v, &how, &here);
                 }
-                self.convert(&mut converted[i], &types[i], expected);
+                self.convert_fn_value_arg(
+                    &mut converted[i],
+                    &types[i],
+                    expected,
+                    (i, name),
+                    arg_pos.get(i),
+                );
             }
             // loft#2146 — the temps `convert` linked an argument through, set up and stored back.
             let arg_pres = std::mem::take(&mut self.pending_arg_pres);

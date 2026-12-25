@@ -950,6 +950,28 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
   ex(el_ir::v_block([el_ir::v_set(v, load), r.code], r.tp, "captured_fn_ref_call"), r.tp)
 }
 
+// (`Parser::convert_fn_value_arg`.)
+// `@FR-L-Apply` — argument `nr` of a call of the function value `v`, whose type its parameter
+// does not take, is the program's error, as a named function's is.  A value called where it was
+// made (`s.f(5)`) has no name of the program's.  Answers whether it reported.
+fn fn_value_arg_refused(e: el::El, vars: el_vars::Vars, x: Ex, pt: ir::TypeT, nr: integer, v: integer) -> boolean {
+  if e.first_pass || el_types::is_unknown(el_types::base(x.tp)) || el_types::is_unknown(el_types::base(pt)) {
+    return false;
+  }
+  if cursor_vector_mismatch(e, x, pt) {
+    return true;
+  }
+  callee = fn_value_name(vars, v);
+  shown = if callee == "" { "a function value" } else { callee };
+  el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, x.tp)} on argument {nr + 1} of call to {shown}{el_convert::enum_number_cure(e, x.tp, pt)}");
+  true
+}
+
+// The name the program gave the function value in slot `v`; "" for one the compiler holds.
+fn fn_value_name(vars: el_vars::Vars, v: integer) -> text {
+  if starts_with(el_vars::name_of(vars, v), "___fn_ref_tmp") { "" } else { el_vp_census::author_spelling(el_vars::written_name_of(vars, v)) }
+}
+
 #long "inherited"
 fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>) -> Ex {
   ft = el_types::base(el_vars::tp(vars, v));
@@ -1032,8 +1054,9 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     }
     pt = pts[len(list)] ?? ir::TyVoid;
     if len(list) >= len(pts) {
-      el::refuse(e, "a call through a function value with too many arguments");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      // (One too many: the count is reported below, once every argument is read.)
+      list += [x.code];
+      continue;
     }
     // A `&T` argument of the function type takes `convert`'s `RefVar` arm, as a direct call's
     // `&` parameter does: a local is linked, a link is forwarded as it is.  (A place's work ref
@@ -1048,6 +1071,10 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     }
     x = el_ex_into::dense_read(e, vars, x, pt);
     c = stored(e, vars, x, pt);
+    if c == null && fn_value_arg_refused(e, vars, x, pt, len(list), v) {
+      list += [x.code];
+      continue;
+    }
     if c == null {
       refuse_known(e, x.tp, "an argument to a function value of another type: {type_kind(x.tp)} for {type_kind(pt)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1097,12 +1124,18 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
   // hands in (`fnref_text_buffer_vars`), minted on both passes so the numbering holds.
   work_vars = fnref_text_buffer_vars(e, vars, len(pts), rt);
   if !e.first_pass && len(list) != len(pts) {
-    el::refuse(e, "a call through a function value with too few arguments");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    counted = fn_value_name(vars, v);
+    if counted == "" {
+      el::diag_error(e, -1, "a function value of type {el_convert::source_type_name(e, ft)} expects {len(pts)} argument(s), got {len(list)}");
+    } else {
+      el::diag_error(e, -1, "Function reference '{counted}' expects {len(pts)} argument(s), got {len(list)}");
+    }
+    vars.arg_pres = saved_pres;
+    vars.arg_posts = saved_posts;
+    return ex(ir::NdNull, rt);
   }
   // `@FR-B-Ref-Source` & `@C124` — a binder or `const` value handed to a function value's parameter.
-  raw_callee = el_vars::written_name_of(vars, v);
-  fnref_callee = if starts_with(el_vars::name_of(vars, v), "__fn_ref_tmp") { "" } else { el_vp_census::author_spelling(raw_callee) };
+  fnref_callee = fn_value_name(vars, v);
   for g in given {
     gpt = pts[g#index] ?? ir::TyVoid;
     gconst = ((fconsts >> g#index) & 1) != 0;
@@ -2296,6 +2329,14 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // standard library only).
   if d < 0 && mset < 0 {
     d = slot_routine(e, routed_receiver(x.tp, types), name);
+  }
+  // `@FR-I-Cursor` — a slice is no cursor, so a cursor's method does not take one.
+  if d < 0 && el_types::base(x.tp) is TyVector && (e.first_pass || slice_value(x.code)) {
+    cur_tp = ir::TyIterator { step: match el_types::base(x.tp) { TyVector { inner: cin } => cin, _ => ir::TyVoid }, inner: ir::TyNull };
+    cur_m = look(e, -1, "t_8iterator_{name}");
+    if cur_m >= 0 && (e.first_pass || cursor_vector_mismatch(e, x, cur_tp)) {
+      return ex(ir::NdNull, el::def(e, cur_m).returned[0] ?? ir::TyVoid);
+    }
   }
   if d < 0 && (mset >= 0 || len(e.diags.entries) > diag_before) {
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });

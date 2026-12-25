@@ -1640,7 +1640,7 @@ pub fn sr_re_bind(r: Run, v: integer, value: ir::Node) -> SrReBind {
   f = r.b.data.definitions[r.d_nr]!.variables;
   vr = f.variables[v]!;
   nullable_local = binds::nullable_local(f, v);
-  reads_view = binds::rhs_reads_a_view_of(f, value, v);
+  reads_view = binds::rhs_reads_a_view_of(r.b, r.d_nr, f, value, v);
   stash_for_null_only = rb0.owned_ref && nullable_local && !rb0.reads_v && !rb0.new_record && !reads_view;
   frees_displaced = rb0.owned_ref && (!vr.argument || rb0.entry_w != null);
   pre_cand = binds::projection_container_var(r.b, value) ?? (rb0.buffer_w ?? -1);

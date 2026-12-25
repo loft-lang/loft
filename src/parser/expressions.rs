@@ -1683,6 +1683,7 @@ impl Parser {
                 // consumers of a generator cannot disagree about when one has ended.
                 let mut sub = Value::Null;
                 let sub_type = self.expression(&mut sub);
+                self.slice_as_cursor(&mut sub, &sub_type, &sub_type);
                 if let Type::Iterator(inner, ..) = &sub_type {
                     let elem_tp = (**inner).clone();
                     let sub_var = self.create_unique("__yf_sub", &sub_type);
@@ -7758,6 +7759,10 @@ use a separate collection or add after the loop"
         // The bare-slice routes below admit only a vector-typed destination, and `v = v[1..3]`
         // through a `&vector<T>` parameter, the cure a parameter's refusal prints, was refused
         // as a type change to `iterator<T>`.
+        // A destination that holds a CURSOR takes none of these: the slice is refused there.
+        if op == "=" && self.slice_as_cursor(code, &s_type, f_type) {
+            return Type::Void;
+        }
         let link_dest = matches!(f_type.base(), Type::RefVar(_))
             && matches!(f_type.peel_link(), Type::Vector(..));
         if op == "="

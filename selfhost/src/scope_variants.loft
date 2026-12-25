@@ -1039,7 +1039,7 @@ fn handed_at(b: ir::Bundle, caller: integer, f: ir::Function, g: integer, v: int
     return At { why: "the call is not handed the local", i: -1 };
   }
   others = ir::NdInsert { items: [for a in args if a#index != at { a }] };
-  if scope_fn::reads_var(others, v) || binds::rhs_reads_a_view_of(f, others, v) {
+  if scope_fn::reads_var(others, v) || binds::rhs_reads_a_view_of(b, caller, f, others, v) {
     return At { why: "another argument reaches the store", i: -1 };
   }
   // The moved answer is the parameter or a store minted into the buffer, which the caller

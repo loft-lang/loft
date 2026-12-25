@@ -1115,6 +1115,38 @@ pub fn refuse_known(e: el::El, t: ir::TypeT, what: text) {
   }
 }
 
+// A vector slice as a value: its range, or the copy `___iter_vec_N` that is materialised into.
+pub fn slice_value(code: ir::Node) -> boolean {
+  match el_ir::unspan(code) { NdIter => true, NdBlock { block } => block[0].name == "iter_vec", _ => false }
+}
+
+// (`Parser::slice_as_cursor`, `Parser::cursor_as_vector`.)
+// `@FR-Slice-Value`, `@FR-I-Cursor` — a vector slice where a cursor is wanted, and a cursor where
+// a vector is: neither is the other, and the program's error names the cure.  Answers whether it
+// reported.
+pub fn cursor_vector_mismatch(e: el::El, x: Ex, to: ir::TypeT) -> boolean {
+  if e.first_pass {
+    return false;
+  }
+  have = el_types::base(x.tp);
+  want = el_types::base(to);
+  if (want is TyIterator) && slice_value(x.code) {
+    elem = match have { TyVector { inner } => inner, TyIterator { step } => step, _ => return false };
+    want_s = display_type_name(e, want);
+    el::diag_error(e, -1, "expected {want_s}, got vector<{display_type_name(e, elem)}>: a slice is a vector, and `v[a..b] as {want_s}` makes a cursor over it");
+    return true;
+  }
+  if (have is TyIterator) && (want is TyVector) && !el_ir::is_null(x.code) && !(el_ir::unspan(x.code) is NdIter) {
+    he = match have { TyIterator { step } => step, _ => ir::TyVoid };
+    we = match want { TyVector { inner } => inner, _ => ir::TyVoid };
+    if el_types::is_equal(e, he, we) || el_convert::converts(e, he, we) {
+      el::diag_error(e, -1, "expected {display_type_name(e, want)}, got {display_type_name(e, have)}: a cursor is no vector, and `[for x in it {{ x }}]` collects what it gives");
+      return true;
+    }
+  }
+  false
+}
+
 pub fn stored(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> ir::Node? {
   if el_types::is_unknown(el_types::base(x.tp)) || el_types::is_unknown(el_types::base(to)) {
     return if e.first_pass { x.code } else { null };

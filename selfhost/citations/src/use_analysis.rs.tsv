@@ -44,3 +44,4 @@ registered	loft#1227	the port owes it: a missing warning (`linked-group-double-f
 registered	loft#1397	the port owes it: a missing warning (`variant-overwritten-binding`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	tests/frontend_counts.rs	the port owes it: a missing warning (`lost-write`, the dead-after-write half this test counts); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
+registered	@PLN253	stands under a switch that is off by default (`LOFT_PIN_RETURN_CLASS`); the port has no such switch.

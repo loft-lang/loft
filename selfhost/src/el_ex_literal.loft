@@ -1401,6 +1401,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
       cx = x.code;
     }
+    if !e.first_pass && el_ir::is_null(cx) && cursor_vector_mismatch(e, x, in_t) {
+      cx = x.code;
+    }
     if !e.first_pass && el_ir::is_null(cx) {
       el::refuse(e, "a vector item of another type than the first: {display_type_name(e, in_t)} then {display_type_name(e, x.tp)}");
       return refused_build();

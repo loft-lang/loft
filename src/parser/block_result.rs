@@ -523,7 +523,10 @@ impl Parser {
             let stmt_arm = arm_of_sibling
                 && self.arms_of_statement_construct
                 && (matches!(t, Type::Void) || matches!(result, Type::Void));
+            // A generator's tail delivers nothing, and one that is a slice was reported above.
+            let discarded_slice = is_generator && Self::slice_shaped(&l[last]);
             let needs_convert = !tuple_rewritten
+                && !discarded_slice
                 && !if_unified
                 && !vec_match_candidate
                 && !vec_arm_handled
@@ -772,7 +775,18 @@ impl Parser {
                 // test reads as a borrow of `e` to record — but it views the lifted copy the
                 // frame frees, so it is copied (loft#2443).  A view of an argument itself
                 // (`e = v[i]; return e`) is no such local and keeps its borrow (O-Move).
+                //
+                // `@FR-F-Ret` — a local rebound inside a loop or a branch from a call handed a
+                // buffer of its own (`var_call_rebound_nested`) answers ITSELF, as its bare tail
+                // does, so it is copied in: its deps name that call's buffer, which the scope
+                // pass rotates with a partner where the bind reads the local, and a rotated
+                // buffer renamed onto the result is the caller's store rotated away (loft#2990).
+                let nested = match inner.unspan() {
+                    Value::Var(o) if self.var_call_rebound_nested(l, *o) => Some(vec![*o]),
+                    _ => None,
+                };
                 self.tail_ret_view_local(l, inner)
+                    .or(nested)
                     .or_else(|| self.fresh_owned_vector_deps(inner))
             } else {
                 None
