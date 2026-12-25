@@ -137,6 +137,17 @@ impl Parser {
         out
     }
 
+    /// The variable of the body being parsed that `lambda` captures as `name`.  An instance's
+    /// table is its template's, number for number, and the capture is recorded for the
+    /// template; without a record the spelling has one variable.
+    pub(crate) fn captured_in_instance(&self, lambda: u32, name: &str) -> u16 {
+        let template = self.data.def(self.context).instance_of;
+        [self.context, template]
+            .into_iter()
+            .find_map(|owner| self.capture_bindings.captured(owner, lambda, name))
+            .unwrap_or_else(|| self.vars.var(VarName::written(name)))
+    }
+
     /// Pass 1: the bind of the name at `at` was split off to the variable `v`.
     pub(crate) fn note_split_bind(&mut self, at: Option<(u32, u32)>, v: u16) {
         if self.first_pass

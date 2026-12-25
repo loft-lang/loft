@@ -1603,7 +1603,14 @@ impl Parser {
         names.sort();
         names.dedup();
         for name in names {
-            let v = self.vars.var(crate::variables::VarName::written(&name));
+            // Two closures that capture different bindings of the name keep their copies.
+            let mut held: Vec<u16> = inline
+                .iter()
+                .filter(|(_, n)| *n == name)
+                .map(|(lam, _)| self.captured_in_instance(*lam, &name))
+                .collect();
+            held.dedup();
+            let [v] = held[..] else { continue };
             // @FR-O-Proxy asks copy — a view of another place may change with it: keep the copy.
             if v == u16::MAX
                 || self.vars.is_argument(v)

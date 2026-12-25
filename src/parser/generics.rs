@@ -1486,7 +1486,7 @@ impl Parser {
             let rec_inst = if rec == u32::MAX {
                 u32::MAX
             } else {
-                self.instantiate_closure_record(rec, &owner, &bindings)
+                self.instantiate_closure_record(d, rec, &owner, &bindings)
             };
             self.data.definitions[inst as usize].closure_record = rec_inst;
             for (a_name, a_tp, a_value, a_const, a_hidden, a_made) in attrs {
@@ -1805,6 +1805,7 @@ impl Parser {
     /// before the pass ends.
     pub(super) fn instantiate_closure_record(
         &mut self,
+        lambda: u32,
         rec: u32,
         owner: &str,
         bindings: &[(u32, Type)],
@@ -1827,7 +1828,7 @@ impl Parser {
             .attributes
             .iter()
             .map(|a| {
-                let v = self.vars.var(crate::variables::VarName::written(&a.name));
+                let v = self.captured_in_instance(lambda, &a.name);
                 // A shared vector's attribute names its ELEMENT, which for a `vector<T>` would
                 // bind to the bare `T`: the vector itself is what the instance captures.
                 let written = self
