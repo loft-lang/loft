@@ -331,12 +331,22 @@ say that the caller's unit must.
 2886 and 2889 cells.  One cause is known: the port
 does not follow a factory's captures (`factory_shared`) at all.  Open: port parity with a cure off.
 
-*The copy at the escape has no step yet (loft#3002).*  Two closures of a loop pass capture one value
-and both may outlive the pass: one takes the store, the other needs a copy.  Where the copy is taken is
-the design question: at the build it is wrong while the pass can still write the value (`copy-t1`,
-`copy-t3`), so it belongs at the end of the pass or at the move to the outer name.  Settle it on
-`probes/p5/3002-*.loft`, two of which write the value after the build.  Where both closures go to one
-struct name that never moves, no copy is needed: the frame keeps the store (`L-CapOwn/2961m`).
+*The copy at the end of a pass (loft#3002).*  Two closures of a loop pass capture one value and both
+may outlive the pass, in two structs or in one that moves on.  During the pass both borrow, so a
+write after the build is seen; when the pass ends each struct whose closure owns nothing gets a
+copy, and the pass's own store stays the frame's to release (`src/scopes/pass_handover.rs`,
+`LOFT_NO_PASS_SETTLE`; `L-CapOwn/3002-*`, `L-CapOwn/3002b-*`).  Where both closures go to one struct
+name that never moves, no copy is needed: the frame keeps the store (`L-CapOwn/2961m`).
+**Left for S9 (owner):** the same shape where a closure writes the value.  A copy is seen there
+(`probes/p5/3002-two-struct-names-and-one-closure-writes.loft`, and `h.f(90)` then
+`j.f(0)`: 90 shared, 2 with copies), so the structs keep sharing and the leak stays reported until S9
+changes all such programs together (`L-CapHeap/3002c-*` holds the shared answers).  A captured struct
+is taken from the pass there: released with the pass, it was read after its end (5175 for 32090).
+A closure that answers the value whole (`fn() -> P { x }`) leaks in the same way; its answer is a copy
+already, so nothing but the gate (`only_reads_captures`) keeps it from the copy at the pass's end.
+The checker reports the leaks and the released store with the cure off.  It says nothing where the
+pass refills its store in place under an older closure (303 for 103): no store ends wrongly there, a
+value is overwritten.
 
 *A write through a link waits for the third placement.*  The callee can release what `f = v`
 displaces only if every caller's local is that closure's one owner; after `h = f` it is not.
