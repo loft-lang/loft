@@ -5266,10 +5266,13 @@ impl Definition {
     /// loft#703 for a field).  Never an entry point or a test, whatever its signature: a
     /// default's function has no parameter when its value reads none, and every runner that
     /// counted zero-parameter functions ran it as a test — the C test harness then kept the
-    /// collection it built.  Every runner's selection asks this one question.
+    /// collection it built.  The marker of a `par` body (`__par_template`) is one too: it has no
+    /// body to run.  Every runner's selection asks this one question.
     #[must_use]
     pub fn is_compiler_written_fn(&self) -> bool {
-        self.label().starts_with("n___lambda_") || self.label().starts_with("n___dflt_")
+        self.label().starts_with("n___lambda_")
+            || self.label().starts_with("n___dflt_")
+            || self.label() == "n___par_template"
     }
 
     /// Is `def` a CORPUS ENTRY POINT — a function a `tests/scripts/` harness may call on its own

@@ -887,10 +887,11 @@ pub(crate) fn run_tests(
     /// What a test reads when the C backend refuses its file, before the reason.
     const C_REFUSED: &str = "the C backend does not carry this test yet";
 
-    /// @PLN203 C5 — a file's tests on the C backend: the file written as ONE unit
-    /// (`c::emit_tests_of`, or the program when the run calls the file's `main`), built once,
-    /// and run once per test with that test's name, so each starts from fresh stores as on
-    /// the interpreter.  Each test's verdict, in `fns` order.
+    /// @PLN203 C5 — a file's tests on the C backend: the functions written as ONE unit
+    /// (`c::emit_tests_of`), built once, and run once per test with that test's name, so each
+    /// starts from fresh stores as on the interpreter.  A `main` among them runs as the program
+    /// it is, in a unit of its own: it may take the file's `@ARGS` and has an exit status.  No
+    /// function takes another's verdict (`@FR-F-Test`).  The verdicts, in `fns` order.
     fn c_file_tests(
         data: &Data,
         db: &loft::database::Stores,
@@ -899,6 +900,35 @@ pub(crate) fn run_tests(
         leak_check: bool,
         expected: &dyn Fn(&str) -> Vec<String>,
         per_file: Option<&crate::per_file_build::Prepared>,
+        user_args: &[String],
+    ) -> Vec<(String, Result<(), String>)> {
+        let (mains, others): (Vec<_>, Vec<_>) = fns.iter().cloned().partition(|(_, n)| n == "main");
+        let mut verdicts = std::collections::HashMap::new();
+        for group in [mains, others] {
+            if !group.is_empty() {
+                verdicts.extend(c_unit_tests(
+                    data, db, &group, abs_file, leak_check, expected, per_file, user_args,
+                ));
+            }
+        }
+        fns.iter()
+            .map(|(_, n)| {
+                let missing = || Err("the native run gave no verdict".to_string());
+                (n.clone(), verdicts.get(n).cloned().unwrap_or_else(missing))
+            })
+            .collect()
+    }
+
+    /// One unit of [`c_file_tests`]: the file's `main` as its program, or functions as tests.
+    fn c_unit_tests(
+        data: &Data,
+        db: &loft::database::Stores,
+        fns: &[(u32, String)],
+        abs_file: &str,
+        leak_check: bool,
+        expected: &dyn Fn(&str) -> Vec<String>,
+        per_file: Option<&crate::per_file_build::Prepared>,
+        user_args: &[String],
     ) -> Vec<(String, Result<(), String>)> {
         let all = |msg: String| -> Vec<(String, Result<(), String>)> {
             fns.iter()
@@ -943,10 +973,16 @@ pub(crate) fn run_tests(
         if let Some(exe_dir) = built.binary.parent() {
             crate::native_utils::stage_native_dlls(exe_dir, data);
         }
-        let run_one = |only: Option<&str>| -> Result<(), String> {
+        let run_one = |d: u32, only: Option<&str>| -> Result<(), String> {
             let mut cmd = Spawn::new(Program::os(&built.binary));
             if let Some(name) = only {
                 cmd.push_arg(name);
+            }
+            // The file's `@ARGS` go to a function that takes them, as on the interpreter.
+            if !data.def(d).attributes().is_empty() {
+                for a in user_args {
+                    cmd.push_arg(a);
+                }
             }
             if std::env::var("LOFT_SOURCE_DIR").is_err() {
                 cmd.push_env("LOFT_SOURCE_DIR", dir);
@@ -980,13 +1016,12 @@ pub(crate) fn run_tests(
             }
         };
         if has_main {
-            let outcome = run_one(None);
             fns.iter()
-                .map(|(_, n)| (n.clone(), outcome.clone()))
+                .map(|(d, n)| (n.clone(), run_one(*d, None)))
                 .collect()
         } else {
             fns.iter()
-                .map(|(_, n)| (n.clone(), run_one(Some(n))))
+                .map(|(d, n)| (n.clone(), run_one(*d, Some(n))))
                 .collect()
         }
     }
@@ -2033,6 +2068,7 @@ pub(crate) fn run_tests(
                         leak_check,
                         &expected,
                         per_file.as_ref(),
+                        &ann.user_args,
                     );
                     if per_file.is_some()
                         && !outcomes.is_empty()

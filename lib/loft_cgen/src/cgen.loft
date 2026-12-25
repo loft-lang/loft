@@ -494,7 +494,7 @@ pub fn source_name(x: Cx, file: text) -> text {
 pub fn test_functions(b: ir::Bundle) -> vector<integer> {
   fns: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type != 1 || d.source != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || ir::def_label(d).starts_with("n___dflt_") || len(d.attributes) != 0 || d.native != "" {
+    if d.def_type != 1 || d.source != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || ir::def_label(d) == "n___par_template" || ir::def_label(d).starts_with("n___dflt_") || len(d.attributes) != 0 || d.native != "" {
       continue;
     }
     iterates = len(d.returned) > 0 && (match cgen_types::base(d.returned[0]!) { TyIterator { step: _, inner: _ } => true, _ => false });
@@ -628,22 +628,42 @@ fn expected_subs_for(expected: vector<ExpectedFail>, name: text) -> vector<text>
   []
 }
 
-fn test_run_call(b: ir::Bundle, dups: vector<boolean>, per_f: boolean, d: integer) -> text {
-  call = cgen_names::c_name_mode(b, dups, d, per_f);
-  def = b.data.definitions[d]!;
-  match binds::base(def.returned[0] ?? ir::TyVoid) {
-    TyReference { n: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TyVector { inner: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TyHash { n: _, names: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TySorted { n: _, keys: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TyIndex { n: _, keys: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TyRadix { n: _, names: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TyTrie { n: _, key: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "loft_free_ref(cx, {call}(cx));" } else { "{call}(cx);" },
-    TyText { dep: _ } => "loft_text loft_r = {call}(cx); loft_text_free(cx, &loft_r);",
-    TyFunction { result: _ } => "loft_fn loft_r = {call}(cx); loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);",
-    _ => "{call}(cx);",
+// The releases of the closures the tuple `at` holds: a test that answers one hands it to nobody.
+fn drop_closure_members(elems: vector<ir::TypeT>, at: text) -> text {
+  out = "";
+  for e in elems {
+    place = "{at}.f{e#index}";
+    out += match binds::base(e) {
+      TyFunction => " loft_drop_closure(cx, {place}); loft_free_var(cx, &{place}.clos);",
+      TyTuple { elems: inner } => drop_closure_members(inner, place),
+      _ => ""
+    };
   }
+  out
+}
+
+fn test_run_call(b: ir::Bundle, dups: vector<boolean>, per_f: boolean, d: integer) -> text {
+  def = b.data.definitions[d]!;
+  // A function that takes the file's `@ARGS` is handed what follows the selector, as `main` is.
+  pre = if len(def.attributes) == 0 { "" } else { "loft_ref loft_args = loft_arguments(cx); " };
+  post = if len(def.attributes) == 0 { "" } else { " loft_free_ref(cx, loft_args);" };
+  given = if len(def.attributes) == 0 { "cx" } else { "cx, loft_args" };
+  call = "{cgen_names::c_name_mode(b, dups, d, per_f)}({given})";
+  ends = match binds::base(def.returned[0] ?? ir::TyVoid) { TyTuple { elems } => drop_closure_members(elems, "loft_r"), _ => "" };
+  run = match binds::base(def.returned[0] ?? ir::TyVoid) {
+    TyReference { n: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TyVector { inner: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TyHash { n: _, names: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TySorted { n: _, keys: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TyIndex { n: _, keys: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TyRadix { n: _, names: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TyTrie { n: _, key: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "loft_free_ref(cx, {call});" } else { "{call};" },
+    TyText { dep: _ } => "loft_text loft_r = {call}; loft_text_free(cx, &loft_r);",
+    TyFunction { result: _ } => "loft_fn loft_r = {call}; loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);",
+    _ => if ends == "" { "{call};" } else { "__typeof__({call}) loft_r = {call};{ends}" },
+  };
+  "{pre}{run}{post}"
 }
 
 // `emit_tests_of` (`@PLN203` C5): `tests` assembled as one C unit whose `main`

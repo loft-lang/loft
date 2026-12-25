@@ -221,7 +221,7 @@ fn lazy_driver(def: ir::Definition) -> boolean {
 // `Definition::is_corpus_entry_point`: a program function with no authored parameter that
 // answers nothing, which a harness of the `tests/scripts` corpus may call on its own.
 fn corpus_entry(def: ir::Definition) -> boolean {
-  if !starts_with(def.name, "n_") || starts_with(ir::def_label(def), "n___lambda_") || starts_with(ir::def_label(def), "n___dflt_") {
+  if !starts_with(def.name, "n_") || starts_with(ir::def_label(def), "n___lambda_") || starts_with(ir::def_label(def), "n___dflt_") || ir::def_label(def) == "n___par_template" {
     return false;
   }
   for a in def.attributes {

@@ -16,6 +16,12 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A closure may not write through a link to a number or a text.**  After `q = &s`, the write in
+`f = fn() { q = 7; }` changed only the closure's own copy: `s` kept its value and nothing said so.
+It is now refused.  Write the source by its own name in the closure (`s = 7`, `o.a = 7`), or, for a
+count the closure keeps to itself, copy it first (`c = q`) and count in `c`.  Links to records and
+collections write through as before.
+
 **A method named `map`, `filter` or `reduce` on a generator or a keyed collection is refused.**
 The standard library answers those calls, as it does `filter` on a vector, which was refused
 already.  A library with such a method on the path changed what `g.filter(p)` did in a program
@@ -536,6 +542,10 @@ release refuses it and says so, rather than reading it wrong.
 `Stop => return if found { E { a: 1 } } else { null },` beside an arm that goes on, the
 interpreter could stop a correct program with "a store was freed twice" (loft#3020).  A compiled
 program was right already.
+
+**`loft test --native` judges every function of a file that has a `main`.**  It ran the program
+once and gave that outcome to each of them, so a failing one was reported as passed.  A compiled
+`main` that takes the file's `@ARGS` now receives them too.
 
 **A closure may capture a link to a text field.**  `q = &o.name; f = fn() -> text { q }` crashed
 the interpreter.  The closure now holds the text the link read when the closure was made, as it
