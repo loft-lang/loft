@@ -64,6 +64,15 @@ call that takes one.  Guards, in `L-CapOwn/`:
 `2929s-an-answer-is-the-callers-where-the-callee-only-calls-what-it-was-lent.loft`,
 `2929u-a-closure-nothing-names-is-its-callees-to-answer-or-release.loft`.
 
+**`LOFT_NO_CALLED_ANSWER_OWNER=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) leaves
+the answer of `either(c, f)()` with nobody where the callee may make it or hand back `f`: a made
+one leaks, and one the callee writes as an arm is released even where it is `f`'s.  With it off
+(`displaced_closure::own_what_was_not_lent`), the block holds the answer under a name of its own,
+which lets go where it is one of the closures the call was lent and is released at the block's end
+otherwise.  Off as well under `LOFT_NO_CALLED_ARGUMENT_ANSWER=1`.  The bisect step for a closure
+called through such an answer that leaks or is freed under its owner.  Guard:
+`L-CapOwn/3031-an-unnamed-answer-is-released-once-whether-the-callee-made-it-or-was-lent-it.loft`.
+
 **`LOFT_NO_ONE_CAPTURE_SLOT=1`** (`@FR-L-CapOne`, after the scope pass, BOTH backends) lets every
 slot of one closure record release the store it names, so a closure that captures a value beside a
 view of it (`q = o.i; fn() { q.a + o.k }`) frees it twice.  With it off (`keep_one_slot`,

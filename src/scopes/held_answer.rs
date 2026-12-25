@@ -183,7 +183,7 @@ fn name_returns(n: &mut Value, tp: &Type, vars: &mut Function, data: &Data) {
 }
 
 /// Bind `answer` to a name of its own, after each closure a call makes for it.
-fn name_answer(
+pub(super) fn name_answer(
     mut answer: Value,
     tp: &Type,
     vars: &mut Function,
@@ -194,6 +194,19 @@ fn name_answer(
     let r = vars.add_temp_var(&format!("handed back {}", vars.count()), tp);
     ops.push(v_set(r, answer));
     r
+}
+
+/// A value a name holds without owning anything.
+pub(super) fn is_scalar(t: &Type) -> bool {
+    matches!(
+        t.base(),
+        Type::Integer(_)
+            | Type::Boolean
+            | Type::Float
+            | Type::Single
+            | Type::Character
+            | Type::Enum(_, false, _)
+    )
 }
 
 /// Bind each closure a call makes for `call` to a name, in `ops`, in the order they are made.
@@ -216,17 +229,7 @@ fn name_args(call: &mut Value, vars: &mut Function, data: &Data, ops: &mut Vec<V
     if let Value::Call(_, args) | Value::CallRef(_, args) = call.unspan_mut() {
         for (i, a) in args.iter_mut().enumerate().take(last) {
             // An argument before a named one is evaluated before it still.
-            let scalar = params.get(i).is_some_and(|t| {
-                matches!(
-                    t.base(),
-                    Type::Integer(_)
-                        | Type::Boolean
-                        | Type::Float
-                        | Type::Single
-                        | Type::Character
-                        | Type::Enum(_, false, _)
-                )
-            });
+            let scalar = params.get(i).is_some_and(is_scalar);
             let calls = a.any_node(&mut |n| matches!(n, Value::Call(..) | Value::CallRef(..)));
             let Some(at) = params.get(i).filter(|_| named[i] || (scalar && calls)) else {
                 continue;

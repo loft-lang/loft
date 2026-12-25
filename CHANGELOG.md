@@ -502,6 +502,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**Calling the closure a function answers releases it.**  `either(true, f)()`, where `either` makes a
+closure of its own or hands `f` back, leaked the one it made.  Where `either` wrote that closure
+itself, a call that handed `f` back released `f` while you still held it.
+
 **A closure may capture a link to a text field.**  `q = &o.name; f = fn() -> text { q }` crashed
 the interpreter.  The closure now holds the text the link read when the closure was made, as it
 does for a link to a text variable.

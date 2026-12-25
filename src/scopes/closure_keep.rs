@@ -2836,7 +2836,7 @@ pub(crate) fn value_may_carry_fnref(val: &Value, function: &Function, data: &Dat
 /// Can a value of type `tp` hold a fn-ref (and so a closure record)?  Scalars and text
 /// cannot; a function can; a record, an enum or a collection can where a member or element
 /// type can.  A type this does not know answers yes: the caller then keeps its run-time test.
-fn type_may_carry_fnref(tp: &Type, data: &Data, seen: &mut HashSet<u32>) -> bool {
+pub(super) fn type_may_carry_fnref(tp: &Type, data: &Data, seen: &mut HashSet<u32>) -> bool {
     let def_attrs = |d: u32, seen: &mut HashSet<u32>| {
         if d == u32::MAX || d as usize >= data.definitions.len() {
             return true;

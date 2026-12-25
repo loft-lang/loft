@@ -27,6 +27,7 @@ use binds;
 use scope_capture_copy;
 use scope_closure_keep;
 use scope_closure_copy;
+use scope_held_answer;
 
 // What a fn local holds at a point of the body, least known first: something this pass cannot
 // vouch for; no closure at all; a closure a call answered, which this local alone names, with those
@@ -491,27 +492,36 @@ pub fn released_here(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean 
 
 // `@FR-L-CapOwn` — `either(c, f)()`: the closure a call answers has no name but the block's own, which
 // the parser marked as one that may be the closure `f` holds.  Where the bodies say it is the
-// caller's, the block releases it.
+// caller's, the block releases it; where they leave both open, `own_what_was_not_lent`.
 pub fn release_unnamed_answers(b: ir::Bundle, from: integer) {
   for d_nr in from..len(b.data.definitions) {
     found: vector<integer> = [];
+    open: vector<integer> = [];
     for d in b.data.definitions[d_nr..d_nr + 1] {
       if d.def_type == 1 && len(d.code) > 0 {
-        unnamed_answers(b, d.code[0]!, d.variables, found);
+        unnamed_answers(b, d.code[0]!, d.variables, found, open);
       }
     }
     for v in found {
       b.data.definitions[d_nr].variables.variables[v].skip_free = false;
     }
+    if len(open) > 0 && env_variable("LOFT_NO_CALLED_ANSWER_OWNER") == null && env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") == null {
+      owned = own_what_was_not_lent(b, b.data.definitions[d_nr].variables, b.data.definitions[d_nr]!.code[0]!, open);
+      b.data.definitions[d_nr].code = [owned];
+    }
   }
 }
 
-fn unnamed_answers(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
+fn unnamed_answers(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>, open: vector<integer>) {
   match n {
     NdBlock { block } => if block[0]!.name == "fn_call_tmp" && len(block[0]!.operators) > 0 {
       match bound_last(block[0]!.operators[0]!) {
-        NdSet { var, inner } => if scope_fn::is_skip_free(f, var) && released_here(b, inner, f) {
-          out += [var];
+        NdSet { var, inner } => if released_here(b, inner, f) {
+          if scope_fn::is_skip_free(f, var) {
+            out += [var];
+          }
+        } else if lends_only_names(b, inner, f) {
+          open += [var];
         },
         _ => {}
       }
@@ -519,8 +529,232 @@ fn unnamed_answers(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<inte
     _ => {}
   }
   for c in scope_fn::children(n) {
-    unnamed_answers(b, c, f, out);
+    unnamed_answers(b, c, f, out, open);
   }
+}
+
+// `{ t = either(c, f); t() }` as `{ t = either(c, f); own = t; <own lets go where it is f's>; t() }`.
+//
+// Every closure the call was lent has a name here, so what the answer is, is asked of those names: one
+// of them, and that name releases it; none, and it was made for this block, whose end releases `own`.
+fn own_what_was_not_lent(b: ir::Bundle, f: ir::Function, n: ir::Node, open: vector<integer>) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ops = [for c in kids { own_what_was_not_lent(b, f, c, open) }];
+  v = match n {
+    NdBlock { block } => if block[0]!.name == "fn_call_tmp" { match bound_last(ops[0]!) { NdSet { var } => if open.contains(var) { var } else { -1 }, _ => -1 } } else { -1 },
+    _ => -1
+  };
+  if v < 0 {
+    return ir_pass_tree::with_children(n, ops);
+  }
+  out: vector<ir::Node> = [];
+  lent: vector<integer> = [];
+  bind = match bound_last(ops[0]!) {
+    NdSet { inner } => {
+      call = name_lent(b, f, inner, out);
+      match scope_fn::unspan(call) {
+        NdCall { def_nr, args } => {
+          for a in args {
+            if !takes_closure(b, def_nr, a#index) {
+              _ = names_only(b, a, f, lent);
+            }
+          }
+        },
+        _ => {}
+      }
+      call
+    },
+    _ => ir::NdNull
+  };
+  own = scope_fn::add_temp_var(f, "__fnown_{scope_fn::count(f)}", scope_fn::without_deps(scope_fn::tp(f, v)));
+  f.variables[v].skip_free = true;
+  out += [with_last_bound(ops[0]!, bind), scope_fn::v_set(own, ir::NdVar { n: v })];
+  for x in lent {
+    out += [scope_fn::op(b, "OpFnRefDetachShared", [ir::NdVar { n: own }, ir::NdVar { n: x }])];
+  }
+  for o in ops[1..] {
+    out += [o];
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+// `n` with `value` given to the local `bound_last` finds in it.
+fn with_last_bound(n: ir::Node, value: ir::Node) -> ir::Node {
+  kids = scope_fn::children(n);
+  match n {
+    NdSet => ir_pass_tree::with_children(n, [value]),
+    _ => ir_pass_tree::with_children(n, [for k in kids { if k#index == len(kids) - 1 { with_last_bound(k, value) } else { k } }])
+  }
+}
+
+// Is `t` a function whose own calls hand out no closure?  One that does (`called(h)()`, `h` a
+// `fn() -> fn() -> integer`) may give the callee a closure it captured, which has no name here.
+fn hands_out_no_closure(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyFunction { args, result } => {
+      for a in args {
+        if may_carry(b, a, []) {
+          return false;
+        }
+      }
+      !may_carry(b, result, [])
+    },
+    _ => false
+  }
+}
+
+// Can every closure `call` is lent be given a name here?  Not one inside a struct or behind a link,
+// nor one the called function value captured itself.
+fn lends_only_names(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(call) {
+    NdCall { def_nr, args } => {
+      d = b.data.definitions[def_nr]!;
+      if d.def_type != 1 || ir_pass_tree::is_operator(d) || !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction) || len(args) > len(d.attributes) {
+        return false;
+      }
+      // An argument that runs code and gets no name would run after the ones that do.
+      stays = false;
+      for a in args {
+        t = d.attributes[a#index]!.typedef[0] ?? ir::TyVoid;
+        named = makes_closure(b, a, f) || borrows(b, a, f);
+        lent = !takes_closure(b, def_nr, a#index) && value_may_carry(b, a, f);
+        none: vector<integer> = [];
+        if lent && !(hands_out_no_closure(b, t) && (names_only(b, a, f, none) || (named && !stays))) {
+          return false;
+        }
+        if !(lent && named) && !scope_held_answer::is_scalar(t) && runs_code(b, a) {
+          stays = true;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// Is `a` a call that answers a function value (`scope_held_answer::name_args` gives it a name)?
+fn makes_closure(b: ir::Bundle, a: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(a) {
+    NdCall { def_nr } => !ir_pass_tree::is_operator(b.data.definitions[def_nr]!) && scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyFunction,
+    NdCallRef { var } => match scope_fn::base(scope_fn::tp(f, var)) { TyFunction { result } => scope_fn::base(result) is TyFunction, _ => false },
+    _ => false
+  }
+}
+
+fn runs_code(b: ir::Bundle, n: ir::Node) -> boolean {
+  here = match n {
+    NdSet => true,
+    NdCallRef => true,
+    NdCall { def_nr } => !ir_pass_tree::is_operator(b.data.definitions[def_nr]!),
+    _ => false
+  };
+  if here {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if runs_code(b, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `a` a function value something else owns: a closure written there, whose record is a local of the
+// frame, or one read off a place (a closure's capture, a field, an element)?
+fn borrows(b: ir::Bundle, a: ir::Node, f: ir::Function) -> boolean {
+  none: vector<integer> = [];
+  match scope_fn::unspan(a) {
+    NdFnRef => true,
+    NdBlock { block } => {
+      if block[0]!.name == "fn_ref_with_closure" || block[0]!.name.starts_with("fn_ref_field") {
+        return true;
+      }
+      only = only_value(block[0]!);
+      len(only) == 1 && borrows(b, only[0]!, f)
+    },
+    NdCall { def_nr } => ir_pass_tree::is_operator(b.data.definitions[def_nr]!),
+    NdIf { t, f: e } => (borrows(b, t, f) || names_only(b, t, f, none)) && (borrows(b, e, f) || names_only(b, e, f, none)),
+    _ => false
+  }
+}
+
+// The value of a block that does nothing else, else none.  A local of any other block has ended where
+// the block has.
+fn only_value(bl: ir::Block) -> vector<ir::Node> {
+  said = [for o in bl.operators if !(scope_fn::unspan(o) is NdLine) { o }];
+  if len(said) == 1 { said } else { [] }
+}
+
+// `call` with each closure it is lent given a name, in `ops`: one a call makes a name that owns it, any
+// other that has none a name that only borrows it.  What ran before one of them still does.
+fn name_lent(b: ir::Bundle, f: ir::Function, call: ir::Node, ops: vector<ir::Node>) -> ir::Node {
+  u = scope_fn::unspan(call);
+  match u {
+    NdCall { def_nr, args } => {
+      none: vector<integer> = [];
+      // Per argument: no name, one that owns, one that borrows.
+      ways = [for a in args {
+        if takes_closure(b, def_nr, a#index) || !value_may_carry(b, a, f) {
+          0
+        } else if makes_closure(b, a, f) {
+          1
+        } else if names_only(b, a, f, none) {
+          0
+        } else {
+          2
+        }
+      }];
+      last = -1;
+      for w in ways {
+        if w > 0 { last = w#index; }
+      }
+      out: vector<ir::Node> = [];
+      for a in args {
+        i = a#index;
+        t = scope_fn::without_deps(b.data.definitions[def_nr]!.attributes[i]!.typedef[0] ?? ir::TyVoid);
+        if i <= last && ways[i]! == 2 {
+          x = scope_fn::add_temp_var(f, "__fnlent_{scope_fn::count(f)}", t);
+          f.variables[x].skip_free = true;
+          ops += [scope_fn::v_set(x, a)];
+          out += [ir::NdVar { n: x }];
+        } else if i <= last && (ways[i]! == 1 || (scope_held_answer::is_scalar(t) && runs_code(b, a))) {
+          out += [ir::NdVar { n: scope_held_answer::name_answer(b, f, a, t, ops) }];
+        } else {
+          out += [a];
+        }
+      }
+      ir_pass_tree::with_children(u, out)
+    },
+    _ => call
+  }
+}
+
+// The fn locals `a` may be, in `out`; false where it may be a closure that is none of them.
+fn names_only(b: ir::Bundle, a: ir::Node, f: ir::Function, out: vector<integer>) -> boolean {
+  u = scope_fn::unspan(a);
+  match u {
+    NdVar { n: x } => {
+      if scope_fn::base(scope_fn::tp(f, x)) is TyFunction {
+        out += [x];
+        return true;
+      }
+    },
+    NdIf { t, f: e } => {
+      then = names_only(b, t, f, out);
+      return names_only(b, e, f, out) && then;
+    },
+    NdBlock { block } => {
+      only = only_value(block[0]!);
+      if len(only) == 1 {
+        return names_only(b, only[0]!, f, out);
+      }
+    },
+    _ => {}
+  }
+  !value_may_carry(b, u, f)
 }
 
 // The bind of the answer in the block's first statement: the last of a list, where the closures a call

@@ -20,7 +20,9 @@
 //! Runs on the scan's own output, so a release the scan placed is seen as what it is: it reads
 //! the local, and this pass leaves that assignment alone.
 
-use super::closure_keep::{dead_after_each, only_calls_argument, value_may_carry_fnref};
+use super::closure_keep::{
+    dead_after_each, only_calls_argument, type_may_carry_fnref, value_may_carry_fnref,
+};
 use crate::data::{Data, DefType, Type, Value, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
@@ -162,25 +164,240 @@ pub(crate) fn released_here(call: &Value, vars: &Function, data: &Data) -> bool 
 
 /// `@FR-L-CapOwn` — `either(c, f)()`: the closure a call answers has no name but the block's own,
 /// which the parser marked as one that may be the closure `f` holds.  Where the bodies say it is
-/// the caller's, the block releases it.
+/// the caller's, the block releases it; where they leave both open, [`own_what_was_not_lent`].
 pub(super) fn release_unnamed_answers(data: &mut Data, fresh: &[u32]) {
+    // Off as well where no callee's body is read: the two answer one question.
+    let own_off = crate::env_once!(
+        std::env::var_os("LOFT_NO_CALLED_ANSWER_OWNER").is_some()
+            || std::env::var_os("LOFT_NO_CALLED_ARGUMENT_ANSWER").is_some()
+    );
     for &d_nr in fresh {
         let def = data.def(d_nr);
         let vars = def.variables();
         let mut found = Vec::new();
+        let mut open = Vec::new();
         def.code().walk(&mut |n| {
             if let Value::Block(b) = n
                 && b.name == "fn_call_tmp"
                 && let Some(Value::Set(v, call)) = b.operators.first().map(bound_last)
-                && vars.is_skip_free(*v)
-                && released_here(call, vars, data)
             {
-                found.push(*v);
+                if released_here(call, vars, data) {
+                    if vars.is_skip_free(*v) {
+                        found.push(*v);
+                    }
+                } else if !own_off && lends_only_names(call, vars, data) {
+                    open.push(*v);
+                }
             }
         });
         for v in found {
             data.definitions[d_nr as usize].variables.clear_skip_free(v);
         }
+        if open.is_empty() {
+            continue;
+        }
+        let def = &mut data.definitions[d_nr as usize];
+        let mut code = std::mem::replace(&mut def.code, Value::Null);
+        let mut vars = def.variables.clone();
+        own_what_was_not_lent(&mut code, &open, &mut vars, data);
+        let def = &mut data.definitions[d_nr as usize];
+        def.code = code;
+        def.variables = vars;
+    }
+}
+
+/// `{ t = either(c, f); t() }` as `{ t = either(c, f); own = t; <own lets go where it is f's>; t() }`.
+///
+/// Every closure the call was lent has a name here, so what the answer is, is asked of those names:
+/// one of them, and that name releases it; none, and it was made for this block, whose end releases
+/// `own`.  A return out of the block releases it the same way.
+fn own_what_was_not_lent(n: &mut Value, open: &[u16], vars: &mut Function, data: &Data) {
+    n.for_each_child_mut(&mut |c| own_what_was_not_lent(c, open, vars, data));
+    let Value::Block(b) = n else {
+        return;
+    };
+    if b.name != "fn_call_tmp" {
+        return;
+    }
+    let v = match b.operators.first().map(bound_last) {
+        Some(Value::Set(v, _)) if open.contains(v) => *v,
+        _ => return,
+    };
+    let mut before = Vec::new();
+    let mut lent = Vec::new();
+    if let Some(Value::Set(_, call)) = b.operators.first_mut().map(bound_last_mut) {
+        name_lent(call, vars, data, &mut before);
+        if let Value::Call(f, args) = call.unspan() {
+            for (i, a) in args.iter().enumerate() {
+                if !takes_closure(data, *f, i) {
+                    names_only(a, vars, data, &mut lent);
+                }
+            }
+        }
+    }
+    let own = vars.add_temp_var(
+        &format!("__fnown_{}", vars.count()),
+        &vars.tp(v).without_deps(),
+    );
+    vars.set_skip_free(v);
+    let detach = data.def_nr("OpFnRefDetachShared");
+    let mut after = vec![v_set(own, Value::Var(v))];
+    after.extend(
+        lent.into_iter()
+            .map(|x| Value::Call(detach, vec![Value::Var(own), Value::Var(x)])),
+    );
+    b.operators.splice(1..1, after);
+    b.operators.splice(0..0, before);
+}
+
+/// Is `tp` a function whose own calls hand out no closure?  One that does (`called(h)()`, `h` a
+/// `fn() -> fn() -> integer`) may give the callee a closure it captured, which has no name here.
+fn hands_out_no_closure(tp: &Type, data: &Data) -> bool {
+    matches!(tp.base(), Type::Function(params, ret, ..)
+        if !params
+            .iter()
+            .chain([ret.as_ref()])
+            .any(|t| type_may_carry_fnref(t, data, &mut HashSet::default())))
+}
+
+/// Can every closure `call` is lent be given a name here?  Not one inside a struct or behind a
+/// link, nor one the called function value captured itself.
+fn lends_only_names(call: &Value, vars: &Function, data: &Data) -> bool {
+    let Value::Call(f, args) = call.unspan() else {
+        return false;
+    };
+    let def = data.def(*f);
+    if !matches!(def.def_type, DefType::Function)
+        || def.is_operator()
+        || !matches!(def.returned().base(), Type::Function(..))
+    {
+        return false;
+    }
+    // An argument that runs code and gets no name would run after the ones that do.
+    let mut stays = false;
+    args.iter().enumerate().all(|(i, a)| {
+        let Some(p) = def.attributes().get(i) else {
+            return false;
+        };
+        let (makes, borrows) = (makes_closure(a, vars, data), borrows(a, vars, data));
+        let lent = !takes_closure(data, *f, i) && value_may_carry_fnref(a, vars, data);
+        let ok = !lent
+            || hands_out_no_closure(&p.typedef, data)
+                && (names_only(a, vars, data, &mut Vec::new()) || (makes || borrows) && !stays);
+        stays |= !(lent && (makes || borrows))
+            && !super::held_answer::is_scalar(&p.typedef)
+            && runs_code(a, data);
+        ok
+    })
+}
+
+fn runs_code(a: &Value, data: &Data) -> bool {
+    a.any_node(&mut |n| {
+        matches!(n, Value::Set(..) | Value::CallRef(..))
+            || matches!(n, Value::Call(g, _) if !data.def(*g).is_operator())
+    })
+}
+
+/// Is `a` a call that answers a function value (`held_answer::name_args` gives it a name)?
+fn makes_closure(a: &Value, vars: &Function, data: &Data) -> bool {
+    match a.unspan() {
+        Value::Call(f, _) => {
+            !data.def(*f).is_operator()
+                && matches!(data.def(*f).returned().base(), Type::Function(..))
+        }
+        Value::CallRef(p, _) => matches!(vars.tp(*p).base(), Type::Function(_, r, ..)
+            if matches!(r.base(), Type::Function(..))),
+        _ => false,
+    }
+}
+
+/// Is `a` a function value something else owns: a closure written there, whose record is a local
+/// of the frame, or one read off a place (a closure's capture, a field, an element)?
+fn borrows(a: &Value, vars: &Function, data: &Data) -> bool {
+    match a.unspan() {
+        Value::FnRef(..) => true,
+        Value::Block(b) => {
+            b.name == "fn_ref_with_closure"
+                || b.name.starts_with("fn_ref_field")
+                || only_value(b).is_some_and(|v| borrows(v, vars, data))
+        }
+        Value::Call(f, _) => data.def(*f).is_operator(),
+        Value::If(_, t, e) => [t, e]
+            .into_iter()
+            .all(|v| borrows(v, vars, data) || names_only(v, vars, data, &mut Vec::new())),
+        _ => false,
+    }
+}
+
+/// The value of a block that does nothing else.  A local of any other block has ended where the
+/// block has.
+fn only_value(b: &crate::data::Block) -> Option<&Value> {
+    let mut said = b
+        .operators
+        .iter()
+        .filter(|o| !matches!(o.unspan(), Value::Line(_)));
+    let first = said.next()?;
+    said.next().is_none().then_some(first)
+}
+
+/// Give each closure `call` is lent a name, in `ops`: one a call makes a name that owns it, any
+/// other that has none a name that only borrows it.  What ran before one of them still does.
+fn name_lent(call: &mut Value, vars: &mut Function, data: &Data, ops: &mut Vec<Value>) {
+    let Value::Call(f, args) = call.unspan_mut() else {
+        return;
+    };
+    let f = *f;
+    let lent: Vec<Option<bool>> = args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            if takes_closure(data, f, i) || !value_may_carry_fnref(a, vars, data) {
+                None
+            } else if makes_closure(a, vars, data) {
+                Some(true)
+            } else {
+                (!names_only(a, vars, data, &mut Vec::new())).then_some(false)
+            }
+        })
+        .collect();
+    let last = lent
+        .iter()
+        .rposition(Option::is_some)
+        .map_or(0, |at| at + 1);
+    for (i, a) in args.iter_mut().enumerate().take(last) {
+        let tp = data.def(f).attributes()[i].typedef.without_deps();
+        let x = match lent[i] {
+            Some(false) => {
+                let x = vars.add_temp_var(&format!("__fnlent_{}", vars.count()), &tp);
+                vars.set_skip_free(x);
+                ops.push(v_set(x, std::mem::replace(a, Value::Null)));
+                x
+            }
+            None if !super::held_answer::is_scalar(&tp) || !runs_code(a, data) => continue,
+            _ => {
+                let value = std::mem::replace(a, Value::Null);
+                super::held_answer::name_answer(value, &tp, vars, data, ops)
+            }
+        };
+        *a = Value::Var(x);
+    }
+}
+
+/// The fn locals `a` may be, in `out`; false where it may be a closure that is none of them.
+fn names_only(a: &Value, vars: &Function, data: &Data, out: &mut Vec<u16>) -> bool {
+    match a.unspan() {
+        Value::Var(x) if matches!(vars.tp(*x).base(), Type::Function(..)) => {
+            out.push(*x);
+            true
+        }
+        Value::If(_, t, e) => {
+            let then = names_only(t, vars, data, out);
+            names_only(e, vars, data, out) && then
+        }
+        Value::Block(b) if only_value(b).is_some() => {
+            only_value(b).is_some_and(|v| names_only(v, vars, data, out))
+        }
+        n => !value_may_carry_fnref(n, vars, data),
     }
 }
 
@@ -190,6 +407,18 @@ fn bound_last(n: &Value) -> &Value {
     match n.unspan() {
         Value::Insert(ops) => ops.last().map_or(n, bound_last),
         n => n,
+    }
+}
+
+/// [`bound_last`], to write.
+fn bound_last_mut(n: &mut Value) -> &mut Value {
+    let n = n.unspan_mut();
+    if !matches!(n, Value::Insert(ops) if !ops.is_empty()) {
+        return n;
+    }
+    match n {
+        Value::Insert(ops) => bound_last_mut(ops.last_mut().expect("not empty")),
+        _ => unreachable!("an insert"),
     }
 }
 

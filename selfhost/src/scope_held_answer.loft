@@ -147,7 +147,7 @@ fn name_returns(b: ir::Bundle, f: ir::Function, n: ir::Node, answer: ir::TypeT) 
 }
 
 // Bind `value` to a name of its own, in `ops`, after each closure a call makes for it.
-fn name_answer(b: ir::Bundle, f: ir::Function, value: ir::Node, of: ir::TypeT, ops: vector<ir::Node>) -> integer {
+pub fn name_answer(b: ir::Bundle, f: ir::Function, value: ir::Node, of: ir::TypeT, ops: vector<ir::Node>) -> integer {
   given = name_args(b, f, value, ops);
   r = scope_fn::add_temp_var(f, "handed back {scope_fn::count(f)}", of);
   ops += [scope_fn::v_set(r, given)];
@@ -191,7 +191,7 @@ fn name_args(b: ir::Bundle, f: ir::Function, call: ir::Node, ops: vector<ir::Nod
   ir_pass_tree::with_children(u, out)
 }
 
-fn is_scalar(t: ir::TypeT) -> boolean {
+pub fn is_scalar(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyInteger => true,
     TyBoolean => true,
