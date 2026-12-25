@@ -5295,3 +5295,93 @@ fn a_group_job_reads_each_file_under_one_name() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-Art-Inert` — a switch that changes no generated code keeps every stored unit of a
+/// per-file build: which job count a script picks, what a build reports, where the check
+/// tools lie.  Each is set on a program built without it, and no unit is written again; the
+/// control is a lowering switch, under which every unit is.
+///
+/// @falsified-at f5beacaad9 — LOFT_C_UNITS_JOBS wrote both library units again
+#[test]
+fn a_switch_that_changes_no_code_keeps_the_stored_units() {
+    let dir = scratch("inert");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("scratch");
+    fa::write(
+        dir.join("lib/b.loft"),
+        "pub fn sum(n: integer) -> integer {\n  v: vector<integer> = [];\n  \
+         for i in 0..n { v += [i * i]; }\n  t = 0;\n  for x in v { t += x; }\n  t\n}\n",
+    )
+    .expect("write");
+    fa::write(
+        dir.join("lib/c.loft"),
+        "use b;\npub fn more(n: integer) -> integer { b::sum(n) + n }\n",
+    )
+    .expect("write");
+    fa::write(
+        dir.join("main.loft"),
+        "use b;\nuse c;\nfn main() { println(\"{b::sum(4)} {c::more(3)}\"); }\n",
+    )
+    .expect("write");
+    // What is stored, by name and when it was written, after a run with `switch` set.  By hand:
+    // 0+1+4+9 = 14 and 0+1+4+3 = 8.
+    let stored = |switch: Option<(&str, &str)>| {
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        for (name, _) in std::env::vars().filter(|(n, _)| n.starts_with("LOFT_")) {
+            cmd.env_remove(name);
+        }
+        if let Some((name, value)) = switch {
+            cmd.env(name, value);
+        }
+        let run = cmd
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env("LOFT_TIMEOUT", "300")
+            .args(["--native", "--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft --native");
+        assert!(run.status.success(), "{switch:?}: {run:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).trim_end(),
+            "14 8",
+            "{switch:?}"
+        );
+        let units = dir.join(".loft/per-file/main/units");
+        let mut names: Vec<(String, std::time::SystemTime)> = fa::read_dir(&units)
+            .expect("the stored units")
+            .iter()
+            .filter_map(|e| {
+                let name = fa::file_name(e)?;
+                let at = fa::modified(units.join(&name)).ok()?;
+                Some((name, at))
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let first = stored(None);
+    assert_eq!(first.len(), 2, "one unit a library: {first:?}");
+    for (switch, value) in [
+        ("LOFT_C_UNITS_JOBS", "7"),
+        ("LOFT_BUILD_TIMES", "1"),
+        ("LOFT_TRACE_PER_FILE", "1"),
+        ("LOFT_TRACE_HEADERS", "1"),
+        ("LOFT_TRACE_SCOPE_SLOW", "100000"),
+        ("LOFT_LIL_BUILD_JOBS", "3"),
+        ("LOFT_LIL_TOOLS", "somewhere"),
+        ("LOFT_LIL_RUNNER", "somewhere"),
+        ("LOFT_HOST_BIN", "somewhere"),
+        ("LOFT_NO_TOOL_CACHE", "1"),
+        ("LOFT_NO_VERDICT_CACHE", "1"),
+    ] {
+        assert_eq!(stored(Some((switch, value))), first, "{switch} built again");
+    }
+    for (switch, value) in [("LOFT_NO_WORK_BUFFER", "1"), ("LOFT_NOT_A_SWITCH", "1")] {
+        let other = stored(Some((switch, value)));
+        assert!(
+            other.iter().all(|u| !first.contains(u)),
+            "{switch} counts, and a unit was kept: {other:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
