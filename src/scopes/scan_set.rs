@@ -541,8 +541,13 @@ impl Scopes<'_> {
         // a reassignment: the parser typed it a VIEW of its projection arms, and written out each
         // arm bound that view where `@FR-B-Copy` owes a copy (`t = if c { h.node } else { h.alt
         // }; h.node.p.x = 50` read 50).  `LOFT_NO_RESERVED_FIRST_LIFT=1` writes it out again.
+        // Where no arm is a view the bind is written out: in a loop it runs again, and bound as
+        // one value the binding took a literal arm's work store, which the next pass released as
+        // the displaced record and the exit released again (`@FR-H-FreeTwice`).
         let rebind = self.var_scope.contains_key(&v)
-            && !(reserved_first && crate::keys::reserved_first_lift());
+            && !(reserved_first
+                && crate::keys::reserved_first_lift()
+                && (some_arm_views(value, data) || reserved_lift_every_arm()));
         let writes_out = (rebind
             || (self.multi_assigned.contains(&ov)
                 && !multi_first_writes_out_off()
@@ -3176,6 +3181,23 @@ fn every_arm_tail_is_var(value: &Value) -> bool {
         Value::Var(_) => true,
         _ => false,
     }
+}
+
+/// Does some arm of the value branch `value` end in a view of a place (`h.node`, a declared view)?
+/// A whole variable, a literal and a call's own answer are not one.
+fn some_arm_views(value: &Value, data: &Data) -> bool {
+    match value.unspan() {
+        Value::If(_, t, e) => some_arm_views(t, data) || some_arm_views(e, data),
+        Value::Block(b) => b.operators.last().is_some_and(|v| some_arm_views(v, data)),
+        Value::Insert(ops) => ops.last().is_some_and(|v| some_arm_views(v, data)),
+        v => lifted_view_root(v, data).is_some(),
+    }
+}
+
+/// `LOFT_RESERVED_LIFT_EVERY_ARM=1` — a reserved first bind keeps its value form whatever its arms
+/// are.
+fn reserved_lift_every_arm() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_RESERVED_LIFT_EVERY_ARM").is_some())
 }
 
 /// The variable a value VIEWS: the root of a projection (`mk(n).bounds`), or — through a call

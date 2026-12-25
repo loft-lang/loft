@@ -139,8 +139,14 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // reserves `t` from its temp's head null-init) is at its FIRST bind, not a reassignment: written
   // out, each projection arm bound a view where `@FR-B-Copy` owes a copy.
   // `LOFT_NO_RESERVED_FIRST_LIFT=1` writes it out again.
+  // Where no arm is a view the bind is written out: in a loop it runs again, and bound as one value
+  // the binding took a literal arm's work store, which the next pass released as the displaced
+  // record and the exit released again (`@FR-H-FreeTwice`).
+  // `LOFT_RESERVED_LIFT_EVERY_ARM=1` keeps the value form whatever the arms are.
   rebind = scope_scan::in_scope(s, v)
-      && !(reserved_first && env_variable("LOFT_NO_RESERVED_FIRST_LIFT") == null);
+      && !(reserved_first
+        && env_variable("LOFT_NO_RESERVED_FIRST_LIFT") == null
+        && (some_arm_views(b, value) || env_variable("LOFT_RESERVED_LIFT_EVERY_ARM") != null));
   writes_out = (rebind
       || (scope_fn::has(s.multi_assigned, ov) && every_arm_tail_is_var(value))
       || (opt_vr_leaves::owns_droppable(b, t) && !scope_args::arm_source_outlives_loop(s, value, f)))
@@ -2169,6 +2175,20 @@ fn projection_root_var(b: ir::Bundle, n: ir::Node) -> integer {
       }
     },
     _ => -1
+  }
+}
+
+// Does some arm of the value branch `value` end in a view of a place (`h.node`, a declared view)?
+// A whole variable, a literal and a call's own answer are not one.
+fn some_arm_views(b: ir::Bundle, value: ir::Node) -> boolean {
+  match scope_fn::unspan(value) {
+    NdIf { t, f } => some_arm_views(b, t) || some_arm_views(b, f),
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      k > 0 && some_arm_views(b, block[0].operators[k - 1]!)
+    },
+    NdInsert { items } => len(items) > 0 && some_arm_views(b, items[len(items) - 1]!),
+    _ => lifted_view_root(b, value) >= 0
   }
 }
 
