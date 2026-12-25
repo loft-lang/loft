@@ -822,7 +822,13 @@ fn run_job(
     text.push_str("\nfn main() {\n}\n");
     fa::write(&root, text).map_err(|e| e.to_string())?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut cmd = loft::platform::process::Spawn::new(loft::platform::process::Program::os(&exe));
+    let program = loft::platform::process::Program::os(&exe);
+    let peak_file = work.join("peak");
+    let mut cmd = if crate::build_times::asked() {
+        loft::platform::process::measured(program, &peak_file)
+    } else {
+        loft::platform::process::Spawn::new(program)
+    };
     // The directories as the program's process holds them (`plain_canonical_str`): a library
     // file is named by the same path in every process, or one file would be two.
     let mut args: Vec<String> = Vec::new();
@@ -879,9 +885,10 @@ fn run_job(
         }
     }
     let start = std::time::Instant::now();
-    let ran = cmd
+    let mut ran = cmd
         .run(&[])
         .map_err(|e| format!("{}: {e}", exe.display()))?;
+    ran.peak_kib = loft::platform::process::measured_peak(&peak_file).or(ran.peak_kib);
     let ms = start.elapsed().as_millis() as u64;
     if !ran.status.success() {
         if let Ok(why) = fa::read_to_string(refusal_marker(&out)) {

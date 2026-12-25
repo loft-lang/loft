@@ -7186,6 +7186,15 @@ fn main() {
             }
         }
     }
+    // `--measure`: the middle process of a run whose peak memory is asked for
+    // (`platform::process::measured`), started by a build under `LOFT_BUILD_TIMES`.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == loft::platform::process::MEASURE)
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
+        std::process::exit(loft::platform::process::measure(&args));
+    }
     // `--lib-server`: serves one library over a socket so a consumer elsewhere can
     // declare `placement = "remote"` and reach it.
     //

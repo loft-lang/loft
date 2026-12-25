@@ -5661,3 +5661,106 @@ fn another_library_directory_is_another_build() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `loft --measure` starts a program from a process that holds next to nothing, so its peak is
+/// its own.  Started straight from this process, which holds 300 MiB here, Linux reports those as
+/// the child's: `Ran::peak_kib` then answers nothing rather than a figure of another process.
+///
+/// @falsified-at 77a338f6fb — `true` read as 300 MiB
+#[test]
+fn a_child_of_a_large_process_reports_its_own_peak() {
+    use loft::platform::process::{MEASURE, Program, Spawn, measured_peak};
+    let held = std::hint::black_box(vec![1u8; 300 << 20]);
+    let own = |kib: u64| (1..100_000).contains(&kib);
+    let straight = Spawn::new(Program::bash())
+        .args(["-c", "true"])
+        .run(b"")
+        .expect("bash")
+        .peak_kib;
+    assert!(
+        straight.is_none_or(own),
+        "{straight:?} KiB, where this process holds {}",
+        held.len()
+    );
+    let report = scratch("peak");
+    let run = |script: &str| {
+        Spawn::new(Program::os(env!("CARGO_BIN_EXE_loft")))
+            .arg(MEASURE)
+            .arg(&report)
+            .arg(loft::platform::bash_program())
+            .args(["-c", script])
+            .run(b"")
+            .expect("run loft --measure")
+    };
+    let ran = run("echo out; echo err >&2; exit 7");
+    assert_eq!(ran.status.code(), Some(7));
+    assert_eq!(
+        (ran.stdout.as_slice(), ran.stderr.as_slice()),
+        (&b"out\n"[..], &b"err\n"[..])
+    );
+    let kib = measured_peak(&report).expect("a peak");
+    assert!(
+        (100..100_000).contains(&kib),
+        "a small shell's peak: {kib} KiB"
+    );
+    assert_eq!(measured_peak(&report), None, "the report is read once");
+    drop(held);
+}
+
+/// `LOFT_BUILD_TIMES`: the table of a split build says for each unit it compiled what its C
+/// compile needed, and for the files the front end worked on longest how long that was.
+#[test]
+fn a_timed_build_keeps_the_cost_of_each_file() {
+    let dir = scratch("cost");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    let mut lib = String::new();
+    for i in 0..1500 {
+        lib.push_str(&format!(
+            "pub fn f{i}(v: vector<integer>) -> integer {{ s = {i}; for x in v {{ if x > {i} {{ s += x; }} }} s }}\n"
+        ));
+    }
+    fa::write(dir.join("many.loft"), lib).expect("write");
+    fa::write(
+        dir.join("main.loft"),
+        "use many;\nfn main() { println(\"{many::f3([1, 9])}\"); }\n",
+    )
+    .expect("write");
+    let run = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .current_dir(&dir)
+        .env("LOFT_C_UNITS", "1")
+        .env("LOFT_BUILD_TIMES", "1")
+        .env("LOFT_NATIVE_CACHE_DIR", dir.join("cache"))
+        .env("LOFT_TIMEOUT", "300")
+        .args(["--native", "main.loft"])
+        .output()
+        .expect("run loft --native");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim_end(),
+        "12",
+        "{err}"
+    );
+    let table = files_below(&dir)
+        .into_iter()
+        .find(|f| f.file_name().is_some_and(|n| n == "times.tsv"))
+        .expect("a table");
+    let table = fa::read_to_string(&table).expect("the table");
+    let row: Vec<&str> = table
+        .lines()
+        .find(|l| l.starts_with("many.loft\t"))
+        .unwrap_or_else(|| panic!("many.loft: {table}"))
+        .split('\t')
+        .collect();
+    for (at, what) in [
+        (1, "front end time"),
+        (3, "C compile time"),
+        (4, "C compile peak"),
+    ] {
+        assert!(
+            row[at].parse::<u64>().is_ok_and(|n| n > 0),
+            "{what}: {table}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

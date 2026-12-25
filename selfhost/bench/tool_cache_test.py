@@ -964,6 +964,20 @@ class StateProof(unittest.TestCase):
         self.assertIsNone(self.p.ran("lil_vm: offered already, not built\n", "C compiles"))
 
 
+class UnitTimes(unittest.TestCase):
+    """What a table of GitHub lacks because the build reused an object."""
+
+    def test_a_compile_is_taken_from_the_build_that_made_the_same_c(self):
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "scripts"))
+        import unit_times
+        head = "file\tfront_ms\tfront_kib\tcc_ms\tcc_kib\tunit_bytes\tprogram"
+        new = [head, "a\t5\t\t\t\t100\tt", "b\t6\t\t70\t700\t200\tt", "c\t7\t\t\t\t300\tt"]
+        old = [head, "a\t1\t\t10\t110\t100\tt", "b\t1\t\t20\t120\t200\tt", "c\t1\t\t30\t130\t299\tt"]
+        older = [head, "a\t1\t\t11\t111\t100\tt"]
+        self.assertEqual(unit_times.with_earlier([new, old, older]), (
+            [head, "a\t5\t\t10\t110\t100\tt", new[2], new[3]], 1))
+
+
 class Publish(unittest.TestCase):
     """The upload, with a stand-in for `gh` and `git`."""
 

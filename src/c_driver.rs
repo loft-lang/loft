@@ -100,7 +100,10 @@ fn msvc_args(gnu: &[String]) -> Vec<String> {
 /// The compiler as a process, with the environment an MSVC `cl` needs outside a developer
 /// prompt (`platform::msvc_env`: empty for gcc's dialect, or where the prompt set it).
 fn cc_spawn(cc: &str) -> Spawn {
-    let mut s = Spawn::new(Program::os(cc));
+    with_cc_env(cc, Spawn::new(Program::os(cc)))
+}
+
+fn with_cc_env(cc: &str, mut s: Spawn) -> Spawn {
     if dialect(cc) == Dialect::Msvc {
         for (k, v) in loft::platform::msvc_env() {
             s.push_env(k, v);
@@ -1171,13 +1174,14 @@ pub(crate) fn units_jobs() -> usize {
         .unwrap_or(4)
 }
 
-/// @PLN249 B10d — each unit's size and C compile cost, by the file it holds, in the table
-/// beside the headers (`unit_times`).
+/// @PLN249 B10d — each unit's size, front end time and C compile cost, by the file it holds,
+/// in the table beside the headers (`unit_times`).
 fn record_unit_times(
     cache: Option<&std::path::Path>,
     sizes: Vec<(String, u64)>,
     program: &str,
     jobs: &[SplitJob],
+    front: &[(String, u64)],
 ) {
     let Some(dir) = crate::unit_times::table_dir(cache) else {
         return;
@@ -1199,6 +1203,17 @@ fn record_unit_times(
         {
             row.cc_ms = Some(ms);
             row.cc_kib = kib;
+        }
+    }
+    // Where the program's own front end spent its time, by the file it was at work on
+    // (`timeout::file_samples`, taken under `LOFT_BUILD_TIMES`).
+    let roots = loft::source_name::program_roots();
+    for (file, ms) in front {
+        let name = roots
+            .as_ref()
+            .map_or_else(|| file.clone(), |r| loft::source_name::name(file, r));
+        if let Some((_, row)) = rows.iter_mut().find(|(f, _)| *f == name) {
+            row.front_ms = Some(row.front_ms.unwrap_or(0) + ms);
         }
     }
     crate::unit_times::record(&dir, &rows);
@@ -1270,6 +1285,7 @@ fn split_build(
         .collect();
     let cache = cache.filter(|dir| cache_dir_ready(dir));
     crate::build_times::since_mark("program front end", "this process");
+    let front = loft::timeout::file_samples();
     let units: Vec<&str> = text
         .split(loft::c::SPLIT_UNIT)
         .filter(|u| !u.is_empty())
@@ -1337,7 +1353,7 @@ fn split_build(
         objects.len() - compiled.count().min(objects.len()),
     );
     trace_compiles(&jobs);
-    record_unit_times(cache, sizes, &program, &jobs);
+    record_unit_times(cache, sizes, &program, &jobs, &front);
     if let Some((failed, order)) = failed {
         // The unit `cc` refused, whose lines its errors name (`binding_clash`).
         let unit = jobs
@@ -1479,12 +1495,23 @@ fn compile_unit(cc: &str, job: &SplitJob) -> Option<Done> {
         Some(Turn::Mine(claim)) => Some(claim),
         None => None,
     };
-    let mut cmd = cc_spawn(cc);
+    let peak_file = fa::with_extension(&job.o, "peak");
+    let mut cmd = if crate::build_times::asked() {
+        with_cc_env(
+            cc,
+            loft::platform::process::measured(Program::os(cc), &peak_file),
+        )
+    } else {
+        cc_spawn(cc)
+    };
     cmd.push_args(&job.flags).push_arg("-c").push_arg(&job.c);
     cmd.push_arg("-o").push_arg(&job.o);
     let start = std::time::Instant::now();
-    let r = run_cc(&mut cmd);
+    let mut r = run_cc(&mut cmd);
     let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    if let Ok(ran) = &mut r {
+        ran.peak_kib = loft::platform::process::measured_peak(&peak_file).or(ran.peak_kib);
+    }
     if r.as_ref().is_ok_and(|r| r.status.success())
         && let Some((cached, at)) = job.cached.as_ref().and_then(|c| Some((c, c.parent()?)))
     {

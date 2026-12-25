@@ -43,12 +43,18 @@ unit, whatever the switch says.
 - **What each file cost:** every unit compiled writes its file's row in `times.tsv`: the C
   compile's wall time, its peak resident size (the compiler's own and its `cc1`'s, reported
   by the kernel at the reap, `platform::process::Ran::peak_kib`), the unit's size and the
-  program.  The table lies beside the headers (`LOFT_WRITE_HEADERS`, `LOFT_HEADERS`), else in
+  program.  On Linux that report includes what the process that started the compiler held, so
+  under `LOFT_BUILD_TIMES` each compile is started by a small process of its own
+  (`platform::process::measured`); without the switch the memory column of a large build stays
+  empty.  The switch also fills the front end's time per file, with a deadline armed
+  (`LOFT_TIMEOUT`): every 5 ms the file whose function the compiler is at is counted, in the parse,
+  the scope pass, the lints and the writing of the C (`timeout::file_samples`).  A pass over the
+  whole program counts for no file, and that front end's memory is one figure, in the build's
+  last line.  The table lies beside the headers (`LOFT_WRITE_HEADERS`, `LOFT_HEADERS`), else in
   the object cache; a unit served from the cache keeps its last row.
   `scripts/unit_times.py <dir> --by cc_ms` lists the costliest files (`src/unit_times.rs`),
   and `--against <table>` what moved since another build.  The builds of the check tools made on
-  GitHub keep their tables in the `tools` pre-release (`scripts/unit_times.py github:lil_vm`), without the memory columns: on Linux the
-  recorded peak includes that of the loft process that started the compiler.
+  GitHub keep their tables in the `tools` pre-release (`scripts/unit_times.py github:lil_vm`).
 - **What one build cost:** `LOFT_BUILD_TIMES=1` prints, when a split or per-file build ends, a
   line per phase: the library front ends, the program's front end, the headers it writes,
   the C compiles and the link.  Each gives the phase's wall time, how many processes it ran and how many at once, the

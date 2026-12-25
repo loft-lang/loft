@@ -196,8 +196,7 @@ def times_file(key):
 
 
 def times_rows(tops):
-    """The rows of every `times.tsv` a build left below `tops`, one per file, named from the root.
-    The memory cells stay empty: what the build records there is not the process's own."""
+    """The rows of every `times.tsv` a build left below `tops`, one per file, named from the root."""
     rows = {}
     for path in sorted(p for top in tops for p in glob.glob(f"{top}/**/times.tsv", recursive=True, include_hidden=True)):
         with open(path, encoding="utf-8") as fh:
@@ -208,7 +207,7 @@ def times_rows(tops):
                     continue
                 file = cells[0].removeprefix(ROOT + os.sep)
                 row = rows.setdefault(file, ["", "", "", "", ""])
-                for i in (0, 2, 4):  # front_ms, cc_ms, unit_bytes
+                for i in range(5):
                     row[i] = cells[1 + i] or row[i]
     return rows
 
@@ -224,10 +223,12 @@ def keep_times(name, key, seconds):
             fh.write("file\tfront_ms\tfront_kib\tcc_ms\tcc_kib\tunit_bytes\tprogram\n")
             for file, row in sorted(rows.items()):
                 fh.write("\t".join([file, *row, name]) + "\n")
-        cost = sorted(((int(r[2] or 0), int(r[4] or 0), f) for f, r in rows.items()), reverse=True)
-        text += ["", f"{len(rows)} files, {sum(c[0] for c in cost) / 1000:.0f} s of C compiles in all.", "",
-                 "| file | C compile | size of its C |", "|---|---|---|"]
-        text += [f"| `{f}` | {ms / 1000:.1f} s | {size >> 10} KB |" for ms, size, f in cost[:15]]
+        cost = sorted(((*(int(c or 0) for c in (r[2], r[0], r[3], r[4])), f) for f, r in rows.items()), reverse=True)
+        text += ["", f"{len(rows)} files, {sum(c[0] for c in cost) / 1000:.0f} s of C compiles and "
+                 f"{sum(c[1] for c in cost) / 1000:.0f} s of front end by file.", "",
+                 "| file | C compile | its peak memory | front end | size of its C |", "|---|---|---|---|---|"]
+        text += [f"| `{f}` | {ms / 1000:.1f} s | {kib >> 10} MiB | {front / 1000:.1f} s | {size >> 10} KB |"
+                 for ms, front, kib, size, f in cost[:15]]
     else:
         text += ["", "Built as one program: no figures per file."]
     page = os.environ.get("GITHUB_STEP_SUMMARY")
