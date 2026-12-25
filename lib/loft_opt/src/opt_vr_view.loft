@@ -252,129 +252,173 @@ fn has_view(views: vector<opt_vr_layout::VView>, d: integer) -> boolean {
   false
 }
 
-// Every statement list of a body, as the numbers of its statements.
-fn lists_of(n: ir::Node, num: integer, sz: vector<integer>, out: vector<text>) {
-  u = loop_shape::unspan(n);
-  is_list = match u { NdBlock { block: _ } => true, NdLoop { block: _ } => true, NdInsert { items: _ } => true, _ => false };
-  c = num + 1;
-  nums: vector<text> = [];
-  for k in kids(u) {
-    nums += ["{c}"];
-    lists_of(k, c, sz, out);
-    c += sz[c]!;
+// A statement `local = call(…)` that binds the answer of a function with a view leaf: its place
+// `at` in its statement list, and the numbers of that list's statements.
+struct Site {
+  at: integer,
+  stmts: vector<integer>,
+}
+
+// The local a statement binds to a call and the function it calls, both -1 for any other.
+fn bound_call(st: ir::Node) -> (integer, integer) {
+  match st {
+    NdSpan { pos: _, inner } => bound_call(inner),
+    NdSet { var, inner } => match loop_shape::unspan(inner) {
+      NdCall { def_nr, args: _ } => (var, def_nr),
+      _ => (-1, -1),
+    },
+    _ => (-1, -1),
   }
-  if is_list {
-    out += [nums.join(",")];
+}
+
+// Every site under `n` (number `num`) that binds a value local from a function of `views`.
+fn sites_of(n: ir::Node, num: integer, sz: vector<integer>, views: vector<opt_vr_layout::VView>, admitted: vector<integer>, locals: vector<integer>, out: vector<Site>) {
+  match n {
+    NdSpan { pos: _, inner } => sites_of(inner, num, sz, views, admitted, locals, out),
+    NdBlock { block } => sites_in(block[0]!.operators, num + 1, sz, true, views, admitted, locals, out),
+    NdLoop { block } => sites_in(block[0]!.operators, num + 1, sz, true, views, admitted, locals, out),
+    NdInsert { items } => sites_in(items, num + 1, sz, true, views, admitted, locals, out),
+    NdCall { def_nr: _, args } => sites_in(args, num + 1, sz, false, views, admitted, locals, out),
+    NdCallRef { var: _, args } => sites_in(args, num + 1, sz, false, views, admitted, locals, out),
+    NdTuple { items } => sites_in(items, num + 1, sz, false, views, admitted, locals, out),
+    NdParallel { arms } => sites_in(arms, num + 1, sz, false, views, admitted, locals, out),
+    NdSet { var: _, inner } => sites_of(inner, num + 1, sz, views, admitted, locals, out),
+    NdReturn { inner } => sites_of(inner, num + 1, sz, views, admitted, locals, out),
+    NdDrop { inner } => sites_of(inner, num + 1, sz, views, admitted, locals, out),
+    NdYield { inner } => sites_of(inner, num + 1, sz, views, admitted, locals, out),
+    NdTuplePut { var: _, idx: _, inner } => sites_of(inner, num + 1, sz, views, admitted, locals, out),
+    NdIf { cond, t, f } => {
+      c = num + 1;
+      sites_of(cond, c, sz, views, admitted, locals, out);
+      c += sz[c]!;
+      sites_of(t, c, sz, views, admitted, locals, out);
+      c += sz[c]!;
+      sites_of(f, c, sz, views, admitted, locals, out);
+    },
+    NdIter { create, next, init } => {
+      c = num + 1;
+      sites_of(create, c, sz, views, admitted, locals, out);
+      c += sz[c]!;
+      sites_of(next, c, sz, views, admitted, locals, out);
+      c += sz[c]!;
+      sites_of(init, c, sz, views, admitted, locals, out);
+    },
+    _ => {},
+  }
+}
+
+// `sites_of` for the nodes of one list, the first of them numbered `first`; `is_list` when they
+// are statements.
+fn sites_in(items: vector<ir::Node>, first: integer, sz: vector<integer>, is_list: boolean, views: vector<opt_vr_layout::VView>, admitted: vector<integer>, locals: vector<integer>, out: vector<Site>) {
+  c = first;
+  for k in items {
+    if is_list {
+      (sv, callee) = bound_call(k);
+      if sv >= 0 && callee >= 0 && has_view(views, callee) {
+        tp = opt_vr_shape::at(admitted, callee);
+        if tp >= 0 && opt_vr_shape::at(locals, sv) == tp {
+          nums: vector<integer> = [];
+          s = first;
+          for _ in 0..len(items) {
+            nums += [s];
+            s += sz[s]!;
+          }
+          out += [Site { at: k#index, stmts: nums }];
+        }
+      }
+    }
+    sites_of(k, c, sz, views, admitted, locals, out);
+    c += sz[c]!;
   }
 }
 
 // `view_sites_declined`: the functions `caller` declines because a read of the viewed field of a
 // value local bound from one stands before the bind or outside the bind's statement list, or
 // because a statement between the bind and its last read may disturb a place a leaf views.
-#long "inherited"
 pub fn view_sites_declined(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, caller: integer, views: vector<opt_vr_layout::VView>, admitted: vector<integer>, locals: vector<integer>, vr: opt_vr_layout::ValueRecords, declined: vector<boolean>) {
   def = b.data.definitions[caller]!;
   body = def.code[0]!;
   sz = opt_vr_shape::sizes(body);
-  lists: vector<text> = [];
-  lists_of(body, 0, sz, lists);
-  for l in lists {
-    if l == "" {
+  sites: vector<Site> = [];
+  sites_of(body, 0, sz, views, admitted, locals, sites);
+  for site in sites {
+    stmts = site.stmts;
+    i = site.at;
+    st = node_at(body, 0, sz, stmts[i]!);
+    (sv, callee) = bound_call(st);
+    tp = opt_vr_shape::at(admitted, callee);
+    offs: vector<integer> = [];
+    at = opt_vr_layout::type_at(vr, tp);
+    if at >= 0 {
+      t = vr.types[at]!;
+      for rt in t.rts {
+        if opt_vr_layout::is_view_part(rt) {
+          offs += [t.offs[rt#index]!];
+        }
+      }
+    }
+    if len(offs) == 0 {
       continue;
     }
-    stmts: vector<integer> = [for p in l.split(',') { (p as integer?) ?? 0 }];
-    for s in stmts {
-      i = s#index;
-      st = node_at(body, 0, sz, s);
-      sv = -1;
-      callee = -1;
-      match loop_shape::unspan(st) {
-        NdSet { var, inner } => {
-          sv = var;
-          callee = match loop_shape::unspan(inner) { NdCall { def_nr, args: _ } => def_nr, _ => -1 };
-        },
-        _ => {},
+    reads = opt_vr_leaves::view_field_reads(b, body, sz, sv, offs);
+    total = 0;
+    for r in reads {
+      if r {
+        total += 1;
       }
-      if sv < 0 || callee < 0 || !has_view(views, callee) {
+    }
+    placed = 0;
+    last = i;
+    for o in stmts {
+      hits = 0;
+      for k in o..o + sz[o]! {
+        if reads[k]! {
+          hits += 1;
+        }
+      }
+      if hits == 0 {
         continue;
       }
-      tp = opt_vr_shape::at(admitted, callee);
-      if tp < 0 || opt_vr_shape::at(locals, sv) != tp {
-        continue;
-      }
-      offs: vector<integer> = [];
-      at = opt_vr_layout::type_at(vr, tp);
-      if at >= 0 {
-        t = vr.types[at]!;
-        for rt in t.rts {
-          if opt_vr_layout::is_view_part(rt) {
-            offs += [t.offs[rt#index]!];
-          }
-        }
-      }
-      if len(offs) == 0 {
-        continue;
-      }
-      reads = opt_vr_leaves::view_field_reads(b, body, sz, sv, offs);
-      total = 0;
-      for r in reads {
-        if r {
-          total += 1;
-        }
-      }
-      placed = 0;
-      last = i;
-      for o in stmts {
-        hits = 0;
-        for k in o..o + sz[o]! {
-          if reads[k]! {
-            hits += 1;
-          }
-        }
-        if hits == 0 {
-          continue;
-        }
-        if o#index < i {
-          declined[callee] = true;
-        }
-        if o#index > last {
-          last = o#index;
-        }
-        placed += hits;
-      }
-      if placed < total {
+      if o#index < i {
         declined[callee] = true;
       }
-      // The places the leaves view, mapped onto the arguments this site passed.
-      args = match loop_shape::unspan(st) { NdSet { var: _, inner } => match loop_shape::unspan(inner) { NdCall { def_nr: _, args } => args, _ => [] }, _ => [] };
-      watch: vector<integer> = [];
-      for vv in views {
-        if vv.d != callee || vv.kind == 0 {
-          continue;
-        }
-        if vv.root_v >= len(args) {
-          declined[callee] = true;
-          continue;
-        }
-        base = opt_vr_disturb::call_arg_place(b, args[vv.root_v]!);
-        if base.v < 0 {
-          declined[callee] = true;
-          continue;
-        }
-        watch += [base.v, opt_vr_disturb::add_offset(base.f, vv.root_f)];
+      if o#index > last {
+        last = o#index;
       }
-      if len(watch) == 0 {
+      placed += hits;
+    }
+    if placed < total {
+      declined[callee] = true;
+    }
+    // The places the leaves view, mapped onto the arguments this site passed.
+    args = match loop_shape::unspan(st) { NdSet { var: _, inner } => match loop_shape::unspan(inner) { NdCall { def_nr: _, args } => args, _ => [] }, _ => [] };
+    watch: vector<integer> = [];
+    for vv in views {
+      if vv.d != callee || vv.kind == 0 {
         continue;
       }
-      for o in stmts {
-        if o#index <= i || o#index > last {
-          continue;
-        }
-        so = node_at(body, 0, sz, o);
-        for wv in watch {
-          if wv#index % 2 == 0 && !opt_vr_disturb::namings_avoid_place(b, dmap, caller, so, wv, watch[wv#index + 1]!) {
-            declined[callee] = true;
-          }
+      if vv.root_v >= len(args) {
+        declined[callee] = true;
+        continue;
+      }
+      base = opt_vr_disturb::call_arg_place(b, args[vv.root_v]!);
+      if base.v < 0 {
+        declined[callee] = true;
+        continue;
+      }
+      watch += [base.v, opt_vr_disturb::add_offset(base.f, vv.root_f)];
+    }
+    if len(watch) == 0 {
+      continue;
+    }
+    for o in stmts {
+      if o#index <= i || o#index > last {
+        continue;
+      }
+      so = node_at(body, 0, sz, o);
+      for wv in watch {
+        if wv#index % 2 == 0 && !opt_vr_disturb::namings_avoid_place(b, dmap, caller, so, wv, watch[wv#index + 1]!) {
+          declined[callee] = true;
         }
       }
     }

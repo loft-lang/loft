@@ -1031,7 +1031,7 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<ReshapeRefusal> 
   if !enabled() {
     return out;
   }
-  dmap = opt_vr_disturb::params_map(b);
+  dmap = opt_vr_disturb::params_map(b, std_end);
   ops = own::ops_of(b);
   nd = len(b.data.definitions);
   walker = scope_view_walk::new_walker(b, dmap);

@@ -573,41 +573,56 @@ pub struct DPlace {
   pub via: integer,
 }
 
+// The places found so far, each function's own chained so that one is found without reading the
+// others': `head` is a function's latest entry in `all` and `next` the one before it, -1 for none.
+struct Found {
+  all: vector<DPlace>,
+  head: vector<integer>,
+  next: vector<integer>,
+}
+
+// The entry of `(slot, f)` of function `d`, -1 for none.
+fn found_at(out: Found, d: integer, slot: integer, f: integer) -> integer {
+  i = out.head[d]!;
+  #ends "a chain runs from a later entry to an earlier one"
+  while i >= 0 {
+    if out.all[i]!.slot == slot && out.all[i]!.f == f {
+      return i;
+    }
+    i = out.next[i]!;
+  }
+  -1
+}
+
 // `record_param`: fold `(slot, f)` for `d` into `out` as `ParamDisturbance::merge` does — the
 // shallower depth, the deeper deepest (past `DEEPEST_BOUND` unbounded), a removal over any
 // other cause, an opaque hand-over and a growth sticking; true when anything changed.  A growth
 // moves its own container's elements and nothing a further element read reaches, so the
 // shallowest and deepest depths bound the views it ends (@C189).
-fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean, cleared: boolean, via: integer = -1) -> boolean {
-  for e in out {
-    if e.d == d && e.slot == slot && e.f == f {
-      ndepth = if depth < e.depth { depth } else { e.depth };
-      ndeep = if deepest > e.deepest { deepest } else { e.deepest };
-      if ndeep > DEEPEST_BOUND {
-        ndeep = 255;
-      }
-      ncause = if cause == REMOVED { REMOVED } else { e.cause };
-      nopaque = e.opaque || opaque;
-      nspan = if span > e.span { span } else { e.span };
-      ngrows = e.grows || grows;
-      ncleared = e.cleared || cleared;
-      if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span && ngrows == e.grows && ncleared == e.cleared {
-        return false;
-      }
-      out[e#index].grows = ngrows;
-      out[e#index].cleared = ncleared;
-      out[e#index].depth = ndepth;
-      out[e#index].deepest = ndeep;
-      out[e#index].cause = ncause;
-      out[e#index].opaque = nopaque;
-      out[e#index].span = nspan;
-      if via >= 0 {
-        out[e#index].via = via;
-      }
-      return true;
-    }
+fn record(out: Found, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean, cleared: boolean, via: integer = -1) -> boolean {
+  at = found_at(out, d, slot, f);
+  if at < 0 {
+    out.next += [out.head[d]!];
+    out.head[d] = len(out.all);
+    out.all += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span, grows: grows, cleared: cleared, via: via }];
+    return true;
   }
-  out += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span, grows: grows, cleared: cleared, via: via }];
+  e = out.all[at]!;
+  ndepth = if depth < e.depth { depth } else { e.depth };
+  ndeep = if deepest > e.deepest { deepest } else { e.deepest };
+  if ndeep > DEEPEST_BOUND {
+    ndeep = 255;
+  }
+  ncause = if cause == REMOVED { REMOVED } else { e.cause };
+  nopaque = e.opaque || opaque;
+  nspan = if span > e.span { span } else { e.span };
+  ngrows = e.grows || grows;
+  ncleared = e.cleared || cleared;
+  if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span && ngrows == e.grows && ncleared == e.cleared {
+    return false;
+  }
+  nvia = if via >= 0 { via } else { e.via };
+  out.all[at] = DPlace { d: d, slot: slot, f: f, depth: ndepth, deepest: ndeep, cause: ncause, opaque: nopaque, span: nspan, grows: ngrows, cleared: ncleared, via: nvia };
   true
 }
 
@@ -817,10 +832,55 @@ fn visible(def: ir::Definition, v: integer) -> boolean {
   true
 }
 
+// Marks in `live` the functions the calls under `n` name, each new one also in `todo`.
+fn mark_called(b: ir::Bundle, n: ir::Node, live: vector<boolean>, todo: vector<integer>) {
+  match n {
+    NdCall { def_nr, args: _ } => {
+      if def_nr >= 0 && def_nr < len(live) && !live[def_nr]! && binds::is_loft_defined(b.data.definitions[def_nr]!) {
+        live[def_nr] = true;
+        todo += [def_nr];
+      }
+    },
+    _ => {},
+  }
+  for k in el_kids(n) {
+    mark_called(b, k, live, todo);
+  }
+}
+
+// The functions from definition `from` on and every function their calls reach.  All of them
+// where one of these holds a function value: what that value names is asked of the whole program.
+fn reached_from(b: ir::Bundle, from: integer) -> vector<boolean> {
+  nd = len(b.data.definitions);
+  live: vector<boolean> = [for d in 0..nd { d >= from }];
+  todo: vector<integer> = [];
+  for d in from..nd {
+    if binds::is_loft_defined(b.data.definitions[d]!) {
+      todo += [d];
+    }
+  }
+  #ends "a function enters the list once, when it is marked"
+  while len(todo) > 0 {
+    d = todo[len(todo) - 1]!;
+    todo.remove(len(todo) - 1);
+    def = b.data.definitions[d]!;
+    if has_fn_var(def.variables) || (def.closure_record >= 0 && def.closure_record < opt_vr_fnvalue::NONE) {
+      return [for _ in 0..nd { true }];
+    }
+    for c in def.code {
+      mark_called(b, c, live, todo);
+    }
+  }
+  live
+}
+
 // `disturbed_params_map`: per loft function, the parameter places it disturbs, closed over the
-// call graph.
-pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
-  out: vector<DPlace> = [];
+// call graph.  `from`: a pass that asks only about the calls made by the functions from there on
+// leaves out the functions no such call reaches.
+pub fn params_map(b: ir::Bundle, from: integer = 0) -> vector<DPlace> {
+  nd = len(b.data.definitions);
+  live = if from > 0 && env_variable("LOFT_TRACE_DISTURB") == null { reached_from(b, from) } else { [for _ in 0..nd { true }] };
+  out = Found { all: [], head: [for _ in 0..nd { -1 }], next: [] };
   work: vector<integer> = [];
   // The forward edges `[callee, slot, caller, base_v, base_f, base_depth, …]`.
   fwd: vector<integer> = [];
@@ -829,7 +889,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
   ops = own::ops_of(b);
   for def in b.data.definitions {
     d = def#index;
-    if !binds::is_loft_defined(def) {
+    if !live[d]! || !binds::is_loft_defined(def) {
       continue;
     }
     if len(def.attributes) > 0 && len(def.code) > 0 && !(def.code[0]! is NdNull) {
@@ -862,49 +922,47 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
       }
     }
   }
+  // Each callee's edges in the order they were found: `first` its first, `after` the next one.
+  edges = len(fwd) / 6;
+  first: vector<integer> = [for _ in 0..nd { -1 }];
+  after: vector<integer> = [for _ in 0..edges { -1 }];
+  for i in rev(0..edges) {
+    after[i] = first[fwd[i * 6]!]!;
+    first[fwd[i * 6]!] = i;
+  }
   for _ in 0..1000000 {
-    if len(work) == 0 {
+    n = len(work);
+    if n == 0 {
       break;
     }
-    callee = work[len(work) - 3]!;
-    slot = work[len(work) - 2]!;
-    inner = work[len(work) - 1]!;
-    work = work[0..len(work) - 3];
-    depth = -1;
-    deepest = 0;
-    cause = REMOVED;
-    opaque = false;
-    span = -1;
-    grows = false;
-    cleared = false;
-    for e in out {
-      if e.d == callee && e.slot == slot && e.f == inner {
-        depth = e.depth;
-        deepest = e.deepest;
-        cause = e.cause;
-        opaque = e.opaque;
-        span = e.span;
-        grows = e.grows;
-        cleared = e.cleared;
-      }
-    }
-    if depth < 0 {
+    callee = work[n - 3]!;
+    slot = work[n - 2]!;
+    inner = work[n - 1]!;
+    work.remove(n - 1);
+    work.remove(n - 2);
+    work.remove(n - 3);
+    at = found_at(out, callee, slot, inner);
+    if at < 0 {
       continue;
     }
-    for x in fwd {
-      if x#index % 6 == 0 && x == callee && fwd[x#index + 1]! == slot {
-        caller = fwd[x#index + 2]!;
-        base = Place { v: fwd[x#index + 3]!, f: fwd[x#index + 4]!, depth: fwd[x#index + 5]! };
-        p = compose(base, inner, depth);
-        deep = base.depth + deepest;
-        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, cause, opaque, span, grows, cleared, via: callee) {
+    e = out.all[at]!;
+    x = first[callee]!;
+    #ends "an edge is followed by a later one"
+    while x >= 0 {
+      if fwd[x * 6 + 1]! == slot {
+        caller = fwd[x * 6 + 2]!;
+        base = Place { v: fwd[x * 6 + 3]!, f: fwd[x * 6 + 4]!, depth: fwd[x * 6 + 5]! };
+        p = compose(base, inner, e.depth);
+        deep = base.depth + e.deepest;
+        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, e.cause, e.opaque, e.span, e.grows, e.cleared, via: callee) {
           work += [caller, p.v, p.f];
         }
       }
+      x = after[x]!;
     }
   }
   if env_variable("LOFT_TRACE_DISTURB") != null {
-    for e in out {
+    for e in out.all {
       def = b.data.definitions[e.d]!;
       pname = if e.slot >= opt_vr_fnvalue::CAPTURE { "capture+{(e.slot - opt_vr_fnvalue::CAPTURE) * 4}" } else { def.variables.variables[e.slot]!.name };
       field = if e.f == ANY { "whole" } else { "+{e.f}" };
@@ -912,7 +970,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
       eprintln("[disturb] {def.name} {cause_name(e.cause)} through parameter `{pname}` ({field}, depth {e.depth}){via_txt}");
     }
   }
-  out
+  out.all
 }
 
 // The payload's byte offset in a `__nullable<τ>` slot
@@ -1033,7 +1091,7 @@ fn is_param(f: ir::Function, v: integer) -> boolean {
 // A closure's events on what it CAPTURED,
 // read off its capture view, each place's slot the capture's; and the calls that hand a
 // captured place on, as forward edges.
-fn capture_places(b: ir::Bundle, d: integer, out: vector<DPlace>, work: vector<integer>, fwd: vector<integer>) {
+fn capture_places(b: ir::Bundle, d: integer, out: Found, work: vector<integer>, fwd: vector<integer>) {
   cv = opt_vr_fnvalue::capture_view(b, d);
   if cv == null {
     return;
@@ -1082,7 +1140,7 @@ fn cap_fw_walk(b: ir::Bundle, cv: opt_vr_fnvalue::CapView, d: integer, n: ir::No
 // (`fn_param_targets`), forwards those definitions' facts to the parameters it is handed and to
 // the ones a closure captured; a value that may hold any may grow or remove from every heap
 // value it is handed, so each place rooted at `d`'s own parameter is answered, opaque.
-fn through_fn_values(b: ir::Bundle, d: integer, defs: own::Defs, targets: opt_vr_fnvalue::Targets, out: vector<DPlace>, work: vector<integer>, fwd: vector<integer>) {
+fn through_fn_values(b: ir::Bundle, d: integer, defs: own::Defs, targets: opt_vr_fnvalue::Targets, out: Found, work: vector<integer>, fwd: vector<integer>) {
   def = b.data.definitions[d]!;
   fv_walk(b, def, d, def.code[0]!, defs, targets, out, work, fwd);
 }
@@ -1096,7 +1154,7 @@ fn forward_args(b: ir::Bundle, f: ir::Function, t: integer, d: integer, args: ve
   }
 }
 
-fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: own::Defs, targets: opt_vr_fnvalue::Targets, out: vector<DPlace>, work: vector<integer>, fwd: vector<integer>) {
+fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: own::Defs, targets: opt_vr_fnvalue::Targets, out: Found, work: vector<integer>, fwd: vector<integer>) {
   u = loop_shape::unspan(n);
   match u {
     NdCallRef { var: fv, args } => {
