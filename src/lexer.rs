@@ -3684,6 +3684,62 @@ impl Lexer {
         found
     }
 
+    /// Is the closing `]` that comes next followed by a `+` chain with an operand that is a
+    /// call given something (`[7] + f(b)`, `[7] + [b.count()]`)?  Such an operand may read,
+    /// through what it is given, the place the chain is assigned to; a call through a function
+    /// value (`is_value` its name, or a `)`) may through what the closure captured.  A string
+    /// that opens a hole stops the scan, whose answer is then yes.  The lexer is restored.
+    pub fn peek_chain_gives_to_a_call(&mut self, is_value: impl Fn(&str) -> bool) -> bool {
+        let saved = self.link();
+        let mut depth: i32 = 0;
+        let mut found = false;
+        if self.has_token("]") && self.peek_token("+") {
+            // What a `(` would call: a name (`is_value` its answer) or a parenthesised value.
+            let mut callee = false;
+            // The call reaches a record without being given one here.
+            let mut reaches = false;
+            let mut after_dot = false;
+            loop {
+                if matches!(self.peek.has, LexItem::None) || (depth == 0 && self.peek_token(";")) {
+                    break;
+                }
+                if matches!(self.peek.has, LexItem::CString(_)) && self.mode != Mode::Code {
+                    found = true;
+                    break;
+                }
+                if self.peek_token("(") {
+                    self.cont();
+                    if callee && (reaches || !self.peek_token(")")) {
+                        found = true;
+                        break;
+                    }
+                    callee = false;
+                    depth += 1;
+                    continue;
+                }
+                if let LexItem::Identifier(name) = &self.peek.has {
+                    callee = true;
+                    reaches = after_dot || is_value(name);
+                } else {
+                    callee = self.peek_token(")");
+                    reaches = callee;
+                }
+                after_dot = self.peek_token(".");
+                if self.peek_token("[") || self.peek_token("{") {
+                    depth += 1;
+                } else if self.peek_token(")") || self.peek_token("]") || self.peek_token("}") {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                }
+                self.cont();
+            }
+        }
+        self.revert(saved);
+        found
+    }
+
     /// The kind of the subscript whose `[` was just consumed, by a `..` at its own depth; a
     /// scan stopped first (a hole-opening string) cannot say.  Part of
     /// [`peek_literal_subscript`](Self::peek_literal_subscript), which restores the lexer.
