@@ -167,7 +167,7 @@ pub fn materialize_join_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb:
     return null;
   }
   tail = el_ir::unspan(el_ir::last(bl.operators));
-  jt = match tail { NdBlock { block: tb } => if tb[0].name == "scalar_match" || tb[0].name == "block" { tb[0].result[0] ?? ir::TyVoid } else { return null }, _ => return null };
+  jt = match tail { NdBlock { block: tb } => if tb[0].name == "scalar_match" || tb[0].name == "match" || tb[0].name == "block" { tb[0].result[0] ?? ir::TyVoid } else { return null }, _ => return null };
   // (Every borrow a local of the body: a join that also hands back a parameter is answered
   // through the parameters' own route.)
   local_view = len(el_types::deps(jt)) > 0 && len([for jd in el_types::deps(jt) if jd >= len(vars.vars) || vars.vars[jd].argument { jd }]) == 0;
