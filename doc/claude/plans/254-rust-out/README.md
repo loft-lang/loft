@@ -131,8 +131,110 @@ port, built once:
 | A leak guard that counts text buffers | 5 | The store leak guard does not; the port does not read `LOFT_TEXT_TIMELINE` |
 | The same file run several ways | 5 | As built, with a rewrite off, under a verifier |
 
+The 31 tests, file by file under the feature each waits on, are in
+[runner-handoff.md](runner-handoff.md), written for the port's builder.
+
 Two corpora the wrappers run sit under `doc/claude/plans/`, where no runner looks, and
 `tests/c_tail/exits.loft` is refused by the port probed here.
+
+## What a sample of the candidate class says
+
+Before reading the 96 files where a `.loft` test cites the same rule or issue, 40 of their
+1,952 tests were drawn at random and judged one by one
+([test-ledger-sample.tsv](test-ledger-sample.tsv)): 24 the ledger calls candidate, 16 it calls
+owed.
+
+| Verdict | Of 40 | Scaled to the class |
+|---|---|---|
+| Closed — a `.loft` test has the same program shape and asserts the same outcome | 5 | about 240 |
+| Partial — the cell under the same rule exists and lacks this test's case | 13 | about 480 |
+| Owed — nothing asserts it | 7 | about 280 |
+| Reads the compiler's output | 6 | about 340 |
+| Tests a host tool | 8 | about 590 |
+| Leaves | 1 | about 20 |
+
+Forty tests give the shape, not the count.  What the sample settles:
+
+- **The class is not mostly closable.**  One test in eight has its equivalent, and two of
+  the five closed ones only by coverage that happens to contain the construct.
+- **The ledger's guess per test predicts nothing.**  Its first candidate was the real
+  equivalent in 1 of the 24 rows it offered one for, and 2 of the 5 closed tests were ones it
+  called owed.  A shared rule tag finds the right cell and the wrong case.
+- **Nearly half are not language tests.**  14 of 40 read tool output or test a host tool,
+  in files the ledger classes by their majority.
+- **A partial is one position on an axis**: the vector element where the cell has the field
+  and the tuple, two view bases where it has one, the 4-byte character.  That is a case
+  added to an existing cell, not a new one.
+- **What no `.loft` test can say today**: that a warning is absent or stands at a column,
+  what `--production` logs, a `main` that returns a text.  Some `.loft` files the Rust tests
+  drive assert nothing themselves: the Rust test is the oracle.  And the suite's attic, which
+  the ledger does not search, holds two of the five equivalents.
+
+So the pass over this class is read as the Rust test first, then the cell: the ledger's
+candidates are not a list to tick off.
+
+## The ledger by test
+
+A file's class is its majority, and the two readings above found a fifth to a half of the
+tests in a file outside it.  `test_ledger.py` therefore classes each test again, from its own
+body and the helpers of the file it calls, and `test-ledger-tests.tsv` carries that class.
+
+| A test's class | Tests | What closes it |
+|---|---|---|
+| language — a loft program and the answer or refusal it must give | 1,763 | A suite cell: found, extended by a case, or written |
+| wrapper — runs a `.loft` file that exists | 477 | The file, once the runner can arm it as the wrapper does |
+| output — reads what the compiler prints | 715 | The same output of the loft toolchain (waits on P2) |
+| host — a host tool, the command line, the harness | 788 | Moves with that tool's port (P4) |
+| script — runs a script or reads the tree | 83 | The ledger of scripts (R6) |
+| leaves — a Rust type or function | 245 | Nothing to make |
+
+So 2,240 of the 4,071 tests want a `.loft` equivalent, where the classes of the files said
+2,700; 296 of the language tests have a `.loft` test naming their rule or issue.  The
+language tests sit in every class of file: 1,180 in the candidate files, 325 in the owed
+ones, 253 in files that mostly read output.
+
+Against the 106 tests judged by hand the per-test class agrees for 77, and for 84 on the
+split that sizes the work (wants an equivalent, reads output, host or leaves); the class of
+the file agreed for 43.  Its errors lean one way: of the 21 hand-judged output tests it calls
+9 language or wrapper.  It sizes the pass and orders it; the verdict on a test is still its
+row in `test-ledger-closed.tsv`.
+
+## What the output tests read
+
+The 715 tests the ledger classes output, by the output each names:
+
+| Output | Tests | The port's source names it |
+|---|---|---|
+| A trace or dump switch (`LOFT_TRACE_*` and the like) | 262 | 126 yes (93 of them one switch, the destination trace); 21 in the C runtime only; 115 nowhere, over some 35 switches of one to seven tests each |
+| The `introspect` report | 140 | yes |
+| The per-file build: units, headers, their traces | 118 | yes |
+| A dump, a golden file, a census | 102 | — |
+| The emitted C | 93 | the generator is the port's own; `--emit-c` and `--native-emit` are not in its source |
+
+A sample of 36, drawn across the five rows and read one by one
+([test-ledger-output-sample.tsv](test-ledger-output-sample.tsv)):
+
+- **A third are not output tests** (12 of 36): five host tests, four language tests run
+  under a switch or a second build, two that become behaviour tests, one Rust unit test.
+  All 7 drawn from the dump row and 3 of the 5 per-file ones were of this kind — those two
+  rows are the classifier's weak names — against 2 of the 24 from the other three rows.  Read
+  that way the class holds about 500 tests.
+- **What an output test is for**: 16 of the 24 real ones show a rewrite fired, or did not,
+  where the program answers the same either way; 4 pin the shape of emitted code; 3 read a
+  report that is the product; 1 stands in for behaviour.
+- **Two thirds carry over as they are**: 16 of 24 are the same check on the port's output,
+  most with only a switch name or a searched text changed.  The port's `introspect` prints
+  the IR in the same form, and one trace matches to the line.
+- **The usual gap is a switch, not an output**: where the port lacks something it is more
+  often the `LOFT_NO_*` switch that turns a rewrite off than the text the test reads.  A test
+  that only wants a marker absent under its switch passes on a port that never writes the
+  marker: two of the sample are that.
+- **7 of 24 need the port to print something new**: five a trace line or a verdict each,
+  two a whole report (a drop-copy census, the `--report-copies` classes).
+
+All of it is read from the sources; no test was run against the port.  So this class does not
+wait on a design: it waits on the one executable (P2) for the flags, and on a list of
+switches and trace lines that the sample puts at roughly a third of its tests.
 
 ## What the scripts need first
 
