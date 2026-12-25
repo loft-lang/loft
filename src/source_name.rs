@@ -288,6 +288,11 @@ impl Places {
                 .to_string_lossy()
                 .into_owned();
         }
+        if Path::new(name).is_absolute() {
+            // A file on another drive than the state's keeps its path, stored with `/`; a parse
+            // names the file by the host's spelling.
+            return crate::file_access::plain_canonical_str(name);
+        }
         if !name.starts_with("./") && !name.starts_with("../") {
             return name.to_string();
         }
@@ -348,6 +353,33 @@ mod tests {
         }
         assert_eq!(one.stored("<probe>"), "<probe>");
         assert_eq!(one.found("<probe>"), "<probe>");
+    }
+
+    /// A file on another drive than the state's is stored by its whole path, with `/`, and is
+    /// found by the path a parse names it by.  One drive has no such name of its own, so the
+    /// second half asks for a whole path in another spelling than the canonical one.
+    /// @falsified-at f167ddd8a9 — the name came back as it was stored
+    #[test]
+    fn a_whole_path_reads_back_as_the_hosts_path() {
+        let dir = std::env::temp_dir().join(format!("loft_places_{}", std::process::id()));
+        crate::file_access::create_dir_all(&dir).expect("scratch dir");
+        let file = dir.join("x.loft");
+        crate::file_access::write(&file, "").expect("a source");
+        let parsed = crate::file_access::plain_canonical(&file)
+            .to_string_lossy()
+            .into_owned();
+        if crate::platform::is_windows_fs() {
+            let elsewhere = Places::new(Path::new("Q:/state/hdr"), "");
+            let stored = elsewhere.stored(&parsed);
+            assert_eq!(stored, crate::file_access::portable_str(&parsed));
+            assert_eq!(elsewhere.found(&stored), parsed);
+        }
+        let dir_name = crate::file_access::portable_str(
+            &crate::file_access::plain_canonical(&dir).to_string_lossy(),
+        );
+        let state = Places::new(&dir, "");
+        assert_eq!(state.found(&format!("{dir_name}/./x.loft")), parsed);
+        let _ = crate::file_access::remove_dir_all(&dir);
     }
 
     #[test]
