@@ -102,6 +102,21 @@ jobs:
           # The C compiler peaks near 9 GB on the generator; the cap leaves the 15 GB runner room.
           ulimit -v 13000000
           python3 scripts/lil_tools_publish.py --build ${{ matrix.tool }}
+      - name: Keep the state of the build per file
+        # The headers, C units and objects of each source file: with them an edit builds one file.
+        run: |
+          mkdir -p target/state
+          find selfhost -path '*/.loft/per-file' -o -path '*/.loft/cache/units' > target/state-dirs
+          if [ -s target/state-dirs ]; then
+            tar -c --zstd -f "target/state/${{ matrix.tool }}.tar.zst" -T target/state-dirs
+            ls -l target/state
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: state-${{ matrix.tool }}
+          path: target/state
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Offer it
         env:
           GH_TOKEN: ${{ github.token }}
