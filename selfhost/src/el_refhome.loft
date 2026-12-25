@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-H-RefHome`, `@FR-H-Removed` (src/scopes/stored_refs.rs `stored_reference_homes`,
+// `@FR-H-RefHome`, `@FR-H-Removed` (`stored_reference_homes`,
 // loft#2612, loft#2621, loft#2859): a record a stored reference names lives as long as its
 // holder — hoisting deeper-block homes to the holder's enclosing block, checking re-minted holder
 // copies and loop/outliving escapes, and clearing or refusing home-local nulls.
 //
-// `own_fresh_binds` (src/parser/expressions.rs): a vector local that borrows at one bind and is
+// `own_fresh_binds`: a vector local that borrows at one bind and is
 // bound to a call's fresh vector result at another takes an owner for that result.  It reads the
 // callee's declared result as the pass meets it, so a loft callee declared further down — whose
 // result borrow its own body has not declared yet — is wrapped while one declared above is not.
@@ -363,7 +363,7 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) {
     }
   }
   if len(w.hoists) > 0 {
-    // Sort by `block` ascending so outermost holder wins per owner (`match_fields.rs:1987`).
+    // Sort by `block` ascending so outermost holder wins per owner.
     ordered: vector<RefHoist> = [];
     for h in w.hoists {
       pos = len(ordered);
@@ -768,8 +768,8 @@ fn note_home_removal(w: RefWalk, bl: ir::Block) {
 
 #long "inherited"
 fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
-  u = el_ir::unspan(code);
-  match u {
+  match code { NdSpan { inner } => { walk_ref_node(e, w, inner); return; }, _ => {} }
+  match code {
     NdLine { n: ln } => {
       if ln > 0 {
         w.cur_line = ln;
@@ -925,10 +925,12 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
       }
       return;
     },
+    NdReturn { inner } => walk_ref_node(e, w, inner), NdDrop { inner } => walk_ref_node(e, w, inner),
+    NdYield { inner } => walk_ref_node(e, w, inner), NdTuplePut { inner } => walk_ref_node(e, w, inner),
+    NdIter { create, next, init } => { walk_ref_node(e, w, create); walk_ref_node(e, w, next); walk_ref_node(e, w, init); },
+    NdCallRef { args } => { for c in args { walk_ref_node(e, w, c); } },
+    NdTuple { items } => { for c in items { walk_ref_node(e, w, c); } }, NdParallel { arms } => { for c in arms { walk_ref_node(e, w, c); } },
     _ => {}
-  }
-  for c in el_ir::children(u) {
-    walk_ref_node(e, w, c);
   }
 }
 
@@ -1555,7 +1557,8 @@ fn answered_args(e: el::El, n: ir::Node) -> vector<ir::Node> {
 }
 
 fn copy_aliases(e: el::El, n: ir::Node, from: vector<integer>) {
-  match el_ir::unspan(n) {
+  match n { NdSpan { inner } => { copy_aliases(e, inner, from); return; }, _ => {} }
+  match n {
     NdSet { var: k, inner } => {
       whole = match el_ir::unspan(inner) {
         NdVar { n: r } => from.contains(r),
@@ -1564,11 +1567,16 @@ fn copy_aliases(e: el::El, n: ir::Node, from: vector<integer>) {
       if whole && !from.contains(k) {
         from += [k];
       }
+      copy_aliases(e, inner, from);
     },
+    NdReturn { inner } => copy_aliases(e, inner, from), NdDrop { inner } => copy_aliases(e, inner, from),
+    NdYield { inner } => copy_aliases(e, inner, from), NdTuplePut { inner } => copy_aliases(e, inner, from),
+    NdIf { cond, t, f } => { copy_aliases(e, cond, from); copy_aliases(e, t, from); copy_aliases(e, f, from); },
+    NdIter { create, next, init } => { copy_aliases(e, create, from); copy_aliases(e, next, from); copy_aliases(e, init, from); },
+    NdCall { args } => { for c in args { copy_aliases(e, c, from); } }, NdCallRef { args } => { for c in args { copy_aliases(e, c, from); } },
+    NdInsert { items } => { for c in items { copy_aliases(e, c, from); } }, NdTuple { items } => { for c in items { copy_aliases(e, c, from); } }, NdParallel { arms } => { for c in arms { copy_aliases(e, c, from); } },
+    NdBlock { block } => { for c in block[0]!.operators { copy_aliases(e, c, from); } }, NdLoop { block } => { for c in block[0]!.operators { copy_aliases(e, c, from); } },
     _ => {}
-  }
-  for c in el_ir::children(n) {
-    copy_aliases(e, c, from);
   }
 }
 
@@ -1586,7 +1594,8 @@ fn copy_src_in(e: el::El, n: ir::Node, from: vector<integer>) -> boolean {
 }
 
 fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth: integer, seen: vector<integer>) -> boolean {
-  match el_ir::unspan(n) {
+  match n { NdSpan { inner } => return copies_into(e, inner, from, dv, depth, seen), _ => {} }
+  match n {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if len(args) == 3 {
@@ -1606,15 +1615,21 @@ fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth
           }
         }
       }
+      for c in args { if copies_into(e, c, from, dv, depth, seen) { return true; } }
+      false
     },
-    _ => {}
+    NdSet { inner } => copies_into(e, inner, from, dv, depth, seen), NdReturn { inner } => copies_into(e, inner, from, dv, depth, seen),
+    NdDrop { inner } => copies_into(e, inner, from, dv, depth, seen), NdYield { inner } => copies_into(e, inner, from, dv, depth, seen), NdTuplePut { inner } => copies_into(e, inner, from, dv, depth, seen),
+    NdIf { cond, t, f } => copies_into(e, cond, from, dv, depth, seen) || copies_into(e, t, from, dv, depth, seen) || copies_into(e, f, from, dv, depth, seen),
+    NdIter { create, next, init } => copies_into(e, create, from, dv, depth, seen) || copies_into(e, next, from, dv, depth, seen) || copies_into(e, init, from, dv, depth, seen),
+    NdCallRef { args } => { for c in args { if copies_into(e, c, from, dv, depth, seen) { return true; } } false },
+    NdInsert { items } => { for c in items { if copies_into(e, c, from, dv, depth, seen) { return true; } } false },
+    NdTuple { items } => { for c in items { if copies_into(e, c, from, dv, depth, seen) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if copies_into(e, c, from, dv, depth, seen) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if copies_into(e, c, from, dv, depth, seen) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if copies_into(e, c, from, dv, depth, seen) { return true; } } false },
+    _ => false
   }
-  for c in el_ir::children(n) {
-    if copies_into(e, c, from, dv, depth, seen) {
-      return true;
-    }
-  }
-  false
 }
 
 fn carries_into(e: el::El, f: integer, src_idx: integer, dst_idx: integer, depth: integer) -> boolean {
@@ -2574,7 +2589,7 @@ fn store_binds(e: el::El, vars: ir::Function, n: ir::Node, v: integer) -> intege
   c
 }
 
-// H7, `Parser::rotate_loop_retbufs` (src/parser/expressions.rs; its doc comment is the spec): a
+// H7, `Parser::rotate_loop_retbufs`: a
 // function returning a heap value clears the caller's return buffer on entry, and a loop runs
 // one call site again — after one round the target IS the site's `__ref_N`, so the next call
 // would clear its own argument.  Such a site takes a second buffer and the two are rotated after
@@ -2689,41 +2704,48 @@ pub fn tuple_only_read(e: el::El, vars: el_vars::Vars, code: ir::Node, p: intege
 }
 
 fn reaches_member(v: ir::Node, p: integer, aliases: vector<integer>, whole: boolean) -> boolean {
-  match el_ir::unspan(v) {
-    NdTupleGet { var, idx: _ } => {
-      if var == p {
-        return true;
-      }
-      aliases.contains(var)
-    },
+  match v { NdSpan { inner } => return reaches_member(inner, p, aliases, whole), _ => {} }
+  match v {
+    NdTupleGet { var, idx: _ } => var == p || aliases.contains(var),
     NdVar { n } => (n == p && whole) || aliases.contains(n),
-    _ => {
-      for ch in el_ir::children(el_ir::unspan(v)) {
-        if reaches_member(ch, p, aliases, whole) {
-          return true;
-        }
-      }
-      false
-    }
+    NdSet { inner } => reaches_member(inner, p, aliases, whole), NdReturn { inner } => reaches_member(inner, p, aliases, whole),
+    NdDrop { inner } => reaches_member(inner, p, aliases, whole), NdYield { inner } => reaches_member(inner, p, aliases, whole), NdTuplePut { inner } => reaches_member(inner, p, aliases, whole),
+    NdIf { cond, t, f } => reaches_member(cond, p, aliases, whole) || reaches_member(t, p, aliases, whole) || reaches_member(f, p, aliases, whole),
+    NdIter { create, next, init } => reaches_member(create, p, aliases, whole) || reaches_member(next, p, aliases, whole) || reaches_member(init, p, aliases, whole),
+    NdCall { args } => { for ch in args { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    NdCallRef { args } => { for ch in args { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    NdInsert { items } => { for ch in items { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    NdTuple { items } => { for ch in items { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    NdParallel { arms } => { for ch in arms { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    NdBlock { block } => { for ch in block[0]!.operators { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    NdLoop { block } => { for ch in block[0]!.operators { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    _ => false
   }
 }
 
 fn collect_member_aliases(code: ir::Node, p: integer, aliases: vector<integer>) {
-  match el_ir::unspan(code) {
+  match code { NdSpan { inner } => { collect_member_aliases(inner, p, aliases); return; }, _ => {} }
+  match code {
     NdSet { var, inner } => {
       if var != p && !aliases.contains(var) && reaches_member(inner, p, aliases, true) {
         aliases += [var];
       }
+      collect_member_aliases(inner, p, aliases);
     },
+    NdReturn { inner } => collect_member_aliases(inner, p, aliases), NdDrop { inner } => collect_member_aliases(inner, p, aliases),
+    NdYield { inner } => collect_member_aliases(inner, p, aliases), NdTuplePut { inner } => collect_member_aliases(inner, p, aliases),
+    NdIf { cond, t, f } => { collect_member_aliases(cond, p, aliases); collect_member_aliases(t, p, aliases); collect_member_aliases(f, p, aliases); },
+    NdIter { create, next, init } => { collect_member_aliases(create, p, aliases); collect_member_aliases(next, p, aliases); collect_member_aliases(init, p, aliases); },
+    NdCall { args } => { for ch in args { collect_member_aliases(ch, p, aliases); } }, NdCallRef { args } => { for ch in args { collect_member_aliases(ch, p, aliases); } },
+    NdInsert { items } => { for ch in items { collect_member_aliases(ch, p, aliases); } }, NdTuple { items } => { for ch in items { collect_member_aliases(ch, p, aliases); } }, NdParallel { arms } => { for ch in arms { collect_member_aliases(ch, p, aliases); } },
+    NdBlock { block } => { for ch in block[0]!.operators { collect_member_aliases(ch, p, aliases); } }, NdLoop { block } => { for ch in block[0]!.operators { collect_member_aliases(ch, p, aliases); } },
     _ => {}
-  }
-  for ch in el_ir::children(el_ir::unspan(code)) {
-    collect_member_aliases(ch, p, aliases);
   }
 }
 
 fn member_writes(e: el::El, code: ir::Node, p: integer, aliases: vector<integer>, ret_holds_ref: boolean, c: opt_length::Cache) -> boolean {
-  hit = match el_ir::unspan(code) {
+  match code { NdSpan { inner } => return member_writes(e, inner, p, aliases, ret_holds_ref, c), _ => {} }
+  hit = match code {
     NdCall { def_nr, args } => {
       callee = el::def(e, def_nr);
       if starts_with(ir::def_label(callee), "n___lambda_") {
@@ -2756,10 +2778,18 @@ fn member_writes(e: el::El, code: ir::Node, p: integer, aliases: vector<integer>
   if hit {
     return true;
   }
-  for ch in el_ir::children(el_ir::unspan(code)) {
-    if member_writes(e, ch, p, aliases, ret_holds_ref, c) {
-      return true;
-    }
+  match code {
+    NdSet { inner } => member_writes(e, inner, p, aliases, ret_holds_ref, c), NdReturn { inner } => member_writes(e, inner, p, aliases, ret_holds_ref, c),
+    NdDrop { inner } => member_writes(e, inner, p, aliases, ret_holds_ref, c), NdYield { inner } => member_writes(e, inner, p, aliases, ret_holds_ref, c), NdTuplePut { inner } => member_writes(e, inner, p, aliases, ret_holds_ref, c),
+    NdIf { cond, t, f: fb } => member_writes(e, cond, p, aliases, ret_holds_ref, c) || member_writes(e, t, p, aliases, ret_holds_ref, c) || member_writes(e, fb, p, aliases, ret_holds_ref, c),
+    NdIter { create, next, init } => member_writes(e, create, p, aliases, ret_holds_ref, c) || member_writes(e, next, p, aliases, ret_holds_ref, c) || member_writes(e, init, p, aliases, ret_holds_ref, c),
+    NdCall { args } => { for ch in args { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    NdCallRef { args } => { for ch in args { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    NdInsert { items } => { for ch in items { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    NdTuple { items } => { for ch in items { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    NdParallel { arms } => { for ch in arms { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    NdBlock { block } => { for ch in block[0]!.operators { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    NdLoop { block } => { for ch in block[0]!.operators { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    _ => false
   }
-  false
 }

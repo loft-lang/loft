@@ -676,27 +676,23 @@ library before it starts (`loft-libs-world`'s `hex_ground` guide: seven units, `
 
 ### B14 — an interpreted run starts at once (S) — README `Q13`, loft#2903
 
-A plain `loft --interpret prog.loft` builds a C unit for every library it loads from the
-package's own tree before the program starts (`src/main.rs`, `pending_native_compile` →
-`native_artifact::cached_or_build_shared_cdylib`); the test runner interprets the same
-libraries and builds nothing (`test_runner.rs`, only a hand-written library is loaded).  On an
-empty cache the build is the whole run: `hex_ground`'s guide, seven units, 48 s cold against
-4 s interpreted, and about four minutes on CI, where every runner is cold.
+**Done.**  An interpreted run adopts a library's fresh unit and otherwise interprets the
+library, as the test runner does; it builds nothing and writes nothing into the package.  Two
+things build a unit: `loft build-native <lib>`, and a run under `LOFT_REQUIRE_NATIVE=1`.  No
+build is started beside a run: it would write into a package nobody asked to build.
 
-- **A — the cure.**  An interpreted run never builds a unit before it starts.  It adopts a
-  library's unit when a fresh one is in the cache, and otherwise interprets the library, as
-  the test runner does.  Which builds then make the unit for a later run (one started beside
-  the run, or only an explicit build) is decided by the measurement below, not assumed.
-- **B — the guard's key.**  `LOFT_STORE_GUARD` keys a library unit apart though the unit's C
-  is the same with it and without it (all seven units compared, `LOFT_KEEP_NATIVE_C=1`): it
-  becomes inert for `EnvKey::Unit` and stays keyed for `EnvKey::Parse`, whose cached parse
-  would skip the checks the guard adds to the scope pass (`@FR-Art-Inert`, `src/cache.rs`).
-- **C — the phase a timeout names.**  The unit build sets `timeout::checkpoint_phase`, so a
-  run that times out while building says so, not the last phase set before it.
-- **Guard:** a cold `--interpret` run of a program over an in-tree library writes no
-  `native-auto/` and answers as `--native` does; with a fresh unit in the cache it adopts it;
-  the guard switched on reuses the unit built without it; a build stopped by the bound names
-  its phase.  Measured: the `hex_ground` guide cold, against the 4 s of an interpreted run.
+- **A — the cure:** `native_adopt::find_unit` looks for the unit and leaves it unbuilt.  The
+  program image records where a missing unit would be, so a unit built later is a named miss
+  and is adopted (`startup_cache::ManifestState`, `amis`).
+- **B — the guard's key:** `LOFT_STORE_GUARD` is inert for `EnvKey::Unit` and keyed for
+  `EnvKey::Parse`, whose cached parse would skip the checks the guard adds to the scope pass
+  (`@FR-Art-Inert`, `src/cache.rs`).
+- **C — the phase a timeout names:** a unit build sets the phase `library-unit`.
+- **Guards:** `n3_parity::an_interpreted_run_adopts_a_fresh_unit_and_builds_none_2903`,
+  `n3_use_native::a_library_build_failure_stops_only_the_run_that_asked_for_the_build`,
+  `program_cache_libraries::a_program_whose_library_has_dependencies_or_builds_native_warms`.
+- **Measured:** `hex_ground`'s guide on empty caches, one loaded box: 9 s, against 191 s when
+  the run built its eight units first; the same output.
 
 ### B15 — a function's text does not depend on the order files load (M) — the lil gate
 

@@ -288,9 +288,9 @@ fn print_help() {
     println!(
         "  --interpret                   run in interpreter/bytecode mode (native is default)\n\
          \x20                               LOFT_NO_NATIVE_LIBS=1 additionally makes every `use`d\n\
-         \x20                               library interpret (skips its auto-native cdylib);\n\
-         \x20                               LOFT_REQUIRE_NATIVE=1 is the inverse — refuse to run\n\
-         \x20                               anything that would fall back to the interpreter"
+         \x20                               library interpret, one with a compiled unit too;\n\
+         \x20                               LOFT_REQUIRE_NATIVE=1 is the inverse — compile each\n\
+         \x20                               library, and refuse to run when one does not build"
     );
     println!(
         "  --script                      force beginner-script mode (loose top-level\n\
@@ -9127,7 +9127,7 @@ fn main() {
                     match loft::native_artifact::cached_or_build_shared_cdylib(
                         &p.data, &export, &pkg_str, &pending, &context,
                     ) {
-                        Ok(Some(so)) => {
+                        Ok(so) => {
                             // @PLN199 G2b — the artifact's full name (the stem a consumer's run
                             // computes) and the loft it runs in, the two fields of its registry
                             // binary entry.
@@ -9145,14 +9145,6 @@ fn main() {
                                 ],
                             );
                         }
-                        Ok(None) => {
-                            eprintln!(
-                                "loft build-native: `{name}` is being edited (dev-interpret); no cdylib produced"
-                            );
-                            std::process::exit(1);
-                        }
-                        // `@PLN206 P5` — a library the C writer declines has no unit: it runs
-                        // interpreted, answering the same.  Said, and not a failure.
                         Err(e) if e.starts_with(loft::c::hosted::REFUSED) => {
                             println!("interpreted: {e}");
                         }
@@ -10211,8 +10203,6 @@ fn main() {
     // (so `byte_code` emits `OpStaticCall`) ONLY on success.  A build failure (or
     // `LOFT_FORCE_NATIVE_BUILD_FAIL`) leaves the library unmarked → it **silently
     // interprets** — byte-identical, no `exit`, no dispatch to an unbuilt symbol.
-    // An auto-native program bypasses the program cache for now (artifact caching is
-    // N1/Phase D).
     // `LOFT_NO_NATIVE_LIBS=1` forces ALL `use`d libraries to interpret — the parity
     // reference (a library run native ≡ run interpreted) and a manual escape hatch.
     // A library compiles to a hosted C unit (@PLN206); no rustc takes part.
@@ -10255,7 +10245,12 @@ fn main() {
         std::mem::take(&mut p.pending_placed_libs);
     pending_native.retain(|d| !placed_libs.iter().any(|(_, pkg, _)| pkg == d));
     let mut auto_native_libs: Vec<String> = Vec::new();
-    let mut any_dev_interpret = false;
+    // Where the unit of each library this run interprets would be: a cached program is not
+    // replayed once one of them exists.
+    let mut missing_units: Vec<String> = Vec::new();
+    // `LOFT_REQUIRE_NATIVE`: a library did not build.  The run stops once each was tried, so every
+    // unit that does build is there for the next run.
+    let mut required_failed = false;
     // A library whose cdylib built but could not serve every export runs part-interpreted
     // and says so; a warm load would replay the marks without the notice, so such a run is
     // not cached.
@@ -10371,7 +10366,23 @@ fn main() {
             lib_dirs: p.lib_dirs.clone(),
             scope_entry: Some(abs_file.clone()),
         };
-        let built = if force_build_fail {
+        let built = if !native_required {
+            // An interpreted run builds nothing before it starts: the test runner's rule.
+            // `loft build-native` and `LOFT_REQUIRE_NATIVE=1` are what build a unit.
+            let unit =
+                loft::interp::native_adopt::find_unit(&p.data, &export, pkg_dir, &pending_native);
+            if !unit.fresh {
+                if std::env::var_os("LOFT_TRACE_NATIVE_GATE").is_some() {
+                    eprintln!(
+                        "[native-gate] {}: interpreted — no compiled unit for this loft",
+                        loft::file_access::file_name(pkg_dir).unwrap_or_default()
+                    );
+                }
+                missing_units.push(unit.path.to_string_lossy().into_owned());
+                continue;
+            }
+            Ok(unit.path)
+        } else if force_build_fail {
             Err("LOFT_FORCE_NATIVE_BUILD_FAIL".to_string())
         } else {
             loft::native_artifact::cached_or_build_shared_cdylib(
@@ -10383,7 +10394,7 @@ fn main() {
             )
         };
         match built {
-            Ok(Some(so)) => {
+            Ok(so) => {
                 // loft#831 — the build succeeding does not mean this process can
                 // dispatch through the artifact.  Load it and dlsym each bridge
                 // BEFORE marking, so a symbol that will not resolve leaves its
@@ -10447,67 +10458,19 @@ fn main() {
                     );
                 }
             }
-            Ok(None) => {
-                // Dev-interpret-on-edit (Step 4): the library is being actively
-                // edited, so it interprets this run — instant loop, no `rustc`, no
-                // marking, no warning (this is the intended fast path while you iterate).
-                // Do NOT cache the program: a warm load would replay this interpreted
-                // image and the "rebuild once editing settles" check would never fire.
-                if native_required {
-                    eprintln!(
-                        "loft: LOFT_REQUIRE_NATIVE is set, but library '{pkg_dir}' is being \
-                         edited (dev-interpret) and would run interpreted, not native. \
-                         Let its cdylib build (stop editing it), or unset LOFT_REQUIRE_NATIVE."
-                    );
-                    std::process::exit(1);
-                }
-                any_dev_interpret = true;
-            }
             Err(e) => {
-                // `@PLN206` — a library the C writer declines interprets, as each function the
-                // bridge declines does (only `LOFT_REQUIRE_NATIVE` asks otherwise); with no C
-                // compiler to build with it interprets too, and the one thing to do about it is
-                // said.  Anything else — `cc` refusing a unit the writer made — is a defect, and
-                // stops the run rather than hand back a partly-interpreted one.
-                if !native_required && e.starts_with(loft::c::hosted::REFUSED) {
-                    if loft::keys::hosted_verify() {
-                        eprintln!("loft: library '{pkg_dir}' runs interpreted this run — {e}");
-                    }
-                    continue;
-                }
-                if !native_required && e.starts_with(loft::c::hosted::NO_COMPILER) {
-                    if std::env::var_os("LOFT_TRACE_NATIVE_GATE").is_some() {
-                        eprintln!(
-                            "[native-gate] {}: interpreted — no compiled unit for this loft and \
-                             no C compiler",
-                            loft::file_access::file_name(pkg_dir).unwrap_or_default()
-                        );
-                    }
-                    eprintln!(
-                        "loft: library '{pkg_dir}' runs interpreted: install a C compiler (cc) \
-                         to run it compiled."
-                    );
-                    continue;
-                }
-                let why = if native_required {
-                    "LOFT_REQUIRE_NATIVE is set"
-                } else {
-                    "a C compiler is installed, so this is a real build failure"
-                };
-                // Name the escape hatch that actually applies.  `--interpret` chooses the
-                // interpreter for the PROGRAM; a `use`d library still builds its unit, so
-                // advising it sent a blocked reader nowhere (loft#815).
                 eprintln!(
                     "loft: library '{pkg_dir}' failed to build native ({e}).\n\
-                     {why} — refusing to silently interpret it (that would hand back a \
-                     partly-interpreted program).  Set LOFT_NO_NATIVE_LIBS=1 to run every \
-                     `use`d library interpreted on purpose (--interpret alone does not: it \
-                     selects the interpreter for your program, while a library still builds \
-                     its unit)."
+                     LOFT_REQUIRE_NATIVE is set — refusing to silently interpret it (that would \
+                     hand back a partly-interpreted program).  Unset it to run a library with no \
+                     compiled unit interpreted."
                 );
-                std::process::exit(1);
+                required_failed = true;
             }
         }
+    }
+    if required_failed {
+        std::process::exit(1);
     }
     // @PLN181 — the standard library's compiled loft bodies, its C unit adopted like a `use`d
     // library's (@C71) when the program is INTERPRETED; `--native` compiles those bodies itself,
@@ -10568,11 +10531,10 @@ fn main() {
     // Auto-native programs are cached too (loft#1684): the bundle carries the
     // functions' native marks and the manifest records the cdylibs and marking
     // context, so a warm load wires the same artifacts without re-parsing.
-    // Skipped when a library took the dev-interpret-on-edit path (caching the
-    // interpreted image would pin it and suppress the post-edit rebuild check)
-    // and when a cdylib served only part of its exports.
+    // A library interpreted for want of a unit is named in the manifest, so the image is not
+    // replayed once the unit exists.  Skipped when a cdylib served only part of its exports.
     // A per-file build keeps no bundle; its manifest alone keys its binary for the next run.
-    if per_file.is_some() && source_key_on && !any_dev_interpret && !any_partial_native {
+    if per_file.is_some() && source_key_on && !any_partial_native {
         loft::startup_cache::save_source_manifest(
             &p,
             &abs_file,
@@ -10582,10 +10544,11 @@ fn main() {
             &loft::startup_cache::AutoNative {
                 ctx: &loft::startup_cache::native_lib_context(html_out.is_some(), ships_live_tier),
                 libs: &auto_native_libs,
+                missing: &missing_units,
             },
         );
     }
-    if program_cache_on && !program_warm && !any_dev_interpret && !any_partial_native {
+    if program_cache_on && !program_warm && !any_partial_native {
         if loft::keys::env_set("LOFT_TRACE_WARM") && p.lib_dirs != cache_key_dirs {
             eprintln!(
                 "[warm] save: keyed on the search path as given {cache_key_dirs:?}; the parse \
@@ -10610,6 +10573,7 @@ fn main() {
             &loft::startup_cache::AutoNative {
                 ctx: &loft::startup_cache::native_lib_context(html_out.is_some(), ships_live_tier),
                 libs: &auto_native_libs,
+                missing: &missing_units,
             },
         );
     }
@@ -11979,12 +11943,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         });
         // The next run of this program under the same inputs execs the binary without
         // parsing, as a rustc build's does (@PLN166 B3).
-        if durable
-            && source_key_on
-            && !has_auto_native
-            && !any_dev_interpret
-            && std::env::var_os("LOFT_CGEN").is_none()
-        {
+        if durable && source_key_on && !has_auto_native && std::env::var_os("LOFT_CGEN").is_none() {
             loft::startup_cache::save_native_sidecar(
                 &abs_file,
                 &cache_key_dirs,

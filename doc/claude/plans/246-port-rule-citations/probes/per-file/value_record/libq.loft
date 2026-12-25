@@ -1,0 +1,11 @@
+#package
+struct V2 { x: integer, y: integer }
+fn mk(k: integer) -> V2 {
+  t = 0;
+  for _i in 0..3 { t += k; }
+  V2 { x: t, y: k * 1000 }
+}
+fn local_use(k: integer) -> integer {
+  c = mk(k);
+  c.x * 100 + c.y
+}

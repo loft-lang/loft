@@ -59,6 +59,10 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     if v == ret_var || scope_fn::has(s.moved_join_vars, v) {
       continue;
     }
+    // `@FR-L-CapKeep` — its record moved to the fn-ref it was built for.
+    if scope_closure_keep::record_moved(s.closure_keep, v) {
+      continue;
+    }
     // A return source's buffer is the caller's; through `base()`, for a `τ?` has the same layout
     // and store (`@FR-L-Null`).
     if scope_fn::has(delivered.sources, v) && scope_fn::is_dbref(scope_fn::base(t)) && !gated_record {
@@ -579,8 +583,10 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   leaves_frame = dep_delivers || ret_carries || link_carries || v == ret_var || scope_fn::has(delivered.sources, v);
   vs = scope_scan::get(s.var_scope, v);
   record_outlives = false;
+  // Where the record moved to the fn-ref it was built for, the local holds none.
+  one_name = s.closure_keep.one_name;
   for r in scope_fn::deps(f, v) {
-    if r != v && r < scope_fn::count(f) && scope_scan::get(s.var_scope, r) != vs {
+    if !one_name && r != v && r < scope_fn::count(f) && scope_scan::get(s.var_scope, r) != vs {
       record_outlives = true;
     }
   }
@@ -590,7 +596,16 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   // `@FR-H-FreeTwice` — the return being swept releases this fn-ref's local records inside its
   // arms (`free_record_in_omitting_arms`).  `LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN=1`.
   local_records = [for r in carried if r < scope_fn::count(f) && scope_fn::fn_label(f, r).starts_with("___clos_") { r }];
-  arm_released = len(local_records) > 0 && env_variable("LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN") == null;
+  arm_released = !one_name && len(local_records) > 0 && env_variable("LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN") == null;
+  // An arm that answers another name which may hold the record leaves it alone (`r = pick(f); r`):
+  // then this name's release, which stands down for that one, is the record's.
+  if keep_holder && ret_var >= 0 && ret_var != v && scope_fn::has(s.closure_keep.holders, ret_var) && env_variable("LOFT_NO_HAND_BACK_NAME") == null {
+    for r in local_records {
+      if scope_capture_adoption::arm_value_delivers_record(ir::NdVar { n: ret_var }, r, f, s.def_code) {
+        arm_released = false;
+      }
+    }
+  }
   for r in local_records {
     if !scope_fn::has(s.arm_released_records, r) {
       arm_released = false;
@@ -633,7 +648,8 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
     }
     ls += [scope_drops::free_ref(s, v)];
     if !keep {
-      releases += [scope_scan::VarList { v: v, items: carried }];
+      held = [for r in carried if !scope_closure_keep::record_moved(s.closure_keep, r) { r }];
+      releases += [scope_scan::VarList { v: v, items: held }];
     }
   }
 }

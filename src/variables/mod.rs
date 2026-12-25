@@ -6557,6 +6557,10 @@ impl Function {
     #[track_caller]
     pub fn work_refs(&mut self, tp: &Type, lexer: &mut Lexer) -> u16 {
         let v = loop {
+            if let Some(nr) = self.promoted_at_this_site(tp, lexer) {
+                self.set_type(nr, tp.clone());
+                break nr;
+            }
             let n = format!("__ref_{}", self.work_ref + 1);
             self.work_ref += 1;
             let Some(nr) = self.find(VarName::made(&n)) else {
@@ -6719,6 +6723,28 @@ impl Function {
         crate::keys::work_ref_stepover_enabled()
             && self.is_argument(v)
             && self.tp(v).without_deps() != tp.without_deps()
+    }
+
+    /// Under `LOFT_RENUMBER_VARS`, the argument pass 1 promoted from the work ref THIS site
+    /// minted: the same source position, the same storage, not claimed yet on this pass.
+    /// Pass 2 finds it by its name only where both passes minted as many refs before the
+    /// site, and a callee declared below mints none on pass 1.  A build that knows the callee
+    /// from its header mints it on both, so the site read as the buffer in one build and as a
+    /// local bound to it in the other (@PLN253, `el_ex_cast`).
+    fn promoted_at_this_site(&self, tp: &Type, lexer: &Lexer) -> Option<u16> {
+        if !crate::keys::renumber_vars_enabled() || !crate::keys::work_ref_stepover_enabled() {
+            return None;
+        }
+        let at = lexer.at();
+        (0..self.variables.len() as u16).find(|&u| {
+            let var = &self.variables[u as usize];
+            self.is_argument(u)
+                && var.source == at
+                && at != (0, 0)
+                && var.name.starts_with("__ref_")
+                && !self.work_claims.contains(&u)
+                && self.tp(u).without_deps() == tp.without_deps()
+        })
     }
 
     /// Was argument `v` promoted from a work-ref that ANOTHER site minted on pass 1?
@@ -7905,11 +7931,12 @@ impl Function {
             return;
         }
         let v = &self.variables[var_nr as usize];
-        if v.name != target {
+        if !target.split(',').any(|t| t == v.name) {
             return;
         }
         eprintln!(
-            "[type_timeline] {name} (v_nr={v_nr}) {old:?} -> {new:?}  origin={origin} at {site}",
+            "[type_timeline] fn={func} {name} (v_nr={v_nr}) {old:?} -> {new:?}  origin={origin} at {site}",
+            func = self.name,
             name = v.name,
             v_nr = var_nr,
             old = v.type_def,

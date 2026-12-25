@@ -1,0 +1,265 @@
+#!/usr/bin/env -S loft --interpret
+// The positions of @PLN254 (doc/claude/plans/254-rust-out/README.md, P0): what Rust this
+// repository still holds, what still calls a Rust toolchain, and where the loft-in-loft
+// surveys stand, each read from the tree and never typed by hand.
+// Run: scripts/rust_left            (the positions page, markdown on stdout)
+//      scripts/rust_left count      (the pinned counts, `name<TAB>count`, one per line)
+//      scripts/rust_left check      (against doc/claude/plans/254-rust-out/rust-left.pin:
+//                                    exit 1 when a count rose, a note when one fell)
+//
+//     make rust-left        (writes POSITIONS.md, then check)
+//
+// A count is the number of things that must be gone at the cut (G1).  The held ones only
+// fall from today: a new crate, a new performance twin in Rust, a new workflow or script
+// that calls `cargo` raises a count and the check fails.  The Rust of the compiler and its
+// tests is reported, not held, until loft builds itself: it still follows every change.  The survey positions are a report, not a
+// pin — each survey has its own baseline and its own `--check`; what this page adds is
+// one place that lists them, with the suite commit each was written against, so a
+// baseline older than the suite pin reads as stale instead of as the position.
+// A name is counted where it is written: a `cargo` in a comment counts, as it would
+// mislead a reader after the cut as well.
+// The modes are bare words: `loft` takes a `--check` after the file as its own flag.
+
+// A repo-root tool: paths resolve against the working directory, not the script.
+#cwd
+
+PIN = "doc/claude/plans/254-rust-out/rust-left.pin";
+
+struct Count {
+  name: text,
+  n: integer,
+  what: text,
+  /// Held now: the check fails when it rises.  The others are reported and held from the
+  /// fixpoint on (@PLN254 P1), because until then every language change still lands in the
+  /// Rust as well, and its lines and tests grow with it.
+  held: boolean,
+}
+
+fn skip_dir(name: text) -> boolean {
+  name == ".git" || name == "target" || name == "node_modules" || name == ".loft"
+    || name == "native-auto" || name == "__pycache__"
+}
+
+fn strip_prefix(path: text) -> text {
+  if path.starts_with("./") { return path[2..]; }
+  path
+}
+
+// Every regular file under `dir`, links not followed, build output left out.
+fn walk(dir: text, out: vector<text>) -> vector<text> {
+  result = out;
+  for f in file(dir).files() {
+    name = f.path.basename();
+    if is_symlink(f.path) { continue; }
+    if f.format == Format.Directory {
+      if skip_dir(name) { continue; }
+      result = walk(f.path, result);
+    } else {
+      result += [strip_prefix(f.path)];
+    }
+  }
+  result
+}
+
+fn line_count(path: text) -> integer {
+  n = 0;
+  for c in (file(path).content() ?? "") { if c == '\n' { n += 1; } }
+  n
+}
+
+// The lines of `body` that name a Rust tool.
+fn rust_tool_lines(body: text) -> integer {
+  n = 0;
+  for line in body.split('\n') {
+    if line.contains("cargo") || line.contains("rustc") || line.contains("rustup") { n += 1; }
+  }
+  n
+}
+
+fn occurrences(body: text, needle: text) -> integer {
+  n = 0;
+  for line in body.split('\n') { if line.contains(needle) { n += 1; } }
+  n
+}
+
+// The top directory a Rust file is counted under.
+fn rust_home(path: text) -> text {
+  if path.starts_with("src/") { return "src"; }
+  if path.starts_with("tests/") { return "tests"; }
+  if path.starts_with("bench/") { return "bench"; }
+  if path.starts_with("loft-ffi") || path.starts_with("plugin-api/") || path.starts_with("wasm-sync/")
+    || path.starts_with("fuzz/") { return "crates"; }
+  "elsewhere"
+}
+
+fn is_cargo_file(name: text) -> boolean {
+  name == "Cargo.toml" || name == "Cargo.lock" || name == "rust-toolchain.toml"
+    || name == "clippy.toml" || name == "rust-analyzer.toml" || name == "build.rs"
+}
+
+fn is_script(path: text) -> boolean {
+  path.ends_with(".py") || path.ends_with(".sh")
+}
+
+fn first_integer(body: text) -> integer {
+  for line in body.split('\n') {
+    t = line.trim();
+    if t != "" && !t.starts_with("#") { return t as integer ?? 0; }
+  }
+  0
+}
+
+fn counts() -> vector<Count> {
+  files = walk(".", []);
+  rs_files = 0; rs_src = 0; rs_tests = 0; rs_bench = 0; rs_crates = 0; rs_else = 0;
+  test_files = 0; cargo_files = 0; scripts = 0; rust_bodies = 0;
+  for p in files {
+    name = p.basename();
+    if p.ends_with(".rs") && name != "build.rs" {
+      rs_files += 1;
+      n = line_count(p);
+      home = rust_home(p);
+      if home == "src" { rs_src += n; }
+      else if home == "tests" { rs_tests += n; }
+      else if home == "bench" { rs_bench += n; }
+      else if home == "crates" { rs_crates += n; }
+      else { rs_else += n; }
+      if home == "tests" && p.dir() == "tests" { test_files += 1; }
+    }
+    if is_cargo_file(name) { cargo_files += 1; }
+    if is_script(p) && !p.starts_with("doc/claude/plans/") {
+      if rust_tool_lines(file(p).content() ?? "") > 0 { scripts += 1; }
+    }
+    if p.ends_with(".loft") && (p.starts_with("default/") || p.starts_with("lib/")) {
+      rust_bodies += occurrences(file(p).content() ?? "", "#rust");
+    }
+  }
+  workflows = 0;
+  for wf in file(".github/workflows").files() {
+    if rust_tool_lines(wf.content() ?? "") > 0 { workflows += 1; }
+  }
+  make_lines = rust_tool_lines(file("Makefile").content() ?? "");
+  rs_names = first_integer(file("selfhost/citations/rs_names.pin").content() ?? "");
+  [
+    Count { name: "rust_files", n: rs_files, what: "`.rs` files", held: false },
+    Count { name: "rust_lines_src", n: rs_src, what: "lines of Rust under `src/`", held: false },
+    Count { name: "rust_lines_tests", n: rs_tests, what: "lines of Rust under `tests/`", held: false },
+    Count { name: "rust_lines_crates", n: rs_crates, what: "lines of Rust in `loft-ffi*`, `plugin-api`, `wasm-sync`, `fuzz`", held: true },
+    Count { name: "rust_lines_bench", n: rs_bench, what: "lines of Rust under `bench/` (the performance twins)", held: true },
+    Count { name: "rust_lines_elsewhere", n: rs_else, what: "lines of Rust anywhere else", held: true },
+    Count { name: "rust_test_files", n: test_files, what: "`tests/*.rs` files (P3's ledger has a row for each)", held: false },
+    Count { name: "cargo_files", n: cargo_files, what: "Cargo manifests, lock files, `build.rs` and toolchain files", held: true },
+    Count { name: "workflows_calling_rust", n: workflows, what: "workflows that name `cargo`, `rustc` or `rustup`", held: true },
+    Count { name: "makefile_lines_calling_rust", n: make_lines, what: "Makefile lines that name one", held: false },
+    Count { name: "scripts_calling_rust", n: scripts, what: "Python and shell scripts that name one", held: true },
+    Count { name: "rust_bodies", n: rust_bodies, what: "`#rust` bodies in `default/` and `lib/`", held: false },
+    Count { name: "port_lines_naming_rs", n: rs_names, what: "port comment lines naming a `.rs` file (@PLN246's pin)", held: true },
+  ]
+}
+
+// The rows of a holdout list: every line that is not a comment.
+fn holdouts(path: text) -> integer {
+  n = 0;
+  for line in (file(path).content() ?? "").split('\n') {
+    if line != "" && !line.starts_with("#") { n += 1; }
+  }
+  n
+}
+
+// One survey baseline's layers, as table rows: the layer, how many agree, of how many.
+fn baseline_rows(path: text, suite_pin: text) {
+  body = file(path).content();
+  if body == null {
+    println("| `{path}` | — | — | no baseline |");
+    return;
+  }
+  suite = "";
+  for line in body.split('\n') {
+    parts = line.split('\t');
+    if len(parts) >= 2 && parts[0] == "suite" { suite = parts[1] ?? ""; }
+    if len(parts) >= 6 && parts[0] == "layer" {
+      at = if suite == suite_pin { "the suite pin" } else { "suite `{suite[0..10]}`, not the pin: stale" };
+      println("| `{path}` | {parts[1]} | {parts[3]} of {parts[5]} | {at} |");
+    }
+  }
+}
+
+fn page(cs: vector<Count>) {
+  println("<!-- Generated by `scripts/rust_left` — regenerate with `make rust-left`; never edit by hand. -->");
+  println("# @PLN254 — the positions");
+  println("");
+  println("What must be gone at the cut, counted from the tree and pinned in `rust-left.pin`.");
+  println("A **held** count only falls (`scripts/rust_left check` fails when it rises); the others");
+  println("are held from the fixpoint on, since until then the Rust still follows every change.");
+  println("");
+  println("| count | now | held | what it counts |");
+  println("|---|---:|---|---|");
+  for c in cs {
+    mark = if c.held { "held" } else { "reported" };
+    println("| `{c.name}` | {c.n} | {mark} | {c.what} |");
+  }
+  println("");
+  println("## The loft-in-loft surveys");
+  println("");
+  main_held = holdouts("selfhost/bench/loft_in_loft.fails.tsv");
+  attic_held = holdouts("selfhost/bench/loft_in_loft.attic.fails.tsv");
+  println("Programs `lil_check.py` still holds: **{main_held}** of the defined corpus, **{attic_held}** of the suite's attic.");
+  println("That gate compares ANSWERS.  The surveys below compare a layer byte for byte, which is the");
+  println("gate @PLN91's port method asks for; a baseline written against another suite commit than");
+  println("`tests/loft-suite.pin` is marked stale and is not the position until it is run again.");
+  println("");
+  suite_pin = "";
+  for line in (file("tests/loft-suite.pin").content() ?? "").split('\n') {
+    if suite_pin == "" && line != "" && !line.starts_with("#") { suite_pin = line.trim(); }
+  }
+  println("| baseline | layer | agree | written against |");
+  println("|---|---|---|---|");
+  baseline_rows("selfhost/front/elab_gate.baseline.tsv", suite_pin);
+  baseline_rows("selfhost/bench/scope_survey.baseline.tsv", suite_pin);
+  baseline_rows("selfhost/bench/bgen_survey.baseline.tsv", suite_pin);
+  baseline_rows("selfhost/bench/run_image_survey.baseline.tsv", suite_pin);
+  println("");
+  open_phases = occurrences(file("doc/claude/plans/91-self-host/toolchain-seed.md").content() ?? "", "| ⬜");
+  println("The toolchain seed ([toolchain-seed.md](../91-self-host/toolchain-seed.md)): **{open_phases}** of its phases are open.");
+}
+
+fn check(cs: vector<Count>) -> integer {
+  body = file(PIN).content();
+  if body == null {
+    println("rust_left: no pin at {PIN} — write it with `scripts/rust_left count   > {PIN}`");
+    return 1;
+  }
+  bad = 0;
+  for c in cs {
+    pinned = -1;
+    for line in body.split('\n') {
+      parts = line.split('\t');
+      if len(parts) == 2 && parts[0] == c.name { pinned = (parts[1] ?? "") as integer ?? -1; }
+    }
+    if pinned < 0 {
+      println("rust_left: `{c.name}` has no pin in {PIN}");
+      bad += 1;
+    } else if c.n > pinned && !c.held {
+      println("rust_left: `{c.name}` rose from {pinned} to {c.n} (reported, not held before the fixpoint) — raise its pin in {PIN}.");
+    } else if c.n > pinned {
+      println("rust_left: `{c.name}` rose from {pinned} to {c.n} — {c.what}.  @PLN254 takes the Rust out of this repository: write the new code in loft or C.");
+      bad += 1;
+    } else if c.n < pinned {
+      println("rust_left: `{c.name}` fell from {pinned} to {c.n} — lower its pin in {PIN}.");
+    }
+  }
+  if bad > 0 { 1 } else { 0 }
+}
+
+fn main() {
+  args = arguments();
+  mode = if len(args) > 0 { args[0] ?? "" } else { "" };
+  cs = counts();
+  if mode == "count" {
+    for c in cs { println("{c.name}\t{c.n}"); }
+  } else if mode == "check" {
+    exit(check(cs));
+  } else {
+    page(cs);
+  }
+}

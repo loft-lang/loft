@@ -29,59 +29,239 @@ pub(super) fn answer_in_place(data: &mut Data, fresh: &[u32]) {
             }
         }
     }
+    for &d_nr in fresh {
+        fold_held_answer(data, d_nr);
+        name_handed_back(data, d_nr);
+    }
+}
+
+/// Write each answer `d_nr` holds in a fn local where it is given.
+pub(crate) fn fold_held_answer(data: &mut Data, d_nr: u32) {
     if !crate::keys::held_answer_in_place() {
         return;
     }
-    for &d_nr in fresh {
-        let def = data.def(d_nr);
-        if !matches!(def.def_type, DefType::Function)
-            || !matches!(def.returned().base(), Type::Function(..))
-        {
-            continue;
-        }
-        if vars_with_default(&def.code, def.variables()) {
-            let def = &mut data.definitions[d_nr as usize];
-            let mut code = std::mem::replace(&mut def.code, Value::Null);
-            fold_defaults(&mut code, &def.variables);
-            def.code = code;
-        }
-        let def = data.def(d_nr);
-        let vars = def.variables();
-        let mut held = Vec::new();
-        find(&def.code, true, vars, &mut held);
-        held.retain(|&r| {
-            mentions(&def.code, r) == 2 && !may_answer_a_locals_closure(&def.code, r, vars, data)
-        });
-        if held.is_empty() {
-            continue;
-        }
+    let def = data.def(d_nr);
+    if !matches!(def.def_type, DefType::Function)
+        || !matches!(def.returned().base(), Type::Function(..))
+    {
+        return;
+    }
+    if vars_with_default(&def.code, def.variables()) {
+        let def = &mut data.definitions[d_nr as usize];
+        let mut code = std::mem::replace(&mut def.code, Value::Null);
+        fold_defaults(&mut code, &def.variables);
+        def.code = code;
+    }
+    let def = data.def(d_nr);
+    let mut held = Vec::new();
+    find(&def.code, true, def.variables(), &mut held);
+    held.retain(|&r| mentions(&def.code, r) == 2);
+    if !held.is_empty() {
         write(&mut data.definitions[d_nr as usize].code, &held);
     }
 }
 
-/// `@FR-L-CapOwn` — `f = made(1); r = same(f); r`: may what `r` is given be the closure a local of
-/// this frame still names, handed back by a call?  Then `r` stays: it is the name the release of
-/// `f` stands down for, and the call alone at the exit has none.
-fn may_answer_a_locals_closure(code: &Value, r: u16, vars: &Function, data: &Data) -> bool {
+/// `@FR-L-CapOwn` — `f = made(1); g = f; same(f)`: a call at an exit may hand back a closure the
+/// frame still names, and could not be handed the closure itself (`variants::hand_over_closures`:
+/// `f` is not its one name).  Its answer gets a name, and so does each closure a call makes for
+/// it, there and where a local takes the answer (`r = one(f, made(2))`), for the releases of the
+/// frame to stand down for.  A closure another one captured is left alone: which record owns it is
+/// not decided by a name (D-clo-54).  `LOFT_NO_HAND_BACK_NAME=1` names none.
+fn name_handed_back(data: &mut Data, d_nr: u32) {
+    if crate::keys::hand_back_name_off() || !matches!(data.def(d_nr).def_type, DefType::Function) {
+        return;
+    }
+    name_made_for_locals(data, d_nr);
+    let def = data.def(d_nr);
+    if !matches!(def.returned().base(), Type::Function(..))
+        || !any_exit(&def.code, &mut |e| to_name(e, def.variables(), data))
+    {
+        return;
+    }
+    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut vars = data.definitions[d_nr as usize].variables.clone();
+    let tp = data.def(d_nr).returned().without_deps();
+    crate::variants::exit_by_arm(&mut code);
+    name_returns(&mut code, &tp, &mut vars, data);
+    if let Value::Block(body) = code.unspan_mut()
+        && let Some(last) = body.operators.last()
+        && to_name(last, &vars, data)
+    {
+        let answer = body.operators.pop().expect("the last statement");
+        let r = name_answer(answer, &tp, &mut vars, data, &mut body.operators);
+        body.operators.push(Value::Var(r));
+    }
+    let def = &mut data.definitions[d_nr as usize];
+    def.code = code;
+    def.variables = vars;
+}
+
+/// [`hands_back`], and no closure of the frame captured what `call` is handed.
+fn to_name(call: &Value, vars: &Function, data: &Data) -> bool {
+    hands_back(call, vars, data)
+        && !call.any_node(&mut |n| matches!(n, Value::Var(v) if vars.is_captured(*v)))
+}
+
+/// Give each closure a call makes for the call a fn local takes the answer of a name.
+fn name_made_for_locals(data: &mut Data, d_nr: u32) {
+    fn takes_made(n: &Value, vars: &Function, data: &Data) -> bool {
+        let Value::Set(r, value) = n else {
+            return false;
+        };
+        matches!(vars.tp(*r).base(), Type::Function(..))
+            && to_name(value, vars, data)
+            && made_args(value, vars, data).contains(&true)
+    }
+    fn name(n: &mut Value, vars: &mut Function, data: &Data) {
+        if takes_made(n, vars, data)
+            && let Value::Set(_, value) = n
+        {
+            let mut ops = Vec::new();
+            name_args(value, vars, data, &mut ops);
+            let set = std::mem::replace(n, Value::Null);
+            ops.push(set);
+            *n = Value::Insert(ops);
+            return;
+        }
+        n.for_each_child_mut(&mut |c| name(c, vars, data));
+    }
+    let def = data.def(d_nr);
+    if !def
+        .code
+        .any_node(&mut |n| takes_made(n, def.variables(), data))
+    {
+        return;
+    }
+    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut vars = data.definitions[d_nr as usize].variables.clone();
+    name(&mut code, &mut vars, data);
+    let def = &mut data.definitions[d_nr as usize];
+    def.code = code;
+    def.variables = vars;
+}
+
+/// Which arguments of `call` are themselves calls that answer a function value.
+fn made_args(call: &Value, vars: &Function, data: &Data) -> Vec<bool> {
+    let made = |a: &Value| match a.unspan() {
+        Value::Call(f, _) => matches!(data.def(*f).returned().base(), Type::Function(..)),
+        Value::CallRef(p, _) => matches!(vars.tp(*p).base(), Type::Function(_, r, ..)
+            if matches!(r.base(), Type::Function(..))),
+        _ => false,
+    };
+    match call.unspan() {
+        Value::Call(_, args) | Value::CallRef(_, args) => args.iter().map(made).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Does `ask` hold for the value of an exit of `code`: a return's, the last statement's, or an
+/// arm's of either?
+pub(crate) fn any_exit(code: &Value, ask: &mut impl FnMut(&Value) -> bool) -> bool {
+    fn arms(v: &Value, ask: &mut impl FnMut(&Value) -> bool) -> bool {
+        match v.unspan() {
+            Value::If(_, t, e) => arms(t, ask) || arms(e, ask),
+            Value::Block(b) => b.operators.last().is_some_and(|l| arms(l, ask)),
+            Value::Return(_) => false,
+            v => ask(v),
+        }
+    }
+    arms(code, ask) || code.any_node(&mut |n| matches!(n, Value::Return(v) if arms(v, ask)))
+}
+
+fn name_returns(n: &mut Value, tp: &Type, vars: &mut Function, data: &Data) {
+    if let Value::Return(answer) = n
+        && to_name(answer, vars, data)
+    {
+        let answer = std::mem::replace(&mut **answer, Value::Null);
+        let mut ops = Vec::new();
+        let r = name_answer(answer, tp, vars, data, &mut ops);
+        ops.push(Value::Return(Box::new(Value::Var(r))));
+        *n = Value::Insert(ops);
+        return;
+    }
+    n.for_each_child_mut(&mut |c| name_returns(c, tp, vars, data));
+}
+
+/// Bind `answer` to a name of its own, after each closure a call makes for it.
+fn name_answer(
+    mut answer: Value,
+    tp: &Type,
+    vars: &mut Function,
+    data: &Data,
+    ops: &mut Vec<Value>,
+) -> u16 {
+    name_args(&mut answer, vars, data, ops);
+    let r = vars.add_temp_var(&format!("handed back {}", vars.count()), tp);
+    ops.push(v_set(r, answer));
+    r
+}
+
+/// Bind each closure a call makes for `call` to a name, in `ops`, in the order they are made.
+fn name_args(call: &mut Value, vars: &mut Function, data: &Data, ops: &mut Vec<Value>) {
+    let params: Vec<Type> = match call.unspan() {
+        Value::Call(f, _) => data
+            .def(*f)
+            .attributes()
+            .iter()
+            .map(|a| a.typedef.clone())
+            .collect(),
+        Value::CallRef(p, _) => match vars.tp(*p).base() {
+            Type::Function(params, ..) => params.clone(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    let named = made_args(call, vars, data);
+    let last = named.iter().rposition(|&m| m).map_or(0, |at| at + 1);
+    if let Value::Call(_, args) | Value::CallRef(_, args) = call.unspan_mut() {
+        for (i, a) in args.iter_mut().enumerate().take(last) {
+            // An argument before a named one is evaluated before it still.
+            let scalar = params.get(i).is_some_and(|t| {
+                matches!(
+                    t.base(),
+                    Type::Integer(_)
+                        | Type::Boolean
+                        | Type::Float
+                        | Type::Single
+                        | Type::Character
+                        | Type::Enum(_, false, _)
+                )
+            });
+            let calls = a.any_node(&mut |n| matches!(n, Value::Call(..) | Value::CallRef(..)));
+            let Some(at) = params.get(i).filter(|_| named[i] || (scalar && calls)) else {
+                continue;
+            };
+            let at = at.without_deps();
+            let value = std::mem::replace(a, Value::Null);
+            *a = Value::Var(name_answer(value, &at, vars, data, ops));
+        }
+    }
+}
+
+/// Is `call` one that answers a function value, and may hand back a closure this frame names or
+/// made for it?
+pub(crate) fn hands_back(call: &Value, vars: &Function, data: &Data) -> bool {
     let lends = |a: &Value| {
         super::value_may_carry_fnref(a, vars, data)
-            && a.any_node(&mut |n| matches!(n, Value::Var(x) if !vars.is_argument(*x)))
+            && a.any_node(&mut |n| match n {
+                Value::Var(x) => !vars.is_argument(*x),
+                Value::Call(f, _) => matches!(data.def(*f).returned().base(), Type::Function(..)),
+                _ => false,
+            })
     };
-    code.any_node(&mut |n| match n {
-        Value::Set(v, value) if *v == r => value.any_node(&mut |c| match c {
-            Value::Call(f, args) => {
-                matches!(data.def(*f).def_type, DefType::Function)
-                    && !data.def(*f).is_operator()
-                    && matches!(data.def(*f).returned().base(), Type::Function(..))
-                    && args.iter().enumerate().any(|(i, a)| {
-                        !super::displaced_closure::takes_closure(data, *f, i) && lends(a)
-                    })
-            }
-            Value::CallRef(_, args) => args.iter().any(lends),
-            _ => false,
-        }),
+    match call.unspan() {
+        Value::Call(f, args) => {
+            matches!(data.def(*f).def_type, DefType::Function)
+                && !data.def(*f).is_operator()
+                && matches!(data.def(*f).returned().base(), Type::Function(..))
+                && args
+                    .iter()
+                    .enumerate()
+                    .any(|(i, a)| !super::displaced_closure::takes_closure(data, *f, i) && lends(a))
+        }
+        Value::CallRef(_, args) => args.iter().any(lends),
         _ => false,
-    })
+    }
 }
 
 /// `fwd = made(1); if c { fwd = oth; }`: where a lambda captures the first closure under the name

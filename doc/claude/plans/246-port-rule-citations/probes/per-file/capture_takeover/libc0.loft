@@ -1,0 +1,3 @@
+pub fn mkv(v: const vector<integer>) -> fn() -> integer {
+  fn() -> integer { v[0]! * 100 + v[1]! }
+}

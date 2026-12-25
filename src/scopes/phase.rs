@@ -1358,7 +1358,8 @@ fn literal_moves_in(
             Value::Call(d, _) => {
                 let def = data.def(*d);
                 def.name == "OpNullRefSentinel"
-                    || (def.name.starts_with("n_") && def.code != Value::Null)
+                    || (def.name.starts_with("n_")
+                        && (def.code != Value::Null || data.bodied_elsewhere.contains(d)))
             }
             Value::Block(_) | Value::Insert(_) => {
                 super::backings::construction_work_ref(rhs, vars).is_some()

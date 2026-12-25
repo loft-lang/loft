@@ -42,6 +42,28 @@ function captures onto the hidden return buffer.  With it off (`Parser::classify
 answers `Bind`), the local keeps its own store and the return copies it into the buffer, so a
 rebind after the capture, built apart, displaces no store the frame minted for the buffer.  The
 bisect step for a leak of one store per rebind in a function that returns a captured local.
+**`LOFT_NO_VALUE_NAMES=1`** (`@FR-L-CapOne`, `@FR-L-CapRebind`, before the scope pass, BOTH backends)
+keeps one variable for a fn local whose name holds two captured closures in turn (`g = fn() { f() };
+f = made(2); h = fn() { f() }`).  With the pass (`src/scopes/value_names.rs`), a later captured value
+that no read confuses with an earlier one has a variable of its own, so each record's owner is
+found by name.  Off, `if c { g } else { h }` releases one of the two closures twice.  Guard:
+`L-CapOne/2929p-two-captured-values-of-one-local-have-an-owner-each.loft`.
+
+**`LOFT_NO_FN_LINK_BORROW=1`** (`@FR-L-CapOwn`, the parser, BOTH backends) releases the closure a
+call through a `&fn(…)` link reads (`f()` with `f: &fn() -> integer`) after that call, though the
+link's owner still holds it.  The bisect step for a read after free of a closure called through a link.
+
+**`LOFT_NO_CALLED_ARGUMENT_ANSWER=1`** (`@FR-L-CapOwn`, before and after the scope pass, BOTH
+backends) takes the closure a call answers for one it was lent whenever an argument carries a
+closure.  With it off (`displaced_closure::answer_is_the_callers`), the callee's body is read: a
+parameter it only calls is not its answer, so the caller releases what `either(c, f)()` answers,
+and what an assignment displaces.  The same reading picks the callee's moved variant for a closure
+nothing names (`either(c, copy(f))`, `variants::unnamed`), a branch with one in every arm included,
+and lets that variant hand its parameter on at an exit.  The bisect step for a leaked closure of a
+call that takes one.  Guards, in `L-CapOwn/`:
+`2929s-an-answer-is-the-callers-where-the-callee-only-calls-what-it-was-lent.loft`,
+`2929u-a-closure-nothing-names-is-its-callees-to-answer-or-release.loft`.
+
 **`LOFT_NO_DISPLACED_CLOSURE_RELEASE=1`** (`@FR-L-CapOwn`, after the scope pass, BOTH backends)
 leaves the closure `f = made(1); f = made(2)` displaces to the scan, which declines where `f` is
 captured or returned anywhere, and does not end a closure called straight from a call that only

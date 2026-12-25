@@ -335,6 +335,8 @@ impl Scopes<'_> {
             if v == ret_var
                 || (suppress_source(function, v) && !gated_record)
                 || self.moved_join_vars.contains(&v)
+                // `@FR-L-CapKeep` — its record moved to the fn-ref it was built for.
+                || self.closure_keep.record_moved(v)
             {
                 continue;
             }
@@ -1394,11 +1396,14 @@ impl Scopes<'_> {
                 // right time.  So when the record sits in a different scope, leave the
                 // cascade to it.  A fn-ref with no local record — a parameter, a call
                 // result — keeps its free: nothing else would ever release it.
-                let record_outlives = function.tp(v).depend().iter().any(|&r| {
-                    r != v
-                        && (r as usize) < function.count() as usize
-                        && self.var_scope.get(&r) != self.var_scope.get(&v)
-                });
+                // Where the record moved to the fn-ref it was built for, the local holds none.
+                let one_name = self.closure_keep.one_name;
+                let record_outlives = !one_name
+                    && function.tp(v).depend().iter().any(|&r| {
+                        r != v
+                            && (r as usize) < function.count() as usize
+                            && self.var_scope.get(&r) != self.var_scope.get(&v)
+                    });
                 // loft#1869, `@FR-L-CapOwn` — a closure record that captured this fn-ref adopts
                 // the record it holds, and its cascade is the release.
                 let adopted =
@@ -1413,7 +1418,25 @@ impl Scopes<'_> {
                     .copied()
                     .filter(|&r| r < function.count() && function.label(r).starts_with("___clos_"))
                     .collect();
-                let arm_released = !local_records.is_empty()
+                // An arm that answers another name which may hold the record leaves it alone
+                // (`r = pick(f); r`): then this name's release, which stands down for that one, is
+                // the record's.
+                let left_alone = keep_holder
+                    && ret_var != u16::MAX
+                    && ret_var != v
+                    && self.closure_keep.holders.contains(&ret_var)
+                    && !crate::keys::hand_back_name_off()
+                    && local_records.iter().any(|&r| {
+                        super::capture_adoption::arm_value_delivers_record(
+                            &Value::Var(ret_var),
+                            r,
+                            function,
+                            data.def(self.d_nr).code(),
+                        )
+                    });
+                let arm_released = !left_alone
+                    && !one_name
+                    && !local_records.is_empty()
                     && local_records
                         .iter()
                         .all(|r| self.arm_released_records.contains(r))
@@ -1489,7 +1512,12 @@ impl Scopes<'_> {
                     // A frame the closure-keep pass gates decides these releases by store
                     // identity already, in an order its own stand-downs rely on.
                     if !keep {
-                        fnref_releases.push((v, carried.clone()));
+                        let held = carried
+                            .iter()
+                            .copied()
+                            .filter(|&r| !self.closure_keep.record_moved(r))
+                            .collect();
+                        fnref_releases.push((v, held));
                     }
                 }
             }

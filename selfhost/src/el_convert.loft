@@ -1062,6 +1062,7 @@ pub fn enum_number_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
   " — a `{source_type_name(e, f)}` is an enum, not a number: write `as {n}` for its variant number (the first variant is 1)"
 }
 
+// loft#1786: a type as its author writes it back, a keyed collection with its keys (`hash<Elm[name]>`).
 pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
   match tp {
     TyInteger { spec } => el_ex_base::integer_spec_name(e, spec),

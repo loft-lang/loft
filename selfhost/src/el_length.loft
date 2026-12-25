@@ -135,6 +135,7 @@ pub fn counts_text_chars(e: el::El, vars: el_vars::Vars, c: ir::Node) -> boolean
 }
 
 // `@F97` — warn where a text bound counts characters; `what` names the bound.
+// loft#1003: a text bound that counts characters draws `text-slice-char-bound`, naming the bound it is.
 pub fn warn_char_count_bound(e: el::El, vars: el_vars::Vars, at: integer, c: ir::Node, what: text) {
   if e.first_pass || !counts_text_chars(e, vars, c) {
     return;

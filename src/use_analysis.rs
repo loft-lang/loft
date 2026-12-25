@@ -2456,6 +2456,11 @@ impl<'a> Ownership<'a> {
     /// definition it falls back to the flattened canonical fact.
     fn return_ownership(&mut self, d_nr: u32) -> Own {
         self.data.trace_row_read(d_nr, "code", "return_ownership");
+        if self.data.class_pinned
+            && let Some(c) = pinned_class(self.data, d_nr)
+        {
+            return c;
+        }
         if let Some(&(c, cut)) = self.ret_memo.get(&d_nr) {
             // A class derived under a cut to a frame of ANOTHER path: whatever reads it now
             // depends on who asked, so it is not shared either.
@@ -3428,6 +3433,45 @@ pub fn own_of_code(kind: u8, base: u16) -> Own {
         2 => Own::Join { base },
         _ => Own::Unknown,
     }
+}
+
+/// @PLN253 B12 — the class `d_nr` answers while the scope pass runs under
+/// `LOFT_PIN_RETURN_CLASS`: its body's as parsed, here or (a placed function) in its header.
+/// A body the pass has part rewritten answers by how far the pass got, which one file built
+/// alone cannot reproduce (`@FR-O-Oracle`: the answer is the value's, never the asker's).
+fn pinned_class(data: &Data, d_nr: u32) -> Option<Own> {
+    if data.bodied_elsewhere.contains(&d_nr) {
+        let name = crate::scopes::FACT_RETURN_CLASS;
+        let text = data.facts_elsewhere.get(&(d_nr, name))?;
+        let (k, b) = text.split_once(':')?;
+        return Some(own_of_code(k.parse().ok()?, b.parse().ok()?));
+    }
+    data.pinned_classes
+        .get(&d_nr)
+        .map(|&(k, b)| own_of_code(k, b))
+}
+
+/// Take [`pinned_class`]'s answers for `fresh`, the functions the scope pass is about to
+/// check, off their bodies as they stand; from here to [`unpin_return_classes`] every ask
+/// reads them.
+pub(crate) fn pin_return_classes(data: &mut Data, fresh: &[u32]) {
+    if !crate::keys::pin_return_class_enabled() {
+        return;
+    }
+    data.class_pinned = true;
+    let got: Vec<(u32, (u8, u16))> = {
+        let _span = ownership_memo_scope(data);
+        fresh
+            .iter()
+            .filter(|&&d| *data.def(d).code() != Value::Null)
+            .map(|&d| (d, own_code(Ownership::new(data).return_ownership(d))))
+            .collect()
+    };
+    data.pinned_classes.extend(got);
+}
+
+pub(crate) fn unpin_return_classes(data: &mut Data) {
+    data.class_pinned = false;
 }
 
 /// Public, test-facing entry: the ownership class of function `d_nr`'s return.

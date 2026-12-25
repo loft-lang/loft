@@ -1,0 +1,13 @@
+use libv;
+// expected: 3 1 400 703 2
+// `v = h.b` is a copy by the language rule; the compiler may keep it a VIEW only while nothing
+// disturbs h. renew reassigns its `&` parameter (frees the caller's store); z is a later
+// allocation. If the caller does not know: v reads the freed store -> 400/703/garbage for v.n.
+fn main() {
+  k = 0; for j in 0..1 { k += j + 1; }
+  h = libv::H { b: libv::B { n: 3, w: 1 }, t: 1 };
+  v = h.b;
+  libv::renew(h, k);
+  z = libv::H { b: libv::B { n: 703, w: 9 }, t: 5 };
+  print("{v.n} {v.w} {h.b.n} {z.b.n} {h.t}");
+}

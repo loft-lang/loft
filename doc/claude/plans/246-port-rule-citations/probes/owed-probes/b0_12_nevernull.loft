@@ -1,0 +1,10 @@
+struct S { f: vector<integer> }
+fn main() {
+  s = S { f: [7] };
+  v: vector<integer> = [1, 2];
+  print("<{!s.f}>");
+  print("<{s.f == null}>");
+  print("<{s.f ?? [1]}>");
+  print("<{s.f?}>");
+  if v { println("cond"); }
+}

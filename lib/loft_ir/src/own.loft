@@ -766,6 +766,7 @@ fn fnref_targets_visit(_b: ir::Bundle, n: ir::Node, _ops: Ops, defs: Defs, w: Wa
         d = fnref_target_in(inner);
         if d != null {
           fnref_target_set(defs, var, d);
+        // `@C187` — a bind that names no function may hold any, so the local is unknown from then on.
         } else if !is_null_node(inner) {
           fnref_target_set(defs, var, UMAX);
         }

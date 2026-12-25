@@ -24,6 +24,7 @@ use store_records_unbuilt;
 use store_records_ends::*;
 use store_records_decide;
 use store_records_join::*;
+use store_records_eval;
 
 fn free_record_in(r: Run, args: vector<ir::Node>, name: text, st: State) {
   xv = first_var(args, 0);
@@ -770,17 +771,18 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
       named_ks = stores_of(named);
       if one || same || copy {
         bind_var(r, st, old, val_null());
-      } else if len(named_ks) == 1 {
-        pk = pt_store(named_ks[0]!);
+      } else if len([for nk in named_ks if pts_has(held, pt_store(nk)) { 1 }]) == 1 {
+        shared_ks = [for nk in named_ks if pts_has(held, pt_store(nk)) { nk }];
+        pk = pt_store(shared_ks[0]!);
         all_k = true;
-        k_or_null = true;
+        followed = true;
         for p in named {
           if !pt_eq(p, pk) {
             all_k = false;
-            if p.kind != PT_NULL { k_or_null = false; }
+            if p.kind == PT_UNKNOWN { followed = false; }
           }
         }
-        got = info_get(st.stores, named_ks[0]!);
+        got = info_get(st.stores, shared_ks[0]!);
         if all_k && pts_has(held, pk) && !env_on("LOFT_RECORDS_NO_DETACH_PART") {
           // …or `new` names exactly one store `old` MAY hold among others (loft#2923): after
           // the detach `old` names that store on no path and keeps the rest.
@@ -788,9 +790,9 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
           if got != null {
             st.stores = stores_put(st.stores, forget_holder(got!, old));
           }
-        } else if k_or_null && got != null && iset_has(got!.live, old) && len(got!.alts) == 0 && !env_on("LOFT_RECORDS_NO_DETACH_MAYBE") {
-          // …or that one store or null while `old` holds it on every path (loft#2925): the
-          // two are its alternative holders after the detach.
+        } else if followed && got != null && iset_has(got!.live, old) && len(got!.alts) == 0 && !env_on("LOFT_RECORDS_NO_DETACH_MAYBE") {
+          // …or that one store or one `old` does not hold (null, a caller's) while `old` holds
+          // it on every path (loft#2925): the two are its alternative holders after the detach.
           st.vars = vpts_put(st.vars, old, pts_add(held, pt_null()));
           ni = got!;
           ni.live = iset_rem(ni.live, old);
@@ -1885,6 +1887,13 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
           s.linked = vpts_put(s.linked, ldst!, pts_union(vpts_get(s.linked, ldst!) ?? [], lp));
         }
       }
+    }
+  }
+  // `@FR-G-Call` — a handle written into a holder: the holder reads what its frame reads.
+  if nm == "OpSetDbRef" && len(args) > 2 {
+    reader = holder_root(r, args[0]!);
+    if reader != null {
+      store_records_eval::frame_reads(r, s, reader!, args[2]!);
     }
   }
   // The lease of what an appended CALL answers moves with its elements too (`q += f(2)`): only the

@@ -1,0 +1,16 @@
+use libc0;
+// expected: 107 (the closure of pass 1 keeps w = [1, 7]; a store reused by later passes reads 208 or 309)
+fn pick(n: integer) -> integer {
+  f = libc0::mkv([0, 0]);
+  for i in 1..n {
+    w = [i, i + 6];
+    g = libc0::mkv(w);
+    if i == 1 {
+      f = g;
+    }
+  }
+  f()
+}
+fn main() {
+  print("{pick(4)}");
+}

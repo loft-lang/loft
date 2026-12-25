@@ -1081,6 +1081,14 @@ fn possible_records(function: &Function, code: &Value, c: u16) -> Vec<u16> {
                 .take(1)
                 .for_each(|l| tails(l, work, out)),
             Value::Insert(ops) => ops.iter().rev().take(1).for_each(|l| tails(l, work, out)),
+            // `r = same(f)`: a callee may hand back a closure it was handed.
+            Value::Call(_, args) | Value::CallRef(_, args)
+                if !crate::keys::hand_back_name_off() =>
+            {
+                for a in args {
+                    tails(a, work, out);
+                }
+            }
             _ => {}
         }
     }

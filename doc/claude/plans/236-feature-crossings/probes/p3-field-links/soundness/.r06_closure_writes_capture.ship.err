@@ -1,0 +1,7 @@
+error: cannot call `__lambda_main_0` while `cur` references a place inside `t` — `__lambda_main_0` would overwrite the part of `t` that holds `cur`, and the write releases what the old value owned, so a write through `cur` would no longer reach `t`. Move the call after the last use of `cur`, or bind without `&` to work on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r06_closure_writes_capture.loft:8:1
+  |
+8 | fn main() { t = mk(); f = fn() { t.left = null; }; cur = &t.left.left; f(); println("{cur.key ?? -1}"); }
+  | ^
+
+error: aborting due to 1 previous error

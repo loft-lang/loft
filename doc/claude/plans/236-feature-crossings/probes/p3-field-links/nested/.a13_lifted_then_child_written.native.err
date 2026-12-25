@@ -1,0 +1,7 @@
+error: cannot pass `lift2` a place inside `t` and a place inside that one — `lift2` writes `slot` whole, which ends the place `child` names, so a write through `child` after it would be lost. Pass the inner place in a call of its own
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/nested/a13_lifted_then_child_written.loft:10:1
+   |
+10 | fn main() { t = mk(); k = lift2(t.left, t.left.left); println("{k} {sh(t)}"); }
+   | ^
+
+error: aborting due to 1 previous error

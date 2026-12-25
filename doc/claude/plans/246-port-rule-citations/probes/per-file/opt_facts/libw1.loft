@@ -1,0 +1,9 @@
+pub fn churn(n: integer) -> integer {
+  t = 0;
+  for i in 0..n {
+    v = [i, i + 1, i + 2];
+    for j in 0..40 { v += [j]; }
+    t += len(v);
+  }
+  t
+}

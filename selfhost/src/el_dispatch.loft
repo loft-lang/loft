@@ -1976,6 +1976,7 @@ fn conflicting_bound_defaults(e: el::El, bounds: vector<integer>, concrete: inte
       }
       if hit >= 0 {
         prev_if = seen_if[hit]!;
+        // `@FR-G-Iface`: a sub-interface's default overrides its superinterface's instead of conflicting.
         if el::interface_extends(e, prev_if, iface) {
           continue;
         }

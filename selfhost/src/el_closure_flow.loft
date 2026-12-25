@@ -55,17 +55,15 @@ pub fn record_closure_arguments(e: el::El, vars: el_vars::Vars, callee: integer,
 // `sources` — the variable a value is: itself, or the one an `if` arm or a
 // block yields.
 fn sources(v: ir::Node, out: vector<integer>) {
-  match el_ir::unspan(v) {
+  match v {
+    NdSpan { inner } => sources(inner, out),
     NdVar { n } => { out += [n]; },
     NdIf { cond: _, t, f } => {
-      for b in [t, f] {
-        sources(b, out);
-      }
+      sources(t, out);
+      sources(f, out);
     },
-    NdBlock { block } => if len(block[0]!.operators) > 0 {
-      for lst in [el_ir::last(block[0]!.operators)] {
-        sources(lst, out);
-      }
+    NdBlock { block } => if len(block) > 0 && len(block[0]!.operators) > 0 {
+      sources(block[0]!.operators[-1]!, out);
     },
     _ => {}
   }
@@ -74,7 +72,8 @@ fn sources(v: ir::Node, out: vector<integer>) {
 // port: member_sources — the tuples whose members a value reads: `t.i`, and each member of a
 // written tuple.
 fn member_sources(v: ir::Node, out: vector<integer>) {
-  match el_ir::unspan(v) {
+  match v {
+    NdSpan { inner } => member_sources(inner, out),
     NdTupleGet { var } => { out += [var]; },
     NdTuple { items } => {
       for m in items {
@@ -174,12 +173,23 @@ fn member_kept(f: ir::Function, args: vector<ir::Node>) -> integer {
   }
 }
 
-fn walk(e: el::El, f: ir::Function, node: ir::Node, k: KeptWalk) {
-  n = el_ir::unspan(node);
+fn var_of_node(n: ir::Node) -> integer {
   match n {
+    NdSpan { inner } => var_of_node(inner),
+    NdVar { n: x } => x,
+    _ => -1
+  }
+}
+
+fn walk(e: el::El, f: ir::Function, n: ir::Node, k: KeptWalk) {
+  match n {
+    NdSpan { inner } => walk(e, f, inner, k),
     NdFnRefDnr { n: v } => { k.written += [v]; },
-    NdYield { inner } => if env_variable("LOFT_NO_YIELD_FN_REFUSE") == null {
-      sources(inner, k.yields);
+    NdYield { inner } => {
+      if env_variable("LOFT_NO_YIELD_FN_REFUSE") == null {
+        sources(inner, k.yields);
+      }
+      walk(e, f, inner, k);
     },
     NdSet { var: to, inner } => {
       s: vector<integer> = [];
@@ -189,6 +199,7 @@ fn walk(e: el::El, f: ir::Function, node: ir::Node, k: KeptWalk) {
         k.from_to += [to];
         k.from_x += [x];
       }
+      walk(e, f, inner, k);
     },
     NdCall { def_nr: d, args } => {
       if el::def(e, d).name == "OpSetInt4" && into_record(e, f, args) {
@@ -203,20 +214,37 @@ fn walk(e: el::El, f: ir::Function, node: ir::Node, k: KeptWalk) {
         }
       }
       for a in args {
-        match el_ir::unspan(a) {
-          NdVar { n: x } => {
-            k.call_d += [d];
-            k.call_k += [a#index];
-            k.call_x += [x];
-          },
-          _ => {}
+        x = var_of_node(a);
+        if x >= 0 {
+          k.call_d += [d];
+          k.call_k += [a#index];
+          k.call_x += [x];
         }
       }
+      for c in args {
+        walk(e, f, c, k);
+      }
+    },
+    NdCallRef { args } => { for c in args { walk(e, f, c, k); } },
+    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { walk(e, f, c, k); } },
+    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { walk(e, f, c, k); } },
+    NdInsert { items } => { for c in items { walk(e, f, c, k); } },
+    NdTuple { items } => { for c in items { walk(e, f, c, k); } },
+    NdParallel { arms } => { for c in arms { walk(e, f, c, k); } },
+    NdReturn { inner } => walk(e, f, inner, k),
+    NdDrop { inner } => walk(e, f, inner, k),
+    NdTuplePut { inner } => walk(e, f, inner, k),
+    NdIf { cond, t, f: other } => {
+      walk(e, f, cond, k);
+      walk(e, f, t, k);
+      walk(e, f, other, k);
+    },
+    NdIter { create, next, init } => {
+      walk(e, f, create, k);
+      walk(e, f, next, k);
+      walk(e, f, init, k);
     },
     _ => {}
-  }
-  for c in scope_fn::children(n) {
-    walk(e, f, c, k);
   }
 }
 
@@ -393,55 +421,99 @@ pub struct Carriers {
   pub names: vector<text>
 }
 
-fn carriers_of(e: el::El, function: integer) -> Carriers {
-  def = el::def(e, function);
-  lam_t: vector<integer> = [];
-  lam_d: vector<integer> = [];
-  w_root: vector<integer> = [];
-  w_t: vector<integer> = [];
-  from_to: vector<integer> = [];
-  from_x: vector<integer> = [];
-  stack: vector<ir::Node> = [def.code[0] ?? ir::NdNull];
-  #ends "each node is popped once"
-  while len(stack) > 0 {
-    n = stack[-1]!;
-    stack = stack[..-1];
-    match n {
-      NdSet { var: t, inner } => {
-        match el_ir::unspan(inner) {
-          NdInt { n: ld } => {
-            lam_t += [t];
-            lam_d += [ld];
-          },
-          _ => {}
-        }
-        s: vector<integer> = [];
-        sources(inner, s);
-        for x in s {
-          from_to += [t];
-          from_x += [x];
-        }
-      },
-      NdCall { def_nr: op, args } => {
-        if op >= 0 && op < len(e.b.data.definitions) && el::def(e, op).name == "OpSetInt4" && len(args) == 3 {
-          match el_ir::unspan(args[2]!) {
-            NdFnRefDnr { n: ft } => {
-              root = carrier_base_var(args[0]!);
-              if root >= 0 {
-                w_root += [root];
-                w_t += [ft];
-              }
-            },
-            _ => {}
+struct CarrierScan {
+  lam_t: vector<integer>,
+  lam_d: vector<integer>,
+  w_root: vector<integer>,
+  w_t: vector<integer>,
+  from_to: vector<integer>,
+  from_x: vector<integer>,
+}
+
+fn int_of_node(n: ir::Node) -> integer? {
+  match n {
+    NdSpan { inner } => int_of_node(inner),
+    NdInt { n: ld } => ld,
+    _ => null
+  }
+}
+
+fn fnref_dnr_of_node(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => fnref_dnr_of_node(inner),
+    NdFnRefDnr { n: ft } => ft,
+    _ => -1
+  }
+}
+
+fn walk_carriers(e: el::El, n: ir::Node, sc: CarrierScan) {
+  match n {
+    NdSpan { inner } => walk_carriers(e, inner, sc),
+    NdSet { var: t, inner } => {
+      ld = int_of_node(inner);
+      if ld != null {
+        sc.lam_t += [t];
+        sc.lam_d += [ld!];
+      }
+      s: vector<integer> = [];
+      sources(inner, s);
+      for x in s {
+        sc.from_to += [t];
+        sc.from_x += [x];
+      }
+      walk_carriers(e, inner, sc);
+    },
+    NdCall { def_nr: op, args } => {
+      if op >= 0 && op < len(e.b.data.definitions) && el::def(e, op).name == "OpSetInt4" && len(args) == 3 {
+        ft = fnref_dnr_of_node(args[2]!);
+        if ft >= 0 {
+          root = carrier_base_var(args[0]!);
+          if root >= 0 {
+            sc.w_root += [root];
+            sc.w_t += [ft];
           }
         }
-      },
-      _ => {}
-    }
-    for c in rev(scope_fn::children(n)) {
-      stack += [c];
-    }
+      }
+      for c in args {
+        walk_carriers(e, c, sc);
+      }
+    },
+    NdCallRef { args } => { for c in args { walk_carriers(e, c, sc); } },
+    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { walk_carriers(e, c, sc); } },
+    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { walk_carriers(e, c, sc); } },
+    NdInsert { items } => { for c in items { walk_carriers(e, c, sc); } },
+    NdTuple { items } => { for c in items { walk_carriers(e, c, sc); } },
+    NdParallel { arms } => { for c in arms { walk_carriers(e, c, sc); } },
+    NdReturn { inner } => walk_carriers(e, inner, sc),
+    NdDrop { inner } => walk_carriers(e, inner, sc),
+    NdYield { inner } => walk_carriers(e, inner, sc),
+    NdTuplePut { inner } => walk_carriers(e, inner, sc),
+    NdIf { cond, t, f } => {
+      walk_carriers(e, cond, sc);
+      walk_carriers(e, t, sc);
+      walk_carriers(e, f, sc);
+    },
+    NdIter { create, next, init } => {
+      walk_carriers(e, create, sc);
+      walk_carriers(e, next, sc);
+      walk_carriers(e, init, sc);
+    },
+    _ => {}
   }
+}
+
+fn carriers_of(e: el::El, function: integer) -> Carriers {
+  def = el::def(e, function);
+  sc = CarrierScan { lam_t: [], lam_d: [], w_root: [], w_t: [], from_to: [], from_x: [] };
+  if len(def.code) > 0 {
+    walk_carriers(e, def.code[0]!, sc);
+  }
+  lam_t = sc.lam_t;
+  lam_d = sc.lam_d;
+  w_root = sc.w_root;
+  w_t = sc.w_t;
+  from_to = sc.from_to;
+  from_x = sc.from_x;
   out = Carriers { vars: [], names: [] };
   for root in w_root {
     t = w_t[root#index]!;
@@ -484,10 +556,81 @@ fn carriers_of(e: el::El, function: integer) -> Carriers {
 
 // `Value::base_var`: the variable a value is, or the first argument of the call it is, down.
 fn carrier_base_var(n: ir::Node) -> integer {
-  match el_ir::unspan(n) {
+  match n {
+    NdSpan { inner } => carrier_base_var(inner),
     NdVar { n: v } => v,
     NdCall { args } => if len(args) > 0 { carrier_base_var(args[0]!) } else { -1 },
     _ => -1
+  }
+}
+
+struct WorkerParamScan {
+  from_to: vector<integer>,
+  from_x: vector<integer>,
+  extras: vector<integer>,
+  call_d: vector<integer>,
+  call_k: vector<integer>,
+  call_x: vector<integer>,
+}
+
+fn walk_worker_params(e: el::El, n: ir::Node, sc: WorkerParamScan) {
+  match n {
+    NdSpan { inner } => walk_worker_params(e, inner, sc),
+    NdSet { var: t, inner } => {
+      s: vector<integer> = [];
+      sources(inner, s);
+      for x in s {
+        sc.from_to += [t];
+        sc.from_x += [x];
+      }
+      walk_worker_params(e, inner, sc);
+    },
+    NdCall { def_nr: d, args } => {
+      if d >= 0 && d < len(e.b.data.definitions) {
+        callee = el::def(e, d);
+        if starts_with(callee.name, "n_parallel_") && ir::is_stdlib_source(callee.position.file) {
+          for a in args {
+            if a#index >= 5 {
+              sources(a, sc.extras);
+            }
+          }
+        } else if binds::is_loft_defined(callee) {
+          for a in args {
+            s2: vector<integer> = [];
+            sources(a, s2);
+            for x in s2 {
+              sc.call_d += [d];
+              sc.call_k += [a#index];
+              sc.call_x += [x];
+            }
+          }
+        }
+      }
+      for c in args {
+        walk_worker_params(e, c, sc);
+      }
+    },
+    NdCallRef { args } => { for c in args { walk_worker_params(e, c, sc); } },
+    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { walk_worker_params(e, c, sc); } },
+    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { walk_worker_params(e, c, sc); } },
+    NdInsert { items } => { for c in items { walk_worker_params(e, c, sc); } },
+    NdTuple { items } => { for c in items { walk_worker_params(e, c, sc); } },
+    NdParallel { arms } => { for c in arms { walk_worker_params(e, c, sc); } },
+    NdReturn { inner } => walk_worker_params(e, inner, sc),
+    NdDrop { inner } => walk_worker_params(e, inner, sc),
+    NdYield { inner } => walk_worker_params(e, inner, sc),
+    NdTuplePut { inner } => walk_worker_params(e, inner, sc),
+    NdIf { cond, t, f } => {
+      walk_worker_params(e, cond, sc);
+      walk_worker_params(e, t, sc);
+      walk_worker_params(e, f, sc);
+    },
+    NdIter { create, next, init } => {
+      walk_worker_params(e, create, sc);
+      walk_worker_params(e, next, sc);
+      walk_worker_params(e, init, sc);
+    },
+    _ => {}
   }
 }
 
@@ -497,55 +640,17 @@ fn carrier_base_var(n: ir::Node) -> integer {
 // worker's arguments follow the worker's number in the stdlib's `parallel_*` call.
 fn worker_params_here(e: el::El, function: integer, ks: Keeps) -> vector<integer> {
   def = el::def(e, function);
-  f = def.variables;
-  from_to: vector<integer> = [];
-  from_x: vector<integer> = [];
-  extras: vector<integer> = [];
-  call_d: vector<integer> = [];
-  call_k: vector<integer> = [];
-  call_x: vector<integer> = [];
-  stack: vector<ir::Node> = [def.code[0] ?? ir::NdNull];
-  #ends "each node is popped once"
-  while len(stack) > 0 {
-    n = stack[-1]!;
-    stack = stack[..-1];
-    match n {
-      NdSet { var: t, inner } => {
-        s: vector<integer> = [];
-        sources(inner, s);
-        for x in s {
-          from_to += [t];
-          from_x += [x];
-        }
-      },
-      NdCall { def_nr: d, args } => {
-        if d >= 0 && d < len(e.b.data.definitions) {
-          callee = el::def(e, d);
-          if starts_with(callee.name, "n_parallel_") && ir::is_stdlib_source(callee.position.file) {
-            for a in args {
-              if a#index >= 5 {
-                sources(a, extras);
-              }
-            }
-          } else if binds::is_loft_defined(callee) {
-            for a in args {
-              s2: vector<integer> = [];
-              sources(a, s2);
-              for x in s2 {
-                call_d += [d];
-                call_k += [a#index];
-                call_x += [x];
-              }
-            }
-          }
-        }
-      },
-      _ => {}
-    }
-    for c in rev(scope_fn::children(n)) {
-      stack += [c];
-    }
+  f = &def.variables;
+  sc = WorkerParamScan { from_to: [], from_x: [], extras: [], call_d: [], call_k: [], call_x: [] };
+  if len(def.code) > 0 {
+    walk_worker_params(e, def.code[0]!, sc);
   }
+  from_to = sc.from_to;
+  from_x = sc.from_x;
+  extras = sc.extras;
+  call_d = sc.call_d;
+  call_k = sc.call_k;
+  call_x = sc.call_x;
   for d in call_d {
     for p in reach_back(from_to, from_x, [call_x[d#index]!]) {
       if p >= 0 && p < len(f.variables) && f.variables[p]!.argument {

@@ -1,0 +1,13 @@
+warning: a nullable `Rec?` is stored into parameter 1 of `grow` of the non-null type `Rec` — it becomes null there; a lookup by key can miss: handle the miss with `match` or a guard (`if x == null { … }`), or give a value for it with `?? <value>`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/c10h_keyed_callee_grows.loft:11:33
+   |
+11 | fn main() { b = bk(); grow(b.by["two"], b); println("{b.by["two"].n ?? -1} {b.by["one"].n ?? -1} {b.by["k199"].n ?? -1}"); }
+   |                                 ^
+
+error: cannot pass both `b` and a reference into it to `grow` — `grow` grows `b`, and a container that outgrows its allocation moves every element while `e` still references one, so a write through `e` would be lost. Pass the INDEX instead and read the element again after the growth
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/c10h_keyed_callee_grows.loft:11:1
+   |
+11 | fn main() { b = bk(); grow(b.by["two"], b); println("{b.by["two"].n ?? -1} {b.by["one"].n ?? -1} {b.by["k199"].n ?? -1}"); }
+   | ^
+
+error: aborting due to 1 previous error

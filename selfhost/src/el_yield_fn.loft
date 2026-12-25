@@ -249,10 +249,10 @@ fn capture_copy(e: el::El, vars: el_vars::Vars, c: integer, tp: ir::TypeT) -> Ca
 // cursor keeps (`peek(c)`, or a local bound to one) returns a copy of it.  The item lies in a store
 // of the cursor's, which the caller cannot tell from one it was given.  A concrete function copies
 // it into its return buffer; an instance has none, and what the copy is turns on the bound type.
-pub fn settle_returned_looks(e: el::El, vars: el_vars::Vars, d: ir::Definition, code: ir::Node) -> ir::Node {
-  ret = d.returned[0] ?? ir::TyVoid;
+pub fn settle_returned_looks(e: el::El, vars: el_vars::Vars, d_nr: integer, code: ir::Node) -> ir::Node {
+  ret = el::def(e, d_nr).returned[0] ?? ir::TyVoid;
   peek = el::def_nr(e, "OpCursorPeek");
-  if d.returned_ref || !el_ex_loop::handed_over(ret) || !mentions_call(code, peek) {
+  if el::def(e, d_nr).returned_ref || !el_ex_loop::handed_over(ret) || !mentions_call(code, peek) {
     return code;
   }
   looks: vector<integer> = [];

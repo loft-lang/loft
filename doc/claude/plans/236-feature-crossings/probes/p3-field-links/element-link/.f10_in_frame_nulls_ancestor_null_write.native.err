@@ -1,0 +1,7 @@
+error: cannot write a value that may be null into a field of `t` while `n` references a place inside it — writing null releases the record `n` names, so a write through `n` would no longer reach `t`. Move it after the last use of `n`, or bind without `&` to work on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/f10_in_frame_nulls_ancestor_null_write.loft:10:1
+   |
+10 | fn main() { t = T { v: 1, left: T { v: 2, left: T { v: 3 } } }; n = &t.left.left; t.left = null; n = null; println("{t.left.v ?? -1}"); }
+   | ^
+
+error: aborting due to 1 previous error

@@ -467,7 +467,16 @@ fn admit_callee(
         return Err(NOT_A_FUNCTION);
     }
     let callee = data.def(callee_nr);
-    if *callee.code() == Value::Null || !callee.rust().is_empty() || !callee.native().is_empty() {
+    // A callee placed from its header: its answer there says its body passed these tests.
+    let placed = matches!(
+        crate::scopes::placed_fact(data, callee_nr, crate::scopes::FACT_REBIND_SAFE),
+        Some(Some(_))
+    );
+    if !placed
+        && (*callee.code() == Value::Null
+            || !callee.rust().is_empty()
+            || !callee.native().is_empty())
+    {
         return Err(NO_LOFT_BODY);
     }
     if callee.name().contains("__lambda") {
@@ -476,7 +485,7 @@ fn admit_callee(
     let buf_idx = callee
         .hidden_return_buffer_attr()
         .ok_or("the callee has no hidden return buffer")?;
-    if buffer_var(data, callee_nr).is_none() {
+    if !placed && buffer_var(data, callee_nr).is_none() {
         return Err("the callee's buffer was promoted onto a local");
     }
     if args.len() <= buf_idx {
@@ -545,6 +554,28 @@ fn own_buffer_viewers(func: &Function, buffer: u16) -> HashSet<u16> {
         .collect()
 }
 
+/// The variable that receives `f`'s parameter `k`: a record of type `td` handed by value.
+fn param_var(data: &Data, f: u32, k: usize, td: u32) -> Result<u16, &'static str> {
+    let callee = data.def(f);
+    let vars = callee.variables();
+    let attr = &callee.attributes()[k];
+    if attr.hidden
+        || matches!(attr.typedef.base(), Type::RefVar(_))
+        || attr.typedef.base().heap_def_nr() != Some(td)
+    {
+        return Err("the parameter receiving the local is not by value");
+    }
+    // `@FR-F-ParamValue` — while the copy stands the name names the parameter's shadow.
+    let p = match vars.var(attr.var_name()) {
+        v if v != u16::MAX && vars.promoted_from(v) != u16::MAX => vars.promoted_from(v),
+        v => v,
+    };
+    if p == u16::MAX || !vars.is_argument(p) {
+        return Err("the callee's parameter has no variable");
+    }
+    Ok(p)
+}
+
 /// The callee's half: every exit answers parameter `k` or a literal built into `__retbuf`
 /// that is safe when the two are one record.
 fn callee_safe(
@@ -559,6 +590,10 @@ fn callee_safe(
         return Err("a chain of callees deeper than this pass reads");
     }
     let callee = data.def(f);
+    // A callee placed from its header answers what its body answered where it was read.
+    if let Some(answer) = crate::scopes::placed_fact(data, f, crate::scopes::FACT_REBIND_SAFE) {
+        return placed_safe(data, answer, f, k, td, depth);
+    }
     if *callee.code() == Value::Null || !callee.rust().is_empty() || !callee.native().is_empty() {
         return Err(NO_LOFT_BODY);
     }
@@ -571,24 +606,7 @@ fn callee_safe(
     }
     // No parameter: the question is whether every exit answers the buffer (`compose`).
     let p_var = match k {
-        Some(k) => {
-            let attr = &callee.attributes()[k];
-            if attr.hidden
-                || matches!(attr.typedef.base(), Type::RefVar(_))
-                || attr.typedef.base().heap_def_nr() != Some(td)
-            {
-                return Err("the parameter receiving the local is not by value");
-            }
-            // `@FR-F-ParamValue` — while the copy stands the name names the parameter's shadow.
-            let p = match vars.var(attr.var_name()) {
-                v if v != u16::MAX && vars.promoted_from(v) != u16::MAX => vars.promoted_from(v),
-                v => v,
-            };
-            if p == u16::MAX || !vars.is_argument(p) {
-                return Err("the callee's parameter has no variable");
-            }
-            p
-        }
+        Some(k) => param_var(data, f, k, td)?,
         None => u16::MAX,
     };
     let struct_tp = data.def(td).known_type();
@@ -660,6 +678,65 @@ fn callee_safe(
         cx.whole_writes_ok(callee.code())?;
     }
     Ok(())
+}
+
+/// [`callee_safe`] for a callee whose body is in another file's unit: the answer its header
+/// carries ([`rebind_safe_fact`]).  A token `<k>:<n>` says the call is safe for parameter `k`
+/// (`-`: no parameter) asked up to `n` callees deep.
+fn placed_safe(
+    data: &Data,
+    answer: Option<&str>,
+    f: u32,
+    k: Option<usize>,
+    td: u32,
+    depth: u8,
+) -> Result<(), &'static str> {
+    let callee = data.def(f);
+    let buf = callee.hidden_return_buffer_attr().ok_or(NO_LOFT_BODY)?;
+    if callee.attributes()[buf].typedef.base().heap_def_nr() != Some(td) {
+        return Err("the buffer's record type is not the local's");
+    }
+    let key = k.map_or_else(|| "-".to_string(), |k| k.to_string());
+    let slack = answer
+        .into_iter()
+        .flat_map(|t| t.split(' '))
+        .find_map(|tok| {
+            let (p, n) = tok.split_once(':')?;
+            (p == key).then(|| n.parse::<u8>().ok())?
+        });
+    match slack {
+        Some(n) if depth <= n => Ok(()),
+        Some(_) => Err("a chain of callees deeper than this pass reads"),
+        None => Err(NO_LOFT_BODY),
+    }
+}
+
+/// `scopes::FACT_REBIND_SAFE` of `f`: for no parameter and for each by-value parameter of the
+/// buffer's record type, how deep in a chain of callees [`callee_safe`] still answers yes.
+pub(crate) fn rebind_safe_fact(data: &Data, database: &Stores, f: u32) -> Option<String> {
+    let callee = data.def(f);
+    if *callee.code() == Value::Null || !callee.rust().is_empty() || !callee.native().is_empty() {
+        return None;
+    }
+    callee.hidden_return_buffer_attr()?;
+    let td = callee
+        .variables()
+        .tp(buffer_var(data, f)?)
+        .base()
+        .heap_def_nr()?;
+    let keys = std::iter::once(None).chain((0..callee.attributes().len()).map(Some));
+    let toks: Vec<String> = keys
+        .filter_map(|k| {
+            let n = (0..=MAX_CHAIN_DEPTH)
+                .rev()
+                .find(|&d| callee_safe(data, database, f, k, td, d).is_ok())?;
+            Some(format!(
+                "{}:{n}",
+                k.map_or_else(|| "-".to_string(), |k| k.to_string())
+            ))
+        })
+        .collect();
+    (!toks.is_empty()).then(|| toks.join(" "))
 }
 
 /// The bind form's own half of `callee_safe`: a buffer whose one bind copies parameter `q`
@@ -795,10 +872,32 @@ fn views_var(func: &Function, w: u16, p: u16) -> bool {
     false
 }
 
+/// `f` is placed from a header that answers `FACT_REBIND_SAFE`: its body, in its own file,
+/// is a loft function whose buffer is one a caller hands in (`rebind_safe_fact`).
+fn placed_with_answer(data: &Data, f: u32) -> bool {
+    matches!(
+        crate::scopes::placed_fact(data, f, crate::scopes::FACT_REBIND_SAFE),
+        Some(Some(_))
+    )
+}
+
+/// The record type of the buffer `f` is handed: off its buffer variable, or for a placed
+/// function off the hidden attribute its declaration carries.
+fn buffer_td(data: &Data, f: u32) -> Option<u32> {
+    if placed_with_answer(data, f) {
+        let def = data.def(f);
+        return def.attributes()[def.hidden_return_buffer_attr()?]
+            .typedef
+            .base()
+            .heap_def_nr();
+    }
+    buffer_var(data, f).and_then(|b| data.def(f).variables().tp(b).base().heap_def_nr())
+}
+
 /// A loft-bodied function, not a lambda.
 fn is_loft_fn(data: &Data, f: u32) -> bool {
     data.def_type(f) == DefType::Function
-        && *data.def(f).code() != Value::Null
+        && (*data.def(f).code() != Value::Null || placed_with_answer(data, f))
         && data.def(f).rust().is_empty()
         && data.def(f).native().is_empty()
         && !data.def(f).name().contains("__lambda")
@@ -1155,9 +1254,7 @@ fn hand_at(
     if work_named.saturating_sub(work_freed) != 1 || lift_named != 1 {
         return fail("the work-ref or the result is named elsewhere");
     }
-    let Some(child_td) =
-        buffer_var(data, *g).and_then(|b| data.def(*g).variables().tp(b).base().heap_def_nr())
-    else {
+    let Some(child_td) = buffer_td(data, *g) else {
         return fail("the callee's buffer is not its `__retbuf` argument");
     };
     if let Err(reason) = callee_safe(data, database, *g, None, child_td, 1) {
@@ -1277,9 +1374,8 @@ impl Cx<'_> {
         if g == self.f && Some(j) == self.slot {
             return Ok(());
         }
-        let child_td = buffer_var(self.data, g)
-            .and_then(|b| self.data.def(g).variables().tp(b).base().heap_def_nr())
-            .ok_or("the callee's buffer is not its `__retbuf` argument")?;
+        let child_td =
+            buffer_td(self.data, g).ok_or("the callee's buffer is not its `__retbuf` argument")?;
         callee_safe(
             self.data,
             self.database,

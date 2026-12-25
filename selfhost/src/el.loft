@@ -627,6 +627,9 @@ pub struct El {
   pub subrule_edges: vector<SubruleEdge> = [],
   pub in_return_type: boolean = false,
   pub in_param_attr: integer = -1,
+  pub in_field_attr: integer = -1,
+  pub discovering: integer = 0,
+  pub discovery_skipped_lambda: boolean = false,
   pub pending_param_stubs: vector<ForwardGenericSite> = [],
   pub forward_generic_sites: vector<ForwardGenericSite> = [],
   pub bound_method_stubs: vector<integer> = [],
@@ -1406,6 +1409,7 @@ pub fn clone_base(base: El, p: syntax::Syntax, file: text) -> El {
   e.flag_lib_dirs = [for x in base.flag_lib_dirs { x }];
   e.b.data.definitions = [for d in base.b.data.definitions { d }];
   e.b.types = [for t in base.b.types { t }];
+  e.b.c_libraries = [for cl in base.b.c_libraries { cl }];
   e.b.cwd = base.b.cwd;
   for dn in base.names {
     if sf_not_main(dn.key) {
@@ -2083,7 +2087,7 @@ pub fn prelude_shadowed(el: El, name: text) -> boolean {
   p >= 0 && def(el, p).def_type != DT_UNKNOWN && !(def(el, p).def_type == DT_TYPE && def(el, p).source == STD_SOURCE)
 }
 
-pub fn def(el: El, d: integer) -> ir::Definition {
+pub fn def(el: El, d: integer) -> &ir::Definition {
   el.b.data.definitions[d]!
 }
 

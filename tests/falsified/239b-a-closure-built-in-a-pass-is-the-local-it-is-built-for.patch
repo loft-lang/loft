@@ -1,0 +1,12 @@
+diff --git a/src/scopes/closure_keep.rs b/src/scopes/closure_keep.rs
+--- a/src/scopes/closure_keep.rs
++++ b/src/scopes/closure_keep.rs
+@@ -1671,7 +1671,7 @@
+             };
+             let backing = own_literal_backing(*x, data, function, code)?;
+             let names = with_its_views(*x, backing, function);
+-            if !captured.insert(*x) || !dead_after_each(code, &names, &builds_r) {
++            if !captured.insert(*x) || !dead_after_each(code, &names[..1], &builds_r) {
+                 return None;
+             }
+             moved.entry(r).or_default().push(backing);

@@ -1,0 +1,8 @@
+struct Pay { a: integer }
+enum Subj { Holder { inner: Pay }, Empty { z: integer } }
+struct W { st: Subj, t: text }
+fn main() {
+  w = W{st: Holder{inner: Pay{a: 1}}, t: "w"};
+  got = match w.st { Holder{inner} => { w.st = Empty{z: 0}; inner.a }, _ => -1 };
+  println("{got}");
+}

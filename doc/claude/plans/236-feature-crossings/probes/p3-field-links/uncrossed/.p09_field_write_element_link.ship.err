@@ -1,0 +1,7 @@
+error: par() worker work writes captured `a` — a par worker's captured state is READ-ONLY: a write to shared parent state is a data race, which loft disallows rather than run.  Return the value from the worker and accumulate it in the fold body instead.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/uncrossed/p09_field_write_element_link.loft:12:136
+   |
+12 | fn main() { ls = [L { v: 1, next: mk(10) }, L { v: 2, next: mk(20) }, L { v: 3, next: mk(30) }]; out = ""; for a in ls par(r = work(a), 2) { out += "{r} "; } println("{out}| {show(ls[0].next)} {show(ls[2].next)}"); }
+   |                                                                                                                                        ^
+
+error: aborting due to 1 previous error

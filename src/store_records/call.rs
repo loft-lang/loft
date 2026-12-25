@@ -861,6 +861,17 @@ impl Run<'_> {
     ) -> Option<(State, Val)> {
         let ops = self.ops;
         let mut st = st;
+        // `@FR-G-Call` — the closure moves into the generator's frame, whose end releases it and
+        // what it captured: this frame is done with it, and the name holds nothing.
+        if self.data.def(d).name() == "OpCoroutineAdopt"
+            && let [handle, Value::Var(f)] = args
+        {
+            let (mut s, val) = self.eval(handle, st)?;
+            let closure = Self::read(&s, *f);
+            Self::hand_on(&mut s, &closure);
+            self.bind(&mut s, *f, &Val::null());
+            return Some((s, val));
+        }
         self.handed_off_drop(d, args, &mut st);
         self.buffer_written(d, args, &mut st);
         self.emptied_at_scope_end(d, args, &st);
@@ -1007,8 +1018,8 @@ impl Run<'_> {
         // the release of `old` that follows finds nothing.  Followed where the share is
         // certain: `old` names exactly the one store `new` names; and where `new` names exactly
         // one store `old` may hold among others, `old` lets go of that one; where `new` names
-        // that one store or null, the two are its alternative holders.  Elsewhere `old` keeps
-        // its stores, which can only keep a finding, never invent one.
+        // that one store or something `old` never holds (null, a caller's store, another one),
+        // the two are its alternative holders.  Elsewhere `old` keeps its stores.
         // `LOFT_RECORDS_NO_DETACH_PART=1` reads the partial case as keeping every store, and
         // `LOFT_RECORDS_NO_DETACH_MAYBE=1` the alternative one.
         if self.data.def(d).name() == "OpFnRefDetachShared"
@@ -1089,15 +1100,19 @@ impl Run<'_> {
                 if let Some(info) = s.stores.get_mut(&k) {
                     forget_holder(info, old);
                 }
-            } else if let [k] = Self::stores_of(&named)[..]
-                && named.iter().all(|p| *p == Pt::Store(k) || *p == Pt::Null)
+            } else if let [k] = Self::stores_of(&named)
+                .into_iter()
+                .filter(|k| held.contains(&Pt::Store(*k)))
+                .collect::<Vec<_>>()[..]
+                && !named.contains(&Pt::Unknown)
                 && s.stores
                     .get(&k)
                     .is_some_and(|i| i.live.contains(&old) && i.alts.is_empty())
                 && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_MAYBE").is_some())
             {
-                // …or `new` names that one store or null (`pick = if c { fwd } else { inner }`,
-                // `inner` capturing nothing, loft#2925) while `old` holds it on every path: on
+                // …or `new` names that one store or one `old` does not hold (`pick = if c { fwd }
+                // else { inner }`, `inner` capturing nothing, loft#2925; `r = larger(p, f)`, `p` a
+                // parameter) while `old` holds it on every path: on
                 // each path exactly one of the two names it after the detach, so `old` keeps it
                 // as one alternative and `new` is the other, and a release of `old` ends it only
                 // where `old` still names it.
@@ -2052,6 +2067,13 @@ impl Run<'_> {
                     }
                 }
             }
+        }
+        // `@FR-G-Call` — a handle written into a holder: the holder reads what its frame reads.
+        if self.data.def(d).name() == "OpSetDbRef"
+            && let Some(h) = self.holder_root(args.first())
+            && let Some(value) = args.get(2)
+        {
+            self.frame_reads(&mut s, h, value);
         }
         // `OpReplaceKeyed(src, dst, tp)` wipes `dst`'s records and any co-located iteration
         // scratch in place (`@FR-I-Replace`), just as `OpDatabase` re-initialises a host store.

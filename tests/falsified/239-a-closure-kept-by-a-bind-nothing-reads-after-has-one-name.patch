@@ -1,0 +1,12 @@
+diff --git a/src/scopes/closure_keep.rs b/src/scopes/closure_keep.rs
+--- a/src/scopes/closure_keep.rs
++++ b/src/scopes/closure_keep.rs
+@@ -1576,7 +1576,7 @@
+             let bind = |m: &Value| {
+                 matches!(m.unspan(), Value::Set(_, v) if matches!(v.unspan(), Value::Var(x) if *x == g))
+             };
+-            dead_after_each(code, &[g], &bind)
++            dead_after_each(code, &[g], &bind) || true
+         })
+ }
+ 

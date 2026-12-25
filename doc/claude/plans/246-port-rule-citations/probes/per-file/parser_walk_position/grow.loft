@@ -1,0 +1,8 @@
+pub struct Defs { pub items: vector<integer> }
+pub struct Box { pub d: Defs }
+pub fn add_one(b: Box, at: integer) -> integer {
+  if at == 1 {
+    b.d.items.remove(0);
+  }
+  len(b.d.items)
+}

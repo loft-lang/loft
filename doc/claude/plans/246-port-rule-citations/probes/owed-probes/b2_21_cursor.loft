@@ -1,0 +1,17 @@
+struct Cur { src: vector<integer>?, pos: integer }
+struct NoPos { src: vector<integer>, at: integer }
+fn f(c: Cur) -> integer {
+  match c {
+    [1, ..] => 1,
+    _ => 0
+  }
+}
+fn g(c: NoPos) -> integer {
+  match c {
+    [1, ..] => 1,
+    _ => 0
+  }
+}
+fn main() {
+  println("{f(Cur { src: [1], pos: 0 })} {g(NoPos { src: [1], at: 0 })}");
+}

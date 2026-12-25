@@ -682,6 +682,7 @@ pub fn build_artifact(
     // (`native_artifact::parse_library_alone`), so every program that adopts it adopts the same
     // code, whichever built it first.  Its constants are built here, as a program's compile
     // builds its own.
+    crate::timeout::checkpoint_phase("library-unit");
     crate::const_literal::build_const_vectors(stores, data, None);
     // `@FR-R-ExpPow` — the one rewrite that defines an ANSWER, not only its speed: the program
     // that calls the unit has its library functions folded when it closes, so the unit folds

@@ -1,0 +1,9 @@
+error[read-after-move]: `r` is read after its value moved at line 8 — the structure it moved into releases it now
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/docs/k11_hook_base_kept_claim.loft:8:73
+  |
+8 | fn work() { r = Res { id: 1, uses: 0 }; d = Res { id: 2, ..r }; print("{r.id} {d.id}"); }
+  |                                                                         ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error

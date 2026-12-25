@@ -1,0 +1,7 @@
+error: a match guard cannot change 's', the value being matched: the arms after it would test something else.  Change 's' in the arm's body, after the tests, or match on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/f10_guard_changes_variant_by_link.loft:8:82
+  |
+8 | fn main() { s: Shape = Circle { r: 7 }; l = &s; t = match s { Circle { r } if zap(l) => "guarded {r}", Circle { r } => "circle {r}", Dot => "dot" }; println(t); }
+  |                                                                                  ^
+
+error: aborting due to 1 previous error

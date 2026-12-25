@@ -1,0 +1,5 @@
+struct Thing { n: integer }
+fn grow(self: Thing) -> integer { self.n + 1 }
+fn main() {
+  println("{grow(5)}");
+}

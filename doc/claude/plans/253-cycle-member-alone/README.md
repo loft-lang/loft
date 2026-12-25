@@ -124,39 +124,25 @@ sources.  Earlier rows above ran on `81d204feb3`'s copy of the elaborator.
 The whole build on the same tree took 466 s and 2.8 GB.
 
 With `LOFT_RENUMBER_VARS=1` in both builds, all 79 files of the cycle (the SCC of `use`
-lines in `selfhost/src` that holds `el_ex_place`) built as lone jobs on 6b1ec73718: every
-job exits 0 with the whole build's diagnostics, 7 to 59 s each (`el_ex_assign` 59 s,
-`el_ex_place` 41 s), against 456 s for the whole build.
+lines in `selfhost/src` that holds `el_ex_place`) built as lone jobs: every job exits 0 with
+the whole build's diagnostics, 7 to 59 s each (`el_ex_assign` 59 s, `el_ex_place` 41 s).  The
+whole build took 456 s on the first census and 680 to 730 s on the last two; whether that is
+the box's load or the deeper cut of B9 is not measured.
 
 | unit against its cut | files |
 |---|---|
-| byte-identical | 58 |
-| a type's number in a `@type` comment only (B4) | 5: `el_buffers`, `el_ex_instance`, `el_ex_match`, `el_headers`, `el_ex_proof` |
-| one function's body differs | 16, below |
+| byte-identical | 71, with `LOFT_PIN_RETURN_CLASS=1` in both builds (B12, B13); 66 without the pin before B13 |
+| a type's number in a `@type` comment only (B4) | 6: `el_buffers`, `el_ex_base`, `el_ex_instance`, `el_ex_match`, `el_headers`, `el_ex_proof` |
+| one function's body differs | 2: `el_ex_tuple`, `el_ex_deliver` |
 
-The 16, by what the first differing lines show (lines differing once the name hash is
-normalised).  Parameter counts and linkage are equal in every one.
+The rows left, with the lines that differ once the name hash is normalised.  Parameter counts and
+linkage are equal in every one.  `LOFT_REWRITE_CENSUS_FN` and `LOFT_DECLINE_CENSUS_FN` in
+both builds name the rule that fired in one and not the other; neither is diagnosed past what its row says.
 
 | file | lines | function | what differs |
 |---|---|---|---|
-| `el_ex_name` | 1 | `after_name` | one blank line |
-| `el_diag` | 2 | `walk_fn_syn_diags` | the place of one head init (`_tail`) |
-| `el_ex_store` | 12 | `store_else` | the cut hands `__ref` on to `last` and nulls it; alone frees `last` unless it is the ref |
-| `el_ex_cast` | 16 | `call_stdlib_cursor` | the cut keeps a rebind witness (`__rbw`) of a `__ref` parameter; alone has none and one more `__ret` |
-| `el_ex_for` | 92 | `object_ops` | the loop over a vector: `_walk_len`/`_walk_at` in the cut, `_walk` and a cursor first alone |
-| `el_ex_if` | 116 | `if_expr_inner` | the order of head inits (`__vdb`, `__ref`) |
-| `el_ex_into` | 136 | `staged_self_update` | a `__ref` the cut inits at the head and alone does not |
-| `el_ex_loop` | 159 | `format_for`, `comprehension_into` | a `__ref` in the cut where alone inits the local `value` three times |
-| `el_ex_pattern` | 323 | `struct_alternative` | the release table one entry longer alone |
-| `el_ex_binary` | 495 | `binary` | one `__ref` more alone (variables shift by one) |
-| `el_walk_replace` | 897 | `resolve_open`, `place_of` | alone fills an appended `PlaceStep` from its default record; the cut does not |
-| `el_ex_base` | 3343 | `mid_deliver` | the frame's locals |
-| `el_ex_generic` | 3465 | `rewrite_generic_collection_binds`, `copy_returned_views_into` | the loop form, as `el_ex_for` |
-| `el_ex_tuple` | 4393 | `rewrite_tail_tuple_with_w` | `__retbuf` is parameter 5 alone, later in the cut (B8's kind) |
-| `el_ex_assign` | 20176 | `expression_node` | the release table's entries |
-| `el_ex_deliver` | 99840 | `vector_return` | work-park names and the frame's locals |
-
-None of the 16 is diagnosed past its first lines; each row is where to start.
+| `el_ex_tuple` | 4393 | `rewrite_tail_tuple_with_w` | on pass 1 the tail `bt ?? n0` reads as the local `bt` in the cut (`LOFT_TRACE_RETPROMO`: `BlockTail ls=["bt"]`, renamed onto the buffer) and as the call's buffer `__ref_16` alone (bound): alone the placed `boxed_tail_into` already has its hidden buffer on pass 1, in the cut its file is read after this one |
+| `el_ex_deliver` | 99832 | `vector_return` | the result clause of `@FR-R-WorkBuffer` promotes 2 work refs in the cut and 1 alone: `admit_result_ref` declines a ref numbered before an argument, and whether a ref was minted in pass 1 or in pass 2 follows which callees were declared (B13) |
 
 What the 57 units and the 2 refusals hold, by blocker:
 
@@ -207,6 +193,72 @@ What the 57 units and the 2 refusals hold, by blocker:
   earlier round minted for a later site kept that round's claim, so the buffers the patches
   add are claimed where the body first uses each, every round's alike (6b1ec73718).  No two-file toy cycle has reproduced B7 yet, so the switch has no guard of
   its own.
+- **B9 — texts and cuts that follow what a build parsed, fixed.**  Found by the 79-file census:
+  a file mark whose function the writer dropped left a blank line in the unit
+  (`units::by_file`, `el_ex_name`); `Cx::c_rank` ranked the variables a body never reads by
+  the type's debug form, which holds definition numbers (`el_diag`); pass 2 found the
+  argument pass 1 promoted from a work ref by its name, which differs where pass 1 minted
+  fewer refs before the site (`Function::promoted_at_this_site`, under the switch,
+  `el_ex_cast`); and a build cut a callee's walk effects at the deepest place it walks
+  itself, so a file built alone lost the type of what a callee moves and kept the walk
+  table (`build_vector_effect_maps` cuts at `FACT_STEPS` in a build that writes or reads
+  headers; `el_ex_for`, `el_ex_generic`).
+- **B10 — a rewrite that reads the callee's body, first fact.**  `R-Rebind` declined every
+  call of a placed callee (`NO_LOFT_BODY`).  A header now carries `rebind_safe`
+  (`rebind_place::rebind_safe_fact`): per parameter, how deep in a chain of callees
+  `callee_safe` still answers yes, which `placed_safe` reads back (`el_ex_binary`).  This is
+  P3c's class; the rows of the table above are its next sites.
+- **B11 — two more answers a callee's body gave.**  `ret_adopt::buffer_complete` (does the
+  callee write every field of the buffer it is handed?) is the header fact `buffer_complete`,
+  so an element handed to a placed callee as its buffer loses its prefill alone as in the
+  whole build (`el_walk_replace`).  And `literal_moves_in` counted a bind from a call as an
+  owning one only where the callee's code was read: a callee bodied elsewhere counts too, so
+  the literal's buffer hands its store on and no witness is paired (`el_ex_store`).
+- **B12 — the promoted locals' order, fixed; a return class that depends on when it is
+  asked, open.**  Phase A promoted a function's work-buffer locals in variable-number order,
+  and the numbers follow what the build parsed before: under the switch
+  `order_promoted` puts them, variables and hidden attributes together, in the order the
+  body first names them (`el_ex_if`: 116 lines to 8).
+  Open: the scope pass asks a callee's return class (`use_analysis::return_ownership`) of
+  the body as it stands at that moment, and the pass goes file by file, so the answer
+  follows how many of the callee's own callees the pass has reached.  Measured on the whole
+  build of the elaborator, over the 1782 uniquely named callees a bind asks about: 42 were
+  answered other than the class the header records at the end of the build, 124 have a class
+  as parsed that is not the final one, and about 25 were answered two ways by two callers
+  (`compound`: owned 4 times, a join of unknown base 9 times).  One value in a header
+  cannot give a file built alone both answers.  `el_ex_into` is this.
+  The cure, behind `LOFT_PIN_RETURN_CLASS=1` (owner: build it and measure):
+  `use_analysis::pin_return_classes` takes every function's class off its body as the
+  parser left it when the scope pass starts, and until the pass ends every ask answers that
+  class; a header carries it as the fact `return_class`, which a placed callee answers.
+  After the pass the body answers again.  Measured: the census reads 68 identical with the
+  pin in both builds (`el_ex_into`, `el_ex_assign`), no row worse, every job exit 0; the
+  whole suite in both modes fails the same cells with the pin on and off, and the pin does
+  change answers in suite-sized programs (1 of 15 `R-Reuse`/`R-Rebind` cells by
+  `LOFT_TRACE_RETOWN`).  Not pinned: a moved variant the pass makes, and what the parser
+  asks before the pass.
+- **B13 — four orders and tests that followed the variable numbers or a callee's body.**
+  Each under `LOFT_RENUMBER_VARS` unless it says otherwise.
+  - A work ref pass 2 never claimed stood among the head inits by its number:
+    `order_head_work_inits` now places it where the body first names it.
+  - Phase A wrote each promoted local's entry stash and witness in promotion order, which
+    is number order: `order_entry_stashes` puts the stashes, the witnesses' inits and their
+    claims in first-use order (`el_ex_if`).
+  - `scopes::check` moved the confined backings' null inits in number order: now latest
+    used first.
+  - Not under the switch: `@FR-R-Rebind`'s child hand-off read the callee's body
+    (`is_loft_fn`, the buffer's type off its variable); a callee placed with
+    `FACT_REBIND_SAFE` passes, its buffer type read off the hidden attribute (`el_ex_base`).
+  - Not under the switch: the pass-2 rebuild of a local's deps from a call
+    (`rebuild_call_deps`) asked whether the callee has a body; a placed callee has, where
+    the whole program's walk read it before this body (`read_later`)
+    (`el_ex_pattern`, `el_ex_loop`: a local kept a dep, so its null init was hoisted ahead
+    of a statement and its release moved).
+  Open, `el_ex_deliver`: the number test in `admit_result_ref` and the swap in
+  `move_after_arguments` (183 Phase A locals and 765 result refs declined on it in the whole
+  build of the elaborator).  The swap cannot simply be made always: it renumbers frame
+  numbers, and a return type's deps are attribute numbers that can equal them
+  (`@FR-R-WorkBuffer`'s return-deps clause).
 - **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
   `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
   `call_args_at` takes 18 parameters against 19.  `call_args_at`'s half is traced
@@ -299,7 +351,7 @@ predicts it with one sentence: a file of a cycle compiles as if the whole cycle 
 | **P3c** — every other body reader | — | the scope pass and the C writer audited for reads of a callee's body; each gets a header line or a byte comparison that shows it does not matter | Open |
 | **P4** — the driver | @PLN249 B10 | one job per file; an edited cycle reset as in P1, its members queued until no header line read moves; a compiler wrapper counts the front-end runs of a body-only edit (1) and of a fact-moving one (the members that read it) | Open |
 | **P5** — every cycle in loft's tree | @PLN249 `unit_alone.py` | every member of every cycle (the elaborator, each library's): placement traced, unit equals cut, front end and C compile timed under load against 2 minutes | Open |
-| **P6** — loft-in-loft | CLAUDE.md | the selfhost front end places over a parsed file and writes `@calls` the same; `lil_check` on the probe programs | Open |
+| **P6** — loft-in-loft | CLAUDE.md | loft in loft writes the same C unit as Rust for each single file: `probes/lil/units.sh` (a whole build, file by file) and `probes/lil/alone.sh` (a lone job) on the cycle probe, then on the elaborator; `lil_check` on the programs each port touches | Open: the probe's whole build is identical in its units, its `.hdr.keys` are not; the lone job is not built |
 
 ## Phase ordering
 

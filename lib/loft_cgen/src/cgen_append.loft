@@ -56,7 +56,8 @@ pub fn twin_body(x: Cx, w: W) -> text {
   if buf < 0 {
     return "";
   }
-  f = x.b.data.definitions[w.index]!.variables;
+  def = &x.b.data.definitions[w.index]!;
+  f = &def.variables;
   w.ap_buf = buf;
   w.ap_views = opt_append_twin::views(f, buf);
   w.adopt_v = -1;
@@ -71,7 +72,6 @@ pub fn twin_body(x: Cx, w: W) -> text {
   }
   paths: vector<boolean> = [for v in w.ap_views { v }];
   paths[buf] = true;
-  def = x.b.data.definitions[w.index]!;
   if len(def.code) > 0 {
     nodes: vector<ir::Node> = [];
     opt_non_sentinel::walk(def.code[0]!, fn(n: ir::Node) { nodes += [n]; });

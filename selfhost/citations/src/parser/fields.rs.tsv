@@ -13,18 +13,18 @@ port	selfhost/src/el_ex_pattern.loft
 port	selfhost/src/el_ex_store.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_ex_vector.loft
+port	selfhost/src/el_types.loft
+port	selfhost/src/el_length.loft
 registered	@FR-Cap-Own	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	@FR-Cap-Read	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	@FR-Col-Insert	Named only to say why `remove` and `clear` are the mutating methods; insertion is `+=`, which the port elaborates in el_ex_place.	selfhost/src/el_ex_place.loft
 registered	@FR-Col-Insert-Absent	Named only to say why `remove` and `clear` are the mutating methods; insertion is `+=`, which the port elaborates in el_ex_place.	selfhost/src/el_ex_place.loft
 registered	@FR-Col-RemoveDense	The port removes a vector element in `vector_remove`.	selfhost/src/el_ex_builtin.loft
 registered	@FR-O-NoDiverge	The port removes a vector element in `vector_remove`, the group member's element a borrow of the vector.	selfhost/src/el_ex_builtin.loft
-registered	@FR-Col-Spatial	The port refuses every partial key at a lookup (`keyed_index`: "a keyed lookup with a partial key"), so no short-key diagnostic is reached.
 registered	@FR-Col-Trie	The port refuses every partial key at a lookup (`keyed_index`: "a keyed lookup with a partial key"), so no short-key diagnostic is reached.
 registered	loft#1449	The port refuses every partial key at a lookup (`keyed_index`: "a keyed lookup with a partial key"), so the short-key message that names the collection is not reached.
 registered	@FR-Disp-Trigger	The port's `member_inner` takes none of the library rungs: a method no source in scope declares is refused with its "Unknown field" error.
 registered	loft#2393	The port's `member_inner` takes none of the library rungs: a method no source in scope declares is refused with its "Unknown field" error.
-registered	@FR-I-Resume	The port resumes an ordered keyed walk by key in `resume_range`.	selfhost/src/el_ex_walk.loft
 registered	@FR-O-Deps	The port binds a subscripted call result in `inline_container`.	selfhost/src/el_ex_assign.loft
 registered	@FR-O-Move	The port binds a subscripted call result in `inline_container`.	selfhost/src/el_ex_assign.loft
 registered	@FR-R-Reuse	The port binds a subscripted call result in `inline_container`.	selfhost/src/el_ex_assign.loft
@@ -33,14 +33,8 @@ registered	loft#877	The port binds a subscripted call result in `inline_containe
 registered	@PLN115	The port keeps no resolution index: the member reference an editor looks up is recorded by the Rust host.
 registered	STORE_RECORDS.md	The home doc of a LOFT_* switch, which the port does not have.
 registered	loft#1344	The port builds a qualified and a bare unit variant in one function (`unit_variant`), its work reference freed at scope end.	selfhost/src/el_ex_name.loft
-registered	loft#1503	The port reads a tuple member at its stored spelling in `tuple_member_stored`.	selfhost/src/el_types.loft
 registered	loft#1883	The port reads a tuple field's place under a link in `stored_tuple_dest_node` (`tuple_field_place`).	selfhost/src/el_ex_link.loft
 registered	loft#868	The port elaborates a parsed syntax tree, so an unknown or poisoned receiver leaves no member token for a statement parser to trip on.
 registered	@FR-N-Coal	the port owes it: a missing error wording (a dense-only method on a nullable receiver names the `?` as the cause); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	@FR-T-Paren	the port owes it: a missing error cure (`.<number>` on a non-tuple: `(e)` is grouping, index a vector); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1003	the port owes it: a missing warning (the text-slice `..len(s)` and char-versus-byte units lint); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1461	the port owes it: a missing error cure (`.<number>` on a non-tuple: `(e)` is grouping, index a vector); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1733	the port owes it: a missing error cure (`Sh.Dot { r: 1 }` names the `Sh::Dot {…}` constructor); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#689	the port owes it: a missing error wording (a scalar range over a hash or a spatial: a range needs an ordered collection); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#749	the port warns where a text bound counts characters (`counts_text_chars`)	selfhost/src/el_length.loft
-registered	loft#2369	the port owes it: the pointer marker filtered out of a temporary receiver's deps (`receiver_frame_deps`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

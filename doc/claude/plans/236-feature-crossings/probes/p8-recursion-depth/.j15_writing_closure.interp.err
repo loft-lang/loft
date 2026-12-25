@@ -1,0 +1,7 @@
+warning[tail-call-not-jumped]: `f` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: the body holds a generator, a `parallel` block or a closure.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth/j15_writing_closure.loft:6:103
+  |
+6 | fn f(n: integer, acc: integer) -> integer { g = fn() { acc += 1; }; if n == 0 { return acc; } g(); f(n - 1, acc) }
+  |                                                                                                       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

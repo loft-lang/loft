@@ -239,7 +239,7 @@ native, guide, WASM cross-build, compatibility, transitive deps), set up in five
    through the C backend, not run:
    most need a peer, a window or a port).  A library that claims the browser
    also runs its `--native-wasm` / `--html` gate (loft-library skill § the parity gate).
-   ⚠ A `use`d library with a native crate runs as its cdylib **even under `--interpret`**, so
+   ⚠ A `use`d library with a fresh unit runs compiled **even under `--interpret`**, so
    the two runs measure one binary twice; set `LOFT_NO_NATIVE_LIBS=1` on the interpreter run
    when the question is the library's loft source.
 5. **The published position** — `scripts/revalidate_libs_local.sh --native <pkg>` checks the

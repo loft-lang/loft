@@ -203,7 +203,7 @@ fn synth_cascades(e: el::El, h: Hook) {
   current = e.source;
   for t in targets {
     e.source = el::def(e, t).source;
-    c = el::add_def(e, cascade_name(e, t, h), el::def(e, t).position, el::DT_FUNCTION);
+    c = el::add_def(e, cascade_name(e, t, h), ir::Position { ..el::def(e, t).position }, el::DT_FUNCTION);
     e.source = current;
     el::set_returned(e, c, ir::TyVoid);
     e.b.data.definitions[c].attributes += [el::attribute("self", self_type(e, t))];

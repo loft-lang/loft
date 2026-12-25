@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — the part of `src/use_analysis.rs` the move elisions read: `collect_uses` (the
+// @PLN91 — the part of the use analysis the move elisions read: `collect_uses` (the
 // `Uses` facts of one body), `caller_stores_stable`, and the two plan lists `analyze_fn`
 // answers — `elision_plans` (the borrow-verdict vector copies `elide_borrows` inlines) and
 // `move_plans` (the dead-after construction and record copies `move_elide` moves).  The
@@ -68,7 +68,7 @@ pub struct CopySite {
   projection: boolean
 }
 
-// port: use_analysis.rs struct Uses — the facts the plans read, per variable number.
+// The facts the plans read, per variable number.
 pub struct Uses {
   pos: integer,
   loop_depth: integer,
@@ -109,7 +109,7 @@ fn grow(u: Uses, v: integer) {
   }
 }
 
-// port: use_analysis.rs fn base_var — the base variable of `src` / `src.f`, -1 for none.
+// The base variable of `src` / `src.f`, -1 for none.
 pub fn base_var(n: ir::Node, gf: integer) -> integer {
   match scope_fn::unspan(n) {
     NdVar { n: s } => s,
@@ -126,7 +126,6 @@ fn var_of(n: ir::Node) -> integer {
   match scope_fn::unspan(n) { NdVar { n: x } => x, _ => -1 }
 }
 
-// port: use_analysis.rs fn collect_uses
 pub fn collect_uses(b: ir::Bundle, o: Ops, code: ir::Node, nvars: integer) -> Uses {
   u = Uses { pos: 0, loop_depth: 0, in_yield: false, last_use_pos: [], other_max_pos: [], copyfill_pos: [], copyfill_in_loop: [], ineligible: [], def_count: [], def_valued: [], database_vars: [], def_vdb: [], appended: [], append_src: [], append_expr: [], construct_copy: [], record_copy: [] };
   grow(u, nvars);
@@ -141,7 +140,6 @@ pub fn collect_uses(b: ir::Bundle, o: Ops, code: ir::Node, nvars: integer) -> Us
   u
 }
 
-// port: use_analysis.rs fn Uses::is_hook_release
 fn is_hook_release(o: Ops, v: ir::Node) -> boolean {
   match scope_fn::unspan(v) {
     NdCall { def_nr } => scope_fn::has(o.drops, def_nr),
@@ -158,7 +156,7 @@ fn is_hook_release(o: Ops, v: ir::Node) -> boolean {
   }
 }
 
-// port: use_analysis.rs fn Uses::visit — `other` is `ctx == Ctx::Other`.
+// `other` is `ctx == Ctx::Other`.
 #long "inherited"
 fn visit(o: Ops, u: Uses, node: ir::Node, other: boolean) {
   pos = u.pos;
@@ -296,7 +294,7 @@ fn visit(o: Ops, u: Uses, node: ir::Node, other: boolean) {
   }
 }
 
-// port: parser/mod.rs fn find_written_vars, as a set of variable numbers.
+// As a set of variable numbers.
 pub fn written_vars(b: ir::Bundle, d: ir::Definition, code: ir::Node, nvars: integer) -> vector<boolean> {
   written: vector<boolean> = [for _ in 0..nvars + 1 { false }];
   opt_length::written_vars(b, d, code, written, opt_length::new_cache(b));
@@ -398,7 +396,6 @@ fn reaches_argument(f: ir::Function, v: integer, hidden: vector<integer>) -> boo
   false
 }
 
-// port: use_analysis.rs struct ElidePlan
 pub struct ElidePlan {
   var: integer,
   vdb: integer,
@@ -407,12 +404,11 @@ pub struct ElidePlan {
   borrowers: vector<integer>
 }
 
-// port: use_analysis.rs fn env_tier
 fn env_tier() -> integer {
   if env_variable("LOFT_ELIDE_T1") != null { 1 } else { 0 }
 }
 
-// port: use_analysis.rs fn elision_plans (`analyze_fn(…).1`) on the body `code` of `d_nr`.
+// (`analyze_fn(…).1`) on the body `code` of `d_nr`.
 pub fn elision_plans(b: ir::Bundle, o: Ops, d_nr: integer, code: ir::Node, f: ir::Function) -> vector<ElidePlan> {
   plans: vector<ElidePlan> = [];
   n = scope_fn::count(f);
@@ -483,7 +479,7 @@ fn max0(x: integer) -> integer {
   if x < 0 { 0 } else { x }
 }
 
-// port: use_analysis.rs struct MovePlan — `construct` for `MoveKind::Construct`.
+// `construct` for `MoveKind::Construct`.
 pub struct MovePlan {
   source: integer,
   construct: boolean

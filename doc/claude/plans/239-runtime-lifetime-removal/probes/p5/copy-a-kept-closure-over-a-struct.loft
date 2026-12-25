@@ -1,0 +1,5 @@
+// @PLN239 P5 S8, @FR-L-CapOwn — a closure kept past its pass calls one that borrows the frame's struct.
+// To answer: 41 4.  Refused today: "cannot be copied for each pass".
+struct P { a: integer }
+fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
+fn main() { p = P { a: 4 }; x = fn() -> integer { p.a }; k = fn() -> integer { 0 }; for i in 0..3 { g = fn() -> integer { x() * 10 + i }; if i == 1 { k = g; } } println("{k()} {x()}"); }

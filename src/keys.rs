@@ -2245,6 +2245,14 @@ pub fn renumber_vars_enabled() -> bool {
     *ON.get_or_init(|| env_set("LOFT_RENUMBER_VARS"))
 }
 
+/// `LOFT_PIN_RETURN_CLASS=1` — while the scope pass runs, a function's return class is the
+/// one its body had as parsed (`use_analysis::pin_return_classes`), whichever function the
+/// pass has reached (@PLN253 B12).
+pub fn pin_return_class_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_PIN_RETURN_CLASS"))
+}
+
 pub fn work_buffer_pool_by_cycle_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_WORK_BUFFER_POOL_CYCLE"))
@@ -3926,6 +3934,14 @@ pub fn captured_fn_conditional_release() -> bool {
 pub fn held_answer_in_place() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_HELD_ANSWER_IN_PLACE"))
+}
+
+/// `LOFT_NO_HAND_BACK_NAME=1` — a call at an exit that may hand back a closure the frame names keeps
+/// no name for its answer, and the frame's release of that closure frees it (`@FR-L-CapOwn`).
+#[must_use]
+pub fn hand_back_name_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_HAND_BACK_NAME"))
 }
 
 /// `LOFT_NO_LOOP_BUILD_SNAPSHOT=1` — a vector built in a buffer of its own inside a loop reads the

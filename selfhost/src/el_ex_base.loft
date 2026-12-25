@@ -872,6 +872,14 @@ pub fn calls_through_a_value(vars: el_vars::Vars, n: ir::Node) -> boolean {
   cv >= 0 && !own::vector_value_body_off() && match el_types::base(el_vars::tp(vars, cv)) { TyFunction { result: tfr, consts: tfc } => el_types::base(tfr) is TyVector && len(el_types::deps(el_types::base(tfr))) == 0 && (tfc & (1 << 32)) == 0, _ => false }
 }
 
+// Is `n` the block that names the closure a call answered and calls it (`made(3)()`)?
+pub fn calls_an_answered_value(vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block: cb } => cb[0].name == "fn_call_tmp" && len(cb[0].operators) > 0 && calls_through_a_value(vars, cb[0].operators[-1]!),
+    _ => false
+  }
+}
+
 // What a call through a function value answers, as its slot's `fn(…) -> τ` declares it: `τ` for
 // a call through a value (or the block a call through a capture is), null for anything else.
 pub fn value_call_answer(vars: el_vars::Vars, n: ir::Node) -> ir::TypeT? {
@@ -1110,6 +1118,38 @@ pub fn refuse_known(e: el::El, t: ir::TypeT, what: text) {
   }
 }
 
+// A vector slice as a value: its range, or the copy `___iter_vec_N` that is materialised into.
+pub fn slice_value(code: ir::Node) -> boolean {
+  match el_ir::unspan(code) { NdIter => true, NdBlock { block } => block[0].name == "iter_vec", _ => false }
+}
+
+// (`Parser::slice_as_cursor`, `Parser::cursor_as_vector`.)
+// `@FR-Slice-Value`, `@FR-I-Cursor` — a vector slice where a cursor is wanted, and a cursor where
+// a vector is: neither is the other, and the program's error names the cure.  Answers whether it
+// reported.
+pub fn cursor_vector_mismatch(e: el::El, x: Ex, to: ir::TypeT) -> boolean {
+  if e.first_pass {
+    return false;
+  }
+  have = el_types::base(x.tp);
+  want = el_types::base(to);
+  if (want is TyIterator) && slice_value(x.code) {
+    elem = match have { TyVector { inner } => inner, TyIterator { step } => step, _ => return false };
+    want_s = display_type_name(e, want);
+    el::diag_error(e, -1, "expected {want_s}, got vector<{display_type_name(e, elem)}>: a slice is a vector, and `v[a..b] as {want_s}` makes a cursor over it");
+    return true;
+  }
+  if (have is TyIterator) && (want is TyVector) && !el_ir::is_null(x.code) && !(el_ir::unspan(x.code) is NdIter) {
+    he = match have { TyIterator { step } => step, _ => ir::TyVoid };
+    we = match want { TyVector { inner } => inner, _ => ir::TyVoid };
+    if el_types::is_equal(e, he, we) || el_convert::converts(e, he, we) {
+      el::diag_error(e, -1, "expected {display_type_name(e, want)}, got {display_type_name(e, have)}: a cursor is no vector, and `[for x in it {{ x }}]` collects what it gives");
+      return true;
+    }
+  }
+  false
+}
+
 pub fn stored(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> ir::Node? {
   if el_types::is_unknown(el_types::base(x.tp)) || el_types::is_unknown(el_types::base(to)) {
     return if e.first_pass { x.code } else { null };
@@ -1120,7 +1160,7 @@ pub fn stored(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> ir::Node?
   el_convert::convert_store(e, vars, x.code, x.tp, to)
 }
 
-// port: data.rs display_type_name (`type_name_with`, named)
+// `type_name_with`, named.
 // A type as its reader writes it: an integer by its source spelling, inside a collection or a
 // function type too (loft#1824); an instance of a generic struct as its template applied to its
 // arguments, never by its key, which no program can write (loft#2072); any other type by its name.
@@ -1183,7 +1223,6 @@ pub fn instance_display(e: el::El, n: integer) -> text {
   "{el::def(e, d.instance_of).name}<{join([for a in d.instance_args { display_type_name(e, a) }], ", ")}>"
 }
 
-// port: data.rs integer_spec_name
 // An integer's source spelling: `integer` / `byte` for the templates (`IntegerSpec::
 // source_name`), a width alias by its range — never by width and sign alone (loft#1247) — else
 // an alias some source declares, else the range.
@@ -1208,7 +1247,7 @@ pub fn integer_spec_name(e: el::El, s: ir::IntegerSpec) -> text {
   if a != "" { a } else { "integer limit({s.min}, {s.max})" }
 }
 
-// port: data.rs integer_alias_any_source (all sources)
+// All sources.
 // The first type alias of exactly this range and width, the standard library's first; "" for
 // none.  The range and the width identify the type (a slot's not-null claim does not), the width
 // the alias's own `size(N)` where its range is plain (loft#1938); a user's alias is the fallback,
@@ -1260,7 +1299,28 @@ pub fn leftmost(e: el::El, n: integer) -> integer {
   }
 }
 
-// port: objects.rs parse_var_inner (`Value::Var(into)` without `.` / `[` / `#` / `as`)
+// `n` without the parentheses around it.
+pub fn unparen(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SParen { e: pe } => if pe == null { n } else { unparen(e, pe!) },
+    _ => n
+  }
+}
+
+// The vector literal or comprehension a right side in parentheses starts with (`([7])`,
+// `([7] + w)`): the value a place takes, so the place's type says what it holds.  -1 for a right
+// side without parentheses, and for a literal something else reads (`([1, 2].map(f))`).
+pub fn paren_value(e: el::El, n: integer, inside: boolean = false) -> integer {
+  match e.p.nodes[n] {
+    SParen { e: pe } => if pe == null { -1 } else { paren_value(e, pe!, inside: true) },
+    SBin { op, l } => if op == "+" { paren_value(e, l, inside) } else { -1 },
+    SVecLit => if inside { n } else { -1 },
+    SComprehension => if inside { n } else { -1 },
+    _ => -1
+  }
+}
+
+// `Value::Var(into)` without `.` / `[` / `#` / `as`.
 pub fn bind_copy_leaf(e: el::El, n0: integer) -> integer {
   n = n0;
   for _step in 0..64 {
@@ -1487,7 +1547,7 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
     NdSpan { inner } => place_root(e, inner),
     NdVar { n: v } => v,
     NdTupleGet { var } => var,
-    NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_root(e, t) } else { -1 },
+    NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_root(e, t) } else if calls(e, el_ir::unspan(t), "OpNullRefSentinel") { place_root(e, f) } else { -1 },
     NdBlock { block } => {
       bl = block[0]!;
       if (bl.name == "place_ref_call" || bl.name == "place_ref_ret") && len(bl.operators) >= 2 {
@@ -1517,7 +1577,7 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
       if (bl.name == "nullable_slot_read" || bl.name == "ncr") && len(bl.operators) > 0 {
         return match el_ir::unspan(bl.operators[0]!) {
           NdSet { inner: rhs } => place_root(e, rhs),
-          _ => place_root(e, bl.operators[-1]!),
+          _ => place_root(e, bl.operators[0]!),
         };
       }
       if bl.name == "tvfield" && len(bl.operators) >= 3 {
@@ -1768,7 +1828,11 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
         ld = def.attributes[a]!.assigned_lambda_d_nr;
         split = !e.first_pass && ld != el::NONE && ld >= 0 && el::def(e, ld).closure_record >= 0 && el::def(e, ld).closure_record != el::NONE;
         fpos = match pos { NdInt { n: fpn } => fpn, _ => 0 };
-        half = if split { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
+        half = if split { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else if !e.first_pass && attr_nr(def, "{def.attributes[a]!.name}__clos") >= 0 {
+          // loft#1869 — a closure record's captured function reads its closure half from the
+          // `<name>__clos` capture beside it.
+          el::cl(e, "OpGetDbRef", [r, ir::NdInt { n: field_position(e, d, "{def.attributes[a]!.name}__clos") }])
+        } else { el::cl(e, "OpNullRefSentinel", []) };
         return el_ir::v_block([el::cl(e, "OpGetInt4", [r, pos]), half], el_types::without_deps(def.attributes[a]!.typedef[0]), "fn_ref_field_read");
       }
       if op == "" {
@@ -1982,9 +2046,9 @@ pub fn pm_bounds(e: el::El, n: ir::Node) -> Bounds {
 }
 
 // A local's definition: what it is set from.
-pub struct VarSet { pub v: integer, pub rhs: ir::Node }
+pub struct BoundSet { pub v: integer, pub rhs: ir::Node }
 
-pub struct ViewCtx { pub sets: vector<VarSet>, pub xs: vector<integer>, pub selfs: vector<integer>, pub assumed: vector<integer> = [], pub whole_bind_views: boolean = false }
+pub struct ViewCtx { pub sets: vector<BoundSet>, pub xs: vector<integer>, pub selfs: vector<integer>, pub assumed: vector<integer> = [], pub whole_bind_views: boolean = false }
 
 pub struct Leaves { pub found: boolean, pub all: boolean }
 
@@ -3110,7 +3174,7 @@ pub fn wide_spec() -> ir::IntegerSpec {
   ir::IntegerSpec { min: -2147483647, max: 4294967295, not_null: false, forced_size: 0 }
 }
 
-// `rename` (src/parser/mod.rs): an operator token's `Op…` name.
+// `rename`: an operator token's `Op…` name.
 pub fn rename(op: text) -> text {
   if op == "*" { return "Mul"; }
   if op == "+" { return "Add"; }
@@ -3134,7 +3198,6 @@ pub fn rename(op: text) -> text {
   op
 }
 
-// port: generics.rs has_bound_for_method
 // Does a bound of the type variable `holder` (else of the function being read) declare `method`
 // with `arity` parameters, itself or through an interface it extends (`@FR-G-Iface`)?
 pub fn has_bound_for_method(e: el::El, method: text, holder: integer, arity: integer) -> boolean {
@@ -3477,7 +3540,7 @@ fn has_null_ref_sentinel(e: el::El, n: ir::Node) -> boolean {
   false
 }
 
-// `Parser::place_buffer_of` (src/parser/expressions.rs): `@FR-R-Place`'s admission for "the buffer
+// `Parser::place_buffer_of`: `@FR-R-Place`'s admission for "the buffer
 // IS the place", shared by `h.v = f(…)` and `H { v: f(…) }`.
 pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node) -> PlaceBuf? {
   if e.first_pass || (env_variable("LOFT_NO_BUFFER_IS_PLACE") ?? "0") != "0" {
@@ -3511,7 +3574,7 @@ pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::No
   }
 }
 
-// `Parser::place_answer_copy` (src/parser/expressions.rs): `@FR-R-Place`'s foreign-exit clause —
+// `Parser::place_answer_copy`: `@FR-R-Place`'s foreign-exit clause —
 // the call handed the place, then its answer copied in when the exit taken answered another store.
 pub fn place_answer_copy(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node, vr: integer, elem_tp: ir::Node) -> vector<ir::Node> {
   tp = el_types::with_deps(el_vars::tp(vars, vr), [vr]);
@@ -3524,7 +3587,7 @@ pub fn place_answer_copy(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::
   [el_ir::v_set(ans, rhs), ir::NdIf { cond: same, t: ir::NdNull, f: copy }]
 }
 
-// `@FR-I-For` (`objects.rs:5911`): is `n` a loop source place (variable, `OpGet*` / `OpVarRef` chain, or `tvfield` off one)?
+// `@FR-I-For`: is `n` a loop source place (variable, `OpGet*` / `OpVarRef` chain, or `tvfield` off one)?
 pub fn is_loop_source_place(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdVar { n: _ } => true,
@@ -3534,7 +3597,7 @@ pub fn is_loop_source_place(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-// `@FR-I-For` (`objects.rs:5894`): record on the innermost active loop every place a loop source reads.
+// `@FR-I-For`: record on the innermost active loop every place a loop source reads.
 pub fn record_loop_source_places(e: el::El, vars: el_vars::Vars, n: ir::Node) {
   if len(vars.active_loops) == 0 {
     return;
@@ -3563,7 +3626,7 @@ pub fn record_loop_source_places(e: el::El, vars: el_vars::Vars, n: ir::Node) {
   }
 }
 
-// `@FR-I-For` (`expressions.rs:2116`): raise a held `loop-source-written` notice unless `next_stmt_expr` leaves the loop (`return`, or bare `break` of the innermost loop).
+// `@FR-I-For`: raise a held `loop-source-written` notice unless `next_stmt_expr` leaves the loop (`return`, or bare `break` of the innermost loop).
 pub fn settle_loop_write(e: el::El, vars: el_vars::Vars, next_stmt_expr: integer = -1) {
   if len(vars.pending_loop_write) == 0 {
     return;
@@ -3585,4 +3648,4 @@ pub fn settle_loop_write(e: el::El, vars: el_vars::Vars, next_stmt_expr: integer
   el::diag_warn(e, "loop-source-written", pw.at, "the loop read {pw.what} once, before its first round, so this write does not change what the loop walks — to loop until a condition changes, use `while`");
 }
 
-// `@FR-I-For` (`expressions.rs:2073`): `check_loop_source_write` lives in `el_ex_loop`.
+// `@FR-I-For`: `check_loop_source_write` lives in `el_ex_loop`.

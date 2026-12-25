@@ -1,0 +1,15 @@
+use libt;
+// expected: original-1-text-value|7 REPLACED-0-text-value 8
+// show's first argument (a view of r.a's bytes) is already evaluated when setname(r, k) runs as
+// the second argument; if setname overwrites/releases the old block in place (judged safe from
+// libt's own callers alone), show reads REPLACED-0-text-value.
+fn show(t: text, n: integer) -> text {
+  s = "";
+  for i in 0..1 { s += "{t}|{n + i}"; }
+  s
+}
+fn main() {
+  k = 0; for j in 0..1 { k += j + 1; }
+  r = libt::Rec { a: "original-{k}-text-value", n: 2 };
+  print("{show(r.a, libt::setname(r, k))} {r.a} {libt::demo(k)}");
+}

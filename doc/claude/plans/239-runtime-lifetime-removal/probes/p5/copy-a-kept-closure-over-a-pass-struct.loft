@@ -1,0 +1,5 @@
+// @PLN239 P5 S8, @FR-L-CapOwn — a closure kept past its pass calls one that owns the struct of that pass.
+// To answer: 51.  Refused today: "cannot be copied for each pass".
+struct P { a: integer }
+fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
+fn main() { k = fn() -> integer { 0 }; for i in 0..3 { p = P { a: i + 4 }; x = fn() -> integer { p.a }; g = fn() -> integer { x() * 10 + i }; if i == 1 { k = g; } } println("{k()}"); }

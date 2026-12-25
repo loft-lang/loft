@@ -162,6 +162,10 @@ struct ManifestState {
     /// `probe_and_mark_exports`), so a warm load needs only the artifacts to dlopen; each
     /// must still exist or the load is a miss and the cold path rebuilds it.
     auto_native_libs: Vec<String>,
+    /// Where the unit of each library the cold run interpreted would be (`native_adopt::
+    /// find_unit`).  The bundle carries no marks for those, so once one exists the load is a
+    /// miss and the cold path adopts it.
+    missing_units: Vec<String>,
     /// loft#1684 — the context the marks were decided under ([`native_lib_context`]).  A
     /// run whose context differs (`LOFT_NO_NATIVE_LIBS`, a forced build failure, `--html`)
     /// would mark differently, so it misses rather than replaying another run's marks.
@@ -195,6 +199,17 @@ struct ManifestState {
 
 #[cfg(feature = "mmap")]
 impl ManifestState {
+    /// What keeps the image from the libraries' units on disk: one it dispatches to is not there,
+    /// or one it interprets in the place of is.
+    fn units_moved(&self) -> Option<String> {
+        let there = |so: &&String| crate::file_access::is_file(so);
+        if let Some(so) = self.auto_native_libs.iter().find(|so| !there(so)) {
+            return Some(format!("auto-native artifact {so} is gone"));
+        }
+        let so = self.missing_units.iter().find(there)?;
+        Some(format!("a unit was built since: {so}"))
+    }
+
     /// Whether the parse registered nothing beyond loft sources — no `[native] crate`,
     /// `[library] native`, placement or `[wasm.bridge]` entry.  What the source-keyed
     /// native fast path (@PLN166 B3) requires: each of those is something a warm load
@@ -204,6 +219,7 @@ impl ManifestState {
     fn registers_only_loft_sources(&self) -> bool {
         self.native_lib_regs.is_empty()
             && self.auto_native_libs.is_empty()
+            && self.missing_units.is_empty()
             && self.native_crate_regs.is_empty()
             && self.placed_libs.is_empty()
             && self.wasm_bridge_routes.is_empty()
@@ -372,6 +388,12 @@ fn manifest_state(manifest: &std::path::Path, stdlib_key: &str) -> Option<Manife
         auto_native_libs.push(rest.to_string());
         next = lines.next();
     }
+    // Optional `amis <path>` headers, one per library interpreted for want of a unit.
+    let mut missing_units = Vec::new();
+    while let Some(rest) = next.and_then(|l| l.strip_prefix("amis ")) {
+        missing_units.push(rest.to_string());
+        next = lines.next();
+    }
     // Optional `diag <encoded>` headers: the diagnostics the cold parse emitted, one per
     // line (see `DiagEntry::encode_for_cache`).  A line that will not decode fails the whole
     // manifest — a bundle that cannot reproduce what the parse SAID must not be served,
@@ -437,6 +459,7 @@ fn manifest_state(manifest: &std::path::Path, stdlib_key: &str) -> Option<Manife
         c_libraries,
         dep_headers,
         auto_native_libs,
+        missing_units,
         native_ctx,
         diagnostics,
         user_def_start,
@@ -474,19 +497,22 @@ fn warm_miss(why: &str) -> Option<u32> {
 pub struct AutoNative<'a> {
     pub ctx: &'a str,
     pub libs: &'a [String],
+    /// Where the unit of each library that was interpreted would be.
+    pub missing: &'a [String],
 }
 
 /// loft#1684 — the context a cold run decides its auto-native marks under: whether `use`d
-/// libraries may build native at all (`LOFT_NO_NATIVE_LIBS`), whether their build is forced
-/// to fail (`LOFT_FORCE_NATIVE_BUILD_FAIL`), whether this is an `--html` build (which
+/// libraries may build native at all (`LOFT_NO_NATIVE_LIBS`), whether each must
+/// (`LOFT_REQUIRE_NATIVE`), whether their build is forced to fail (`LOFT_FORCE_NATIVE_BUILD_FAIL`), whether this is an `--html` build (which
 /// skips a `[wasm.bridge]` library's cdylib), and whether it is a C build (which skips every
 /// host cdylib, [`crate::native_build::c_target`]).  Persisted in the manifest and compared on a
 /// warm load, so a bundle is only replayed under the context that marked it.
 #[must_use]
 pub fn native_lib_context(html: bool, open_world: bool) -> String {
     format!(
-        "nolibs={} forcefail={} html={} c={} open={}",
+        "nolibs={} require={} forcefail={} html={} c={} open={}",
         u8::from(std::env::var_os("LOFT_NO_NATIVE_LIBS").is_some()),
+        u8::from(std::env::var_os("LOFT_REQUIRE_NATIVE").is_some()),
         u8::from(std::env::var_os("LOFT_FORCE_NATIVE_BUILD_FAIL").is_some()),
         u8::from(html),
         u8::from(crate::native_build::c_target()),
@@ -559,12 +585,8 @@ pub fn warm_load_program(
     {
         return warm_miss("the image beside the manifest is another writer's");
     }
-    if let Some(so) = state
-        .auto_native_libs
-        .iter()
-        .find(|so| !crate::file_access::is_file(so))
-    {
-        return warm_miss(&format!("auto-native artifact {so} is gone"));
+    if let Some(why) = state.units_moved() {
+        return warm_miss(&why);
     }
     // #310 — re-resolve the parse-time `[library] native` registrations the
     // warm load skips, BEFORE committing to the bundle: each cdylib gets the
@@ -855,6 +877,9 @@ fn manifest_body(
     let _ = writeln!(lines, "actx {}", auto_native.ctx);
     for so in auto_native.libs {
         let _ = writeln!(lines, "alib {so}");
+    }
+    for so in auto_native.missing {
+        let _ = writeln!(lines, "amis {so}");
     }
     // The diagnostics this parse produced, so a warm load can say what the cold run said.
     // Order is preserved: the renderer's warning-cascade dedup and the caller's
@@ -1196,7 +1221,7 @@ mod ncrate_manifest_tests {
         let hash = crate::cache::file_hash(&src_str).expect("hash source");
         let manifest = dir.join("m.manifest");
         let content = format!(
-            "sig {}\nstdk k\nnlib loft_foo /pkgs/foo\nncrate loft-foo /pkgs/foo\nclib 0 libpq.so.5\t/pkgs/my db\nclib 1 lib/own.so\t/pkgs/foo\nchdr /pkgs/my db\tlayer\t/pkgs/layer one/c\t/pkgs/layer one/inc\ncfnd -\t-\nactx c\nalib /pkgs/foo/native-auto/lib foo.so\n{} {}\n",
+            "sig {}\nstdk k\nnlib loft_foo /pkgs/foo\nncrate loft-foo /pkgs/foo\nclib 0 libpq.so.5\t/pkgs/my db\nclib 1 lib/own.so\t/pkgs/foo\nchdr /pkgs/my db\tlayer\t/pkgs/layer one/c\t/pkgs/layer one/inc\ncfnd -\t-\nactx c\nalib /pkgs/foo/native-auto/lib foo.so\namis /pkgs/bar/native-auto/lib bar.so\n{} {}\n",
             crate::cache::build_signature(),
             hex32(&hash),
             src_str,
@@ -1258,6 +1283,11 @@ mod ncrate_manifest_tests {
             vec!["/pkgs/foo/native-auto/lib foo.so".to_string()],
             "an alib path keeps its spaces"
         );
+        assert_eq!(
+            state.missing_units,
+            vec!["/pkgs/bar/native-auto/lib bar.so".to_string()],
+            "an amis path keeps its spaces"
+        );
         // loft#1684 — a manifest with no `actx` cannot say which native-library context
         // marked its bundle, so it is a miss.
         let bare = content.replace("actx c\n", "");
@@ -1291,6 +1321,7 @@ mod ncrate_manifest_tests {
             ("nlib loft_foo /pkgs/foo\n", false),
             ("plib foo worker /pkgs/foo\n", false),
             ("alib /pkgs/foo/native-auto/libfoo.so\n", false),
+            ("amis /pkgs/foo/native-auto/libfoo.so\n", false),
             ("wbroute n_x foo bridge_x\n", false),
             ("wbpkg foo /pkgs/foo\n", false),
             ("wbhostjs /pkgs/foo/host.js\n", false),
@@ -1299,6 +1330,7 @@ mod ncrate_manifest_tests {
         ] {
             let after_actx = [
                 "alib ",
+                "amis ",
                 "wbroute ",
                 "wbpkg ",
                 "wbhostjs ",

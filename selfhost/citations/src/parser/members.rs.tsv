@@ -1,11 +1,10 @@
 uncarried	0
 port	selfhost/src/el_ex_into.loft
+port	selfhost/src/el_ex_link.loft
 registered	@PLN165	A field of an open instance is deferred to the monomorph (`tvfield`) by the port's `field_get`.	selfhost/src/el_ex_base.loft
 registered	@PLN114	A fn-ref field's split read (its closure child, else the null sentinel) is the port's `field_get`.	selfhost/src/el_ex_base.loft
 registered	loft#1869	A closure record's fn-ref capture reads its `<name>__clos` half in the port's `el_ex_closure`.	selfhost/src/el_ex_closure.loft
 registered	@C86	An out-of-line field's read, the child record as a view in the host's store, is the port's `field_get`.	selfhost/src/el_ex_base.loft
-registered	@FR-B-RefType-Return	A place-returning call's link word is the port's `el_ex_link` (`place_ref_call`).	selfhost/src/el_ex_link.loft
-registered	@FR-T-Ref-Rep	A tuple handed to a `&(…)` link is the port's `el_ex_link`.	selfhost/src/el_ex_link.loft
 registered	@PLN196	The sources of a computed field are recorded for `loft layout accept`, host tooling the port does not replace.
 registered	@FR-L-Upgrade-Source	The sources of a computed field are recorded for `loft layout accept`, host tooling the port does not replace.
 registered	loft#1503	The port refuses a tuple field with a member that is no plain scalar or text (`field_get`: "a tuple field with a member that is no plain scalar or text"), so no member is read in a borrowed spelling.
@@ -23,14 +22,10 @@ registered	@FR-T-Cons	A keyed tuple member is copied in (`OpReplaceKeyed`) or cl
 registered	@FR-F-Ret	A keyed tuple member is copied in (`OpReplaceKeyed`) or cleared and filled from a vector value in the port's `el_expressions`.	selfhost/src/el_expressions.loft
 registered	loft#1675	A keyed tuple member given a vector value is filled record by record (`OpFillKeyed`) in the port's `el_expressions`.	selfhost/src/el_expressions.loft
 registered	@FR-L-Narrow	A narrow integer member or field is written through its slot's op (`int_slot`) in the port's `el_ex_object`.	selfhost/src/el_ex_object.loft
-registered	@FR-N-Shape	A tuple member write is the port's `el_ex_object` (`tuple_field_set`).	selfhost/src/el_ex_object.loft
 registered	@C75	The refusal of a copy of a type that owns a release is the port's scope lints.	selfhost/src/post_scope_lints.loft
 registered	@FR-H-Move	A stored reference's owned field taking the record is the port's `el_ex_assign`.	selfhost/src/el_ex_assign.loft
 registered	@FR-L-CapRebind	A closure's capture record sharing the local it captures is the port's `el_ex_assign`.	selfhost/src/el_ex_assign.loft
 registered	STORE_RECORDS.md	Names the use of a `LOFT_*` switch, which the port does not carry.
-registered	@C182	the port owes it: the loft-in-loft holdout loft-suite/rules/layout/L-OutOfLine/a-tuple-member-of-a-recursive-type-is-a-child-wherever-it-sits.loft shows it
-registered	@FR-T-Ref-Src	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-Ref-Lvalue/a-stored-tuple-is-a-place-a-link-names.loft shows it
-registered	loft#1278	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-LongRef/a-stored-reference-into-a-tuple-element-of-a-vector-is-refused.loft shows it
 registered	@FR-H-CopySelf	the port replaces a tuple member's vector in `tuple_field_set`, which keeps it	selfhost/src/el_ex_object.loft
 registered	loft#1689	the port replaces a tuple member's vector in `tuple_field_set`, which keeps it	selfhost/src/el_ex_object.loft
 registered	loft#1131	the port writes a handle-holding slot as the handle in `set_field`, which keeps it	selfhost/src/el_ex_object.loft

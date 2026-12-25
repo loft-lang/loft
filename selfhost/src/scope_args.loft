@@ -1733,7 +1733,7 @@ fn new_value_lift(s: scope_scan::Scopes, f: ir::Function, tp: ir::TypeT) -> inte
   tmp
 }
 
-// port: args.rs fn place_root — the variable a place's projection chain starts at, -1 for none.
+// The variable a place's projection chain starts at, -1 for none.
 fn place_root(b: ir::Bundle, place: ir::Node) -> integer {
   match scope_fn::unspan(place) {
     NdVar { n } => n,
@@ -1746,7 +1746,7 @@ fn place_root(b: ir::Bundle, place: ir::Node) -> integer {
   }
 }
 
-// port: args.rs fn is_literal — a literal operand: its value is the same wherever it is evaluated.
+// A literal operand: its value is the same wherever it is evaluated.
 fn is_literal(n: ir::Node) -> boolean {
   x = scope_fn::unspan(n);
   x is NdNull || x is NdInt || x is NdLong || x is NdFloat || x is NdSingle || x is NdBoolean || x is NdEnum || x is NdText
@@ -1766,7 +1766,7 @@ fn binds_any(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: args.rs fn lift_rebound_place — `@FR-E-Asgn`: a write reduces its place's indices, then
+// `@FR-E-Asgn`: a write reduces its place's indices, then
 // its right side, and stores into what the place's root names at the write.  Where a later
 // operand binds the root (`v[0] = { v = [9, 9]; 5 }`, @PLN236 P15-D2), each index that is no
 // literal and then each later operand are evaluated into temps, in source order.

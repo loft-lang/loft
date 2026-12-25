@@ -1,0 +1,7 @@
+warning[never-read]: Variable k is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/s03_relink_after_disturbance.loft:8:46
+  |
+8 | fn main() { t = mk(); cur = &t.left.left; k = cur.key ?? -1; t.left = Tree { key: 9 }; cur = &t.left; println("{cur.key ?? -1} {sh(t)}"); }
+  |                                              ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

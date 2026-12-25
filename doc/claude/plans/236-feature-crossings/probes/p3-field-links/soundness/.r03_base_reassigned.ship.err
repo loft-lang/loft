@@ -1,0 +1,7 @@
+error: cannot give `t` a new value while `cur` references a place inside it — `cur` names a place inside `t`, and replacing `t` leaves that place with nothing to point at. Move it after the last use of `cur`, or bind without `&` to work on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r03_base_reassigned.loft:8:1
+  |
+8 | fn main() { t = mk(); cur = &t.left; t = Tree { key: 9 }; println("{cur.key ?? -1}"); }
+  | ^
+
+error: aborting due to 1 previous error

@@ -1,0 +1,7 @@
+error: `x = …` binds nothing: the right-hand side answers no value
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/remove/x03_word_as_value.loft:9:36
+  |
+9 | fn pop(slot: &L?) -> integer { x = slot#remove; 1 }
+  |                                    ^
+
+error: aborting due to 1 previous error

@@ -1,0 +1,5 @@
+n 1000: update 3  temporary 2
+n 4000: update 13  temporary 8
+n 16000: update 54  temporary 32
+n 64000: update 217  temporary 138
+64000 64000 1 1

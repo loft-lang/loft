@@ -3161,7 +3161,10 @@ typedef struct loft_gen_slot { void *frame; void (*resume)(loft_cx *cx, void *fr
      * (`taken_idx`, `taken_nxt`, `taken_rem`): the next step has them to replace. */
     uint8_t track;
     loft_int pending_idx; loft_int pending_nxt; loft_int taken_idx; loft_int taken_nxt;
-    loft_gen_rem pending_rem; loft_gen_rem taken_rem; } loft_gen_slot;
+    loft_gen_rem pending_rem; loft_gen_rem taken_rem;
+    /* `@FR-G-Call` — the closures moved into this frame (`loft_gen_adopt`), released with it. */
+    struct loft_gen_own *own; } loft_gen_slot;
+typedef struct loft_gen_own { loft_fn f; void (*drop)(loft_cx *cx, loft_fn f); struct loft_gen_own *next; } loft_gen_own;
 
 static loft_gen_slot *loft_active_gen(loft_cx *cx) {
     if (!cx->active_gen_uid) return 0;
@@ -3187,6 +3190,7 @@ static loft_ref loft_gen_new(loft_cx *cx, void *frame, void (*resume)(loft_cx *,
     cx->gens[i].release = release;
     cx->gens[i].holds = 1;
     cx->gens[i].counted = 0;
+    cx->gens[i].own = 0;
     cx->gens[i].taken = 0;
     cx->gens[i].uid = ++cx->next_gen_uid;
     cx->gens[i].stash = 0;
@@ -3237,6 +3241,20 @@ static void loft_gen_took_none(loft_cx *cx, loft_gen_slot *s) {
     s->track = 0;
 }
 
+/* `@FR-G-Call` — the frame has ended: the closures it owns are released, each as a fn local's
+ * scope end releases its own.  Detached first, for a release may free another generator. */
+static void loft_gen_release_own(loft_cx *cx, loft_gen_slot *s) {
+    loft_gen_own *own = s->own;
+    s->own = 0;
+    while (own) {
+        loft_gen_own *next = own->next;
+        own->drop(cx, own->f);
+        loft_free_ref(cx, own->f.clos);
+        free(own);
+        own = next;
+    }
+}
+
 /* After a resume: the resume may make generators and move the table, so the slot is found
  * again.  A step that leaves the generator live handed out an item (`@FR-I-Keep`). */
 static void loft_gen_stepped(loft_cx *cx, loft_ref g, uint64_t uid) {
@@ -3244,6 +3262,7 @@ static void loft_gen_stepped(loft_cx *cx, loft_ref g, uint64_t uid) {
     if (s && ((loft_gen_head *) s->frame)->done) {
         loft_walk_end_coro(cx, uid);
         loft_gen_took_none(cx, s);
+        if (s->own) loft_gen_release_own(cx, s);
     } else if (s) {
         loft_gen_took(cx, s);
     }
@@ -3341,6 +3360,7 @@ static void loft_gen_peek(loft_cx *cx, loft_ref g, void *out, uint32_t size, int
                 loft_walk_end_coro(cx, uid);
                 free(buf);
                 s->stash_state = 2;
+                if (s->own) loft_gen_release_own(cx, s);
             } else {
                 s->stash = buf;
                 s->stash_size = size;
@@ -3447,6 +3467,22 @@ static void loft_gen_free(loft_cx *cx, loft_ref g) {
      * — so a reset ends the slot and leaves that frame to its owner. */
     if (s->release) s->release(cx, s->frame);
     s->frame = 0;
+    if (s->own) loft_gen_release_own(cx, s);
+}
+
+/* OpCoroutineAdopt (`State::coroutine_adopt`, `@FR-G-Call`): the closure `f` holds moves into
+ * the frame `g` names, which reads it; `f` holds none from here on. */
+static loft_ref loft_gen_adopt(loft_cx *cx, loft_ref g, loft_fn *f, void (*drop)(loft_cx *cx, loft_fn f)) {
+    loft_gen_slot *s = loft_gen_of(cx, g);
+    if (!s || f->clos.rec == 0) return g;
+    loft_gen_own *own = (loft_gen_own *) malloc(sizeof *own);
+    if (!own) { fputs("loft: out of memory\n", stderr); abort(); }
+    own->f = *f;
+    own->drop = drop;
+    own->next = s->own;
+    s->own = own;
+    f->clos = loft_ref_null(cx);
+    return g;
 }
 
 static void loft_gen_reset_all(loft_cx *cx) {
@@ -5874,7 +5910,10 @@ static void loft_remove_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp
         /* An absent collection slot owns nothing and reads as empty afterwards. */
         if (loft_u32(cx, s, r.rec, r.pos) == 0xFFFFFFFFu) { loft_set_u32(cx, s, r.rec, r.pos, 0); return; }
     }
-    if (!borrowed && !d->owns_heap) return;
+    if (!borrowed && !d->owns_heap) {
+        if (d->kind == LOFT_T_ENUM && d->size && !LOFT_WRITE_REFUSED(s)) memset(loft_at(cx, s, r.rec, r.pos), 0, d->size);
+        return;
+    }
     switch (d->kind) {
     case LOFT_T_STRUCT:
         for (uint16_t i = 0; i < d->n; i++) {
@@ -5908,7 +5947,8 @@ static void loft_remove_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp
     }
     case LOFT_T_ENUM: {
         int e = (int) *loft_at(cx, s, r.rec, r.pos) - 1;
-        if (e >= 0 && e < d->n && d->variants[e] != 0xFFFF) loft_remove_claims(cx, T, d->variants[e], r);
+        if (e >= 0 && e < d->n && d->variants[e] != 0xFFFF) loft_remove_claims_mode(cx, T, d->variants[e], r, borrowed);
+        if (!borrowed && d->size && !LOFT_WRITE_REFUSED(s)) memset(loft_at(cx, s, r.rec, r.pos), 0, d->size);
         return;
     }
     case LOFT_T_HASH:

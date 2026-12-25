@@ -151,10 +151,13 @@ fn unspan_path(n: ir::Node, path: text) -> text {
 // The record locals of a body that are only ever READ (@PLN157 § V-g) — `read_only_uses` with
 // `marked` false and `through` false: per variable, whether its one `Set` is the only write and
 // every read is under a scalar getter.
-pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer) -> vector<boolean> {
+pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<boolean> {
   oks: vector<boolean> = [for _ in 0..n_vars { true }];
   sets: vector<integer> = [for _ in 0..n_vars { 0 }];
-  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: [for _ in 0..len(b.data.definitions) { false }], cw_mask: [for _ in 0..len(b.data.definitions) { 0 }], vc_key: [], vc_ans: [] };
+  nd = len(b.data.definitions);
+  cd = if len(cw_done) >= nd { cw_done } else { [for _ in 0..nd { false }] };
+  cm = if len(cw_mask) >= nd { cw_mask } else { [for _ in 0..nd { 0 }] };
+  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: cd, cw_mask: cm, vc_key: [], vc_ans: [] };
   ro_walk(b, ro, body, "", true);
   settle_children(ro);
   for v in 0..len(ro.ok) {

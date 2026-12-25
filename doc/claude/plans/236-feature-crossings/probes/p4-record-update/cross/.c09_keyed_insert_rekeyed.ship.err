@@ -1,0 +1,7 @@
+error: Cannot write to key field E.key create a record instead
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cross/c09_keyed_insert_rekeyed.loft:13:27
+   |
+13 |   t.data += [E { key: "y", ..(t.data["x"] ?? none()) }];
+   |                           ^
+
+error: aborting due to 1 previous error

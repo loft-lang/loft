@@ -1326,6 +1326,16 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
     if data.is_type_var_placeholder(d_nr) && data.def(d_nr).known_type != u16::MAX {
         return;
     }
+    // The record a captured function value's closure half is typed with is made by each source
+    // that captures one (`Parser::fn_record_def`), so a program of several files holds several
+    // definitions of it.  It is one internal, fieldless record: they share its row.
+    if data.def(d_nr).made && data.def(d_nr).name == crate::parser::vectors::FN_RECORD {
+        let row = database.name(&format!("{TYPEVAR_ROW_PREFIX}{}", data.def(d_nr).name));
+        if row != u16::MAX {
+            data.definitions[d_nr as usize].known_type = row;
+            return;
+        }
+    }
     let mut enum_value = 0;
     if let Type::Enum(nr, true, _) = data.def(d_nr).returned {
         for (a_nr, a) in data.def(nr).attributes.iter().enumerate() {

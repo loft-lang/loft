@@ -23,7 +23,6 @@ port	selfhost/src/el_expressions.loft
 port	selfhost/src/el_materialize.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@C63	the port owes it: the loft-in-loft holdout tests/scripts/36-parse-errors.loft shows it
-registered	@C67	the port owes it: a missing named refusal (`try`/`catch`, with both blocks skipped); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1828	the port owes it: a missing named refusal (`{ … }` after `is V` is the field-capture list, not the body); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#989	the port owes it: a missing error recovery (a capture list that took the body cascades into `Expect token` errors); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#2850	the port answers as Rust on a `for` over a user `next` answering `boolean?` or `vector<integer>?` (measured); no single function carries the rule

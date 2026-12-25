@@ -117,7 +117,7 @@ native can degrade (both in `src/main.rs::main`):
 
 | Where | Trigger | Default behaviour |
 |---|---|---|
-| **Library adoption** | a `use`d library whose hosted unit won't build (`Err`) or is being edited (`Ok(None)` dev-interpret) | the library interprets; `Err` warns, dev-interpret is silent |
+| **Library adoption** | a `use`d library with no fresh compiled unit, in an interpreted run | the library interprets, silently; `LOFT_TRACE_NATIVE_GATE=1` names it |
 | **Main-program `'native` block**: no compiler | no C compiler on a cache miss (@C102) | runs the program on the interpreter, saying why where native was asked for (`--native`) or in a source checkout, silently from a release |
 | **Main-program `'native` block**: a refusal | the C backend refuses the program | `--native` and `--ship` stop with the reason (exit 2): neither asked for an interpreted run, and `--ship --out` asked for a build; any other run interprets, saying why in a source checkout, silently from a release; a per-file build, which placed its libraries from their headers, runs the command again as a whole build (`LOFT_PER_FILE=0`), which answers as above |
 
@@ -133,12 +133,11 @@ library loop, and a single post-`'native`-block check (each fallback records *wh
 future fallback forgets to record one).  `--check` runs are exempt (they report parse status,
 not execution).  Guards: `tests/n3_use_native.rs::require_native_*`.
 
-**`--interpret` is NOT the escape hatch for a library that will not build**, and the
-refusal says so.  `--interpret` chooses the interpreter for **your program**; a `use`d
-library still builds its unit, so a broken library keeps failing under it.  The switch
-that makes every library interpret is **`LOFT_NO_NATIVE_LIBS=1`**.  When you change that
-message, check the cure by running it: `LOFT_FORCE_NATIVE_BUILD_FAIL=1` reproduces the
-refusal on any program.
+**An interpreted run builds no library unit.**  It adopts a unit that is there and fresh, and
+interprets the library otherwise, as the test runner does (`native_adopt::find_unit`), so it
+starts at once and writes nothing into the package.  Two things build one: `loft build-native
+<lib>`, and a run under `LOFT_REQUIRE_NATIVE=1`, which stops when a library does not build.
+`LOFT_NO_NATIVE_LIBS=1` leaves a fresh unit unused too.
 
 ## N9 — native-library shared-store dispatch (C71)
 
@@ -147,11 +146,10 @@ the **shared store** and interprets the rest — byte-identical to the all-inter
 compiled form is a hosted C unit working on the interpreter's own stores; what it is, how it is
 generated and what it refuses is [C_BACKEND.md § A library as a hosted
 unit](C_BACKEND.md#a-library-as-a-hosted-unit).  The decision is automatic and invisible (`use
-<lib>` is native; `LOFT_NO_NATIVE_LIBS` opts out), with a dev-interpret-on-edit fallback so an
-actively-edited library never pays a C compile per save
-(`native_artifact::cached_or_build_shared_cdylib`): a fresh unit is adopted, a missing or
-stale-loft one is built, and one whose sources changed since the previous run interprets that
-run and rebuilds once the edits settle.  `native_gate::native_compilable` decides which
+<lib>` runs its fresh unit when there is one; `LOFT_NO_NATIVE_LIBS` opts out), and an edited
+library never pays a C compile per save: its unit is stale, so it interprets
+(`@FR-Art-Stale`).  A run that asked for the unit builds a missing or stale one
+(`native_artifact::cached_or_build_shared_cdylib`).  `native_gate::native_compilable` decides which
 functions cross; the rest interpret.  Soundness: the mixed interp+native boundary is
 parity-checked (`tests/n3_parity.rs`, interp≡mixed≡native).
 
@@ -312,4 +310,3 @@ Enhancements on a complete, graceful core: a construct the library dispatch cann
 | Item | Status |
 |---|---|
 | **Closures across the library boundary** | A library function taking or returning a closure (a `__closure` parameter) interprets: `native_gate::native_compilable` excludes it.  Crossing it needs the `__closure` record marshalled over the bridge. |
-| **Background build** | The first run after edits settle rebuilds the library's unit in the foreground (`native_artifact::cached_or_build_shared_cdylib`); moving that to the background would let even the settling run never block. |

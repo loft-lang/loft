@@ -1,0 +1,13 @@
+error: cannot write a value that may be null into a field of `t` while `b` references a place inside it — writing null releases the record `b` names, so a write through `b` would no longer reach `t`. Move it after the last use of `b`, or bind without `&` to work on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r08g_two_links_nested.loft:9:1
+  |
+9 | fn main() { t = mk(); a = &t.left; b = &t.left.left; k = zap(a, b, t); println("{k} {sh(t)}"); }
+  | ^
+
+error: cannot pass `zap` a place inside `t` and a place inside that one — `zap` writes `slot` whole, which ends the place `other` names, so a write through `other` after it would be lost. Pass the inner place in a call of its own
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r08g_two_links_nested.loft:9:1
+  |
+9 | fn main() { t = mk(); a = &t.left; b = &t.left.left; k = zap(a, b, t); println("{k} {sh(t)}"); }
+  | ^
+
+error: aborting due to 2 previous errors

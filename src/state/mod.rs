@@ -762,6 +762,11 @@ pub struct State {
     /// which is freed when the generator runs dry while its count is still read; the entry
     /// goes with the last holder's release (`@FR-G-Hold`).
     pub(crate) cursor_counts: std::collections::HashMap<(u16, u32, u32), (i64, u32)>,
+    /// `@FR-G-Call` — per generator handle, the closures moved into its frame
+    /// (`OpCoroutineAdopt`), each as the lambda's number and its record: the frame owns them and
+    /// its end releases them.  Beside the frames and not in them, for the frame of a compiled
+    /// library's generator lies in the host's table.
+    pub(crate) gen_closures: std::collections::HashMap<(u16, u32, u32), Vec<(u32, DbRef)>>,
     /// `@C177` — the types with their own `operator to_text` (`Data::render_overrides`),
     /// read once from the program's definitions on the first DISPLAY render of a record.
     pub(crate) render_table: Option<Vec<(u16, u32)>>,
@@ -1158,6 +1163,7 @@ impl State {
             coroutines: vec![None], // index 0 = null sentinel
             coroutine_generation: 1,
             cursor_counts: std::collections::HashMap::new(),
+            gen_closures: std::collections::HashMap::new(),
             render_table: None,
             cursor_stash: std::collections::HashMap::new(),
             cursor_removes: std::collections::HashMap::new(),
@@ -2016,6 +2022,7 @@ impl State {
                 );
             }
             let mut owned_stores: Vec<(DbRef, Option<u32>)> = Vec::new();
+            let mut closures: Vec<(u32, DbRef)> = Vec::new();
             // A CREATED frame (never advanced) holds its arguments too: a generator handed a
             // handle took a hold on it at the call (`@FR-G-Hold`).  Its locals were
             // never assigned — its bytes end at the arguments — so only those are read.
@@ -2030,6 +2037,8 @@ impl State {
                 Self::drop_text_locals_in_bytes(d_nr, &mut frame.stack_bytes, &data_ptr);
                 owned_stores =
                     Self::owned_store_locals_in_bytes(d_nr, &mut frame.stack_bytes, &data_ptr);
+                closures =
+                    Self::stopped_fn_locals_in_bytes(d_nr, &mut frame.stack_bytes, &data_ptr);
             }
             let held = self.coroutines[idx]
                 .as_mut()
@@ -2063,7 +2072,100 @@ impl State {
                 }
                 self.free_ref_db(db);
             }
+            for (d_nr, closure) in closures {
+                self.release_closure(d_nr, closure);
+            }
+            self.release_gen_closures(gen_ref);
         }
+    }
+
+    /// The closures the fn locals of a suspended generator hold (`gen_facts::stopped_fn_locals`),
+    /// read out of its serialised frame, each slot zeroed once read.
+    fn stopped_fn_locals_in_bytes(
+        d_nr: u32,
+        bytes: &mut [u8],
+        data_ptr: &crate::data_ref::DataRef,
+    ) -> Vec<(u32, DbRef)> {
+        let mut out = Vec::new();
+        let Some(data) = data_ptr.get() else {
+            return out;
+        };
+        let def = data.def(d_nr);
+        for v in crate::gen_facts::stopped_fn_locals(data, def) {
+            let off = def.variables().stack(v) as usize;
+            let end = off + 8 + std::mem::size_of::<DbRef>();
+            if end > bytes.len() {
+                continue; // no slot, or beyond the yield snapshot — never assigned
+            }
+            // SAFETY: a fn-ref's slot is the lambda's number and, 8 bytes on, its closure's
+            // reference, written by the layout `get_stack` reads.  Unaligned on purpose.
+            #[allow(clippy::cast_ptr_alignment)]
+            let (lambda, closure) = unsafe {
+                let at = bytes.as_ptr().add(off);
+                (
+                    std::ptr::read_unaligned(at.cast::<i64>()),
+                    std::ptr::read_unaligned(at.add(8).cast::<DbRef>()),
+                )
+            };
+            bytes[off..end].fill(0);
+            if closure.rec != 0 {
+                out.push((u32::try_from(lambda).unwrap_or(u32::MAX), closure));
+            }
+        }
+        out
+    }
+
+    /// `OpCoroutineAdopt(gen, f)` (`@FR-G-Call`) — move the closure of the fn-ref at `fn_var`
+    /// into the frame `gen_ref` names, nulling the fn-ref's own.  `fn_var` is a distance from
+    /// the top of the stack with the handle on it, which is popped by now.
+    pub fn coroutine_adopt(&mut self, gen_ref: DbRef, fn_var: u16) -> DbRef {
+        let slot = fn_var - self.stack_step(size_ref()) as u16;
+        let d_nr = u32::try_from(self.get_var::<i64>(slot)).unwrap_or(u32::MAX);
+        let closure = self.get_var::<DbRef>(slot - 8);
+        *self.mut_var::<DbRef>(slot - 8) = DbRef {
+            store_nr: u16::MAX,
+            rec: 0,
+            pos: 0,
+        };
+        if closure.rec != 0 {
+            self.gen_closures
+                .entry((gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
+                .or_default()
+                .push((d_nr, closure));
+        }
+        gen_ref
+    }
+
+    /// The end of the frame `gen_ref` named: the closures it owns are released as a fn local's
+    /// scope end releases its own — the record's drop cascade, then its store.
+    pub(crate) fn release_gen_closures(&mut self, gen_ref: &DbRef) {
+        if self.gen_closures.is_empty() {
+            return;
+        }
+        let key = (gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
+        for (d_nr, closure) in self.gen_closures.remove(&key).unwrap_or_default() {
+            self.release_closure(d_nr, closure);
+        }
+    }
+
+    /// Release the closure record `closure` of lambda `d_nr`: what `OpDropFnRef` and the
+    /// `OpFreeRef` after it do for a fn-ref on the stack.
+    fn release_closure(&mut self, d_nr: u32, closure: DbRef) {
+        let data_ptr = self.data_ptr.clone();
+        if let Some(data) = data_ptr.get()
+            && d_nr < data.definitions()
+            && data.def(d_nr).closure_record() != u32::MAX
+        {
+            let cascade = data.drop_cascade_nr(data.def(d_nr).closure_record());
+            if cascade != u32::MAX {
+                let arg = crate::host_abi::LibArg {
+                    dbref: closure,
+                    ..crate::host_abi::LibArg::ZERO
+                };
+                self.call_back(cascade, DbRef::NULL, &[arg]);
+            }
+        }
+        self.free_ref_db(closure);
     }
 
     /// The store-backed locals a SUSPENDED generator still owns, read out of its
@@ -3390,6 +3492,11 @@ impl State {
 
         // Return to consumer.
         self.code_pos = caller_return_pos;
+        self.release_gen_closures(&DbRef {
+            store_nr: COROUTINE_STORE,
+            rec: idx as u32,
+            pos: frame_gen,
+        });
     }
 
     /**
@@ -9863,6 +9970,7 @@ impl State {
             coroutines: vec![None],
             coroutine_generation: 1,
             cursor_counts: std::collections::HashMap::new(),
+            gen_closures: std::collections::HashMap::new(),
             render_table: None,
             cursor_stash: std::collections::HashMap::new(),
             cursor_removes: std::collections::HashMap::new(),

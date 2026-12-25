@@ -159,6 +159,11 @@ carried one more fact?* Yes → the fact belongs in the type.
 
 ## The both-backends rule
 
+**Loft-in-loft first (owner):** the edit is made and proved in `selfhost/src/` and `lib/loft_*`
+(the elaborator, the scope pass, the bytecode writer, the C generator), and the Rust sites named
+below follow in the same work, checked with `selfhost/bench/lil_check.py`
+([plans/91 § Which compiler leads](../../../doc/claude/plans/91-self-host/README.md#which-compiler-leads-owner)).
+
 Interp (`src/state/codegen.rs` → bytecode) and the C backend (`src/c/`, `--native` → C99) are
 **separate generators reading the same IR**.  A
 new operator lands in both: its `#rust` template in `default/*.loft` gives the

@@ -1,0 +1,14 @@
+use grow;
+// expected: 126 [5]   (3: 30+3; at 4 the remove leaves [4,5], walk stays on 4: 40+2; 5 at index 1 removes 4: 50+1)
+// a plain index step answers 75
+fn run(b: grow::Box) -> integer {
+  total = 0;
+  for x in b.d.items {
+    total += x * 10 + grow::add_one(b, x#index);
+  }
+  total
+}
+fn main() {
+  b = grow::Box { d: grow::Defs { items: [3, 4, 5] } };
+  print("{run(b)} {b.d.items}");
+}

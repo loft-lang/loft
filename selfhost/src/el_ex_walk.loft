@@ -196,10 +196,11 @@ fn scalar_data_type(t: ir::TypeT) -> boolean {
 pub fn type_may_hold(e: el::El, from: ir::TypeT, goals: vector<ir::TypeT>) -> boolean {
   seen: vector<integer> = [];
   work: vector<ir::TypeT> = [from];
+  wi = 0;
   #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met (seen guards it)"
-  while len(work) > 0 {
-    cur = work[len(work) - 1]!;
-    work = work[..-1];
+  while wi < len(work) {
+    cur = work[wi]!;
+    wi += 1;
     peeled = false;
     match cur {
       TyRefVar { inner } => { work += [inner]; peeled = true; },

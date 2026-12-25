@@ -1,0 +1,7 @@
+// @PLN239 P5 S8, @FR-L-CapHeap — the same, and the answer then leaves the frame; right today.
+// Prints `6` and `6 77`.
+struct P { a: integer }
+fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
+fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { f } }
+fn t() -> fn() -> integer { p = P { a: 4 }; f = fn() -> integer { p.a }; a = either(false, f); p.a = 6; println("{f()}"); a }
+fn main() { a = t(); q = P { a: 77 }; println("{a()} {q.a}"); }

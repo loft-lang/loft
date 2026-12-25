@@ -83,6 +83,7 @@ mod branches;
 mod buffer_detach;
 mod buffers;
 mod by_index;
+mod called_closures;
 pub(crate) use buffers::{body_block_mut, free_ops};
 pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
@@ -100,7 +101,8 @@ mod convert;
 mod delivery;
 mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
-pub(crate) use displaced_closure::answers_own_closure;
+pub(crate) use displaced_closure::{answer_is_the_callers, answers_own_closure, released_here};
+pub(crate) use held_answer::{any_exit, fold_held_answer, hands_back};
 mod disturbance;
 mod drops;
 mod fn_param_targets;
@@ -146,6 +148,7 @@ mod text_return_check;
 mod tuple_binds;
 mod tuple_fn_mirror;
 mod tuple_members;
+mod value_names;
 mod value_struct;
 mod view_walk;
 mod witness;
@@ -916,6 +919,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             matches!(data.def(d).def_type, DefType::Function) && !data.def(d).variables.done
         })
         .collect();
+    crate::use_analysis::pin_return_classes(data, &fresh);
     // @PLN239 P4 S4 — a local stored back, `t = f(t)`, names `f`'s MOVED variant where the
     // move cannot be observed; on the parser's final bodies, before any rewrite of this pass,
     // and the variants are checked with the rest.
@@ -939,6 +943,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     arm_binds::bind_in_arms(data, &fresh);
     // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.
     held_answer::answer_in_place(data, &fresh);
+    // `@FR-L-CapOwn` — a call's closure called without a name, released where it is the caller's.
+    displaced_closure::release_unnamed_answers(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
     crate::timeout::checkpoint_phase("scopes/pre-passes/pure-reuse");
     crate::pure_reuse::rewrite_program(data, database);
@@ -1026,6 +1032,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         crate::data::checkpoint_def("scopes/prepare", data, d_nr);
         let mut orig_code = data.definitions[d_nr as usize].code.clone();
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
+        value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
         capture_home::one_backing_per_capture(&mut orig_code, &mut orig_vars, data);
         // A join copied into a container is written out per arm before any analysis reads it,
@@ -1033,6 +1040,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         write_out_joined_copies(&mut orig_code, &orig_vars, data);
         reassociate_coalesce_chains(&mut orig_code, &mut orig_vars, data);
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
+        called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);
         tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars);
         delivery::release_displaced(d_nr, &mut orig_code, &orig_vars, data);
         crate::data::checkpoint_def("scopes/scan", data, d_nr);
@@ -1127,7 +1135,19 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             run_scan_phase(
                 data, database, d_nr, &orig_code, &orig_vars, &cmap, disturbed, &sunk, &late,
             );
-            for (&vdb, &(_local, b)) in &confined {
+            let mut moves: Vec<(u16, u16)> = confined.iter().map(|(&v, &(_, b))| (v, b)).collect();
+            if crate::keys::renumber_vars_enabled() {
+                // @PLN253 B7: each init is put at the front of its block, so the last one
+                // moved stands first; moved latest-used first, they stand in the order the
+                // body first uses each, where the variable numbers follow what was parsed.
+                let (mut seen, mut first) = (Vec::new(), Vec::new());
+                data.def(d_nr)
+                    .code
+                    .frame_vars_by_use(&mut seen, &mut first, &[]);
+                let rank = |v: u16| first.iter().position(|&u| u == v).unwrap_or(usize::MAX);
+                moves.sort_by_key(|&(v, _)| std::cmp::Reverse((rank(v), v)));
+            }
+            for (vdb, b) in moves {
                 relocate_null_init(&mut data.definitions[d_nr as usize].code, vdb, b);
             }
         }
@@ -1346,6 +1366,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `LOFT_VAR_TABLE=<fn substring>` — the variable table beside the IR dump, with
     // each type dep resolved to `name(index)`.  Observer only; a no-op when unset.
     crate::variables::dump_var_tables(data, 0);
+    crate::use_analysis::unpin_return_classes(data);
 }
 
 /// The live intervals of `d_nr`'s variables, computed off its FINAL body — the input

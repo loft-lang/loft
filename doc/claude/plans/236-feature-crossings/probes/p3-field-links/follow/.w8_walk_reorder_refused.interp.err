@@ -1,0 +1,7 @@
+error: cannot reorder `v` (sort, sort_by or reverse) while walking it — reorder it after the loop, or `break` / `return` right after reordering
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/w8_walk_reorder_refused.loft:9:1
+  |
+9 | fn main() { v = mk(); out = ""; for e in v { if e.n == 2 { v.reverse(); } out += "{e.t} "; } println("{out}| {names(v)}"); }
+  | ^
+
+error: aborting due to 1 previous error

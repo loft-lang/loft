@@ -94,6 +94,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
         keep_detach = wrapped;
       }
     }
+    moved_build = scope_closure_keep::closure_keep_moved_build(s, v);
     rebind_pre: vector<ir::Node> = [];
     rebind_post: vector<ir::Node> = [];
     call_rebind = scope_drops::vector_call_rebind(s, b, v, f);
@@ -185,6 +186,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       ls += rebind_release;
       ls += rebind_post;
     }
+    ls += moved_build;
     ls += adopted_detach;
     // loft#1331 — detach an accumulator this statement repointed at a destination the frame
     // does not own: the sentinel makes the scope-exit free find nothing, where `@FR-O-Override`'s

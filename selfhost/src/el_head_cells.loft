@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I58 — Parser (two-pass recursive descent to IR): head cells and forward links
 //
-// @PLN91 — head-cell promotion (`src/parser/head_cells`, `@C183`, `@FR-B-OutOfLine`,
+// @PLN91 — head-cell promotion (`src/parser/head_cells`, `@C183`, @PLN236 C18 step 3, `@FR-B-OutOfLine`,
 // `@FR-B-Ref-Uniform`), forward-link settlement (`src/parser/forward_links`, `@C168`,
 // `@FR-F-Order`), pass-1 `SlotLinks` (`src/parser/mod:194-265`), and cross-function cursor
 // `#break` (`src/parser/collections:2871-3023`, `passes:1368-1413`,
@@ -699,6 +699,8 @@ pub fn mint_head_cells(e: el::El) {
     }
     is_enum = el::def(e, t).def_type == el::DT_ENUM;
     handed = !is_enum && has_head_mark(handed_ok, hm.ctx, hm.name);
+    // `@FR-B-Ref-Intro`: a link that never steps keeps the frame slot and the type of the local
+    // it names, so a local moves only where its place must be a field.
     if !stepped && !handed {
       continue;
     }
@@ -706,7 +708,7 @@ pub fn mint_head_cells(e: el::El) {
     cell_nm = "__head<{el::def(e, t).name}>";
     cell = el::made_nr(e, cell_nm);
     if cell < 0 {
-      cell = el::add_made_def(e, cell_nm, el::def(e, t).position, el::DT_STRUCT);
+      cell = el::add_made_def(e, cell_nm, ir::Position { ..el::def(e, t).position }, el::DT_STRUCT);
       e.b.data.definitions[cell].returned = [ir::TyReference { n: cell, dep: [] }];
       fld_base = if is_enum { ir::TyEnum { n: t, is_ref: true, dep: [] } } else { ir::TyReference { n: t, dep: [] } };
       att = el::attribute("f", ir::TyOptional { inner: fld_base });
@@ -778,7 +780,10 @@ pub fn apply_head_cell_preamble(e: el::El, vars: el_vars::Vars, code: ir::Node) 
   }
 }
 
-// head_cell_read
+// The read of a local that lives in a head node: the record its field holds (`@C182`: the
+// read names the record, as a `τ?` field read does).  A local PRESENT here — declared dense, or
+// a `τ?` a guard proved non-null (`@FR-N-Guard`) — is typed `τ`, as a local in its frame slot
+// is: read as the slot it picked the `&τ?` overload of a method (`@FR-F-Recv`).
 pub fn head_cell_read_code(e: el::El, vars: el_vars::Vars, v: integer) -> ir::Node {
   pay = var_head_payload(vars, v);
   kt = if pay >= 0 { el::def(e, pay).known_type } else { 65535 };
@@ -819,7 +824,8 @@ pub fn head_cell_slot_var(e: el::El, vars: el_vars::Vars, node: ir::Node) -> int
   -1
 }
 
-// refuse_mixed_head_link
+// `@FR-B-Ref-Repoint`: a link to a local that keeps its frame slot, which also names a field,
+// would name two kinds of place and change kind at a re-point.  Refused.
 pub fn refuse_mixed_head_link(e: el::El, vars: el_vars::Vars, link: integer, src: integer, at: integer) {
   if e.first_pass || e.context < 0 || src < 0 || src >= len(vars.vars) || vars.vars[src]!.argument || var_head_cell(vars, src) > 0 || head_target(e, el_vars::tp(vars, src)) < 0 {
     return;
@@ -1042,6 +1048,7 @@ pub fn note_assign_rhs_pass1(e: el::El, vars: el_vars::Vars, v: integer, declari
 // ── `@FR-I-Break`: Cross-function cursor `#break` ────────────────────────────────────────────
 
 // declare_break_flags (`@FR-I-Break`)
+// `@FR-I-Break` — each `iterator<T[#break]>` parameter, a lambda's too, gets a hidden `__brk_<name>` flag.
 pub fn declare_break_flags(e: el::El, vars: el_vars::Vars) {
   if e.context < 0 || e.context >= len(e.b.data.definitions) {
     return;

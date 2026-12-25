@@ -117,6 +117,9 @@ def judge(loft, libs, pkg, name, path, timeout):
         tail = (err_i.strip().splitlines() or ["?"])[-1][:160]
         return name, "skipped", f"interpreted exit {code_i}: {tail}", None
     adopted = {**base, "LOFT_HOSTED_VERIFY": "1", "LOFT_POISON_CLAIM": "1"}
+    if not PREBUILT:
+        # An interpreted run builds no unit unless it is asked to.
+        adopted["LOFT_REQUIRE_NATIVE"] = "1"
     if PREBUILT:
         # No C compiler: only a unit `loft build-native` made beforehand can be adopted.
         adopted["PATH"] = NO_CC

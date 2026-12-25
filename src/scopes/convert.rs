@@ -329,6 +329,7 @@ impl Scopes<'_> {
                     keep_detach = wrapped;
                 }
             }
+            let moved_build = self.closure_keep_moved_build(v, data);
             let call_rebind = self
                 .vector_call_rebind(v, function, data)
                 .or_else(|| self.closure_keep_rebind(v, function, data))
@@ -538,6 +539,7 @@ impl Scopes<'_> {
                 ls.extend(rebind_release);
                 ls.extend(call_release);
             }
+            ls.extend(moved_build);
             ls.extend(adopted_detach);
             // loft#1331 — DETACH an accumulator this statement repointed at a destination the
             // frame does not own, so the scope-exit sweep frees nothing instead of freeing the

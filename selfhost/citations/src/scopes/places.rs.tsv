@@ -1,8 +1,5 @@
 uncarried	0
 port	lib/loft_opt/src/opt_vr_disturb.loft
-registered	@FR-O-Complete	the view-place walk is ported in the view walk, whose `value_view_places_depth` carries it	selfhost/src/scope_view_walk.loft
+port	selfhost/src/scope_view_walk.loft
 registered	@FR-I-Position	the port peels the walk wrapper where a walked collection's place is read, in the loop walk	selfhost/src/el_loop_walk.loft
 registered	@FR-I-Remove	the port peels the walk wrapper where a walked collection's place is read, in the loop walk	selfhost/src/el_loop_walk.loft
-registered	@FR-P-Cap-View	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft shows it
-registered	@FR-B-View-Depth	the port refuses a keyed collection view (`a keyed collection view (keyed_payload_view)` in the view-materialise step)	selfhost/src/scope_phase.loft
-registered	@FR-B-RefType-Return	the port answers as Rust on a call through a `fn(…) -> &T` value whose container grows after (measured); no single function carries the rule

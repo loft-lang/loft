@@ -1,0 +1,4 @@
+
+thread 'main' (929970) panicked at src/store.rs:4678:9:
+Store access out of bounds: rec=3735928559 fld=8 width=16 store_bytes=800 type=102 — the reference is corrupt, not merely out of range; run with LOFT_STRICT_STORES=1 to name the free
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

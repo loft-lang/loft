@@ -6,7 +6,7 @@
 // doc/claude/plans/91-self-host/1b-s3.md question 2).  The runtime reads one descriptor per type
 // (`loft_tdesc`, `src/c/loft_rt.h`) to copy a record and the claims it owns; a `--native-c`
 // program has the table compiled in, written by the C generator's `copy_table`
-// (`src/c/mod.rs`).  This is that derivation in loft, so the interpreter needs nothing of the
+//.  This is that derivation in loft, so the interpreter needs nothing of the
 // Rust side.  Each value follows its Rust home, named beside it; while that home exists, the
 // selfhost tests compare the two tables row by row.
 use ir;
@@ -76,7 +76,7 @@ fn parts(ts: vector<ir::DbType>, tp: integer) -> ir::DbParts? {
 }
 
 // Can a value of `tp` own a heap record?  `Stores::derive_facts`, its first answer
-// (`src/database/allocation.rs`): text is the one heap-owning base type; a struct or a variant
+//: text is the one heap-owning base type; a struct or a variant
 // owns heap when a field does; an enum when a variant does; every collection does.  A type met
 // again on the way answers no, as there.
 pub fn owns_heap(ts: vector<ir::DbType>, tp: integer) -> boolean {
@@ -133,7 +133,7 @@ fn fields_own(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vector<
 
 // May a value of `tp` move to another store whole (`@FR-H-SwapIn`)?  Not when its tree holds a
 // stored reference, which could name the store it moves from: `Stores::tree_holds_no_stored_refs`
-// (`src/database/allocation.rs:1423`), the test the Rust interpreter's exchange makes.  Scalars,
+//, the test the Rust interpreter's exchange makes.  Scalars,
 // structs and variants of them, vectors of them and a plain enum's values say yes; any other part —
 // a keyed collection, a reference, a child record — says no; a type met again on the way says yes.
 pub fn holds_no_stored_refs(ts: vector<ir::DbType>, tp: integer) -> boolean {
@@ -437,7 +437,7 @@ pub fn key_contents(ts: vector<ir::DbType>, tp: integer) -> vector<integer>? {
 }
 
 // The owner of field `i`'s linked group — the member whose `other_indexes` does not start with
-// the view marker 65535 — or null outside a group.  `group_owner` (`src/c/mod.rs`).
+// the view marker 65535 — or null outside a group.  `group_owner`.
 fn group_owner(fields: vector<ir::DbField>, i: integer) -> integer? {
   others = fields[i]!.other_indexes;
   if len(others) == 0 {
@@ -454,9 +454,9 @@ fn group_owner(fields: vector<ir::DbField>, i: integer) -> integer? {
   null
 }
 
-// A struct's field rows, as `field_rows` writes them (`src/c/mod.rs`): a view member of a linked
+// A struct's field rows, as `field_rows` writes them: a view member of a linked
 // group is 1, or 2 when its collection's element is a `__nullable<S>` with a `Some` variant
-// (`Stores::nullable_some_variant`; the wrapper flag is the name, `types.rs`).
+// (`Stores::nullable_some_variant`; the wrapper flag is the name).
 fn field_rows(ts: vector<ir::DbType>, fields: vector<ir::DbField>) -> vector<FieldRow> {
   out: vector<FieldRow> = [];
   for i in 0..len(fields) {
@@ -482,7 +482,7 @@ fn field_rows(ts: vector<ir::DbType>, fields: vector<ir::DbField>) -> vector<Fie
   out
 }
 
-// Type `tp`'s row, as `copy_table` writes it (`src/c/mod.rs`).  A keyed collection's key parts
+// Type `tp`'s row, as `copy_table` writes it.  A keyed collection's key parts
 // are the image's own (`DbType.keys`), carried as they are.
 pub fn row(ts: vector<ir::DbType>, tp: integer) -> Row {
   // Indexed directly: `schema(ts, tp)!` leaks a store per call (loft#2481).
@@ -595,7 +595,7 @@ pub fn flat(rows: vector<Row>) -> vector<integer> {
 }
 
 // The bytes a fresh record of `tp` holds before its literal runs: `Stores::set_default_value`'s
-// walk with `Absent::Prefill` (`src/database/structures.rs`), as the C generator captures it
+// walk with `Absent::Prefill`, as the C generator captures it
 // into `loft_dflt{tp}` for `OpNewRecord`.  Most slots default to zero, so the walk writes only
 // the others: an integer's and a float's null, a nullable boolean's 255, a narrow integer's
 // null code (or a non-null short's `0 - min + 1`), and a variant's type tag.  This image IS the
@@ -686,7 +686,7 @@ fn fields_into(ts: vector<ir::DbType>, tp: integer, fields: vector<ir::DbField>,
 }
 
 // The size `OpDatabase` claims for a record of type `tp` (`Stores::enum_parent_size`,
-// `src/database/types.rs:3039`): a struct-enum variant is claimed at its ENUM's size — the
+// ): a struct-enum variant is claimed at its ENUM's size — the
 // largest variant's — so any variant can be written over it in place; every other type at its
 // own.  The first enum, in type order, that lists `tp` and is larger.
 pub fn enum_parent_size(ts: vector<ir::DbType>, tp: integer) -> integer {
@@ -707,7 +707,7 @@ pub fn enum_parent_size(ts: vector<ir::DbType>, tp: integer) -> integer {
 }
 
 // Is `tp` a vector wrapper, `main_vector<T>` (`Stores::is_vector_wrapper`,
-// `src/database/allocation.rs:1304`)?  Its `OpDatabase` keeps a buffer that is a place.
+// )?  Its `OpDatabase` keeps a buffer that is a place.
 // Is `tp` a struct (`Parts::Struct`)?
 pub fn is_struct(ts: vector<ir::DbType>, tp: integer) -> boolean {
   p = parts(ts, tp);
@@ -860,7 +860,7 @@ pub fn record_collection(ts: vector<ir::DbType>, ptp: integer, fld: integer) -> 
   RecordColl { tp: ptp, fld: fld, at: null }
 }
 
-// ── Reflection (native.rs `reflect_type_into`, over the layout descriptor's nodes, which
+// ── Reflection (`reflect_type_into`, over the layout descriptor's nodes, which
 // `Stores::transcribe` maps one to one from a type's parts). ──────────────────────────────
 
 // `reflect_kind`: the `TypeKind` number of type `kt` — a base type's own (integer 1 … character

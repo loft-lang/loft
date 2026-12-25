@@ -317,6 +317,14 @@ rejected.
 
 ---
 
+**The staged Rust leaves (@PLN254 P5L).**  `loft-libs-net/plugin_runtime`'s host loader and
+wasm shim are removed with the rest of the libraries' Rust; the ABI, the reference plugin, the
+browser loader and DESIGN.md stay, and DESIGN.md gains the loader's failure cases before the
+crates go.  When ZT-E resumes it needs two things in their place: a loft function emitted as
+a named wasm export (the shim's stand-in, DESIGN.md § Follow-up), and a host loader over
+`crypto`'s Ed25519, which is C, and a wasm runtime in C — not chosen, and not yet shown to
+meet the loader's limits cases.
+
 ## Deferred (tracked, trigger-gated)
 
 - **`crypto` v0.4** — hybrid PQ KEM (X25519 + ML-KEM-768) + Argon2id recovery

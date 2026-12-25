@@ -51,9 +51,10 @@ cases no key can see need the switch:
 A program that `use`s a library with an auto-native build — every registry library, by
 default — is cached like any other: the bundle carries the functions' native marks, and the
 manifest records the cdylibs they dispatch to (`alib`) and the context that marked them
-(`actx`: `LOFT_NO_NATIVE_LIBS`, `LOFT_FORCE_NATIVE_BUILD_FAIL`, `--html`).  A warm load needs
-a matching context and every recorded cdylib on disk, else it is a miss before anything is
-committed and the cold path rebuilds.  The key names the search path AS GIVEN: registering a
+(`actx`: `LOFT_NO_NATIVE_LIBS`, `LOFT_REQUIRE_NATIVE`, `LOFT_FORCE_NATIVE_BUILD_FAIL`,
+`--html`), and where the unit of each interpreted library would be (`amis`).  A warm load needs
+a matching context, every recorded cdylib on disk and no `amis` unit built since, else it is a
+miss before anything is committed.  The key names the search path AS GIVEN: registering a
 library's `[dependencies]` appends directories mid-parse (the registry root, a path dep's
 parent), and a key taken after the parse was one no warm load computes.  Before both, `use
 graphics;` alone re-parsed the program and its libraries on every launch — 1.19 s and 81 MB

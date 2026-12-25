@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	lib/loft_syntax/src/lex.loft
 port	lib/loft_syntax/src/lex_syntax_diag.loft
 registered	@C54	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
@@ -30,3 +30,4 @@ registered	@PLN102	The port files a coded diagnostic in its diagnostics collecto
 registered	@PLN131	the port owes it: a missing fix (a diagnostic carries no edit, so the unescaped-brace fix is not offered); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1003	the port owes it: a missing fix (a diagnostic carries no edit, so the unescaped-brace fix is not offered); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@PLN251	A token's part in a mention set (`Lexer::mention_of`) is read off the syntax tree by the header sweep's `note_mentions`, which sits in the definitions file.	selfhost/src/el_definitions.loft
+registered	@FR-N-Present	the port owes it: the postfix `!` is read with a space before it too (`b = a !;` answers where Rust refuses it), the syntax table having no test that the token starts where the one before ended — loft-in-loft parity, @PLN91

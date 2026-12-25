@@ -11,4 +11,3 @@ registered	@FR-L-FieldCall	the fn-field write's plain fn read out of another fie
 registered	@FR-L-OutOfLine	bind_displaced_closure's view bind is ported inline in el_ex_object.loft (closure_field_write)	selfhost/src/el_ex_object.loft
 registered	@FR-H-Drop-Not	release_displaced_closures is ported in el_ex_place.loft	selfhost/src/el_ex_place.loft
 registered	loft#978	merge_dependencies is ported inline at the if join in el_ex_if.loft	selfhost/src/el_ex_if.loft
-registered	@FR-O-Oracle	the port owes it: an instance's return borrow read off the return-ownership oracle rather than its own leaf walk (`answer_borrows`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

@@ -2088,7 +2088,7 @@ fn run_fn<'a>(
         let own = match n {
             Value::Set(x, val) if handed.contains(x) => val.unspan(),
             Value::Call(..)
-                if follow_own && crate::scopes::answers_own_closure(n, &def.variables, data) =>
+                if follow_own && crate::scopes::answer_is_the_callers(n, &def.variables, data) =>
             {
                 n
             }

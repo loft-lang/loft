@@ -1998,8 +1998,8 @@ fn distinct_version(x: Cx, w: W, lp: ir::Block, tests: &vector<integer>, pairs: 
   if opaque[0]! {
     return false;
   }
-  d = x.b.data.definitions[w.index]!;
-  f = d.variables;
+  d = &x.b.data.definitions[w.index]!;
+  f = &d.variables;
   rb = opt_hoist::retbuf_var(d);
   if rb < 0 {
     return false;

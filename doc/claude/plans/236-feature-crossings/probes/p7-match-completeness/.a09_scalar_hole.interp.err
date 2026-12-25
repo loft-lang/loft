@@ -1,0 +1,7 @@
+advice[match-scalar-hole]: this `match` over integer names 2 values and no `_` arm — a value none of them names selects no arm, and the match answers null (its type is `text?`)
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/a09_scalar_hole.loft:5:39
+  |
+5 | fn name(n: integer) -> text? { match n { 1 => "one", 2 => "two" } }
+  |                                       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

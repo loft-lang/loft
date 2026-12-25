@@ -540,6 +540,14 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
     line(w, ind, step_call(w, g, t));
     return E { code: t, kind: kind_of(c), tup: if is_tuple(c) { c } else { "" } };
   }
+  // `@FR-G-Call` — the closure moves into the frame that reads it.
+  if name == "OpCoroutineAdopt" && len(args) == 2 {
+    f = loop_shape::var_of(args[1]!);
+    if f >= 0 && (w.shapes[f] ?? "") == "fn" {
+      g = cgen_fn::expr(x, w, args[0]!, ind);
+      return E { code: "loft_gen_adopt(cx, {as_ref(w, g)}, &{w.names[f]!}, loft_drop_closure)", kind: K_REF };
+    }
+  }
   if name == "OpCoroutineRetain" && len(args) == 1 {
     g = cgen_fn::expr(x, w, args[0]!, ind);
     return E { code: "loft_gen_retain(cx, {as_ref(w, g)})", kind: K_REF };
@@ -1000,6 +1008,13 @@ fn release(x: Cx, w: W, fields: vector<Field>, holds: vector<text>) -> text {
       continue;
     }
     out += "        if (fr->{n}.rec != 0) {{ {stopped_cascade(x, w, n)}loft_free_ref(cx, fr->{n}); fr->{n} = loft_ref_null(cx); }}\n";
+  }
+  // `@FR-G-Call` — the closure a fn local holds, its captures with it.
+  for v in gen_facts::stopped_fn_locals(x.b.data, w.index) {
+    if w.shapes[v]! == "fn" && !w.links[v]! {
+      n = w.raw[v]!;
+      out += "        if (fr->{n}.clos.rec != 0) {{ loft_drop_closure(cx, fr->{n}); loft_free_ref(cx, fr->{n}.clos); fr->{n}.clos = loft_ref_null(cx); }}\n";
+    }
   }
   out += "    }}\n";
   for f in fields {

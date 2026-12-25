@@ -1,0 +1,7 @@
+warning[tail-call-not-jumped]: `f` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: the call hands parameter `p` (a `V`) this frame's copy of parameter `q`, and the jump cannot yet move a copy into another parameter's place.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth/n38_value_struct_swap.loft:8:82
+  |
+8 | fn f(n: integer, p: V, q: V) -> integer { if n == 0 { p.a * 10 + q.a } else { f(n - 1, q, p) } }
+  |                                                                                  ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

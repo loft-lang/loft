@@ -199,8 +199,10 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // the second resolves it to the bound's stub.
   if !(e.first_pass && el_ex_substitute::generic_holder(e, c.tp) >= 0) {
     if !e.first_pass {
+      // loft#1922: an untyped `[]` in a condition is judged as a vector of unknown element, shown as `vector`.
       eff_tp = if untyped_empty(c) {
         ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] }
+      // loft#1919: a vector slice in a condition is typed as its iterator; it is judged as the vector it becomes.
       } else if !(c.tp is TyOptional) && (el_ir::unspan(c.code) is NdIter) {
         match c.tp { TyIterator { step } => ir::TyVector { inner: step, dep: [] }, _ => c.tp }
       } else {
@@ -765,6 +767,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     return ex(joined, jt);
   }
   // (`text?` beside `text` is no difference: the text join below is the `N-Join` of the two.)
+  // `@FR-I-Widen`: arms of different numeric kinds join at the wider one and each arm converts to it.
   num_jt = numeric_arm_join(t.tp, f.tp);
   if num_jt != null {
     if e.first_pass {
@@ -1446,4 +1449,4 @@ pub fn text_arm_into(c: integer, arm: ir::Node) -> ir::Node? {
   }
 }
 
-// ── loops (src/parser/collections.rs `parse_for`, `iterator`; objects.rs `parse_in_range_body`) ──
+// ── loops ──

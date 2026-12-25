@@ -1,0 +1,7 @@
+warning[tail-call-not-jumped]: `f` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: its result is a `((integer, integer), integer)`, which the jump cannot yet deliver.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth/n25_nested_tuple_warned.loft:6:101
+  |
+6 | fn f(n: integer, a: integer) -> ((integer, integer), integer) { if n == 0 { ((a, 1), 2) } else { f(n - 1, a + 1) } }
+  |                                                                                                     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

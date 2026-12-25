@@ -212,7 +212,10 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     el::refuse(e, "an index that is a range, a key list or a limit");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  x = el_ex_assign::expression(e, vars, c!);
+  slice_elem = if vars.expect_node == n && match el_types::base(vars.expect) { TyVector { inner: sve } => match el_types::base(sve) { TyInteger { spec: svesp } => el_types::narrow_width(svesp) > 0, TySingle => true, _ => false }, _ => false } {
+    match el_types::base(vars.expect) { TyVector { inner: sve2 } => el_types::without_deps(sve2), _ => ir::TyUnknown { n: 0 } }
+  } else { ir::TyUnknown { n: 0 } };
+  x = if !(slice_elem is TyUnknown) && e.p.nodes[c!] is SVecLit && match e.p.nodes[c!] { SVecLit { items: sits } => len(sits) > 0, _ => false } { el_ex_literal::vector_value(e, vars, c!, hinted: false, elem: slice_elem).x } else { el_ex_assign::expression(e, vars, c!) };
   // `@FR-B-Ref-Uniform`: a `&text` (a text local renamed onto the result's buffer) is sliced as
   // the text it links.
   if x.tp is TyRefVar && match x.tp { TyRefVar { inner: ri } => el_types::base(ri) is TyText, _ => false } {
@@ -375,7 +378,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
   // where the walk needs it (`is_repeatable_place`).
   place = sv < 0 && el_ex_name::repeatable_place(e, el_ir::unspan(x.code));
   // A CALL's result (`nums(5)[1..3]`) or non-repeatable expression (`v[1..][1..]`, `db.bags["m"]!.items[1..4]`)
-  // is held once in a work ref of its own (`objects.rs:5225-5249`).
+  // is held once in a work ref of its own.
   held = -1;
   held_at: vector<ir::Node> = [];
   ssubj = sliced_subject(e, x, vec_lit: vec_lit);
@@ -394,7 +397,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
     held_at = [el_ir::v_set(held, el_ir::v_block([el_ir::v_set(cw, x.code), ir::NdVar { n: cw }], el_types::with_deps(x.tp, [cw]), "inline_container"))];
     sv = held;
   } else if sv < 0 && !place && (!(x.tp is TyOptional) || field_of_element) {
-    // `parse_in_range_body`'s naming (loft#1521, `objects.rs:5225-5249`): any subject that is no
+    // `parse_in_range_body`'s naming (loft#1521): any subject that is no
     // repeatable place is named once.  A projection of a call's answer (`held(c, h).v[1..3]`) or
     // block (`v[1..][1..]`, `db.bags["m"]!.items[1..4]`) borrows its container (skip-free, inline);
     // a non-projection call whose answer borrows nothing (`j.keys()`) hands back a fresh store the name owns
@@ -1038,7 +1041,7 @@ pub fn slice_block_value(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 
 // `@FR-Slice-KeyedIter`: a range slice of a sorted or an index is a `for`-loop iterator, which a
 // loop lowers on its own road (`key_range_local`); met here it stands as a value, the program's
-// error (fields.rs).  False for any other collection.
+// error.  False for any other collection.
 fn keyed_slice_value(e: el::El, t: ir::TypeT) -> boolean {
   bt = el_types::base(t);
   if bt is TySorted || bt is TyIndex {
@@ -1082,8 +1085,10 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // A literal indexed where it stands has no context for its element type: its element temp
-  // keeps the bare reference (`unique_elm_var`'s `was`), as a literal a `for` walks does.
-  x = if e.p.nodes[c!] is SVecLit && match e.p.nodes[c!] { SVecLit { items } => len(items) > 0, _ => false } { el_ex_literal::vector_value(e, vars, c!, hinted: false).x } else { el_ex_assign::expression(e, vars, c!) };
+  // keeps the bare reference (`unique_elm_var`'s `was`), as a literal a `for` walks does —
+  // except at a narrow scalar expectation (`e: u8 = [7, 8, 9][2]`), where the element takes it.
+  idx_elem = if !ranged && len(keys) == 1 && vars.expect_node == vars.site && match el_types::base(vars.expect) { TyInteger { spec: iesp } => el_types::narrow_width(iesp) > 0, TySingle => true, _ => false } { el_types::without_deps(el_types::base(vars.expect)) } else { ir::TyUnknown { n: 0 } };
+  x = if e.p.nodes[c!] is SVecLit && match e.p.nodes[c!] { SVecLit { items } => len(items) > 0, _ => false } { el_ex_literal::vector_value(e, vars, c!, hinted: false, elem: idx_elem).x } else { el_ex_assign::expression(e, vars, c!) };
   // `@FR-B-Ref-Uniform`: a `&vector` is indexed as the vector it links (`peel_link`).
   lx = ex(x.code, linked_vector(x.tp));
   // loft#2477: through a local — `x` may name a lifted call's field.
@@ -1165,7 +1170,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   }
   if el_types::is_unknown(inner) {
     // `@C132` (@PLN182 Q10): `[…]` belongs to the built-in collections — a program's type, a type variable or a
-    // scalar indexed is the program's error naming the cure (fields.rs); anything else keeps the
+    // scalar indexed is the program's error naming the cure; anything else keeps the
     // refusal.
     bt = el_types::base(x.tp);
     td = match bt { TyReference { n: rd } => rd, TyEnum { n: ed } => ed, _ => -1 };
@@ -1652,13 +1657,14 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
   fname = if trie { "n_trie_prefix" } else { "n_spatial_range" };
   f = el::def_nr(e, fname);
   args: vector<ir::Node> = [x.code, ir::NdInt { n: if e.first_pass { 65535 } else { el_schema::keyed_type(e, ct) } }];
+  key_d = el_types::key_bearing_def(e, el_d);
   for side in [lo, hi] {
     if !trie && side#index == 1 {
       args += [ir::NdInt { n: if len(hi) > 0 { 1 } else { 0 } }];
     }
     for k in side {
-      a = attr_nr(el::def(e, el_d), names[k#index] ?? "");
-      kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, el_d).attributes[a]!.typedef[0] };
+      a = attr_nr(el::def(e, key_d), names[k#index] ?? "");
+      kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, key_d).attributes[a]!.typedef[0] };
       sv_en0 = vars.expect_node;
       sv_et0 = ex(ir::NdNull, vars.expect);
       vars.expect_node = k;
@@ -1770,55 +1776,11 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
     // values, each converted to its member's type, counted one by one — `OpGetRecord(c, tp, 2,
     // 2i32, "b")`.  A tuple held elsewhere is refused by name.)
     if kt is TyTuple {
-      tms = match kt { TyTuple { elems: tme } => tme, _ => [] };
-      titems = match e.p.nodes[k] { STupleLit { elems: tis } => tis, _ => [] };
-      // (A tuple VALUE as the key: a local's members read in place, `k.0, k.1`; any other value
-      // held first in a `___key_t_N`, the lookup then a `keyed_tuple_lookup` block.)
-      if len(titems) == 0 {
-        tvx = el_ex_assign::expression(e, vars, k);
-        if !(el_types::base(tvx.tp) is TyTuple) && !(el_types::is_unknown(tvx.tp) && e.first_pass) {
-          el::refuse(e, "a tuple key");
-          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-        }
-        tsrc = match el_ir::unspan(tvx.code) { NdVar { n: tvn } => tvn, _ => -1 };
-        if tsrc < 0 {
-          tsrc = el_vars::create_unique(vars, "__key_t", el_types::without_deps(tvx.tp));
-          el_vars::set_defined(vars, tsrc);
-          key_pre += [el_ir::v_set(tsrc, tvx.code)];
-        }
-        for tmi in 0..len(tms) {
-          args += [ir::NdTupleGet { var: tsrc, idx: tmi }];
-          kcount += 1;
-        }
-        continue;
-      }
-      if len(titems) != len(tms) {
-        for bti in titems {
-          _ = el_ex_assign::expression(e, vars, bti);
-        }
-        if !e.first_pass {
-          el::diag_error(e, at, "this collection keys on {el_convert::source_type_name(e, kt)} — a {len(tms)}-element tuple, but {len(titems)} were given");
-        }
-        return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
-      }
-      for ti in titems {
-        sv_en2 = vars.expect_node;
-        sv_et2 = ex(ir::NdNull, vars.expect);
-        vars.expect_node = ti;
-        vars.expect = tms[ti#index]!;
-        tx = el_ex_assign::expression(e, vars, ti);
-        vars.expect_node = sv_en2;
-        vars.expect = sv_et2.tp;
-        tv = stored(e, vars, tx, tms[ti#index]!);
-        if tv == null && e.first_pass {
-          tv = tx.code;
-        }
-        if tv == null {
-          refuse_known(e, tx.tp, "a key its field's type converts: {type_kind(tx.tp)} to {type_kind(tms[ti#index]!)}");
-          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-        }
-        args += [tv!];
-        kcount += 1;
+      kbox = [kcount];
+      kter = append_tuple_key(e, vars, at, k, kt, el_d, ct, args, key_pre, kbox);
+      kcount = kbox[0]!;
+      if kter != null {
+        return kter!;
       }
       continue;
     }
@@ -1867,6 +1829,93 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
     code = ir::NdSpan { pos: el::pos_at(e, at - 1), inner: code };
   }
   ex(code, if tagged { t } else { ir::TyOptional { inner: t } })
+}
+
+fn append_tuple_var_keys(vars: el_vars::Vars, tsrc: integer, tms: vector<ir::TypeT>, args: &vector<ir::Node>, key_pre: &vector<ir::Node>, kbox: &vector<integer>) {
+  for tmi in 0..len(tms) {
+    mt = tms[tmi]!;
+    mget = ir::NdTupleGet { var: tsrc, idx: tmi };
+    match mt {
+      TyTuple { elems: sub_tms } => {
+        sub_src = el_vars::create_unique(vars, "__key_t", el_types::without_deps(mt));
+        el_vars::set_defined(vars, sub_src);
+        key_pre += [el_ir::v_set(sub_src, mget)];
+        append_tuple_var_keys(vars, sub_src, sub_tms, args, key_pre, kbox);
+      },
+      _ => {
+        args += [mget];
+        kbox[0] = kbox[0]! + 1;
+      }
+    }
+  }
+}
+
+fn append_tuple_key(e: el::El, vars: el_vars::Vars, at: integer, k: integer, kt: ir::TypeT, el_d: integer, ct: ir::TypeT, args: &vector<ir::Node>, key_pre: &vector<ir::Node>, kbox: &vector<integer>) -> Ex? {
+  tms = match kt { TyTuple { elems: tme } => tme, _ => [] };
+  titems = match e.p.nodes[k] { STupleLit { elems: tis } => tis, _ => [] };
+  if len(titems) == 0 {
+    tvx = el_ex_assign::expression(e, vars, k);
+    ubk = match el_types::base(el_types::peel_link(tvx.tp)) {
+      TyReference { n: btd } => if btd >= 0 && starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 },
+      _ => -1
+    };
+    if ubk >= 0 {
+      ub = el_ex_tuple::unbox_tuple_dbref(e, vars, tvx.code, ubk, tms);
+      if ub != null {
+        tvx = ub!;
+      }
+    }
+    if !(el_types::base(tvx.tp) is TyTuple) && !(el_types::is_unknown(tvx.tp) && e.first_pass) {
+      el::refuse(e, "a tuple key");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    tsrc = match el_ir::unspan(tvx.code) { NdVar { n: tvn } => if (el_types::base(el_vars::tp(vars, tvn)) is TyTuple) { tvn } else { -1 }, _ => -1 };
+    if tsrc < 0 {
+      tsrc_tp = if (el_types::base(tvx.tp) is TyTuple) { el_types::without_deps(el_types::base(tvx.tp)) } else { el_types::without_deps(kt) };
+      tsrc = el_vars::create_unique(vars, "__key_t", tsrc_tp);
+      el_vars::set_defined(vars, tsrc);
+      key_pre += [el_ir::v_set(tsrc, tvx.code)];
+    }
+    append_tuple_var_keys(vars, tsrc, tms, args, key_pre, kbox);
+    return null;
+  }
+  if len(titems) != len(tms) {
+    for bti in titems {
+      _ = el_ex_assign::expression(e, vars, bti);
+    }
+    if !e.first_pass {
+      el::diag_error(e, at, "this collection keys on {el_convert::source_type_name(e, kt)} — a {len(tms)}-element tuple, but {len(titems)} were given");
+    }
+    return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
+  }
+  for ti in titems {
+    mti = tms[ti#index]!;
+    if mti is TyTuple {
+      sub_er = append_tuple_key(e, vars, at, ti, mti, el_d, ct, args, key_pre, kbox);
+      if sub_er != null {
+        return sub_er;
+      }
+      continue;
+    }
+    sv_en2 = vars.expect_node;
+    sv_et2 = ex(ir::NdNull, vars.expect);
+    vars.expect_node = ti;
+    vars.expect = mti;
+    tx = el_ex_assign::expression(e, vars, ti);
+    vars.expect_node = sv_en2;
+    vars.expect = sv_et2.tp;
+    tv = stored(e, vars, tx, mti);
+    if tv == null && e.first_pass {
+      tv = tx.code;
+    }
+    if tv == null {
+      refuse_known(e, tx.tp, "a key its field's type converts: {type_kind(tx.tp)} to {type_kind(mti)}");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    args += [tv!];
+    kbox[0] = kbox[0]! + 1;
+  }
+  null
 }
 
 // `index_provably_fit` without the `if i < len(v)` proof (`index_arith_trusted`): a constant,
@@ -2191,6 +2240,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     }
     prev_un = vars.unnarrow_head;
     if !e.first_pass && amp_hv >= 0 && el_head_cells::var_head_cell(vars, amp_hv) > 0 {
+      // `@C183`: a `&` of a head-node local reads its field as `τ?`, so a re-pointed link can reach the end.
       vars.unnarrow_head = amp_hv;
     }
     // `@FR-B-Ref-Lvalue`: `x = &E!` links the place `E` and halts where it is absent (`amp_present`).
@@ -2671,6 +2721,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   // the text is built from an empty start, the character its first operand (`OpAppendText(w, "")`,
   // then the character's concatenation operand).  Beside an integer it ADDS (`'a' + 1` is 98).
   first_b: Ex? = null;
+  // loft#1945: a `character?` left operand joins text as a character does, read through its `?`.
   if el_types::base(a.tp) is TyCharacter && len(rights) > 0 {
     fb = el_ex_assign::expression(e, vars, rights[0]!);
     if el_types::base(fb.tp) is TyText || el_types::base(fb.tp) is TyCharacter {

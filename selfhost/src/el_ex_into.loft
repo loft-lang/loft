@@ -102,7 +102,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             ud0 = uvd_h;
           }
         }
-        // port: objects.rs parse_object_update (dest = Some(v))
+        // Dest = Some(v).
         if vars.bind_declares {
           ud = ud0;
           if !el_ex_object::literal_def(e, ud) {
@@ -1183,7 +1183,7 @@ fn vector_of(e: el::El, t: ir::TypeT, elem: integer) -> boolean {
   }
 }
 
-// port: members.rs fn referenced_vector_local / referenced_record_local — record `(context, v)`
+// `referenced_record_local` — record `(context, v)`
 // when a stored reference is set to an element of a local collection or to a named record local.
 pub fn note_referenced_local(e: el::El, vars: el_vars::Vars, val: ir::Node) {
   u = el_ir::unspan(val);
@@ -1274,6 +1274,7 @@ pub fn note_member_home(e: el::El, vars: el_vars::Vars, val: ir::Node) {
   }
 }
 
+// loft#1278: a tuple member's parameter is the tuple itself or the parameter its `__tp_<name>` shadow copies.
 fn tuple_member_of_param(vars: el_vars::Vars, t: integer, k: integer) -> integer {
   if t < 0 || t >= len(vars.vars) {
     return -1;
@@ -1779,6 +1780,9 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
                 jvd_f = el::variant_of(e, sed, "JNull");
                 list += [el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [el_ex_name::unit_variant(e, vars, sed, jvd_f).code, el::cl(e, "OpGetField", [r, pos, kt]), kt])];
               } else {
+                if !(at is TyOptional) && !e.first_pass {
+                  _ = el_convert::nstore_null_report(e, at, "the field", e.p.nodes[fe!].at);
+                }
                 list += [el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }]), el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }])];
               }
             } else if el_ex_match::struct_enum_of(e, el_types::base(x.tp)) == sed {
@@ -1834,8 +1838,8 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         // operand.  Only the `&` this field's own value spells is read here
         // (`@FR-B-Ref-StoredRef`).
         amp_operand = match e.p.nodes[fe!] { SUnary { op, e: ue } => if op == "&" { ue } else { null }, _ => null };
-        // A short lambda given to a function-valued field takes the field's `fn(…)` as its hint.
-        if el_types::base(at) is TyFunction && e.p.nodes[fe!] is SLambda {
+        // A short lambda or overloaded name given to a function-valued field takes the field's `fn(…)` as its hint.
+        if el_types::base(at) is TyFunction && (e.p.nodes[fe!] is SLambda || e.p.nodes[fe!] is SName) {
           vars.lambda_node = fe!;
           vars.lambda_hint = el_types::base(at);
         }
@@ -1853,6 +1857,9 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         x = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_operand != null { amp_operand! } else { fe! });
         vars.expect_node = outer_en_f;
         vars.expect = outer_ex_f.tp;
+        if cursor_vector_mismatch(e, x, at) {
+          x = ex(ir::NdNull, at);
+        }
         amp_addr_ok = true;
         if el_types::is_pointer(at) && amp_operand != null {
           amp_addr_ok = match e.p.nodes[amp_operand!] {
@@ -1925,14 +1932,21 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             found += [fname];
             continue;
           }
+          if x.tp is TyNever {
+            return null;
+          }
           if x.tp is TyNull {
             if !e.first_pass {
               el::diag_error(e, -1, "Cannot assign null to a slot of type {display_type_name(e, el_types::base(at))} — a fn-ref holds a function's identity and has no encoding for absence, so the slot cannot be cleared; assign another function, or keep the absent case in a separate field");
             }
             return null;
           }
+          if !e.first_pass && el_types::base(x.tp) is TyFunction && !el_types::fn_stands_for(el_types::base(x.tp), el_types::base(at)) {
+            el::diag_error(e, e.p.nodes[fe!].at, "Cannot assign {display_type_name(e, el_types::base(x.tp))} to field {def.name}.{fname} of type {display_type_name(e, el_types::base(at))}");
+            return null;
+          }
           // `@FR-L-Escape`: a fn local that ever held a closure has no record of the field's
-          // own to give it (closures.rs `fn_ref_field_set`, the `Var` arm).
+          // own to give it (`fn_ref_field_set`, the `Var` arm).
           held = match el_ir::unspan(x.code) { NdVar { n: hv } => el_ex_object::fn_local_captures(vars, hv, 0), _ => false };
           if held {
             el::diag_error(e, -1, "a closure held in a variable cannot be stored in a struct field: {el_ex_object::FN_FIELD_CURE}");
@@ -2359,7 +2373,7 @@ pub fn keyed_group_clear(e: el::El, vars: el_vars::Vars, place: ir::Node) -> vec
   kt = args[2]!;
   single = [el::cl(e, "OpClearKeyed", [place, kt])];
   off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
-  rd = el_ex_place::record_place_def(e, vars, args[0]!);
+  rd = el_ex_append::resolve_field_owner_def(e, vars, place, el_ir::unspan(args[0]!));
   if off < 0 || rd < 0 || el::def(e, rd).known_type == el_schema::NO_TYPE {
     return single;
   }
@@ -2423,7 +2437,7 @@ pub fn clear_vector_at(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: 
     NdCall { def_nr, args } => {
       if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 {
         off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
-        rd = el_ex_place::record_place_def(e, vars, args[0]!);
+        rd = el_ex_append::resolve_field_owner_def(e, vars, uplace, el_ir::unspan(args[0]!));
         if off >= 0 && rd >= 0 && el::def(e, rd).known_type != el_schema::NO_TYPE {
           has_field = len([for f in el_schema::struct_fields(e, el::def(e, rd).known_type) if f.position == off { 1 }]) > 0;
           if has_field {
@@ -2455,7 +2469,7 @@ pub fn keyed_sibling_view_fills(e: el::El, vars: el_vars::Vars, place: ir::Node)
     return [];
   }
   off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
-  rd = el_ex_place::record_place_def(e, vars, args[0]!);
+  rd = el_ex_append::resolve_field_owner_def(e, vars, uplace, el_ir::unspan(args[0]!));
   if off < 0 || rd < 0 || el::def(e, rd).known_type == el_schema::NO_TYPE {
     return [];
   }
@@ -2525,7 +2539,7 @@ pub fn group_reindexed_append(e: el::El, vars: el_vars::Vars, place: ir::Node, a
   resets + [append] + fills
 }
 
-// `Parser::vector_clear_lowering` (`fields.rs`): non-null when clearing `place` resets group views
+// `Parser::vector_clear_lowering`: non-null when clearing `place` resets group views
 // or releases linked records, else null so plain `t_6vector_clear` stands.
 pub fn vector_clear_lowering(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: ir::TypeT) -> vector<ir::Node>? {
   if e.first_pass {
@@ -2921,7 +2935,7 @@ pub fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: b
 // the null sentinel where the slot's first word is zero: `if OpGetInt4(r, pos) == 0 nullref else
 // OpGetField(r, pos, E)`.  On the second pass, for a slot off a place a test may read twice.
 pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::Vars? = null) -> ir::Node {
-  if e.first_pass || !(tp is TyOptional) || el_types::struct_enum_def(el_types::base(tp)) < 0 || is_nullable_wrapper(e, tp) {
+  if e.first_pass || el_types::struct_enum_def(el_types::base(tp)) < 0 || is_nullable_wrapper(e, tp) {
     return code;
   }
   if vars != null && el_ex_link::call_returns_enum_slot(e, vars, code) {
@@ -3642,7 +3656,7 @@ fn child_chain_of(e: el::El, vars: el_vars::Vars, field: ir::Node, val: ir::Node
       break;
     }
     base = match cur { NdCall { args } => if len(args) == 3 && el_ir::unspan(args[1]!) is NdInt { el_ir::unspan(args[0]!) } else { ir::NdNull }, _ => ir::NdNull };
-    // port: members.rs child_chain_of — a field link that keeps `field` itself.
+    // A field link that keeps `field` itself.
     bv = match base { NdVar { n: vn } => vn, _ => -1 };
     if bv >= 0 {
       hit = slot_keeps_field(vars, bv, ufield);
@@ -3893,6 +3907,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   }
   if !(dval is NdNull) {
     val = el_ir::replace_var(dval, 0, r);
+  // `@FR-D-Json`: an omitted dense `JsonValue` field takes `JNull`; a `JsonValue?` field stays null.
   } else if !(ft is TyOptional) && match ft { TyEnum { n: jen0, is_ref: jr0 } => jr0 && el::def(e, jen0).name == "JsonValue", _ => false } {
     jen_d = match ft { TyEnum { n: jen1 } => jen1, _ => -1 };
     jvd_d = el::variant_of(e, jen_d, "JNull");
@@ -4092,7 +4107,7 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
   }
   // A slice (`part: c[1..3]`) is the fresh vector its range copies (`___iter_vec_N`), appended
   // as any built vector is.
-  if !whole && match el_ir::unspan(x.code) { NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "reading file" || block[0].name == "Append Vector" || block[0].name == "Vector comprehension" || block[0].name == "Const fill comprehension" || block[0].name == "reduce", _ => false } {
+  if !whole && match el_ir::unspan(x.code) { NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "reading file" || block[0].name == "Append Vector" || block[0].name == "Vector comprehension" || block[0].name == "Const fill comprehension" || block[0].name == "reduce" || (block[0].name == "block" && len(el_types::deps(x.tp)) > 0), _ => false } {
     whole = true;
   }
   // A branch whose arms each build a vector in a store of their own (`{ if c { [] } else
@@ -4167,7 +4182,7 @@ fn rehome_variant_default(n: ir::Node, own: integer, fresh: integer) -> ir::Node
   }
 }
 
-// port: objects.rs judge_update_base (`@FR-B-Copy`, `@FR-E-Record`, `@FR-C-Ref`, `@FR-B-Ref-Uniform`)
+// `@FR-B-Copy`, `@FR-E-Record`, `@FR-C-Ref`, `@FR-B-Ref-Uniform`.
 pub fn judge_update_base(e: el::El, td_nr: integer, base_tp0: ir::TypeT, base_at: integer) -> ir::TypeT? {
   if td_nr < 0 {
     return null;
@@ -4422,7 +4437,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
 }
 
 // An update's named fields written into the record at `r` (after `OpCopyRecord(base, r, kt)`), in
-// the literal's order: supports const-field diagnosis and every field type (`objects.rs:8835-9037`).
+// the literal's order: supports const-field diagnosis and every field type.
 #long "inherited"
 pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fields: vector<integer>, dest_var: integer = -1) -> vector<ir::Node>? {
   prev_uw_eh = vars.enum_hint;
@@ -4448,6 +4463,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           }
           return null;
         }
+        // `@FR-F-Visible`: each field an update names is checked as the field write it stands for.
         _ = el_diag::check_visibility(e, "field", d, a, e.p.nodes[fi].at);
         // `@FR-B-Copy` — an update is `d = base; d.f = e;`, so a key field named in it is a key
         // write; its cure is not the bare write's "create a record" (the update IS one) but the

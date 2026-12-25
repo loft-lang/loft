@@ -14,4 +14,3 @@ port	selfhost/src/scope_free_vars.loft
 port	selfhost/src/scope_place_result.loft
 registered	@FR-R-ValueRecord	the rewrite is ported in ir_value_record.loft; this line only keeps a dead null arm from blocking it	selfhost/src/ir_value_record.loft
 registered	@PLN130	the copy manifest the line records into is host tooling the port does not replace (NONE.tsv: src/copy_manifest.rs)
-registered	loft#1098	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-as-its-dense-twin-does.loft shows it

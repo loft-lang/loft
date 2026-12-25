@@ -58,7 +58,7 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
   // parameter types: each bound variable replaced, a result still over a variable left for the
   // lambda's body to give (`Unknown`, loft#945).
   // (Only a SHORT lambda takes it: a spelled `fn(…) -> R { … }` types itself.)
-  if d >= 0 && el::def(e, d).def_type == el::DT_GENERIC && i < len(el::def(e, d).attributes) && match e.p.nodes[node] { SLambda { short: is_short } => is_short, _ => false } {
+  if d >= 0 && el::def(e, d).def_type == el::DT_GENERIC && i < len(el::def(e, d).attributes) && match e.p.nodes[node] { SLambda { short: is_short } => is_short, SName { member: snm } => snm == "", _ => false } {
     gt = el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid;
     gb = el_ex_generic::template_binding(e, d, sofar);
     if gb != null {
@@ -328,6 +328,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
   // a VALUE's type only: a part of one (an element, a member) keeps its storage spelling, so an
   // instance's `vector<T?>` names the `vector<__nullable<S>>` its twin declares
   // (`resolve_type_var_in`'s `value`).
+  // `@FR-L-Null`: a `__nullable<S>` value binds a type variable to the `S?` its author wrote.
   if value && is_nullable_wrapper(e, a) {
     npay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(a));
     if npay >= 0 {
@@ -417,6 +418,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
     },
     // A tuple parameter binds through its members, pairwise (`vector<(T, U)>` against
     // `vector<(integer, text)>` binds both): a boxed tuple's `__tuple<…>` record by its members.
+    // loft#1868: a tuple of type variables binds member by member against a stack or stored tuple.
     TyTuple { elems: pe } => {
       ae: vector<ir::TypeT> = match a {
         TyTuple { elems: te } => te,
@@ -576,6 +578,7 @@ pub fn substitute_var(t: ir::TypeT, h: integer, bound: ir::TypeT) -> ir::TypeT {
     // (At every depth, as `subst_type` maps the children: a `vector<T["v"]>` keeps the element's
     // borrow, `vector<text["v"]>`.)
     TyVector { inner, dep } => ir::TyVector { inner: substitute_var(inner, h, bound), dep: dep },
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { substitute_var(m, h, bound) }] },
     TyOptional { inner } => {
       so = substitute_var(inner, h, bound);
       if (so is TyOptional) { so } else { ir::TyOptional { inner: so } }
@@ -1031,6 +1034,7 @@ pub fn instantiate_template_lambda(e: el::El, vars: el_vars::Vars, owner_d: inte
 
 pub fn lower_template_closure_block(e: el::El, vars: el_vars::Vars, owner_d: integer, cfd: integer, cfw: integer, hs: vector<integer>, bounds: vector<ir::TypeT>) -> ir::Node {
   inst_c = instantiate_template_lambda(e, vars, owner_d, cfd, hs, bounds);
+  // loft#2831: a local noted as holding the template lambda `cfd` holds its instance `inst_c` from here.
   for cbd in vars.closure_bound_d {
     if cbd == cfd {
       vars.closure_bound_d[cbd#index] = inst_c;
@@ -1443,6 +1447,7 @@ pub fn caller_work_buf(vars: el_vars::Vars, def: ir::Definition, a_nr: integer) 
   vr
 }
 
+// `@FR-I-Keep`: a generator call whose return type keeps its count is wrapped to count from its first item.
 pub fn wrap_cursor_keep_count(e: el::El, def: ir::Definition, ret: ir::TypeT, node: ir::Node) -> ir::Node {
   if !e.first_pass && def.def_type == el::DT_FUNCTION && match el_types::base(ret) { TyIterator { keeps } => (keeps & 1) != 0, _ => false } {
     return el::cl(e, "OpCursorKeepCount", [node]);
