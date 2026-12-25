@@ -10,7 +10,6 @@
 use ir;
 use own;
 use binds;
-use el_types;
 use held;
 use opt_names;
 use opt_lease;
@@ -364,7 +363,7 @@ fn element_of_a_vector(r: Run, st: State, src: ir::Node, k: integer) -> boolean 
 
 fn names_a_vector(r: Run, x: integer) -> boolean {
   tp = r.b.data.definitions[r.d_nr]!.variables.variables[x]!.type_def[0] ?? ir::TyVoid;
-  match el_types::base(tp) { TyVector => true, _ => false }
+  match scope_fn::base(tp) { TyVector => true, _ => false }
 }
 
 // Does this op put no element in a vector it is given: it reads the header or the length, writes

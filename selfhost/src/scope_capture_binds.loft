@@ -19,7 +19,6 @@
 // `if … { q = f(2); c = fn() { len(q) }; c() } len(q)` captures a view, and the vector is a local
 // no closure captures.  So does one of two arms that each capture a `q` of their own.  Part of the scope and lifetime tracker (`@I60`).
 
-use el_walk_places;
 use ir;
 use ir_pass_tree;
 use own;
@@ -132,7 +131,7 @@ fn has_list(n: ir::Node, q: integer) -> boolean {
 fn shared_names(b: ir::Bundle, code: ir::Node, asked: vector<integer>, f: ir::Function, c: Cut) -> vector<integer> {
   out: vector<integer> = [];
   for q in asked {
-    same = [for x in f.variables if scope_fn::is_captured(f, x#index) && el_walk_places::fn_written_name(f, x#index) == el_walk_places::fn_written_name(f, q) { x#index }];
+    same = [for x in f.variables if scope_fn::is_captured(f, x#index) && scope_fn::written_name(f, x#index) == scope_fn::written_name(f, q) { x#index }];
     if len(same) < 2 {
       continue;
     }
@@ -330,7 +329,7 @@ pub fn lending_records(b: ir::Bundle, f: ir::Function) -> vector<integer> {
       continue;
     }
     for q in lent {
-      if scope_capture_builds::capture_slot(b, f, record, el_walk_places::fn_written_name(f, q)) >= 0 {
+      if scope_capture_builds::capture_slot(b, f, record, scope_fn::written_name(f, q)) >= 0 {
         out += [record];
         break;
       }
