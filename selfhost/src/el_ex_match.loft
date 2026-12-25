@@ -1703,12 +1703,17 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
               if e.p.nodes[tpe] is PWild {
                 continue;
               }
+              if e.p.nodes[tpe] is PNull {
+                tnl = el_ex_pattern::null_pattern_test(e, vars, tget, et);
+                cond = if cond == null { tnl } else { el_ir::v_if(cond!, tnl, ir::NdBoolean { b: false }) };
+                continue;
+              }
               // `@FR-P-Position` — `@FR-P-Alt`, `@FR-P-Range`, `@FR-G-Pat-Group` at a scalar or text member:
               // `(7 | 8, _)`, `(7..=8, _)`, `((7 | 8), _)`: one read of the member into
               // `_fp_subj_N`, each alternative tested on it (`parse_field_sub_pattern`, the
               // reading a field takes).  `n: 7 | 8` parses as an alternation whose first
               // member is the capture: the name binds the member, its pattern is the first test.
-              tsub_scalar = struct_enum_of(e, et) < 0 && !(el_types::base(et) is TyEnum) && (el_ex_call::scalar(el_types::base(et)) || el_types::base(et) is TyText);
+              tsub_scalar = struct_enum_of(e, et) < 0 && (if el_types::base(et) is TyEnum { lists_null(e, tpe) } else { el_ex_call::scalar(el_types::base(et)) || el_types::base(et) is TyText });
               if tsub_scalar && (e.p.nodes[tpe] is PRange || e.p.nodes[tpe] is PAlt || e.p.nodes[tpe] is PGroup || el_ex_pattern::constant_pattern(e, tpe, et)) {
                 match e.p.nodes[tpe] {
                   PAlt { alts: tca } => {
@@ -2194,6 +2199,19 @@ fn cursor_defect(e: el::El, d_nr: integer) -> text {
 }
 
 // `@FR-L-Null-Tag`: a `__nullable<S>` element is named `S?`, never an enum a pattern asks a variant of.
+// `null | Blue` over a plain enum: its variants and its absence, tested on one read.
+fn lists_null(e: el::El, pn: integer) -> boolean {
+  if e.p.nodes[pn] is not PAlt { alts } {
+    return false;
+  }
+  for a in alts {
+    if e.p.nodes[a] is PNull {
+      return true;
+    }
+  }
+  false
+}
+
 fn slice_element_name(e: el::El, elm: ir::TypeT) -> text {
   if is_nullable_wrapper(e, elm) {
     sd = el_ex_into::nullable_payload(e, el_types::struct_enum_def(elm));
@@ -4114,7 +4132,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
           // `@FR-P-Position`, `@FR-P-Alt` — `[7 | 8]`: the alternatives of ONE scalar element, tested on one
           // read of it, as a capture's alternation is with no name bound.
           _ => {
-            if sed >= 0 || (el_types::base(elm) is TyEnum) {
+            if sed >= 0 {
               el::refuse(e, "a slice pattern element of this form: {syn_kind(e, el0)}");
               return null;
             }
@@ -4143,6 +4161,11 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         continue;
       },
       PWild => { nm = "_"; },
+      // `@FR-M-Absent` — `[null, _]`: the element is absent, whatever its type.
+      PNull => {
+        nm = "_";
+        sub = el0;
+      },
       // `@FR-P-Point` × `@FR-G-Pat-Group`: a `( … )` over a tuple element is a TUPLE pattern
       // testing that one element (`parse_vector_match`, loft#1737) — its temp and bindings
       // minted where it is read, its element read at its position below.
@@ -4525,6 +4548,10 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       si = hl#index;
       spos = if si < len(head_lit) { si } else { si - len(head_lit) - len(tail_lit) };
       sat2 = if el_ex_substitute::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, ir::NdInt { n: spos }]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, ir::NdInt { n: spos }]) };
+      if e.p.nodes[hsub] is PNull {
+        cond = el_ir::v_if(cond, el_ex_pattern::null_pattern_test(e, vars, slice_elem(e, elm, sat2), elm), ir::NdBoolean { b: false });
+        continue;
+      }
       sfp = el_vars::create_unique(vars, "fp_subj", elm);
       el_vars::set_defined(vars, sfp);
       sc: ir::Node? = null;

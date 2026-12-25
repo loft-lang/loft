@@ -364,6 +364,13 @@ impl Parser {
             self.skip_braced_block();
             return None;
         }
+        // `@FR-M-Absent` at this position — `null` takes an absent value and nothing else, of any
+        // type; a number, a text, a boolean and a plain enum list it beside other alternatives
+        // below, on their one read.
+        if self.lexer.peek_token("null") && !self.sub_pattern_lists_alternatives() {
+            self.lexer.has_token("null");
+            return Some(self.null_pattern_test(field_val, field_type));
+        }
         // `@FR-P-Alt` at a field or tuple-element position — `Box { s: Circle { r } | Square
         // { r }, n }`, `(Circle { r } | Square { r }, k)`: the value matches when any
         // alternative's tag does, each name is read from whichever variant matched, `τ?` where
@@ -476,7 +483,10 @@ impl Parser {
             );
             // or-pattern: Paid | Refunded
             while self.lexer.has_token("|") {
-                if let Some(next_name) = self.lexer.has_identifier() {
+                if self.lexer.has_token("null") {
+                    let absent = self.null_pattern_test(field_val.clone(), field_type);
+                    cond = v_if(cond, Value::Boolean(true), absent);
+                } else if let Some(next_name) = self.lexer.has_identifier() {
                     let next_disc = if let Some(a_nr) =
                         self.data.def(e_nr).attr_names.get(&next_name)
                     {
@@ -604,9 +614,28 @@ impl Parser {
         })
     }
 
+    /// `@FR-M-Absent` — is the value a `null` pattern stands for absent?  `x == null`'s own
+    /// answer for a value of type `tp`, so the two cannot disagree.
+    fn null_pattern_test(&mut self, value: Value, tp: &Type) -> Value {
+        if tp.base().is_unknown() {
+            return Value::Boolean(false); // the first pass has not read the declaration yet
+        }
+        if let Some(test) = self.null_test(value.clone(), tp, false) {
+            return test;
+        }
+        let base = tp.base().clone();
+        let null = self.null_value(&base);
+        let mut test = Value::Null;
+        self.call_op(&mut test, "==", &[value, null], &[base.clone(), base]);
+        test
+    }
+
     /// One alternative of a scalar field pattern, tested against the field's value in `tmp`: a
     /// range or a `null` pattern is its own test, a literal is compared with `==`.
     fn scalar_field_test(&mut self, field_type: &Type, tmp: u16) -> Value {
+        if self.lexer.has_token("null") {
+            return self.null_pattern_test(Value::Var(tmp), field_type);
+        }
         let (pat, pat_type) = self.parse_match_pattern(field_type, tmp);
         // A pattern that is already a test answers a boolean, nullable or not — a range over a
         // number is one.  Over a BOOLEAN subject a boolean pattern is a VALUE to compare: taken

@@ -102,6 +102,36 @@ TEXT_POS = {
     "slice `[.., p]`": 'v = ["q", s]; match v { [.., PAT] => "h", _ => "-" }',
 }
 
+# ---- a value that may be absent under the pattern, per type (`null` first, then a present one)
+NULL_TYPES = {
+    "integer": "0", "float": "0.0", "text": '""', "boolean": "false", "character": "'a'",
+    "E": "A", "V": "Q", "R": "R { k: 0 }", "vector<integer>": "[]",
+}
+NULL_POS = {
+    "arm": 'match x { null => "h", _ => "-" }',
+    "variant field": 'o = Val { v: x }; match o { Val { v: null } => "h", _ => "-" }',
+    "struct field": 'p = P { v: x, w: 0 }; match p { P { v: null } => "h", _ => "-" }',
+    "tuple element": 'match (x, 0) { (null, _) => "h", _ => "-" }',
+    "slice `[p, ..]`": 'v: vector<TYPE?> = [x, x]; match v { [null, ..] => "h", _ => "-" }',
+    "slice `[.., p]`": 'v: vector<TYPE?> = [x, x]; match v { [.., null] => "h", _ => "-" }',
+}
+
+
+def null_cells():
+    """`null` takes the absent value and nothing else, of every type at every position."""
+    for ty, present in NULL_TYPES.items():
+        pre = (
+            "enum E { A, B }\nenum V { Q, W { n: integer } }\nstruct R { k: integer }\n"
+            f"enum O {{ Nope, Val {{ v: {ty}? }} }}\nstruct P {{ v: {ty}?, w: integer }}\n"
+        )
+        for pos, body in NULL_POS.items():
+            src = (
+                f"{pre}fn f(x: {ty}?) -> text {{\n  {body.replace('TYPE', ty)}\n}}\n"
+                f'fn main() {{ a = f(null); b = f({present}); println("{{a}} {{b}}"); }}\n'
+            )
+            yield "null", ty, pos, src, "h -"
+
+
 FAMILIES = {
     "integer": (INT_PRE, "integer", "x", INT_KINDS, INT_POS, [str(i) for i in INTS], INTS),
     "enum": (ENUM_PRE, "E", "e", ENUM_KINDS, ENUM_POS, ENUMS, list(range(len(ENUMS)))),
@@ -124,6 +154,7 @@ def cells():
                 )
                 expected = " ".join("h" if k in hits else "-" for k in keys)
                 yield fam, kind, pos, src, expected
+    yield from null_cells()
 
 
 def run_cell(loft, modes, path, expected):
@@ -180,7 +211,8 @@ def main():
         if args.list and verdict != "ok":
             print(f"{fam:8s} {pos:18s} {kind:16s} {verdict:8s} {note[:150]}  [{os.path.basename(path)}]")
     if not args.list:
-        for fam, (_, _, _, kinds, poss, _, _) in FAMILIES.items():
+        tables = [(fam, kinds, poss) for fam, (_, _, _, kinds, poss, _, _) in FAMILIES.items()]
+        for fam, kinds, poss in [*tables, ("null", NULL_TYPES, NULL_POS)]:
             print(f"\n**{fam}**\n")
             print("| pattern | " + " | ".join(poss) + " |")
             print("|---|" + "---|" * len(poss))

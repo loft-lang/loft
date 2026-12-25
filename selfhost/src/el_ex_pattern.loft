@@ -44,6 +44,7 @@ use el_diag;
 use el_ex_tuple;
 use el_def_package;
 use el_ex_substitute;
+use el_ex_operator;
 
 pub fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boolean {
   a = el_types::without_deps(a0);
@@ -1334,6 +1335,8 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
                 r.names += [el_vars::VarName { name: bname, nr: el_vars::var(vars, bname) }];
                 el_vars::set_name(vars, bname, bv);
               }
+            } else if e.p.nodes[pat!] is PNull {
+              r.conds += [null_pattern_test(e, vars, read!, ft)];
             } else if plain_variant_ord(e, pat!, ft) >= 0 {
               // A plain enum's variant compared where the field stands: its ordinal against the
               // variant constant's (`OpConvIntFromEnum` on both), with no subject temporary.
@@ -1424,7 +1427,19 @@ pub fn rename_of(e: el::El, pat: integer) -> text {
 
 // `scalar_field_test` and its `|` alternatives over the field's copy `tmp`; a range is its own
 // `range_pattern` block there (`parse_match_pattern`).
+// `@FR-M-Absent` — is the value a `null` pattern stands for absent?  `x == null`'s own answer
+// for a value of type `tp`, so the two cannot disagree at any position.
+pub fn null_pattern_test(e: el::El, vars: el_vars::Vars, value: ir::Node, tp: ir::TypeT) -> ir::Node {
+  if el_types::is_unknown(el_types::base(tp)) {
+    return ir::NdBoolean { b: false };
+  }
+  el_ex_operator::builtin_op(e, vars, "==", ex(value, tp), ex(ir::NdNull, ir::TyNull)).code
+}
+
 pub fn sub_pattern_cond(e: el::El, vars: el_vars::Vars, pat: integer, tmp: integer, ft: ir::TypeT) -> ir::Node? {
+  if e.p.nodes[pat] is PNull {
+    return null_pattern_test(e, vars, ir::NdVar { n: tmp }, ft);
+  }
   if e.p.nodes[pat] is PRange {
     c = pattern_cond(e, vars, pat, tmp, ft, false);
     return if c == null { null } else { el_ir::v_block([c!], ir::TyBoolean, "range_pattern") };
@@ -1534,7 +1549,9 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   return null;
                 }
                 fcx: ir::Node? = null;
-                if plain_variant_ord(e, pat!, pft) >= 0 {
+                if e.p.nodes[pat!] is PNull {
+                  fcx = null_pattern_test(e, vars, pread!, pft);
+                } else if plain_variant_ord(e, pat!, pft) >= 0 {
                   pen = match el_types::base(pft) { TyEnum { n: fen } => fen, _ => -1 };
                   fcx = el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [pread!]), el::cl(e, "OpConvIntFromEnum", [ir::NdEnum { ord: plain_variant_ord(e, pat!, pft), tp: pen }])]);
                 } else if len(alt_variant_ords(e, pat!, pft)) > 0 {
@@ -2172,9 +2189,9 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
     PWild => null,
     PName { name, member, fields, braces } => {
       // A plain enum's variant — the subject's, or a field sub-pattern's (`Order { status: Paid }`).
-      if (enum_subject || el_convert::plain_enum(st)) && member == "" && len(fields) == 0 && !braces {
+      if (enum_subject || el_convert::plain_enum(el_types::base(st))) && member == "" && len(fields) == 0 && !braces {
         n = 0;
-        match st {
+        match el_types::base(st) {
           TyEnum { n: en } => { n = en; },
           _ => {}
         }

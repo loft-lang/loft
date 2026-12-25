@@ -87,7 +87,9 @@ question now).
                literal (`false` included), no variant, no struct pattern and no slice pattern
                (`[]` included: an absent vector is no empty one).  Where neither arm is written
                the match answers null, its type is `τ?`, and `(N-Store)` reports it at the slot
-               it reaches.  A `null` arm tests absence and nothing else.
+               it reaches.  A `null` arm tests absence and nothing else.  Below the arm `null`
+               says the same of the value at its position (a field, a tuple element, a slice
+               element), alone or as one alternative.
 ```
 
 **In words.**  Absence is a value of its own, as `==` already says (`null == false` is
@@ -431,7 +433,7 @@ OPEN: **1** — the closed entries, `D-match-1` to `-28`, are in
   a tested value is refused in a field and after a slice's rest; a parenthesised group is
   refused in a slice element; a slice pattern is refused in a field, a tuple element and a
   slice element, and a tuple pattern in a tuple element.  `scripts/pattern_matrix.py` is the
-  instrument: 126 of its 176 cells answer as the pattern fixes, 50 are refused, none is wrong.
+  instrument: 180 of its 230 cells answer as the pattern fixes, 50 are refused, none is wrong.
 One question the rules above do not answer: whether one pattern may bind a name TWICE (it may
 today, the last binding winning: loft#3026).  It wants a rule here before its fix. <!-- doc-lint: ok -->
 

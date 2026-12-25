@@ -943,7 +943,10 @@ impl Parser {
                     self.skip_rest_of_slice();
                     break;
                 }
-            } else if self.peek_is_slice_literal() || self.peek_constant_pattern(elm_tp) {
+            } else if self.peek_is_slice_literal()
+                || self.lexer.peek_token("null")
+                || self.peek_constant_pattern(elm_tp)
+            {
                 // @PLN35 Phase 6.3 (P-Lit) — a LITERAL head element `[ 1, … ]` /
                 // `[ "kw", … ]`.  On a SCALAR element it matches by direct EQUALITY
                 // against `v[pos]`.  On a STRUCT-ENUM element (a token stream) it matches
@@ -958,6 +961,7 @@ impl Parser {
                     (head.len() - seg_start) as i32
                 };
                 if self.peek_constant_pattern(elm_tp)
+                    || self.lexer.peek_token("null")
                     || (self.pattern_variant_enum(elm_tp).is_none() && self.peek_literal_goes_on())
                 {
                     // `@FR-P-Position`, `@FR-P-Alt`, `@FR-P-Range` — `[7 | 8]` lists the
@@ -1346,6 +1350,7 @@ impl Parser {
                 self.pattern_binds_pending.append(&mut aliases);
             } else if !matches!(elem_type.base(), Type::Tuple(_))
                 && (self.lexer.peek_token("(")
+                    || self.lexer.peek_token("null")
                     || self.peek_literal_goes_on()
                     || self.peek_constant_pattern(&elem_type))
             {
