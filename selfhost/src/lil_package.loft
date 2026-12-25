@@ -1,0 +1,55 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — what a package consists of: the one answer for the archive `loft package` makes and for the
+// copy `loft install <dir>` leaves in `~/.loft/lib/<name>` (PACKAGES.md).
+
+use process;
+
+const LEFT_OUT = [".git", "target", ".loft", "node_modules", ".vscode", ".idea"];
+
+fn collect(root: text, below: text, ignored: const vector<text>, out: &vector<text>) {
+  names = list_dir(if below == "" { root } else { "{root}/{below}" }) ?? [];
+  names.sort();
+  for n in names {
+    at = if below == "" { n } else { "{below}/{n}" };
+    path = "{root}/{at}";
+    low = n.to_lowercase();
+    if n == "." || n == ".." || ignored.contains(at) || is_symlink(path) {
+      continue;
+    }
+    if is_dir(path) {
+      if !LEFT_OUT.contains(n) { collect(root, at, ignored, out); }
+    } else if is_file(path) && !low.ends_with(".tar.gz") && !low.ends_with(".tar") {
+      out += [at];
+    }
+  }
+}
+
+// The files of the package at `root`, by their path in it: all but what a tool keeps there, archives,
+// and what git ignores (so that a working tree packs as a fresh clone does).
+pub fn files_of(root: text) -> vector<text> {
+  ignored: vector<text> = [];
+  c: process::Command = "git -C {process::path(root)} ls-files --others --ignored --exclude-standard -z";
+  r = c.run(timeout: 20000);
+  if r.ok { ignored = r.stdout.split('\0'); }
+  out: vector<text> = [];
+  collect(root, "", ignored, out);
+  out
+}
+
+// Copy the package to `dst`; how many files, -1 when one cannot be written.
+pub fn copy_to(root: text, dst: text) -> integer {
+  _ = mkdir_all(dst);
+  files = files_of(root);
+  for f in files {
+    at = f.rfind("/") ?? -1;
+    if at > 0 { _ = mkdir_all("{dst}/{f[0..at]}"); }
+    b = read_bytes("{root}/{f}");
+    if b == null || !write_bytes("{dst}/{f}", b!) {
+      return -1;
+    }
+  }
+  len(files)
+}

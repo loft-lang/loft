@@ -1,0 +1,532 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — what the package tool trusts a download and the registry's index by: SHA-256, SHA-512 and
+// the check of an Ed25519 signature (RFC 8032), with the rule for a registry document's two
+// signatures.  Written in loft, so that no program of the host decides what is trusted.  Nothing
+// here handles a secret, so nothing here runs in constant time.
+
+// The high and the low half of SHA-512's 80 constants; SHA-256's 64 are the first high halves.
+const K_HIGH: vector<integer> = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  0xca273ece, 0xd186b8c7, 0xeada7dd6, 0xf57d4f7f, 0x06f067aa, 0x0a637dc5, 0x113f9804, 0x1b710b35,
+  0x28db77f5, 0x32caab7b, 0x3c9ebe0a, 0x431d67c4, 0x4cc5d4be, 0x597f299c, 0x5fcb6fab, 0x6c44198c,
+];
+const K_LOW: vector<integer> = [
+  0xd728ae22, 0x23ef65cd, 0xec4d3b2f, 0x8189dbbc, 0xf348b538, 0xb605d019, 0xaf194f9b, 0xda6d8118,
+  0xa3030242, 0x45706fbe, 0x4ee4b28c, 0xd5ffb4e2, 0xf27b896f, 0x3b1696b1, 0x25c71235, 0xcf692694,
+  0x9ef14ad2, 0x384f25e3, 0x8b8cd5b5, 0x77ac9c65, 0x592b0275, 0x6ea6e483, 0xbd41fbd4, 0x831153b5,
+  0xee66dfab, 0x2db43210, 0x98fb213f, 0xbeef0ee4, 0x3da88fc2, 0x930aa725, 0xe003826f, 0x0a0e6e70,
+  0x46d22ffc, 0x5c26c926, 0x5ac42aed, 0x9d95b3df, 0x8baf63de, 0x3c77b2a8, 0x47edaee6, 0x1482353b,
+  0x4cf10364, 0xbc423001, 0xd0f89791, 0x0654be30, 0xd6ef5218, 0x5565a910, 0x5771202a, 0x32bbd1b8,
+  0xb8d2d0c8, 0x5141ab53, 0xdf8eeb99, 0xe19b48a8, 0xc5c95a63, 0xe3418acb, 0x7763e373, 0xd6b2b8a3,
+  0x5defb2fc, 0x43172f60, 0xa1f0ab72, 0x1a6439ec, 0x23631e28, 0xde82bde9, 0xb2c67915, 0xe372532b,
+  0xea26619c, 0x21c0c207, 0xcde0eb1e, 0xee6ed178, 0x72176fba, 0xa2c898a6, 0xbef90dae, 0x131c471b,
+  0x23047d84, 0x40c72493, 0x15c9bebc, 0x9c100d4c, 0xcb3e42b6, 0xfc657e2a, 0x3ad6faec, 0x4a475817,
+];
+const H_HIGH: vector<integer> = [
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
+const H_LOW: vector<integer> = [
+  0xf3bcc908, 0x84caa73b, 0xfe94f82b, 0x5f1d36f1, 0xade682d1, 0x2b3e6c1f, 0xfb41bd6b, 0x137e2179,
+];
+const LOW32 = 0xffffffff;
+
+// The curve, as 16 limbs of 16 bits, the lowest first: d, 2d, the root of -1, the base point.
+const CURVE_D: vector<integer> = [0x78a3, 0x1359, 0x4dca, 0x75eb, 0xd8ab, 0x4141, 0x0a4d, 0x0070, 0xe898, 0x7779, 0x4079, 0x8cc7, 0xfe73, 0x2b6f, 0x6cee, 0x5203];
+const CURVE_2D: vector<integer> = [0xf159, 0x26b2, 0x9b94, 0xebd6, 0xb156, 0x8283, 0x149a, 0x00e0, 0xd130, 0xeef3, 0x80f2, 0x198e, 0xfce7, 0x56df, 0xd9dc, 0x2406];
+const ROOT_M1: vector<integer> = [0xa0b0, 0x4a0e, 0x1b27, 0xc4ee, 0xe478, 0xad2f, 0x1806, 0x2f43, 0xd7a7, 0x3dfb, 0x0099, 0x2b4d, 0xdf0b, 0x4fc1, 0x2480, 0x2b83];
+const BASE_X: vector<integer> = [0xd51a, 0x8f25, 0x2d60, 0xc956, 0xa7b2, 0x9525, 0xc760, 0x692c, 0xdc5c, 0xfdd6, 0xe231, 0xc0a4, 0x53fe, 0xcd6e, 0x36d3, 0x2169];
+const BASE_Y: vector<integer> = [0x6658, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666];
+// The order of the base point, as 32 bytes, the lowest first.
+const ORDER: vector<integer> = [
+  0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
+];
+
+// ---- SHA-256 and SHA-512 -------------------------------------------------------------------
+
+fn hex_of(bytes: vector<integer>) -> text {
+  digits = "0123456789abcdef";
+  out = "";
+  for b in bytes {
+    out += digits[b >> 4];
+    out += digits[b & 15];
+  }
+  out
+}
+
+// The bytes after the message's last whole block: those left over, a one bit, zeros, and the length in
+// bits, so that they fill one or two blocks of `block` bytes.  (SHA-512 writes its length in 16 bytes,
+// the first 8 always zero.)
+fn last_blocks(m: const vector<u8>, block: integer) -> vector<u8> {
+  from = len(m) - len(m) % block;
+  length_bytes = block / 8;
+  zeros = (2 * block - 1 - length_bytes - len(m) % block) % block + length_bytes - 8;
+  out: vector<u8> = [];
+  for i in from..len(m) { out += [m[i]!]; }
+  out += [128 as u8];
+  for _ in 0..zeros { out += [0 as u8]; }
+  bits = len(m) * 8;
+  for i in 0..8 { out += [((bits >> (56 - 8 * i)) & 255) as u8]; }
+  out
+}
+
+fn word_at(m: const vector<u8>, p: integer) -> integer {
+  ((m[p]! as integer) << 24) | ((m[p + 1]! as integer) << 16) | ((m[p + 2]! as integer) << 8) | (m[p + 3]! as integer)
+}
+
+fn bytes_of_words(words: const vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  for x in words {
+    for i in 0..4 { out += [(x >> (24 - 8 * i)) & 255]; }
+  }
+  out
+}
+
+pub fn sha256(m: const vector<u8>) -> vector<integer> {
+  h: vector<integer> = [for x in H_HIGH { x }];
+  w: vector<integer> = [for _ in 0..64 { 0 }];
+  for b in 0..len(m) / 64 {
+    schedule256(w, m, b * 64);
+    mix256(h, w);
+  }
+  last = last_blocks(m, 64);
+  for b in 0..len(last) / 64 {
+    schedule256(w, last, b * 64);
+    mix256(h, w);
+  }
+  bytes_of_words(h)
+}
+
+// (A turned word is `x >> n | x << (32 - n)`; what stands above 32 bits is cut off once, at the end.)
+fn schedule256(w: &vector<integer>, m: const vector<u8>, at: integer) {
+  for i in 0..16 { w[i] = word_at(m, at + i * 4); }
+  for i in 16..64 {
+    x = w[i - 15]!;
+    y = w[i - 2]!;
+    s0 = (((x >> 7) | (x << 25)) ^ ((x >> 18) | (x << 14)) ^ (x >> 3)) & LOW32;
+    s1 = (((y >> 17) | (y << 15)) ^ ((y >> 19) | (y << 13)) ^ (y >> 10)) & LOW32;
+    w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) & LOW32;
+  }
+}
+
+// (The state is in plain names: a vector shifted along at every step costs many times it.)
+fn mix256(h: &vector<integer>, w: const vector<integer>) {
+  a = h[0]!; b = h[1]!; c = h[2]!; d = h[3]!;
+  e = h[4]!; f = h[5]!; g = h[6]!; k = h[7]!;
+  for i in 0..64 {
+    s1 = (((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7))) & LOW32;
+    t1 = k + s1 + (g ^ (e & (f ^ g))) + K_HIGH[i]! + w[i]!;
+    s0 = (((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19)) ^ ((a >> 22) | (a << 10))) & LOW32;
+    t2 = s0 + ((a & b) | (c & (a | b)));
+    k = g; g = f; f = e;
+    e = (d + t1) & LOW32;
+    d = c; c = b; b = a;
+    a = (t1 + t2) & LOW32;
+  }
+  h[0] = (h[0]! + a) & LOW32; h[1] = (h[1]! + b) & LOW32;
+  h[2] = (h[2]! + c) & LOW32; h[3] = (h[3]! + d) & LOW32;
+  h[4] = (h[4]! + e) & LOW32; h[5] = (h[5]! + f) & LOW32;
+  h[6] = (h[6]! + g) & LOW32; h[7] = (h[7]! + k) & LOW32;
+}
+
+pub fn sha256_hex(m: const vector<u8>) -> text {
+  hex_of(sha256(m))
+}
+
+// `integrity::verify_sha256`: "" when the bytes have the promised digest, else what is wrong.
+pub fn sha256_problem(m: const vector<u8>, promised: text) -> text {
+  got = sha256_hex(m);
+  if got == promised.trim().to_lowercase() { "" } else { "sha256 mismatch: expected {promised}, got {got}" }
+}
+
+// (Every 64-bit word is two halves, the high one first: an integer here has one value less than 64
+// bits hold.  The schedule `w` and the state `h` lay them side by side.)
+pub fn sha512(m: const vector<u8>) -> vector<integer> {
+  h: vector<integer> = [];
+  for x in H_HIGH { h += [x, H_LOW[x#index]!]; }
+  w: vector<integer> = [for _ in 0..160 { 0 }];
+  for b in 0..len(m) / 128 {
+    schedule512(w, m, b * 128);
+    mix512(h, w);
+  }
+  last = last_blocks(m, 128);
+  for b in 0..len(last) / 128 {
+    schedule512(w, last, b * 128);
+    mix512(h, w);
+  }
+  bytes_of_words(h)
+}
+
+fn schedule512(w: &vector<integer>, m: const vector<u8>, at: integer) {
+  for i in 0..32 { w[i] = word_at(m, at + i * 4); }
+  for i in 16..80 {
+    xh = w[2 * i - 30]!; xl = w[2 * i - 29]!;
+    yh = w[2 * i - 4]!; yl = w[2 * i - 3]!;
+    s0h = (((xh >> 1) | (xl << 31)) ^ ((xh >> 8) | (xl << 24)) ^ (xh >> 7)) & LOW32;
+    s0l = (((xl >> 1) | (xh << 31)) ^ ((xl >> 8) | (xh << 24)) ^ ((xl >> 7) | (xh << 25))) & LOW32;
+    s1h = (((yh >> 19) | (yl << 13)) ^ ((yl >> 29) | (yh << 3)) ^ (yh >> 6)) & LOW32;
+    s1l = (((yl >> 19) | (yh << 13)) ^ ((yh >> 29) | (yl << 3)) ^ ((yl >> 6) | (yh << 26))) & LOW32;
+    low = w[2 * i - 31]! + s0l + w[2 * i - 13]! + s1l;
+    w[2 * i + 1] = low & LOW32;
+    w[2 * i] = (w[2 * i - 32]! + s0h + w[2 * i - 14]! + s1h + (low >> 32)) & LOW32;
+  }
+}
+
+// (Apart from the schedule: a function past a size is cut up, and its names are then no registers.)
+fn mix512(h: &vector<integer>, w: const vector<integer>) {
+  ah = h[0]!; al = h[1]!;
+  bh = h[2]!; bl = h[3]!;
+  ch = h[4]!; cl = h[5]!;
+  dh = h[6]!; dl = h[7]!;
+  eh = h[8]!; el = h[9]!;
+  fh = h[10]!; fl = h[11]!;
+  gh = h[12]!; gl = h[13]!;
+  kh = h[14]!; kl = h[15]!;
+  for i in 0..80 {
+    s1h = (((eh >> 14) | (el << 18)) ^ ((eh >> 18) | (el << 14)) ^ ((el >> 9) | (eh << 23))) & LOW32;
+    s1l = (((el >> 14) | (eh << 18)) ^ ((el >> 18) | (eh << 14)) ^ ((eh >> 9) | (el << 23))) & LOW32;
+    t1l = kl + s1l + (gl ^ (el & (fl ^ gl))) + K_LOW[i]! + w[2 * i + 1]!;
+    t1h = kh + s1h + (gh ^ (eh & (fh ^ gh))) + K_HIGH[i]! + w[2 * i]! + (t1l >> 32);
+    t1l = t1l & LOW32;
+    s0h = (((ah >> 28) | (al << 4)) ^ ((al >> 2) | (ah << 30)) ^ ((al >> 7) | (ah << 25))) & LOW32;
+    s0l = (((al >> 28) | (ah << 4)) ^ ((ah >> 2) | (al << 30)) ^ ((ah >> 7) | (al << 25))) & LOW32;
+    t2l = s0l + ((al & bl) | (cl & (al | bl)));
+    t2h = s0h + ((ah & bh) | (ch & (ah | bh)));
+    kh = gh; kl = gl; gh = fh; gl = fl; fh = eh; fl = el;
+    low = dl + t1l;
+    el = low & LOW32;
+    eh = (dh + t1h + (low >> 32)) & LOW32;
+    dh = ch; dl = cl; ch = bh; cl = bl; bh = ah; bl = al;
+    low = t1l + t2l;
+    al = low & LOW32;
+    ah = (t1h + t2h + (low >> 32)) & LOW32;
+  }
+  low = h[1]! + al; h[1] = low & LOW32; h[0] = (h[0]! + ah + (low >> 32)) & LOW32;
+  low = h[3]! + bl; h[3] = low & LOW32; h[2] = (h[2]! + bh + (low >> 32)) & LOW32;
+  low = h[5]! + cl; h[5] = low & LOW32; h[4] = (h[4]! + ch + (low >> 32)) & LOW32;
+  low = h[7]! + dl; h[7] = low & LOW32; h[6] = (h[6]! + dh + (low >> 32)) & LOW32;
+  low = h[9]! + el; h[9] = low & LOW32; h[8] = (h[8]! + eh + (low >> 32)) & LOW32;
+  low = h[11]! + fl; h[11] = low & LOW32; h[10] = (h[10]! + fh + (low >> 32)) & LOW32;
+  low = h[13]! + gl; h[13] = low & LOW32; h[12] = (h[12]! + gh + (low >> 32)) & LOW32;
+  low = h[15]! + kl; h[15] = low & LOW32; h[14] = (h[14]! + kh + (low >> 32)) & LOW32;
+}
+
+pub fn sha512_hex(m: const vector<u8>) -> text {
+  hex_of(sha512(m))
+}
+
+// ---- Arithmetic modulo 2^255 - 19 ----------------------------------------------------------
+
+fn field(n: integer) -> vector<integer> {
+  out: vector<integer> = [for _ in 0..16 { 0 }];
+  out[0] = n;
+  out
+}
+
+// One pass that brings each limb back to 16 bits; what leaves the top comes back times 38.
+fn carry(a: &vector<integer>) {
+  for i in 0..16 {
+    // (Kept positive for the shift: a limb is over -2^40.)
+    v = a[i]! + 0x10000000000;
+    c = (v >> 16) - 0x1000000;
+    a[i] = v & 0xffff;
+    if i < 15 {
+      a[i + 1] = a[i + 1]! + c;
+    } else {
+      a[0] = a[0]! + 38 * c;
+    }
+  }
+}
+
+fn plus(a: vector<integer>, b: vector<integer>) -> vector<integer> {
+  [for i in 0..16 { a[i]! + b[i]! }]
+}
+
+fn minus(a: vector<integer>, b: vector<integer>) -> vector<integer> {
+  [for i in 0..16 { a[i]! - b[i]! }]
+}
+
+fn times(a: vector<integer>, b: vector<integer>) -> vector<integer> {
+  wide: vector<integer> = [for _ in 0..31 { 0 }];
+  for i in 0..16 {
+    ai = a[i]!;
+    for j in 0..16 {
+      wide[i + j] = wide[i + j]! + ai * b[j]!;
+    }
+  }
+  out: vector<integer> = [for i in 0..16 { if i < 15 { wide[i]! + 38 * wide[i + 16]! } else { wide[i]! } }];
+  carry_wide(out);
+  carry(out);
+  out
+}
+
+// The first pass after a product, whose limbs are under 2^42 either way.
+fn carry_wide(a: &vector<integer>) {
+  for i in 0..16 {
+    v = a[i]! + 0x1000000000000;
+    c = (v >> 16) - 0x100000000;
+    a[i] = v & 0xffff;
+    if i < 15 {
+      a[i + 1] = a[i + 1]! + c;
+    } else {
+      a[0] = a[0]! + 38 * c;
+    }
+  }
+}
+
+// `a` to the power 2^255 - 21 (its inverse), or to 2^252 - 3 (the step of a square root).
+fn inverse(a: vector<integer>) -> vector<integer> {
+  c = a;
+  for i in 0..254 {
+    c = times(c, c);
+    if i != 249 && i != 251 { c = times(c, a); }
+  }
+  c
+}
+
+fn root_power(a: vector<integer>) -> vector<integer> {
+  c = a;
+  for i in 0..251 {
+    c = times(c, c);
+    if i != 249 { c = times(c, a); }
+  }
+  c
+}
+
+// The one way to write a value: 32 bytes, the lowest first, under 2^255 - 19.
+fn packed(a: vector<integer>) -> vector<integer> {
+  t: vector<integer> = [for x in a { x }];
+  carry(t);
+  carry(t);
+  carry(t);
+  for _ in 0..2 {
+    m: vector<integer> = [];
+    borrow = 0;
+    for i in 0..16 {
+      take = if i == 0 { 0xffed } else if i == 15 { 0x7fff } else { 0xffff };
+      v = t[i]! - take - borrow;
+      borrow = if v < 0 { 1 } else { 0 };
+      m += [if v < 0 { v + 0x10000 } else { v }];
+    }
+    if borrow == 0 { t = m; }
+  }
+  out: vector<integer> = [];
+  for x in t { out += [x & 255, x >> 8]; }
+  out
+}
+
+fn same(a: vector<integer>, b: vector<integer>) -> boolean {
+  packed(a) == packed(b)
+}
+
+// ---- Points of the curve -------------------------------------------------------------------
+
+struct Point {
+  x: vector<integer>,
+  y: vector<integer>,
+  z: vector<integer>,
+  t: vector<integer>,
+}
+
+fn origin() -> Point {
+  Point { x: field(0), y: field(1), z: field(1), t: field(0) }
+}
+
+fn sum(p: Point, q: Point) -> Point {
+  a = times(minus(p.y, p.x), minus(q.y, q.x));
+  b = times(plus(p.x, p.y), plus(q.x, q.y));
+  c = times(times(p.t, q.t), CURVE_2D);
+  d = times(p.z, q.z);
+  d2 = plus(d, d);
+  e = minus(b, a);
+  f = minus(d2, c);
+  g = plus(d2, c);
+  h = plus(b, a);
+  Point { x: times(e, f), y: times(h, g), z: times(g, f), t: times(e, h) }
+}
+
+// `n` times `p`; `n` is 32 bytes, the lowest first.
+fn multiple(p: Point, n: vector<integer>) -> Point {
+  out = origin();
+  for i in 0..256 {
+    out = sum(out, out);
+    at = 255 - i;
+    if ((n[at / 8]! >> (at % 8)) & 1) == 1 { out = sum(out, p); }
+  }
+  out
+}
+
+fn point_bytes(p: Point) -> vector<integer> {
+  zi = inverse(p.z);
+  out = packed(times(p.y, zi));
+  odd = packed(times(p.x, zi))[0]! & 1;
+  out[31] = out[31]! ^ (odd << 7);
+  out
+}
+
+// The point 32 bytes name, or null when they name none.
+fn point_of(bytes: const vector<integer>) -> Point? {
+  y: vector<integer> = [for i in 0..16 { bytes[2 * i]! | ((bytes[2 * i + 1]! & (if i == 15 { 127 } else { 255 })) << 8) }];
+  one = field(1);
+  yy = times(y, y);
+  num = minus(yy, one);
+  den = plus(times(yy, CURVE_D), one);
+  den2 = times(den, den);
+  den3 = times(den2, den);
+  x = times(times(root_power(times(times(times(den2, den2), den3), num)), num), den3);
+  if !same(times(times(x, x), den), num) { x = times(x, ROOT_M1); }
+  if !same(times(times(x, x), den), num) {
+    return null;
+  }
+  sign = bytes[31]! >> 7;
+  if (packed(x)[0]! & 1) != sign { x = minus(field(0), x); }
+  Point { x: x, y: y, z: one, t: times(x, y) }
+}
+
+// Is `p` one of the few points that eight steps bring back to the origin?
+fn small_order(p: Point) -> boolean {
+  p2 = sum(p, p);
+  p4 = sum(p2, p2);
+  p8 = sum(p4, p4);
+  same(p8.x, field(0)) && same(p8.y, p8.z)
+}
+
+// ---- Arithmetic modulo the order of the base point -----------------------------------------
+
+// 64 bytes, the lowest first, brought under the order: from the top, one bit at a time.
+fn under_order(wide: vector<integer>) -> vector<integer> {
+  r: vector<integer> = [for _ in 0..33 { 0 }];
+  for i in 0..512 {
+    at = 511 - i;
+    bit = (wide[at / 8]! >> (at % 8)) & 1;
+    for j in 0..33 {
+      v = (r[j]! << 1) | bit;
+      r[j] = v & 255;
+      bit = v >> 8;
+    }
+    less = minus_order(r);
+    if less != null { r = less!; }
+  }
+  r[0..32]
+}
+
+// `r` less the order, or null when `r` is under it.
+fn minus_order(r: vector<integer>) -> vector<integer>? {
+  out: vector<integer> = [];
+  borrow = 0;
+  for i in 0..len(r) {
+    v = r[i]! - (ORDER[i] ?? 0) - borrow;
+    borrow = if v < 0 { 1 } else { 0 };
+    out += [if v < 0 { v + 256 } else { v }];
+  }
+  if borrow == 1 { null } else { out }
+}
+
+// ---- The signature -------------------------------------------------------------------------
+
+// Is `sig` the signature of `message` by `key`?  Strict (RFC 8032 and `verify_strict`): the second
+// half is under the order, and neither the key nor the first half is a point of small order.
+pub fn signed_by(key: const vector<integer>, message: const vector<u8>, sig: const vector<u8>) -> boolean {
+  if len(key) != 32 || len(sig) != 64 {
+    return false;
+  }
+  r_bytes: vector<integer> = [for i in 0..32 { sig[i]! as integer }];
+  s_bytes: vector<integer> = [for i in 32..64 { sig[i]! as integer }];
+  if minus_order(s_bytes) != null {
+    return false;
+  }
+  a = point_of(key);
+  r = point_of(r_bytes);
+  if a == null || r == null || small_order(a!) || small_order(r!) {
+    return false;
+  }
+  hashed: vector<u8> = [];
+  for b in r_bytes { hashed += [(b & 255) as u8]; }
+  for b in key { hashed += [(b & 255) as u8]; }
+  for b in message { hashed += [b]; }
+  h = under_order(sha512(hashed));
+  // S·B = R + h·A, asked as S·B - h·A = R.
+  back = Point { x: minus(field(0), a!.x), y: a!.y, z: a!.z, t: minus(field(0), a!.t) };
+  base = Point { x: BASE_X, y: BASE_Y, z: field(1), t: times(BASE_X, BASE_Y) };
+  point_bytes(sum(multiple(base, s_bytes), multiple(back, h))) == r_bytes
+}
+
+// ---- Whom the package tool trusts, and a document's two signatures -------------------------
+
+// The public keys of the registry's signers, each a signer of its own: a signature by any one of
+// them is accepted, and a lost key is revoked by taking its line out and shipping a release
+// (`doc/claude/REGISTRY_BOOTSTRAP.md`).  The private halves are never in this repository.
+pub fn trusted_keys() -> vector<vector<integer>> {
+  [
+    // K_laptop
+    [0xa8, 0x8b, 0xb7, 0xc5, 0x45, 0x46, 0x8c, 0xd5, 0x44, 0x79, 0xa3, 0x9e, 0x3b, 0x29, 0x73, 0x91,
+     0xa9, 0xc6, 0x2e, 0x17, 0x79, 0xfb, 0xe9, 0xdf, 0x2f, 0x35, 0xdf, 0xf2, 0xa4, 0x51, 0xc0, 0x75],
+    // K_laptop_tuxedo
+    [0x48, 0xdc, 0xff, 0xef, 0x19, 0x01, 0xef, 0xe4, 0xa5, 0x42, 0x6a, 0x8f, 0xd5, 0x38, 0xfc, 0x76,
+     0xd5, 0xe5, 0x3f, 0xb2, 0x64, 0x17, 0xbe, 0xdf, 0x7e, 0x0e, 0xf9, 0xd3, 0x26, 0x6e, 0x9d, 0x50],
+    // K_yubiA
+    [0x25, 0x6c, 0x53, 0x90, 0x26, 0x54, 0x65, 0xc5, 0x7d, 0x1f, 0x96, 0x46, 0xfe, 0x58, 0x1c, 0x14,
+     0xbd, 0xdd, 0xb1, 0x62, 0x03, 0x5a, 0x60, 0x45, 0xb3, 0x5a, 0x94, 0x23, 0x6b, 0x3d, 0x52, 0x8d],
+    // K_yubiB
+    [0xbd, 0xf9, 0x91, 0xd2, 0x02, 0x86, 0x73, 0x36, 0xbf, 0x9a, 0x70, 0x20, 0x29, 0x28, 0x65, 0x04,
+     0x5f, 0x62, 0xc9, 0x75, 0x1b, 0x7f, 0x09, 0xf3, 0x48, 0x7e, 0x7e, 0x66, 0xd2, 0xfa, 0xc0, 0x17],
+  ]
+}
+
+pub enum Verdict {
+  // A trusted key signed it.
+  Signed,
+  // The signature is by none of the trusted keys, or the document was changed.
+  NotSigned,
+  // There is no key to judge by.
+  NoKeys,
+  // The signature is not 64 bytes: corrupt, or not there.
+  Malformed,
+}
+
+pub fn verdict(keys: const vector<vector<integer>>, message: const vector<u8>, sig: const vector<u8>) -> Verdict {
+  if len(sig) != 64 {
+    return Malformed;
+  }
+  if len(keys) == 0 {
+    return NoKeys;
+  }
+  for key in keys {
+    if signed_by(key, message, sig) {
+      return Signed;
+    }
+  }
+  NotSigned
+}
+
+// What the signers of the prefixed form sign: the document's purpose, a version and a zero byte,
+// then the document, so that a signature of one document is none of another.
+pub const FOR_INDEX = "loft-registry-index-v1";
+pub const FOR_ADVISORIES = "loft-registry-advisories-v1";
+
+// The verdict on a registry document with its two signatures: `prefixed` (`<file>.sig2`), over the
+// purpose and the document, decides whenever it is there; `raw` (`<file>.sig`), over the document
+// alone, counts only while `raw_accepted` holds, until every document carries the other.
+pub fn document_verdict(keys: const vector<vector<integer>>, purpose: text, document: const vector<u8>, raw: const vector<u8>, prefixed: const vector<u8>, raw_accepted: boolean) -> Verdict {
+  if len(prefixed) > 0 {
+    message: vector<u8> = [];
+    for i in 0..size(purpose) { message += [(purpose.byte_at(i) & 255) as u8]; }
+    message += [0 as u8];
+    for b in document { message += [b]; }
+    return verdict(keys, message, prefixed);
+  }
+  if !raw_accepted {
+    return Malformed;
+  }
+  verdict(keys, document, raw)
+}

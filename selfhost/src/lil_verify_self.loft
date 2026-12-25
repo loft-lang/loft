@@ -1,0 +1,213 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90 — `loft verify-self`: is this installation the one that was released?  It reads and changes
+// nothing.  A release lists the digest of each of its files in one manifest; three questions make the
+// answer: is each listed file still that file, is the standard library that loads the one listed (a
+// file somebody ADDED is loaded too, and no digest is wrong for it), and is the manifest itself the one
+// the signed registry index names?  The first two say intact, only the last says authentic.
+
+use lil_integrity;
+use lil_registry_cache;
+use lil_install;
+
+pub const MANIFEST: text = "SHA256SUMS";
+// The name the registry has loft itself under.
+const TOOLCHAIN: text = "loft";
+
+// The exit of a check that could not be made: neither "it matches" nor "it does not" (loft#1012).
+pub const NOTHING_TO_VERIFY: integer = 2;
+
+pub enum State { Fine, Failed, Skipped }
+
+pub struct Check {
+  pub state: State,
+  pub line: text,
+}
+
+pub struct Entry {
+  pub path: text,
+  pub digest: text,
+}
+
+fn fine(line: text) -> Check { Check { state: Fine, line: line } }
+
+fn wrong(line: text) -> Check { Check { state: Failed, line: line } }
+
+fn skipped(line: text) -> Check { Check { state: Skipped, line: line } }
+
+// The `<digest>  <path>` lines, as `sha256sum` and `shasum` write them; a `*` before the path marks a
+// file read as bytes.  `combined  <digest>` is the manifest's own trailer and names no file.
+pub fn entries(manifest: text) -> vector<Entry> {
+  out: vector<Entry> = [];
+  for line in manifest.split('\n') {
+    l = line.trim();
+    at = l.find(" ") ?? -1;
+    if at <= 0 || l[0..at] == "combined" { continue; }
+    p = l[at + 1..size(l)].trim();
+    while p.starts_with("*") { p = p[1..size(p)]; }
+    out += [Entry { path: p, digest: l[0..at] }];
+  }
+  out
+}
+
+// Does a path in a manifest leave the bundle it describes?  Refused on every host alike: `..` anywhere,
+// a root, a drive, and the backslash, which is no separator in loft.
+pub fn escapes(path: text) -> boolean {
+  path.contains("..") || path.starts_with("/") || path.contains("\\") || (size(path) > 1 && path[1..2] == ":")
+}
+
+// The first few names, then a count.
+fn few(names: const vector<text>) -> text {
+  if len(names) <= 3 { return names.join(", "); }
+  "{[for n in names if n#index < 3 { n }].join(", ")}, and {len(names) - 3} more"
+}
+
+struct Compared {
+  bad: vector<text>,
+  missing: vector<text>,
+}
+
+// Is each file under `dir` the one its entry says?  Only entries below `below` count, by the rest of
+// their path.  A path that leaves the bundle is refused before anything is read.
+fn compare(dir: text, listed: const vector<Entry>, below: text) -> Compared {
+  out = Compared { bad: [], missing: [] };
+  for e in listed {
+    if !e.path.starts_with(below) { continue; }
+    if escapes(e.path) {
+      out.bad += ["{e.path} (rejected: path escapes the bundle)"];
+      continue;
+    }
+    name = e.path[size(below)..size(e.path)];
+    if !exists("{dir}/{name}") {
+      out.missing += [name];
+    } else if lil_integrity::sha256_problem(read_bytes("{dir}/{name}") ?? [], e.digest) != "" {
+      out.bad += [name];
+    }
+  }
+  out
+}
+
+fn told(c: const Compared, bad: text, missing: text) -> text {
+  parts: vector<text> = [];
+  if len(c.bad) > 0 { parts += ["{len(c.bad)} {bad}: {few(c.bad)}"]; }
+  if len(c.missing) > 0 { parts += ["{len(c.missing)} {missing}: {few(c.missing)}"]; }
+  parts.join("; ")
+}
+
+fn files_check(root: text, listed: const vector<Entry>) -> Check {
+  if len(listed) == 0 { return skipped("files: no entries"); }
+  why = told(compare(root, listed, ""), "changed", "missing");
+  if why == "" { fine("files: {len(listed)} file(s) match") } else { wrong("files: {why}") }
+}
+
+fn added_check(root: text, listed: const vector<Entry>) -> Check {
+  known = [for e in listed if e.path.starts_with("default/") { e.path[8..size(e.path)] }];
+  if len(known) == 0 { return skipped("stdlib set: the manifest lists no default/ files"); }
+  if !exists("{root}/default") { return skipped("stdlib set: no default/ directory"); }
+  extra = [for n in list_dir("{root}/default") ?? [] if n.ends_with(".loft") && !known.contains(n) { n }];
+  if len(extra) == 0 { return fine("stdlib set: {len(known)} file(s), none added"); }
+  extra.sort();
+  wrong("stdlib set: {len(extra)} file(s) in default/ that the release did not ship, and loft loads every *.loft it finds there: {few(extra)}")
+}
+
+// `loaded`: the directory of the standard library this loft loads, or the image made from one.
+fn loaded_check(root: text, listed: const vector<Entry>, loaded: text) -> Check {
+  own = "{root}/default";
+  if loaded == own { return fine("loaded stdlib: the bundle's own default/"); }
+  apart = "loft loads {loaded}, not {own}";
+  if loaded.ends_with(".store") {
+    // (An image the manifest lists has its digest checked with the other files.)
+    for e in listed {
+      if "{root}/{e.path}" == loaded { return fine("loaded stdlib: the bundle's own {e.path}"); }
+    }
+    return wrong("loaded stdlib: NOT this release — {apart}; the manifest lists no such image");
+  }
+  why = told(compare(loaded, listed, "default/"), "differ", "absent");
+  if why == "" {
+    return wrong("loaded stdlib: SHADOWED — {apart} (contents match this release, so it runs correctly today; remove the shadowing tree before the next upgrade splits them)");
+  }
+  wrong("loaded stdlib: NOT this release — {apart}; {why}")
+}
+
+// The registry index and advisories a release carries for a machine that has none.
+fn seed_checks(root: text, keys: const vector<vector<integer>>) -> vector<Check> {
+  dir = "{root}/registry";
+  out: vector<Check> = [];
+  if !exists("{dir}/source") { return out; }
+  url = (file("{dir}/source").content() ?? "").trim();
+  trust = lil_registry_cache::Trust { keys: keys, allow_unsigned: false };
+  for doc in [lil_registry_cache::index_document(url), lil_registry_cache::feed_document(url)] {
+    c = lil_registry_cache::read_copy(dir, doc, trust);
+    if !c.there {
+      out += [wrong("registry seed: {doc.file} cannot be read")];
+    } else if c.problem != "" {
+      out += [wrong("registry seed: {doc.file} does not verify — {c.problem}")];
+    } else {
+      out += [fine("registry seed: {doc.file} is signed by the registry")];
+    }
+  }
+  out
+}
+
+// What can be asked of the installation without the registry.
+pub fn local_checks(root: text, loaded: text, keys: const vector<vector<integer>>) -> vector<Check> {
+  if !exists("{root}/{MANIFEST}") {
+    return [skipped("no {MANIFEST} beside the binary — not a release bundle")];
+  }
+  listed = entries(file("{root}/{MANIFEST}").content() ?? "");
+  [files_check(root, listed), added_check(root, listed), loaded_check(root, listed, loaded)] + seed_checks(root, keys)
+}
+
+// Does the manifest here have the digest the index publishes for this build ("": it names none)?
+pub fn origin_check(root: text, published: text) -> Check {
+  if published == "" {
+    return skipped("origin: the registry names no manifest digest for this build — intact, but not traced to a signature");
+  }
+  here = lil_integrity::sha256_hex(read_bytes("{root}/{MANIFEST}") ?? []);
+  if here == published.to_lowercase() { return fine("origin: matches the signed registry index"); }
+  wrong("origin: this installation does not match the signed registry index (index {published}, here {here}) — the files may be intact and still not be the release they claim to be")
+}
+
+fn origin(root: text, triple: text, o: const lil_install::Options) -> Check {
+  got = lil_install::load_index(o, true);
+  why = if got.problem != "" { got.problem } else { got.too_old };
+  if why != "" {
+    return skipped("origin: could not consult the registry ({why}) — intact, but not traced to a signature");
+  }
+  origin_check(root, got.index.field("packages").field(TOOLCHAIN).field("versions").field(o.running).field("binaries").field(triple).field("manifest_sha256").as_text() ?? "")
+}
+
+// `loft verify-self`: 0 it matches, 1 it does not, 2 there is nothing to check against.
+pub fn run(root: text, loaded: text, triple: text, o: const lil_install::Options) -> integer {
+  checks = local_checks(root, loaded, o.keys);
+  if len([for c in checks if c.state != Skipped { c }]) == 0 {
+    println("{root}: not a release bundle — nothing to check against");
+    return NOTHING_TO_VERIFY;
+  }
+  checks += [origin(root, triple, o)];
+  println("loft verify-self — {root}");
+  bad = false;
+  traced = false;
+  for c in checks {
+    match c.state {
+      Fine => {
+        println("  ok      {c.line}");
+        if c.line.starts_with("origin:") { traced = true; }
+      },
+      Skipped => println("  --      {c.line}"),
+      Failed => {
+        println("  FAILED  {c.line}");
+        bad = true;
+      }
+    }
+  }
+  println("");
+  if bad {
+    println("This installation does not match the manifest it shipped with.  A changed stdlib file with an\nunchanged binary is the usual cause — a partial upgrade — and loft would run with the mismatch\nrather than refuse.  Reinstall the release rather than replacing single files.\n\nA `loaded stdlib` failure is another shape: the bundle is intact and is not what runs.  Remove the\ntree that is not the release.");
+    return 1;
+  }
+  println(if traced { "matches the release published in the signed registry index" } else { "matches the manifest it shipped with (detects corruption, not substitution)" });
+  0
+}

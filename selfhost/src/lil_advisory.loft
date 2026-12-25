@@ -1,0 +1,137 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — the registry's advisories: what they say of one release of a package, and whether it may be
+// used (PKG_REGISTRY_TRUST.md).
+
+use lil_release;
+
+pub struct Hit {
+  pub id: text,
+  pub severity: text,
+  pub summary: text,
+  // The release the fault is mended in, "" while there is none.
+  pub fixed_in: text,
+  pub references: vector<text>,
+}
+
+// How bad, 4 the worst; 0 for no severity there is.
+pub fn rank(severity: text) -> integer {
+  match severity {
+    "security_critical" => 4,
+    "security_high" => 3,
+    "security_low" => 2,
+    "bug" => 2,
+    "deprecated" => 1,
+    _ => 0
+  }
+}
+
+fn has_text(v: const JsonValue, name: text) -> boolean {
+  v.field(name).kind() == "JString"
+}
+
+// "" when `feed` is a feed this loft reads, else why not.  Any entry that is not understood makes the
+// whole feed unusable: one dropped in silence is a warning nobody gets.  And a feed says that it lists
+// nothing: the index is signed by the same keys, and must not pass for a feed without advisories.
+pub fn feed_problem(feed: const JsonValue) -> text {
+  if feed.kind() != "JObject" {
+    return "advisories.json: top-level must be an object";
+  }
+  if !feed.has_field("schema_version") {
+    return "advisories.json: missing `schema_version`";
+  }
+  v = feed.field("schema_version").as_long();
+  if v != 1 {
+    return "advisories.json: schema_version {v} unsupported — upgrade loft";
+  }
+  if !feed.has_field("advisories") {
+    return "advisories.json: missing `advisories`";
+  }
+  list = feed.field("advisories");
+  if list.kind() != "JArray" {
+    return "advisories.json: `advisories` must be an array";
+  }
+  for i in 0..list.len() {
+    a = list.item(i);
+    if !has_text(a, "id") {
+      return "advisory: missing `id`";
+    }
+    id = a.field("id").as_text() ?? "";
+    for need in ["severity", "summary", "published"] {
+      if !has_text(a, need) {
+        return "advisory `{id}`: missing `{need}`";
+      }
+    }
+    severity = a.field("severity").as_text() ?? "";
+    if rank(severity) == 0 {
+      return "unknown severity `{severity}`";
+    }
+    packages = a.field("packages");
+    if packages.len() == 0 {
+      return "advisory `{id}`: must list at least one affected package";
+    }
+    for k in 0..packages.len() {
+      if !has_text(packages.item(k), "name") {
+        return "advisory package: missing `name`";
+      }
+      if !has_text(packages.item(k), "affected") {
+        return "advisory package `{packages.item(k).field("name").as_text() ?? ""}`: missing `affected` range";
+      }
+    }
+  }
+  ""
+}
+
+// The advisories that name this release.
+pub fn hits(feed: const JsonValue, name: text, version: text) -> vector<Hit> {
+  out: vector<Hit> = [];
+  list = feed.field("advisories");
+  for i in 0..list.len() {
+    a = list.item(i);
+    packages = a.field("packages");
+    for k in 0..packages.len() {
+      p = packages.item(k);
+      if (p.field("name").as_text() ?? "") != name || !lil_release::satisfies(version, p.field("affected").as_text() ?? "") {
+        continue;
+      }
+      refs = a.field("references");
+      out += [Hit {
+        id: a.field("id").as_text() ?? "",
+        severity: a.field("severity").as_text() ?? "",
+        summary: a.field("summary").as_text() ?? "",
+        fixed_in: p.field("fixed_in").as_text() ?? "",
+        references: [for r in 0..refs.len() { refs.item(r).as_text() ?? "" }],
+      }];
+    }
+  }
+  out
+}
+
+pub struct Assessment {
+  // Why the release may not be used; "" when no advisory forbids it.
+  pub refusal: text,
+  // What to print of the others.
+  pub lines: vector<text>,
+}
+
+// `security_critical` forbids a release, and so does `security_high` when `strict`
+// (`LOFT_STRICT_SECURITY`), unless `waived` (`LOFT_SECURITY_OVERRIDE`) names the advisory; the rest is
+// said and no more.
+pub fn assess(feed: const JsonValue, name: text, version: text, strict: boolean, waived: vector<text>) -> Assessment {
+  out = Assessment { refusal: "", lines: [] };
+  for h in hits(feed, name, version) {
+    fix = if h.fixed_in == "" { "" } else { "; fixed in {name} {h.fixed_in} — loft install {name}@{h.fixed_in}" };
+    said = "{name} {version} is affected by {h.id} ({h.severity}): {h.summary}{fix}";
+    forbids = h.severity == "security_critical" || (strict && h.severity == "security_high");
+    if forbids && !waived.contains(h.id) {
+      out.refusal += "{if out.refusal == "" { "" } else { "\n" }}{said}.  To use it anyway while porting off it: LOFT_SECURITY_OVERRIDE={h.id}";
+    } else if forbids {
+      out.lines += ["warning: {said} (LOFT_SECURITY_OVERRIDE applied)"];
+    } else {
+      out.lines += ["{if h.severity == "deprecated" { "note" } else { "warning" }}: {said}"];
+    }
+  }
+  out
+}

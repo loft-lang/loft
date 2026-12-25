@@ -1,0 +1,56 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `loft --migrate-long` (`lil_migrate_long`, @F48): the type word and the literal's suffix go from
+// code, and from nothing else.
+//
+// CHANNEL: the assertions — the text, and the files on disk.
+use lil_migrate_long::*;
+
+fn becomes(old: text, new: text) { got = rewritten(old); assert(got == new, "{old}\n{got}"); }
+
+#test
+fn test_the_type_and_the_suffix() {
+  becomes("fn foo(x: long) -> long {{ x }}", "fn foo(x: integer) -> integer {{ x }}");
+  becomes("x = 42l; y = 1000L;", "x = 42; y = 1000;");
+  becomes("a = 1_000_000l", "a = 1_000_000");
+  becomes("fn sum(a: long, b: vector<long>) -> long {{ a + b[0l] + 42l }}", "fn sum(a: integer, b: vector<integer>) -> integer {{ a + b[0] + 42 }}");
+  becomes("long", "integer");
+  becomes("", "");
+}
+
+#test
+fn test_a_word_that_only_holds_it() {
+  for t in ["fn long_value(x: integer)", "longitude = 1;", "x: longitude", "x5l = 10;", "a.belong", "0x1l2", "4lo", "é long_é"] { becomes(t, t); }
+}
+
+#test
+fn test_what_is_no_code() {
+  for t in ["println(\"long is 42l\");", "`long 42l`", "\"x: long\"", "// x: long", "c = 'l'; d = '\\''; // long 42l", "\"a \\\" long 42l\"", "\"{{{{ long }}}}\""] { becomes(t, t); }
+  becomes("c = '\"'; x: long", "c = '\"'; x: integer");
+  becomes("// long\nx: long // long\n", "// long\nx: integer // long\n");
+}
+
+#test
+fn test_a_hole_is_code() {
+  becomes("\"long {{x as long}} long\"", "\"long {{x as integer}} long\"");
+  becomes("\"{{f(\"long\", 1l)}} 2l\"", "\"{{f(\"long\", 1)}} 2l\"");
+  becomes("\"{{if a {{ 1l }} else {{ \"{{2l}}\" }}}} 3l\"; 4l", "\"{{if a {{ 1 }} else {{ \"{{2}}\" }}}} 3l\"; 4");
+}
+
+#test
+fn test_the_files() {
+  d = "{temp_dir() ?? "."}/loft-migrate-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/deep");
+  _ = file("{d}/a.loft").write("x: long\ny\n");
+  _ = file("{d}/deep/b.loft").write("z = 1l\n");
+  _ = mkdir_all("{d}/target");
+  _ = file("{d}/target/t.loft").write("long\n");
+  _ = file("{d}/c.txt").write("long\n");
+  assert(run(["--dry-run", d]) == 0 && file("{d}/a.loft").content() == "x: long\ny\n", "a dry run writes nothing");
+  assert(changes("x: long\ny\n", "x: integer\ny\n").join("|") == "     1: - x: long|     1: + x: integer", changes("x: long\ny\n", "x: integer\ny\n").join("|"));
+  assert(run([d]) == 0, "run");
+  assert(file("{d}/a.loft").content() == "x: integer\ny\n" && file("{d}/deep/b.loft").content() == "z = 1\n" && file("{d}/c.txt").content() == "long\n", "each file");
+  assert(file("{d}/target/t.loft").content() == "long\n", "a build's output");
+  assert(run(["{d}/none"]) == 1 && run([]) == 1, "refused");
+}

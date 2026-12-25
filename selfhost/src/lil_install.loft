@@ -1,0 +1,267 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — installing from the registry: the verified index says which releases, the advisories whether
+// they may be used, the lock which bytes; then each is fetched, checked and put in its place, and the
+// lock is written (PACKAGES.md, PKG_REGISTRY.md).
+
+use lil_integrity;
+use lil_release;
+use lil_lock;
+use lil_manifest;
+use lil_advisory;
+use lil_registry_cache;
+
+pub struct Options {
+  // Where `.loft` is, and the registry's address.
+  pub home: text,
+  pub url: text,
+  // The directory of the project.
+  pub project: text,
+  pub allow_unsigned: boolean,
+  pub refresh: boolean,
+  pub offline: boolean,
+  pub prereleases: boolean,
+  pub allow_stale: boolean,
+  // The lock that says what is held and is written afterwards; the project's `loft.toml` is beside it.
+  pub lock_path: text,
+  // This loft's version.
+  pub running: text,
+  pub keys: vector<vector<integer>>,
+}
+
+pub struct Report {
+  // `<name> <version>` each.
+  pub installed: vector<text>,
+  pub there: vector<text>,
+  pub problem: text,
+}
+
+// `LOFT_OFFLINE` keeps every command from the network.
+pub fn default_options(running: text) -> Options {
+  Options { home: lil_registry_cache::home(), url: lil_registry_cache::registry_url(), project: ".", allow_unsigned: false, refresh: false, offline: (env_variable("LOFT_OFFLINE") ?? "-") != "-", prereleases: false, allow_stale: false, lock_path: "loft.lock", running: running, keys: lil_integrity::trusted_keys() }
+}
+
+pub fn trust(o: const Options) -> lil_registry_cache::Trust {
+  lil_registry_cache::Trust { keys: o.keys, allow_unsigned: o.allow_unsigned }
+}
+
+pub struct Index {
+  pub index: JsonValue,
+  pub problem: text,
+  pub fell_back: boolean,
+  // Why its age stops an install, and the line to print about it.
+  pub too_old: text,
+  pub warning: text,
+}
+
+// The verified index.  `fall_back`: a command that only looks goes on with the copy here when the
+// registry cannot be asked; an install does not.
+pub fn load_index(o: const Options, fall_back: boolean) -> Index {
+  dir = lil_registry_cache::cache_in(o.home);
+  doc = lil_registry_cache::index_document(o.url);
+  asked = lil_registry_cache::Asked { offline: o.offline, refresh: o.refresh, allow_stale: o.allow_stale, fall_back: fall_back };
+  got = lil_registry_cache::load(dir, doc, trust(o), asked);
+  if got.problem != "" {
+    return Index { index: json_null(), problem: got.problem, fell_back: false, too_old: "", warning: "" };
+  }
+  age = lil_registry_cache::age_of(dir, doc, got, asked);
+  index = json_parse(text_from_bytes(got.content));
+  Index { index: index, problem: lil_release::index_problem(index), fell_back: got.fell_back, too_old: age.refusal, warning: age.warning }
+}
+
+pub struct Feed {
+  // Whether there is one: a registry of one's own need not have it.
+  pub there: boolean,
+  pub feed: JsonValue,
+  pub problem: text,
+  pub too_old: text,
+  pub notes: vector<text>,
+}
+
+// The verified advisories.  A registry that is known to serve them and does not is a failure: a feed
+// somebody kept from arriving must not read as one with nothing in it.
+pub fn load_feed(o: const Options) -> Feed {
+  dir = lil_registry_cache::cache_in(o.home);
+  doc = lil_registry_cache::feed_document(o.url);
+  asked = lil_registry_cache::Asked { offline: o.offline, refresh: false, allow_stale: o.allow_stale, fall_back: true };
+  got = lil_registry_cache::load(dir, doc, trust(o), asked);
+  out = Feed { there: false, feed: json_null(), problem: "", too_old: "", notes: got.notes };
+  if got.problem != "" {
+    if got.absent {
+      why = if o.offline { "offline, and no advisory feed is on this machine" } else { "the registry has no advisory feed ({got.problem})" };
+      if o.url == lil_registry_cache::DEFAULT_URL || lil_registry_cache::seed_dir(o.url) != "" {
+        out.problem = "{why}; this registry publishes one";
+      }
+      return out;
+    }
+    out.problem = if got.problem.starts_with("fetching ") { "the advisory feed could not be read: {got.problem}" } else { got.problem };
+    return out;
+  }
+  age = lil_registry_cache::age_of(dir, doc, got, asked);
+  if age.warning != "" { out.notes += [age.warning]; }
+  out.too_old = age.refusal;
+  out.feed = json_parse(text_from_bytes(got.content));
+  out.problem = lil_advisory::feed_problem(out.feed);
+  out.there = out.problem == "";
+  out
+}
+
+fn directory_of(path: text) -> text {
+  at = path.rfind("/") ?? -1;
+  if at < 0 { "." } else if at == 0 { "/" } else { path[0..at] }
+}
+
+pub fn read_lock(path: text) -> lil_lock::Lock {
+  content = file(path).content();
+  if content == null || !exists(path) {
+    return lil_lock::Lock { packages: [], problem: "" };
+  }
+  lil_lock::read(content!)
+}
+
+fn project_of(o: const Options, lock: const lil_lock::Lock) -> lil_release::Project {
+  out = lil_release::Project { held: [], declared: [], keep_locked: false, rules: lil_release::Rules { running: o.running, prereleases: o.prereleases } };
+  for p in lock.packages { out.held += [lil_release::Pin { name: p.name, version: p.version }]; }
+  m = lil_manifest::read(file("{directory_of(o.lock_path)}/loft.toml").content() ?? "");
+  for d in m.dependencies {
+    range = lil_manifest::range_of(d.value);
+    if lil_manifest::path_of(d.value) == "" && range != "" { out.declared += [lil_release::Wanted { name: d.name, range: range }]; }
+  }
+  out
+}
+
+// Why the plan does not agree with the lock: the same version must always be the same bytes.
+fn lock_problem(plan: const lil_release::Plan, lock: const lil_lock::Lock) -> text {
+  for t in plan.taken {
+    for p in lock.packages {
+      if p.name == t.name && p.version == t.release.version && p.sha256 != "" && p.sha256.to_lowercase() != t.release.sha256.to_lowercase() {
+        return "`{t.name}` {p.version} does not match your lockfile: it records sha256 {p.sha256}, the registry now serves {t.release.sha256}.  The same version must always be the same bytes, so this is a re-publish or a tampered index — not an upgrade.  Delete the lockfile entry to accept the new bytes deliberately.";
+      }
+    }
+  }
+  ""
+}
+
+// What the registry says, read and verified once for a whole command.
+pub struct Source {
+  pub index: JsonValue,
+  pub feed: Feed,
+  // Why nothing can be installed from it.
+  pub problem: text,
+}
+
+// For a command that shows what it would do, and installs nothing.
+pub fn only_index(got: const Index) -> Source {
+  Source { index: got.index, feed: Feed { there: false, feed: json_null(), problem: "", too_old: "", notes: [] }, problem: got.problem }
+}
+
+pub fn source(o: const Options) -> Source {
+  got = load_index(o, false);
+  why = if got.problem != "" { got.problem } else { got.too_old };
+  if why != "" {
+    got.problem = why;
+    return only_index(got);
+  }
+  if got.warning != "" { eprintln(got.warning); }
+  feed = load_feed(o);
+  for n in feed.notes { eprintln(n); }
+  Source { index: got.index, feed: feed, problem: "" }
+}
+
+fn advisory_problem(plan: const lil_release::Plan, got: const Feed) -> text {
+  if got.problem != "" {
+    return "{got.problem}; nothing is installed without the advisories";
+  }
+  if got.too_old != "" {
+    return got.too_old;
+  }
+  if !got.there {
+    return "";
+  }
+  strict = (env_variable("LOFT_STRICT_SECURITY") ?? "-") != "-";
+  waived = [for w in (env_variable("LOFT_SECURITY_OVERRIDE") ?? "").split(',') { w.trim() }];
+  refused: vector<text> = [];
+  for t in plan.taken {
+    a = lil_advisory::assess(got.feed, t.name, t.release.version, strict, waived);
+    for l in a.lines { eprintln(l); }
+    if a.refusal != "" { refused += [a.refusal]; }
+  }
+  refused.join("\n")
+}
+
+fn failed(problem: text) -> Report {
+  Report { installed: [], there: [], problem: problem }
+}
+
+// Install `name` (`range` "" for what the project declares, else any) with everything it needs.
+pub fn install_one(got: const Source, name: text, range: text, o: const Options) -> Report {
+  // (First, so that nothing is fetched for a lock that cannot be written afterwards.)
+  lock = read_lock(o.lock_path);
+  if lock.problem != "" {
+    return failed(lock.problem);
+  }
+  if got.problem != "" {
+    return failed(got.problem);
+  }
+  plan = lil_release::plan(got.index, name, range, "", project_of(o, lock));
+  for n in plan.notes { eprintln(n); }
+  why = if plan.problem != "" { plan.problem } else { lock_problem(plan, lock) };
+  if why == "" { why = advisory_problem(plan, got.feed); }
+  if why != "" {
+    return failed(why);
+  }
+  dir = lil_registry_cache::cache_in(o.home);
+  out = Report { installed: [], there: [], problem: "" };
+  for t in plan.taken {
+    v = t.release.version;
+    if !lil_registry_cache::is_plain_name(t.name) || !lil_registry_cache::is_plain_name(v) {
+      return failed("`{t.name}-{v}` is no name for a package directory");
+    }
+    if exists("{dir}/{t.name}-{v}/loft.toml") {
+      out.there += ["{t.name} {v}"];
+      continue;
+    }
+    if o.offline {
+      return failed("package `{t.name}-{v}` not cached; offline mode refuses to fetch");
+    }
+    eprintln("[registry] downloading {t.name} {v}");
+    a = lil_registry_cache::ask(t.release.url, dir, 60);
+    if a.problem != "" {
+      return failed("downloading {t.release.url}: {a.problem}");
+    }
+    wrong = lil_integrity::sha256_problem(a.bytes, t.release.sha256);
+    if wrong != "" {
+      return failed(wrong);
+    }
+    p = lil_registry_cache::place_package(dir, t.name, v, a.bytes);
+    if p.problem != "" {
+      return failed(p.problem);
+    }
+    if p.was_there { out.there += ["{t.name} {v}"]; } else { out.installed += ["{t.name} {v}"]; }
+  }
+  for t in plan.taken {
+    lil_lock::put(lock, lil_lock::Locked { name: t.name, version: t.release.version, url: t.release.url, sha256: t.release.sha256, source: "registry", deps: t.release.dep_names });
+  }
+  if !lil_registry_cache::replace_file(o.lock_path, lil_registry_cache::bytes_of(lil_lock::written(lock))) {
+    return failed("write lockfile: cannot write {o.lock_path}");
+  }
+  out
+}
+
+pub fn report_text(r: const Report) -> text {
+  if len(r.installed) == 0 && len(r.there) == 0 {
+    return "Nothing to do.\n";
+  }
+  out = "";
+  if len(r.installed) > 0 {
+    out += "Installed:\n";
+    for i in r.installed { out += "  {i}\n"; }
+  }
+  if len(r.there) > 0 {
+    out += "Already cached (skipped):\n";
+    for i in r.there { out += "  {i}\n"; }
+  }
+  out + "{len(r.installed) + len(r.there)} package(s) total\n"
+}

@@ -1,0 +1,857 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77, @PLN91 — the commands that install from the registry and look into it: `install`, `pin`,
+// `update`, `audit`, `search`, `info`, `list-installed`, `registry` and `bundle`.
+
+use process;
+use lil_integrity;
+use lil_release;
+use lil_lock;
+use lil_manifest;
+use lil_advisory;
+use lil_registry_cache;
+use lil_install;
+use lil_package;
+
+fn installed_here(o: const lil_install::Options) -> vector<lil_registry_cache::Installed> {
+  lil_registry_cache::installed_in(lil_registry_cache::cache_in(o.home))
+}
+
+fn dir_size(dir: text) -> integer {
+  total = 0;
+  for n in list_dir(dir) ?? [] {
+    at = "{dir}/{n}";
+    if n == "." || n == ".." || is_symlink(at) {
+      continue;
+    }
+    if is_dir(at) { total += dir_size(at); } else { total += file(at).size; }
+  }
+  total
+}
+
+// `loft list-installed`
+pub fn run_list_installed(o: lil_install::Options) -> integer {
+  cache = lil_registry_cache::cache_in(o.home);
+  if !exists(cache) {
+    println("No registry cache at {cache}.");
+    return 0;
+  }
+  pkgs = installed_here(o);
+  if len(pkgs) == 0 {
+    println("No registry packages installed (cache: {cache}).");
+    return 0;
+  }
+  o.offline = true;
+  o.allow_unsigned = true;
+  got = lil_install::load_index(o, true);
+  println("Installed packages (in {cache}):");
+  for p in pkgs {
+    mark = "";
+    sha = "(unknown sha)";
+    if got.problem == "" {
+      known = lil_release::package_of(got.index, p.name);
+      if known == null {
+        mark = " [orphan: package not in current index]";
+      } else {
+        mark = " [version not in current index]";
+        for r in known!.releases {
+          if r.version == p.version {
+            mark = if r.yanked { " [YANKED]" } else { "" };
+            if r.sha256 != "" { sha = "sha256:{r.sha256[0..min(12, size(r.sha256))]}…"; }
+          }
+        }
+      }
+    }
+    println("  {p.name} {p.version}{mark} — {dir_size(p.path)} bytes on disk, {sha}");
+  }
+  println("{len(pkgs)} package(s) total");
+  0
+}
+
+fn last_part(dir: text) -> text {
+  parts = [for p in dir.split('/') if p != "" { p }];
+  if len(parts) == 0 { "" } else { parts[len(parts) - 1]! }
+}
+
+// `loft install <dir>`: the package there becomes `~/.loft/lib/<name>`.
+fn install_directory(dir: text, o: const lil_install::Options) -> integer {
+  if !exists("{dir}/loft.toml") {
+    println("loft install: no loft.toml found in {dir}");
+    return 1;
+  }
+  m = lil_manifest::read(file("{dir}/loft.toml").content() ?? "");
+  name = if m.name != "" { m.name } else { last_part(dir) };
+  if !lil_manifest::is_package_name(name) {
+    println("loft install: `{name}` is not a usable package name (lowercase ascii, digits and `_` only) — the manifest's `[package] name` decides the install directory, so it has to be a plain name");
+    return 1;
+  }
+  target = "{o.home}/.loft/lib/{name}";
+  n = lil_package::copy_to(dir, target);
+  if n < 0 {
+    println("loft install: cannot copy {dir}");
+    return 1;
+  }
+  println("installed {name} ({n} files) → {target}");
+  0
+}
+
+fn install_declared(o: const lil_install::Options) -> integer {
+  if !exists("{o.project}/loft.toml") {
+    eprintln("loft install: no loft.toml in this directory");
+    eprintln("  loft install <pkg>   install a package from the registry");
+    eprintln("  loft install .       install a package directory into ~/.loft/lib");
+    return 1;
+  }
+  m = lil_manifest::read(file("{o.project}/loft.toml").content() ?? "");
+  if len(m.dependencies) == 0 {
+    println("{if m.name == "" { "this package" } else { m.name }} declares no dependencies.  (`loft install .` installs this package into ~/.loft/lib.)");
+    return 0;
+  }
+  all = lil_install::Report { installed: [], there: [], problem: "" };
+  astray: vector<text> = [];
+  failures: vector<text> = [];
+  wanted: vector<lil_manifest::Dependency> = [];
+  for d in m.dependencies {
+    path = lil_manifest::path_of(d.value);
+    if path == "" {
+      wanted += [d];
+    } else if !exists("{if path.starts_with("/") { path } else { "{o.project}/{path}" }}/loft.toml") {
+      astray += ["  {d.name}  NOT FOUND at `{path}` — check the path"];
+    }
+  }
+  if len(wanted) > 0 {
+    got = lil_install::source(o);
+    for d in wanted {
+      r = lil_install::install_one(got, d.name, lil_manifest::range_of(d.value), o);
+      if r.problem != "" { failures += ["  {d.name}  {r.problem}"]; }
+      all.installed += r.installed;
+      all.there += r.there;
+    }
+  }
+  if len(all.installed) + len(all.there) > 0 { print(lil_install::report_text(all)); }
+  if len(astray) > 0 {
+    eprintln("loft install: path dependencies that do not lead to a package:");
+    for l in astray { eprintln(l); }
+  }
+  if len(failures) > 0 {
+    eprintln("loft install: could not resolve:");
+    for l in failures { eprintln(l); }
+  }
+  if len(astray) + len(failures) > 0 { 1 } else { 0 }
+}
+
+// The name a directory gives a package that is made in it.
+fn folded_name(dir: text) -> text {
+  out = "";
+  for c in dir {
+    letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    if letter || (out != "" && c >= '0' && c <= '9') { out += c; } else if out != "" { out += "_"; }
+  }
+  if out == "" { "app" } else { out.to_lowercase() }
+}
+
+// The project says what it depends on in `loft.toml`; the lock holds what was taken.
+fn declare(name: text, range: text, moved: boolean, o: const lil_install::Options) {
+  toml = "{o.project}/loft.toml";
+  if !exists(toml) {
+    pkg = folded_name(last_part(if o.project == "." { directory() } else { o.project }));
+    body = "# Written by `loft install`: this directory's dependency declaration.\n[package]\nname = \"{pkg}\"\nversion = \"0.1.0\"\n\n[dependencies]\n";
+    if lil_registry_cache::replace_file(toml, lil_registry_cache::bytes_of(body)) { println("  created loft.toml (package `{pkg}`)"); }
+  }
+  old = file(toml).content() ?? "";
+  new = lil_manifest::declared(old, name, range);
+  if new == "" && moved { new = lil_manifest::redeclared(old, name, range); }
+  if new != "" && lil_registry_cache::replace_file(toml, lil_registry_cache::bytes_of(new)) {
+    println("  declared in loft.toml: {name} = \"{range}\"");
+  }
+}
+
+fn version_in(r: const lil_install::Report, name: text) -> text {
+  for i in r.installed + r.there {
+    if i.starts_with("{name} ") {
+      return i[size(name) + 1..size(i)];
+    }
+  }
+  ""
+}
+
+// `loft install [<dir> | <pkg>[@<range>] …]`, without either the dependencies of `loft.toml`.
+pub fn run_install(args: vector<text>, o: lil_install::Options) -> integer {
+  names: vector<text> = [];
+  for a in args {
+    if a == "--offline" {
+      o.offline = true;
+    } else if a == "--refresh" {
+      o.refresh = true;
+    } else if a == "--prerelease" {
+      o.prereleases = true;
+    } else if a == "--allow-stale" {
+      o.allow_stale = true;
+    } else if a == "--allow-unsigned" {
+      o.allow_unsigned = true;
+    } else if a == "--require-signature" {
+      o.allow_unsigned = false;
+    } else if a == "--help" || a == "-h" {
+      println("usage: loft install [<dir> | <pkg>[@<version>] ...] [--offline] [--refresh] [--prerelease] [--allow-stale] [--allow-unsigned]");
+      return 0;
+    } else if a.starts_with("-") {
+      eprintln("loft install: unknown option `{a}`");
+      return 1;
+    } else {
+      names += [a];
+    }
+  }
+  if len(names) == 0 {
+    return install_declared(o);
+  }
+  first = names[0] ?? "";
+  if first == "." || first.contains("/") {
+    return install_directory(if size(first) > 1 && first.ends_with("/") { first[0..size(first) - 1] } else { first }, o);
+  }
+  got = lil_install::source(o);
+  for n in names {
+    at = n.find("@") ?? size(n);
+    name = n[0..at];
+    range = if at < size(n) { n[at + 1..size(n)] } else { "" };
+    r = lil_install::install_one(got, name, range, o);
+    if r.problem != "" {
+      eprintln("loft install: {r.problem}");
+      return 1;
+    }
+    print(lil_install::report_text(r));
+    v = version_in(r, name);
+    declare(name, if range != "" { range } else if v == "" { "*" } else { "^{v}" }, range != "", o);
+  }
+  0
+}
+
+// The first name of each `use` in `source`, in order.
+pub fn used_names(source: text) -> vector<text> {
+  out: vector<text> = [];
+  for line in source.split('\n') {
+    t = line.trim();
+    if !t.starts_with("use ") {
+      continue;
+    }
+    rest = t[4..size(t)].trim();
+    n = 0;
+    for c in rest {
+      if !(c.is_alphanumeric() || c == '_') { break; }
+      n = c#after;
+    }
+    if n > 0 && !out.contains(rest[0..n]) { out += [rest[0..n]]; }
+  }
+  out
+}
+
+// `loft pin <script>`: what the script uses from the registry is installed and held in the lock beside
+// it, `<script>.lock`.
+pub fn run_pin(args: vector<text>, o: lil_install::Options) -> integer {
+  script = "";
+  for a in args {
+    if a == "--allow-unsigned" {
+      o.allow_unsigned = true;
+    } else if !a.starts_with("-") && script == "" {
+      script = a;
+    } else {
+      eprintln("loft pin: unknown argument `{a}`");
+      return 1;
+    }
+  }
+  if script == "" {
+    eprintln("loft pin: <script.loft> required");
+    return 1;
+  }
+  source = file(script).content();
+  if source == null || !exists(script) {
+    eprintln("loft pin: script `{script}` not found");
+    return 1;
+  }
+  uses = used_names(source!);
+  if len(uses) == 0 {
+    eprintln("loft pin: no `use` declarations found in `{script}`");
+    return 1;
+  }
+  got = lil_install::source(o);
+  if got.problem != "" {
+    eprintln("loft pin: {got.problem}");
+    return 1;
+  }
+  o.lock_path = "{script}.lock";
+  pinned: vector<text> = [];
+  others: vector<text> = [];
+  for name in uses {
+    if !got.index.field("packages").has_field(name) {
+      others += [name];
+      continue;
+    }
+    r = lil_install::install_one(got, name, "", o);
+    if r.problem != "" {
+      eprintln("loft pin: install `{name}` failed: {r.problem}");
+      return 1;
+    }
+    for i in r.installed + r.there { if !pinned.contains(i) { pinned += [i]; } }
+  }
+  if len(pinned) == 0 {
+    eprintln("loft pin: no registry libraries in `{script}` (only sibling / stdlib uses)");
+    return 1;
+  }
+  println("Pinned to {o.lock_path}:");
+  for p in pinned { println("  {p}"); }
+  if len(others) > 0 {
+    println("Not from registry (left unresolved):");
+    for n in others { println("  {n}"); }
+  }
+  println("{len(pinned)} library(ies) pinned");
+  0
+}
+
+// The directory of the project this one is in, "." without one.
+fn project_root(start: text) -> text {
+  up = start;
+  for _ in 0..32 {
+    if exists("{up}/loft.toml") {
+      return up;
+    }
+    up = if up == "." { ".." } else { "{up}/.." };
+    if !exists(up) { break; }
+  }
+  start
+}
+
+pub struct Work {
+  pub name: text,
+  // What the lock holds, "" for a declared dependency it does not have.
+  pub held: text,
+}
+
+// What `loft update` looks at: all the lock holds, and then what is declared and not held.
+pub fn worklist(lock: const lil_lock::Lock, m: const lil_manifest::Manifest) -> vector<Work> {
+  out: vector<Work> = [];
+  for p in lock.packages { out += [Work { name: p.name, held: p.version }]; }
+  for d in m.dependencies {
+    known = false;
+    for w in out { if w.name == d.name { known = true; } }
+    if !known && lil_manifest::path_of(d.value) == "" { out += [Work { name: d.name, held: "" }]; }
+  }
+  out
+}
+
+pub struct Step {
+  pub lines: vector<text>,
+  // The release to take, "" for none.
+  pub to: text,
+  // A dependency is declared that the lock cannot be made to hold.
+  pub gap: boolean,
+}
+
+fn range_in(m: const lil_manifest::Manifest, name: text) -> text {
+  for d in m.dependencies {
+    if d.name == name && lil_manifest::range_of(d.value) != "" {
+      return lil_manifest::range_of(d.value);
+    }
+  }
+  "*"
+}
+
+pub fn step_of(index: const JsonValue, w: const Work, range: text, running: text) -> Step {
+  at = if w.held == "" { "(not locked)" } else { w.held };
+  known = lil_release::package_of(index, w.name);
+  if known == null || known!.problem != "" {
+    return if w.held == "" {
+      Step { lines: ["  {w.name} — declared in loft.toml but not in the registry index; cannot be added to loft.lock"], to: "", gap: true }
+    } else {
+      Step { lines: ["  {w.name} {at} — not in current index (orphan; skipped)"], to: "", gap: false }
+    };
+  }
+  pkg = known!;
+  out = Step { lines: [], to: "", gap: false };
+  c = lil_release::drop_in(pkg, range, lil_release::Rules { running: running, prereleases: false }, w.held, []);
+  for k in c.withheld {
+    r = pkg.releases[k]!;
+    out.lines += ["  {w.name} {at} — {r.version} held back: declares a break past {at} (api_compatible_with = {r.compatible_with}). To take it, raise its floor in loft.toml to `>={r.version}`; or stay."];
+  }
+  if c.best < 0 {
+    why = if len(c.withheld) == 0 { "no version satisfies range `{range}` (skipped)" } else { "every version satisfying `{range}` declares a break past it" };
+    out.lines += ["  {w.name} {at} — {why}"];
+    out.gap = w.held == "";
+    return out;
+  }
+  to = pkg.releases[c.best]!.version;
+  if to != w.held {
+    out.to = to;
+    out.lines += [if w.held == "" { "  {w.name} → {to} (declared in loft.toml, missing from loft.lock)" } else { "  {w.name} {at} → {to}" }];
+  }
+  out
+}
+
+fn nothing_to_update(lock_path: text) -> integer {
+  if exists(lock_path) {
+    eprintln("loft update: lockfile has no packages, and loft.toml declares none.");
+    return 0;
+  }
+  eprintln("loft update: no loft.lock at {lock_path} and no dependencies in loft.toml — nothing to update.");
+  eprintln("  Run `loft install <pkg>` first (or `loft pin <script>` for one-file scripts).");
+  2
+}
+
+enum Doing { Updating, Showing, Checking }
+
+fn update_heading(doing: Doing, apart: boolean) -> text {
+  match doing {
+    Updating => "loft update:",
+    Showing => "loft update --dry-run: would update:",
+    Checking => if apart { "loft update --check: the lockfile does not match loft.toml:" } else { "loft update --check: no updates available, but note:" }
+  }
+}
+
+// Take each dependency (`target` alone unless "") to the newest release its declared range admits and
+// that does not say it breaks what is held.
+fn update(work: const vector<Work>, m: const lil_manifest::Manifest, target: text, doing: Doing, o: const lil_install::Options) -> integer {
+  got = if doing == Updating {
+    lil_install::source(o)
+  } else {
+    i = lil_install::load_index(o, false);
+    lil_install::only_index(i)
+  };
+  if got.problem != "" {
+    eprintln("loft update: {got.problem}");
+    return 1;
+  }
+  lines: vector<text> = [];
+  apart = false;
+  failed = 0;
+  for w in work {
+    if target != "" && w.name != target {
+      continue;
+    }
+    s = step_of(got.index, w, range_in(m, w.name), o.running);
+    lines += s.lines;
+    apart = apart || s.gap || s.to != "";
+    if s.to != "" && doing == Updating {
+      r = lil_install::install_one(got, w.name, s.to, o);
+      if r.problem != "" {
+        eprintln("  FAILED {w.name} {s.to}: {r.problem}");
+        failed += 1;
+      }
+    }
+  }
+  if len(lines) == 0 {
+    println(if target != "" { "loft update {target}: already on the highest satisfying version." } else { "loft update: all {len(work)} packages up-to-date." });
+    return 0;
+  }
+  println(update_heading(doing, apart));
+  for l in lines { println(l); }
+  if failed > 0 {
+    eprintln("loft update: {failed} package(s) failed to install");
+  }
+  if failed > 0 || (doing == Checking && apart) { 1 } else { 0 }
+}
+
+// `loft update [<pkg>] [--check | --dry-run]`
+pub fn run_update(args: vector<text>, o: lil_install::Options) -> integer {
+  doing = Updating;
+  target = "";
+  for a in args {
+    if a == "--dry-run" {
+      if doing != Checking { doing = Showing; }
+    } else if a == "--check" {
+      doing = Checking;
+    } else if a == "--allow-unsigned" {
+      o.allow_unsigned = true;
+    } else if !a.starts_with("-") && target == "" {
+      target = a;
+    } else {
+      eprintln("loft update: unknown argument `{a}`");
+      return 1;
+    }
+  }
+  root = project_root(o.project);
+  o.lock_path = if root == "." { "loft.lock" } else { "{root}/loft.lock" };
+  lock = lil_install::read_lock(o.lock_path);
+  if lock.problem != "" {
+    eprintln("loft update: cannot read {o.lock_path}: {lock.problem}");
+    return 1;
+  }
+  m = lil_manifest::read(file("{root}/loft.toml").content() ?? "");
+  work = worklist(lock, m);
+  if len(work) == 0 {
+    return nothing_to_update(o.lock_path);
+  }
+  known = target == "";
+  for w in work { if w.name == target { known = true; } }
+  if !known {
+    eprintln("loft update {target}: not a dependency of this project — it is in neither loft.toml nor loft.lock.");
+    eprintln("  Add it to [dependencies] first, or run `loft install {target}`.");
+    return 1;
+  }
+  update(work, m, target, doing, o)
+}
+
+// `loft audit`: the installed packages against the advisories; 1 for a note, 2 for a high and 3 for a
+// critical one, 4 when there are advisories and they cannot be read.
+pub fn run_audit(o: lil_install::Options) -> integer {
+  o.allow_unsigned = true;
+  got = lil_install::load_feed(o);
+  for n in got.notes { eprintln(n); }
+  if got.problem != "" {
+    eprintln("loft audit: {got.problem}");
+    return 4;
+  }
+  if !got.there {
+    eprintln(if o.offline { "[audit] advisory feed not cached and offline; can't audit (exit 0 as no-evidence)" } else { "[audit] advisory feed unavailable (registry may not host one yet); nothing to check" });
+    return 0;
+  }
+  pkgs = installed_here(o);
+  lines: vector<text> = [];
+  worst = 0;
+  found = 0;
+  for p in pkgs {
+    for h in lil_advisory::hits(got.feed, p.name, p.version) {
+      found += 1;
+      rank = lil_advisory::rank(h.severity);
+      worst = max(worst, rank);
+      mark = match rank { 4 => "ERROR", 3 => "WARN", 2 => "NOTE", _ => "INFO" };
+      lines += ["  [{mark}] {p.name} {p.version}  {h.severity}  {h.summary}", "         advisory: {h.id}"];
+      if h.fixed_in != "" { lines += ["         fix: {p.name} >= {h.fixed_in} (run `loft install {p.name}@{h.fixed_in}`)"]; }
+      for r in h.references { lines += ["         reference: {r}"]; }
+    }
+  }
+  if found == 0 {
+    println("{len(pkgs)} installed package(s) audited against {got.feed.field("advisories").len()} advisory entries — clean");
+    return 0;
+  }
+  println("Audit found {found} advisory match(es) across {len(pkgs)} installed package(s):");
+  for l in lines { println(l); }
+  max(worst - 1, 1)
+}
+
+fn categories(entry: const JsonValue) -> text {
+  c = entry.field("categories");
+  [for i in 0..c.len() { c.item(i).as_text() ?? "" }].join(", ")
+}
+
+// How well the package answers `words`: 0 its name, 1 the start of it, 2 every word in what it says of
+// itself; 3 not.
+fn answers(name: text, entry: const JsonValue, query: text) -> integer {
+  if name == query {
+    return 0;
+  }
+  if name.starts_with(query) {
+    return 1;
+  }
+  said = "{name} {entry.field("description").as_text() ?? ""} {categories(entry)}".to_lowercase();
+  for w in query.split(' ') {
+    if w != "" && !said.contains(w) {
+      return 3;
+    }
+  }
+  2
+}
+
+fn index_to_look_in(verb: text, o: lil_install::Options) -> lil_install::Index {
+  o.allow_unsigned = true;
+  got = lil_install::load_index(o, true);
+  if got.problem != "" {
+    eprintln("loft {verb}: {got.problem}");
+  } else if got.fell_back {
+    eprintln("loft {verb}: registry unreachable — showing cached index");
+  }
+  got
+}
+
+// `loft search [<words>]`
+pub fn run_search(args: vector<text>, o: lil_install::Options) -> integer {
+  query = [for a in args if !a.starts_with("-") { a }].join(" ").to_lowercase();
+  got = index_to_look_in("search", o);
+  if got.problem != "" {
+    return 1;
+  }
+  packages = got.index.field("packages");
+  names = packages.keys();
+  names.sort();
+  rules = lil_release::Rules { running: o.running, prereleases: false };
+  found = 0;
+  for tier in 0..3 {
+    for n in names {
+      entry = packages.field(n);
+      if answers(n, entry, query) != tier {
+        continue;
+      }
+      pkg = lil_release::package_of(got.index, n)!;
+      if pkg.problem != "" {
+        continue;
+      }
+      found += 1;
+      best = lil_release::newest(pkg, "*", rules);
+      v = if best < 0 { "" } else { " {pkg.releases[best]!.version}" };
+      d = if pkg.description == "" { "" } else { " — {pkg.description}" };
+      c = categories(entry);
+      println(if c == "" { "{n}{v}{d}" } else { "{n}{v}{d}  ({c})" });
+      if query != "" { println("    → loft install {n}"); }
+    }
+  }
+  if found == 0 { println("No packages match `{query}`."); }
+  0
+}
+
+// `loft info <pkg>`
+pub fn run_info(args: vector<text>, o: lil_install::Options) -> integer {
+  name = [for a in args if !a.starts_with("-") { a }][0] ?? "";
+  if name == "" {
+    eprintln("loft info: package name required");
+    return 1;
+  }
+  got = index_to_look_in("info", o);
+  if got.problem != "" {
+    return 1;
+  }
+  known = lil_release::package_of(got.index, name);
+  if known == null {
+    eprintln("loft info: package `{name}` not found in registry");
+    return 1;
+  }
+  pkg = known!;
+  entry = got.index.field("packages").field(name);
+  println(name);
+  if pkg.description != "" { println("  description: {pkg.description}"); }
+  home = entry.field("homepage").as_text() ?? "";
+  if home != "" { println("  homepage:    {home}"); }
+  if categories(entry) != "" { println("  categories:  {categories(entry)}"); }
+  best = lil_release::newest(pkg, "*", lil_release::Rules { running: o.running, prereleases: false });
+  if best >= 0 {
+    r = pkg.releases[best]!;
+    println("  latest:      {r.version}");
+    if len(r.dep_names) > 0 { println("  deps:"); }
+    for d in r.dep_names { println("    {d} {r.dep_ranges[d#index]!}"); }
+  }
+  println("  versions:");
+  for r in pkg.releases {
+    marks: vector<text> = [];
+    if r.yanked { marks += ["yanked"]; }
+    if r.prerelease { marks += ["prerelease"]; }
+    said = marks.join(", ");
+    println(if said == "" { "    {r.version}" } else { "    {r.version} [{said}]" });
+  }
+  0
+}
+
+// `loft registry sync | list | check`
+pub fn run_registry(args: vector<text>, o: lil_install::Options) -> integer {
+  sub = args[0] ?? "";
+  if sub == "sync" {
+    o.refresh = true;
+    o.offline = false;
+    o.allow_unsigned = args.contains("--allow-unsigned");
+    got = lil_install::load_index(o, false);
+    if got.problem != "" {
+      eprintln("loft registry sync: {got.problem}\n  local registry is unchanged.");
+      return 1;
+    }
+    packages = got.index.field("packages");
+    n = 0;
+    for p in packages.keys() { n += packages.field(p).field("versions").len(); }
+    println("registry synced: {packages.len()} packages, {n} versions");
+    return 0;
+  }
+  if sub == "list" {
+    return if args.contains("--installed") { run_list_installed(o) } else { run_search([], o) };
+  }
+  if sub == "check" {
+    return run_check(o);
+  }
+  eprintln("usage: loft registry <sync|check|list>");
+  1
+}
+
+fn run_check(o: lil_install::Options) -> integer {
+  got = index_to_look_in("registry check", o);
+  if got.problem != "" {
+    return 1;
+  }
+  pkgs = installed_here(o);
+  if len(pkgs) == 0 {
+    println("no packages installed.");
+    return 0;
+  }
+  rules = lil_release::Rules { running: o.running, prereleases: false };
+  println("installed packages ({len(pkgs)}):");
+  yanked = 0;
+  current = true;
+  for p in pkgs {
+    status = "(not in registry)";
+    known = lil_release::package_of(got.index, p.name);
+    if known != null {
+      best = lil_release::newest(known!, "*", rules);
+      top = if best < 0 { "" } else { known!.releases[best]!.version };
+      status = if top != "" && lil_release::compare(top, p.version) > 0 { "outdated    → {top} — run: loft install {p.name}" } else { "current" };
+      for r in known!.releases {
+        if r.version == p.version && r.yanked {
+          status = "YANKED — run: loft install {p.name}";
+          yanked += 1;
+        } else if r.version == p.version && r.deprecated != "" {
+          status = "deprecated  {r.deprecated}";
+        }
+      }
+    }
+    if status != "current" { current = false; }
+    println("  {p.name:<12} {p.version:<8} {status}");
+  }
+  if yanked > 0 {
+    println("\n{yanked} security issue{if yanked == 1 { "" } else { "s" }} — yanked packages must be updated.");
+    return 1;
+  }
+  if current { println("\nall installed packages are up to date."); }
+  0
+}
+
+// `loft bundle export <dir> [--all | --packages a,b]` and `loft bundle import <dir>`: the registry as a
+// directory that is carried by hand.
+pub fn run_bundle(args: vector<text>, o: lil_install::Options) -> integer {
+  sub = args[0] ?? "";
+  if sub != "export" && sub != "import" {
+    eprintln("loft bundle: subcommand required (export | import)");
+    return 1;
+  }
+  dir = "";
+  names: vector<text> = [];
+  list = false;
+  for a in args[1..len(args)] {
+    if list {
+      names = [for n in a.split(',') if n != "" { n }];
+      list = false;
+    } else if a == "--allow-unsigned" {
+      o.allow_unsigned = true;
+    } else if sub == "export" && a == "--packages" {
+      list = true;
+    } else if sub == "export" && a == "--all" {
+      names = [];
+    } else if !a.starts_with("-") && dir == "" {
+      dir = a;
+    } else {
+      eprintln("loft bundle {sub}: unknown argument `{a}`");
+      return 1;
+    }
+  }
+  if dir == "" || list {
+    eprintln(if list { "loft bundle export: --packages requires a comma-separated list" } else { "loft bundle {sub}: <dir> required" });
+    return 1;
+  }
+  if sub == "export" { bundle_out(dir, names, o) } else { bundle_in(dir, o) }
+}
+
+fn copy_file(from: text, to: text) -> boolean {
+  b = read_bytes(from);
+  b == null || write_bytes(to, b!)
+}
+
+fn bundle_out(dir: text, names: const vector<text>, o: const lil_install::Options) -> integer {
+  got = lil_install::load_index(o, false);
+  if got.problem != "" {
+    eprintln("loft bundle export: {got.problem}");
+    return 1;
+  }
+  // (So that the feed that goes along is the one the registry has now.)
+  feed = lil_install::load_feed(o);
+  if feed.problem != "" {
+    eprintln("loft bundle export: {feed.problem}");
+    return 1;
+  }
+  _ = mkdir_all("{dir}/packages");
+  cache = lil_registry_cache::cache_in(o.home);
+  for doc in ["index.json", "advisories.json"] {
+    for tail in ["", ".sig", ".sig2", ".verified_at"] {
+      if !copy_file("{cache}/{doc}{tail}", "{dir}/{doc}{tail}") {
+        eprintln("loft bundle export: cannot write {dir}/{doc}{tail}");
+        return 1;
+      }
+    }
+  }
+  all = got.index.field("packages").keys();
+  all.sort();
+  rules = lil_release::Rules { running: o.running, prereleases: false };
+  exported: vector<text> = [];
+  for n in if len(names) == 0 { all } else { names } {
+    pkg = lil_release::package_of(got.index, n);
+    if pkg == null {
+      eprintln("  warning: {n} not in current index — skipped");
+      continue;
+    }
+    best = lil_release::newest(pkg!, "*", rules);
+    if best < 0 {
+      eprintln("  warning: {n} has no installable version — skipped");
+      continue;
+    }
+    r = pkg!.releases[best]!;
+    eprintln("[bundle] fetching {n} {r.version}");
+    a = lil_registry_cache::ask(r.url, cache, 60);
+    why = if a.problem != "" { a.problem } else { lil_integrity::sha256_problem(a.bytes, r.sha256) };
+    if why == "" && !write_bytes("{dir}/packages/{n}-{r.version}.tar.gz", a.bytes) { why = "cannot write {n}-{r.version}.tar.gz"; }
+    if why != "" {
+      eprintln("  FAILED: {why}");
+      return 1;
+    }
+    exported += ["{n} {r.version}"];
+  }
+  println("[bundle] exported {len(exported)} package(s) to {dir}");
+  0
+}
+
+// Nothing in a bundle is trusted for having arrived: its documents are verified, and may not be older
+// than those here, before any is written; its packages must be the bytes the verified index names.
+fn bundle_in(dir: text, o: const lil_install::Options) -> integer {
+  if !exists("{dir}/index.json") {
+    eprintln("loft bundle import: {dir} has no index.json");
+    return 1;
+  }
+  cache = lil_registry_cache::cache_in(o.home);
+  why = lil_registry_cache::take_from(dir, cache, o.url, lil_install::trust(o));
+  if why != "" {
+    eprintln("loft bundle import: {why}\n  nothing was imported.");
+    return 1;
+  }
+  index = json_parse(file("{dir}/index.json").content() ?? "");
+  files = list_dir("{dir}/packages") ?? [];
+  files.sort();
+  imported: vector<text> = [];
+  for f in files {
+    if !f.ends_with(".tar.gz") {
+      continue;
+    }
+    at = -1;
+    for i in 1..size(f) {
+      if at < 0 && f.byte_at(i - 1) == 45 && f.byte_at(i) >= 48 && f.byte_at(i) <= 57 { at = i; }
+    }
+    if at < 2 {
+      continue;
+    }
+    name = f[0..at - 1];
+    version = f[at..size(f) - 7];
+    entry = index.field("packages").field(name).field("versions").field(version);
+    if entry.kind() == "JNull" {
+      eprintln("  skip {f}: not in bundle's index");
+      continue;
+    }
+    b = lil_registry_cache::read_or_empty("{dir}/packages/{f}");
+    wrong = lil_integrity::sha256_problem(b, entry.field("sha256").as_text() ?? "");
+    if wrong != "" {
+      eprintln("  sha256 MISMATCH for {f}: {wrong}");
+      return 1;
+    }
+    p = lil_registry_cache::place_package(cache, name, version, b);
+    if p.problem != "" {
+      eprintln("  extract {f}: {p.problem}");
+      return 1;
+    }
+    imported += ["{name} {version}"];
+  }
+  if len(imported) == 0 {
+    eprintln("loft bundle import: no packages found in {dir}/packages");
+    return 1;
+  }
+  println("[bundle] imported {len(imported)} package(s) into {cache}");
+  for i in imported { println("  {i}"); }
+  0
+}

@@ -1,0 +1,757 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — the registry's two signed documents, the index and the advisory feed, on this machine:
+// where they are kept, fetching them as one pair with their signatures, believing them only when a
+// trusted key signed them, how old they are, and never going back to an older one
+// (PKG_REGISTRY_TRUST.md).  Also where a package is unpacked, in one step.
+
+use process;
+use lil_integrity;
+
+pub const DEFAULT_URL = "https://raw.githubusercontent.com/loft-lang/registry/main/index.json";
+const RAW_HOST = "https://raw.githubusercontent.com/";
+const REFS = "/info/refs?service=git-upload-pack";
+const DAY = 86400;
+// Past the first the copy in use is spoken of, past the second an install stops.
+pub const WARN_AGE = 604800;
+pub const REFUSE_AGE = 2592000;
+// Both signatures are published until every loft in use reads the prefixed one.
+pub const RAW_SIGNATURE_ACCEPTED = true;
+
+// ---- Where -----------------------------------------------------------------------------------
+
+// The compiler looks for what an install left under the same home (`home_dir` in
+// `el_def_package.loft`): the two answer alike.
+pub fn home() -> text {
+  own = env_variable("LOFT_HOME") ?? "";
+  if own != "" {
+    return own;
+  }
+  env_variable("HOME") ?? env_variable("USERPROFILE") ?? "."
+}
+
+pub fn cache_in(home: text) -> text {
+  "{home}/.loft/registry"
+}
+
+pub fn registry_url() -> text {
+  own = env_variable("LOFT_REGISTRY_URL") ?? "";
+  if own != "" { own } else { DEFAULT_URL }
+}
+
+// The feed lies beside the index.
+pub fn feed_url(index_url: text) -> text {
+  if index_url.ends_with("index.json") {
+    return "{index_url[0..size(index_url) - 10]}advisories.json";
+  }
+  if index_url.ends_with("/") { "{index_url}advisories.json" } else { "{index_url}/advisories.json" }
+}
+
+// May `t` be a part of a path: a package's name or its version?  Letters, digits, `_`, `-`, `+`
+// and `.`, and not a `.` first, so it never leads out of the directory it is put in.
+pub fn is_plain_name(t: text) -> boolean {
+  if t == "" || t.starts_with(".") {
+    return false;
+  }
+  for i in 0..size(t) {
+    c = t.byte_at(i);
+    known = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45 || c == 43 || c == 46;
+    if !known {
+      return false;
+    }
+  }
+  true
+}
+
+pub struct Installed {
+  pub name: text,
+  pub version: text,
+  pub path: text,
+}
+
+// What is unpacked in `dir`, by name and then version: `<name>-<version>`, where the version starts
+// at the first digit after a `-`.
+pub fn installed_in(dir: text) -> vector<Installed> {
+  out: vector<Installed> = [];
+  entries = list_dir(dir);
+  if entries == null {
+    return out;
+  }
+  names = entries!;
+  names.sort();
+  for n in names {
+    if n.starts_with(".") || !is_dir("{dir}/{n}") {
+      continue;
+    }
+    for i in 1..size(n) {
+      c = n.byte_at(i);
+      if n.byte_at(i - 1) == 45 && c >= 48 && c <= 57 {
+        if i > 1 { out += [Installed { name: n[0..i - 1], version: n[i..size(n)], path: "{dir}/{n}" }]; }
+        break;
+      }
+    }
+  }
+  out
+}
+
+// ---- Files -----------------------------------------------------------------------------------
+
+pub fn bytes_of(t: text) -> vector<u8> {
+  out: vector<u8> = [];
+  for i in 0..size(t) { out += [(t.byte_at(i) & 255) as u8]; }
+  out
+}
+
+pub fn read_or_empty(path: text) -> vector<u8> {
+  read_bytes(path) ?? []
+}
+
+// A name beside `path` no other run uses at this moment.
+fn scratch_name(path: text) -> text {
+  "{path}.tmp{now()}-{ticks()}"
+}
+
+// Put `bytes` at `path` in one step: a reader meets the whole old file or the whole new one.
+pub fn replace_file(path: text, bytes: const vector<u8>) -> boolean {
+  tmp = scratch_name(path);
+  if !write_bytes(tmp, bytes) {
+    return false;
+  }
+  if path_sep() == '\\' {
+    // (`move` takes no name that is there, and a Windows without a shell has no `mv`.)
+    _ = delete(path);
+    return move(tmp, path).ok();
+  }
+  c: process::Command = "mv -f {process::path(tmp)} {process::path(path)}";
+  if c.run().ok {
+    return true;
+  }
+  _ = delete(tmp);
+  false
+}
+
+fn remove_tree(dir: text) {
+  for n in list_dir(dir) ?? [] {
+    if n == "." || n == ".." {
+      continue;
+    }
+    p = "{dir}/{n}";
+    if is_dir(p) && !is_symlink(p) { remove_tree(p); } else { _ = delete(p); }
+  }
+  _ = rmdir(dir);
+}
+
+// ---- Asking a host ---------------------------------------------------------------------------
+
+pub struct Answer {
+  pub bytes: vector<u8>,
+  // Why there are none; "" when there are.
+  pub problem: text,
+  // The host said it does not serve this (403, 404, 410, a local path that cannot be read), as
+  // against a request that got no usable answer.
+  pub absent: boolean,
+}
+
+// The bytes at `url`, within `seconds`.  A host that is busy (502, 503, 504) is asked three times.
+pub fn ask(url: text, scratch_dir: text, seconds: integer) -> Answer {
+  if url.starts_with("file://") {
+    p = url[7..size(url)];
+    b = read_bytes(p);
+    if b == null {
+      return Answer { bytes: [], problem: "file:// read error for {p}", absent: true };
+    }
+    return Answer { bytes: b!, problem: "", absent: false };
+  }
+  _ = mkdir_all(scratch_dir);
+  tmp = scratch_name("{scratch_dir}/.answer");
+  why = "";
+  absent = false;
+  got: vector<u8> = [];
+  for _ in 0..3 {
+    connect = min(15, seconds);
+    c: process::Command = "curl -sSL --proto =http,https --connect-timeout {connect} --max-time {seconds} --max-filesize 1073741824 -w %{{http_code}} -o {process::path(tmp)} --url {url}";
+    r = c.run(timeout: (seconds + 5) * 1000);
+    status = r.stdout.trim();
+    if !r.ok {
+      why = if r.stderr.trim() == "" { "no answer from the host" } else { r.stderr.trim() };
+      break;
+    }
+    if status.starts_with("2") {
+      why = "";
+      got = read_or_empty(tmp);
+      break;
+    }
+    why = "HTTP error: {url}: status code {status}";
+    absent = status == "403" || status == "404" || status == "410";
+    if status != "502" && status != "503" && status != "504" {
+      break;
+    }
+  }
+  _ = delete(tmp);
+  Answer { bytes: got, problem: why, absent: absent }
+}
+
+// ---- One commit for both files ---------------------------------------------------------------
+
+fn is_commit(t: text) -> boolean {
+  if size(t) != 40 && size(t) != 64 {
+    return false;
+  }
+  for i in 0..size(t) {
+    c = t.byte_at(i);
+    if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70)) {
+      return false;
+    }
+  }
+  true
+}
+
+fn hex_digit(c: integer) -> integer {
+  if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else if c >= 65 && c <= 70 { c - 55 } else { -1 }
+}
+
+pub struct Branch {
+  // "" when no branch fits.
+  pub commit: text,
+  pub path: text,
+}
+
+// `tail` is `<branch>/<path>`: the commit of the longest branch a repository lists that it begins
+// with, and the path below it.  The list is git's: four hex digits of a line's length, then
+// `<commit> <name>`.  A line that is not so ends the reading with no commit: half a list picks none.
+pub fn branch_commit(listed: const vector<u8>, tail: text) -> Branch {
+  none = Branch { commit: "", path: "" };
+  best = Branch { commit: "", path: "" };
+  longest = 0;
+  at = 0;
+  #decreases len(listed) - at
+  while at < len(listed) {
+    n = 0;
+    for i in 0..4 {
+      d = hex_digit((listed[at + i] ?? (0 as u8)) as integer);
+      if d < 0 {
+        return none;
+      }
+      n = n * 16 + d;
+    }
+    if n == 0 {
+      at += 4;
+      continue;
+    }
+    if n < 4 || at + n > len(listed) {
+      return none;
+    }
+    line: vector<u8> = [];
+    for i in at + 4..at + n {
+      if listed[i]! as integer == 0 {
+        break;
+      }
+      line += [listed[i]!];
+    }
+    at += n;
+    t = text_from_bytes(line);
+    if t.ends_with("\n") { t = t[0..size(t) - 1]; }
+    if t.starts_with("#") {
+      continue;
+    }
+    gap = t.find(" ") ?? -1;
+    if gap < 0 {
+      return none;
+    }
+    name = t[gap + 1..size(t)];
+    if !name.starts_with("refs/heads/") {
+      continue;
+    }
+    branch = name[11..size(name)];
+    if tail.starts_with("{branch}/") && size(tail) > size(branch) + 1 && size(branch) > longest && is_commit(t[0..gap]) {
+      longest = size(branch);
+      best = Branch { commit: t[0..gap], path: tail[size(branch) + 1..size(tail)] };
+    }
+  }
+  best
+}
+
+// The parts of a branch address on the host that caches each file apart: its repository and
+// `<branch>/<path>`; `path` "" for any other address, which is read as it is given.
+pub fn raw_address(url: text) -> Branch {
+  none = Branch { commit: "", path: "" };
+  if !url.starts_with(RAW_HOST) {
+    return none;
+  }
+  parts = url[size(RAW_HOST)..size(url)].split('/');
+  if len(parts) < 4 || parts[0]! == "" || parts[1]! == "" {
+    return none;
+  }
+  repository = "{parts[0]!}/{parts[1]!}";
+  tail = parts[2..len(parts)].join("/");
+  if tail.starts_with("refs/heads/") { tail = tail[11..size(tail)]; }
+  Branch { commit: repository, path: tail }
+}
+
+pub struct Fetched {
+  pub content: vector<u8>,
+  pub raw: vector<u8>,
+  pub prefixed: vector<u8>,
+  // The commit all were read from; "" when they were separate reads of a moving address.
+  pub commit: text,
+  pub problem: text,
+  pub absent: boolean,
+}
+
+// A document with its signatures.  After a push the host serves a new document beside the old
+// signature for minutes, so both are read from the commit the branch is at now, where that can be
+// learnt.  A signature the host does not have is empty; one that could not be fetched is a failure,
+// for read as absent it would be judged with the signature of the document before.
+pub fn fetch(url: text, scratch_dir: text) -> Fetched {
+  from = url;
+  commit = "";
+  a = raw_address(url);
+  if a.path != "" {
+    if is_commit(a.path.split('/')[0]!) {
+      commit = a.path.split('/')[0]!;
+    } else {
+      listed = ask("https://github.com/{a.commit}.git{REFS}", scratch_dir, 15);
+      if listed.problem == "" {
+        b = branch_commit(listed.bytes, a.path);
+        if b.commit != "" {
+          commit = b.commit;
+          from = "{RAW_HOST}{a.commit}/{b.commit}/{b.path}";
+        }
+      }
+    }
+  }
+  out = Fetched { content: [], raw: [], prefixed: [], commit: commit, problem: "", absent: false };
+  main = ask(from, scratch_dir, 60);
+  if main.problem != "" {
+    out.problem = "fetching {url}: {main.problem}";
+    out.absent = main.absent;
+    return out;
+  }
+  raw = ask("{from}.sig", scratch_dir, 60);
+  if raw.problem != "" && !raw.absent {
+    out.problem = "fetching {url}.sig: {raw.problem}";
+    return out;
+  }
+  prefixed = ask("{from}.sig2", scratch_dir, 60);
+  if prefixed.problem != "" && !prefixed.absent {
+    out.problem = "fetching {url}.sig2: {prefixed.problem}";
+    return out;
+  }
+  out.content = main.bytes;
+  out.raw = raw.bytes;
+  out.prefixed = prefixed.bytes;
+  out
+}
+
+// ---- The documents ---------------------------------------------------------------------------
+
+pub struct Document {
+  // `index.json` or `advisories.json`.
+  pub file: text,
+  // What a reader calls it.
+  pub what: text,
+  pub purpose: text,
+  pub url: text,
+  // Seconds a copy is used before the registry is asked again.
+  pub fresh_for: integer,
+}
+
+pub fn index_document(url: text) -> Document {
+  Document { file: "index.json", what: "registry index", purpose: lil_integrity::FOR_INDEX, url: url, fresh_for: 3600 }
+}
+
+pub fn feed_document(url: text) -> Document {
+  Document { file: "advisories.json", what: "advisory feed", purpose: lil_integrity::FOR_ADVISORIES, url: feed_url(url), fresh_for: DAY }
+}
+
+pub struct Trust {
+  pub keys: vector<vector<integer>>,
+  // Take a document that carries NO signature (a mirror, a registry of one's own).
+  pub allow_unsigned: boolean,
+}
+
+pub struct Asked {
+  pub offline: boolean,
+  pub refresh: boolean,
+  pub allow_stale: boolean,
+  // Go on with the copy here when the registry cannot be asked.
+  pub fall_back: boolean,
+}
+
+// "" when the document may be used, else why not.  Only a document without any signature can be
+// waived: a wrong one, or bytes that are none, is what a changed document looks like.
+pub fn refusal(doc: const Document, content: const vector<u8>, raw: const vector<u8>, prefixed: const vector<u8>, trust: const Trust) -> text {
+  unsigned = len(raw) == 0 && len(prefixed) == 0;
+  is_index = doc.file == "index.json";
+  match lil_integrity::document_verdict(trust.keys, doc.purpose, content, raw, prefixed, RAW_SIGNATURE_ACCEPTED) {
+    Signed => "",
+    NoKeys => if trust.allow_unsigned {
+      ""
+    } else if is_index {
+      "registry index unsigned and this loft binary has no embedded trust root; pass --allow-unsigned to proceed at your own risk, or install a loft release with the registry trust root embedded"
+    } else {
+      "advisories.json unsigned and this loft binary has no embedded trust root; pass --allow-unsigned to proceed"
+    },
+    NotSigned => if is_index {
+      "registry index signature INVALID — refusing to install; this is a hard failure even with --allow-unsigned (the signature exists but doesn't verify against any known key)"
+    } else {
+      "advisories.json signature INVALID — refusing to load"
+    },
+    Malformed => if unsigned && trust.allow_unsigned {
+      ""
+    } else if !is_index {
+      "advisories.json signature is malformed"
+    } else if unsigned {
+      "registry index is unsigned; pass --allow-unsigned to proceed at your own risk"
+    } else {
+      "registry index signature is malformed — refusing to install; this is a hard failure even with --allow-unsigned (a signature exists and is not one)"
+    }
+  }
+}
+
+// ---- How old ---------------------------------------------------------------------------------
+
+// `YYYY-MM-DDThh:mm:ssZ` in seconds since 1970, -1 for anything else.
+pub fn seconds_of(t: text) -> integer {
+  if size(t) != 20 || t[4] != '-' || t[7] != '-' || t[10] != 'T' || t[13] != ':' || t[16] != ':' || t[19] != 'Z' {
+    return -1;
+  }
+  y = (t[0..4] as integer?) ?? -1;
+  m = (t[5..7] as integer?) ?? -1;
+  d = (t[8..10] as integer?) ?? -1;
+  hh = (t[11..13] as integer?) ?? -1;
+  mm = (t[14..16] as integer?) ?? -1;
+  ss = (t[17..19] as integer?) ?? -1;
+  if y < 1970 || m < 1 || m > 12 || d < 1 || d > 31 || hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 60 {
+    return -1;
+  }
+  // Days to y-m-d, counted in years that begin in March.
+  if m <= 2 { y -= 1; }
+  era = y / 400;
+  of_era = y - era * 400;
+  day = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+  days = era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + day - 719468;
+  days * DAY + hh * 3600 + mm * 60 + ss
+}
+
+// The document's own `updated`, "" when it has none; it orders as text.
+pub fn updated(content: const vector<u8>) -> text {
+  t = text_from_bytes(content);
+  at = t.find("\"updated\"") ?? -1;
+  if at < 0 {
+    return "";
+  }
+  parts = t[at + 9..min(size(t), at + 80)].split('"');
+  if len(parts) < 3 || parts[0]!.trim() != ":" { "" } else { parts[1]! }
+}
+
+pub fn now_seconds() -> integer {
+  now() / 1000
+}
+
+// When the copy at `path` was last known current: its stamp, else when the file was written; -1
+// without a copy.  (Not the file's date alone: a copy brought from elsewhere today may be old.)
+fn read_at(path: text) -> integer {
+  if !exists(path) {
+    return -1;
+  }
+  kept = (file("{path}.verified_at").content() ?? "").trim();
+  (kept as integer?) ?? mtime(path)
+}
+
+pub fn stamp(path: text, at: integer) {
+  _ = replace_file("{path}.verified_at", bytes_of("{at}"));
+}
+
+pub fn older_than(path: text, seconds: integer) -> boolean {
+  at = read_at(path);
+  at < 0 || now_seconds() - at > seconds
+}
+
+pub struct Age {
+  // The line to print, and why an install stops; "" for neither.
+  pub warning: text,
+  pub refusal: text,
+}
+
+// What the age of the copy in use means.  `signed`: it was measured from the registry's signature,
+// which is renewed every week, so an old copy served again is still old; else from the last read.
+pub fn age_verdict(what: text, age: integer, signed: boolean, waived: boolean) -> Age {
+  days = age / DAY;
+  when = if signed { "was signed by the registry {days} days ago" } else { "was last read from the registry {days} days ago" };
+  why = if signed {
+    "the registry signs it again at least weekly, so a newer one is not reaching this machine; run the command again from another network"
+  } else {
+    "the registry could not be reached to read it again; run the command again with a network connection"
+  };
+  if age > REFUSE_AGE && !waived {
+    return Age { warning: "", refusal: "the {what} in use {when}, and {why}, or pass --allow-stale to install with the copy you have" };
+  }
+  if age > WARN_AGE {
+    return Age { warning: "warning: the {what} in use {when}", refusal: "" };
+  }
+  Age { warning: "", refusal: "" }
+}
+
+// ---- The copy here ---------------------------------------------------------------------------
+
+pub struct Copy {
+  pub content: vector<u8>,
+  pub raw: vector<u8>,
+  pub prefixed: vector<u8>,
+  pub there: boolean,
+  // Why it cannot be used; "" when it can, or is not there.
+  pub problem: text,
+}
+
+// The copy in `dir`, with its signatures.  The files are replaced one after the other, so a reader
+// can meet the new document beside the old signature: a refusal is believed only when it stays.
+pub fn read_copy(dir: text, doc: const Document, trust: const Trust) -> Copy {
+  path = "{dir}/{doc.file}";
+  out = Copy { content: [], raw: [], prefixed: [], there: false, problem: "" };
+  for i in 0..5 {
+    b = read_bytes(path);
+    if b == null {
+      return out;
+    }
+    out.there = true;
+    out.content = b!;
+    out.raw = read_or_empty("{path}.sig");
+    out.prefixed = read_or_empty("{path}.sig2");
+    out.problem = refusal(doc, out.content, out.raw, out.prefixed, trust);
+    if out.problem == "" || i == 4 {
+      break;
+    }
+    until = ticks() + 10000;
+    #ends "the clock goes on until it has passed `until`"
+    while ticks() < until {}
+  }
+  out
+}
+
+fn write_copy(dir: text, doc: const Document, content: const vector<u8>, raw: const vector<u8>, prefixed: const vector<u8>, at: integer) -> boolean {
+  path = "{dir}/{doc.file}";
+  _ = mkdir_all(dir);
+  if !replace_file(path, content) || (len(raw) > 0 && !replace_file("{path}.sig", raw)) {
+    return false;
+  }
+  if len(prefixed) > 0 {
+    if !replace_file("{path}.sig2", prefixed) {
+      return false;
+    }
+  } else if len(raw) > 0 {
+    // (The one there is of the document before.)
+    _ = delete("{path}.sig2");
+  }
+  stamp(path, at);
+  true
+}
+
+// Why `content` may not take the place of `here`: a signature says who wrote it, not when, and an
+// old signed document served again would take marks and advisories away.
+pub fn going_back(what: text, content: const vector<u8>, here: const vector<u8>) -> text {
+  new = updated(content);
+  old = updated(here);
+  if new != "" && old != "" && new < old {
+    "the registry served a {what} older than the one already verified here (served {new}, cached {old}); it is refused and the cache is unchanged"
+  } else {
+    ""
+  }
+}
+
+// The copy this loft was shipped with for the registry at `url`: `registry/` beside `bin/`, or where
+// `LOFT_REGISTRY_SEED` says; "" without one.
+pub fn seed_dir(url: text) -> text {
+  own = env_variable("LOFT_REGISTRY_SEED") ?? "";
+  dir = if own != "" { own } else { "{program_directory()}/../registry" };
+  if (file("{dir}/source").content() ?? "").trim() == url { dir } else { "" }
+}
+
+fn take_seed(dir: text, doc: const Document, trust: const Trust) {
+  seed = seed_dir(doc.url.replace("advisories.json", "index.json"));
+  if seed == "" {
+    return;
+  }
+  s = read_copy(seed, doc, trust);
+  if !s.there || s.problem != "" {
+    return;
+  }
+  here = read_or_empty("{dir}/{doc.file}");
+  if len(here) > 0 && updated(s.content) <= updated(here) {
+    return;
+  }
+  read = ((file("{seed}/verified_at").content() ?? "").trim() as integer?) ?? seconds_of(updated(s.content));
+  _ = write_copy(dir, doc, s.content, s.raw, s.prefixed, max(read, 0));
+}
+
+// Put the documents that were carried here in `from` into `dir`; "" or why neither is.
+pub fn take_from(from: text, dir: text, url: text, trust: const Trust) -> text {
+  took: vector<Copy> = [];
+  docs = [index_document(url), feed_document(url)];
+  for doc in docs {
+    c = read_copy(from, doc, trust);
+    if c.problem != "" {
+      return c.problem;
+    }
+    back = going_back(doc.what, c.content, read_or_empty("{dir}/{doc.file}"));
+    if c.there && back != "" {
+      return back;
+    }
+    took += [c];
+  }
+  for c in took {
+    doc = docs[c#index]!;
+    if c.there {
+      at = ((file("{from}/{doc.file}.verified_at").content() ?? "").trim() as integer?) ?? seconds_of(updated(c.content));
+      if !write_copy(dir, doc, c.content, c.raw, c.prefixed, max(at, 0)) {
+        return "cannot write {dir}/{doc.file}";
+      }
+    }
+  }
+  ""
+}
+
+pub struct Loaded {
+  pub content: vector<u8>,
+  // Why there is no document to use; "" when there is.
+  pub problem: text,
+  // The registry serves none (or none is here, offline).
+  pub absent: boolean,
+  // The registry could not be asked, and the copy here is used.
+  pub fell_back: boolean,
+  // One of the trusted keys signed it (not: it was taken without a signature).
+  pub signed: boolean,
+  pub notes: vector<text>,
+}
+
+fn loaded(content: const vector<u8>, signed: boolean) -> Loaded {
+  Loaded { content: content, problem: "", absent: false, fell_back: false, signed: signed, notes: [] }
+}
+
+fn not_loaded(problem: text, absent: boolean) -> Loaded {
+  Loaded { content: [], problem: problem, absent: absent, fell_back: false, signed: false, notes: [] }
+}
+
+fn from_copy(c: const Copy) -> Loaded {
+  loaded(c.content, len(c.raw) + len(c.prefixed) > 0)
+}
+
+// A document to rely on: the copy in `dir` while it is fresh, else what the registry serves, which
+// takes the copy's place only once it is verified and no older.  (Checking a signature reads the whole
+// document, millions of bytes: the copy is checked only where it decides something.)
+pub fn load(dir: text, doc: const Document, trust: const Trust, asked: const Asked) -> Loaded {
+  path = "{dir}/{doc.file}";
+  if older_than(path, doc.fresh_for) { take_seed(dir, doc, trust); }
+  if asked.offline || !(asked.refresh || older_than(path, doc.fresh_for)) {
+    c = read_copy(dir, doc, trust);
+    if !c.there {
+      return not_loaded("offline mode: no cached {doc.what} ({path})", true);
+    }
+    return if c.problem != "" { not_loaded(c.problem, false) } else { from_copy(c) };
+  }
+  f = fetch(doc.url, dir);
+  if f.problem != "" {
+    here = read_copy(dir, doc, trust);
+    if !asked.fall_back || !here.there {
+      return not_loaded(f.problem, f.absent);
+    }
+    if here.problem != "" {
+      return not_loaded(here.problem, false);
+    }
+    out = from_copy(here);
+    out.fell_back = true;
+    return out;
+  }
+  none = len(f.raw) == 0 && len(f.prefixed) == 0;
+  // (A document served without a signature may be the one the signature here was made for.)
+  raw = if none { read_or_empty("{path}.sig") } else { f.raw };
+  prefixed = if none { read_or_empty("{path}.sig2") } else { f.prefixed };
+  why = refusal(doc, f.content, raw, prefixed, trust);
+  if why.contains("INVALID") && !none && doc.file == "index.json" {
+    why = if f.commit != "" {
+      "{why}; the index and its signature were both read from registry commit {f.commit}"
+    } else {
+      "registry index signature INVALID — the index and the signature read from {doc.url} do not belong together.  They are two separate downloads, and for a few minutes after the registry is updated one can be newer than the other: run the command again shortly.  If it keeps failing, the registry is wrongly signed; this is a hard failure even with --allow-unsigned"
+    };
+  }
+  back = if why == "" { going_back(doc.what, f.content, read_or_empty(path)) } else { "" };
+  if why != "" || back != "" {
+    here = read_copy(dir, doc, trust);
+    usable = here.there && here.problem == "";
+    if why == "" && usable { why = back; }
+    if why != "" {
+      if doc.file == "index.json" || !usable {
+        return not_loaded(why, false);
+      }
+      out = from_copy(here);
+      out.notes = ["warning: {why}; the {doc.what} already here is used"];
+      return out;
+    }
+  }
+  if !write_copy(dir, doc, f.content, f.raw, f.prefixed, now_seconds()) {
+    return not_loaded("cache {doc.what}: cannot write {path}", false);
+  }
+  loaded(f.content, len(raw) + len(prefixed) > 0)
+}
+
+// The verdict on the age of the document an install relies on.  One our keys signed is as old as its
+// own `updated`; any other as when it was read, for anyone could have written that date.
+pub fn age_of(dir: text, doc: const Document, got: const Loaded, asked: const Asked) -> Age {
+  at = read_at("{dir}/{doc.file}");
+  if at < 0 {
+    return Age { warning: "", refusal: "" };
+  }
+  own = if got.signed { seconds_of(updated(got.content)) } else { -1 };
+  signed = own >= 0 && own <= at;
+  age_verdict(doc.what, max(now_seconds() - (if signed { own } else { at }), 0), signed, asked.offline || asked.allow_stale)
+}
+
+// ---- A package in its place ------------------------------------------------------------------
+
+pub struct Placed {
+  pub problem: text,
+  // Another run had it there already.
+  pub was_there: boolean,
+}
+
+// Unpack a package's archive to `<dir>/<name>-<version>` in one step: a directory of its own first,
+// then the finished package renamed, so a reader never finds it half filled.  An archive packed in
+// any other shape is refused, since it could land on another package or on the index.
+pub fn place_package(dir: text, name: text, version: text, archive: const vector<u8>) -> Placed {
+  if !is_plain_name(name) || !is_plain_name(version) {
+    return Placed { problem: "`{name}-{version}` is no name for a package directory", was_there: false };
+  }
+  dest = "{dir}/{name}-{version}";
+  staging = scratch_name("{dir}/.staging-{name}-{version}");
+  _ = mkdir_all(staging);
+  out = Placed { problem: "", was_there: false };
+  tarball = "{staging}/archive.tar.gz";
+  unpacked = "{staging}/out";
+  _ = mkdir_all(unpacked);
+  c: process::Command = "tar -xzf {process::path(tarball)} -C {process::path(unpacked)}";
+  top = "{unpacked}/{name}-{version}";
+  if !write_bytes(tarball, archive) {
+    out.problem = "cannot write {tarball}";
+  } else {
+    r = c.run(timeout: 60000);
+    if !r.ok {
+      out.problem = "extract {name}-{version}: {r.stderr.trim()}";
+    } else if !exists("{top}/loft.toml") {
+      out.problem = "the package {name} {version} is not packed as {name}-{version}/loft.toml; nothing was installed";
+    } else if !move(top, dest).ok() {
+      if exists("{dest}/loft.toml") {
+        out.was_there = true;
+      } else {
+        // What an older install left when it was stopped.
+        remove_tree(dest);
+        if !move(top, dest).ok() {
+          if exists("{dest}/loft.toml") { out.was_there = true; } else { out.problem = "place {name} {version}: cannot write {dest}"; }
+        }
+      }
+    }
+  }
+  remove_tree(staging);
+  out
+}

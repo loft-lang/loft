@@ -5,7 +5,7 @@
 // @PLN91 — Code-intelligence, target-surface, layout, and migration subcommands for the unified
 // self-hosted `loft` executable (`doc/claude/plans/91-self-host/cli-driver.md` Steps 7 & 9):
 // `symbols`, `def`, `hover`, `refs`, `tag`, `api`, `api-surface`, `layout`, `targets`,
-// `--generate-log-config`, and `--migrate-long`.
+// and `--generate-log-config`.
 
 use lex;
 use syntax;
@@ -695,59 +695,5 @@ pub fn run_generate_log_config(path: text) -> integer {
     return 1;
   }
   println("Wrote default log configuration to {path}");
-  0
-}
-
-fn migrate_one_source(src: text) -> text {
-  toks = lex::lex(src);
-  if len(toks.src) == 0 {
-    return src;
-  }
-  // Rewrite standalone `long` type identifier to `integer` (`i64`) when present.
-  src.replace(": long", ": integer").replace("<long>", "<integer>").replace("-> long", "-> integer")
-}
-
-pub fn run_migrate_long(args: vector<text>) -> integer {
-  dry_run = false;
-  target = "";
-  for a in args {
-    if a == "--dry-run" {
-      dry_run = true;
-    } else if !a.starts_with("-") && target == "" {
-      target = a;
-    }
-  }
-  if target == "" {
-    eprintln("usage: loft --migrate-long [--dry-run] <path-or-dir>");
-    return 1;
-  }
-  files: vector<text> = [];
-  if exists(target) && is_dir(target) {
-    collect_loft_tree(target, files);
-  } else {
-    files += [target];
-  }
-  scanned = 0;
-  modified = 0;
-  for f in files {
-    raw = file(f).content();
-    if raw == null {
-      continue;
-    }
-    scanned += 1;
-    orig = raw ?? "";
-    next = migrate_one_source(orig);
-    if next != orig {
-      modified += 1;
-      if !dry_run {
-        _ = file(f).write(next);
-      }
-    }
-  }
-  if dry_run {
-    println("migrate-long (dry run): {scanned} file(s) scanned, {modified} would be rewritten");
-  } else {
-    println("migrate-long: {scanned} file(s) scanned, {modified} rewritten");
-  }
   0
 }

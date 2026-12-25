@@ -4,78 +4,13 @@
 //
 // @I77, @PLN91 — Project, scaffolding, cache, documentation, and dependency-test workflow subcommands
 // for the unified self-hosted `loft` executable (`doc/claude/plans/91-self-host/cli-driver.md`
-// Step 12): `new` (`@C101`), `cache`, `develop`, `doc`, `build`, project `check`, and
+// Step 12): `cache`, `develop`, `doc`, `build`, project `check`, and
 // `loft test --deps`.
 
 use ir;
 use lil_test_run;
 use lil_c_driver;
-
-RESERVED_PKG_NAMES = [
-  "loft", "default", "std", "core", "self", "super", "test", "tests", "main", "src", "lib",
-  "vector", "hash", "sorted", "index", "spatial", "trie", "iterator", "reference",
-  "integer", "float", "single", "boolean", "character", "text", "void",
-];
-
-// `@C101` — `loft new <name> [--native] [--chunk]`.
-pub fn run_new(args: vector<text>) -> integer {
-  with_native = false;
-  with_chunk = false;
-  name = "";
-  for a in args {
-    if a == "--native" {
-      with_native = true;
-    } else if a == "--chunk" {
-      with_chunk = true;
-    } else if !a.starts_with("-") && name == "" {
-      name = a;
-    } else {
-      eprintln("loft new: unknown argument `{a}`");
-      return 1;
-    }
-  }
-  if name == "" {
-    eprintln("loft new: library name required");
-    eprintln("  Usage: loft new <name> [--native] [--chunk]");
-    return 1;
-  }
-  if RESERVED_PKG_NAMES.contains(name) {
-    eprintln("loft new: `{name}` is a reserved name and cannot be used as a package name");
-    return 1;
-  }
-  if exists(name) {
-    eprintln("loft new: `{name}` already exists");
-    return 1;
-  }
-  _ = mkdir_all("{name}/src");
-  _ = mkdir_all("{name}/tests");
-  toml = "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nentry = \"src/{name}.loft\"\n";
-  if with_native {
-    _ = mkdir_all("{name}/c");
-    toml += "\n[c]\nshim = \"c/{name}.c\"\n";
-    _ = file("{name}/c/{name}.c").write("#include <stdint.h>\n\nint64_t {name}_hello(void) {{\n    return 42;\n}}\n");
-  }
-  _ = file("{name}/loft.toml").write(toml);
-  src_body = if with_native {
-    "pub fn hello() -> integer;\n#c \"{name}_hello\" \"int64_t(void)\"\n"
-  } else {
-    "pub fn hello() -> text {{\n  \"hello from {name}\"\n}}\n"
-  };
-  _ = file("{name}/src/{name}.loft").write(src_body);
-  test_body = if with_native {
-    "use {name};\n\nfn test_hello() {{\n  assert({name}::hello() == 42, \"native shim\");\n}}\n"
-  } else {
-    "use {name};\n\nfn test_hello() {{\n  assert({name}::hello() == \"hello from {name}\", \"greeting\");\n}}\n"
-  };
-  _ = file("{name}/tests/basic.loft").write(test_body);
-  _ = file("{name}/README.md").write("# {name}\n");
-  if with_chunk {
-    _ = mkdir_all("{name}/.github/workflows");
-    _ = file("{name}/.github/workflows/library-ci.yml").write("name: library-ci\non: [push, pull_request]\n");
-  }
-  println("Created package `{name}`");
-  0
-}
+use lil_manifest;
 
 fn dir_entry_count(dir: text) -> integer {
   if !exists(dir) || !is_dir(dir) {
@@ -234,70 +169,29 @@ pub fn run_doc(args: vector<text>) -> integer {
 }
 
 pub struct ManifestInfo {
+  // "" where the manifest does not say.
   pub name: text,
   pub version: text,
+  // The program's file.
   pub entry: text,
+  // The dependencies that lie on this machine: by their `path`, or as a directory beside the project.
   pub dep_paths: vector<text>,
   pub dep_names: vector<text>,
 }
 
 pub fn read_project_manifest(dir: text) -> ManifestInfo {
-  toml_path = if dir == "" || dir == "." { "loft.toml" } else { "{dir}/loft.toml" };
-  raw = file(toml_path).content();
-  info = ManifestInfo { name: "main", version: "0.1.0", entry: "", dep_paths: [], dep_names: [] };
-  if raw == null {
-    info.entry = "src/main.loft";
-    return info;
-  }
-  sec = "";
-  for rln in (raw ?? "").split('\n') {
-    ln = rln.trim();
-    if ln == "" || ln.starts_with("#") {
-      continue;
+  here = if dir == "" { "." } else { dir };
+  m = lil_manifest::read(file("{here}/loft.toml").content() ?? "");
+  entry = if m.entry != "" { m.entry } else if m.name != "" { "src/{m.name}.loft" } else { "src/main.loft" };
+  info = ManifestInfo { name: m.name, version: m.version, entry: entry, dep_paths: [], dep_names: [] };
+  for d in m.dependencies {
+    path = lil_manifest::path_of(d.value);
+    at = if path == "" { "../{d.name}" } else { path };
+    full = if here == "." || at.starts_with("/") { at } else { "{here}/{at}" };
+    if path != "" || is_dir(full) {
+      info.dep_names += [d.name];
+      info.dep_paths += [full];
     }
-    if ln.starts_with("[") {
-      sec = ln;
-      continue;
-    }
-    eq = ln.find("=") ?? -1;
-    if eq < 0 {
-      continue;
-    }
-    k = ln[0..eq].trim();
-    v = ln[eq + 1..ln.size()].trim();
-    if sec == "[package]" {
-      q1 = v.find("\"") ?? -1;
-      q2 = v.rfind("\"") ?? -1;
-      sval = if q1 >= 0 && q2 > q1 { v[q1 + 1..q2] } else { "" };
-      if k == "name" && sval != "" {
-        info.name = sval;
-      } else if k == "version" && sval != "" {
-        info.version = sval;
-      } else if k == "entry" && sval != "" {
-        info.entry = sval;
-      }
-    } else if sec == "[dependencies]" {
-      info.dep_names += [k];
-      p_at = v.find("path") ?? -1;
-      if p_at >= 0 {
-        rest = v[p_at..v.size()];
-        q1 = rest.find("\"") ?? -1;
-        q2 = rest.rfind("\"") ?? -1;
-        if q1 >= 0 && q2 > q1 {
-          rel = rest[q1 + 1..q2];
-          dp = if dir == "" || dir == "." || rel.starts_with("/") { rel } else { "{dir}/{rel}" };
-          info.dep_paths += [dp];
-          continue;
-        }
-      }
-      sib = if dir == "" || dir == "." { "../{k}" } else { "{dir}/../{k}" };
-      if exists(sib) && is_dir(sib) {
-        info.dep_paths += [sib];
-      }
-    }
-  }
-  if info.entry == "" {
-    info.entry = "src/{info.name}.loft";
   }
   info
 }
@@ -315,7 +209,7 @@ pub fn collect_dep_dirs(root_dir: text, transitive: boolean, skips: vector<text>
     m = read_project_manifest(cur);
     for idx in 0..len(m.dep_paths) {
       dp = m.dep_paths[idx]!;
-      dn = if idx < len(m.dep_names) { m.dep_names[idx]! } else { lil_test_run::base_name(dp) };
+      dn = m.dep_names[idx]!;
       if visited.contains(dp) || !exists(dp) {
         continue;
       }

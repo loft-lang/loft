@@ -1,0 +1,256 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @C101, @I77 — `loft new <name> [--native] [--chunk]`: a package that builds, passes its own test and
+// can be released as it stands.
+
+use process;
+use lil_manifest;
+
+// Names the language has itself: `std::` is the standard library, never a package.
+const RESERVED: vector<text> = ["std", "core"];
+
+pub struct Wanted {
+  pub name: text,
+  // A native part in C.
+  pub native: boolean,
+  // A workflow file, for a package that gets a repository of its own.
+  pub chunk: boolean,
+}
+
+fn manifest(w: const Wanted, floor: text) -> text {
+  shim = if w.native { "[c]\nshim = \"c/{w.name}.c\"\n\n" } else { "" };
+  "[package]\nname = \"{w.name}\"\nversion = \"0.1.0\"\nloft = \">={floor}\"\ndescription = \"One-line description of {w.name}.\"\n\n[library]\nentry = \"src/{w.name}.loft\"\n\n{shim}[dependencies]\n"
+}
+
+fn source(w: const Wanted) -> text {
+  t = "// Copyright (c) 2026\n// SPDX-License-Identifier: LGPL-3.0-or-later\n\n// {w.name} — replace with a one-line description of the library.\n\n// Returns the greeting.  Replace with the library's actual API.\npub fn hello() -> text {{\n  \"hello from {w.name}\"\n}}\n";
+  if w.native {
+    t += "\n// Answered by the C part (c/{w.name}.c): a `#c` declaration names the C symbol and\n// its C signature.\npub fn answer() -> integer;\n#c \"{w.name}_answer\" \"int64_t(void)\"\n";
+  }
+  t
+}
+
+fn smoke_test(w: const Wanted) -> text {
+  t = "// Smoke test for {w.name}.\nuse {w.name};\n\n#test\nfn hello_greets() {{\n  greeting = {w.name}::hello();\n  assert(greeting == \"hello from {w.name}\", \"hello() returned {{greeting}}\");\n}}\n";
+  if w.native {
+    t += "\n#test\nfn answer_is_42() {{\n  assert({w.name}::answer() == 42, \"answer() returned {{{w.name}::answer()}}\");\n}}\n";
+  }
+  t
+}
+
+fn native_part(w: const Wanted) -> text {
+  "/* The native part of {w.name}: C99, built by loft with `cc` and bound by the `#c`\n * declarations in src/{w.name}.loft.  Add a function here and a `#c` line there. */\n#include <stdint.h>\n\nint64_t {w.name}_answer(void) {{\n    return 42;\n}}\n"
+}
+
+fn readme(w: const Wanted) -> text {
+  "# {w.name}\n\n<One-line description of the library.>\n\n## Install\n\n```\nloft install {w.name}\n```\n\n## Usage\n\n```loft\nuse {w.name};\n\nfn main() {{\n  println({w.name}::hello());\n}}\n```\n"
+}
+
+// Name and version are read from `loft.toml` when it runs.
+const RELEASE_SH: vector<text> = [
+  "#!/usr/bin/env bash",
+  "# release.sh — cut a release of THIS loft library so the registry can publish it.",
+  "# Run from the library directory (the one containing loft.toml).",
+  "#",
+  "#   ./release.sh            # release the version currently in loft.toml",
+  "#   ./release.sh 0.2.0      # set loft.toml to 0.2.0, commit, then release",
+  "#",
+  "# Reads name + version from loft.toml, runs the test gate + a determinism check,",
+  "# commits any version bump, tags <name>-v<version>, pushes the branch + tag,",
+  "# packages the tarball, and creates the GitHub release.  Releases are immutable:",
+  "# it refuses to re-cut an existing tag — bump the version instead.",
+  "#",
+  "# After a successful release:",
+  "#   * loft-lang family lib -> run scripts/registry_maintain.sh in loft-lang/loft",
+  "#     (publishes every stale/missing own lib + signs the registry index).",
+  "#   * external lib         -> `loft publish` then open a registry PR",
+  "#     (see LIBRARY_AUTHORING.md / REGISTRY_SUBMIT.md).",
+  "#",
+  "# Env: LOFT=/path/to/loft to use a non-PATH binary; SKIP_NATIVE=1 to skip the",
+  "#      `loft --native test` gate (e.g. no C compiler on this machine).",
+  "set -euo pipefail",
+  "cd \"$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\"",
+  "",
+  "LOFT=\"${{LOFT:-loft}}\"",
+  "sha()   {{ if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$1\"; else shasum -a 256 \"$1\"; fi | cut -d' ' -f1; }}",
+  "field() {{ sed -n \"s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\\\"\\(.*\\)\\\".*/\\1/p\" loft.toml | head -1; }}",
+  "",
+  "[ -f loft.toml ] || {{ echo \"release.sh: no loft.toml here — run from the library dir.\" >&2; exit 1; }}",
+  "command -v gh >/dev/null 2>&1 || {{ echo \"release.sh: needs the GitHub CLI (gh).\" >&2; exit 1; }}",
+  "",
+  "# Push without a username/password prompt by reusing your gh login as git's",
+  "# credential helper (HTTPS remotes); harmless on SSH remotes (which use your",
+  "# key).  `gh release create` works via gh's API auth, but plain `git push` uses",
+  "# git's credential system — without a helper it prompts, and GitHub no longer",
+  "# accepts a password there.  GIT_TERMINAL_PROMPT=0 fails fast instead of hanging.",
+  "export GIT_TERMINAL_PROMPT=0",
+  "gitpush() {{",
+  "    git -c credential.helper='!gh auth git-credential' push \"$@\" || {{",
+  "        echo \"release.sh: git push failed — set up auth once with 'gh auth setup-git',\" >&2",
+  "        echo \"             or use an SSH remote (git@github.com:OWNER/REPO.git).\" >&2",
+  "        exit 1",
+  "    }}",
+  "}}",
+  "name=$(field name); [ -n \"$name\" ] || {{ echo \"release.sh: no package name in loft.toml.\" >&2; exit 1; }}",
+  "",
+  "# Optional version bump.",
+  "if [ \"${{1:-}}\" != \"\" ]; then",
+  "    case \"$1\" in",
+  "        [0-9]*.[0-9]*.[0-9]*) : ;;",
+  "        *) echo \"release.sh: '$1' is not an x.y.z version.\" >&2; exit 1 ;;",
+  "    esac",
+  "    tmp=$(mktemp)",
+  "    awk -v v=\"$1\" '!d && /^[[:space:]]*version[[:space:]]*=/ {{sub(/\"[^\"]*\"/, \"\\\"\" v \"\\\"\"); d=1}} {{print}}' loft.toml >\"$tmp\"",
+  "    mv \"$tmp\" loft.toml",
+  "fi",
+  "ver=$(field version); [ -n \"$ver\" ] || {{ echo \"release.sh: no version in loft.toml.\" >&2; exit 1; }}",
+  "tag=\"$name-v$ver\"",
+  "echo \"== releasing $name $ver ($tag) ==\"",
+  "",
+  "# Immutability — never re-cut an existing release; bump the version instead.",
+  "if git rev-parse -q --verify \"refs/tags/$tag\" >/dev/null 2>&1 || gh release view \"$tag\" >/dev/null 2>&1; then",
+  "    echo \"release.sh: $tag already exists. Bump first: ./release.sh <new x.y.z>\" >&2",
+  "    exit 1",
+  "fi",
+  "",
+  "# Gate 1 — tests pass (both backends unless SKIP_NATIVE=1).",
+  "echo \"-- loft test\"; \"$LOFT\" test",
+  "if [ \"${{SKIP_NATIVE:-}}\" != 1 ]; then echo \"-- loft --native test (SKIP_NATIVE=1 to skip)\"; \"$LOFT\" --native test; fi",
+  "",
+  "# Commit the bump FIRST so the tag points at exactly the bytes we package.",
+  "if ! git diff --quiet -- loft.toml; then git add loft.toml && git commit -m \"release: $name $ver\"; fi",
+  "git diff --quiet && git diff --cached --quiet || {{",
+  "    echo \"release.sh: uncommitted changes — commit them so the tag matches the release.\" >&2; exit 1; }}",
+  "",
+  "# Gate 2 — packaging is deterministic (two clean builds must hash equal); this is",
+  "# the registry's gate-3 reproducible-build invariant, checked locally first.",
+  "\"$LOFT\" package >/dev/null; a=$(sha \"$name-$ver.tar.gz\"); rm -f \"$name-$ver.tar.gz\"",
+  "\"$LOFT\" package >/dev/null; b=$(sha \"$name-$ver.tar.gz\")",
+  "[ \"$a\" = \"$b\" ] || {{ echo \"release.sh: non-deterministic package ($a != $b).\" >&2; rm -f \"$name-$ver.tar.gz\"; exit 1; }}",
+  "",
+  "git tag \"$tag\"",
+  "gitpush origin HEAD",
+  "gitpush origin \"$tag\"",
+  "gh release create \"$tag\" \"$name-$ver.tar.gz\" --title \"$name v$ver\" --notes \"Release $name $ver.\"",
+  "rm -f \"$name-$ver.tar.gz\"",
+  "",
+  "echo",
+  "echo \"released $tag.\"",
+  "echo \"  loft-lang family lib -> run scripts/registry_maintain.sh in loft-lang/loft.\"",
+  "echo \"  external lib         -> loft publish + open a registry PR.\"",
+];
+
+const WORKFLOW: vector<text> = [
+  "name: library-ci",
+  "",
+  "on:",
+  "  push:",
+  "    branches: [main]",
+  "  pull_request:",
+  "",
+  "jobs:",
+  "  test:",
+  "    runs-on: ubuntu-latest",
+  "    strategy:",
+  "      fail-fast: false",
+  "      matrix:",
+  "        package: [<name>]",
+  "    steps:",
+  "      - uses: actions/checkout@v4",
+  "",
+  "      - name: Install loft",
+  "        run: |",
+  "          curl -fsSL https://raw.githubusercontent.com/loft-lang/loft/main/scripts/install.sh | sh",
+  "          echo \"$HOME/.local/bin\" >> \"$GITHUB_PATH\"",
+  "",
+  "      - name: Interpreter — loft test",
+  "        working-directory: ${{{{ matrix.package }}}}",
+  "        env:",
+  "          LOFT_DENY_WARNINGS: ${{{{ hashFiles(format('{{0}}/.allow_warnings', matrix.package)) != '' && '0' || '1' }}}}",
+  "        run: loft --interpret --tests tests",
+  "",
+  "      - name: Native — loft --native test",
+  "        working-directory: ${{{{ matrix.package }}}}",
+  "        env:",
+  "          LOFT_DENY_WARNINGS: ${{{{ hashFiles(format('{{0}}/.allow_warnings', matrix.package)) != '' && '0' || '1' }}}}",
+  "        run: loft --native --tests tests",
+];
+
+struct Part {
+  path: text,
+  content: text,
+}
+
+fn parts(w: const Wanted, floor: text) -> vector<Part> {
+  out = [
+    Part { path: "loft.toml", content: manifest(w, floor) },
+    Part { path: "src/{w.name}.loft", content: source(w) },
+    Part { path: "tests/01-smoke.loft", content: smoke_test(w) },
+    Part { path: "README.md", content: readme(w) },
+    Part { path: "release.sh", content: RELEASE_SH.join("\n") + "\n" }
+  ];
+  if w.native { out += [Part { path: "c/{w.name}.c", content: native_part(w) }]; }
+  if w.chunk { out += [Part { path: ".github/workflows/library-ci.yml", content: WORKFLOW.join("\n").replace("<name>", w.name) + "\n" }]; }
+  out
+}
+
+// Make the package in `dir`: "" or why there is none.  The name becomes a directory, so it is judged
+// before anything is written.
+pub fn make(dir: text, w: const Wanted, floor: text) -> text {
+  if !lil_manifest::is_package_name(w.name) {
+    return "library name must be lowercase ascii + digits + underscore (got `{w.name}`)";
+  }
+  if RESERVED.contains(w.name) {
+    return "`{w.name}` is a reserved namespace name (the standard library is `std::`); choose another library name";
+  }
+  root = "{dir}/{w.name}";
+  if exists(root) {
+    return "`{w.name}/` already exists; refusing to overwrite";
+  }
+  for p in parts(w, floor) {
+    at = "{root}/{p.path}";
+    _ = mkdir_all(at[0..at.rfind("/") ?? 0]);
+    if !file(at).write(p.content).ok() {
+      return "cannot write {at}";
+    }
+  }
+  if path_sep() != '\\' {
+    mode: process::Command = "chmod 755 {process::path("{root}/release.sh")}";
+    if !mode.run().ok {
+      return "cannot make {root}/release.sh executable";
+    }
+  }
+  ""
+}
+
+pub fn run(args: vector<text>, floor: text) -> integer {
+  w = Wanted { name: "", native: false, chunk: false };
+  for a in args {
+    if a == "--native" {
+      w.native = true;
+    } else if a == "--chunk" {
+      w.chunk = true;
+    } else if !a.starts_with("-") && w.name == "" {
+      w.name = a;
+    } else {
+      eprintln("loft new: unknown argument `{a}`");
+      return 1;
+    }
+  }
+  if w.name == "" {
+    eprintln("loft new: library name required");
+    eprintln("  Usage: loft new <name> [--native] [--chunk]");
+    return 1;
+  }
+  why = make(".", w, floor);
+  if why != "" {
+    eprintln("loft new: {why}");
+    return 1;
+  }
+  println("Created library `{w.name}/`:");
+  for p in parts(w, floor) { println("  {p.path}"); }
+  println("\nNext steps:\n  cd {w.name}\n  loft test           # exercises the smoke test\n  $EDITOR src/{w.name}.loft   # add your library's API\n  ./release.sh        # when ready: test -> tag -> package -> GH release");
+  0
+}

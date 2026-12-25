@@ -29,6 +29,9 @@ use lil_fmt;
 use lil_fix;
 use lil_intel;
 use lil_project;
+use lil_new;
+use lil_migrate_long;
+use lil_library_image;
 use lil_per_file;
 use lil_registry;
 use lil_targets;
@@ -113,6 +116,18 @@ pub fn resolve_runtime_dir(root: text) -> text {
   "src/c"
 }
 
+// What `resolve_std_bundle` takes the standard library from: an image, or the directory of its sources.
+fn stdlib_source(path_dir: text, path_given: boolean) -> text {
+  if path_given {
+    return "{lil_test_run::canonical_path(path_dir)}/default";
+  }
+  root = discover_loft_root(path_dir, false);
+  for at in [env_variable("LOFT_LIL_STD_STORE") ?? "", "{program_directory()}/std.store", "{root}/target/selfhost-tools/std.store"] {
+    if at != "" && exists(at) { return at; }
+  }
+  "{root}/default"
+}
+
 // Resolve or elaborate the standard library `ir::Bundle` without requiring external Python setup.
 pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &integer) -> ir::Bundle? {
   w32 = (env_variable("LOFT_WIDTH") ?? "") == "32";
@@ -165,8 +180,7 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   }
   cdir = cache_dir() ?? "{temp_dir() ?? "/tmp"}/loft-cache";
   _ = mkdir_all(cdir);
-  wtag = if w32 { "-w32" } else { "" };
-  cached_store = "{cdir}/loft-lil-std-{LOFT_VERSION}{wtag}.store";
+  cached_store = lil_library_image::path(cdir, def_dir, "{program_directory()}/loft", w32);
   if !no_std_cache && exists(cached_store) {
     loaded_c = load::load(cached_store);
     if loaded_c != null {
@@ -437,7 +451,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     }
     if a == "--migrate-long" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_intel::run_migrate_long(rest);
+      return lil_migrate_long::run(rest);
     }
     if a == "--path" {
       if i >= len(raw_args) {
@@ -824,7 +838,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       }
     } else if a == "new" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_project::run_new(rest);
+      return lil_new::run(rest, LOFT_VERSION);
     } else if a == "cache" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       return lil_project::run_cache(rest);
@@ -887,17 +901,6 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
       return lil_interactive::run_debugger(std!, rest, lib_dirs, project_dir);
-    } else if a == "list-installed" {
-      return lil_registry::run_list_installed();
-    } else if a == "install" {
-      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_registry::run_install(rest);
-    } else if a == "pin" {
-      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_registry::run_pin(rest);
-    } else if a == "search" || a == "info" {
-      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_registry::run_search_or_info(a, rest);
     } else if a == "package" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       return lil_registry::run_package(rest);
@@ -905,11 +908,9 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       rt_dir = resolve_runtime_dir(discover_loft_root(path_dir, path_given));
       return lil_registry::run_build_native(rest, rt_dir);
-    } else if a == "verify-self" {
-      return lil_registry::run_verify_self();
-    } else if a == "update" || a == "audit" || a == "compat" || a == "registry" || a == "bundle" || a == "publish" || a == "yank" || a == "maintain-registry" || a == "self-update" {
+    } else if ["verify-self", "install", "pin", "update", "audit", "search", "info", "list-installed", "registry", "bundle", "publish", "compat", "yank", "maintain-registry", "self-update"].contains(a) {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_registry::run_misc_registry(a, rest);
+      return lil_registry::run_command(a, rest, LOFT_VERSION, stdlib_source(path_dir, path_given));
     } else if a == "generate" {
       eprintln("loft generate: a package's native part is written in C, not Rust, so there are no Rust stubs to generate.  List the C sources under `[c] shim = \"c/<file>.c\"` in loft.toml and bind each function with a `#c` declaration in the package's loft source (`loft new --native <name>` scaffolds one).");
       return 1;

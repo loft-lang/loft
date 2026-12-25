@@ -1,0 +1,65 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `loft new` (`lil_new`, @C101, @I77): a name that is no package name makes nothing, nothing that is
+// there is written over, and what is made is complete.
+//
+// CHANNEL: the assertions, and the files on disk.
+use lil_new::*;
+use lil_manifest;
+use process;
+
+fn room(name: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-new-{name}-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/in");
+  d
+}
+
+fn wanted(name: text) -> Wanted { Wanted { name: name, native: false, chunk: false } }
+
+fn read(path: text) -> text { file(path).content() ?? "" }
+
+#test
+fn test_a_name_that_is_none_makes_nothing() {
+  d = room("names");
+  for n in ["..", ".", "", "../x", "a/b", "a\\b", "Cargo", "my-pkg", "a b", "é"] {
+    why = make("{d}/in", wanted(n), "2026.12.0");
+    assert(why.starts_with("library name must be lowercase"), "`{n}`: {why}");
+  }
+  for n in ["std", "core"] {
+    why = make("{d}/in", wanted(n), "2026.12.0");
+    assert(why.contains("reserved namespace name"), "`{n}`: {why}");
+  }
+  assert(len(list_dir("{d}/in") ?? []) == 0 && len(list_dir(d) ?? []) == 1, "{list_dir(d)}");
+}
+
+#test
+fn test_what_is_there_is_not_written_over() {
+  d = room("twice");
+  assert(make(d, wanted("leaf"), "2026.12.0") == "", "first");
+  _ = file("{d}/leaf/README.md").write("mine\n");
+  assert(make(d, wanted("leaf"), "2026.12.0").contains("already exists"), "second");
+  assert(read("{d}/leaf/README.md") == "mine\n", read("{d}/leaf/README.md"));
+}
+
+#test
+fn test_a_plain_package() {
+  d = room("plain");
+  assert(make(d, wanted("leaf"), "2026.12.0") == "", "made");
+  m = lil_manifest::read(read("{d}/leaf/loft.toml"));
+  assert(m.name == "leaf" && m.version == "0.1.0" && read("{d}/leaf/loft.toml").contains("\nloft = \">=2026.12.0\"\n"), "{m}");
+  assert(!exists("{d}/leaf/c") && !exists("{d}/leaf/.github"), "only what was asked for");
+  assert(read("{d}/leaf/tests/01-smoke.loft").contains("#test\nfn hello_greets()"), "a marked test");
+  sh: process::Command = "test -x {process::path("{d}/leaf/release.sh")}";
+  assert(path_sep() == '\\' || sh.run().ok, "release.sh can be run");
+}
+
+#test
+fn test_a_native_part_and_a_workflow() {
+  d = room("native");
+  assert(make(d, Wanted { name: "leaf", native: true, chunk: true }, "2026.12.0") == "", "made");
+  assert(read("{d}/leaf/loft.toml").contains("[c]\nshim = \"c/leaf.c\"\n"), "the shim is listed");
+  assert(read("{d}/leaf/c/leaf.c").contains("int64_t leaf_answer(void) {{") && read("{d}/leaf/src/leaf.loft").contains("#c \"leaf_answer\" \"int64_t(void)\""), "one name on both sides");
+  y = read("{d}/leaf/.github/workflows/library-ci.yml");
+  assert(y.contains("package: [leaf]") && y.contains("loft --native --tests tests") && !y.contains("<name>"), y);
+}

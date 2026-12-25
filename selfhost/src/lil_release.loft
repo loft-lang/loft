@@ -1,0 +1,565 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — which release of a package an install takes: what the registry's index says of each one,
+// what a range admits, and the set of packages one asks for (PKG_REGISTRY.md § Yanking and
+// § Deprecation, PACKAGES.md § The `loft` floor).  Reads no file and asks no network.
+
+pub struct Release {
+  pub version: text,
+  pub url: text,
+  pub sha256: text,
+  // The loft it needs, a range; "" for any.
+  pub floor: text,
+  // It replaces every release from this one on; "" when it promises nothing.
+  pub compatible_with: text,
+  // Why nobody should take it any more; "" when it is not deprecated.
+  pub deprecated: text,
+  pub yanked: boolean,
+  pub prerelease: boolean,
+  pub dep_names: vector<text>,
+  pub dep_ranges: vector<text>,
+}
+
+pub struct Package {
+  pub name: text,
+  pub description: text,
+  // What is wrong with its entry: such a package is passed over, and the rest of the index stands.
+  pub problem: text,
+  pub releases: vector<Release>,
+}
+
+// ---- Versions and ranges -------------------------------------------------------------------
+
+// A whole number in digits alone, else -1.
+fn number(t: text) -> integer {
+  if t == "" || size(t) > 9 {
+    return -1;
+  }
+  n = 0;
+  for i in 0..size(t) {
+    c = t.byte_at(i);
+    if c < 48 || c > 57 {
+      return -1;
+    }
+    n = n * 10 + c - 48;
+  }
+  n
+}
+
+fn or_zero(n: integer) -> integer {
+  if n < 0 { 0 } else { n }
+}
+
+// Below, the same, or above: -1, 0 or 1.  A part that is no number counts as 0, and what follows a
+// `-` in the third is not looked at.
+pub fn compare(a: text, b: text) -> integer {
+  x = a.split('.');
+  y = b.split('.');
+  for i in 0..3 {
+    p = x[i] ?? "0";
+    q = y[i] ?? "0";
+    if i == 2 {
+      p = p.split('-')[0] ?? "";
+      q = q.split('-')[0] ?? "";
+    }
+    m = or_zero(number(p));
+    n = or_zero(number(q));
+    if m < n { return -1; }
+    if m > n { return 1; }
+  }
+  0
+}
+
+// Does the range name ONE release: `0.9.3`, as a lock and `pkg@0.9.3` write it, or `=0.9.3`, as a
+// manifest does?
+pub fn is_exact(range: text) -> boolean {
+  c = range.trim();
+  if c.starts_with("=") { c = c[1..size(c)].trim(); }
+  size(c) > 0 && c.byte_at(0) >= 48 && c.byte_at(0) <= 57
+}
+
+// `^0.1.2` and `~0.1.2` both mean: from there on, below the next middle number.
+fn in_line_of(version: text, low: text) -> boolean {
+  parts = low.split('.');
+  if len(parts) < 2 {
+    return false;
+  }
+  major = number(parts[0]!);
+  minor = number(parts[1]!);
+  if major < 0 || minor < 0 {
+    return false;
+  }
+  compare(version, low) >= 0 && compare(version, "{major}.{minor + 1}.0") < 0
+}
+
+pub fn satisfies(version: text, range: text) -> boolean {
+  c = range.trim();
+  if c == "" || c == "*" {
+    return true;
+  }
+  if c.contains(",") {
+    for part in c.split(',') {
+      if !satisfies(version, part) {
+        return false;
+      }
+    }
+    return true;
+  }
+  one = c[1..size(c)].trim();
+  if c.starts_with("^") || c.starts_with("~") {
+    return in_line_of(version, one);
+  }
+  if c.starts_with(">=") {
+    return compare(version, c[2..size(c)].trim()) >= 0;
+  }
+  if c.starts_with("<=") {
+    return compare(version, c[2..size(c)].trim()) <= 0;
+  }
+  if c.starts_with(">") {
+    return compare(version, one) > 0;
+  }
+  if c.starts_with("<") {
+    return compare(version, one) < 0;
+  }
+  if c.starts_with("=") {
+    return version == one;
+  }
+  version == c
+}
+
+// One to three whole numbers with dots between them.
+fn is_version(t: text) -> boolean {
+  parts = t.trim().split('.');
+  if t.trim() == "" || len(parts) > 3 {
+    return false;
+  }
+  for p in parts {
+    if number(p) < 0 {
+      return false;
+    }
+  }
+  true
+}
+
+// May a loft of version `running` load a package that asks for `floor`?  Stricter than a range of
+// packages (`manifest::check_version`): `>=`, `<=`, `>`, `<`, `=`, or a version alone for "from
+// there on"; anything else is no floor a loft can meet.
+pub fn floor_admits(floor: text, running: text) -> boolean {
+  if floor.trim() == "" {
+    return true;
+  }
+  for part in floor.split(',') {
+    p = part.trim();
+    signs = 0;
+    #decreases size(p) - signs
+    while signs < size(p) && (p.byte_at(signs) < 48 || p.byte_at(signs) > 57) && p.byte_at(signs) != 32 {
+      signs += 1;
+    }
+    op = p[0..signs];
+    want = p[signs..size(p)].trim();
+    if !is_version(want) {
+      return false;
+    }
+    way = compare(running, want);
+    holds = match op {
+      "" => way >= 0,
+      ">=" => way >= 0,
+      "<=" => way <= 0,
+      ">" => way > 0,
+      "<" => way < 0,
+      "=" => way == 0,
+      _ => false
+    };
+    if !holds {
+      return false;
+    }
+  }
+  true
+}
+
+// The release a library's range was built against, its lower bound: `>=0.9` gives `0.9.0`; "" for
+// an exact pin, `*`, or a range with none.
+pub fn line_of(range: text) -> text {
+  if is_exact(range) {
+    return "";
+  }
+  for part in range.split(',') {
+    p = part.trim();
+    from = if p.starts_with(">=") { 2 } else if p.starts_with("^") || p.starts_with("~") { 1 } else { 0 };
+    low = p[from..size(p)].trim();
+    if from > 0 && is_version(low) {
+      n = low.split('.');
+      return "{n[0]!}.{n[1] ?? "0"}.{n[2] ?? "0"}";
+    }
+  }
+  ""
+}
+
+// ---- The index -----------------------------------------------------------------------------
+
+// "" when `index` is one this loft reads, else why it is not.
+pub fn index_problem(index: const JsonValue) -> text {
+  if index.kind() != "JObject" {
+    return "registry.json: top-level must be an object";
+  }
+  if !index.has_field("schema_version") {
+    return "registry.json: missing `schema_version`";
+  }
+  v = index.field("schema_version").as_long();
+  if v != 1 { "registry.json: schema_version {v} unsupported — upgrade loft" } else { "" }
+}
+
+fn text_field(v: const JsonValue, name: text) -> text {
+  v.field(name).as_text() ?? ""
+}
+
+// What the index says of the package `name`, or null when it has none.
+pub fn package_of(index: const JsonValue, name: text) -> Package? {
+  packages = index.field("packages");
+  if !packages.has_field(name) {
+    return null;
+  }
+  entry = packages.field(name);
+  out = Package { name: name, description: text_field(entry, "description"), problem: "", releases: [] };
+  yanked: vector<text> = [];
+  marks = entry.field("yanked");
+  for i in 0..marks.len() { yanked += [marks.item(i).as_text() ?? ""]; }
+  versions = entry.field("versions");
+  for v in versions.keys() {
+    e = versions.field(v);
+    for need in ["url", "sha256", "size", "loft", "published"] {
+      if !e.has_field(need) && out.problem == "" {
+        out.problem = "package `{name}` version `{v}`: missing `{need}`";
+      }
+    }
+    r = Release {
+      version: v,
+      url: text_field(e, "url"),
+      sha256: text_field(e, "sha256"),
+      floor: text_field(e, "loft"),
+      compatible_with: text_field(e, "api_compatible_with"),
+      deprecated: text_field(e, "deprecated"),
+      yanked: yanked.contains(v),
+      prerelease: e.field("prerelease").as_bool() ?? false,
+      dep_names: [],
+      dep_ranges: [],
+    };
+    deps = e.field("deps");
+    names = deps.keys();
+    names.sort();
+    for d in names {
+      r.dep_names += [d];
+      r.dep_ranges += [text_field(deps, d)];
+    }
+    out.releases += [r];
+  }
+  out
+}
+
+// ---- Choosing a release --------------------------------------------------------------------
+
+// What the choice was made under.
+pub struct Rules {
+  // This loft's version, which a release's floor is judged by; "" for no judgement.
+  pub running: text,
+  pub prereleases: boolean,
+}
+
+// The place in `pkg.releases` of the newest release `range` admits, or -1.  A yanked or deprecated
+// release, one this loft cannot load, and a prerelease nobody asked for are passed over, except
+// that an exact pin names its release whatever became of it (but not a prerelease).
+pub fn newest(pkg: const Package, range: text, rules: const Rules) -> integer {
+  exact = is_exact(range);
+  best = -1;
+  for r in pkg.releases {
+    if !exact && (r.yanked || r.deprecated != "" || !floor_admits(r.floor, rules.running)) {
+      continue;
+    }
+    if r.prerelease && !rules.prereleases {
+      continue;
+    }
+    if !satisfies(r.version, range) {
+      continue;
+    }
+    if best < 0 || compare(r.version, pkg.releases[best]!.version) > 0 { best = r#index; }
+  }
+  best
+}
+
+// What was chosen for a project that already holds a release, and what it was not given.
+pub struct Choice {
+  pub best: integer,
+  // Newer releases that declare a break past the one held, the newest first.
+  pub withheld: vector<integer>,
+  // Newer ones that need a dependency past the release kept for it: with that need.
+  pub dragging: vector<integer>,
+  pub needs: vector<text>,
+}
+
+pub struct Pin {
+  pub name: text,
+  pub version: text,
+}
+
+pub fn pin_of(pins: const vector<Pin>, name: text) -> text {
+  for p in pins {
+    if p.name == name {
+      return p.version;
+    }
+  }
+  ""
+}
+
+fn newest_first(pkg: const Package, a: integer, b: integer) -> boolean {
+  compare(pkg.releases[a]!.version, pkg.releases[b]!.version) > 0
+}
+
+// The newest release that `range` admits and that still replaces `held`: a release that says it is
+// compatible from a later one on would break the project.  Without a held release, with one the
+// range itself leaves behind, and for an exact pin there is nothing to protect.  `kept` names the
+// release the whole set keeps for a package: a candidate that needs another is passed over too.
+pub fn drop_in(pkg: const Package, range: text, rules: const Rules, held: text, kept: const vector<Pin>) -> Choice {
+  if held == "" || is_exact(range) || !satisfies(held, range) {
+    return Choice { best: newest(pkg, range, rules), withheld: [], dragging: [], needs: [] };
+  }
+  out = Choice { best: -1, withheld: [], dragging: [], needs: [] };
+  for r in pkg.releases {
+    if r.yanked || (r.deprecated != "" && r.version != held) || (r.prerelease && !rules.prereleases) {
+      continue;
+    }
+    if !satisfies(r.version, range) || !floor_admits(r.floor, rules.running) {
+      continue;
+    }
+    above = compare(r.version, held) > 0;
+    if r.compatible_with != "" && compare(r.compatible_with, held) > 0 {
+      if above {
+        at = 0;
+        for w in out.withheld { if newest_first(pkg, w, r#index) { at = w#index + 1; } }
+        out.withheld = out.withheld[0..at] + [r#index] + out.withheld[at..len(out.withheld)];
+      }
+      continue;
+    }
+    need = "";
+    for d in r.dep_names {
+      k = pin_of(kept, d);
+      want = r.dep_ranges[d#index]!;
+      if need == "" && k != "" && !satisfies(k, want) { need = "{d} {want}"; }
+    }
+    if need != "" {
+      if above {
+        at = 0;
+        for w in out.dragging { if newest_first(pkg, w, r#index) { at = w#index + 1; } }
+        out.dragging = out.dragging[0..at] + [r#index] + out.dragging[at..len(out.dragging)];
+        out.needs = out.needs[0..at] + [need] + out.needs[at..len(out.needs)];
+      }
+      continue;
+    }
+    if out.best < 0 || compare(r.version, pkg.releases[out.best]!.version) > 0 { out.best = r#index; }
+  }
+  out
+}
+
+// Why `range` admits no release of `pkg`, in words that say what to do about it.
+pub fn no_release(pkg: const Package, range: text, rules: const Rules) -> text {
+  top = newest(pkg, "*", Rules { running: rules.running, prereleases: false });
+  listed = if top < 0 {
+    "no stable release"
+  } else if len(pkg.releases) > 1 {
+    "the newest is {pkg.releases[top]!.version}; older releases are held — ask for one by exact version"
+  } else {
+    "the newest is {pkg.releases[top]!.version}"
+  };
+  yanked: vector<text> = [];
+  deprecated: vector<text> = [];
+  why = "";
+  for r in pkg.releases {
+    if satisfies(r.version, range) {
+      if r.yanked { yanked += [r.version]; }
+      if r.deprecated != "" {
+        deprecated += [r.version];
+        if why == "" { why = r.deprecated; }
+      }
+    }
+  }
+  because = if len(yanked) > 0 {
+    " — every version that matches is yanked ({yanked.join(", ")}); raise the constraint, or ask for one by exact version to take it anyway"
+  } else if len(deprecated) > 0 {
+    " — every version that matches is deprecated ({deprecated.join(", ")}): {why}; raise the constraint"
+  } else {
+    ""
+  };
+  "no version of `{pkg.name}` satisfies constraint `{range}` ({listed}){because}"
+}
+
+// ---- The set an install takes --------------------------------------------------------------
+
+pub struct Wanted {
+  pub name: text,
+  pub range: text,
+}
+
+pub struct Taken {
+  pub name: text,
+  pub release: Release,
+}
+
+pub struct Plan {
+  // The packages in the order they were reached: the one asked for, then what each one needs.
+  pub taken: vector<Taken>,
+  // What to tell the reader on the way.
+  pub notes: vector<text>,
+  // Why there is no plan; "" when there is one.
+  pub problem: text,
+}
+
+pub struct Project {
+  // What the project's lock holds.
+  pub held: vector<Pin>,
+  // What its `loft.toml` declares, which binds a package wherever it is pulled in.
+  pub declared: vector<Wanted>,
+  // Whether the packages the asked one pulls in stay where the lock has them.
+  pub keep_locked: boolean,
+  pub rules: Rules,
+}
+
+fn declared_range(project: const Project, name: text) -> text {
+  for w in project.declared {
+    if w.name == name {
+      return w.range;
+    }
+  }
+  ""
+}
+
+// The packages one can reach here, and what the plan would keep of each: what it already took, else
+// the drop-in for what the lock holds.
+fn kept_for(index: const JsonValue, project: const Project, plan: const Plan, r: const Package) -> vector<Pin> {
+  out: vector<Pin> = [];
+  for rel in r.releases {
+    for d in rel.dep_names {
+      if pin_of(out, d) != "" {
+        continue;
+      }
+      chosen = "";
+      for t in plan.taken { if t.name == d { chosen = t.release.version; } }
+      held = pin_of(project.held, d);
+      if chosen == "" && held != "" {
+        p = package_of(index, d);
+        if p != null {
+          none: vector<Pin> = [];
+          c = drop_in(p!, "*", project.rules, held, none);
+          if c.best >= 0 { chosen = p!.releases[c.best]!.version; }
+        }
+      }
+      if chosen != "" { out += [Pin { name: d, version: chosen }]; }
+    }
+  }
+  out
+}
+
+struct Ask {
+  name: text,
+  range: text,
+  // The package that needs it ("" for the one asked for), and the range it gave alone.
+  by: text,
+  needs: text,
+}
+
+// The set installing `name` takes.  `range` "" is what the project declares for it, else any.
+// `line` keeps the package itself in the line of an earlier release ("" for the newest).
+pub fn plan(index: const JsonValue, name: text, range: text, line: text, project: const Project) -> Plan {
+  out = Plan { taken: [], notes: [], problem: "" };
+  first = if range != "" { range } else { declared_range(project, name) };
+  // What is still to be looked at, the next one last: a package's needs come right after it.
+  open: vector<Ask> = [Ask { name: name, range: first, by: "", needs: first }];
+  #ends "each round takes one ask away and adds the needs of a package not taken before, and the index has finitely many"
+  while len(open) > 0 {
+    ask = open[len(open) - 1]!;
+    open = open[0..len(open) - 1];
+    known = false;
+    for t in out.taken { if t.name == ask.name { known = true; } }
+    if known {
+      continue;
+    }
+    root = declared_range(project, ask.name);
+    take_one(index, ask, line, project, out);
+    if out.problem != "" {
+      if ask.by != "" && root != "" && root != ask.needs {
+        out.problem += " — `{ask.by}` requires `{ask.name} {ask.needs}` and this project declares `{ask.name} = \"{root}\"`; change the declaration to a version `{ask.by}` accepts";
+      }
+      return out;
+    }
+    got = out.taken[len(out.taken) - 1]!;
+    n = len(got.release.dep_names);
+    for i in 0..n {
+      d = got.release.dep_names[n - 1 - i]!;
+      needs = got.release.dep_ranges[n - 1 - i]!;
+      own = declared_range(project, d);
+      both = if own != "" && own != needs { "{needs}, {own}" } else { needs };
+      open += [Ask { name: d, range: both, by: got.name, needs: needs }];
+    }
+  }
+  out
+}
+
+fn take_one(index: const JsonValue, ask: const Ask, line: text, project: const Project, out: &Plan) {
+  if ask.name == "loft" {
+    out.problem = if ask.by == "" {
+      "`loft` is the toolchain, not a library.  To update it: loft self-update"
+    } else {
+      "`{ask.by}` depends on `loft`, which is the toolchain rather than a library.  A package states the loft it needs with `loft = \"...\"` under `[package]`."
+    };
+    return;
+  }
+  found = package_of(index, ask.name);
+  if found == null || found!.problem != "" {
+    out.problem = "package `{ask.name}` not found in registry";
+    if found != null { out.notes += ["loft: registry index — 1 package(s) skipped as unreadable: {found!.problem}"]; }
+    return;
+  }
+  pkg = found!;
+  held = pin_of(project.held, ask.name);
+  range = if ask.range == "" { "*" } else { ask.range };
+  if project.keep_locked && ask.by != "" && held != "" && satisfies(held, range) {
+    for r in pkg.releases { if r.version == held { range = "={held}"; } }
+  }
+  // A range a PUBLISHED library gives stays in the line of the release it was built against; the
+  // project's own declarations are its author's choice.
+  stay = if held != "" {
+    ""
+  } else if ask.by == "" {
+    line
+  } else if declared_range(project, ask.name) != "" {
+    ""
+  } else {
+    line_of(range)
+  };
+  kept = kept_for(index, project, out, pkg);
+  c = drop_in(pkg, range, project.rules, if stay != "" { stay } else { held }, kept);
+  if stay != "" {
+    // (What a line leaves out is no news; and where nothing is left in it, the newest will do.)
+    c.withheld = [];
+    if c.best < 0 { c = Choice { best: newest(pkg, range, project.rules), withheld: [], dragging: [], needs: [] }; }
+  }
+  for w in c.withheld {
+    r = pkg.releases[w]!;
+    out.notes += ["note: `{ask.name}` {r.version} is available but declares a break past the {held} you hold (api_compatible_with = {r.compatible_with}); staying compatible.  Ask for it by version to take it."];
+  }
+  for w in c.dragging {
+    need = c.needs[w#index]!;
+    out.notes += ["note: `{ask.name}` {pkg.releases[w]!.version} is available but needs `{need}`, past the `{need.split(' ')[0]!}` this project keeps; staying compatible.  Ask for both by version to take them."];
+  }
+  if c.best < 0 {
+    out.problem = no_release(pkg, range, project.rules);
+    return;
+  }
+  best = pkg.releases[c.best]!;
+  if best.deprecated != "" {
+    top = newest(pkg, "*", Rules { running: project.rules.running, prereleases: false });
+    newer = if top >= 0 { "; the newest is {pkg.releases[top]!.version}" } else { "" };
+    out.notes += ["note: `{ask.name}` {best.version} is deprecated: {best.deprecated}{newer}"];
+  }
+  out.taken += [Taken { name: ask.name, release: best }];
+}

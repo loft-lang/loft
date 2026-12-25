@@ -1,0 +1,259 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The package commands (`lil_registry_cmd`, @I77) against a registry that is a directory read through
+// `file://`: what is refused leaves no package and no lock behind, what is installed is the bytes the
+// index names, the lock holds them, and `loft.toml` says what the project depends on.  (The index here
+// is not signed: it names archives made during the test; `registry_cache_test` has the signatures.)
+//
+// CHANNEL: the assertions, and the files a command leaves.
+use lil_registry_cmd;
+use lil_registry_cache;
+use lil_install;
+use lil_integrity;
+use lil_manifest;
+use lil_advisory;
+use lil_release;
+use process;
+
+fn clear(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+fn pack(d: text, what: text) -> text {
+  at = "{d}/served/{what}.tar.gz";
+  c: process::Command = "tar -czf {process::path(at)} -C {process::path("{d}/made")} {what}";
+  r = c.run();
+  assert(r.ok, r.stderr);
+  at
+}
+
+fn room(name: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-packages-{name}-{now()}-{ticks()}";
+  for part in ["served", "home", "project", "made"] { _ = mkdir_all("{d}/{part}"); }
+  d
+}
+
+// The archive of a package, in the registry; its entry in the index.
+fn release(d: text, name: text, version: text, extra: text) -> text {
+  top = "{d}/made/{name}-{version}";
+  _ = mkdir_all("{top}/src");
+  _ = file("{top}/loft.toml").write("[package]\nname = \"{name}\"\nversion = \"{version}\"\n");
+  _ = file("{top}/src/{name}.loft").write("pub fn here() -> text {{ \"{version}\" }}\n");
+  at = pack(d, "{name}-{version}");
+  b = read_bytes(at) ?? [];
+  "\"{version}\": {{\"url\": \"file://{at}\", \"sha256\": \"{lil_integrity::sha256_hex(b)}\", \"size\": {len(b)}, \"loft\": \"\", \"published\": \"2026-01-01\"{extra}}}"
+}
+
+fn serve(d: text, packages: text) {
+  _ = file("{d}/served/index.json").write("{{\"schema_version\": 1, \"packages\": {{{packages}}}}}");
+}
+
+fn advise(d: text, severity: text) {
+  _ = file("{d}/served/advisories.json").write("{{\"schema_version\": 1, \"advisories\": [{{\"id\": \"A-1\", \"severity\": \"{severity}\", \"summary\": \"it leaks\", \"published\": \"2026-01-01\", \"packages\": [{{\"name\": \"leaf\", \"affected\": \">=0.1.0, <0.2.0\", \"fixed_in\": \"0.2.0\"}}]}}]}}");
+}
+
+fn options(d: text) -> lil_install::Options {
+  o = lil_install::default_options("2026.12.0");
+  o.home = "{d}/home";
+  o.url = "file://{d}/served/index.json";
+  o.project = "{d}/project";
+  o.lock_path = "{d}/project/loft.lock";
+  o.allow_unsigned = true;
+  o.refresh = true;
+  o.offline = false;
+  o
+}
+
+fn has(d: text, package: text) -> boolean {
+  exists("{d}/home/.loft/registry/{package}/loft.toml")
+}
+
+fn read(path: text) -> text { if exists(path) { file(path).content() ?? "" } else { "" } }
+
+// `tree` 0.1.0, which needs `leaf`; `leaf` 0.1.0 and 0.1.1, and 0.2.0 that says it breaks them.
+fn grown(name: text) -> text {
+  d = room(name);
+  tree = release(d, "tree", "0.1.0", ", \"deps\": {{\"leaf\": \"^0.1\"}}");
+  leaf = [release(d, "leaf", "0.1.0", ""), release(d, "leaf", "0.1.1", ""), release(d, "leaf", "0.2.0", ", \"api_compatible_with\": \"0.2.0\"")].join(", ");
+  serve(d, "\"tree\": {{\"description\": \"a tall one\", \"versions\": {{{tree}}}}}, \"leaf\": {{\"versions\": {{{leaf}}}}}");
+  d
+}
+
+fn test_an_install_brings_what_a_package_needs_and_says_so() {
+  d = grown("install");
+  assert(lil_registry_cmd::run_install(["tree"], options(d)) == 0, "installed");
+  assert(has(d, "tree-0.1.0") && has(d, "leaf-0.1.1") && !has(d, "leaf-0.2.0"), "the newest in the range");
+  lock = read("{d}/project/loft.lock");
+  assert(lock.contains("name = \"tree\"") && lock.contains("name = \"leaf\"") && lock.contains("version = \"0.1.1\"") && lock.contains("sha256 = "), "the lock holds both: {lock}");
+  toml = lil_manifest::read(read("{d}/project/loft.toml"));
+  assert(toml.name == "project" && len(toml.dependencies) == 1 && toml.dependencies[0]!.value == "^0.1.0", "declared");
+  clear(d);
+}
+
+fn test_an_index_nobody_signed_installs_nothing() {
+  d = grown("unsigned");
+  o = options(d);
+  o.allow_unsigned = false;
+  assert(lil_registry_cmd::run_install(["tree"], o) == 1, "refused");
+  assert(!has(d, "tree-0.1.0") && read("{d}/project/loft.lock") == "" && read("{d}/project/loft.toml") == "", "nothing is left");
+  clear(d);
+}
+
+fn test_other_bytes_than_the_index_names_are_not_installed() {
+  d = grown("bytes");
+  _ = file("{d}/made/leaf-0.1.1/src/leaf.loft").write("pub fn here() -> text {{ \"another\" }}\n");
+  _ = pack(d, "leaf-0.1.1");
+  assert(lil_registry_cmd::run_install(["leaf@0.1.1"], options(d)) == 1, "refused");
+  assert(!has(d, "leaf-0.1.1") && read("{d}/project/loft.lock") == "", "nothing is left");
+  clear(d);
+}
+
+fn test_a_locked_version_is_the_same_bytes_for_ever() {
+  d = grown("again");
+  assert(lil_registry_cmd::run_install(["leaf@0.1.0"], options(d)) == 0, "installed");
+  before = read("{d}/project/loft.lock");
+  _ = file("{d}/made/leaf-0.1.0/src/leaf.loft").write("pub fn here() -> text {{ \"another\" }}\n");
+  at = pack(d, "leaf-0.1.0");
+  b = read_bytes(at) ?? [];
+  serve(d, "\"leaf\": {{\"versions\": {{\"0.1.0\": {{\"url\": \"file://{at}\", \"sha256\": \"{lil_integrity::sha256_hex(b)}\", \"size\": 1, \"loft\": \"\", \"published\": \"\"}}}}}}");
+  r = lil_install::install_one(lil_install::source(options(d)), "leaf", "0.1.0", options(d));
+  assert(r.problem.starts_with("`leaf` 0.1.0 does not match your lockfile: it records sha256 "), r.problem);
+  assert(read("{d}/project/loft.lock") == before, "the lock stays");
+  clear(d);
+}
+
+fn test_a_critical_advisory_stops_an_install_and_a_lesser_one_does_not() {
+  d = grown("advice");
+  advise(d, "security_critical");
+  r = lil_install::install_one(lil_install::source(options(d)), "tree", "", options(d));
+  assert(r.problem == "leaf 0.1.1 is affected by A-1 (security_critical): it leaks; fixed in leaf 0.2.0 — loft install leaf@0.2.0.  To use it anyway while porting off it: LOFT_SECURITY_OVERRIDE=A-1", r.problem);
+  assert(!has(d, "tree-0.1.0") && !has(d, "leaf-0.1.1"), "nothing is left");
+  // (The feed is read once a day: a new one is asked for by another home.)
+  advise(d, "security_high");
+  clear("{d}/home");
+  assert(lil_registry_cmd::run_install(["tree"], options(d)) == 0, "a high one warns");
+  assert(lil_registry_cmd::run_audit(options(d)) == 2, "and is found afterwards");
+  clear(d);
+}
+
+fn test_a_feed_that_is_not_one_stops_an_install() {
+  d = grown("feed");
+  _ = file("{d}/served/advisories.json").write(read("{d}/served/index.json"));
+  r = lil_install::install_one(lil_install::source(options(d)), "leaf", "", options(d));
+  assert(r.problem == "advisories.json: missing `advisories`; nothing is installed without the advisories", r.problem);
+  assert(lil_registry_cmd::run_audit(options(d)) == 4, "and an audit");
+  clear(d);
+}
+
+fn test_severities_have_an_order_and_strict_and_waived_change_the_verdict() {
+  feed = json_parse("{{\"schema_version\": 1, \"advisories\": [{{\"id\": \"H\", \"severity\": \"security_high\", \"summary\": \"s\", \"published\": \"p\", \"packages\": [{{\"name\": \"a\", \"affected\": \"<2.0.0\"}}]}}]}}");
+  assert(lil_advisory::feed_problem(feed) == "", "a feed");
+  assert(lil_advisory::assess(feed, "a", "1.0.0", false, []).lines == ["warning: a 1.0.0 is affected by H (security_high): s"], "said");
+  assert(lil_advisory::assess(feed, "a", "1.0.0", true, []).refusal != "", "strict refuses");
+  assert(lil_advisory::assess(feed, "a", "1.0.0", true, ["H"]).refusal == "", "unless it is waived");
+  assert(len(lil_advisory::hits(feed, "a", "2.0.0")) == 0 && len(lil_advisory::hits(feed, "b", "1.0.0")) == 0, "neither the mended release nor another package");
+  assert(lil_advisory::rank("security_critical") > lil_advisory::rank("security_high") && lil_advisory::rank("security_high") > lil_advisory::rank("bug") && lil_advisory::rank("bug") > lil_advisory::rank("deprecated"), "the order");
+  untold = json_parse("{{\"schema_version\": 1, \"advisories\": [{{\"id\": \"H\", \"summary\": \"s\", \"published\": \"p\", \"packages\": []}}]}}");
+  assert(lil_advisory::feed_problem(untold) == "advisory `H`: missing `severity`", "every entry is understood");
+}
+
+fn test_an_update_looks_at_the_lock_and_at_what_is_declared() {
+  d = grown("update");
+  _ = file("{d}/project/loft.toml").write("[package]\nname = \"p\"\n\n[dependencies]\nleaf = \">=0.1.0\"\n");
+  assert(lil_registry_cmd::run_install(["leaf@0.1.0"], options(d)) == 0, "installed");
+  _ = file("{d}/project/loft.toml").write("[package]\nname = \"p\"\n\n[dependencies]\nleaf = \">=0.1.0\"\ntree = \"^0.1\"\nbeside = {{ path = \"../beside\" }}\n");
+  before = read("{d}/project/loft.lock");
+  assert(lil_registry_cmd::run_update(["--check"], options(d)) == 1, "they differ");
+  assert(lil_registry_cmd::run_update(["--dry-run"], options(d)) == 0 && read("{d}/project/loft.lock") == before, "nothing is written");
+  index = lil_install::load_index(options(d), false).index;
+  s = lil_registry_cmd::step_of(index, lil_registry_cmd::Work { name: "leaf", held: "0.1.0" }, ">=0.1.0", "");
+  assert(s.to == "0.1.1" && len(s.lines) == 2 && s.lines[0]!.contains("0.2.0 held back"), "a release that breaks what is held is named, not taken");
+  assert(lil_registry_cmd::run_update([], options(d)) == 0, "updated");
+  after = read("{d}/project/loft.lock");
+  assert(after.contains("version = \"0.1.1\"") && after.contains("name = \"tree\"") && !after.contains("0.1.0\"\nurl = \"file://{d}/served/leaf"), after);
+  assert(lil_registry_cmd::run_update(["--check"], options(d)) == 0, "and now they agree");
+  assert(lil_registry_cmd::run_update(["beside"], options(d)) == 1, "a path is not the registry's");
+  clear(d);
+}
+
+fn test_a_script_is_pinned_beside_itself() {
+  d = grown("pin");
+  script = "{d}/project/one.loft";
+  _ = file(script).write("// use nothing;\nuse leaf::*;\nuse beside;\nfn main() {{}}\n");
+  assert(lil_registry_cmd::used_names(read(script)) == ["leaf", "beside"], "its uses");
+  assert(lil_registry_cmd::run_pin([script], options(d)) == 0, "pinned");
+  assert(read("{script}.lock").contains("name = \"leaf\"") && read("{d}/project/loft.lock") == "", "in `<script>.lock` alone");
+  clear(d);
+}
+
+fn test_a_lock_of_a_newer_loft_is_not_touched() {
+  d = grown("schema");
+  newer = "schema_version = 9\n";
+  _ = file("{d}/project/loft.lock").write(newer);
+  assert(lil_registry_cmd::run_install(["leaf"], options(d)) == 1, "refused");
+  assert(!has(d, "leaf-0.1.1") && read("{d}/project/loft.lock") == newer, "nothing is fetched, and it stays");
+  clear(d);
+}
+
+fn test_offline_takes_what_is_here_and_nothing_else() {
+  d = grown("offline");
+  o = options(d);
+  o.offline = true;
+  assert(lil_registry_cmd::run_install(["leaf"], o) == 1, "no index here");
+  assert(lil_registry_cmd::run_install(["leaf@0.1.0"], options(d)) == 0, "online");
+  assert(lil_registry_cmd::run_install(["leaf@0.1.0"], o) == 0, "it is here");
+  r = lil_install::install_one(lil_install::source(o), "leaf", "0.1.1", o);
+  assert(r.problem == "package `leaf-0.1.1` not cached; offline mode refuses to fetch", r.problem);
+  clear(d);
+}
+
+fn test_a_directory_is_installed_under_its_own_name() {
+  d = grown("directory");
+  made = "{d}/made/leaf-0.1.0";
+  _ = mkdir_all("{made}/target");
+  _ = file("{made}/target/x").write("built");
+  assert(lil_registry_cmd::run_install([made], options(d)) == 0, "installed");
+  assert(exists("{d}/home/.loft/lib/leaf/src/leaf.loft") && !exists("{d}/home/.loft/lib/leaf/target"), "without what a tool keeps there");
+  _ = file("{made}/loft.toml").write("[package]\nname = \"../out\"\n");
+  assert(lil_registry_cmd::run_install([made], options(d)) == 1 && !exists("{d}/home/.loft/out"), "a name does not choose where it lands");
+  clear(d);
+}
+
+fn test_a_bundle_is_checked_before_any_of_it_is_taken() {
+  d = grown("bundle");
+  out = "{d}/carried";
+  assert(lil_registry_cmd::run_bundle(["export", out, "--packages", "leaf"], options(d)) == 0, "exported");
+  there = options(d);
+  there.home = "{d}/elsewhere";
+  there.allow_unsigned = false;
+  assert(lil_registry_cmd::run_bundle(["import", out], there) == 1, "nobody signed it");
+  assert(!exists("{there.home}/.loft/registry/index.json"), "nothing is written");
+  there.allow_unsigned = true;
+  assert(lil_registry_cmd::run_bundle(["import", out], there) == 0 && exists("{there.home}/.loft/registry/leaf-0.2.0/loft.toml"), "imported");
+  _ = file("{d}/made/leaf-0.2.0/src/leaf.loft").write("pub fn here() -> text {{ \"another\" }}\n");
+  _ = write_bytes("{out}/packages/leaf-0.2.0.tar.gz", read_bytes(pack(d, "leaf-0.2.0")) ?? []);
+  there.home = "{d}/third";
+  assert(lil_registry_cmd::run_bundle(["import", out], there) == 1 && !exists("{there.home}/.loft/registry/leaf-0.2.0"), "nor other bytes than the index names");
+  clear(d);
+}
+
+fn test_a_manifest_is_read_in_every_shape_a_dependency_has() {
+  m = lil_manifest::read("version = \"9\"\n[package] # the package\nname = \"a#b\" # its name\nversion = \"1.2.3\"\n[library]\nentry = \"src/x.loft\"\n[dependencies]\na = \"^0.1\"\nb = {{ path = \"../b\", version = \">=0.2\" }}\nc = {{version=\"1.0\",path=\"/c\"}}\nd = {{ version = \"0.3\" }}\n[build]\nname = \"other\"\n");
+  assert(m.name == "a#b" && m.version == "1.2.3" && m.entry == "src/x.loft", "{m:j}");
+  got = [for d in m.dependencies { "{d.name}|{lil_manifest::path_of(d.value)}|{lil_manifest::range_of(d.value)}" }];
+  assert(got == ["a||^0.1", "b|../b|>=0.2", "c|/c|1.0", "d||0.3"], got.join(" "));
+  assert(lil_manifest::read("[package]\nversion = \"1\"\n").name == "", "a missing name is missing");
+}
+
+fn test_a_declaration_keeps_the_rest_of_the_manifest() {
+  bare = "[package]\nname = \"a\"";
+  assert(lil_manifest::declared(bare, "x", "^1") == "[package]\nname = \"a\"\n\n[dependencies]\nx = \"^1\"\n", "a section is opened");
+  full = "[dependencies]\n# why\ny = {{ path = \"../y\" }}\n\n[build]\nz = 1\n";
+  assert(lil_manifest::declared(full, "x", "^1") == "[dependencies]\n# why\ny = {{ path = \"../y\" }}\nx = \"^1\"\n\n[build]\nz = 1\n", "at the end of its section");
+  assert(lil_manifest::declared(full, "y", "^1") == "", "a declared name is left alone");
+  assert(lil_manifest::redeclared(full, "y", "^1") == "", "and one with a path alone cannot be moved");
+  assert(lil_manifest::redeclared("[dependencies]\nx = \"^1\" # mine\ny = {{ version = \"1\", path = \"p\" }}\n", "x", "2.0") == "[dependencies]\nx = \"2.0\"  # mine\ny = {{ version = \"1\", path = \"p\" }}\n", "a range is moved");
+  assert(lil_manifest::redeclared("[dependencies]\ny = {{ version = \"1\", path = \"p\" }}\n", "y", "2.0") == "[dependencies]\ny = {{ version = \"2.0\", path = \"p\" }}\n", "in a table too");
+}

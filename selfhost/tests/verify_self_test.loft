@@ -1,0 +1,150 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `loft verify-self` (`lil_verify_self`, @I90) over a small installation made here: a file changed,
+// missing or added is named, a manifest path that leaves the bundle is never read, a standard library
+// that is not the bundle's is told, and "intact" is never reported as "authentic".
+//
+// CHANNEL: the assertions — the state of each check, its line and the exit code.
+use lil_verify_self::*;
+use lil_install;
+use lil_integrity;
+use lil_registry_cache;
+
+fn digest(path: text) -> text { lil_integrity::sha256_hex(read_bytes(path) ?? []) }
+
+fn list(root: text, more: text) {
+  lines = [for f in ["bin/loft", "default/01_code.loft", "default/02_images.loft"] { "{digest("{root}/{f}")}  {f}\n" }];
+  _ = file("{root}/SHA256SUMS").write(lines.join("") + more);
+}
+
+// An installation whose manifest is right.
+fn bundle(name: text) -> text {
+  root = "{temp_dir() ?? "."}/loft-verify-{name}-{now()}-{ticks()}";
+  _ = mkdir_all("{root}/bin");
+  _ = mkdir_all("{root}/default");
+  _ = file("{root}/bin/loft").write("binary\n");
+  _ = file("{root}/default/01_code.loft").write("fn a() {{}}\n");
+  _ = file("{root}/default/02_images.loft").write("fn b() {{}}\n");
+  list(root, "");
+  root
+}
+
+fn looked(root: text) -> vector<Check> { local_checks(root, "{root}/default", []) }
+
+fn failed(cs: const vector<Check>) -> text { [for c in cs if c.state == Failed { c.line }].join("|") }
+
+fn offline(root: text) -> lil_install::Options {
+  o = lil_install::default_options("2026.12.0");
+  o.home = "{root}/home";
+  o.url = "file://{root}/served/index.json";
+  o.allow_unsigned = true;
+  o.keys = [];
+  o
+}
+
+#test
+fn test_an_intact_installation() {
+  root = bundle("intact");
+  cs = looked(root);
+  assert(failed(cs) == "" && len([for c in cs if c.state == Fine { c }]) == 3, "{cs}");
+  assert(cs[0]!.line == "files: 3 file(s) match", cs[0]!.line);
+  assert(run(root, "{root}/default", "t", offline(root)) == 0, "intact");
+}
+
+#test
+fn test_a_changed_file_is_named() {
+  root = bundle("changed");
+  _ = file("{root}/default/02_images.loft").write("fn c() {{}}\n");
+  assert(failed(looked(root)) == "files: 1 changed: default/02_images.loft", failed(looked(root)));
+  assert(run(root, "{root}/default", "t", offline(root)) == 1, "changed");
+}
+
+#test
+fn test_a_missing_file_is_named() {
+  root = bundle("missing");
+  _ = delete("{root}/bin/loft");
+  assert(failed(looked(root)) == "files: 1 missing: bin/loft", failed(looked(root)));
+}
+
+#test
+fn test_a_path_that_leaves_the_bundle() {
+  for p in ["../x", "a/../../x", "/etc/x", "a..b", "C:x", "C:\\x", "\\x", "a\\b"] { assert(escapes(p), p); }
+  for p in ["bin/loft", "default/01_code.loft", "a.b/c", ".hidden", "c"] { assert(!escapes(p), p); }
+  root = bundle("escape");
+  // The digest is right, so only the path can be what is wrong.
+  _ = file("{root}/../loft-outside.txt").write("outside\n");
+  list(root, "{digest("{root}/../loft-outside.txt")}  ../loft-outside.txt\n");
+  assert(failed(looked(root)) == "files: 1 changed: ../loft-outside.txt (rejected: path escapes the bundle)", failed(looked(root)));
+}
+
+#test
+fn test_an_added_library_file() {
+  root = bundle("added");
+  _ = file("{root}/default/notes.txt").write("mine\n");
+  assert(failed(looked(root)) == "", failed(looked(root)));
+  _ = file("{root}/default/99_extra.loft").write("fn x() {{}}\n");
+  assert(failed(looked(root)).starts_with("stdlib set: 1 file(s) in default/ that the release did not ship") && failed(looked(root)).ends_with(": 99_extra.loft"), failed(looked(root)));
+}
+
+#test
+fn test_another_library_than_the_bundles() {
+  root = bundle("shadow");
+  other = bundle("shadowing");
+  assert(failed(local_checks(root, "{other}/default", [])).starts_with("loaded stdlib: SHADOWED — loft loads {other}/default"), "same content");
+  _ = file("{other}/default/01_code.loft").write("fn z() {{}}\n");
+  _ = delete("{other}/default/02_images.loft");
+  why = failed(local_checks(root, "{other}/default", []));
+  assert(why.starts_with("loaded stdlib: NOT this release") && why.ends_with("; 1 differ: 01_code.loft; 1 absent: 02_images.loft"), why);
+}
+
+#test
+fn test_a_library_image() {
+  root = bundle("image");
+  _ = file("{root}/bin/std.store").write("image\n");
+  at = "{root}/bin/std.store";
+  assert(failed(local_checks(root, at, [])).ends_with("the manifest lists no such image"), "not listed");
+  list(root, "{digest(at)}  bin/std.store\n");
+  assert(failed(local_checks(root, at, [])) == "", "listed");
+}
+
+#test
+fn test_nothing_to_check_against() {
+  root = bundle("none");
+  _ = delete("{root}/SHA256SUMS");
+  assert(run(root, "{root}/default", "t", offline(root)) == 2, "no manifest");
+}
+
+#test
+fn test_the_manifests_lines() {
+  es = entries("aa  bin/loft\n\nbb *default/a b.loft\r\ncombined  cc\nalone\n");
+  assert(len(es) == 2 && es[0]!.path == "bin/loft" && es[0]!.digest == "aa" && es[1]!.path == "default/a b.loft" && es[1]!.digest == "bb", "{es}");
+}
+
+#test
+fn test_intact_is_not_authentic() {
+  root = bundle("origin");
+  here = digest("{root}/SHA256SUMS");
+  assert(origin_check(root, "").state == Skipped, "nothing published");
+  assert(origin_check(root, here.to_uppercase()).state == Fine, "the same");
+  assert(origin_check(root, "00").state == Failed && origin_check(root, "00").line.contains("signed registry index"), "another");
+  // The whole command, with an index that names this build: right, then another digest.
+  _ = mkdir_all("{root}/served");
+  for d in [here, "00"] {
+    _ = file("{root}/served/index.json").write("{{\"schema_version\": 1, \"updated\": \"2026-01-01T00:00:00Z\", \"packages\": {{\"loft\": {{\"versions\": {{\"2026.12.0\": {{\"url\": \"\", \"sha256\": \"\", \"binaries\": {{\"t\": {{\"manifest_sha256\": \"{d}\"}}}}}}}}}}}}}}");
+    o = offline(root);
+    o.home = "{root}/home-{d#index}";
+    o.allow_stale = true;
+    assert(run(root, "{root}/default", "t", o) == d#index, "round {d#index}");
+  }
+}
+
+#test
+fn test_the_registrys_seed() {
+  root = bundle("seed");
+  _ = mkdir_all("{root}/registry");
+  _ = file("{root}/registry/source").write("https://example.com/index.json\n");
+  _ = file("{root}/registry/index.json").write("{{}}");
+  why = failed(local_checks(root, "{root}/default", lil_integrity::trusted_keys()));
+  assert(why.contains("registry seed: index.json does not verify") && why.contains("registry seed: advisories.json cannot be read"), why);
+}

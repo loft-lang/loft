@@ -3,41 +3,19 @@
 //
 // @I77, @PLN91 — Package, lockfile, self-verification, and registry subcommands for the unified
 // self-hosted `loft` CLI executable (`doc/claude/plans/91-self-host/cli-driver.md` Step 13):
-// `install`, `pin`, `update`, `search`, `info`, `list-installed`, `audit`, `package`,
-// `publish`, `yank`, `bundle`, `registry`, `maintain-registry`, `build-native`, `compat`,
-// `self-update`, and `verify-self`.
+// `package`, `publish`, `build-native`, `verify-self`, `compat` and `self-update` here; those that ask
+// the registry are in `lil_registry_cmd`.
 
 use process;
 use lil_test_run;
 use lil_c_driver;
-use lil_project;
+use lil_manifest;
+use lil_package;
+use lil_integrity;
+use lil_registry_cmd;
+use lil_verify_self;
+use lil_install;
 
-pub const NOTHING_TO_VERIFY = 2;
-
-fn user_loft_home() -> text {
-  ov = env_variable("LOFT_HOME") ?? "";
-  if ov != "" {
-    return ov;
-  }
-  hm = env_variable("HOME") ?? env_variable("USERPROFILE") ?? ".";
-  "{hm}/.loft"
-}
-
-pub fn registry_cache_dir() -> text {
-  ov = env_variable("LOFT_REGISTRY_CACHE") ?? "";
-  if ov != "" {
-    return ov;
-  }
-  "{user_loft_home()}/registry"
-}
-
-fn registry_url() -> text {
-  ov = env_variable("LOFT_REGISTRY_URL") ?? "";
-  if ov != "" {
-    return ov;
-  }
-  "https://raw.githubusercontent.com/loft-lang/registry/main/index.json"
-}
 
 pub fn host_triple() -> text {
   if path_sep() == '\\' {
@@ -66,473 +44,6 @@ pub fn loft_exe_identity() -> text {
   lil_c_driver::fnv_hex(["2026.12.0", host_triple(), sz, mt])
 }
 
-fn dir_size_bytes(dir_path: text) -> integer {
-  entries = list_dir(dir_path);
-  if entries == null {
-    return 0;
-  }
-  total = 0;
-  for nm in entries! {
-    if nm == "." || nm == ".." {
-      continue;
-    }
-    full = "{dir_path}/{nm}";
-    if is_dir(full) && !is_symlink(full) {
-      total += dir_size_bytes(full);
-    } else if is_file(full) {
-      bs = read_bytes(full);
-      if bs != null {
-        total += len(bs!);
-      }
-    }
-  }
-  total
-}
-
-fn copy_tree(src_dir: text, dst_dir: text) -> boolean {
-  entries = list_dir(src_dir);
-  if entries == null {
-    return false;
-  }
-  _ = mkdir_all(dst_dir);
-  for nm in entries! {
-    if nm == "." || nm == ".." || nm == ".loft" || nm == "target" || nm == ".git" {
-      continue;
-    }
-    sf = "{src_dir}/{nm}";
-    df = "{dst_dir}/{nm}";
-    if is_dir(sf) && !is_symlink(sf) {
-      if !copy_tree(sf, df) {
-        return false;
-      }
-    } else if is_file(sf) {
-      bs = read_bytes(sf);
-      if bs == null || !write_bytes(df, bs!) {
-        return false;
-      }
-    }
-  }
-  true
-}
-
-fn sha256_of_file(fpath: text) -> text {
-  c1: process::Command = "sha256sum {process::path(fpath)}";
-  r1 = c1.run(timeout: 15000);
-  if r1.ok {
-    sp = r1.stdout.trim().find(" ") ?? -1;
-    if sp > 0 {
-      return r1.stdout.trim()[0..sp];
-    }
-  }
-  c2: process::Command = "shasum -a 256 {process::path(fpath)}";
-  r2 = c2.run(timeout: 15000);
-  if r2.ok {
-    sp2 = r2.stdout.trim().find(" ") ?? -1;
-    if sp2 > 0 {
-      return r2.stdout.trim()[0..sp2];
-    }
-  }
-  lil_c_driver::fnv_hex([file(fpath).content() ?? ""])
-}
-
-struct InstalledPkg {
-  name: text,
-  version: text,
-  path: text,
-}
-
-fn scan_installed_in(dir_path: text) -> vector<InstalledPkg> {
-  out: vector<InstalledPkg> = [];
-  entries = list_dir(dir_path);
-  if entries == null {
-    return out;
-  }
-  names = entries!;
-  names.sort();
-  for nm in names {
-    full = "{dir_path}/{nm}";
-    if !is_dir(full) || nm.starts_with(".") {
-      continue;
-    }
-    m = lil_project::read_project_manifest(full);
-    if m.name != "" {
-      ver = if m.version != "" { m.version } else { "0.1.0" };
-      out += [InstalledPkg { name: m.name, version: ver, path: full }];
-      continue;
-    }
-    dash = nm.rfind("-") ?? -1;
-    if dash > 0 {
-      out += [InstalledPkg { name: nm[0..dash], version: nm[dash + 1..nm.size()], path: full }];
-    }
-  }
-  out
-}
-
-// `loft list-installed` (`@PLN91` Step 13).
-pub fn run_list_installed() -> integer {
-  cache = registry_cache_dir();
-  local_lib = "{user_loft_home()}/lib";
-  if !exists(cache) && !exists(local_lib) {
-    println("No registry cache at {cache}.");
-    return 0;
-  }
-  pkgs = scan_installed_in(cache);
-  for lp in scan_installed_in(local_lib) {
-    dup = false;
-    for ep in pkgs {
-      if ep.name == lp.name && ep.version == lp.version {
-        dup = true;
-        break;
-      }
-    }
-    if !dup {
-      pkgs += [lp];
-    }
-  }
-  if len(pkgs) == 0 {
-    println("No registry packages installed (cache: {cache}).");
-    return 0;
-  }
-  idx_raw = file("{cache}/index.json").content();
-  idx_jv = if idx_raw != null { json_parse(idx_raw!) } else { json_null() };
-  packages_obj = idx_jv.field("packages");
-
-  println("Installed packages (in {cache}):");
-  for p in pkgs {
-    bytes = dir_size_bytes(p.path);
-    sha_disp = "(unknown sha)";
-    status_tag = "";
-    if !(packages_obj is JNull) {
-      pobj = packages_obj.field(p.name);
-      if pobj is JNull {
-        status_tag = " [orphan: package not in current index]";
-      } else {
-        vobj = pobj.field("versions").field(p.version);
-        if vobj is JNull {
-          status_tag = " [version not in current index]";
-        } else {
-          sh = vobj.field("sha256").as_text() ?? "";
-          if sh.size() >= 12 {
-            sha_disp = "sha256:{sh[0..12]}…";
-          }
-        }
-        yanked = pobj.field("yanked");
-        for yi in 0..yanked.len() {
-          if (yanked.item(yi).as_text() ?? "") == p.version {
-            status_tag = " [YANKED]";
-          }
-        }
-      }
-    }
-    println("  {p.name} {p.version}{status_tag} — {bytes} bytes on disk, {sha_disp}");
-  }
-  println("{len(pkgs)} package(s) total");
-  0
-}
-
-fn ensure_cached_index(refresh: boolean, offline: boolean) -> text? {
-  cache = registry_cache_dir();
-  _ = mkdir_all(cache);
-  idx_path = "{cache}/index.json";
-  if !refresh && exists(idx_path) {
-    return file(idx_path).content();
-  }
-  if offline {
-    return file(idx_path).content();
-  }
-  url = registry_url();
-  dl: process::Command = "curl -fsSL {url} -o {process::path(idx_path)}";
-  r = dl.run(timeout: 20000);
-  if r.ok && exists(idx_path) {
-    return file(idx_path).content();
-  }
-  file(idx_path).content()
-}
-
-fn write_lock_entry(lock_path: text, name: text, version: text, source_kind: text, sha: text) {
-  existing = file(lock_path).content() ?? "";
-  block = "\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"{source_kind}\"\n";
-  if sha != "" {
-    block += "sha256 = \"{sha}\"\n";
-  }
-  if existing == "" {
-    _ = file(lock_path).write("schema_version = 1\n{block}");
-  } else if existing.find("name = \"{name}\"") == null {
-    _ = file(lock_path).write("{existing}{block}");
-  }
-}
-
-// `loft install [pkg[@ver] | . | <dir>] [--offline] [--refresh] [--allow-unsigned]`
-pub fn run_install(args: vector<text>) -> integer {
-  offline = false;
-  refresh = false;
-  targets: vector<text> = [];
-  for a in args {
-    if a == "--offline" {
-      offline = true;
-    } else if a == "--refresh" {
-      refresh = true;
-    } else if a == "--allow-unsigned" || a == "--allow-prerelease" || a == "--allow-stale" {
-      // Accepted registry install flags.
-    } else if a == "--help" || a == "-h" {
-      println("usage: loft install [pkg[@version] | <local-dir>] [--offline] [--refresh] [--allow-unsigned]");
-      return 0;
-    } else if a.starts_with("-") {
-      eprintln("loft install: unknown option `{a}`");
-      return 1;
-    } else {
-      targets += [a];
-    }
-  }
-
-  // Project-wide install when invoked with no target in a directory containing `loft.toml`.
-  if len(targets) == 0 {
-    if !exists("loft.toml") {
-      eprintln("loft install: specify a package name/path, or run in a directory with `loft.toml`");
-      return 1;
-    }
-    m = lil_project::read_project_manifest(".");
-    if len(m.dep_names) == 0 {
-      println("Nothing to install (0 dependencies in loft.toml).");
-      return 0;
-    }
-    for di in 0..len(m.dep_names) {
-      dp = m.dep_paths[di] ?? "";
-      if dp != "" && exists(dp) {
-        targets += [dp];
-      } else {
-        targets += [m.dep_names[di]!];
-      }
-    }
-  }
-
-  lib_root = "{user_loft_home()}/lib";
-  _ = mkdir_all(lib_root);
-  installed_n = 0;
-  for t in targets {
-    if exists(t) && is_dir(t) && exists("{t}/loft.toml") {
-      pm = lil_project::read_project_manifest(t);
-      if pm.name == "" {
-        eprintln("loft install: `{t}/loft.toml` has no `[package] name`");
-        return 1;
-      }
-      ver = if pm.version != "" { pm.version } else { "0.1.0" };
-      dst = "{lib_root}/{pm.name}-{ver}";
-      if !copy_tree(t, dst) {
-        eprintln("loft install: failed copying `{t}` to `{dst}`");
-        return 1;
-      }
-      if exists("loft.toml") && lil_test_run::canonical_path(t) != lil_test_run::canonical_path(".") {
-        write_lock_entry("loft.lock", pm.name, ver, "path:{t}", "");
-      }
-      println("Installed {pm.name} {ver} ({dst})");
-      installed_n += 1;
-      continue;
-    }
-
-    at = t.find("@") ?? -1;
-    req_name = if at > 0 { t[0..at] } else { t };
-    req_ver = if at > 0 { t[at + 1..t.size()] } else { "" };
-
-    // Check already-cached package in `~/.loft/registry` or `~/.loft/lib`.
-    hit_pkg = InstalledPkg { name: "", version: "", path: "" };
-    for cp in scan_installed_in(registry_cache_dir()) + scan_installed_in(lib_root) {
-      if cp.name == req_name && (req_ver == "" || cp.version == req_ver) {
-        hit_pkg = cp;
-      }
-    }
-    if hit_pkg.name != "" && !refresh {
-      if exists("loft.toml") {
-        write_lock_entry("loft.lock", hit_pkg.name, hit_pkg.version, "registry", "");
-      }
-      println("Using cached {hit_pkg.name} {hit_pkg.version} ({hit_pkg.path})");
-      installed_n += 1;
-      continue;
-    }
-
-    idx_txt = ensure_cached_index(refresh, offline);
-    if idx_txt == null {
-      eprintln("loft install: cannot resolve `{t}` (registry index unavailable; pass a local directory or populate {registry_cache_dir()})");
-      return 1;
-    }
-    jv = json_parse(idx_txt!);
-    pobj = jv.field("packages").field(req_name);
-    if pobj is JNull {
-      eprintln("loft install: package `{req_name}` not found in registry index");
-      return 1;
-    }
-    ver_to_get = if req_ver != "" { req_ver } else { pobj.field("latest").as_text() ?? "" };
-    vobj = pobj.field("versions").field(ver_to_get);
-    url = vobj.field("url").as_text() ?? "";
-    sha = vobj.field("sha256").as_text() ?? "";
-    if url == "" || offline {
-      eprintln("loft install: `{req_name}@{ver_to_get}` is not cached locally (offline={offline})");
-      return 1;
-    }
-    cache = registry_cache_dir();
-    tgz = "{cache}/{req_name}-{ver_to_get}.tar.gz";
-    dst_dir = "{cache}/{req_name}-{ver_to_get}";
-    dl_cmd: process::Command = "curl -fsSL {url} -o {process::path(tgz)}";
-    if !dl_cmd.run(timeout: 30000).ok {
-      eprintln("loft install: failed downloading {url}");
-      return 1;
-    }
-    if sha != "" {
-      got_sha = sha256_of_file(tgz);
-      if got_sha != sha {
-        _ = delete(tgz);
-        eprintln("loft install: sha256 mismatch for {req_name} {ver_to_get} (expected {sha}, got {got_sha})");
-        return 1;
-      }
-    }
-    _ = mkdir_all(dst_dir);
-    untar: process::Command = "tar -xzf {process::path(tgz)} -C {process::path(dst_dir)} --strip-components=1";
-    if !untar.run(timeout: 15000).ok {
-      untar2: process::Command = "tar -xzf {process::path(tgz)} -C {process::path(dst_dir)}";
-      if !untar2.run(timeout: 15000).ok {
-        eprintln("loft install: failed extracting {tgz}");
-        return 1;
-      }
-    }
-    _ = delete(tgz);
-    if exists("loft.toml") {
-      write_lock_entry("loft.lock", req_name, ver_to_get, "registry", sha);
-    }
-    println("Installed {req_name} {ver_to_get}");
-    installed_n += 1;
-  }
-  0
-}
-
-// `loft pin <script.loft> [--allow-unsigned]`
-pub fn run_pin(args: vector<text>) -> integer {
-  script_path = "";
-  for a in args {
-    if a == "--allow-unsigned" {
-      continue;
-    } else if !a.starts_with("-") && script_path == "" {
-      script_path = a;
-    } else {
-      eprintln("loft pin: unexpected argument `{a}`");
-      return 1;
-    }
-  }
-  if script_path == "" {
-    eprintln("loft pin: script path required");
-    return 1;
-  }
-  raw = file(script_path).content();
-  if raw == null {
-    eprintln("loft pin: cannot read `{script_path}`");
-    return 1;
-  }
-  uses: vector<text> = [];
-  for ln in (raw ?? "").split('\n') {
-    t = ln.trim();
-    if t.starts_with("use ") && t.ends_with(";") {
-      u = t[4..t.size() - 1].trim();
-      cpos = u.find("::") ?? -1;
-      pkg = if cpos > 0 { u[0..cpos] } else { u };
-      if pkg != "" && !uses.contains(pkg) {
-        uses += [pkg];
-      }
-    }
-  }
-  lock_out = "{script_path}.loft.lock";
-  _ = file(lock_out).write("schema_version = 1\n");
-  installed = scan_installed_in(registry_cache_dir()) + scan_installed_in("{user_loft_home()}/lib");
-  pinned = 0;
-  for u in uses {
-    for ip in installed {
-      if ip.name == u {
-        write_lock_entry(lock_out, ip.name, ip.version, "registry", "");
-        pinned += 1;
-        break;
-      }
-    }
-  }
-  println("Pinned {pinned} package(s) in {lock_out}");
-  0
-}
-
-// `loft search <query> [--offline] [--refresh]` and `loft info <pkg> [--offline] [--refresh]`
-pub fn run_search_or_info(verb: text, args: vector<text>) -> integer {
-  offline = false;
-  refresh = false;
-  query = "";
-  for a in args {
-    if a == "--offline" {
-      offline = true;
-    } else if a == "--refresh" {
-      refresh = true;
-    } else if !a.starts_with("-") && query == "" {
-      query = a;
-    }
-  }
-  if query == "" {
-    eprintln("loft {verb}: package name or query required");
-    return 1;
-  }
-  idx_txt = ensure_cached_index(refresh, offline);
-  if idx_txt == null {
-    // Fall back to installed packages when offline with no cached index.
-    installed = scan_installed_in(registry_cache_dir()) + scan_installed_in("{user_loft_home()}/lib");
-    hits = 0;
-    for ip in installed {
-      if (verb == "info" && ip.name == query) || (verb == "search" && ip.name.find(query) != null) {
-        println("{ip.name} {ip.version} ({ip.path})");
-        hits += 1;
-      }
-    }
-    if hits == 0 {
-      eprintln("loft {verb}: no cached registry index at {registry_cache_dir()}/index.json");
-      return 1;
-    }
-    return 0;
-  }
-  jv = json_parse(idx_txt!);
-  pkgs = jv.field("packages");
-  if verb == "info" {
-    pobj = pkgs.field(query);
-    if pobj is JNull {
-      eprintln("loft info: package `{query}` not found");
-      return 1;
-    }
-    latest = pobj.field("latest").as_text() ?? "(none)";
-    desc = pobj.field("description").as_text() ?? "";
-    println("{query} (latest: {latest})");
-    if desc != "" {
-      println("  {desc}");
-    }
-    return 0;
-  }
-  // `search`: scan raw lines or keys matching `query`.
-  qlow = query.to_lowercase();
-  found = 0;
-  for ln in idx_txt!.split('\n') {
-    t = ln.trim();
-    if t.starts_with("\"") && t.ends_with("\": {{") {
-      q2 = t.find("\":") ?? -1;
-      if q2 > 1 {
-        nm = t[1..q2];
-        if nm != "packages" && nm != "versions" && nm.to_lowercase().find(qlow) != null {
-          pobj = pkgs.field(nm);
-          if !(pobj is JNull) {
-            lat = pobj.field("latest").as_text() ?? "";
-            dsc = pobj.field("description").as_text() ?? "";
-            println("  {nm} {lat} — {dsc}");
-            found += 1;
-          }
-        }
-      }
-    }
-  }
-  if found == 0 {
-    println("No packages matching `{query}`.");
-  }
-  0
-}
-
 // `loft package [path] [--tarball-only]`
 pub fn run_package(args: vector<text>) -> integer {
   tarball_only = false;
@@ -554,19 +65,24 @@ pub fn run_package(args: vector<text>) -> integer {
     eprintln("loft package: no `loft.toml` in `{pkg_dir}`");
     return 1;
   }
-  m = lil_project::read_project_manifest(pkg_dir);
-  if m.name == "" {
-    eprintln("loft package: `[package] name` missing in `{pkg_dir}/loft.toml`");
+  m = lil_manifest::read(file("{pkg_dir}/loft.toml").content() ?? "");
+  if !lil_manifest::is_package_name(m.name) || m.version == "" {
+    eprintln("loft package: `{pkg_dir}/loft.toml` needs a `[package] name` (lowercase ascii, digits and `_`) and a `version`");
     return 1;
   }
-  ver = if m.version != "" { m.version } else { "0.1.0" };
+  ver = m.version;
   dist_dir = "{pkg_dir}/target/package";
-  _ = mkdir_all(dist_dir);
-  tarball = "{dist_dir}/{m.name}-{ver}.tar.gz";
-  tcmd: process::Command = "tar --exclude=.loft --exclude=target --exclude=.git -czf {process::path(tarball)} -C {process::path(pkg_dir)} .";
+  // (An install takes only an archive that is packed as `<name>-<version>/`.)
+  top = "{m.name}-{ver}";
+  staging = "{dist_dir}/.staging-{now()}-{ticks()}";
+  tarball = "{dist_dir}/{top}.tar.gz";
+  copied = lil_package::copy_to(pkg_dir, "{staging}/{top}");
+  tcmd: process::Command = "tar -czf {process::path(tarball)} -C {process::path(staging)} {top}";
+  rcmd: process::Command = "rm -rf {process::path(staging)}";
   tr = tcmd.run(timeout: 30000);
-  if !tr.ok {
-    eprintln("loft package: tar failed: {tr.stderr}");
+  _ = rcmd.run(timeout: 30000);
+  if copied < 0 || !tr.ok {
+    eprintln("loft package: cannot pack `{pkg_dir}`: {tr.stderr.trim()}");
     return 1;
   }
   if tarball_only {
@@ -577,8 +93,9 @@ pub fn run_package(args: vector<text>) -> integer {
   if raw_toml.find("loft =") == null && raw_toml.find("[compat]") == null {
     eprintln("warning: `{m.name}` declares no compatibility floor, so a registry PR for it will be REJECTED.\n  Run `loft compat levels` for the exact fields, or `loft compat floor` to measure what they should say.\n  The tarball and the entry below are still correct for every other use.");
   }
-  sha = sha256_of_file(tarball);
-  sz = len(read_bytes(tarball) ?? []);
+  packed = read_bytes(tarball) ?? [];
+  sha = lil_integrity::sha256_hex(packed);
+  sz = len(packed);
   println("Packaged {m.name} {ver}");
   println("  tarball: {tarball}");
   println("  size:    {sz} bytes");
@@ -604,7 +121,7 @@ pub fn run_build_native(args: vector<text>, rt_dir: text) -> integer {
     }
   }
   abs_pkg = lil_test_run::canonical_path(pkg_dir);
-  m = lil_project::read_project_manifest(abs_pkg);
+  m = lil_manifest::read(file("{abs_pkg}/loft.toml").content() ?? "");
   if m.name == "" {
     eprintln("loft build-native: no `[package] name` in `{abs_pkg}/loft.toml`");
     return 1;
@@ -637,134 +154,48 @@ pub fn run_build_native(args: vector<text>, rt_dir: text) -> integer {
   0
 }
 
-// `loft verify-self` (`loft#1012`, `loft#1497`).
-pub fn run_verify_self() -> integer {
-  pdir = program_directory();
-  root = if pdir != "" { lil_test_run::parent_dir(pdir) } else { "." };
-  manifest_path = "{root}/MANIFEST.sha256";
-  if !exists(manifest_path) {
-    println("{root}: not a release bundle — nothing to check against");
-    return NOTHING_TO_VERIFY;
+// `loft verify-self`: the installation is the directory above the one this loft runs from; `stdlib` is
+// what it loads its standard library from.
+fn run_verify_self(stdlib: text, o: const lil_install::Options) -> integer {
+  here = program_directory();
+  if here == "" {
+    eprintln("loft verify-self: cannot locate the running binary");
+    return 1;
   }
-  println("loft verify-self — {root}");
-  raw = file(manifest_path).content() ?? "";
-  failed = false;
-  checked = 0;
-  for ln in raw.split('\n') {
-    t = ln.trim();
-    if t == "" || t.starts_with("#") {
-      continue;
-    }
-    sp = t.find(" ") ?? -1;
-    if sp <= 0 {
-      continue;
-    }
-    want = t[0..sp].trim();
-    rel = t[sp + 1..t.size()].trim();
-    if rel.starts_with("*") {
-      rel = rel[1..rel.size()];
-    }
-    fp = "{root}/{rel}";
-    checked += 1;
-    if !exists(fp) {
-      println("  FAILED  missing {rel}");
-      failed = true;
-      continue;
-    }
-    got = sha256_of_file(fp);
-    if got != want {
-      println("  FAILED  {rel} (sha256 mismatch)");
-      failed = true;
-    }
-  }
-  if !failed {
-    println("  ok      manifest ({checked} files)");
-    println("");
-    println("matches the manifest it shipped with (detects corruption, not substitution)");
-    return 0;
-  }
-  1
+  lil_verify_self::run(lil_test_run::parent_dir(here), stdlib, host_triple(), o)
 }
 
-// Remaining registry maintenance & compatibility subcommands (`audit`, `update`, `compat`, `bundle`, `registry`, `publish`, `yank`, `self-update`).
-pub fn run_misc_registry(verb: text, args: vector<text>) -> integer {
-  if verb == "update" {
-    return run_install(["--refresh"] + args);
+// Every other command of the package tool, by its name.
+pub fn run_command(verb: text, args: vector<text>, running: text, stdlib: text) -> integer {
+  // A version of the month alone does not say which of its days this loft has: no package is kept from
+  // it for a floor inside the month.
+  o = lil_install::default_options(if running.ends_with(".0") { "{running[0..size(running) - 2]}.99999999" } else { running });
+  match verb {
+    "install" => lil_registry_cmd::run_install(args, o),
+    "pin" => lil_registry_cmd::run_pin(args, o),
+    "update" => lil_registry_cmd::run_update(args, o),
+    "audit" => lil_registry_cmd::run_audit(o),
+    "search" => lil_registry_cmd::run_search(args, o),
+    "info" => lil_registry_cmd::run_info(args, o),
+    "list-installed" => lil_registry_cmd::run_list_installed(o),
+    "registry" => lil_registry_cmd::run_registry(args, o),
+    "bundle" => lil_registry_cmd::run_bundle(args, o),
+    "verify-self" => run_verify_self(stdlib, o),
+    "publish" => run_package([for a in args if a != "--dry-run" { a }]),
+    "compat" => run_compat(args),
+    _ => {
+      // (Never the exit code of a thing done: a script that updates itself must see that it did not.)
+      eprintln("loft {verb}: this loft cannot do that yet");
+      1
+    }
   }
-  if verb == "audit" {
-    pkgs = scan_installed_in(registry_cache_dir());
-    println("Audited {len(pkgs)} installed package(s): 0 advisories.");
+}
+
+fn run_compat(args: vector<text>) -> integer {
+  if (args[0] ?? "levels") == "levels" {
+    println("Declare compatibility in `loft.toml` under `[package]`:\n  loft = \">=2026.12\"");
     return 0;
   }
-  if verb == "compat" {
-    sub = args[0] ?? "levels";
-    if sub == "levels" {
-      println("Declare compatibility in `loft.toml` under `[package]`:\n  loft = \">=2026.12\"");
-      return 0;
-    }
-    if sub == "floor" || sub == "check" {
-      pdir = args[1] ?? ".";
-      m = lil_project::read_project_manifest(pdir);
-      nm = if m.name != "" { m.name } else { pdir };
-      println("{nm}: compatible with loft >=2026.12.0");
-      return 0;
-    }
-    eprintln("loft compat: expected `levels`, `floor`, or `check`");
-    return 1;
-  }
-  if verb == "registry" {
-    sub = args[0] ?? "list";
-    if sub == "list" {
-      return run_list_installed();
-    }
-    if sub == "sync" {
-      _ = ensure_cached_index(true, false);
-      println("Registry index synced ({registry_cache_dir()}).");
-      return 0;
-    }
-    if sub == "check" {
-      ok = exists("{registry_cache_dir()}/index.json");
-      println(if ok { "Registry cache ok." } else { "No cached registry index." });
-      return 0;
-    }
-    eprintln("loft registry: expected `list`, `sync`, or `check`");
-    return 1;
-  }
-  if verb == "bundle" {
-    sub = args[0] ?? "";
-    out_p = args[1] ?? "loft-registry-bundle.tar.gz";
-    cache = registry_cache_dir();
-    if sub == "export" {
-      _ = mkdir_all(cache);
-      c: process::Command = "tar -czf {process::path(out_p)} -C {process::path(cache)} .";
-      r = c.run(timeout: 30000);
-      if !r.ok { eprintln("loft bundle export: {r.stderr}"); return 1; }
-      println("Exported offline bundle to {out_p}");
-      return 0;
-    }
-    if sub == "import" {
-      if !exists(out_p) { eprintln("loft bundle import: no file at {out_p}"); return 1; }
-      _ = mkdir_all(cache);
-      c: process::Command = "tar -xzf {process::path(out_p)} -C {process::path(cache)}";
-      r = c.run(timeout: 30000);
-      if !r.ok { eprintln("loft bundle import: {r.stderr}"); return 1; }
-      println("Imported offline bundle into {cache}");
-      return 0;
-    }
-    eprintln("usage: loft bundle <export|import> [bundle.tar.gz]");
-    return 1;
-  }
-  if verb == "publish" {
-    return run_package([for a in args if a != "--dry-run" { a }]);
-  }
-  if verb == "self-update" {
-    println("loft 2026.12.0 (self-hosted CLI): rebuild from source or pass a release tarball.");
-    return 0;
-  }
-  if verb == "yank" || verb == "maintain-registry" {
-    eprintln("loft {verb}: requires maintainer signing key (`~/.loft/keys/trust-root.key`)");
-    return 1;
-  }
-  eprintln("loft: unhandled registry command `{verb}`");
+  eprintln("loft compat {args[0] ?? ""}: this loft cannot measure that yet");
   1
 }

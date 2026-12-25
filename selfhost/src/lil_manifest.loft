@@ -1,0 +1,190 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — what the package tool reads of a `loft.toml` and writes into it: the package's name, version
+// and entry, and its dependencies in the shapes they are written in (PACKAGES.md).
+
+pub struct Dependency {
+  pub name: text,
+  // The value as it is written, without the quotes of a plain string.
+  pub value: text,
+}
+
+pub struct Manifest {
+  // "" where the file does not say.
+  pub name: text,
+  pub version: text,
+  pub entry: text,
+  pub dependencies: vector<Dependency>,
+}
+
+// `line` up to a `#` that is not inside a string.
+fn before_comment(line: text) -> integer {
+  quoted = false;
+  skip = false;
+  for i in 0..size(line) {
+    c = line.byte_at(i);
+    if skip {
+      skip = false;
+    } else if quoted && c == 92 {
+      skip = true;
+    } else if c == 34 {
+      quoted = !quoted;
+    } else if c == 35 && !quoted {
+      return i;
+    }
+  }
+  size(line)
+}
+
+// The string between the first quote of `v` and the one that ends it; "" when there is none.
+fn quoted_text(v: text) -> text {
+  from = v.find("\"") ?? -1;
+  if from < 0 {
+    return "";
+  }
+  rest = v[from + 1..size(v)];
+  to = rest.find("\"") ?? -1;
+  if to < 0 { "" } else { rest[0..to].replace("\\\\", "\\") }
+}
+
+fn scalar(v: text) -> text {
+  if v.starts_with("\"") { quoted_text(v) } else { v }
+}
+
+pub fn read(content: text) -> Manifest {
+  out = Manifest { name: "", version: "", entry: "", dependencies: [] };
+  table = "";
+  for raw in content.split('\n') {
+    line = raw[0..before_comment(raw)].trim();
+    if line.starts_with("[") {
+      table = line;
+      continue;
+    }
+    eq = line.find("=") ?? -1;
+    if eq < 1 {
+      continue;
+    }
+    key = line[0..eq].trim();
+    v = scalar(line[eq + 1..size(line)].trim());
+    if table == "[package]" && key == "name" {
+      out.name = v;
+    } else if table == "[package]" && key == "version" {
+      out.version = v;
+    } else if (table == "[library]" || table == "[package]") && key == "entry" {
+      out.entry = v;
+    } else if table == "[dependencies]" {
+      out.dependencies += [Dependency { name: key, value: v }];
+    }
+  }
+  out
+}
+
+// One field of a dependency written as a table, `{ path = "../a", version = ">=0.2" }`.
+fn field_of(value: text, name: text) -> text {
+  v = value.trim();
+  if !v.starts_with("{{") || !v.ends_with("}}") {
+    return "";
+  }
+  for part in v[1..size(v) - 1].split(',') {
+    eq = part.find("=") ?? -1;
+    if eq > 0 && part[0..eq].trim() == name {
+      return quoted_text(part[eq + 1..size(part)]);
+    }
+  }
+  ""
+}
+
+// Where a path dependency lies; "" for one the registry serves.
+pub fn path_of(value: text) -> text {
+  field_of(value, "path")
+}
+
+// The range a dependency asks for; "" when it names none.
+pub fn range_of(value: text) -> text {
+  if value.trim().starts_with("{{") { field_of(value, "version") } else { value.trim() }
+}
+
+// Lowercase letters, digits and `_`: what `loft new` makes, and what may name a directory an install
+// writes (the name comes from the package, so any other could choose where it lands).
+pub fn is_package_name(t: text) -> boolean {
+  for i in 0..size(t) {
+    c = t.byte_at(i);
+    if !((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95) {
+      return false;
+    }
+  }
+  t != ""
+}
+
+fn lines_of(content: text) -> vector<text> {
+  lines = content.split('\n');
+  if len(lines) > 0 && lines[len(lines) - 1]! == "" { lines = lines[0..len(lines) - 1]; }
+  lines
+}
+
+// `content` with `name = "<range>"` declared at the end of `[dependencies]`, which is opened where
+// there is none; every other line stays as it is.  "" when `name` is declared already, in any shape.
+pub fn declared(content: text, name: text, range: text) -> text {
+  lines = lines_of(content);
+  inside = false;
+  at = -1;
+  for line in lines {
+    t = line[0..before_comment(line)].trim();
+    if t.starts_with("[") {
+      if inside && at < 0 { at = line#index; }
+      inside = t == "[dependencies]" && at < 0;
+    } else if inside && (t.split('=')[0] ?? "").trim() == name && t != "" {
+      return "";
+    }
+  }
+  entry = "{name} = \"{range}\"";
+  if at < 0 && !inside {
+    if len(lines) > 0 && lines[len(lines) - 1]!.trim() != "" { lines += [""]; }
+    lines += ["[dependencies]", entry];
+    return lines.join("\n") + "\n";
+  }
+  if at < 0 { at = len(lines); }
+  #decreases at
+  while at > 0 && lines[at - 1]!.trim() == "" {
+    at -= 1;
+  }
+  (lines[0..at] + [entry] + lines[at..len(lines)]).join("\n") + "\n"
+}
+
+// `content` with the range `name` is declared with changed to `range`, a comment behind it kept; ""
+// when it is not declared, or by its path alone.
+pub fn redeclared(content: text, name: text, range: text) -> text {
+  out: vector<text> = [];
+  inside = false;
+  changed = false;
+  for line in lines_of(content) {
+    cut = before_comment(line);
+    t = line[0..cut].trim();
+    made = "";
+    if t.starts_with("[") {
+      inside = t == "[dependencies]";
+    } else if inside && !changed {
+      eq = t.find("=") ?? -1;
+      if eq > 0 && t[0..eq].trim() == name {
+        v = t[eq + 1..size(t)].trim();
+        old = field_of(v, "version");
+        if v.starts_with("\"") {
+          made = "{name} = \"{range}\"";
+        } else if old != "" {
+          at = v.find("version")!;
+          from = at + (v[at..size(v)].find("\"")!) + 1;
+          made = "{name} = {v[0..from]}{range}{v[from + size(old)..size(v)]}";
+        }
+      }
+    }
+    if made != "" {
+      changed = true;
+      out += [if cut < size(line) { "{made}  {line[cut..size(line)]}" } else { made }];
+    } else {
+      out += [line];
+    }
+  }
+  if changed { out.join("\n") + "\n" } else { "" }
+}

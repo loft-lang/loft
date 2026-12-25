@@ -1,0 +1,273 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Which releases an install takes (`lil_release`) and the lock that records them (`lil_lock`),
+// @I77: versions, ranges, the `loft` floor, the marks of a release, a declared break, and the set
+// one package asks for.  The index of each case is written out in short by `catalog`.
+//
+// CHANNEL: the assertions.
+use lil_release;
+use lil_lock;
+
+const RUNNING = "2026.12.20261225";
+
+// An index of packages: per line `<package> <version> [<mark>…]`, a mark being `yanked`, `pre`,
+// `from=<version>` (compatible from there on), `loft=<floor>`, `old=<reason>` (deprecated) or
+// `<dependency>:<range>`; in a floor and a range `_` stands for a space.
+fn catalog(lines: vector<text>) -> JsonValue {
+  names: vector<text> = [];
+  for l in lines {
+    n = l.split(' ')[0]!;
+    if !names.contains(n) { names += [n]; }
+  }
+  out = "";
+  for n in names {
+    yanked = "";
+    versions = "";
+    for l in lines {
+      w = l.split(' ');
+      if w[0]! != n {
+        continue;
+      }
+      deps = "";
+      more = "";
+      floor = ">=0.8";
+      for i in 2..len(w) {
+        m = w[i]!.replace("_", " ");
+        at = m.find("=") ?? size(m);
+        value = m[at + 1..size(m)];
+        if m == "yanked" {
+          yanked += "{if yanked == "" { "" } else { "," }}\"{w[1]!}\"";
+        } else if m == "pre" {
+          more += ",\"prerelease\":true";
+        } else if m.starts_with("from=") {
+          more += ",\"api_compatible_with\":\"{value}\"";
+        } else if m.starts_with("loft=") {
+          floor = value;
+        } else if m.starts_with("old=") {
+          more += ",\"deprecated\":\"{value}\"";
+        } else {
+          c = m.find(":")!;
+          deps += "{if deps == "" { "" } else { "," }}\"{m[0..c]}\":\"{m[c + 1..size(m)]}\"";
+        }
+      }
+      versions += "{if versions == "" { "" } else { "," }}\"{w[1]!}\":{{\"url\":\"u\",\"sha256\":\"s\",\"size\":1,\"loft\":\"{floor}\",\"published\":\"p\",\"deps\":{{{deps}}}{more}}}";
+    }
+    out += "{if out == "" { "" } else { "," }}\"{n}\":{{\"yanked\":[{yanked}],\"versions\":{{{versions}}}}}";
+  }
+  json_parse("{{\"schema_version\":1,\"packages\":{{{out}}}}}")
+}
+
+fn rules() -> lil_release::Rules {
+  lil_release::Rules { running: RUNNING, prereleases: false }
+}
+
+fn best(idx: const JsonValue, name: text, range: text) -> text {
+  p = lil_release::package_of(idx, name)!;
+  at = lil_release::newest(p, range, rules());
+  if at < 0 { "none" } else { p.releases[at]!.version }
+}
+
+// The choice for a project that holds `held`: `<best> withheld <…> dragging <…>`.
+fn held(idx: const JsonValue, name: text, range: text, version: text, kept: vector<lil_release::Pin>) -> text {
+  p = lil_release::package_of(idx, name)!;
+  c = lil_release::drop_in(p, range, rules(), version, kept);
+  out = if c.best < 0 { "none" } else { p.releases[c.best]!.version };
+  for w in c.withheld { out += " withheld {p.releases[w]!.version}"; }
+  for w in c.dragging { out += " dragging {p.releases[w]!.version} by {c.needs[w#index]!}"; }
+  out
+}
+
+fn project(pins: vector<text>, declared: vector<text>, keep: boolean) -> lil_release::Project {
+  lil_release::Project {
+    held: [for p in pins { lil_release::Pin { name: p.split(' ')[0]!, version: p.split(' ')[1]! } }],
+    declared: [for d in declared { lil_release::Wanted { name: d.split(' ')[0]!, range: d.split(' ')[1]! } }],
+    keep_locked: keep,
+    rules: rules(),
+  }
+}
+
+// The set as `a 0.1.0, b 0.2.0`, or what is wrong.
+fn set(idx: const JsonValue, name: text, range: text, line: text, p: const lil_release::Project) -> text {
+  plan = lil_release::plan(idx, name, range, line, p);
+  if plan.problem != "" {
+    return plan.problem;
+  }
+  [for t in plan.taken { "{t.name} {t.release.version}" }].join(", ")
+}
+
+fn same(got: text, want: text) {
+  assert(got == want, "got `{got}`, want `{want}`");
+}
+
+#test
+fn test_versions_in_order() {
+  assert(lil_release::compare("1.2.3", "1.2.3") == 0, "the same");
+  assert(lil_release::compare("1.2.3", "1.2.4") < 0, "the last part");
+  assert(lil_release::compare("1.3.0", "1.2.99") > 0, "the middle part is a number");
+  assert(lil_release::compare("2.0.0", "1.99.99") > 0, "the first part");
+  assert(lil_release::compare("0.10.0", "0.9.0") > 0, "no order of letters");
+}
+
+#test
+fn test_what_a_range_admits() {
+  yes = ["0.1.5 ^0.1.0", "0.1.0 ^0.1.0", "0.2.5 >=0.2,<0.3", "0.1.3 ^0.1,<0.1.5", "0.1.0 ^0.1,=0.1.0", "0.1.4 ~0.1.2,>=0.1.4", "3.0.0 *", "0.9.3 0.9.3", "0.9.3 =0.9.3"];
+  no = ["0.2.0 ^0.1.0", "0.0.9 ^0.1.0", "0.3.0 >=0.2,<0.3", "0.1.9 >=0.2,<0.3", "0.1.6 ^0.1,<0.1.5", "0.2.0 ^0.1,=0.2.0", "0.1.3 ~0.1.2,>=0.1.4", "0.9.4 0.9.3"];
+  for y in yes { assert(lil_release::satisfies(y.split(' ')[0]!, y.split(' ')[1]!), y); }
+  for n in no { assert(!lil_release::satisfies(n.split(' ')[0]!, n.split(' ')[1]!), n); }
+  assert(lil_release::satisfies("3.0.0", ""), "no range admits any");
+  assert(lil_release::is_exact("0.9.3") && lil_release::is_exact("=0.9.3") && !lil_release::is_exact("^0.9.3") && !lil_release::is_exact("*"), "one release named");
+}
+
+#test
+fn test_the_line_a_range_was_built_against() {
+  for c in [">=0.9.0 0.9.0", ">=0.9 0.9.0", "^0.4 0.4.0", "~1.2.3 1.2.3", ">=0.1,<0.3 0.1.0", "<0.3,>=0.2.1 0.2.1", "0.9.12 -", "=0.9.12 -", "* -", "<0.3 -"] {
+    w = c.split(' ');
+    same("{c}: {lil_release::line_of(w[0]!)}", "{c}: {if w[1]! == "-" { "" } else { w[1]! }}");
+  }
+}
+
+#test
+fn test_the_loft_a_release_needs() {
+  for ok in ["", ">=0.8", "2026.12", ">=2026.12.20261225", ">=0.8, <2027", "=2026.12.20261225"] {
+    assert(lil_release::floor_admits(ok, RUNNING), "admitted: {ok}");
+  }
+  // One this loft is too old for, and what is no floor at all.
+  for no in [">=9999.1", "<2026", ">2026.12.20261225", "^0.8", "garbage", ">=1.2.3.4", ">=0.8,", "!=1"] {
+    assert(!lil_release::floor_admits(no, RUNNING), "refused: {no}");
+  }
+}
+
+#test
+fn test_the_newest_release_that_will_do() {
+  idx = catalog(["a 0.1.0", "a 0.2.0", "a 0.3.0 yanked", "a 0.4.0 pre", "a 0.5.0 loft=>=9999.1", "a 0.6.0 old=broken"]);
+  same(best(idx, "a", "*"), "0.2.0");
+  same(best(idx, "a", "^0.3"), "none");
+  same(best(idx, "a", "0.3.0"), "0.3.0");
+  same(best(idx, "a", "=0.5.0"), "0.5.0");
+  same(best(idx, "a", "0.6.0"), "0.6.0");
+  same(best(idx, "a", "0.4.0"), "none");
+  p = lil_release::package_of(idx, "a")!;
+  pre = lil_release::newest(p, "*", lil_release::Rules { running: RUNNING, prereleases: true });
+  same(p.releases[pre]!.version, "0.4.0");
+}
+
+#test
+fn test_a_declared_break_is_withheld() {
+  idx = catalog(["lib 0.1.0", "lib 0.2.0 from=0.1.0", "lib 0.3.0 from=0.3.0", "lib 0.4.0 from=0.3.0"]);
+  same(held(idx, "lib", "*", "", []), "0.4.0");
+  same(held(idx, "lib", "*", "0.1.0", []), "0.2.0 withheld 0.4.0 withheld 0.3.0");
+  same(held(idx, "lib", "*", "0.3.0", []), "0.4.0");
+  same(held(idx, "lib", "0.4.0", "0.1.0", []), "0.4.0");
+  same(held(idx, "lib", ">=0.3.0", "0.1.0", []), "0.4.0");
+  same(held(idx, "lib", ">=0.1.0", "0.1.0", []), "0.2.0 withheld 0.4.0 withheld 0.3.0");
+}
+
+#test
+fn test_a_drop_in_that_drags_another_along() {
+  idx = catalog(["host 0.1.1 from=0.1.1 core:>=0.4.1", "host 0.1.2 from=0.1.1 core:>=0.5.0"]);
+  same(held(idx, "host", "*", "0.1.1", [lil_release::Pin { name: "core", version: "0.4.3" }]), "0.1.1 dragging 0.1.2 by core >=0.5.0");
+  same(held(idx, "host", "*", "0.1.1", [lil_release::Pin { name: "core", version: "0.5.0" }]), "0.1.2");
+  same(held(idx, "host", "*", "0.1.1", []), "0.1.2");
+}
+
+#test
+fn test_a_deprecated_release_is_held_for_its_lock() {
+  idx = catalog(["a 0.1.0 old=broken", "a 0.0.9"]);
+  same(held(idx, "a", "*", "0.1.0", []), "0.1.0");
+  same(held(idx, "a", "*", "0.0.9", []), "0.0.9");
+}
+
+#test
+fn test_the_set_one_package_asks_for() {
+  free = project([], [], false);
+  same(set(catalog(["a 0.1.0 b:^0.1", "b 0.1.0 c:^0.1", "c 0.1.0"]), "a", "", "", free), "a 0.1.0, b 0.1.0, c 0.1.0");
+  same(set(catalog(["a 0.1.0 b:^0.1 c:^0.1", "b 0.1.0 d:^0.1", "c 0.1.0 d:^0.1", "d 0.1.0"]), "a", "", "", free), "a 0.1.0, b 0.1.0, d 0.1.0, c 0.1.0");
+  same(set(catalog(["a 0.1.0 b:^0.1", "b 0.1.0 a:^0.1"]), "a", "", "", free), "a 0.1.0, b 0.1.0");
+  same(set(catalog(["a 0.1.0 b:^0.1"]), "a", "", "", free), "package `b` not found in registry");
+  same(set(catalog(["a 0.1.0"]), "z", "", "", free), "package `z` not found in registry");
+}
+
+#test
+fn test_what_the_project_declares_binds_the_set() {
+  idx = catalog(["a 0.1.0 b:^0.1", "b 0.1.0", "b 0.1.2", "b 0.2.0"]);
+  same(set(idx, "a", "", "", project([], ["b =0.1.0"], false)), "a 0.1.0, b 0.1.0");
+  same(set(idx, "b", "=0.1.2", "", project([], ["b =0.1.0"], false)), "b 0.1.2");
+  same(set(idx, "b", "", "", project([], ["b =0.1.0"], false)), "b 0.1.0");
+  told = set(idx, "a", "", "", project([], ["b =0.2.0"], false));
+  assert(told.contains("`a` requires `b ^0.1` and this project declares `b = \"=0.2.0\"`"), told);
+}
+
+#test
+fn test_a_lock_that_stands() {
+  idx = catalog(["srv 0.7.5 w:>=0.4", "w 0.4.5", "w 0.4.7", "w 0.5.0"]);
+  same(set(idx, "srv", "=0.7.5", "", project(["w 0.4.5"], [], true)), "srv 0.7.5, w 0.4.5");
+  same(set(idx, "srv", "=0.7.5", "", project(["w 0.4.5"], [], false)), "srv 0.7.5, w 0.5.0");
+  same(set(idx, "srv", "=0.7.5", "", project([], [], true)), "srv 0.7.5, w 0.5.0");
+  same(set(idx, "srv", "=0.7.5", "", project(["w 0.4.5"], ["w >=0.4.7"], true)), "srv 0.7.5, w 0.5.0");
+  same(set(idx, "w", "", "", project(["w 0.4.5"], [], true)), "w 0.5.0");
+}
+
+#test
+fn test_a_library_stays_in_the_line_it_was_built_against() {
+  idx = catalog(["a 1.0.0 b:>=0.1.0", "b 0.1.0", "b 0.1.5 from=0.1.0", "b 0.2.0 from=0.2.0"]);
+  free = project([], [], false);
+  same(set(idx, "a", "", "", free), "a 1.0.0, b 0.1.5");
+  same(set(idx, "b", ">=0.1.0", "", free), "b 0.2.0");
+  same(set(idx, "b", ">=0.1.0", "0.1.0", free), "b 0.1.5");
+  same(set(idx, "a", "", "", project([], ["b >=0.1.0"], false)), "a 1.0.0, b 0.2.0");
+  same(set(catalog(["a 1.0.0 b:>=0.1.0", "b 0.2.0 from=0.2.0"]), "a", "", "", free), "a 1.0.0, b 0.2.0");
+}
+
+#test
+fn test_a_refusal_names_its_cause() {
+  free = project([], [], false);
+  same(set(catalog(["g 0.9.12 old=its_part_is_gone", "g 0.12.1"]), "g", "^0.9", "", free), "no version of `g` satisfies constraint `^0.9` (the newest is 0.12.1; older releases are held — ask for one by exact version) — every version that matches is deprecated (0.9.12): its part is gone; raise the constraint");
+  same(set(catalog(["g 0.2.0 yanked", "g 0.1.0"]), "g", "^0.2", "", free), "no version of `g` satisfies constraint `^0.2` (the newest is 0.1.0; older releases are held — ask for one by exact version) — every version that matches is yanked (0.2.0); raise the constraint, or ask for one by exact version to take it anyway");
+  same(set(catalog(["g 0.2.0 yanked", "g 0.1.0"]), "g", "^0.5", "", free), "no version of `g` satisfies constraint `^0.5` (the newest is 0.1.0; older releases are held — ask for one by exact version)");
+  assert(set(catalog(["loft 1.0.0"]), "loft", "", "", free).contains("loft self-update"), "the toolchain is no library");
+  assert(set(catalog(["a 1.0.0 loft:*"]), "a", "", "", free).contains("toolchain rather than a library"), "nor a need");
+}
+
+#test
+fn test_what_the_notes_say() {
+  idx = catalog(["lib 0.1.0", "lib 0.3.0 from=0.3.0", "old 0.1.0 old=broken", "old 0.2.0"]);
+  p = lil_release::plan(idx, "lib", "", "", project(["lib 0.1.0"], [], false));
+  same(p.notes.join("|"), "note: `lib` 0.3.0 is available but declares a break past the 0.1.0 you hold (api_compatible_with = 0.3.0); staying compatible.  Ask for it by version to take it.");
+  q = lil_release::plan(idx, "old", "0.1.0", "", project([], [], false));
+  same(q.notes.join("|"), "note: `old` 0.1.0 is deprecated: broken; the newest is 0.2.0");
+}
+
+#test
+fn test_an_index_this_loft_does_not_read() {
+  same(lil_release::index_problem(json_parse("[1]")), "registry.json: top-level must be an object");
+  same(lil_release::index_problem(json_parse("{{}}")), "registry.json: missing `schema_version`");
+  same(lil_release::index_problem(json_parse("{{\"schema_version\":2}}")), "registry.json: schema_version 2 unsupported — upgrade loft");
+  same(lil_release::index_problem(json_parse("{{\"schema_version\":1}}")), "");
+  // One wrong entry costs that package alone.
+  bad = json_parse("{{\"schema_version\":1,\"packages\":{{\"a\":{{\"versions\":{{\"1.0.0\":{{\"url\":\"u\"}}}}}}}}}}");
+  same(lil_release::package_of(bad, "a")!.problem, "package `a` version `1.0.0`: missing `sha256`");
+}
+
+#test
+fn test_a_lock_written_and_read() {
+  l = lil_lock::Lock { packages: [], problem: "" };
+  lil_lock::put(l, lil_lock::Locked { name: "a", version: "0.1.0", url: "https://x/a", sha256: "ab", source: "registry", deps: ["b", "c"] });
+  lil_lock::put(l, lil_lock::Locked { name: "b", version: "0.2.0", url: "https://x/b", sha256: "cd", source: "registry", deps: [] });
+  told = lil_lock::written(l);
+  same(told, "# Auto-generated by loft — do not edit by hand.\n# Run `loft install` to update.\nschema_version = 1\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\nurl = \"https://x/a\"\nsha256 = \"ab\"\nsource = \"registry\"\ndeps = [\"b\", \"c\"]\n\n[[package]]\nname = \"b\"\nversion = \"0.2.0\"\nurl = \"https://x/b\"\nsha256 = \"cd\"\nsource = \"registry\"\n");
+  same(lil_lock::written(lil_lock::read(told)), told);
+  // A package installed again takes the place of its older entry.
+  lil_lock::put(l, lil_lock::Locked { name: "a", version: "0.3.0", url: "", sha256: "", source: "registry", deps: [] });
+  same([for p in l.packages { "{p.name} {p.version}" }].join(", "), "a 0.3.0, b 0.2.0");
+}
+
+#test
+fn test_a_lock_that_cannot_be_used() {
+  same(lil_lock::read("schema_version = 1\n").problem, "");
+  same(lil_lock::read("# said\n\nschema_version = 1\n[[package]]\nname = \"a\"\nlater = 3\n").packages[0]!.source, "registry");
+  same(lil_lock::read("[[package]]\nname = \"a\"\n").problem, "loft.lock missing required `schema_version` field");
+  same(lil_lock::read("schema_version = 2\n").problem, "loft.lock schema_version 2 is newer than this loft binary supports (max 1); upgrade loft to read this lockfile");
+  same(lil_lock::read("schema_version = x\n").problem, "invalid schema_version `x`");
+  same(lil_lock::read("schema_version = 1\n[other]\n").problem, "unknown section `[other]` in loft.lock");
+}
