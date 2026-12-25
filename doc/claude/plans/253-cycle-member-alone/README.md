@@ -2,12 +2,37 @@
 
 ## Status
 
-Open, `status:next` on [@PLN253](https://github.com/loft-lang/plans/issues/253).  Nothing is
-built; a prototype ([held/place-over-parsed.patch](held/place-over-parsed.patch), on top of
-`81d204feb3`, behind `LOFT_PLACE_OVER_PARSED=1`) answered whether it can be done.  It can, with
-three gaps, each found by an exact comparison (§ What the prototype showed).  This plan is
-@PLN249's open item 4 (an edit inside a `use` cycle), taken out of that plan because it
-changes what a build concludes, not only how it is scheduled.
+Open, [@PLN253](https://github.com/loft-lang/plans/issues/253).  Built in Rust: P0, P2 (behind
+`LOFT_PLACE_OVER_PARSED`), P3a and most of P3a′.  With `LOFT_RENUMBER_VARS` and
+`LOFT_PIN_RETURN_CLASS` on in both builds, 71 of the 79 files in the last census give their cut
+alone (§ The census); both switches are off by default.  Open: the 8 other files, the two
+defaults, P1, P3b, P3c, P4, P5 and P6.  The census is older than the tree: the large `use`
+cycle of `selfhost/src` has since grown to 135 files, so step 1 below measures again.
+
+This plan is @PLN249's open item 4 (an edit inside a `use` cycle), taken out of that plan
+because it changes what a build concludes, not only how it is scheduled.
+
+### The order of the steps
+
+The driver (`src/per_file_build.rs`, `build_level`) already builds one dirty member of a cycle
+alone.  It builds the whole group where a call cycle crosses the member's file
+(`in_call_cycles`), where the lone job fails, and where the member's `@api` moved.  Lifting the
+first of these gives a user the one-file build for an edit of a body; the third needs P1.
+
+| step | item | proven by |
+|---|---|---|
+| 1 | recount and census on the present tree, with `lil_middle`, `lil_vm` and `cgen` | a table of every file: its peers placed, its unit compared with its cut byte for byte |
+| 2 | B4, a type's number in a `@type` comment | the six files equal their cuts |
+| 3 | `el_ex_tuple`, then `el_ex_deliver` | both equal their cuts; the census has no row that differs |
+| 4 | both switches on by default, then removed | the speed of the compiled programs before and after; every program's C compared; the suite in both modes |
+| 5 | P4 for a body edit: the call-cycle gate lifted | a wrapper counts one front end for an edit of one body, for a member of a call cycle too; the units equal a fresh whole build's |
+| 6 | P1, and P4 for an edit that moves a header | the matrix below, a fact added and a fact removed, from every member; the front ends counted |
+| 7 | P3b's rest and P3c | a header fact or a comparison for each read of a callee's body; each header entry has a guard that is red without it |
+| 8 | P5 | every member of every cycle, in any order, equals its cut; times against the 2-minute bar |
+| 9 | P6 | loft in loft writes the same units, whole and alone |
+
+Until step 6, an edit that moves a header builds its group whole, as it does today: slower, and
+exact.
 
 ## Goal
 
