@@ -3093,7 +3093,11 @@ fn emit_unit_with(
     .iter()
     .any(|t| t.contains("loft_drop_closure"))
         // The link unit defines it for a placed file's unit that calls it.
-        || link::seed_drops();
+        || link::seed_drops()
+        // A test that answers a closure has it released by its wrapper (`emit_tests_shaped`).
+        || roots
+            .iter()
+            .any(|&d| matches!(data.def(d).returned().base(), Type::Function(..)));
     if calls_drop {
         out.push_str(&cx.drop_code(&fns));
     }
@@ -7076,6 +7080,11 @@ fn emit_tests_shaped(
             | Type::Trie(..)
             | Type::Enum(_, true, _) => format!("loft_free_ref(cx, {call}(cx));"),
             Type::Text(_) => format!("loft_text loft_r = {call}(cx); loft_text_free(cx, &loft_r);"),
+            Type::Function(..) => {
+                format!(
+                    "loft_fn loft_r = {call}(cx); loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);"
+                )
+            }
             _ => format!("{call}(cx);"),
         };
         let _ = writeln!(
