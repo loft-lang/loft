@@ -196,14 +196,15 @@ pub fn exported() { }   // pub = publicly visible
 ```
 
 Parameter modifiers:
-- `const T` — immutable (compile error to assign to it inside function)
+- `const T` — read-only: a write to the value or through it is a compile error
 - `&T` — a **live reference** to the caller's argument: reads see the caller's current value,
   writes write the caller, field/element mutation mutates the caller. **Call WITHOUT `&`** — the
   reference comes from the param's TYPE: `fn inc(n: &integer){ n = n + 1 }` is called `inc(x)`, not
   `inc(&x)` (`&` is a binding marker, not a general operator). `&` to a temporary or in a general
   expression is an error; `v[i]` and `s.field` pass directly.
 - **`&` that is never mutated is a compile error** — drop it if the param is read-only
-- Omit modifier — pass by value/copy (heap values still alias: field/element mutation propagates)
+- Omit modifier — a scalar, a tuple and a `value struct` are copied in; a struct or a collection
+  is shared, so a field or element write (and `+=`) reaches the caller
 
 **A parameter, a loop variable and a match capture are never the target of `=`**
 (`@FR-F-ParamNoAssign`), and no whole link is made of one (`l = &p`).  Give the new value a name of
@@ -221,9 +222,9 @@ A call whose result nothing reads is the **`dropped-result` warning** (it gates 
 exactly as the bare call did.  A void call never warns, and `_ =` of one is an error.  A routine
 over 100 lines needs `#long "<why it is one routine>"` above it (`long-routine`).  A loop with
 no end of its own — `while`, `for i in 0..`, a `for` over your own generator or `operator next`
-type — needs one of `#ends "<what ends it>"`, `#bound <most rounds>` or `#endless "<why>"` on the
-line above it (`loop-without-end`); `#bound` is checked, and a development run halts on the
-round past it.  Prefer a `for` over a closed range or a collection, which needs nothing.
+type — needs one of `#decreases <measure>`, `#ends "<what ends it>"`, `#bound <most rounds>` or
+`#endless "<why>"` on the line above it (`loop-without-end`); `#decreases` and `#bound` are
+checked, and a development run halts on the round that breaks them.  Prefer a `for` over a closed range or a collection, which needs nothing.
 A function declared `-> &T` (or `-> const &T`) returns a **place** inside one parameter (`fn first(s: State) -> &Enemy { s.enemies[0] }`): `first(s).hp -= 10`, `hurt(first(s), 10)`, and `e = &first(s)` reach the element directly, and every exit of the body must root in that same single parameter.
 
 ### `self` — one name, both call spellings
@@ -403,8 +404,10 @@ bind as a view only where the copy cannot be observed, `(B-View)`).
   `e = &v[i]`.  A `-> Struct` helper returns an independent copy too (`get_enemy(s).hp = 3`
   writes a discarded copy and triggers `lost-write`).  A swap through a temp swaps:
   `tmp = v[j]; v[j] = v[k]; v[k] = tmp;`.
-- A loop variable, a pattern capture, a parameter and a closure's capture are not binds: they
-  stay views of what they name, so `for e in v { e.hp -= 1; }` writes the elements.
+- A loop variable, a pattern capture, a parameter and a closure's capture are not binds: a struct
+  or a collection they name stays a view, so `for e in v { e.hp -= 1; }` writes the elements.
+  A loop variable, a pattern capture and a parameter are never the target of `=`; a scalar that a
+  closure assigns is written back to the variable it captured.
 - `w = v` or `w = r.v` (a collection field) is a copy in the same way, so **never capture a vector
   into a local in order to write through it** — every write lands in the copy:
 
@@ -765,7 +768,7 @@ width (`f += (n as i32)`).
 | `Undefined type string — did you mean 'text'?` | Use `text`, not `string` |
 | `Undefined type long — did you mean 'integer'?` | `integer` is already 64-bit; a plain literal (`86400000`) needs no suffix |
 | `the result of \`f\` is dropped: nothing reads it` (`dropped-result`) | Read it, or write `_ = f(…)` to drop it on purpose.  A truncation `f.set_file_size(0)` of a file not there yet answers `NotFound`, and the write after it still creates the file |
-| `this \`while\` has no end of its own and does not say what ends it` (`loop-without-end`) | Write `#ends "<what ends it>"` (or `#bound <rounds>`, `#endless "<why>"`) on the line above the loop, or make it a `for` over a closed range or a collection |
+| `this \`while\` has no end of its own and does not say what ends it` (`loop-without-end`) | Write `#ends "<what ends it>"` (or `#decreases <measure>`, `#bound <rounds>`, `#endless "<why>"`) on the line above the loop, or make it a `for` over a closed range or a collection |
 | `assertion failed: this loop ran past its \`#bound\`` | The loop ran more rounds than its `#bound`: a round is each entry into the body, the bound is read once before the loop |
 | `variant-cast-default` / `enum-parse-default` (warnings) | The cast answers a default on a miss — check first (`if s is Circle`), or write `as V?` / `?? default` |
 | `` `p` is a parameter and is not assigned `` (also a loop variable, a capture) | Give the new value a name of its own, or declare `p: &T` (§ Functions) |

@@ -444,6 +444,45 @@ fn g() -> integer {
 fn main() { println("{g()}"); }
 ```
 
+### A `while` says what ends it
+
+- says: needs one of `#decreases <measure>`, `#ends "<what ends it>"`, `#bound <most rounds>` or
+- answers: 3
+
+```loft-claim
+fn main() {
+  n = 3;
+  c = 0;
+  #decreases n
+  while n > 0 {
+    n -= 1;
+    c += 1;
+  }
+  println("{c}");
+}
+```
+
+### A struct parameter is shared, a scalar copied
+
+- says: a struct or a collection is shared, so a field or element write (and `+=`) reaches the caller
+- answers: 7 1 2
+
+```loft-claim
+struct R { n: integer }
+fn f(r: R, v: vector<integer>, k: integer) {
+  r.n = 7;
+  v += [2];
+  k += 1;
+}
+fn main() {
+  r = R { n: 1 };
+  v = [1];
+  k = 1;
+  f(r, v, k);
+  println("{r.n} {k} {len(v)}");
+}
+```
+
 ### Nested loops need two names
 
 - says: **Nested same-name loops**
