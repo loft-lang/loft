@@ -5,18 +5,19 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # Joining branches
 
-How to bring another line's work into this branch without losing any of it: a rebase onto a
-`main` that squash-merged your commits, or a join of a sibling checkout's branch.  Several
+How to bring another line's work into this branch without losing any of it: a merge that
+brings in a squash of commits you also hold, or a join of a sibling checkout's branch.  Several
 checkouts of this repo work in parallel and pick from one another, so a join is a routine
 task.  Each rule below was measured on a join; the incidents are in
-[DEVELOPMENT-history.md](DEVELOPMENT-history.md).  Why to stay close to `main` in the first
-place: [DEVELOPMENT.md § Stay close to `main`](DEVELOPMENT.md#stay-close-to-main--rebase-rigorously).
+[DEVELOPMENT-history.md](DEVELOPMENT-history.md).  How an agent's branch gets
+current, and why it is never rebased:
+[DEVELOPMENT.md § Stay close to `main`](DEVELOPMENT.md#stay-close-to-main--merge-integration-ready).
 
 ## Contents
 - [The script](#the-script)
 - [Derived artefacts on a runner](#derived-artefacts-on-a-runner)
 - [Does this tree already have that change?](#does-this-tree-already-have-that-change)
-- [Rebasing onto a squash that carried your commits](#rebasing-onto-a-squash-that-carried-your-commits)
+- [A squash that carried your commits](#a-squash-that-carried-your-commits)
 - [Joining a sibling checkout](#joining-a-sibling-checkout)
 - [Merge resolutions](#merge-resolutions)
 - [Resolving a conflict](#resolving-a-conflict)
@@ -165,21 +166,24 @@ means the branch is a no-op however many commits it is "ahead".  Where that conf
 under `tests/`.
 
 **A fetch reporting `(forced update)` on a sibling's branch is often your own stale ref.**
-After you rebase onto a squash-merged `main`, your remote-tracking refs still sit on the
-pre-squash chain, so a peer's ordinary push arrives as a forced update.  A bare `git push`
+After a branch of theirs has moved to another chain, your remote-tracking refs still sit on the
+old one, so a peer's ordinary push arrives as a forced update.  A bare `git push`
 cannot force; establish whose ref is stale before reporting overwritten work.
 
-## Rebasing onto a squash that carried your commits
+## A squash that carried your commits
 
-1. **Test "already upstream" BEFORE resolving a conflict.**  Patch-id dedup drops the commits
-   the carrier left unchanged, but one it EDITED conflicts, and resolving it applies your
-   version on top of the one already in `main` — duplicate definitions, a tree that does not
-   compile.  Build the skip list from the squash's own body
+`main` holds a PR as one squash commit, so a merge that brings `main` in (the join of `main` into a
+pass, or `scripts/integration.py update` after it) meets the same work twice: as your commits and as
+the squash.
+
+1. **Test "already here" BEFORE resolving a conflict.**  A commit the PR left unchanged merges
+   without a conflict.  One the PR EDITED conflicts, and keeping both sides gives duplicate
+   definitions, a tree that does not compile.  The squash's own body lists what it carried
    (`git show --format=%b -s <squash> | grep '^\* '`); subject matching there is approximate,
    so a build is still the verdict.
-2. **A completed rebase is not a verified rebase.**  `git rebase` prints *Successfully rebased*
-   on a tree that does not compile, and `git status` is clean.  Build, and re-run the change's
-   own probes, between the rebase and the push.
+2. **A completed merge is not a verified merge.**  `git merge` reports success on a tree that does
+   not compile, and `git status` is clean.  Build, and re-run the change's own probes, between the
+   merge and the push.
 3. **Where both sides touched one region, keep `main`'s side** — it is almost always the later
    state of the same work.  Keep both sides only in append-only files such as `CHANGELOG.md`,
    where the two sides are independent entries.
