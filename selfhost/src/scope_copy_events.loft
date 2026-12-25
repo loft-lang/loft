@@ -1,0 +1,921 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I60 — the scope and lifetime tracker.  `@FR-B-Copy`, `@FR-I-Write`: which plain binds a write
+// reaches, whatever name it goes through.  A plain bind kept as a view of its place (`c = o.a`,
+// `@FR-B-View`) takes its copy where something writes that place while the bind is in use, and
+// the program can write one place by many names: a link (`l = &o.a.n; l = 9`), a loop's variable
+// (`for x in o.items { x.n = 9 }`), another parameter that is the same record or holds it
+// (`@FR-F-ParamHeap`), a closure or a generator that was handed the record, the consumer of a
+// generator between two steps (`@FR-G-Arg-Share`).  `Names` follows a name to the places it may
+// stand for; `reached_binds` asks it for a write, `reached_by_calls` and `reached_at_yield` for
+// what a call or a `yield` lets run.  The view walk (`scope_view_walk`) records the answers.
+//
+// The twin of `scopes::view_walk::copy_events`.  Every fallback errs toward reached, which costs
+// a copy and never an answer.
+
+use ir;
+use scope_fn;
+use scope_args;
+use opt_names;
+use opt_vr_disturb;
+use own;
+use scope_call_writes;
+use scope_par_writes;
+use scope_view_places;
+
+const ANY = 4294967295;
+const MAXD = 255;
+
+// One place a name may stand for: the variable and offset, the element reads between them, the
+// literal index of the element read nearest the variable (`run`, `idx`).  `exact` is false where
+// only the variable is known (a type's dependency, a call's answer).
+pub struct At {
+  pub v: integer,
+  pub f: integer,
+  pub depth: integer,
+  pub has_idx: boolean,
+  pub run: integer,
+  pub idx: integer,
+  pub exact: boolean
+}
+
+// An open view of the walk; `plain` where it is a plain bind the copy rule covers.
+pub struct Open { pub view: integer, pub plain: boolean, pub at: At }
+
+struct Places { at: vector<At> }
+struct Vars { vs: vector<integer> }
+
+// What each name of one function stands for, read once over the whole body: a name bound twice
+// stands for either place.  `plain`: a write through a plain bind goes to its copy, so a write is
+// not followed past one, while what it views is.  `moving`: bound more than once, or to a place
+// inside itself.  `parents`: for a name that is no plain bind, the plain binds it stands for a
+// place in, since reading it reads them.  `foreign`: the heap variables a function value or a
+// generator this frame did not write may write.
+pub struct Names {
+  pub ready: boolean,
+  of: vector<Places>,
+  plain: vector<boolean>,
+  moving: vector<boolean>,
+  parents: vector<Vars>,
+  pub foreign: vector<integer>
+}
+
+pub fn no_names() -> Names {
+  Names { ready: false, of: [], plain: [], moving: [], parents: [], foreign: [] }
+}
+
+// What the questions about a type and a callee answered, for the whole program: per definition
+// whether a value of it can hold a function value or a generator (`code_in`) and whether a
+// caller can hand it one (`takes`), each 0 not asked yet, 1 no, 2 yes.
+pub struct Facts {
+  kids: scope_fn::Kids,
+  code_in: vector<integer>,
+  takes: vector<integer>
+}
+
+pub fn no_facts() -> Facts {
+  Facts { kids: scope_fn::no_kids(), code_in: [], takes: [] }
+}
+
+fn settle(b: ir::Bundle, facts: Facts) {
+  if len(facts.code_in) < len(b.data.definitions) {
+    facts.kids = scope_fn::kids_of(b);
+    facts.code_in = [for _ in b.data.definitions { 0 }];
+    facts.takes = [for _ in b.data.definitions { 0 }];
+  }
+}
+
+// A write: where it lands, the bytes it covers, and what it changes as far as its spelling
+// tells — the type of the record or collection it writes in (`tp`, empty where unknown), and
+// whether it changes a scalar of it only.
+struct Write { at: At, span: integer, tp: vector<ir::TypeT>, scalar: boolean }
+
+struct Reached { at: At, via: vector<integer> }
+
+fn whole(v: integer) -> At {
+  At { v: v, f: ANY, depth: 0, has_idx: false, run: ANY, idx: 0, exact: false }
+}
+
+// Does `t` name a heap value or a place — anything a write can go through?
+fn names_a_heap(t: ir::TypeT) -> boolean {
+  (scope_fn::base(t) is TyRefVar) || scope_fn::holds_dbref(t) || scope_fn::is_keyed(t)
+}
+
+// Can a value of type `t` hold a function value or a generator?
+fn holds_code(b: ir::Bundle, facts: Facts, t: ir::TypeT) -> boolean {
+  if scope_fn::is_untyped_vector(t) {
+    return false;
+  }
+  d = own::heap_def_nr_bare(scope_fn::base(opt_names::peel_link(t))) ?? -1;
+  if d >= 0 && d < len(facts.code_in) && facts.code_in[d]! != 0 {
+    return facts.code_in[d]! == 2;
+  }
+  ans = scope_fn::type_may_hold_in(b, t, [], facts.kids);
+  if d >= 0 && d < len(facts.code_in) {
+    facts.code_in[d] = if ans { 2 } else { 1 };
+  }
+  ans
+}
+
+// Can a caller hand the function `d` a function value or a generator, by itself or in a value?
+fn takes_code(b: ir::Bundle, facts: Facts, d: integer) -> boolean {
+  if facts.takes[d]! == 0 {
+    ans = 1;
+    for a in b.data.definitions[d]!.attributes {
+      if ans == 1 && !a.hidden && holds_code(b, facts, a.typedef[0] ?? ir::TyVoid) {
+        ans = 2;
+      }
+    }
+    facts.takes[d] = ans;
+  }
+  facts.takes[d]! == 2
+}
+
+// `e` with the operators that only take a variable's link peeled off.
+fn peel_place(b: ir::Bundle, e: ir::Node) -> ir::Node {
+  u = scope_fn::unspan(e);
+  match u {
+    NdCall { def_nr, args } => if len(args) == 1 {
+      nm = scope_args::def_name(b, def_nr);
+      if nm == "OpVarRef" || nm == "OpCreateStack" || nm == "OpRefFromChildRec" {
+        return peel_place(b, args[0]!);
+      }
+    },
+    _ => {}
+  }
+  u
+}
+
+fn add_roots(b: ir::Bundle, args: vector<ir::Node>, out: vector<integer>) {
+  for a in args {
+    for r in scope_call_writes::arg_roots(b, a) {
+      if !scope_fn::has(out, r) {
+        out += [r];
+      }
+    }
+  }
+}
+
+// ── the names of a body ───────────────────────────────────────────────────────────────────────
+
+pub fn names_of(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::Function, steps: vector<scope_call_writes::StepPlace>) -> Names {
+  settle(b, facts);
+  n = scope_fn::count(f);
+  names = Names {
+    ready: true,
+    of: [for _ in 0..n { Places { at: [] } }],
+    plain: [for _ in 0..n { false }],
+    moving: [for _ in 0..n { false }],
+    parents: [for _ in 0..n { Vars { vs: [] } }],
+    foreign: []
+  };
+  sets: vector<integer> = [for _ in 0..n { 0 }];
+  handed: vector<integer> = [];
+  bind_names(b, facts, f, code, names, sets, handed, steps);
+  takes = false;
+  for v in 0..n {
+    if scope_fn::is_argument(f, v) && (scope_fn::fn_label(f, v) == "__closure" || holds_code(b, facts, scope_fn::tp(f, v))) {
+      takes = true;
+    }
+  }
+  for v in 0..n {
+    if (takes && scope_fn::is_argument(f, v) || scope_fn::has(handed, v)) && names_a_heap(scope_fn::tp(f, v)) {
+      names.foreign += [v];
+    }
+  }
+  for v in 0..n {
+    if sets[v]! > 1 || len(names.of[v]!.at) > 0 && stands_in_itself(names, v) {
+      names.moving[v] = true;
+    }
+    if len(names.of[v]!.at) > 0 && !names.plain[v]! {
+      for u in vars_of(names, v) {
+        if names.plain[u]! {
+          names.parents[v].vs += [u];
+        }
+      }
+    }
+  }
+  names
+}
+
+fn bind_names(b: ir::Bundle, facts: Facts, f: ir::Function, nd: ir::Node, names: Names, sets: vector<integer>, handed: vector<integer>, steps: vector<scope_call_writes::StepPlace>) {
+  match nd {
+    NdSpan { inner } => { bind_names(b, facts, f, inner, names, sets, handed, steps); return; },
+    NdSet { var, inner } => {
+      if !(scope_fn::unspan(inner) is NdNull) {
+        bind_name(b, f, var, inner, names, sets, steps);
+      }
+      bind_names(b, facts, f, inner, names, sets, handed, steps);
+      return;
+    },
+    NdCall { def_nr, args } => {
+      d = b.data.definitions[def_nr]!;
+      if !d.name.starts_with("Op") && (takes_code(b, facts, def_nr) || holds_code(b, facts, d.returned[0] ?? ir::TyVoid)) {
+        add_roots(b, args, handed);
+      }
+      for a in args { bind_names(b, facts, f, a, names, sets, handed, steps); }
+      return;
+    },
+    NdCallRef { var, args } => {
+      closed = match scope_fn::base(scope_fn::tp(f, var)) {
+        TyFunction { args: ps, result } => {
+          any = holds_code(b, facts, result);
+          for p in ps { any = any || holds_code(b, facts, p); }
+          !any
+        },
+        _ => false
+      };
+      if !closed {
+        add_roots(b, args, handed);
+      }
+      for a in args { bind_names(b, facts, f, a, names, sets, handed, steps); }
+      return;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(nd) {
+    bind_names(b, facts, f, c, names, sets, handed, steps);
+  }
+}
+
+fn bind_name(b: ir::Bundle, f: ir::Function, v: integer, rhs: ir::Node, names: Names, sets: vector<integer>, steps: vector<scope_call_writes::StepPlace>) {
+  if v < 0 || v >= len(sets) || !names_a_heap(scope_fn::tp(f, v)) {
+    return;
+  }
+  // A write through a link binds nothing.
+  if (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) && !scope_fn::link_set_repoints(b, f, v, rhs) {
+    return;
+  }
+  sets[v] += 1;
+  if scope_fn::is_plain_bind(f, v, rhs) {
+    names.plain[v] = true;
+  }
+  // An element just added is no place anything else names yet.
+  fresh = match scope_fn::unspan(rhs) {
+    NdCall { def_nr } => {
+      nm = scope_args::def_name(b, def_nr);
+      nm == "OpNewRecord" || nm == "OpNewRecordNP" || nm == "OpInsertVector" || nm == "OpPlaceRecord"
+    },
+    _ => false
+  };
+  if fresh {
+    return;
+  }
+  ri = scope_view_places::root_elem_idx(b, rhs);
+  found: vector<At> = [];
+  places: vector<scope_view_places::VPlace> = [];
+  scope_view_places::view_place_in(b, rhs, f, scope_call_writes::Env { vars: [], vals: [], steps: steps }, 0, places);
+  for p in places {
+    found += [At { v: p.v, f: p.f, depth: p.depth, has_idx: ri != null, run: if ri != null { ri!.run } else { ANY }, idx: if ri != null { ri!.idx } else { 0 }, exact: true }];
+  }
+  if len(found) == 0 {
+    match peel_place(b, rhs) {
+      NdVar { n: src } => if src != v {
+        found += [At { v: src, f: ANY, depth: 0, has_idx: false, run: ANY, idx: 0, exact: true }];
+      },
+      _ => {}
+    }
+  }
+  for d in scope_fn::deps(f, v) {
+    if d >= 0 && d < len(sets) && d != v {
+      named = false;
+      for x in found {
+        if x.v == d { named = true; }
+      }
+      if !named {
+        found += [whole(d)];
+      }
+    }
+  }
+  names.of[v].at += found;
+}
+
+// `v` and every variable a write through it may land in, itself first: not past a plain bind.
+fn vars_of(names: Names, v: integer) -> vector<integer> {
+  out: vector<integer> = [v];
+  i = 0;
+  #ends "a variable is added to out once, and each round reads one"
+  while i < len(out) {
+    x = out[i]!;
+    i += 1;
+    if names.plain[x]! {
+      continue;
+    }
+    for a in names.of[x]!.at {
+      if !scope_fn::has(out, a.v) {
+        out += [a.v];
+      }
+    }
+  }
+  out
+}
+
+// Is `v` bound to a place inside itself, by itself or through other names?
+fn stands_in_itself(names: Names, v: integer) -> boolean {
+  seen: vector<integer> = [v];
+  i = 0;
+  #ends "a variable is added to seen once, and each round reads one"
+  while i < len(seen) {
+    for a in names.of[seen[i]!]!.at {
+      if a.v == v {
+        return true;
+      }
+      if !scope_fn::has(seen, a.v) {
+        seen += [a.v];
+      }
+    }
+    i += 1;
+  }
+  false
+}
+
+// ── one write against the open binds ──────────────────────────────────────────────────────────
+
+// The places `at` may stand for, itself first, each with the names passed on the way.  Where a
+// name is an open view it stands for what it views now, else for every place the body binds it
+// to.  Past a plain bind only when `through_plain`.
+fn places_of(names: Names, open: vector<Open>, at: At, through_plain: boolean) -> vector<Reached> {
+  out: vector<Reached> = [Reached { at: at, via: [] }];
+  i = 0;
+  #ends "at most 64 places are read, one a round"
+  while i < len(out) && len(out) < 64 {
+    x = out[i]!;
+    i += 1;
+    xv = x.at.v;
+    if !through_plain && names.plain[xv]! {
+      continue;
+    }
+    now: vector<At> = [for o in open if o.view == xv { o.at }];
+    if len(now) == 0 {
+      now = names.of[xv]!.at;
+    }
+    path: vector<integer> = [for p in x.via { p }];
+    path += [xv];
+    for a in now {
+      if a.v == at.v || a.v == xv || scope_fn::has(path, a.v) {
+        continue;
+      }
+      next = if a.depth == 0 {
+        At {
+          v: a.v, f: opt_vr_disturb::add_offset(a.f, x.at.f), depth: x.at.depth,
+          has_idx: x.at.has_idx, run: if x.at.has_idx { opt_vr_disturb::add_offset(a.f, x.at.run) } else { ANY }, idx: x.at.idx,
+          exact: a.exact && x.at.exact
+        }
+      } else {
+        dp = a.depth + x.at.depth;
+        At { v: a.v, f: a.f, depth: if dp > MAXD { MAXD } else { dp }, has_idx: a.has_idx, run: a.run, idx: a.idx, exact: a.exact && x.at.exact }
+      };
+      out += [Reached { at: next, via: path }];
+    }
+  }
+  out
+}
+
+fn apart(a: At, w: At, span: integer, size: integer) -> boolean {
+  if !(a.exact && w.exact) {
+    return false;
+  }
+  if a.has_idx && w.has_idx && a.run == w.run && a.idx != w.idx {
+    return true;
+  }
+  view = if a.depth < w.depth { 1 } else { size };
+  write = if a.depth > w.depth { 1 } else { span };
+  !(w.f == ANY || a.f == ANY || (w.f < a.f + write && a.f < w.f + view))
+}
+
+// Do a write at `w` and a bind viewing `v` meet?  Asked at the first name the two share: two
+// different fields of ONE name never overlap, so what that name itself stands for says nothing
+// more — unless the name was moved between the two.
+fn meet(names: Names, w: vector<Reached>, v: vector<Reached>, span: integer, size: integer) -> boolean {
+  settled: vector<integer> = [];
+  for a in w {
+    for c in v {
+      if a.at.v == c.at.v && !names.moving[a.at.v]! && !scope_fn::has(settled, a.at.v) && apart(a.at, c.at, span, size) {
+        settled += [a.at.v];
+      }
+    }
+  }
+  for a in w {
+    for c in v {
+      if a.at.v != c.at.v || apart(a.at, c.at, span, size) {
+        continue;
+      }
+      spared = false;
+      for s in settled {
+        if scope_fn::has(a.via, s) && scope_fn::has(c.via, s) {
+          spared = true;
+        }
+      }
+      if !spared {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// The type of the record or collection the place expression `e` names, empty where the spelling
+// does not tell.
+fn place_type(b: ir::Bundle, f: ir::Function, e: ir::Node) -> vector<ir::TypeT> {
+  match peel_place(b, e) {
+    NdVar { n: v } => [scope_fn::base(opt_names::peel_link(scope_fn::tp(f, v)))],
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if nm == "OpGetField" && len(args) >= 2 {
+        off = scope_view_places::int_arg(args, 1);
+        base = place_type(b, f, args[0]!);
+        if off == null || off! < 0 || len(base) == 0 {
+          return [];
+        }
+        return field_type(b, base[0]!, off!);
+      }
+      if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) > 0 {
+        base = place_type(b, f, args[0]!);
+        if len(base) == 0 {
+          return [];
+        }
+        return match base[0]! {
+          // A scalar's slot is the vector's own: no value is held in it alone.
+          TyVector { inner } => if names_a_heap(inner) { [scope_fn::base(inner)] } else { [base[0]!] },
+          _ => []
+        };
+      }
+      []
+    },
+    _ => []
+  }
+}
+
+// The type of what lies at byte `off` of a value of type `t`, itself for `ANY`.
+fn field_type(b: ir::Bundle, t: ir::TypeT, off: integer) -> vector<ir::TypeT> {
+  if off == ANY {
+    return [t];
+  }
+  rec = match t { TyReference { n } => n, _ => -1 };
+  if rec < 0 || rec >= len(b.data.definitions) {
+    return [];
+  }
+  kt = b.data.definitions[rec]!.known_type;
+  if kt < 0 || kt >= len(b.types) || len(b.types[kt]!.parts) == 0 {
+    return [];
+  }
+  match b.types[kt]!.parts[0]! {
+    PtStruct { fields } => {
+      for fl in fields {
+        if fl.position == off {
+          for a in b.data.definitions[rec]!.attributes {
+            if a.name == fl.name && len(a.typedef) > 0 {
+              return [scope_fn::base(a.typedef[0]!)];
+            }
+          }
+          return [];
+        }
+      }
+      []
+    },
+    _ => []
+  }
+}
+
+// Can the change be seen in a value of `view`'s type?  Two places that share storage are one
+// inside the other, so their types hold one another; a scalar of a record is seen only by what
+// holds that record.
+fn shows(b: ir::Bundle, facts: Facts, f: ir::Function, view: integer, tp: vector<ir::TypeT>, scalar: boolean) -> boolean {
+  if len(tp) == 0 {
+    return true;
+  }
+  v = scope_fn::base(scope_fn::tp(f, view));
+  if scope_fn::type_may_hold_in(b, v, [tp[0]!], facts.kids) {
+    return true;
+  }
+  // A struct-enum's tag decides which payload is there, and a record of one variant is the
+  // enum's own record.
+  plain_record = match tp[0]! {
+    TyReference { n } => n >= 0 && n < len(b.data.definitions) && b.data.definitions[n]!.def_type == 5,
+    TyVector => true,
+    _ => false
+  };
+  !(scalar && plain_record) && scope_fn::type_may_hold_in(b, tp[0]!, [v], facts.kids)
+}
+
+// The variables that may name storage of `v`'s through another parameter (`@FR-F-ParamHeap`):
+// the parameters of an overlapping type (`alias_p`, `alias_q`), and for a closure's captures or a
+// `&` scalar every heap parameter, since the type says nothing there.
+fn aliases_of(f: ir::Function, alias_p: vector<integer>, alias_q: vector<integer>, v: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if !scope_fn::is_argument(f, v) {
+    return out;
+  }
+  for p in alias_p {
+    if p == v {
+      out += [alias_q[p#index]!];
+    }
+  }
+  for p in 0..scope_fn::count(f) {
+    if p != v && scope_fn::is_argument(f, p) && names_a_heap(scope_fn::tp(f, p)) && (opaque(f, v) || opaque(f, p)) && !scope_fn::has(out, p) {
+      out += [p];
+    }
+  }
+  out
+}
+
+fn opaque(f: ir::Function, p: integer) -> boolean {
+  scope_fn::fn_label(f, p) == "__closure" || match scope_fn::base(scope_fn::tp(f, p)) { TyRefVar { inner } => !names_a_heap(inner), _ => false }
+}
+
+// What the walk knows at the statement asked about.
+pub struct Walk {
+  pub open: vector<Open>,
+  pub alias_p: vector<integer>,
+  pub alias_q: vector<integer>
+}
+
+// The open plain binds the write `w` reaches, whatever name it goes through (`@FR-I-Write`).
+fn reached_binds(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, walk: Walk, w: Write, hit: vector<integer>) {
+  if !names_a_heap(scope_fn::tp(f, w.at.v)) {
+    return;
+  }
+  write = places_of(names, walk.open, w.at, false);
+  aliased: vector<integer> = [];
+  for r in write {
+    for q in aliases_of(f, walk.alias_p, walk.alias_q, r.at.v) {
+      if !scope_fn::has(aliased, q) {
+        aliased += [q];
+      }
+    }
+  }
+  for o in walk.open {
+    if !o.plain || o.view == w.at.v || scope_fn::has(hit, o.view) {
+      continue;
+    }
+    views = places_of(names, walk.open, o.at, true);
+    met = false;
+    for p in views {
+      if scope_fn::has(aliased, p.at.v) {
+        met = true;
+      }
+    }
+    if (met || meet(names, write, views, w.span, scope_view_places::view_size(b, f, o.view))) && shows(b, facts, f, o.view, w.tp, w.scalar) {
+      hit += [o.view];
+    }
+  }
+}
+
+// ── what a statement writes ───────────────────────────────────────────────────────────────────
+
+// The places the target `place` of a write spells, at `slot` in it.
+fn written_at(b: ir::Bundle, f: ir::Function, place: ir::Node, slot: integer) -> vector<At> {
+  target = peel_place(b, place);
+  p = opt_vr_disturb::named_place(b, target);
+  if p.v >= 0 {
+    ri = scope_view_places::root_elem_idx(b, target);
+    return [At {
+      v: p.v, f: if p.depth == 0 { opt_vr_disturb::add_offset(p.f, slot) } else { p.f }, depth: p.depth,
+      has_idx: ri != null, run: if ri != null { ri!.run } else { ANY }, idx: if ri != null { ri!.idx } else { 0 }, exact: true
+    }];
+  }
+  out = [for r in scope_call_writes::arg_roots(b, target) { whole(r) }];
+  cp = closure_of(f);
+  if len(scope_call_writes::field_roots(b, target, cp)) > 0 {
+    out += [whole(cp)];
+  }
+  out
+}
+
+// Does the operator only add to a collection?  `growth` names the place.
+fn grows(nm: text) -> boolean {
+  nm.starts_with("OpPush") || nm.starts_with("OpNewRecord") || nm == "OpFinishRecord" || nm == "OpAppendVector" || nm == "OpAppendCopy"
+}
+
+// Does the field set write a value that holds nothing: a number, a boolean, a character, a text?
+// Any other set may put a record or a collection in the field.
+fn scalar_set(nm: text) -> boolean {
+  nm.starts_with("OpSetInt") || nm.starts_with("OpSetByte") || nm.starts_with("OpSetShort") || nm.starts_with("OpSetFloat")
+    || nm.starts_with("OpSetSingle") || nm.starts_with("OpSetBool") || nm.starts_with("OpSetCharacter") || nm.starts_with("OpSetText")
+}
+
+// The place a growth (`grown_containers`) adds to, below the variable it is spelled through.
+fn growth(b: ir::Bundle, f: ir::Function, nm: text, args: vector<ir::Node>, out: vector<At>) {
+  keyed = nm == "OpFillKeyed";
+  fused = nm.starts_with("OpPush");
+  if len(args) == 0 || !(fused || keyed || nm == "OpNewRecord" || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpSetKeyed") {
+    return;
+  }
+  p = opt_vr_disturb::named_place(b, args[0]!);
+  if p.v < 0 {
+    return;
+  }
+  fld = p.f;
+  if keyed || nm == "OpNewRecord" {
+    nr = scope_view_places::int_arg(args, if keyed { 4 } else { 2 });
+    if nr == null {
+      return;
+    }
+    if nr! != 65535 {
+      off = scope_view_places::record_field_offset(b, f, args, if keyed { 3 } else { 1 }, nr!);
+      if off < 0 {
+        return;
+      }
+      if p.depth == 0 {
+        fld = opt_vr_disturb::add_offset(p.f, off);
+      }
+    }
+  }
+  ri = scope_view_places::root_elem_idx(b, args[0]!);
+  at = At { v: p.v, f: fld, depth: p.depth, has_idx: ri != null, run: if ri != null { ri!.run } else { ANY }, idx: if ri != null { ri!.idx } else { 0 }, exact: true };
+  // A place grown twice keeps the shallower reach, and the index only where both agree.
+  for g in out {
+    if g.v == at.v && g.f == at.f {
+      if at.depth < g.depth {
+        out[g#index].depth = at.depth;
+      }
+      if g.has_idx != at.has_idx || g.run != at.run || g.idx != at.idx {
+        out[g#index].has_idx = false;
+      }
+      return;
+    }
+  }
+  out += [at];
+}
+
+// Every write of `n`, in the order the statement spells them.  `own_copies` are the
+// whole-record copies that put a binding back where it was taken from, by their number in that
+// order (`seq`): they change nothing.
+fn collect_writes(b: ir::Bundle, f: ir::Function, n: ir::Node, own_copies: vector<integer>, seq: &integer, writes: vector<Write>, grown: vector<At>) {
+  match n {
+    NdSpan { inner } => { collect_writes(b, f, inner, own_copies, seq, writes, grown); return; },
+    NdSet { var, inner } => {
+      if (scope_fn::base(scope_fn::tp(f, var)) is TyRefVar) && !scope_fn::link_set_repoints(b, f, var, inner) {
+        writes += [Write { at: whole(var), span: 1, tp: place_type(b, f, ir::NdVar { n: var }), scalar: false }];
+      }
+      collect_writes(b, f, inner, own_copies, seq, writes, grown);
+      return;
+    },
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if nm.starts_with("Op") {
+        mine = false;
+        if nm == "OpCopyRecord" {
+          mine = scope_fn::has(own_copies, seq);
+          seq += 1;
+        }
+        growth(b, f, nm, args, grown);
+        k = if grows(nm) || mine { -1 } else if scope_par_writes::op_writes_first_arg(nm) { 0 } else if scope_par_writes::op_writes_second_arg(nm) || nm == "OpMoveField" { 1 } else { -1 };
+        if k >= 0 && k < len(args) {
+          slot = if nm.starts_with("OpSet") && len(args) >= 3 { scope_view_places::int_arg(args, 1) ?? -1 } else { -1 };
+          covers = if nm == "OpCopyRecord" || nm == "OpMoveField" { ANY } else { 1 };
+          for at in written_at(b, f, args[k]!, if slot >= 0 { slot } else { ANY }) {
+            writes += [Write { at: at, span: covers, tp: place_type(b, f, args[k]!), scalar: slot >= 0 && scalar_set(nm) }];
+          }
+        }
+      }
+      for a in args { collect_writes(b, f, a, own_copies, seq, writes, grown); }
+      return;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect_writes(b, f, c, own_copies, seq, writes, grown);
+  }
+}
+
+// The plain binds the operators of `stmt` write, by whatever name (`shake_written_by_name`).
+pub fn reached_by_name(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, walk: Walk, stmt: ir::Node, own_copies: vector<integer>) -> vector<integer> {
+  hit: vector<integer> = [];
+  writes: vector<Write> = [];
+  grown: vector<At> = [];
+  seq = 0;
+  collect_writes(b, f, stmt, own_copies, seq, writes, grown);
+  // A growth changes the collection, never a value held in it.
+  for g in grown {
+    tp: vector<ir::TypeT> = if g.depth == 0 { field_type(b, scope_fn::base(opt_names::peel_link(scope_fn::tp(f, g.v))), g.f) } else { [] };
+    writes += [Write { at: g, span: 1, tp: tp, scalar: true }];
+  }
+  for w in writes {
+    reached_binds(b, facts, f, names, walk, w, hit);
+  }
+  hit
+}
+
+// The plain binds that view a place of a variable `written` or `unseen` names, or of one its name
+// stands for.  A bind handed over itself is written THROUGH, and has its copy.
+fn reached_through(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, walk: Walk, written: vector<integer>, unseen: vector<integer>) -> vector<integer> {
+  hit: vector<integer> = [];
+  if len(written) == 0 && len(unseen) == 0 {
+    return hit;
+  }
+  for o in walk.open {
+    if !o.plain || scope_fn::has(written, o.view) || scope_fn::has(hit, o.view) {
+      continue;
+    }
+    views: vector<integer> = [for r in places_of(names, walk.open, whole(o.at.v), true) { r.at.v }];
+    met = false;
+    for r in written {
+      if !met && (r == o.at.v || by_name(f, names, walk, r, views) && shows(b, facts, f, o.view, [scope_fn::base(opt_names::peel_link(scope_fn::tp(f, r)))], false)) {
+        met = true;
+      }
+    }
+    // What runs unseen may write any field of what it reaches, so no type spares a bind.
+    for r in unseen {
+      if !met && by_name(f, names, walk, r, views) {
+        met = true;
+      }
+    }
+    if met {
+      hit += [o.view];
+    }
+  }
+  hit
+}
+
+fn by_name(f: ir::Function, names: Names, walk: Walk, r: integer, views: vector<integer>) -> boolean {
+  for w in places_of(names, walk.open, whole(r), false) {
+    if scope_fn::has(views, w.at.v) {
+      return true;
+    }
+    for a in aliases_of(f, walk.alias_p, walk.alias_q, w.at.v) {
+      if scope_fn::has(views, a) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// The plain binds whose place `stmt` writes by a CALL (`shake_written_by_calls`): a callee that
+// writes through a parameter (`roots`), a closure of this frame that writes what it captured
+// (`by_closures`), and a function value or a generator of another frame, which may write whatever
+// was handed to that frame.
+pub fn reached_by_calls(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, walk: Walk, stmt: ir::Node, roots: vector<integer>, by_closures: vector<integer>, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+  written: vector<integer> = [for r in roots { r }];
+  cp = closure_of(f);
+  if cp >= 0 && scope_call_writes::writes_a_capture(b, stmt, cp, cw_done, cw_mask) && !scope_fn::has(written, cp) {
+    written += [cp];
+  }
+  unseen: vector<integer> = [for r in by_closures { r }];
+  if len(names.foreign) > 0 && runs_foreign_code_in(b, facts, stmt) {
+    unseen += names.foreign;
+  }
+  reached_through(b, facts, f, names, walk, written, unseen)
+}
+
+// `@FR-G-Arg-Share` — the plain binds a `yield` reaches: a generator's arguments are its
+// consumer's too, which may write them between two steps.
+pub fn reached_at_yield(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, walk: Walk) -> vector<integer> {
+  handed = heap_params(f);
+  handed += names.foreign;
+  none: vector<integer> = [];
+  reached_through(b, facts, f, names, walk, none, handed)
+}
+
+fn heap_params(f: ir::Function) -> vector<integer> {
+  [for v in 0..scope_fn::count(f) if scope_fn::is_argument(f, v) && names_a_heap(scope_fn::tp(f, v)) { v }]
+}
+
+// The plain binds `v` stands for a place in: a loop over `c.xs`, a capture of a `match` on `c`, a
+// link into `c` read `c` wherever they are read, so a write that reached `c` before that read
+// gives `c` its copy.
+pub fn plain_parents(names: Names, v: integer) -> vector<integer> {
+  if v < 0 || v >= len(names.parents) {
+    return [];
+  }
+  names.parents[v]!.vs
+}
+
+// The record a lambda reads its captures out of, -1 for none.
+pub fn closure_of(f: ir::Function) -> integer {
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::is_argument(f, v) && scope_fn::fn_label(f, v) == "__closure" {
+      return v;
+    }
+  }
+  -1
+}
+
+// `@FR-F-ParamHeap` — the heap parameters that may name the same store as parameter `v` of `d`
+// (`scope_fn::store_sharing_params`).  A lambda's closure is one of them, a record it captured
+// being the caller's as an argument is; it follows the work buffers in the variable table and not
+// in the declaration, so it is numbered apart.
+pub fn sharing_args(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> vector<integer> {
+  cp = closure_of(f);
+  if cp < 0 || d < 0 || d >= len(b.data.definitions) {
+    return scope_fn::store_sharing_params(b, d, v);
+  }
+  at = -1;
+  for a in b.data.definitions[d]!.attributes {
+    if a.name == "__closure" && a.name_made {
+      at = a#index;
+      break;
+    }
+  }
+  if at < 0 {
+    return scope_fn::store_sharing_params(b, d, v);
+  }
+  if v != cp && (v >= at || v >= cp) {
+    return [];
+  }
+  [for p in scope_fn::store_sharing_params(b, d, if v == cp { at } else { v }) { if p == at { cp } else { p } }]
+}
+
+// What the frame writes through as a whole, for the one bind whose copy is decided apart from the
+// walk (`view_elision_bind`, a call's answer read as a view of its argument): the locals written
+// through by name, and with them every variable a link written whole stands for, whatever a
+// function value or a generator of another frame may write, and a generator's own arguments,
+// which its consumer writes between two steps (`@FR-G-Arg-Share`).
+pub fn frame_writes(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+  written = scope_call_writes::frame_written_through(b, code, cw_done: cw_done, cw_mask: cw_mask);
+  if (env_variable("LOFT_NO_COPY_RULE") ?? "") != "" {
+    return written;
+  }
+  names = names_of(b, facts, code, f, scope_view_places::loop_step_view_places(b, code, f));
+  frame_events(b, facts, f, names, code, written);
+  written
+}
+
+fn frame_events(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, n: ir::Node, written: vector<integer>) {
+  add: vector<integer> = match n {
+    NdSet { var, inner } => if (scope_fn::base(scope_fn::tp(f, var)) is TyRefVar) && !scope_fn::link_set_repoints(b, f, var, inner) { vars_of(names, var) } else { [] },
+    NdYield => heap_params(f),
+    _ => if runs_foreign_code(b, facts, n) { names.foreign } else { [] }
+  };
+  for v in add {
+    if !scope_fn::has(written, v) {
+      written += [v];
+    }
+  }
+  for c in scope_fn::children(n) {
+    frame_events(b, facts, f, names, c, written);
+  }
+}
+
+// May the call `n` run a function value or step a generator another frame made?
+fn runs_foreign_code(b: ir::Bundle, facts: Facts, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => runs_foreign_code(b, facts, inner),
+    NdCallRef => true,
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if nm.starts_with("Op") {
+        return nm == "OpCoroutineNext";
+      }
+      if takes_code(b, facts, def_nr) {
+        return true;
+      }
+      for a in args {
+        if holds_fn_ref(a) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+pub fn runs_foreign_code_in(b: ir::Bundle, facts: Facts, n: ir::Node) -> boolean {
+  if runs_foreign_code(b, facts, n) {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if runs_foreign_code_in(b, facts, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `call_writes_below`'s part: does the call itself run foreign code that was handed something?
+pub fn call_runs_foreign(b: ir::Bundle, facts: Facts, names: Names, n: ir::Node) -> boolean {
+  len(names.foreign) > 0 && runs_foreign_code(b, facts, n)
+}
+
+// Is a heap value of the body bound plainly to a name (`is_plain_bind`)?  Without one no write can
+// reach a plain bind, and the names of the body are not read.
+pub fn binds_plainly(f: ir::Function, n: ir::Node) -> boolean {
+  match n {
+    NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) && names_a_heap(scope_fn::tp(f, var)) && scope_fn::is_plain_bind(f, var, inner) {
+      return true;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if binds_plainly(f, c) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn holds_fn_ref(n: ir::Node) -> boolean {
+  if n is NdFnRef {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if holds_fn_ref(c) {
+      return true;
+    }
+  }
+  false
+}

@@ -253,7 +253,7 @@ pub(super) fn run_scan_phase(
             orig_vars.var_count(),
             data,
         ),
-        written_through: crate::use_analysis::written_through_locals(orig_code, data),
+        written_through: super::view_walk::frame_writes(orig_code, orig_vars, data),
         // Filled below, from the working copy that records which views are materialised.
         capture_build_backing: crate::variables::CaptureBuilds::default(),
         arm_released_records: HashSet::default(),

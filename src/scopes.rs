@@ -191,7 +191,7 @@ pub use stored_refs::{
     insert_hoists, insert_home_removals, keep_placed_results, stored_reference_homes,
 };
 use value_struct::value_struct_copy;
-pub(crate) use view_walk::link_set_repoints;
+pub(crate) use view_walk::{hands_to_code, link_set_repoints, plain_bind};
 
 /// What a bind of a call result is, as `scan_set` decides it — the four facts
 /// [`Scopes::pair_call_buffers`] reads to choose which of the call's buffers to pair with the

@@ -716,6 +716,11 @@ pub(crate) struct CaptureBuilds {
     /// again — a type's dep list is the whole body's, and the reassignment's store is on it —
     /// so the arms are read off the assignment that reached the build.  loft#1725.
     pub(crate) join_arms_at_build: crate::fxhash::FxHashMap<u16, Vec<u16>>,
+    /// Captures bound from a value branch.  An arm that names a place takes a copy of its own
+    /// where the bind needs one (`@FR-B-Copy`), made by the scope pass, so no arm at the build
+    /// says it yet; the owner slot of such a capture stays the record's, empty where no arm
+    /// took a copy.
+    pub(crate) branch_bound: crate::fxhash::FxHashSet<u16>,
     /// The function's captured locals, ascending, listed where these facts are gathered: only
     /// the parser marks a local captured, and a local made after it starts uncaptured, so the
     /// list holds for every later question.  `None` where the facts were made otherwise.

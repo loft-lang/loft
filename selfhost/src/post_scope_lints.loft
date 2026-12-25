@@ -25,6 +25,7 @@ use scope_reshape_refusals;
 use scope_handoff;
 use post_scope_dead_stores;
 use scope_view_walk;
+use scope_view_places;
 use scope_fn;
 use vp_census;
 
@@ -2116,7 +2117,7 @@ fn variant_check_cond(b: ir::Bundle, cond: ir::Node) -> VariantArmCond? {
             },
             _ => {}
           }
-          vp = scope_view_walk::view_source_place_depth(b, subj);
+          vp = scope_view_places::view_source_place_depth(b, subj);
           if vp == null {
             return null;
           }
@@ -2172,7 +2173,7 @@ fn variant_watch_walk(b: ir::Bundle, node: ir::Node, w: VariantWatch) {
     },
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name == "OpSetEnum" && len(args) >= 3 {
-        vp = scope_view_walk::view_source_place_depth(b, args[0]!);
+        vp = scope_view_places::view_source_place_depth(b, args[0]!);
         ord = match el_ir::unspan(args[2]!) { NdEnum { ord: eo } => eo, _ => -1 };
         if vp != null && ord >= 0 && vp!.v == w.place_v && vp!.f == w.place_f && ord != w.tag {
           w.stale = true;

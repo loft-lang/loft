@@ -2216,8 +2216,8 @@ fn rewrite_program_at(b: ir::Bundle, early: boolean, upto: integer, observes_ent
       upto: upto,
       result_buffer: result_buffer(d),
       recvs: [],
-      cw_done: [for _d in b.data.definitions { false }],
-      cw_mask: [for _d in b.data.definitions { 0 }]
+      cw_done: scope_call_writes::memo_done(b),
+      cw_mask: scope_call_writes::memo_mask(b)
     };
     rc = Roots { code: d.code[0]!, count: len(f.variables) };
     c = Count { n: 0 };

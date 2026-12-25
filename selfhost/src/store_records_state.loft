@@ -1502,7 +1502,7 @@ pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
     }
   }
   unwitnessed = binds::has_no_deps(tp) && binds::owner_witness(f, v) == null;
-  if hd != null && unwitnessed && binds::is_copyable_projection(r.b, value) {
+  if hd != null && binds::first_bind_copies_projection(r.b, f, v, value) {
     return fa_dec("F4", hd!, -1, -1);
   }
   match tp {

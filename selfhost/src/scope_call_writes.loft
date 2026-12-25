@@ -59,7 +59,72 @@ pub fn links_reach_their_places(f: ir::Function, written: vector<integer>) {
   }
 }
 
-fn collect_arg_roots(b: ir::Bundle, arg: ir::Node, env: Env, depth: integer, out: vector<integer>) {
+// `use_analysis::names_reach_their_places` (`@FR-B-View`, `@FR-I-Write`) — what a body writes
+// through the names it made itself: `written` closed over the places its links stand for, a write
+// through a link to a scalar (`l = &o.a.n; l = 9`) among them.  Such a write is a `Set` of the
+// link and its type names no variable, so what the link was bound to is read from the body.
+fn names_reach_their_places(b: ir::Bundle, f: ir::Function, code: ir::Node, written: vector<integer>) {
+  any = false;
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::is_place_link(f, v) {
+      any = true;
+      break;
+    }
+  }
+  links_reach_their_places(f, written);
+  if !any {
+    return;
+  }
+  link: vector<integer> = [];
+  root: vector<integer> = [];
+  bound_links(b, f, code, link, root, written);
+  before = -1;
+  #ends "a fixpoint: written gains variables of f not in it yet, and a round that adds none ends it"
+  while before != len(written) {
+    before = len(written);
+    links_reach_their_places(f, written);
+    for l in link {
+      r = root[l#index]!;
+      if scope_fn::has(written, l) && !scope_fn::has(written, r) {
+        written += [r];
+      }
+    }
+  }
+}
+
+// The links of `n` with the variables each is bound into, pairwise; one written whole is `written`.
+fn bound_links(b: ir::Bundle, f: ir::Function, n: ir::Node, link: vector<integer>, root: vector<integer>, written: vector<integer>) {
+  match n {
+    NdSet { var, inner } => if scope_fn::is_place_link(f, var) && !(scope_fn::unspan(inner) is NdNull) {
+      if scope_fn::link_set_repoints(b, f, var, inner) {
+        for r in arg_roots(b, inner) {
+          link += [var];
+          root += [r];
+        }
+      } else if !scope_fn::has(written, var) {
+        written += [var];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    bound_links(b, f, c, link, root, written);
+  }
+}
+
+// What the calls of a program do with what they are handed, asked per callee once: `[callee]`
+// answers `callee_written_mask` and `[definitions + callee]` `hands_on`.
+pub fn memo_done(b: ir::Bundle) -> vector<boolean> {
+  [for _ in 0..2 * len(b.data.definitions) { false }]
+}
+
+pub fn memo_mask(b: ir::Bundle) -> vector<integer> {
+  [for _ in 0..2 * len(b.data.definitions) { 0 }]
+}
+
+// The variables `arg` is a place of, or, for a lambda whose closure is `cp` (-1: none), the
+// record offsets of the captures it is a place of.
+fn collect_arg_roots(b: ir::Bundle, arg: ir::Node, cp: integer, env: Env, depth: integer, out: vector<integer>) {
   if depth > 16 {
     return;
   }
@@ -69,40 +134,57 @@ fn collect_arg_roots(b: ir::Bundle, arg: ir::Node, env: Env, depth: integer, out
       k = len(env.vars) - 1;
       while k >= 0 {
         if env.vars[k]! == v {
-          collect_arg_roots(b, env.vals[k]!, env, depth + 1, out);
+          collect_arg_roots(b, env.vals[k]!, cp, env, depth + 1, out);
           return;
         }
         k -= 1;
       }
-      if !scope_fn::has(out, v) {
+      if cp < 0 && !scope_fn::has(out, v) {
         out += [v];
       }
     },
     NdCall { def_nr, args } => {
       nm = scope_args::def_name(b, def_nr);
-      if own::is_projection_op(b, def_nr) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable" || ((nm == "OpCreateStack" || nm == "OpVarRef") && len(args) == 1) {
+      if cp >= 0 && nm == "OpGetDbRef" && len(args) == 2 {
+        off = capture_offset(args, cp);
+        if off >= 0 && !scope_fn::has(out, off) {
+          out += [off];
+        }
+      } else if nm == "OpStep" || nm == "OpStepKey" {
+        // A keyed walk's step answers a record of the collection it steps, its second operand: the
+        // first is the walk's own position.
+        if len(args) > 1 {
+          collect_arg_roots(b, args[1]!, cp, env, depth + 1, out);
+        }
+      } else if nm == "n_hash_sorted" || nm == "n_hash_unsorted" {
+        // The scratch a walk over a hash steps through holds the hash's own records, so a write
+        // through the walk's variable is one into the hash.
         if len(args) > 0 {
-          collect_arg_roots(b, args[0]!, env, depth + 1, out);
+          collect_arg_roots(b, args[0]!, cp, env, depth + 1, out);
+        }
+      } else if own::is_projection_op(b, def_nr) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable" || ((nm == "OpCreateStack" || nm == "OpVarRef") && len(args) == 1) {
+        if len(args) > 0 {
+          collect_arg_roots(b, args[0]!, cp, env, depth + 1, out);
         }
       } else if b.data.definitions[def_nr] != null && b.data.definitions[def_nr]!.returned_ref {
         rdeps = scope_fn::depend(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid);
         p = if len(rdeps) > 0 { rdeps[0]! } else { 0 };
         if p >= 0 && p < len(args) {
-          collect_arg_roots(b, args[p]!, env, depth + 1, out);
+          collect_arg_roots(b, args[p]!, cp, env, depth + 1, out);
         }
       }
     },
     NdIf { t, f } => {
-      collect_arg_roots(b, t, env, depth + 1, out);
-      collect_arg_roots(b, f, env, depth + 1, out);
+      collect_arg_roots(b, t, cp, env, depth + 1, out);
+      collect_arg_roots(b, f, cp, env, depth + 1, out);
     },
-    NdInsert { items } => collect_seq_arg_roots(b, items, true, env, depth, out),
-    NdBlock { block } => collect_seq_arg_roots(b, block[0]!.operators, false, env, depth, out),
+    NdInsert { items } => collect_seq_arg_roots(b, items, true, cp, env, depth, out),
+    NdBlock { block } => collect_seq_arg_roots(b, block[0]!.operators, false, cp, env, depth, out),
     _ => {}
   }
 }
 
-fn collect_seq_arg_roots(b: ir::Bundle, items: vector<ir::Node>, is_ins: boolean, env: Env, depth: integer, out: vector<integer>) {
+fn collect_seq_arg_roots(b: ir::Bundle, items: vector<ir::Node>, is_ins: boolean, cp: integer, env: Env, depth: integer, out: vector<integer>) {
   if len(items) == 0 {
     return;
   }
@@ -118,8 +200,8 @@ fn collect_seq_arg_roots(b: ir::Bundle, items: vector<ir::Node>, is_ins: boolean
     }
   }
   before = len(out);
-  collect_arg_roots(b, last, inner, depth + 1, out);
-  if len(out) == before && is_ins {
+  collect_arg_roots(b, last, cp, inner, depth + 1, out);
+  if cp < 0 && len(out) == before && is_ins {
     match scope_fn::unspan(last) {
       NdCall { args: li } => if len(li) > 0 {
         match scope_fn::unspan(li[0]!) {
@@ -132,10 +214,37 @@ fn collect_seq_arg_roots(b: ir::Bundle, items: vector<ir::Node>, is_ins: boolean
   }
 }
 
-fn arg_roots(b: ir::Bundle, arg: ir::Node) -> vector<integer> {
+pub fn arg_roots(b: ir::Bundle, arg: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
-  collect_arg_roots(b, arg, Env { vars: [], vals: [], steps: [] }, 0, out);
+  collect_arg_roots(b, arg, -1, Env { vars: [], vals: [], steps: [] }, 0, out);
   out
+}
+
+// `arg_roots` with the capture read (`OpGetDbRef(__closure, offset)`) in the place of a variable:
+// the record offsets of the captures an argument is a place of, in a lambda whose closure is `cp`.
+pub fn field_roots(b: ir::Bundle, arg: ir::Node, cp: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if cp >= 0 {
+    collect_arg_roots(b, arg, cp, Env { vars: [], vals: [], steps: [] }, 0, out);
+  }
+  out
+}
+
+// The offset `args`, the operands of an `OpGetDbRef`, read out of the closure `cp`, or -1.
+fn capture_offset(args: vector<ir::Node>, cp: integer) -> integer {
+  own_read = match scope_fn::unspan(args[0]!) { NdVar { n: c } => c == cp, _ => false };
+  if !own_read {
+    return -1;
+  }
+  match scope_fn::unspan(args[1]!) { NdInt { n: off } => off, _ => -1 }
+}
+
+fn add_field_roots(b: ir::Bundle, arg: ir::Node, cp: integer, out: vector<integer>) {
+  for off in field_roots(b, arg, cp) {
+    if !scope_fn::has(out, off) {
+      out += [off];
+    }
+  }
 }
 
 pub fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, visiting: vector<integer>) -> integer {
@@ -154,7 +263,7 @@ pub fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boole
   written: vector<integer> = [];
   scope_value_struct::find_field_written_vars(b, def.code[0]!, written);
   func = &def.variables;
-  links_reach_their_places(func, written);
+  names_reach_their_places(b, func, def.code[0]!, written);
   mask = 0;
   for v in written {
     if v >= 0 && v < 60 && scope_fn::is_argument(func, v) && !(scope_fn::tp(func, v) is TyRefVar) && !scope_fn::fn_label(func, v).starts_with("__") {
@@ -290,46 +399,165 @@ fn value_call_takes(b: ir::Bundle, n: ir::Node, param: integer, onward: vector<i
   }
 }
 
-pub fn call_written_roots(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
-  written: vector<integer> = [];
-  match n {
-    NdSpan { inner } => return call_written_roots(b, inner, cw_done, cw_mask),
-    NdCall { def_nr: callee, args } => {
-      if callee < 0 || callee >= len(b.data.definitions) {
-        return written;
+// `hands_to_a_value_call` from the memo, which the first question fills for the whole program:
+// the parameters a body hands to a value call, closed over the calls it hands them on to.  A body
+// made after the memo, or a parameter past its width, is walked.
+fn hands_on(b: ir::Bundle, callee: integer, i: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> boolean {
+  nd = len(cw_mask) / 2;
+  if callee >= nd || i >= 60 {
+    return hands_to_a_value_call(b, callee, i, []);
+  }
+  if !cw_done[nd]! {
+    fill_hand_ons(b, nd, cw_mask);
+    cw_done[nd] = true;
+  }
+  ((cw_mask[nd + callee]! >> i) & 1) != 0
+}
+
+// The answer a header gives for `callee`, whose body is not here.
+pub fn seed_hand_on(cw_mask: vector<integer>, callee: integer, p: integer) {
+  at = len(cw_mask) / 2 + callee;
+  if p < 60 {
+    cw_mask[at] = cw_mask[at]! | (1 << p);
+  }
+}
+
+fn fill_hand_ons(b: ir::Bundle, nd: integer, cw_mask: vector<integer>) {
+  any = false;
+  for d in 0..nd {
+    def = &b.data.definitions[d]!;
+    if len(def.code) > 0 && !(def.code[0]! is NdNull) {
+      m = value_call_params(b, def.variables, def.code[0]!);
+      cw_mask[nd + d] = m;
+      if m != 0 {
+        any = true;
       }
-      def = &b.data.definitions[callee]!;
-      if def.name.starts_with("Op") {
-        return written;
-      }
-      pmask = callee_written_mask(b, callee, cw_done, cw_mask, []);
-      no_body = len(def.code) == 0 || (def.code[0]! is NdNull);
-      safe_native = def.name == "n_hash_sorted" || def.name == "n_hash_unsorted";
-      for arg in args {
-        i = arg#index;
-        is_ref_param = i < len(def.attributes) && (scope_fn::base(def.attributes[i]!.typedef[0] ?? ir::TyVoid) is TyRefVar);
-        param_written = i < 60 && ((pmask >> i) & 1) != 0;
-        if param_written || (no_body && !safe_native) || is_ref_param {
-          for r in arg_roots(b, arg) {
-            if !scope_fn::has(written, r) {
-              written += [r];
-            }
-          }
+    } else if cw_mask[nd + d]! != 0 {
+      any = true;
+    }
+  }
+  if !any {
+    return;
+  }
+  // Each hand-on as its caller, callee, position and parameter.
+  onward: vector<integer> = [];
+  for d in 0..nd {
+    def = &b.data.definitions[d]!;
+    if len(def.code) > 0 && !(def.code[0]! is NdNull) {
+      own_calls: vector<integer> = [];
+      collect_onward_calls(b, def.variables, def.code[0]!, own_calls);
+      for k in 0..len(own_calls) / 3 {
+        if own_calls[k * 3 + 1]! < 60 && own_calls[k * 3 + 2]! < 60 && own_calls[k * 3]! < nd {
+          onward += [d, own_calls[k * 3]!, own_calls[k * 3 + 1]!, own_calls[k * 3 + 2]!];
         }
       }
-    },
+    }
+  }
+  grew = true;
+  #ends "a fixpoint: every round that goes on sets a bit of a mask, and none is cleared"
+  while grew {
+    grew = false;
+    for k in 0..len(onward) / 4 {
+      bit = 1 << onward[k * 4 + 3]!;
+      at = nd + onward[k * 4]!;
+      if ((cw_mask[nd + onward[k * 4 + 1]!]! >> onward[k * 4 + 2]!) & 1) != 0 && (cw_mask[at]! & bit) == 0 {
+        cw_mask[at] = cw_mask[at]! | bit;
+        grew = true;
+      }
+    }
+  }
+}
+
+// The parameters of `func` a call through a function value in `n` takes, as bits.
+fn value_call_params(b: ir::Bundle, func: ir::Function, n: ir::Node) -> integer {
+  mask = 0;
+  match n {
     NdCallRef { args } => {
       for arg in args {
-        for r in arg_roots(b, arg) {
-          if !scope_fn::has(written, r) {
-            written += [r];
+        for v in arg_roots(b, arg) {
+          if v < 60 && scope_fn::is_argument(func, v) {
+            mask = mask | (1 << v);
           }
         }
       }
     },
     _ => {}
   }
+  for c in scope_fn::children(n) {
+    mask = mask | value_call_params(b, func, c);
+  }
+  mask
+}
+
+// The parameters of `callee` it hands to a call through a function value (`hand_ons`).
+pub fn hand_ons(b: ir::Bundle, callee: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+  [for i in 0..len(b.data.definitions[callee]!.attributes) if hands_on(b, callee, i, cw_done, cw_mask) { i }]
+}
+
+// The positions of the arguments the call `n` may write what they name through
+// (`use_analysis::call_written_args`).
+fn call_written_args(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  match n {
+    NdCall { def_nr: callee, args } => {
+      if callee < 0 || callee >= len(b.data.definitions) {
+        return out;
+      }
+      def = &b.data.definitions[callee]!;
+      if def.name.starts_with("Op") {
+        return out;
+      }
+      pmask = callee_written_mask(b, callee, cw_done, cw_mask, []);
+      // A native writes what it is handed, but for a parameter it declares `const` and the walk
+      // over a hash, which builds its scratch beside the records.
+      native = (len(def.code) == 0 || (def.code[0]! is NdNull)) && def.name != "n_hash_sorted" && def.name != "n_hash_unsorted";
+      for i in 0..len(args) {
+        constant = i < len(def.attributes) && def.attributes[i]!.constant;
+        is_ref_param = i < len(def.attributes) && (scope_fn::base(def.attributes[i]!.typedef[0] ?? ir::TyVoid) is TyRefVar);
+        param_written = i < 60 && ((pmask >> i) & 1) != 0;
+        if param_written || (native && !constant) || is_ref_param || hands_on(b, callee, i, cw_done, cw_mask) {
+          out += [i];
+        }
+      }
+    },
+    NdCallRef { args } => { out = [for i in 0..len(args) { i }]; },
+    _ => {}
+  }
+  out
+}
+
+pub fn call_written_roots(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+  written: vector<integer> = [];
+  u = scope_fn::unspan(n);
+  at = call_written_args(b, u, cw_done, cw_mask);
+  if len(at) > 0 {
+    args = scope_fn::children(u);
+    for i in at {
+      for r in arg_roots(b, args[i]!) {
+        if !scope_fn::has(written, r) {
+          written += [r];
+        }
+      }
+    }
+  }
   written
+}
+
+// Does a call in `n`, a statement of a lambda whose closure is `cp`, write a record the lambda
+// captured?  A capture is read out of the closure, so `call_written_roots` names no variable for it.
+pub fn writes_a_capture(b: ir::Bundle, n: ir::Node, cp: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> boolean {
+  below = scope_fn::children(n);
+  for i in call_written_args(b, n, cw_done, cw_mask) {
+    if len(field_roots(b, below[i]!, cp)) > 0 {
+      return true;
+    }
+  }
+  for c in below {
+    if writes_a_capture(b, c, cp, cw_done, cw_mask) {
+      return true;
+    }
+  }
+  false
 }
 
 // The locals of `body` written through, a closure built in it counting as a write through each
@@ -338,8 +566,8 @@ pub fn call_written_roots(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, 
 // through, and a local returned bare (it is handed to code this walk does not read).
 pub fn frame_written_through(b: ir::Bundle, body: ir::Node, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<integer> {
   nd = len(b.data.definitions);
-  cd = if len(cw_done) >= nd { cw_done } else { [for _ in 0..nd { false }] };
-  cm = if len(cw_mask) >= nd { cw_mask } else { [for _ in 0..nd { 0 }] };
+  cd = if len(cw_done) >= 2 * nd { cw_done } else { memo_done(b) };
+  cm = if len(cw_mask) >= 2 * nd { cw_mask } else { memo_mask(b) };
   written = written_through_locals(b, body, cd, cm);
   bare_returns(body, written);
   written
@@ -428,73 +656,28 @@ fn op_writes_first(nm: text) -> boolean {
   nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpAppendCopy"
     || nm == "OpAppendVector" || nm == "OpClearVector" || nm == "OpClearKeyed" || nm == "OpSetKeyed"
     || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector"
+    || nm == "OpReverseVector" || nm == "OpSortVector"
     || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpMoveChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField"
-}
-
-fn field_root(b: ir::Bundle, arg: ir::Node, cp: integer) -> integer {
-  u = scope_fn::unspan(arg);
-  match u {
-    NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
-      if nm == "OpGetDbRef" && len(args) == 2 {
-        match scope_fn::unspan(args[0]!) {
-          NdVar { n: c } => if c == cp {
-            match scope_fn::unspan(args[1]!) {
-              NdInt { n: off } => return off,
-              _ => {}
-            }
-          },
-          _ => {}
-        }
-        return -1;
-      }
-      if own::is_projection_op(b, def_nr) || ((nm == "OpCreateStack" || nm == "OpVarRef") && len(args) == 1) {
-        if len(args) > 0 {
-          return field_root(b, args[0]!, cp);
-        }
-      }
-      -1
-    },
-    NdInsert { items } => {
-      k = len(items);
-      if k == 0 {
-        return -1;
-      }
-      last = items[k - 1]!;
-      r0 = field_root(b, last, cp);
-      if r0 >= 0 {
-        return r0;
-      }
-      t = match scope_fn::unspan(last) {
-        NdCall { def_nr: ld, args: la } => if (scope_args::def_name(b, ld) == "OpCreateStack" || scope_args::def_name(b, ld) == "OpVarRef") && len(la) > 0 {
-          match scope_fn::unspan(la[0]!) { NdVar { n: tv } => tv, _ => -1 }
-        } else { -1 },
-        _ => -1
-      };
-      if t >= 0 {
-        for it in items[0..k - 1] {
-          match scope_fn::unspan(it) {
-            NdSet { var: sv, inner: val } => if sv == t {
-              r1 = field_root(b, val, cp);
-              if r1 >= 0 {
-                return r1;
-              }
-            },
-            _ => {}
-          }
-        }
-      }
-      -1
-    },
-    _ => -1
-  }
 }
 
 fn closure_build_lambda(n: ir::Node, nd: integer) -> integer {
   match scope_fn::unspan(n) {
     NdBlock { block } => {
       bl = block[0]!;
-      if bl.name != "fn_ref_with_closure" || len(bl.operators) == 0 {
+      if len(bl.operators) == 0 {
+        return -1;
+      }
+      // Built in place in a function field: the last statement writes the lambda's number.
+      if bl.name == "fn_ref_field_set" || bl.name == "fn_ref_field_replace" {
+        return match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) {
+          NdBlock { block: number } => match scope_fn::unspan(number[0]!.operators[0] ?? ir::NdNull) {
+            NdSet { inner } => match scope_fn::unspan(inner) { NdInt { n: d } => if d >= 0 && d < nd { d } else { -1 }, _ => -1 },
+            _ => -1
+          },
+          _ => -1
+        };
+      }
+      if bl.name != "fn_ref_with_closure" {
         return -1;
       }
       match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) {
@@ -515,28 +698,25 @@ fn walk_lambda_written(b: ir::Bundle, n: ir::Node, cp: integer, cw_done: vector<
         nm = cdef.name;
         if nm.starts_with("Op") {
           if op_writes_first(nm) && len(args) > 0 {
-            off = field_root(b, args[0]!, cp);
-            if off >= 0 && !scope_fn::has(written, off) {
-              written += [off];
-            }
+            add_field_roots(b, args[0]!, cp, written);
           }
-          if (nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpMoveField") && len(args) > 1 {
-            off2 = field_root(b, args[1]!, cp);
-            if off2 >= 0 && !scope_fn::has(written, off2) {
-              written += [off2];
-            }
+          if (nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpIndexGroup" || nm == "OpMoveField") && len(args) > 1 {
+            add_field_roots(b, args[1]!, cp, written);
           }
         } else {
-          pmask = callee_written_mask(b, callee, cw_done, cw_mask, []);
-          no_body = len(cdef.code) == 0 || (cdef.code[0]! is NdNull);
-          for arg in args {
-            i = arg#index;
-            off3 = field_root(b, arg, cp);
-            if off3 >= 0 {
-              is_ref_p = i < len(cdef.attributes) && (scope_fn::base(cdef.attributes[i]!.typedef[0] ?? ir::TyVoid) is TyRefVar);
-              param_w = i < 60 && ((pmask >> i) & 1) != 0;
-              if (param_w || no_body || is_ref_p) && !scope_fn::has(written, off3) {
-                written += [off3];
+          for i in call_written_args(b, n, cw_done, cw_mask) {
+            add_field_roots(b, args[i]!, cp, written);
+          }
+          // Handed to a callee that can keep it in a function value or a generator, a capture may
+          // be written wherever that one runs.
+          handed: vector<integer> = [];
+          for a in args {
+            add_field_roots(b, a, cp, handed);
+          }
+          if len(handed) > 0 && scope_fn::hands_to_code(b, callee) {
+            for off in handed {
+              if !scope_fn::has(written, off) {
+                written += [off];
               }
             }
           }
@@ -546,18 +726,12 @@ fn walk_lambda_written(b: ir::Bundle, n: ir::Node, cp: integer, cw_done: vector<
     },
     NdCallRef { args } => {
       for arg in args {
-        off = field_root(b, arg, cp);
-        if off >= 0 && !scope_fn::has(written, off) {
-          written += [off];
-        }
+        add_field_roots(b, arg, cp, written);
       }
       for ch in args { walk_lambda_written(b, ch, cp, cw_done, cw_mask, visiting, written); }
     },
     NdReturn { inner } => {
-      off = field_root(b, inner, cp);
-      if off >= 0 && !scope_fn::has(written, off) {
-        written += [off];
-      }
+      add_field_roots(b, inner, cp, written);
       walk_lambda_written(b, inner, cp, cw_done, cw_mask, visiting, written);
     },
     NdBlock { block } => {
@@ -569,10 +743,7 @@ fn walk_lambda_written(b: ir::Bundle, n: ir::Node, cp: integer, cw_done: vector<
             NdCall { def_nr: sd, args: sa } => if len(sa) == 3 && scope_args::def_name(b, sd) == "OpSetDbRef" {
               match scope_fn::unspan(sa[1]!) {
                 NdInt { n: ioff } => if scope_fn::has(inner_fields, ioff) {
-                  poff = field_root(b, sa[2]!, cp);
-                  if poff >= 0 && !scope_fn::has(written, poff) {
-                    written += [poff];
-                  }
+                  add_field_roots(b, sa[2]!, cp, written);
                 },
                 _ => {}
               }
@@ -622,7 +793,37 @@ fn lambda_written_fields(b: ir::Bundle, d_nr: integer, cw_done: vector<boolean>,
   vis += [d_nr];
   written: vector<integer> = [];
   walk_lambda_written(b, def.code[0]!, cp, cw_done, cw_mask, vis, written);
+  // A write through a name the lambda made of a capture (`l = &o.a`, the variable of a loop over
+  // `o.items`) is one through the capture.
+  names = written_through_locals(b, def.code[0]!, cw_done, cw_mask);
+  names_reach_their_places(b, def.variables, def.code[0]!, names);
+  // A name can stand for a place of another one: a walk over a keyed collection reads its elements
+  // off a list of them, which is what names the collection.
+  for _ in 0..len(def.variables.variables) + 1 {
+    known = len(names);
+    written_names_of_captures(b, def.variables, def.code[0]!, cp, names, written);
+    if len(names) == known {
+      break;
+    }
+  }
   written
+}
+
+fn written_names_of_captures(b: ir::Bundle, f: ir::Function, n: ir::Node, cp: integer, names: vector<integer>, written: vector<integer>) {
+  match n {
+    NdSet { var, inner } => if scope_fn::has(names, var) && !scope_fn::is_plain_bind(f, var, inner) {
+      add_field_roots(b, inner, cp, written);
+      for r in arg_roots(b, inner) {
+        if !scope_fn::has(names, r) {
+          names += [r];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    written_names_of_captures(b, f, c, cp, names, written);
+  }
 }
 
 pub fn closure_written_captures(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>, written: vector<integer>) {
@@ -686,9 +887,8 @@ pub fn only_reads_captures(b: ir::Bundle, d_nr: integer) -> boolean {
       break;
     }
   }
-  n = len(b.data.definitions);
-  cw_done = [for _ in 0..n { false }];
-  cw_mask = [for _ in 0..n { 0 }];
+  cw_done = memo_done(b);
+  cw_mask = memo_mask(b);
   if cp < 0 || len(lambda_written_fields(b, d_nr, cw_done, cw_mask, [])) > 0 {
     return false;
   }
@@ -707,7 +907,7 @@ fn reads_only(b: ir::Bundle, n: ir::Node, cp: integer, written: vector<integer>)
   match u {
     NdVar { n: v } => { return v != cp; },
     NdFnRef { var } => if var != scope_fn::NONE { return false; },
-    NdSet { var, inner } => if field_root(b, inner, cp) >= 0 && scope_fn::has(written, var) { return false; },
+    NdSet { var, inner } => if scope_fn::has(written, var) && len(field_roots(b, inner, cp)) > 0 { return false; },
     NdCall { def_nr, args } => if len(args) > 0 {
       match scope_fn::unspan(args[0]!) {
         NdVar { n: v } => { skip = v == cp && scope_args::def_name(b, def_nr).starts_with("OpGet"); },

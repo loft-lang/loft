@@ -1176,6 +1176,7 @@ impl Parser {
             let links = collect_local_links(&def.code, &def.variables, self);
             let aliases = collect_local_source_aliases(&def.code, &def.variables, self);
             if !def.variables.done && !is_stdlib_sort_fn(&self.data, d_nr) {
+                let mut named: Option<HashMap<u16, ReplacePlace>> = None;
                 def.code.walk(&mut |n| {
                     if let Value::Loop(_) = n {
                         let mut has_walk = false;
@@ -1187,7 +1188,10 @@ impl Parser {
                                 has_walk = true;
                                 if let Some(raw) = self.replace_place_of(v) {
                                     let d1 = resolve_place_links(&raw, &links).steps.len();
-                                    let d2 = resolve_full_place(&raw, &links, &aliases).steps.len();
+                                    let named = named.get_or_insert_with(|| {
+                                        collect_definition_places(&def.code, &def.variables, self)
+                                    });
+                                    let d2 = resolve_full_place(&raw, &links, named).steps.len();
                                     let d = d1.max(d2);
                                     max_walk_steps = Some(max_walk_steps.map_or(d, |m| m.max(d)));
                                 }
@@ -4124,10 +4128,32 @@ fn store_bases(vars: &Function, root: u16) -> Option<Vec<u16>> {
     Some(out)
 }
 
+/// The place each local of `code` is a view of, where every binding agrees.  A plain bind
+/// (`c = o.items[0]!`) is no name of its place: it holds what it was bound to whatever the
+/// place becomes (`@FR-B-Copy`), so a walk over `c.xs` is never read again through `o.items`.
 fn collect_local_source_aliases(
     code: &Value,
     vars: &Function,
     parser: &Parser,
+) -> HashMap<u16, ReplacePlace> {
+    collect_places(code, vars, parser, !crate::keys::copy_rule())
+}
+
+/// The place each local of `code` was defined from, a plain bind's too: how deep the effects
+/// are kept, since [`Parser::walk_source_places`] reads a walked bind where its definition is.
+fn collect_definition_places(
+    code: &Value,
+    vars: &Function,
+    parser: &Parser,
+) -> HashMap<u16, ReplacePlace> {
+    collect_places(code, vars, parser, true)
+}
+
+fn collect_places(
+    code: &Value,
+    vars: &Function,
+    parser: &Parser,
+    plain_binds: bool,
 ) -> HashMap<u16, ReplacePlace> {
     let mut out: HashMap<u16, Option<ReplacePlace>> = HashMap::default();
     code.walk(&mut |n| {
@@ -4135,6 +4161,7 @@ fn collect_local_source_aliases(
             && !vars.is_argument(*lhs)
             && !matches!(rhs.unspan(), Value::Null)
             && !super::walk_replace::is_walk_copy(rhs, vars)
+            && (plain_binds || !crate::scopes::plain_bind(vars, *lhs, rhs))
         {
             let target = parser.replace_place_of(rhs).filter(|p| p.root != *lhs);
             out.entry(*lhs)

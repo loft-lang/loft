@@ -17,6 +17,7 @@ use scope_branch_shared;
 use scope_handles;
 use opt_vr_leaves;
 use ir_pass_tree;
+use scope_arm_binds;
 
 // The `__ref_N` an inline record literal
 // built and answers, -1 for none.
@@ -147,6 +148,10 @@ pub struct CaptureBuilds {
   // (loft#1446).
   pub buffer_adopted: vector<scope_scan::VarList>,
   pub join_arms_at_build: vector<scope_scan::VarList>,
+  // Captures bound from a value branch: an arm that names a place takes a copy of its own where
+  // the bind needs one (`@FR-B-Copy`), made by the scope pass, so no arm at the build says it yet;
+  // the owner slot of such a capture stays the record's, empty where no arm took a copy.
+  pub branch_bound: vector<integer>,
   // loft#2889 — the builds whose captures the frame hands, at their release, to the record the
   // field holds then (`pick_exit_hands`).
   pub exit_hands: vector<ExitHand>,
@@ -173,7 +178,7 @@ pub fn no_capture_builds() -> CaptureBuilds {
   CaptureBuilds {
     backing: [], backings_at_builds: [], join_bound_builds: [], reassigned_after_build: [],
     rebuilt_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], branch_shared: [], assigned: [],
-    built_conditionally: [], adopted: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], exit_hands: [], pass_hosts: []
+    built_conditionally: [], adopted: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], branch_bound: [], exit_hands: [], pass_hosts: []
   }
 }
 
@@ -1398,6 +1403,9 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   }
   arms: vector<integer> = [];
   if scope_fn::is_captured(f, v) {
+    if scope_arm_binds::is_value_branch(rhs) {
+      scope_scan::set_add(out.branch_bound, v);
+    }
     arms = join_arm_stores(b, rhs, f);
   }
   if len(arms) == 0 {

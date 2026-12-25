@@ -7027,37 +7027,30 @@ impl FnWriter<'_> {
         }
     }
 
-    /// `v = c[i]` binding an owning record variable to an element of a container: the
-    /// element is copied out (the bytecode writer's `gen_set_first_ref_elem_copy` test — no
-    /// dependency, no owner witness, a projection of a container).  The store type.
+    /// `v = c[i]` binding a record variable to an element of a container it takes a copy of: the
+    /// store type.  Whether the bind copies is `bind_lowering`'s decision (`F4`, `R2d`), which the
+    /// bytecode writer reads too (`@FR-O-NoDiverge`), and no test is added here.
     fn element_copy(&self, v: u16, x: &Value, first: bool) -> Option<u16> {
-        let tp = self.vars.tp(v);
-        let d = tp.base().heap_def_nr()?;
-        // `@FR-O-NoDiverge` — a rebind copies only where `bind_lowering` decides the copy (`R2d`),
-        // as the bytecode writer does.  The step of a walker into its own record
-        // (`cur = cur.next`) is `R3`, a view: a copy there is a fresh store per step that no
-        // free names (loft#2896).  `LOFT_C_OWN_ELEMENT_COPY=1` copies on the test below alone.
-        if !first
-            && !crate::keys::c_own_element_copy()
-            && !matches!(
-                crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, v, x).arm,
-                crate::bind_lowering::ReArm::ElementCopy { .. }
-            )
-        {
-            return None;
-        }
-        // Not into a local the frame never frees (`skip_free`: a literal field's temporary,
-        // `__ref_N = __lift.code`, which the bytecode writer binds as the view it is): the copy
-        // had no owner and leaked one record per bind (the self-hosted elaborator's
-        // `sink_ncc`; C only).  `LOFT_C_SKIPFREE_ELEMENT_COPY=1` copies there too.
-        // A witnessed CAPTURE the copy rule materialised copies too (`bind_lowering::re_arm`'s
-        // captured arm): its witness exists because it is captured, and releases by identity.
-        (tp.depend().is_empty()
-            && (self.vars.owner_witness(v).is_none() || self.vars.copies_captured_projection(v))
-            && (!self.vars.is_skip_free(v)
-                || crate::env_once!(std::env::var_os("LOFT_C_SKIPFREE_ELEMENT_COPY").is_some()))
-            && crate::use_analysis::is_copyable_projection(self.cx.data, x))
-        .then(|| self.cx.data.def(d).known_type())
+        use crate::bind_lowering::{FirstArm, ReArm, first_arm, re_bind};
+        let data = self.cx.data;
+        let d_nr = if first {
+            match first_arm(data, self.d, self.vars, v, x) {
+                FirstArm::ElementCopy { d_nr } => d_nr,
+                _ => return None,
+            }
+        } else {
+            // The other `R2d`, a value that reads `v` and answers a view, is computed before
+            // anything is displaced: `reading_view_copy`.
+            match re_bind(data, self.d, self.vars, v, x).arm {
+                ReArm::ElementCopy { d_nr }
+                    if crate::use_analysis::is_copyable_projection(data, x) =>
+                {
+                    d_nr
+                }
+                _ => return None,
+            }
+        };
+        Some(data.def(d_nr).known_type())
     }
 
     /// `var = x` where `var` owns what it displaces and `x` reads it and answers a view

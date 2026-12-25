@@ -2956,6 +2956,7 @@ pub(super) fn owner_slot_takes(
         && super::capture_builds::capture_slot(data, function, record, &format!("{name}__own"))
             != usize::MAX
         && (function.owner_witness(c).is_some()
+            || builds.branch_bound.contains(&c)
             || !join_arm_holders(function, builds, c).is_empty())
         && !record_adopts_capture(data, function, builds, record, a)
 }
