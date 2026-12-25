@@ -91,7 +91,7 @@ jobs:
         with:
           name: lil-bin-${{ matrix.tool }}
           path: target/lil-bin/*
-          retention-days: 1
+          retention-days: 7
 
   listed:
     # @windows-exempt: the loft-written toolchain's own gate; the C backend's Windows legs cover the platform
