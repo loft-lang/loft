@@ -56,7 +56,7 @@ runs on the same programs; where the two differ the rule decides, not the Rust.
 | S4 | **A test's switch works in the port** | Per `LOFT_*` switch on an `@ARMED` line a program that must FAIL with it on, through both halves | 110 programs name one; 14 use a switch the port names nowhere; for the rest a name in the source is no proof |
 | S5 | **The rule against run-time deciders is guarded on the port** | `scripts/runtime_lifetime.py` counts `selfhost/src` and `lib/loft_*` too | It reads `src` and `default` |
 | S6 | **Loft in loft is fast enough** | Its time against Rust per step and program, the largest gap first | On those 8 programs 18.4 times Rust's processor time (tools at `-O1`, Rust in full), 54 times on 720 lines.  The bound is an open question below |
-| S7 | **The port reports a use after free and a double free** (R21): its interpreter at run time, its lifetime report at compile time | [PORT_WORK.md](PORT_WORK.md) Part 2, and Part 9's planted fault found where the Rust finds it | The interpreter reports neither; the report is not measured on a fault |
+| S7 | **The port reports a use after free and a double free** (R21): its interpreter at run time, its lifetime report at compile time | [PORT_WORK.md](PORT_WORK.md) Part 2, and Part 9's planted fault found where the Rust finds it | The lifetime report finds the planted fault at all 40 places the Rust's does, and at no other.  At run time a double free is reported on both backends, a use after free on neither |
 
 ### The three forms of the C
 
@@ -618,7 +618,9 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   alone; of 60 such programs run, the 10 that broke are the 10 it reported; the three checks
   also warned on 2 of 120 clean programs.  Two conditions, both before the switch (S7): the
   port's checker finds the same faults at those places, and the port's interpreter reports both
-  kinds under `LOFT_STRICT_STORES` and `LOFT_POISON`.
+  kinds under `LOFT_STRICT_STORES` and `LOFT_POISON`.  Measured the same day: the first holds
+  (Part 9 of [PORT_WORK.md](PORT_WORK.md)); of the second, the double free is reported, the use
+  after free is not.
 
 ## Open design questions
 

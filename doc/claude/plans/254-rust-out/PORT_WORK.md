@@ -70,6 +70,13 @@ cause runs with the same answer on both of the port's backends.
 
 A condition of the switch (S7, R21).
 
+What a run says today, on six programs broken with Part 9's patch: a double free stops all four
+backends, no switch needed.  A use after free is named by the Rust on both backends under
+`LOFT_STRICT_STORES`, in three of the six, and by the port on neither.  Its interpreter does not
+read the switches.  Its C has the checks, as build flags, and the wrapper the port is run with,
+`selfhost/bench/lil_loft.py`, calls the C compiler without them.  The command line in loft passes
+them (`selfhost/src/lil_c_driver.loft:110-115`; read, not run), so that half ends with P2.
+
 A program armed with `LOFT_STRICT_STORES=1` or `LOFT_POISON=1` is an ordinary run on the port's
 interpreter: with a cure switched off on purpose, Rust on both backends and the port's C report
 the defect, and the port's interpreter passes.  Of 102 programs that arm a switch, 67 therefore
@@ -215,7 +222,8 @@ Stand-ins that answer success: `debug`, `develop`, `compat check`, `cache prune`
 
 A condition of the switch (S7, R21).  Both compilers have the report, `LOFT_LIFETIME_CHECK=-`.
 
-1. **The same faults.**  [plant.patch](probes/planted-free/plant.patch) adds a switch to both
+1. **The same faults** — holds, measured on `406ea2f6` with the patch: the
+   port reports the 40 and is quiet at the 88, as the Rust is.  [plant.patch](probes/planted-free/plant.patch) adds a switch to both
    compilers, in a scratch copy and never in a commit: `LOFT_SABOTAGE_PLAIN_FREE=<function>` makes each
    guarded free of that function a plain one.  [sites.tsv](probes/planted-free/sites.tsv) has
    128 places and what the Rust's checker says at each: `reported` for 40, `quiet` for 88.
@@ -225,9 +233,8 @@ A condition of the switch (S7, R21).  Both compilers have the report, `LOFT_LIFE
 3. **The inspector.**  `introspect --show-ownership` prints the report's lines for the function
    it shows.  The Rust gets this first; the port follows.
 
-**Done when** the port's report names a problem at each of the 40 places and at none of the 88,
-the port has a test for each of the 15 rows of `use_analysis.rs`, and both compilers' inspectors
-show the lines.
+**Done when** item 1 still reads so, the port has a test for each of the 15 rows of
+`use_analysis.rs`, and both compilers' inspectors show the lines.
 
 ## What others have in hand
 
