@@ -1125,8 +1125,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   } else {
     false
   };
-  if open_world && !has_html {
-    crt::set_env("LOFT_INLINE_OPEN_LAMBDAS", "1");
+  if open_world {
+    crt::set_env("LOFT_INLINE_OPEN_LAMBDAS", if has_html { "0" } else { "1" });
   }
   if has_emit_image {
     return lil_test_run::emit_closed_image_from_std(std!, file_name, emit_image, lib_dirs, project_dir, no_warnings, deny_warnings, open_world);
