@@ -19,6 +19,7 @@ port	selfhost/src/el_materialize.loft
 port	selfhost/src/el_ex_vector.loft
 port	selfhost/src/el_ex_member.loft
 port	selfhost/src/el_ex_link.loft
+port	selfhost/src/el_ex_place_write.loft
 registered	@FR-I-LoopWord	The refusal of a write to a loop word is the port's syntax walk (`walk_fn_syn_diags`, `emit_loop_word_err`).	selfhost/src/el_diag.loft
 registered	loft#1250	The port's const guard reads the syntax tree, where a const text parameter is still the parameter, so no promoted `__tp_` local can turn the message into "const variable".
 registered	loft#1154	The source-free decision for a join is made inline in the port's `keyed_join_copy`.	selfhost/src/el_ex_assign.loft
