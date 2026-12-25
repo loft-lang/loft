@@ -248,8 +248,11 @@ it may place blocks differently, but it must write each kind of block the same w
               fails; the store upgrade runs it on an image written under another layout
               UNDER THAT LAYOUT (the old types made rows for the walk), before the
               conversion follows a number of it.  That layout comes with the image, so it is
-              held to itself first: every type takes room, a field and a variant lie inside
-              their type, and no type holds itself inline; one that does not is refused.  The lazy and paged loaders (store_bind_lazy, store_load_key and the
+              held to itself first: a field and a variant lie inside their type, no type holds
+              itself inline, and the root, a field's type and an element's type take room;
+              one that does not is refused.  An element's size bounds how many of them the
+              file can hold.  Size 0 is sound for a variant without fields, whose room and
+              tag are its enum's, and for a type nothing holds (a type variable).  The lazy and paged loaders (store_bind_lazy, store_load_key and the
               other key, prefix, box and range loaders) copy each entry into the program's
               own store: a text or vector they bring in whose length claims more than its
               record holds is not copied, and the copy is a record claimed for its length
