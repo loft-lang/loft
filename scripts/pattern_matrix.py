@@ -117,7 +117,7 @@ def cells():
                 # The calls are bound first: a struct literal inside a format hole is its own
                 # subject, and a cell asks one question.
                 binds = " ".join(f"r{k} = f({arg});" for k, arg in enumerate(inputs))
-                holes = " ".join("{r%d}" % k for k in range(len(inputs)))
+                holes = " ".join(f"{{r{k}}}" for k in range(len(inputs)))
                 src = (
                     f"{pre}fn f({name}: {ty}) -> text {{\n  {body.replace('PAT', kind)}\n}}\n"
                     f'fn main() {{ {binds} println("{holes}"); }}\n'
@@ -132,7 +132,9 @@ def run_cell(loft, modes, path, expected):
     for mode in modes:
         env = {**os.environ, "LOFT_TIMEOUT": "90"}
         try:
-            p = subprocess.run([loft, mode, path], capture_output=True, text=True, timeout=200, env=env)
+            p = subprocess.run(
+                [loft, mode, path], capture_output=True, text=True, timeout=200, env=env, check=False
+            )
         except subprocess.TimeoutExpired:
             verdicts.append("refused")
             note = note or "timed out"
