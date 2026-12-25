@@ -68,6 +68,8 @@ pub enum LiteralSubscript {
     Unknown,
     /// Not subscripted, and compared: `[…] == v`, also from inside parentheses (`([…]) < v`).
     Compared,
+    /// The receiver of a method: `[…].map(…)`.
+    Receiver,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -3656,6 +3658,8 @@ impl Lexer {
                         found = Some(if self.peek_token("[") {
                             self.cont();
                             self.subscript_kind()
+                        } else if self.peek_token(".") {
+                            LiteralSubscript::Receiver
                         } else {
                             while self.peek_token(")") {
                                 self.cont();

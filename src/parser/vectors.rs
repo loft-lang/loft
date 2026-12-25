@@ -1063,7 +1063,16 @@ impl Parser {
             // everything downstream is unchanged.  A value a postfix follows (`(v + [9]).len()`)
             // is the postfix's operand, not the destination, and is diverted the same way: it
             // was built into the destination and read back as a void insert (P395).
-            let divert = matches!(val, Value::Var(_)) && self.peek_paren_value_apart();
+            //
+            // A PLACE that is no variable (a field, an element) is never adopted: a literal
+            // built in it from inside the parentheses answers no value to them
+            // (`b.v = ([7] + w)`, `@FR-E-Asgn`).  Its own type still says what the literal holds.
+            let into_place = matches!(val.unspan(), Value::Call(_, _));
+            if into_place && !seeding && is_collection(var_tp) {
+                self.expected = var_tp.without_deps();
+            }
+            let divert =
+                into_place || matches!(val, Value::Var(_)) && self.peek_paren_value_apart();
             let mut member0 = Value::Null;
             let t = if divert {
                 let t = self.expression(&mut member0);
@@ -1358,7 +1367,15 @@ impl Parser {
             // `@FR-E-Eq` — a compared literal (`c = [1, 2] == v`) is an operand, not the value
             // its destination receives: the comparison's boolean is.
             let compared = matches!(follow, Some(Ls::Compared));
-            let known_receiver = known_receiver || subscripted || compared;
+            // `@FR-E-Asgn` — a field receives what the method answers, not its receiver.  (A
+            // variable's receiver is renamed after the parse, below.)
+            // So does a place that holds no collection: `b.n = [1, 2].len()` stores the count.
+            let received = is_field && matches!(follow, Some(Ls::Receiver))
+                || orig_lhs.is_none()
+                    && !var_tp.is_unknown()
+                    && !is_collection(var_tp.peel_link())
+                    && !matches!(var_tp.base(), Type::Iterator(..));
+            let known_receiver = known_receiver || subscripted || compared || received;
             if known_receiver {
                 *val = Value::Null;
             }
@@ -1399,7 +1416,7 @@ impl Parser {
             // parent is the FIELD's holder, and a temp minted against it is a borrow of that
             // holder that no scope ever declares.
             let unowned = Type::Unknown(0);
-            let lit_parent = if subscripted || compared {
+            let lit_parent = if subscripted || compared || received {
                 &unowned
             } else {
                 &*parent_tp
@@ -1407,7 +1424,10 @@ impl Parser {
             let t = self.parse_vector(elem_tp, val, lit_parent);
             // The field half of the post-parse recognition: record it for pass 2, and mint
             // the accumulator pass 2 will build in, so both passes number their temps alike.
-            if field_unknown && self.first_pass && self.lexer.peek_token("[") {
+            if field_unknown
+                && self.first_pass
+                && (self.lexer.peek_token("[") || self.lexer.peek_token("."))
+            {
                 self.literal_chain_lhs
                     .insert((self.context, u16::MAX, lit_at.0, lit_at.1));
                 let built = t.unrewritten();
