@@ -425,9 +425,11 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       }
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
-    // (…and so is a slice, `return a[0..k]`: its `iter_vec` block builds a store of its own.)
+    // (…and so is a slice, `return a[0..k]`, or a file read: its block builds a store of its own,
+    // which the body's end delivers into the buffer.)
+    read_syn = v.code is NdNull && match e.p.nodes[x!] { SVarAttr { attr: ra } => ra == "read", _ => false };
     slice_syn = match e.p.nodes[x!] { SIndex { range: sxr } => sxr, _ => false };
-    if result is TyOptional && el_types::base(result) is TyVector && ((e.first_pass && slice_syn) || match el_ir::unspan(v.code) { NdBlock { block: sb } => sb[0].name == "iter_vec", _ => false }) {
+    if result is TyOptional && el_types::base(result) is TyVector && ((e.first_pass && (slice_syn || read_syn)) || match el_ir::unspan(v.code) { NdBlock { block: sb } => sb[0].name == "iter_vec" || sb[0].name == "reading file", _ => false }) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if el_types::base(result) is TyVector && !(result is TyOptional) && (e.first_pass || vector_buffer(e, vars) >= 0 || renamed || el::def(e, e.context).def_type == el::DT_GENERIC) {
@@ -545,13 +547,13 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       }
       // A fresh literal is returned as it is; the tail's delivery copies it into the buffer.  The
       // first pass builds no literal block yet: the syntax says what it is.
-      if (e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension || slice_syn || (match e.p.nodes[x!] { SBin { op: bop } => bop == "+", _ => false }) || (v.code is NdNull && match e.p.nodes[x!] { SVarAttr { attr: ra } => ra == "read", _ => false })) {
+      if (e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension || slice_syn || (match e.p.nodes[x!] { SBin { op: bop } => bop == "+", _ => false }) || read_syn) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       match el_ir::unspan(v.code) {
         NdBlock { block } => {
           // A file read (`return f#read(n) as vector<T>`) or a slice (`return v[a..b]`) is a fresh
-          // vector of its own: returned as it is.
+          // vector of its own: the body's end delivers it into the buffer.
           if block[0].name == "reading file" || block[0].name == "iter_vec" {
             return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
           }
