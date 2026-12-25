@@ -819,7 +819,7 @@ fn check_placed_expr(
   expr_idx0: integer,
   is_return: boolean
 ) {
-  p = e.p;
+  p = &e.p;
   expr_idx = checked_value(p, expr_idx0);
   if expr_idx < 0 || expr_idx >= len(p.nodes) {
     return;
@@ -978,7 +978,7 @@ fn check_bind_slot(
   lifted: boolean,
   moved_vars: &vector<VarMove>
 ) {
-  p = e.p;
+  p = &e.p;
   expr_idx = checked_value(p, expr_idx0);
   if expr_idx < 0 || expr_idx >= len(p.nodes) {
     return;
@@ -1091,7 +1091,7 @@ fn check_structure_slot(
   in_loop: boolean,
   moved_vars: &vector<VarMove>
 ) {
-  p = e.p;
+  p = &e.p;
   expr_idx = checked_value(p, expr_idx0);
   if expr_idx < 0 || expr_idx >= len(p.nodes) {
     return;
