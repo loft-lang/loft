@@ -71,6 +71,9 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   no borrow, `LOFT_RECORDS_NO_OWN_BUILD=1`), and a borrowing fn-ref's release ends none of it, holds
   none of it for a drop, and is never the record an identity test (`OpDistinctStore`,
   `OpFnRefDetachShared`) compares — two records, one borrowing the other's store, are distinct.
+- **Slot of a closure in a struct's field** — `OpGetDbRef(OpRefFromChildRec(OpGetField(h, …)), off)`
+  reads the slot of the record `h` holds there, so the graphs decide a test of it (does the closure
+  own a store yet?).  `LOFT_RECORDS_NO_HOSTED_SLOT=1` leaves it unknown.
 - **Call through a value, keyed** — a call through a function value whose answer is a keyed
   collection answers a store of its own or one of its arguments' stores (@PLN239 P4 S7): a
   caller that copies the answer and frees nothing leaves that store live at its exit, a leak.

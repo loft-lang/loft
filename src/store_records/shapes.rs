@@ -768,6 +768,12 @@ fn widen(gs: BTreeSet<Graph>) -> BTreeSet<Graph> {
     out
 }
 
+/// `LOFT_RECORDS_NO_HOSTED_SLOT=1` — a slot read through a struct's field
+/// (`OpGetDbRef(OpRefFromChildRec(…), off)`) is unknown, so a test of it walks both arms.
+fn hosted_slot_reads() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HOSTED_SLOT").is_none())
+}
+
 /// Whether two targets name one store: `None` where the graph cannot say.
 /// `LOFT_RECORDS_NO_PARAM_SLOT=1`: a parameter's unwritten `reference<T>` slot reads as null,
 /// as a frame's own record's does (the records' bisect switch for `Graph::param_slot`).
@@ -846,6 +852,10 @@ impl Run<'_> {
                 "OpGetDbRef" => {
                     match (a.first().map(Value::unspan), Self::const_offset(a.get(1))) {
                         (Some(Value::Var(r)), Some(off)) => g.slot(g.get(*r), off),
+                        // A slot of the closure record a struct's field holds.
+                        (Some(r @ Value::Call(..)), Some(off)) if hosted_slot_reads() => {
+                            g.slot(self.hosted_record(g, r), off)
+                        }
                         _ => Tgt::Unknown,
                     }
                 }
