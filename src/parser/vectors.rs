@@ -1367,10 +1367,13 @@ impl Parser {
             // `@FR-E-Eq` — a compared literal (`c = [1, 2] == v`) is an operand, not the value
             // its destination receives: the comparison's boolean is.
             let compared = matches!(follow, Some(Ls::Compared));
-            // `@FR-E-Asgn` — a field receives what the method answers, not its receiver.  (A
-            // variable's receiver is renamed after the parse, below.)
+            // `@FR-E-Asgn` — a field receives what the method answers, not its receiver, and so
+            // does a variable that has a type already: held to that type, the receiver of
+            // `s = [7, 8].len()` was refused as a retype of the integer `s`.  (The receiver of
+            // a FIRST bind is renamed after the parse, below.)
             // So does a place that holds no collection: `b.n = [1, 2].len()` stores the count.
-            let received = is_field && matches!(follow, Some(Ls::Receiver))
+            let received = matches!(follow, Some(Ls::Receiver))
+                && (is_field || !known_receiver && !var_tp.is_unknown())
                 || orig_lhs.is_none()
                     && !var_tp.is_unknown()
                     && !is_collection(var_tp.peel_link())
