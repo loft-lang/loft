@@ -44,6 +44,7 @@ fn mk(c: Ctr) -> KIND { bump(c); [P { k: 1, t: "a" }, P { k: 2, t: "b" }, P { k:
 fn mkv(c: Ctr) -> vector<integer> { bump(c); [10, 20, 30, 40] }
 fn box(c: Ctr, h: Hold) -> W { bump(c); h.ws[0] }
 fn held(c: Ctr, h: Hold) -> Hold { bump(c); h }
+fn ones_by(h: Hold, i: integer) -> integer { len(h.ones) * i }
 fn at(c: Ctr, i: integer) -> integer { bump(c); i }
 fn tx(c: Ctr) -> text { bump(c); "abc" }
 fn txz(c: Ctr) -> text { bump(c); "zabc" }
