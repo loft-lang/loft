@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I60 — Scope & dependency/lifetime tracker (deps)
+// @I64 — Bytecode compiler (IR to bytecode): the analyses every backend asks
 
 //! `@FR-R-CompleteWrite` — does a literal group, a mint or a callee write EVERY field of the
 //! record it is given ([`complete_writes`], [`buffer_complete`])?  Read from the IR and the
