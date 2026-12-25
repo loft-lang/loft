@@ -52,15 +52,30 @@ A cell named by its rule is in the language suite (`rules/` or `attic/`).
 10. **`inline` on different functions**: `1248b` has it only in loft in loft,
     `a-view-of-a-parameter-is-answered-as-its-borrow` only in Rust.
 
-## To be proved harmless
+## The same answer by another text
 
-Each is run compiled by loft in loft, with the leak check on, before it counts as only another text.
+Run compiled by loft in loft, under the address sanitizer, with the count of double frees and
+the check for stores left: the same values as Rust's, and nothing reported.  The text still has
+to become the same.
 
 11. A temporary fewer held during a call: `a-text-block-whose-tail-is-its-own-local-releases-it`.
+    Loft in loft lets the callee write straight into the buffer.
 12. The return buffer emptied with its length set to 0, not with `loft_vec_clear`:
     `a-rebind-from-a-call-taking-the-same-local`.
 13. A remove loop without `_walk_next` and `_walk_own_at`:
     `a-disturbance-ends-every-place-a-view-can-name`,
-    `n_test_a_remove_loop_over_a_group_member_terminates`.
-14. `1993-a-nullable-record-parameter-crosses-as-its-fields` (N-Road): `cgen` refuses it, "a
-    reference expected, a Void found".
+    `n_test_a_remove_loop_over_a_group_member_terminates`.  Not tried: nested walks, `rev`, the
+    removal of another element than the current one.
+
+## Refused by loft in loft
+
+14. Two calls of one `S?` parameter in one function, one with a call's result and one with an
+    element: `cgen` says "a reference expected, a Void found".  Either call alone is written.
+    `1993-a-nullable-record-parameter-crosses-as-its-fields` (N-Road); smallest:
+
+```loft
+struct S { a: integer }
+fn g(n: integer) -> S { S { a: n } }
+fn q5(p: S?) -> integer { if p == null { -5 } else { p.a ?? -9 } }
+fn main() { v: vector<S> = [S { a: 7 }]; a = q5(g(5)); b = q5(v[9]); println("{a} {b}"); }
+```
