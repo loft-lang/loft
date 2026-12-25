@@ -2,6 +2,7 @@ uncarried	0
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_def_fields.loft
+port	selfhost/src/lil_cli.loft
 registered	@C200	the exit codes of the command line, which the port does not replace; its test runner keeps the same table	selfhost/src/lil_test_run.loft
 registered	@C101	`loft new` refuses a reserved package name; the port has no `loft new`.
 registered	@C102	The native toolchain line of `--version` and the fall-back to interpreting without a C compiler belong to the command line, which the port's driver does not replace.
@@ -53,7 +54,6 @@ registered	@PLN237	The stores written beside the scoped image for the comparison
 registered	@PLN84	The WebSocket frame-yield of an `--html` page; the port builds no page.
 registered	@PLN86	The `[sandbox]` policy and its admission walk are kept in the port's sandbox; `sandbox-check` and the warm-load bypass are the command line's.	selfhost/src/sandbox.loft
 registered	@PLN90	The copy report printed by the command line, which the port's driver does not replace.
-registered	@PLN91	The image flags that hand the Rust compiler's images to the loft-in-loft comparison; the port reads those images, it does not write them.
 registered	@PLN97	`loft layout` and the layout bridges of an `--html` page, which the port does not replace.
 registered	@PLN98	The `--lean` and `--debug` live-tier flags, which the port's driver does not replace.
 registered	COPY_DIAGNOSTICS.md	The copy report printed by the command line, which the port's driver does not replace.

@@ -1327,7 +1327,10 @@ pub(crate) fn run_tests(
             // @PLN249 — on the C backend a test file is built file by file as a program is
             // (`LOFT_PER_FILE`): its library files' headers and units are brought up to date
             // first, then the file is parsed with them placed and its unit linked beside theirs.
-            let per_file = if per_file_build && !whole {
+            // @PLN86 / #631 — the package's `[sandbox]` policy.  A file it governs is built whole:
+            // admission judges bodies, and a placed library has none (`@FR-Cap-Deny`).
+            let sandbox_policy = sandbox_policy_for(&abs_file);
+            let per_file = if per_file_build && !whole && sandbox_policy.is_none() {
                 match crate::per_file_build::prepare(
                     &abs_file,
                     &file_lib_dirs,
@@ -1373,11 +1376,9 @@ pub(crate) fn run_tests(
                     p.headers_dir = Some(prepared.hdr.to_string_lossy().to_string());
                     p.data.per_file = true;
                 }
-                // @PLN86 / #631 — apply the package's `[sandbox]` policy so admission runs
-                // here too.
-                let sandboxed = if let Some(policy) = sandbox_policy_for(&abs_file) {
+                let sandboxed = if let Some(policy) = &sandbox_policy {
                     sandbox_policy_seen = true;
-                    p.set_sandbox_config(policy);
+                    p.set_sandbox_config(policy.clone());
                     true
                 } else {
                     false

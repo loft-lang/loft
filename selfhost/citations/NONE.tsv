@@ -17,7 +17,6 @@ selfhost/src/el_ex_proof.loft	an elaborator part: narrowing proofs; its sources 
 selfhost/src/front_bundle.loft	port only: the bundle a program runs from when its definitions are the loft front end's
 selfhost/src/frontend.loft	port only: the loft front end as one call, source text to bundle
 selfhost/src/lil_c_driver.loft	port only: the unified self-hosted CLI native C driver
-selfhost/src/lil_cli.loft	port only: the unified self-hosted CLI command-line parser and dispatcher
 selfhost/src/lil_fix.loft	port only: the unified self-hosted CLI diagnostic quick-fix verifier and mechanical fixer
 selfhost/src/lil_fmt.loft	port only: the unified self-hosted CLI formatter subcommand
 selfhost/src/lil_intel.loft	port only: the unified self-hosted CLI code-intelligence and target-surface subcommands

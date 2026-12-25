@@ -934,6 +934,11 @@ impl Parser {
         let Some(dir) = self.headers_dir.clone() else {
             return;
         };
+        // `@FR-Cap-Deny` — a designation is formed where a function is parsed, and admission
+        // judges its body; a placed library has neither.  Under a policy each file is parsed.
+        if self.sandbox_is_active() {
+            return;
+        }
         if !self.declares() || self.data.use_exists(id) || !crate::file_access::exists(f) {
             return;
         }

@@ -355,6 +355,7 @@ fn elaborate_one_spec(
       ne = el::new_el(p, f, false);
       ne.lib_dirs = libs.lib_dirs;
       ne.flag_lib_dirs = libs.flag_lib_dirs;
+      ne.sandboxed = sb_cfg.active;
       el::load_base(ne, base, upto, types_upto);
       ne
     };

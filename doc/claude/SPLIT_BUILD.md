@@ -76,7 +76,9 @@ unit, whatever the switch says.
 A native program is built file by file (@PLN249): `--native` builds so by default, and
 `LOFT_PER_FILE=0` builds the program whole.  `--production` and `--ship` build whole: a unit
 compiled apart cannot inline across into another, and the benches run slower per file
-(median routine 1.17x; a text search over the runtime's functions 5.6x).  The program's directory
+(median routine 1.17x; a text search over the runtime's functions 5.6x).  A program or a test
+file under a `[sandbox]` policy builds whole too: admission judges the body of each designated
+function (`@FR-Cap-Deny`), and a library placed from its header has none.  The program's directory
 keeps, per program, the headers of its library files and each library file's C unit
 (`.loft/per-file/<program>/`: `hdr/`, `units/`, and `main.uses`, the files the program's own
 file uses).  A build then runs:
