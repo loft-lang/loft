@@ -5,21 +5,21 @@ src/android.rs	a_ship_build_without_a_key_is_left_unsigned	rust	—	open	—	—
 src/android.rs	a_debug_build_signs_with_the_debug_key	rust	—	open	—	—
 src/android.rs	an_app_asks_for_the_network_only_when_its_c_uses_it	rust	—	open	—	—
 src/android.rs	an_app_carries_its_files_below_the_program	program	—	open	—	—
-src/api_diff.rs	an_added_field_is_reported_as_what_a_whole_record_read_writes	rust	—	open	—	—
-src/api_diff.rs	a_field_gaining_pub_is_additive_and_losing_it_breaks	rust	—	open	—	—
-src/api_diff.rs	pure_additions_are_a_superset	rust	—	open	—	—
-src/api_diff.rs	public_rename_is_a_break	rust	—	open	—	—
-src/api_diff.rs	a_receiver_renamed_both_to_self_is_not_a_break	rust	—	open	—	—
-src/api_diff.rs	an_ordinary_first_parameter_rename_still_breaks	rust	—	open	—	—
-src/api_diff.rs	both_to_self_away_from_the_receiver_still_breaks	rust	—	open	—	—
-src/api_diff.rs	a_receiver_whose_type_changed_still_breaks	rust	—	open	—	—
-src/api_diff.rs	a_safe_widening_still_breaks	rust	—	open	—	—
-src/api_diff.rs	publishing_a_sealed_type_with_its_shape_is_not_a_break	rust	—	open	—	—
-src/api_diff.rs	publishing_a_sealed_type_with_a_changed_field_still_breaks	rust	—	open	—	—
-src/api_diff.rs	sealed_rename_is_not_a_break	rust	—	open	—	—
-src/api_diff.rs	sealed_field_change_is_a_break	rust	—	open	—	—
-src/api_diff.rs	sealed_field_change_names_the_public_break_point	rust	—	open	—	—
-src/api_diff.rs	nested_sealed_field_change_breaks_transitively	rust	—	open	—	—
+src/api_diff.rs	an_added_field_is_reported_as_what_a_whole_record_read_writes	rust	not-ported	made	silent	Comparing two API surfaces, a public struct that gained a field is a break whose message names every added field once ('added field `x`: a whole-record read (JSON, printing, a reflection walk) now carries it', plural form for several, joined after 'changed type' / 'removed' reasons with ';'), never mentions literals, counts a field whose type contains commas or an inlined sealed record as ONE fiel
+src/api_diff.rs	a_field_gaining_pub_is_additive_and_losing_it_breaks	rust	not-ported	made	silent	Between two surfaces a field gaining `pub` is a drop-in; a field losing `pub` is a break saying '`y` is no longer `pub`'; a removed pub field is reported once (removed, not also un-pub); the same holds for a sealed record's field seen through a public function that returns it.
+src/api_diff.rs	pure_additions_are_a_superset	rust	not-ported	made	—	A new surface that keeps every old public symbol unchanged and only adds symbols is judged a drop-in (superset), not a break.
+src/api_diff.rs	public_rename_is_a_break	rust	not-ported	made	silent	Renaming a public function (old name absent from the new surface) is judged a break.
+src/api_diff.rs	a_receiver_renamed_both_to_self_is_not_a_break	rust	not-ported	made	—	A function whose FIRST parameter is renamed from `both` to `self` with the same type is a drop-in: the two spellings name the same receiver.
+src/api_diff.rs	an_ordinary_first_parameter_rename_still_breaks	rust	not-ported	made	silent	Renaming a first parameter between two ordinary names (`a` -> `b`) is a break: only the both/self pair is equated.
+src/api_diff.rs	both_to_self_away_from_the_receiver_still_breaks	rust	not-ported	made	silent	A `both` -> `self` rename at any parameter position other than the first is a break.
+src/api_diff.rs	a_receiver_whose_type_changed_still_breaks	rust	not-ported	made	silent	A receiver respelled `both` -> `self` whose TYPE also changed is a break.
+src/api_diff.rs	a_safe_widening_still_breaks	rust	not-ported	made	silent	Any change of an existing public parameter's type is a break, even a widening (`integer` -> `number`): there is no 'compatible change' grace.
+src/api_diff.rs	publishing_a_sealed_type_with_its_shape_is_not_a_break	rust	not-ported	made	—	A type that was sealed in the old surface and is public with the same fields in the new one is a drop-in: the public methods that take it do not read as changed.
+src/api_diff.rs	publishing_a_sealed_type_with_a_changed_field_still_breaks	rust	not-ported	made	silent	A sealed type made public while one of its fields changed type is still a break.
+src/api_diff.rs	sealed_rename_is_not_a_break	rust	not-ported	made	—	Renaming a sealed type while keeping its fields is a drop-in: a sealed type is compared by its shape, inlined into the public signatures that mention it.
+src/api_diff.rs	sealed_field_change_is_a_break	rust	not-ported	made	silent	Changing a field's type in a sealed type that a public function returns is a break.
+src/api_diff.rs	sealed_field_change_names_the_public_break_point	rust	not-ported	made	silent	When a sealed type gains a field, the break is reported on the PUBLIC function that returns it (its name appears in the report), not on the sealed type.
+src/api_diff.rs	nested_sealed_field_change_breaks_transitively	rust	not-ported	made	silent	A field change in a sealed type nested inside another sealed type breaks the public function that returns the outer one (inlining is recursive).
 src/arena.rs	every_index_lands_in_exactly_one_slot	rust	—	open	—	—
 src/arena.rs	chunk_starts_are_the_running_total	rust	—	open	—	—
 src/arena.rs	slots_fit_inside_their_chunk	rust	—	open	—	—
@@ -29,21 +29,21 @@ src/arena.rs	a_freed_slot_is_reused_and_cleared	rust	—	open	—	—
 src/arena.rs	index_of_inverts_locate	rust	—	open	—	—
 src/arena.rs	all_records_names_every_chunk_and_the_directory	rust	—	open	—	—
 src/arena.rs	appending_a_chunk_never_moves_an_existing_slot	rust	—	open	—	—
-src/build_phase.rs	builtins_resolve_with_known_shapes_and_requires	rust	—	open	—	—
-src/build_phase.rs	unknown_target_is_an_error	rust	—	open	—	—
-src/build_phase.rs	manifest_entry_overlays_the_builtin	rust	—	open	—	—
-src/build_phase.rs	custom_target_needs_a_shape	rust	—	open	—	—
-src/build_phase.rs	default_targets_falls_back_to_native	rust	—	open	—	—
-src/build_phase.rs	missing_requires_splits_hard_and_soft	rust	—	open	—	—
-src/build_phase.rs	parse_duration_units	rust	—	open	—	—
-src/build_phase.rs	staleness_precedence	rust	—	open	—	—
-src/build_phase.rs	segment_matching	rust	—	open	—	—
-src/build_phase.rs	glob_expand_and_fingerprint_react_to_change	rust	—	open	—	—
-src/build_phase.rs	applicable_assets_respects_target_scope	rust	—	open	—	—
-src/build_phase.rs	test_backend_mapping	rust	—	open	—	—
-src/build_phase.rs	test_fingerprint_reacts_to_script_input_and_target	program	—	open	—	—
-src/build_phase.rs	an_asset_that_does_not_produce_its_declared_output_fails	rust	—	open	—	—
-src/build_phase.rs	unmet_needs_detects_missing_asset_output	rust	—	open	—	—
+src/build_phase.rs	builtins_resolve_with_known_shapes_and_requires	rust	not-ported	made	—	`loft build` knows three built-in targets without any manifest entry: `native` (ships into dist/), `html` (a browser page for wasm32-unknown-unknown, which needs the tool `wasm-opt`) and `wasi`; none of them needs a Rust toolchain target.
+src/build_phase.rs	unknown_target_is_an_error	rust	not-ported	made	silent	Naming a build target that is neither built in nor declared in the manifest is refused with an error; nothing is built.
+src/build_phase.rs	manifest_entry_overlays_the_builtin	rust	not-ported	made	silent	A `[build.target.<name>]` entry named after a built-in target keeps the built-in's shape and triple and replaces its feature list and its required tools.
+src/build_phase.rs	custom_target_needs_a_shape	rust	not-ported	made	—	A manifest target with a new name is accepted when its `shape` is one of native/html/wasi and builds as that shape; one whose shape is any other word is refused.
+src/build_phase.rs	default_targets_falls_back_to_native	rust	not-ported	made	silent	With no targets named and no `[build] default-targets`, a build builds `native` only; with the list declared, exactly the listed targets in order.
+src/build_phase.rs	missing_requires_splits_hard_and_soft	rust	not-ported	made	—	Before building a target the tool reports what it requires and the host lacks, tools on the search path and toolchain targets separately; when the installed toolchain targets cannot be queried that gate is skipped rather than failing.
+src/build_phase.rs	parse_duration_units	rust	not-ported	made	silent	An asset's time-to-live is a number followed by one unit — s, m (minutes), h, d, w, mo (30 days; `mo` is not read as minutes), y (365 days) — and a text with no number or no unit is not a duration.
+src/build_phase.rs	staleness_precedence	rust	not-ported	made	silent	Whether an asset step re-runs is decided in a fixed order: forced; else a declared output missing; else never built; else its inputs' fingerprint changed; else its time-to-live passed (age strictly greater than the ttl); otherwise it is fresh and is skipped.
+src/build_phase.rs	segment_matching	rust	not-ported	made	silent	In an asset input pattern, `*` matches any run of characters within one path segment and `?` exactly one character; nothing else is special.
+src/build_phase.rs	glob_expand_and_fingerprint_react_to_change	rust	not-ported	made	silent	An input pattern with `**` finds matching files at any depth and one without it only at its own level; the fingerprint of an asset's inputs changes when a matched file's content changes and when a new matching file appears.
+src/build_phase.rs	applicable_assets_respects_target_scope	rust	not-ported	made	silent	An asset step with no `targets` list runs for every build; one that lists targets runs only when one of them is being built.
+src/build_phase.rs	test_backend_mapping	rust	not-ported	made	—	A declared test's target `interpret` (or none) runs on the interpreter, `native` runs the compiled program, and any other target word is reported as unsupported for tests rather than run.
+src/build_phase.rs	test_fingerprint_reacts_to_script_input_and_target	program	not-ported	made	silent	The key under which a declared test's green run is cached changes with the backend it ran on, with the content of any declared input file, and with the content of the test script — so a cached pass never vouches for a different backend, input or script.
+src/build_phase.rs	an_asset_that_does_not_produce_its_declared_output_fails	rust	not-ported	made	silent	An asset step whose command exits zero but leaves a declared output absent is reported as failed; the same step is built when the command writes the file, and a step declaring no outputs is built on exit status alone.
+src/build_phase.rs	unmet_needs_detects_missing_asset_output	rust	not-ported	made	—	A declared test that `needs` an asset is not run while that asset's declared output is absent, or when it names an asset the manifest does not declare; it runs once the output exists.
 src/build_times.rs	a_phase_line_gives_the_gain_of_running_side_by_side	program	—	open	—	—
 src/c/body/switch.rs	a_long_integer_match_is_one_switch_a_short_one_its_if_chain	rust	port	made	—	A statement match over an integer with 16 or more distinct literal arms is written to C as one switch with one case per arm and the wildcard as default, nested only a few levels deep however many arms (300) it has; a match with fewer than 16 such arms keeps its if chain.
 src/c/body/value.rs	a_leaf_is_keyed_by_both_its_addresses	rust	rust-only	leaves	—	A tree node with no source-position wrapper has one identity: the key made from its own address and the key made from its unwrapped address are equal.
@@ -105,48 +105,48 @@ src/c_driver.rs	link_lines_are_read_exactly	rust	—	open	—	—
 src/c_driver.rs	every_flag_and_the_text_move_the_key	rust	—	open	—	—
 src/c_driver.rs	an_object_is_compiled_by_the_build_that_claims_it	rust	—	open	—	—
 src/c_shim.rs	a_shims_key_covers_the_headers_it_includes	rust	—	open	—	—
-src/c_signature.rs	parses_the_shapes_a_c_header_actually_shows	rust	—	open	—	—
-src/c_signature.rs	long_is_not_one_width	rust	—	open	—	—
-src/c_signature.rs	char_signedness_follows_the_target	rust	—	open	—	—
-src/c_signature.rs	refuses_what_it_cannot_check	rust	—	open	—	—
-src/c_signature.rs	a_float_argument_is_refused_with_the_cure_and_a_float_return_is_not	rust	—	open	—	—
-src/c_signature.rs	arity_counts_c_parameters_not_loft_ones	rust	—	open	—	—
-src/c_signature.rs	a_fortran_argument_list_costs_one_slot_per_argument	rust	—	open	—	—
-src/c_signature.rs	the_count_is_assigned_by_looking_ahead_not_greedily	rust	—	open	—	—
-src/c_signature.rs	every_reachable_shape_has_at_most_one_reading	rust	—	open	—	—
-src/c_signature.rs	a_loft_record_is_refused_because_the_store_can_move_it	rust	—	open	—	—
-src/c_signature.rs	a_returned_pointer_may_be_held_as_an_integer	rust	—	open	—	—
-src/c_signature.rs	a_nullable_value_cannot_cross	rust	—	open	—	—
-src/c_signature.rs	a_handle_crosses_in_both_directions	rust	—	open	—	—
-src/c_signature.rs	a_void_return_and_a_value_return_are_not_interchangeable	rust	—	open	—	—
-src/cache.rs	a_release_binary_is_named_by_its_build_not_its_file_time	rust	—	open	—	—
-src/cache.rs	the_lib_search_path_is_part_of_the_program_cache_key	program	—	open	—	—
-src/cache.rs	key_is_deterministic	rust	—	open	—	—
-src/cache.rs	key_changes_on_stdlib_content	program	—	open	—	—
-src/cache.rs	key_changes_on_stdlib_name	program	—	open	—	—
-src/cache.rs	key_changes_on_file_count	program	—	open	—	—
-src/cache.rs	key_is_order_sensitive	rust	—	open	—	—
-src/cache.rs	boundary_shift_changes_key	rust	—	open	—	—
-src/cache.rs	feature_signature_is_stable	rust	—	open	—	—
-src/cache.rs	collect_stdlib_sources_reads_default_dir_sorted	program	—	open	—	—
-src/cache.rs	native_cache_key_is_rustflags_sensitive	rust	—	open	—	—
-src/cache.rs	native_cache_key_is_independent_of_the_loft_build	rust	—	open	—	—
-src/cache.rs	stdlib_fingerprint_follows_the_sources_through_its_stamp	program	—	open	—	—
-src/cache.rs	collect_stdlib_sources_missing_dir_is_empty	rust	—	open	—	—
-src/cache.rs	native_artifact_fingerprint_sidecar_gate	rust	—	open	—	—
-src/cache.rs	a_runtime_rlib_is_stamped_for_every_build_it_serves	rust	—	open	—	—
-src/cache.rs	loft_build_fingerprint_is_deterministic	rust	—	open	—	—
-src/cache.rs	loft_build_fingerprint_is_never_spuriously_zero	rust	—	open	—	—
-src/cache.rs	cache_decision_precedence	rust	—	open	—	—
-src/cache.rs	clear_stale_native_target_clears_only_mismatched_artifacts	program	—	open	—	—
-src/cache.rs	a_header_is_held_against_the_sources_not_the_commit	rust	—	open	—	—
-src/cache.rs	build_signature_is_deterministic_and_carries_version	rust	—	open	—	—
-src/cache.rs	prune_dir_evicts_oldest_over_budget	rust	—	open	—	—
-src/cache.rs	prune_dir_idle_ttl_evicts_unused	rust	—	open	—	—
-src/cache.rs	stdlib_images_keep_the_newest_and_nothing_else	rust	—	open	—	—
-src/cache.rs	stdlib_stamps_keep_the_newest_and_nothing_else	rust	—	open	—	—
-src/cache.rs	an_orphaned_sidecar_is_evicted	rust	—	open	—	—
-src/cache.rs	cache_path_is_deterministic_and_key_specific	program	—	open	—	—
+src/c_signature.rs	parses_the_shapes_a_c_header_actually_shows	rust	port	made	silent	A `#c` signature text is read as a return type and a parameter list: `int` is a signed 32-bit integer, `T*` and `const T*` are pointers (const kept), `()` and `(void)` both list no parameters, and `size_t` is an unsigned 64-bit integer.
+src/c_signature.rs	long_is_not_one_width	rust	port	made	silent	The C type `long` in a signature means what the target's C compiler means: 64 bits on Linux/macOS, 32 bits on Windows; `long long` is 64 bits everywhere.
+src/c_signature.rs	char_signedness_follows_the_target	rust	port	made	silent	Plain `char` in a signature is signed on x86-64 and unsigned on AArch64, and an explicit `signed char` is signed on every target.
+src/c_signature.rs	refuses_what_it_cannot_check	rust	port	made	—	A `#c` signature naming a struct type, a variadic `...`, or with no parameter list at all is a compile error at the declaration, and the message for an unknown type tells the author to write a C shim.
+src/c_signature.rs	a_float_argument_is_refused_with_the_cure_and_a_float_return_is_not	rust	port	made	silent	A `#c` binding with a floating-point PARAMETER is refused at compile time with a message naming the parameter, the reason (a different register class) and the cure (pass a pointer); a floating-point RETURN and a pointer-to-float parameter are accepted.
+src/c_signature.rs	arity_counts_c_parameters_not_loft_ones	rust	port	made	—	A loft `vector` parameter of a `#c` binding takes either one C parameter (a bare element pointer) or two (pointer and an integer count), whichever the signature has; a signature with more or fewer parameters than the loft declaration can fill is a compile error stating the range ('between 1 and 2').
+src/c_signature.rs	a_fortran_argument_list_costs_one_slot_per_argument	rust	port	made	silent	A binding whose thirteen loft parameters (two texts, eleven vectors) meet a signature of thirteen pointers is accepted, every vector crossing as a bare pointer with no count — thirteen C arguments, not twenty-six.
+src/c_signature.rs	the_count_is_assigned_by_looking_ahead_not_greedily	rust	port	made	silent	When an integer follows a vector's pointer in the C signature but is a loft argument of its own, the vector crosses bare and the count goes to the vector that has one: (vector, integer, vector) against (ptr, int, ptr, int) reads as pointer, scalar, pointer+count.
+src/c_signature.rs	every_reachable_shape_has_at_most_one_reading	rust	port	made	silent	For every loft parameter list of up to four of {text, integer, vector} against every C parameter list of up to six of {pointer, 64-bit integer}, there is at most one way to assign C parameters to loft ones, and the planner succeeds exactly when one exists.
+src/c_signature.rs	a_loft_record_is_refused_because_the_store_can_move_it	rust	port	made	silent	A `#c` binding with a loft record (a struct reference) as a parameter is a compile error saying the store may move records.
+src/c_signature.rs	a_returned_pointer_may_be_held_as_an_integer	rust	port	made	—	A C function returning a pointer may be bound with a loft `integer` result (the handle convention) without any diagnostic.
+src/c_signature.rs	a_nullable_value_cannot_cross	rust	port	made	silent	A `#c` binding with a nullable parameter (`integer?`) is a compile error saying C has no null model and naming the `??` cure; the same binding with a non-null parameter is accepted.
+src/c_signature.rs	a_handle_crosses_in_both_directions	rust	port	made	—	A loft `integer` may receive a C pointer return and may be passed where the C signature takes a pointer, so an open/use/close cycle over an opaque handle binds.
+src/c_signature.rs	a_void_return_and_a_value_return_are_not_interchangeable	rust	port	made	silent	A binding whose C signature returns `void` while the loft function declares a result, or returns a value while the loft function declares none, is a compile error naming which side returns nothing.
+src/cache.rs	a_release_binary_is_named_by_its_build_not_its_file_time	rust	port	made	silent	The identity of the loft tool that enters its cache keys is its build for a released bundle (unpacking at another time changes nothing, so artifacts the release built are reused) and includes the binary's file time for a development binary (a rebuild at the same commit is a different loft); the two kinds never share an identity.
+src/cache.rs	the_lib_search_path_is_part_of_the_program_cache_key	program	port	made	silent	One script run against two different library search paths (other directories, another order, a path split differently, or none) never reuses the other run's cached build; the same script with the same path does reuse it.
+src/cache.rs	key_is_deterministic	rust	port	made	—	The same standard-library sources give the same cache key on every call, so a second run finds the first run's image.
+src/cache.rs	key_changes_on_stdlib_content	program	port	made	silent	Editing the content of any standard-library source changes the cache key, so the edited library is compiled rather than a stale image loaded.
+src/cache.rs	key_changes_on_stdlib_name	program	port	made	silent	Renaming a standard-library source file changes the cache key.
+src/cache.rs	key_changes_on_file_count	program	port	made	silent	Adding a standard-library source file changes the cache key.
+src/cache.rs	key_is_order_sensitive	rust	port	made	silent	The order in which the standard-library sources are loaded is part of the cache key: the same files in another order are another library.
+src/cache.rs	boundary_shift_changes_key	rust	port	made	silent	Moving a byte across a field boundary (file name 'ab' + content 'c' versus 'a' + 'bc') gives a different key: the fields hashed into a key are delimited unambiguously.
+src/cache.rs	feature_signature_is_stable	rust	rust-only	leaves	—	The list of compiled-in build features that enters the cache key is the same on every call and names 'threading' when that feature is built in.
+src/cache.rs	collect_stdlib_sources_reads_default_dir_sorted	program	port	made	—	The standard library is read as every `.loft` file of the `default/` directory in file-name order (at least three, `01_code.loft` present and non-empty), so load order and the cache key are deterministic.
+src/cache.rs	native_cache_key_is_rustflags_sensitive	rust	rust-only	leaves	—	The key that stamps a natively built Rust package artifact changes when RUSTFLAGS change and when the FFI crate changes, and is never 0 (0 means 'match anything').
+src/cache.rs	native_cache_key_is_independent_of_the_loft_build	rust	rust-only	leaves	—	The stamp of a hand-written Rust package crate depends only on the FFI ABI, RUSTFLAGS and the loft version: a version bump or ABI change moves it, the loft build does not, and it is never 0.
+src/cache.rs	stdlib_fingerprint_follows_the_sources_through_its_stamp	program	port	made	silent	The standard-library fingerprint is remembered in one stamp file while nothing changed; an edit that keeps a file's size still changes the fingerprint; touching a file without changing it gives the same fingerprint again; removing the last file changes it; and the stamped fingerprint always equals the one computed from the sources directly.
+src/cache.rs	collect_stdlib_sources_missing_dir_is_empty	rust	port	made	—	Asking for the standard library of a directory that does not exist answers 'no sources' instead of crashing.
+src/cache.rs	native_artifact_fingerprint_sidecar_gate	rust	rust-only	leaves	—	A cargo-built package artifact is reused only if its directory carries a fingerprint sidecar equal to the current one: no sidecar or another value forces a rebuild, fingerprint 0 matches by existence only, and writing 0 never overwrites a real stamp.
+src/cache.rs	a_runtime_rlib_is_stamped_for_every_build_it_serves	rust	rust-only	leaves	—	The wasm runtime library keeps a bounded set of the loft builds it is current for: a no-op build adds one, a real rebuild forgets the others, the oldest falls out past the bound, and the old single-number sidecar still reads.
+src/cache.rs	loft_build_fingerprint_is_deterministic	rust	rust-only	leaves	—	The fingerprint of the running loft build is the same on every call in one process.
+src/cache.rs	loft_build_fingerprint_is_never_spuriously_zero	rust	rust-only	leaves	—	The fingerprint of the running loft build is never 0, because 0 would switch the staleness gate off.
+src/cache.rs	cache_decision_precedence	rust	port	made	silent	Caching is on unless the kill switch (LOFT_NO_CACHE) is set, and off when it is; a development build is treated like any other.
+src/cache.rs	clear_stale_native_target_clears_only_mismatched_artifacts	program	rust-only	leaves	—	Before a cargo build, a package's target directory is removed only when it holds an artifact AND a sidecar naming another loft build; a matching sidecar, a missing sidecar (hand-built), no artifact, or fingerprint 0 leave it alone.
+src/cache.rs	a_header_is_held_against_the_sources_not_the_commit	rust	port	made	silent	A stored per-file header is accepted by any loft built from the same compiler sources and refused by one built from changed sources; the commit it was built at plays no part (@FR-Art-Key).
+src/cache.rs	build_signature_is_deterministic_and_carries_version	rust	port	made	silent	The signature that guards cached images is the same on every call, contains the loft version, and has six '|'-separated fields.
+src/cache.rs	prune_dir_evicts_oldest_over_budget	rust	not-ported	made	—	When the program cache exceeds its byte budget the least recently used bundles are removed, oldest first, each together with its manifest and layout sidecar, until it fits; newer bundles and files that are not program bundles are untouched.
+src/cache.rs	prune_dir_idle_ttl_evicts_unused	rust	not-ported	made	—	A cached program bundle not used for longer than the idle limit is removed with its manifest even when the cache is under budget; one used recently stays.
+src/cache.rs	stdlib_images_keep_the_newest_and_nothing_else	rust	not-ported	made	—	Only the newest N cached standard-library images are kept; older ones are removed with their sidecars, and a file whose name is not exactly an image name (or a program bundle) is never touched.
+src/cache.rs	stdlib_stamps_keep_the_newest_and_nothing_else	rust	not-ported	made	—	Only the newest N standard-library fingerprint stamps are kept; a foreign name and a stamp still being written (temporary name) stay.
+src/cache.rs	an_orphaned_sidecar_is_evicted	rust	not-ported	made	—	A layout sidecar whose image is gone is removed by pruning, for program and stdlib images alike; a sidecar beside its image, and a sidecar of a name the cache does not own, stay (@FR-S-Pair).
+src/cache.rs	cache_path_is_deterministic_and_key_specific	program	port	made	silent	The cached standard-library image's path is the same for the same key, different for different content or a differently spelled stdlib directory, and its file name is `stdlib-` + 64 hex digits + `.store`.
 src/cache_gc.rs	build_cache_drops_only_the_generations_this_loft_cannot_select	program	—	open	—	—
 src/cache_gc.rs	an_unstamped_build_tree_is_left_alone	rust	—	open	—	—
 src/cache_gc.rs	native_auto_keeps_the_window_and_spares_a_foreign_cdylib	rust	—	open	—	—
@@ -363,19 +363,19 @@ src/diagnostics.rs	a_repeated_code_is_interned_not_reallocated	rust	—	open	—
 src/diagnostics.rs	an_entry_without_fixes_gains_none	rust	—	open	—	—
 src/diagnostics.rs	a_fix_whose_prose_holds_the_separators_survives	rust	—	open	—	—
 src/diagnostics.rs	a_line_with_no_fix_groups_still_decodes	program	—	open	—	—
-src/documentation.rs	inline_format_reads_an_apostrophe_as_prose_unless_it_delimits	program	—	open	—	—
-src/documentation.rs	extract_api_items_pulls_pub_sig_and_full_doc	program	—	open	—	—
-src/documentation.rs	extract_api_items_gathers_types_and_excludes_consts	rust	—	open	—	—
-src/documentation.rs	a_wrapped_signature_is_read_whole	program	—	open	—	—
-src/documentation.rs	members_keep_their_order_comments_and_nesting	rust	—	open	—	—
-src/documentation.rs	a_trailing_comment_documents_an_item_with_no_doc_above	rust	—	open	—	—
-src/documentation.rs	a_worked_example_tag_block_is_not_rendered_as_prose	program	—	open	—	—
-src/documentation.rs	a_worked_example_citation_is_dropped_with_its_continuation_lines	rust	—	open	—	—
-src/documentation.rs	a_tag_inside_a_sentence_is_prose_and_survives	rust	—	open	—	—
-src/documentation.rs	consecutive_citations_all_go_and_a_trailing_one_needs_no_blank	rust	—	open	—	—
-src/documentation.rs	the_citation_predicate_accepts_a_line_with_or_without_its_comment_marker	rust	—	open	—	—
-src/documentation.rs	the_example_tag_shape_excludes_the_tracker_families	rust	—	open	—	—
-src/documentation.rs	a_rule_citation_line_never_reaches_the_page	program	—	open	—	—
+src/documentation.rs	inline_format_reads_an_apostrophe_as_prose_unless_it_delimits	program	not-ported	made	silent	In documentation prose an apostrophe opens a code span only after a space and closes one only before punctuation/space, so possessives and contractions (product's, L'Ecuyer's, don't) stay prose while 'product.price' and `len(v)` become code.
+src/documentation.rs	extract_api_items_pulls_pub_sig_and_full_doc	program	port	made	silent	`loft api` lists only `pub` items; an item's signature is its declaration without the body, and its doc is the WHOLE `//` comment paragraph directly above it (every line, not the first).
+src/documentation.rs	extract_api_items_gathers_types_and_excludes_consts	rust	port	made	silent	The API listing includes `pub struct` (with its fields), `pub enum` (with its variants), `pub value struct` and `pub type` aliases, and excludes `pub const` values.
+src/documentation.rs	a_wrapped_signature_is_read_whole	program	port	made	silent	A `pub fn` signature that wraps over several lines is listed whole (all parameters and the return type, joined on one line), and the item after it still parses with its own doc.
+src/documentation.rs	members_keep_their_order_comments_and_nesting	rust	not-ported	made	silent	A struct's fields and an enum's variants reach the API listing one per member in declaration order, each with its own comment (above it or trailing); a brace or comma inside a string default is not structure, and a struct-shaped variant stays one member.
+src/documentation.rs	a_trailing_comment_documents_an_item_with_no_doc_above	rust	port	made	silent	A comment at the end of an item's own line is that item's doc when no comment line above documents it, and is ignored when one does; the signature never includes the trailing comment.
+src/documentation.rs	a_worked_example_tag_block_is_not_rendered_as_prose	program	not-ported	made	silent	A comment block that defines a worked-example tag (`// @FTR-037 — …` plus its wrapped continuation lines) is not printed on a topic page, while prose and headings before and after it still are.
+src/documentation.rs	a_worked_example_citation_is_dropped_with_its_continuation_lines	rust	not-ported	made	silent	In a doc comment a line opening with `Example: @AAA-###` is dropped together with the lines it wraps onto, and the blank line ending it is kept so the paragraphs either side stay apart.
+src/documentation.rs	a_tag_inside_a_sentence_is_prose_and_survives	rust	not-ported	made	silent	A worked-example tag written mid-sentence (`… (@HXS-002), so the`) is the author's prose: the line is kept, only a line that OPENS with the citation is dropped.
+src/documentation.rs	consecutive_citations_all_go_and_a_trailing_one_needs_no_blank	rust	not-ported	made	silent	Several consecutive `Example: @TAG` citation lines are all dropped, and a citation at the very end of a comment needs no blank line to end it.
+src/documentation.rs	the_citation_predicate_accepts_a_line_with_or_without_its_comment_marker	rust	not-ported	made	silent	A line counts as a worked-example citation whether or not its `//` marker and indentation are still on it, and does not when `Example:` is followed by prose or by a tag of another family (`@PLN3`).
+src/documentation.rs	the_example_tag_shape_excludes_the_tracker_families	rust	not-ported	made	silent	A worked-example tag is exactly three uppercase letters, a hyphen and three digits (trailing prose allowed); PLN3, P259, F7, FR-B-Copy, STD-01 and ST-001 are not.
+src/documentation.rs	a_rule_citation_line_never_reaches_the_page	program	not-ported	made	silent	A `// @FR-<Rule>: …` line in a topic program never shows on its page: prose, PDF source and index intro render as if the line were absent, and the Run panel's source has a bare `//` in its place so its line numbers stay the file's own.
 src/engine_host.rs	hmac_sha256_matches_rfc_4231	rust	—	open	—	—
 src/engine_host.rs	a_sealed_datagram_opens_only_under_its_key_and_direction	rust	—	open	—	—
 src/engine_host.rs	the_replay_window_takes_each_seq_once	rust	—	open	—	—
@@ -388,26 +388,26 @@ src/esp_width64.rs	an_exception_covers_a_functions_twins	rust	—	open	—	—
 src/esp_width64.rs	an_exception_without_a_reason_is_refused	rust	—	open	—	—
 src/esp_width64.rs	the_helpers_are_told_from_other_functions	rust	—	open	—	—
 src/exit_code.rs	the_higher_ranked_outcome_is_the_code	rust	—	open	—	—
-src/extensions.rs	the_declared_name_is_always_tried_first	rust	—	open	—	—
-src/extensions.rs	a_versioned_soname_becomes_the_macos_spelling	rust	—	open	—	—
-src/extensions.rs	a_relative_path_keeps_its_directory	rust	—	open	—	—
-src/extensions.rs	a_windows_name_drops_the_prefix_and_the_version	rust	—	open	—	—
-src/extensions.rs	a_non_linux_spelling_is_left_alone	rust	—	open	—	—
-src/extensions.rs	a_file_that_cannot_be_mapped_is_not_reported_as_loaded	rust	—	open	—	—
-src/extensions.rs	the_message_names_the_library_and_each_dead_function	rust	—	open	—	—
-src/extensions.rs	a_long_list_is_truncated_but_the_count_is_not	rust	—	open	—	—
-src/extensions.rs	a_bridge_named_after_its_own_symbol_redirects_nothing	rust	—	open	—	—
-src/extensions.rs	a_remapped_bridge_names_the_function_to_link	rust	—	open	—	—
-src/extensions.rs	a_name_that_is_not_a_bridge_yields_nothing	rust	—	open	—	—
-src/extensions.rs	a_library_index_names_its_own_programs_native	rust	—	open	—	—
-src/extensions.rs	a_long_argument_list_keeps_every_slot	rust	—	open	—	—
-src/extensions.rs	missing_declared_runtime_lib_is_detected	rust	—	open	—	—
-src/extensions.rs	first_missing_runtime_lib_skips_foreign_platform_names	rust	—	open	—	—
-src/extensions.rs	runtime_lib_diag_keeps_install_advice_for_host_targeted_name	rust	—	open	—	—
-src/extensions.rs	missing_system_lib_names_it_and_says_install	rust	—	open	—	—
-src/extensions.rs	glibc_too_old_is_flagged	rust	—	open	—	—
-src/extensions.rs	undefined_symbol_is_abi_mismatch	rust	—	open	—	—
-src/extensions.rs	the_host_spelling_beside_a_package_is_found	rust	—	open	—	—
+src/extensions.rs	the_declared_name_is_always_tried_first	rust	port	made	—	When loft looks for a C library, the spelling the package declared is always the first candidate on every OS, and on Linux it is the only one.
+src/extensions.rs	a_versioned_soname_becomes_the_macos_spelling	rust	port	made	—	On macOS a declared `libX.so.N` is also tried as `libX.N.dylib` (version before the extension) and then `libX.dylib`, in that order after the declared name.
+src/extensions.rs	a_relative_path_keeps_its_directory	rust	port	made	—	Translating a declared library name to another OS's spelling rewrites only the file name: a relative path such as `../../liblc_types.so` keeps its directory (`../../liblc_types.dylib`, `../../lc_types.dll`).
+src/extensions.rs	a_windows_name_drops_the_prefix_and_the_version	rust	port	made	—	On Windows a declared `libX.so.N` is also tried as `X.dll` and then `libX.dll` (no soversion; with and without the `lib` prefix).
+src/extensions.rs	a_non_linux_spelling_is_left_alone	rust	port	made	—	A declared name that is not a Linux `.so` spelling (`sqlite3.dll`, `libfoo.dylib`, `foo`) yields no invented alternatives: it is the only candidate.
+src/extensions.rs	a_file_that_cannot_be_mapped_is_not_reported_as_loaded	rust	c-runtime	made	—	A library file that exists but the dynamic loader cannot map (wrong format) does not count as loaded, so the search goes on to the next candidate spelling.
+src/extensions.rs	the_message_names_the_library_and_each_dead_function	rust	rust-only	leaves	—	When a loaded native library registered no marshal bridge for some of its #native functions, the warning names the library, each such function and the count, and tells the author to generate the registration list (not to rebuild).
+src/extensions.rs	a_long_list_is_truncated_but_the_count_is_not	rust	rust-only	leaves	—	The same warning lists at most six functions followed by `+N more`, while the stated count is the full number.
+src/extensions.rs	a_bridge_named_after_its_own_symbol_redirects_nothing	rust	rust-only	leaves	silent	When a native library exports a function's bridge under the function's own declared name, the compiled program links that declared name unchanged.
+src/extensions.rs	a_remapped_bridge_names_the_function_to_link	rust	rust-only	leaves	silent	When a declared native symbol's bridge is exported under another function's name (`n_x__loft_bridge`), the compiled program links that other function (`n_x`), not the declared string.
+src/extensions.rs	a_name_that_is_not_a_bridge_yields_nothing	rust	rust-only	leaves	silent	An exported name without the generated bridge suffix says nothing about which function implements a symbol, so no redirection is made.
+src/extensions.rs	a_library_index_names_its_own_programs_native	rust	rust-only	leaves	silent	Two programs loaded in one process that give the same library-function index to different natives each resolve their own, and a parallel worker's copy resolves its program's; the table is exactly one slot longer than the highest index.
+src/extensions.rs	a_long_argument_list_keeps_every_slot	rust	rust-only	leaves	silent	A native call's argument buffer holds every argument in order whether the count is 0, 1, exactly the inline capacity (8), one more, or 20.
+src/extensions.rs	missing_declared_runtime_lib_is_detected	rust	not-ported	made	—	A package whose loft.toml declares `[native] runtime-libs` naming a library for this host that is not installed is reported (the first missing name); a package declaring none is not checked and never reported.
+src/extensions.rs	first_missing_runtime_lib_skips_foreign_platform_names	rust	not-ported	made	—	A declared runtime library whose spelling belongs to another OS (a `.dylib` on Linux, a `.so.N` on macOS) is skipped, not treated as missing; a missing host-spelled name listed after it is still detected.
+src/extensions.rs	runtime_lib_diag_keeps_install_advice_for_host_targeted_name	rust	not-ported	made	—	The refusal for a missing host runtime library says the package 'needs the system library <name>' and to 'install it with your OS package manager'.
+src/extensions.rs	missing_system_lib_names_it_and_says_install	rust	c-runtime	made	—	When a native library fails to load because a shared library it depends on is absent, the message names that missing library, calls it a SYSTEM library and says to install it — not the raw linker error.
+src/extensions.rs	glibc_too_old_is_flagged	rust	c-runtime	made	—	When a native library fails to load because it needs a newer glibc than the system has, the message says so (mentions glibc) and what to do.
+src/extensions.rs	undefined_symbol_is_abi_mismatch	rust	rust-only	leaves	—	A native library that fails to load with an undefined symbol is reported as an ABI mismatch against a different loft-ffi (to be rebuilt from source).
+src/extensions.rs	the_host_spelling_beside_a_package_is_found	rust	port	made	—	A library a package declares by relative path is found beside the package under the HOST's spelling when only that exists (`../liblc_types.dylib` on macOS for a `.so` declaration), is not invented on Linux when absent, and the declared spelling wins on every OS when present.
 src/fault_log.rs	a_field_is_escaped_as_json	program	—	open	—	—
 src/file_access/emulated.rs	a_reserved_character_is_refused	rust	rust-only	leaves	—	Under the emulated Windows host, writing a file whose name holds ? < | * or " fails as an invalid file name and creates nothing.
 src/file_access/emulated.rs	a_trailing_dot_or_space_is_stripped	rust	rust-only	leaves	—	Under the emulated Windows host, a file written as `trail.` or `space ` is stored and listed as `trail` / `space` and read back under the stripped name.
@@ -672,21 +672,21 @@ src/lexer.rs	a_queued_follow_up_sits_where_its_text_starts	rust	c-runtime	made	s
 src/lexer.rs	link_revert_repeatable_same_region	rust	rust-only	leaves	—	Two successive look-aheads starting at the same token leave the stream intact: no token is read twice afterwards.
 src/lexer.rs	link_revert_nested_links	rust	rust-only	leaves	—	Nested look-aheads (an inner mark taken while an outer one is open) returned inner-then-outer restore the stream fully.
 src/lexer.rs	test_formats	rust	language	covered	silent	In a string literal `{{` and `}}` are single braces of text, and `{expr:spec}` splits the literal into text, the expression tokens, the spec, and the rest of the text.
-src/libscan.rs	finds_top_level_type_declarations	rust	—	open	—	—
-src/libscan.rs	a_files_enum_variants_are_declared_names_and_their_field_types_are_not	program	—	open	—	—
-src/libscan.rs	finds_type_references_in_type_positions	rust	—	open	—	—
-src/libscan.rs	a_wide_character_outside_a_literal_is_skipped_not_sliced	program	—	open	—	—
-src/libscan.rs	finds_method_calls	program	—	open	—	—
-src/libscan.rs	method_calls_in_format_string_and_skip_ranges	rust	—	open	—	—
-src/libscan.rs	a_package_name_is_lowercase_ascii_digits_and_underscore	rust	—	open	—	—
-src/libscan.rs	finds_plain_code_reference	program	—	open	—	—
-src/libscan.rs	finds_reference_inside_format_string	rust	—	open	—	—
-src/libscan.rs	skips_plain_string_text_and_comments	rust	—	open	—	—
-src/libscan.rs	skips_capitalised_enum_variants	rust	—	open	—	—
-src/libscan.rs	dedups_and_keeps_order	rust	—	open	—	—
-src/libscan.rs	mixed_code_and_interpolation	program	—	open	—	—
-src/libscan.rs	finds_bare_calls_and_fn_declarations	program	—	open	—	—
-src/libscan.rs	a_generic_declaration_is_a_declaration	program	—	open	—	—
+src/libscan.rs	finds_top_level_type_declarations	rust	port	covered	—	Every type a file declares at its top level (struct, enum, type alias; `pub` or not) is claimed as the file's own before the file is read, so it shadows a standard-library type of the same name; the word `struct` in a comment, in a string or as part of an identifier declares nothing.
+src/libscan.rs	a_files_enum_variants_are_declared_names_and_their_field_types_are_not	program	not-ported	made	—	The names a file declares for itself are its types AND its enum variants (plain or with fields, generic enums included), but not the types its variants' fields merely mention; such an own name never fires a library's type trigger.
+src/libscan.rs	finds_type_references_in_type_positions	rust	not-ported	made	—	A capitalised name used as a type (a parameter or return type, `as T`, `T { … }` construction, `T.Variant`, a generic argument, a typed local) counts as a type reference that can load its providing library with no `use`; a name in a comment, in string text, inside a format hole, or a bare capitalised expression does not.
+src/libscan.rs	a_wide_character_outside_a_literal_is_skipped_not_sliced	program	not-ported	made	—	A non-ASCII character outside strings and comments does not stop or crash the reference scan: the type references before and after it are still found.
+src/libscan.rs	finds_method_calls	program	not-ported	made	—	Every `.name(` in code is collected as a method call that can load the library providing that method with no `use`.
+src/libscan.rs	method_calls_in_format_string_and_skip_ranges	rust	not-ported	made	—	A method call inside a format hole of a string is collected like one in code, and the `..` of a range (`0..3`) is not read as a method call.
+src/libscan.rs	a_package_name_is_lowercase_ascii_digits_and_underscore	rust	port	made	silent	A package name is accepted only if it is non-empty and made of lowercase ASCII letters, digits and `_`; the empty name, `.`/`..`, anything with `/`, `\`, a space, `-` or a capital is refused, so a manifest's name can never walk out of the directory it is joined into.
+src/libscan.rs	finds_plain_code_reference	program	port	made	—	In a file with no `use`, a lowercase `lib::name` in code loads the library `lib`, so the qualified call works without a `use lib;`.
+src/libscan.rs	finds_reference_inside_format_string	rust	port	covered	—	A `lib::name` reference inside a format hole of a string loads the library just as one in code does.
+src/libscan.rs	skips_plain_string_text_and_comments	rust	port	made	—	A `name::` that appears only in a comment or in the plain text of a string is not a library reference and loads nothing.
+src/libscan.rs	skips_capitalised_enum_variants	rust	port	made	—	A capitalised `Name::` qualifier (`Color::Red`) is a type, never a library candidate.
+src/libscan.rs	dedups_and_keeps_order	rust	port	made	—	A library named by several qualified references is recorded once, and libraries are taken in the order they first appear.
+src/libscan.rs	mixed_code_and_interpolation	program	port	made	—	References in code and references inside format holes of the same file are both found, each library once.
+src/libscan.rs	finds_bare_calls_and_fn_declarations	program	not-ported	made	—	A scan of a file yields (a) the bare calls `name(` in code and format holes — not method calls, not `pkg::name(`, not text in comments, strings or character literals, (b) the functions and operators the file declares, and (c) those declared with a `self` receiver; a bare call to a name the file itself declares must not fire a library's builder trigger.
+src/libscan.rs	a_generic_declaration_is_a_declaration	program	not-ported	made	—	A generic function is recognised as declared whether its type variables are written `name<T>(`, `name < T > (` or with a bound, and as a method when its first parameter is `self`; `a < c (d)` in a body is a comparison, not a declaration or call.
 src/lifetime_check.rs	each_kind_names_the_rule_it_breaks	rust	—	open	—	—
 src/lifetime_check.rs	a_record_finding_becomes_a_row	rust	—	open	—	—
 src/live_dispatch.rs	bootstrap_from_bytes_parses_a_fs_identical_world	program	—	open	—	—
@@ -773,30 +773,30 @@ src/native_gate.rs	walk_classifies_leaves_and_denylist	rust	—	open	—	—
 src/native_gate.rs	walk_finds_nested_denylist_construct	rust	—	open	—	—
 src/native_gate.rs	stdlib_is_mostly_native_compilable	program	—	open	—	—
 src/native_gate.rs	scalar_dispatchable_is_a_nonempty_subset	program	—	open	—	—
-src/native_utils.rs	plain_release_and_debug_layouts_resolve_to_the_root	rust	—	open	—	—
-src/native_utils.rs	explicit_target_triple_layout_resolves_to_the_root	rust	—	open	—	—
-src/native_utils.rs	renamed_target_dir_and_custom_profile_resolve_to_the_root	rust	—	open	—	—
-src/native_utils.rs	binary_beside_the_stdlib_resolves_to_its_own_dir	rust	—	open	—	—
-src/native_utils.rs	no_stdlib_above_falls_back_to_the_binary_dir	rust	—	open	—	—
-src/native_utils.rs	nonexistent_cache_is_unsafe	rust	—	open	—	—
-src/native_utils.rs	freshly_written_owner_only_cache_is_safe	rust	—	open	—	—
-src/native_utils.rs	group_writable_cache_is_unsafe	rust	—	open	—	—
-src/native_utils.rs	symlink_cache_is_unsafe	rust	—	open	—	—
-src/native_utils.rs	suid_cache_is_unsafe	rust	—	open	—	—
-src/native_utils.rs	accepts_loft_gl_and_loft_io	rust	—	open	—	—
-src/native_utils.rs	rejects_wbindgen_stomp	rust	—	open	—	—
-src/native_utils.rs	no_imports_is_ok	rust	—	open	—	—
-src/native_utils.rs	malformed_does_not_false_abort	rust	—	open	—	—
-src/native_utils.rs	missing_host_import_is_named	program	—	open	—	—
-src/native_utils.rs	browser_gl_handles_are_one_based	rust	—	open	—	—
-src/native_utils.rs	assignment_form_counts_as_provided	rust	—	open	—	—
-src/native_utils.rs	method_and_property_forms_still_count	rust	—	open	—	—
-src/native_utils.rs	a_mention_or_comparison_is_not_a_definition	rust	—	open	—	—
-src/native_utils.rs	a_longer_identifier_is_not_the_same_name	rust	—	open	—	—
-src/native_utils.rs	a_publish_swaps_the_inode_instead_of_truncating_in_place	rust	—	open	—	—
-src/native_utils.rs	the_sweep_takes_other_hashes_and_spares_the_published_entry	rust	—	open	—	—
-src/native_utils.rs	the_bound_keeps_the_most_recently_used_entries	rust	—	open	—	—
-src/native_utils.rs	a_source_named_native_sweeps_nothing_of_others	rust	—	open	—	—
+src/native_utils.rs	plain_release_and_debug_layouts_resolve_to_the_root	rust	port	made	—	A loft binary two levels below a directory that holds the standard library (`<root>/target/release`, `<root>/target/debug`) finds that directory as its root.
+src/native_utils.rs	explicit_target_triple_layout_resolves_to_the_root	rust	port	made	—	A binary three levels below the stdlib's directory (`target/<triple>/release`) still finds it, rather than taking its own directory as root.
+src/native_utils.rs	renamed_target_dir_and_custom_profile_resolve_to_the_root	rust	port	made	—	The root is found whatever the intermediate directories are called (renamed build dir, custom profile), since the search is for the directory holding the stdlib.
+src/native_utils.rs	binary_beside_the_stdlib_resolves_to_its_own_dir	rust	port	made	—	A binary sitting NEXT TO `default/` (an unpacked release directory) takes its own directory as root; the walk does not climb past it.
+src/native_utils.rs	no_stdlib_above_falls_back_to_the_binary_dir	rust	port	made	—	When no ancestor holds a stdlib, the root is the binary's own directory (the caller then reports the missing stdlib).
+src/native_utils.rs	nonexistent_cache_is_unsafe	rust	port	made	—	A cached native binary that does not exist is never judged safe to execute.
+src/native_utils.rs	freshly_written_owner_only_cache_is_safe	rust	port	made	—	A cached binary loft just wrote and restricted to its owner is accepted for execution.
+src/native_utils.rs	group_writable_cache_is_unsafe	rust	port	made	silent	A cached binary that group or others can write is NOT executed (on hosts with permission bits; a host without them accepts it).
+src/native_utils.rs	symlink_cache_is_unsafe	rust	port	made	silent	A cache entry that is a symbolic link is NOT executed, even when its target would pass.
+src/native_utils.rs	suid_cache_is_unsafe	rust	port	made	silent	A cached binary carrying the setuid bit is NOT executed (on hosts with permission bits).
+src/native_utils.rs	accepts_loft_gl_and_loft_io	rust	rust-only	leaves	—	An --html bundle's wasm whose imports come from the modules loft's page provides (`loft_gl`, `loft_io`) passes the import-module check.
+src/native_utils.rs	rejects_wbindgen_stomp	rust	rust-only	leaves	—	An --html bundle's wasm that imports from `__wbindgen_placeholder__` is rejected, naming that module.
+src/native_utils.rs	no_imports_is_ok	rust	rust-only	leaves	—	A wasm with no import section passes the import-module check.
+src/native_utils.rs	malformed_does_not_false_abort	rust	rust-only	leaves	—	Bytes the import walker cannot read (bad magic, empty, truncated section) are accepted, never falsely rejected.
+src/native_utils.rs	missing_host_import_is_named	program	not-ported	made	—	Building an --html page reports, by `module.function` name, every function the wasm imports that the page's JavaScript does not define; a method or property definition counts, a longer identifier containing the name does not, the shipped doc/loft-gl-wasm.js defines `loft_gl_window_width`, and unreadable wasm yields no report.
+src/native_utils.rs	browser_gl_handles_are_one_based	rust	language	made	silent	The browser GL shim (doc/loft-gl-wasm.js) hands out 1-based handles for shaders, VAOs and textures and resolves handle 0 to nothing, so 0 always means failure.
+src/native_utils.rs	assignment_form_counts_as_provided	rust	not-ported	made	—	A host function installed by assignment (`ns.name = function () {…}`) counts as provided by the page's JavaScript.
+src/native_utils.rs	method_and_property_forms_still_count	rust	not-ported	made	—	A host function defined as a method (`name() {…}`) or a property (`name: …`, also with a space before the colon) counts as provided.
+src/native_utils.rs	a_mention_or_comparison_is_not_a_definition	rust	not-ported	made	—	A name that only appears in a comment, in a comparison, or not at all is reported as a missing host import.
+src/native_utils.rs	a_longer_identifier_is_not_the_same_name	rust	not-ported	made	—	Defining `do_ws_yield` does not provide `ws_yield`: a longer identifier ending in the name is a different function.
+src/native_utils.rs	a_publish_swaps_the_inode_instead_of_truncating_in_place	rust	port	made	—	Publishing a native binary into the cache REPLACES the entry (a new file moved over it) instead of rewriting the existing file in place, so a process already running the old entry keeps a complete file.
+src/native_utils.rs	the_sweep_takes_other_hashes_and_spares_the_published_entry	rust	port	made	—	After a publish, earlier cache entries for the SAME source under other hashes are removed, the entry just published and other sources' entries stay, and no staging (.tmp) file is left behind.
+src/native_utils.rs	the_bound_keeps_the_most_recently_used_entries	rust	port	made	—	The native cache keeps at most N keyed entries, the most recently USED ones (a reuse refreshes an entry's rank), always keeps the one just published, and leaves a name that is not a cache key alone.
+src/native_utils.rs	a_source_named_native_sweeps_nothing_of_others	rust	port	made	—	A program whose own name collides with the cache's key prefix (`native.loft`) does not cause other programs' keyed entries to be removed as its stale ones.
 src/net.rs	a_503_then_200_answers_the_bytes_on_the_second_ask	rust	—	open	—	—
 src/net.rs	three_504s_fail_after_three_asks	rust	—	open	—	—
 src/net.rs	a_404_is_absent_and_asked_once	rust	—	open	—	—
@@ -807,18 +807,18 @@ src/null_census.rs	a_plain_and_a_single_optional_read_zero	rust	—	open	—	—
 src/null_census.rs	a_hand_built_nested_optional_reads_one	rust	—	open	—	—
 src/null_census.rs	an_optional_over_the_tagged_synthetic_reads_one	rust	—	open	—	—
 src/null_census.rs	the_former_is_idempotent	rust	—	open	—	—
-src/ops.rs	numbers_written_in_place	rust	—	open	—	—
-src/ops.rs	test_layouts	rust	—	open	—	—
-src/ops.rs	add_int_normal	rust	—	open	—	—
-src/ops.rs	add_int_null_propagation	rust	—	open	—	—
-src/ops.rs	add_int_overflow_is_null	rust	—	open	—	—
-src/ops.rs	sub_int_overflow_is_null	rust	—	open	—	—
-src/ops.rs	mul_int_overflow_is_null	rust	—	open	—	—
-src/ops.rs	sub_int_onto_sentinel_is_null	rust	—	open	—	—
-src/ops.rs	and_int_sentinel	program	—	open	—	—
-src/ops.rs	add_long_normal	rust	—	open	—	—
-src/ops.rs	add_long_overflow_is_null	rust	—	open	—	—
-src/ops.rs	sub_long_onto_sentinel_is_null	rust	—	open	—	—
+src/ops.rs	numbers_written_in_place	rust	c-runtime	made	silent	Formatting a number appends to the text already there and pads only a field wider than the number: sign and `+` come before zero padding, right/left/centre alignment use the fill character, a number wider than its field is not cut, a null integer or float renders `null` padded with spaces even under zero padding, floats round half-to-even at the given precision (12.25 -> 12.2, 2.5 -> 2, 3.5 -> 4),
+src/ops.rs	test_layouts	rust	c-runtime	covered	silent	A centred text with an odd amount of padding gets the extra fill on the right; `#x` renders hexadecimal with a `0x` prefix; zero padding counts the sign in the width (`-1` at width 3 is `-01`, at 4 `-001`; `+1` at width 3 with `+` is `+01`).
+src/ops.rs	add_int_normal	rust	language	covered	silent	Integer addition of two ordinary values gives their sum (3 + 4 = 7).
+src/ops.rs	add_int_null_propagation	rust	language	covered	silent	Adding anything to a null integer gives null.
+src/ops.rs	add_int_overflow_is_null	rust	language	covered	silent	An integer addition whose exact result is above the largest integer gives null and the program continues; it does not trap or wrap.
+src/ops.rs	sub_int_overflow_is_null	rust	language	made	silent	An integer subtraction whose exact result is BELOW the null bit pattern (smallest non-null integer minus 2) gives null, not the wrapped positive value.
+src/ops.rs	mul_int_overflow_is_null	rust	language	covered	silent	An integer multiplication whose exact result does not fit gives null.
+src/ops.rs	sub_int_onto_sentinel_is_null	rust	language	covered	silent	A subtraction whose exact result is the one integer reserved for null (smallest non-null minus 1) reads back as null.
+src/ops.rs	and_int_sentinel	program	rust-only	leaves	—	In a debug build, a bitwise AND whose result is exactly the null bit pattern stops the program with 'long null-sentinel collision' instead of quietly reading as null.
+src/ops.rs	add_long_normal	rust	language	covered	silent	Addition of two ordinary 64-bit values gives their sum (100 + 200 = 300); `long` is the same type as `integer`.
+src/ops.rs	add_long_overflow_is_null	rust	language	covered	silent	A 64-bit addition past the largest integer gives null (same rule as integer).
+src/ops.rs	sub_long_onto_sentinel_is_null	rust	language	covered	silent	A 64-bit subtraction landing exactly on the null pattern reads as null (same rule as integer).
 src/ops/number_text.rs	fixed_matches_core_fmt	rust	—	open	—	—
 src/ops/number_text.rs	integers_match_core_fmt	rust	—	open	—	—
 src/ops/number_text.rs	shortest_breaks_a_tie_to_even	rust	—	open	—	—
@@ -843,19 +843,19 @@ src/package.rs	excludes_gitignored_untracked_files	program	port	made	silent	A fi
 src/package.rs	sha256_is_deterministic_across_runs	program	port	made	—	Packaging the same unchanged package twice gives a tarball of the same size and the same SHA-256.
 src/package.rs	fails_when_manifest_missing	rust	port	made	—	Packaging a directory that has no loft.toml fails with a 'not found' error and produces nothing.
 src/package.rs	local_install_matches_the_tarball	program	port	made	silent	Installing a package from a local directory copies exactly the files the published tarball carries: native/, wasm/ (with the bridge's host_js), src/, tests/, README and loft.toml are in both; build output (target/ at any depth), node_modules and stale *.tar.gz archives are in neither.
-src/paged_reader.rs	a_plain_http_remote_host_is_told_from_loopback_and_https	rust	—	open	—	—
-src/paged_reader.rs	a_run_of_absent_pages_is_one_request_carrying_the_same_bytes	rust	—	open	—	—
-src/paged_reader.rs	resolve_returns_exact_bytes_including_page_spans	rust	—	open	—	—
-src/paged_reader.rs	resolve_past_eof_zero_pads	rust	—	open	—	—
-src/paged_reader.rs	only_touched_pages_are_fetched	rust	—	open	—	—
-src/paged_reader.rs	correctness_is_independent_of_residency	rust	—	open	—	—
-src/paged_reader.rs	typed_reads_are_native_endian_at_rec_times_8	rust	—	open	—	—
-src/paged_reader.rs	a_multi_page_run_yields_the_right_page_contents	rust	—	open	—	—
-src/paged_reader.rs	the_alloc_free_read_agrees_with_the_owning_one_across_a_page_seam	rust	—	open	—	—
-src/paged_reader.rs	an_uncapped_reader_keeps_no_recency_list	rust	—	open	—	—
-src/paged_reader.rs	a_non_batching_provider_is_not_prefetched	rust	—	open	—	—
-src/paged_reader.rs	a_batching_provider_is_still_prefetched	rust	—	open	—	—
-src/paged_reader.rs	the_default_is_uncapped_on_every_target	rust	—	open	—	—
+src/paged_reader.rs	a_plain_http_remote_host_is_told_from_loopback_and_https	rust	c-runtime	made	—	A store URL is reported as 'plain http to another machine' (with its host: port, userinfo and IPv6 brackets stripped) exactly when it is `http://` and the host is not localhost (any case), 127.*, or [::1]; https URLs and file paths are never reported.
+src/paged_reader.rs	a_run_of_absent_pages_is_one_request_carrying_the_same_bytes	rust	c-runtime	made	—	A read covering a run of consecutive pages not yet held costs one request to the source and returns exactly the image's bytes; pages already held are not requested again and split the run.
+src/paged_reader.rs	resolve_returns_exact_bytes_including_page_spans	rust	c-runtime	made	silent	A read of any length at any offset returns exactly the image's bytes, including when it starts mid-page and spans one or more page boundaries.
+src/paged_reader.rs	resolve_past_eof_zero_pads	rust	c-runtime	made	silent	A read that runs past the end of the image returns the image's real bytes followed by zeroes.
+src/paged_reader.rs	only_touched_pages_are_fetched	rust	c-runtime	made	—	A small read fetches only the page(s) it touches, never the whole image.
+src/paged_reader.rs	correctness_is_independent_of_residency	rust	not-ported	made	silent	With the page cache capped (down to one page) every read still returns the same bytes as a fully resident reader, and the cache never holds more pages than its cap.
+src/paged_reader.rs	typed_reads_are_native_endian_at_rec_times_8	rust	c-runtime	covered	silent	A typed read at (record, field offset) reads the bytes at record×8 + offset, in the machine's own byte order, for 32-bit and 64-bit values.
+src/paged_reader.rs	a_multi_page_run_yields_the_right_page_contents	rust	rust-only	leaves	silent	When a prefetch brings several pages in one fetched run, each page afterwards holds its own bytes (the run is split page by page without mis-slicing).
+src/paged_reader.rs	the_alloc_free_read_agrees_with_the_owning_one_across_a_page_seam	rust	c-runtime	made	silent	A small read of 1, 2, 4, 8 (or more) bytes at every offset around a page boundary, and each typed 32/64-bit read, returns the same bytes as the general read path — no offset near a seam answers differently.
+src/paged_reader.rs	an_uncapped_reader_keeps_no_recency_list	rust	rust-only	leaves	—	A reader with no cache cap does no recency bookkeeping on a page hit, while a capped one keeps a victim queue and honours its cap.
+src/paged_reader.rs	a_non_batching_provider_is_not_prefetched	rust	rust-only	leaves	—	Prefetch is skipped for a source that cannot fetch several ranges in one round trip; its pages still arrive on demand with the right bytes.
+src/paged_reader.rs	a_batching_provider_is_still_prefetched	rust	rust-only	leaves	—	A source that can batch ranges does get its pages prefetched by a warm request.
+src/paged_reader.rs	the_default_is_uncapped_on_every_target	rust	c-runtime	made	—	With no cache size asked for, the page cache is not capped on any target (wasm included): a page read once stays resident and is never fetched again.
 src/parallel.rs	enum_size_is_at_most_8_bytes	rust	—	open	—	—
 src/parallel.rs	variants_distinguishable_by_match	rust	—	open	—	—
 src/parser/expressions.rs	inline_ref_set_in_deep_nesting_is_safe	rust	rust-only	leaves	—	Searching a compiled expression tree for the first assignment of a temporary gives the right answer and does not overflow the stack when blocks are nested 1100 deep.
@@ -963,19 +963,19 @@ src/parser/vectors.rs	non_call_lhs_is_no_op	rust	rust-only	leaves	—	The alloca
 src/parser/vectors.rs	lhs_with_non_zero_offset_is_no_op	rust	rust-only	leaves	—	A store at a non-zero field offset is a record field write, not a cell write, so it gets no cell allocation.
 src/parser/vectors.rs	text_cell_first_set_uses_correct_kt	rust	language	covered	silent	The cell allocated for a boxed text local is allocated with the text cell's own record type, not another cell's.
 src/per_file_build.rs	a_member_without_code_never_empties_the_unit_another_job_stored	program	—	open	—	—
-src/platform.rs	the_scratch_dir_is_never_empty_or_relative	rust	—	open	—	—
-src/platform.rs	a_new_build_sweeps_only_the_old_entries_of_its_own_cache	rust	—	open	—	—
-src/platform.rs	eviction_takes_idle_binaries_and_their_keys_only	rust	—	open	—	—
-src/platform.rs	pid_liveness_is_decidable_and_never_asks_about_a_group	rust	—	open	—	—
-src/platform.rs	the_binarys_debug_symbol_companion_is_claimed_like_the_binary	rust	—	open	—	—
-src/platform.rs	reclaim_spares_live_and_fresh_files	rust	—	open	—	—
-src/platform.rs	windows_asks_for_an_import_library_and_other_hosts_do_not	rust	—	open	—	—
-src/platform.rs	macos_pins_the_final_name_and_other_hosts_add_nothing	rust	—	open	—	—
-src/platform.rs	the_install_name_is_relative_to_rpath	rust	—	open	—	—
-src/platform.rs	git_bash_is_found_beside_git_and_never_on_the_search_path	rust	—	open	—	—
-src/platform.rs	git_bash_falls_back_to_the_program_directories_and_then_to_nothing	rust	—	open	—	—
-src/platform.rs	the_bash_program_is_bash_off_windows	rust	—	open	—	—
-src/platform.rs	a_second_bind_is_shared_on_unix_and_refused_on_windows	rust	—	open	—	—
+src/platform.rs	the_scratch_dir_is_never_empty_or_relative	rust	port	made	—	The directory the tool writes its build intermediates to is `LOFT_TMPDIR` when that is set and non-empty, else the system temporary directory, else a fixed fallback; an empty variable counts as unset and the answer is always an absolute path, a relative setting being resolved against the working directory.
+src/platform.rs	a_new_build_sweeps_only_the_old_entries_of_its_own_cache	rust	not-ported	made	—	When the tool's build stamp differs from the one recorded in its native-binary cache directory, it removes that directory's own cache entries older than two minutes, keeps fresher ones (another running process's) and every file not carrying its own name prefix, and records the new stamp; with an unchanged stamp it removes nothing.
+src/platform.rs	eviction_takes_idle_binaries_and_their_keys_only	rust	not-ported	made	—	Under disk pressure the tool evicts from its native cache only binaries not used recently, each together with its key file, and leaves recently used binaries, generated sources and foreign files; with room enough it evicts nothing.
+src/platform.rs	pid_liveness_is_decidable_and_never_asks_about_a_group	rust	not-ported	made	—	Asking whether a process id is alive answers yes for the asking process and for one that exists but may not be signalled (pid 1), and no for pid 0 and for a number too large to be a process id — without ever probing a value that would address a process group.
+src/platform.rs	the_binarys_debug_symbol_companion_is_claimed_like_the_binary	rust	not-ported	made	—	A scratch file is attributed to the process whose id ends its name only for the per-process binary name and that name plus `.pdb`; a source file whose stem merely ends in digits, a non-numeric suffix, or any other extension is attributed to no process.
+src/platform.rs	reclaim_spares_live_and_fresh_files	rust	not-ported	made	—	The per-compile scratch sweep removes a leftover file whose owning process is dead and keeps the sweeping process's own file, a fresh file with no owner id in its name, and a file whose name merely ends in digits; the wider reclaim also keeps the own-pid file and fresh unowned files.
+src/platform.rs	windows_asks_for_an_import_library_and_other_hosts_do_not	rust	not-ported	made	—	When the tool links a package's C shim as a shared library on Windows it also asks the linker for an import library named exactly the DLL's stem + `.lib` (the name a later `-l <stem>` opens); on Linux and macOS it asks for none.
+src/platform.rs	macos_pins_the_final_name_and_other_hosts_add_nothing	rust	not-ported	made	—	A shared library the tool builds under a staging name and publishes by rename is, on macOS, linked with its install name set to `@rpath/<final file name>`; on Linux and Windows no such argument is added.
+src/platform.rs	the_install_name_is_relative_to_rpath	rust	not-ported	made	—	The install name given to a macOS library carries no directory and no staging suffix: it is `@rpath/` followed by the bare final file name.
+src/platform.rs	git_bash_is_found_beside_git_and_never_on_the_search_path	rust	not-ported	made	—	On Windows the bash the tool runs scripts with is `<Git root>/bin/bash.exe`, found from a `git.exe` on the search path in `cmd`, `bin` or `mingw64/bin` under that root; a `bash.exe` standing on the search path itself (the WSL launcher) is never taken.
+src/platform.rs	git_bash_falls_back_to_the_program_directories_and_then_to_nothing	rust	not-ported	made	—	A `git.exe` with no Git installation above it is passed over for `<program directory>/Git/bin/bash.exe`; with neither there is no answer and the caller uses a bare `bash`.
+src/platform.rs	the_bash_program_is_bash_off_windows	rust	not-ported	made	—	Off Windows the program that runs a bash script is the bare name `bash` from the search path; on Windows it is a path to an existing file, never the bare name.
+src/platform.rs	a_second_bind_is_shared_on_unix_and_refused_on_windows	rust	c-runtime	made	—	A second hand-over bind (TCP and UDP) to a port that is already bound for hand-over succeeds on Unix — the old and the new build overlap during a hot swap — and is refused on Windows.
 src/platform_census.rs	platform_gates_only_fall	rust	—	open	—	—
 src/platform_census.rs	every_python_reads_utf8	rust	—	open	—	—
 src/platform_census.rs	the_census_sees_a_gate_and_nothing_else	program	—	open	—	—
@@ -1018,34 +1018,34 @@ src/radix_db/pages.rs	box_query_page_span	program	—	open	—	—
 src/radix_db/pages.rs	interval_versus_box	program	—	open	—	—
 src/radix_db/pages.rs	record_placement	program	—	open	—	—
 src/radix_db/pages.rs	pan_session	program	—	open	—	—
-src/radix_tree.rs	bench_vs_btreemap	program	—	open	—	—
-src/radix_tree.rs	bench_move_and_proximity	program	—	open	—	—
-src/radix_tree.rs	r0_cursor_is_two_words_and_allocates_nothing	rust	—	open	—	—
-src/radix_tree.rs	r1_init_and_free_leak_nothing	rust	—	open	—	—
-src/radix_tree.rs	r2_insert_two_and_find	rust	—	open	—	—
-src/radix_tree.rs	r2b_get_is_exact_where_find_is_a_candidate	rust	—	open	—	—
-src/radix_tree.rs	r2c_reinserting_the_same_record_is_a_noop	rust	—	open	—	—
-src/radix_tree.rs	r2d_duplicate_user_keys_form_a_contiguous_bucket	rust	—	open	—	—
-src/radix_tree.rs	r2e_get_rejects_prefixes_and_extensions	rust	—	open	—	—
-src/radix_tree.rs	r3_insert_many_keeps_the_invariant	rust	—	open	—	—
-src/radix_tree.rs	r4_walk_is_ordered_both_ways	rust	—	open	—	—
-src/radix_tree.rs	r5_seek_is_a_lower_bound	rust	—	open	—	—
-src/radix_tree.rs	r6_remove_matches_a_btreemap	rust	—	open	—	—
-src/radix_tree.rs	r6b_free_list_reuses_node_ids	rust	—	open	—	—
-src/radix_tree.rs	r7_growth_relocates_and_survives	rust	—	open	—	—
-src/radix_tree.rs	r9_multiword_keys_order_across_the_word_boundary	rust	—	open	—	—
-src/radix_tree.rs	r10_layout_orders_are_permutations	rust	—	open	—	—
-src/radix_tree.rs	r11_relayout_preserves_every_answer	rust	—	open	—	—
-src/radix_tree.rs	r11b_relayout_compacts_what_removal_freed	rust	—	open	—	—
-src/radix_tree.rs	r11c_relayout_handles_trees_with_no_nodes	rust	—	open	—	—
-src/radix_tree.rs	m1_moving_objects_reorder_in_the_index	rust	—	open	—	—
-src/radix_tree.rs	m2_query_from_a_position_is_exact_while_the_raw_walk_is_not	rust	—	open	—	—
-src/radix_tree.rs	m3_finger_move_matches_remove_then_insert	rust	—	open	—	—
-src/radix_tree.rs	bench_move_finger	program	—	open	—	—
-src/radix_tree.rs	probe_finger_savings	program	—	open	—	—
-src/radix_tree.rs	r8_text_keys_sort_lexicographically_and_seek_by_prefix	rust	—	open	—	—
-src/radix_tree.rs	r8c_terminator_orders_a_prefix_below_its_extension	program	—	open	—	—
-src/radix_tree.rs	r8b_repeated_text_keys_are_distinct_records	rust	—	open	—	—
+src/radix_tree.rs	bench_vs_btreemap	program	rust-only	leaves	—	(measurement, ignored by default) insert, exact lookup, in-order walk and removal of 100 000 records are timed against Rust's BTreeMap; the only assertions are sanity counts (every key found, every record walked).
+src/radix_tree.rs	bench_move_and_proximity	program	rust-only	leaves	—	(measurement, ignored by default) the per-frame cost of moving 512 indexed entities (remove + reinsert) and of a seek-then-walk-outward neighbourhood query is timed; the only assertion is that the outward walk finds something.
+src/radix_tree.rs	r0_cursor_is_two_words_and_allocates_nothing	rust	rust-only	leaves	—	A position in the tree (a cursor) is a small fixed-size value, copyable without allocating, so seeking and stepping never allocate.
+src/radix_tree.rs	r1_init_and_free_leak_nothing	rust	c-runtime	covered	—	A tree that is created (with room for some nodes) and then freed claims its own record, reports length 0, and leaves nothing claimed in the store afterwards.
+src/radix_tree.rs	r2_insert_two_and_find	rust	language	covered	—	After one insert the tree holds one record and no internal node; after a second it holds two records and exactly one node, and each record is found by its own key.
+src/radix_tree.rs	r2b_get_is_exact_where_find_is_a_candidate	rust	language	covered	silent	An exact lookup of a key the tree does not hold answers 'absent', never the nearest record the descent happens to reach; every held key answers its own record.
+src/radix_tree.rs	r2c_reinserting_the_same_record_is_a_noop	rust	c-runtime	made	silent	Inserting a record the tree already holds changes nothing: the length does not grow and the tree stays well formed.
+src/radix_tree.rs	r2d_duplicate_user_keys_form_a_contiguous_bucket	rust	language	made	silent	Several records with the same key are all kept; a walk yields them next to each other, in record-id order, between the neighbouring keys; a seek for the key lands on the first of them and walking on while the key matches yields exactly that group.
+src/radix_tree.rs	r2e_get_rejects_prefixes_and_extensions	rust	language	made	silent	With text keys abc, abd, abf, zz held, an exact lookup of a proper prefix (ab, a), of a proper extension (abcd) and of an absent key of the same length that sorts between two held ones (abe) each answers 'absent', the held keys answer themselves, and a seek for the prefix still lands on the first key carrying it.
+src/radix_tree.rs	r3_insert_many_keeps_the_invariant	rust	c-runtime	made	silent	After each of a thousand inserts of pseudo-random keys the tree holds exactly that many records and is well formed: one node fewer than records, every node's split bit greater than its parent's, parent links consistent, and every record reachable in key order.
+src/radix_tree.rs	r4_walk_is_ordered_both_ways	rust	language	made	silent	A walk from the first record visits every record in strictly increasing key order (ties by record id), and a walk backwards from the last record is exactly the reverse.
+src/radix_tree.rs	r5_seek_is_a_lower_bound	rust	language	made	silent	Seeking a key the tree does not hold lands on the least held key that is greater than or equal to it (or on nothing when there is none), for hundreds of random absent probes.
+src/radix_tree.rs	r6_remove_matches_a_btreemap	rust	language	made	silent	Removing 300 records one at a time in random order succeeds each time, leaves the tree well formed with the length and the walk of exactly the remaining records after each removal, and ends with an empty tree that frees without leaving a claim.
+src/radix_tree.rs	r6b_free_list_reuses_node_ids	rust	c-runtime	made	—	After a record is removed and one inserted again, the tree's node array has not grown: the node freed by the removal is reused, not a new one appended.
+src/radix_tree.rs	r7_growth_relocates_and_survives	rust	language	made	silent	A tree created with no room for nodes takes 200 inserts, moving its own record to a larger one as it grows; it is well formed after every insert and at the end holds every record in key order.
+src/radix_tree.rs	r9_multiword_keys_order_across_the_word_boundary	rust	language	covered	silent	Keys longer than 64 bits (two 64-bit halves) insert, are found exactly, and walk in full 128-bit order, including keys that agree in the first 64 bits and first differ in the second.
+src/radix_tree.rs	r10_layout_orders_are_permutations	rust	c-runtime	made	silent	Each order in which the tree's nodes can be laid out (breadth-first, depth-first, key order, van Emde Boas) names every live node exactly once — n-1 nodes for n records — and the key order follows the walk order of the records.
+src/radix_tree.rs	r11_relayout_preserves_every_answer	rust	c-runtime	made	silent	Renumbering a 2000-record tree's nodes into the paging layout loses no record, keeps the walk order, finds every key's own record, actually moves nodes, leaves exactly records-1 nodes and an empty free list, and a second pass changes nothing.
+src/radix_tree.rs	r11b_relayout_compacts_what_removal_freed	rust	c-runtime	made	silent	After half of 500 records are removed (leaving freed nodes), the renumbering returns the freed nodes — exactly records-1 nodes remain and the free list is empty — and every remaining key is found while every removed key is absent.
+src/radix_tree.rs	r11c_relayout_handles_trees_with_no_nodes	rust	c-runtime	made	silent	The renumbering succeeds on an empty tree, on a tree of one record (which has no node) and on a tree of two, and the records are still found and walked in order afterwards.
+src/radix_tree.rs	m1_moving_objects_reorder_in_the_index	rust	language	made	silent	When indexed objects change position (removed under the old coordinates, re-filed under the new), no object is lost or duplicated and after every move the walk equals the objects sorted by their current Z-order code and id — and the moves really do change the order.
+src/radix_tree.rs	m2_query_from_a_position_is_exact_while_the_raw_walk_is_not	rust	language	covered	silent	A box query over churned, moving objects returns exactly the objects whose coordinates lie in the box (compared with brute force for 200 boxes), whereas walking k steps either way from the query point in Z-order is not a nearest-neighbour answer and does miss true neighbours.
+src/radix_tree.rs	m3_finger_move_matches_remove_then_insert	rust	rust-only	leaves	—	Moving a record with the shortcut that re-inserts starting from its old position gives, after every one of 400 mixed small and large moves, exactly the tree that plain remove-then-insert gives (same walk, same length).
+src/radix_tree.rs	bench_move_finger	program	rust-only	leaves	—	(measurement, ignored by default) plain remove+insert is timed against the from-old-position move for drifting and teleporting entities; the only assertion is that the trees stay well formed.
+src/radix_tree.rs	probe_finger_savings	program	rust-only	leaves	—	(measurement, ignored by default) counts how many nodes a descent from the old position would save over a descent from the root; it asserts nothing.
+src/radix_tree.rs	r8_text_keys_sort_lexicographically_and_seek_by_prefix	rust	language	covered	silent	Text keys walk in byte-lexicographic order with a shorter key before the longer keys that extend it (a, ab, abc, abd, b) whatever the insert order; a seek for a held key lands on it, an exact lookup finds it, and walking on from a prefix yields the keys carrying it.
+src/radix_tree.rs	r8c_terminator_orders_a_prefix_below_its_extension	program	c-runtime	made	silent	A text key sorts before a longer key that extends it even when the shorter key's record id has a leading byte greater than the extension's next character (ids 0x70000001 / 0x70000002 for ab / abc): the order must not depend on record ids.
+src/radix_tree.rs	r8b_repeated_text_keys_are_distinct_records	rust	c-runtime	made	silent	Two records filed under the same text key are both kept, walk next to each other in record-id order before the next key, and an exact lookup of the key answers the lower-id one.
 src/registry.rs	parse_registry_entries	rust	rust-only	leaves	—	A flat registry file is read line by line: blank lines and `#` comments are skipped, the first `# source: <url>` comment gives the sync URL, and each data line `<name> <version> <url> [status]` becomes one entry whose optional status `yanked:<slug>` / `deprecated:<slug>` marks it yanked or deprecated and yields the slug after the colon; no status means active.
 src/registry.rs	find_latest_skips_yanked	rust	port	made	silent	Asking for a package without a version never resolves to a yanked version: the highest non-yanked version is chosen.
 src/registry.rs	find_exact_version	rust	port	made	—	Asking for an exact version resolves to exactly that version even when it is yanked (the entry is returned with its yanked status so the caller can warn).
@@ -1152,23 +1152,23 @@ src/registry_signing.rs	malformed_signature_detected	rust	not-ported	made	silent
 src/registry_signing.rs	empty_trust_roots_yield_no_trust_root	rust	not-ported	made	silent	A tool built with no trusted registry keys answers 'no trust root' for any well-formed signature (so the caller can refuse unless --allow-unsigned), never 'valid'.
 src/registry_signing.rs	non_empty_trust_root_verifies_a_matching_signature	rust	not-ported	made	—	A document signed by any one of the trusted registry keys verifies as valid.
 src/registry_signing.rs	signs_and_verifies_against_known_key	rust	c-runtime	made	silent	Ed25519 verification accepts a signature made by the matching key over the exact message and rejects it when one signature byte or the message is changed.
-src/repl.rs	completes_identifier_prefix	rust	—	open	—	—
-src/repl.rs	completes_word_mid_line	rust	—	open	—	—
-src/repl.rs	completes_colon_command	rust	—	open	—	—
-src/repl.rs	colon_command_arg_completes_identifier	rust	—	open	—	—
-src/repl.rs	empty_prefix_yields_nothing	rust	—	open	—	—
-src/repl.rs	dot_lists_all_struct_members	rust	—	open	—	—
-src/repl.rs	dot_filters_struct_fields_by_prefix	rust	—	open	—	—
-src/repl.rs	dot_completes_method_with_paren	rust	—	open	—	—
-src/repl.rs	dot_lists_methods_for_non_struct	rust	—	open	—	—
-src/repl.rs	dot_completes_enum_variants	rust	—	open	—	—
-src/repl.rs	dot_completes_mid_line	rust	—	open	—	—
-src/repl.rs	dot_unknown_field_yields_nothing	rust	—	open	—	—
-src/repl.rs	dot_unknown_receiver_yields_nothing	rust	—	open	—	—
-src/repl.rs	dot_non_identifier_receiver_yields_nothing	rust	—	open	—	—
-src/repl.rs	a_caught_panic_keeps_its_message	rust	—	open	—	—
-src/repl.rs	a_bare_word_naming_a_live_local_is_read_not_run	program	—	open	—	—
-src/repl.rs	a_bare_verb_with_no_such_local_still_runs	program	—	open	—	—
+src/repl.rs	completes_identifier_prefix	rust	not-ported	made	—	Tab after an identifier prefix offers every known name starting with it, sorted, replacing from the start of the word.
+src/repl.rs	completes_word_mid_line	rust	not-ported	made	—	Completion replaces only the word under the cursor, not the whole line (`1 + db` → `dbl` from byte 4).
+src/repl.rs	completes_colon_command	rust	not-ported	made	—	A `:` followed by a prefix completes to the REPL commands with that prefix, replacing after the colon (`:by` → `bytecode`).
+src/repl.rs	colon_command_arg_completes_identifier	rust	not-ported	made	—	After a `:command` and a space, the argument is completed as an identifier (`:slots db` → `dbl`).
+src/repl.rs	empty_prefix_yields_nothing	rust	not-ported	made	—	Tab with no prefix under the cursor offers nothing rather than every name.
+src/repl.rs	dot_lists_all_struct_members	rust	not-ported	made	—	`p.` with nothing after the dot lists all members of the struct variable — methods shown as `name(` and fields — sorted, replacing after the dot.
+src/repl.rs	dot_filters_struct_fields_by_prefix	rust	not-ported	made	—	A prefix after the dot narrows the member list to the members starting with it.
+src/repl.rs	dot_completes_method_with_paren	rust	not-ported	made	—	A method completes with a trailing `(` so it reads as callable.
+src/repl.rs	dot_lists_methods_for_non_struct	rust	not-ported	made	—	A variable of a non-struct type (text) still completes its methods after the dot.
+src/repl.rs	dot_completes_enum_variants	rust	not-ported	made	—	An enum type name followed by `.` and a prefix completes to its matching variants.
+src/repl.rs	dot_completes_mid_line	rust	not-ported	made	—	Member completion works mid-line and replaces only the partial member name.
+src/repl.rs	dot_unknown_field_yields_nothing	rust	not-ported	made	—	A member prefix that matches nothing offers nothing — it does not fall back to the global names.
+src/repl.rs	dot_unknown_receiver_yields_nothing	rust	not-ported	made	—	After a dot on an unknown receiver nothing is offered; global names never leak after a dot.
+src/repl.rs	dot_non_identifier_receiver_yields_nothing	rust	not-ported	made	—	A receiver that is not a plain name (an index or call result) offers nothing rather than a guess.
+src/repl.rs	a_caught_panic_keeps_its_message	rust	rust-only	leaves	—	When a run abandoned in the debugger was stopped by a caught Rust panic, the panic's own text (literal or formatted) is what gets reported, and a payload with no text still yields a non-empty message.
+src/repl.rs	a_bare_word_naming_a_live_local_is_read_not_run	program	port	made	—	At a paused debugger prompt a bare word that names a live local of the stopped frame (`n`) shows that local and does not step; the colon form (`:next`) always runs the verb.
+src/repl.rs	a_bare_verb_with_no_such_local_still_runs	program	port	made	—	At a paused prompt a bare verb (`n`) that names no live local still runs the verb and steps the program.
 src/resolution_scope.rs	the_scope_table	program	—	open	—	—
 src/resolution_scope.rs	a_sidecar_outranks_an_enclosing_package	program	—	open	—	—
 src/resolution_scope.rs	the_scope_does_not_depend_on_the_cwd	program	—	open	—	—
@@ -1228,30 +1228,30 @@ src/scopes/text_return_check.rs	each_arm_frees_what_it_does_not_return	rust	rust
 src/scopes/text_return_check.rs	free_in_a_break_arm_does_not_reach_the_bodys_return	rust	rust-only	leaves	—	The self-check stays silent for a loop whose break arm frees a text local while the rest of the loop body returns it: a free on an arm that breaks does not reach the statements the break jumps over.
 src/scopes/text_return_check.rs	free_without_a_break_still_reaches_the_bodys_return	program	port	made	silent	The self-check flags a text local freed in a fall-through arm inside a loop body and returned later in the same body.
 src/scopes/text_return_check.rs	a_break_arms_free_still_reaches_after_the_loop	program	port	made	silent	The self-check flags a text local freed on a loop's break arm and returned after the loop: a break arm's frees are carried to what follows the loop.
-src/script.rs	loose_statements_are_a_script	rust	—	open	—	—
-src/script.rs	a_struct_constant_is_one_item	program	—	open	—	—
-src/script.rs	all_defs_is_not_a_script	program	—	open	—	—
-src/script.rs	operator_definitions_are_not_a_script	program	—	open	—	—
-src/script.rs	explicit_main_is_not_a_script	program	—	open	—	—
-src/script.rs	annotated_and_commented_defs_are_not_scripts	program	—	open	—	—
-src/script.rs	implicit_uppercase_constants_are_not_scripts	rust	—	open	—	—
-src/script.rs	backtick_strings_and_braceless_bodies_are_not_scripts	program	—	open	—	—
-src/script.rs	file_directives_are_not_statements	rust	—	open	—	—
-src/script.rs	a_loop_marker_stays_with_its_loop	program	—	open	—	—
-src/script.rs	else_continues_the_item	rust	—	open	—	—
-src/script.rs	desugar_none_for_non_scripts	program	—	open	—	—
-src/script.rs	t02_line_map_tracks_the_source	program	—	open	—	—
-src/script.rs	desugar_all_loose_into_one_main	program	—	open	—	—
-src/script.rs	desugar_hoists_defs_and_keeps_statement_order	program	—	open	—	—
-src/script.rs	mistyped_def_keyword_is_not_a_script	rust	—	open	—	—
-src/script.rs	semicolon_less_statements_split_at_newlines	program	—	open	—	—
-src/script.rs	semicolon_less_multiline_expression_stays_one_item	rust	—	open	—	—
-src/script.rs	desugar_terminates_semicolon_less_body	program	—	open	—	—
-src/script.rs	shebang_is_skipped	rust	—	open	—	—
-src/script.rs	split_counts_top_level_items	program	—	open	—	—
-src/script.rs	an_escaped_quote_inside_a_hole_does_not_end_the_item	program	—	open	—	—
-src/script.rs	scan_string_end_spans_holes_and_their_nested_strings	program	—	open	—	—
-src/script.rs	no_corpus_file_classifies_as_script	rust	—	open	—	—
+src/script.rs	loose_statements_are_a_script	rust	port	covered	—	A file of loose top-level statements with no `fn main` (with or without `;`) is classified as a script.
+src/script.rs	a_struct_constant_is_one_item	program	port	made	—	A top-level constant whose value is a struct literal (`O = P { x: 3 };`) is one item ending at its `;`, so a file of a struct, such a constant and a function is three definitions and not a script.
+src/script.rs	all_defs_is_not_a_script	program	port	made	—	A file holding only definitions (functions, structs, enums) is not a script.
+src/script.rs	operator_definitions_are_not_a_script	program	port	made	—	`operator` (also `pub operator`) begins a definition like `fn`, so a file of definitions including operators and no `main` is not a script.
+src/script.rs	explicit_main_is_not_a_script	program	port	made	—	A file that declares `fn main` is never a script.
+src/script.rs	annotated_and_commented_defs_are_not_scripts	program	port	made	—	Definitions preceded by annotations (`#pure`, `#cwd`) or comments are still definitions, and statement-like text inside a function body or string does not make the file a script.
+src/script.rs	implicit_uppercase_constants_are_not_scripts	rust	port	made	—	A top-level `UPPER = …` or `UPPER: type = …` (multi-line array values included) is a constant definition, not a statement, while a lower-case top-level assignment is a script statement.
+src/script.rs	backtick_strings_and_braceless_bodies_are_not_scripts	program	port	made	—	Braces and `;` inside a backtick string of a constant do not split it into statements, and a function with a brace-less body is still one definition — neither file is a script.
+src/script.rs	file_directives_are_not_statements	rust	port	made	—	A file directive with its argument (`#width 32`, `#link static`, `#package`, with or without `;`) is neither a statement nor part of the next item: definitions under one are not a script, loose statements under one are, and the desugared script keeps the directive first, outside `main`.
+src/script.rs	a_loop_marker_stays_with_its_loop	program	port	covered	—	A loop marker (`#ends`, `#bound`, `#endless`) and the loop under it are one loose statement: they split as one item, make the file a script, and are placed together inside the generated `main`, never hoisted as a definition.
+src/script.rs	else_continues_the_item	rust	port	made	—	An `else` (or `else if` chain) after the closing brace of an `if` — on the same line, on its own line, or after a comment — belongs to the same item, also in `y = if … else …`; two adjacent `if`s and an identifier merely starting with `else` stay separate; no item ever begins with `else`.
+src/script.rs	desugar_none_for_non_scripts	program	port	made	—	Desugaring a file that is not a script yields no result (the source is left for the ordinary compiler).
+src/script.rs	t02_line_map_tracks_the_source	program	port	made	silent	The desugared script carries a line map putting every generated line on the source line it came from: the synthetic `fn main() {`, inserted `;` and closing brace take the nearest preceding source line, and a hoisted definition still maps to where it was written.
+src/script.rs	desugar_all_loose_into_one_main	program	port	made	—	A script of only loose statements becomes exactly one `fn main() { … }` holding them in order, text unchanged.
+src/script.rs	desugar_hoists_defs_and_keeps_statement_order	program	port	covered	—	A definition written between loose statements is hoisted to top level, and the loose statements keep their written order inside `main`.
+src/script.rs	mistyped_def_keyword_is_not_a_script	rust	port	made	—	A file whose item looks like a definition with a misspelt keyword (`funcion main() {`, `stru Point {`, `fnn helper()`) is not treated as a script, so the compiler reports its real error; keyword-led statements (`if`, `for`, `return`) still make a script.
+src/script.rs	semicolon_less_statements_split_at_newlines	program	port	covered	—	In a script, statements without `;` are separated at line ends — one item per line — and a definition between them is still its own item.
+src/script.rs	semicolon_less_multiline_expression_stays_one_item	rust	port	made	—	A `;`-less statement continues over a line end when the line ends in a binary operator or a bracket is still open, so it stays one item.
+src/script.rs	desugar_terminates_semicolon_less_body	program	port	made	—	In the generated `main`, a statement without `;` gets a `;` on a fresh line after it (so a trailing comment cannot swallow it), and a statement already ending in `;` is left exactly as written.
+src/script.rs	shebang_is_skipped	rust	port	covered	—	A `#!` first line is ignored when classifying: a shebang file with `fn main` is a program, a shebang file of loose statements is a script.
+src/script.rs	split_counts_top_level_items	program	port	made	—	Three definitions in a file split into exactly three top-level items.
+src/script.rs	an_escaped_quote_inside_a_hole_does_not_end_the_item	program	port	made	—	A string whose format hole holds a nested string with an escaped quote is one literal: the item scan does not end inside it, so the following `fn main` stays its own item and the file is not taken for a script — in either declaration order.
+src/script.rs	scan_string_end_spans_holes_and_their_nested_strings	program	port	made	—	The end of a string literal is its own closing quote: `{{`/`}}` are literal braces, a `{` opens a hole, a string inside a hole is skipped whole (a `}` or an escaped quote inside it closes nothing), and of two adjacent literals the scan stops after the first.
+src/script.rs	no_corpus_file_classifies_as_script	rust	port	made	—	No source file the compiler accepts as an ordinary program (the standard library and the test corpus, leaving out deliberately invalid fixtures and those marked `@SCRIPT`) is classified as a script.
 src/self_update.rs	an_index_without_a_toolchain_entry_is_not_up_to_date	rust	port	made	silent	An index with no toolchain entry is reported as 'nothing published / nothing checked', distinguishable from 'you are up to date'.
 src/self_update.rs	a_newer_release_built_for_this_host_is_offered	rust	not-ported	made	silent	A newer release that has a build for this host is offered: from the running version to the newest, with that build's URL and hash.
 src/self_update.rs	a_release_floored_above_this_loft_is_still_offered	program	not-ported	made	silent	A toolchain release whose own `loft` floor is above the running loft is still offered by self-update (library resolution skips such a release; the updater must not).
@@ -1382,21 +1382,21 @@ src/store_records.rs	a_keyed_remint_through_a_field_view_ends_the_record_holding
 src/store_records.rs	a_keyed_remint_through_a_parameter_field_view_is_a_wrong_end	program	—	open	—	—
 src/store_records.rs	an_alias_made_after_the_end_still_reads_as_a_second_free	program	—	open	—	—
 src/timeout.rs	shared_holders_coexist_and_keep_an_exclusive_one_out	rust	—	open	—	—
-src/trie_db.rs	text_keys_order_lexicographically_through_the_db_layout	rust	—	open	—	—
-src/trie_db.rs	text_keys_answer_exact_lookups_through_the_db_layout	rust	—	open	—	—
-src/trie_db.rs	the_collection_round_trips_every_key	rust	—	open	—	—
-src/trie_db.rs	the_collection_walks_in_key_order	rust	—	open	—	—
-src/trie_db.rs	removal_takes_one_key_and_leaves_the_rest	rust	—	open	—	—
-src/trie_db.rs	a_prefix_yields_its_extensions_and_stops	rust	—	open	—	—
-src/trie_db.rs	a_prefix_reflects_a_removal_in_its_run	rust	—	open	—	—
-src/trie_db.rs	the_paged_walk_answers_what_the_resident_walk_answers	rust	—	open	—	—
-src/trie_db.rs	a_query_fetches_a_small_fraction_of_what_a_full_scan_does	rust	—	open	—	—
-src/trie_db.rs	a_tree_of_six_records_answers_every_lookup	rust	—	open	—	—
-src/trie_db.rs	a_capped_prefix_walk_stops_fetching_at_the_cap	rust	—	open	—	—
-src/trie_db.rs	a_cyclic_node_pointer_ends_the_walk_instead_of_spinning	rust	—	open	—	—
-src/trie_db.rs	prefix_query_page_span	program	—	open	—	—
-src/trie_db.rs	record_placement	program	—	open	—	—
-src/trie_db.rs	warm_cache_session	program	—	open	—	—
+src/trie_db.rs	text_keys_order_lexicographically_through_the_db_layout	rust	c-runtime	covered	silent	Walking a text-keyed trie gives the records in byte order of their keys, and a key comes before every longer key that begins with it (kerf, kerk, kerklaan, kerkstraat, kerkweg, lonneker).
+src/trie_db.rs	text_keys_answer_exact_lookups_through_the_db_layout	rust	c-runtime	made	silent	Every key inserted into a trie is found by exact lookup, and a key that was not inserted is absent even when it extends a stored key and is a prefix of another (kerks), is shorter than every key (ker), runs past a key (kerkstraatx), or sorts before/after all keys.
+src/trie_db.rs	the_collection_round_trips_every_key	rust	c-runtime	covered	silent	Through the collection operations (add, count, find) every inserted word is counted and found by its own key, and an absent key answers 'no record', not a neighbour.
+src/trie_db.rs	the_collection_walks_in_key_order	rust	c-runtime	covered	silent	Listing a trie's records (iteration and teardown) goes in key order, a prefix before what extends it.
+src/trie_db.rs	removal_takes_one_key_and_leaves_the_rest	rust	c-runtime	covered	silent	Removing one key from a trie removes exactly that record: the count drops by one, the key is absent, and the keys sharing its prefix are still found.
+src/trie_db.rs	a_prefix_yields_its_extensions_and_stops	rust	c-runtime	covered	silent	A prefix query on a trie gives, in key order, exactly the records whose key begins with the prefix: the prefix itself if it is a key, a prefix that is not a key still finds its extensions, a shorter prefix widens the answer, an exact key is a prefix of itself, a prefix with no extension (between two keys, or past the last) gives nothing rather than the neighbour, the empty prefix gives everything,
+src/trie_db.rs	a_prefix_reflects_a_removal_in_its_run	rust	c-runtime	made	silent	After a key inside a prefix's run is removed, the prefix query gives the remaining records of the run in order, with no gap or stale record.
+src/trie_db.rs	the_paged_walk_answers_what_the_resident_walk_answers	rust	c-runtime	covered	silent	Reading a trie out of a stored image page by page gives, for every exact key (present or absent) and every prefix with every cap, exactly the records the in-memory trie gives, whether or not the image's nodes were re-laid-out on writing.
+src/trie_db.rs	a_query_fetches_a_small_fraction_of_what_a_full_scan_does	rust	c-runtime	made	—	Answering one exact key or one 20-record prefix from a paged trie image fetches a small fraction (under 1/20 and 1/5) of the pages a walk of the whole collection fetches.
+src/trie_db.rs	a_tree_of_six_records_answers_every_lookup	rust	c-runtime	covered	silent	A paged trie image holding only a handful of records answers every exact lookup and every prefix exactly as the in-memory trie does (a walk bound that scales with node count must not starve a tiny tree).
+src/trie_db.rs	a_capped_prefix_walk_stops_fetching_at_the_cap	rust	c-runtime	made	—	A capped prefix query on a paged trie stops walking at the cap: it returns the first N records in key order and fetches far fewer pages than the uncapped query (the records past the cap are never read).
+src/trie_db.rs	a_cyclic_node_pointer_ends_the_walk_instead_of_spinning	rust	c-runtime	made	—	A trie image whose node pointer points back at itself (corrupt or hostile file) makes a lookup or prefix query END with an absence or a short run; it never loops forever and never invents records.
+src/trie_db.rs	prefix_query_page_span	program	rust-only	leaves	—	(No invariant.) Prints how many 64 KB and 4 KB pages one prefix query touches under five node numberings.
+src/trie_db.rs	record_placement	program	rust-only	leaves	—	(No invariant.) Prints how many pages the records a prefix query returns occupy as inserted versus packed in key order.
+src/trie_db.rs	warm_cache_session	program	rust-only	leaves	—	(No invariant.) Prints the pages fetched per keystroke of a search session against a warm page cache, per layout.
 src/triggers.rs	derives_only_text_method_triggers	rust	—	open	—	—
 src/triggers.rs	a_builder_is_declared_and_checked_against_the_source	program	—	open	—	—
 src/triggers.rs	ignores_free_functions_and_internals	rust	—	open	—	—
@@ -1456,19 +1456,19 @@ src/vector.rs	the_start_room_is_88_bytes_of_elements	rust	—	open	—	—
 src/vector.rs	a_full_vector_grows_to_twice_what_it_needs	rust	—	open	—	—
 src/vector.rs	an_insert_takes_the_same_growth_step	rust	—	open	—	—
 src/vector.rs	a_known_count_is_reserved_exactly	rust	—	open	—	—
-src/verify_self.rs	the_escape_rule_refuses_every_shape_that_replaces_the_root	program	—	open	—	—
-src/verify_self.rs	manifest_parses_both_dialects_and_the_combined_trailer	program	—	open	—	—
-src/verify_self.rs	an_intact_bundle_verifies	program	—	open	—	—
-src/verify_self.rs	an_edited_file_fails_and_is_named	program	—	open	—	—
-src/verify_self.rs	a_missing_file_fails_as_missing	program	—	open	—	—
-src/verify_self.rs	a_manifest_path_cannot_escape_the_bundle	rust	—	open	—	—
-src/verify_self.rs	a_tree_without_a_manifest_is_skipped_not_failed	rust	—	open	—	—
-src/verify_self.rs	a_shadowing_stdlib_tree_fails_even_though_the_bundle_is_intact	program	—	open	—	—
-src/verify_self.rs	a_shadow_that_matches_is_still_reported	program	—	open	—	—
-src/verify_self.rs	an_added_stdlib_file_is_caught_even_though_every_shipped_file_matches	program	—	open	—	—
-src/verify_self.rs	an_unrelated_file_in_default_is_not_flagged	rust	—	open	—	—
-src/verify_self.rs	the_anchor_distinguishes_intact_from_authentic	program	—	open	—	—
-src/verify_self.rs	bundle_root_is_the_parent_of_bin	rust	—	open	—	—
+src/verify_self.rs	the_escape_rule_refuses_every_shape_that_replaces_the_root	program	port	made	silent	A path in a release manifest is refused when it could leave the bundle: any `..` in it, a leading slash, and on Windows a drive prefix (`C:\x`, `C:x`), a leading backslash or a UNC path; ordinary relative paths are accepted.
+src/verify_self.rs	manifest_parses_both_dialects_and_the_combined_trailer	program	port	made	—	A manifest line is `<digest>  <path>` or `<digest> *<path>` (binary marker dropped), blank lines are skipped, and a trailing `combined  <digest>` line is the manifest's combined digest, not a file.
+src/verify_self.rs	an_intact_bundle_verifies	program	port	made	—	A bundle whose every listed file has the SHA-256 its manifest states verifies OK.
+src/verify_self.rs	an_edited_file_fails_and_is_named	program	port	made	silent	A bundle file whose content no longer matches its manifest digest makes verification FAIL, naming the file and saying it changed.
+src/verify_self.rs	a_missing_file_fails_as_missing	program	port	made	silent	A file the manifest lists but the installation lacks makes verification FAIL, reported as missing with its path.
+src/verify_self.rs	a_manifest_path_cannot_escape_the_bundle	rust	port	made	silent	Checking a manifest that lists `../../etc/passwd` FAILS with 'escapes the bundle' instead of reading the outside file.
+src/verify_self.rs	a_tree_without_a_manifest_is_skipped_not_failed	rust	port	made	—	A tree with no manifest (a development checkout) is reported as 'not a release bundle' — every check skipped, none failed.
+src/verify_self.rs	a_shadowing_stdlib_tree_fails_even_though_the_bundle_is_intact	program	port	made	silent	When the stdlib directory loft actually LOADS is not the bundle's own `default/` and differs from the release, verification FAILS on exactly that check, naming the loaded directory and that it is 'NOT this release'; pointed at the bundle's own stdlib everything passes.
+src/verify_self.rs	a_shadow_that_matches_is_still_reported	program	port	made	silent	A loaded stdlib tree that shadows the bundle's own is reported (SHADOWED) even when its contents agree with the release.
+src/verify_self.rs	an_added_stdlib_file_is_caught_even_though_every_shipped_file_matches	program	port	made	silent	A `.loft` file ADDED to the bundle's stdlib directory that the manifest does not list makes verification FAIL naming it, while the shipped-files check still passes.
+src/verify_self.rs	an_unrelated_file_in_default_is_not_flagged	rust	port	made	—	A non-`.loft` file beside the stdlib (notes.txt) is not loaded and is not reported as an intruder.
+src/verify_self.rs	the_anchor_distinguishes_intact_from_authentic	program	port	made	silent	The bundle's manifest digest is compared with the signed registry index: equal is OK, a different published digest FAILS mentioning the signed registry index, and NO published digest is reported as unanswered ('not traced to a signature'), never as a pass; editing the manifest changes the answer.
+src/verify_self.rs	bundle_root_is_the_parent_of_bin	rust	port	made	—	The bundle verify-self checks is the parent directory of the directory holding the loft binary (`/opt/loft` for `/opt/loft/bin/loft`), with its stdlib at `<root>/default`.
 src/walks.rs	forward_and_rev_shifts_and_clear	rust	—	open	—	—
 src/walks.rs	coroutine_walk_survives_end_frame	rust	—	open	—	—
 src/wasm_debug.rs	debug_session_bp_run_eval_resume_cycle	program	—	open	—	—
