@@ -179,7 +179,7 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 | 6 | The steer away from a `#superseded` function goes by bare name over the entry file and one fixed name; one declared in a library is not steered (`post_scope_lints.loft`) | read |
 | 7 | A JSON number of more than 399 bytes is cut before it is read (`loft_jp_scan_number`) | read |
 
-**Done when** row 1 has a ruling (what a backslash is in a path the compiler is given) and a
+**Done when** row 1 refuses the path (R18: `\` is an error on every host) and has a
 cell, rows 2 to 4 have a producer or a runner that needs no Rust, and rows 5 to 7 are probed.
 
 ## Part 8 — The tool's safeguards the port does not have
