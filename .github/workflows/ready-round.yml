@@ -1,0 +1,207 @@
+name: Round on integration-ready (reports, holds nothing back)
+
+# What a pass on `integration` leaves out for its length, over the commit `integration-ready`
+# stands on: a few programs built with loft and the libraries they use, on both backends, and the
+# loft-in-loft corpus whole.  `tools-build.yml` starts it when it moves the branch.  Linux only:
+# Windows and macOS are the pull request's.  A red round holds nothing back; it says before a pull
+# request does what would be red there.  `scripts/ready_overview.py` reads the last one.
+#
+# At most 4 machines at once: the groups follow each other, and each runs 4 jobs at a time, one
+# that comes after a red group too.  One round at a time; of those that wait the newest runs.
+# While a pull request's own run is queued or in progress no round starts: this one ends as
+# `cancelled`, which reads "not run", and the next move of the branch starts another.
+
+on:
+  workflow_dispatch:
+  # GitHub starts a workflow by name only once it has run: a push that changes this file runs the
+  # job `known`, which does nothing else.
+  push:
+    branches: [integration]
+    paths: ['.github/workflows/ready-round.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ready-round-${{ github.event_name }}
+  cancel-in-progress: false
+
+env:
+  PYTHONUTF8: '1'
+  LOFT_SUITE_DIR: loft-suite
+
+jobs:
+  known:
+    # @windows-exempt: nothing is built
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "this workflow can be started now"
+
+  start:
+    # @windows-exempt: decides whether the Linux round runs
+    name: may a round start
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      consumers: ${{ steps.list.outputs.consumers }}
+      libraries: ${{ steps.list.outputs.libraries }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Is a pull request's run waiting or going
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if python3 scripts/ready_round.py pr-runs; then exit 0; fi
+          gh run cancel "${{ github.run_id }}" -R "${{ github.repository }}"
+          sleep 300   # the cancel ends this job; without it the round would go on
+          exit 1
+      - name: The programs of the round and the libraries they use
+        id: list
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/loft-lang/registry/main/index.json -o index.json
+          python3 scripts/ready_round.py plan --index index.json | tee -a "$GITHUB_OUTPUT"
+
+  loft:
+    # @windows-exempt: the Linux loft of the round
+    name: the loft of this commit and its components
+    needs: start
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Get loft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: Restore cargo registry (read-only)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build the components
+        run: |
+          rustup update --no-self-update stable && rustup default stable
+          cargo build --release --locked --bin loft-components
+          target/release/loft-components --out target/release/components
+      - uses: actions/upload-artifact@v4
+        with:
+          name: revalidate-loft-build
+          path: |
+            target/release/loft
+            target/release/components/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+
+  programs:
+    name: programs
+    needs: [start, loft]
+    uses: ./.github/workflows/consumer-main-health.yml
+    with:
+      consumers: ${{ needs.start.outputs.consumers }}
+      built: true
+      parallel: 4
+
+  libraries:
+    name: libraries
+    needs: [start, loft, programs]
+    if: ${{ !cancelled() && needs.loft.result == 'success' }}
+    uses: ./.github/workflows/revalidate-libs.yml
+    with:
+      only: ${{ needs.start.outputs.libraries }}
+      built: true
+      parallel: 4
+
+  corpus:
+    # @windows-exempt: the tools offered are Linux builds
+    name: loft-in-loft corpus (${{ matrix.shard }}/4)
+    needs: [loft, libraries]
+    if: ${{ !cancelled() && needs.loft.result == 'success' }}
+    runs-on: ubuntu-latest
+    # The offered tools need the C library of the Ubuntu they were built on.
+    container: ubuntu:26.10
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      CI: ''   # the tools as they are offered, not built here
+    steps:
+      - name: Install what the check needs
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
+            ca-certificates gcc git libc6-dev python3
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft and the tools
+        run: |
+          python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+          for attempt in 1 2 3; do
+            python3 scripts/lil_tools_fetch.py --loft "$PWD/target/release/loft" && exit 0
+            [ "$attempt" = 3 ] || sleep 70
+          done
+          exit 1
+      - name: Every program through both halves
+        run: |
+          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
+          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 \
+            --shard ${{ matrix.shard }}/4 --timings-tsv times/corpus.tsv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: times-corpus-${{ matrix.shard }}
+          path: times
+          if-no-files-found: ignore
+
+  timings:
+    # @windows-exempt: keeps the figures of the Linux jobs above
+    name: keep what this round cost
+    needs: [start, loft, programs, libraries, corpus]
+    if: ${{ !cancelled() && needs.start.result == 'success' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: times-*
+          path: tables
+      - name: Keep the tables (scripts/chain_times.py says where)
+        run: >-
+          python3 scripts/chain_times.py keep --kind round --run ${{ github.run_id }}
+          --attempt ${{ github.run_attempt }} --tables tables
+      - name: Say that this round is not kept
+        if: failure()
+        run: echo "::error title=The times of this round are not kept::the step before says why (scripts/chain_times.py)"

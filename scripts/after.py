@@ -55,6 +55,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pr_checks
+
 ROOT = Path(__file__).resolve().parent.parent
 # The checkout's own git directory: `.git` is a FILE in a worktree, naming the real one.
 STATE = Path(subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=ROOT,
@@ -265,6 +267,16 @@ def reds_step():
                 ", ".join(t for _b, t in reds[:2]) + (f" +{len(reds) - 2}" if len(reds) > 2 else ""), "B")
 
 
+def tests_pick(base):
+    """(the nextest expression for the subjects a diff touches, why), or (None, why) where the
+    whole curated set runs."""
+    r = subprocess.run(["bash", "-c", f"source scripts/test_subjects.sh; changed_filter {base}"],
+                       cwd=ROOT, capture_output=True, text=True)
+    why = re.sub(r"^changed: | — running the curated set$", "", r.stderr.strip().splitlines()[-1]) if r.stderr.strip() else ""
+    expr = r.stdout.strip()
+    return (expr, why or "the test files of the change") if r.returncode == 0 and expr else (None, why)
+
+
 def plan(mode, paths, base, want_tests, pr=False, fresh=False):
     steps = []
     rs = first_match(paths, r"\.rs$|^Cargo\.(toml|lock)$")
@@ -279,26 +291,26 @@ def plan(mode, paths, base, want_tests, pr=False, fresh=False):
     added = added_paths(base)
     # Phase A — no binary needed; these run concurrently while the dev binary builds.
     if rs:
-        steps.append(Step("fmt", "cargo fmt -- --check", rs, "A"))
+        steps.append(Step("fmt", pr_checks.command("format"), rs, "A"))
     if rs or loft or formal:
-        steps.append(Step("rule tags", "python3 scripts/rule_tags.py check", rs or loft or formal, "A"))
+        steps.append(Step("rule tags", pr_checks.command("rule-tags"), rs or loft or formal, "A"))
     if src:
-        steps.append(Step("o_proxy", "python3 scripts/o_proxy_check.py", src, "A"))
+        steps.append(Step("o_proxy", pr_checks.command("o_proxy"), src, "A"))
     if receipts:
-        steps.append(Step("receipts review", "python3 scripts/falsify-review.py --check", receipts, "A"))
+        steps.append(Step("receipts review", pr_checks.command("receipts-review"), receipts, "A"))
     if added:
-        steps.append(Step("feature coverage", "scripts/feature_coverage.sh --check",
+        steps.append(Step("feature coverage", pr_checks.command("feature-coverage"),
                           ", ".join(added[:2]) + (f" +{len(added) - 2}" if len(added) > 2 else ""), "A"))
     if md or rs or loft:
         steps.append(Step("doc gate",
-                          f"python3 scripts/doc_lint.py --gate --since \"$(git merge-base origin/main HEAD)\" --changed",
+                          pr_checks.command("doc-lint"),
                           md or rs or loft, "A"))
     if md or stdlib:
-        steps.append(Step("doc drift", "scripts/check_doc_drift.sh -q", md or stdlib, "A"))
+        steps.append(Step("doc drift", pr_checks.command("doc-drift"), md or stdlib, "A"))
     # Phase B — one cargo at a time.
     if rs or stdlib:
         steps.append(Step("build", "cargo build -q --bin loft " + " ".join(PROBE), rs or stdlib, "B"))
-        steps.append(Step("cargo check", "cargo check -q --all-targets", rs or stdlib, "B"))
+        steps.append(Step("cargo check", pr_checks.command("cargo-check"), rs or stdlib, "B"))
     if src:
         steps.append(Step("clippy", "cargo clippy -q --bin loft -- -D warnings", src, "B"))
     if tests_rs:
@@ -309,7 +321,7 @@ def plan(mode, paths, base, want_tests, pr=False, fresh=False):
         # Advisory on the PR (never failing a test leg), so a miss shows only as a red there.
         # The dev profile reads the `linux-debug` row, which the runner pins beside the
         # release one; no release build here.
-        steps.append(Step("allocation pins", "cargo test -q --test frontend_counts -- --ignored",
+        steps.append(Step("allocation pins", pr_checks.command("allocation-pins"),
                           src or stdlib, "B"))
     census = first_match(paths, r"\.(py|sh)$|^scripts/windows_smoke\.tsv$|^\.github/")
     # With the tests running, the census rides in their one nextest run (a step of its own
@@ -335,13 +347,10 @@ def plan(mode, paths, base, want_tests, pr=False, fresh=False):
             first = reds_step()
             if first:
                 steps.append(first)
-        ok, filt, _ = sh(f"bash -c 'source scripts/test_subjects.sh; changed_filter {base}'")
-        # The expression is the first line; `changed_filter` reports the subjects it chose
-        # on a second line, which nextest would read as unparsed input.
-        filt = filt.strip().splitlines()[0] if filt.strip() else ""
-        if ok and filt.strip():
-            steps.append(Step("tests", f"LOFT_NATIVE_BACKEND=${{LOFT_NATIVE_BACKEND-c}} cargo nextest run --no-fail-fast --status-level fail -E \"{tests_expr(filt.strip())}\"",
-                              f"the subjects the diff touches ({filt.strip()[:60]}…)", "B"))
+        filt, _ = tests_pick(base)
+        if filt:
+            steps.append(Step("tests", f"LOFT_NATIVE_BACKEND=${{LOFT_NATIVE_BACKEND-c}} cargo nextest run --no-fail-fast --status-level fail -E \"{tests_expr(filt)}\"",
+                              f"the subjects the diff touches ({filt[:60]}…)", "B"))
         else:
             expr = tests_expr("$(bash -c 'source scripts/test_subjects.sh; curated_filter')")
             steps.append(Step("tests", "LOFT_NATIVE_BACKEND=${LOFT_NATIVE_BACKEND-c} cargo nextest run --no-fail-fast --status-level fail "

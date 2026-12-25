@@ -4,10 +4,12 @@ name: Tools (loft and its check tools, for Linux)
 # (DEVELOPMENT.md § The `integration` branch), and offers them in the `tools` pre-release, each
 # under the key of what it was built from (`scripts/lil_tools_publish.py`), so another machine
 # downloads them instead of building them.  What is offered already is not built again: a push that
-# changes no tool builds nothing.  Beside the builds run the language suite, clippy, the
-# registers, the documents' checks and the censuses, and after them loft-in-loft programs with
-# the tools as they are offered.  When all of them pass and all is offered, the last job moves
-# `integration-ready`, the branch agents bring their work up to date with.
+# changes no tool builds nothing.  Beside the builds runs the language suite, and after
+# them a fresh checkout builds from what is offered and loft-in-loft programs run with it.  When
+# all of them pass and all is offered, `integration-ready` moves: the branch agents bring their
+# work up to date with.  Only what such a base needs is tested here.  Every other check of a push
+# runs on the commit `integration-ready` then stands on: `ready-checks.yml`, which the job that
+# moves the branch starts, beside `ready-round.yml`.
 # The last job keeps what the pass cost (`scripts/chain_times.py`), a red pass too.
 # One pass at a time: `integration` is pushed again once the pass before is finished.
 
@@ -120,12 +122,15 @@ jobs:
           # The C compiler peaks near 9 GB on the generator; the cap leaves the 15 GB runner room.
           ulimit -v 13000000
           python3 scripts/lil_tools_publish.py --build ${{ matrix.tool }}
-          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
-          cp target/tool-times/*.times.tsv times/ 2>/dev/null || true
       - name: Offer it
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/lil_tools_publish.py --only ${{ matrix.tool }}
+      - name: What the build cost
+        if: always()
+        run: |
+          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
+          cp target/tool-times/*.times.tsv times/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -198,232 +203,6 @@ jobs:
           path: times
           if-no-files-found: ignore
 
-  clippy:
-    # @windows-exempt: the PR gate's clippy job lints the Windows target too
-    name: clippy
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - name: Install mold
-        run: timeout 300 sudo apt-get -o Acquire::Retries=3 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 install -y mold
-      # Read-only, from the PR gate's clippy job: the path list must stay that job's.
-      - uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ubuntu-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
-          restore-keys: |
-            ubuntu-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}-
-            ubuntu-cargo-clippy-
-      - name: Clippy (deny warnings)
-        run: cargo clippy --bin loft --lib -- -D warnings
-
-  registers:
-    # @windows-exempt: reads the tree's text, the same on every platform
-    name: rules, decisions, suite pin
-    needs: loft
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-      - uses: ./.github/actions/checkout-suite
-      - name: Get loft
-        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
-      - name: No conflict marker is left
-        run: "! git grep -nE '^(<<<<<<<|>>>>>>>) '"
-      - name: Every cited rule exists
-        run: python3 scripts/rule_tags.py check
-      - name: Every decision has its sites
-        run: make index && python3 scripts/decisions.py check
-      - name: Every cell of the pinned suite sits under a rule it cites
-        run: python3 loft-suite/loft-suite check
-
-  emitted-c:
-    # @windows-exempt: the loft-written toolchain's own figures; the tools offered are Linux builds
-    name: C from Rust and from loft in loft (${{ matrix.part }}/4)
-    needs: [loft, tools]
-    runs-on: ubuntu-latest
-    # The offered tools need the C library of the Ubuntu they were built on.
-    container: ubuntu:26.10
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0, 1, 2, 3]
-    env:
-      # Empty: this job runs the tools as an agent's checkout does, taken from the pre-release,
-      # where a CI run builds its own.
-      CI: ''
-    steps:
-      - name: Install what the check needs
-        run: |
-          apt-get update -q
-          DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
-            ca-certificates gcc git libc6-dev python3
-          git config --global --add safe.directory '*'
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/checkout-suite
-      - name: Get loft
-        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
-      - name: Get the tools
-        # Exit 3 means one would be built here: then this job would not test what is offered.
-        run: |
-          for attempt in 1 2 3; do
-            python3 scripts/lil_tools_fetch.py --loft "$PWD/target/release/loft" && exit 0
-            [ "$attempt" = 3 ] || sleep 70
-          done
-          exit 1
-      - name: Compare the C of the same programs, and what writing it costs
-        run: >-
-          python3 scripts/emit_compare.py --sample 60 --largest 8
-          --shard ${{ matrix.part }}/4 --out emitted-c
-          && grep -m1 'model name' /proc/cpuinfo > emitted-c/machine.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: emitted-c-${{ matrix.part }}
-          path: emitted-c
-
-  emitted-c-report:
-    # @windows-exempt: joins the tables of the Linux job above
-    name: C from Rust and from loft in loft, the report
-    needs: [emitted-c]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: emitted-c-*
-          path: parts
-      - name: One report, on the page of this run
-        run: |
-          python3 scripts/emit_compare.py --merge parts --out emitted-c
-          cat emitted-c/report.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: emitted-c
-          path: |
-            emitted-c
-            parts/**/*.diff
-
-  documents:
-    # @windows-exempt: reads the tree's text, the same on every platform
-    name: documents and catalogues
-    needs: loft
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/checkout-suite
-      - name: Get loft
-        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
-      - name: Documentation lint, no finding that main does not have
-        run: python3 scripts/doc_lint.py --gate --since "$(git merge-base origin/main HEAD)" --changed
-      - name: The script that updates and offers a branch
-        if: always()
-        run: python3 scripts/integration_test.py
-      - name: The tables a pass keeps of its own cost
-        if: always()
-        run: python3 scripts/chain_times_test.py
-      - name: Links and references resolve
-        run: make index && scripts/check_doc_drift.sh
-      - name: The programs of the user documentation work
-        if: always()
-        run: python3 scripts/user_docs_check.py
-      - name: The feature catalogue is in step
-        if: always()
-        run: scripts/feature_hygiene.sh --check && make features-check
-      - name: A port's citations name what is there
-        if: always()
-        run: python3 scripts/port_citations.py
-
-  census:
-    # @windows-exempt: counts over the compiler's sources and its output, the same on every platform
-    name: census (${{ matrix.part }})
-    needs: loft
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      LOFT_BIN: ./target/release/loft
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - part: rewrites, nullable types
-            run: >-
-              make optional-ratchet && python3 scripts/reason_census.py --check
-              && python3 scripts/rule_tags.py phases --check && python3 scripts/rewrite_census.py
-          - part: walks
-            run: python3 scripts/walk_census.py
-          - part: allocations
-            run: python3 bench/portal/alloc_steady.py --self-test && python3 bench/portal/alloc_steady.py --check
-          - part: store records
-            run: python3 scripts/catches_records.py --loft target/release/loft
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/checkout-suite
-      - name: Get loft
-        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
-      - name: Count
-        run: ${{ matrix.run }}
-
-  hygiene:
-    # @windows-exempt: reads the tree's text and the builtins per target, the same on every platform
-    name: hygiene (${{ matrix.part }})
-    needs: loft
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - part: index and documents
-            run: cargo nextest run --profile ci --test index_hygiene --test doc_hygiene
-          - part: builtins per target
-            run: rustup target add wasm32-unknown-unknown && python3 scripts/gen_target_surface.py --check
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/checkout-suite
-      - name: Get loft
-        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Install mold
-        run: timeout 300 sudo apt-get -o Acquire::Retries=3 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 install -y mold
-      # Read-only, from the PR gate's `test` job: the path list must stay that job's.
-      - uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.loft/build-cache
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
-            ${{ runner.os }}-cargo-
-      - uses: taiki-e/install-action@nextest
-      - name: Check
-        run: ${{ matrix.run }}
-
   programs:
     # @windows-exempt: the loft-written toolchain's own check; the tools offered are Linux builds
     name: loft-in-loft programs with the offered tools
@@ -483,12 +262,12 @@ jobs:
   ready:
     # @windows-exempt: moves a branch; what it stands for are the Linux builds above
     name: integration-ready
-    # Every job that can be red over the commit; `emitted-c` only reports.
-    needs: [loft, tools, state, suite, clippy, registers, programs, documents, census, hygiene]
+    needs: [loft, tools, state, suite, programs]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v5
         with:
@@ -497,22 +276,40 @@ jobs:
         # Asked twice, since an answer that did not come is no missing file.
         run: python3 scripts/lil_tools_publish.py --ready || { sleep 70; python3 scripts/lil_tools_publish.py --ready; }
       - name: Move integration-ready to this commit
+        id: move
         # Never forced: the branch only moves forward, so work based on it stays based on it.
         run: |
           if git merge-base --is-ancestor "$GITHUB_SHA" origin/integration-ready 2>/dev/null; then
             echo "integration-ready holds this commit already"
+            # Moved by hand, after GitHub refused below: what follows is still to be started.
+            [ "$(git rev-parse origin/integration-ready)" != "$GITHUB_SHA" ] || echo "moved=yes" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git push origin "$GITHUB_SHA:refs/heads/integration-ready" && exit 0
+          git push origin "$GITHUB_SHA:refs/heads/integration-ready" && echo "moved=yes" >> "$GITHUB_OUTPUT" && exit 0
           echo "::error::Every check passed and all is offered, but GitHub refused to move integration-ready" \
             "(its reason is above).  This job's token may not add a changed workflow file to a branch;" \
-            "then the agent that does the joins moves it: git push origin $GITHUB_SHA:refs/heads/integration-ready"
+            "then the agent that does the joins moves it: git push origin $GITHUB_SHA:refs/heads/integration-ready" \
+            "and runs this job again, which starts the checks on it: gh run rerun $GITHUB_RUN_ID --failed"
           exit 1
+      - name: Start the other checks of a push on it, and the round, which only reports
+        # A push with this job's token starts no workflow, so they are started by name.
+        if: steps.move.outputs.moved == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          red=0
+          for w in ready-checks.yml ready-round.yml; do
+            gh workflow run "$w" -R "$GITHUB_REPOSITORY" --ref integration-ready && continue
+            echo "::error::integration-ready moved; $w did not start on it (the reason is above):" \
+              "gh workflow run $w --ref integration-ready"
+            red=1
+          done
+          exit $red
 
   timings:
     # @windows-exempt: keeps the figures of the Linux jobs above
     name: keep what this pass cost
-    needs: [loft, tools, state, suite, clippy, registers, programs, documents, census, hygiene, emitted-c-report, ready]
+    needs: [loft, tools, state, suite, programs, ready]
     # A red pass is measured too.  This job reports: nothing depends on it, and it makes nothing red.
     if: always()
     continue-on-error: true
@@ -532,12 +329,11 @@ jobs:
         with:
           pattern: times-*
           path: tables
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          pattern: emitted-c-*
-          path: tables
       - name: Keep the tables (scripts/chain_times.py says where)
         run: >-
           python3 scripts/chain_times.py keep --run ${{ github.run_id }}
           --attempt ${{ github.run_attempt }} --tables tables
+      - name: Say that this pass is not kept
+        # The run's colour does not show it: the job above makes nothing red.
+        if: failure()
+        run: echo "::error title=The times of this pass are not kept::the step before says why (scripts/chain_times.py)"

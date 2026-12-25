@@ -18,6 +18,7 @@ use ir;
 use own;
 use binds;
 use scope_fn;
+use ir_buffer_guards;
 use opt_names;
 use opt_vr_layout;
 use store_records_types::*;
@@ -364,6 +365,60 @@ pub fn delivered_over(r: Run, op: ir::Node, next: ir::Node, st: State) {
   if over {
     add_finding(r, "hook-lost", UMAX, "the return buffer is emptied for another answer while it holds elements this function put there: their drop hooks never run");
   }
+}
+
+// `@FR-F-Ret`, `@FR-O-Buffer` — `op` empties a vector and `next` appends to it what is built from it:
+// the build reads it empty (loft#2981).  A local that stands in the return buffer is read as it
+// stands, so the answer is built ahead of the clear.  The author's own `clear()` is a statement of
+// its own, with a line mark behind it.  `LOFT_RECORDS_NO_READ_EMPTIED=1` reports none.
+pub fn read_emptied(r: Run, op: ir::Node, next: ir::Node, st: State) {
+  target = refilled_after_clear(r, op, next);
+  if target < 0 || env_on("LOFT_RECORDS_NO_READ_EMPTIED") {
+    return;
+  }
+  match binds::unspan_node(next) {
+    NdCall { args } => {
+      from = args[1]!;
+      // A bare name is copied whole, which `delivered_over` asks about.
+      if binds::unspan_node(from) is NdVar {
+        return;
+      }
+      into = state_pts(st, target);
+      for known in st.vars {
+        shared = false;
+        for p in pts_inter(known.pts, into) {
+          if p.kind != PT_NULL && p.kind != PT_UNKNOWN { shared = true; }
+        }
+        if shared && ir_buffer_guards::reads_var(from, known.v) {
+          add_finding(r, "read-emptied", UMAX, "`{var_name(r, target)}` is emptied for an answer whose build reads it: it is read empty");
+          return;
+        }
+      }
+    },
+    _ => { }
+  }
+}
+
+// The vector `op` empties and `next` appends to, or -1.
+fn refilled_after_clear(r: Run, op: ir::Node, next: ir::Node) -> integer {
+  match binds::unspan_node(op) {
+    NdCall { def_nr, args } => {
+      if r.b.data.definitions[def_nr]!.name != "OpClearVector" {
+        return -1;
+      }
+      v = first_var(args, 0) ?? -1;
+      match binds::unspan_node(next) {
+        NdCall { def_nr: copy, args: from } => {
+          if v >= 0 && len(from) > 1 && r.b.data.definitions[copy]!.name == "OpAppendVector" && first_var(from, 0) == v {
+            return v;
+          }
+        },
+        _ => { }
+      }
+    },
+    _ => { }
+  }
+  -1
 }
 
 // `@FR-O-Buffer` — call `d` fills the vector buffer it is handed.  Handed null it has none to fill,

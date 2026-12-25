@@ -35,6 +35,10 @@ import os
 import re
 import sys
 
+if "--help" in sys.argv:
+    print(__doc__)
+    sys.exit()
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAN = os.path.dirname(HERE)
 ROOT = os.path.abspath(os.path.join(PLAN, "..", "..", "..", ".."))
@@ -76,13 +80,13 @@ def main():
     ruled, read = {}, {}
     rp = os.path.join(PLAN, "script-verdicts-ruled.tsv")
     if os.path.exists(rp):
-        for line in open(rp):
+        for line in open(rp, encoding="utf-8"):
             p = line.rstrip("\n").split("\t")
             if len(p) >= 2 and not line.startswith("#"):
                 ruled[p[0]] = p[1]
                 read[p[0]] = p[2:]
     rows = []
-    for line in list(open(os.path.join(PLAN, "rust-tied-scripts.tsv")))[1:]:
+    for line in list(open(os.path.join(PLAN, "rust-tied-scripts.tsv"), encoding="utf-8"))[1:]:
         order, _tie, _tranche, path, lines, callers, _contract, _status = line.rstrip("\n").split("\t")
         text = open(os.path.join(ROOT, path), encoding="utf-8", errors="ignore").read()
         code, _comment = split(text, path)
@@ -115,7 +119,7 @@ def main():
         how = "read" if path in read else "pattern"
         rows.append((int(order), verdict, "+".join(uses), path, lines, callers or "—", " · ".join(evidence), how))
     rows.sort(key=lambda r: (r[0], ORDER.index(r[1]) if r[1] in ORDER else 9, r[3]))
-    with open(os.path.join(PLAN, "script-verdicts.tsv"), "w") as out:
+    with open(os.path.join(PLAN, "script-verdicts.tsv"), "w", encoding="utf-8") as out:
         out.write("order\tverdict\tuses\tscript\tlines\tcallers\tevidence\tby\n")
         for r in rows:
             out.write("\t".join(str(x) for x in r) + "\n")

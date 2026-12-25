@@ -882,14 +882,19 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     return ex(joined, jt);
   }
   // A `τ?` record join borrows what either arm does; each arm keeps its own type.
-  if el_types::base(t.tp) is TyReference && t.tp is TyOptional && f.tp is TyOptional {
+  // `own_joined_call_arms`: where it borrows, an arm whose call mints the record gets a home in
+  // this frame, as the record joins around it do.  Without one, a `??` over the join
+  // (`(if c { place(s) } else { mint(s) }) ?? d`) left the minted store with no owner.
+  if el_types::is_heap_record(el_types::base(t.tp)) && t.tp is TyOptional && f.tp is TyOptional {
     ds = el_types::deps(t.tp);
     for x in el_types::deps(f.tp) {
       if !ds.contains(x) {
         ds += [x];
       }
     }
-    return ex(el_ir::v_if(c.code, t.code, f.code), el_types::with_deps(t.tp, ds));
+    ojt = el_types::with_deps(t.tp, ds);
+    ojoined = el_ir::v_if(c.code, t.code, f.code);
+    return ex(if !e.first_pass && len(ds) > 0 { own_join_arm(e, vars, ojoined, ojt) } else { ojoined }, ojt);
   }
   // `merge_dependencies` for a vector join: the `if` borrows what either arm's vector does —
   // each arm's own `__vdb_N` included.  A union, not a pick: an arm's fresh vector reads as
@@ -956,12 +961,6 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     return ex(el_ir::v_if(c.code, t.code, f.code), ir::TyOptional { inner: t.tp });
   }
   jt_end = if el_types::is_unknown(t.tp) && !el_types::is_unknown(f.tp) { f.tp } else { t.tp };
-  // `own_joined_call_arms` for a join of two `S?` arms that borrows: an arm whose call mints the
-  // record gets a home in this frame, as the record joins above do.  Without one, a `??` over
-  // the join (`(if c { place(s) } else { mint(s) }) ?? d`) left the minted store with no owner.
-  if !e.first_pass && t.tp is TyOptional && f.tp is TyOptional && len(el_types::deps(jt_end)) > 0 && el_types::is_heap_record(el_types::base(jt_end)) {
-    return ex(own_join_arm(e, vars, el_ir::v_if(c.code, t.code, f.code), jt_end), jt_end);
-  }
   ex(el_ir::v_if(c.code, t.code, f.code), jt_end)
 }
 

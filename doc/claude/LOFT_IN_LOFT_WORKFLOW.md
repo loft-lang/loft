@@ -27,8 +27,8 @@ scripts/integration.py update
 ```
 
 It merges the branch `integration-ready` into yours, with the suite commit that belongs to it, and
-fetches its loft and check tools.  `integration-ready` is the newest commit that passed every check
-and whose builds can all be downloaded.  Commit your work first.
+fetches its loft and check tools.  `integration-ready` is the newest commit that is a sound base: its
+loft and check tools work and can be downloaded.  Commit your work first.
 
 | Answer | What to do |
 |---|---|
@@ -68,7 +68,8 @@ wrong answer.  Read the message before you call it a crash.
 
 **Where a pass shows it.**  The job `loft-in-loft programs with the offered tools` checks the
 programs that changed since `integration-ready` and a fixed fortieth of the corpus: its `FAIL`
-lines are as above.  The page of the run has the report on the C.  The whole corpus runs in
+lines are as above.  The report on the C is on the page of the checks that follow
+(`ready-checks.yml`).  The whole corpus runs in
 `loft-in-loft.yml`, on a pull request and on `main`, not in a pass.
 
 **Where the known ones are listed.**
@@ -161,16 +162,35 @@ gh api repos/loft-lang/loft/actions/jobs/<job id>/logs
 | `a fresh checkout builds from the state` | one changed file costs one front end and at most two C compiles elsewhere |
 | `language suite (0/4)` … `(3/4)` | every rule's cells hold in **Rust's** loft, on both backends |
 | `loft-in-loft programs with the offered tools` | the changed programs and the sample agree with Rust |
-| `C from Rust and from loft in loft` | nothing: it reports, see the next question |
+| `integration-ready` | all of the above; the branch has moved to this commit |
+
+Then two more runs start on that commit (`gh run list -R loft-lang/loft -w <file>`):
+
+- **The checks**, `ready-checks.yml`.  Green: a pull request can be cut from the commit.  Red: the
+  branch stays where it is, and the fix goes into the next pass or onto `daily-pr`.
+- **The round**, `ready-round.yml`: the corpus whole, and programs with their libraries.  It only
+  reports.
+
+| Job of the checks | What green proves |
+|---|---|
 | `clippy`, `hygiene`, `census`, `rules, decisions, suite pin`, `documents and catalogues` | the Rust sources, the counted lists, the citations and the documentation are in order |
-| `integration-ready` | all of the above but the report on the C; the branch has moved to this commit |
+| `quick checks of every push` | the text checks a pull request runs are green too: format, catalogue, receipts, documentation (`scripts/pr_checks.py`) |
+| `Rust tests 1/3 (…)`, `front-end allocation pins` | the Rust tests of what changed since the last commit whose checks were green, by the subjects in the name; the whole curated set where the change reaches every test (`scripts/pass_tests.py plan`) |
+| `C from Rust and from loft in loft` | nothing: it reports, see the next question |
+
+`python3 scripts/ready_overview.py` says in its last line whether a pull request can be cut.  How far the loft-written compiler is from doing
+without the Rust one is in the part before it, a line per
+subject beside the round before.
 
 ## Where does my C differ, and what does each step cost
 
-On GitHub, for a sample of the corpus and its largest programs: open the page of the run
+On GitHub, for a sample of the corpus and its largest programs: open the page of the checks' run
 (`gh run view <run id> -R loft-lang/loft --web`).  The report has the number of programs and
-functions that differ, the programs that are furthest apart, the ones only one side accepts, and
-the processor time and peak memory of Rust and of each of the three steps.  The differences:
+functions that differ, the causes with the one in most programs first, the programs that are
+furthest apart, the ones only one side accepts, and the processor time and peak memory of Rust and
+of each of the three steps.  A cause has the first line that differs, the step it comes from, and
+the smallest program that shows it.  Every function that differs is a line of `functions.tsv`,
+beside the differences themselves:
 
 ```bash
 gh run download <run id> -R loft-lang/loft -n emitted-c -D /tmp/emitted-c
@@ -183,12 +203,13 @@ python3 scripts/emit_compare.py prog.loft --out /tmp/emit
 ```
 
 It ends with the same report, and `/tmp/emit/0000-prog.loft.diff` is the difference, Rust's lines
-with `-`.  The first word of its answer:
+with `-`.  Rust's side is `loft --emit-c`; `--form run` compares what `loft --native` compiles.
+The form of `--ship` is not compared: loft in loft does not write it.  Only `same` is equal:
 
 | Answer | Meaning |
 |---|---|
 | `same` | the texts are equal |
-| `differs in numbers or order only` | often another numbering of types, which means nothing; a changed constant reads the same, so look |
+| `differs in numbers or order only` | a difference as the next one; often another numbering of types or functions |
 | `differs` | another text; the answer of the program can still be the same |
 | `only Rust writes C`, `only loft in loft writes C` | one side refused; the column `why` has the message |
 

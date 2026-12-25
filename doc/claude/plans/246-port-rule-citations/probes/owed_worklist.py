@@ -21,6 +21,11 @@ starts, not a ruling:
 import collections
 import os
 import re
+import sys
+
+if "--help" in sys.argv:
+    print(__doc__)
+    sys.exit()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAN = os.path.dirname(HERE)
@@ -31,7 +36,7 @@ ORDER = ("holdout-gone", "refuses", "other", "emission", "diagnostic-extra", "in
 def held():
     out = set()
     for f in ("loft_in_loft.fails.tsv", "loft_in_loft.attic.fails.tsv"):
-        for line in open(os.path.join(ROOT, "selfhost", "bench", f)):
+        for line in open(os.path.join(ROOT, "selfhost", "bench", f), encoding="utf-8"):
             if line.strip() and not line.startswith("#"):
                 out.add(os.path.basename(line.split("\t")[0].strip()))
     return out
@@ -60,7 +65,7 @@ def main():
     base = os.path.join(ROOT, "selfhost", "citations", "src")
     for d, _, files in os.walk(base):
         for f in sorted(files):
-            for line in open(os.path.join(d, f)):
+            for line in open(os.path.join(d, f), encoding="utf-8"):
                 a = line.rstrip("\n").split("\t")
                 if a[0] == "registered" and len(a) > 2 and a[2].startswith("the port owes it:"):
                     why = a[2][len("the port owes it:"):].strip()
@@ -68,11 +73,11 @@ def main():
                     rows.append((klass(why, holdouts), rust, a[1], why))
     # A gap whose citation a port file of the register cites for another site: the register
     # cannot hold both, so the gap is kept in owed-displaced.tsv.
-    for line in list(open(os.path.join(PLAN, "owed-displaced.tsv")))[1:]:
+    for line in list(open(os.path.join(PLAN, "owed-displaced.tsv"), encoding="utf-8"))[1:]:
         a = line.rstrip("\n").split("\t")
         rows.append((klass(a[2], holdouts), a[0], a[1], a[2] + " (displaced)"))
     rows.sort(key=lambda r: (ORDER.index(r[0]), r[1], r[2]))
-    with open(os.path.join(PLAN, "owed-worklist.tsv"), "w") as out:
+    with open(os.path.join(PLAN, "owed-worklist.tsv"), "w", encoding="utf-8") as out:
         out.write("class\trust\tcitation\towed\n")
         for r in rows:
             out.write("\t".join(r) + "\n")

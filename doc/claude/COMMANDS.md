@@ -99,6 +99,10 @@ scripts/lil_tools_fetch.py [--list]       # take the loft-in-loft check tools fr
                                          #   Every check does this itself; `--local-tools` or
                                          #   LOFT_LIL_TOOLS=local builds here instead
                                          #   (DEBUG_LOFT_IN_LOFT.md § Where the check's tools come from)
+scripts/pr_checks.py                     # the quick checks a pull request and integration-ready run, by the same commands (--list)
+scripts/ready_overview.py [COMMIT]       # can integration-ready carry `daily-pr`: what is fixed on it,
+                                         #   what was found by way of that, the round on it, how the loft-written
+                                         #   compiler stands beside the Rust one, and whether a PR can be cut
 scripts/chain_times.py keep --run ID     # what a pass of tools-build.yml cost, kept in the pre-release
                                          #   timings-<month>: each job and step, program, suite cell and
                                          #   built file.  Its own last job runs it; add `--dry-run --out DIR`

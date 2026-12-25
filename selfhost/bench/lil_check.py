@@ -1790,6 +1790,7 @@ def main():
             stages = None if pre_runner else (given or fs.result())
             runner = pre_runner or ""
             cgen = pre_cgen or fc.result()
+        scratch.must_start(*(stages or ()), cgen)
         std = os.path.join(tmp, "std.store")
         if not verdict_cache.ensure_std_store(ROOT, o.loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, std):
             sys.exit("the empty program wrote no image")

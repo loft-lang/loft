@@ -243,7 +243,7 @@ def main():
     closed = {}
     closed_path = os.path.join(PLAN, "test-ledger-closed.tsv")
     if os.path.exists(closed_path):
-        for line in open(closed_path):
+        for line in open(closed_path, encoding="utf-8"):
             parts = line.rstrip("\n").split("\t")
             if len(parts) >= 3 and not line.startswith("#"):
                 closed[(parts[0], parts[1])] = parts[2]
@@ -281,11 +281,11 @@ def main():
                           " ".join(sorted(tissues, key=lambda x: int(x[1:]))[:6]) or "—",
                           len(tc), tc[0] if tc else "—", closed.get((f, name), status)))
 
-    with open(os.path.join(PLAN, "test-ledger.tsv"), "w") as out:
+    with open(os.path.join(PLAN, "test-ledger.tsv"), "w", encoding="utf-8") as out:
         out.write("file\tclass\ttests\tlines\trules\tissues\tequivalents\tfirst\tstatus\n")
         for r in frows:
             out.write("\t".join(str(x) for x in r) + "\n")
-    with open(os.path.join(PLAN, "test-ledger-tests.tsv"), "w") as out:
+    with open(os.path.join(PLAN, "test-ledger-tests.tsv"), "w", encoding="utf-8") as out:
         out.write("file\ttest\tclass\trules\tissues\tequivalents\tfirst\tstatus\n")
         for r in trows:
             out.write("\t".join(str(x) for x in r) + "\n")

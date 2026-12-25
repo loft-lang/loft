@@ -52,6 +52,12 @@ on:
         description: 'Space-separated consumer names (default: all)'
         required: false
         type: string
+      built:
+        description: 'take loft from the artifact revalidate-loft-build of this run, and build none'
+        type: boolean
+      parallel:
+        description: 'at most this many consumers at once'
+        type: number
     secrets:
       CONSUMER_TOKEN:
         description: 'read access to the private consumer; absent = that consumer is skipped with a notice'
@@ -76,6 +82,7 @@ jobs:
     timeout-minutes: 120   # dryopea's suite alone runs past ten minutes
     strategy:
       fail-fast: false     # one red consumer must not hide the state of the others
+      max-parallel: ${{ inputs.parallel || 256 }}
       matrix:
         include:
           # repo, branch, the package directories that carry tests (a glob), and whether
@@ -196,7 +203,7 @@ jobs:
         run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold xvfb
 
       - name: Cache cargo + loft build
-        if: steps.tok.outputs.run == 'true'
+        if: ${{ steps.tok.outputs.run == 'true' && !inputs.built }}
         id: cargo-cache
         uses: actions/cache/restore@v4
         with:
@@ -209,8 +216,20 @@ jobs:
           key: consumer-main-health-${{ matrix.private && 'private-' || '' }}${{ hashFiles('loft-src/Cargo.lock') }}
           restore-keys: consumer-main-health-${{ matrix.private && 'private-' || '' }}
 
+      - name: Take the loft of this run
+        if: ${{ steps.tok.outputs.run == 'true' && inputs.built }}
+        uses: actions/download-artifact@v4
+        with:
+          name: revalidate-loft-build
+          path: loft-src/target/release
+      - name: Put that loft on the path
+        if: ${{ steps.tok.outputs.run == 'true' && inputs.built }}
+        run: |
+          chmod +x loft-src/target/release/loft
+          echo "$GITHUB_WORKSPACE/loft-src/target/release" >> "$GITHUB_PATH"
+
       - name: Build loft
-        if: steps.tok.outputs.run == 'true'
+        if: ${{ steps.tok.outputs.run == 'true' && !inputs.built }}
         working-directory: loft-src
         # The components too (`make components`): a dependency with `[native] component =
         # "net"` finds its natives only in `target/components/` beside the binary.
@@ -358,7 +377,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit $fail
       - name: Save cargo cache (main only)
-        if: steps.tok.outputs.run == 'true' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: steps.tok.outputs.run == 'true' && !inputs.built && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |

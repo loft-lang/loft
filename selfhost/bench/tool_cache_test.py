@@ -40,7 +40,7 @@ a = sys.argv[1:]
 if a[0] == "--interpret":
     d = os.path.join(os.environ["XDG_CACHE_HOME"], "loft")
     os.makedirs(d, exist_ok=True)
-    open(os.path.join(d, "program-1.manifest"), "w").write("sig v1|1.0|head|linux|none|@STAMP@//false\n")
+    open(os.path.join(d, "program-1.manifest"), "w", encoding="utf-8").write("sig v1|1.0|head|linux|none|@STAMP@//false\n")
     sys.exit(0)
 out, src, libs, ship = "", a[-1], [], "--ship" in a
 for k, v in zip(a, a[1:]):
@@ -57,32 +57,32 @@ if lib and not ship:
                                                          "@build v1|1.0|head|linux|none|@STAMP@//false\n",
              f"{at}/per-file/{name}/units/shared-1.c": "unit",
              f"{at}/per-file/{name}/main.uses": "shared\n"}
-    now = all(os.path.isfile(f) and open(f).read() == t for f, t in files.items())
+    now = all(os.path.isfile(f) and open(f, encoding="utf-8").read() == t for f, t in files.items())
     if os.path.isfile(f"{at}/per-file/{name}/units/broken.c"): sys.exit("error: broken")
     for f, text in files.items() if not now else ():
         os.makedirs(os.path.dirname(f), exist_ok=True)
-        open(f, "w").write(text)
+        open(f, "w", encoding="utf-8").write(text)
     # The object, named by the C it is made of; one that is taken is dated anew.
     obj = f"{at}/cache/units/unit-{hashlib.sha256(open(lib, 'rb').read()).hexdigest()[:16]}.o"
-    with open(os.environ["LOG"], "a") as fh:
+    with open(os.environ["LOG"], "a", encoding="utf-8") as fh:
         fh.write(f"object {'reused' if os.path.isfile(obj) else 'compiled'}\n")
     os.makedirs(os.path.dirname(obj), exist_ok=True)
-    open(obj, "w").write("object")
-    with open(os.environ["LOG"], "a") as fh:
+    open(obj, "w", encoding="utf-8").write("object")
+    with open(os.environ["LOG"], "a", encoding="utf-8") as fh:
         fh.write(f"file {'reused' if now else 'built'}\n")
-with open(os.environ["LOG"], "a") as fh:
+with open(os.environ["LOG"], "a", encoding="utf-8") as fh:
     fh.write(f"build {name} {'ship' if ship else 'semantics'}\n")
-text = open(src).read()
+text = open(src, encoding="utf-8").read()
 for d in libs:
     p = os.path.join(d, "shared.loft")
-    if os.path.isfile(p): text += open(p).read()
+    if os.path.isfile(p): text += open(p, encoding="utf-8").read()
 std = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "default", "a.loft")
-text += open(std).read()
+text += open(std, encoding="utf-8").read()
 time.sleep(float(os.environ.get("BUILD_SECONDS", "0")))
 exe = os.path.join(out, name)
 # As a real tool, it opens a library beside itself before anything else.
-open(os.path.join(out, "libcrt_shim_1.so"), "w").write("library")
-open(exe, "w").write("#!/bin/sh\n[ -f \"$(dirname \"$0\")/libcrt_shim_1.so\" ] ||"
+open(os.path.join(out, "libcrt_shim_1.so"), "w", encoding="utf-8").write("library")
+open(exe, "w", encoding="utf-8").write("#!/bin/sh\n[ -f \"$(dirname \"$0\")/libcrt_shim_1.so\" ] ||"
                      " { echo 'loft: cannot find the native library' >&2; exit 1; }\ncat <<'EOF'\n" + text + "\nEOF\n")
 os.chmod(exe, 0o755)
 '''
@@ -90,9 +90,9 @@ os.chmod(exe, 0o755)
 GH = r'''#!/usr/bin/env python3
 import json, os, shutil, sys, time
 d = os.environ["GH_DIR"]
-with open(os.environ["LOG"], "a") as fh:
+with open(os.environ["LOG"], "a", encoding="utf-8") as fh:
     fh.write("gh " + " ".join(sys.argv[1:3]) + "\n")
-say = json.load(open(os.path.join(d, "say.json")))
+say = json.load(open(os.path.join(d, "say.json"), encoding="utf-8"))
 time.sleep(say.get("sleep", 0))
 if say.get("fail"):
     sys.exit(say["fail"])
@@ -974,7 +974,7 @@ class Cache(Case):
         out = [p.communicate(timeout=60) for p in runs]
         self.assertEqual(out[0][0], out[1][0])
         self.assertEqual(len(self.logged("build")), 1)
-        self.assertIn("being built by process", out[0][1] + out[1][1])
+        self.assertIn("being built by ", out[0][1] + out[1][1])
 
     def test_the_next_builds_when_a_builder_is_killed(self):
         first = self.start(BUILD_SECONDS="5")
@@ -1174,6 +1174,25 @@ class List(Case):
             self.assertEqual(names_a_tool(path, text, TOOLS), [1], text)
         for path, text in (("a.py", '"""Builds cgen.loft."""\nx = tool("cgen")'), ("a.sh", "# cgen.loft\n$out/cgen")):
             self.assertEqual(names_a_tool(path, text, TOOLS), [], text)
+
+
+class Starting(unittest.TestCase):
+    def test_a_tool_that_does_not_start_is_told_from_one_that_does(self):
+        sys.path.insert(0, HERE)
+        import scratch
+        with tempfile.TemporaryDirectory() as d:
+            def tool(body, mode=0o755):
+                path = os.path.join(d, "tool")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(body)
+                os.chmod(path, mode)
+                return scratch.not_started(path)
+            self.assertIsNone(tool("#!/bin/sh\necho 'usage: tool <image>' >&2\nexit 2\n"))
+            lost = "error while loading shared libraries: libcrt_shim_1.so: cannot open shared object file"
+            self.assertEqual(tool(f"#!/bin/sh\necho 'tool: {lost}' >&2\nexit 127\n"), "tool: " + lost)
+            self.assertIn("no message", tool("#!/bin/sh\nkill -9 $$\n"))
+            self.assertIn("ermission", tool("#!/bin/sh\n", 0o644))
+            self.assertIn("No such file", scratch.not_started(os.path.join(d, "none")))
 
 
 if __name__ == "__main__":

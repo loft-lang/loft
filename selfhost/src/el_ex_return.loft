@@ -1428,18 +1428,19 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // copied into the buffer (`materialize_return_into`), behind its null test.
   // The buffer is bound by it (`RetPromotion::Bind`): no later exit renames it.
   in_loop = lv >= 0 && (len(vars.active_loops) > 0 || vars.whiles > 0) && el_ex_if::made_in_loop(e, vars, lv) && !el_ex_copy::views_local(vars, lv);
-  if in_loop && unrenamed && e.first_pass {
+  lbuf = return_buffer(e, vars);
+  if in_loop && lbuf >= 0 && e.first_pass {
     el_trace::retpromo(e, vars, lv, "Bind");
-    ba0 = attr_nr(el::def(e, d), "__retbuf");
+    ba0 = attr_nr(el::def(e, d), el_vars::name_of(vars, lbuf));
     ret0 = el::def(e, d).returned[0];
     if ba0 >= 0 && !el_types::deps(ret0).contains(ba0) {
       e.b.data.definitions[d].returned = [el_types::with_deps(ret0, el_types::deps(ret0) + [ba0])];
     }
-    return null;
+    return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
-  if in_loop && unrenamed && !e.first_pass {
+  if in_loop && lbuf >= 0 && !e.first_pass {
     el_trace::retpromo(e, vars, lv, "Bind");
-    lcopy = copy_into_buffer(e, vars, x, lv, rb, result);
+    lcopy = copy_into_buffer(e, vars, x, lv, lbuf, result);
     if lcopy != null {
       return ex(ir::NdReturn { inner: lcopy! }, ir::TyNever);
     }
@@ -1447,27 +1448,33 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // `MaterializeView` (loft#306) for a local viewing a store of this frame (a `for` variable over a
   // field): copied into a work ref the first pass renames the buffer onto.
   if lv >= 0 && el_ex_copy::views_local(vars, lv) {
-    // A struct ENUM keeps `__retbuf` in Rust where a struct renames it onto the copy's work ref
-    // — the clause of `classify_ret_promotion_inner` that decides it is not ported: refused.
     // A struct ENUM keeps `__retbuf` where a struct renames it onto the copy's work ref: a work
     // ref typed as a record cannot be the enum's buffer (`wrong_shape_for_buffer`), so the work
-    // ref is minted, substituted out, and the buffer itself takes the copy (`Bind`).
+    // ref is minted, substituted out, and the buffer itself takes the copy (`Bind`).  When an
+    // earlier exit renamed `__retbuf` onto a struct-enum local `evb`, `lv == evb` copies into
+    // `ew` and `lv != evb` copies into `evb`.
     if el_convert::struct_enum(el_types::base(result)) {
-      if !unrenamed {
-        el::refuse(e, "a returned view of a local, answered as a struct enum");
-        return null;
-      }
       ew = el_vars::work_ref(vars, ir::TyReference { n: heap_def(el_types::base(result)), dep: [] });
-      el_vars::unregister_work_ref(vars, ew);
+      evb = return_buffer(e, vars);
       if e.first_pass {
-        eba = attr_nr(el::def(e, d), "__retbuf");
+        el_trace::retpromo(e, vars, ew, "Bind");
+        el_vars::unregister_work_ref(vars, ew);
+        eba = if evb >= 0 { attr_nr(el::def(e, d), el_vars::name_of(vars, evb)) } else { -1 };
         eret = el::def(e, d).returned[0];
         if eba >= 0 && !el_types::deps(eret).contains(eba) {
           e.b.data.definitions[d].returned = [el_types::with_deps(eret, el_types::deps(eret) + [eba])];
         }
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
-      ecopy = copy_into_buffer(e, vars, x, lv, rb, result);
+      if lv == evb {
+        ecopy0 = copy_into_buffer(e, vars, x, lv, ew, result);
+        if ecopy0 != null {
+          return ex(ir::NdReturn { inner: ecopy0! }, ir::TyNever);
+        }
+      }
+      el_trace::retpromo(e, vars, ew, "Bind");
+      el_vars::unregister_work_ref(vars, ew);
+      ecopy = if evb >= 0 { copy_into_buffer(e, vars, x, lv, evb, result) } else { null };
       if ecopy == null {
         el::refuse(e, "a returned view of a local, answered as a struct enum");
         return null;
@@ -1618,7 +1625,8 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // (`return if c { src.h } else { JH { … } }`): the work ref is minted on both passes and the
   // buffer renamed onto it (a struct enum's is bound instead), each arm copied on the second.
   // (A `τ?` struct enum's join too, its buffer bound: `return if c { g[0] } else { null }`.)
-  if x is NdIf && (el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0)) && el::def(e, d).def_type != el::DT_GENERIC && (el_ex_tail_view::bind_leaves(e, vars, x) > 0 || (len(el_types::deps(v.tp)) > 0 && el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp)))) {
+  jbranch = x is NdIf || (branch_value(x) && !(match x { NdBlock { block: jvmb } => jvmb[0].name == "vector_match", _ => false }));
+  if jbranch && (el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0)) && el::def(e, d).def_type != el::DT_GENERIC && (el_ex_tail_view::bind_leaves(e, vars, x) > 0 || (len(el_types::deps(v.tp)) > 0 && el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp)))) {
     jenum = el_convert::struct_enum(el_types::base(result));
     jtd = heap_def(el_types::base(result));
     // (`return_views_local`: the work ref is minted only where an arm views a store of the
@@ -1652,59 +1660,63 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     el::refuse(e, "a `return` of a join reading into locals, copied from a source read once");
     return ex(ir::NdNull, ir::TyNever);
   }
-  // `MaterializeView` for a `??` (or `x?`) whose subject views a store of this frame
-  // (`return_views_local`: `return c.hexes[i]?` under `for c in …`): copied arm by arm into a
-  // work ref the buffer is renamed onto — the held subject behind its null test, the default
-  // whole (`materialize_return_into`).
-  match x {
-    NdBlock { block: nb } => {
-      views = false;
-      for dd in el_types::deps(v.tp) {
-        if dd >= 0 && dd < len(vars.vars) && !vars.vars[dd].argument {
-          views = true;
-        }
+  // `MaterializeView` for a `??` / `!` unwrap (`ncc` / `ncr`) or an argument-viewing call whose
+  // subject views a store of this frame (`return_views_local`): copied into a work ref the
+  // buffer is renamed onto (or bound to `__retbuf` for a struct enum).
+  ncc_ncr = match x { NdBlock { block: nb } => nb[0].name == "ncc" || nb[0].name == "ncr", _ => false };
+  view_call = match x { NdCall { def_nr: vcd } => !projection_op(el::def(e, vcd).name) && returns_argument_view(el::def(e, vcd)), _ => false };
+  if (ncc_ncr || view_call) && (el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0)) && el::def(e, d).def_type != el::DT_GENERIC {
+    views = false;
+    for dd in el_types::deps(v.tp) {
+      if dd >= 0 && dd < len(vars.vars) && !vars.vars[dd].argument {
+        views = true;
       }
-      // A subject that views a local which itself views another (`c` of `for c in …`) takes
-      // the work ref (`return_views_local`); one read off a local that OWNS its record is no
-      // such view, and the buffer is bound and takes the copy itself (`Bind`, no work ref).
-      // (loft#1977: so does a subject read off a stored reference, `h.link ?? S { … }`: the
-      // record it names is no argument's — `reads_a_stored_reference`.)
-      stored = el_ex_tail_view::reads_stored_reference(e, x, []);
-      deep = stored || el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp));
-      if nb[0].name == "ncc" && (views || stored) && el_types::base(result) is TyReference && !(result is TyOptional) {
-        nw = -1;
-        if deep {
-          nw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
-          if unrenamed && !el_expressions::buffer_bound(e) {
-            rename_onto_at_return(e, vars, rb, nw);
-          } else if e.first_pass {
+    }
+    stored = ncc_ncr && el_ex_tail_view::reads_stored_reference(e, x, []);
+    deep = stored || el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp));
+    if (ncc_ncr && (views || stored)) || (view_call && deep) {
+      nenum = el_convert::struct_enum(el_types::base(result));
+      ntd = heap_def(el_types::base(result));
+      nw = -1;
+      if deep {
+        nw = el_vars::work_ref(vars, if nenum { ir::TyReference { n: ntd, dep: [] } } else { el_types::without_deps(el_types::base(result)) });
+        if unrenamed && !el_expressions::buffer_bound(e) && !nenum {
+          rename_onto_at_return(e, vars, rb, nw);
+        } else {
+          if e.first_pass {
+            el_trace::retpromo(e, vars, nw, "Bind");
             el_vars::unregister_work_ref(vars, nw);
           }
-        } else if unrenamed {
-          bba = attr_nr(el::def(e, d), "__retbuf");
-          bret = el::def(e, d).returned[0];
-          if bba >= 0 && !el_types::deps(bret).contains(bba) {
-            e.b.data.definitions[d].returned = [el_types::with_deps(bret, el_types::deps(bret) + [bba])];
+          nb0 = return_buffer(e, vars);
+          bba0 = if nb0 >= 0 { attr_nr(el::def(e, d), el_vars::name_of(vars, nb0)) } else { attr_nr(el::def(e, d), "__retbuf") };
+          bret0 = el::def(e, d).returned[0];
+          if bba0 >= 0 && !el_types::deps(bret0).contains(bba0) {
+            e.b.data.definitions[d].returned = [el_types::with_deps(bret0, el_types::deps(bret0) + [bba0])];
           }
         }
-        if e.first_pass {
-          return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+      } else if unrenamed {
+        bba = attr_nr(el::def(e, d), "__retbuf");
+        bret = el::def(e, d).returned[0];
+        if bba >= 0 && !el_types::deps(bret).contains(bba) {
+          e.b.data.definitions[d].returned = [el_types::with_deps(bret, el_types::deps(bret) + [bba])];
         }
-        nbuf = return_buffer(e, vars);
-        if nw >= 0 && nw != nbuf {
-          el_vars::unregister_work_ref(vars, nw);
-        }
-        ntd = heap_def(el_types::base(result));
-        nowned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [nbuf]);
-        ncopy = if nbuf >= 0 && ntd >= 0 { el_ex_copy::copy_arms(e, vars, v.code, nbuf, ntd, nowned) } else { null };
-        if ncopy != null {
-          return ex(ir::NdReturn { inner: ncopy! }, ir::TyNever);
-        }
-        el::refuse(e, "a `return` of a `??` over a view of a local, copied from a source read once");
-        return ex(ir::NdNull, ir::TyNever);
       }
-    },
-    _ => {}
+      if e.first_pass {
+        return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+      }
+      nbuf = return_buffer(e, vars);
+      if nw >= 0 && nw != nbuf {
+        el_trace::retpromo(e, vars, nw, "Bind");
+        el_vars::unregister_work_ref(vars, nw);
+      }
+      nowned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [nbuf]);
+      ncopy = if nbuf >= 0 && ntd >= 0 { el_ex_copy::copy_arms(e, vars, v.code, nbuf, ntd, nowned) } else { null };
+      if ncopy != null {
+        return ex(ir::NdReturn { inner: ncopy! }, ir::TyNever);
+      }
+      el::refuse(e, "a `return` of a `??` over a view of a local, copied from a source read once");
+      return ex(ir::NdNull, ir::TyNever);
+    }
   }
   null
 }

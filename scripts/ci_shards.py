@@ -46,6 +46,7 @@ table only weights; the file list is read from `tests/`), so nothing can run now
 
 import re
 import statistics
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -74,9 +75,23 @@ TEST_THREADS = 4
 HTML_MARKS = ("--html", "html_wasm", ".html")
 
 
+# Leave out what `test_subjects.sh` calls heavy, as a run before a push does.
+curated = False
+
+
+def heavy_of_a_push() -> set[str]:
+    """`HEAVY_BINARIES` of `scripts/test_subjects.sh`, the one list of them."""
+    names = subprocess.run(
+        ["bash", "-c", 'source scripts/test_subjects.sh && echo "${HEAVY_BINARIES[@]}"'],
+        cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    if not names:
+        raise SystemExit("ci_shards: scripts/test_subjects.sh names no HEAVY_BINARIES")
+    return set(names)
+
+
 def excluded_binaries() -> set[str]:
     """Excluded from every leg by the filterset's `not binary(x)` (dedicated steps run them)."""
-    out = set()
+    out = heavy_of_a_push() if curated else set()
     for clause in ci_test_filter.BASE:
         m = re.fullmatch(r"not binary\((\w+)\)", clause)
         if m:
@@ -158,6 +173,25 @@ def heavy_binaries() -> list[str]:
     return sorted(b for b in serial_binaries() if b != CORPUS_BINARY and drives_html(b))
 
 
+def weigh(names: list[str]) -> dict[str, float]:
+    """The test seconds of each binary; one the table does not know weighs its median."""
+    w = weights()
+    median = statistics.median(w.values()) if w else 1.0
+    return {b: w.get(b, median) for b in names}
+
+
+def deal(names: list[str], legs: int, first: float = 0.0) -> list[tuple[float, list[str]]]:
+    """`names` over `legs` legs, heaviest first, each into the lightest leg; the first leg
+    starts with `first` seconds."""
+    weight = weigh(names)
+    out: list[list] = [[first if i == 0 else 0.0, []] for i in range(legs)]
+    for b in sorted(names, key=lambda b: (-weight[b], b)):
+        leg = min(out, key=lambda l: l[0])
+        leg[0] += weight[b]
+        leg[1].append(b)
+    return [(secs, bins) for secs, bins in out]
+
+
 def packs() -> list[list[str]]:
     """The binaries packed onto the `heavy` leg beside its serial ones, then the rest legs'
     binaries, `REST_LEGS` lists — `1 + REST_LEGS` lists in leg order (`heavy` first).
@@ -168,17 +202,8 @@ def packs() -> list[list[str]]:
     """
     taken = set(heavy_binaries()) | {CORPUS_BINARY} | excluded_binaries()
     rest = [b for b in all_binaries() if b not in taken]
-    w = weights()
-    median = statistics.median(w.values()) if w else 1.0
-    weight = {b: w.get(b, median) for b in rest}
-    serial = sum(w.get(b, median) for b in heavy_binaries())
-    legs: list[list] = [[0.0, []] for _ in range(1 + REST_LEGS)]
-    legs[0][0] = serial
-    for b in sorted(rest, key=lambda b: (-weight[b], b)):
-        leg = min(legs, key=lambda l: l[0])
-        leg[0] += weight[b]
-        leg[1].append(b)
-    return [sorted(names) for _, names in legs]
+    serial = sum(weigh(heavy_binaries()).values())
+    return [sorted(names) for _, names in deal(rest, 1 + REST_LEGS, serial)]
 
 
 def leg_binaries(shard: str) -> list[str]:

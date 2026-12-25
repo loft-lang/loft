@@ -894,3 +894,59 @@ with the writer.
 | item | what | trigger / size |
 |---|---|---|
 | **H — reuse compiled blocks** | Every loft rebuild invalidates every cached native test program (the key folds the whole `libloft` rlib) and, on a development build, every library artifact; and each test program carries the standard library's 3.3k lines through `rustc` again (~70 % of its generated Rust).  Keying both on generated source ⊕ the runtime's fingerprint, and compiling the standard library once for the test tier, is [@PLN200 B7](plans/200-backend-structure.md#b7--testing-reuse-compiled-blocks) | after @PLN191's runtime crate; B7.5 earlier; M–L |
+
+## The daily overview, as it was planned (built in `miri.yml`)
+
+Two problems today: a red nightly is **undifferentiated** (six nights of
+`registry-validation` failure looked identical to the five before it, so nobody
+reached the cause), and **every** non-success files a GitHub issue — which is how
+a jq crash in a matrix selector became a ticket.
+
+#### Narrow the auto-issue to the blocking class
+
+`notify` currently watches nine gates and files on any non-success. It should file
+**only** when the language itself is unsound:
+
+- Miri hard-UB · POISON arena-UAF · ASan UAF/OOB · debug-assertions
+
+Everything else reports without ticketing. Once those four are gated per-PR
+(section D of the history companion), a nightly red in them means something slipped past the PR gate —
+exactly the case worth interrupting a human for.
+
+#### One "Daily status" run, not an issue list
+
+A single scheduled workflow, after the others, writing **one job summary**:
+
+- every gate with conclusion + link
+- the library warning dashboard (`lib_warning_scan.py collect`)
+- `registry-validation` result, per package
+- in-flight library branches
+- anything INCONCLUSIVE — a gate that did not run proves nothing
+
+Its own conclusion goes red **only** on the blocking class, so a README badge for
+that one workflow answers "is anything blocking?" without opening anything. Cost
+is API calls — well under a minute.
+
+#### What "implemented" means here
+- **Phase 4** — `notify` files an issue only for the gates whose red means *the language
+  is broken*, never from a PR; `daily-status` writes the single digest.  Which gates those
+  are is **not repeated here**: each job in `miri.yml` carries `# @nightly-class:
+  unsound|report` as the first line of its block, and `notify.needs`, `daily-status.needs`
+  and the digest's closing sentence are all derived from it, with
+  `doc_hygiene::nightly_gate_classes_drive_every_list_that_reads_them` failing when they
+  disagree or when a job carries no class at all.  The rule that motivates the marker is
+  the one the job list always stated — a gate absent from `needs` reads as green and
+  AUTO-CLOSES the issue — and the marker exists because prose did not enforce it: `valgrind`
+  was in no list at all, so when memcheck went red on 2026-09-07 the filed issue named only
+  `poison,debug-asserts` and the next green run would have closed it with valgrind still
+  failing.  @PLN154's `stack-shadow` costs ~2x the in-process interpreter
+  corpus (67-93 s against ~50 s for `loft_suite` locally, the spread being box contention), needs no sanitizer and no nightly
+  toolchain, and covers the residence POISON cannot describe: poison needs the slot to hold
+  a distinguishable byte pattern, and a recycled frame slot holds a plausible one.
+
+## `CI_MAX_FAIL`: what stopping at one failure cost
+
+Measured 2026-09-08 across the two-checkout join — three consecutive
+gates, each cancelled at a different first failure: a stale `doc/pkg` browser bundle, then a
+golden mismatch, then a whole-corpus keyed-store regression that had been present the entire
+time and was the serious one. Two full gates bought no information about it.

@@ -8,6 +8,7 @@
 Two bare repositories stand for loft and its suite on GitHub.  `joins` is the checkout of the agent
 that moves `integration-ready`, `mine` an agent's own.  The scripts that check and fetch are
 stand-ins that write their arguments to a log."""
+import json
 import os
 import shutil
 import subprocess
@@ -17,13 +18,31 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUB = """import os, sys
-with open(os.environ["LOG"], "a") as fh:
+with open(os.environ["LOG"], "a", encoding="utf-8") as fh:
     fh.write(" ".join([os.path.basename(sys.argv[0]), *sys.argv[1:]]) + "\\n")
 name = os.path.basename(sys.argv[0]).split(".")[0].replace("-", "_").upper()
 print(os.environ.get("SAY_" + name, ""))
 if os.environ.get("TOUCH_" + name):
-    open(os.environ["TOUCH_" + name], "a").write("edited")
+    open(os.environ["TOUCH_" + name], "a", encoding="utf-8").write("edited")
 sys.exit(int(os.environ.get("EXIT_" + name, "0")))
+"""
+
+# A `gh api` over the runs in $RUNS; a run it is asked to cancel has ended.
+GH = """import json, os, re, sys
+if os.environ.get("GH_FAILS"):
+    sys.exit("HTTP 502")
+runs, path = json.load(open(os.environ["RUNS"], encoding="utf-8")), sys.argv[-1]
+log = open(os.environ["LOG"], "a", encoding="utf-8")
+if "POST" in sys.argv:
+    run, how = re.search(r"runs/(\\d+)/([\\w-]+)$", path).groups()
+    log.write(f"{run} {how}\\n")
+    next(r for r in runs if r["id"] == int(run))["status"] = "completed"
+    json.dump(runs, open(os.environ["RUNS"], "w", encoding="utf-8"))
+else:
+    w = re.search(r"workflows/([\\w.-]+)/runs", path)[1]
+    log.write(f"list {w}\\n")
+    # Every branch's: the script has to choose by itself too.
+    print(json.dumps({"workflow_runs": [r for r in runs if r["workflow"] == w]}))
 """
 
 
@@ -49,7 +68,7 @@ class Integration(unittest.TestCase):
         self.commit(self.suite("joins"), {"loft-suite": STUB, "rules/heap/B-Copy/one.loft": "1"})
         self.git(self.suite("joins"), "push", "-q", "origin", "HEAD:main")
         files = {f"scripts/{n}": read(os.path.join(HERE, n)) for n in ("integration.py", "suite_pin.py")}
-        files.update({n: STUB for n in ("scripts/after.py", "scripts/lil_tools_fetch.py", "selfhost/bench/lil_check.py")})
+        files.update({n: STUB for n in ("scripts/after.py", "scripts/lil_tools_fetch.py", "scripts/walk_census.py", "selfhost/bench/lil_check.py")})
         self.commit(self.joins, {**files, ".gitignore": "__pycache__\n", "a.txt": "a\n",
                                  "tests/loft-suite.pin": self.head(self.suite("joins")) + "\n"})
         self.ready()
@@ -227,7 +246,8 @@ class Integration(unittest.TestCase):
         loft = os.path.join(self.mine, "target", "release", "loft")
         self.assertEqual(self.logged(), [
             "lil_tools_fetch.py loft", f"after.py join --since {base}",
-            f"loft-suite run --loft {loft} --mode both-c --exact @FR-B-Mine", f"lil_check.py --loft {loft} --changed {base}"])
+            f"loft-suite run --loft {loft} --mode both-c --exact @FR-B-Mine", f"walk_census.py --changed {base}",
+            f"lil_check.py --loft {loft} --changed {base}"])
 
     def test_an_offer_holds_both_commits_the_issues_and_the_runs(self):
         self.work()
@@ -238,7 +258,7 @@ class Integration(unittest.TestCase):
         for line in (f"Loft: {self.head(self.mine)}", f"Suite: {self.pin()}", "Issues: #7 #9 #12",
                      "Tools: built by the loft of this commit", "join it before the next"):
             self.assertIn(line, body)
-        self.assertEqual(sum(line.startswith("Ran: ") for line in body), 3)
+        self.assertEqual(sum(line.startswith("Ran: ") for line in body), 4)
         self.assertEqual(self.git(self.tmp + "/loft.git", "rev-parse", "refs/offers/agent^"), self.head(self.mine))
 
     def test_an_offer_says_that_its_loft_has_not_compiled_the_tools(self):
@@ -264,7 +284,7 @@ class Integration(unittest.TestCase):
 
     def test_each_red_step_is_red(self):
         self.work()
-        for step in ("AFTER", "LOFT_SUITE", "LIL_CHECK"):
+        for step in ("AFTER", "LOFT_SUITE", "WALK_CENSUS", "LIL_CHECK"):
             self.run_("check", code=1, say="red: ", **{"EXIT_" + step: "1"})
 
     def test_an_edit_during_the_check_voids_it(self):
@@ -317,6 +337,61 @@ class Integration(unittest.TestCase):
         self.run_("check")
         self.run_("offer")
         self.assertIn(f"  Loft: {sha}", self.run_("offers", say="agent: 3 commits").splitlines())
+
+
+    # ── push ──
+
+    RUNS = [(1, "ready-checks.yml", "integration-ready", "in_progress"), (2, "ready-checks.yml", "integration-ready", "completed"),
+            (3, "ready-round.yml", "integration-ready", "queued"), (4, "ready-round.yml", "integration", "in_progress"),
+            (5, "ci.yml", "daily-pr", "in_progress"), (6, "switch-ab.yml", "main", "in_progress"),
+            (7, "tools-build.yml", "integration", "in_progress")]
+
+    def push(self, *args, runs=RUNS, code=0, say="", **env):
+        """`push` beside a GitHub with `runs`: what it asked to stop, and what it said."""
+        d = os.path.join(self.tmp, "bin")
+        os.makedirs(d, exist_ok=True)
+        self.state = os.path.join(d, "runs.json")
+        with open(self.state, "w", encoding="utf-8") as fh:
+            json.dump([dict(zip(("id", "workflow", "head_branch", "status"), r), html_url=f"page-{r[0]}") for r in runs], fh)
+        with open(os.path.join(d, "gh"), "w", encoding="utf-8") as fh:
+            fh.write(f"#!{sys.executable}\n" + GH)
+        os.chmod(os.path.join(d, "gh"), 0o755)
+        self.commit(self.mine, {"c.txt": str(len(self.logged())) + " ".join(args)})
+        said = self.run_("push", *args, code=code, say=say, PATH=d + os.pathsep + os.environ["PATH"], RUNS=self.state, **env)
+        return [l for l in self.logged() if "cancel" in l], said
+
+    def integration(self):
+        return self.git(self.mine, "ls-remote", "origin", "refs/heads/integration").split("\t")[0]
+
+    def test_an_ordinary_push_stops_nothing(self):
+        self.assertEqual(self.push()[0], [])
+        self.assertEqual(self.integration(), self.head(self.mine))
+
+    def test_an_urgent_push_stops_the_checks_and_the_round_and_nothing_else(self):
+        stopped, said = self.push("--urgent", "loft does not start")
+        self.assertEqual(stopped, ["1 cancel", "3 cancel"])
+        self.assertIn("urgent: loft does not start\nstopped ready-checks.yml  page-1\nstopped ready-round.yml  page-3\n", said)
+        self.assertEqual(self.integration(), self.head(self.mine))
+        # When the branch moved, the stopped runs had ended.
+        self.assertEqual(self.logged()[-1], "list ready-round.yml")
+
+    def test_urgent_with_nothing_to_stop(self):
+        self.push("--urgent", "a fix", runs=self.RUNS[3:], say="no checks and no round")
+        self.assertEqual(self.integration(), self.head(self.mine))
+
+    def test_without_a_reason_or_an_answer_nothing_is_stopped_or_pushed(self):
+        before = self.integration()
+        self.assertEqual(self.push("--urgent", " ", code=1, say="say why")[0], [])
+        self.assertEqual(self.push("--urgent", code=2)[0], [])
+        self.assertEqual(self.push("--urgent", "a fix", code=1, say="was not pushed", GH_FAILS="1")[0], [])
+        self.assertEqual(self.integration(), before)
+
+    def test_a_push_that_could_not_go_stops_nothing(self):
+        self.commit(self.joins, {"b.txt": "b\n"})
+        self.ready("integration")
+        before = self.integration()
+        self.assertEqual(self.push("--urgent", "a fix", code=1, say="only moves forward")[0], [])
+        self.assertEqual(self.integration(), before)
 
 
 if __name__ == "__main__":

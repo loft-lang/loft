@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
 
 //! `@FR-H-Drop`'s reassignment clause at a `return` — a vector local that IS the return buffer
 //! still holds its elements when the function answers another vector, and the delivery empties

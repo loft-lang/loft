@@ -55,6 +55,8 @@ everything.  It chooses no owner among holders, so it needs no § Allowed row (@
 ## The register
 
 `scripts/runtime_lifetime.py` counts each mechanism's source sites; its ids are the rows below.
+Its `loft` and `own` columns count the compiler written in loft (`selfhost/src`, `lib/loft_*`),
+under the same names and under names of its own; they are reported and fail nothing.
 
 | Id | Mechanism | What it decides at run time | Where |
 |---|---|---|---|
@@ -64,7 +66,7 @@ everything.  It chooses no owner among holders, so it needs no § Allowed row (@
 | M4 | Store liveness test (`OpStoreLive`) | whether a store is still allocated before it is read, handed on or freed | `src/capture_takeover.rs`, `src/scopes/` (capture_adoption, owner_handover, drops, …) |
 | M5 | Shared fn-ref detach (`OpFnRefDetachShared`) | whether a rebind hands the same closure back, so the displaced value releases nothing | `src/scopes/closure_keep.rs` |
 | M6 | The capture take-over (`@C180`) | whether a closure kept past its argument's owner takes that store over, tested at each release of the owner | `src/capture_takeover.rs` |
-| M7 | Thread locals | — none in the tree; the row keeps it at zero | — |
+| M7 | Thread locals | — nothing: no thread local takes part in a lifetime. The one in the tree remembers, while a program is built, the absolute path of a source file's name | `src/source_name.rs` (`absolute`) |
 | M8 | Call-bracket free protection, a per-store count | — none: no store carries the count and no free reads it; each case is answered by the compiler (the `B-Ref-Source` refusal of a plain parameter's hand-off, the `B-Ref-Reshape` refusal).  The row keeps the floor at the two no-op natives the self-host port's native numbering still names | `protect_store_frees` / `unprotect_store_frees` (`default/01_code.loft`, `src/native.rs`) |
 | M9 | Generator argument holds, a count | a free deferred to the last of the caller's scope and the generator frame (`@FR-G-Arg-Rebind`) | `Store.frame_holds`, `hold_for_frame` (`src/database/allocation.rs`), `loft_hold_for_frame` |
 | M10 | Generator frame holds, a count | a generator frame and its heap locals freed by the last holder (`@FR-G-Hold`) | `OpCoroutineRetain`, `free_coroutine`, `loft_gen_free` |

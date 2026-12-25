@@ -5,13 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # Daily FULL run (03:00 UTC, clear of the 04:00 miri nightly).  Windows does
-  # NOT run per-PR any more: the Windows leg costs ~30 min and almost never
-  # regresses independently of the Linux/macOS legs that DO run per-PR.
-  # push-to-main and this schedule run the WHOLE matrix on every OS, so Windows
-  # is validated daily and on every merge; the non-required `Windows (daily)`
-  # job mirrors the latest daily result onto each PR — visible, never blocking
-  # (see that job + the `os` matrix in `changes`).
+  # Daily FULL run (03:00 UTC, clear of the 04:00 miri nightly).  Windows and macOS do
+  # not run per PR: they cost much and almost never regress independently of the Linux leg
+  # that does.  push-to-main and this schedule run the WHOLE matrix on every OS (see the
+  # `os` matrix in `changes`); a red there gets an agent the same day (CI_BUDGET.md
+  # § The rule that decides placement).
   schedule:
     - cron: '0 3 * * *'
   # Run the FULL matrix — macOS and Windows included — on any branch, on demand:
@@ -375,9 +373,8 @@ jobs:
   # `Test (windows-latest)` is a branch-protection REQUIRED check, but Windows is
   # validated DAILY now (off the per-PR matrix — see the `on:` comment), so on a
   # PR this job reports that context green as a non-blocking PLACEHOLDER: the
-  # required check is satisfied without spending the ~30-min Windows leg, and the
-  # LIVE Windows state is surfaced by the non-required `Windows (daily)` job below
-  # (which goes RED when the last daily run failed).  To drop this placeholder,
+  # required check is satisfied without spending the ~30-min Windows leg; a red daily
+  # leg is in the issue `advisory-failures.yml` keeps.  To drop this placeholder,
   # remove `Test (windows-latest)` from branch protection's required contexts —
   # a repo-settings change; left required here so this needs no settings change.
   windows-pr-placeholder:
@@ -386,7 +383,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Windows is validated DAILY (off the PR matrix). Live state in the 'Windows (daily)' check. This required context is a non-blocking placeholder on PRs."
+      - run: echo "Windows is validated DAILY (off the PR matrix). The latest daily run of this workflow on main has its state. This required context is a non-blocking placeholder on PRs."
 
   # Same placeholder, same reason, for macOS (@CI_BUDGET): the full macOS leg left
   # the PR matrix because it duplicated ubuntu at ~50% higher cost and WAS the
@@ -550,18 +547,10 @@ jobs:
       # `-g --strip-dwarf` to `wasm-opt` instead of `--strip-debug`, so with the
       # tool absent the named and plain pages come out the same size (2107 KB vs
       # 2106 KB on the run that caught this) and the name section never appears.
-      - name: Install mold + ALSA + headless GL + sqlite + binaryen (Linux only)
+      # @PLN203 C6 — and the C backend's wasm toolchain, without which every C page test skips.
+      - name: Install the packages the tests need (Linux only)
         if: runner.os == 'Linux'
-        run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold libasound2-dev xvfb libgl1-mesa-dri libxkbcommon-x11-0 libsqlite3-0 binaryen
-      # @PLN203 C6 — the C backend's wasm toolchain: `--native-c --html` and `--native-wasm`
-      # build with clang for wasm32-wasi (C10's list).  Without it every C page test skips,
-      # and a skip reads green; a missing package is a warning, not a failed job.
-      - name: Install the C backend's wasm toolchain (Linux only)
-        if: runner.os == 'Linux'
-        run: >
-          timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y
-          clang lld wasi-libc libclang-rt-dev-wasm32
-          || echo "::warning::the wasm C toolchain did not install — the C page tests will skip"
+        uses: ./.github/actions/test-packages
 
       # The repo's cache budget is 10 GB, evicted least-recently-used, and it is
       # the binding constraint on everything below.  Measured 2026-09-28: one run
@@ -832,36 +821,8 @@ jobs:
           # months behind a gate on a path that had left the repo, and the demo
           # it guards stopped compiling without anything turning red.
           LOFT_REQUIRE_GL_GOLD: ${{ runner.os == 'Linux' && '1' || '' }}
-        run: |
-          # The exclusions and the shard boundary both live in the script — the
-          # PR legs and the push/nightly legs have to agree on
-          # them, and a filter spelled twice drifts into a phantom flake.  It reads
-          # the `heavy-serial` membership straight out of .config/nextest.toml
-          # rather than restating it.
-          FILTER="$(python3 scripts/ci_test_filter.py "${{ github.event_name }}" ${{ matrix.shard }})"
-          # Every run drains the whole set, a PR's included: fail-fast surfaces at
-          # most ONE break per shard per run, so a PR with several breaks is fixed
-          # one push at a time while the rest sit unrun behind the first.
-          FAILFAST="--no-fail-fast"
-          echo "nextest filter: $FILTER${FAILFAST:+ (}${FAILFAST}${FAILFAST:+)}"
-          # A rest leg runs the BINARIES it built (`scripts/ci_shards.py`, the `Shard` step
-          # above): nextest takes them as cargo target flags, so the build and the run select
-          # one set.  The earlier `--partition slice:k/3` dealt the TESTS of every binary
-          # across the legs, which is why every leg had to build every binary.
-          TARGETS="${{ steps.shard.outputs.args }}"
-          [ "$TARGETS" = "--all-targets" ] && TARGETS=""
-          echo "nextest targets: ${TARGETS:-(all)}"
-          #
-          # Two passes, as `make ci` runs them: the main pass without the starvation victims
-          # (the rustc-storm makers run wide in the `ci` profile), then the victims ALONE in
-          # `ci-victims`, after every storm has ended.  They live in the `heavy` shard; on the
-          # others their pass selects nothing.  Its junit lands in target/nextest/ci-victims/,
-          # so the duration and speed gates below still read the main pass's report.
-          VICTIMS="$(python3 scripts/ci_test_filter.py victims)"
-          rc=0
-          cargo nextest run --profile ci $FAILFAST $TARGETS -E "($FILTER) - ($VICTIMS)" || rc=$?
-          cargo nextest run --profile ci-victims $FAILFAST --no-tests=pass $TARGETS -E "($FILTER) & ($VICTIMS)" || rc=$((rc + $?))
-          exit $rc
+        # A leg runs the BINARIES it built (the `Shard` step above).
+        run: scripts/ci_test_leg.sh "${{ github.event_name }}" "${{ steps.shard.outputs.args }}"
 
       # Every test finishes inside HALF its per-test limit (the `ci` profile's slow-timeout).
       # The limit is a hang guard, and a healthy test that reaches half of it is one noisy
@@ -1647,12 +1608,12 @@ jobs:
       - name: Release row
         env:
           LOFT_FRONTEND_REPORT: ${{ runner.temp }}/frontend.tsv
-        run: cargo test --release --test frontend_counts -- --ignored
+        run: python3 scripts/pr_checks.py allocation-pins-release
       - name: Debug row
         if: always()
         env:
           LOFT_FRONTEND_REPORT: ${{ runner.temp }}/frontend.tsv
-        run: cargo test --test frontend_counts -- --ignored
+        run: python3 scripts/pr_checks.py allocation-pins
       # The counts this runner measured, in bench/frontend/allocations.tsv's own form, beside
       # what is pinned: a re-pin is a paste of these rows, so it never rests on one box's numbers.
       - name: Measured counts (paste into bench/frontend/allocations.tsv to re-pin)
@@ -1735,7 +1696,7 @@ jobs:
             git fetch --no-tags origin main >/dev/null 2>&1 || true
             base="origin/main"
           fi
-          scripts/check_bundle_fresh.sh "$base"
+          python3 scripts/pr_checks.py browser-bundle --base "$base"
 
   # Markdown-renderer smoke test (the loft-view HTTP renderer).  Extracted from
   # the per-platform `Test` matrix: it tests platform-independent rendering (no
@@ -1822,7 +1783,7 @@ jobs:
         #
         # ⚠ Add this job to branch protection's required checks — the YAML
         # cannot make itself required.
-        run: scripts/sync-fixtures.sh --check-unreleased
+        run: python3 scripts/pr_checks.py fixtures-unreleased
 
   registry-coverage:
     # @windows-exempt: platform-free — reads the registry index
@@ -1852,7 +1813,7 @@ jobs:
         # scripts/.lint_comments_baseline.  The script always exits 0 — new flags
         # surface as GitHub warning annotations, never block the PR.  Standard
         # + baseline ratchet + cleanup workflow: doc/claude/DOC_QUALITY.md § Check.
-        run: scripts/lint_comments.sh --check
+        run: python3 scripts/pr_checks.py comments
 
   # A contract doc states what holds now; its history goes to `<doc>-history.md` (DOC_QUALITY
   # § Maintainer docs 4).  The rule is a judgement, so it is not a merge gate (RELEASE.md
@@ -1869,7 +1830,7 @@ jobs:
       - name: No new date, hash or status word in a contract doc
         run: |
           git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
-          python3 scripts/doc_lint.py --since FETCH_HEAD --changed --fail-on timeline
+          python3 scripts/pr_checks.py doc-timeline --base FETCH_HEAD
 
   # @PLAN53 Wave 2 — the per-PR ASan gate.  ASan is cheap enough (~few min,
   # ubuntu-only, parallel under the windows `Test` long pole) to gate every PR,
@@ -2014,17 +1975,14 @@ jobs:
             ubuntu-cargo-clippy-
 
       - name: Clippy (deny warnings)
-        run: cargo clippy -- -D warnings
+        run: python3 scripts/pr_checks.py clippy
 
       - name: Clippy (all targets, all features, deny warnings)
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: python3 scripts/pr_checks.py clippy-all
       # @PLN184 E1 — the Windows leg of this job: lint the code `cfg(windows)` hides from the
-      # Linux run, cross-target on this runner (no Windows runner needed for a lint).  Without
-      # default features: `ring` (registry, remote-store) needs a Windows C toolchain to build.
+      # Linux run, cross-target on this runner (no Windows runner needed for a lint).
       - name: Clippy (the Windows target, deny warnings)
-        run: |
-          rustup target add x86_64-pc-windows-msvc
-          cargo clippy --lib --bins --no-default-features --features mmap,native-extensions,threading,random --target x86_64-pc-windows-msvc -- -D warnings
+        run: python3 scripts/pr_checks.py clippy-windows
       - name: Save cargo cache (main only)
         if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
@@ -2049,7 +2007,7 @@ jobs:
           components: rustfmt
 
       - name: Check formatting
-        run: cargo fmt -- --check
+        run: python3 scripts/pr_checks.py format
 
   # loft's own source in the ONE format `loft fmt` writes (FORMATTER.md § The CI check): loft
   # in loft (`selfhost/`) and the in-tree libraries (`lib/`); a published library's own CI runs
@@ -2089,7 +2047,7 @@ jobs:
       - name: Build loft
         run: cargo build --release --bin loft
       - name: loft in loft and the in-tree libraries are in the canonical format
-        run: target/release/loft fmt --check selfhost lib
+        run: python3 scripts/pr_checks.py loft-format
 
   # Prevent browser-side "Failed to grow table" / "import mismatch"
   # errors from reaching the deployed site by rebuilding BOTH browser
@@ -2304,7 +2262,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Run drift checks
-        run: scripts/check_doc_drift.sh
+        run: python3 scripts/pr_checks.py doc-drift
 
       # The documentation lint's PR gate (doc/claude/DOC_CONTRACT.md, @PLN172).  It blocks
       # only GROWTH: a change may not add a stamp, history or two-h1 finding, and may not
@@ -2315,7 +2273,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
-          python3 scripts/doc_lint.py --gate --since FETCH_HEAD --changed
+          python3 scripts/pr_checks.py doc-lint --base FETCH_HEAD
 
       # The label guard's parser (`.github/scripts/label-guard.js`) decides which
       # triage labels an issue body asks for.  Every way it can be wrong is
@@ -2325,14 +2283,14 @@ jobs:
       # on the way in (the `wa:` dropdown was never read; a freeform filer had no
       # channel), so this is not a formality.
       - name: Label-guard parser selftest
-        run: node tools/label_guard_selftest.mjs
+        run: python3 scripts/pr_checks.py label-guard
 
       # The same argument for the `Contract:` trailer parser: the push workflow
       # applies the `contract:` label off it, and a regex that stopped matching
       # would apply nothing — indistinguishable from a fix nobody judged, which
       # is the one reading that axis must never get wrong.
       - name: Contract-trailer parser selftest
-        run: python3 scripts/contract_labels.py --self-test
+        run: python3 scripts/pr_checks.py contract-trailer
 
       - name: Summary
         if: always()
@@ -2363,9 +2321,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Coverage — every implementation file maps to a catalogue entry
-        run: scripts/feature_coverage.sh --check
+        run: python3 scripts/pr_checks.py feature-coverage
       - name: Hygiene — no dangling @F/@I tag
-        run: scripts/feature_hygiene.sh --check
+        run: python3 scripts/pr_checks.py feature-tags
 
   # @PLAN53 — surface the latest nightly health as a sticky PR comment, from
   # BOTH nightly sources: miri.yml (Miri / ASan / toolchain-matrix) and the
