@@ -174,8 +174,8 @@ def offered(entry, exe):
         os.chmod(exe, 0o755)
     except (OSError, EOFError, tarfile.TarError, zlib.error) as e:
         raise Refused(f"{asset} did not arrive whole: {e}")
-    if not _starts(exe):
-        raise Refused(f"{asset} does not start on this system")
+    if why := _no_start(exe):
+        raise Refused(f"{asset} does not start on this system: {why}")
     return True
 
 
@@ -374,17 +374,20 @@ def _download(root, run, artifact):
     return dest
 
 
-def _starts(exe):
-    """Whether the tool `exe` runs here from its own directory: told nothing to do, a tool answers
-    with its usage (exit 2) or nothing (0).  It is run in an empty directory with an empty home, so
+def _no_start(exe):
+    """Why the tool `exe` does not run here from its own directory, or `None`: told nothing to do, a
+    tool answers with its usage (exit 2) or nothing (0).  It is run in an empty directory with an empty home, so
     a library that only this machine's user has does not hide that one is missing beside it."""
     with tempfile.TemporaryDirectory(prefix="loft-tool-start-") as empty:
         try:
             p = subprocess.run([os.path.abspath(exe)], cwd=empty, env={"PATH": os.defpath, "HOME": empty},
                                stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-    return p.returncode in (0, 2)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return str(e)
+    if p.returncode in (0, 2):
+        return None
+    said = " ".join((p.stderr + p.stdout).decode("utf-8", "replace").split())
+    return f"exit {p.returncode}, it said: {said[-400:] or 'nothing'}"
 
 
 def _loads(exe):
@@ -408,8 +411,8 @@ def fetch(root, name, found, inputs=None):
     exe = os.path.join(from_dir, name)
     if not os.path.isfile(exe):
         raise Refused(f"run {found.run} on GitHub holds no {name}")
-    if not _starts(exe):
-        raise Refused(f"GitHub's build of {found.sha[:10]} does not start on this system")
+    if why := _no_start(exe):
+        raise Refused(f"GitHub's build of {found.sha[:10]} does not start on this system: {why}")
     manifest = os.path.join(from_dir, scratch.MANIFEST)
     if inputs is not None and os.path.isfile(manifest):
         with open(manifest, encoding="utf-8") as fh:

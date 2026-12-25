@@ -1,3 +1,6 @@
+# Outside a repository it says what it needs.
+exit 2 {tool}
+says start it in the root of a git repository
 # A repository of two files, one with a link that leads nowhere.
 git init -q
 cp {program} {out}/rows.loft

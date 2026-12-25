@@ -60,7 +60,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lil_tools_fetch  # noqa: E402
-from lil_tools_fetch import (ROOT, REPO, Refused, _out, _starts, asset_of, download, get_loft,  # noqa: E402
+from lil_tools_fetch import (ROOT, REPO, Refused, _no_start, _out, asset_of, download, get_loft,  # noqa: E402
                              objects_asset, scratch, state_asset)
 import tool_state  # noqa: E402
 import tool_tests  # noqa: E402
@@ -299,8 +299,8 @@ def pack(key, exe, packed):
     with tempfile.TemporaryDirectory() as tmp:
         with tarfile.open(packed) as tar:
             tar.extractall(tmp, filter="data")
-        if not _starts(os.path.join(tmp, os.path.basename(exe))):
-            return "it does not start from an empty directory"
+        if why := _no_start(os.path.join(tmp, os.path.basename(exe))):
+            return f"it does not start from an empty directory: {why}"
     return None
 
 
