@@ -34,6 +34,8 @@ import threading
 import time
 import tomllib
 
+import tool_state
+
 try:
     import fcntl
 except ImportError:
@@ -1238,6 +1240,28 @@ def _build_tool(loft, src, benv, dest, ship, libs, timeout, times=False):
     return exe
 
 
+def _get_state(root, loft, src, want):
+    """Before the build `want`: where this checkout has no per-file state of the tool for this
+    loft, take the one GitHub offers, so that only the edited files are built.  Whether it did."""
+    row, gh = _check_tool(root, src), _fetcher(root)
+    if row is None or gh is None or github_off() or want.ship or "unreachable" in _GITHUB or not gh.linux():
+        return False
+    stamp = source_stamp(root)
+    if f"|{stamp}/" not in loft_compiler_identity(root, loft) or tool_state.stamp_of(root, row["source"]) == stamp:
+        return False
+    try:
+        with tempfile.TemporaryDirectory(prefix="loft-tool-state-") as tmp:
+            packed = os.path.join(tmp, "state")
+            if not gh.download(gh.state_asset(want.name, stamp), packed, replaced=True):
+                return False
+            tool_state.place(root, row["source"], packed, stamp)
+        _say(f"check tools: {want.name} is built from GitHub's per-file state, the edited files alone")
+        return True
+    except (gh.Refused, tool_state.Unfit) as e:
+        _say(f"check tools: {want.name} is built whole, GitHub's per-file state does not serve: {e}")
+        return False
+
+
 def _build_here(root, loft, src, want, libs, timeout):
     """Build `want`, or wait for the run that builds it: `(its directory, how it was come by)`."""
     own = own_cache_base(root)
@@ -1260,7 +1284,20 @@ def _build_here(root, loft, src, want, libs, timeout):
                 started = time.time()
                 stage = tempfile.mkdtemp(prefix=f".build-{want.name}-", dir=want.base)
                 try:
-                    _build_tool(loft, src, want.env, stage, want.ship, libs, timeout, want.times_asked)
+                    build = lambda: _build_tool(loft, src, want.env, stage, want.ship, libs, timeout,
+                                                want.times_asked)
+                    if _get_state(root, loft, src, want):
+                        try:
+                            build()
+                        except SystemExit as e:
+                            # Its sources' fault, or the state's: only a build without it can say.
+                            _say(f"check tools: {want.name} did not build from GitHub's per-file state,"
+                                 f" it is built whole:\n{e}")
+                            tool_state.drop(root, _check_tool(root, src)["source"])
+                            os.makedirs(stage, exist_ok=True)
+                            build()
+                    else:
+                        build()
                     if want.look()[1] != want.times:
                         # Which text the compiler read is unknown, so no digest names this tool:
                         # it serves this run, and the verdicts it gives are not kept.

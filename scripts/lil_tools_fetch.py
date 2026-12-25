@@ -135,6 +135,17 @@ def download(asset, dest, replaced=False):
     return True
 
 
+def linux():
+    """Whether this machine is of the one kind the pre-release has files for."""
+    return (platform.system(), platform.machine()) == ("Linux", "x86_64")
+
+
+def state_asset(name, stamp):
+    """The per-file state of the tool `name` for the loft of the source stamp `stamp`: one name,
+    so the newest build's takes the place of the one before."""
+    return f"state-{name}-{stamp}-linux-x86_64.tar.gz"
+
+
 def objects_asset(name):
     """The objects of the newest build of the tool `name`, for any build that comes to the same C."""
     return f"objects-{name}-linux-x86_64.tar.gz"
@@ -146,15 +157,11 @@ def asset_of(key):
     return f"{key}-linux-x86_64{'.gz' if key.startswith('loft-') else '.tar.gz'}"
 
 
-def _linux():
-    return (platform.system(), platform.machine()) == ("Linux", "x86_64")
-
-
 def offered(entry, exe):
     """Download the tool the pre-release offers as `entry` (`<tool>-<key>`) to the file `exe`, its
     libraries beside it: whether there is one.  One that is not whole or does not start is refused."""
     asset, packed = asset_of(entry), exe + ".packed"
-    if not _linux() or not download(asset, packed):
+    if not linux() or not download(asset, packed):
         return False
     try:
         with tarfile.open(packed) as tar:
@@ -171,7 +178,7 @@ def offered(entry, exe):
 def _offered_loft(exe):
     """Download the loft offered for this checkout's sources to `exe`: whether there is one."""
     asset, packed = asset_of(f"loft-{scratch.source_stamp(ROOT)}"), exe + ".gz"
-    if not _linux() or not download(asset, packed):
+    if not linux() or not download(asset, packed):
         return False
     try:
         with gzip.open(packed) as src, open(exe, "wb") as dst:

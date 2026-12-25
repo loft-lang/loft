@@ -47,17 +47,29 @@ for k, v in zip(a, a[1:]):
     if k == "--out": out = v
     if k == "--lib": libs.append(v)
 name = os.path.basename(src)[:-5]
-# The object of the one library file, named by the C it is made of; one that is taken is dated
-# anew.  The log says whether it was compiled.
+# The per-file build's state of the one library file, as the compiler keeps it: paths from the
+# checkout's root, the source's hash in its header.  The log says whether the file was built.
 import hashlib
+at = os.path.dirname(os.path.abspath(src)) + "/.loft"
 lib = next((p for p in (os.path.abspath(os.path.join(d, "shared.loft")) for d in libs) if os.path.isfile(p)), None)
 if lib and not ship:
-    obj = os.path.join(os.path.dirname(os.path.abspath(src)), ".loft", "cache", "units",
-                       f"unit-{hashlib.sha256(open(lib, 'rb').read()).hexdigest()[:16]}.o")
+    files = {f"{at}/per-file/{name}/hdr/shared.hdr.keys": f"1\n@source {hashlib.sha256(open(lib, 'rb').read()).hexdigest()}\n"
+                                                         "@build v1|1.0|head|linux|none|@STAMP@//false\n",
+             f"{at}/per-file/{name}/units/shared-1.c": "unit",
+             f"{at}/per-file/{name}/main.uses": "shared\n"}
+    now = all(os.path.isfile(f) and open(f).read() == t for f, t in files.items())
+    if os.path.isfile(f"{at}/per-file/{name}/units/broken.c"): sys.exit("error: broken")
+    for f, text in files.items() if not now else ():
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        open(f, "w").write(text)
+    # The object, named by the C it is made of; one that is taken is dated anew.
+    obj = f"{at}/cache/units/unit-{hashlib.sha256(open(lib, 'rb').read()).hexdigest()[:16]}.o"
     with open(os.environ["LOG"], "a") as fh:
         fh.write(f"object {'reused' if os.path.isfile(obj) else 'compiled'}\n")
     os.makedirs(os.path.dirname(obj), exist_ok=True)
     open(obj, "w").write("object")
+    with open(os.environ["LOG"], "a") as fh:
+        fh.write(f"file {'reused' if now else 'built'}\n")
 with open(os.environ["LOG"], "a") as fh:
     fh.write(f"build {name} {'ship' if ship else 'semantics'}\n")
 text = open(src).read()
@@ -586,6 +598,106 @@ class Loft(Case):
         self.assertNotEqual(p.returncode, 0)
 
 
+class State(Case):
+    """The per-file state GitHub offers, taken for a build here."""
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, HERE)
+        import scratch
+        import tool_state
+        self.state, self.stamp = tool_state, scratch.source_stamp(self.a)
+        self.source = "selfhost/bench/lil_elab.loft"
+        self.asset = f"state-lil_elab-{self.stamp}-linux-x86_64.tar.gz"
+        self.run_(LOFT_LIL_TOOLS="local")
+        self.assertEqual(self.logged("file"), ["file built"])
+        self.b = self.checkout("deeper/b")
+        self.offer()
+        shutil.rmtree(self.a)
+        write(self.log, "")
+
+    def offer(self):
+        self.packed = os.path.join(self.tmp, "packed")
+        self.state.pack(self.a, self.source, self.packed)
+        with open(self.packed, "rb") as fh:
+            self.offers.files[self.asset] = fh.read()
+
+    def shared(self, text):
+        write(os.path.join(self.b, "selfhost", "src", "shared.loft"), text)
+
+    def test_another_checkout_builds_only_what_was_edited(self):
+        _, err = self.run_(self.b)
+        self.assertEqual(self.logged("file"), ["file reused"], err)
+        self.assertIn("lil_elab is built from GitHub's per-file state", err)
+        self.assertEqual(sorted(os.listdir(self.b + "/selfhost/bench/.loft/per-file")), ["lil_elab", "lil_elab.lock"])
+        self.shared("// sHared\n")
+        self.run_(self.b)
+        self.assertEqual(self.logged("file"), ["file reused", "file built"])
+
+    def test_the_checkouts_own_state_is_left(self):
+        self.run_(self.b, LOFT_LIL_TOOLS="local")
+        self.shared("// another\n")
+        self.offers.asked.clear()
+        self.run_(self.b)
+        self.assertEqual(self.logged("file"), ["file built"] * 2)
+        self.assertNotIn(self.asset, self.offers.asked)
+        with self.assertRaisesRegex(self.state.Unfit, "a state of its own"):
+            self.state.place(self.b, self.source, self.packed, self.stamp)
+
+    def test_the_state_of_another_loft_is_refused(self):
+        with self.assertRaisesRegex(self.state.Unfit, "made by the loft of"):
+            self.state.place(self.b, self.source, self.packed, "0" * 16)
+        self.assertIsNone(self.state.stamp_of(self.b, self.source))
+
+    def test_the_state_of_another_loft_here_is_replaced(self):
+        keys = self.b + "/selfhost/bench/.loft/per-file/lil_elab/hdr/old.hdr.keys"
+        write(keys, "1\n@build v1|1.0|head|linux|none|" + "0" * 16 + "//false\n")
+        write(self.b + "/selfhost/bench/.loft/per-file/lil_elab/main.uses", "")
+        self.run_(self.b)
+        self.assertEqual(self.logged("file"), ["file reused"])
+        self.assertFalse(os.path.exists(keys))
+
+    def test_a_state_that_is_cut_short_is_refused_and_the_tool_built(self):
+        self.offers.files[self.asset] = self.offers.files[self.asset][:200]
+        _, err = self.run_(self.b)
+        self.assertEqual(self.logged("file"), ["file built"])
+        self.assertIn("per-file state does not serve", err)
+
+    def test_a_build_the_state_breaks_is_made_whole(self):
+        self.a = self.b
+        self.run_(self.b, LOFT_LIL_TOOLS="local")
+        write(self.b + "/selfhost/bench/.loft/per-file/lil_elab/units/broken.c", "")
+        self.offer()
+        shutil.rmtree(self.b + "/selfhost/bench/.loft")
+        self.shared("// edited\n")
+        write(self.log, "")
+        got, err = self.run_(self.b)
+        self.assertIn("did not build from GitHub's per-file state", err)
+        self.assertEqual(self.logged("file"), ["file built"])
+        self.assertIn("// edited", read(got["lil_elab"]))
+
+    def test_none_offered_builds_whole(self):
+        self.offers.files.clear()
+        self.run_(self.b)
+        self.assertEqual(self.logged("file"), ["file built"])
+
+    def test_the_override_and_ci_take_none(self):
+        for k, v in (("LOFT_LIL_TOOLS", "local"), ("CI", "true")):
+            write(self.log, "")
+            self.run_(self.b, **{k: v})
+            self.assertEqual(self.logged("file"), ["file built"])
+            shutil.rmtree(self.b + "/selfhost/bench/.loft")
+            shutil.rmtree(self.b + "/target/selfhost-tools")
+        self.assertEqual(self.offers.asked, [])
+
+    def test_the_compiler_sees_no_variable_that_cannot_change_a_build(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1] + '/selfhost/bench')\nimport scratch\n"
+                "e = {'LOFT_LIL_BUILD_JOBS': '1', 'LOFT_KEEP_TMP': '1', 'LOFT_C_UNITS_JOBS': '16'}\n"
+                "a, b = (scratch._build_env(sys.argv[1], 'loft', x) for x in ({}, e))\nprint(a == b)")
+        p = subprocess.run([sys.executable, "-c", code, self.b], env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.stdout.strip(), "True", p.stderr)
+
+
 class Objects(Case):
     """The objects each build in the workflow starts with, and those it hands on."""
 
@@ -619,6 +731,7 @@ class Objects(Case):
             root = self.checkout(f"other{i}")
             said = self.build(tool, root)
             self.assertEqual(self.logged("object"), ["object reused"], said)
+            self.assertEqual(self.logged("file"), ["file built"])
             self.assertEqual(self.kept(tool, root), first)
 
     def test_an_object_no_longer_used_is_not_handed_on(self):
@@ -693,16 +806,18 @@ class Packed(Case):
 class Publish(unittest.TestCase):
     """The upload, with a stand-in for `gh` and `git`."""
 
-    def test_objects_replaced_now_are_not_pruned_as_old(self):
+    def test_a_state_replaced_now_is_not_pruned_as_old(self):
         sys.path.insert(0, os.path.join(HERE, "..", "..", "scripts"))
         import json
         from unittest import mock
         import lil_tools_publish as publish
         old, new = "2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z"
         with tempfile.TemporaryDirectory() as tmp:
+            packed = os.path.join(tmp, "state-lil_vm")
+            write(packed, "state")
             objects = os.path.join(tmp, "objects-lil_vm")
             write(objects, "objects")
-            assets = {"objects-lil_vm": old, "gone": old}
+            assets = {"state-lil_vm": old, "gone": old}
 
             def gh(args, **_):
                 if "view" in args:
@@ -714,10 +829,11 @@ class Publish(unittest.TestCase):
                 return "" if "status" in args else "0123456789abcdef"
 
             with mock.patch.object(publish, "out_of", gh), mock.patch.object(publish, "candidates", lambda *_: []), \
+                    mock.patch.object(publish, "state_file", lambda name: packed if name == "lil_vm" else tmp + "/none"), \
                     mock.patch.object(publish, "objects_file", lambda name: objects if name == "lil_vm" else tmp + "/none"), \
                     mock.patch.object(sys, "argv", ["publish", "--prune", "14"]):
                 self.assertFalse(publish.main())
-        self.assertEqual(assets, {"objects-lil_vm": new})
+        self.assertEqual(assets, {"state-lil_vm": new, "objects-lil_vm": new})
 
 
 class Cache(Case):
