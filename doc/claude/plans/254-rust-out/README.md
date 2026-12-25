@@ -134,6 +134,42 @@ port, built once:
 Two corpora the wrappers run sit under `doc/claude/plans/`, where no runner looks, and
 `tests/c_tail/exits.loft` is refused by the port probed here.
 
+## What a sample of the candidate class says
+
+Before reading the 96 files where a `.loft` test cites the same rule or issue, 40 of their
+1,952 tests were drawn at random and judged one by one
+([test-ledger-sample.tsv](test-ledger-sample.tsv)): 24 the ledger calls candidate, 16 it calls
+owed.
+
+| Verdict | Of 40 | Scaled to the class |
+|---|---|---|
+| Closed — a `.loft` test has the same program shape and asserts the same outcome | 5 | about 240 |
+| Partial — the cell under the same rule exists and lacks this test's case | 13 | about 480 |
+| Owed — nothing asserts it | 7 | about 280 |
+| Reads the compiler's output | 6 | about 340 |
+| Tests a host tool | 8 | about 590 |
+| Leaves | 1 | about 20 |
+
+Forty tests give the shape, not the count.  What the sample settles:
+
+- **The class is not mostly closable.**  One test in eight has its equivalent, and two of
+  the five closed ones only by coverage that happens to contain the construct.
+- **The ledger's guess per test predicts nothing.**  Its first candidate was the real
+  equivalent in 1 of the 24 rows it offered one for, and 2 of the 5 closed tests were ones it
+  called owed.  A shared rule tag finds the right cell and the wrong case.
+- **Nearly half are not language tests.**  14 of 40 read tool output or test a host tool,
+  in files the ledger classes by their majority.
+- **A partial is one position on an axis**: the vector element where the cell has the field
+  and the tuple, two view bases where it has one, the 4-byte character.  That is a case
+  added to an existing cell, not a new one.
+- **What no `.loft` test can say today**: that a warning is absent or stands at a column,
+  what `--production` logs, a `main` that returns a text.  Some `.loft` files the Rust tests
+  drive assert nothing themselves: the Rust test is the oracle.  And the suite's attic, which
+  the ledger does not search, holds two of the five equivalents.
+
+So the pass over this class is read as the Rust test first, then the cell: the ledger's
+candidates are not a list to tick off.
+
 ## What the scripts need first
 
 Read from the 44 gate-level scripts; each line is work that precedes a retarget, or a hazard
