@@ -9869,6 +9869,8 @@ fn main() {
         let hdr = prepared.hdr.to_string_lossy().to_string();
         loft::per_file::set(hdr.clone(), per_file_build::link_seed(prepared));
         p.headers_dir = Some(hdr);
+        // This process names a file as its library processes do, wherever it was started.
+        loft::source_name::set_program_roots(prepared.roots());
     }
     p.data.per_file = per_file.is_some()
         || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
@@ -10117,6 +10119,7 @@ fn main() {
     #[cfg(feature = "mmap")]
     if std::env::var_os("LOFT_CHECK_HEADERS").is_some() || loft::per_file::write_dir().is_some() {
         let begin = std::time::Instant::now();
+        p.note_read_files();
         for line in loft::headers::check_all(&p.data, &p.database, fact_hooks()) {
             eprintln!("{line}");
         }

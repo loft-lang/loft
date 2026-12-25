@@ -2857,7 +2857,14 @@ fn emit_unit_with(
     // definitions made at one place.  A file by its name from its root, the name the C gives
     // it, never where it lies: the same program writes the same C wherever loft and the
     // program are (REPRODUCIBLE_OUTPUT.md).
-    let names = data.source_roots(shape.source_root.clone());
+    // A process of a per-file build names it from the program's roots it was handed, so a file
+    // built alone orders its functions as the whole program does.
+    let names = shape
+        .source_root
+        .is_none()
+        .then(crate::source_name::program_roots)
+        .flatten()
+        .unwrap_or_else(|| data.source_roots(shape.source_root.clone()));
     fns.sort_by_cached_key(|d| {
         let def = data.def(*d);
         let at = def.position();

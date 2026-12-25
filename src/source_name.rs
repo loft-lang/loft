@@ -24,6 +24,10 @@ use std::path::{Path, PathBuf};
 pub struct Roots {
     pub main_dir: String,
     pub std_dir: String,
+    /// A relative file is one this process read from its working directory, so it is named as
+    /// the file it is: a per-file build's processes name one file alike, whichever of them
+    /// found it there.  Unset, a relative name is one already given and is kept.
+    pub reads: bool,
 }
 
 impl Roots {
@@ -39,6 +43,7 @@ impl Roots {
         Self {
             main_dir: dir(main_file),
             std_dir: dir(std_file),
+            reads: false,
         }
     }
 }
@@ -96,6 +101,7 @@ pub fn adopt_roots_env() {
         set_program_roots(Roots {
             main_dir: main_dir.to_string(),
             std_dir: std_dir.to_string(),
+            reads: std::env::var_os("LOFT_UNIT_USE").is_some(),
         });
     }
 }
@@ -121,7 +127,10 @@ pub fn name(file: &str, roots: &Roots) -> String {
     let portable = crate::file_access::portable_str(file);
     let file = portable.as_str();
     if !Path::new(file).is_absolute() {
-        return portable;
+        return match roots.reads.then(|| absolute(file)).flatten() {
+            Some(read) => name(&read, roots),
+            None => portable,
+        };
     }
     if let Some(rest) = beneath(file, &roots.std_dir) {
         return format!("default/{rest}");
@@ -141,6 +150,24 @@ pub fn name(file: &str, roots: &Roots) -> String {
         return crate::file_access::portable_str(&rest.to_string_lossy());
     }
     crate::file_access::file_name(path).unwrap_or_else(|| file.to_string())
+}
+
+/// The file a relative name reads from the working directory, by its absolute path; `None` when
+/// there is none.  Held per name: a build asks once per function.
+fn absolute(file: &str) -> Option<String> {
+    thread_local! {
+        static HELD: std::cell::RefCell<std::collections::HashMap<String, Option<String>>> =
+            std::cell::RefCell::default();
+    }
+    HELD.with_borrow_mut(|held| {
+        held.entry(file.to_string())
+            .or_insert_with(|| {
+                crate::file_access::try_plain_canonical(file)
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.to_string_lossy().into_owned())
+            })
+            .clone()
+    })
 }
 
 /// The file a printed `name` stands for, to show its source line: the name itself when it can
@@ -178,9 +205,141 @@ pub fn locate(name: &str, roots: &Roots) -> Option<PathBuf> {
         .find(|p| crate::file_access::exists(p))
 }
 
+/// How a per-file build's stored state names a source file (loft#3009): from the directory
+/// the state's headers lie in, so the state reads the same in any checkout and from any working
+/// directory.  A standard-library file is `default/<file>`, since the running loft brings its
+/// own; every other file is spelled relative to that directory (`./x`, `../../x`), with `/`.
+/// A file [`name`] gives cannot be found again — one outside every package keeps its file name
+/// alone — so the state does not use it.  A stored name answers one file and is looked for
+/// nowhere else: where that file does not exist, what was stored for it is old.
+pub struct Places {
+    home: String,
+    std_dir: String,
+}
+
+impl Places {
+    /// The names of the state whose headers lie in `home`, read by a loft whose standard
+    /// library is in `std_dir` (empty when unknown: a `default/` name is then left as it is).
+    #[must_use]
+    pub fn new(home: &Path, std_dir: &str) -> Places {
+        let home = crate::file_access::plain_canonical(home);
+        Places {
+            home: crate::file_access::portable_str(&home.to_string_lossy()),
+            std_dir: std_dir.to_string(),
+        }
+    }
+
+    /// The name `file` is stored under.  A file on another drive has no relative name and
+    /// keeps its path; a name that is no file (`<probe>`, an empty one) is kept.
+    #[must_use]
+    pub fn stored(&self, file: &str) -> String {
+        if file.is_empty() {
+            return String::new();
+        }
+        let file = crate::file_access::portable_str(&crate::file_access::plain_canonical_str(file));
+        if !Path::new(&file).is_absolute() {
+            return file;
+        }
+        let std_dir = crate::file_access::plain_canonical_str(&self.std_dir);
+        if let Some(rest) = beneath(&file, &std_dir) {
+            return format!("default/{rest}");
+        }
+        let (home, path): (Vec<&str>, Vec<&str>) = (
+            self.home.trim_end_matches('/').split('/').collect(),
+            file.split('/').collect(),
+        );
+        let same = home.iter().zip(&path).take_while(|(a, b)| a == b).count();
+        if same == 0 {
+            return file;
+        }
+        let up = home.len() - same;
+        let start = if up == 0 {
+            "./".to_string()
+        } else {
+            "../".repeat(up)
+        };
+        format!("{start}{}", path[same..].join("/"))
+    }
+
+    /// The file a stored `name` stands for in this checkout, by its canonical path.
+    #[must_use]
+    pub fn found(&self, name: &str) -> String {
+        if let Some(rest) = name.strip_prefix("default/")
+            && !self.std_dir.is_empty()
+        {
+            return Path::new(&self.std_dir)
+                .join(rest)
+                .to_string_lossy()
+                .into_owned();
+        }
+        if !name.starts_with("./") && !name.starts_with("../") {
+            return name.to_string();
+        }
+        let mut parts: Vec<&str> = self.home.trim_end_matches('/').split('/').collect();
+        for part in name.split('/') {
+            match part {
+                "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                _ => parts.push(part),
+            }
+        }
+        crate::file_access::plain_canonical_str(&parts.join("/"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// @falsified-at f5beacaad9 — a header held the path itself
+    #[test]
+    fn a_stored_name_reads_back_in_another_checkout() {
+        let at = |checkout: &str| {
+            Places::new(
+                Path::new(&abs(&format!("{checkout}/prog/.loft/per-file/a/hdr"))),
+                &abs("/opt/loft/default"),
+            )
+        };
+        let (one, two) = (at("/one"), at("/two/deeper"));
+        for (file, name, there) in [
+            (
+                "/one/prog/b.loft",
+                "../../../../b.loft",
+                "/two/deeper/prog/b.loft",
+            ),
+            (
+                "/one/lib/p/src/p.loft",
+                "../../../../../lib/p/src/p.loft",
+                "/two/deeper/lib/p/src/p.loft",
+            ),
+            (
+                "/opt/loft/default/01_code.loft",
+                "default/01_code.loft",
+                "/opt/loft/default/01_code.loft",
+            ),
+        ] {
+            assert_eq!(one.stored(&abs(file)), name);
+            assert_eq!(
+                crate::file_access::portable_str(&one.found(name)),
+                abs(file)
+            );
+            assert_eq!(
+                crate::file_access::portable_str(&two.found(name)),
+                abs(there)
+            );
+        }
+        assert_eq!(one.stored("<probe>"), "<probe>");
+        assert_eq!(one.found("<probe>"), "<probe>");
+    }
+
+    #[test]
+    fn a_name_climbs_past_the_root_nowhere() {
+        // More `..` than the directory has parts is no file, never one found elsewhere.
+        let p = Places::new(Path::new(&abs("/a")), "");
+        assert!(!crate::file_access::exists(p.found("../../../x.loft")));
+    }
 
     /// `p` as an absolute path on this host: a path with no drive is relative on Windows, and
     /// `name` keeps a relative path as written.
@@ -196,6 +355,7 @@ mod tests {
         Roots {
             main_dir: abs("/work/app"),
             std_dir: abs("/opt/loft/default"),
+            reads: false,
         }
     }
 
