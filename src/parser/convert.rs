@@ -329,6 +329,16 @@ impl Parser {
         }
     }
 
+    /// Is `code` a vector built in a store of its own: one slice, made a vector by
+    /// [`Parser::materialise_slice_leaves`], or a file read?
+    pub(super) fn is_built_apart(code: &Value) -> bool {
+        match code.unspan() {
+            Value::Return(inner) => Self::is_built_apart(inner),
+            Value::Block(bl) => matches!(bl.name, "iter_vec" | "reading file"),
+            _ => false,
+        }
+    }
+
     /// Materialise each slice leaf of `code` (see [`Parser::slice_shaped`]) into a hidden
     /// local read in its place, and retype the blocks and `if`s on the way as the vector.
     ///

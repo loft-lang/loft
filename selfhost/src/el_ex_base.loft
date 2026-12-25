@@ -928,7 +928,10 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
           return ir::NdReturn { inner: el_ir::respan(inner, ir::NdBlock { block: [bl] }) };
         }
         if (el_types::base(bl.result[0] ?? ir::TyVoid) is TyVector) && !el_ex_copy::delivered_into(inner, buf) {
-          bl.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, bl.operators[-1], ir::NdInt { n: row }]), b] };
+          // (A slice's or a file read's own store is freed once copied, as a literal's is.)
+          apart_ds = if bl.name == "iter_vec" || bl.name == "reading file" { el_types::deps(bl.result[0] ?? ir::TyVoid) } else { [] };
+          spent = [for ad in apart_ds if starts_with(el_vars::label(vars, ad), "__vdb_") && !vars.vars[ad]!.argument { el::cl(e, "OpFreeRef", [ir::NdVar { n: ad }]) }];
+          bl.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, bl.operators[-1], ir::NdInt { n: row }])] + spent + [b] };
           return ir::NdReturn { inner: el_ir::respan(inner, ir::NdBlock { block: [bl] }) };
         }
         n

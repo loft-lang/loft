@@ -856,6 +856,29 @@ impl Parser {
                 self.deliver_mid_vector_returns(&elm_ty, l, buf_var);
                 let delivered = Type::Vector(elm.clone(), Deps::attrs(vec![buf_attr]));
                 self.data.definitions[self.context as usize].returned = Type::optional(delivered);
+            } else if !self.first_pass
+                && !vec_arm_handled
+                && context == "return from block"
+                && let Type::Vector(elm, _) = result.ret_promo_base()
+                && l.last().is_some_and(|x| {
+                    Self::is_built_apart(x)
+                        && (matches!(t.base(), Type::Iterator(..))
+                            || matches!(x.unspan(), Value::Return(_)))
+                })
+                && let Some((_, buf_var)) = self.return_buffer()
+                && !super::return_delivery::slice_tail_delivery_off()
+            {
+                // `@FR-O-Buffer` — a tail that is one slice was a cursor until the conversion
+                // above made it a vector of its own, and a trailing `return` of a file read is
+                // typed as one that never ends, so neither type matches an arm here.  It is
+                // delivered into the buffer as a slice in an arm is, and so is every early
+                // `return`: handed back as it stood, a caller that forwarded its buffer, or
+                // called through a function value, released the buffer and nobody the slice
+                // (loft#2998).  `LOFT_NO_SLICE_TAIL_DELIVERY=1` hands the slice's store back.
+                let elm_ty = (**elm).clone();
+                let tail_at = l.len() - 1;
+                self.deliver_mid_vector_returns(&elm_ty, &mut l[..tail_at], buf_var);
+                self.dispatch_vector_delivery(Delivery::Materialize, &elm_ty, l);
             } else if let Type::Text(ls) = t.base() {
                 // @PLN25 slice (c): `.base()` — a `-> text?` return dispatches to the same
                 // work-buffer conversion as `-> text` (text_return re-applies the `?`).
@@ -882,6 +905,12 @@ impl Parser {
                 // Identity while `LOFT_NULLABLE_RETBUF` is off.
                 let delivery = self.classify_vector_delivery(ls, l, context);
                 let elm_ty = (**elm).clone();
+                if matches!(delivery, Delivery::Materialize)
+                    && let Some((_, buf_var)) = self.return_buffer()
+                {
+                    let tail_at = l.len() - 1;
+                    self.deliver_mid_vector_returns(&elm_ty, &mut l[..tail_at], buf_var);
+                }
                 self.dispatch_vector_delivery(delivery, &elm_ty, l);
             } else if let Some(td) = t.base().heap_def_nr() {
                 // @PLN85 D-own-1 — Reference return sub-thicket: classify ONCE from

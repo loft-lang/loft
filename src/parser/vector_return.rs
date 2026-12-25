@@ -1071,7 +1071,10 @@ impl Parser {
                     );
                     *op =
                         Value::Insert(vec![replace, Value::Return(Box::new(Value::Var(buf_var)))]);
-                } else if self.fresh_owned_vector_deps(inner.unspan()).is_some() {
+                } else if self.fresh_owned_vector_deps(inner.unspan()).is_some()
+                    || (Self::is_built_apart(inner)
+                        && !super::return_delivery::slice_tail_delivery_off())
+                {
                     // c5/#448 residual sibling — a mid-body `return <fresh literal>`
                     // in an NRVO-promoted vector fn must ALSO deliver into __retbuf,
                     // or the buffer-classified caller frees __retbuf and orphans this

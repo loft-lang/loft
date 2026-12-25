@@ -2490,7 +2490,7 @@ fn dies_in_an_inner_block(code: &Value, v: u16) -> bool {
                 for op in &b.operators {
                     home |= binds_here(op, v, falls);
                 }
-                *falls |= home && !matches!(b.result, Type::Never);
+                *falls |= home && !matches!(b.result.base(), Type::Never);
                 false
             }
             Value::Return(_) => false,

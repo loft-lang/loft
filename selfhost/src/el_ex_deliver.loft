@@ -75,6 +75,68 @@ fn slice_returns(ops: vector<ir::Node>) -> integer {
   r
 }
 
+// `Parser::is_built_apart`: is `tail` a vector built in a store of its own, one slice or a file read?
+fn built_apart(tail: ir::Node) -> boolean {
+  match el_ir::unspan(tail) {
+    NdReturn { inner } => built_apart(inner),
+    NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "reading file",
+    _ => false
+  }
+}
+
+// `@FR-O-Buffer`: is `tail` built apart and copied into the return buffer `rb`?  Handed back as it
+// stood, a caller that forwarded its buffer, or called through a function value, released the
+// buffer and nobody the slice (loft#2998).  `LOFT_NO_SLICE_TAIL_DELIVERY=1` hands it back.
+fn delivers_apart(e: el::El, tail: ir::Node, rb: integer) -> boolean {
+  !e.first_pass && rb >= 0 && attr_nr(el::def(e, e.context), "__retbuf") >= 0 && built_apart(tail) && env_variable("LOFT_NO_SLICE_TAIL_DELIVERY") == null
+}
+
+// The buffer a tail built apart ends in: a trailing `return v[a..b]` builds in the caller's own,
+// the buffer renamed onto the slice's store as onto a trailing literal's; every other tail is
+// copied into `rb`.
+fn apart_buffer(e: el::El, vars: el_vars::Vars, tail: ir::Node, rb: integer) -> integer {
+  if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") {
+    return rb;
+  }
+  match el_ir::unspan(tail) {
+    NdReturn { inner } => match el_ir::unspan(inner) {
+      NdBlock { block } => {
+        ds = el_types::deps(block[0].result[0] ?? ir::TyVoid);
+        if len(ds) == 1 && starts_with(el_vars::label(vars, ds[0]!), "__vdb_") && !vars.vars[ds[0]!]!.argument { ds[0]! } else { rb }
+      },
+      _ => rb
+    },
+    _ => rb
+  }
+}
+
+// `Delivery::Materialize` for a tail built apart: it fills the buffer `rb`, which the body and the
+// signature answer, keeping the declared `?`.
+fn deliver_apart(e: el::El, vars: el_vars::Vars, bl_in: ir::Block, rb: integer, result: ir::TypeT) -> ir::Node {
+  bl = bl_in;
+  plain = el_types::without_deps(el_types::base(result));
+  bl.result = [if result is TyOptional { ir::TyOptional { inner: plain } } else { plain }];
+  own = apart_buffer(e, vars, bl.operators[-1]!, rb);
+  if own != rb {
+    rename_onto(e, vars, rb, own);
+    match el_ir::unspan(bl.operators[-1]!) {
+      NdReturn { inner } => { bl.operators[-1] = inner; },
+      _ => {}
+    }
+    if !(result is TyOptional) {
+      bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: own }]), bl.operators[0]] };
+    }
+    return ir::NdBlock { block: [bl] };
+  }
+  elem = match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid };
+  consumed: vector<integer> = [];
+  bl.operators[-1] = vector_arms_into(e, vars, bl.operators[-1]!, rb, el_ex_vector::append_row(e, elem), consumed);
+  ret = el::def(e, e.context).returned[0] ?? result;
+  delivered = el_types::with_deps(el_types::without_deps(el_types::base(ret)), [attr_nr(el::def(e, e.context), "__retbuf")]);
+  e.b.data.definitions[e.context].returned = [if ret is TyOptional { ir::TyOptional { inner: delivered } } else { delivered }];
+  ir::NdBlock { block: [bl] }
+}
+
 // A vector result delivered through the return buffer: its type takes the buffer's deps through
 // `with_deps`, which keeps the declared `?` — the deps belong to the storage, the `?` to the value,
 // so the pass that delivers and the pass that does not publish one type (loft#1347).
@@ -337,7 +399,21 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           return code;
         }
         code = ir::NdBlock { block: [bl] };
-      } else if tail_buf < 0 && (el_ex_deliver_exit::fresh_tail_call(e, vars, tail) || match tail { NdBlock { block: stb } => stb[0].name == "iter_vec" || stb[0].name == "reading file", NdReturn { inner: rfi0 } => match el_ir::unspan(rfi0) { NdBlock { block: rfb0 } => rfb0[0].name == "iter_vec" || rfb0[0].name == "reading file", _ => false }, _ => false }) && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + slice_returns(mids) {
+      } else if tail_buf < 0 && row >= 0 && delivers_apart(e, tail, rb) {
+        // A slice or file read tail is delivered into the buffer below, and so is every earlier
+        // `return` (`deliver_mid_vector_returns`, loft#2998).
+        apart = apart_buffer(e, vars, tail, rb);
+        for op in bl.operators {
+          if op#index < len(bl.operators) - 1 {
+            bl.operators[op#index] = mid_deliver(e, vars, op, apart, row);
+          }
+        }
+        if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], apart) > allowed_nulls {
+          el::refuse(e, "a vector `return` before the body's end");
+          return code;
+        }
+        code = ir::NdBlock { block: [bl] };
+      } else if tail_buf < 0 && (el_ex_deliver_exit::fresh_tail_call(e, vars, tail) || built_apart(tail)) && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + slice_returns(mids) {
         // A tail call answering a fresh vector of its own, a file read, or a slice's `iter_vec`,
         // handed no buffer, and every early exit a fresh literal or slice: nothing is promoted —
         // each path returns its own store.
@@ -944,6 +1020,17 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       },
       _ => {}
     }
+    nbl = match code { NdBlock { block } => block[0], _ => return code };
+    if len(nbl.operators) > 0 && delivers_apart(e, nbl.operators[-1]!, rb) {
+      ntp = match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid };
+      nbuf = apart_buffer(e, vars, nbl.operators[-1]!, rb);
+      for op in nbl.operators {
+        if op#index < len(nbl.operators) - 1 {
+          nbl.operators[op#index] = mid_deliver(e, vars, op, nbuf, el_ex_vector::append_row(e, ntp));
+        }
+      }
+      return deliver_apart(e, vars, nbl, rb, result);
+    }
     stepped = cursor_tail(e, vars, code, rb, result);
     if stepped != null {
       return stepped!;
@@ -1190,7 +1277,10 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   if rb >= 0 && ba >= 0 && (el_ex_base::calls_through_a_value(vars, tail) || (tcd >= 0 && el_ex_base::tail_answers_own_store(e, tcd) && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0)) {
     return el_ex_deliver_exit::forward_copy_tail(e, vars, bl, tail, rb, ba, result);
   }
-  if match tail { NdBlock { block: stb2 } => stb2[0].name == "iter_vec" || stb2[0].name == "reading file", NdReturn { inner: rfi2 } => match el_ir::unspan(rfi2) { NdBlock { block: rfb2 } => rfb2[0].name == "iter_vec" || rfb2[0].name == "reading file", _ => false }, _ => false } {
+  if delivers_apart(e, tail, rb) {
+    return deliver_apart(e, vars, bl, rb, result);
+  }
+  if built_apart(tail) {
     bl.result = [el_types::without_deps(el_types::base(result))];
     return ir::NdBlock { block: [bl] };
   }
@@ -1568,8 +1658,7 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   if len(bl.operators) == 0 {
     return code;
   }
-  // (A concatenation is a fresh build too, copied in as a literal is.  A slice is not: Rust hands
-  // its `iter_vec` store back as the lambda's own, `adopts_fresh`.)
+  // (A concatenation is a fresh build too, copied in as a literal is.  A slice is delivered below.)
   lit = match el_ir::unspan(bl.operators[-1]) { NdBlock { block } => literal_backing_store(block[0]) >= 0 || block[0].name == "Append Vector", _ => false };
   // A tail calling through a function value — a parameter's, or a capture's — answers the buffer
   // it hands its target, never this lambda's: it runs into `__fwd`, which fills the buffer
@@ -1581,6 +1670,9 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     fwd_out = match el_ex_deliver_exit::forward_copy_tail(e, vars, bl, fwd_tail, rb, fwd_ba, result) { NdBlock { block: fwb } => fwb[0], _ => bl };
     fwd_out.result = bl.result;
     return ir::NdBlock { block: [fwd_out] };
+  }
+  if delivers_apart(e, el_ir::unspan(bl.operators[-1]), rb) {
+    return deliver_apart(e, vars, bl, rb, result);
   }
   // (A `vector<T>?` result: a fresh build is carried here, and a branch whose every arm is a
   // literal or `null` — each literal delivered into the buffer where it is built, `null` left as
