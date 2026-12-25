@@ -92,7 +92,7 @@ check tools: cgen, lil_elab, lil_middle, lil_vm built by the loft of <commit>, y
 - **When your loft builds them after all.**  The run says why: the standard library (`default/`), the
   C runtime (`src/c`, all but its Rust), `loft-ffi`, `Cargo.toml`, `Cargo.lock` or `build.rs` differs
   from that commit; the two lofts write different images of the standard library, which is how an
-  edit of the image format shows; or that loft is no longer offered or does not build your tool.
+  edit of the image format shows; or that loft is not among those offered, or does not build your tool.
 - **Verdicts are kept apart** from those of tools your own loft built.
 - `selfhost/bench/offered_loft_proof.py --kind codegen` (`--list` names the kinds) edits the compiler
   harmlessly and then with a defect, and says whether the check stays green and goes red.
