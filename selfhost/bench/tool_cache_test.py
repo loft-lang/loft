@@ -629,6 +629,13 @@ class Cache(Case):
         self.run_()
         self.assertEqual(len(self.logged("build")), 2)
 
+    def test_the_compiler_sees_no_variable_that_cannot_change_a_build(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1] + '/selfhost/bench')\nimport scratch\n"
+                "e = {'LOFT_LIL_BUILD_JOBS': '1', 'LOFT_KEEP_TMP': '1', 'LOFT_C_UNITS_JOBS': '16'}\n"
+                "a, b = (scratch._build_env(sys.argv[1], 'loft', x) for x in ({}, e))\nprint(a == b)")
+        p = subprocess.run([sys.executable, "-c", code, self.a], env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.stdout.strip(), "True", p.stderr)
+
     def entries(self, tool=""):
         return sorted(e for e in os.listdir(self.keep) if e.startswith(tool) and not e.startswith("."))
 
