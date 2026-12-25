@@ -79,7 +79,7 @@ pub fn read_seed() -> LinkSeed {
           s.calls += [code];
         }
       }
-    } else if t.find("loft_drop_closure(") != null {
+    } else if t.find("loft_drop_closure") != null {
       s.drops = true;
     } else if t == "#define LOFT_NET 1" {
       s.net = true;

@@ -13642,6 +13642,7 @@ const OP_REF: &[&str] = &[
     "OpChildRecInPlace",
     "OpChildRec",
     "OpCoroutineRetain",
+    "OpCoroutineAdopt",
     "OpWalkVec",
 ];
 const OP_ENUM: &[&str] = &[

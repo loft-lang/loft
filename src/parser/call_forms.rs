@@ -49,6 +49,12 @@ impl Parser {
         ret: &Type,
     ) -> Value {
         let temp = self.create_unique("__fnlink", slot_tp);
+        // `@FR-L-CapOwn` — the pair read out of the link is the closure the link's owner holds: the
+        // temp borrows it for the call and releases nothing.
+        // `LOFT_NO_FN_LINK_BORROW=1` releases it after the call.
+        if !crate::env_once!(std::env::var_os("LOFT_NO_FN_LINK_BORROW").is_some()) {
+            self.vars.set_skip_free(temp);
+        }
         v_block(
             vec![
                 Value::Set(temp, Box::new(Value::Var(v_nr))),

@@ -1,0 +1,5 @@
+// @PLN239 P5 S5, `@FR-L-CapKeep` — answers 7 on both backends with nothing leaked; `LOFT_OWN_ORACLE=check-records`
+// reports a re-free of `f` and a read of `x` after its end, neither of which a run has.
+fn plain() -> fn(integer) -> integer { fn(q: integer) -> integer { q } }
+fn outer(k: integer) -> integer { f = plain(); x = [k]; for i in 0..3 { g = fn(q: integer) -> integer { q + x[0]! }; if i == 1 { f = g; } } f(1) + len(x) }
+fn main() { println("{outer(5)}"); }

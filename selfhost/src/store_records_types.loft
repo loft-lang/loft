@@ -644,6 +644,9 @@ pub struct GraphNode {
   // A record a parameter's `reference<T>` slot names (`g_param_slot`): the caller's, but not
   // the parameter's own record, so a guard asking the parameter's store does not vouch for it.
   pub slot_of: boolean,
+  // The type of the closure record a struct's fn field holds (`store_records_hosted`), 0 for any
+  // other node.
+  pub hosted: integer,
 }
 
 pub struct WalkHold {

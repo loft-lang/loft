@@ -6,6 +6,7 @@
 //! the binding that built it, and the statements that keep or release it at a build, a rebind and
 //! the end of a loop pass.
 
+use super::backings::{call_buffer_of, is_backing_name, literal_backing_of};
 use super::drops::drop_hook;
 use super::phase::var_mentions_in;
 use super::{Scopes, call};
@@ -17,7 +18,13 @@ impl Scopes<'_> {
     /// The holders a store-identity test may read at this point: those with a DOMINATING
     /// bind (`fnref_bound`), so none is read out of a slot nothing has written (SLOTS.md § the
     /// reserve does not initialise).  A record is pre-initialised at the function's head.
+    ///
+    /// None in a frame whose binds all move ([`ClosureKeep::one_name`]): no other name can hold
+    /// the store, so nothing is asked.
     pub(super) fn closure_keep_live(&self, except: &[u16]) -> Vec<u16> {
+        if self.closure_keep.one_name {
+            return Vec::new();
+        }
         self.closure_keep
             .holders
             .iter()
@@ -97,7 +104,8 @@ impl Scopes<'_> {
         links: &[u16],
     ) -> Vec<Value> {
         let k = &self.closure_keep;
-        if !k.gated || self.loops.is_empty() {
+        // A build whose record moves on finds its local empty and mints a store of its own.
+        if !k.gated || k.one_name || self.loops.is_empty() {
             return Vec::new();
         }
         // Asked at the statement that BINDS the build (`f = fn() {…}`): the build block opens
@@ -148,7 +156,7 @@ impl Scopes<'_> {
             .iter()
             .filter_map(|(rec, off, x)| {
                 let b = *self.capture_build_backing.backing.get(x)?;
-                (function.label(b).starts_with("__vdb_")).then(|| (*rec, off.clone(), b))
+                is_backing_name(function, b).then(|| (*rec, off.clone(), b))
             })
             .collect();
         let except: Vec<u16> = target.into_iter().collect();
@@ -296,7 +304,13 @@ impl Scopes<'_> {
         let (link_pre, links, link_post) = self.closure_keep_links(function);
         let mut out = link_pre;
         let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
-        for r in self.closure_keep.records.clone() {
+        // A record that moved to its fn-ref is released through it, below.
+        let records = if self.closure_keep.one_name {
+            Vec::new()
+        } else {
+            self.closure_keep.records.clone()
+        };
+        for r in records {
             let built_for: Vec<u16> = self
                 .closure_keep
                 .targets
@@ -331,7 +345,7 @@ impl Scopes<'_> {
                     let Some(&b) = self.capture_build_backing.backing.get(x) else {
                         continue;
                     };
-                    if !function.label(b).starts_with("__vdb_") {
+                    if !is_backing_name(function, b) {
                         continue;
                     }
                     let captured =
@@ -522,7 +536,12 @@ impl Scopes<'_> {
         } else {
             &[]
         };
-        for &r in self.closure_keep.records.iter().chain(confined) {
+        let records: &[u16] = if self.closure_keep.one_name {
+            &[]
+        } else {
+            &self.closure_keep.records
+        };
+        for &r in records.iter().chain(confined) {
             out.push(v_if(
                 Value::Call(
                     data.def_nr("OpDistinctStore"),
@@ -536,7 +555,7 @@ impl Scopes<'_> {
         out
     }
 
-    /// `@FR-L-CapKeep` at the re-mint of a literal BACKING a record captures: the
+    /// `@FR-L-CapKeep` at the re-mint of a BACKING a record captures, a literal's or a call's: the
     /// statements that let the frame's backing go where the record reading it was kept.
     ///
     /// The literal runs ahead of the build in the pass, so by the build the backing would
@@ -551,26 +570,29 @@ impl Scopes<'_> {
         links: &[u16],
     ) -> Vec<Value> {
         let k = &self.closure_keep;
-        if !k.gated || self.loops.is_empty() {
+        // A build whose record moves on finds its local empty and mints a store of its own.
+        if !k.gated || k.one_name || self.loops.is_empty() {
             return Vec::new();
         }
-        let Value::Call(d, args) = stmt.unspan() else {
+        // A literal mints its backing again, and a call fills its buffer again.
+        let minted = match stmt.unspan() {
+            Value::Call(d, args) if *d == data.def_nr("OpDatabase") => {
+                match args.first().map(Value::unspan) {
+                    Some(Value::Var(b)) if function.label(*b).starts_with("__vdb_") => Some(*b),
+                    _ => None,
+                }
+            }
+            Value::Set(_, rhs) => call_buffer_of(rhs, function),
+            _ => None,
+        };
+        let Some(b) = minted else {
             return Vec::new();
         };
-        if *d != data.def_nr("OpDatabase") {
-            return Vec::new();
-        }
-        let Some(Value::Var(b)) = args.first().map(Value::unspan) else {
-            return Vec::new();
-        };
-        if !function.label(*b).starts_with("__vdb_") {
-            return Vec::new();
-        }
         let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
         let distinct = data.def_nr("OpDistinctStore");
         let mut out = Vec::new();
         for (r, off, x) in &k.captures {
-            if self.capture_build_backing.backing.get(x) != Some(b) {
+            if self.capture_build_backing.backing.get(x) != Some(&b) {
                 continue;
             }
             let except = k.targets.get(r).cloned().unwrap_or_default();
@@ -586,13 +608,13 @@ impl Scopes<'_> {
                 &holders,
                 &[],
                 Value::Null,
-                &v_set(*b, sentinel()),
+                &v_set(b, sentinel()),
                 data,
             );
             out.push(v_if(
                 Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(*r)]),
                 v_if(
-                    Value::Call(distinct, vec![Value::Var(*b), captured]),
+                    Value::Call(distinct, vec![Value::Var(b), captured]),
                     Value::Null,
                     kept,
                 ),
@@ -675,7 +697,7 @@ impl Scopes<'_> {
         data: &Data,
     ) -> (Vec<Value>, Vec<Value>) {
         let (mut handover, mut track) = (Vec::new(), Vec::new());
-        if !crate::keys::kept_record_handover() {
+        if self.closure_keep.one_name || !crate::keys::kept_record_handover() {
             return (handover, track);
         }
         let mut records: Vec<u16> = self
@@ -841,7 +863,11 @@ impl Scopes<'_> {
         let fresh = Self::rhs_is_another_closure(rhs, v, function, data);
         let except: &[u16] = if fresh { &[v] } else { &[] };
         let mut holders = self.closure_keep_live(except);
-        let records = self.closure_keep.records.clone();
+        let records = if self.closure_keep.one_name {
+            Vec::new()
+        } else {
+            self.closure_keep.records.clone()
+        };
         let (link_pre, links, link_post) = self.closure_keep_links(function);
         holders.extend(links);
         let tp = function.tp(v).clone();
@@ -869,7 +895,47 @@ impl Scopes<'_> {
         post.extend(link_post);
         post.push(v_set(tmp, Value::Null));
         post.extend(track);
+        // The move: `v` owns the closure from here on, and the name it came from holds nothing.
+        if self.closure_keep.one_name
+            && let Value::Var(from) = rhs.unspan()
+        {
+            let from = *self.var_mapping.get(from).unwrap_or(from);
+            post.push(v_set(from, Value::Null));
+        }
         Some((pre, post))
+    }
+
+    /// @PLN239 P5 S5, `@FR-L-CapKeep` — after a build `f = fn() {…}` in a frame whose closures have
+    /// one name: the record local lets go of the record, which is `f`'s from here on, and the
+    /// backing of a literal the record captured lets go of its store, which is the record's.  The
+    /// next run of the build mints both anew.
+    pub(super) fn closure_keep_moved_build(&self, stmt: &Value, data: &Data) -> Vec<Value> {
+        let k = &self.closure_keep;
+        if !k.one_name && k.given.is_empty() {
+            return Vec::new();
+        }
+        let Some((_, build)) = closure_build(stmt) else {
+            return Vec::new();
+        };
+        let database = data.def_nr("OpDatabase");
+        let mut out = Vec::new();
+        for r in build
+            .operators
+            .iter()
+            .filter_map(|op| built_by(op, database))
+        {
+            let backings = match k.given.get(&r) {
+                Some(backings) => backings.as_slice(),
+                None if k.one_name => k.moved_backings.get(&r).map_or(&[][..], Vec::as_slice),
+                None => continue,
+            };
+            for v in std::iter::once(&r).chain(backings) {
+                let v = *self.var_mapping.get(v).unwrap_or(v);
+                let nothing = Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
+                out.push(v_set(v, nothing));
+            }
+        }
+        out
     }
 
     /// `@FR-L-CapOwn`, `@FR-F-Ret` — is the value `rhs` gives fn-ref `v` a closure the displaced
@@ -1046,6 +1112,16 @@ impl Scopes<'_> {
 #[derive(Default)]
 pub(crate) struct ClosureKeep {
     pub(super) gated: bool,
+    /// @PLN239 P5 S5 — every bind of one holder to another moves the closure, so each closure has
+    /// one name at every point and every release is a plain one ([`binds_all_move`]).
+    pub(super) one_name: bool,
+    /// In such a frame, the literal backings each record's build captures: their stores move to
+    /// the record with the build ([`builds_all_move`]).
+    moved_backings: HashMap<u16, Vec<u16>>,
+    /// `@FR-G-Call` — the records whose closure a generator's frame takes, each with the
+    /// literal backings its build captures ([`given_builds`]): they leave their locals at the
+    /// build, whatever the rest of the frame does.
+    given: HashMap<u16, Vec<u16>>,
     pub(super) records: Vec<u16>,
     /// Gated because a fn-ref bound to a record build is re-bound to a lambda that captures
     /// nothing: the frame's records are then released even where the return may hold one,
@@ -1080,6 +1156,12 @@ pub(crate) struct ClosureKeep {
 }
 
 impl ClosureKeep {
+    /// Does record local `r` hold nothing after each of its builds, the closure having moved to
+    /// the name it was built for ([`Scopes::closure_keep_moved_build`])?
+    pub(super) fn record_moved(&self, r: u16) -> bool {
+        self.given.contains_key(&r) || (self.one_name && self.records.contains(&r))
+    }
+
     /// Whether a fn-ref OTHER than the record `r`'s build target may hold it (`first = f`), so
     /// that two runs of the build coexist.  A record only ever bound to its own target is
     /// displaced and released by the next build.
@@ -1094,7 +1176,7 @@ impl ClosureKeep {
     /// (a gated frame): such records COEXIST, so each must borrow its capture and one owner
     /// slot carry the store (`owner_witness_locals`).
     pub(crate) fn kept_captures(&self) -> Vec<u16> {
-        if !self.gated {
+        if !self.gated || self.one_name {
             return Vec::new();
         }
         let mut out: Vec<u16> = self
@@ -1147,6 +1229,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
     let confined = pass_confined_records(data, function, code);
     let mut out = ClosureKeep {
         classes: closure_classes(data, function, code),
+        given: super::called_closures::given_builds(data, function, code),
         ..ClosureKeep::default()
     };
     // `LOFT_TRACE_CLOSURE_CLASS=1` names each build's class as the scope pass reads it, to set
@@ -1177,7 +1260,13 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                 out.holders.push(v);
                 mirrored = true;
             }
-            Type::Function(..) if !function.is_compiler_generated(v) => out.holders.push(v),
+            // A displaced closure that waits for a generator's handle is a name like any other.
+            Type::Function(..)
+                if !function.is_compiler_generated(v)
+                    || super::called_closures::waits(function, v) =>
+            {
+                out.holders.push(v);
+            }
             Type::Reference(r, _) if function.label(v).starts_with("___clos_") => {
                 if confined.contains(r) {
                     out.confined_records.push(v);
@@ -1232,18 +1321,15 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                 // argument itself (`g = pass(fn(x) {…})`) — the two spellings of one
                 // sharing, whose release is then decided by store identity (`@FR-L-CapKeep`).
                 Value::Call(d, args) if !data.def(*d).name().starts_with("Op") => {
-                    if args.iter().any(|a| match a.unspan() {
-                        Value::Var(x) => keep.holders.contains(x),
-                        Value::Block(b) => {
-                            b.name == "fn_ref_with_closure"
-                                && !crate::env_once!(
-                                    std::env::var_os("LOFT_NO_ARGUMENT_BUILD_SHARE").is_some()
-                                )
-                        }
-                        _ => false,
-                    }) {
+                    if args.iter().any(|a| lends_closure(a, keep, data)) {
                         *shared = true;
                     }
+                }
+                Value::CallRef(_, args)
+                    if !crate::keys::hand_back_name_off()
+                        && args.iter().any(|a| lends_closure(a, keep, data)) =>
+                {
+                    *shared = true;
                 }
                 Value::Block(b) if b.name == "fn_ref_with_closure" => {}
                 Value::Null | Value::Int(_) => {}
@@ -1317,6 +1403,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         // Nothing to keep; the classes still hold (@PLN239 P1c).
         return ClosureKeep {
             classes: std::mem::take(&mut out.classes),
+            given: std::mem::take(&mut out.given),
             ..ClosureKeep::default()
         };
     }
@@ -1369,6 +1456,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         // Nothing to keep; the classes still hold (@PLN239 P1c).
         return ClosureKeep {
             classes: std::mem::take(&mut out.classes),
+            given: std::mem::take(&mut out.given),
             ..ClosureKeep::default()
         };
     }
@@ -1428,10 +1516,18 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         .copied()
         .filter(|h| !foreign.contains(h))
         .collect();
+    if !mirrored
+        && binds_all_move(&out, data, function, code)
+        && let Some(backings) = builds_all_move(&out, data, function, code)
+    {
+        out.one_name = true;
+        out.moved_backings = backings;
+    }
     if crate::env_once!(std::env::var_os("LOFT_TRACE_CLOSURE_KEEP").is_some()) {
         eprintln!(
-            "[closure-keep] {}: records {:?} holders {:?} owning {:?}",
+            "[closure-keep] {}: one-name {} records {:?} holders {:?} owning {:?}",
             function.name,
+            out.one_name,
             out.records
                 .iter()
                 .map(|&v| function.name(v).to_string())
@@ -1447,6 +1543,462 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         );
     }
     out
+}
+
+/// @PLN239 P5 S5, `@FR-L-CapKeep` — does every bind `f = g` in the frame leave `g` unread, so that
+/// the bind is a move and no two names ever hold one closure?
+///
+/// Taken only where the whole frame is decided: it has no `&fn(…)` parameter, and each holder is an
+/// uncaptured local set from null, a plain function, a call that is handed no closure (its answer
+/// is a value of its own), a closure built there ([`builds_all_move`]), or another holder.  Beside
+/// those binds a holder is called, returned or lent to a function that only calls it, nothing else.  Any other mention answers no, which
+/// leaves the frame to the store tests it has today.  `LOFT_NO_KEEP_MOVE=1` always answers no.
+fn binds_all_move(keep: &ClosureKeep, data: &Data, function: &Function, code: &Value) -> bool {
+    if crate::env_once!(std::env::var_os("LOFT_NO_KEEP_MOVE").is_some())
+        || !keep.confined_records.is_empty()
+        || !keep.links.is_empty()
+        || keep
+            .holders
+            .iter()
+            .any(|h| !keep.owning.contains(h) || function.is_captured(*h))
+    {
+        return false;
+    }
+    let holder = |n: &Value| match n.unspan() {
+        Value::Var(x) if keep.holders.contains(x) => Some(*x),
+        _ => None,
+    };
+    let mut known = true;
+    // Every read of a holder as a value, and those that are a bind or a return.
+    let (mut reads, mut placed) = (0usize, 0usize);
+    let mut sources: Vec<u16> = Vec::new();
+    let mut lent: Option<ConfinementWalk> = None;
+    code.walk(&mut |n| {
+        if holder(n).is_some() {
+            reads += 1;
+        }
+        match n.unspan() {
+            Value::Set(h, rhs) if keep.holders.contains(h) => match rhs.unspan() {
+                Value::Var(g) if g != h && keep.holders.contains(g) => {
+                    placed += 1;
+                    sources.push(*g);
+                }
+                _ => {
+                    known &= closure_build(n).is_some()
+                        || Scopes::rhs_is_another_closure(rhs, *h, function, data);
+                }
+            },
+            Value::Return(v) if holder(v).is_some() => placed += 1,
+            // A callee that does nothing with the closure but call it is lent it.
+            Value::Call(d, args) if args.iter().any(|a| holder(a).is_some()) => {
+                let walk = lent.get_or_insert_with(|| confinement_walk(data, function));
+                placed += args
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, a)| holder(a).is_some() && walk.only_called(data, *d, *i))
+                    .count();
+            }
+            _ => {}
+        }
+    });
+    if let Value::Block(b) = code.unspan()
+        && b.operators.last().is_some_and(|l| holder(l).is_some())
+    {
+        placed += 1;
+    }
+    sources.sort_unstable();
+    sources.dedup();
+    known && reads == placed && sources.iter().all(|&g| {
+            let bind = |m: &Value| {
+                matches!(m.unspan(), Value::Set(_, v) if matches!(v.unspan(), Value::Var(x) if *x == g))
+            };
+            dead_after_each(code, &[g], &bind)
+        })
+}
+
+/// The statement `f = fn() {…}` that builds a closure record: `f` and the build's block.
+fn closure_build(stmt: &Value) -> Option<(u16, &Block)> {
+    match stmt.unspan() {
+        Value::Set(h, rhs) => match rhs.unspan() {
+            Value::Block(b) if b.name == "fn_ref_with_closure" => Some((*h, b)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The record local `op` mints a store for, where `op` is that statement of a build.
+fn built_by(op: &Value, database: u32) -> Option<u16> {
+    match op.unspan() {
+        Value::Call(d, args) if *d == database => match args.first().map(Value::unspan) {
+            Some(Value::Var(r)) => Some(*r),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// @PLN239 P5 S5, `@FR-L-CapKeep` — does every closure record the frame builds leave its local for
+/// the fn-ref the build is bound to, taking what it captured along?  The answer is the literal
+/// backings that move with each record.
+///
+/// Taken only where each record has one build, a statement `f = fn() {…}` of a holder `f`, and
+/// each capture is a scalar or text the record copies, or a local `x = […]` that nothing else
+/// captures or reads after the build: the record then owns the literal's store, on the paths that
+/// reach the build and on no other.  A struct built in its local (`d = D { … }`) moves the same
+/// way.  Any other capture (a closure, a local still read) answers no: its store has a second
+/// name, which needs the copy.  A closure that answers a generator moves with what its frame reads:
+/// `called_closures` keeps it until the handle ends, and with that pass off the build answers no.
+fn builds_all_move(
+    keep: &ClosureKeep,
+    data: &Data,
+    function: &Function,
+    code: &Value,
+) -> Option<HashMap<u16, Vec<u16>>> {
+    if keep.records.is_empty() {
+        return Some(HashMap::default());
+    }
+    let answers_generator = |h: &u16| matches!(function.tp(*h).base(), Type::Function(_, ret, ..) if data.type_holds_generator(ret));
+    if super::called_closures::off() && keep.holders.iter().any(answers_generator) {
+        return None;
+    }
+    let database = data.def_nr("OpDatabase");
+    // The builds that are statements of a list, where the hand-over can follow them.
+    let mut builds: Vec<(u16, &Block)> = Vec::new();
+    let mut minted = 0usize;
+    code.walk(&mut |n| {
+        minted += usize::from(built_by(n, database).is_some_and(|r| keep.records.contains(&r)));
+        if let Value::Block(b) | Value::Loop(b) = n.unspan() {
+            for (h, build) in b.operators.iter().filter_map(closure_build) {
+                let mut made = build.operators.iter().filter_map(|o| built_by(o, database));
+                if let (true, Some(r), None) = (keep.holders.contains(&h), made.next(), made.next())
+                {
+                    builds.push((r, build));
+                }
+            }
+        }
+    });
+    let mut built: Vec<u16> = builds.iter().map(|(r, _)| *r).collect();
+    built.sort_unstable();
+    built.dedup();
+    if minted != builds.len() || built.len() != builds.len() {
+        return None;
+    }
+    let mut moved: HashMap<u16, Vec<u16>> = HashMap::default();
+    let mut captured: HashSet<u16> = HashSet::default();
+    for (r, build) in builds {
+        for (x, backing) in build_moves(r, build, data, function, code, false)? {
+            if !captured.insert(x) {
+                return None;
+            }
+            moved.entry(r).or_default().push(backing);
+        }
+    }
+    Some(moved)
+}
+
+/// The literals the build of record `r` captures, each with its backing, where every capture is
+/// one nothing reads after the build; `None` where one is not.  With `borrowed_params` a captured
+/// parameter is passed over.
+fn build_moves(
+    r: u16,
+    build: &Block,
+    data: &Data,
+    function: &Function,
+    code: &Value,
+    borrowed_params: bool,
+) -> Option<Vec<(u16, u16)>> {
+    let database = data.def_nr("OpDatabase");
+    let set_dbref = data.def_nr("OpSetDbRef");
+    let builds_r = |n: &Value| {
+        matches!(n.unspan(), Value::Block(b) if b.name == "fn_ref_with_closure"
+            && b.operators.iter().any(|o| built_by(o, database) == Some(r)))
+    };
+    let mut moves = Vec::new();
+    for op in &build.operators {
+        let Value::Call(d, args) = op.unspan() else {
+            continue;
+        };
+        if *d != set_dbref {
+            continue;
+        }
+        let Some(Value::Var(x)) = args.get(2).map(Value::unspan) else {
+            return None;
+        };
+        // A parameter's store is the caller's: the record borrows it, and moves without it.
+        if function.is_argument(*x) && borrowed_params {
+            continue;
+        }
+        let backing = own_literal_backing(*x, data, function, code)?;
+        if !dead_after_each(code, &with_its_views(*x, backing, function), &builds_r) {
+            return None;
+        }
+        moves.push((*x, backing));
+    }
+    Some(moves)
+}
+
+/// What a generator's frame takes with a closure ([`given_by`]).
+pub(super) enum Given {
+    /// A call's answer or null: the closure alone, which nobody else holds.
+    Alone,
+    /// The record local of a lambda built there, and the backings of what it captures.
+    Record(u16, Vec<u16>),
+}
+
+/// `@FR-G-Call` — can a generator's frame take the closure `value` gives a fn-ref?  Yes for a
+/// call's answer and null, which nobody else holds, and for a lambda built there whose record can
+/// leave its local: the record has one build, and nothing reads a capture after it.  `None` for any other value: a field,
+/// an element or another name keeps the closure.
+pub(super) fn given_by(
+    value: &Value,
+    data: &Data,
+    function: &Function,
+    code: &Value,
+) -> Option<Given> {
+    let Value::Block(build) = value.unspan() else {
+        // No fn-ref the callee could be handed is the one asked about, so none is named.
+        return Scopes::rhs_is_another_closure(value, u16::MAX, function, data)
+            .then_some(Given::Alone);
+    };
+    if build.name != "fn_ref_with_closure" {
+        return None;
+    }
+    let database = data.def_nr("OpDatabase");
+    let r = build.operators.iter().find_map(|o| built_by(o, database))?;
+    let mut minted = 0usize;
+    code.walk(&mut |n| minted += usize::from(built_by(n, database) == Some(r)));
+    let moves = build_moves(r, build, data, function, code, true)?;
+    let twice = |i: usize| moves[..i].iter().any(|(x, _)| *x == moves[i].0);
+    if minted != 1 || (0..moves.len()).any(twice) {
+        return None;
+    }
+    Some(Given::Record(
+        r,
+        moves.into_iter().map(|(_, b)| b).collect(),
+    ))
+}
+
+/// [`given_by`] for every value fn local `v` takes: the records built for it.
+pub(super) fn builds_given(
+    v: u16,
+    data: &Data,
+    function: &Function,
+    code: &Value,
+) -> Option<HashMap<u16, Vec<u16>>> {
+    let mut values: Vec<&Value> = Vec::new();
+    code.walk(&mut |n| {
+        if let Value::Set(h, rhs) = n.unspan()
+            && *h == v
+        {
+            values.push(rhs);
+        }
+    });
+    let mut out = HashMap::default();
+    for value in values {
+        if let Given::Record(r, backings) = given_by(value, data, function, code)? {
+            out.insert(r, backings);
+        }
+    }
+    Some(out)
+}
+
+/// `x`, then every local that views the store `x` and its `backing` name (`y = x[0]`), directly or
+/// through another view.
+fn with_its_views(x: u16, backing: u16, function: &Function) -> Vec<u16> {
+    let mut names = vec![x];
+    let mut at = 0;
+    while at < names.len() {
+        let of = names[at];
+        for v in 0..function.count() {
+            let deps = function.tp(v).depend();
+            if v != backing
+                && !names.contains(&v)
+                && (deps.contains(&of) || (at == 0 && deps.contains(&backing)))
+            {
+                names.push(v);
+            }
+        }
+        at += 1;
+    }
+    names
+}
+
+/// The local that holds the store of `x`: the backing `__vdb_N` where every value `x` takes is a
+/// literal of its own in that backing and no other local views it, or `x` itself where it is a
+/// struct built in place (`d = D { … }`) and takes no other value.
+fn own_literal_backing(x: u16, data: &Data, function: &Function, code: &Value) -> Option<u16> {
+    if matches!(function.tp(x).base(), Type::Reference(..)) {
+        return struct_built_in_place(x, data, function, code).then_some(x);
+    }
+    let mut backing: HashSet<Option<u16>> = HashSet::default();
+    let mut viewed: Vec<(u16, u16)> = Vec::new();
+    code.walk(&mut |n| {
+        if let Value::Set(y, rhs) = n.unspan() {
+            let b = literal_backing_of(rhs, function, data);
+            if *y == x {
+                backing.insert(b);
+            } else if let Some(b) = b {
+                viewed.push((*y, b));
+            }
+        }
+    });
+    let mut all = backing.into_iter();
+    let (Some(Some(b)), None) = (all.next(), all.next()) else {
+        return None;
+    };
+    viewed.iter().all(|(_, other)| *other != b).then_some(b)
+}
+
+/// Is `x` a struct local whose one value is built in its own store: minted once, bound to nothing
+/// but null, and viewed by no other local?
+fn struct_built_in_place(x: u16, data: &Data, function: &Function, code: &Value) -> bool {
+    let database = data.def_nr("OpDatabase");
+    let (mut minted, mut other) = (0usize, function.is_argument(x));
+    code.walk(&mut |n| {
+        minted += usize::from(built_by(n, database) == Some(x));
+        if let Value::Set(y, rhs) = n.unspan() {
+            other |= *y == x && !matches!(rhs.unspan(), Value::Null);
+        }
+    });
+    minted == 1 && !other
+}
+
+/// Is a local read by nothing after any statement `takes` names, the ones that move what it holds
+/// (`f = g`, or the build that captures it)?  `names` is the local, then every view of its store.
+/// Yes where one statement list holds every mention of them and sets the local before it reads
+/// it, so no pass and no jump brings an old value back, and on no path from the move is one
+/// mentioned before a statement binds the local anew: what is read from there on is the new value
+/// ([`Moved`]).  A move in a loop inside that list may be reached again from the pass before.  A
+/// move inside an expression is one where no other part of the expression mentions them,
+/// whichever is evaluated first.
+pub(super) fn dead_after_each(code: &Value, names: &[u16], takes: &dyn Fn(&Value) -> bool) -> bool {
+    fn mentions(n: &Value, names: &[u16]) -> bool {
+        let found = var_mentions_in(n);
+        names.iter().any(|g| found.contains_key(g))
+    }
+    /// The innermost statement list that holds every mention.
+    fn home<'v>(n: &'v Value, names: &[u16]) -> Option<&'v [Value]> {
+        let inner = |parts: &[&'_ Value]| parts.iter().filter(|p| mentions(p, names)).count() == 1;
+        match n.unspan() {
+            Value::Block(b) | Value::Loop(b) => list_home(&b.operators, names),
+            Value::Insert(ops) => list_home(ops, names),
+            Value::If(c, t, other) if inner(&[c, t, other]) => [c, t, other]
+                .into_iter()
+                .find(|p| mentions(p, names))
+                .and_then(|p| home(p, names)),
+            Value::If(..) => None,
+            Value::Set(x, _) | Value::CallRef(x, _) if names.contains(x) => None,
+            other => {
+                let mut with = Vec::new();
+                other.for_each_child(&mut |c| {
+                    if mentions(c, names) {
+                        with.push(c);
+                    }
+                });
+                match with.as_slice() {
+                    [one] => home(one, names),
+                    _ => None,
+                }
+            }
+        }
+    }
+    fn list_home<'v>(ops: &'v [Value], names: &[u16]) -> Option<&'v [Value]> {
+        let mut at = ops.iter().filter(|op| mentions(op, names));
+        match (at.next(), at.next()) {
+            (Some(one), None) => home(one, names),
+            _ => Some(ops),
+        }
+    }
+    /// Is the first mention of the local in `ops` a `Set` that gives it a value of its own?
+    fn sets_first(ops: &[Value], names: &[u16]) -> bool {
+        match ops.iter().find(|op| mentions(op, names)).map(Value::unspan) {
+            Some(Value::Set(x, v)) => names.first() == Some(x) && !mentions(v, names),
+            Some(Value::Insert(inner)) => sets_first(inner, names),
+            _ => false,
+        }
+    }
+    let mut flow = Moved {
+        names,
+        takes,
+        jumped: false,
+    };
+    home(code, names).is_some_and(|ops| sets_first(ops, names) && flow.list(ops, false).is_some())
+}
+
+/// The walk of [`dead_after_each`]: whether the local's value has moved on, statement by
+/// statement.  Each step answers whether it has after it, and `None` where a moved value is read.
+struct Moved<'a> {
+    names: &'a [u16],
+    takes: &'a dyn Fn(&Value) -> bool,
+    /// Whether a `break` or `continue` was met with the value moved on.
+    jumped: bool,
+}
+
+impl Moved<'_> {
+    fn mentions(&self, n: &Value) -> bool {
+        let found = var_mentions_in(n);
+        self.names.iter().any(|g| found.contains_key(g))
+    }
+
+    fn list(&mut self, ops: &[Value], moved: bool) -> Option<bool> {
+        ops.iter().try_fold(moved, |m, op| self.step(op, m))
+    }
+
+    fn step(&mut self, n: &Value, moved: bool) -> Option<bool> {
+        if (self.takes)(n) {
+            return (!moved).then_some(true);
+        }
+        match n.unspan() {
+            Value::Block(b) => self.list(&b.operators, moved),
+            Value::Insert(ops) => self.list(ops, moved),
+            Value::If(c, t, other) => {
+                if c.any_node(&mut |m| (self.takes)(m)) {
+                    return None;
+                }
+                let moved = self.step(c, moved)?;
+                let one = self.step(t, moved)?;
+                Some(self.step(other, moved)? | one)
+            }
+            // The second walk starts from what a pass, or a jump out of one, leaves behind.
+            Value::Loop(b) => {
+                let once = self.list(&b.operators, moved)? | moved | self.jumped;
+                Some(self.list(&b.operators, once)? | once | self.jumped)
+            }
+            Value::Break(_) | Value::Continue(_) => {
+                self.jumped |= moved;
+                Some(moved)
+            }
+            // The local is bound anew.  One with views is not: a view may still name the old value.
+            Value::Set(x, v) if self.names == [*x] => (!self.mentions(v)
+                && !v.any_node(&mut |m| (self.takes)(m)))
+            .then_some(false)
+            .or_else(|| self.step_plain(n, moved)),
+            _ => self.step_plain(n, moved),
+        }
+    }
+
+    /// A node with no statement list of its own: read whole while the value has moved on, and a
+    /// move inside it is one where a single part mentions the local.
+    fn step_plain(&mut self, n: &Value, moved: bool) -> Option<bool> {
+        let takes = n.any_node(&mut |m| (self.takes)(m));
+        if !takes {
+            return (!moved || !self.mentions(n)).then_some(moved);
+        }
+        if matches!(n.unspan(), Value::Set(x, _) | Value::CallRef(x, _) if self.names.contains(x)) {
+            return None;
+        }
+        let mut parts = Vec::new();
+        n.unspan().for_each_child(&mut |c| {
+            if self.mentions(c) || c.any_node(&mut |m| (self.takes)(m)) {
+                parts.push(c);
+            }
+        });
+        match parts.as_slice() {
+            [one] => self.step(one, moved),
+            _ => None,
+        }
+    }
 }
 
 /// loft#1610, `@FR-L-CapOwn` — the closure record types whose every value is confined to one
@@ -2129,6 +2681,27 @@ const ONLY_CALLED: u8 = 1;
 /// …the body hands it back or only calls it ([`returns_or_calls`]).
 const RETURNS_OR_CALLS: u8 = 2;
 
+/// `@FR-L-CapOwn` — does `callee` only call its closure parameter `arg`, and does that call answer
+/// nothing that can carry a closure?  Then what `callee` answers is not the closure it was lent, nor
+/// one that closure captured.  A callee with no body here is not vouched for.
+pub(super) fn only_calls_argument(data: &Data, callee: u32, arg: usize) -> bool {
+    let def = data.def(callee);
+    let Some(p) = def.attributes().get(arg) else {
+        return false;
+    };
+    if matches!(def.code, Value::Null) && !data.bodied_elsewhere.contains(&callee) {
+        return false;
+    }
+    let Type::Function(_, answer, ..) = p.typedef.base() else {
+        return false;
+    };
+    if type_may_carry_fnref(answer, data, &mut HashSet::default()) {
+        return false;
+    }
+    let walk = confinement_walk(data, def.variables());
+    walk.loft_fns.contains(&callee) && walk.only_called(data, callee, arg)
+}
+
 /// What the header of placed function `callee` says its body does with parameter `p`: a
 /// parameter it does not name escapes, the reading that keeps every run-time test.
 fn placed_fact(data: &Data, callee: u32, p: u16, bit: u8) -> bool {
@@ -2170,6 +2743,31 @@ pub fn closure_param_facts(data: &Data, d: u32) -> Vec<(u16, u8)> {
         }
     }
     out
+}
+
+/// Does argument `a` lend a callee a closure one of the frame's holders names, or one built in the
+/// argument itself: as it stands, in an arm of a branch, or through a call that may hand it back?
+fn lends_closure(a: &Value, keep: &ClosureKeep, data: &Data) -> bool {
+    let wide = !crate::keys::hand_back_name_off();
+    match a.unspan() {
+        Value::Var(x) => keep.holders.contains(x),
+        Value::Block(b) if b.name == "fn_ref_with_closure" => {
+            !crate::env_once!(std::env::var_os("LOFT_NO_ARGUMENT_BUILD_SHARE").is_some())
+        }
+        Value::If(..) | Value::Block(_) | Value::Insert(_) if wide => {
+            let mut tails = Vec::new();
+            branch_results(a, &mut tails);
+            tails
+                .iter()
+                .any(|t| !std::ptr::eq(t.unspan(), a.unspan()) && lends_closure(t, keep, data))
+        }
+        Value::Call(d, args) if wide && !data.def(*d).is_operator() => {
+            matches!(data.def(*d).returned().base(), Type::Function(..))
+                && args.iter().any(|a| lends_closure(a, keep, data))
+        }
+        Value::CallRef(_, args) if wide => args.iter().any(|a| lends_closure(a, keep, data)),
+        _ => false,
+    }
 }
 
 /// Can `val` hold a fn-ref somewhere inside it?  Read from its TYPE, and from the variables it

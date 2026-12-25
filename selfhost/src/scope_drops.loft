@@ -18,6 +18,7 @@ use scope_backings;
 use opt_names;
 use scope_args;
 use scope_handles;
+use scope_closure_keep;
 
 // The scope-end hook `v`'s type declares, as a guarded call on
 // `v`, or null.  The hook is the type's drop CASCADE (@PLN139): its own hook, then what it owns.
@@ -128,7 +129,7 @@ pub fn keyed_holds_generator(b: ir::Bundle, t: ir::TypeT) -> boolean {
 
 // Does a value of type `t` hold a generator, itself or in a member?  `path` holds the
 // definitions already walked.
-fn type_holds_generator(b: ir::Bundle, t: ir::TypeT, path: vector<integer>) -> boolean {
+pub fn type_holds_generator(b: ir::Bundle, t: ir::TypeT, path: vector<integer>) -> boolean {
   d = match t {
     TyIterator => { return true; },
     TyReference { n } => n,
@@ -138,6 +139,16 @@ fn type_holds_generator(b: ir::Bundle, t: ir::TypeT, path: vector<integer>) -> b
     TyHash { n } => n,
     TyRadix { n } => n,
     TyTrie { n } => n,
+    TyVector { inner } => { return type_holds_generator(b, inner, path); },
+    TyOptional { inner } => { return type_holds_generator(b, inner, path); },
+    TyRefVar { inner } => { return type_holds_generator(b, inner, path); },
+    TyRewritten { inner } => { return type_holds_generator(b, inner, path); },
+    TyTuple { elems } => {
+      for e in elems {
+        if type_holds_generator(b, e, path) { return true; }
+      }
+      return false;
+    },
     _ => -1
   };
   if d < 0 || scope_fn::has(path, d) {
@@ -381,6 +392,10 @@ pub fn in_place_rebuild(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f:
   }
   v = scope_scan::mapped(s, ov);
   if !scope_scan::in_scope(s, v) || scope_fn::has(s.prefix_released, v) {
+    return no_pre_post();
+  }
+  // The record of the last run moved to its fn-ref (`@FR-L-CapKeep`): this build displaces nothing.
+  if scope_closure_keep::record_moved(s.closure_keep, v) {
     return no_pre_post();
   }
   // A construction OWNS what it builds, on every iteration.

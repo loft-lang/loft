@@ -171,6 +171,80 @@ pub fn carry_points(s: State, src: integer, dst: integer) {
   }
 }
 
+// `@FR-G-Call` — the frame of the generator call `value` reads the closure it is called through,
+// and each closure it is handed, at every advance: whoever holds the handle (`holder`) points at
+// them, so a closure the frame ended is a read after its end at the next step, or where the
+// holder leaves.  A handle put into a holder brings what it points at.  Asked after the call: a
+// closure the generator's frame took (`OpCoroutineAdopt`) is the name's no more.
+// `LOFT_RECORDS_NO_FRAME_CLOSURE=1` reads no closure through a handle (`Run::frame_reads`).
+pub fn frame_reads(r: Run, s: State, holder: integer, value: ir::Node) {
+  if env_on("LOFT_RECORDS_NO_FRAME_CLOSURE") {
+    return;
+  }
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  read: vector<integer> = [];
+  given: vector<ir::Node> = [];
+  match tail_value(value) {
+    NdVar { n: h } => {
+      if h < len(f.variables) && h != holder && binds::base(f.variables[h]!.type_def[0] ?? ir::TyVoid) is TyIterator {
+        carry_points(s, h, holder);
+      }
+      return;
+    },
+    NdCall { def_nr, args } => {
+      nm = r.b.data.definitions[def_nr]?.name ?? "";
+      if nm == "OpCoroutineAdopt" || nm == "OpCoroutineRetain" {
+        frame_reads(r, s, holder, args[0]!);
+        return;
+      }
+      if !is_generator(r, def_nr) {
+        return;
+      }
+      given = [for a in args { a }];
+    },
+    NdCallRef { var, args } => {
+      answers = match binds::base(f.variables[var]!.type_def[0] ?? ir::TyVoid) {
+        TyFunction { result } => binds::base(result) is TyIterator,
+        _ => false
+      };
+      if !answers {
+        return;
+      }
+      read += [var];
+      given = [for a in args { a }];
+    },
+    _ => return
+  }
+  for a in given {
+    v = tail_var(a);
+    if v != null && v! < len(f.variables) && binds::base(f.variables[v!]!.type_def[0] ?? ir::TyVoid) is TyFunction {
+      read += [v!];
+    }
+  }
+  stores: vector<Pt> = [];
+  for v in read {
+    for p in state_pts(s, v) {
+      if p.kind == PT_STORE {
+        stores = pts_add(stores, p);
+      }
+    }
+  }
+  if len(stores) > 0 {
+    s.points = vpts_put(s.points, holder, pts_union(vpts_get(s.points, holder) ?? [], stores));
+  }
+}
+
+// The value a node answers: the last statement of a block or an insert (`Value::tail`).
+fn tail_value(n: ir::Node) -> ir::Node {
+  u = binds::unspan_node(n);
+  ops: vector<ir::Node> = match u {
+    NdBlock { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    _ => []
+  };
+  if len(ops) == 0 { u } else { tail_value(ops[len(ops) - 1]!) }
+}
+
 // A call that answers nothing.  A step and a look declare no result, as the item's type is the
 // generator's, and answer one all the same (`@FR-G-Next`, `@FR-I-Peek`).
 pub fn is_void_call(r: Run, op: ir::Node) -> boolean {
@@ -1356,11 +1430,13 @@ fn reassign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::
     in_place = (rb.free == "stash" && !rb_copies_into_fresh(rb)) || rb.exchange;
     old_now = vpts_get(s.vars, OLD_NAME) ?? old;
     old_ks_now = stores_of(old_now);
-    if in_place && len(old_ks_now) == 1 && len(old_now) == 1 {
+    cp = if in_place && len(old_ks_now) == 1 && len(old_now) == 1 {
       Val { pts: old_now, corr: old_ks_now }
     } else {
       copied_store(r, s, node, node_nid)
-    }
+    };
+    move_held(r, s, val, value, cp);
+    cp
   } else if rb.arm == "R2c" || rb.arm == "R2d" {
     copied_store(r, s, node, node_nid)
   } else {
@@ -1512,7 +1588,9 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
         consume_val(s, value);
         unprotected_source_free(r, s, val, value, pre_prot);
       }
-      copied_store(r, s, node, node_nid)
+      cp = copied_store(r, s, node, node_nid);
+      move_held(r, s, val, value, cp);
+      cp
     } else if arm.arm == "F6" || arm.arm == "F8" || arm.arm == "F9a" {
       join_bound(r, s, arm, x, node, node_nid, value)
     } else {
@@ -1755,6 +1833,19 @@ fn call_expr(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, arg_
   }
   has_sum = d >= 0 && d < len(r.has_summary) && r.has_summary[d]!;
   nm = if d >= 0 && d < len(r.b.data.definitions) { r.b.data.definitions[d]!.name } else { "" };
+  // `@FR-G-Call` — the closure moves into the generator's frame, whose end releases it and what
+  // it captured: this frame is done with it, and the name holds nothing.
+  if nm == "OpCoroutineAdopt" && len(args) == 2 {
+    out = eval_expr(r, args[0]!, arg_nids[0]!, pre.st);
+    taken = tail_var(args[1]!);
+    if out != null && taken != null {
+      sa = out!.st;
+      hand_on(sa, read_var(sa, taken!));
+      bind_var(r, sa, taken!, val_null());
+      return StepOut { st: sa, val: out!.val };
+    }
+    return out;
+  }
   // The closure an identity test asks for: compared, not read, as a bare operand is.
   compared_closure = r.identity_operand && d == r.ops.fnref_closure;
   r.identity_operand = false;
@@ -2352,6 +2443,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
           }
         }
       }
+      frame_reads(r, s, x, val);
       match val_u {
         NdCall { def_nr: op, args: ca } => {
           op_nm = if op >= 0 && op < len(r.b.data.definitions) { r.b.data.definitions[op]!.name } else { "" };
@@ -2784,6 +2876,37 @@ pub fn eval_expr(r: Run, v: ir::Node, nid: integer, st: State) -> StepOut? {
     store_records_shapes::shapes_set_const_result(r, s, TGT_UNKNOWN);
   }
   StepOut { st: s, val: val }
+}
+
+// `@FR-L-CapOwn` — the copy of a call's answer whose source is freed bare takes over what the
+// answer's store held for the callee (`held_by_answer`): the copy's cascade ends it.
+// `LOFT_RECORDS_NO_COPY_MOVES_HELD=1` leaves it with the source.
+fn move_held(r: Run, st: State, val: ir::Node, answer: Val, copy: Val) {
+  if env_on("LOFT_RECORDS_NO_COPY_MOVES_HELD") || !binds::call_return_frees_source(r.b, r.ops.own_ops, r.d_nr, r.defs, val) {
+    return;
+  }
+  into = stores_of(copy.pts);
+  held: vector<Pt> = [];
+  for k in stores_of(answer.pts) {
+    sm = slot_map_get(st.slots, k);
+    if sm == null || into.contains(k) {
+      continue;
+    }
+    v = slot_val_get(sm!, HELD_SLOT);
+    if v != null {
+      held = pts_union(held, v!.pts);
+      st.slots = store_slots_put(st.slots, k, [for x in sm! if x.off != HELD_SLOT { x }]);
+    }
+  }
+  if len(held) == 0 {
+    return;
+  }
+  for k in into {
+    sm = slot_map_get(st.slots, k) ?? [];
+    cur = slot_val_get(sm, HELD_SLOT);
+    cur_pts: vector<Pt> = if cur != null { cur!.pts } else { [] };
+    st.slots = store_slots_put(st.slots, k, slot_val_put(sm, HELD_SLOT, Val { pts: pts_union(cur_pts, held), corr: [] }));
+  }
 }
 
 // `@FR-L-CapOwn`, `@FR-H-View-Drop`: a record copy

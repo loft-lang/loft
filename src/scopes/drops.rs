@@ -380,6 +380,11 @@ impl Scopes<'_> {
         function: &Function,
         data: &Data,
     ) -> Vec<Value> {
+        // Where the record moves to its fn-ref the backing lets go with it
+        // (`closure_keep_moved_build`), on the paths that build and no other.
+        if self.closure_keep.one_name {
+            return Vec::new();
+        }
         let set_dbref = data.def_nr("OpSetDbRef");
         let builds = &self.capture_build_backing;
         let mut out = Vec::new();
@@ -556,6 +561,11 @@ impl Scopes<'_> {
         };
         let v = *self.var_mapping.get(ov).unwrap_or(ov);
         if !self.var_scope.contains_key(&v) || self.prefix_released.contains(&v) {
+            return None;
+        }
+        // The record of the last run moved to its fn-ref (`@FR-L-CapKeep`): this build displaces
+        // nothing.
+        if self.closure_keep.record_moved(v) {
             return None;
         }
         // A construction OWNS what it builds, on every iteration.

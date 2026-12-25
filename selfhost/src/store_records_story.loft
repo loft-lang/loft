@@ -177,7 +177,7 @@ pub fn g_add_node(g: Graph, site: integer) -> integer {
   if idx >= TGT_UNKNOWN {
     return TGT_UNKNOWN;
   }
-  g.nodes += [GraphNode { site: site, freed: ND_LIVE, slots: [], param: VMAX, slot_of: false }];
+  g.nodes += [GraphNode { site: site, freed: ND_LIVE, slots: [], param: VMAX, slot_of: false, hosted: 0 }];
   idx
 }
 
@@ -217,7 +217,7 @@ pub fn g_param_slot(g: Graph, t: integer, off: integer) {
     return;
   }
   m = g.nodes[made]!;
-  g.nodes[made] = GraphNode { site: m.site, freed: m.freed, slots: m.slots, param: nd.param, slot_of: true };
+  g.nodes[made] = GraphNode { site: m.site, freed: m.freed, slots: m.slots, param: nd.param, slot_of: true, hosted: 0 };
   g_set_slot(g, t, off, made);
 }
 
@@ -245,7 +245,7 @@ pub fn g_set_slot(g: Graph, n: integer, off: integer, tgt: integer) {
   if !placed {
     out += [SlotTgt { off: off, tgt: tgt }];
   }
-  g.nodes[n] = GraphNode { site: nd.site, freed: nd.freed, slots: out, param: nd.param, slot_of: nd.slot_of };
+  g.nodes[n] = GraphNode { site: nd.site, freed: nd.freed, slots: out, param: nd.param, slot_of: nd.slot_of, hosted: nd.hosted };
 }
 
 pub fn g_freed(g: Graph, t: integer) -> boolean {

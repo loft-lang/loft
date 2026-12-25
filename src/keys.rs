@@ -3819,6 +3819,14 @@ pub fn held_answer_in_place() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_HELD_ANSWER_IN_PLACE"))
 }
 
+/// `LOFT_NO_HAND_BACK_NAME=1` — a call at an exit that may hand back a closure the frame names keeps
+/// no name for its answer, and the frame's release of that closure frees it (`@FR-L-CapOwn`).
+#[must_use]
+pub fn hand_back_name_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_HAND_BACK_NAME"))
+}
+
 /// `LOFT_NO_LOOP_BUILD_SNAPSHOT=1` — a vector built in a buffer of its own inside a loop reads the
 /// local it replaces after the buffer is emptied (`@FR-O-Detach`).
 #[must_use]
@@ -3848,6 +3856,14 @@ pub fn loop_fn_names() -> bool {
 pub fn captured_closure_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_CLOSURE_COPY"))
+}
+
+/// `LOFT_NO_PASS_HANDOVER=1` — the frame keeps its names for the vector and the record a pass of
+/// a loop gave to a struct's closure (`pass_handover`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn pass_handover_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_PASS_HANDOVER"))
 }
 
 /// `LOFT_NO_ONE_CAPTURED_BACKING=1` — a vector local captured in a loop keeps a backing per
