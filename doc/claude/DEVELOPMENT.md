@@ -122,6 +122,8 @@ done: that is the branch an agent brings its own up to date with.
   `lil_vm` and `cgen` for Linux in the `tools` pre-release.  Each file is named for the content it
   was built from, so a checkout takes a file that fits it exactly or builds its own
   ([plan 255](plans/255-tools-as-packages.md)).
+- **How to read what it says**, and what to type at each step of work on the loft-written compiler:
+  [LOFT_IN_LOFT_WORKFLOW.md](LOFT_IN_LOFT_WORKFLOW.md).
 
 ### Opening a PR is the owner's call
 
