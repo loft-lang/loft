@@ -164,6 +164,12 @@ closure that takes a selector argument, or a struct that holds `v` with plain me
 Closures over different values, or over scalars, and two separate structs over `v`, are
 unchanged.
 
+**Closures over links into one value are refused where closures over the value are.**  With
+`q = &o.i; r = &o.j`, two closure fields of one struct can no longer capture `q` and `r`: both
+closures hold `o`, and replacing one ended `o` for the other.  Nor can `o` be copied while a
+closure captures `q`, where `o` has a drop hook.  Write `q = o.i` to give the closure a copy, or
+use one closure that takes a selector argument.
+
 **A closure in a variable no longer goes into a collection or a struct field.**  `g = mkf();
 fs += [g]` and `H { f: g }`, where `g` holds a closure a call made or one read out of a tuple,
 are refused as a lambda written there was: the stored function lost what it captured and
