@@ -31,12 +31,14 @@ the run measured.
     could validate a version the registry has withdrawn and report on a package nobody can
     install.
 
-Usage:  revalidate_matrix.py <index.json> [--format tsv|github]
+Usage:  revalidate_matrix.py <index.json> [--format tsv|github] [--only "NAME …"]
         revalidate_matrix.py --self-test
         revalidate_matrix.py --native-policy <loft.toml>
 
   --native-policy  `gate` or `best-effort<TAB><build-deps>` for one library: does a failing
                    `--native` suite fail the gate?  See `native_policy`.
+
+  --only  these libraries alone; a name that is not checked by this policy is an error.
 
   tsv     (default) one leg per line: name, version, repo, tag, subpath — for the shell.
   github  `matrix=<json>` + `count=<n>` on stdout for `$GITHUB_OUTPUT`.
@@ -73,6 +75,14 @@ def _version_key(v: str) -> list[int]:
     beyond `major.minor.patch` must not outrank a higher patch.
     """
     return [int(x) for x in re.findall(r"\d+", v)][:3]
+
+
+def only(rows: list[dict], names: list[str]) -> list[dict]:
+    """The legs of `names` alone.  A name without a leg is an error: it would read as checked."""
+    lost = sorted(set(names) - {r["name"] for r in rows})
+    if lost:
+        sys.exit(f"--only names what is not checked: {', '.join(lost)}")
+    return [r for r in rows if r["name"] in names]
 
 
 def legs(index_path: str, note) -> list[dict]:
@@ -220,6 +230,14 @@ def _self_test() -> int:
         "a build-deps list reads like the string form",
     )
 
+    pair = [{"name": "a"}, {"name": "b"}]
+    check(only(pair, ["b"]) == [{"name": "b"}], "--only keeps what it names")
+    try:
+        only(pair, ["b", "gone"])
+        check(False, "--only refuses a name without a leg")
+    except SystemExit:
+        pass
+
     if failures:
         print(f"self-test FAILED: {len(failures)} of the policy's rules did not hold")
         return 1
@@ -246,6 +264,13 @@ def main(argv: list[str]) -> int:
         # workflow the fix did not reach.
         print(json.dumps(sorted(NOT_A_LIBRARY)))
         return 0
+    pick = lambda rows: rows
+    if "--only" in argv[1:]:
+        at = argv.index("--only")
+        names = argv[at + 1].split()
+        argv = argv[:at] + argv[at + 2:]
+        if names:
+            pick = lambda rows: only(rows, names)
     args = [a for a in argv[1:] if not a.startswith("--")]
     fmt = "tsv"
     for a in argv[1:]:
@@ -255,11 +280,11 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     if fmt == "github":
-        rows = legs(args[0], lambda m: print(f"::notice::revalidate-libs {m}", file=sys.stderr))
+        rows = pick(legs(args[0], lambda m: print(f"::notice::revalidate-libs {m}", file=sys.stderr)))
         print("matrix=" + json.dumps({"include": rows}))
         print("count=" + str(len(rows)))
         return 0
-    rows = legs(args[0], lambda m: print(f"  {m}", file=sys.stderr))
+    rows = pick(legs(args[0], lambda m: print(f"  {m}", file=sys.stderr)))
     for r in rows:
         print("\t".join([r["name"], r["version"], r["repo"], r["tag"], r["sub"]]))
     return 0

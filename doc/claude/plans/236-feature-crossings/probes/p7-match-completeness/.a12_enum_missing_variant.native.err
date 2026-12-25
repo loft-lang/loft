@@ -1,0 +1,7 @@
+error: match on Color is not exhaustive — missing: Blue; add the missing variants or a '_ =>' wildcard
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/a12_enum_missing_variant.loft:6:36
+  |
+6 | fn n(c: Color) -> integer { match c { Red => 1, Green => 2 } }
+  |                                    ^
+
+error: aborting due to 1 previous error

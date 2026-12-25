@@ -2,4 +2,4 @@ uncarried	0
 port	selfhost/src/scope_backings.loft
 port	selfhost/src/scope_capture_adoption.loft
 port	selfhost/src/scope_tuple_members.loft
-registered	@FR-O-Owner	the port owes it: the loft-in-loft holdout tests/scripts/239-a-droppable-vector-rebind-releases-its-producers-by-name.loft shows it
+port	selfhost/src/scope_drops.loft

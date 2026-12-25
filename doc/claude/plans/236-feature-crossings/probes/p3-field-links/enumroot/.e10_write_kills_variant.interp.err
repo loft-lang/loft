@@ -1,0 +1,7 @@
+warning[variant-field-unchecked]: only `Neg` of `Expr`'s 3 variants declare `e`, and this access does not check which variant `x` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if x is Neg { e } { … }`, or `match`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/enumroot/e10_write_kills_variant.loft:8:101
+  |
+8 | fn main() { x: Expr? = Neg { e: Num { v: 5 } }; if x is Neg { x = Num { v: 1 }; println("{shape(x.e)}"); } }
+  |                                                                                                     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

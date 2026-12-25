@@ -1,0 +1,7 @@
+error: a match guard cannot change 'c', the value being matched: the arms after it would test something else.  Change 'c' in the arm's body, after the tests, or match on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/f03_guard_writes_by_closure.loft:6:97
+  |
+6 | fn main() { c = Color.Red; z = fn() -> boolean { c = Color.Blue; false }; r = match c { Red if z() => "guarded", Red => "red", Green => "green", Blue => "blue" }; println(r); }
+  |                                                                                                 ^
+
+error: aborting due to 1 previous error

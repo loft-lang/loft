@@ -1,4 +1,5 @@
-uncarried	1
+uncarried	0
 port	selfhost/src/el_walk_places.loft
 port	selfhost/src/el_walk_replace.loft
 registered	@FR-B-Ref-Reshape	The cursor cross-argument refusal (a call handed both a cursor over `c` and `c` at a parameter the callee replaces) is the port's `check_cursor_replace_cross_args`, with the same message; the suite cell I-Replace/a-cursor-and-replacing-ref-argument-is-refused passes loft-in-loft.	selfhost/src/el_walk_position.loft
+registered	@FR-I-For	the port owes it: a cursor made in a `for` header is recorded in that `for`'s own loop (`current_loop`), where Rust records it in the loop around it; read, not probed — loft-in-loft parity, @PLN91

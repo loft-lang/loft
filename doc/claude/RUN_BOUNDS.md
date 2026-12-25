@@ -12,6 +12,7 @@ temp directory.  Running the suite: [RUNNING_TESTS.md](RUNNING_TESTS.md).
 | Bound | Catches | On by default |
 |---|---|---|
 | [Execution timeout](#execution-timeout-loft_timeout----timeout) | a run that does not finish | under `--tests` / `loft test` (300 s) |
+| [One heavy job at a time](#one-heavy-job-at-a-time) | several jobs that fit alone and not together | a rule for whoever starts them, and a cap on the job |
 | [Store-memory ceiling](#store-memory-ceiling-loft_memory_limit) | a run whose heap grows without limit | under `--tests` / `loft test` (2 GiB); any run with `LOFT_MEMORY_LIMIT` set |
 | [Hang guard](#hang-guard-loft_max_ops) | names the LOOP a run is stuck in | only in a build with debug assertions on |
 | [Debug boundary checks](#debug-boundary-checks-debug-builds-only) | a read or pop outside its record or stack | only in a build with debug assertions on |
@@ -155,6 +156,29 @@ when nothing needed doing; `/tmp/loft_tmp_headroom.last` is the stamp of its las
 never touches a live run's caches or another program's files, and it does not replace the
 20 GB floor a gate refuses under — lowering `LOFT_GATE_MIN_FREE_GB` for one run is what let
 the second fill happen.
+
+## One heavy job at a time
+
+The other bounds here stop one program.  None of them sees the sum: a `lil_check` that builds its
+tools, a gate comparison and a probe matrix each fit, and together fill RAM and swap until the
+kernel kills the desktop and the machine has to be switched off.  So, on a machine that is
+somebody's own:
+
+- **Look before starting:** `free -g` and `uptime`.  A load far above the core count, or swap
+  filling, means wait for the running job; it is never the moment to add one.
+- **One heavy job at a time.**  Heavy is anything that compiles the self-hosted tools
+  (`lil_check.py`, `lil_diff.py`, the elaborator gate), the suite or attic, `make ci`, a release
+  build.  Their own parallelism already fills the machine; a second one only adds memory.
+- **Fewer workers:** `lil_check.py` starts up to 16 at once.  Pass `--jobs 4` and set
+  `LOFT_LIL_BUILD_JOBS=1` and `LOFT_C_UNITS_JOBS=4` on a machine of 16 GB or less.
+- **Cap the job, swap included**, so that a runaway one dies alone:
+
+```bash
+systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=1G <command>
+```
+
+A job the cap killed ends with status 137 or a child's `Killed`: that is no verdict on the code.
+Run it again with fewer workers.
 
 ## Store-memory ceiling (`LOFT_MEMORY_LIMIT`)
 

@@ -1,0 +1,7 @@
+warning[unreachable-match-arm]: unreachable arm: Red already matched
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/a15_enum_same_arm_twice.loft:7:55
+  |
+7 | fn n(c: Color) -> integer { match c { Red => 1, Red => 2, Green => 3, Blue => 4 } }
+  |                                                       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

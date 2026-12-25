@@ -253,6 +253,15 @@ fn arm_callref_lift_type(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f:
   v_nr = match scope_fn::unspan(val) { NdCallRef { var } => var, _ => return no_bind() };
   callee = own::fnref_target(scope_scan::defs(s, b), v_nr);
   if callee == null || callee! == own::UMAX {
+    // `@FR-O-Owner` — a function value nothing resolves (a parameter, a local bound to two
+    // lambdas): the arm's answer is owned by the temp that takes it, as the same call written
+    // without the branch is.
+    if own::opaque_call_tail_lift() {
+      unresolved = scope_inline_returns::callref_owned_return(s, b, val, f, -1);
+      if unresolved != null {
+        return ArmBind { kind: 1, tp: unresolved!, elem: 0 };
+      }
+    }
     return no_bind();
   }
   def = b.data.definitions[callee!]!;
@@ -1017,8 +1026,8 @@ fn copy_record_moves_source(b: ir::Bundle, args: vector<ir::Node>, f: ir::Functi
 // Record the drop and free transfers on lift temp `tmp`
 // when the call takes over argument `arg_idx`: the drop where a copy hands its source to a
 // container (@PLN139 stage C), the store where the op frees it itself (`@FR-H-FreeAll`).
-fn mark_lift_handoff(s: scope_scan::Scopes, tmp: integer, arg_idx: integer, transfer_copy: boolean, moved_arg: integer) {
-  if (transfer_copy && arg_idx == 0) || moved_arg == arg_idx {
+fn mark_lift_handoff(s: scope_scan::Scopes, tmp: integer, arg_idx: integer, copied_arg: integer, moved_arg: integer) {
+  if copied_arg == arg_idx || moved_arg == arg_idx {
     scope_scan::set_add(s.drop_transferred, tmp);
   }
   if moved_arg == arg_idx {
@@ -1407,7 +1416,7 @@ fn amp_writeback_owned_copy(s: scope_scan::Scopes, b: ir::Bundle, items: vector<
 
 // `if c { v } else { call }` (either order) whose
 // call answers an owned store: the call lifted in its arm.  Null for any other value.
-fn lift_owned_coalesce_arm(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function, arg_idx: integer, transfer_copy: boolean, moved_arg: integer) -> ir::Node? {
+fn lift_owned_coalesce_arm(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function, arg_idx: integer, copied_arg: integer, moved_arg: integer) -> ir::Node? {
   if env_variable("LOFT_NO_COALESCE_ARM_LIFT") != null {
     return null;
   }
@@ -1432,7 +1441,7 @@ fn lift_owned_coalesce_arm(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, 
     return null;
   }
   tmp = scope_scan::new_lift_var(s, f, tp!);
-  mark_lift_handoff(s, tmp, arg_idx, transfer_copy, moved_arg);
+  mark_lift_handoff(s, tmp, arg_idx, copied_arg, moved_arg);
   set = scope_scan::lift_set(s, b, tmp, call, f);
   lifted = ir::NdInsert { items: [set, ir::NdVar { n: tmp }] };
   if lift_then {
@@ -1444,7 +1453,7 @@ fn lift_owned_coalesce_arm(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, 
 // Lift inline struct/collection returns and inline-built
 // borrow sources inside a tuple literal argument; null when no member changed.  A tuple-literal
 // argument binds no variable, so a member a call minted has no other owner (loft#1512).
-fn lift_tuple_call_members(s: scope_scan::Scopes, b: ir::Bundle, members: vector<ir::Node>, arg_idx: integer, transfer_copy: boolean, moved_arg: integer, preamble: vector<ir::Node>, f: ir::Function, outer_call: integer, borrows: boolean) -> vector<ir::Node>? {
+fn lift_tuple_call_members(s: scope_scan::Scopes, b: ir::Bundle, members: vector<ir::Node>, arg_idx: integer, copied_arg: integer, moved_arg: integer, preamble: vector<ir::Node>, f: ir::Function, outer_call: integer, borrows: boolean) -> vector<ir::Node>? {
   lifted = false;
   out: vector<ir::Node> = [];
   no_tuple_name = env_variable("LOFT_NO_TUPLE_ARG_NAME") != null;
@@ -1452,7 +1461,7 @@ fn lift_tuple_call_members(s: scope_scan::Scopes, b: ir::Bundle, members: vector
     tp = scope_inline_returns::inline_struct_return(s, b, m, outer_call, f);
     if tp != null {
       tmp = scope_scan::new_lift_var(s, f, tp!);
-      mark_lift_handoff(s, tmp, arg_idx, transfer_copy, moved_arg);
+      mark_lift_handoff(s, tmp, arg_idx, copied_arg, moved_arg);
       preamble += [scope_scan::lift_set(s, b, tmp, m, f)];
       out += [ir::NdVar { n: tmp }];
       lifted = true;
@@ -1475,7 +1484,7 @@ fn lift_tuple_call_members(s: scope_scan::Scopes, b: ir::Bundle, members: vector
     }
     match scope_fn::unspan(m) {
       NdTuple { items } => {
-        sub = lift_tuple_call_members(s, b, items, arg_idx, transfer_copy, moved_arg, preamble, f, outer_call, borrows);
+        sub = lift_tuple_call_members(s, b, items, arg_idx, copied_arg, moved_arg, preamble, f, outer_call, borrows);
         if sub != null {
           out += [ir::NdTuple { items: sub! }];
           lifted = true;
@@ -1733,7 +1742,7 @@ fn new_value_lift(s: scope_scan::Scopes, f: ir::Function, tp: ir::TypeT) -> inte
   tmp
 }
 
-// port: args.rs fn place_root — the variable a place's projection chain starts at, -1 for none.
+// The variable a place's projection chain starts at, -1 for none.
 fn place_root(b: ir::Bundle, place: ir::Node) -> integer {
   match scope_fn::unspan(place) {
     NdVar { n } => n,
@@ -1746,7 +1755,7 @@ fn place_root(b: ir::Bundle, place: ir::Node) -> integer {
   }
 }
 
-// port: args.rs fn is_literal — a literal operand: its value is the same wherever it is evaluated.
+// A literal operand: its value is the same wherever it is evaluated.
 fn is_literal(n: ir::Node) -> boolean {
   x = scope_fn::unspan(n);
   x is NdNull || x is NdInt || x is NdLong || x is NdFloat || x is NdSingle || x is NdBoolean || x is NdEnum || x is NdText
@@ -1766,7 +1775,7 @@ fn binds_any(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: args.rs fn lift_rebound_place — `@FR-E-Asgn`: a write reduces its place's indices, then
+// `@FR-E-Asgn`: a write reduces its place's indices, then
 // its right side, and stores into what the place's root names at the write.  Where a later
 // operand binds the root (`v[0] = { v = [9, 9]; 5 }`, @PLN236 P15-D2), each index that is no
 // literal and then each later operand are evaluated into temps, in source order.
@@ -1937,6 +1946,24 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, place: ir::Node, has
 // its own (`main_vector<T>`), pushed on `preamble`; answers the copy's vector field, null where
 // the program has no `main_vector<T>` for the element type.
 fn copy_vector_into_lift(s: scope_scan::Scopes, b: ir::Bundle, src: ir::Node, elem: ir::TypeT, tp: ir::Node, preamble: vector<ir::Node>, f: ir::Function) -> ir::Node? {
+  wv = wrapper_of(b, elem);
+  if wv == null {
+    return null;
+  }
+  tmp = scope_scan::new_lift_var(s, f, ir::TyReference { n: wv!.wrapper, dep: [] });
+  field = scope_fn::op(b, "OpGetField", [ir::NdVar { n: tmp }, ir::NdInt { n: 0 }, ir::NdInt { n: wv!.vec_row }]);
+  preamble += [scope_fn::op(b, "OpDatabase", [ir::NdVar { n: tmp }, ir::NdInt { n: wv!.row }])];
+  preamble += [scope_fn::op(b, "OpSetInt4", [ir::NdVar { n: tmp }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+  preamble += [scope_fn::op(b, "OpAppendVector", [field, src, tp])];
+  field
+}
+
+// The record that wraps a vector of `elem` in a store of its own: its definition, its row in the
+// type table and the vector's row.
+pub struct Wrapper { wrapper: integer, row: integer, vec_row: integer }
+
+// The `main_vector<T>` of `elem`, null where the program has none.
+pub fn wrapper_of(b: ir::Bundle, elem: ir::TypeT) -> Wrapper? {
   key = vector_type_key(b, elem);
   wnm = lower::wrapper_name_of(b, elem);
   if key == null || wnm == null {
@@ -1959,12 +1986,7 @@ fn copy_vector_into_lift(s: scope_scan::Scopes, b: ir::Bundle, src: ir::Node, el
   if wrapper < 0 || wkt < 0 || vec_kt < 0 {
     return null;
   }
-  tmp = scope_scan::new_lift_var(s, f, ir::TyReference { n: wrapper, dep: [] });
-  field = scope_fn::op(b, "OpGetField", [ir::NdVar { n: tmp }, ir::NdInt { n: 0 }, ir::NdInt { n: vec_kt }]);
-  preamble += [scope_fn::op(b, "OpDatabase", [ir::NdVar { n: tmp }, ir::NdInt { n: b.data.definitions[wrapper]!.known_type }])];
-  preamble += [scope_fn::op(b, "OpSetInt4", [ir::NdVar { n: tmp }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
-  preamble += [scope_fn::op(b, "OpAppendVector", [field, src, tp])];
-  field
+  Wrapper { wrapper: wrapper, row: wkt, vec_row: vec_kt }
 }
 
 // `@FR-E-Asgn-Compound` for a text or vector
@@ -2202,7 +2224,7 @@ fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, pre
 
 // The A5.6 / P135 / P179 / @C118 hoist of an argument's preamble, and the lift of the value
 // left behind.
-fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f: ir::Function, outer_call: integer, arg_idx: integer, transfer_copy: boolean, moved_arg: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>) -> boolean {
+fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f: ir::Function, outer_call: integer, arg_idx: integer, copied_arg: integer, moved_arg: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>) -> boolean {
   k = len(items);
   is_a56 = is_null_init_preamble(items, f);
   is_p135 = k >= 2;
@@ -2236,7 +2258,7 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
       match op {
         NdSet { var } => {
           scope_scan::set_scope_of(s, var, s.scope);
-          mark_lift_handoff(s, var, arg_idx, transfer_copy, moved_arg);
+          mark_lift_handoff(s, var, arg_idx, copied_arg, moved_arg);
         },
         _ => {}
       }
@@ -2246,7 +2268,7 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
   tp = if handed_over { null } else { scope_inline_returns::inline_struct_return(s, b, final_val, outer_call, f) };
   if tp != null {
     tmp = scope_scan::new_lift_var(s, f, tp!);
-    mark_lift_handoff(s, tmp, arg_idx, transfer_copy, moved_arg);
+    mark_lift_handoff(s, tmp, arg_idx, copied_arg, moved_arg);
     preamble += [scope_scan::lift_set(s, b, tmp, final_val, f)];
     ls += [ir::NdVar { n: tmp }];
   } else {
@@ -2262,6 +2284,20 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
   true
 }
 
+// A call of a function value read off a field or an element (`h.go(1)`, `fn_call_tmp`) as the
+// statements it is, `[hold the function, call it]`: the call is the tail then, where the lift that
+// owns what it answers finds it (`@FR-O-Owner`, loft#2984).  Any other value as it stands.
+pub fn opened_value_call(n: ir::Node) -> ir::Node {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => {
+      t = scope_fn::base(block[0].result[0] ?? ir::TyVoid);
+      owned = t is TyReference || t is TyVector || scope_fn::is_keyed(t) || match t { TyEnum { is_ref } => is_ref, _ => false };
+      if owned && env_variable("LOFT_NO_BINDS_IN_ARMS") == null && scope_fn::value_call(n) >= 0 { ir::NdInsert { items: block[0].operators } } else { n }
+    },
+    _ => n
+  }
+}
+
 // `(preamble, ls, postamble)`: the three lists are the caller's, filled here.
 #long "inherited"
 pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f: ir::Function, outer_call: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>) {
@@ -2269,7 +2305,15 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
   borrows = callee != null && binds::is_loft_defined(callee!) && returns_borrowed_view(callee!)
     && !(scope_fn::base(callee!.returned[0] ?? ir::TyVoid) is TyFunction);
   moved_arg = moved_source_arg(b, outer_call, args);
-  transfer_copy = outer_call >= 0 && outer_call == s.ops.copy_record && copy_record_moves_source(b, args, f);
+  // The argument whose elements the call takes over: a copied record's, or the collection a whole
+  // append or replace reads (`v += a(1)`, `H { v: a(1) }`, loft#2984).  -1 for none.
+  copied_arg = if outer_call >= 0 && outer_call == s.ops.copy_record && copy_record_moves_source(b, args, f) {
+    0
+  } else if outer_call >= 0 && (def_name(b, outer_call) == "OpAppendVector" || def_name(b, outer_call) == "OpReplaceVector") {
+    1
+  } else {
+    -1
+  };
   has_create_stack_receiver = len(args) > 0 && match scope_fn::unspan(args[0]!) {
     NdCall { def_nr, args: ca } => def_nr == s.ops.create_stack && len(ca) > 0 && scope_fn::unspan(ca[0]!) is NdVar,
     _ => false
@@ -2296,7 +2340,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     // a second name, released beside the callee's.
     handed_over = scope_displaced_closure::takes_closure(b, outer_call, arg_idx);
     s.place_operand = place_operand(b, outer_call, arg_idx, is_place, av);
-    scanned = scope_scan::scan(s, b, av, f);
+    scanned = scope_scan::scan(s, b, opened_value_call(av), f);
     s.place_operand = false;
     // loft#248 — a trailing inline heap-returning call beside a borrowed receiver is lifted as an
     // ORDERING device, never an ownership transfer: its temp frees nothing (loft#735).
@@ -2305,7 +2349,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
       if htp != null {
         tmp = scope_scan::new_lift_var(s, f, htp!);
         f.variables[tmp].skip_free = true;
-        mark_lift_handoff(s, tmp, arg_idx, transfer_copy, moved_arg);
+        mark_lift_handoff(s, tmp, arg_idx, copied_arg, moved_arg);
         preamble += [scope_fn::v_set(tmp, scanned)];
         ls += [ir::NdVar { n: tmp }];
         continue;
@@ -2320,7 +2364,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     }
     match scanned {
       NdInsert { items } => {
-        if hoist_insert(s, b, items, f, outer_call, arg_idx, transfer_copy, moved_arg, preamble, ls, postamble) {
+        if hoist_insert(s, b, items, f, outer_call, arg_idx, copied_arg, moved_arg, preamble, ls, postamble) {
           continue;
         }
         k = len(items);
@@ -2333,7 +2377,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
             preamble += [op];
           }
           tmp = scope_scan::new_lift_var(s, f, tp!);
-          mark_lift_handoff(s, tmp, arg_idx, transfer_copy, moved_arg);
+          mark_lift_handoff(s, tmp, arg_idx, copied_arg, moved_arg);
           preamble += [scope_scan::lift_set(s, b, tmp, tail, f)];
           ls += [ir::NdVar { n: tmp }];
         } else {
@@ -2358,13 +2402,13 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
       // An inline struct- or collection-returning call as an argument: lifted into a temp the
       // scope's exit frees.
       tmp = scope_scan::new_lift_var(s, f, tp!);
-      mark_lift_handoff(s, tmp, arg_idx, transfer_copy, moved_arg);
+      mark_lift_handoff(s, tmp, arg_idx, copied_arg, moved_arg);
       home_lasts_as_its_holder(s, b, tmp, outer_call, args, arg_idx);
       preamble += [scope_scan::lift_set(s, b, tmp, scanned, f)];
       ls += [ir::NdVar { n: tmp }];
       continue;
     }
-    arm_lifted = lift_owned_coalesce_arm(s, b, scanned, f, arg_idx, transfer_copy, moved_arg);
+    arm_lifted = lift_owned_coalesce_arm(s, b, scanned, f, arg_idx, copied_arg, moved_arg);
     if arm_lifted != null {
       ls += [arm_lifted!];
       continue;
@@ -2379,7 +2423,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     }
     match scope_fn::unspan(scanned) {
       NdTuple { items } => {
-        tl = lift_tuple_call_members(s, b, items, arg_idx, transfer_copy, moved_arg, preamble, f, outer_call, borrows);
+        tl = lift_tuple_call_members(s, b, items, arg_idx, copied_arg, moved_arg, preamble, f, outer_call, borrows);
         if tl != null {
           ls += [ir::NdTuple { items: tl! }];
           continue;

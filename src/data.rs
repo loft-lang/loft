@@ -755,6 +755,22 @@ impl Value {
         }
     }
 
+    /// The variable a call through a FUNCTION VALUE goes through, where this node is one: `a(1)`, or
+    /// the same call of a value read off a field or an element (`h.go(1)`, `v[0]!(1)`), which is
+    /// held in a temporary of its own ahead of the call (`fn_call_tmp`).  The one question every
+    /// reader of such a call asks, so that neither spelling is missed (loft#2984).
+    #[must_use]
+    pub fn value_call(&self) -> Option<u16> {
+        match self.unspan() {
+            Value::CallRef(f, _) => Some(*f),
+            Value::Block(bl) if bl.name == "fn_call_tmp" => match bl.operators.last()?.unspan() {
+                Value::CallRef(f, _) => Some(*f),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Mutable counterpart of `unspan()` — returns `&mut` to the inner
     /// non-Span node, for sites that need to rewrite the wrapped value
     /// in place (e.g. compound-assignment LHS rewrites).
@@ -6665,6 +6681,11 @@ pub struct Data {
     /// @PLN249 B10 — the `Parse` facts (`scopes::placed_facts::Phase`) of this program's own
     /// functions, taken before the scope pass, and whether they were.
     pub parse_facts: HashMap<(u32, &'static str), String>,
+    /// @PLN253 B12 — under `LOFT_PIN_RETURN_CLASS`: each function's return class off its body
+    /// as parsed, taken when the scope pass starts, and whether the pass is still answering
+    /// every ask about a function from it (`use_analysis::pin_return_classes`).
+    pub pinned_classes: HashMap<u32, (u8, u16)>,
+    pub class_pinned: bool,
     pub parse_facts_taken: bool,
     /// @PLN249 B10 — what each function reorders, moves and grows through its parameters,
     /// for a header (`parser::walk_position`, `scopes::placed_facts::FACT_WALK_EFFECTS`):
@@ -6814,6 +6835,8 @@ pub struct Data {
     /// in a source's own file is never a private import there — adoption can leave a
     /// declaration under the `source` of the file that first NAMED it (@C98).
     source_files: HashMap<u16, crate::lexer::FileName>,
+    /// What the parse read of each file (`Lexer::read_files`), noted for the headers it writes.
+    pub read_files: HashMap<String, (u64, u64)>,
     /// `@FR-F-Package` — the files whose directives include `#package`, by their canonical
     /// path.  Filled while each file is parsed; read by [`Data::shares_internals`].
     package_files: HashSet<String>,
@@ -7011,7 +7034,7 @@ pub struct Data {
     catching_up: PassCell<HashSet<u32>>,
     /// `LOFT_TRACE_REFILL_TEXT`'s lines already printed (`hoist::trace_refill_text_once`).
     pub(crate) refill_traced: PassCell<HashSet<String>>,
-    /// How deep `ret_adopt::buffer_complete` is nested in itself.
+    /// How deep `complete_writes::buffer_complete` is nested in itself.
     pub(crate) buffer_complete_depth: PassCell<u32>,
     /// `@PLN226` — the copy manifest of this compilation (`copy_manifest`).
     pub(crate) copies: PassAny,
@@ -7842,6 +7865,8 @@ impl Data {
             final_templates: HashSet::new(),
             tail_self_admitted: HashSet::new(),
             parse_facts: HashMap::new(),
+            pinned_classes: HashMap::new(),
+            class_pinned: false,
             parse_facts_taken: false,
             walk_effects: HashMap::new(),
             parse_bodies: HashMap::new(),
@@ -7870,6 +7895,7 @@ impl Data {
             importer_types: Vec::new(),
             private_imports: HashMap::new(),
             source_files: HashMap::new(),
+            read_files: HashMap::new(),
             package_files: HashSet::new(),
             source_labels: HashMap::new(),
             ambiguous: HashMap::new(),

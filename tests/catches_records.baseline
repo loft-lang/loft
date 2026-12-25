@@ -55,6 +55,9 @@ rules/heap/H-Drop/2741-a-coalesce-read-inline-releases-at-its-statements-end.lof
 rules/heap/H-Drop/2742-a-null-answer-runs-no-hook.loft	LOFT_NO_OPTIONAL_ANSWER_UNPOOLED	MISS
 rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_NCC_BOUND_SCOPE	MISS
 rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_NCC_REBIND_TURN	MISS
+rules/heap/H-Drop/2979-a-blocks-local-it-may-return-drops-at-the-blocks-end.loft	LOFT_NO_BLOCK_LOCAL_UNRENAME	MISS
+rules/heap/H-Drop/2979-a-blocks-local-it-may-return-drops-at-the-blocks-end.loft	LOFT_NO_RETURNED_ARM_LOCAL	MISS
+rules/heap/H-Drop/2992-a-vector-rebound-in-an-arm-keeps-its-turn-at-the-scope-end.loft	LOFT_NO_NAMED_TURN	MISS
 rules/heap/H-Drop/a-coalesce-local-releases-in-reverse-binding-order.loft	LOFT_NO_NCC_BINDING_TURN	MISS
 rules/heap/H-Drop/a-coalesce-that-keeps-the-local-it-rebinds-drops-nothing.loft	LOFT_NO_SELF_REBIND_MAPPED	MISS
 rules/heap/H-Free/a-tail-match-answer-materialised-into-a-work-ref-is-freed-once.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS

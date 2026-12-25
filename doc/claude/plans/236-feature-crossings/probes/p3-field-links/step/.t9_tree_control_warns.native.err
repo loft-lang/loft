@@ -1,0 +1,7 @@
+warning[walk-or-write]: to step down, write `slot = &slot.left` — `slot = slot.left` writes the field `slot` names and drops `slot.right` with the node; to drop it on purpose, write `slot.right = null;` first
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/step/t9_tree_control_warns.loft:10:115
+   |
+10 | fn find(slot: &T?, k: integer) -> boolean { while slot != null && slot.k != k { if k < slot.k! { slot = slot.left; } else { slot = &slot.right; } } slot != null }
+   |                                                                                                                   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

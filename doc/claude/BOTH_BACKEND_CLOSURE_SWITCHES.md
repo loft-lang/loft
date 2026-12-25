@@ -42,6 +42,45 @@ function captures onto the hidden return buffer.  With it off (`Parser::classify
 answers `Bind`), the local keeps its own store and the return copies it into the buffer, so a
 rebind after the capture, built apart, displaces no store the frame minted for the buffer.  The
 bisect step for a leak of one store per rebind in a function that returns a captured local.
+**`LOFT_NO_VALUE_NAMES=1`** (`@FR-L-CapOne`, `@FR-L-CapRebind`, before the scope pass, BOTH backends)
+keeps one variable for a fn local whose name holds two captured closures in turn (`g = fn() { f() };
+f = made(2); h = fn() { f() }`).  With the pass (`src/scopes/value_names.rs`), a later captured value
+that no read confuses with an earlier one has a variable of its own, so each record's owner is
+found by name.  Off, `if c { g } else { h }` releases one of the two closures twice.  Guard:
+`L-CapOne/2929p-two-captured-values-of-one-local-have-an-owner-each.loft`.
+
+**`LOFT_NO_FN_LINK_BORROW=1`** (`@FR-L-CapOwn`, the parser, BOTH backends) releases the closure a
+call through a `&fn(…)` link reads (`f()` with `f: &fn() -> integer`) after that call, though the
+link's owner still holds it.  The bisect step for a read after free of a closure called through a link.
+
+**`LOFT_NO_CALLED_ARGUMENT_ANSWER=1`** (`@FR-L-CapOwn`, before and after the scope pass, BOTH
+backends) takes the closure a call answers for one it was lent whenever an argument carries a
+closure.  With it off (`displaced_closure::answer_is_the_callers`), the callee's body is read: a
+parameter it only calls is not its answer, so the caller releases what `either(c, f)()` answers,
+and what an assignment displaces.  The same reading picks the callee's moved variant for a closure
+nothing names (`either(c, copy(f))`, `variants::unnamed`), a branch with one in every arm included,
+and lets that variant hand its parameter on at an exit.  The bisect step for a leaked closure of a
+call that takes one.  Guards, in `L-CapOwn/`:
+`2929s-an-answer-is-the-callers-where-the-callee-only-calls-what-it-was-lent.loft`,
+`2929u-a-closure-nothing-names-is-its-callees-to-answer-or-release.loft`.
+
+**`LOFT_NO_ONE_CAPTURE_SLOT=1`** (`@FR-L-CapOne`, after the scope pass, BOTH backends) lets every
+slot of one closure record release the store it names, so a closure that captures a value beside a
+view of it (`q = o.i; fn() { q.a + o.k }`) frees it twice.  With it off (`keep_one_slot`,
+`src/scopes/capture_adoption.rs`) the slot that holds the whole value owns the store and the rest
+borrow.  The bisect step for a second free in a `__closure_…` record's release, or a drop hook run
+twice there.  Guard: `L-CapOne/2929y-one-closure-that-captures-a-value-and-a-view-of-it-frees-it-once.loft`.
+
+**`LOFT_NO_LENT_CLOSURE_COPY=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) hands a named
+closure itself to a call whose answer nothing names (`f = made(4); either(c, f)()`).  With it off
+(`src/closure_copy.rs`), the caller hands over a copy, where every value `f` holds is one factory's
+and nobody can tell a copy from the closure, and the callee's moved variant owns it.  Off as well
+under `LOFT_NO_CALLED_ARGUMENT_ANSWER=1` and `LOFT_NO_MOVED_VARIANT=1`.  The bisect step for a closure
+called through such an answer that leaks, is freed twice, or answers from a value of its own.
+Guards, in `L-CapOwn/`:
+`2929w-a-named-closure-is-copied-for-a-callee-whose-answer-nothing-names.loft`, and for what is
+never copied `tests/fixtures/2929x_closure_never_copied.loft`.
+
 **`LOFT_NO_DISPLACED_CLOSURE_RELEASE=1`** (`@FR-L-CapOwn`, after the scope pass, BOTH backends)
 leaves the closure `f = made(1); f = made(2)` displaces to the scan, which declines where `f` is
 captured or returned anywhere, and does not end a closure called straight from a call that only
@@ -71,6 +110,28 @@ reads a call that may run a closure built in the function as writing none of its
 names no place for a record read through a closure's capture (`use_analysis::captured_place`), so
 a view of one inside the closure is not copied ahead of the write that changes it.  Guard
 `B-Disturb/2949-a-view-of-a-captured-collection-is-taken-before-its-element-is-written.loft`.
+**`LOFT_NO_PASS_HANDOVER=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) leaves the store a
+loop pass makes under the frame's name after a closure took it, so the next pass fills it again
+under a closure kept in a struct, or a `return` inside the loop releases what the returned closure
+reads (`src/scopes/pass_handover.rs`, `src/scopes/returned_build.rs`).  With the hand-over on, a
+store has one owning name at a time: `__pass_own_N` (`__out_own_N` for a returned closure) from the
+moment it is made, and null once the build gives the store to the record.  Guards
+`L-CapOwn/2961i-a-struct-kept-from-a-loop-owns-what-its-last-closure-captured.loft`,
+`L-CapOwn/2961j-a-closure-returned-from-a-pass-takes-what-it-captured.loft`,
+`L-CapOwn/2961k-a-vector-a-pass-binds-to-two-literals-goes-to-the-closure-once.loft`.
+**`LOFT_NO_PASS_KEEPS_FOR_HOST=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) leaves a store
+that two closures of a pass capture, each in a struct given to one name, to the slots of the closures,
+which release it with a displaced struct or never (`StructUses::staying` in `src/scopes/pass_handover.rs`).
+With the rule on, the frame keeps the store under `__pass_kept_N` until a later pass gives the struct
+another one, or the struct ends.  It applies only to a struct the frame releases and never moves.
+Guard `L-CapOwn/2961m-two-closures-a-pass-gives-one-struct-name-share-a-capture.loft`.
+**`LOFT_NO_PASS_SETTLE=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) gives no copy to two structs
+that outlive a loop pass with closures over one value of it: a struct reads the value of a later
+pass, or a store leaks (`Found::settle` in `src/scopes/pass_handover.rs`).  With the rule on, each such
+struct gets a copy when the pass ends.  It applies only where the closures read the value and answer
+a scalar or a text, so that no program sees the copy.  Guards
+`L-CapOwn/3002-two-structs-that-outlive-a-pass-each-keep-its-capture.loft`,
+`L-CapOwn/3002b-a-struct-moved-on-in-a-pass-keeps-what-its-closure-captured.loft`.
 **`LOFT_NO_CAPTURE_ARM_COPY=1`** (`@FR-B-Copy`, the parser, BOTH backends) copies a captured record
 at a bind only where it is the whole value (`x = d`), so `x = if c { d } else { … }`, a `match` arm
 and a `??` in a closure bind the captured record itself (`Parser::copy_captured_record`); and a

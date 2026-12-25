@@ -1,0 +1,5 @@
+warning: a nullable `Rec?` is stored into parameter 1 of `bump` of the non-null type `Rec` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/x2_index_once_plain_param.loft:11:37
+   |
+11 | fn main() { v = mk(); k = 0; bump(v[nxt(k)]); println("{names(v)} k={k}"); }
+   |                                     ^

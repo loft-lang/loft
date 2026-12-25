@@ -1,0 +1,7 @@
+error: Cannot add elements to 'v' while it is being iterated — use a separate collection or add after the loop
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/c9a_for_appends.loft:9:55
+  |
+9 | fn main() { v = mk(); for e in v { if e.n < 3 { v += [Rec { n: e.n + 10, t: "x" }]; } e.n = e.n * 10; } println(names(v)); }
+  |                                                       ^
+
+error: aborting due to 1 previous error

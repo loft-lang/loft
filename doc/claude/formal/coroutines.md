@@ -276,7 +276,16 @@ advances the one the container holds.
 
 ## Deviations
 
-**OPEN: 0.**
+**OPEN: 1.**
+
+- **D-cor-6** *(loft#2929)* — `(G-Call)` keeps no closure for a generator whose handle leaves the <!-- doc-lint: ok -->
+  function its closure was made in, where that function goes on reading the closure or what it <!-- doc-lint: ok -->
+  captured after the call: `f = mk(5); s = S { g: f(1) }; h = f(2); … s` and
+  `x = [k]; f = fn(…) { … x … }; s = S { g: f(5) }; x[0]; s`.  Name and frame each need a closure
+  of their own there, a copy, which the compiler does not make yet (@PLN239 P5 S8), so
+  `s.g#next` reads a released store and answers wrong, identically on both backends.  The static
+  checker reports both (`LOFT_STORE_RECORDS=1`).  The workaround: a closure built for the handle that leaves,
+  read by nothing else.
 
 The closed entries are in the companion [coroutines-history.md](coroutines-history.md).
 
@@ -294,6 +303,17 @@ The closed entries are in the companion [coroutines-history.md](coroutines-histo
   agree and the side effects do not — an interleaving difference COROUTINE.md § CL-9 records as a
   named limitation — and an ENDLESS loop of that shape never hands out a value on native, so make
   the yield a statement of its own.
+- **The closure a generator reads (`G-Call`)** —
+  `loft-suite/rules/coroutines/G-Call/a-closure-a-generator-reads-lives-as-long-as-its-handle.loft`: a
+  closure called or handed on, its name bound again (before, between and after the steps, on one
+  path, in a loop), ended with its block, ended while the handle leaves in a struct or a vector,
+  or never there; captures of each kind; several handles at once.  The owner is placed by the
+  text (`src/scopes/called_closures.rs`): the name where it lasts, a waiting local of the
+  handle's block for a displaced closure, the frame where the handle leaves.  A frame that is
+  stopped early releases the closures its own locals hold, a captured drop hook once:
+  `loft-suite/rules/coroutines/G-Hold/a-generator-stopped-before-its-end-releases-the-closure-a-local-holds.loft`.
+  One local is left out: one whose closure another name may hold too, asked at its end by
+  store identity; a stopped frame cannot ask, and leaves that closure allocated.
 - **Stackful (`G-YieldDepth`)** — a nested non-yielding CALL active across a suspension is
   preserved with the frame and resumes correctly past it, on both backends.  A `yield` inside a
   helper that is not itself a generator is REFUSED, identically on both backends — *"yield is

@@ -101,7 +101,6 @@ fn assoc_field_type(e: el::El, vars: el_vars::Vars, st: integer) -> ir::TypeT? {
   null
 }
 
-// port: control.rs parse_type_name
 // `type_name(…)` names a type the way its reader writes it (`Data::display_type_name`): a name
 // that is a declared type (not a variant) and any other type spelling is the type; a plain name
 // that is none is a value, which is not evaluated — its type is named.  A type variable (named
@@ -558,7 +557,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   }
   x = el_ex_assign::expression(e, vars, ie!);
   if e.first_pass && el_types::is_unknown(x.tp) {
-    // port: match_captures.rs forward_is_captures (loft#2326)
+    // loft#2326.
     if captures && capture_ok {
       for bf0 in first_caps {
         ci0 = bf0.find(":");
@@ -1154,6 +1153,14 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   // (`fn_ref_arg_types`); a name bound as a value shadows it.
   // (`@FR-F-Std`: a function the program names, not a private standard-library item.)
   fd = el::look_written(e, source, "n_{name}");
+  if fd < 0 && source < 0 && d >= 0 && el::def(e, d).def_type == el::DT_DYNAMIC && el_dispatch::own_set(e, name) == d {
+    ov = overload_as_value(e, vars, d, name);
+    if ov >= 0 {
+      fd = ov;
+    } else {
+      return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
+    }
+  }
   if fd >= 0 && el::def(e, fd).def_type == el::DT_FUNCTION {
     el_head_cells::refuse_breaking_fn_value(e, fd, e.at);
     // (`Parser::fn_value_def`: a vector answer that may borrow a parameter is called through its
@@ -1260,6 +1267,82 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
     el::refuse(e, "a name that is not a variable: {kind}");
   }
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
+}
+
+// `Parser::overload_as_value` (loft#1829): select the one overload member matching the expected `fn(…) -> R`.
+fn overload_as_value(e: el::El, vars: el_vars::Vars, set: integer, name: text) -> integer {
+  members: vector<integer> = [];
+  for sa in el::def(e, set).attributes {
+    match el_types::base(sa.typedef[0] ?? ir::TyVoid) {
+      TyRoutine { n: rn } => if rn >= 0 && rn < len(e.b.data.definitions) && el::def(e, rn).def_type == el::DT_FUNCTION {
+        members += [rn];
+      },
+      _ => {}
+    }
+  }
+  if len(members) == 0 {
+    return -1;
+  }
+  hint = if vars.lambda_node == vars.site && (el_types::base(vars.lambda_hint) is TyFunction) {
+    vars.lambda_hint
+  } else if vars.expect_node == vars.site && (el_types::base(vars.expect) is TyFunction) {
+    vars.expect
+  } else if e.context >= 0 && vars.site == el_ex_deliver::tail_syntax(e, vars.body) && (el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyFunction) {
+    el_types::base(el::def(e, e.context).returned[0]!)
+  } else {
+    vars.expect
+  };
+  fits: vector<integer> = [];
+  match el_types::base(hint) {
+    TyFunction { args: wargs, result: wret, consts: wconsts } => {
+      want_ref = ((wconsts >> 32) & 1l) == 1l;
+      for m in members {
+        fvt = el_types::function_value_type(e, m);
+        match fvt {
+          TyFunction { args: hargs, result: hret } => {
+            if el::def(e, m).returned_ref == want_ref && len(hargs) == len(wargs) {
+              ok_m = el_types::is_unknown(el_types::base(wret)) || el_types::is_equal(e, el_types::base(hret), el_types::base(wret));
+              for ai in 0..len(wargs) {
+                wa = el_types::base(wargs[ai]!);
+                ha = el_types::base(hargs[ai]!);
+                if !el_types::is_unknown(wa) && !el_types::is_equal(e, ha, wa) {
+                  ok_m = false;
+                }
+              }
+              if ok_m {
+                fits += [m];
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  if len(fits) == 1 {
+    return fits[0]!;
+  }
+  if !e.first_pass {
+    sigs: vector<text> = [];
+    for m in members {
+      fvt = el_types::function_value_type(e, m);
+      match fvt {
+        TyFunction { args: sargs, result: sret } => {
+          aparts = [for st in sargs { el_ex_base::display_type_name(e, st) }];
+          sigs += ["{name}({join(aparts, \", \")}) -> {el_ex_base::display_type_name(e, sret)}"];
+        },
+        _ => {}
+      }
+    }
+    why = if el_types::base(hint) is TyFunction {
+      "none of its definitions is the `{el_ex_base::display_type_name(e, hint)}` expected here"
+    } else {
+      "nothing here says which one is meant"
+    };
+    el::diag_error(e, e.at, "`{name}` has {len(members)} definitions — {join(sigs, \", \")} — and {why}.  A function value names one: wrap the call you mean, `fn(x: …) -> … {{ {name}(x) }}`");
+  }
+  -1
 }
 
 // The enum `lib::Enum::V` names (`@FR-F-Surface`, loft#2863): library `lib`'s enum `via`, which
@@ -1431,7 +1514,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     return el_cell::read(e, ir::NdVar { n: v }, bc);
   }
   if el_ex_vector::store_text_link(vars, v) {
-    return ex(el::cl(e, "OpGetText", [el::cl(e, "OpVarRef", [ir::NdVar { n: v }]), ir::NdInt { n: 0 }]), ir::TyText { dep: [v] });
+    return ex(el_ex_vector::store_link_read(e, v), ir::TyText { dep: [v] });
   }
   match t {
     TyRefVar { inner } => {

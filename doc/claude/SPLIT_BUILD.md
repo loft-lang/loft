@@ -35,12 +35,20 @@ unit, whatever the switch says.
   unit that names what it changed.  A unit's source is written as `u-<key>.c`, so the same
   program links the same bytes whatever the cache held.  The directory keeps the 4096 most
   recently used objects.  `LOFT_NO_CACHE` and a lint (`LOFT_C_LINT`) compile every unit.
+- **Builds at the same time:** those that share an object cache compile each distinct unit
+  once.  A build claims an object before it compiles it (`unit-<key>.o.claim`, locked) and keeps
+  the object as soon as it is made; one that finds a claim compiles its other units first, then
+  waits and takes the object.  The system lets go of a killed build's claim, and a unit that
+  failed is compiled, and refused, by each build that needs it (`c_driver::compile_units`).
 - **What each file cost:** every unit compiled writes its file's row in `times.tsv`: the C
   compile's wall time, its peak resident size (the compiler's own and its `cc1`'s, reported
   by the kernel at the reap, `platform::process::Ran::peak_kib`), the unit's size and the
   program.  The table lies beside the headers (`LOFT_WRITE_HEADERS`, `LOFT_HEADERS`), else in
   the object cache; a unit served from the cache keeps its last row.
-  `scripts/unit_times.py <dir> --by cc_kib` lists the costliest files (`src/unit_times.rs`).
+  `scripts/unit_times.py <dir> --by cc_ms` lists the costliest files (`src/unit_times.rs`),
+  and `--against <table>` what moved since another build.  The builds of the check tools made on
+  GitHub keep their tables in the `tools` pre-release (`scripts/unit_times.py github:lil_vm`), without the memory columns: on Linux the
+  recorded peak includes that of the loft process that started the compiler.
 - **What one build cost:** `LOFT_BUILD_TIMES=1` prints, when a split or per-file build ends, a
   line per phase: the library front ends, the program's front end, the headers it writes,
   the C compiles and the link.  Each gives the phase's wall time, how many processes it ran and how many at once, the
@@ -53,7 +61,8 @@ unit, whatever the switch says.
 - **Switches:** `LOFT_C_UNITS=1` turns it on.  `LOFT_C_UNITS_JOBS=<n>` sets how many units
   compile at once (default 4, largest first); a single large build sets it to its cores.
 - **Guards:** `units::tests` (the cut, the linkage, the state check),
-  `a_split_build_compiles_only_the_units_a_change_reaches` in `tests/c_emit.rs`, and the
+  `a_split_build_compiles_only_the_units_a_change_reaches` and
+  `builds_at_the_same_time_compile_a_shared_unit_once` in `tests/c_emit.rs`, and the
   language suite run with `LOFT_C_UNITS=1`.
 
 ## The per-file build: each file built apart
@@ -88,10 +97,24 @@ file uses).  A build then runs:
    one file owns (a standard-library function, a generic instance) is copied into each unit
    that reaches it; two copies that differ refuse the build by name.
 
+The state holds in any checkout and from any working directory.  Its headers name every file
+from the directory they lie in (`../../../../b.loft`; `default/…` for the standard library:
+`source_name::Places`), and a stored name is that one file, looked for nowhere else.  A file is
+unchanged when its text is: the header holds the length and content hash of what the parse read
+(`@source`), and `headers::source_unchanged` notes the length and modification time a match
+had in this checkout (`<header>.seen`), so an unchanged file is not read again.  Two
+places keep a path of this machine: the directory of a job that failed (`jobs/<n>`, its
+`rerun.sh`), which no build reads, and a unit whose C calls a component where this loft keeps
+it, which is built again where the component lies elsewhere.
+
 A fresh state, or one written by another loft, is a whole build that writes every header and
-unit.  So the first per-file run after loft itself is rebuilt places nothing: a check of the
+unit.  Another loft is one built from other sources, whatever commit it was built at
+(`cache::header_signature`).  So is a state built with other library directories (`--lib`,
+`LOFT_LIB`), where a `use` may find another file, and one with a file whose name from its root
+is another by now (`@file`: a `loft.toml` came or went), since its functions' C names hold it.
+So the first per-file run after loft itself is rebuilt places nothing: a check of the
 per-file build runs the program twice, and only the second run tests placement.  A stored unit
-is named by what it was generated from besides its source (`per_file_build::unit_inputs`: the
+is named by what it was generated from besides its source (`native_key::unit_inputs`: the
 switches that change generated code, and the components its package binds, found or absent,
 and where); a unit stored under other inputs is built again.  Where the C backend refuses any
 part of a per-file build, the same command runs again whole (`LOFT_PER_FILE=0`), which answers

@@ -589,11 +589,78 @@ pub fn closure_written_captures(b: ir::Bundle, lambda: integer) -> vector<text> 
   closure_written_at(b, lambda, visited)
 }
 
+struct ClosureWrittenScan {
+  nested: vector<integer>,
+  every: boolean,
+}
+
+fn walk_closure_written(b: ir::Bundle, def: ir::Definition, links: vector<LinkRow>, clos_taint: integer, visited: &vector<Visited>, node: ir::Node, sc: ClosureWrittenScan) {
+  if sc.every {
+    return;
+  }
+  match node {
+    NdSpan { inner } => walk_closure_written(b, def, links, clos_taint, visited, inner, sc),
+    NdFnRef { def_nr: nd, var: nc } => {
+      if nc != 65535 && nc >= 0 && nd >= 0 {
+        sc.nested += [nd];
+      }
+    },
+    NdCall { def_nr: f, args } => {
+      if f >= 0 && f < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[f]!) {
+        callee = &b.data.definitions[f]!;
+        for a in args {
+          k = a#index;
+          if !sc.every && k < len(callee.attributes) && !callee.attributes[k]!.hidden && param_can_alias_store(callee.attributes[k]!.typedef[0] ?? ir::TyVoid) && arg_may_alias_tainted(a, def, links, b, clos_taint) {
+            callee_links = collect_refvar_links(callee, b);
+            if walk_deep_parent_write(callee.code[0] ?? ir::NdNull, b, f, bit_of(k), 0, callee_links, visited) != "" {
+              sc.every = true;
+            }
+          }
+        }
+      }
+      for c in args {
+        walk_closure_written(b, def, links, clos_taint, visited, c, sc);
+      }
+    },
+    NdCallRef { args } => {
+      for a in args {
+        if arg_may_alias_tainted(a, def, links, b, clos_taint) {
+          sc.every = true;
+        }
+      }
+      for c in args {
+        walk_closure_written(b, def, links, clos_taint, visited, c, sc);
+      }
+    },
+    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { walk_closure_written(b, def, links, clos_taint, visited, c, sc); } },
+    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { walk_closure_written(b, def, links, clos_taint, visited, c, sc); } },
+    NdInsert { items } => { for c in items { walk_closure_written(b, def, links, clos_taint, visited, c, sc); } },
+    NdTuple { items } => { for c in items { walk_closure_written(b, def, links, clos_taint, visited, c, sc); } },
+    NdParallel { arms } => { for c in arms { walk_closure_written(b, def, links, clos_taint, visited, c, sc); } },
+    NdSet { inner } => walk_closure_written(b, def, links, clos_taint, visited, inner, sc),
+    NdReturn { inner } => walk_closure_written(b, def, links, clos_taint, visited, inner, sc),
+    NdDrop { inner } => walk_closure_written(b, def, links, clos_taint, visited, inner, sc),
+    NdYield { inner } => walk_closure_written(b, def, links, clos_taint, visited, inner, sc),
+    NdTuplePut { inner } => walk_closure_written(b, def, links, clos_taint, visited, inner, sc),
+    NdIf { cond, t, f } => {
+      walk_closure_written(b, def, links, clos_taint, visited, cond, sc);
+      walk_closure_written(b, def, links, clos_taint, visited, t, sc);
+      walk_closure_written(b, def, links, clos_taint, visited, f, sc);
+    },
+    NdIter { create, next, init } => {
+      walk_closure_written(b, def, links, clos_taint, visited, create, sc);
+      walk_closure_written(b, def, links, clos_taint, visited, next, sc);
+      walk_closure_written(b, def, links, clos_taint, visited, init, sc);
+    },
+    _ => {}
+  }
+}
+
 fn closure_written_at(b: ir::Bundle, lambda: integer, visited: &vector<Visited>) -> vector<text> {
   if lambda < 0 || lambda >= len(b.data.definitions) || is_visited(visited, lambda, -1, -1) {
     return [];
   }
-  def = b.data.definitions[lambda]!;
+  def = &b.data.definitions[lambda]!;
   rec = def.closure_record;
   clos_attr = -1;
   for a in def.attributes {
@@ -609,51 +676,15 @@ fn closure_written_at(b: ir::Bundle, lambda: integer, visited: &vector<Visited>)
   clos_taint = bit_of(clos_attr);
   links = collect_refvar_links(def, b);
   out: vector<text> = [for mc in def.mutated_captures if captures.contains(mc.name) { mc.name }];
-  nested: vector<integer> = [];
-  every = false;
-  stack: vector<ir::Node> = [def.code[0] ?? ir::NdNull];
-  #ends "each node is popped once"
-  while len(stack) > 0 && !every {
-    node = stack[-1]!;
-    stack = stack[..-1];
-    match node {
-      NdFnRef { def_nr: nd, var: nc } => {
-        if nc != 65535 && nc >= 0 && nd >= 0 {
-          nested += [nd];
-        }
-      },
-      NdCall { def_nr: f, args } => {
-        if f >= 0 && f < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[f]!) {
-          callee = b.data.definitions[f]!;
-          for a in args {
-            k = a#index;
-            if !every && k < len(callee.attributes) && !callee.attributes[k]!.hidden && param_can_alias_store(callee.attributes[k]!.typedef[0] ?? ir::TyVoid) && arg_may_alias_tainted(a, def, links, b, clos_taint) {
-              callee_links = collect_refvar_links(callee, b);
-              if walk_deep_parent_write(callee.code[0] ?? ir::NdNull, b, f, bit_of(k), 0, callee_links, visited) != "" {
-                every = true;
-              }
-            }
-          }
-        }
-      },
-      NdCallRef { args } => {
-        for a in args {
-          if arg_may_alias_tainted(a, def, links, b, clos_taint) {
-            every = true;
-          }
-        }
-      },
-      _ => {}
-    }
-    for c in rev(scope_fn::children(node)) {
-      stack += [c];
-    }
+  sc = ClosureWrittenScan { nested: [], every: false };
+  if len(def.code) > 0 {
+    walk_closure_written(b, def, links, clos_taint, visited, def.code[0]!, sc);
   }
-  if every {
+  if sc.every {
     unvisit(visited, lambda);
     return captures;
   }
-  for nd2 in nested {
+  for nd2 in sc.nested {
     for n in closure_written_at(b, nd2, visited) {
       if captures.contains(n) && !out.contains(n) {
         out += [n];

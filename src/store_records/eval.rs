@@ -340,6 +340,7 @@ impl Run<'_> {
                 } else {
                     None
                 };
+                st.emptied.remove(x);
                 if let Value::Boolean(c) = val.unspan() {
                     st.flags.insert(*x, *c);
                     return Some((st, Val::null()));
@@ -409,6 +410,7 @@ impl Run<'_> {
                         Self::carry_points(&mut st, src, *x);
                     }
                 }
+                self.frame_reads(&mut st, *x, val);
                 st.placed.retain(|(r, _)| r != x);
                 if let Value::Call(op, a) = val.unspan()
                     && (*op == self.ops.place
@@ -490,6 +492,7 @@ impl Run<'_> {
                     self.shapes_link_write(&mut st, link, t, releases);
                 }
                 self.shapes_walk_bind(&mut st, *x, val);
+                Self::buffer_answer_bound(&mut st, *x);
                 Some((st, out))
             }
             Value::If(cond, then_v, else_v) => {
@@ -522,7 +525,13 @@ impl Run<'_> {
                     self.distinct_guards.pop();
                 }
                 let else_out = else_st.and_then(|s| self.eval(else_v, s));
+                self.after_hook = self.is_guarded_hook(v);
                 let mut out = join_out(then_out, else_out)?;
+                if let Some(b) = self.buffer
+                    && crate::live_buffer::buffer_mint_if_absent(v.unspan(), b, self.ops.database)
+                {
+                    out.0.entry_buffer.clear();
+                }
                 for (body, sh, mut pre) in shadow {
                     pre.shapes = sh;
                     let more = self.shapes_shadow(body, pre);
@@ -824,6 +833,42 @@ impl Run<'_> {
         copy
     }
 
+    /// `@FR-L-CapOwn` — the copy of a call's answer whose source is freed bare takes over what
+    /// the answer's store held for the callee (`held_by_answer`): the copy's cascade ends it.
+    /// `LOFT_RECORDS_NO_COPY_MOVES_HELD=1` leaves it with the source.
+    fn move_held(&self, st: &mut State, val: &Value, answer: &Val, copy: &Val) {
+        if !crate::use_analysis::call_return_frees_source(self.data, self.d_nr, val)
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COPY_MOVES_HELD").is_some())
+        {
+            return;
+        }
+        let into = Self::stores_of(&copy.pts);
+        let mut held = Pts::new();
+        for k in Self::stores_of(&answer.pts) {
+            if !into.contains(&k)
+                && let Some(v) = st
+                    .slots
+                    .get_mut(&k)
+                    .and_then(|m| m.remove(&super::HELD_SLOT))
+            {
+                held.extend(v.pts);
+            }
+        }
+        if held.is_empty() {
+            return;
+        }
+        for k in into {
+            let slot = st
+                .slots
+                .entry(k)
+                .or_default()
+                .entry(super::HELD_SLOT)
+                .or_default();
+            slot.pts.extend(held.iter().copied());
+            slot.corr.clear();
+        }
+    }
+
     pub(super) fn share_closure_captures(
         &mut self,
         st: &mut State,
@@ -956,6 +1001,7 @@ impl Run<'_> {
             ))) != u16::MAX;
             for k in Self::stores_of(&Self::pts(st, *src)) {
                 st.dropped.insert(k);
+                st.owed.remove(&k);
                 if !own_lease && !moved {
                     st.lease_copied.insert(k, *x);
                 }
@@ -1258,7 +1304,9 @@ impl Run<'_> {
                         Self::consume(&mut s, &value);
                         self.unprotected_source_free(&mut s, val, &value);
                     }
-                    self.copied(&mut s, node)
+                    let copy = self.copied(&mut s, node);
+                    self.move_held(&mut s, val, &value, &copy);
+                    copy
                 }
                 FirstArm::CallRefJoin { .. }
                 | FirstArm::NullableCallJoin { .. }
@@ -1908,7 +1956,11 @@ impl Run<'_> {
                 Self::consume(&mut s, &value);
                 self.copied(&mut s, node)
             }
-            ReArm::CallCopy { .. } => self.call_copy_bound(&mut s, node, x, val, &value, &old, rb),
+            ReArm::CallCopy { .. } => {
+                let copy = self.call_copy_bound(&mut s, node, x, val, &value, &old, rb);
+                self.move_held(&mut s, val, &value, &copy);
+                copy
+            }
             // `@FR-O-Witness` — a witnessed local owns nothing its slot names (its witness does),
             // so both writers reset the slot before the copy (`OpInitRef`, the C writer's
             // `fresh_unless_owned`): the copy is a store of its own, never the one the witness
@@ -2148,7 +2200,9 @@ impl Run<'_> {
     pub(super) fn seq(&mut self, ops: &[Value], st: State) -> Option<(State, Val)> {
         let mut cur = (st, Val::null());
         let level = self.shapes_level_enter();
-        for op in ops {
+        for (i, op) in ops.iter().enumerate() {
+            self.delivered_over(op, ops.get(i + 1), &cur.0);
+            self.read_emptied(op, ops.get(i + 1), &cur.0);
             let value = cur.1;
             self.shapes_keep_value(&mut cur.0, level);
             self.pending.push(value.pts.clone());
@@ -2663,6 +2717,59 @@ impl Run<'_> {
         Some((st, val))
     }
 
+    /// `@FR-G-Call` — the frame of the generator call `value` reads the closure it is called
+    /// through, and each closure it is handed, at every advance: whoever holds the handle
+    /// (`holder`) points at them, so a closure the frame ended is a read after its end at the next
+    /// step, or where the holder leaves.  A handle put into a holder brings what it points at.
+    /// Asked after the call: a closure the generator's frame took (`OpCoroutineAdopt`) is the
+    /// name's no more.  `LOFT_RECORDS_NO_FRAME_CLOSURE=1` reads no closure through a handle.
+    pub(super) fn frame_reads(&self, s: &mut State, holder: u16, value: &Value) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FRAME_CLOSURE").is_some()) {
+            return;
+        }
+        let function = &self.data.def(self.d_nr).variables;
+        let is_fn = |v: u16| {
+            v < function.count() && matches!(function.tp(v).base(), crate::data::Type::Function(..))
+        };
+        let mut read: Vec<u16> = Vec::new();
+        let args = match value.tail().unspan() {
+            Value::Var(h)
+                if *h < function.count()
+                    && *h != holder
+                    && matches!(function.tp(*h).base(), crate::data::Type::Iterator(..)) =>
+            {
+                Self::carry_points(s, *h, holder);
+                return;
+            }
+            Value::Call(d, args)
+                if matches!(
+                    self.data.def(*d).name(),
+                    "OpCoroutineAdopt" | "OpCoroutineRetain"
+                ) =>
+            {
+                return self.frame_reads(s, holder, &args[0]);
+            }
+            Value::Call(d, args) if self.is_generator(*d) => args,
+            Value::CallRef(f, args)
+                if matches!(function.tp(*f).base(), crate::data::Type::Function(_, ret, ..)
+                    if matches!(ret.base(), crate::data::Type::Iterator(..))) =>
+            {
+                read.push(*f);
+                args
+            }
+            _ => return,
+        };
+        read.extend(args.iter().filter_map(Self::tail_var).filter(|&v| is_fn(v)));
+        let stores: Pts = read
+            .into_iter()
+            .flat_map(|v| Self::stores_of(&Self::pts(s, v)))
+            .map(Pt::Store)
+            .collect();
+        if !stores.is_empty() {
+            s.points.entry(holder).or_default().extend(stores);
+        }
+    }
+
     pub(super) fn root_var(place: Option<&Value>, get_field: u32) -> Option<u16> {
         match place?.unspan() {
             Value::Var(x) => Some(*x),
@@ -2866,7 +2973,12 @@ impl Run<'_> {
                 .into_iter()
                 .filter(|(v, _)| !function.is_argument(*v))
                 .collect();
-        if release.is_empty() {
+        let closures = crate::gen_facts::stopped_fn_locals(self.data, self.data.def(self.d_nr));
+        let holds_a_closure = (0..function.count()).any(|v| {
+            !function.is_argument(v)
+                && matches!(function.tp(v).base(), crate::data::Type::Function(..))
+        });
+        if release.is_empty() && !holds_a_closure {
             return;
         }
         let before: BTreeSet<Finding> = self.findings.keys().cloned().collect();
@@ -2892,6 +3004,16 @@ impl Run<'_> {
                 ),
                 None => self.free_op(self.ops.free_ref, &[Value::Var(v)], stop),
             };
+        }
+        // `@FR-G-Call` — the closure a fn local holds, its captures with it.
+        let drop_fn = self.data.def_nr("OpDropFnRef");
+        for v in closures {
+            let keep = stop.clone();
+            stop = self
+                .eval(&Value::Call(drop_fn, vec![Value::Var(v)]), stop)
+                .map_or(keep, |(s, _)| s);
+            stop = self.free_op(self.ops.free_ref, &[Value::Var(v)], stop);
+            self.bind(&mut stop, v, &Val::null());
         }
         // What the stopped frame leaves live is a leak, as at any exit: a store a closure
         // record adopted stayed allocated when its release ran no cascade (P17-D8).

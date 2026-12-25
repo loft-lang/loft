@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-H-RefHome`, `@FR-H-Removed` (src/scopes/stored_refs.rs `stored_reference_homes`,
+// `@FR-H-RefHome`, `@FR-H-Removed` (`stored_reference_homes`,
 // loft#2612, loft#2621, loft#2859): a record a stored reference names lives as long as its
 // holder — hoisting deeper-block homes to the holder's enclosing block, checking re-minted holder
 // copies and loop/outliving escapes, and clearing or refusing home-local nulls.
 //
-// `own_fresh_binds` (src/parser/expressions.rs): a vector local that borrows at one bind and is
+// `own_fresh_binds`: a vector local that borrows at one bind and is
 // bound to a call's fresh vector result at another takes an owner for that result.  It reads the
 // callee's declared result as the pass meets it, so a loft callee declared further down — whose
 // result borrow its own body has not declared yet — is wrapped while one declared above is not.
@@ -119,6 +119,17 @@ struct CarryCtx {
   direct: boolean
 }
 
+struct RefMemo {
+  reach_set_ref: vector<boolean>,
+  reach_copy: vector<boolean>,
+  ci_cache: vector<vector<integer>>,
+  li_keys: vector<vector<integer>>,
+  li_fields: vector<vector<text>>,
+  li_roots: vector<vector<boolean>>,
+  lp_keys: vector<vector<integer>>,
+  lp_fields: vector<vector<text>>
+}
+
 struct RefWalk {
   d_nr: integer,
   path: vector<integer>,
@@ -152,26 +163,132 @@ struct RefWalk {
   home_nulls: vector<RefHomeNull>,
   removals: vector<RefHomeRemoval>,
   refusals: vector<RefRefusal>,
-  opt_cache: opt_length::Cache
+  opt_cache: opt_length::Cache,
+  memo: RefMemo
+}
+
+fn scan_ref_ops_node(e: el::El, n: ir::Node, caller: integer, set_ref_op: integer, copy_rec_op: integer, rep_key_op: integer, app_vec_op: integer, rep_vec_op: integer, reach_set: vector<boolean>, reach_cpy: vector<boolean>, callees: vector<integer>) {
+  match n {
+    NdSpan { inner } => { scan_ref_ops_node(e, inner, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees); },
+    NdCall { def_nr, args } => {
+      if def_nr == set_ref_op {
+        if len(args) == 3 {
+          pos = match el_ir::unspan(args[1]!) { NdInt { n: p } => p, _ => -1 };
+          if pos >= 0 && ref_field_name(e, place_record_kt(e, e.b.data.definitions[caller]!.variables, args[0]!), pos) != "" {
+            reach_set[caller] = true;
+          }
+        }
+      } else if def_nr == copy_rec_op || def_nr == rep_key_op || def_nr == app_vec_op || def_nr == rep_vec_op {
+        reach_cpy[caller] = true;
+      } else if def_nr >= 0 && def_nr < len(e.b.data.definitions) && e.b.data.definitions[def_nr]!.def_type == el::DT_FUNCTION {
+        if !callees.contains(def_nr) {
+          callees += [def_nr];
+        }
+      }
+      for a in args {
+        scan_ref_ops_node(e, a, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees);
+      }
+    },
+    NdCallRef { args } => { for a in args { scan_ref_ops_node(e, a, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees); } },
+    NdBlock { block } => { for o in block[0]!.operators { scan_ref_ops_node(e, o, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees); } },
+    NdLoop { block } => { for o in block[0]!.operators { scan_ref_ops_node(e, o, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees); } },
+    NdInsert { items } => { for o in items { scan_ref_ops_node(e, o, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees); } },
+    NdTuple { items } => { for o in items { scan_ref_ops_node(e, o, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees); } },
+    NdParallel { arms } => { for o in arms { scan_ref_ops_node(e, o, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees); } },
+    NdIf { cond, t, f } => {
+      scan_ref_ops_node(e, cond, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees);
+      scan_ref_ops_node(e, t, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees);
+      scan_ref_ops_node(e, f, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees);
+    },
+    NdIter { create, next, init } => {
+      scan_ref_ops_node(e, create, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees);
+      scan_ref_ops_node(e, next, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees);
+      scan_ref_ops_node(e, init, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees);
+    },
+    NdSet { inner } => scan_ref_ops_node(e, inner, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees),
+    NdReturn { inner } => scan_ref_ops_node(e, inner, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees),
+    NdDrop { inner } => scan_ref_ops_node(e, inner, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees),
+    NdYield { inner } => scan_ref_ops_node(e, inner, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees),
+    NdTuplePut { inner } => scan_ref_ops_node(e, inner, caller, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees),
+    _ => {}
+  }
+}
+
+fn build_ref_memo(e: el::El) -> RefMemo {
+  nd = len(e.b.data.definitions);
+  set_ref_op = el::def_nr(e, "OpSetDbRef");
+  copy_rec_op = el::def_nr(e, "OpCopyRecord");
+  rep_key_op = el::def_nr(e, "OpReplaceKeyed");
+  app_vec_op = el::def_nr(e, "OpAppendVector");
+  rep_vec_op = el::def_nr(e, "OpReplaceVector");
+  reach_set: vector<boolean> = [for _ in 0..nd { false }];
+  reach_cpy: vector<boolean> = [for _ in 0..nd { false }];
+  edge_from: vector<integer> = [];
+  edge_to: vector<integer> = [];
+  for d_nr in 0..nd {
+    def = &e.b.data.definitions[d_nr]!;
+    if def.def_type != el::DT_FUNCTION || len(def.code) == 0 {
+      continue;
+    }
+    callees: vector<integer> = [];
+    scan_ref_ops_node(e, def.code[0]!, d_nr, set_ref_op, copy_rec_op, rep_key_op, app_vec_op, rep_vec_op, reach_set, reach_cpy, callees);
+    for c in callees {
+      edge_from += [d_nr];
+      edge_to += [c];
+    }
+  }
+  for _ in 0..10 {
+    changed = false;
+    for k in 0..len(edge_from) {
+      u = edge_from[k]!;
+      v = edge_to[k]!;
+      if reach_set[v]! && !reach_set[u]! {
+        reach_set[u] = true;
+        changed = true;
+      }
+      if reach_cpy[v]! && !reach_cpy[u]! {
+        reach_cpy[u] = true;
+        changed = true;
+      }
+    }
+    if !changed {
+      break;
+    }
+  }
+  RefMemo {
+    reach_set_ref: reach_set,
+    reach_copy: reach_cpy,
+    ci_cache: [for _ in 0..nd { [] }],
+    li_keys: [for _ in 0..nd { [] }],
+    li_fields: [for _ in 0..nd { [] }],
+    li_roots: [for _ in 0..nd { [] }],
+    lp_keys: [for _ in 0..nd { [] }],
+    lp_fields: [for _ in 0..nd { [] }]
+  }
 }
 
 pub fn check_stored_reference_homes(e: el::El) {
   if env_variable("LOFT_NO_REF_HOME") != null || !has_reference_fields(e) {
     return;
   }
-  for d in e.b.data.definitions {
-    if !el::is_active_source(e, d.source) || d.def_type != el::DT_FUNCTION {
+  opt_cache = opt_length::new_cache(e.b);
+  memo = build_ref_memo(e);
+  nd = len(e.b.data.definitions);
+  for d_nr in 0..nd {
+    def = &e.b.data.definitions[d_nr]!;
+    if !el::is_active_source(e, def.source) || def.def_type != el::DT_FUNCTION {
       continue;
     }
-    code = d.code[0] ?? ir::NdNull;
-    reshape_function_homes(e, d#index, code);
+    code = def.code[0] ?? ir::NdNull;
+    reshape_function_homes(e, d_nr, code, opt_cache, memo);
   }
 }
 
 #long "inherited"
-fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) {
-  def0 = el::def(e, d_nr);
-  vc = len(def0.variables.variables);
+fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node, opt_cache: opt_length::Cache, memo: RefMemo) {
+  vc = len(e.b.data.definitions[d_nr]!.variables.variables);
+  def_line = e.b.data.definitions[d_nr]!.position.line;
+  def_file = e.b.data.definitions[d_nr]!.position.file;
   w = RefWalk {
     d_nr: d_nr,
     path: [],
@@ -193,7 +310,7 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) {
     cur_lit: false,
     cur_call_idx: -1,
     cur_call_kt: -1,
-    cur_line: def0.position.line,
+    cur_line: def_line,
     pos_b: [],
     pos_s: [],
     next_arm: 2000000000,
@@ -205,7 +322,8 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) {
     home_nulls: [],
     removals: [],
     refusals: [],
-    opt_cache: opt_length::new_cache(e.b)
+    opt_cache: opt_cache,
+    memo: memo
   };
   walk_ref_node(e, w, code);
   resolve_nulls(e, w, code);
@@ -297,7 +415,7 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) {
     }
   }
   for rf in w.refusals {
-    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", rf.msg, def0.position.file, rf.line, 1);
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", rf.msg, def_file, rf.line, 1);
   }
   nc = code;
   if len(kept_places) > 0 {
@@ -307,13 +425,13 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) {
     site_places: vector<RefPlaceOwn> = [];
     site_fresh: vector<integer> = [];
     for p in kept_places {
-      vt = el::def(e, d_nr).variables.variables[p.home]!.type_def[0] ?? ir::TyVoid;
+      vt = e.b.data.definitions[d_nr]!.variables.variables[p.home]!.type_def[0] ?? ir::TyVoid;
       bt = borrowing_type(vt, p.host);
       if p.own {
         e.b.data.definitions[d_nr].variables.variables[p.home].type_def = [bt];
       } else {
         fresh = len(el::def(e, d_nr).variables.variables);
-        nv = el::def(e, d_nr).variables.variables[p.home]!;
+        nv = e.b.data.definitions[d_nr]!.variables.variables[p.home]!;
         nv.name = "__place_{fresh}";
         nv.type_def = [bt];
         nv.scope = 65535;
@@ -363,7 +481,7 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) {
     }
   }
   if len(w.hoists) > 0 {
-    // Sort by `block` ascending so outermost holder wins per owner (`match_fields.rs:1987`).
+    // Sort by `block` ascending so outermost holder wins per owner.
     ordered: vector<RefHoist> = [];
     for h in w.hoists {
       pos = len(ordered);
@@ -768,8 +886,8 @@ fn note_home_removal(w: RefWalk, bl: ir::Block) {
 
 #long "inherited"
 fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
-  u = el_ir::unspan(code);
-  match u {
+  match code { NdSpan { inner } => { walk_ref_node(e, w, inner); return; }, _ => {} }
+  match code {
     NdLine { n: ln } => {
       if ln > 0 {
         w.cur_line = ln;
@@ -925,10 +1043,12 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
       }
       return;
     },
+    NdReturn { inner } => walk_ref_node(e, w, inner), NdDrop { inner } => walk_ref_node(e, w, inner),
+    NdYield { inner } => walk_ref_node(e, w, inner), NdTuplePut { inner } => walk_ref_node(e, w, inner),
+    NdIter { create, next, init } => { walk_ref_node(e, w, create); walk_ref_node(e, w, next); walk_ref_node(e, w, init); },
+    NdCallRef { args } => { for c in args { walk_ref_node(e, w, c); } },
+    NdTuple { items } => { for c in items { walk_ref_node(e, w, c); } }, NdParallel { arms } => { for c in arms { walk_ref_node(e, w, c); } },
     _ => {}
-  }
-  for c in el_ir::children(u) {
-    walk_ref_node(e, w, c);
   }
 }
 
@@ -1539,7 +1659,7 @@ fn answered_args(e: el::El, n: ir::Node) -> vector<ir::Node> {
   res: vector<ir::Node> = [];
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
-      cd = el::def(e, def_nr);
+      cd = &e.b.data.definitions[def_nr]!;
       if starts_with(cd.name, "Op") {
         return res;
       }
@@ -1555,7 +1675,8 @@ fn answered_args(e: el::El, n: ir::Node) -> vector<ir::Node> {
 }
 
 fn copy_aliases(e: el::El, n: ir::Node, from: vector<integer>) {
-  match el_ir::unspan(n) {
+  match n { NdSpan { inner } => { copy_aliases(e, inner, from); return; }, _ => {} }
+  match n {
     NdSet { var: k, inner } => {
       whole = match el_ir::unspan(inner) {
         NdVar { n: r } => from.contains(r),
@@ -1564,11 +1685,16 @@ fn copy_aliases(e: el::El, n: ir::Node, from: vector<integer>) {
       if whole && !from.contains(k) {
         from += [k];
       }
+      copy_aliases(e, inner, from);
     },
+    NdReturn { inner } => copy_aliases(e, inner, from), NdDrop { inner } => copy_aliases(e, inner, from),
+    NdYield { inner } => copy_aliases(e, inner, from), NdTuplePut { inner } => copy_aliases(e, inner, from),
+    NdIf { cond, t, f } => { copy_aliases(e, cond, from); copy_aliases(e, t, from); copy_aliases(e, f, from); },
+    NdIter { create, next, init } => { copy_aliases(e, create, from); copy_aliases(e, next, from); copy_aliases(e, init, from); },
+    NdCall { args } => { for c in args { copy_aliases(e, c, from); } }, NdCallRef { args } => { for c in args { copy_aliases(e, c, from); } },
+    NdInsert { items } => { for c in items { copy_aliases(e, c, from); } }, NdTuple { items } => { for c in items { copy_aliases(e, c, from); } }, NdParallel { arms } => { for c in arms { copy_aliases(e, c, from); } },
+    NdBlock { block } => { for c in block[0]!.operators { copy_aliases(e, c, from); } }, NdLoop { block } => { for c in block[0]!.operators { copy_aliases(e, c, from); } },
     _ => {}
-  }
-  for c in el_ir::children(n) {
-    copy_aliases(e, c, from);
   }
 }
 
@@ -1585,8 +1711,9 @@ fn copy_src_in(e: el::El, n: ir::Node, from: vector<integer>) -> boolean {
   from.contains(walk_root(e, n))
 }
 
-fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth: integer, seen: vector<integer>) -> boolean {
-  match el_ir::unspan(n) {
+fn copies_into(e: el::El, memo: RefMemo, n: ir::Node, from: vector<integer>, dv: integer, depth: integer, seen: vector<integer>) -> boolean {
+  match n { NdSpan { inner } => return copies_into(e, memo, inner, from, dv, depth, seen), _ => {} }
+  match n {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if len(args) == 3 {
@@ -1597,37 +1724,79 @@ fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth
           return true;
         }
       }
-      if el::def(e, def_nr).def_type == el::DT_FUNCTION {
+      if el::def(e, def_nr).def_type == el::DT_FUNCTION && def_nr >= 0 && def_nr < len(memo.reach_copy) && memo.reach_copy[def_nr]! {
         for a in args {
           for b in args {
-            if a#index != b#index && walk_root(e, a) == dv && from.contains(walk_root(e, b)) && carries_into_seen(e, def_nr, b#index, a#index, depth + 1, seen) {
+            if a#index != b#index && walk_root(e, a) == dv && from.contains(walk_root(e, b)) && carries_into_seen(e, memo, def_nr, b#index, a#index, depth + 1, seen) {
               return true;
             }
           }
         }
       }
+      for c in args { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } }
+      false
     },
-    _ => {}
+    NdSet { inner } => copies_into(e, memo, inner, from, dv, depth, seen), NdReturn { inner } => copies_into(e, memo, inner, from, dv, depth, seen),
+    NdDrop { inner } => copies_into(e, memo, inner, from, dv, depth, seen), NdYield { inner } => copies_into(e, memo, inner, from, dv, depth, seen), NdTuplePut { inner } => copies_into(e, memo, inner, from, dv, depth, seen),
+    NdIf { cond, t, f } => copies_into(e, memo, cond, from, dv, depth, seen) || copies_into(e, memo, t, from, dv, depth, seen) || copies_into(e, memo, f, from, dv, depth, seen),
+    NdIter { create, next, init } => copies_into(e, memo, create, from, dv, depth, seen) || copies_into(e, memo, next, from, dv, depth, seen) || copies_into(e, memo, init, from, dv, depth, seen),
+    NdCallRef { args } => { for c in args { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } } false },
+    NdInsert { items } => { for c in items { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } } false },
+    NdTuple { items } => { for c in items { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } } false },
+    _ => false
   }
-  for c in el_ir::children(n) {
-    if copies_into(e, c, from, dv, depth, seen) {
-      return true;
-    }
-  }
-  false
 }
 
-fn carries_into(e: el::El, f: integer, src_idx: integer, dst_idx: integer, depth: integer) -> boolean {
+fn carries_into_cached(memo: RefMemo, f: integer, src_idx: integer, dst_idx: integer) -> integer {
+  if f < 0 || f >= len(memo.ci_cache) || src_idx < 0 || src_idx >= 256 || dst_idx < 0 || dst_idx >= 256 {
+    return -1;
+  }
+  key = src_idx * 256 + dst_idx;
+  for x in memo.ci_cache[f]! {
+    if x / 2 == key {
+      return x % 2;
+    }
+  }
+  -1
+}
+
+fn carries_into(e: el::El, memo: RefMemo, f: integer, src_idx: integer, dst_idx: integer, depth: integer) -> boolean {
+  if f < 0 || f >= len(memo.reach_copy) || !memo.reach_copy[f]! {
+    return false;
+  }
+  if depth == 0 {
+    c0 = carries_into_cached(memo, f, src_idx, dst_idx);
+    if c0 >= 0 {
+      return c0 == 1;
+    }
+  }
   seen: vector<integer> = [];
-  carries_into_seen(e, f, src_idx, dst_idx, depth, seen)
+  ans = carries_into_seen(e, memo, f, src_idx, dst_idx, depth, seen);
+  if depth == 0 && src_idx >= 0 && src_idx < 256 && dst_idx >= 0 && dst_idx < 256 {
+    memo.ci_cache[f] += [(src_idx * 256 + dst_idx) * 2 + (if ans { 1 } else { 0 })];
+  }
+  ans
 }
 
 // `seen` holds each `(f, src, dst)` already searched with its depth (`key * 16 + depth`): one
 // searched at the same depth or shallower reached at least as far under the bound, so a repeat
 // adds nothing.  Without it a function handing its parameters to N self-calls is walked N^8
 // times (a recursive walk over a node tree hung the elaborator).
-fn carries_into_seen(e: el::El, f: integer, src_idx: integer, dst_idx: integer, depth: integer, seen: vector<integer>) -> boolean {
-  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 || searched(seen, (f * 4096 + src_idx) * 4096 + dst_idx, depth) {
+fn carries_into_seen(e: el::El, memo: RefMemo, f: integer, src_idx: integer, dst_idx: integer, depth: integer, seen: vector<integer>) -> boolean {
+  if depth > 8 || f < 0 || f >= len(memo.reach_copy) || !memo.reach_copy[f]! || len(e.b.data.definitions[f]!.code) == 0 {
+    return false;
+  }
+  c_hit = carries_into_cached(memo, f, src_idx, dst_idx);
+  if c_hit == 1 {
+    return true;
+  }
+  if c_hit == 0 && depth > 0 {
+    return false;
+  }
+  if searched(seen, (f * 4096 + src_idx) * 4096 + dst_idx, depth) {
     return false;
   }
   sv = param_var(e, f, src_idx);
@@ -1636,8 +1805,8 @@ fn carries_into_seen(e: el::El, f: integer, src_idx: integer, dst_idx: integer, 
     return false;
   }
   from: vector<integer> = [sv];
-  copy_aliases(e, el::def(e, f).code[0]!, from);
-  copies_into(e, el::def(e, f).code[0]!, from, dv, depth, seen)
+  copy_aliases(e, e.b.data.definitions[f]!.code[0]!, from);
+  copies_into(e, memo, e.b.data.definitions[f]!.code[0]!, from, dv, depth, seen)
 }
 
 fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
@@ -1712,7 +1881,7 @@ fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
 
 fn walk_call_writes(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
   f = el::def(e, w.d_nr).variables;
-  cdef = el::def(e, callee);
+  cdef = &e.b.data.definitions[callee]!;
   if cdef.def_type != el::DT_FUNCTION {
     return;
   }
@@ -1734,17 +1903,26 @@ fn walk_call_writes(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Nod
     vals: vector<integer> = [WROTE_OTHER];
     for ma in args {
       j = ma#index;
-      if j != i && carries_into(e, callee, j, i, 0) {
+      if j != i && len(w.holds_var) > 0 {
         hm_c = value_home(e, f, ma);
         if hm_c >= 0 {
-          for ch0 in holds_of(w, f, hm_c) {
+          hs_c = holds_of(w, f, hm_c);
+          has_local_h = false;
+          for ch0 in hs_c {
             if ch0.param < 0 {
-              vals += [ch0.home];
+              has_local_h = true;
+            }
+          }
+          if has_local_h && carries_into(e, w.memo, callee, j, i, 0) {
+            for ch0 in hs_c {
+              if ch0.param < 0 {
+                vals += [ch0.home];
+              }
             }
           }
         }
       }
-      if j != i && links_into_info(e, callee, j, i, 0) != null {
+      if j != i && links_into_info(e, w.memo, callee, j, i, 0) != null {
         hm = value_home(e, f, ma);
         if hm >= 0 {
           vals += [hm];
@@ -1757,7 +1935,7 @@ fn walk_call_writes(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Nod
 
 fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
   f = el::def(e, w.d_nr).variables;
-  cd = el::def(e, callee);
+  cd = &e.b.data.definitions[callee]!;
   if cd.def_type != el::DT_FUNCTION || len(args) < 2 {
     return;
   }
@@ -1777,32 +1955,35 @@ fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
     return;
   }
   last_arg = len(args) - 1;
+  if hidden_retbuf_attr_nr(e, callee) != last_arg || !own::type_holds_stored_ref(e.b, cd.returned[0] ?? ir::TyVoid) {
+    return;
+  }
   for a in args[0..last_arg] {
-    if carries_into(e, callee, a#index, last_arg, 0) {
-      src_h = value_home(e, f, a);
-      if src_h >= 0 && src_h != buf {
+    src_h = value_home(e, f, a);
+    if src_h >= 0 && src_h != buf {
+      hs0 = holds_of(w, f, src_h);
+      useful0 = !caller || len([for h0 in hs0 if h0.param < 0 { 1 }]) > 0;
+      if len(hs0) > 0 && useful0 && carries_into(e, w.memo, callee, a#index, last_arg, 0) {
         cs: vector<RefHold> = [];
-        for h0 in holds_of(w, f, src_h) {
+        for h0 in hs0 {
           hm = h0;
           hm.at_var = -1;
           hm.at_off = 0;
           cs += [hm];
         }
-        if len(cs) > 0 {
-          w.cur_site = -1;
-          w.cur_lit = false;
-          w.cur_call_idx = -1;
-          w.cur_call_kt = -1;
-          before_c = len(w.refusals);
-          cx_c = CarryCtx { h: buf, caller: caller, p: lp ?? [], via: " (`{callee_short_name(e, callee)}` stores it there)", direct: false };
-          walk_carry(e, w, cx_c, cs);
-          if len(w.refusals) > before_c {
-            return;
-          }
+        w.cur_site = -1;
+        w.cur_lit = false;
+        w.cur_call_idx = -1;
+        w.cur_call_kt = -1;
+        before_c = len(w.refusals);
+        cx_c = CarryCtx { h: buf, caller: caller, p: lp ?? [], via: " (`{callee_short_name(e, callee)}` stores it there)", direct: false };
+        walk_carry(e, w, cx_c, cs);
+        if len(w.refusals) > before_c {
+          return;
         }
       }
     }
-    pfield = links_param_field(e, callee, a#index, 0);
+    pfield = links_param_field(e, w.memo, callee, a#index, 0);
     if pfield != "" {
       home = value_home(e, f, a);
       if home >= 0 {
@@ -1879,7 +2060,7 @@ fn resolve_hold(e: el::El, w: RefWalk, cx: CarryCtx, hold: RefHold, msg: text) -
   // 2b. `place_own` (`Place { own: true }`)
   if site >= 0 && !cx.caller && hold.root && refilled && !reassigned && !ref_hidden(f, hold.home) && !f.variables[hold.home]!.argument && owned_record_var(f, hold.home) {
     counts = [0, 0];
-    only_literal_mints_in(e, el::def(e, w.d_nr).code[0] ?? ir::NdNull, hold.home, counts);
+    only_literal_mints_in(e, e.b.data.definitions[w.d_nr]!.code[0] ?? ir::NdNull, hold.home, counts);
     if counts[0]! > 0 && counts[1]! == 0 {
       w.places += [RefPlaceOwn { site: site, home: hold.home, host: cx.h, own: true, call_idx: -1, call_kt: -1, lasts: cx.p, refusal_line: w.cur_line, refusal_msg: msg }];
       return 2;
@@ -1903,7 +2084,8 @@ fn resolve_hold(e: el::El, w: RefWalk, cx: CarryCtx, hold: RefHold, msg: text) -
   0
 }
 
-fn hidden_retbuf_attr(def: ir::Definition) -> integer {
+fn hidden_retbuf_attr_nr(e: el::El, cd: integer) -> integer {
+  def = &e.b.data.definitions[cd]!;
   last = len(def.attributes) - 1;
   if last < 0 || !def.attributes[last]!.hidden {
     return -1;
@@ -1941,7 +2123,7 @@ fn mints_behind_offer(e: el::El, node: ir::Node, buf: integer, under_offer: bool
       if def_nr == db_op && len(args) > 0 && el_ir::unspan(args[0]!) == (ir::NdVar { n: buf }) {
         return under_offer;
       }
-      cdef = el::def(e, def_nr);
+      cdef = &e.b.data.definitions[def_nr]!;
       if len(cdef.code) > 0 && !(el_ir::unspan(cdef.code[0] ?? ir::NdNull) is NdNull) && len([for a in args if el_ir::unspan(a) == (ir::NdVar { n: buf }) { 1 }]) > 0 {
         return false;
       }
@@ -2016,7 +2198,7 @@ fn callee_keeps_offered(e: el::El, fn_nr: integer, buf_idx: integer) -> boolean 
   if env_variable("LOFT_NO_LITERAL_EXIT_BUFFER") != null {
     return false;
   }
-  def = el::def(e, fn_nr);
+  def = &e.b.data.definitions[fn_nr]!;
   if buf_idx < 0 || buf_idx >= len(def.attributes) || len(def.code) == 0 {
     return false;
   }
@@ -2065,10 +2247,10 @@ fn offered_buffer_call(e: el::El, val: ir::Node, home: integer) -> vector<intege
       if idx < 0 {
         return [];
       }
-      cdef = el::def(e, cd);
-      if hidden_retbuf_attr(cdef) != idx || !callee_keeps_offered(e, cd, idx) {
+      if hidden_retbuf_attr_nr(e, cd) != idx || !callee_keeps_offered(e, cd, idx) {
         return [];
       }
+      cdef = &e.b.data.definitions[cd]!;
       return match cdef.returned[0] ?? ir::TyVoid {
         TyReference { n: td } => [idx, el::def(e, td).known_type],
         _ => []
@@ -2107,36 +2289,36 @@ fn walk_call_holders(e: el::El, w: RefWalk, callee: integer, args: vector<ir::No
       if j == i {
         continue;
       }
-      if carries_into(e, callee, j, i, 0) {
-        src_h2 = value_home(e, f, ma);
-        if src_h2 >= 0 && src_h2 != h {
+      src_h2 = value_home(e, f, ma);
+      if src_h2 >= 0 && src_h2 != h {
+        hs2 = holds_of(w, f, src_h2);
+        if len(hs2) > 0 {
           ch_c2: vector<integer> = [];
           c_caller2 = ref_chain(f, h, ch_c2) < 0;
           c_lp2 = holder_block_life(w, f, h);
-          if c_caller2 || c_lp2 != null {
+          useful2 = !c_caller2 || len([for h0 in hs2 if h0.param < 0 { 1 }]) > 0;
+          if (c_caller2 || c_lp2 != null) && useful2 && carries_into(e, w.memo, callee, j, i, 0) {
             cs2: vector<RefHold> = [];
-            for h0 in holds_of(w, f, src_h2) {
+            for h0 in hs2 {
               hm2 = h0;
               hm2.at_var = -1;
               hm2.at_off = 0;
               cs2 += [hm2];
             }
-            if len(cs2) > 0 {
-              w.cur_site = -1;
-              w.cur_lit = false;
-              w.cur_call_idx = -1;
-              w.cur_call_kt = -1;
-              before_c2 = len(w.refusals);
-              cx_c2 = CarryCtx { h: h, caller: c_caller2, p: c_lp2 ?? [], via: " (`{callee_short_name(e, callee)}` stores it there)", direct: false };
-              walk_carry(e, w, cx_c2, cs2);
-              if len(w.refusals) > before_c2 {
-                return;
-              }
+            w.cur_site = -1;
+            w.cur_lit = false;
+            w.cur_call_idx = -1;
+            w.cur_call_kt = -1;
+            before_c2 = len(w.refusals);
+            cx_c2 = CarryCtx { h: h, caller: c_caller2, p: c_lp2 ?? [], via: " (`{callee_short_name(e, callee)}` stores it there)", direct: false };
+            walk_carry(e, w, cx_c2, cs2);
+            if len(w.refusals) > before_c2 {
+              return;
             }
           }
         }
       }
-      linfo = links_into_info(e, callee, j, i, 0);
+      linfo = links_into_info(e, w.memo, callee, j, i, 0);
       if linfo == null {
         continue;
       }
@@ -2171,21 +2353,44 @@ fn walk_call_holders(e: el::El, w: RefWalk, callee: integer, args: vector<ir::No
 }
 
 fn param_var(e: el::El, f: integer, pos: integer) -> integer {
-  d = el::def(e, f);
+  d = &e.b.data.definitions[f]!;
   if pos < 0 || pos >= len(d.attributes) {
     return -1;
   }
   nm = d.attributes[pos]!.name;
   for v in d.variables.variables {
-    if v.name == nm {
+    if v.argument && v.name == nm {
       return v#index;
     }
   }
   -1
 }
 
-fn links_into_info(e: el::El, f: integer, home: integer, holder: integer, depth: integer) -> LinkPair? {
-  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 {
+fn links_into_info(e: el::El, memo: RefMemo, f: integer, home: integer, holder: integer, depth: integer) -> LinkPair? {
+  if f < 0 || f >= len(memo.reach_set_ref) || !memo.reach_set_ref[f]! {
+    return null;
+  }
+  if depth == 0 && home >= 0 && home < 256 && holder >= 0 && holder < 256 {
+    key = home * 256 + holder;
+    for k in memo.li_keys[f]! {
+      if k == key {
+        fnm = memo.li_fields[f]![k#index]!;
+        return if fnm == "" { null } else { LinkPair { field: fnm, root: memo.li_roots[f]![k#index]! } };
+      }
+    }
+  }
+  seen: vector<integer> = [];
+  ans = links_into_info_seen(e, memo, f, home, holder, depth, seen);
+  if depth == 0 && home >= 0 && home < 256 && holder >= 0 && holder < 256 {
+    memo.li_keys[f] += [home * 256 + holder];
+    memo.li_fields[f] += [if ans != null { ans!.field } else { "" }];
+    memo.li_roots[f] += [if ans != null { ans!.root } else { false }];
+  }
+  ans
+}
+
+fn links_into_info_seen(e: el::El, memo: RefMemo, f: integer, home: integer, holder: integer, depth: integer, seen: vector<integer>) -> LinkPair? {
+  if depth > 8 || f < 0 || f >= len(memo.reach_set_ref) || !memo.reach_set_ref[f]! || len(e.b.data.definitions[f]!.code) == 0 || searched(seen, (f * 4096 + home) * 4096 + holder, depth) {
     return null;
   }
   hv = param_var(e, f, home);
@@ -2193,26 +2398,28 @@ fn links_into_info(e: el::El, f: integer, home: integer, holder: integer, depth:
   if hv < 0 || rv < 0 {
     return null;
   }
-  stores_into_info(e, f, el::def(e, f).code[0]!, hv, rv, depth)
+  stores_into_info(e, memo, f, e.b.data.definitions[f]!.code[0]!, hv, rv, depth, seen)
 }
 
-fn stores_into_info(e: el::El, fn_nr: integer, n: ir::Node, hv: integer, rv: integer, depth: integer) -> LinkPair? {
-  match el_ir::unspan(n) {
+fn stores_into_info(e: el::El, memo: RefMemo, fn_nr: integer, n: ir::Node, hv: integer, rv: integer, depth: integer, seen: vector<integer>) -> LinkPair? {
+  match n { NdSpan { inner } => return stores_into_info(e, memo, fn_nr, inner, hv, rv, depth, seen), _ => {} }
+  match n {
     NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
+      cdef = &e.b.data.definitions[def_nr]!;
+      nm = cdef.name;
       if nm == "OpSetDbRef" && len(args) == 3 && walk_root(e, args[0]!) == rv && walk_root(e, args[2]!) == hv {
-        f = el::def(e, fn_nr).variables;
+        f = e.b.data.definitions[fn_nr]!.variables;
         pos = match el_ir::unspan(args[1]!) { NdInt { n: p } => p, _ => -1 };
         fnm = if pos >= 0 { ref_field_name(e, place_record_kt(e, f, args[0]!), pos) } else { "" };
         if fnm != "" {
           return LinkPair { field: fnm, root: el_ir::unspan(args[2]!) is NdVar };
         }
       }
-      if el::def(e, def_nr).def_type == el::DT_FUNCTION {
+      if cdef.def_type == el::DT_FUNCTION && def_nr >= 0 && def_nr < len(memo.reach_set_ref) && memo.reach_set_ref[def_nr]! {
         for a in args {
           for b in args {
             if a#index != b#index && walk_root(e, b) == hv && walk_root(e, a) == rv {
-              sub = links_into_info(e, def_nr, b#index, a#index, depth + 1);
+              sub = links_into_info_seen(e, memo, def_nr, b#index, a#index, depth + 1, seen);
               if sub != null {
                 return LinkPair { field: sub!.field, root: sub!.root && (el_ir::unspan(b) is NdVar) };
               }
@@ -2220,33 +2427,71 @@ fn stores_into_info(e: el::El, fn_nr: integer, n: ir::Node, hv: integer, rv: int
           }
         }
       }
+      for c in args {
+        found = stores_into_info(e, memo, fn_nr, c, hv, rv, depth, seen);
+        if found != null { return found; }
+      }
+      null
     },
-    _ => {}
+    NdSet { inner } => stores_into_info(e, memo, fn_nr, inner, hv, rv, depth, seen),
+    NdReturn { inner } => stores_into_info(e, memo, fn_nr, inner, hv, rv, depth, seen),
+    NdDrop { inner } => stores_into_info(e, memo, fn_nr, inner, hv, rv, depth, seen),
+    NdYield { inner } => stores_into_info(e, memo, fn_nr, inner, hv, rv, depth, seen),
+    NdTuplePut { inner } => stores_into_info(e, memo, fn_nr, inner, hv, rv, depth, seen),
+    NdIf { cond, t, f } => {
+      r0 = stores_into_info(e, memo, fn_nr, cond, hv, rv, depth, seen);
+      if r0 != null { return r0; }
+      r1 = stores_into_info(e, memo, fn_nr, t, hv, rv, depth, seen);
+      if r1 != null { return r1; }
+      stores_into_info(e, memo, fn_nr, f, hv, rv, depth, seen)
+    },
+    NdIter { create, next, init } => {
+      r0 = stores_into_info(e, memo, fn_nr, create, hv, rv, depth, seen);
+      if r0 != null { return r0; }
+      r1 = stores_into_info(e, memo, fn_nr, next, hv, rv, depth, seen);
+      if r1 != null { return r1; }
+      stores_into_info(e, memo, fn_nr, init, hv, rv, depth, seen)
+    },
+    NdCallRef { args } => { for c in args { found = stores_into_info(e, memo, fn_nr, c, hv, rv, depth, seen); if found != null { return found; } } null },
+    NdInsert { items } => { for c in items { found = stores_into_info(e, memo, fn_nr, c, hv, rv, depth, seen); if found != null { return found; } } null },
+    NdTuple { items } => { for c in items { found = stores_into_info(e, memo, fn_nr, c, hv, rv, depth, seen); if found != null { return found; } } null },
+    NdParallel { arms } => { for c in arms { found = stores_into_info(e, memo, fn_nr, c, hv, rv, depth, seen); if found != null { return found; } } null },
+    NdBlock { block } => { for c in block[0]!.operators { found = stores_into_info(e, memo, fn_nr, c, hv, rv, depth, seen); if found != null { return found; } } null },
+    NdLoop { block } => { for c in block[0]!.operators { found = stores_into_info(e, memo, fn_nr, c, hv, rv, depth, seen); if found != null { return found; } } null },
+    _ => null
   }
-  for c in el_ir::children(n) {
-    found = stores_into_info(e, fn_nr, c, hv, rv, depth);
-    if found != null {
-      return found;
-    }
-  }
-  null
 }
 
-fn links_param_field(e: el::El, f: integer, pos: integer, depth: integer) -> text {
+fn links_param_field(e: el::El, memo: RefMemo, f: integer, pos: integer, depth: integer) -> text {
+  if f < 0 || f >= len(memo.reach_set_ref) || !memo.reach_set_ref[f]! {
+    return "";
+  }
+  if depth == 0 && pos >= 0 && pos < 256 {
+    for k in memo.lp_keys[f]! {
+      if k == pos {
+        return memo.lp_fields[f]![k#index]!;
+      }
+    }
+  }
   seen: vector<integer> = [];
-  links_param_field_seen(e, f, pos, depth, seen)
+  ans = links_param_field_seen(e, memo, f, pos, depth, seen);
+  if depth == 0 && pos >= 0 && pos < 256 {
+    memo.lp_keys[f] += [pos];
+    memo.lp_fields[f] += [ans];
+  }
+  ans
 }
 
 // `seen` as in `carries_into_seen`, keyed by `(f, pos)`.
-fn links_param_field_seen(e: el::El, f: integer, pos: integer, depth: integer, seen: vector<integer>) -> text {
-  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 || searched(seen, f * 4096 + pos, depth) {
+fn links_param_field_seen(e: el::El, memo: RefMemo, f: integer, pos: integer, depth: integer, seen: vector<integer>) -> text {
+  if depth > 8 || f < 0 || f >= len(memo.reach_set_ref) || !memo.reach_set_ref[f]! || len(e.b.data.definitions[f]!.code) == 0 || !own::type_holds_stored_ref(e.b, e.b.data.definitions[f]!.returned[0] ?? ir::TyVoid) || searched(seen, f * 4096 + pos, depth) {
     return "";
   }
   pv = param_var(e, f, pos);
   if pv < 0 {
     return "";
   }
-  stores_param_field(e, f, el::def(e, f).code[0]!, pv, depth, seen)
+  stores_param_field(e, memo, f, e.b.data.definitions[f]!.code[0]!, pv, depth, seen)
 }
 
 // Was `key` searched at `depth` or shallower?  If not, it is recorded at `depth` now.
@@ -2260,38 +2505,63 @@ fn searched(seen: vector<integer>, key: integer, depth: integer) -> boolean {
   false
 }
 
-fn stores_param_field(e: el::El, fn_nr: integer, n: ir::Node, p: integer, depth: integer, seen: vector<integer>) -> text {
-  match el_ir::unspan(n) {
+fn stores_param_field(e: el::El, memo: RefMemo, fn_nr: integer, n: ir::Node, p: integer, depth: integer, seen: vector<integer>) -> text {
+  match n { NdSpan { inner } => return stores_param_field(e, memo, fn_nr, inner, p, depth, seen), _ => {} }
+  match n {
     NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
+      cdef = &e.b.data.definitions[def_nr]!;
+      nm = cdef.name;
       if nm == "OpSetDbRef" && len(args) == 3 && walk_root(e, args[2]!) == p {
-        f = el::def(e, fn_nr).variables;
+        f = e.b.data.definitions[fn_nr]!.variables;
         pos = match el_ir::unspan(args[1]!) { NdInt { n: pn } => pn, _ => -1 };
         fnm = if pos >= 0 { ref_field_name(e, place_record_kt(e, f, args[0]!), pos) } else { "" };
         if fnm != "" {
           return fnm;
         }
       }
-      if el::def(e, def_nr).def_type == el::DT_FUNCTION {
+      if cdef.def_type == el::DT_FUNCTION && def_nr >= 0 && def_nr < len(memo.reach_set_ref) && memo.reach_set_ref[def_nr]! {
         for a in args {
           if walk_root(e, a) == p {
-            sf = links_param_field_seen(e, def_nr, a#index, depth + 1, seen);
+            sf = links_param_field_seen(e, memo, def_nr, a#index, depth + 1, seen);
             if sf != "" {
               return sf;
             }
           }
         }
       }
+      for c in args {
+        cf = stores_param_field(e, memo, fn_nr, c, p, depth, seen);
+        if cf != "" { return cf; }
+      }
+      ""
     },
-    _ => {}
+    NdSet { inner } => stores_param_field(e, memo, fn_nr, inner, p, depth, seen),
+    NdReturn { inner } => stores_param_field(e, memo, fn_nr, inner, p, depth, seen),
+    NdDrop { inner } => stores_param_field(e, memo, fn_nr, inner, p, depth, seen),
+    NdYield { inner } => stores_param_field(e, memo, fn_nr, inner, p, depth, seen),
+    NdTuplePut { inner } => stores_param_field(e, memo, fn_nr, inner, p, depth, seen),
+    NdIf { cond, t, f } => {
+      r0 = stores_param_field(e, memo, fn_nr, cond, p, depth, seen);
+      if r0 != "" { return r0; }
+      r1 = stores_param_field(e, memo, fn_nr, t, p, depth, seen);
+      if r1 != "" { return r1; }
+      stores_param_field(e, memo, fn_nr, f, p, depth, seen)
+    },
+    NdIter { create, next, init } => {
+      r0 = stores_param_field(e, memo, fn_nr, create, p, depth, seen);
+      if r0 != "" { return r0; }
+      r1 = stores_param_field(e, memo, fn_nr, next, p, depth, seen);
+      if r1 != "" { return r1; }
+      stores_param_field(e, memo, fn_nr, init, p, depth, seen)
+    },
+    NdCallRef { args } => { for c in args { cf = stores_param_field(e, memo, fn_nr, c, p, depth, seen); if cf != "" { return cf; } } "" },
+    NdInsert { items } => { for c in items { cf = stores_param_field(e, memo, fn_nr, c, p, depth, seen); if cf != "" { return cf; } } "" },
+    NdTuple { items } => { for c in items { cf = stores_param_field(e, memo, fn_nr, c, p, depth, seen); if cf != "" { return cf; } } "" },
+    NdParallel { arms } => { for c in arms { cf = stores_param_field(e, memo, fn_nr, c, p, depth, seen); if cf != "" { return cf; } } "" },
+    NdBlock { block } => { for c in block[0]!.operators { cf = stores_param_field(e, memo, fn_nr, c, p, depth, seen); if cf != "" { return cf; } } "" },
+    NdLoop { block } => { for c in block[0]!.operators { cf = stores_param_field(e, memo, fn_nr, c, p, depth, seen); if cf != "" { return cf; } } "" },
+    _ => ""
   }
-  for c in el_ir::children(n) {
-    cf = stores_param_field(e, fn_nr, c, p, depth, seen);
-    if cf != "" {
-      return cf;
-    }
-  }
-  ""
 }
 
 fn pos_dominates(wb: vector<integer>, ws: vector<integer>, nb: vector<integer>, ns: vector<integer>, loops: vector<integer>) -> boolean {
@@ -2574,7 +2844,7 @@ fn store_binds(e: el::El, vars: ir::Function, n: ir::Node, v: integer) -> intege
   c
 }
 
-// H7, `Parser::rotate_loop_retbufs` (src/parser/expressions.rs; its doc comment is the spec): a
+// H7, `Parser::rotate_loop_retbufs`: a
 // function returning a heap value clears the caller's return buffer on entry, and a loop runs
 // one call site again — after one round the target IS the site's `__ref_N`, so the next call
 // would clear its own argument.  Such a site takes a second buffer and the two are rotated after
@@ -2689,43 +2959,50 @@ pub fn tuple_only_read(e: el::El, vars: el_vars::Vars, code: ir::Node, p: intege
 }
 
 fn reaches_member(v: ir::Node, p: integer, aliases: vector<integer>, whole: boolean) -> boolean {
-  match el_ir::unspan(v) {
-    NdTupleGet { var, idx: _ } => {
-      if var == p {
-        return true;
-      }
-      aliases.contains(var)
-    },
+  match v { NdSpan { inner } => return reaches_member(inner, p, aliases, whole), _ => {} }
+  match v {
+    NdTupleGet { var, idx: _ } => var == p || aliases.contains(var),
     NdVar { n } => (n == p && whole) || aliases.contains(n),
-    _ => {
-      for ch in el_ir::children(el_ir::unspan(v)) {
-        if reaches_member(ch, p, aliases, whole) {
-          return true;
-        }
-      }
-      false
-    }
+    NdSet { inner } => reaches_member(inner, p, aliases, whole), NdReturn { inner } => reaches_member(inner, p, aliases, whole),
+    NdDrop { inner } => reaches_member(inner, p, aliases, whole), NdYield { inner } => reaches_member(inner, p, aliases, whole), NdTuplePut { inner } => reaches_member(inner, p, aliases, whole),
+    NdIf { cond, t, f } => reaches_member(cond, p, aliases, whole) || reaches_member(t, p, aliases, whole) || reaches_member(f, p, aliases, whole),
+    NdIter { create, next, init } => reaches_member(create, p, aliases, whole) || reaches_member(next, p, aliases, whole) || reaches_member(init, p, aliases, whole),
+    NdCall { args } => { for ch in args { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    NdCallRef { args } => { for ch in args { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    NdInsert { items } => { for ch in items { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    NdTuple { items } => { for ch in items { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    NdParallel { arms } => { for ch in arms { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    NdBlock { block } => { for ch in block[0]!.operators { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    NdLoop { block } => { for ch in block[0]!.operators { if reaches_member(ch, p, aliases, whole) { return true; } } false },
+    _ => false
   }
 }
 
 fn collect_member_aliases(code: ir::Node, p: integer, aliases: vector<integer>) {
-  match el_ir::unspan(code) {
+  match code { NdSpan { inner } => { collect_member_aliases(inner, p, aliases); return; }, _ => {} }
+  match code {
     NdSet { var, inner } => {
       if var != p && !aliases.contains(var) && reaches_member(inner, p, aliases, true) {
         aliases += [var];
       }
+      collect_member_aliases(inner, p, aliases);
     },
+    NdReturn { inner } => collect_member_aliases(inner, p, aliases), NdDrop { inner } => collect_member_aliases(inner, p, aliases),
+    NdYield { inner } => collect_member_aliases(inner, p, aliases), NdTuplePut { inner } => collect_member_aliases(inner, p, aliases),
+    NdIf { cond, t, f } => { collect_member_aliases(cond, p, aliases); collect_member_aliases(t, p, aliases); collect_member_aliases(f, p, aliases); },
+    NdIter { create, next, init } => { collect_member_aliases(create, p, aliases); collect_member_aliases(next, p, aliases); collect_member_aliases(init, p, aliases); },
+    NdCall { args } => { for ch in args { collect_member_aliases(ch, p, aliases); } }, NdCallRef { args } => { for ch in args { collect_member_aliases(ch, p, aliases); } },
+    NdInsert { items } => { for ch in items { collect_member_aliases(ch, p, aliases); } }, NdTuple { items } => { for ch in items { collect_member_aliases(ch, p, aliases); } }, NdParallel { arms } => { for ch in arms { collect_member_aliases(ch, p, aliases); } },
+    NdBlock { block } => { for ch in block[0]!.operators { collect_member_aliases(ch, p, aliases); } }, NdLoop { block } => { for ch in block[0]!.operators { collect_member_aliases(ch, p, aliases); } },
     _ => {}
-  }
-  for ch in el_ir::children(el_ir::unspan(code)) {
-    collect_member_aliases(ch, p, aliases);
   }
 }
 
 fn member_writes(e: el::El, code: ir::Node, p: integer, aliases: vector<integer>, ret_holds_ref: boolean, c: opt_length::Cache) -> boolean {
-  hit = match el_ir::unspan(code) {
+  match code { NdSpan { inner } => return member_writes(e, inner, p, aliases, ret_holds_ref, c), _ => {} }
+  hit = match code {
     NdCall { def_nr, args } => {
-      callee = el::def(e, def_nr);
+      callee = &e.b.data.definitions[def_nr]!;
       if starts_with(ir::def_label(callee), "n___lambda_") {
         return true;
       }
@@ -2756,10 +3033,18 @@ fn member_writes(e: el::El, code: ir::Node, p: integer, aliases: vector<integer>
   if hit {
     return true;
   }
-  for ch in el_ir::children(el_ir::unspan(code)) {
-    if member_writes(e, ch, p, aliases, ret_holds_ref, c) {
-      return true;
-    }
+  match code {
+    NdSet { inner } => member_writes(e, inner, p, aliases, ret_holds_ref, c), NdReturn { inner } => member_writes(e, inner, p, aliases, ret_holds_ref, c),
+    NdDrop { inner } => member_writes(e, inner, p, aliases, ret_holds_ref, c), NdYield { inner } => member_writes(e, inner, p, aliases, ret_holds_ref, c), NdTuplePut { inner } => member_writes(e, inner, p, aliases, ret_holds_ref, c),
+    NdIf { cond, t, f: fb } => member_writes(e, cond, p, aliases, ret_holds_ref, c) || member_writes(e, t, p, aliases, ret_holds_ref, c) || member_writes(e, fb, p, aliases, ret_holds_ref, c),
+    NdIter { create, next, init } => member_writes(e, create, p, aliases, ret_holds_ref, c) || member_writes(e, next, p, aliases, ret_holds_ref, c) || member_writes(e, init, p, aliases, ret_holds_ref, c),
+    NdCall { args } => { for ch in args { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    NdCallRef { args } => { for ch in args { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    NdInsert { items } => { for ch in items { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    NdTuple { items } => { for ch in items { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    NdParallel { arms } => { for ch in arms { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    NdBlock { block } => { for ch in block[0]!.operators { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    NdLoop { block } => { for ch in block[0]!.operators { if member_writes(e, ch, p, aliases, ret_holds_ref, c) { return true; } } false },
+    _ => false
   }
-  false
 }

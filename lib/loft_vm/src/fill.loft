@@ -2369,6 +2369,13 @@ pub fn op_walk_onto(s: state::State) {
   crt::walk_onto(vec.store_nr, vec.rec, vec.pos, walk ?? 0);
 }
 
+pub fn op_coroutine_adopt(s: state::State) {
+  fn_var = s.code_u16();
+  gen = s.get_stack_dbref();
+  new_value: state::DbRef? = s.coroutine_adopt(gen, fn_var);
+  s.put_stack_dbref(new_value);
+}
+
 // The operator in slot `op` run on `s`; false for an operator without a `#loft` template.
 #long "generated: one arm per operator"
 pub fn execute(s: state::State, op: integer) -> boolean {
@@ -2761,6 +2768,7 @@ pub fn execute(s: state::State, op: integer) -> boolean {
     385 => op_cursor_index(s),
     386 => op_cursor_next_pos(s),
     387 => op_walk_onto(s),
+    388 => op_coroutine_adopt(s),
     _ => return false,
   }
   true

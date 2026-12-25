@@ -583,10 +583,10 @@ projection set, so a view read as a mint), and a hidden `__retbuf` (refused as "
 parameter the author wrote", though the caller allocates that buffer and passes it).
 
 **The rule that decides all three is one sentence: a translation that cannot name a base must
-not upgrade the verdict.** Naming the base is always preferable to declining — the base is
-what `(O-Oracle)`'s run-time test compares against, so a named one keeps the mint arm's free
-as well — but between an unnameable base and `Owned` there is no trade: `Owned` is the
-over-free direction, and a leak is recoverable where a premature free is not.
+not upgrade the verdict.** Naming the base is preferable to declining, since `(O-Oracle)`'s run-time
+test compares against it, but `Owned` for an unnameable one is the over-free direction.  An argument
+that may view a variable or be a store of its own has no base either: the callee can hand back
+both, so the one variable witnesses nothing and the answer is copied.
 
 **And the translation itself has ONE home.**  `use_analysis::structural_arg_base` carries the
 hidden-parameter rule, the delivery-buffer exception and the projection-root walk, and both

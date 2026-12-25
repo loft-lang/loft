@@ -275,6 +275,7 @@ def main():
     ap.add_argument("--tsv", help="write one row per channel to this file")
     ap.add_argument("--any-loft", action="store_true",
                     help="compare with a loft binary that is not this tree's current build")
+    scratch.add_tools_flag(ap)
     o = ap.parse_args()
     why = scratch.loft_not_of_tree(ROOT, o.loft)
     if why and not o.any_loft:

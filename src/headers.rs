@@ -641,6 +641,11 @@ pub struct Header {
     /// The length of the source the header was written from: a header is fresh only for a
     /// source of this length (and older than the header).
     pub source_len: u64,
+    /// The content hash of that source (`lexer::content_stamp`).
+    pub source_hash: u64,
+    /// The file's name (`source_name::name`) when it was compiled: its functions' C names hold
+    /// it, so a state whose files are named otherwise by now is not linked with new code.
+    pub file_name: String,
     /// The compiler build that wrote it (`cache::build_signature`): another build may lay
     /// the same declarations out differently.
     pub build: String,
@@ -867,6 +872,14 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         }
         defs.push(decl);
     }
+    let (source_len, source_hash) = file_of(data, source)
+        .and_then(|f| {
+            data.read_files
+                .get(f)
+                .copied()
+                .or_else(|| crate::lexer::file_stamp(f))
+        })
+        .unwrap_or_default();
     let mut header = Data::new();
     header.definitions = defs;
     header.set_source_labels([(HEADER_SOURCE, keys.files.of(data, source))]);
@@ -874,10 +887,14 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         data: header,
         own: own.len() as u32,
         type_keys,
-        source_len: file_of(data, source)
-            .and_then(|f| crate::file_access::metadata(f).ok())
-            .map_or(0, |m| m.len()),
-        build: crate::cache::build_signature(),
+        source_len,
+        source_hash,
+        file_name: file_of(data, source).map_or_else(String::new, |f| {
+            let roots =
+                crate::source_name::program_roots().unwrap_or_else(|| data.source_roots(None));
+            crate::source_name::name(f, &roots)
+        }),
+        build: crate::cache::header_signature(),
         components: file_of(data, source).map_or(0, components_of_file),
         uses: uses_of(data, source),
         reaches: reaches_of(data, source),
@@ -1926,9 +1943,25 @@ fn read_marked(
     }
 }
 
+/// The first lines of a header's keys file: the own count, and what the header was written
+/// from and by.
+#[cfg(feature = "mmap")]
+fn origin_lines(header: &Header) -> String {
+    format!(
+        "{}\n@source {} {:016x}\n@file {}\n@build {}\n@components {}\n",
+        header.own,
+        header.source_len,
+        header.source_hash,
+        header.file_name,
+        header.build,
+        header.components
+    )
+}
+
 /// Save `header` as `path`, an image bundle the self-hosted loader reads too (`load::load` of
-/// `lib/loft_ir`), and `path.keys`: its own count, `@source <length>`, `@build <signature>`,
-/// then its type keys, one per line (no type key starts with `@`).
+/// `lib/loft_ir`), and `path.keys`: its own count, `@source <length> <content hash>`,
+/// `@file <name>`, `@build <signature>`, then its type keys, one per line (no type key starts with `@`).  Every
+/// file it names is written as it is; [`save_in_place`] names them for the state first.
 ///
 /// # Errors
 /// The file system's.
@@ -1936,10 +1969,7 @@ fn read_marked(
 pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     use std::fmt::Write as _;
     crate::ir_store::save_bundle(&header.data, &Stores::new(), path)?;
-    let mut keys = format!(
-        "{}\n@source {}\n@build {}\n@components {}\n",
-        header.own, header.source_len, header.build, header.components
-    );
+    let mut keys = origin_lines(header);
     for (label, file) in &header.uses {
         let _ = writeln!(keys, "@use {label}\t{file}");
     }
@@ -2033,12 +2063,60 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     crate::file_access::write(format!("{path}.keys"), keys)
 }
 
-/// The header [`save`] wrote as `path`.
+/// Name every file `header` holds — its uses, and the file of each position — by `name`.
+#[cfg(feature = "mmap")]
+fn rename_files(header: &mut Header, name: &dyn Fn(&str) -> String) {
+    use crate::lexer::{FileName, intern_file};
+    fn positions(v: &mut Value, to: &mut dyn FnMut(FileName) -> FileName) {
+        if let Value::Span(b) = v {
+            b.0.file = to(b.0.file);
+        }
+        v.for_each_child_mut(&mut |c| positions(c, to));
+    }
+    for (_, file) in header.uses.iter_mut().chain(&mut header.reaches) {
+        *file = name(file);
+    }
+    let mut named: HashMap<&'static str, FileName> = HashMap::new();
+    let mut to = |f: FileName| {
+        *named
+            .entry(f.as_str())
+            .or_insert_with(|| intern_file(&name(f.as_str())))
+    };
+    for def in &mut header.data.definitions {
+        def.position.file = to(def.position.file);
+        def.variables.file = to(intern_file(&def.variables.file)).to_string();
+        positions(&mut def.code, &mut to);
+        for a in &mut def.attributes {
+            positions(&mut a.value, &mut to);
+            positions(&mut a.check, &mut to);
+            positions(&mut a.check_message, &mut to);
+        }
+    }
+}
+
+/// How the headers in the directory of header `path` name files (`source_name::Places`).
+#[cfg(feature = "mmap")]
+fn places_of(path: &str, std_dir: &str) -> crate::source_name::Places {
+    let dir = std::path::Path::new(path)
+        .parent()
+        .unwrap_or(std::path::Path::new("."));
+    crate::source_name::Places::new(dir, std_dir)
+}
+
+/// The header [`check_all`] wrote as `path`, each file it names the one of this checkout.
 ///
 /// # Errors
 /// The file system's, or a keys file that does not start with the own count.
 #[cfg(feature = "mmap")]
-pub fn load(path: &str) -> std::io::Result<Header> {
+pub fn load(path: &str, std_dir: &str) -> std::io::Result<Header> {
+    let mut header = load_as_stored(path)?;
+    let places = places_of(path, std_dir);
+    rename_files(&mut header, &|f| places.found(f));
+    Ok(header)
+}
+
+#[cfg(feature = "mmap")]
+fn load_as_stored(path: &str) -> std::io::Result<Header> {
     let (data, _) = crate::ir_read::open_bundle(path)?;
     let keys = crate::file_access::read_to_string(format!("{path}.keys"))?;
     let mut lines = keys.lines();
@@ -2051,6 +2129,8 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         own,
         type_keys: Vec::new(),
         source_len: 0,
+        source_hash: 0,
+        file_name: String::new(),
         build: String::new(),
         components: 0,
         uses: Vec::new(),
@@ -2079,8 +2159,10 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         closure_params: Vec::new(),
     };
     for line in lines {
-        if let Some(len) = line.strip_prefix("@source ") {
-            header.source_len = len.parse().unwrap_or(0);
+        if let Some(source) = line.strip_prefix("@source ") {
+            (header.source_len, header.source_hash) = read_source_line(source);
+        } else if let Some(name) = line.strip_prefix("@file ") {
+            header.file_name = name.to_string();
         } else if let Some(build) = line.strip_prefix("@build ") {
             header.build = build.to_string();
         } else if let Some(c) = line.strip_prefix("@components ") {
@@ -2224,25 +2306,90 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
     true
 }
 
-/// The header at `path` of source file `file`, when it can stand for the file.
+/// The length and content hash a `@source` line holds after its key.
+#[must_use]
+pub fn read_source_line(line: &str) -> (u64, u64) {
+    let (len, hash) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
+    (
+        len.parse().unwrap_or(0),
+        u64::from_str_radix(hash, 16).unwrap_or(0),
+    )
+}
+
+/// Does `file` hold what the header at `path` was written from: a source of `len` bytes whose
+/// content hash is `hash`?  Its modification time says nothing of that in a state built in
+/// another checkout.  The file is read once: what a match saw is noted beside the header
+/// (`<path>.seen`), and while the file has that length and modification time in this checkout
+/// it is not read again.  A file changed in the last two seconds is not noted, since a second
+/// edit could leave its time as it was.
+#[must_use]
+pub fn source_unchanged(path: &str, file: &str, len: u64, hash: u64) -> bool {
+    use std::time::{Duration, UNIX_EPOCH};
+    let Ok(meta) = crate::file_access::metadata(file) else {
+        return false;
+    };
+    if meta.len() != len {
+        return false;
+    }
+    let time = meta.modified().ok();
+    let note = time
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|t| {
+            let at = crate::file_access::plain_canonical_str(file);
+            let seen = crate::cache::stable_hash(&[
+                at.as_bytes(),
+                &t.as_nanos().to_le_bytes(),
+                &len.to_le_bytes(),
+                &hash.to_le_bytes(),
+            ]);
+            format!("{seen:016x}")
+        });
+    let seen = format!("{path}.seen");
+    if note.is_some() && crate::file_access::read_to_string(&seen).ok() == note {
+        return true;
+    }
+    if crate::lexer::file_stamp(file) != Some((len, hash)) {
+        return false;
+    }
+    let settled = time
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age > Duration::from_secs(2));
+    if settled && let Some(note) = note {
+        let tmp = format!("{seen}.{}.tmp", crate::file_access::scratch_tag());
+        if crate::file_access::write(&tmp, note).is_ok() {
+            let _ = crate::file_access::rename(&tmp, &seen);
+        }
+    }
+    true
+}
+
+/// The header at `path` of source file `file`, when it can stand for the file; `std_dir` is
+/// where this loft's standard library lies.
 ///
 /// # Errors
-/// Why it cannot: none at `path`, one older than the source or written from a source of
-/// another length, or one written by another build.
+/// Why it cannot: none at `path`, one written from another source, or by another build.
 #[cfg(feature = "mmap")]
-pub fn fresh(path: &str, file: &str) -> Result<Header, String> {
-    let modified = |p: &str| crate::file_access::modified(p).ok();
+pub fn fresh(path: &str, file: &str, std_dir: &str) -> Result<Header, String> {
     if !crate::file_access::exists(path) {
         return Err(format!("no header {path}"));
     }
-    let header = load(path).map_err(|e| e.to_string())?;
-    let source_len = crate::file_access::metadata(file).map_or(0, |m| m.len());
-    if header.build != crate::cache::build_signature() {
+    let mut header = load_as_stored(path).map_err(|e| e.to_string())?;
+    if header.build != crate::cache::header_signature() {
         return Err(format!("{path}: written by another build"));
     }
-    if header.source_len != source_len || modified(path) < modified(file) {
+    if !source_unchanged(path, file, header.source_len, header.source_hash) {
         return Err(format!("{path}: older than {file}"));
     }
+    // The file itself reads as this program spells it, as its parse would have it.
+    let places = places_of(path, std_dir);
+    let own = places.stored(file);
+    rename_files(&mut header, &|f| {
+        if f == own {
+            file.to_string()
+        } else {
+            places.found(f)
+        }
+    });
     Ok(header)
 }
 
@@ -2907,9 +3054,11 @@ fn reachable_from_elsewhere(data: &Data, source: u16) -> bool {
 /// [`save`] under a temporary name, each file renamed into place after, the header itself
 /// last: a reader in another process maps a whole header or none (@PLN249 B10d).
 #[cfg(feature = "mmap")]
-fn save_in_place(header: &Header, path: &str) -> std::io::Result<()> {
+fn save_in_place(mut header: Header, path: &str, std_dir: &str) -> std::io::Result<()> {
+    let places = places_of(path, std_dir);
+    rename_files(&mut header, &|f| places.stored(f));
     let tmp = format!("{path}.{}.tmp", crate::file_access::scratch_tag());
-    save(header, &tmp)?;
+    save(&header, &tmp)?;
     for ext in [".keys", ".dschema"] {
         let from = format!("{tmp}{ext}");
         if crate::file_access::exists(&from) {
@@ -2932,6 +3081,17 @@ pub fn check_all(data: &Data, stores: &Stores, hooks: crate::scopes::FactHooks) 
     let files = FileKeys::new(data);
     let mut cx = crate::scopes::FactCx::new(data, stores, hooks);
     let written = written_sources(data);
+    let std_dir = data.source_roots(None).std_dir;
+    // A header is compared with each file named as this program's parse spelled it.
+    let spelled: HashMap<String, String> = if check_dir.is_some() {
+        files_of(data)
+            .into_iter()
+            .filter_map(|(source, _)| file_of(data, source))
+            .map(|f| (crate::file_access::plain_canonical_str(f), f.to_string()))
+            .collect()
+    } else {
+        HashMap::new()
+    };
     for (source, _) in files_of(data) {
         // A key's `::` is no part of a file name on every system.
         let label = files.of(data, source);
@@ -2940,7 +3100,7 @@ pub fn check_all(data: &Data, stores: &Stores, hooks: crate::scopes::FactHooks) 
             && written.contains(&source)
         {
             let path = format!("{dir}/{file}.hdr");
-            if let Err(e) = save_in_place(&write_with(&mut cx, source), &path) {
+            if let Err(e) = save_in_place(write_with(&mut cx, source), &path, &std_dir) {
                 out.push(format!("header {label}: not written: {e}"));
             }
         }
@@ -2949,7 +3109,13 @@ pub fn check_all(data: &Data, stores: &Stores, hooks: crate::scopes::FactHooks) 
             if !crate::file_access::exists(&path) {
                 continue;
             }
-            out.push(match load(&path) {
+            let read = load(&path, &std_dir).map(|mut h| {
+                rename_files(&mut h, &|f| {
+                    spelled.get(f).cloned().unwrap_or_else(|| f.to_string())
+                });
+                h
+            });
+            out.push(match read {
                 Err(e) => format!("header {label}: not read: {e}"),
                 Ok(h) => match compare(&h, data, stores, source) {
                     Ok(n) => format!("header {label}: ok {n}"),
@@ -2984,6 +3150,9 @@ pub fn write_diagnostics(data: &Data, entries: &[crate::diagnostics::DiagEntry])
             .iter()
             .filter(|e| !e.file.is_empty() && canon(&e.file) == path)
         {
+            // Every entry is of this file, which its reader names (`placed_diagnostics`).
+            let mut e = e.clone();
+            e.file.clear();
             text.push_str(&e.encode_for_cache());
             text.push('\n');
         }
@@ -2992,15 +3161,19 @@ pub fn write_diagnostics(data: &Data, entries: &[crate::diagnostics::DiagEntry])
     }
 }
 
-/// The diagnostics the parse of a placed file said, as [`write_diagnostics`] kept them beside
+/// The diagnostics the parse of the placed `file` said, as [`write_diagnostics`] kept them beside
 /// its header `header` (a path [`header_path`] names); none where there is no record.
 #[cfg(feature = "mmap")]
 #[must_use]
-pub fn placed_diagnostics(header: &str) -> Vec<crate::diagnostics::DiagEntry> {
+pub fn placed_diagnostics(header: &str, file: &str) -> Vec<crate::diagnostics::DiagEntry> {
     crate::file_access::read_to_string(format!("{header}.diag"))
         .map(|t| {
             t.lines()
                 .filter_map(crate::diagnostics::DiagEntry::decode_from_cache)
+                .map(|mut e| {
+                    e.file = file.to_string();
+                    e
+                })
                 .collect()
         })
         .unwrap_or_default()

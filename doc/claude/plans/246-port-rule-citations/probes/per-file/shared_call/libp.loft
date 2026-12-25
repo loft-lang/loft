@@ -1,0 +1,5 @@
+pub fn bump(v: vector<integer>, d: integer) -> integer {
+  for i in 0..d { v += [1000 + i]; }
+  d * 2
+}
+#pure

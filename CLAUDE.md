@@ -33,10 +33,14 @@ delegated to a dogfood project's agent — a consumer reports the gap, this stre
 tests it on the library's TESTBED (its own CI run locally, declared dependencies only, no consumer
 in the loop): [LIBRARY_AUTHORING.md § The testbed](doc/claude/LIBRARY_AUTHORING.md).  The
 consumer APPLICATIONS below stay read-only.
-**Every change is also made in loft-in-loft (owner)**: nothing new lands on the Rust side
-without the matching `selfhost/` (and `lib/loft_*`) code, checked with `selfhost/bench/lil_check.py`
-on the programs it touches; the holdout list (`loft_in_loft.fails.tsv`) only shrinks
-([plans/91 § After parity](doc/claude/plans/91-self-host/README.md)).
+**A change is made in loft-in-loft FIRST, and the Rust follows (owner)**: design, write and prove a
+compiler change in `selfhost/` and `lib/loft_*`, then bring the Rust (`src/`) to the same answer in
+the same work.  Parity holds until the Rust leaves this repository
+([@PLN254](doc/claude/plans/254-rust-out/README.md)): a change with one half is not finished,
+`selfhost/bench/lil_check.py` agrees on the programs it touches, and the holdout lists
+(`loft_in_loft*.fails.tsv`) only shrink.  Add no crate, Cargo file, `cargo`-calling script or
+`bench.rs`: the plan has to take each out again
+([plans/91 § Which compiler leads](doc/claude/plans/91-self-host/README.md#which-compiler-leads-owner)).
 **Edit ONLY this repo and the libraries** — the symmetric half of the consumer's "the engine is read-only" rule.
 Read their tree freely (source, docs, `git log`, their `LOFT_HANDOFF.md`); never write to it. They
 are often working in it concurrently, so a staged test file or a `git checkout` lands in someone
@@ -62,11 +66,18 @@ make falsify GUARD=<guard.loft>          # does the guard FAIL on the build it c
 make lil-diff P=prog.loft                # loft in loft against Rust: every debug output, earliest difference first
 make work                                # the open issues to pick up;  ./scripts/idx tag:@P259 to look a ref up
 scripts/join.py run [SRC …]              # join sibling branches (JOINING.md)
+scripts/integration.py update            # merge integration-ready, fetch its built loft and check tools
+scripts/lil_tools_fetch.py loft          # only target/release/loft, ready from GitHub: no Rust build
 ```
 
 The rest — the release gate, the censuses, the perf portal and trend tools, `stats.py`, the
 profiler, disk and scratch housekeeping, `derive-ci.sh`, the viewer — and the longer form of
 each line above: [COMMANDS.md](doc/claude/COMMANDS.md).
+
+**Start from a ready build, in a cloud container above all**: `integration-ready` is the branch whose
+loft and check tools can be downloaded, without a login — the commands, what they fit and when a
+build is still needed: [DEVELOPMENT.md § Ready
+executables](doc/claude/DEVELOPMENT.md#ready-executables-also-in-a-cloud-container).
 
 **Never wait on a process by NAME** — a `pgrep -f` loop matches its own command line, and `pkill -f`
 by name has killed a sibling checkout's run.  Wait on the PID or the output file:
@@ -78,6 +89,10 @@ time bound does not bound MEMORY: test runs carry a 2 GiB store-heap ceiling (`L
 and a repeat-run corruption harness caps the process too (`ulimit -v`).  Under debug assertions
 `LOFT_MAX_OPS` names the loop a hang spins in — absent from the ordinary debug build
 ([RUN_BOUNDS.md](doc/claude/RUN_BOUNDS.md) § Store-memory ceiling, § Hang guard).
+
+**One heavy job at a time, under a memory cap** (owner): a tool build, a gate and a matrix that each
+fit have together taken the laptop down.  Read `free -g` and `uptime` first, never add to a loaded
+machine, and cap the job: [RUN_BOUNDS.md § One heavy job at a time](doc/claude/RUN_BOUNDS.md#one-heavy-job-at-a-time).
 
 For any multi-failure refactor, start `find_problems.sh --bg` before editing (detached
 curated run of every test but the slow few; the summary lands in `/tmp/loft_problems.txt`).

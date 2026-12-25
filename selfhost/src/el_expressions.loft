@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Bodies: blocks and statements (src/parser/control.rs `parse_block_inner`), expressions
-// (src/parser/expressions.rs, operators.rs) and operator calls (compare.rs `call_op_as`,
-// calls.rs `call_nr`), elaborated from the syntax tree.  Each answers the IR it built and its
+// Bodies: blocks and statements (`parse_block_inner`), expressions
+// and operator calls (`call_op_as`,
+// `call_nr`), elaborated from the syntax tree.  Each answers the IR it built and its
 // type, as the Rust functions fill `code` and return the type.
 use el_rows;
 use el_ex_base::*;
@@ -275,7 +275,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       }
       continue;
     }
-    // port: members.rs `emit_set_one_element`'s keyed arm and `keyed_member_write` — a keyed
+    // Keyed arm and `keyed_member_write` — a keyed
     // member read off a tuple variable is a place, copied into the record's own field
     // (`OpReplaceKeyed`, as a keyed struct field takes it); a vector literal is filled in
     // record by record after the member is cleared (`OpClearKeyed`, `OpFillKeyed` naming the
@@ -931,15 +931,15 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // record belongs to the frame that built the closure, so it is copied into the late buffer
   // behind its null test, the result borrowing the buffer.
   lam_copied = false;
-  if lambda && !e.first_pass && rb >= 0 && e.closure_var >= 0 && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result))) {
+  if lambda && !e.first_pass && rb >= 0 && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result))) {
     cc = el_ex_deliver_exit::capture_tail_copy(e, vars, code, rb);
-    if cc == null {
+    if cc == null && e.closure_var >= 0 {
       cc = el_ex_deliver_exit::capture_if_copy(e, vars, code, rb);
     }
     if cc != null {
       code = cc!;
       lam_copied = true;
-    } else if el_ex_deliver_exit::ncc_over_capture(e, code) {
+    } else if e.closure_var >= 0 && el_ex_deliver_exit::ncc_over_capture(e, code) {
       nc = el_ex_deliver_exit::ncc_capture_copy(e, vars, code, rb);
       if nc != null {
         code = nc!;
@@ -1446,7 +1446,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // the last statement of a block recursively.)
       mtail_at = user_block_tail(body_tail(code));
       mtail_refs = match mtail_at {
-        NdBlock { block: mtb } => if (mtb[0].name == "scalar_match" || mtb[0].name == "match") && len(mtb[0].operators) > 0 { el_ir::unspan(mtb[0].operators[-1]!) } else { mtail_at },
+        NdBlock { block: mtb } => if (mtb[0].name == "scalar_match" || mtb[0].name == "match" || mtb[0].name == "tuple_match") && len(mtb[0].operators) > 0 { el_ir::unspan(mtb[0].operators[-1]!) } else { mtail_at },
         _ => mtail_at
       };
       if built == null && mtail_refs is NdIf && match_arms_diverge(mtail_refs) {
@@ -1630,10 +1630,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             code = el_ex_deliver_exit::stage_exits(e, vars, code, rb);
           }
         }
-      } else if (el_ir::unspan(body_tail(code)) is NdCall || match el_ir::unspan(body_tail(code)) { NdBlock { block: irc_t } => irc_t[0].name == "inline ref copy", _ => false }) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 0 {
-        // `ref_return`'s `AsIs`: a call tail or terminal `"inline ref copy"` block that borrows
-        // nothing (`ls` is empty) and takes no buffer is returned as it is; the scope pass delivers
-        // it (`__ret_N` / `__ret_tail_N`).
+      } else if (el_ir::unspan(body_tail(code)) is NdCall || match el_ir::unspan(body_tail(code)) { NdBlock { block: irc_t } => irc_t[0].name == "inline ref copy" || irc_t[0].name == "ncr", _ => false }) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 0 {
+        // `ref_return`'s `AsIs`: a call tail or terminal `"inline ref copy"` / owned `"ncr"` block
+        // that borrows nothing (`ls` is empty) and takes no buffer is returned as it is; the scope
+        // pass delivers it (`__ret_N` / `__ret_tail_N`).
       } else if !(kind == "null" && len(e.refused) > 0) {
         el::refuse(e, "a function returning a record from something other than a literal: {kind}");
       }
@@ -1739,9 +1739,19 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             // nested branches included — is copied into the renamed buffer arm by arm
             // (`materialize_return_into`): 2525's `if pos.line != 0 { pos } else { null }` after
             // `return deeper`.
+            NdInsert { items: _ } if el_ex_deliver_exit::peel_block_insert(el_ir::last(bl.operators)) is NdIf => {
+              rtd_i = heap_def(el_types::base(result));
+              if rtd_i >= 0 && (branch_locals(e, vars, el_ex_deliver_exit::peel_block_insert(el_ir::last(bl.operators)), buf) > 0 || (!(result is TyOptional) && el_ex_copy::if_tail_params(e, vars, ir::NdBlock { block: [bl] }) == null && el_ex_copy::branch_view_leaves(e, vars, el_ir::last(bl.operators), true) >= 0) || (e.ret_site_unsettled && !(result is TyOptional))) {
+                bmay_i = el_vars::label(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
+                barms_i = el_ex_copy::copy_arms(e, vars, el_ir::last(bl.operators), buf, rtd_i, el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]), may_alias: bmay_i);
+                if barms_i != null {
+                  bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), barms_i!);
+                }
+              }
+            },
             NdIf { cond: _, t: _, f: _ } => {
-              rtd = struct_ref(e, el_types::base(result));
-              if rtd >= 0 && branch_locals(e, vars, el_ir::last(bl.operators), buf) > 0 {
+              rtd = heap_def(el_types::base(result));
+              if rtd >= 0 && (branch_locals(e, vars, el_ir::last(bl.operators), buf) > 0 || (!(result is TyOptional) && el_ex_copy::if_tail_params(e, vars, ir::NdBlock { block: [bl] }) == null && el_ex_copy::branch_view_leaves(e, vars, el_ir::last(bl.operators), true) >= 0) || (e.ret_site_unsettled && !(result is TyOptional))) {
                 bmay_alias = el_vars::label(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
                 barms = el_ex_copy::copy_arms(e, vars, el_ir::last(bl.operators), buf, rtd, el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]), may_alias: bmay_alias);
                 if barms != null {
@@ -2771,9 +2781,15 @@ fn ncr_join_root(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
         return ncr_join_root(e, vars, bl.operators[-1]!);
       }
       r = match el_ir::unspan(bl.operators[0]!) {
-        NdSet { inner: rhs } => match el_ir::unspan(rhs) { NdIf { cond: _, t: _, f: rf } => place_root(e, el_ir::unspan(rf)), _ => place_root(e, rhs) },
+        NdSet { inner: rhs } => place_root(e, el_ir::unspan(rhs)),
         _ => place_root(e, el_ir::unspan(bl.operators[0]!))
       };
+      if r < 0 {
+        bds = el_types::deps(bl.result[0] ?? ir::TyVoid);
+        if len(bds) == 1 {
+          r = bds[0]!;
+        }
+      }
       if r >= 0 && r < len(vars.vars) && vars.vars[r].argument && !hidden_param(e, vars, r) { r } else { -1 }
     },
     _ => -1
@@ -3203,10 +3219,12 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       // double free, loft#2680's class.)
       if !e.first_pass && has_fresh_bind_site(e, vars, ir::NdBlock { block: [bl] }) {
         fowners: vector<integer> = [];
+        fbound: vector<integer> = [];
         fops: vector<ir::Node> = [];
         for fop in bl.operators {
-          fops += [fresh_bind_sites(e, vars, fop, fowners)];
+          fops += [fresh_bind_sites(e, vars, fop, fowners, fbound)];
         }
+        name_arm_owners(vars, fowners, fbound);
         // (Inserted at the front in reverse: the first owner's null comes first.)
         for fwi in 0..len(fowners) {
           fw = fowners[len(fowners) - 1 - fwi]!;
@@ -3342,7 +3360,7 @@ fn tail_view_work_ref(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir
 // vector) is given an owner, a `__ref_p2_N` the call is held in (`owned_fresh_bind`), declared
 // null and inline at the frame's top — numbered after every variable the body made.  A call
 // handed a caller's hidden buffer delivers into it and is no such site.
-fn fresh_bind_sites(e: el::El, vars: el_vars::Vars, n: ir::Node, owners: vector<integer>) -> ir::Node {
+fn fresh_bind_sites(e: el::El, vars: el_vars::Vars, n: ir::Node, owners: vector<integer>, bound: vector<integer>) -> ir::Node {
   match n {
     NdSet { var: p, inner } => {
       if fresh_bind_site(e, vars, p, inner) {
@@ -3350,17 +3368,18 @@ fn fresh_bind_sites(e: el::El, vars: el_vars::Vars, n: ir::Node, owners: vector<
         elm = match el_types::base(rt) { TyVector { inner: ri } => ri, _ => ir::TyVoid };
         w = el_vars::work_ref_p2(vars, ir::TyVector { inner: elm, dep: [] });
         owners += [w];
+        bound += [p];
         return ir::NdSet { var: p, inner: el_ir::v_block([el_ir::v_set(w, inner), ir::NdVar { n: w }], el_types::with_deps(rt, [w]), "owned_fresh_bind") };
       }
-      ir::NdSet { var: p, inner: fresh_bind_sites(e, vars, inner, owners) }
+      ir::NdSet { var: p, inner: fresh_bind_sites(e, vars, inner, owners, bound) }
     },
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: fresh_bind_sites(e, vars, inner, owners) },
-    NdIf { cond, t, f } => ir::NdIf { cond: fresh_bind_sites(e, vars, cond, owners), t: fresh_bind_sites(e, vars, t, owners), f: fresh_bind_sites(e, vars, f, owners) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: fresh_bind_sites(e, vars, inner, owners, bound) },
+    NdIf { cond, t, f } => ir::NdIf { cond: fresh_bind_sites(e, vars, cond, owners, bound), t: fresh_bind_sites(e, vars, t, owners, bound), f: fresh_bind_sites(e, vars, f, owners, bound) },
     NdBlock { block } => {
       bl = block[0];
       bops: vector<ir::Node> = [];
       for o in block[0].operators {
-        bops += [fresh_bind_sites(e, vars, o, owners)];
+        bops += [fresh_bind_sites(e, vars, o, owners, bound)];
       }
       bl.operators = bops;
       bl.result = [for br in block[0].result { br }];
@@ -3370,14 +3389,40 @@ fn fresh_bind_sites(e: el::El, vars: el_vars::Vars, n: ir::Node, owners: vector<
       bl = block[0];
       lops: vector<ir::Node> = [];
       for o in block[0].operators {
-        lops += [fresh_bind_sites(e, vars, o, owners)];
+        lops += [fresh_bind_sites(e, vars, o, owners, bound)];
       }
       bl.operators = lops;
       bl.result = [for lr in block[0].result { lr }];
       ir::NdLoop { block: [bl] }
     },
-    NdInsert { items } => ir::NdInsert { items: [for it in items { fresh_bind_sites(e, vars, it, owners) }] },
+    NdInsert { items } => ir::NdInsert { items: [for it in items { fresh_bind_sites(e, vars, it, owners, bound) }] },
     _ => n
+  }
+}
+
+// `name_arm_owners` (`@FR-O-Complete`): a local bound per arm holds whichever arm's store ran, so
+// the owner made for an arm's call is one of its join owners, and a capture of the local settles
+// by identity which store its record took.  A local that borrowed nowhere else views the owners
+// alone, as one bound from direct calls views the buffers of those calls.
+fn name_arm_owners(vars: el_vars::Vars, owners: vector<integer>, bound: vector<integer>) {
+  if !own::opaque_call_tail_lift() {
+    return;
+  }
+  done: vector<integer> = [];
+  for p in bound {
+    if vars.sunk_vectors.contains(p) && !done.contains(p) {
+      done += [p];
+      mine: vector<integer> = [for q in bound if q == p { owners[q#index]! }];
+      pt = el_vars::tp(vars, p);
+      if el_ex_deliver::proxy_says_owned(vars, p) {
+        el_vars::set_type(vars, p, el_types::with_deps(pt, el_types::deps(pt) + mine));
+        if len(mine) > 1 {
+          el_vars::add_join_owners(vars, p, mine);
+        }
+      } else {
+        el_vars::add_join_owners(vars, p, [for d in el_types::deps(pt) if d != p { d }] + mine);
+      }
+    }
   }
 }
 
@@ -3385,7 +3430,7 @@ fn fresh_bind_sites(e: el::El, vars: el_vars::Vars, n: ir::Node, owners: vector<
 // answering a fresh vector.
 fn fresh_bind_site(e: el::El, vars: el_vars::Vars, p: integer, inner: ir::Node) -> boolean {
   pt = el_vars::tp(vars, p);
-  !vars.vars[p].argument && el_types::base(pt) is TyVector && len(el_types::deps(pt)) > 0 && !el_ex_deliver::proxy_says_owned(vars, p) && fresh_vector_result(e, vars, inner) != null
+  !vars.vars[p].argument && el_types::base(pt) is TyVector && (len(el_types::deps(pt)) > 0 && !el_ex_deliver::proxy_says_owned(vars, p) || own::opaque_call_tail_lift() && el_ir::unspan(inner) is NdCallRef && vars.sunk_vectors.contains(p)) && fresh_vector_result(e, vars, inner) != null
 }
 
 // `Parser::fresh_vector_result`: the declared result of a call answering a FRESH vector, one that

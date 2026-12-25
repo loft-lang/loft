@@ -39,7 +39,9 @@ with numbers that can be compared from one pass to the next:
 
 The default lanes, `rust,c,cship`, are the judged ones: the C ship lane against the Rust twin,
 the checked C beside it (doc/claude/PERFORMANCE.md § What is judged).
-Lanes: `rust` (the reference, `rustc -O` unless `--ref-flags` says otherwise), `interp` (the
+Lanes: `rust` (the reference, `rustc -O` unless `--ref-flags` says otherwise), `cref` (the C
+reference twin `bench.c`, built by `--cc` with `--c-flags` as the loft lanes are; it adds the
+`cship/cref` and `cref/rust` columns and no verdict), `interp` (the
 loft interpreter), `python`, `c` and `cship`.  The ratio column and its verdict are cship / rust,
 read only where the cship hash is the twin's.
 `c` and `cship` measure the C99 backend (@PLN200, `loft --emit-c`, built by `--cc` with
@@ -234,6 +236,13 @@ def build(bench, lanes, loft, ref_flags, times, reserve_gb):
         run_checked(["rustc", *ref_flags, "-o", exe, os.path.join(d, "bench.rs")],
                     f"{bench}: rustc (reference)", times, "rust-rustc", reserve_gb)
         cmds["rust"] = [exe]
+    if "cref" in lanes and os.path.exists(os.path.join(d, "bench.c")):
+        # The C reference twin (@PLN254 R5): built by the loft lanes' own compiler and flags,
+        # so `cship/cref` measures loft's C against a programmer's C and nothing else.
+        exe = os.path.join(out, "stats_cref")
+        run_checked([*C_CMD, "-o", exe, os.path.join(d, "bench.c"), "-lm", "-lpthread"],
+                    f"{bench}: {C_CMD[0]} (C reference)", times, "cref-cc", reserve_gb)
+        cmds["cref"] = [exe]
     if "interp" in lanes:
         cmds["interp"] = [loft, "--interpret", "--path", ROOT + "/", os.path.join(d, "bench.loft")]
     if "python" in lanes and os.path.exists(os.path.join(d, "bench.py")):
@@ -631,6 +640,15 @@ def measure_unit(bench, pkg_dir, cmds, pin, a, lanes, target_us, stamp):
                 r = statistics.median(xs) / statistics.median(ref)
                 line += f"  {lane} {r:.2f}"
                 rec[f"{lane}_ratio"] = r
+        # Against the C reference twin: the ship lane's ratio, and the twin's own against the
+        # Rust one while both exist, so each routine shows what the change of reference does.
+        cref = samples.get("cref", {}).get(name)
+        if cref and nat and hashes["cship"].get(name) == rec["hash"]:
+            rec["cship_cref_ratio"] = statistics.median(nat) / statistics.median(cref)
+            line += f"  cship/cref {rec['cship_cref_ratio']:.2f}"
+        if cref and ref:
+            rec["cref_rust_ratio"] = statistics.median(cref) / statistics.median(ref)
+            line += f"  cref/rust {rec['cref_rust_ratio']:.2f}"
         lines.append(line)
         if a.show_samples:
             for lane in lanes:
@@ -803,13 +821,13 @@ def main():
     if retired:
         fail(f"lane(s) {', '.join(sorted(retired))} compiled the rustc writer's Rust, which is gone: "
              "the compiled lanes are c and cship")
-    unknown = set(lanes) - {"rust", "interp", "python", *C_LANES}
+    unknown = set(lanes) - {"rust", "cref", "interp", "python", *C_LANES}
     if unknown:
         fail(f"unknown lane(s): {', '.join(sorted(unknown))}")
     if not os.access(a.loft, os.X_OK):
         fail(f"no loft binary at {a.loft} (cargo build --release)")
     C_CMD[:] = [a.cc, *a.c_flags.split()]
-    if set(lanes) & set(C_LANES) and not shutil.which(a.cc):
+    if set(lanes) & {"cref", *C_LANES} and not shutil.which(a.cc):
         fail(f"no C compiler `{a.cc}` for the C lanes (--cc)")
     if "interp" in lanes and not a.allow_declined_stdlib:
         require_compiled_stdlib(a.loft)
@@ -891,6 +909,12 @@ def main():
         if cr:
             print(f"{lane}: {len(cr)} routine(s) against the Rust twin — median {statistics.median(cr):.2f}x, "
                   f"worst {max(cr):.2f}x")
+    for key, what in (("cship_cref_ratio", "cship against the C reference twin"),
+                      ("cref_rust_ratio", "the C reference twin against the Rust one")):
+        cr = [r[key] for r in out_rows if key in r]
+        if cr:
+            print(f"{what}: {len(cr)} routine(s) — median {statistics.median(cr):.2f}x, "
+                  f"worst {max(cr):.2f}x · over {a.bar}x: {sum(1 for x in cr if x > a.bar)}")
     for bench, lane, why in sorted(C_SKIPS):
         print(f"# {lane} lane not built for {bench}: {why}")
     for bench in MEASURE_FAILURES:

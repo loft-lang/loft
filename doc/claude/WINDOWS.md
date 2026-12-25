@@ -10,7 +10,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Compatibility state
 
-The CI matrix runs the full test suite on `windows-latest` (`.github/workflows/ci.yml`) **daily (03:00 UTC schedule) and on every push to `main`**, rather than on every PR: the full Windows leg takes ~30 minutes and rarely diverges independently of the per-PR Linux and macOS legs. On a PR, the required `Test (windows-latest)` context is a non-blocking placeholder and the informational **`Windows (daily)`** check mirrors the latest scheduled run.
+The CI matrix runs the full test suite on `windows-latest` (`.github/workflows/ci.yml`) **daily (03:00 UTC schedule) and on every push to `main`**, rather than on every PR: the full Windows leg takes ~30 minutes and rarely diverges independently of the per-PR Linux leg. On a PR, the required `Test (windows-latest)` context is a placeholder that always passes; a red scheduled run gets an agent the same day ([CI_BUDGET.md § The rule that decides placement](CI_BUDGET.md#the-rule-that-decides-placement)).
 
 `make windows-parity` (`scripts/windows_parity.py`) measures every platform gate across `src/`, `tests/`, `scripts/`, and `.github/workflows/`, requiring every gate in `src/` and `tests/` to carry an approved exemption and substitute (`@PLN184`).
 

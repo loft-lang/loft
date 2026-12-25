@@ -1,0 +1,33 @@
+// The functions `tests/closure_bind_move.rs` reads the IR of (@FR-L-CapKeep, @PLN239 P5 S5).
+fn build(k: integer, i: integer) -> fn(integer) -> integer { x = [k, i]; fn(q: integer) -> integer { q + x[0]! + x[1]! } }
+fn same(f: fn(integer) -> integer) -> fn(integer) -> integer { f }
+fn every_pass(k: integer) -> fn(integer) -> integer { f = build(0, 0); for i in 0..3 { g = build(k, i); f = g; } f }
+fn one_pass(k: integer) -> fn(integer) -> integer { f = build(0, 0); for i in 0..3 { g = build(k, i); if i == 1 { f = g; } } f }
+fn called_before(k: integer) -> fn(integer) -> integer { f = build(0, 0); s = 0; for i in 0..3 { g = build(k, i); s += g(0); f = g; } assert(s > 0, "s"); f }
+fn per_arm(k: integer) -> fn(integer) -> integer { f = build(0, 0); h = build(0, 0); for i in 0..3 { g = build(k, i); if i == 1 { f = g; } else { h = g; } } assert(h(1) > 0, "h"); f }
+fn called_after(k: integer) -> fn(integer) -> integer { f = build(0, 0); s = 0; for i in 0..3 { g = build(k, i); f = g; s += g(0); } assert(s > 0, "s"); f }
+fn two_names(k: integer) -> fn(integer) -> integer { f = build(0, 0); h = build(0, 0); for i in 0..3 { g = build(k, i); f = g; h = g; } assert(h(1) > 0, "h"); f }
+fn handed_on(k: integer) -> fn(integer) -> integer { f = build(0, 0); for i in 0..3 { g = build(k, i); f = g; } same(f) }
+fn plain() -> fn(integer) -> integer { fn(q: integer) -> integer { q } }
+fn built_scalar(k: integer) -> integer { f = plain(); for i in 0..3 { n = k + i; g = fn(q: integer) -> integer { q + n }; if i == 1 { f = g; } } f(1) }
+fn built_vector(k: integer) -> fn(integer) -> integer { f = plain(); for i in 0..3 { x = [k, i]; g = fn(q: integer) -> integer { q + x[0]! + x[1]! }; if i == 1 { f = g; } } f }
+fn built_on_some(k: integer) -> integer { f = plain(); for i in 0..5 { x = [k, i]; if i % 2 == 1 { g = fn(q: integer) -> integer { q + x[0]! + x[1]! }; f = g; } } f(1) }
+fn built_per_arm(c: boolean, k: integer) -> integer { a = [k]; b = [k * 10]; h = plain(); if c { h = fn(q: integer) -> integer { q + a[0]! }; } else { h = fn(q: integer) -> integer { q + b[0]! }; } h(1) }
+fn built_capture_read(k: integer) -> integer { f = plain(); s = 0; for i in 0..3 { x = [k, i]; g = fn(q: integer) -> integer { q + x[0]! + x[1]! }; f = g; s += len(x); } f(1) + s }
+struct P { n: integer }
+fn built_view_read(k: integer) -> integer { f = plain(); s = 0; for i in 0..3 { x = [P { n: k + i }]; y = x[0]!; g = fn(q: integer) -> integer { q + x[0]!.n }; f = g; s += f(0); f = plain(); s += y.n; } f(1) + s }
+fn built_outer(k: integer) -> integer { f = plain(); x = [k]; for i in 0..3 { g = fn(q: integer) -> integer { q + x[0]! }; if i == 1 { f = g; } } f(1) + len(x) }
+fn built_generator() -> integer { big = [1, 2, 3]; f = fn(m: integer) -> iterator<integer> { for b in big { yield b * m; } }; h = f(5); f = fn(m: integer) -> iterator<integer> { yield m; }; h#next ?? 0 }
+fn steps(k: integer) -> fn(integer) -> iterator<integer> { x = [k, k + 1]; fn(m: integer) -> iterator<integer> { for b in x { yield b * m; } } }
+fn each(f: fn(integer) -> integer) -> iterator<integer> { yield f(1); yield f(2); }
+fn waits_twice() -> integer { f = steps(1); h = f(5); f = steps(2); j = f(5); f = steps(3); (h#next ?? 0) + (j#next ?? 0) }
+fn waits_on_one_path(c: boolean) -> integer { f = steps(1); h = f(5); if c { f = steps(9); } a = h#next ?? 0; j = f(1); a + (j#next ?? 0) }
+fn waits_in_a_pass() -> integer { f = steps(1); s = 0; for i in 0..3 { h = f(1); f = steps(10 * i); s += h#next ?? 0; } s }
+fn lent_to_a_call() -> integer { f = build(1, 2); h = each(f); f = build(3, 4); (h#next ?? 0) + f(1) }
+fn waits_past_no_pass(n: integer) -> integer { f = steps(1); h = f(5); for i in 0..n { f = steps(10 * i); } c = f(1); (h#next ?? 0) + (c#next ?? 0) }
+fn main() {
+  println("{every_pass(5)(1)} {one_pass(5)(1)} {called_before(5)(1)} {per_arm(5)(1)} {called_after(5)(1)} {two_names(5)(1)} {handed_on(5)(1)}");
+  println("{built_scalar(5)} {built_vector(5)(1)} {built_on_some(5)} {built_per_arm(true, 5)} {built_per_arm(false, 5)}");
+  println("{built_capture_read(5)} {built_view_read(5)} {built_outer(5)} {built_generator()}");
+  println("{waits_twice()} {waits_on_one_path(true)} {waits_on_one_path(false)} {waits_in_a_pass()} {lent_to_a_call()} {waits_past_no_pass(0)} {waits_past_no_pass(3)}");
+}

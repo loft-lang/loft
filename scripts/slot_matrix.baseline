@@ -21,6 +21,7 @@ ct-parallel.int-field.vector	-	refused
 ct-parallel.int-fnval.vector	-	refused
 ct-parallel.int-if.vector	-	refused
 ct-parallel.int-int4.vector	-	refused
+ct-parallel.int-literal-method.vector	-	refused
 ct-parallel.int-match.vector	-	refused
 ct-parallel.int-method.vector	-	refused
 ct-parallel.int-short.vector	-	refused

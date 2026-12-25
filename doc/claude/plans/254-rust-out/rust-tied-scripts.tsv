@@ -1,0 +1,165 @@
+order	tie	tranche	script	lines	callers	contract	status
+1	rs	T1	bench/portal/analysis/x8/price_binary_read.py	45		gate+writes	—
+1	rs	T2	bench/portal/analysis/invert/price_invert.py	116		gate+writes	—
+1	rs	T2	bench/portal/analysis/over-9x/pluginabi_check_request/price_decode_view.py	137		gate+writes	—
+1	rs	T2	bench/portal/analysis/x2/price_cbor_encode.py	54		gate+writes	—
+1	rs	T2	doc/claude/plans/h3-narrow-vector/probes/run.sh	67	make,ci,script	report	—
+1	rs	T2	scripts/crate_layers.py	713		gate+writes	—
+1	rs	T2	scripts/diagnostic_spelling.py	177		gate	—
+1	rs	T2	scripts/emission_audit.py	369		gate	—
+1	rs	T2	scripts/feature_coverage.sh	106	ci,script	gate+writes	—
+1	rs	T2	scripts/feature_hygiene.sh	87	ci	gate	—
+1	rs	T2	scripts/gen-library-catalogue.py	459	make	gate+writes	—
+1	rs	T2	scripts/golden_images.sh	33		gate	—
+1	rs	T2	scripts/ir_walker_audit.py	1586	make,script	gate+writes	—
+1	rs	T2	scripts/lint_comments.sh	197	ci,script	writes	—
+1	rs	T2	scripts/nullable_road.py	416	make	gate+writes	—
+1	rs	T2	scripts/o_proxy_check.py	563	make,script	gate	—
+1	rs	T2	scripts/opl_points.py	71	script	gate	twinned (1)
+1	rs	T2	scripts/own_sweep.py	394	script	gate+writes	—
+1	rs	T2	scripts/parser_state.py	198		gate+writes	—
+1	rs	T2	scripts/reason_census.py	366	make	gate+writes	—
+1	rs	T2	scripts/registry_matrix_versions.py	211	make,ci	gate	—
+1	rs	T2	scripts/rule_predicate_audit.py	88	script	gate	twinned (3)
+1	rs	T2	scripts/user_docs_check.py	153	ci	gate+writes	—
+1	rs	T2	scripts/windows_parity.py	138	make	gate	—
+1	rs	T2	selfhost/bench/cgen_natives_gen.py	75		gate+writes	—
+1	rs	T2	selfhost/bench/scratch.py	829	script	gate+writes	—
+1	rs	T2	selfhost/compare/compare.py	457	ci,script	gate	—
+1	rs	T2	selfhost/front/elab_gate.py	1410	ci,script	gate+writes	—
+1	rs	T2	selfhost/front/tokens_gate.py	213		gate+writes	—
+1	rs	T3	bench/portal/hand_forms.py	145		gate+writes	—
+1	rs	T3	scripts/bug-review.py	474	make,script	gate	—
+1	rs	T3	scripts/check-release-published.py	173	ci,script	gate	—
+1	rs	T3	scripts/check_contract_goldens.sh	93	make,script	gate	twinned (3)
+1	rs	T3	scripts/ci_failure_digest.py	650	make,ci,script	gate	—
+1	rs	T3	scripts/fetch-library-guards.py	119	make,ci	gate+writes	—
+1	rs	T3	scripts/file-sizes.py	415	make,script	gate	—
+1	rs	T3	scripts/gallery_render_check.sh	165	make	gate	—
+1	rs	T3	scripts/gen-toolchain-entry.py	288	ci,script	gate+writes	—
+1	rs	T3	scripts/receipts_after_split.py	163		gate+writes	—
+1	rs	T3	scripts/release-liveness.py	358	make	gate	—
+1	rs	T3	scripts/runtime_lifetime.py	381		gate+writes	—
+1	rs	T3	scripts/scripts_named.py	137	make,script	gate+writes	—
+1	rs	T3	scripts/sync-fixtures.sh	485	ci,script	gate	—
+1	rs	T3	selfhost/bench/holdout_worklist.py	340		gate+writes	—
+1	rs	T3	tools/indexer/rewrite_links.py	248	make	gate+writes	—
+1	cargo+rs	T4	bench/frontend/frontend.py	243	script	gate+writes	—
+1	cargo+rs	T4	bench/portal/analysis/l7/price_slope_l7.py	192		gate+writes	—
+1	cargo+rs	T4	bench/stats.py	943	script	gate+writes	—
+1	cargo+rs	T4	doc/claude/plans/154-stack-shadow/shadow-control.sh	94	script	gate+writes	—
+1	cargo+rs	T4	doc/claude/plans/211-rule-phases/probes/run.py	130	script	gate	—
+1	cargo+rs	T4	doc/claude/plans/236-feature-crossings/probes/c23-named-hooks/langs/run.sh	14	make,ci,script	report	—
+1	cargo+rs	T4	doc/claude/plans/236-feature-crossings/probes/c27-format-width/langs/run.sh	8	make,ci,script	report	—
+1	cargo+rs	T4	doc/claude/plans/236-feature-crossings/probes/services/langs/run.sh	8	make,ci,script	report	—
+1	cargo+rs	T4	doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	275	script	gate+writes	—
+1	cargo+rs	T4	doc/claude/plans/nested-narrow-width/run.sh	90	make,ci,script	writes	—
+1	cargo	T4	scripts/c_alloc_diff.py	355	script	gate	—
+1	cargo+rs	T4	scripts/clippy-review.py	566	make	gate+writes	—
+1	cargo	T4	scripts/gate_ledger.py	225	make,script	gate+writes	—
+1	cargo+rs	T4	scripts/gen_target_surface.py	244	make,ci	gate+writes	—
+1	cargo+rs	T4	scripts/inline_audit.py	103		gate	—
+1	cargo+rs	T4	scripts/lib_audit.sh	302	ci,script	gate	—
+1	cargo+rs	T4	scripts/op_census.py	340	make	gate+writes	—
+1	cargo	T4	scripts/par_gates.sh	102	make,ci	gate+writes	—
+1	cargo	T4	scripts/perf_check.py	206	make,script	gate	—
+1	cargo	T4	scripts/profile_corpus.sh	178	make	gate+writes	—
+1	cargo	T4	scripts/registry_deprecate.py	211	script	gate+writes	—
+1	cargo+rs	T4	scripts/repro-roundtrip.sh	102	ci	gate	—
+1	cargo	T4	scripts/repro-verify.sh	324	ci,script	gate+writes	—
+1	cargo	T4	scripts/sweep_target.py	569	make,script	gate+writes	—
+1	cargo	T4	scripts/test-timing.py	109	script	gate	—
+1	cargo+rs	T4	scripts/test_speed.py	536	make,script	gate+writes	—
+1	cargo	T4	scripts/test_speed_gate.py	212	make,ci,script	gate+writes	—
+1	cargo+rs	T4	scripts/thirdparty.py	1435	make,ci,script	gate+writes	—
+1	cargo+rs	T4	scripts/timing_compare.py	164	ci	gate	—
+1	cargo	T5	doc/claude/plans/97-layout-contract/harness/run.sh	39	make,ci,script	writes	—
+1	cargo+rs	T5	doc/claude/plans/finished/53-sanitizer-ci-lever/probes/run_guard.sh	75		gate	—
+1	cargo	T5	scripts/asan.sh	54		gate	—
+1	rs	T5	scripts/asan_leak_scan.sh	98	ci,script	gate+writes	—
+1	rs	T5	scripts/check_doc_drift.sh	1794	make,ci,hook,script	gate+writes	—
+1	cargo+rs	T5	scripts/ci-run.sh	311	make,script	gate+writes	—
+1	cargo+rs	T5	scripts/falsify.sh	863	make,ci,script	gate+writes	—
+1	cargo+rs	T5	scripts/find_problems.sh	913	make,script	gate+writes	—
+1	cargo	T5	scripts/gate_preflight.sh	92	script	gate	—
+1	cargo	T5	scripts/install_main_ci.sh	71	make,ci,script	writes	—
+1	cargo	T5	scripts/leakcheck	137		gate+writes	—
+1	cargo	T5	scripts/lean_build.sh	46	make,ci,script	report	—
+1	cargo+rs	T5	scripts/make-release.sh	286	ci,script	gate+writes	—
+1	cargo+rs	T5	scripts/profile.sh	383	make,script	gate+writes	—
+1	cargo+rs	T5	scripts/registry-heartbeat.sh	208	ci,script	gate	—
+1	cargo	T5	scripts/registry_validate.sh	154	ci,script	writes	—
+1	rs	T5	scripts/switch_ab.sh	218	ci,script	gate+writes	—
+1	rs	T5	scripts/test-timing-runner.sh	47		gate+writes	—
+1	rs	T5	scripts/try_gate.sh	84		gate	—
+1	cargo	T5	scripts/vet-lib.sh	185		gate+writes	—
+1	cargo	T5	tools/audience-demo/run-demo.sh	161		gate	—
+1	cargo+rs	T7	scripts/after.py	498	make,script	gate+writes	—
+1	rs	T7	scripts/c_lint_census.py	165	make	gate	—
+1	cargo+rs	T7	scripts/ci_shards.py	283	make,ci,script	gate+writes	—
+1	rs	T7	scripts/decline_census.py	348	make	gate+writes	—
+1	rs	T7	scripts/diag_position_audit.py	130		gate	—
+1	rs	T7	scripts/doc_lint.py	500	make,ci,script	gate+writes	—
+1	cargo+rs	T7	scripts/doc_review.py	399	script	gate+writes	—
+1	rs	T7	scripts/interp_gap.py	645	make	gate+writes	—
+1	cargo	T7	scripts/join.py	1090	ci	gate+writes	—
+1	rs	T7	scripts/licence_census.py	237	make	gate	—
+1	rs	T7	scripts/port_citations.py	568		gate+writes	—
+1	cargo	T7	scripts/pr_push.py	296	script	gate	—
+1	cargo	T7	scripts/receipts_ci.py	262	ci,script	gate+writes	—
+1	rs	T7	scripts/rewrite_census.py	348	make,ci,script	gate+writes	—
+1	rs	T7	scripts/rule_depth.py	324	make,script	gate	—
+1	rs	T7	scripts/rule_phases.py	243	script	gate+writes	—
+1	rs	T7	scripts/rule_tags.py	1826	make,ci,script	gate+writes	—
+1	rs	T7	scripts/slot_matrix.py	1676	make,ci,script	gate+writes	—
+1	rs	T7	scripts/stability_read.py	567	make,script	gate+writes	—
+1	rs	T7	scripts/store_diff.py	421	script	gate	—
+1	rs	T7	scripts/suite_curate.py	1312	script	gate+writes	—
+1	rs	T7	selfhost/bench/lil_check.py	1890	ci,script	gate+writes	—
+1	rs	T7	selfhost/bench/lil_diff.py	415	make	gate+writes	—
+1	rs	T7	selfhost/front/state_diff.py	77	script	gate	—
+1	rs	T7	tools/indexer/fix_broken_links.py	343	make,script	gate+writes	—
+1	cargo+rs	T8	scripts/repro-flags.sh	70	ci,script	report	—
+1	cargo+rs	T9	scripts/registry-sign.sh	881	script	gate+writes	—
+1	cargo	T9	scripts/registry_maintain.sh	957	ci,script	gate+writes	—
+1	cargo+rs	T9	scripts/release-checklist.py	2188	make,script	gate+writes	—
+2	rs	T1	bench/portal/analysis/over-9x/server_header/price_levers.py	70	script	writes	—
+2	rs	T1	bench/portal/analysis/over-9x/zttext_flow_layout_full/price_keep.py	40		writes	—
+2	rs	T1	bench/portal/analysis/over-9x/zttext_flow_layout_full/price_lib.py	9		writes	—
+2	rs	T1	scripts/wasm_bundle_stamp.sh	27	make,script	report	twinned (1)
+2	rs	T2	bench/portal/analysis/apart/price_mat4_mul.py	93		writes	—
+2	rs	T2	bench/portal/analysis/apart/price_rig_world_frame3.py	69		writes	—
+2	rs	T2	bench/portal/analysis/over-9x/cbor_decode/price_levers.py	67	script	writes	—
+2	rs	T2	bench/portal/analysis/over-9x/cbor_decode/price_levers2.py	69		writes	—
+2	rs	T2	bench/portal/analysis/over-9x/graphics_draw_bezier/price_apart_vec.py	43		report	—
+2	rs	T2	bench/portal/analysis/over-9x/graphics_draw_bezier/price_held_stacks.py	52		report	—
+2	rs	T2	doc/claude/plans/154-stack-shadow/census-run.sh	34		writes	—
+2	rs	T2	doc/claude/plans/154-stack-shadow/verify-run.sh	40		writes	—
+2	rs	T2	doc/claude/plans/164-activation-arena/bytecode-comparisons/A0-lazy-mint-hand-patch.py	65		writes	—
+2	rs	T2	doc/claude/plans/164-activation-arena/bytecode-comparisons/C6-nested-literal-hand-patch.py	50		writes	—
+2	rs	T2	doc/claude/plans/236-feature-crossings/probes/quiet-answers/q29_census_agg.py	80		report	—
+2	rs	T2	doc/claude/plans/246-port-rule-citations/probes/port_cites.py	225		report	—
+2	rs	T2	doc/claude/plans/h2-append-elision/probes/run-callee.sh	71	script	report	—
+2	rs	T2	scripts/check_native_abi.py	108		report	—
+2	rs	T2	scripts/free_licence_audit.py	371	make	report	—
+2	rs	T2	tests/dump_ignored_tests.py	68		report	twinned (1)
+2	rs	T2	tools/diag_inventory.py	118		report	—
+2	rs	T3	scripts/migrate_plan_refs_code.py	106		writes	—
+2	rs	T3	scripts/rewrite-org.sh	82		writes	—
+2	cargo	T4	doc/claude/plans/118-store-lifetime-uaf-mutated-vector/oracle/leak-oracle.sh	101	script	report	—
+2	cargo+rs	T4	doc/claude/plans/236-feature-crossings/probes/services/langs/conv_run.sh	7		report	—
+2	cargo+rs	T4	doc/claude/plans/236-feature-crossings/probes/services/langs/fallback_run.sh	7		report	—
+2	cargo+rs	T4	doc/claude/plans/236-feature-crossings/probes/services/langs/hole_run.sh	7		report	—
+2	cargo+rs	T4	doc/claude/plans/254-rust-out/probes/rust_tied_scripts.py	54		report	—
+2	cargo+rs	T4	doc/claude/plans/85-store-lifetime-retirement/fuzz/classify_vs_runtime.py	125		report	—
+2	cargo+rs	T4	scripts/doctor.sh	152	make,script	report	—
+2	cargo+rs	T4	scripts/test_subjects.sh	343	make,script	report	—
+2	cargo	T4	scripts/tmp_headroom.sh	54		writes	—
+2	cargo+rs	T5	bench/run_bench.sh	236	make,script	writes	—
+2	rs	T5	doc/claude/plans/236-feature-crossings/probes/services/hole_census.sh	23		writes	—
+2	rs	T5	doc/claude/plans/236-feature-crossings/probes/value-or-place/census_run.sh	16	script	report	—
+2	cargo	T5	doc/claude/plans/97-layout-contract/harness/run_browser.sh	39		writes	—
+2	rs	T5	scripts/eq_census.sh	38	script	report	—
+2	cargo	T5	scripts/probe-local.sh	79		writes	—
+2	rs	T5	scripts/pub_census.sh	43	script	report	—
+2	rs	T5	scripts/sweep_scratch.sh	184	make,script	writes	—

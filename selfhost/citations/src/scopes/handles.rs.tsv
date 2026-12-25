@@ -1,4 +1,4 @@
 uncarried	0
 port	lib/loft_ir/src/el_ir.loft
 port	selfhost/src/scope_handles.loft
-registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
+registered	@PLN249	the port owes it: under the per-file build (probed, a wrong answer: probes/per-file/scopes_handles) `is_generator` (selfhost/src/scope_handles.loft) asks for a body in hand, so a generator placed from its header is no generator and a shared handle passed to it is not retained — loft-in-loft parity, @PLN91

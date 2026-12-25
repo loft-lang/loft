@@ -1,0 +1,7 @@
+warning[never-read]: Variable k is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/r09_absent_record_null_arm.loft:6:59
+  |
+6 | fn say(r: R?) -> text { match r { null => "absent", R { k, v } => "{v}" } }
+  |                                                           ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

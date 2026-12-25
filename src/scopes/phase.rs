@@ -8,7 +8,9 @@
 
 use super::Scopes;
 use super::arm_lift::is_discharge_hoist;
-use super::backings::{producer_owned_vectors, vector_call_buffers, vector_literal_backings};
+use super::backings::{
+    producer_owned_vectors, snapshot_backings, vector_call_buffers, vector_literal_backings,
+};
 use super::buffers::{body_block_mut, lazy_buffer_mints, reuse_record_buffers};
 use super::capture_builds::capture_build_backings;
 use super::closure_keep::closure_keep_set;
@@ -27,7 +29,7 @@ use super::text_return_check::check_text_return;
 use super::tuple_members::written_tuple_members_in;
 use super::view_walk::collect_views_to_materialise;
 use super::witness::{
-    displaces_return_buffer, mixed_ownership_locals, nullable_locals_that_displace,
+    displaces_return_buffer, may_be_unbuilt, mixed_ownership_locals, nullable_locals_that_displace,
     nullable_view_locals, owner_witness_locals,
 };
 use crate::data::{Data, Deps, Type, Value, v_set};
@@ -199,9 +201,11 @@ pub(super) fn run_scan_phase(
         loops: vec![],
         loop_refills: vec![],
         vector_backings: vector_literal_backings(orig_code, orig_vars, data),
+        snapshot_backings: snapshot_backings(orig_code, orig_vars, data),
         vector_call_buffers: vector_call_buffers(orig_code, orig_vars),
         producer_owned: HashMap::default(),
         promoted_filled: HashSet::default(),
+        link_snapshot: None,
         scan_depth: 0,
         lift_counter: 0,
         lift_vars: Vec::new(),
@@ -374,6 +378,18 @@ pub(super) fn run_scan_phase(
         scopes.var_scope.insert(w, 0);
         scopes.var_order.push(w);
         scopes.entry_witness = Some((buf, w));
+    }
+    // `@FR-H-Drop` (loft#2976) — a local whose type runs a hook is null until it is built.
+    // Renamed onto the buffer it starts as the caller's store, cleared and holding no value: an
+    // exit ahead of its build ran the hook on that, and a rebuild that only some paths reach
+    // built could not tell the record it displaced from it, so that record's hook was lost.  Set
+    // null at entry it is owned from there on, as any other local is, and its build mints a store
+    // of its own (`@FR-O-Buffer`).
+    let starts_null = scopes
+        .entry_witness
+        .is_some_and(|(buf, _)| starts_unbuilt(&function, buf, orig_code, data));
+    if starts_null && let Some((buf, _)) = scopes.entry_witness {
+        scopes.owned_refs.insert(buf, 0);
     }
     // loft#1200 — the same construction one scope in: a boolean per nullable heap-record LOCAL
     // that a minting call reassigns, recording whether the store it holds is this frame's sole
@@ -569,7 +585,8 @@ pub(super) fn run_scan_phase(
     }
     // D-heap-23 — the store behind a collection the function owns, whose elements a
     // whole-collection copy moved elsewhere, stops releasing them on the path the copy ran.
-    for backing in collection_handoffs(orig_code, &function, data, &scopes.vector_backings) {
+    let backings = [&scopes.vector_backings, &scopes.producer_owned];
+    for backing in collection_handoffs(orig_code, &function, data, backings) {
         scopes.per_path_pairs.insert((u16::MAX, backing));
         scopes.mint_handoff_flag(&mut function, backing);
     }
@@ -656,6 +673,15 @@ pub(super) fn run_scan_phase(
     if let Some((buf, w)) = scopes.entry_witness
         && let Some(bl) = body_block_mut(&mut code)
     {
+        if starts_null {
+            bl.operators.insert(
+                0,
+                v_set(
+                    buf,
+                    Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new()),
+                ),
+            );
+        }
         bl.operators.insert(
             0,
             v_set(
@@ -1336,7 +1362,8 @@ fn literal_moves_in(
             Value::Call(d, _) => {
                 let def = data.def(*d);
                 def.name == "OpNullRefSentinel"
-                    || (def.name.starts_with("n_") && def.code != Value::Null)
+                    || (def.name.starts_with("n_")
+                        && (def.code != Value::Null || data.bodied_elsewhere.contains(d)))
             }
             Value::Block(_) | Value::Insert(_) => {
                 super::backings::construction_work_ref(rhs, vars).is_some()
@@ -1471,4 +1498,16 @@ fn prepend_scope_inits(code: &mut Value, inits: &[(u16, u16)]) {
         Value::Span(sp) => prepend_scope_inits(&mut sp.1, inits),
         _ => {}
     }
+}
+
+/// Is `buf` a local the program named, renamed onto the return buffer, whose type runs a hook at
+/// its release and which some path has not built where that matters ([`may_be_unbuilt`])?
+/// `LOFT_NO_UNBUILT_LOCAL_NULL=1` answers no, and the caller's store stays in it.
+fn starts_unbuilt(function: &Function, buf: u16, code: &Value, data: &Data) -> bool {
+    let tp = function.tp(buf).base();
+    function.label(buf).is_empty()
+        && matches!(tp, Type::Reference(_, _) | Type::Enum(_, true, _))
+        && data.release_cascade_nr(tp) != u32::MAX
+        && may_be_unbuilt(code, buf, data)
+        && !crate::env_once!(std::env::var_os("LOFT_NO_UNBUILT_LOCAL_NULL").is_some())
 }

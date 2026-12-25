@@ -1,0 +1,5 @@
+warning: a nullable `integer?` is stored into the assignment target of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/t5_access_by_index_in_frame.loft:8:69
+  |
+8 | fn main() { v = mk(); i = 1; for r in 0..100000000 { v[i].n = (v[i].n * 3 + r) % 1000003; } println("{v[1].n}"); }
+  |                                                                     ^

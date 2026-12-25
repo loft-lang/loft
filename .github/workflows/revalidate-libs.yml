@@ -17,7 +17,18 @@ on:
   # commit, ending in one verdict (the release evidence — RELEASE.md § The nightlies).
   # A called workflow sees its CALLER's event, which is a dispatch or a probe push and
   # never `pull_request`, so it takes the same full path the schedule takes.
+  # `ready-round.yml` calls it for the libraries its programs use, with a loft it has.
   workflow_call:
+    inputs:
+      only:
+        description: 'Space-separated library names (default: all)'
+        type: string
+      built:
+        description: 'take loft from the artifact revalidate-loft-build of this run, and build none'
+        type: boolean
+      parallel:
+        description: 'at most this many legs at once'
+        type: number
   schedule:
     - cron: '17 6 * * *'          # nightly, off the hour
   push:
@@ -67,10 +78,12 @@ jobs:
       - name: Checkout loft (for the matrix policy)
         uses: actions/checkout@v4
       - id: m
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           set -euo pipefail
           curl -fsSL https://raw.githubusercontent.com/loft-lang/registry/main/index.json -o index.json
-          python3 scripts/revalidate_matrix.py index.json --format github >> "$GITHUB_OUTPUT"
+          python3 scripts/revalidate_matrix.py index.json --format github --only "$ONLY" >> "$GITHUB_OUTPUT"
           echo "discovered $(grep -oP 'count=\K\d+' "$GITHUB_OUTPUT" | tail -1) published libraries"
 
   # A library repo carrying work that never shipped — a stale PR, an orphan branch, a
@@ -82,6 +95,7 @@ jobs:
   unreleased:
     # @windows-exempt: platform-free — compares library refs
     needs: discover
+    if: ${{ !inputs.only }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout loft (for the checker)
@@ -112,7 +126,7 @@ jobs:
   build:
     # @windows-exempt: builds the Linux loft the library legs run
     needs: discover
-    if: needs.discover.outputs.count != '0'
+    if: ${{ needs.discover.outputs.count != '0' && !inputs.built }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -179,13 +193,16 @@ jobs:
   revalidate:
     # @windows-exempt: a library's platforms are its own CI's choice
     needs: [discover, build]
-    if: needs.discover.outputs.count != '0'
+    if: >-
+      ${{ !cancelled() && needs.discover.result == 'success' && needs.discover.outputs.count != '0'
+      && (needs.build.result == 'success' || inputs.built) }}
     runs-on: ubuntu-latest
     # A leg's own work is a few minutes; this bounds one that is stuck (a hung test, a
     # stalled download) so it fails as itself instead of holding the run for hours.
     timeout-minutes: 30
     strategy:
       fail-fast: false            # one broken lib must not hide the others
+      max-parallel: ${{ inputs.parallel || 256 }}
       matrix: ${{ fromJson(needs.discover.outputs.matrix) }}
     name: ${{ matrix.name }} ${{ matrix.version }}
     steps:
@@ -226,7 +243,7 @@ jobs:
       # register that does not answer (an NVD 503) is answered from its answer of up to a week
       # ago (`thirdparty.py` STALE_OK) instead of failing a library nothing changed in.
       - name: Third-party register answers (last run's) — ${{ matrix.name }}
-        if: github.event_name != 'pull_request'
+        if: ${{ github.event_name != 'pull_request' && !inputs.only }}
         uses: actions/cache@v4
         with:
           path: ~/.cache/loft/thirdparty
@@ -235,7 +252,7 @@ jobs:
             thirdparty-registers-${{ matrix.sub }}-
             thirdparty-registers-
       - name: Third-party code — ${{ matrix.name }} ${{ matrix.version }}
-        if: github.event_name != 'pull_request'
+        if: ${{ github.event_name != 'pull_request' && !inputs.only }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 loft-src/scripts/thirdparty.py --check --repo "lib/${{ matrix.sub }}"
@@ -250,7 +267,10 @@ jobs:
         working-directory: lib/${{ matrix.sub }}
         run: |
           set -u
-          loft install > /dev/null 2>&1 || true
+          # A failed install leaves the packages of this checkout to be tested against: say so, or
+          # an old sibling reads as a language break.
+          loft install > "$RUNNER_TEMP/install.log" 2>&1 \
+            || { echo "::warning title=${{ matrix.name }} loft install failed::the suite below ran on this checkout's own packages, not the released ones"; tail -20 "$RUNNER_TEMP/install.log"; }
           deps=$( { sed -n 's/^ *build-deps *= *"\(.*\)"/\1/p' loft.toml 2>/dev/null
                     cat ~/.loft/registry/*/loft.toml 2>/dev/null \
                       | sed -n 's/^ *build-deps *= *"\(.*\)"/\1/p'
@@ -461,7 +481,7 @@ jobs:
   # retro-breaking a shipped lib, which the freeze forbids.
   gate:
     # @windows-exempt: platform-free — aggregates the revalidation
-    needs: [build, revalidate, unreleased]
+    needs: [discover, build, revalidate, unreleased]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -485,6 +505,12 @@ jobs:
 
       - name: Verdict
         run: |
+          # A call for named libraries asks about those alone, and each must have been checked.
+          if [ -n '${{ inputs.only }}' ]; then
+            echo "discover: ${{ needs.discover.result }}, libraries: ${{ needs.revalidate.result }}" | tee -a "$GITHUB_STEP_SUMMARY"
+            [ '${{ needs.discover.result }} ${{ needs.revalidate.result }}' = 'success success' ]
+            exit
+          fi
           u='${{ needs.unreleased.result }}'
           if [ "$u" != "success" ]; then
             echo "::error::a library repo carries work that never shipped (a stale PR or an orphan branch) — the \`unreleased\` job names each one and its cure: merge or close the PR, open a PR for the branch or delete it."

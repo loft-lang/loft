@@ -20,9 +20,11 @@ use scope_capture_adoption;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
+use store_records_unbuilt;
 use store_records_ends::*;
 use store_records_decide;
 use store_records_join::*;
+use store_records_eval;
 
 fn free_record_in(r: Run, args: vector<ir::Node>, name: text, st: State) {
   xv = first_var(args, 0);
@@ -183,6 +185,26 @@ fn copy_source_pts(st: State, src: ir::Node) -> vector<Pt> {
   }
 }
 
+// The literal's backing `b` of `OpGetField(b, 0, …)`, the vector in its one field.
+fn backing_of_field(r: Run, x: ir::Node) -> integer? {
+  match binds::unspan_node(x) {
+    NdCall { def_nr, args } => {
+      if r.b.data.definitions[def_nr]!.name != "OpGetField" {
+        return null;
+      }
+      k = first_var(args, 0);
+      if k == null || k! >= MEMBER_BASE {
+        return null;
+      }
+      match binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[k!]!.type_def[0] ?? ir::TyVoid) {
+        TyReference { n, dep: _ } => if r.b.data.definitions[n]!.name.starts_with("main_vector<") { k } else { null },
+        _ => null
+      }
+    },
+    _ => null
+  }
+}
+
 fn free_not_emitted(r: Run, x: integer) -> boolean {
   if x >= MEMBER_BASE {
     return false;
@@ -198,6 +220,22 @@ fn find_var_by_name(f: ir::Function, nm: text) -> integer {
     }
   }
   -1
+}
+
+// `cleared` hold nothing from here on: a variable handed on, and emptied since, has no value left
+// for a second hook (`@FR-H-DropOnce`).
+fn hand_offs_emptied(r: Run, cleared: vector<integer>, st: State) {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  for fl in st.flags {
+    nm = f.variables[fl.v]!.name;
+    if !fl.val || !nm.starts_with("__hoff_") {
+      continue;
+    }
+    v = find_var_by_name(f, nm[7..]);
+    if v >= 0 && len(iset_inter(stores_of(state_pts(st, v)), cleared)) > 0 {
+      st.emptied = iset_add(st.emptied, fl.v);
+    }
+  }
 }
 
 // A drop hook run on a value the code generator copied, or on one its hand-off flag
@@ -222,6 +260,7 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
       spared = iset_add(spared, pair_b(gp));
     }
   }
+  store_records_unbuilt::hook_on_unbuilt(r, d, v, spared, st);
   twice_c: integer? = null;
   for sk in stores_of(state_pts(st, v)) {
     cv = lease_get(st.lease_copied, sk);
@@ -244,7 +283,11 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     };
     displaced = cd >= 0 && cd < len(r.b.data.definitions) && ir::def_label(r.b.data.definitions[cd]!).starts_with("__closure_");
   }
+  if r.vector_buffer >= 0 && pts_has(state_pts(st, v), pt_param(r.vector_buffer)) {
+    st.held = -1;
+  }
   for sk in stores_of(state_pts(st, v)) {
+    st.owed = iset_rem(st.owed, sk);
     if len(spared) > 0 {
       st.dropped_unless = unless_union(st.dropped_unless, [UnlessRow { sk: sk, spared: spared }]);
     } else {
@@ -257,37 +300,80 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   f = r.b.data.definitions[r.d_nr]!.variables;
   if v >= 0 && v < len(f.variables) {
     fl = find_var_by_name(f, "__hoff_{f.variables[v]!.name}");
-    if fl >= 0 && (flag_get(st.flags, fl) ?? false) {
+    if fl >= 0 && (flag_get(st.flags, fl) ?? false) && !iset_has(st.emptied, fl) {
       add_finding(r, "copied-lease", UMAX, "`{var_name(r, v)}`'s value was handed on, and {r.b.data.definitions[d]!.name} runs its drop hook again: one value, two drops");
     }
   }
 }
 
-// `@FR-H-Drop` — the release a scope end runs on a value of type `tp`: a record's cascade, a
-// collection's own cascade over its elements, `NONE` for a type whose end runs no hook
-// (`Data::release_cascade_nr`; the scope pass's `scope_drops::collection_cascade_nr`).
-fn release_cascade_nr(b: ir::Bundle, tp: ir::TypeT) -> integer {
-  def = own::heap_def_nr(tp);
-  if def != null {
-    return opt_names::drop_cascade_nr(b, def!);
+// Is `x` a local vector literal's backing store (`main_vector<T>`)?
+fn is_vector_backing(r: Run, x: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  if x < 0 || x >= len(f.variables) || r.params.contains(x) {
+    return false;
   }
-  match binds::base(tp) {
-    TyVector { inner, dep: _ } => {
-      want = scope_fn::without_deps(inner);
-      for d in b.data.definitions {
-        if d.def_type == 6 {
-          match d.returned[0] ?? ir::TyVoid {
-            TyVector { inner: di, dep: _ } => if scope_fn::without_deps(di) == want {
-              return opt_names::drop_cascade_nr(b, d#index);
-            },
-            _ => {}
-          }
-        }
+  match binds::base(f.variables[x]!.type_def[0] ?? ir::TyVoid) {
+    TyReference { n } => n >= 0 && n < len(r.b.data.definitions) && starts_with(r.b.data.definitions[n]!.name, "main_vector<"),
+    _ => false
+  }
+}
+
+// Does a copy of record `x` make a second structure whose release runs the hook again: its type owns
+// a droppable, has a release function, and declares no `OpCopy` to give the copy a lease of its own.
+fn element_shares_a_lease(r: Run, x: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  if x < 0 || x >= len(f.variables) {
+    return false;
+  }
+  tp = f.variables[x]!.type_def[0] ?? ir::TyVoid;
+  cr = opt_lease::copy_reach(r.b, tp);
+  cr.refused && !cr.leases && store_records_unbuilt::release_cascade_nr(r.b, tp) != opt_names::NONE
+}
+
+// The record variable `w` a member copy's source projects out of: `OpGetField(w, …)`, or out of a
+// block whose value is `w` (a `!`-unwrapped read).
+fn member_copy_source(r: Run, src: ir::Node) -> integer? {
+  match binds::unspan_node(src) {
+    NdCall { def_nr, args } => if r.b.data.definitions[def_nr]!.name == "OpGetField" && len(args) > 0 {
+      match binds::unspan_node(args[0]!) {
+        NdVar { n } => n,
+        NdBlock => tail_var(args[0]!),
+        _ => null
       }
-      opt_names::NONE
-    },
-    _ => opt_names::NONE,
+    } else { null },
+    _ => null
   }
+}
+
+// Is `src` a variable of a record type naming an element in `k`, a store a variable of a vector type
+// names too?  Then a copy of it leaves the vector owing the hooks of its other elements.
+fn element_of_a_vector(r: Run, st: State, src: ir::Node, k: integer) -> boolean {
+  x = match binds::unspan_node(src) { NdVar { n } => n, _ => -1 };
+  fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  if x < 0 || x >= len(fvars) || names_a_vector(r, x) || is_vector_backing(r, x) || !lease_on() || !any_drop_hook_of(r.b) || env_on("LOFT_RECORDS_NO_ELEMENT_LEASE") || !element_shares_a_lease(r, x) {
+    return false;
+  }
+  for v in 0..len(fvars) {
+    if names_a_vector(r, v) && iset_has(stores_of(state_pts(st, v)), k) {
+      return true;
+    }
+  }
+  false
+}
+
+fn names_a_vector(r: Run, x: integer) -> boolean {
+  tp = r.b.data.definitions[r.d_nr]!.variables.variables[x]!.type_def[0] ?? ir::TyVoid;
+  match scope_fn::base(tp) { TyVector => true, _ => false }
+}
+
+// Does this op put no element in a vector it is given: it reads the header or the length, writes
+// the empty header, sets room aside, or releases it?
+fn reads_no_element(name: text, args: vector<ir::Node>) -> boolean {
+  if name == "OpSetInt4" && len(args) > 0 {
+    return match binds::unspan_node(args[-1]!) { NdInt { n } => n == 0, _ => false };
+  }
+  name == "OpGetField" || name == "OpPreAllocVector" || name == "OpLengthVector" || name == "OpVectorIsNull"
+    || name == "OpConvBoolFromRef" || name == "OpFreeRef" || name == "t_6vector_len"
 }
 
 // An `OpFreeRef` of a record or a collection whose type owns a droppable, on a store no path
@@ -320,7 +406,7 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     return;
   }
   cr = opt_lease::copy_reach(r.b, tp);
-  if !(cr.refused || cr.leases) || release_cascade_nr(r.b, tp) == opt_names::NONE {
+  if !(cr.refused || cr.leases) || store_records_unbuilt::release_cascade_nr(r.b, tp) == opt_names::NONE {
     return;
   }
   fl = find_var_by_name(f, "__hoff_{f.variables[v]!.name}");
@@ -337,21 +423,10 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
       live_ks += [sk];
     }
   }
-  if len(live_ks) == 0 {
+  // A store that reaches this free live and undropped leaks on the path that brought it, whatever
+  // the other stores the variable may name.
+  if len([for sk in live_ks if !iset_has(st.dropped, sk) && !iset_has(st.placeholders, sk) && len([for du in st.dropped_unless if du.sk == sk { 1 }]) == 0 { 1 }]) == 0 {
     return;
-  }
-  for sk in live_ks {
-    if iset_has(st.dropped, sk) {
-      return;
-    }
-    for du in st.dropped_unless {
-      if du.sk == sk {
-        return;
-      }
-    }
-    if iset_has(st.placeholders, sk) {
-      return;
-    }
   }
   add_finding(r, "copied-lease", UMAX, "`{var_name(r, v)}` is released by OpFreeRef without its drop hook: the resource leaks");
 }
@@ -584,17 +659,37 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
   }
   nm = r.b.data.definitions[d]!.name;
   handed_off_drop(r, d, args, st);
+  store_records_unbuilt::buffer_written(r, d, args, st);
+  store_records_unbuilt::emptied_at_scope_end(r, d, args, st);
+  store_records_unbuilt::record_emptied(r, d, args, st);
+  store_records_unbuilt::written_over(r, d, args, st);
+  store_records_unbuilt::buffer_held(r, d, args, st);
 
-  if nm == "OpAppendVector" && len(args) > 1 {
+  // An append moves its source's elements and their lease; so does the adoption of a returned answer
+  // into the caller's buffer (loft#2984).
+  if (nm == "OpAppendVector" || nm == "OpAdoptVector") && len(args) > 1 {
     for sk in stores_of(copy_source_pts(st, args[1]!)) {
       st.dropped = iset_add(st.dropped, sk);
+      st.owed = iset_rem(st.owed, sk);
     }
+  }
+  if nm == "OpClearVector" && len(args) > 0 {
+    // A literal's backing is emptied through its one field (`emptied_backing`).
+    held = backing_of_field(r, args[0]!);
+    cleared = stores_of(if held == null { copy_source_pts(st, args[0]!) } else { state_pts(st, held!) });
+    for sk in cleared {
+      st.owed = iset_rem(st.owed, sk);
+    }
+    hand_offs_emptied(r, cleared, st);
   }
   if d == r.ops.copy_record && len(args) > 0 {
     from_ks = stores_of(copy_source_pts(st, args[0]!));
     carried: integer? = null;
     for sk in from_ks {
-      st.dropped = iset_add(st.dropped, sk);
+      // An ELEMENT copied out of a vector takes that element's lease alone (loft#3008).
+      if !element_of_a_vector(r, st, args[0]!, sk) {
+        st.dropped = iset_add(st.dropped, sk);
+      }
       if carried == null {
         carried = lease_get(st.lease_copied, sk);
       }
@@ -739,17 +834,18 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
       named_ks = stores_of(named);
       if one || same || copy {
         bind_var(r, st, old, val_null());
-      } else if len(named_ks) == 1 {
-        pk = pt_store(named_ks[0]!);
+      } else if len([for nk in named_ks if pts_has(held, pt_store(nk)) { 1 }]) == 1 {
+        shared_ks = [for nk in named_ks if pts_has(held, pt_store(nk)) { nk }];
+        pk = pt_store(shared_ks[0]!);
         all_k = true;
-        k_or_null = true;
+        followed = true;
         for p in named {
           if !pt_eq(p, pk) {
             all_k = false;
-            if p.kind != PT_NULL { k_or_null = false; }
+            if p.kind == PT_UNKNOWN { followed = false; }
           }
         }
-        got = info_get(st.stores, named_ks[0]!);
+        got = info_get(st.stores, shared_ks[0]!);
         if all_k && pts_has(held, pk) && !env_on("LOFT_RECORDS_NO_DETACH_PART") {
           // …or `new` names exactly one store `old` MAY hold among others (loft#2923): after
           // the detach `old` names that store on no path and keeps the rest.
@@ -757,9 +853,9 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
           if got != null {
             st.stores = stores_put(st.stores, forget_holder(got!, old));
           }
-        } else if k_or_null && got != null && iset_has(got!.live, old) && len(got!.alts) == 0 && !env_on("LOFT_RECORDS_NO_DETACH_MAYBE") {
-          // …or that one store or null while `old` holds it on every path (loft#2925): the
-          // two are its alternative holders after the detach.
+        } else if followed && got != null && iset_has(got!.live, old) && len(got!.alts) == 0 && !env_on("LOFT_RECORDS_NO_DETACH_MAYBE") {
+          // …or that one store or one `old` does not hold (null, a caller's) while `old` holds
+          // it on every path (loft#2925): the two are its alternative holders after the detach.
           st.vars = vpts_put(st.vars, old, pts_add(held, pt_null()));
           ni = got!;
           ni.live = iset_rem(ni.live, old);
@@ -915,7 +1011,13 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
         }
         nk = fresh_store(st, site);
         fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
-        if x >= 0 && x < len(fvars) && fvars[x]!.caller_hidden_buf && !env_on("LOFT_RECORDS_NO_PLACEHOLDER") {
+        backing = is_vector_backing(r, x);
+        if backing && site >= 0 && site < len(r.sites) {
+          br = r.sites[site]!;
+          br.backing = true;
+          r.sites[site] = br;
+        }
+        if x >= 0 && x < len(fvars) && (backing || fvars[x]!.caller_hidden_buf) && !env_on("LOFT_RECORDS_NO_PLACEHOLDER") {
           st.placeholders = iset_add(st.placeholders, nk);
         }
         corr = iset_add(corr, nk);
@@ -1440,6 +1542,8 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
                 s.slot_src = joined.slot_src;
                 s.field_captures = joined.field_captures;
                 s.flags = joined.flags;
+                s.emptied = joined.emptied;
+                s.set_aside = joined.set_aside;
                 s.points = joined.points;
                 s.nonnull = joined.nonnull;
                 s.mints = joined.mints;
@@ -1450,6 +1554,8 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
                 s.dropped_unless = joined.dropped_unless;
                 s.dropped_must = joined.dropped_must;
                 s.placeholders = joined.placeholders;
+                s.entry_buffer = joined.entry_buffer;
+                s.owed = joined.owed;
                 s.lease_copied = joined.lease_copied;
                 s.tagged = joined.tagged;
                 s.rel = joined.rel;
@@ -1470,6 +1576,16 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   s = clone_state(s_in);
   def = r.b.data.definitions[d]!;
   nm = def.name;
+  if !reads_no_element(nm, args) {
+    for gv in vals {
+      for gk in stores_of(gv.pts) {
+        gs = skey_site(gk);
+        if gs >= 0 && gs < len(r.sites) && r.sites[gs]!.backing {
+          s.placeholders = iset_rem(s.placeholders, gk);
+        }
+      }
+    }
+  }
 
   fs_pair = freed_source(r, d, args);
   if fs_pair != null {
@@ -1605,6 +1721,49 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       into = if len(args) > 1 { holder_root(r, args[1]!) } else { null };
       if built_in != null && into != null {
         r.placed_in += [PlacedIn { host: into!, built: built_in! }];
+      }
+    }
+  }
+  // The lease of what a copied CALL answers moves with the copy (`[mk(2), mk(3)]` of vectors: each answer
+  // is copied into its element, and the buffer it came in is freed bare).  A read of a place is no
+  // answer: its host still releases what it reads.
+  if d == r.ops.copy_record && len(args) > 0 && len(vals) > 0 && !env_on("LOFT_RECORDS_NO_COPIED_ANSWER_LEASE") {
+    answers = match binds::unspan_node(args[0]!) {
+      NdCall { def_nr: ad } => !starts_with(r.b.data.definitions[ad]!.name, "Op"),
+      NdCallRef => true,
+      _ => false
+    };
+    if answers {
+      for sk in stores_of(vals[0]!.pts) {
+        s.dropped = iset_add(s.dropped, sk);
+        s.owed = iset_rem(s.owed, sk);
+      }
+    }
+  }
+  // A member read out of a record variable leaves the record whole: its cascade still releases the
+  // member, so the copy shares its lease (`@FR-H-Lease`).
+  if d == r.ops.copy_record && len(args) > 1 && lease_on() && any_drop_hook_of(r.b) {
+    ms = member_copy_source(r, args[0]!);
+    md = holder_root(r, args[1]!);
+    if ms != null && md != null && element_shares_a_lease(r, md!) {
+      for mk in stores_of(state_pts(s, ms!)) {
+        s.lease_copied = lease_put(s.lease_copied, mk, md!);
+      }
+    }
+  }
+  // An ELEMENT copied out of a vector literal's own backing leaves it whole: the backing's cascade
+  // still releases it, so the copy shares its lease (`@FR-H-Lease`; `q = [q[1]!]`, read out of the
+  // snapshot of `q`, loft#2993).
+  if d == r.ops.copy_record && len(args) > 1 && lease_on() && any_drop_hook_of(r.b) && !env_on("LOFT_RECORDS_NO_ELEMENT_LEASE") {
+    es = match binds::unspan_node(args[0]!) { NdVar { n } => n, _ => -1 };
+    ed = holder_root(r, args[1]!);
+    if es >= 0 && ed != null && !is_vector_backing(r, es) && element_shares_a_lease(r, es) {
+      into_ks = stores_of(state_pts(s, ed!));
+      for ek in stores_of(state_pts(s, es)) {
+        eg = skey_site(ek);
+        if eg >= 0 && eg < len(r.sites) && r.sites[eg]!.backing && !iset_has(into_ks, ek) {
+          s.lease_copied = lease_put(s.lease_copied, ek, ed!);
+        }
       }
     }
   }
@@ -1853,6 +2012,21 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       }
     }
   }
+  // `@FR-G-Call` — a handle written into a holder: the holder reads what its frame reads.
+  if nm == "OpSetDbRef" && len(args) > 2 {
+    reader = holder_root(r, args[0]!);
+    if reader != null {
+      store_records_eval::frame_reads(r, s, reader!, args[2]!);
+    }
+  }
+  // The lease of what an appended CALL answers moves with its elements too (`q += f(2)`): only the
+  // evaluated argument says which store that is.
+  if nm == "OpAppendVector" && len(args) > 1 && len(vals) > 1 && binds::unspan_node(args[1]!) is NdCall {
+    for sk in stores_of(vals[1]!.pts) {
+      s.dropped = iset_add(s.dropped, sk);
+      s.owed = iset_rem(s.owed, sk);
+    }
+  }
   // `OpReplaceKeyed` wipes `dst`'s records in place (`@FR-I-Replace`), as a re-mint does.
   if nm == "OpReplaceKeyed" && !env_on("LOFT_RECORDS_NO_REMINT_ENDS_PLACED") {
     dv = first_var(args, 1);
@@ -1877,11 +2051,12 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
 
   has_sum = d >= 0 && d < len(r.has_summary) && r.has_summary[d]!;
   sum = if has_sum { r.summaries[d]! } else { sum_unknown() };
+  store_records_unbuilt::buffer_handed(r, sum, args, s);
   ret_tp = def.returned[0] ?? ir::TyVoid;
   // A callee handing its fn-typed parameter back answers the closure record its caller built
-  // (loft#2512).
+  // (loft#2512), and so may one that builds its answer on another path (loft#2929).
   fn_answer = (binds::base(ret_tp) is TyFunction)
-    && has_sum && (sum.kind == SUM_ARG || sum.kind == SUM_ARGS)
+    && has_sum && (sum.kind == SUM_ARG || sum.kind == SUM_ARGS || sum.kind == SUM_JOIN)
     && !env_on("LOFT_RECORDS_NO_FN_RETURN");
 
   if nm == "n_parallel_queue_ref" {
@@ -2211,6 +2386,8 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       _ => {}
     }
   }
+  store_records_unbuilt::handed_no_buffer(r, d, args, s);
+  store_records_unbuilt::buffer_refilled(r, d, args, val.pts, s);
   held_by_answer(r, s, call_nid, d, val);
   call_write_backs(r, s, call_nid, d, args, arg_nids);
   StepOut { st: s, val: val }

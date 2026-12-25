@@ -1,0 +1,7 @@
+error: cannot pass both `t` and a reference into it to `zap` — `zap` removes from `host`, which renumbers the remaining elements while `other` still references one, so a write through `other` would be lost. Pass the INDEX instead and read the element again after the removal
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r08e_param_nested_in_plain_param.loft:9:1
+  |
+9 | fn main() { t = mk(); k = zap(t, t.left.left); println("{k} {sh(t)}"); }
+  | ^
+
+error: aborting due to 1 previous error

@@ -7,7 +7,6 @@
 // scope pass (`scope_check`, Rust's `scopes::scope_order`).  Rust's twin is
 // `frame_calls::sccs_of_all` over `work_buffer::static_calls`.
 use ir;
-use el_ir;
 use per_file;
 
 // One strongly connected group of the call graph.
@@ -20,11 +19,138 @@ pub struct Callees {
   pub cs: vector<integer>
 }
 
+// Flat whole-bundle direct-callee graph (`CallGraph`):
+// `callees[starts[d] .. starts[d + 1]]` holds `d`'s direct callees, each once.
+pub struct CallGraph {
+  pub starts: vector<integer>,
+  pub callees: vector<integer>
+}
+
 // A frame of the walk `callee_first_groups` keeps by hand: a definition, and the position of
 // the next callee of it to visit.
 struct Visit {
   d: integer,
   at: integer
+}
+
+fn contains_from(list: vector<integer>, from: integer, target: integer) -> boolean {
+  for i in from..len(list) {
+    if list[i]! == target {
+      return true;
+    }
+  }
+  false
+}
+
+fn collect_callees(n: ir::Node, out: &vector<integer>, from: integer) {
+  match n {
+    NdSpan { inner } => collect_callees(inner, out, from),
+    NdCall { def_nr, args } => {
+      if !contains_from(out, from, def_nr) {
+        out += [def_nr];
+      }
+      for a in args {
+        collect_callees(a, out, from);
+      }
+    },
+    NdCallRef { args } => { for a in args { collect_callees(a, out, from); } },
+    NdBlock { block } => { for o in block[0]!.operators { collect_callees(o, out, from); } },
+    NdLoop { block } => { for o in block[0]!.operators { collect_callees(o, out, from); } },
+    NdInsert { items } => { for x in items { collect_callees(x, out, from); } },
+    NdTuple { items } => { for x in items { collect_callees(x, out, from); } },
+    NdParallel { arms } => { for a in arms { collect_callees(a, out, from); } },
+    NdSet { inner } => collect_callees(inner, out, from),
+    NdReturn { inner } => collect_callees(inner, out, from),
+    NdDrop { inner } => collect_callees(inner, out, from),
+    NdYield { inner } => collect_callees(inner, out, from),
+    NdTuplePut { inner } => collect_callees(inner, out, from),
+    NdIf { cond, t, f } => {
+      collect_callees(cond, out, from);
+      collect_callees(t, out, from);
+      collect_callees(f, out, from);
+    },
+    NdIter { create, next, init } => {
+      collect_callees(create, out, from);
+      collect_callees(next, out, from);
+      collect_callees(init, out, from);
+    },
+    _ => {}
+  }
+}
+
+pub fn static_calls(b: ir::Bundle, st: per_file::PlacedState) -> CallGraph {
+  starts: vector<integer> = [];
+  callees: vector<integer> = [];
+  for d in b.data.definitions {
+    from = len(callees);
+    starts += [from];
+    if len(d.code) > 0 {
+      collect_callees(d.code[0]!, callees, from);
+    }
+    for ec in per_file::callees_elsewhere(st, d#index) {
+      if !contains_from(callees, from, ec) {
+        callees += [ec];
+      }
+    }
+  }
+  starts += [len(callees)];
+  CallGraph { starts: starts, callees: callees }
+}
+
+pub fn graph_len(calls: CallGraph) -> integer {
+  if len(calls.starts) > 0 { len(calls.starts) - 1 } else { 0 }
+}
+
+pub fn graph_has_callee(calls: CallGraph, d: integer, target: integer) -> boolean {
+  if d < 0 || d + 1 >= len(calls.starts) {
+    return false;
+  }
+  for i in calls.starts[d]!..calls.starts[d + 1]! {
+    if calls.callees[i]! == target {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn graph_reaches(calls: CallGraph, from: integer, to: integer) -> boolean {
+  if from == to {
+    return true;
+  }
+  n = graph_len(calls);
+  cap = if from + 1 > n { from + 1 } else { n };
+  seen: vector<boolean> = [for _ in 0..cap { false }];
+  if from >= 0 {
+    seen[from] = true;
+  }
+  stack: vector<integer> = [from];
+  #ends "each definition index enters `stack` at most once when `seen[c]` flips from false to true"
+  while len(stack) > 0 {
+    top = len(stack) - 1;
+    d = stack[top]!;
+    stack.remove(top);
+    if d == to {
+      return true;
+    }
+    if d < 0 || d + 1 >= len(calls.starts) {
+      continue;
+    }
+    for i in calls.starts[d]!..calls.starts[d + 1]! {
+      c = calls.callees[i]!;
+      if c < 0 {
+        continue;
+      }
+      #ends "grows `seen` up to `c + 1`"
+      while c >= len(seen) {
+        seen += [false];
+      }
+      if !seen[c]! {
+        seen[c] = true;
+        stack += [c];
+      }
+    }
+  }
+  false
 }
 
 // The definitions in groups, callees first:
@@ -36,17 +162,11 @@ pub fn callee_first_groups(b: ir::Bundle) -> vector<Group> {
 }
 
 pub fn callee_first_groups_placed(b: ir::Bundle, st: per_file::PlacedState) -> vector<Group> {
-  n = len(b.data.definitions);
-  graph: vector<Callees> = [];
-  for d in b.data.definitions {
-    cs = callees_of(d.code[0] ?? ir::NdNull);
-    for ec in per_file::callees_elsewhere(st, d#index) {
-      if !cs.contains(ec) {
-        cs += [ec];
-      }
-    }
-    graph += [Callees { cs: cs }];
-  }
+  calls = static_calls(b, st);
+  callee_first_groups_from(calls, len(b.data.definitions))
+}
+
+pub fn callee_first_groups_from(calls: CallGraph, n: integer) -> vector<Group> {
   index: vector<integer> = [for _ in 0..n { -1 }];
   low: vector<integer> = [for _ in 0..n { 0 }];
   on_stack: vector<boolean> = [for _ in 0..n { false }];
@@ -68,10 +188,11 @@ pub fn callee_first_groups_placed(b: ir::Bundle, st: per_file::PlacedState) -> v
       top = len(work) - 1;
       d = work[top].d;
       at = work[top]!.at;
-      cs = graph[d].cs;
-      if at < len(cs) {
+      c_from = if d >= 0 && d + 1 < len(calls.starts) { calls.starts[d]! } else { 0 };
+      c_to = if d >= 0 && d + 1 < len(calls.starts) { calls.starts[d + 1]! } else { 0 };
+      if c_from + at < c_to {
         work[top].at = at + 1;
-        c = cs[at]!;
+        c = calls.callees[c_from + at]!;
         if c < 0 || c >= n {
           continue;
         }
@@ -117,16 +238,6 @@ pub fn callee_first_groups_placed(b: ir::Bundle, st: per_file::PlacedState) -> v
 // The definitions `n` calls directly, each once, in the order a walk of it meets them.
 pub fn callees_of(n: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
-  match n {
-    NdCall { def_nr } => { out += [def_nr]; },
-    _ => {}
-  }
-  for ch in el_ir::children(n) {
-    for c in callees_of(ch) {
-      if !out.contains(c) {
-        out += [c];
-      }
-    }
-  }
+  collect_callees(n, out, 0);
   out
 }

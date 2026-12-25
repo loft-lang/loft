@@ -144,8 +144,8 @@ fn a_librarys_loft_code_never_resolves_to_a_rustc_built_artifact() {
     let s = Scratch::new("cells");
     s.package("counts", "", TALLY);
     let prog = s.program(USE_TALLY);
-    // a. The default: a C unit, no rustc.
-    let (ok, out, err) = s.run(&["--interpret"], &prog, &[]);
+    // a. A run that asks for the unit: a C unit, no rustc.
+    let (ok, out, err) = s.run(&["--interpret"], &prog, &[("LOFT_REQUIRE_NATIVE", "1")]);
     assert!(ok && out == "2000\n", "a: {out}{err}");
     assert!(
         s.built_c_unit("counts"),
@@ -154,7 +154,11 @@ fn a_librarys_loft_code_never_resolves_to_a_rustc_built_artifact() {
     assert_eq!(s.calls(), "", "a: rustc was asked to build a library");
     // b. The old opt-out names no backend any more: still the C unit, no rustc.
     s.clear("counts");
-    let (ok, out, err) = s.run(&["--interpret"], &prog, &[("LOFT_LIB_BACKEND", "rust")]);
+    let (ok, out, err) = s.run(
+        &["--interpret"],
+        &prog,
+        &[("LOFT_LIB_BACKEND", "rust"), ("LOFT_REQUIRE_NATIVE", "1")],
+    );
     assert!(ok && out == "2000\n", "b: {out}{err}");
     assert_eq!(s.calls(), "", "b: rustc was asked to build a library");
     // c. No C compiler and no unit: interpreted, no rustc.

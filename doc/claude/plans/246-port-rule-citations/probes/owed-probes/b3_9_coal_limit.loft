@@ -1,0 +1,8 @@
+struct S { x: u16 }
+struct C { b: u8 }
+fn f(s: S, c: C) -> integer {
+  c.b = s.x ?? 0;
+  z = s.x ?? 3;
+  c.b + z
+}
+fn main() { println("{f(S { x: 999 }, C { b: 1 })}"); }

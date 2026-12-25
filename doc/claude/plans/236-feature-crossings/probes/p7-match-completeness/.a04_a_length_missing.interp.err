@@ -1,0 +1,7 @@
+error: match on vector is not exhaustive — a slice pattern can fail (a length no arm matches); add a '_ =>' or a bare-binding final arm, or arms that together cover every length (`[]` and `[x, ..rest]`)
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/a04_a_length_missing.loft:5:91
+  |
+5 | fn k(v: vector<integer>) -> integer { match v { [] => 0, [a, b, ..r] => a + b + len(r) } }
+  |                                                                                           ^
+
+error: aborting due to 1 previous error

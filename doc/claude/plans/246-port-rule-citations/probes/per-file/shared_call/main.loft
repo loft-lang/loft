@@ -1,0 +1,18 @@
+use libp;
+// expected: 60 4 2061
+// libp::bump is DECLARED `#pure` but its body grows its argument (the declaration is false; Rust
+// and the whole build read the body and ignore the claim). If the caller's file takes the placed
+// `#pure` function at its word (a body-less `#pure` = a pure native), the second total(v) reuses
+// the first across the call: 60 4 60.
+fn total(v: vector<integer>) -> integer { t = 0; for x in v { t += x; } t }
+fn run(v: vector<integer>, k: integer) -> text {
+  a = total(v);
+  n = libp::bump(v, k);
+  b = total(v);
+  "{a} {n} {b}"
+}
+fn main() {
+  v: vector<integer> = [];
+  for j in 0..3 { v += [10 * j + 10]; }
+  print(run(v, len(v) - 1));
+}

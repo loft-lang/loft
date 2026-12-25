@@ -1,0 +1,6 @@
+fn new_way(v: integer) -> integer { v + 2 }
+fn old_way(v: integer) -> integer { v + 2 }  #superseded "new_way"
+fn main() {
+  println("{old_way(1)}");
+  println("{new_way(1)}");
+}

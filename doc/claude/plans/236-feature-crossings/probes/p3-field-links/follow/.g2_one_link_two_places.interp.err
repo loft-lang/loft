@@ -1,0 +1,7 @@
+error: Variable 'p' cannot change type from Rec to &Rec; use a new variable name or cast with 'as'
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/g2_one_link_two_places.loft:9:62
+  |
+9 | fn main() { v = mk(); keep = Rec { n: 0, t: "x" }; p = &keep; p.n = 7; p = &v[1]; p.n = 20; println("{names(v)} kept {keep.t}:{keep.n}"); }
+  |                                                              ^
+
+error: aborting due to 1 previous error

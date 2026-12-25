@@ -1,0 +1,5 @@
+warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; a branch here answers `null`: if that is a real answer, declare the return value `integer?`; if it cannot happen, make that branch halt (`panic(…)`)
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/r17_absent_record_no_arm.loft:7:26
+  |
+7 | fn n(r: R?) -> integer { match r { R { k, v } => k + v } }
+  |                          ^

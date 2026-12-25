@@ -1,0 +1,2 @@
+use libp3;
+fn main() { b: libp3::VpShape = libp3::VpBox { w: 3, h: 7 }; libp3::vp_grow(b, 2); print("{libp3::vp_size(b)}"); }

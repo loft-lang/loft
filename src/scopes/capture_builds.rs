@@ -503,6 +503,24 @@ pub(crate) fn capture_build_backings(
                         .unwrap_or((*w, *generation.get(w).unwrap_or(&0))),
                 );
             }
+            // A loop's step names a place in the walked store too (`__cur_e = {… _vector_1[i] };
+            // e = __cur_e`): with the statement run, its last operator says which.  Only a root
+            // assigned before this statement counts, and only for a destination typed as a view.
+            if root_now.is_none()
+                && crate::keys::one_capture_slot()
+                && !function.tp(*v).depend().is_empty()
+                && !function.materialised_views.contains(v)
+                && let Some([root]) = crate::use_analysis::arg_root_slots(data, rhs).as_deref()
+                && root != v
+                && !function.is_argument(*root)
+                && generation.contains_key(root)
+            {
+                let holder = store_holder(&latest, *root);
+                root_now = root_of.get(root).or_else(|| root_of.get(&holder)).copied();
+                if root_now.is_none() && !rhs_is_a_bare_local_read(rhs) {
+                    root_now = Some((holder, *generation.get(&holder).unwrap_or(&0)));
+                }
+            }
             // …and the local now names a different store, so a build after this one adopts
             // something the builds before it never held.
             let slot_step = crate::keys::null_slot_generation()
@@ -910,13 +928,30 @@ fn pick_exit_hands(data: &Data, function: &Function, code: &Value, out: &mut Cap
         let Some(caps) = out.adopted.get(&b.record_local) else {
             continue;
         };
-        if !b.handed && !shares_a_store(function, code, out, &builds, b, record) {
+        // A struct a loop rebuilds shares it with itself: each pass's record captures the store
+        // the pass before captured.
+        let again = !crate::keys::pass_handover_off()
+            && b.repeated
+            && builds.iter().any(|o| {
+                o.rebuilt
+                    && matches!(function.tp(o.record_local).base(),
+                        Type::Reference(r, _) if *r == record)
+            });
+        if !b.handed && !again && !shares_a_store(function, code, out, &builds, b, record) {
             continue;
         }
+        // Where every build of the type is in such a loop, a pass hands over what it captured
+        // (`pass_handover`).
+        let by_pass = again
+            && builds.iter().all(|o| {
+                o.repeated
+                    || !matches!(function.tp(o.record_local).base(),
+                        Type::Reference(r, _) if *r == record)
+            });
         let mut heap = Vec::new();
         let plain = b.leaves
             && caps.iter().all(|&(c, _)| {
-                match exit_hand_capture(data, function, out, b.record_local, record, c) {
+                match exit_hand_capture(data, function, out, b.record_local, record, c, by_pass) {
                     Some(true) => {
                         heap.push(c);
                         true
@@ -983,6 +1018,7 @@ fn exit_hand_capture(
     w: u16,
     record: u32,
     c: u16,
+    by_pass: bool,
 ) -> Option<bool> {
     let heap = match function.tp(c).base() {
         Type::Vector(..) => true,
@@ -1010,8 +1046,9 @@ fn exit_hand_capture(
         && !data.type_owns_droppable_anywhere(function.tp(c))
         && !out.reassigned_after_build.contains(&c)
         // (A capture assigned in the loop that builds it gives each pass's record another store;
-        // one assigned outside it gives every pass the same one, which the exit can hand on.)
-        && !out.rebound_in_loop.contains(&c)
+        // one assigned outside it gives every pass the same one, which the exit can hand on.
+        // Handed on pass by pass, either is given once.)
+        && (by_pass || !out.rebound_in_loop.contains(&c))
         && !out.join_bound_builds.contains(&(w, c))
         && !out
             .buffer_adopted

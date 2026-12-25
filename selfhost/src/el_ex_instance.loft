@@ -578,8 +578,8 @@ fn mint_nested_of_refused(e: el::El, g: integer, h: integer, bound: ir::TypeT, c
 // the body and the passes this port carries; false, refused by name, where the body holds what
 // a later pass would rewrite.
 #long "inherited"
-// port: monomorph.rs rewrite_generic_type_defaults' `CallRef` and `Set` arms, with generics.rs
-// settle_boxed_callback_calls (`@FR-F-Ret`, `@FR-B-View`).  A call through a callback the
+// `@FR-F-Ret`, `@FR-B-View`: the `CallRef` and `Set` arms of the generic type defaults'
+// rewrite, with the settling of boxed callback calls.  A call through a callback the
 // instance boxed (`boxed`) answers the `__tuple<…>` record; the template's code reads the stack
 // tuple, so the call is unboxed — except a call a statement discards and one that is the
 // instance's own `__tuple<…>` result (`ret_td`), which hand the record on as their concrete
@@ -880,7 +880,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     f = el_vars::stored(bcv);
   }
   if el_types::base(bound) is TyVector || (keyed_kind(el_types::base(bound)) && !(el_types::base(bound) is TyVector)) {
-    // `Parser::rewrite_generic_vector_binds` (control.rs:9491) lives in `el_ex_generic`.
+    // `Parser::rewrite_generic_vector_binds` lives in `el_ex_generic`.
     cbv = el_vars::load(f);
     cb_decl: vector<integer> = [];
     code = el_ex_generic::rewrite_generic_collection_binds(e, cbv, tv, h, code, cb_decl);
@@ -1062,7 +1062,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     e.b.data.definitions[d].code = [code];
   }
   // `fill_monomorph_body`'s return finalisation runs BEFORE `derive_monomorph_return_deps` and
-  // `instantiate_nested_generics` (generics.rs:1066-1086, 1742-1752), so nested / mutual callers
+  // `instantiate_nested_generics`, so nested / mutual callers
   // see this instance's promoted ABI.
   if !el::def(e, d).returned_ref {
     el_ex_instance_rewrite::promote_monomorph_text_return(e, d);
@@ -1115,7 +1115,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   // `instantiate_nested_generics`: retarget template calls in the body, trim retired hidden
   // return buffers on shrunk concrete overrides (`retarget_trim`), and repair any calls whose
-  // target grew a hidden `&text` buffer (`patch_tret_call`, monomorph.rs:860-871).
+  // target grew a hidden `&text` buffer (`patch_tret_call`).
   f2 = el::def(e, d).variables;
   code = el::def(e, d).code[0] ?? ir::NdNull;
   // An instance at type VARIABLES stands for its template and never runs: the instance made from it
@@ -1418,6 +1418,7 @@ fn derive_monomorph_deps(e: el::El, d: integer, g: integer) {
   f = el::def(e, d).variables;
   code = el::def(e, d).code[0] ?? ir::NdNull;
   whole = !(rb is TyReference || el_types::struct_enum_def(rb) >= 0);
+  // `@FR-O-Oracle`: an instance's return borrow is read off the return-ownership oracle, before any leaf walk.
   own_res = own::return_ownership_now(e.b, d);
   base = match own_res { Borrowed { base: x } => x, Join { base: x } => x, _ => -1 };
   if base >= 0 && base < len(el::def(e, d).attributes) && !el::def(e, d).attributes[base]!.hidden {
@@ -2124,7 +2125,6 @@ pub fn resolve_order_stubs(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integ
   }
 }
 
-// port: data.rs text_work_buffers
 // The hidden `&text` buffers a definition takes.
 pub fn text_work_buffers(d: ir::Definition) -> integer {
   c = 0;
@@ -2211,9 +2211,9 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
   }
 }
 
-pub fn collect_sets(n: ir::Node, out: vector<VarSet>) {
+pub fn collect_sets(n: ir::Node, out: vector<BoundSet>) {
   match n {
-    NdSet { var, inner } => { out += [VarSet { v: var, rhs: inner }]; },
+    NdSet { var, inner } => { out += [BoundSet { v: var, rhs: inner }]; },
     _ => {}
   }
   for c in el_ir::children(n) {
@@ -2249,7 +2249,7 @@ pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>, w: &par
 // `every_return_leaf_views_one_of`: every return leaf of the body views one of `xs` — a positive
 // proof read off the rules for each leaf, the tail, each `return` and each branch arm (loft#1484).
 pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector<integer>, whole: boolean) -> boolean {
-  sets: vector<VarSet> = [];
+  sets: vector<BoundSet> = [];
   collect_sets(code, sets);
   rebound: vector<integer> = [];
   pw = param_walk::new();

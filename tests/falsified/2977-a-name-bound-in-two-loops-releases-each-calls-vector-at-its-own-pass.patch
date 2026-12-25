@@ -1,0 +1,11 @@
+--- a/src/keys.rs
++++ b/src/keys.rs
+@@ -1884,7 +1884,7 @@
+ /// two scopes is the other binding's (loft#2977).
+ pub fn call_bind_backing() -> bool {
+     static ON: OnceLock<bool> = OnceLock::new();
+-    *ON.get_or_init(|| !env_set("LOFT_NO_CALL_BIND_BACKING"))
++    *ON.get_or_init(|| env_set("LOFT_CALL_BIND_BACKING_PATCHED_OFF"))
+ }
+ 
+ /// `@FR-H-Drop`'s scope-end clause, **DEFAULT ON**, both backends: a local is

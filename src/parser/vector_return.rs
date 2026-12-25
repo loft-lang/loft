@@ -423,9 +423,35 @@ impl Parser {
                 let mut ops = std::mem::take(&mut bl.operators);
                 self.nrvo_collapse_tail_set(&mut ops, &[w]);
                 bl.operators = ops;
-                bl.operators.last_mut().is_some_and(|last| {
+                // @FR-O-Proxy asks oracle — which record names the backing, the accumulator or its
+                // block; the free below asks @FR-O-Override of the backing itself.
+                let bare = bl.operators.last().is_some_and(|last| {
+                    matches!(last.unspan(), Value::Var(v)
+                        if *v != w && self.vars.tp(*v).depend().is_empty())
+                });
+                let delivered = bl.operators.last_mut().is_some_and(|last| {
                     self.materialize_vector_arms_collect(elm, last, w, consumed)
-                })
+                });
+                // `@FR-H-DropOnce` — a literal's accumulator that lost its deps to another bind
+                // names no backing for the arm to free; the block that built it still does.  Left
+                // to the scope's end, the backing's hooks ran over the elements just handed on.
+                if delivered
+                    && bare
+                    && crate::keys::built_return_first()
+                    && let Some(Value::Insert(seq)) = bl.operators.last_mut().map(Value::unspan_mut)
+                {
+                    let at = seq.len() - 1;
+                    for d in bl.result.depend() {
+                        // @FR-O-Proxy asks free — with @FR-O-Override's veto, as the arm below.
+                        if self.vars.label(d).starts_with("__vdb_")
+                            && !self.vars.is_argument(d)
+                            && self.vars.proxy_says_owned(d)
+                        {
+                            seq.insert(at, self.cl("OpFreeRef", &[Value::Var(d)]));
+                        }
+                    }
+                }
+                delivered
             }
             Value::Insert(ops) => {
                 let mut taken = std::mem::take(ops);
@@ -1045,7 +1071,10 @@ impl Parser {
                     );
                     *op =
                         Value::Insert(vec![replace, Value::Return(Box::new(Value::Var(buf_var)))]);
-                } else if self.fresh_owned_vector_deps(inner.unspan()).is_some() {
+                } else if self.fresh_owned_vector_deps(inner.unspan()).is_some()
+                    || (Self::is_built_apart(inner)
+                        && !super::return_delivery::slice_tail_delivery_off())
+                {
                     // c5/#448 residual sibling — a mid-body `return <fresh literal>`
                     // in an NRVO-promoted vector fn must ALSO deliver into __retbuf,
                     // or the buffer-classified caller frees __retbuf and orphans this

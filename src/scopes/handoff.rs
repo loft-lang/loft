@@ -238,7 +238,12 @@ fn collection_copy_handoff(
 ) -> Option<u16> {
     let (dst, src) = collection_copy_ends(d_nr, args, function, data)?;
     let (dst, src) = (&dst, &src);
-    if dst == src || function.is_argument(*src) || function.is_compiler_generated(*src) {
+    // A value staged for a write through a `&` variable is placed there whole (loft#3004).
+    let staged = crate::keys::link_displace()
+        && super::drops::is_droppable_link(*dst, function, data)
+        && function.label(*src).starts_with("__refvec_rhs_");
+    if dst == src || function.is_argument(*src) || (function.is_compiler_generated(*src) && !staged)
+    {
         return None;
     }
     let dst_deps = function.tp(*dst).depend();
@@ -281,9 +286,41 @@ fn collection_copy_ends(
     None
 }
 
+/// The backing of a LITERAL or a comprehension a whole-collection copy reads (`[Res { … }]`
+/// answered by a lambda, copied into the caller's buffer; `[for … ]` staged for a write through a
+/// `&` variable, loft#3004): nobody else names it, so its elements move with the copy and
+/// the backing ends without their hooks (`@FR-H-Move`, loft#2984).
+fn literal_copy_backing(
+    d_nr: u32,
+    args: &[Value],
+    function: &Function,
+    data: &Data,
+) -> Option<u16> {
+    if d_nr != data.def_nr("OpAppendVector") && d_nr != data.def_nr("OpReplaceVector") {
+        return None;
+    }
+    let Value::Block(bl) = args.get(1)?.unspan() else {
+        return None;
+    };
+    let Value::Var(t) = bl.operators.last()?.unspan() else {
+        return None;
+    };
+    let [b] = function.tp(*t).depend()[..] else {
+        return None;
+    };
+    (matches!(bl.name, "Vector" | "Vector comprehension")
+        && b < function.count()
+        && !function.is_argument(b)
+        && function.label(b).starts_with("__vdb_")
+        && accessor_root_var(args.first()?, data) != Some(b)
+        && drop_hook(function, b, data).is_some())
+    .then_some(b)
+}
+
 /// Every store a whole-collection copy may move its elements out of: the one
-/// [`collection_copy_handoff`] names, and every other literal backing its source is bound to
-/// (`backings`, [`vector_literal_backings`]) whose elements carry a hook.  A source's type names
+/// [`collection_copy_handoff`] names, and every other producer its source is bound to
+/// (`backings`: its literal backings, [`vector_literal_backings`], and its call buffers where
+/// they own its values, [`producer_owned_vectors`]) whose elements carry a hook.  A source's type names
 /// only the backing of its LAST binding, while at the copy it may still hold an earlier one — a
 /// rebind after the copy is what makes them differ.  Only the one it holds is live, since a
 /// rebind releases the others and sets them to the sentinel, so marking them all is exact.
@@ -292,10 +329,12 @@ fn collection_copy_backings(
     args: &[Value],
     function: &Function,
     data: &Data,
-    backings: &HashMap<u16, Vec<u16>>,
+    backings: [&HashMap<u16, Vec<u16>>; 2],
 ) -> Vec<u16> {
     let Some(first) = collection_copy_handoff(d_nr, args, function, data) else {
-        return Vec::new();
+        return literal_copy_backing(d_nr, args, function, data)
+            .into_iter()
+            .collect();
     };
     let mut out = vec![first];
     let Some((dst, src)) = collection_copy_ends(d_nr, args, function, data) else {
@@ -303,7 +342,7 @@ fn collection_copy_backings(
     };
     let (dst, src) = (&dst, &src);
     let dst_deps = function.tp(*dst).depend();
-    for &b in backings.get(src).map(Vec::as_slice).unwrap_or_default() {
+    for &b in backings.iter().filter_map(|m| m.get(src)).flatten() {
         if b != *dst
             && !dst_deps.contains(&b)
             && !out.contains(&b)
@@ -323,7 +362,7 @@ pub(super) fn collection_handoffs(
     code: &Value,
     function: &Function,
     data: &Data,
-    backings: &HashMap<u16, Vec<u16>>,
+    backings: [&HashMap<u16, Vec<u16>>; 2],
 ) -> Vec<u16> {
     let mut out: Vec<u16> = Vec::new();
     code.walk(&mut |n| {
@@ -845,7 +884,10 @@ pub(crate) fn copy_hands_off(dest: &Value, function: &Function, data: &Data) -> 
     let mut cur = dest;
     loop {
         let Value::Call(d, args) = cur.unspan() else {
-            return false;
+            // A `&` variable's record is released by whoever holds the place it names (loft#3004).
+            return crate::keys::link_displace()
+                && matches!(cur.unspan(), Value::Var(q)
+                    if super::drops::is_droppable_link(*q, function, data));
         };
         // `@FR-L-CapOwn` — a captured variable's record, named through the closure record: the
         // frame the variable lives in releases what is placed there, as it does for a place of
@@ -1053,16 +1095,17 @@ impl Scopes<'_> {
         function: &Function,
         data: &Data,
     ) -> Vec<u16> {
+        let backings = [&self.vector_backings, &self.producer_owned];
         let stopped = if d_nr == data.def_nr("OpCopyRecord") && args.len() >= 3 {
             match copy_record_handoff(args, function, data) {
                 Some(s) => vec![s],
                 // A collection copied into a vector-of-vectors element (loft#1597).
-                None => collection_copy_backings(d_nr, args, function, data, &self.vector_backings),
+                None => collection_copy_backings(d_nr, args, function, data, backings),
             }
         } else if let Some(g) = handle_handoff(d_nr, args, function, data) {
             vec![g]
         } else {
-            collection_copy_backings(d_nr, args, function, data, &self.vector_backings)
+            collection_copy_backings(d_nr, args, function, data, backings)
         };
         stopped
             .into_iter()

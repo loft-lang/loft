@@ -1137,7 +1137,13 @@ fn pick_exit_hands(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: 
     if record < 0 || !scope_scan::list_has_key(out.adopted, hb.record_local) {
       continue;
     }
-    if !hb.handed && !shares_a_store(f, code, out, builds, hb, record) {
+    // A struct a loop rebuilds shares it with itself: each pass's record captures the store the pass
+    // before captured.  Where every build of the type is in such a loop, a pass hands over what it
+    // captured (`scope_pass_handover`).
+    of_type = [for ob in builds if match scope_fn::base(scope_fn::tp(f, ob.record_local)) { TyReference { n } => n == record, _ => false } { ob }];
+    again = env_variable("LOFT_NO_PASS_HANDOVER") == null && hb.repeated && len([for ob in of_type if ob.rebuilt { 1 }]) > 0;
+    by_pass = again && len([for ob in of_type if !ob.repeated { 1 }]) == 0;
+    if !hb.handed && !again && !shares_a_store(f, code, out, builds, hb, record) {
       continue;
     }
     heap: vector<integer> = [];
@@ -1145,7 +1151,7 @@ fn pick_exit_hands(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: 
     if plain {
       for p in scope_scan::list_of(out.adopted, hb.record_local) {
         if plain {
-          k = exit_hand_capture(b, f, out, hb.record_local, record, p / 65536);
+          k = exit_hand_capture(b, f, out, hb.record_local, record, p / 65536, by_pass);
           if k < 0 {
             plain = false;
           } else if k > 0 {
@@ -1216,7 +1222,7 @@ fn shares_a_store(f: ir::Function, code: ir::Node, out: CaptureBuilds, builds: v
 // `w` (type `record`) be handed at its release?  1 a heap store the frame releases plainly, with
 // an exit slot; 0 a value the record copies (a scalar, a text); -1 any other capture, which keeps
 // the record's adoption.
-fn exit_hand_capture(b: ir::Bundle, f: ir::Function, out: CaptureBuilds, w: integer, record: integer, c: integer) -> integer {
+fn exit_hand_capture(b: ir::Bundle, f: ir::Function, out: CaptureBuilds, w: integer, record: integer, c: integer, by_pass: boolean) -> integer {
   t = scope_fn::base(scope_fn::tp(f, c));
   heap = match t {
     TyReference { n: d } => if b.data.definitions[d]!.def_type != 5 || b.data.definitions[d]!.name.starts_with("__") { -1 } else { 1 },
@@ -1226,7 +1232,7 @@ fn exit_hand_capture(b: ir::Bundle, f: ir::Function, out: CaptureBuilds, w: inte
     return heap;
   }
   // (A store that owns a droppable keeps the frame's release: its scope-end hook runs there.)
-  if scope_fn::is_argument(f, c) || opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, c)) || scope_fn::has(out.reassigned_after_build, c) || scope_fn::has(out.rebound_in_loop, c) || scope_fn::has(out.join_bound_builds, w * 65536 + c) {
+  if scope_fn::is_argument(f, c) || opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, c)) || scope_fn::has(out.reassigned_after_build, c) || (!by_pass && scope_fn::has(out.rebound_in_loop, c)) || scope_fn::has(out.join_bound_builds, w * 65536 + c) {
     return -1;
   }
   for bu in out.buffer_adopted {
@@ -1376,6 +1382,23 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
         root_now = if wr >= 0 { wr } else { wv * 4294967296 + (if wg < 0 { 0 } else { wg }) };
       },
       _ => {}
+    }
+  }
+  // A loop's step names a place in the walked store too (`__cur_e = {… _vector_1[i] }; e =
+  // __cur_e`): with the statement run, its last operator says which.  Only a root assigned before
+  // this statement counts, and only for a destination typed as a view.
+  if root_now < 0 && env_variable("LOFT_NO_ONE_CAPTURE_SLOT") == null && len(scope_fn::depend(scope_fn::tp(f, v))) > 0 && scope_scan::get(w.materialised, v) < 0 {
+    steps: vector<integer> = [];
+    if own::arg_root_slots(b, rhs, steps) && len(steps) == 1 && steps[0]! != v && !scope_fn::is_argument(f, steps[0]!) && scope_scan::get(w.generation, steps[0]!) >= 0 {
+      sh = store_holder(w.latest, steps[0]!);
+      root_now = scope_scan::get(w.root_of, steps[0]!);
+      if root_now < 0 {
+        root_now = scope_scan::get(w.root_of, sh);
+      }
+      if root_now < 0 && !rhs_is_a_bare_local_read(rhs) {
+        sg = scope_scan::get(w.generation, sh);
+        root_now = sh * 4294967296 + (if sg < 0 { 0 } else { sg });
+      }
     }
   }
   slot_step = scope_fn::has(w.null_sets, idx);

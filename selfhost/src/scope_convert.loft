@@ -71,7 +71,17 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     }
     // `s = S {…}` on a live record local is a REBUILD (`drops::in_place_rebuild`): the snapshot of
     // the record it displaces before, its release after.
+    match scope_fn::unspan(v) {
+      NdSet { var: ov, inner: value } => if env_variable("LOFT_NO_SPLIT_BEFORE_REBIND") == null {
+        scope_branches::split_ended_name(s, f, ov, value);
+      },
+      _ => {}
+    }
+    ls += scope_drops::link_install_snapshot(s, b, v, ops, i + 1, f);
     rebuilt = scope_drops::in_place_rebuild(s, b, v, f);
+    if !rebuilt.some {
+      rebuilt = scope_drops::link_displaced(s, b, v, f);
+    }
     rebind_release = scope_drops::vector_rebind_release(s, b, v, f);
     keep_detach: vector<ir::Node> = [];
     if s.closure_keep.gated && len(s.loops) > 0 {
@@ -88,6 +98,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
         keep_detach = wrapped;
       }
     }
+    moved_build = scope_closure_keep::closure_keep_moved_build(s, v);
     rebind_pre: vector<ir::Node> = [];
     rebind_post: vector<ir::Node> = [];
     call_rebind = scope_drops::vector_call_rebind(s, b, v, f);
@@ -162,8 +173,13 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     }
     // A vector literal's backing re-minted in place is REFILLED by the statements after this
     // one, so its snapshot is released at the literal's end.
+    // The backing's hand-off flag is cleared here: the statement may hand the NEW elements off
+    // before it ends (a `&vector` written whole, loft#3004).
     if remints_literal_backing(s, v, f) {
-      at_end += rebuilt.post;
+      for op in rebuilt.post {
+        clears = match op { NdSet { var: cf } => scope_fn::fn_label(f, cf).starts_with("__hoff_"), _ => false };
+        if clears { ls += [op]; } else { at_end += [op]; }
+      }
     } else {
       ls += rebuilt.post;
     }
@@ -179,6 +195,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       ls += rebind_release;
       ls += rebind_post;
     }
+    ls += moved_build;
     ls += adopted_detach;
     // loft#1331 — detach an accumulator this statement repointed at a destination the frame
     // does not own: the sentinel makes the scope-exit free find nothing, where `@FR-O-Override`'s
@@ -436,7 +453,7 @@ fn collect_loop_body_sets(s: scope_scan::Scopes, n: ir::Node, out: vector<intege
   }
 }
 
-fn collect_sets_in(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
+pub fn collect_sets_in(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
   match scope_fn::unspan(n) {
     NdSet { var } => {
       r = scope_scan::mapped(s, var);

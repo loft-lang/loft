@@ -397,6 +397,22 @@ fn child_rec_takes_off() -> bool {
     *OFF.get_or_init(|| std::env::var("LOFT_NO_CHILD_REC_TAKES").is_ok_and(|v| v != "0"))
 }
 
+/// A call of a function value read off a field or an element (`h.go(1)`, `fn_call_tmp`) as the
+/// statements it is, `[hold the function, call it]`: the call is the tail then, where the lift that
+/// owns what it answers finds it.  Inside the block it was seen by nobody, and every store such an
+/// operand answered stayed to the program's end (`@FR-O-Owner`, loft#2984).  `None` for any other value.
+pub(super) fn opened_value_call(v: &Value) -> Option<Value> {
+    let Value::Block(bl) = v.unspan() else {
+        return None;
+    };
+    let owned = matches!(
+        bl.result.base(),
+        Type::Reference(..) | Type::Vector(..) | Type::Enum(_, true, _)
+    ) || crate::parser::vectors::is_keyed(bl.result.base());
+    (owned && crate::keys::binds_in_arms() && v.value_call().is_some())
+        .then(|| Value::Insert(bl.operators.clone()))
+}
+
 impl Scopes<'_> {
     /// Record what the `__lift_N` temp `tmp` — holding argument `arg_idx` of the call
     /// `scan_args` is lowering — no longer owns, because the call takes it over.
@@ -416,10 +432,10 @@ impl Scopes<'_> {
         &mut self,
         tmp: u16,
         arg_idx: usize,
-        transfer_copy: bool,
+        copied_arg: Option<usize>,
         moved_arg: Option<usize>,
     ) {
-        if transfer_copy && arg_idx == 0 || moved_arg == Some(arg_idx) {
+        if copied_arg == Some(arg_idx) || moved_arg == Some(arg_idx) {
             self.drop_transferred.insert(tmp);
         }
         if moved_arg == Some(arg_idx) {
@@ -441,7 +457,7 @@ impl Scopes<'_> {
         &mut self,
         members: &mut [Value],
         arg_idx: usize,
-        transfer_copy: bool,
+        copied_arg: Option<usize>,
         moved_arg: Option<usize>,
         preamble: &mut Vec<Value>,
         function: &mut Function,
@@ -452,7 +468,7 @@ impl Scopes<'_> {
         for m in members.iter_mut() {
             if let Some(tp) = self.inline_struct_return(m, data, outer_call, function) {
                 let tmp = self.new_lift_var(function, &tp);
-                self.mark_lift_handoff(tmp, arg_idx, transfer_copy, moved_arg);
+                self.mark_lift_handoff(tmp, arg_idx, copied_arg, moved_arg);
                 let call = std::mem::replace(m, Value::Var(tmp));
                 preamble.push(self.lift_set(tmp, call, function, data));
                 lifted = true;
@@ -479,13 +495,7 @@ impl Scopes<'_> {
                     _ => unreachable!("matched Value::Tuple above"),
                 };
                 if self.lift_tuple_call_members(
-                    &mut inner,
-                    arg_idx,
-                    transfer_copy,
-                    moved_arg,
-                    preamble,
-                    function,
-                    data,
+                    &mut inner, arg_idx, copied_arg, moved_arg, preamble, function, data,
                     outer_call,
                 ) {
                     *m = Value::Tuple(inner);
@@ -604,8 +614,18 @@ impl Scopes<'_> {
         // records the pairing.  The copy's source is arg 0.
         let moved_arg = moved_source_arg(outer_call, args, data);
         let copy_record_nr = data.def_nr("OpCopyRecord");
-        let transfer_copy = outer_call == copy_record_nr
-            && super::handoff::copy_record_moves_source(args, function, data);
+        // A whole collection appended or replaced takes its source's elements over (`v += a(1)`,
+        // `H { v: a(1) }`, loft#2984): the source is arg 1.
+        let takes_elements = outer_call != u32::MAX
+            && (outer_call == data.def_nr("OpAppendVector")
+                || outer_call == data.def_nr("OpReplaceVector"));
+        let copied_arg = if outer_call == copy_record_nr
+            && super::handoff::copy_record_moves_source(args, function, data)
+        {
+            Some(0)
+        } else {
+            takes_elements.then_some(1)
+        };
         let has_create_stack_receiver = args.first().is_some_and(|a| {
             matches!(a.unspan(), Value::Call(d, cargs)
                 if *d == create_stack_nr
@@ -641,7 +661,8 @@ impl Scopes<'_> {
             // temporary would be a second name, released beside the callee's.
             let handed_over = super::displaced_closure::takes_closure(data, outer_call, arg_idx);
             self.place_operand = place_operand(outer_call, arg_idx, is_place, a, data);
-            let scanned = self.scan(a, function, data);
+            let opened = opened_value_call(a);
+            let scanned = self.scan(opened.as_ref().unwrap_or(a), function, data);
             self.place_operand = false;
             // #248 — force-lift a trailing inline heap-returning call argument
             // (one NOT already lifted by the `inline_struct_return` arms below
@@ -672,7 +693,7 @@ impl Scopes<'_> {
                 // the same call to a named local yields `flat:vector<integer>
                 // ["__ref_1"]` and NO `OpFreeRef`.
                 function.set_skip_free(tmp);
-                self.mark_lift_handoff(tmp, arg_idx, transfer_copy, moved_arg);
+                self.mark_lift_handoff(tmp, arg_idx, copied_arg, moved_arg);
                 preamble.push(v_set(tmp, scanned));
                 ls.push(Value::Var(tmp));
                 continue;
@@ -777,7 +798,7 @@ impl Scopes<'_> {
                     for v in a56_owned {
                         self.var_scope.insert(v, self.scope);
                         if tail_vars.contains(&v) {
-                            self.mark_lift_handoff(v, arg_idx, transfer_copy, moved_arg);
+                            self.mark_lift_handoff(v, arg_idx, copied_arg, moved_arg);
                         }
                     }
                     // the remaining Call may also be struct-returning or generator-returning
@@ -788,7 +809,7 @@ impl Scopes<'_> {
                         .filter(|_| !handed_over)
                     {
                         let tmp = self.new_lift_var(function, &tp);
-                        self.mark_lift_handoff(tmp, arg_idx, transfer_copy, moved_arg);
+                        self.mark_lift_handoff(tmp, arg_idx, copied_arg, moved_arg);
                         preamble.push(self.lift_set(tmp, final_val, function, data));
                         ls.push(Value::Var(tmp));
                     } else if let Some(gen_tp) =
@@ -823,7 +844,7 @@ impl Scopes<'_> {
                     let call = it.next_back().expect("checked non-empty by `last`");
                     preamble.extend(it);
                     let tmp = self.new_lift_var(function, &tp);
-                    self.mark_lift_handoff(tmp, arg_idx, transfer_copy, moved_arg);
+                    self.mark_lift_handoff(tmp, arg_idx, copied_arg, moved_arg);
                     preamble.push(self.lift_set(tmp, call, function, data));
                     ls.push(Value::Var(tmp));
                 } else if let Some(gen_tp) = ops
@@ -854,7 +875,7 @@ impl Scopes<'_> {
                 // get_free_vars emits OpFreeRef(tmp) at scope exit because
                 // the dep is empty (owned).
                 let tmp = self.new_lift_var(function, &tp);
-                self.mark_lift_handoff(tmp, arg_idx, transfer_copy, moved_arg);
+                self.mark_lift_handoff(tmp, arg_idx, copied_arg, moved_arg);
                 self.home_lasts_as_its_holder(tmp, outer_call, args, arg_idx, data);
                 preamble.push(self.lift_set(tmp, scanned, function, data));
                 ls.push(Value::Var(tmp));
@@ -862,7 +883,7 @@ impl Scopes<'_> {
                 &scanned,
                 data,
                 function,
-                (arg_idx, transfer_copy, moved_arg),
+                (arg_idx, copied_arg, moved_arg),
             ) {
                 // `@FR-O-Complete` — a collection coalesce read inline,
                 // `(g ?? nr_h(i))[i]`, lowers to `if present(g) g else nr_h(i)`: the fallback's
@@ -899,7 +920,7 @@ impl Scopes<'_> {
                 let lifted = self.lift_tuple_call_members(
                     &mut new_members,
                     arg_idx,
-                    transfer_copy,
+                    copied_arg,
                     moved_arg,
                     &mut preamble,
                     function,
@@ -2205,7 +2226,7 @@ impl Scopes<'_> {
         val: &Value,
         data: &Data,
         function: &mut Function,
-        (arg_idx, transfer_copy, moved_arg): (usize, bool, Option<usize>),
+        (arg_idx, copied_arg, moved_arg): (usize, Option<usize>, Option<usize>),
     ) -> Option<Value> {
         if crate::env_once!(std::env::var_os("LOFT_NO_COALESCE_ARM_LIFT").is_some()) {
             return None;
@@ -2224,7 +2245,7 @@ impl Scopes<'_> {
         let tmp = self.new_lift_var(function, &tp);
         // A source the outer call consumes (`OpReplaceKeyed`) hands the temp's store over, as
         // the bare call argument's lift does.
-        self.mark_lift_handoff(tmp, arg_idx, transfer_copy, moved_arg);
+        self.mark_lift_handoff(tmp, arg_idx, copied_arg, moved_arg);
         let set = self.lift_set(tmp, (**call).clone(), function, data);
         let lifted = Value::Insert(vec![set, Value::Var(tmp)]);
         let (t, e) = if lift_then {

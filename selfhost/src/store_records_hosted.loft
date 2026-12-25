@@ -1,0 +1,124 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-CapOwn` — a closure record a struct's fn field holds, in the heap graphs.  The record is
+// built inside the struct's own store (`OpChildRec(OpGetField(h, pos, tp))`), so the struct names
+// it after the frame's `___clos_N` lets go: what it captured is reached from `h`, leaves with `h`,
+// and ends with the cascade of `h`.  The graphs keep it as a slot of the struct's node, by the
+// field's position.  A field no build here wrote stays unknown.
+// `LOFT_RECORDS_NO_HOSTED_RECORD=1` keeps none (the bisect switch).
+// Part of the scope and dependency/lifetime tracker (`@I60`).
+
+use ir;
+use binds;
+use store_records_types::*;
+use store_records_state::*;
+use store_records_story::*;
+
+// The slot of a struct's node that names a field's closure record: apart from every reference
+// slot (an offset of zero or more) and from `HELD_SLOT`.
+fn is_hosted_slot(off: integer) -> boolean {
+  off <= -2 && off != HELD_SLOT
+}
+
+pub struct HostedPlace {
+  // The struct the field is in.
+  pub h: integer,
+  // The field's slot in the struct's node.
+  pub slot: integer,
+  // The record's type.
+  pub tp: integer,
+}
+
+// `op(OpGetField(h, pos, tp), …)`: the struct, the field's slot and the record's type.
+pub fn hosted_place(r: Run, v: ir::Node, op: text) -> HostedPlace? {
+  match binds::unspan_node(v) {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(r.b.data.definitions) || len(args) == 0 {
+        return null;
+      }
+      if r.b.data.definitions[def_nr]!.name != op || env_on("LOFT_RECORDS_NO_HOSTED_RECORD") {
+        return null;
+      }
+      match binds::unspan_node(args[0]!) {
+        NdCall { def_nr: gf, args: ga } => {
+          h = first_var(ga, 0);
+          pos = const_offset(ga, 1);
+          tp = const_offset(ga, 2);
+          if gf == r.ops.get_field && h != null && pos != null && tp != null && pos! >= 0 {
+            return HostedPlace { h: h!, slot: -2 - pos!, tp: tp! };
+          }
+        }
+        _ => {}
+      }
+    }
+    _ => {}
+  }
+  null
+}
+
+// Slot `off` of `t` where a write here set it.
+pub fn written_slot(g: Graph, t: integer, off: integer) -> integer? {
+  if !is_node_tgt(t) || t >= len(g.nodes) {
+    return null;
+  }
+  for s in g.nodes[t]!.slots {
+    if s.off == off {
+      return s.tgt;
+    }
+  }
+  null
+}
+
+// The type of the closure record node `t` is, 0 for any other target.
+pub fn hosted_type(g: Graph, t: integer) -> integer {
+  if is_node_tgt(t) && t < len(g.nodes) { g.nodes[t]!.hosted } else { 0 }
+}
+
+// The closure records the fields of struct `t` hold.
+pub fn hosted_by(g: Graph, t: integer) -> vector<integer> {
+  if !is_node_tgt(t) || t >= len(g.nodes) {
+    return [];
+  }
+  [for s in g.nodes[t]!.slots if is_hosted_slot(s.off) { s.tgt }]
+}
+
+// A new closure record of type `tp`, held by struct `host` in field slot `off`.
+pub fn host_in(g: Graph, host: integer, off: integer, tp: integer) -> integer {
+  made = g_add_node(g, UMAX);
+  if is_node_tgt(made) {
+    nd = g.nodes[made]!;
+    g.nodes[made] = GraphNode { site: nd.site, freed: nd.freed, slots: [], param: nd.param, slot_of: nd.slot_of, hosted: tp };
+  }
+  g_set_slot(g, host, off, made);
+  made
+}
+
+// The closure record a field's place reads (`OpRefFromChildRec(OpGetField(h, pos, tp))`), unknown
+// where no build here wrote the field.
+pub fn hosted_record(r: Run, g: Graph, v: ir::Node) -> integer {
+  p = hosted_place(r, v, "OpRefFromChildRec");
+  if p == null { TGT_UNKNOWN } else { written_slot(g, g_get(g, p!.h), p!.slot) ?? TGT_UNKNOWN }
+}
+
+// What `x = val` names, `t` as read so far: a record a field's build makes
+// (`OpChildRec(OpGetField(h, pos, tp), tp)`) is a record of its own, which `h` holds from here.
+pub fn host_record(r: Run, g: Graph, val: ir::Node, t: integer) -> integer {
+  p = hosted_place(r, val, "OpChildRec");
+  if p == null {
+    return t;
+  }
+  host = g_get(g, p!.h);
+  if is_node_tgt(host) { host_in(g, host, p!.slot, p!.tp) } else { t }
+}
+
+// The offsets the cascade of closure record type `tp` frees.
+pub fn record_type_frees(r: Run, tp: integer) -> vector<integer> {
+  for d in r.b.data.definitions {
+    if d.known_type == tp && ir::def_label(d).starts_with("__closure_") {
+      return type_cascade_frees(r, d#index);
+    }
+  }
+  []
+}

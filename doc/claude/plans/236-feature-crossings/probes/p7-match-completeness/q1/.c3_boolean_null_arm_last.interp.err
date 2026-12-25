@@ -1,0 +1,5 @@
+warning: a nullable `text?` is stored into the return value of the non-null type `text` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `text?` (`?` takes the type's default — only when that default is the answer)
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/q1/c3_boolean_null_arm_last.loft:5:30
+  |
+5 | fn yn(w: boolean?) -> text { match w { true => "y", false => "n", null => "absent" } }
+  |                              ^

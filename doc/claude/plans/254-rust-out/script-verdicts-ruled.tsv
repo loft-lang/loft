@@ -1,0 +1,46 @@
+# @PLN254 R6 — verdicts from READING the script (script, verdict, size, what it takes from Rust, what it reads instead / what blocks it).
+# Overrides script-verdicts.tsv's pattern verdict; written by hand, never generated.  size: S a path or glob, M the extraction rewritten, L the check redesigned.
+bench/portal/analysis/l7/price_slope_l7.py	leaves	S	hand-edits an emitted `.rs` file	already dead: the Rust writer is gone; its row in scripts/windows_smoke.tsv goes too
+bench/portal/hand_forms.py	drop-rust-half	S	`bench.rs` beside `bench.loft`, `.rs` in its kept suffixes	reads emitted `.c` already; the `.rs` handling goes with the twins (P5)
+bench/stats.py	retarget	M	builds `bench/*/bench.rs` with `rustc -O` as the reference lane	the `cref` lane exists (P5); the verdict moves to it once the bar is ruled
+scripts/bug-review.py	retarget	M	§ 4: `fn` bodies in `src/**/*.rs` with `Value::X` arms and a wildcard arm	`lib/loft_ir/src`, `lib/loft_opt/src`, `selfhost/src`: `enum Node`, `Nd*` variants, `children(...)`
+scripts/c_lint_census.py	retarget	S	`--runtime`: `src/c/**/*.rs` as emitter text, searched for `loft_*` names	`lib/loft_cgen/src/*.loft` holds the same names in the same form
+scripts/check-release-published.py	retarget	M	`Cargo.toml` version; `PUBLISHED_TRIPLES` in `src/self_update.rs`	version: `LOFT_VERSION` in `selfhost/src/lil_cli.loft`; BLOCKED: `PUBLISHED_TRIPLES` has no home in the port
+scripts/check_contract_goldens.sh	retarget	M	`CONTRACT_VERSION` in `src/manifest.rs` and its diff	BLOCKED: the constant is not in the port or `src/c`; its loft twin parses the same Rust line
+scripts/ci-run.sh	tests	M	`cargo clippy`, `cargo nextest`, `grep 'fn <test>' tests src`, parses their output	the start/status/wait logic is neutral; waits on the test runner (P3)
+scripts/ci_failure_digest.py	tests	M	log patterns of cargo, nextest and rustc; fixtures of Rust logs	waits on the test runner's log form (P3)
+scripts/ci_shards.py	tests	L	`tests/*.rs` stems, `Cargo.toml` `[[bin]]`, `.config/nextest.toml`; its unit is a cargo test binary	sharding needs a new unit; used by `make ci`, `find_problems.sh`, `ci.yml`
+scripts/clippy-review.py	leaves	S	`#[allow(clippy::..)]` in `src/**/*.rs`, runs `cargo clippy`	RELEASE.md § 8's census step goes with it
+scripts/crate_layers.py	leaves	S	`crate::m` / `use crate::` edges between the modules of `src/lib.rs`	its tables name Rust modules; run by `tests/extraction_hygiene.rs`
+scripts/diagnostic_spelling.py	retarget	M	`diagnostic!` spans in `src/**/*.rs` that print `.name(data)`	`selfhost/src/el*.loft`: `el::diag_error(` with `type_key_name(`; no `schema-key` markers there yet; run by `tests/doc_hygiene.rs`
+scripts/doc_review.py	retarget	S	quoted `"--flag"` strings in `src/*.rs`	`selfhost/src/lil_*.loft` holds them in the same form
+scripts/feature_coverage.sh	drop-rust-half	S	`@F`/`@I` tags in `src/**/*.rs`	scans `selfhost/src`, `lib/loft_*/src` already; `src/c/*.h` is not scanned (2 of 42 headers tagged)
+scripts/feature_hygiene.sh	drop-rust-half	S	`@F`/`@I` tags in `*.rs` under `src`	scans the port already; an entry anchored only in `.rs` becomes a missing-anchor report
+scripts/gen-toolchain-entry.py	retarget	M	`PUBLISHED_TRIPLES` in `src/self_update.rs`	BLOCKED: no list of triples in the port (`lil_registry.loft` computes the host's only); run by release.yml
+scripts/inline_audit.py	leaves	S	`#[inline]` fns of `src/**/*.rs` against `nm` on the binary	its subject is rustc's inlining; no gate calls it
+scripts/ir_walker_audit.py	retarget	L	`Value::`/`Type::` match arms, `for_each_child`, `[[bin]]` paths	`enum Node`/`TypeT` in `lib/loft_ir/src/ir.loft`, `children()` in `selfhost/src/scope.loft` (ends in `_ => []`, not exhaustive as the Rust keystone is)
+scripts/lint_comments.sh	retarget	S	comment lines of `*.rs` under `src lib`	`selfhost/src`, `lib/loft_*/src` use the same `//`; baseline regenerated; exits 0 on no files found
+scripts/o_proxy_check.py	retarget	L	`depend().is_empty()` reads and their `@FR-O-Proxy asks` declarations	port spells it `len(dep) == 0` (about 60 sites) with 4 declarations: the declarations are owed as well as the parser; an ownership rule's gate
+scripts/op_census.py	retarget	M	`Op[A-Z]…` names in `src/**/*.rs`; runs `introspect --show-bytecode`	the port names ops as strings; the disassembly form of the port is to be checked
+scripts/parser_state.py	leaves	S	fields of `Parser` and `Function` against the port's `El` and `Vars`	a Rust-to-port comparison: `state-map.tsv` and its generated page go with it
+scripts/port_citations.py	drop-rust-half	M	every `src/**/*.rs` and its citations, one register per file	@PLN246: finishes BEFORE the Rust goes; the port-only checks stay
+scripts/reason_census.py	retarget	L	`rewrite_census::fired/declined/admitted` calls and their markers	BLOCKED: the port has no rewrite census at all; the instrumentation is written first
+scripts/registry-heartbeat.sh	binary	M	builds `loft-keygen` with cargo; key bytes from `src/registry_keys.rs`	BLOCKED: no signer outside Rust (C has Ed25519 verify only) and no home for the trusted keys (P4)
+scripts/registry-sign.sh	binary	M	as registry-heartbeat.sh	BLOCKED as above.  HAZARD: its trust gate runs only `if [ -f src/registry_keys.rs ]` — deleting the file skips the check
+scripts/release-checklist.py	retarget	M	`Cargo.toml` version, freshness over Rust paths, `cargo audit`	paths move to `selfhost/`, `lib/loft_*`, `src/c`; `selfhost/` is missing from its shipped paths today
+scripts/rule_phases.py	retarget	M	`@FR-` citations in `.rs` and `.h`, family by Rust path; `fired(` literals	citations are in the port (about 4,150 lines); the path-to-phase map is rewritten; its measured half waits on the rewrite census
+scripts/rule_predicate_audit.py	retarget	M	`matches!(…)` bodies over `Type::`/`Parts::`	port: `x is TyA || x is TyB` and `|` arms; its loft twin needs the same change
+scripts/rule_tags.py	drop-rust-half	M	`@FR-` citations in `.rs`; `fired(` census literals for `phases --check`	reads the port and `src/c` already; `phases --check` waits on the rewrite census the port lacks
+scripts/runtime_lifetime.py	retarget	S	`git grep` of the mechanism patterns over `src`, `default`	add `selfhost/src`, `lib/loft_*/src`: the patterns hit there today (M2 68, M3 134, …), so the owner's hard rule is unguarded on the port until then
+scripts/scripts_named.py	drop-rust-half	S	`.loft` names in `tests/*.rs`, `src`, `Cargo.toml`	a script pinned only by a Rust test fails the gate unless the test's new home is a pinner; run by `tests/doc_hygiene.rs`
+scripts/slot_matrix.py	retarget	M	`TOKENS`/`KEYWORDS` of `src/lexer.rs`, `has_token("…")` of `src/parser/*.rs`	`lib/loft_syntax/src`: `lex.loft`'s `KwAs => "as"` arms, `syntax.loft`'s quoted patterns
+scripts/stability_read.py	retarget	S	`@FR-` in `.rs`, `.rs` files over 5000 lines, at a past commit	add the port's paths; the series steps at the switch
+scripts/suite_curate.py	retarget	M	`env_set("LOFT_NO_…")` in `src/keys.rs`; `.rs` tests as test homes	the port names 167 of the 270 switches, through `env_variable(…)`; the gated `uncited --check` reads `.loft` only
+scripts/sync-fixtures.sh	text	S	names library `.rs` files in its patch lists	14 `.rs` files under `tests/fixtures/libs` follow the libraries (P5L)
+scripts/test_speed.py	tests	L	`// @speed N` on `#[test]` fns; `cargo nextest`'s junit	runner, timing source and annotation are all nextest's: waits on the test runner (P3)
+scripts/thirdparty.py	retarget	M	`-l` literals, embeds and clone URLs in `src/**/*.rs`; `cargo audit`/`metadata`	`selfhost/src/lil_c_driver.loft`, `lil_targets.loft` hold the `-l` literals; knows loft's tree by its `Cargo.toml`
+scripts/try_gate.sh	drop-rust-half	S	`*.rs` in an untracked-file warning's pathspec	`*.c`/`*.h` are not in that list
+selfhost/bench/cgen_natives_gen.py	leaves	S	the `native_c` arms of `src/c/mod.rs`, generating `lib/loft_opt/src/cgen_natives.loft`	the generated file becomes the source: its `@generated` header and the `--check` in `tests/selfhost.rs` go
+selfhost/bench/holdout_worklist.py	drop-rust-half	S	the Rust site of a missing diagnostic, for one section	that section goes
+selfhost/bench/lil_check.py	binary	L	the Rust `loft` as the answer the port is compared with, and as the builder of the tools	R2: the oracle becomes the interpreter in loft and the suite's expected values; the tools are built by the seed (P1)
+tools/indexer/fix_broken_links.py	text	S	none	flags every doc link into a deleted Rust file: the docs are swept with the cut (P7)

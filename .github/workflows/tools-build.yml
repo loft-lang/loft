@@ -1,0 +1,339 @@
+name: Tools (loft and its check tools, for Linux)
+
+# Builds `loft` and the loft-in-loft check tools for Linux x86_64 on each push to `integration`
+# (DEVELOPMENT.md § The `integration` branch), and offers them in the `tools` pre-release, each
+# under the key of what it was built from (`scripts/lil_tools_publish.py`), so another machine
+# downloads them instead of building them.  What is offered already is not built again: a push that
+# changes no tool builds nothing.  Beside the builds runs the language suite, and after
+# them a fresh checkout builds from what is offered and loft-in-loft programs run with it.  When
+# all of them pass and all is offered, `integration-ready` moves: the branch agents bring their
+# work up to date with.  Only what such a base needs is tested here.  Every other check of a push
+# runs on the commit `integration-ready` then stands on: `ready-checks.yml`, which the job that
+# moves the branch starts, beside `ready-round.yml`.
+# The last job keeps what the pass cost (`scripts/chain_times.py`), a red pass too.
+# One pass at a time: `integration` is pushed again once the pass before is finished.
+
+on:
+  push:
+    branches: [integration]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools-build-${{ github.ref }}
+  # A run is finished, not cancelled: what it offers, the next one does not build.
+  cancel-in-progress: false
+
+env:
+  # Where `.github/actions/checkout-suite` puts the language suite, for every script that reads it.
+  LOFT_SUITE_DIR: loft-suite
+  PYTHONUTF8: '1'
+
+jobs:
+  loft:
+    # @windows-exempt: the pre-release holds Linux builds only; `daily-build.yml` covers the platforms
+    name: loft (linux x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    outputs:
+      tools: ${{ steps.list.outputs.tools }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: List the tools (tools/*/loft.toml)
+        id: list
+        run: |
+          tools=$(python3 selfhost/bench/scratch.py tools)
+          echo "tools=$tools" >> "$GITHUB_OUTPUT"
+      - name: Is this loft offered already
+        id: have
+        run: |
+          if python3 scripts/lil_tools_publish.py --offered loft; then
+            echo "loft=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore cargo registry (read-only)
+        if: steps.have.outputs.loft != 'yes'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build loft
+        if: steps.have.outputs.loft != 'yes'
+        run: |
+          rustup update --no-self-update stable && rustup default stable
+          cargo build --release --locked --bin loft
+      - name: Run a program with it
+        if: steps.have.outputs.loft != 'yes'
+        run: |
+          printf 'fn main() { println("built {6 * 7}"); }\n' > /tmp/built.loft
+          cp target/release/loft /tmp/loft
+          for mode in --interpret --native; do
+            test "$(cd /tmp && ./loft $mode built.loft)" = "built 42"
+          done
+      - name: Offer it
+        if: steps.have.outputs.loft != 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/lil_tools_publish.py --only loft
+
+  tools:
+    # @windows-exempt: the pre-release holds Linux builds only; `loft-in-loft.yml` runs these tools
+    name: ${{ matrix.tool }} (linux x86_64)
+    needs: loft
+    runs-on: ubuntu-latest
+    # The Ubuntu of the machines that use these builds: an object is found again only under the
+    # version line of the C compiler that made it (`c_driver::cc_identity`), so with another gcc
+    # every C file would be compiled once more there.  loft itself, above, needs no such match and
+    # is built on the runner's older Ubuntu, so it starts on more machines.
+    container: ubuntu:26.10
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: ${{ fromJSON(needs.loft.outputs.tools) }}
+    steps:
+      - name: Install what the build needs
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
+            ca-certificates gcc gh git libc6-dev python3 zstd
+          cc --version | head -1
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: Build ${{ matrix.tool }}
+        run: |
+          # The C compiler peaks near 9 GB on the generator; the cap leaves the 15 GB runner room.
+          ulimit -v 13000000
+          python3 scripts/lil_tools_publish.py --build ${{ matrix.tool }}
+      - name: Offer it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/lil_tools_publish.py --only ${{ matrix.tool }}
+      - name: What the build cost
+        if: always()
+        run: |
+          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
+          cp target/tool-times/*.times.tsv times/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: times-units-${{ matrix.tool }}
+          path: times
+          if-no-files-found: ignore
+
+  state:
+    # @windows-exempt: the per-file state is offered for Linux x86_64 alone
+    name: a fresh checkout builds from the state
+    needs: [loft, tools]
+    runs-on: ubuntu-latest
+    container: ubuntu:26.10
+    timeout-minutes: 30
+    env:
+      # The path of an agent's checkout, which takes what GitHub offers; a CI run builds its own.
+      CI: ''
+    steps:
+      - name: Install what the build needs
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
+            ca-certificates gcc git libc6-dev python3
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v5
+        with:
+          # Deeper than the builds' checkout, so nothing of the state may lean on its path.
+          path: another/place/loft
+          persist-credentials: false
+      - uses: ./another/place/loft/.github/actions/checkout-suite
+        with:
+          pin: another/place/loft/tests/loft-suite.pin
+      - name: Change one file, and build its tool from the state
+        working-directory: another/place/loft
+        run: |
+          python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+          python3 selfhost/bench/state_proof.py --loft target/release/loft
+      - name: One program through that tool
+        # The other tools are fetched: exit 3 of the first command would mean one is built here.
+        working-directory: another/place/loft
+        run: |
+          export LOFT_SUITE_DIR="$GITHUB_WORKSPACE/loft-suite"
+          python3 scripts/lil_tools_fetch.py --loft "$PWD/target/release/loft"
+          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 2 tests/scripts/01-integers.loft
+
+  suite:
+    # @windows-exempt: one platform's reading of the rules, as the PR gate's language suite is
+    name: language suite (${{ matrix.shard }}/4)
+    needs: loft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: The rules on the interpreter and the C backend
+        run: |
+          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
+          python3 loft-suite/loft-suite run --loft target/release/loft --mode both-c \
+            --jobs 4 --timeout 300 --shard ${{ matrix.shard }}/4 --junit times/suite.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: times-suite-${{ matrix.shard }}
+          path: times
+          if-no-files-found: ignore
+
+  programs:
+    # @windows-exempt: the loft-written toolchain's own check; the tools offered are Linux builds
+    name: loft-in-loft programs with the offered tools
+    needs: [loft, tools]
+    runs-on: ubuntu-latest
+    # The offered tools need the C library of the Ubuntu they were built on.
+    container: ubuntu:26.10
+    timeout-minutes: 40
+    env:
+      # Empty: this job runs the tools as an agent's checkout does, taken from the pre-release,
+      # where a CI run builds its own.
+      CI: ''
+    steps:
+      - name: Install what the check needs
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
+            ca-certificates gcc git libc6-dev python3
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: Get the tools
+        # Exit 3 means one would be built here: then this job would not test what is offered.
+        run: |
+          for attempt in 1 2 3; do
+            python3 scripts/lil_tools_fetch.py --loft "$PWD/target/release/loft" && exit 0
+            [ "$attempt" = 3 ] || sleep 70
+          done
+          exit 1
+      - name: The programs changed since integration-ready
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=$(git rev-parse --verify -q origin/integration-ready || echo "$BEFORE")
+          pin=$(git show "$(git merge-base "$base" HEAD):tests/loft-suite.pin")
+          git -C loft-suite fetch -q --depth 1 origin "$pin"
+          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --changed "$base" \
+            --timings-tsv times/changed.tsv
+      - name: A fixed sample of the corpus
+        run: |
+          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
+          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --shard 0/40 \
+            --timings-tsv times/sample.tsv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: times-programs
+          path: times
+          if-no-files-found: ignore
+
+  ready:
+    # @windows-exempt: moves a branch; what it stands for are the Linux builds above
+    name: integration-ready
+    needs: [loft, tools, state, suite, programs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Can all of it be downloaded
+        # Asked twice, since an answer that did not come is no missing file.
+        run: python3 scripts/lil_tools_publish.py --ready || { sleep 70; python3 scripts/lil_tools_publish.py --ready; }
+      - name: Move integration-ready to this commit
+        id: move
+        # Never forced: the branch only moves forward, so work based on it stays based on it.
+        run: |
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/integration-ready 2>/dev/null; then
+            echo "integration-ready holds this commit already"
+            # Moved by hand, after GitHub refused below: what follows is still to be started.
+            [ "$(git rev-parse origin/integration-ready)" != "$GITHUB_SHA" ] || echo "moved=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git push origin "$GITHUB_SHA:refs/heads/integration-ready" && echo "moved=yes" >> "$GITHUB_OUTPUT" && exit 0
+          echo "::error::Every check passed and all is offered, but GitHub refused to move integration-ready" \
+            "(its reason is above).  This job's token may not add a changed workflow file to a branch;" \
+            "then the agent that does the joins moves it: git push origin $GITHUB_SHA:refs/heads/integration-ready" \
+            "and runs this job again, which starts the checks on it: gh run rerun $GITHUB_RUN_ID --failed"
+          exit 1
+      - name: Start the other checks of a push on it, and the round, which only reports
+        # A push with this job's token starts no workflow, so they are started by name.
+        if: steps.move.outputs.moved == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          red=0
+          for w in ready-checks.yml ready-round.yml; do
+            gh workflow run "$w" -R "$GITHUB_REPOSITORY" --ref integration-ready && continue
+            echo "::error::integration-ready moved; $w did not start on it (the reason is above):" \
+              "gh workflow run $w --ref integration-ready"
+            red=1
+          done
+          exit $red
+
+  timings:
+    # @windows-exempt: keeps the figures of the Linux jobs above
+    name: keep what this pass cost
+    needs: [loft, tools, state, suite, programs, ready]
+    # A red pass is measured too.  This job reports: nothing depends on it, and it makes nothing red.
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: times-*
+          path: tables
+      - name: Keep the tables (scripts/chain_times.py says where)
+        run: >-
+          python3 scripts/chain_times.py keep --run ${{ github.run_id }}
+          --attempt ${{ github.run_attempt }} --tables tables
+      - name: Say that this pass is not kept
+        # The run's colour does not show it: the job above makes nothing red.
+        if: failure()
+        run: echo "::error title=The times of this pass are not kept::the step before says why (scripts/chain_times.py)"

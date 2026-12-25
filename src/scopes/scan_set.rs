@@ -405,39 +405,12 @@ impl Scopes<'_> {
             function.file,
             function.name
         );
-        // Did THIS bind start a new binding of a name whose earlier one has ended
-        // (`(B-Scope)`)?  Read by the written-out join below (loft#2687).
-        let mut split_here = false;
-        if let Some(s) = self.var_scope.get(&ov)
-            && self.scope != *s
-            && !self.stack.contains(s)
-        {
-            if crate::env_once!(std::env::var("LOFT_LOG").as_deref() == Ok("scope_debug")) {
-                eprintln!(
-                    "[scope_debug] copy trigger: var={ov} name='{}' \
-                     registered_scope={s} current_scope={} stack={:?} value={value:?}",
-                    function.name(ov),
-                    self.scope,
-                    self.stack,
-                );
-            }
-            if let Some(&existing_copy) = self.var_mapping.get(&ov) {
-                // Replace the mapping only if the existing copy's scope has exited.
-                if let Some(&copy_scope) = self.var_scope.get(&existing_copy)
-                    && copy_scope != self.scope
-                    && !self.stack.contains(&copy_scope)
-                {
-                    let nv = self.split_variable(function, ov, &[value]);
-                    self.var_mapping.insert(ov, nv);
-                    split_here = true;
-                }
-            } else {
-                let nv = self.split_variable(function, ov, &[value]);
-                self.var_mapping.insert(ov, nv);
-                split_here = true;
-            }
-        }
+        self.split_ended_name(ov, value, function);
         let v = *self.var_mapping.get(&ov).unwrap_or(&ov);
+        // Did THIS bind start a new binding of a name whose earlier one has ended
+        // (`(B-Scope)`)?  Its split is registered by this bind.  Read by the written-out join
+        // below (loft#2687).
+        let split_here = v != ov && !self.var_scope.contains_key(&v);
         // `v`'s own FIRST bind, though a dependent's bind registered it already (`dep_reserved`).
         let reserved_first = self.dep_reserved.remove(&v);
         if v != ov {
@@ -541,8 +514,13 @@ impl Scopes<'_> {
         // a reassignment: the parser typed it a VIEW of its projection arms, and written out each
         // arm bound that view where `@FR-B-Copy` owes a copy (`t = if c { h.node } else { h.alt
         // }; h.node.p.x = 50` read 50).  `LOFT_NO_RESERVED_FIRST_LIFT=1` writes it out again.
+        // Where no arm is a view the bind is written out: in a loop it runs again, and bound as
+        // one value the binding took a literal arm's work store, which the next pass released as
+        // the displaced record and the exit released again (`@FR-H-FreeTwice`).
         let rebind = self.var_scope.contains_key(&v)
-            && !(reserved_first && crate::keys::reserved_first_lift());
+            && !(reserved_first
+                && crate::keys::reserved_first_lift()
+                && (some_arm_views(value, data) || reserved_lift_every_arm()));
         let writes_out = (rebind
             || (self.multi_assigned.contains(&ov)
                 && !multi_first_writes_out_off()
@@ -2552,6 +2530,17 @@ impl Scopes<'_> {
                 None => v_set(flag, Value::Boolean(false)),
             });
         }
+        // The buffer a call fills is assigned by it, with no `Set` of its own: it holds this call's
+        // answer, whatever a copy moved out of it on an earlier pass of a loop (loft#2983).
+        if let Some(b) = super::backings::call_buffer_of(value, function)
+            && b != v
+            && let Some(&flag) = self.handed_off.get(&b)
+        {
+            witness_update = Some(match witness_update {
+                Some(prev) => Value::Insert(vec![prev, v_set(flag, Value::Boolean(false))]),
+                None => v_set(flag, Value::Boolean(false)),
+            });
+        }
         // loft#1336 / @FR-O-Witness — keep the OWNER WITNESS naming exactly the store the
         // local minted and still holds.  Three shapes, read off the value being assigned:
         //
@@ -3176,6 +3165,23 @@ fn every_arm_tail_is_var(value: &Value) -> bool {
         Value::Var(_) => true,
         _ => false,
     }
+}
+
+/// Does some arm of the value branch `value` end in a view of a place (`h.node`, a declared view)?
+/// A whole variable, a literal and a call's own answer are not one.
+fn some_arm_views(value: &Value, data: &Data) -> bool {
+    match value.unspan() {
+        Value::If(_, t, e) => some_arm_views(t, data) || some_arm_views(e, data),
+        Value::Block(b) => b.operators.last().is_some_and(|v| some_arm_views(v, data)),
+        Value::Insert(ops) => ops.last().is_some_and(|v| some_arm_views(v, data)),
+        v => lifted_view_root(v, data).is_some(),
+    }
+}
+
+/// `LOFT_RESERVED_LIFT_EVERY_ARM=1` — a reserved first bind keeps its value form whatever its arms
+/// are.
+fn reserved_lift_every_arm() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_RESERVED_LIFT_EVERY_ARM").is_some())
 }
 
 /// The variable a value VIEWS: the root of a projection (`mk(n).bounds`), or — through a call

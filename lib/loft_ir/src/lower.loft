@@ -2904,7 +2904,7 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   // it only after the temp's store was released or handed over.
   temp_null_reset = binds::is_compiler_generated(f, var) && binds::is_null_value(b, x);
   stash = !temp_null_reset && owned_ref
-    && (reads_v || rhs_is_new_record || nullable_local || binds::rhs_reads_a_view_of(f, x, var));
+    && (reads_v || rhs_is_new_record || nullable_local || binds::rhs_reads_a_view_of(b, l.def_nr, f, x, var));
   // A slot bound once per frame holds its declaration's null here (`binds::bound_once`): the
   // free ahead of the bind frees nothing (@PLN239 P3 S5).
   pre = !temp_null_reset && !stash && frees_displaced && !s1

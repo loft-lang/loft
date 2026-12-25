@@ -376,7 +376,7 @@ fn eval_const_syn_int(p: syntax::Syntax, idx: integer?, const_ints: vector<Param
 #long "inherited"
 pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
   info = SyntaxCapInfo { declared_groups: [], fn_caps: [], field_links: [], param_locks: [], const_ints: [] };
-  p = e.p;
+  p = &e.p;
   if tree < 0 || tree >= len(p.nodes) {
     return info;
   }
@@ -455,6 +455,7 @@ pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
                   is_col = syn_type_is_collection(p, tp);
                   for cidx in caps {
                     ctok = format_cap_link(p, cidx);
+                    // `@FR-Cap-Write`: an `#append` link needs a collection field; on any other it is refused.
                     if ctok.ends_with("#append") && !is_col {
                       el::diag_error(e, fat, "`{ctok}` on `{fname}`: an append grows a collection — a scalar field takes `#update`");
                     }
@@ -637,7 +638,7 @@ fn check_sandboxed_syn_body(
   desig_names: vector<text>,
   errors: &vector<text>
 ) {
-  p = e.p;
+  p = &e.p;
   pidx = find_profile(cfg, dfn.profile);
   has_prof = pidx >= 0;
   prof = if has_prof {

@@ -1,0 +1,7 @@
+warning[never-read]: Variable k is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/n1_outer_grows_inner_stays.loft:12:52
+   |
+12 | fn grow_outer(e: Rec, c: Club) { for k in 0..1000 { c.teams += [Team { name: "x", parts: [] }]; } e.n = 20; }
+   |                                                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

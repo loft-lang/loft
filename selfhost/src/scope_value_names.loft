@@ -1,0 +1,305 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#2929, `@FR-L-CapOne`, `@FR-L-CapRebind` — a captured fn local bound again is a second value.
+// `f = made(1); g = fn() { f() }; f = made(2); h = fn() { f() }`: the two records hold two closures,
+// and the rules pick an owner for each.  Every analysis after this one names a closure by the local
+// that holds it, so the two read as one closure two records adopt: freed twice, or left to an owner
+// that has only the other.  So where two values of one local are captured and no read can see both,
+// the later one gets a variable of its own, under the same name.  A value no record captured stays
+// with the local, whose rebinds the other passes release.
+//
+// A split variable is declared where it is first set, so a group is split off only where one
+// statement list holds every mention of it and begins with its set.  Any other group keeps the
+// local.  `LOFT_NO_VALUE_NAMES=1` splits none.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use ir_pass_tree;
+
+// More sets than this in one body leave the local as it is: the reaching sets are one word.
+MOST_SETS = 62;
+
+// A read of the local: its place, the sets that reach it (one bit each), and whether it hands the
+// closure to a record.  A place is the child numbers from the root down, each followed by a point,
+// spans not counted: what a node holds starts with the node's own place.
+struct Read { at: text, seen: integer, captures: boolean }
+
+// What a `break` and a `continue` of one enclosing loop carry.
+struct Jumps { stop: integer, again: integer }
+
+struct Reach {
+  f: integer,
+  build: integer,
+  sets: vector<text>,
+  reads: vector<Read>,
+  loops: vector<Jumps>
+}
+
+// `code` with each captured value of a fn local in a variable of its own, where no read sees two of
+// them.
+pub fn one_name_per_value(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_VALUE_NAMES") != null {
+    return code;
+  }
+  build = scope_fn::def_nr(b, "OpFnRefClosure");
+  out = code;
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::is_captured(f, v) && !scope_fn::is_argument(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && !depended_on(f, v) {
+      out = split(out, v, f, build);
+    }
+  }
+  out
+}
+
+fn depended_on(f: ir::Function, v: integer) -> boolean {
+  for x in 0..scope_fn::count(f) {
+    if scope_fn::has(scope_fn::depend(scope_fn::tp(f, x)), v) {
+      return true;
+    }
+  }
+  false
+}
+
+fn split(code: ir::Node, v: integer, f: ir::Function, build: integer) -> ir::Node {
+  w = Reach { f: v, build: build, sets: [], reads: [], loops: [] };
+  note_sets(w, code, "");
+  count = len(w.sets);
+  if count < 2 || count > MOST_SETS {
+    return code;
+  }
+  _ = step(w, code, "", 0);
+  // The sets a read may see are one value; a read before any set is the first's.
+  root = [for i in 0..count { i }];
+  for r in w.reads {
+    first = lowest(r.seen, count);
+    for m in 0..count {
+      if (r.seen & (1 << m)) != 0 {
+        a = find(root, first);
+        c = find(root, m);
+        root[max(a, c)] = min(a, c);
+      }
+    }
+  }
+  out = code;
+  captured = 0;
+  for g in 0..count {
+    if find(root, g) != g {
+      continue;
+    }
+    mentions = [for i in 0..count if find(root, i) == g { w.sets[i]! }];
+    held = false;
+    for r in w.reads {
+      if find(root, lowest(r.seen, count)) == g {
+        mentions += [r.at];
+        held = held || r.captures;
+      }
+    }
+    if !held {
+      continue;
+    }
+    // One captured value is what the name stands for already: only a second one confuses.
+    captured += 1;
+    if captured > 1 && begins_its_list(out, "", mentions) {
+      own = scope_fn::copy_variable(f, v);
+      f.variables[own].captured = true;
+      out = rename(out, "", mentions, own);
+    }
+  }
+  out
+}
+
+// The lowest set in `seen`, the first one where there is none.
+fn lowest(seen: integer, count: integer) -> integer {
+  for i in 0..count {
+    if (seen & (1 << i)) != 0 {
+      return i;
+    }
+  }
+  0
+}
+
+fn find(root: vector<integer>, i: integer) -> integer {
+  at = i;
+  #decreases at
+  while root[at]! != at {
+    at = root[at]!;
+  }
+  at
+}
+
+fn note_sets(w: Reach, n: ir::Node, at: text) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var } if var == w.f => w.sets += [at],
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    note_sets(w, c, "{at}{c#index}.");
+  }
+}
+
+// Does `at` hold one of `mentions`?
+fn holds(mentions: vector<text>, at: text) -> boolean {
+  for m in mentions {
+    if m.starts_with(at) {
+      return true;
+    }
+  }
+  false
+}
+
+// `n` with the mentions named by variable `own`.
+fn rename(n: ir::Node, at: text, mentions: vector<text>, own: integer) -> ir::Node {
+  if !holds(mentions, at) {
+    return n;
+  }
+  if n is NdSpan { pos, inner } {
+    return ir::NdSpan { pos: pos, inner: rename(inner, at, mentions, own) };
+  }
+  kids = [for c in scope_fn::children(n) { rename(c, "{at}{c#index}.", mentions, own) }];
+  if !mentions.contains(at) {
+    return ir_pass_tree::with_children(n, kids);
+  }
+  match n {
+    NdSet => ir::NdSet { var: own, inner: kids[0]! },
+    NdVar => ir::NdVar { n: own },
+    NdCallRef => ir::NdCallRef { var: own, args: kids },
+    NdFnRefDnr => ir::NdFnRefDnr { n: own },
+    _ => n
+  }
+}
+
+// Does the innermost statement list that holds every one of `mentions` set the local in the first
+// statement that has one?
+fn begins_its_list(n: ir::Node, at: text, mentions: vector<text>) -> boolean {
+  u = scope_fn::unspan(n);
+  kids = scope_fn::children(u);
+  with = [for i in 0..len(kids) if holds(mentions, "{at}{i}.") { i }];
+  list = match u { NdBlock => true, NdLoop => true, NdInsert => true, _ => false };
+  if len(with) == 0 || mentions.contains(at) {
+    return false;
+  }
+  first = with[0]!;
+  place = "{at}{first}.";
+  if len(with) == 1 && !(list && mentions.contains(place)) {
+    return begins_its_list(kids[first]!, place, mentions);
+  }
+  list && mentions.contains(place) && scope_fn::unspan(kids[first]!) is NdSet
+}
+
+fn read(w: Reach, at: text, now: integer, captures: boolean) {
+  for r in w.reads {
+    if r.at == at {
+      r.seen = r.seen | now;
+      r.captures = r.captures || captures;
+      return;
+    }
+  }
+  w.reads += [Read { at: at, seen: now, captures: captures }];
+}
+
+fn names_local(n: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(n) { NdVar { n: x } => x == v, _ => false }
+}
+
+// The children of `n` in order, from the sets before them to those after.
+fn steps(w: Reach, kids: vector<ir::Node>, at: text, before: integer) -> integer {
+  now = before;
+  for c in kids {
+    now = step(w, c, "{at}{c#index}.", now);
+  }
+  now
+}
+
+// The sets that may have given the local its value after `n`, from those before it.
+fn step(w: Reach, n: ir::Node, at: text, now: integer) -> integer {
+  u = scope_fn::unspan(n);
+  kids = scope_fn::children(u);
+  match u {
+    NdSet { var } => {
+      after = steps(w, kids, at, now);
+      if var != w.f {
+        return after;
+      }
+      for i in 0..len(w.sets) {
+        if w.sets[i]! == at {
+          return 1 << i;
+        }
+      }
+      after
+    },
+    NdVar { n: x } => {
+      if x == w.f {
+        read(w, at, now, false);
+      }
+      now
+    },
+    NdFnRefDnr { n: x } => {
+      if x == w.f {
+        read(w, at, now, false);
+      }
+      now
+    },
+    NdCallRef { var } => {
+      after = steps(w, kids, at, now);
+      if var == w.f {
+        read(w, at, after, false);
+      }
+      after
+    },
+    NdCall { def_nr } => {
+      if def_nr == w.build && len(kids) > 0 && names_local(kids[0]!, w.f) {
+        read(w, "{at}0.", now, true);
+      }
+      steps(w, kids, at, now)
+    },
+    NdIf => {
+      test = step(w, kids[0]!, "{at}0.", now);
+      then = step(w, kids[1]!, "{at}1.", test);
+      then | step(w, kids[2]!, "{at}2.", test)
+    },
+    NdLoop => {
+      w.loops += [Jumps { stop: 0, again: 0 }];
+      start = now;
+      next = start | steps(w, kids, at, start) | w.loops[-1]!.again;
+      #ends "each round adds a set, and there are at most `MOST_SETS`"
+      while next != start {
+        start = next;
+        next = start | steps(w, kids, at, start) | w.loops[-1]!.again;
+      }
+      out = w.loops[-1]!.stop;
+      w.loops.remove(len(w.loops) - 1);
+      out
+    },
+    NdBreak { n: k } => {
+      if k < len(w.loops) {
+        w.loops[len(w.loops) - 1 - k].stop = w.loops[len(w.loops) - 1 - k]!.stop | now;
+      }
+      0
+    },
+    NdContinue { n: k } => {
+      if k < len(w.loops) {
+        w.loops[len(w.loops) - 1 - k].again = w.loops[len(w.loops) - 1 - k]!.again | now;
+      }
+      0
+    },
+    NdReturn => {
+      _ = steps(w, kids, at, now);
+      0
+    },
+    // Arms that run beside one another: a read in one may see a set in another.
+    NdParallel => {
+      all = now;
+      for c in kids {
+        all = all | step(w, c, "{at}{c#index}.", all);
+      }
+      for c in kids {
+        all = all | step(w, c, "{at}{c#index}.", all);
+      }
+      all
+    },
+    _ => steps(w, kids, at, now)
+  }
+}

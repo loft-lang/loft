@@ -87,6 +87,27 @@ make release-gate                        # every nightly against THIS commit in 
                                          #   reads it by HEAD's sha).  The 03:00 daily starts
                                          #   03:34–14:45 UTC on whatever main was; this does not
                                          #   excuse a red nightly — fix those the day they appear
+scripts/integration.py update            # merge integration-ready and the suite commit it pins,
+                                         #   then fetch its loft and check tools; `check` checks
+                                         #   what the branch changed since, `offer` hands the
+                                         #   checked, pushed commit to the joins, `offers` lists
+                                         #   what is offered — DEVELOPMENT.md § The integration branch
+scripts/lil_tools_fetch.py loft          # target/release/loft for these sources from GitHub, no
+                                         #   Rust build, where `integration` had the same ones
+scripts/lil_tools_fetch.py [--list]       # take the loft-in-loft check tools from GitHub's build
+                                         #   when one fits this checkout, instead of building them.
+                                         #   Every check does this itself; `--local-tools` or
+                                         #   LOFT_LIL_TOOLS=local builds here instead
+                                         #   (DEBUG_LOFT_IN_LOFT.md § Where the check's tools come from)
+scripts/pr_checks.py                     # the quick checks a pull request and integration-ready run, by the same commands (--list)
+scripts/ready_overview.py [COMMIT]       # can integration-ready carry `daily-pr`: what is fixed on it,
+                                         #   what was found by way of that, the round on it, how the loft-written
+                                         #   compiler stands beside the Rust one, and whether a PR can be cut
+scripts/chain_times.py keep --run ID     # what a pass of tools-build.yml cost, kept in the pre-release
+                                         #   timings-<month>: each job and step, program, suite cell and
+                                         #   built file.  Its own last job runs it; add `--dry-run --out DIR`
+                                         #   to look at a run here
+selfhost/bench/lil_check.py --tools      # per check tool: ready, being built, or what differs
 make falsify GUARD=<guard.loft> [REF=<commit>]  # does this guard FAIL on the build it was
                                          #   written to catch?  Compares exit/asserts/leak/
                                          #   panic apart and names the channel that moved.

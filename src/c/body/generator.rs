@@ -291,6 +291,15 @@ impl FnWriter<'_> {
                 self.line(ind, &step);
                 Ok(Some(E::new(t, super::kind_of(c))))
             }
+            // `@FR-G-Call` — the closure moves into the frame that reads it.
+            ("OpCoroutineAdopt", [g, Value::Var(f)]) if self.shapes[*f as usize] == CType::Fn => {
+                let g = as_ref(self.expr(g, ind)?)?;
+                let f = self.var(*f);
+                Ok(Some(E::new(
+                    format!("loft_gen_adopt(cx, {g}, &{f}, loft_drop_closure)"),
+                    K::Ref,
+                )))
+            }
             ("OpCoroutineRetain", [g]) => {
                 let g = self.expr(g, ind)?;
                 Ok(Some(E::new(
@@ -632,6 +641,18 @@ impl FnWriter<'_> {
                     "        if (fr->{n}.rec != 0) {{ {cascade}loft_free_ref(cx, fr->{n}); fr->{n} = loft_ref_null(cx); }}"
                 ),
             };
+        }
+        // `@FR-G-Call` — the closure a fn local holds, its captures with it.
+        let data = self.cx.data;
+        for v in crate::gen_facts::stopped_fn_locals(data, data.def(self.d)) {
+            if self.shapes[v as usize] == CType::Fn && !self.links[v as usize] {
+                let n = super::var_name(self.cx, self.d, v);
+                let _ = writeln!(
+                    bodies,
+                    "        if (fr->{n}.clos.rec != 0) {{ loft_drop_closure(cx, fr->{n}); \
+                     loft_free_ref(cx, fr->{n}.clos); fr->{n}.clos = loft_ref_null(cx); }}"
+                );
+            }
         }
         bodies.push_str("    }\n");
         for (_, n, c, param) in fields {

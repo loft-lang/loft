@@ -222,7 +222,7 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
 }
 
 // `Type::heap_def_nr` — through `base()`, -1 for none.
-fn heap_def_nr(t: ir::TypeT) -> integer {
+pub fn heap_def_nr(t: ir::TypeT) -> integer {
   match scope_fn::base(t) {
     TyReference { n } => n,
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },

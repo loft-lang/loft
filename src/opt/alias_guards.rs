@@ -57,6 +57,12 @@ fn var_pair(args: &[Value]) -> Option<(u16, u16)> {
     }
 }
 
+/// The store identity test the guards of `x` against `y` run under, read by the passes that
+/// decide such a guard at compile time and take it out.
+pub(super) fn identity_test(data: &Data) -> u32 {
+    data.def_nr("OpDistinctStore")
+}
+
 /// Lower (or, in report mode, list) every store guard between two names in different
 /// classes; answers how many.
 pub fn rewrite_program(data: &mut Data) -> usize {
@@ -65,7 +71,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     }
     let report = std::env::var("LOFT_ALIAS_GUARDS").as_deref() == Ok("report");
     let guarded = data.def_nr("OpFreeRefIfDistinct");
-    let distinct = data.def_nr("OpDistinctStore");
+    let distinct = identity_test(data);
     let present = data.def_nr("OpConvBoolFromRef");
     let plain = data.def_nr("OpFreeRef");
     let mut total = 0usize;

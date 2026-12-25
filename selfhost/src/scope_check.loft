@@ -13,6 +13,8 @@
 
 use ir;
 use scope_displaced_closure;
+use scope_pass_handover;
+use scope_returned_build;
 use scope_fn;
 use ir_pass_tree;
 use scope_scan;
@@ -63,13 +65,19 @@ use scope_exit_vector;
 use scope_const_fn;
 use scope_exit_record;
 use scope_handles;
+use scope_called_closures;
 use scope_capture_builds;
 use scope_rebound_captures;
 use scope_leaving_exit;
 use scope_record_presence;
 use scope_capture_home;
+use scope_delivery;
 use scope_capture_copy;
+use scope_value_names;
 use scope_loop_names;
+use scope_arm_binds;
+use scope_capture_binds;
+use scope_tuple_binds;
 use scope_held_answer;
 use store_records;
 use call_groups;
@@ -95,10 +103,19 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // @PLN239 P4 S7 — a function value's body answers in its return buffer.
   scope_variants::fill_value_bodies(b, from);
   scope_variants::rewrite_program(b, from);
-  // `@FR-B-Scope` — one fn local per loop that binds its name, before anything reads closures.
-  scope_loop_names::one_local_per_loop(b, from);
+  // `@FR-O-Owner` — a droppable vector in a tuple has a local of its own.
+  scope_tuple_binds::bind_members(b, from);
+  // `@FR-B-Scope` — one fn local per loop that binds its name, and one droppable per block,
+  // before anything reads closures or places a release.
+  scope_loop_names::one_local_per_scope(b, from);
+  // `@FR-L-CapOwn` — a droppable vector a closure captures, with one producer behind it.
+  scope_capture_binds::bind_apart(b, from);
+  // `@FR-O-Owner` — a droppable vector's branch, bound where each arm makes its value.
+  scope_arm_binds::bind_in_arms(b, from);
   // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.
   scope_held_answer::answer_in_place(b, from);
+  // `@FR-L-CapOwn` — a call's closure called without a name, released where it is the caller's.
+  scope_displaced_closure::release_unnamed_answers(b, from);
   // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites; the
   // clauses not carried refuse their function.
   reuse = scope_pure_reuse::rewrite_program(b, from, free, observes_entries: observes_entries);
@@ -164,6 +181,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // @PLN164 C3 — the callee half of `@FR-B-Disturb`, built once over the parser's bodies as the
   // pre-loop rewrites left them.
   ops.disturbed = scope_view_walk::disturbed_params(b);
+  ops.cw_done = [for _ in 0..len(b.data.definitions) { false }];
+  ops.cw_mask = [for _ in 0..len(b.data.definitions) { 0 }];
+  vw = scope_view_walk::new_walker(b, ops.disturbed);
+  ref_reach = scope_literal_host::set_ref_reach(b);
   // The definitions with a settled body: the standard library's, and each one laid out below.
   settled: vector<boolean> = [for d in b.data.definitions { d#index < from }];
   // The functions refused so far: Rust laid each out before the ones after it, so a summary of
@@ -197,22 +218,28 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       // A join copied into a container gives its bare call arms an owner before any analysis.
       vars = scope_fn::copy_function(d.variables);
+      // `@FR-L-CapOne` — each captured value of a rebound fn local has a name of its own.
+      named = scope_value_names::one_name_per_value(b, d.code[0]!, vars);
       // `@FR-L-CapOwn` — a closure built in a loop owns a copy of a plain closure it captures.
-      copied = scope_capture_copy::own_copy_per_build(b, d.code[0]!, vars, ops);
+      copied = scope_capture_copy::own_copy_per_build(b, named, vars, ops);
       // `@FR-L-CapOwn` — a vector local captured in a loop has one backing.
       homed = scope_capture_home::one_backing_per_capture(copied, vars, ops);
       jr = scope_join_rewrite::write_out_joined_copies(b, homed, vars);
       orig_code = scope_join_rewrite::reassociate_coalesce_chains(b, jr, vars);
       // `@FR-G-Hold` — a generator handle shared by a second holder takes a hold on its frame.
       orig_code = scope_handles::retain_shared_handles(b, d_nr, orig_code, vars);
+      // `@FR-G-Call` — a closure a generator reads lives as long as the handle.
+      orig_code = scope_called_closures::closures_outlive_their_frames(b, orig_code, vars);
       // `@FR-L-CapKeep` — a tuple local's fn member is mirrored by a fn local of its own.
       orig_code = scope_tuple_fn_mirror::mirror_tuple_fn_members(orig_code, vars);
+      // `@FR-H-Drop` — a `return` of another vector releases the elements the buffer still holds.
+      orig_code = scope_delivery::release_displaced(b, ops, d_nr, orig_code, vars);
       why = program[d_nr] ?? "";
       stale = stale_callees(b, from, d_nr, orig_code, refused_nrs);
       // Rust reads the definition's code during a scan (`data.def(d_nr).code()`): the parsed body
       // first, then each scan's result, installed before the next.
       installed = d.code[0]!;
-      ph = scope_phase::run_scan_phase(b, ops, d_nr, orig_code, vars, stale, [], [], [], installed);
+      ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], [], [], installed);
       installed = ph.code;
       late = ph.late;
       // A reassignment the scan wrote out per arm was seen in its VALUE form by every analysis
@@ -228,7 +255,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
         rw = scope_scan_set::rewrite_written_out(b, orig_code, vars, ph.written_v, ph.written_t, hit);
         if hit[0] {
           orig_code = rw;
-          ph = scope_phase::run_scan_phase(b, ops, d_nr, orig_code, vars, stale, [], late, sunk, installed);
+          ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], late, sunk, installed);
           installed = ph.code;
           for v in ph.late {
             if !late.contains(v) {
@@ -243,7 +270,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // A local an early sweep skipped as a view and the scan then made an owner: scan again
       // with it read as an owner from the start.  The rescans below carry the set.
       if why == "" && len(late) > 0 {
-        ph = scope_phase::run_scan_phase(b, ops, d_nr, orig_code, vars, stale, [], late, sunk, installed);
+        ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], late, sunk, installed);
         installed = ph.code;
         why = ph.why;
         for v in ph.late {
@@ -265,7 +292,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
               scope_scan::put(cmap, c.local, c.block);
             }
           }
-          ph = scope_phase::run_scan_phase(b, ops, d_nr, orig_code, vars, stale, cmap, late, sunk, installed);
+          ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, cmap, late, sunk, installed);
           installed = ph.code;
           why = ph.why;
           for c in confined {
@@ -277,6 +304,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // other name for it: on the scan's output, before anything reads its frees.
       if why == "" {
         ph.code = scope_displaced_closure::release_displaced(b, ops, ph.code, ph.function);
+        ph.code = scope_pass_handover::hand_over_each_pass(b, ops, ph.code, ph.function);
+        ph.code = scope_pass_handover::release_rebuilt_once(b, ph.code, ph.function);
+        ph.code = scope_returned_build::keep_what_goes_out(b, ph.code, ph.function, b.data.definitions[d_nr]!.returned[0] ?? ir::TyUnknown { n: 0 });
       }
       // Plan-57 last-use freeing — null-init relocation and early free.
       if why == "" {
@@ -326,7 +356,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // `@FR-R-ForwardResult` — a returned local bound from a call is built in the return buffer.
       code = scope_forward_result::rewrite(b, d_nr, code, ph.function);
       // `@FR-R-MoveLast`'s host clause, then `@FR-R-LiteralAppend`.
-      code = scope_literal_host::rewrite(b, d, code, ph.function, d.code[0]!, d.variables);
+      code = scope_literal_host::rewrite(b, d, code, ph.function, d.code[0]!, d.variables, d_nr: d_nr, reach_set_ref: ref_reach);
       code = scope_literal_append::rewrite(b, d, code, ph.function);
       // `@FR-R-ReturnField`.
       code = scope_return_field::rewrite(b, d, code, ph.function);
@@ -389,6 +419,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f));
       zcode = scope::zero_var_size(code);
       b.data.definitions[d_nr].code = [zcode];
+      scope_view_walk::clear_pd_memo(vw);
       settled[d_nr] = true;
     }
   }

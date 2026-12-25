@@ -1,0 +1,7 @@
+advice[slow-reference-parameter]: `&` on parameter `x` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/alias/q09_record_field_field_write_only.loft:8:23
+  |
+8 | fn f(x: &In, h: Out) { h.a.t = "new"; x.n = 5; }
+  |                       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

@@ -6,7 +6,7 @@
 //! the default prefill, on every backend.  The decision is made ONCE, here, and stored on the
 //! function as [`crate::data::NoPrefill`]: the locals whose every `OpDatabase(v, …)` heads a
 //! covering group, and the parent types whose every `OpNewRecord` does
-//! (`opt::ret_adopt::complete_writes`).  The IR keeps `OpDatabase` and `OpNewRecord`, so the
+//! (`complete_writes::complete_writes`).  The IR keeps `OpDatabase` and `OpNewRecord`, so the
 //! analyses that read a mint by its name are unchanged; each backend reads the fact where it
 //! writes the mint — the interpreter's code generator emits the no-prefill twin opcode
 //! (`OpDatabaseNP`, `OpNewRecordNP`), rustc and the C their no-prefill mint.  Keyed by local and
@@ -55,7 +55,7 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
         {
             continue;
         }
-        let c = crate::opt::ret_adopt::complete_writes(data, stores, d);
+        let c = crate::complete_writes::complete_writes(data, stores, d);
         let fact = if on {
             NoPrefill {
                 locals: c.db_vars.iter().copied().collect(),
@@ -84,7 +84,7 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
             //   record copy into a heap-owning field, a vector field bound by an append, a
             //   write narrower than its field); a local or element type with any mint that
             //   does; a mint that does not head a statement group of a block or loop
-            //   (`opt::ret_adopt::complete_writes`)
+            //   (`complete_writes::complete_writes`)
             crate::rewrite_census::fired("R-CompleteWrite", fact.locals.len() + fact.mints.len());
         }
         def.no_prefill = fact;

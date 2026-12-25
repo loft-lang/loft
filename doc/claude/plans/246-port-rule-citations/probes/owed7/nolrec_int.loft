@@ -1,0 +1,5 @@
+enum Tok { Num { x: integer }, Plus }
+struct Cur { src: vector<Tok>, pos: integer }
+fn num(c: Cur) -> integer? { match c { [ Num { x } ] => x, _ => null } }
+fn expr(c: Cur) -> integer? { match c { [ l: num, Plus, r: expr ] => l + r, [ l: num ] => l, _ => null } }
+fn main() { c = Cur { src: [Num { x: 2 }, Plus, Num { x: 5 }], pos: 0 }; print("{expr(c)}"); }

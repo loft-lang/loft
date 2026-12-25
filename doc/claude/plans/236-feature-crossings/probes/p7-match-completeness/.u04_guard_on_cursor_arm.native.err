@@ -1,0 +1,7 @@
+error: a guard is not supported on a cursor match arm — it would advance the cursor before the guard is tested; test inside the arm body instead
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/u04_guard_on_cursor_arm.loft:7:95
+  |
+7 | fn main() { c = Cur { toks: [Kw { k: 7 }, End], pos: 0 }; r = match c { [Kw { k }] if k > 3 => k, _ => -1 }; println("{r}"); }
+  |                                                                                               ^
+
+error: aborting due to 1 previous error

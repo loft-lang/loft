@@ -110,7 +110,7 @@ fn collect_loop_body_sets(node: &Value, mapping: &HashMap<u16, u16>, out: &mut V
 }
 
 /// Every variable assigned at any depth inside `node`.
-fn collect_sets_in(node: &Value, mapping: &HashMap<u16, u16>, out: &mut Vec<u16>) {
+pub(super) fn collect_sets_in(node: &Value, mapping: &HashMap<u16, u16>, out: &mut Vec<u16>) {
     if let Value::Set(v, _) = node.unspan() {
         let resolved = *mapping.get(v).unwrap_or(v);
         if !out.contains(&resolved) {
@@ -308,7 +308,19 @@ impl Scopes<'_> {
             // existing store, not to a `Set`: a REBUILD, and the record it overwrites is
             // released through its hook exactly as a reassigned one is.  The first
             // construction of a local (outside a loop) displaces nothing.
-            let rebuilt = self.in_place_rebuild(v, function, data);
+            if let Value::Set(ov, value) = v.unspan()
+                && crate::keys::split_before_rebind()
+            {
+                self.split_ended_name(*ov, value, function);
+            }
+            let next = bl.operators[i + 1..]
+                .iter()
+                .find(|n| !matches!(n.unspan(), Value::Line(_)));
+            let installed = self.link_install_snapshot(v, next, function, data);
+            ls.extend(installed);
+            let rebuilt = self
+                .in_place_rebuild(v, function, data)
+                .or_else(|| self.link_displaced(v, function, data));
             let rebind_release = self.vector_rebind_release(v, function, data);
             let mut keep_detach = Vec::new();
             if self.closure_keep.gated && !self.loops.is_empty() {
@@ -324,6 +336,7 @@ impl Scopes<'_> {
                     keep_detach = wrapped;
                 }
             }
+            let moved_build = self.closure_keep_moved_build(v, data);
             let call_rebind = self
                 .vector_call_rebind(v, function, data)
                 .or_else(|| self.closure_keep_rebind(v, function, data))
@@ -512,8 +525,16 @@ impl Scopes<'_> {
             if let Some((_, post)) = rebuilt {
                 // A vector literal's backing re-minted in place is REFILLED by the statements
                 // after this one, so its snapshot is released at the literal's end.
+                // The backing's hand-off flag is cleared here: the statement may hand the NEW
+                // elements off before it ends (a `&vector` written whole, loft#3004).
                 if remints_literal_backing(v, function, data) {
-                    at_end.extend(post);
+                    let (cleared, released): (Vec<Value>, Vec<Value>) =
+                        post.into_iter().partition(|p| {
+                            matches!(p, Value::Set(f, _)
+                                if function.label(*f).starts_with("__hoff_"))
+                        });
+                    ls.extend(cleared);
+                    at_end.extend(released);
                 } else {
                     ls.extend(post);
                 }
@@ -533,6 +554,7 @@ impl Scopes<'_> {
                 ls.extend(rebind_release);
                 ls.extend(call_release);
             }
+            ls.extend(moved_build);
             ls.extend(adopted_detach);
             // loft#1331 — DETACH an accumulator this statement repointed at a destination the
             // frame does not own, so the scope-exit sweep frees nothing instead of freeing the

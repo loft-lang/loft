@@ -13,6 +13,10 @@ A site is a line of compiler or runtime source naming the mechanism; the generat
 `src/fill.rs` is left out (its `#rust` templates are counted in `default/`).  A count is a
 trend instrument, not a proof: a site that moved counts once on each side.
 
+The compiler written in loft (`selfhost/src`, `lib/loft_*`) is counted beside it: `loft` by the
+same names, `own` by the names it gives a mechanism itself (LOFT_NAMES).  Both are reported and
+fail nothing: only the Rust side is held to REF.
+
 ⚠ This is a FLOOR, not the audit.  It finds only the names registered below; a new decider
 under a new name, a new field, or a condition built from existing ops counts as zero.  The
 audit is reading the diff (RUNTIME_LIFETIME.md § The PR phase); a decider found there is
@@ -84,18 +88,35 @@ WATCHED = {"M14", "M15"}
 
 PATHS = ["src", "default"]
 EXCLUDE = [":(exclude)src/fill.rs"]
+# The compiler in loft; `fill.loft` is generated, as `src/fill.rs` is.
+LOFT_PATHS = ["selfhost/src", "lib/loft_*/src/*.loft"]
+LOFT_EXCLUDE = [":(exclude)lib/loft_vm/src/fill.loft"]
+# What the compiler in loft spells its own way, so no registered name finds it.  M4's is the
+# bytecode runner asking a store's liveness itself: Rust's twins of those tests are M12, which
+# has no pattern, so that column has no Rust number to stand beside.
+LOFT_NAMES = {
+    "M4": r"crt::store_live\(",
+    "M10": r"cos\[.*\]\??\.holds\b",
+    "M16": r"store_serial\(|\bsince: integer|\.since\b",
+}
 
 
-def count(pattern, ref):
-    """Lines matching `pattern` under PATHS at `ref` (None: the working tree)."""
+def count(pattern, ref, paths=None):
+    """Lines matching `pattern` under `paths` (PATHS) at `ref` (None: the working tree)."""
     cmd = ["git", "grep", "-n", "-E", pattern]
     if ref:
         cmd.append(ref)
-    cmd += ["--", *PATHS, *EXCLUDE]
+    cmd += ["--", *(paths or PATHS + EXCLUDE)]
     out = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if out.returncode not in (0, 1):
         sys.exit(f"runtime_lifetime: git grep failed: {out.stderr.strip()}")
     return [line for line in out.stdout.splitlines() if line]
+
+
+def loft_sites(mid, pattern):
+    """The sites of a mechanism in the compiler written in loft, under either spelling."""
+    own = LOFT_NAMES.get(mid)
+    return count(f"{pattern}|{own}" if own else pattern, None, LOFT_PATHS + LOFT_EXCLUDE)
 
 
 # The emitted deciders, by group, in each dump.  `ir` is `loft introspect`'s IR, `bc` its
@@ -350,24 +371,26 @@ def main():
         found = [m for m in MECHANISMS if m[0] == args.sites]
         if not found:
             sys.exit(f"runtime_lifetime: no mechanism {args.sites}")
-        for line in count(found[0][2], None):
+        for line in count(found[0][2], None) + loft_sites(*found[0][::2]):
             print(line)
         return 0
 
     grew = []
-    print(f"{'id':4} {'sites':>6} {'at ref':>7} {'delta':>6}  mechanism")
+    ref = f" {'at ref':>7} {'delta':>6}" if args.against else ""
+    print(f"{'id':4} {'rust':>6}{ref} {'loft':>6} {'own':>5}  mechanism")
     for mid, name, pattern in MECHANISMS:
         now = len(count(pattern, None))
+        loft = len(count(pattern, None, LOFT_PATHS + LOFT_EXCLUDE))
+        own = len(loft_sites(mid, pattern)) - loft
+        ref = ""
         if args.against:
             then = len(count(pattern, args.against))
             delta = now - then
-            mark = "  (watched)" if mid in WATCHED else ""
-            print(f"{mid:4} {now:6} {then:7} {delta:+6}  {name}{mark}")
+            ref = f" {then:7} {delta:+6}"
             if delta > 0 and mid not in WATCHED:
                 grew.append(f"{mid} {name} (+{delta})")
-        else:
-            mark = "  (watched)" if mid in WATCHED else ""
-            print(f"{mid:4} {now:6} {'':7} {'':6}  {name}{mark}")
+        mark = "  (watched)" if mid in WATCHED else ""
+        print(f"{mid:4} {now:6}{ref} {loft:6} {own or '':>5}  {name}{mark}")
     if grew:
         print("\nrun-time lifetime code was added — remove it, or record the owner's acceptance "
               "(doc/claude/RUNTIME_LIFETIME.md § Allowed):")

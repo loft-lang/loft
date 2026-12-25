@@ -56,6 +56,7 @@ pub struct LoadedHeader {
   pub bundle: ir::Bundle,
   pub own: integer,
   pub source_len: integer,
+  pub source_hash: text,
   pub build: text,
   pub uses: vector<UseLine>,
   pub reaches: vector<UseLine>,
@@ -108,6 +109,7 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
   if hb == null {
     return null;
   }
+  home = per_file::dir_of(hdr_path);
   lines = keys_raw!.split('\n');
   if len(lines) == 0 {
     return null;
@@ -120,6 +122,7 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
     bundle: hb!,
     own: own,
     source_len: -1,
+    source_hash: "",
     build: "",
     uses: [],
     reaches: [],
@@ -142,7 +145,9 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
       continue;
     }
     if line.starts_with("@source ") {
-      h.source_len = (line[8..line.size()].trim() as integer?) ?? -1;
+      stamp = line[8..line.size()].trim().split(' ');
+      h.source_len = (stamp[0]! as integer?) ?? -1;
+      h.source_hash = if len(stamp) > 1 { stamp[1]! } else { "" };
     } else if line.starts_with("@build ") {
       h.build = line[7..line.size()].trim();
     } else if line.starts_with("@components ") {
@@ -150,11 +155,11 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
     } else if line.starts_with("@use ") {
       rest = line[5..line.size()];
       tb = rest.find("\t") ?? rest.size();
-      h.uses += [UseLine { label: rest[0..tb], path: if tb < rest.size() { rest[tb + 1..rest.size()] } else { "" } }];
+      h.uses += [UseLine { label: rest[0..tb], path: if tb < rest.size() { per_file::found_file(home, rest[tb + 1..rest.size()]) } else { "" } }];
     } else if line.starts_with("@reaches ") {
       rest = line[9..line.size()];
       tb = rest.find("\t") ?? rest.size();
-      h.reaches += [UseLine { label: rest[0..tb], path: if tb < rest.size() { rest[tb + 1..rest.size()] } else { "" } }];
+      h.reaches += [UseLine { label: rest[0..tb], path: if tb < rest.size() { per_file::found_file(home, rest[tb + 1..rest.size()]) } else { "" } }];
     } else if line.starts_with("@import ") {
       cols = line[8..line.size()].split('\t');
       if len(cols) >= 4 {
@@ -299,46 +304,46 @@ fn map_placed_type_t(t: ir::TypeT, own: integer, placed_own: vector<integer>, st
   }
 }
 
-fn map_placed_node(n: ir::Node, own: integer, placed_own: vector<integer>, stub_map: vector<integer>) -> ir::Node {
+fn map_placed_node(n: ir::Node, own: integer, placed_own: vector<integer>, stub_map: vector<integer>, names: per_file::FileNames) -> ir::Node {
   match n {
-    NdCall { def_nr, args } => ir::NdCall { def_nr: map_placed_def(def_nr, own, placed_own, stub_map), args: [for a in args { map_placed_node(a, own, placed_own, stub_map) }] },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: map_placed_def(def_nr, own, placed_own, stub_map), args: [for a in args { map_placed_node(a, own, placed_own, stub_map, names) }] },
     NdFnRef { def_nr, var, t } => ir::NdFnRef {
       def_nr: map_placed_def(def_nr, own, placed_own, stub_map),
       var: var,
       t: [for ft in t { map_placed_type_t(ft, own, placed_own, stub_map) }],
     },
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: map_placed_node(inner, own, placed_own, stub_map) },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: map_placed_node(inner, own, placed_own, stub_map) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: per_file::position_as(names, pos), inner: map_placed_node(inner, own, placed_own, stub_map, names) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: map_placed_node(inner, own, placed_own, stub_map, names) },
     NdIf { cond, t, f } => ir::NdIf {
-      cond: map_placed_node(cond, own, placed_own, stub_map),
-      t: map_placed_node(t, own, placed_own, stub_map),
-      f: map_placed_node(f, own, placed_own, stub_map),
+      cond: map_placed_node(cond, own, placed_own, stub_map, names),
+      t: map_placed_node(t, own, placed_own, stub_map, names),
+      f: map_placed_node(f, own, placed_own, stub_map, names),
     },
-    NdReturn { inner } => ir::NdReturn { inner: map_placed_node(inner, own, placed_own, stub_map) },
-    NdDrop { inner } => ir::NdDrop { inner: map_placed_node(inner, own, placed_own, stub_map) },
-    NdYield { inner } => ir::NdYield { inner: map_placed_node(inner, own, placed_own, stub_map) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: map_placed_node(inner, own, placed_own, stub_map) },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { map_placed_node(a, own, placed_own, stub_map) }] },
-    NdInsert { items } => ir::NdInsert { items: [for it in items { map_placed_node(it, own, placed_own, stub_map) }] },
-    NdTuple { items } => ir::NdTuple { items: [for it in items { map_placed_node(it, own, placed_own, stub_map) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for ar in arms { map_placed_node(ar, own, placed_own, stub_map) }] },
+    NdReturn { inner } => ir::NdReturn { inner: map_placed_node(inner, own, placed_own, stub_map, names) },
+    NdDrop { inner } => ir::NdDrop { inner: map_placed_node(inner, own, placed_own, stub_map, names) },
+    NdYield { inner } => ir::NdYield { inner: map_placed_node(inner, own, placed_own, stub_map, names) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: map_placed_node(inner, own, placed_own, stub_map, names) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { map_placed_node(a, own, placed_own, stub_map, names) }] },
+    NdInsert { items } => ir::NdInsert { items: [for it in items { map_placed_node(it, own, placed_own, stub_map, names) }] },
+    NdTuple { items } => ir::NdTuple { items: [for it in items { map_placed_node(it, own, placed_own, stub_map, names) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for ar in arms { map_placed_node(ar, own, placed_own, stub_map, names) }] },
     NdBlock { block } => {
       bl = block[0]!;
       bl.result = [for rt in bl.result { map_placed_type_t(rt, own, placed_own, stub_map) }];
-      bl.operators = [for op in bl.operators { map_placed_node(op, own, placed_own, stub_map) }];
+      bl.operators = [for op in bl.operators { map_placed_node(op, own, placed_own, stub_map, names) }];
       ir::NdBlock { block: [bl] }
     },
     NdLoop { block } => {
       bl = block[0]!;
       bl.result = [for rt in bl.result { map_placed_type_t(rt, own, placed_own, stub_map) }];
-      bl.operators = [for op in bl.operators { map_placed_node(op, own, placed_own, stub_map) }];
+      bl.operators = [for op in bl.operators { map_placed_node(op, own, placed_own, stub_map, names) }];
       ir::NdLoop { block: [bl] }
     },
     NdIter { var, create, next, init } => ir::NdIter {
       var: var,
-      create: map_placed_node(create, own, placed_own, stub_map),
-      next: map_placed_node(next, own, placed_own, stub_map),
-      init: map_placed_node(init, own, placed_own, stub_map),
+      create: map_placed_node(create, own, placed_own, stub_map, names),
+      next: map_placed_node(next, own, placed_own, stub_map, names),
+      init: map_placed_node(init, own, placed_own, stub_map, names),
     },
     _ => n,
   }
@@ -392,9 +397,9 @@ pub fn try_place_library(
     return false;
   }
   hdr = h!;
-  // Freshness check (`@source <len>`).
+  // Freshness check (`@source <len> <content hash>`).
   src_raw = file(f).content();
-  if src_raw == null || (hdr.source_len >= 0 && src_raw!.size() != hdr.source_len) {
+  if src_raw == null || src_raw!.size() != hdr.source_len || per_file::content_hash(src_raw!) != hdr.source_hash {
     return false;
   }
   lone = per_file::lone_member();
@@ -519,13 +524,13 @@ pub fn try_place_library(
 
   base_nr = len(e.b.data.definitions);
   placed_own: vector<integer> = [for i in 0..hdr.own { base_nr + i }];
+  names = per_file::placing_names(hdir, f);
 
   for i in 0..hdr.own {
     decl = hdr.bundle.data.definitions[i]!;
     decl.source = placed_src;
-    if decl.position.file == "" {
-      decl.position.file = f;
-    }
+    decl.position.file = if decl.position.file == "" { f } else { per_file::file_as(names, decl.position.file) };
+    decl.variables.file = per_file::file_as(names, decl.variables.file);
     // Map `known_type` via `hdr.type_keys`.
     if decl.known_type >= lib_ids::BASE_TYPES && decl.known_type != 65535 {
       tk_idx = decl.known_type - lib_ids::BASE_TYPES;
@@ -557,7 +562,7 @@ pub fn try_place_library(
     decl.attributes = [for a in decl.attributes {
       na = a;
       na.typedef = [for at in a.typedef { map_placed_type_t(at, hdr.own, placed_own, stub_map) }];
-      na.value = [for av in a.value { map_placed_node(av, hdr.own, placed_own, stub_map) }];
+      na.value = [for av in a.value { map_placed_node(av, hdr.own, placed_own, stub_map, names) }];
       na
     }];
     fn_copy = decl.variables;
@@ -567,7 +572,7 @@ pub fn try_place_library(
       nv
     }];
     decl.variables = fn_copy;
-    decl.code = [for c in decl.code { map_placed_node(c, hdr.own, placed_own, stub_map) }];
+    decl.code = [for c in decl.code { map_placed_node(c, hdr.own, placed_own, stub_map, names) }];
 
     new_d = len(e.b.data.definitions);
     e.b.data.definitions += [decl];
@@ -825,7 +830,8 @@ fn resolve_late_node(n: ir::Node, resolved: vector<integer>) -> ir::Node {
 // `per_file::LONE_REFUSED` if any strongly connected component of the call graph joins a function
 // of a parsed library member (`lone_sources`) with a function of another file.
 pub fn refuse_lone_cycles(e: el::El) {
-  if !per_file::lone_member() || len(e.placed.lone_sources) == 0 {
+  // `@PLN253`: `LOFT_PLACE_OVER_PARSED` builds such a member alone, its partners placed.
+  if !per_file::lone_member() || len(e.placed.lone_sources) == 0 || env_variable("LOFT_PLACE_OVER_PARSED") != null {
     return;
   }
   for g in call_groups::callee_first_groups_placed(e.b, e.placed) {

@@ -1,0 +1,503 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `@FR-G-Call`: a closure a generator call reads lives as long as the handle.  A
+// generator's body runs after its call returned, and it reads the closure it was called through
+// and each closure it was handed.  Before the scan places any release, such a closure is given one
+// owner that lasts, decided by the text: where the handle stays a local beside the name and the
+// name is bound again, the displaced closure waits in a local of the handle's block
+// (`__fwait_N`); where the handle leaves, the frame takes the closure (`OpCoroutineAdopt`), if
+// nothing reads the name after the call.  A name read again while its handle leaves needs a
+// closure for each, the copy of @PLN239 P5 S8.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use binds;
+use scope_fn;
+use scope_scan;
+use scope_closure_keep;
+use ir_pass_tree;
+
+// A place in the tree: the child numbers from the root down, each followed by a point, spans not
+// counted.  A block holds what starts with its own place.
+struct Site {
+  // The generator call, and the statement that binds its handle (or the call itself).
+  node: text,
+  bind: text,
+  // The closure waits already, bound beside the call.
+  kept: boolean,
+  at: integer,
+  blocks: vector<text>,
+  loops: vector<boolean>,
+  handle: integer,
+  // The argument the closure is handed as, -1 for the callee.
+  arg: integer,
+  // The fn local that holds it, -1 for one written in place.
+  holder: integer,
+  call: ir::Node
+}
+
+struct Bind { v: integer, node: text, at: integer, blocks: vector<text>, loops: vector<boolean>, waits: boolean }
+
+struct Found {
+  at: integer,
+  kept: boolean,
+  sites: vector<Site>,
+  binds: vector<Bind>,
+  // The handles something other than a step reads.
+  leaves: vector<integer>,
+  blocks: vector<text>,
+  loops: vector<boolean>
+}
+
+struct Cx { adopt: integer, waits: vector<integer> }
+
+// What one edit does at a place: `KIND` with the local it names.
+WAIT_BEFORE = 0;
+WAIT_AFTER = 1;
+ADOPT = 2;
+NAME = 3;
+
+struct Edit { kind: integer, local: integer, from: integer, arg: integer, adopt: integer, answer: ir::TypeT }
+
+// Place the owner of every closure a generator frame of this body reads.
+pub fn closures_outlive_their_frames(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+  cx = Cx { adopt: scope_fn::def_nr(b, "OpCoroutineAdopt"), waits: [] };
+  if cx.adopt < 0 || env_variable("LOFT_NO_CLOSURE_OUTLIVES") != null || !has_generator_call(b, f, code) {
+    return code;
+  }
+  out = code;
+  // One edit per round: an edit moves the nodes the next one is found by.
+  next = edit_one(b, out, f, cx);
+  #ends "each round gives one closure of the body its owner, and none twice"
+  while len(next) > 0 {
+    out = next[0]!;
+    next = edit_one(b, out, f, cx);
+  }
+  out
+}
+
+fn edit_one(b: ir::Bundle, code: ir::Node, f: ir::Function, cx: Cx) -> vector<ir::Node> {
+  w = Found { at: 0, kept: false, sites: [], binds: [], leaves: [], blocks: [], loops: [] };
+  walk(b, f, cx, code, "", w);
+  // The handle that lives longest first: what waits for it waits for the others too.
+  w.sites.sort_by(fn(s: Site) -> integer { len(s.blocks) * 16777216 + s.at });
+  for s in w.sites {
+    name = scope_fn::count(f);
+    v = s.holder;
+    if v < 0 {
+      value = scope_fn::children(s.call)[s.arg]!;
+      // A closure written in place ends with the caller's block.
+      if stays(w, s, -1) || !scope_closure_keep::given_by(b, value, f, code).ok {
+        continue;
+      }
+      own = scope_fn::add_temp_var(f, "__fown_{name}", operand_type(b, f, s, value));
+      return [edit(code, s.node, Edit { kind: NAME, local: own, from: -1, arg: s.arg, adopt: cx.adopt, answer: answer_type(b, f, s.call) })];
+    }
+    if stays(w, s, v) {
+      if s.kept {
+        continue;
+      }
+      home = home_of(w, s.handle);
+      live = home[0]!.blocks;
+      binds = [for k in w.binds if k.v == v { k }];
+      displaced = [for k in binds if within(k.blocks, live) && (k.at > s.at || shares_loop(k, s, len(live))) { k }];
+      open = [for k in displaced if !k.waits { k }];
+      if len(open) == 0 {
+        continue;
+      }
+      wait = scope_fn::add_temp_var(f, "__fwait_{name}", scope_fn::tp(f, v));
+      cx.waits += [wait];
+      looped = len([for k in displaced if in_loop(k.loops, len(live)) { 1 }]) > 0;
+      // In a loop a pass may displace this closure or another pass's: it is kept from the call on.
+      at = if looped { s.bind } else { open[0]!.node };
+      kind = if looped { WAIT_AFTER } else { WAIT_BEFORE };
+      out = edit(code, at, Edit { kind: kind, local: wait, from: v, arg: -1, adopt: cx.adopt, answer: ir::TyVoid });
+      return [declare(out, if len(live) == 0 { "" } else { live[-1]! }, wait)];
+    }
+    if scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) {
+      continue;
+    }
+    mine = [for o in w.sites if o.holder == v { o }];
+    elsewhere = len([for o in mine if o.node != s.node { 1 }]);
+    handed = len([for o in mine if o.arg >= 0 { 1 }]);
+    if elsewhere > 0 || value_reads(code, v) != handed
+      || !scope_closure_keep::unread_after_generator(code, f, v)
+      || !scope_closure_keep::builds_given(b, v, f, code).ok {
+      continue;
+    }
+    return [edit(code, s.node, Edit { kind: ADOPT, local: v, from: -1, arg: -1, adopt: cx.adopt, answer: ir::TyVoid })];
+  }
+  []
+}
+
+// Is `v` a closure's waiting local (`__fwait_N`)?
+pub fn waits(f: ir::Function, v: integer) -> boolean {
+  scope_fn::fn_label(f, v).starts_with("__fwait_")
+}
+
+// Do the blocks `path` lie in `outer`, the blocks around another node?
+fn within(path: vector<text>, outer: vector<text>) -> boolean {
+  if len(path) < len(outer) {
+    return false;
+  }
+  for o in outer {
+    if path[o#index]! != o {
+      return false;
+    }
+  }
+  true
+}
+
+// Is one of the blocks from depth `from` on a loop?
+fn in_loop(loops: vector<boolean>, from: integer) -> boolean {
+  for l in loops {
+    if l && l#index >= from {
+      return true;
+    }
+  }
+  false
+}
+
+// Do the bind and the call lie in one loop deeper than `from`?
+fn shares_loop(k: Bind, s: Site, from: integer) -> boolean {
+  for p in k.blocks {
+    i = p#index;
+    if i < from {
+      continue;
+    }
+    if (s.blocks[i] ?? "-") != p {
+      return false;
+    }
+    if k.loops[i]! {
+      return true;
+    }
+  }
+  false
+}
+
+// The first bind of `v`; empty for none.
+fn home_of(w: Found, v: integer) -> vector<Bind> {
+  for k in w.binds {
+    if k.v == v {
+      return [k];
+    }
+  }
+  []
+}
+
+// Does the handle of `s` stay a local that ends no later than the block `v` is bound in, or than
+// the statement for a closure written in place (`v` -1)?
+fn stays(w: Found, s: Site, v: integer) -> boolean {
+  if s.handle < 0 || scope_fn::has(w.leaves, s.handle) {
+    return false;
+  }
+  home = home_of(w, s.handle);
+  if len(home) == 0 {
+    return false;
+  }
+  of = home_of(w, v);
+  len(of) == 0 || within(home[0]!.blocks, of[0]!.blocks)
+}
+
+pub fn answer_type(b: ir::Bundle, f: ir::Function, call: ir::Node) -> ir::TypeT {
+  match scope_fn::unspan(call) {
+    NdCall { def_nr } => b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid,
+    NdCallRef { var } => match scope_fn::base(scope_fn::tp(f, var)) {
+      TyFunction { result } => result,
+      _ => ir::TyVoid
+    },
+    _ => ir::TyVoid
+  }
+}
+
+// Is `n` a call that answers a generator's handle, its frame not yet run?
+pub fn generator_call(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr } => {
+      def = b.data.definitions[def_nr]!;
+      binds::is_loft_defined(def) && len(def.code) > 0 && !(def.code[0]! is NdNull) && scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyIterator
+    },
+    NdCallRef => scope_fn::base(answer_type(b, f, n)) is TyIterator,
+    _ => false
+  }
+}
+
+fn has_generator_call(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
+  if generator_call(b, f, n) {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if has_generator_call(b, f, c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn param_type(b: ir::Bundle, f: ir::Function, call: ir::Node, i: integer) -> ir::TypeT {
+  match scope_fn::unspan(call) {
+    NdCall { def_nr } => {
+      a = b.data.definitions[def_nr]!.attributes[i];
+      if a == null { ir::TyVoid } else { a!.typedef[0] ?? ir::TyVoid }
+    },
+    NdCallRef { var } => match scope_fn::base(scope_fn::tp(f, var)) {
+      TyFunction { args } => args[i] ?? ir::TyVoid,
+      _ => ir::TyVoid
+    },
+    _ => ir::TyVoid
+  }
+}
+
+// The type of a closure written in place at the argument of `s`.
+fn operand_type(b: ir::Bundle, f: ir::Function, s: Site, value: ir::Node) -> ir::TypeT {
+  match scope_fn::unspan(value) {
+    NdBlock { block } => {
+      t = block[0]!.result[0] ?? ir::TyVoid;
+      if scope_fn::base(t) is TyFunction {
+        return t;
+      }
+    },
+    _ => {}
+  }
+  param_type(b, f, s.call, s.arg)
+}
+
+// How often `v` is read as a value.
+fn value_reads(n: ir::Node, v: integer) -> integer {
+  k = match n {
+    NdVar { n: x } => if x == v { 1 } else { 0 },
+    NdFnRef { var: x } => if x == v { 1 } else { 0 },
+    NdFnRefDnr { n: x } => if x == v { 1 } else { 0 },
+    _ => 0
+  };
+  for c in scope_fn::children(n) {
+    k += value_reads(c, v);
+  }
+  k
+}
+
+fn walk_children(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, at: text, w: Found) {
+  for c in scope_fn::children(n) {
+    walk(b, f, cx, c, "{at}{c#index}.", w);
+  }
+}
+
+fn waits_bind(cx: Cx, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdSet { var } => scope_fn::has(cx.waits, var),
+    _ => false
+  }
+}
+
+fn walk(b: ir::Bundle, f: ir::Function, cx: Cx, n0: ir::Node, at: text, w: Found) {
+  n = scope_fn::unspan(n0);
+  w.at += 1;
+  match n {
+    NdBlock => {
+      walk_block(b, f, cx, n, at, false, w);
+      return;
+    },
+    NdLoop => {
+      walk_block(b, f, cx, n, at, true, w);
+      return;
+    },
+    NdInsert { items } => {
+      if len(items) == 2 && waits_bind(cx, items[1]!) {
+        w.kept = true;
+        walk(b, f, cx, items[0]!, "{at}0.", w);
+        w.kept = false;
+        return;
+      }
+      if len(items) == 2 && waits_bind(cx, items[0]!) {
+        match scope_fn::unspan(items[1]!) {
+          NdSet { var, inner } => {
+            add_bind(w, var, "{at}1.", true);
+            walk(b, f, cx, inner, "{at}1.0.", w);
+          },
+          _ => {}
+        }
+        return;
+      }
+    },
+    NdSet { var, inner } => {
+      add_bind(w, var, at, scope_fn::unspan(inner) is NdNull);
+      if generator_call(b, f, inner) {
+        w.at += 1;
+        add_sites(b, f, inner, "{at}0.", var, at, [], w);
+        walk_children(b, f, cx, scope_fn::unspan(inner), "{at}0.", w);
+        return;
+      }
+    },
+    NdCall { def_nr, args } => {
+      if def_nr == cx.adopt {
+        walk_adopted(b, f, cx, n, at, w);
+        return;
+      }
+      name = b.data.definitions[def_nr]!.name;
+      if name.starts_with("OpCoroutineNext") || name == "OpCoroutineExhausted" || name.starts_with("OpCursor") {
+        for a in args {
+          if !(scope_fn::unspan(a) is NdVar) {
+            walk(b, f, cx, a, "{at}{a#index}.", w);
+          }
+        }
+        return;
+      }
+    },
+    NdVar { n: v } => scope_scan::set_add(w.leaves, v),
+    _ => {}
+  }
+  if generator_call(b, f, n) {
+    add_sites(b, f, n, at, -1, at, [], w);
+  }
+  walk_children(b, f, cx, n, at, w);
+}
+
+// A call whose frame has taken closures: the other closures it reads are still to place.
+fn walk_adopted(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, at: text, w: Found) {
+  taken: vector<integer> = [];
+  call = n;
+  place = at;
+  #ends "each round goes one call deeper"
+  while ir_pass_tree::is_call(call, cx.adopt) {
+    args = ir_pass_tree::args_of(call);
+    taken += [ir_pass_tree::var_of(args[1]!) ?? -1];
+    call = scope_fn::unspan(args[0]!);
+    place = "{place}0.";
+  }
+  add_sites(b, f, call, place, -1, place, taken, w);
+  walk_children(b, f, cx, call, place, w);
+}
+
+fn walk_block(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, at: text, is_loop: boolean, w: Found) {
+  blocks = [for x in w.blocks { x }];
+  loops = [for x in w.loops { x }];
+  w.blocks += [at];
+  w.loops += [is_loop];
+  walk_children(b, f, cx, n, at, w);
+  w.blocks = blocks;
+  w.loops = loops;
+}
+
+fn add_bind(w: Found, v: integer, at: text, waits: boolean) {
+  w.binds += [Bind { v: v, node: at, at: w.at, blocks: [for x in w.blocks { x }], loops: [for x in w.loops { x }], waits: waits }];
+}
+
+fn add_site(w: Found, call: ir::Node, at: text, handle: integer, bind: text, arg: integer, holder: integer) {
+  w.sites += [Site {
+    node: at, bind: bind, kept: w.kept, at: w.at, blocks: [for x in w.blocks { x }], loops: [for x in w.loops { x }],
+    handle: handle, arg: arg, holder: holder, call: scope_fn::unspan(call)
+  }];
+}
+
+// The closures the generator call `n0` reads, but for the holders in `taken`.
+fn add_sites(b: ir::Bundle, f: ir::Function, n0: ir::Node, at: text, handle: integer, bind: text, taken: vector<integer>, w: Found) {
+  n = scope_fn::unspan(n0);
+  match n {
+    NdCallRef { var } => if !scope_fn::has(taken, var) { add_site(w, n, at, handle, bind, -1, var); },
+    _ => {}
+  }
+  for a in scope_fn::children(n) {
+    x = scope_fn::unspan(a);
+    match x {
+      NdVar { n: v } => if scope_fn::base(scope_fn::tp(f, v)) is TyFunction && !scope_fn::has(taken, v) {
+        add_site(w, n, at, handle, bind, a#index, v);
+      },
+      _ => if !plain_fn(x) && scope_fn::base(param_type(b, f, n, a#index)) is TyFunction {
+        add_site(w, n, at, handle, bind, a#index, -1);
+      }
+    }
+  }
+}
+
+// A fn value that names a function and holds no closure.
+fn plain_fn(n: ir::Node) -> boolean {
+  match n {
+    NdFnRef { var } => var == scope_fn::NONE,
+    NdNull => true,
+    NdInt => true,
+    NdLong => true,
+    _ => false
+  }
+}
+
+// `n` with the node at `at` edited as `e` says.
+fn edit(n: ir::Node, at: text, e: Edit) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: edit(inner, at, e) },
+    _ => {
+      if at == "" {
+        return edited(n, e);
+      }
+      dot = at.find(".") ?? 0;
+      child = at[0..dot] as integer ?? 0;
+      rest = at[dot + 1..];
+      ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { if c#index == child { edit(c, rest, e) } else { c } }])
+    }
+  }
+}
+
+fn edited(n: ir::Node, e: Edit) -> ir::Node {
+  if e.kind == WAIT_BEFORE {
+    return ir::NdInsert { items: [scope_fn::v_set(e.local, ir::NdVar { n: e.from }), n] };
+  }
+  if e.kind == WAIT_AFTER {
+    return ir::NdInsert { items: [n, scope_fn::v_set(e.local, ir::NdVar { n: e.from })] };
+  }
+  if e.kind == ADOPT {
+    return ir::NdCall { def_nr: e.adopt, args: [n, ir::NdVar { n: e.local }] };
+  }
+  // The closure written in place gets a name: `{own = fn() {…}; adopt(g(own), own)}`.
+  args = scope_fn::children(n);
+  call = ir_pass_tree::with_children(n, [for a in args { if a#index == e.arg { ir::NdVar { n: e.local } } else { a } }]);
+  ops: vector<ir::Node> = [
+    scope_fn::v_set(e.local, args[e.arg]!),
+    ir::NdCall { def_nr: e.adopt, args: [call, ir::NdVar { n: e.local }] }
+  ];
+  ir::NdBlock { block: [ir_pass_tree::block("fn_call_tmp", ops, e.answer, 0)] }
+}
+
+// `wait = null` at the start of the block at `at`, which releases it at its end.
+fn declare(n: ir::Node, at: text, wait: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: declare(inner, at, wait) },
+    _ => {
+      kids = scope_fn::children(n);
+      if at == "" {
+        ops: vector<ir::Node> = [scope_fn::v_set(wait, ir::NdNull)];
+        ops += kids;
+        return ir_pass_tree::with_children(n, ops);
+      }
+      dot = at.find(".") ?? 0;
+      child = at[0..dot] as integer ?? 0;
+      rest = at[dot + 1..];
+      ir_pass_tree::with_children(n, [for c in kids { if c#index == child { declare(c, rest, wait) } else { c } }])
+    }
+  }
+}
+
+// The closure records whose closure a generator frame of this body takes, each with the backings
+// of what its build captures (`scope_closure_keep::builds_given`).
+pub fn given_builds(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<scope_scan::VarList> {
+  adopt = scope_fn::def_nr(b, "OpCoroutineAdopt");
+  taken: vector<integer> = [];
+  takers(code, adopt, taken);
+  out: vector<scope_scan::VarList> = [];
+  for v in taken {
+    g = scope_closure_keep::builds_given(b, v, f, code);
+    if g.ok {
+      out += g.records;
+    }
+  }
+  out
+}
+
+fn takers(n: ir::Node, adopt: integer, out: vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => if def_nr == adopt { out += [ir_pass_tree::var_of(args[1]!) ?? -1]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    takers(c, adopt, out);
+  }
+}

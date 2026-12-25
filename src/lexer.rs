@@ -68,6 +68,8 @@ pub enum LiteralSubscript {
     Unknown,
     /// Not subscripted, and compared: `[…] == v`, also from inside parentheses (`([…]) < v`).
     Compared,
+    /// The receiver of a method: `[…].map(…)`.
+    Receiver,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -84,6 +86,24 @@ pub struct Position {
     pub line: u32,
     /// The position on the line where this result was found.
     pub pos: u32,
+}
+
+/// The length of `bytes` and their FNV-1a/64 hash: what says a source file still holds what a
+/// stored header was written from, in any checkout, where a modification time says nothing.
+#[must_use]
+pub fn content_stamp(bytes: &[u8]) -> (u64, u64) {
+    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    (bytes.len() as u64, hash)
+}
+
+/// [`content_stamp`] of the file at `path` as it is now; `None` when it cannot be read.
+#[must_use]
+pub fn file_stamp(path: &str) -> Option<(u64, u64)> {
+    crate::file_access::read(path)
+        .ok()
+        .map(|b| content_stamp(&b))
 }
 
 /// A source file's name, held once per distinct name for the life of the process
@@ -3067,6 +3087,16 @@ impl Lexer {
         self.parse_snapshot.clear();
     }
 
+    /// The length and the content hash ([`content_stamp`]) of each file this parse read, by the
+    /// name it was read under: what the parse saw, whatever the file holds by now.
+    #[must_use]
+    pub fn read_files(&self) -> std::collections::HashMap<String, (u64, u64)> {
+        self.parse_snapshot
+            .iter()
+            .map(|(name, text)| (name.clone(), content_stamp(text.as_bytes())))
+            .collect()
+    }
+
     fn restart(&mut self, filename: &str) {
         self.position = Position {
             file: intern_file(filename),
@@ -3656,6 +3686,8 @@ impl Lexer {
                         found = Some(if self.peek_token("[") {
                             self.cont();
                             self.subscript_kind()
+                        } else if self.peek_token(".") {
+                            LiteralSubscript::Receiver
                         } else {
                             while self.peek_token(")") {
                                 self.cont();
@@ -3675,6 +3707,62 @@ impl Lexer {
                 depth -= 1;
             }
             self.cont();
+        }
+        self.revert(saved);
+        found
+    }
+
+    /// Is the closing `]` that comes next followed by a `+` chain with an operand that is a
+    /// call given something (`[7] + f(b)`, `[7] + [b.count()]`)?  Such an operand may read,
+    /// through what it is given, the place the chain is assigned to; a call through a function
+    /// value (`is_value` its name, or a `)`) may through what the closure captured.  A string
+    /// that opens a hole stops the scan, whose answer is then yes.  The lexer is restored.
+    pub fn peek_chain_gives_to_a_call(&mut self, is_value: impl Fn(&str) -> bool) -> bool {
+        let saved = self.link();
+        let mut depth: i32 = 0;
+        let mut found = false;
+        if self.has_token("]") && self.peek_token("+") {
+            // What a `(` would call: a name (`is_value` its answer) or a parenthesised value.
+            let mut callee = false;
+            // The call reaches a record without being given one here.
+            let mut reaches = false;
+            let mut after_dot = false;
+            loop {
+                if matches!(self.peek.has, LexItem::None) || (depth == 0 && self.peek_token(";")) {
+                    break;
+                }
+                if matches!(self.peek.has, LexItem::CString(_)) && self.mode != Mode::Code {
+                    found = true;
+                    break;
+                }
+                if self.peek_token("(") {
+                    self.cont();
+                    if callee && (reaches || !self.peek_token(")")) {
+                        found = true;
+                        break;
+                    }
+                    callee = false;
+                    depth += 1;
+                    continue;
+                }
+                if let LexItem::Identifier(name) = &self.peek.has {
+                    callee = true;
+                    reaches = after_dot || is_value(name);
+                } else {
+                    callee = self.peek_token(")");
+                    reaches = callee;
+                }
+                after_dot = self.peek_token(".");
+                if self.peek_token("[") || self.peek_token("{") {
+                    depth += 1;
+                } else if self.peek_token(")") || self.peek_token("]") || self.peek_token("}") {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                }
+                self.cont();
+            }
         }
         self.revert(saved);
         found

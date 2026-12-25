@@ -164,6 +164,20 @@ pub fn build_signature() -> String {
     )
 }
 
+/// [`build_signature`] for a library file's header and its stored unit (`headers`,
+/// `per_file_build`), without the commit the loft was built at: the content hash of its sources
+/// ([`build_identity_tag`]) says which compiler wrote them, so two lofts built from equal sources
+/// at different commits read each other's.
+#[must_use]
+pub fn header_signature() -> String {
+    format!(
+        "v{CACHE_FORMAT_VERSION}|{LOFT_VERSION}|{}|{}|{}",
+        target_triple(),
+        feature_signature(),
+        build_identity_tag(),
+    )
+}
+
 /// Which compiler BUILD this is, for the two startup caches (loft#1859): the content hash of
 /// the sources it was built from (`build.rs` `source_stamp`), the flags it was built with,
 /// and whether debug assertions are compiled in — the facts that decide what a parse
@@ -464,8 +478,36 @@ pub const INERT_ENV: &[(&str, EnvKey)] = &[
     // aside to be asked its layout, never what it was built from.  Counted, a run under it was
     // keyed apart from the unit it is meant to probe, so the probe it forces never ran.
     ("LOFT_FORCE_PROBE_RELOCATE_FAIL", EnvKey::Unit),
+    // Reports on what the scope pass decided and changes none of it: a unit's C is the same under
+    // it.  It counts for a cached parse, which would skip the checks it adds.
+    ("LOFT_STORE_GUARD", EnvKey::Unit),
     ("LOFT_DEBUG_TOKEN", EnvKey::Unit), // the debug channel's token
     ("LOFT_DEBUG_CONTROL", EnvKey::Unit), // the debug control channel
+    // How a build is run and what it reports, never what it writes: another job count threw
+    // away every stored unit of a per-file build.
+    ("LOFT_C_UNITS_JOBS", EnvKey::Unit), // how many processes run at once
+    ("LOFT_BUILD_TIMES", EnvKey::Unit),  // the report of what a build cost
+    ("LOFT_TRACE_PER_FILE", EnvKey::Unit), // which front ends and compiles run
+    ("LOFT_TRACE_HEADERS", EnvKey::Unit), // which headers are placed
+    ("LOFT_TRACE_SCOPE_SLOW", EnvKey::Unit), // which functions the scope pass is slow on
+    // Read by the scripts that build and run the check tools (`selfhost/bench/`), by no
+    // compiler.
+    ("LOFT_LIL_BUILD_JOBS", EnvKey::Unit),
+    ("LOFT_LIL_CGEN", EnvKey::Unit),
+    ("LOFT_LIL_ELAB", EnvKey::Unit),
+    ("LOFT_LIL_KEEP_STAGES", EnvKey::Unit),
+    ("LOFT_LIL_MIDDLE", EnvKey::Unit),
+    ("LOFT_LIL_RUNNER", EnvKey::Unit),
+    ("LOFT_LIL_STAGES", EnvKey::Unit),
+    ("LOFT_LIL_STAGE_TOOL_BUILD", EnvKey::Unit),
+    ("LOFT_LIL_STD_STORE", EnvKey::Unit),
+    ("LOFT_LIL_TOOLS", EnvKey::Unit),
+    ("LOFT_LIL_VM", EnvKey::Unit),
+    ("LOFT_HOST_BIN", EnvKey::Unit),
+    ("LOFT_TOOL_CACHE", EnvKey::Unit),
+    ("LOFT_TOOL_CACHE_MB", EnvKey::Unit),
+    ("LOFT_NO_TOOL_CACHE", EnvKey::Unit),
+    ("LOFT_NO_VERDICT_CACHE", EnvKey::Unit),
 ];
 
 /// Whether `name` is an environment variable that is part of `key`: any `LOFT_*` not on
@@ -1127,30 +1169,6 @@ pub fn clear_stale_native_target(
         return true;
     }
     false
-}
-
-/// Path of a library's *last-run source-hash* sidecar.
-/// Dev-interpret-on-edit compares this run's source hash against the one recorded
-/// here to decide "still being edited (changed since last run → interpret)" vs
-/// "stable (unchanged → build the cdylib)".
-fn run_hash_sidecar(profile_dir: &std::path::Path) -> std::path::PathBuf {
-    profile_dir.join(".loft-run-hash")
-}
-
-/// Read the source hash recorded on the previous run (None if absent/unreadable).
-#[must_use]
-pub fn read_run_source_hash(profile_dir: &std::path::Path) -> Option<u64> {
-    crate::file_access::read_to_string(run_hash_sidecar(profile_dir))
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-}
-
-/// Record `hash` as this run's library source hash (creates `profile_dir` if
-/// needed, since a library that has only ever interpreted has no artifact dir yet).
-/// Best-effort.
-pub fn write_run_source_hash(profile_dir: &std::path::Path, hash: u64) {
-    let _ = crate::file_access::create_dir_all(profile_dir);
-    let _ = crate::file_access::write(run_hash_sidecar(profile_dir), hash.to_string());
 }
 
 /// The `(bundle, manifest)` paths for the whole-program cache of
@@ -1891,6 +1909,19 @@ mod tests {
             0
         ));
         let _ = crate::file_access::remove_dir_all(&root);
+    }
+
+    /// `@FR-Art-Key` — a header is held against the sources of the loft that wrote it, not the
+    /// commit it was built at: two lofts of equal sources read each other's, and one source
+    /// changed refuses it.
+    /// @falsified-at f5beacaad9 — a header carried `build_signature`, which holds the commit
+    #[test]
+    fn a_header_is_held_against_the_sources_not_the_commit() {
+        let sig = header_signature();
+        assert!(sig.contains(env!("LOFT_BUILD_STAMP")), "{sig}");
+        if BUILD_ID.len() >= 7 {
+            assert!(!sig.contains(BUILD_ID), "{sig}");
+        }
     }
 
     #[test]

@@ -1325,6 +1325,12 @@ impl Scopes<'_> {
         };
         let d_nr = match self.fnref_target.get(v_nr).copied() {
             Some(d) if d != u32::MAX => d,
+            // `@FR-O-Owner` — a function value nothing resolves (a parameter, a local bound to
+            // two lambdas): the arm's answer is owned by the temp that takes it, as the same
+            // call written without the branch is.
+            _ if crate::keys::opaque_call_tail_lift() => {
+                return self.callref_owned_return(val, data, function, u32::MAX);
+            }
             _ => return None,
         };
         let def = data.def(d_nr);

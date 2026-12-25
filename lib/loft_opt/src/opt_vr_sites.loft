@@ -135,7 +135,7 @@ pub fn tuple_arg_ready(arg: ir::Node, tp: integer, admitted: vector<integer>, lo
 
 // `tuple_arg_form`: how `arg` crosses to a tuple parameter of layout `tp` — 0 as the tuple it
 // is, 1 a dense tuple widened, -1 a record read field by field.
-pub fn tuple_arg_form(c: opt_vr_shape::Ctx, arg: ir::Node, tp: integer) -> integer {
+pub fn tuple_arg_form(b: ir::Bundle, c: opt_vr_shape::Ctx, arg: ir::Node, tp: integer) -> integer {
   if tuple_arg_ready(arg, tp, c.admitted, c.locals) {
     return 0;
   }
@@ -144,7 +144,7 @@ pub fn tuple_arg_form(c: opt_vr_shape::Ctx, arg: ir::Node, tp: integer) -> integ
   }
   dense = opt_vr_layout::layout_record(tp);
   match loop_shape::unspan(arg) {
-    NdVar { n } => if opt_vr_shape::at(c.locals, n) == dense && opt_vr_shape::local_surely_present(c, n, []) { 1 } else { -1 },
+    NdVar { n } => if opt_vr_shape::at(c.locals, n) == dense && opt_vr_shape::local_surely_present(b, c, n, []) { 1 } else { -1 },
     NdCall { def_nr, args: _ } => if opt_vr_shape::at(c.admitted, def_nr) == dense && (c.sp[def_nr] ?? false) { 1 } else { -1 },
     _ => -1,
   }
@@ -185,7 +185,7 @@ fn decline(declined: vector<boolean>, d: integer) {
 }
 
 // `site_walk`: every admitted call in `node` at an operand position is declined.
-pub fn site_walk(c: opt_vr_shape::Ctx, node: ir::Node, pos: integer, declined: vector<boolean>) {
+pub fn site_walk(b: ir::Bundle, c: opt_vr_shape::Ctx, node: ir::Node, pos: integer, declined: vector<boolean>) {
   u = loop_shape::unspan(node);
   match u {
     NdCall { def_nr, args } => {
@@ -194,76 +194,76 @@ pub fn site_walk(c: opt_vr_shape::Ctx, node: ir::Node, pos: integer, declined: v
       }
       for a in args {
         ptp = param_key(c.params, def_nr, a#index);
-        here = if ptp >= 0 && tuple_arg_form(c, a, ptp) >= 0 { POS_BOUND } else { POS_OPERAND };
-        site_walk(c, a, here, declined);
+        here = if ptp >= 0 && tuple_arg_form(b, c, a, ptp) >= 0 { POS_BOUND } else { POS_OPERAND };
+        site_walk(b, c, a, here, declined);
       }
     },
-    NdCallRef { var, args } => site_walk_callref(c, var, args, pos, declined),
+    NdCallRef { var, args } => site_walk_callref(b, c, var, args, pos, declined),
     NdTuple { items } => {
       for a in items {
-        site_walk(c, a, POS_OPERAND, declined);
+        site_walk(b, c, a, POS_OPERAND, declined);
       }
     },
     NdSet { var, inner } => {
-      if forward_site(c.b, c.d, var, inner, c.admitted, c.locals) >= 0 {
+      if forward_site(b, c.d, var, inner, c.admitted, c.locals) >= 0 {
         match loop_shape::unspan(inner) {
           NdCall { def_nr: _, args } => {
             for a in args {
-              site_walk(c, a, POS_OPERAND, declined);
+              site_walk(b, c, a, POS_OPERAND, declined);
             }
           },
           _ => {},
         }
         return;
       }
-      site_walk(c, inner, if opt_vr_shape::at(c.locals, var) >= 0 { POS_BOUND } else { POS_OPERAND }, declined);
+      site_walk(b, c, inner, if opt_vr_shape::at(c.locals, var) >= 0 { POS_BOUND } else { POS_OPERAND }, declined);
     },
     NdBlock { block } => {
       bl = block[0]!;
       void = opt_vr_shape::result_void(bl);
       pv = pos;
-      at = value_position(c.b, bl.operators, pv);
+      at = value_position(b, bl.operators, pv);
       for op in bl.operators {
-        site_walk(c, op, if op#index == at && !void { pv } else { POS_DISCARD }, declined);
+        site_walk(b, c, op, if op#index == at && !void { pv } else { POS_DISCARD }, declined);
       }
     },
     NdInsert { items } => {
       pv = pos;
-      at = value_position(c.b, items, pv);
+      at = value_position(b, items, pv);
       for op in items {
-        site_walk(c, op, if op#index == at { pv } else { POS_DISCARD }, declined);
+        site_walk(b, c, op, if op#index == at { pv } else { POS_DISCARD }, declined);
       }
     },
     NdIf { cond, t, f } => {
-      site_walk(c, cond, POS_OPERAND, declined);
-      site_walk(c, t, pos, declined);
-      site_walk(c, f, pos, declined);
+      site_walk(b, c, cond, POS_OPERAND, declined);
+      site_walk(b, c, t, pos, declined);
+      site_walk(b, c, f, pos, declined);
     },
-    NdReturn { inner } => site_walk(c, inner, if c.own >= 0 { POS_TAIL } else { POS_OPERAND }, declined),
+    NdReturn { inner } => site_walk(b, c, inner, if c.own >= 0 { POS_TAIL } else { POS_OPERAND }, declined),
     NdLoop { block } => {
       for op in block[0]!.operators {
-        site_walk(c, op, POS_DISCARD, declined);
+        site_walk(b, c, op, POS_DISCARD, declined);
       }
     },
     NdParallel { arms } => {
       for a in arms {
-        site_walk(c, a, POS_OPERAND, declined);
+        site_walk(b, c, a, POS_OPERAND, declined);
       }
     },
-    NdDrop { inner } => site_walk(c, inner, POS_DISCARD, declined),
+    NdDrop { inner } => site_walk(b, c, inner, POS_DISCARD, declined),
     NdIter { var: _, create, next, init } => {
-      site_walk(c, create, POS_OPERAND, declined);
-      site_walk(c, next, POS_OPERAND, declined);
-      site_walk(c, init, POS_OPERAND, declined);
+      site_walk(b, c, create, POS_OPERAND, declined);
+      site_walk(b, c, next, POS_OPERAND, declined);
+      site_walk(b, c, init, POS_OPERAND, declined);
     },
-    NdTuplePut { var: _, idx: _, inner } => site_walk(c, inner, POS_OPERAND, declined),
-    NdYield { inner } => site_walk(c, inner, POS_OPERAND, declined),
+    NdTuplePut { var: _, idx: _, inner } => site_walk(b, c, inner, POS_OPERAND, declined),
+    NdYield { inner } => site_walk(b, c, inner, POS_OPERAND, declined),
     _ => {},
   }
 }
 
 // `site_walk_callref`: the site gate over a call through fn-ref `v`.
-fn site_walk_callref(c: opt_vr_shape::Ctx, v: integer, args: vector<ir::Node>, pos: integer, declined: vector<boolean>) {
+fn site_walk_callref(b: ir::Bundle, c: opt_vr_shape::Ctx, v: integer, args: vector<ir::Node>, pos: integer, declined: vector<boolean>) {
   rvr = opt_vr_layout::no_records();
   rvr.sites = c.sites;
   if pos == POS_OPERAND && opt_vr_layout::fnref_value(rvr, c.admitted, c.d, v) >= 0 {
@@ -278,6 +278,6 @@ fn site_walk_callref(c: opt_vr_shape::Ctx, v: integer, args: vector<ir::Node>, p
   for a in args {
     ptp = opt_vr_leaves::fnref_param(c.sites, c.params, c.d, v, a#index);
     here = if ptp >= 0 && tuple_arg_ready(a, ptp, c.admitted, c.locals) { POS_BOUND } else { POS_OPERAND };
-    site_walk(c, a, here, declined);
+    site_walk(b, c, a, here, declined);
   }
 }

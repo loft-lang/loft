@@ -640,6 +640,7 @@ fn a_unit_is_keyed_on_the_switches_that_change_its_code() {
             .arg("--lib")
             .arg(dir.join("lib"))
             .arg(&file)
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .env("LOFT_HOME", &home)
             .env("XDG_CACHE_HOME", home.join("cache"));
         if !k.is_empty() {
@@ -763,6 +764,11 @@ fn a_unit_is_keyed_on_the_components_it_binds() {
                     .env("LOFT_HOME", &home)
                     .env("XDG_CACHE_HOME", &home)
                     .env("LOFT_PER_FILE", per_file)
+                    // The unit is what is keyed: the interpreted run asks for it.
+                    .env(
+                        "LOFT_REQUIRE_NATIVE",
+                        if backend == "--interpret" { "1" } else { "0" },
+                    )
                     .output()
                     .expect("loft runs");
                 let err = String::from_utf8_lossy(&out.stderr).to_string();

@@ -1,0 +1,6 @@
+// @PLN239 P5 S8, @FR-L-CapHeap — the answer outlives the pass whose struct it reads; right today.
+// Prints `5 77`.
+struct P { a: integer }
+fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
+fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { f } }
+fn main() { a = fn() -> integer { 0 }; for i in 0..3 { p = P { a: i + 4 }; f = fn() -> integer { p.a }; if i == 1 { a = either(false, f); } } q = P { a: 77 }; println("{a()} {q.a}"); }

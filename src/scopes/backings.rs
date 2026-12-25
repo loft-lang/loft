@@ -40,6 +40,47 @@ pub(super) fn vector_literal_backings(
     out
 }
 
+/// The backing of the snapshot each literal backing was built from (`@FR-H-Drop`, loft#2993): a
+/// literal that reads the vector it replaces copies the old elements into `_build_src_N` first
+/// (`@FR-I-Comp`), and the rebind's end releases them there.  The next literal bound to the local
+/// a snapshot was filled from is the one built from it.
+pub(super) fn snapshot_backings(
+    code: &Value,
+    function: &Function,
+    data: &Data,
+) -> HashMap<u16, Vec<u16>> {
+    let mut out: HashMap<u16, Vec<u16>> = HashMap::default();
+    if !crate::keys::snapshot_release() {
+        return out;
+    }
+    let append = data.def_nr("OpAppendVector");
+    let mut sources: HashMap<u16, u16> = HashMap::default();
+    let mut waiting: HashMap<u16, Vec<u16>> = HashMap::default();
+    code.walk(&mut |n| match n.unspan() {
+        Value::Set(v, rhs) => {
+            let Some(b) = literal_backing_of(rhs, function, data) else {
+                return;
+            };
+            if function.label(*v).starts_with("_build_src_") {
+                sources.insert(*v, b);
+            } else if let Some(taken) = waiting.remove(v) {
+                out.entry(b).or_default().extend(taken);
+            }
+        }
+        Value::Call(d, args) if *d == append => {
+            if let (Some(Value::Var(src)), Some(Value::Var(from))) = (
+                args.first().map(Value::unspan),
+                args.get(1).map(Value::unspan),
+            ) && let Some(&b) = sources.get(src)
+            {
+                waiting.entry(*from).or_default().push(b);
+            }
+        }
+        _ => {}
+    });
+    out
+}
+
 /// The call buffers (`__ref_N`) each vector local is bound through, anywhere in `code`: the hidden
 /// return buffer a `Set(v, f(…, __ref_N))` hands the callee.  A rebind of `v` displaces the
 /// value the call delivered into whichever of them it held.
@@ -47,7 +88,7 @@ pub(super) fn vector_call_buffers(code: &Value, function: &Function) -> HashMap<
     let mut out: HashMap<u16, Vec<u16>> = HashMap::default();
     code.walk(&mut |n| {
         if let Value::Set(v, rhs) = n.unspan()
-            && let Some(b) = call_buffer_of(rhs, function)
+            && let Some(b) = producer_of(rhs, function)
         {
             let list = out.entry(*v).or_default();
             if !list.contains(&b) {
@@ -112,6 +153,7 @@ pub(super) fn producer_owned_vectors(
             Value::Set(x, rhs) if *x == v => match rhs.unspan() {
                 Value::Null => {}
                 _ if literal_backing_of(rhs, function, data).is_some() => {}
+                _ if value_call_owner(rhs).is_some_and(|b| bufs.contains(&b)) => {}
                 _ => match call_buffer_of(rhs, function) {
                     Some(b) if bufs.contains(&b) => own_calls += 1,
                     _ => ok = false,
@@ -162,6 +204,28 @@ pub(super) fn call_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
             Some(*b)
         }
         _ => None,
+    })
+}
+
+/// The owner of a call through a function value (`{ __ref_p2_N = f(…); __ref_p2_N }`): such a call
+/// is handed no buffer, so the store it answers is given to one (`@FR-O-Owner`).
+pub(super) fn value_call_owner(rhs: &Value) -> Option<u16> {
+    if let Value::Block(bl) = rhs.unspan()
+        && bl.name == "owned_fresh_bind"
+        && let [first, last] = &bl.operators[..]
+        && let (Value::Set(w, _), Value::Var(tail)) = (first.unspan(), last.unspan())
+        && w == tail
+    {
+        return Some(*w);
+    }
+    None
+}
+
+/// The producer a bind's right-hand side fills: the buffer it hands its callee, or the owner of
+/// what a function value answered.
+pub(super) fn producer_of(rhs: &Value, function: &Function) -> Option<u16> {
+    call_buffer_of(rhs, function).or_else(|| {
+        value_call_owner(rhs).filter(|&w| matches!(function.tp(w).base(), Type::Vector(_, _)))
     })
 }
 
@@ -255,13 +319,15 @@ pub(super) fn outer_collection_backing(
 
 /// Is `b` a hidden backing a vector local's elements live in — its `__vdb_N`, or the `__ref_N`
 /// buffer a call delivered it through?  Both are minted at the function's head.
-fn is_backing_name(function: &Function, b: u16) -> bool {
+pub(super) fn is_backing_name(function: &Function, b: u16) -> bool {
     let n = function.label(b);
     n.starts_with("__vdb_") || n.starts_with("__ref_")
 }
 
 /// The backing a vector bind fills: `OpGetField(<backing>, …)`, the shape the parser lowers a
-/// vector copy into.  `None` for any other bind.
+/// vector copy into, or the call buffer (`__ref_N`) a call is handed.  A name bound in two
+/// scopes has one type, whose dep names the LAST bind's backing (loft#2977).  `None` for any
+/// other bind.
 pub(super) fn bind_backing_of(value: &Value, function: &Function, data: &Data) -> Option<u16> {
     if let Value::Call(d, args) = value.unspan()
         && data.def(*d).name() == "OpGetField"
@@ -269,6 +335,9 @@ pub(super) fn bind_backing_of(value: &Value, function: &Function, data: &Data) -
         && is_backing_name(function, *b)
     {
         return Some(*b);
+    }
+    if crate::keys::call_bind_backing() {
+        return producer_of(value, function);
     }
     None
 }

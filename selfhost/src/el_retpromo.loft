@@ -860,6 +860,20 @@ pub fn bound_from_fresh_call(e: el::El, vars: el_vars::Vars, op: ir::Node, v: in
   }
 }
 
+// The call half of `classify_ret_promotion`'s `bound_to_vector_join`: a vector local a call
+// REBINDS — in a loop or a branch, from a callee answering a fresh store, or from a call that
+// reads the local — is not built into, so it takes no return buffer: it is copied there (`Bind`).
+// Asked of the syntax on the first pass and of the IR on the second.
+pub fn rebound_by_a_call(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer) -> boolean {
+  n = el_vars::name_of(vars, v);
+  syn_bound_from_fresh_call(e, vars.body, n)
+    || bound_from_fresh_call(e, vars, code, v)
+    || syn_call_set_nested(e, vars.body, n, false)
+    || call_rebound_nested(e, vars, code, v, false)
+    || syn_rebound_reading_itself(e, vars.body, n)
+    || rebound_reading_itself(e, code, v)
+}
+
 // `var_rebound_reading_itself`: `v` is set from a (non-operator) call one of whose arguments
 // reads `v`.  Renamed onto the buffer, `v` would be handed to that call as ITS buffer, which the
 // callee empties while reading it (loft#1895).

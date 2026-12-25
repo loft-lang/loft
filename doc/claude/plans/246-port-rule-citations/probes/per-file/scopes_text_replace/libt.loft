@@ -1,0 +1,3 @@
+pub struct Rec { pub a: text, pub n: integer }
+pub fn setname(q: Rec, k: integer) -> integer { for i in 0..k { q.a = "REPLACED-{i}-text-value"; } k + 6 }
+pub fn demo(k: integer) -> integer { r = Rec { a: "demo-{k}", n: 1 }; x = setname(r, k); r.n + x }

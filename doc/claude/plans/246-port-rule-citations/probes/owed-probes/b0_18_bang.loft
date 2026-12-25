@@ -1,0 +1,5 @@
+fn main() {
+  a: integer? = 5;
+  b = a !;
+  println("{b}");
+}

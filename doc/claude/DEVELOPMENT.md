@@ -17,6 +17,7 @@ documentation and tooling above code.  Everything needed to work on loft is in t
 
 ## Contents
 - [Branches](#branches) — [Stay close to `main`](#stay-close-to-main--rebase-rigorously) ·
+  [The `integration` branch](#the-integration-branch) ·
   [Opening a PR is the owner's call](#opening-a-pr-is-the-owners-call)
   · [The PR cycle](#the-pr-cycle) · [Probing a red step](#probing-a-red-step-during-pr-validation)
 - [Working on a change](#working-on-a-change) —
@@ -83,6 +84,84 @@ git cannot drop, and the only way out is to cherry-pick the genuine delta onto a
 The mechanics of rebasing onto a squash and of joining sibling checkouts are
 [JOINING.md](JOINING.md).
 
+### The `integration` branch
+
+`integration` is the joined work of all agents, under one name that outlives every PR.  The shared
+tools are built from it on GitHub; `integration-ready` follows once they work: that is the branch an agent brings its own up to date with.
+
+- **Only the agent that does the joins moves it**, to a joined commit that builds and whose
+  changed cells pass, with `scripts/integration.py push`.  Nobody
+  commits on it or works on it.
+- **Agents bring their branch up to date with `integration-ready`**, not with `integration`:
+  `scripts/integration.py update`, which merges it and never rebases: the receipts of the tests
+  name commits (`@falsified-at`), and a rebase gives those other names.  It is the newest commit
+  of `integration` whose `loft`, check tools and state of each tool built file by file can be
+  downloaded, and that passed `.github/workflows/tools-build.yml`, which tests only what such a
+  base needs: the builds, the language suite and loft-in-loft programs.
+- **The other checks of a push run on `integration-ready`** once it has moved
+  (`.github/workflows/ready-checks.yml`): the quick checks, clippy, the documents, the registers,
+  the censuses and the Rust tests of what changed since the last commit on which they were green.
+  **Green: a PR can be cut from the commit.**  Red does not take the branch back: the fix goes into
+  the next pass, or onto `daily-pr`.
+- **The round only reports** (`.github/workflows/ready-round.yml`): the full loft-in-loft run, and
+  the programs moros, crawler and routing with the libraries they use.  It names what a PR would be
+  red on; it makes way for a PR's own run and then does not run.
+- **`scripts/ready_overview.py` says of a commit** what it fixes, what that brought up, how its round
+  went, and in its last line whether a PR can be cut from it.
+- **The workflow moves `integration-ready`**, in its last job.  Where it is behind `integration`,
+  a pass is running or it is red, and a red one is fixed first.  One case needs a hand: when that
+  job alone is red because GitHub refused its push, the agent that does the joins moves the branch
+  to that same commit and runs the job again, which starts the checks; the job prints both commands.
+- **A branch reaches the joins as an offer.**  `scripts/integration.py check` checks what it
+  changed since `integration-ready`, and compiles the selfhost programs that reach a changed file;
+  `offer` records the pushed, green commit on GitHub with
+  the suite commit it pins, its issues, what was run, and whether its own loft has compiled the
+  check tools.  `offers` lists them, on any machine with a git login.
+- **One pass at a time.**  A push starts a pass on GitHub.  `integration` is
+  not pushed again until that pass has finished; work that becomes ready meanwhile is gathered
+  into the next one.  After a red pass the next push carries its fix.
+- **An important fix does not wait for the checks**: `scripts/integration.py push --urgent 'why'` stops
+  the checks and the round on `integration-ready` first, so the pass has their machines.  A commit
+  whose checks were stopped is not checked, neither green nor red.
+- **It only moves forward**, never by a forced push, so a branch based on it stays based on it.
+  Where the stacked branch was rebased after a PR landed, it moves by a merge commit that holds
+  the rebased branch's tree.
+- **It is not a release and not a PR's head.**  `main` changes through a PR alone, and the daily
+  one has a branch of its own with a fixed name, **`daily-pr`**, cut from an `integration-ready`
+  commit.  Passes on `integration` go on while that PR finishes.  A small fix the PR needs is
+  pushed to `daily-pr` by the agent that does the joins, without a pass, once the PR's run in
+  flight has finished, and is merged into the next pass as well.  GitHub deletes the branch when
+  the PR merges; the next pass merges `main`, and `daily-pr` is cut again.  Another PR is opened
+  only for a solid reason, an important fix.
+- **It is the one source of the tool builds.**  A push to it that changes loft or a check tool
+  starts `.github/workflows/tools-build.yml`, which offers `loft`, `lil_elab`, `lil_middle`,
+  `lil_vm` and `cgen` for Linux in the `tools` pre-release.  Each file is named for the content it
+  was built from, so a checkout takes a file that fits it exactly or builds its own
+  ([plan 255](plans/255-tools-as-packages.md)).
+- **How to read what it says**, and what to type at each step of work on the loft-written compiler:
+  [LOFT_IN_LOFT_WORKFLOW.md](LOFT_IN_LOFT_WORKFLOW.md).
+
+#### Ready executables, also in a cloud container
+
+A checkout of `integration-ready` compiles neither loft nor the check tools: GitHub has built them.
+The download is public, takes about half a minute and needs no login and no `gh`, also in a clone
+that holds one branch; Linux x86_64 only.
+
+```bash
+scripts/integration.py update                    # on your branch: merge it and fetch loft and the tools
+scripts/lil_tools_fetch.py loft                  # or only loft, at target/release/loft
+scripts/lil_tools_fetch.py                       # or only cgen, lil_elab, lil_middle and lil_vm
+target/release/loft --interpret prog.loft
+```
+
+- **They fit the sources they were built from.**  On a branch that changes `src/` or `default/` loft is
+  built here (`cargo build --release --bin loft`), and a tool after an edit in what it uses; the
+  script says which one fits and why another does not (`--list`).
+- **An executable the system cannot load is refused**, with "does not start on this system": its C
+  library is older than the build asks for.  loft is then built with `cargo`.
+- **Before you merge, read the branch's checks**, as above; afterwards hand your work on with
+  `scripts/integration.py check` and `offer`.
+
 ### Opening a PR is the owner's call
 
 **When** there is a PR is the owner's decision; **one agent runs it**: the merger (the
@@ -142,6 +221,9 @@ for the PR with tickets open, and then it is opened as asked.  The measurements 
 [DEVELOPMENT-history.md § The branch policy's costs, measured](DEVELOPMENT-history.md#the-branch-policys-costs-measured).
 
 ### The PR cycle
+
+Which checks keep every pass green, which belong to the PR and which run at night, and who stops
+when one is red: [CI_BUDGET.md § The rule that decides placement](CI_BUDGET.md#the-rule-that-decides-placement).
 
 Once the owner asks for a PR, it runs in three phases — **before-PR open-issue validation** (with the run-time lifetime audit),
 **PR red-step validation**, and **after-PR CI monitoring that stops once the post-merge runs

@@ -1,0 +1,7 @@
+error: 'cur#remove' is only valid on a loop iteration variable (e.g. 'for cur in collection { cur#remove }') or on a `&` link to a node of a list
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/remove/x02_plain_local_word_refused.loft:9:48
+  |
+9 | fn main() { l = mk(); cur = l.next; cur#remove; println(show(l)); }
+  |                                                ^
+
+error: aborting due to 1 previous error

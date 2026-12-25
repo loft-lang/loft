@@ -1,0 +1,15 @@
+warning[never-read]: Variable i is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r10_link_survives_loop_backedge.loft:8:65
+  |
+8 | fn main() { t = mk(); cur = &t.left.left; n = 0; for i in 0..2 { n += cur.key ?? 0; t.left = null; } println("{n}"); }
+  |                                                                 ^
+
+error: cannot write a value that may be null into a field of `t` while `cur` references a place inside it — writing null releases the record `cur` names, so a write through `cur` would no longer reach `t`. Move it after the last use of `cur`, or bind without `&` to work on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r10_link_survives_loop_backedge.loft:8:1
+  |
+8 | fn main() { t = mk(); cur = &t.left.left; n = 0; for i in 0..2 { n += cur.key ?? 0; t.left = null; } println("{n}"); }
+  | ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error

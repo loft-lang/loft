@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+#
+# Writes the C of a closed image.
+
+[package]
+name = "cgen"
+version = "0.1.0"
+loft = ">=2026.12"
+
+[program]
+entry = "../../selfhost/front/cgen.loft"
+tier = "ship"

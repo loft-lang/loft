@@ -12,6 +12,7 @@ use binds;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_story::*;
+use store_records_hosted::*;
 
 // ── `Graph` ordering & canonicalization ──
 
@@ -35,6 +36,7 @@ fn gnode_cmp(a: GraphNode, b: GraphNode) -> integer {
   if sc != 0 { return sc; }
   if a.param != b.param { return if a.param < b.param { -1 } else { 1 }; }
   if a.slot_of != b.slot_of { return if b.slot_of { -1 } else { 1 }; }
+  if a.hosted != b.hosted { return if a.hosted < b.hosted { -1 } else { 1 }; }
   0
 }
 
@@ -283,7 +285,7 @@ pub fn graph_canon(g: Graph) -> Graph {
   for n in ord_n {
     old = g.nodes[n]!;
     sl: vector<SlotTgt> = if len(old.slots) == 0 { [] } else { [for s in old.slots { SlotTgt { off: s.off, tgt: tr_tgt(map, s.tgt) } }] };
-    nodes += [GraphNode { site: old.site, freed: old.freed, slots: sl, param: old.param, slot_of: old.slot_of }];
+    nodes += [GraphNode { site: old.site, freed: old.freed, slots: sl, param: old.param, slot_of: old.slot_of, hosted: old.hosted }];
   }
   born: vector<BornMeta> = [];
   for b in g.born {
@@ -491,7 +493,7 @@ fn widen_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> vector<Graph
     for i in 0..len(key.nodes) {
       nd = key.nodes[i]!;
       if nd.freed != ND_LIVE {
-        key.nodes[i] = GraphNode { site: nd.site, freed: ND_LIVE, slots: nd.slots, param: nd.param, slot_of: nd.slot_of };
+        key.nodes[i] = GraphNode { site: nd.site, freed: ND_LIVE, slots: nd.slots, param: nd.param, slot_of: nd.slot_of, hosted: nd.hosted };
       }
     }
     keys += [key];
@@ -511,7 +513,7 @@ fn widen_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> vector<Graph
         ma = mg.nodes[ni]!;
         gb = gb_g.nodes[ni]!;
         if ma.freed != gb.freed {
-          mg.nodes[ni] = GraphNode { site: ma.site, freed: ND_MAYBE, slots: ma.slots, param: ma.param, slot_of: ma.slot_of };
+          mg.nodes[ni] = GraphNode { site: ma.site, freed: ND_MAYBE, slots: ma.slots, param: ma.param, slot_of: ma.slot_of, hosted: ma.hosted };
         }
       }
       j += 1;
@@ -613,7 +615,7 @@ pub fn shapes_start(def: ir::Definition, enabled: boolean) -> Shapes {
         t = g_add_node(g, UMAX);
         if is_node_tgt(t) {
           nd = g.nodes[t]!;
-          g.nodes[t] = GraphNode { site: nd.site, freed: nd.freed, slots: nd.slots, param: p, slot_of: nd.slot_of };
+          g.nodes[t] = GraphNode { site: nd.site, freed: nd.freed, slots: nd.slots, param: p, slot_of: nd.slot_of, hosted: nd.hosted };
         }
         g_put(g, p, t);
       }
@@ -790,7 +792,17 @@ pub fn operand_tgt(r: Run, g: Graph, v: ir::Node) -> integer {
       } else if nm == "OpGetDbRef" {
         rv = first_var(args, 0);
         off = const_offset(args, 1);
-        if rv != null && off != null { g_slot(g, g_get(g, rv!), off!) } else { TGT_UNKNOWN }
+        if off == null {
+          TGT_UNKNOWN
+        } else if rv != null {
+          g_slot(g, g_get(g, rv!), off!)
+        } else {
+          // A slot of the closure record a struct's field holds.
+          held = if len(args) > 0 && env_variable("LOFT_RECORDS_NO_HOSTED_SLOT") == null { hosted_record(r, g, args[0]!) } else { TGT_UNKNOWN };
+          g_slot(g, held, off!)
+        }
+      } else if nm == "OpRefFromChildRec" {
+        hosted_record(r, g, v)
       } else {
         TGT_UNKNOWN
       }
@@ -860,7 +872,7 @@ pub fn shape_free(r: Run, g: Graph, t: integer, how: text, cause: text) {
   } else {
     was = label_tgt(r, g, t);
     nd = g.nodes[t]!;
-    g.nodes[t] = GraphNode { site: nd.site, freed: ND_FREED, slots: nd.slots, param: nd.param, slot_of: nd.slot_of };
+    g.nodes[t] = GraphNode { site: nd.site, freed: ND_FREED, slots: nd.slots, param: nd.param, slot_of: nd.slot_of, hosted: nd.hosted };
     note_step(r, g, true, "{how} frees {was}");
   }
 }
@@ -870,10 +882,11 @@ pub fn shape_cascade(r: Run, g: Graph, t: integer, name: text) {
     return;
   }
   site = g.nodes[t]!.site;
-  if site == UMAX {
+  tp = g.nodes[t]!.hosted;
+  if tp == 0 && site == UMAX {
     return;
   }
-  offs = cascade_frees(r, skey(site, false));
+  offs = if tp != 0 { record_type_frees(r, tp) } else { cascade_frees(r, skey(site, false)) };
   if offs == null {
     return;
   }
@@ -901,6 +914,25 @@ pub fn shape_use(r: Run, g: Graph, t: integer, what: text) {
   }
 }
 
+// The store `t` a local `v` hands on, to a record's slot or another name: a read of `v`.  A
+// parameter's store is not judged: the caller's records say who else names it.
+fn shape_captured(r: Run, g: Graph, v: ir::Node, t: integer, how: text) {
+  if is_node_tgt(t) && t < len(g.nodes) && g.nodes[t]!.param != VMAX {
+    return;
+  }
+  if !(binds::unspan_node(v) is NdVar) {
+    return;
+  }
+  of = render_val(r, v);
+  had = r.shape.has_subject;
+  under = "{r.shape.subject}";
+  r.shape.has_subject = true;
+  r.shape.subject = of;
+  shape_use(r, g, t, "{how} `{of}`");
+  r.shape.has_subject = had;
+  r.shape.subject = under;
+}
+
 // ── Binds, displaced frees, scope ends, levels, tuples, args ──
 
 fn rhs_tgt(r: Run, g: Graph, v: ir::Node, is_fn: boolean) -> integer {
@@ -917,7 +949,8 @@ fn rhs_tgt(r: Run, g: Graph, v: ir::Node, is_fn: boolean) -> integer {
     NdInt { n: _ } => if is_fn { TGT_NULL } else { TGT_UNKNOWN },
     NdCall { def_nr, args: _ } => {
       nm = if def_nr >= 0 && def_nr < len(r.b.data.definitions) { r.b.data.definitions[def_nr]!.name } else { "" };
-      if nm == "OpNullRefSentinel" || nm == "OpRefAlias" || nm == "OpFnRefClosure" || nm == "OpGetDbRef" {
+      if nm == "OpNullRefSentinel" || nm == "OpRefAlias" || nm == "OpFnRefClosure" || nm == "OpGetDbRef"
+          || nm == "OpRefFromChildRec" {
         operand_tgt(r, g, u)
       } else {
         TGT_UNKNOWN
@@ -953,6 +986,10 @@ fn reduce_allowed(has_sites: boolean, sites: vector<integer>, params: vector<int
     return t;
   }
   nd = g.nodes[t]!;
+  // The records name the struct's store where a field's closure record is read.
+  if nd.hosted != 0 {
+    return t;
+  }
   if (nd.site != UMAX && !iset_has(sites, nd.site)) || (nd.param != VMAX && !iset_has(params, nd.param)) {
     return TGT_UNKNOWN;
   }
@@ -1203,7 +1240,7 @@ pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Nod
       if bt == null {
         continue;
       }
-      t = reduce_allowed(has_sites, allowed_sites, allowed_params, g, bt!);
+      t = host_record(r, g, val, reduce_allowed(has_sites, allowed_sites, allowed_params, g, bt!));
       old = g_get(g, x);
       if stash && is_node_tgt(old) && (is_node_tgt(t) || t == TGT_NULL) && old != t {
         op = g.nodes[old]!.param;
@@ -1647,7 +1684,7 @@ pub fn shapes_answer(r: Run, st: State, call_node: ir::Node, call_nid: integer, 
         for n in before..len(h.nodes) {
           if at != n {
             nd = h.nodes[n]!;
-            h.nodes[n] = GraphNode { site: nd.site, freed: ND_FREED, slots: nd.slots, param: nd.param, slot_of: nd.slot_of };
+            h.nodes[n] = GraphNode { site: nd.site, freed: ND_FREED, slots: nd.slots, param: nd.param, slot_of: nd.slot_of, hosted: nd.hosted };
           }
         }
       }
@@ -1772,6 +1809,20 @@ fn split_one_graph(r: Run, cond: ir::Node, g: Graph) -> SplitPair {
           };
         }
         return SplitPair { t_items: [], f_items: [SplitItem { g: g, sure: true }] };
+      }
+      // Two closure records in fields, told apart by the record.
+      if nm == "OpEqRef" && len(args) == 2 {
+        e1 = operand_tgt(r, g, args[1]!);
+        if (a0 == TGT_NULL || hosted_type(g, a0) != 0) && (e1 == TGT_NULL || hosted_type(g, e1) != 0) {
+          if a0 == e1 {
+            return SplitPair { t_items: [SplitItem { g: g, sure: true }], f_items: [] };
+          }
+          return SplitPair { t_items: [], f_items: [SplitItem { g: g, sure: true }] };
+        }
+        return SplitPair {
+          t_items: [SplitItem { g: clone_graph(g), sure: false }],
+          f_items: [SplitItem { g: g, sure: false }]
+        };
       }
       if nm == "OpDistinctStore" && len(args) == 2 {
         a1 = operand_tgt(r, g, args[1]!);
@@ -2126,7 +2177,7 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
       if is_node_tgt(gt) {
         replace_walked(r, g, gt, "`{rn}` was made again");
         nd = g.nodes[gt]!;
-        g.nodes[gt] = GraphNode { site: site, freed: ND_LIVE, slots: [], param: nd.param, slot_of: nd.slot_of };
+        g.nodes[gt] = GraphNode { site: site, freed: ND_LIVE, slots: [], param: nd.param, slot_of: nd.slot_of, hosted: nd.hosted };
         note_step(r, g, true, "`{rn}` re-initialised in place: {label_tgt(r, g, gt)}");
       } else {
         t = mint_node(r, g, site);
@@ -2154,6 +2205,27 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
     shapes_finish(r, st, out);
     return;
   }
+  // A capture written into the record of a struct's field, read in place: the frame's hand-over at
+  // an exit.  A field whose build is not known gets a record of its own.
+  field = if nm == "OpSetDbRef" && len(args) > 0 { hosted_place(r, args[0]!, "OpRefFromChildRec") } else { null };
+  if field != null {
+    off = const_offset(args, 1);
+    if off == null || len(args) < 3 { return; }
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      t = operand_tgt(r, g, args[2]!);
+      host = g_get(g, field!.h);
+      if is_node_tgt(host) && written_slot(g, host, field!.slot) == null {
+        _ = host_in(g, host, field!.slot, field!.tp);
+      }
+      shape_captured(r, g, args[2]!, t, "the capture of");
+      g_set_slot(g, written_slot(g, host, field!.slot) ?? TGT_UNKNOWN, off!, t);
+      out += [g];
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
   if nm == "OpSetDbRef" {
     off = const_offset(args, 1);
     if var0 == null || off == null || len(args) < 3 { return; }
@@ -2167,6 +2239,7 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
       t = operand_tgt(r, g, v_arg);
       rec = g_get(g, rv);
       shape_use(r, g, rec, "a write into `{rn}`");
+      shape_captured(r, g, v_arg, t, "the capture of");
       if r.facts_enabled && is_node_tgt(rec) && is_node_tgt(t) {
         holder = store_name(r, g, rec);
         held = store_name(r, g, t);
@@ -2210,7 +2283,7 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
       if is_node_tgt(from_t) && is_node_tgt(dst_t) {
         copied_slots: vector<SlotTgt> = [for s in g.nodes[from_t]!.slots { s }];
         nd = g.nodes[dst_t]!;
-        g.nodes[dst_t] = GraphNode { site: nd.site, freed: nd.freed, slots: copied_slots, param: nd.param, slot_of: nd.slot_of };
+        g.nodes[dst_t] = GraphNode { site: nd.site, freed: nd.freed, slots: copied_slots, param: nd.param, slot_of: nd.slot_of, hosted: nd.hosted };
       }
       if moves && is_node_tgt(from_t) && g.nodes[from_t]!.param == VMAX {
         cause = end_cause(r, g, src);
@@ -2338,14 +2411,33 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
     shapes_finish(r, st, out);
     return;
   }
+  if nm == "OpRefAlias" {
+    if len(args) == 0 { return; }
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      shape_captured(r, g, args[0]!, operand_tgt(r, g, args[0]!), "a second name of");
+      out += [g];
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
   if nm == "OpDropFnRef" || nm.ends_with("_OpDropAll") {
     if var0 == null { return; }
+    of_record = nm == "OpDropFnRef" || nm.contains("__closure_");
     fv = var0!;
     fnm = var_name(r, fv);
     out: vector<Graph> = [];
     for g0 in st.shapes.gs {
       g = clone_graph(g0);
-      shape_cascade(r, g, g_get(g, fv), fnm);
+      if of_record {
+        shape_cascade(r, g, g_get(g, fv), fnm);
+      } else {
+        // A struct's cascade runs that of the closure record in each fn field.
+        for held in hosted_by(g, g_get(g, fv)) {
+          shape_cascade(r, g, held, fnm);
+        }
+      }
       out += [g];
     }
     shapes_finish(r, st, out);
@@ -2412,7 +2504,64 @@ pub fn shapes_call(r: Run, st: State, call_nid: integer, d: integer, args: vecto
   shapes_walk_reads(r, st, args);
   shapes_write_backs(r, st, d, args);
   shapes_call_effect(r, st, call_nid, d, args);
+  shapes_hosted_handed(r, st, d, args);
   r.shape.has_subject = false;
+}
+
+// A name of a store at this line is no evidence about it.
+fn no_evidence(r: Run, x: integer) {
+  nm = var_name(r, x);
+  for i in 0..len(r.shape.events) {
+    ev = r.shape.events[i]!;
+    if ev.line == r.line && ev.subj == nm {
+      r.shape.events[i] = ShapeEvent { line: ev.line, subj: ev.subj, ok: false };
+      return;
+    }
+  }
+  r.shape.events += [ShapeEvent { line: r.line, subj: nm, ok: false }];
+}
+
+// `@FR-L-CapOwn` — a struct handed to a call (`set(h, 3)`): the callee may write a fn field of it,
+// whose old record then releases what it captured.  So each store a record of the struct holds is
+// freed on some path from here, and a name of it at this line is no evidence.  Its own cascade
+// (`OpDropAll`) is followed release by release instead.
+fn shapes_hosted_handed(r: Run, st: State, d: integer, args: vector<ir::Node>) {
+  if st.shapes.mode != SHAPES_SET || d < 0 || d >= len(r.has_summary) || !r.has_summary[d]! || r.b.data.definitions[d]!.name.ends_with("_OpDropAll") {
+    return;
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    records: vector<integer> = [];
+    for i in 0..len(args) {
+      x = first_var(args, i);
+      if x != null {
+        records += hosted_by(g, g_get(g, x!));
+      }
+    }
+    for rec in records {
+      if !is_node_tgt(rec) || rec >= len(g.nodes) {
+        continue;
+      }
+      held = [for s in g.nodes[rec]!.slots { s.tgt }];
+      for t in held {
+        if !is_node_tgt(t) || t >= len(g.nodes) || g.nodes[t]!.param != VMAX {
+          continue;
+        }
+        nd = g.nodes[t]!;
+        if nd.freed == ND_LIVE {
+          g.nodes[t] = GraphNode { site: nd.site, freed: ND_MAYBE, slots: nd.slots, param: nd.param, slot_of: nd.slot_of, hosted: nd.hosted };
+        }
+        for e in g.names {
+          if e.tgt == t && e.v != RESULT_VAR {
+            no_evidence(r, e.v);
+          }
+        }
+      }
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
 }
 
 // A store minted into the hidden return buffer goes back only through the answer: on a path whose

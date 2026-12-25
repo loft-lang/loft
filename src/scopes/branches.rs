@@ -202,6 +202,38 @@ impl Scopes<'_> {
         nv
     }
 
+    /// Split `ov` for a bind of `value` where the name's earlier binding has ENDED (`(B-Scope)`),
+    /// so that `var_mapping` answers the variable this bind writes.  A statement's bind is split
+    /// ahead of the questions asked of its target (does it displace a value?), which the ended
+    /// binding would answer for the new one (loft#2977).
+    pub(super) fn split_ended_name(&mut self, ov: u16, value: &Value, function: &mut Function) {
+        let ended = |s: &Self, v: u16| {
+            s.var_scope
+                .get(&v)
+                .is_some_and(|at| *at != s.scope && !s.stack.contains(at))
+        };
+        // An existing split is replaced only once its own scope has ended too.
+        if !ended(self, ov)
+            || self
+                .var_mapping
+                .get(&ov)
+                .is_some_and(|&copy| !ended(self, copy))
+        {
+            return;
+        }
+        if crate::env_once!(std::env::var("LOFT_LOG").as_deref() == Ok("scope_debug")) {
+            eprintln!(
+                "[scope_debug] copy trigger: var={ov} name='{}' current_scope={} stack={:?} \
+                 value={value:?}",
+                function.name(ov),
+                self.scope,
+                self.stack,
+            );
+        }
+        let nv = self.split_variable(function, ov, &[value]);
+        self.var_mapping.insert(ov, nv);
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn scan_if(
         &mut self,
@@ -487,12 +519,13 @@ impl Scopes<'_> {
         {
             return false;
         }
-        // A local the arm hands OUT — as the arm's value (`w = if c { a = …; a } else { … }`) or
-        // through a `return` — leaves the arm, so the arm's end is not its owner's death.
+        // A local the arm hands OUT as its value (`w = if c { a = …; a } else { … }`) leaves the
+        // arm, so the arm's end is not its owner's death.  One a `return` hands out leaves on
+        // that path alone, whose own exit moves it; the paths that go on end it with the arm.
         if leaves_as_value(t_val, v)
             || leaves_as_value(f_val, v)
-            || t_facts.returned.contains(&v)
-            || f_facts.returned.contains(&v)
+            || (!crate::keys::returned_arm_local()
+                && (t_facts.returned.contains(&v) || f_facts.returned.contains(&v)))
         {
             return false;
         }

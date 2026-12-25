@@ -268,7 +268,7 @@ fn name_of(p: Syntax, n: integer) -> text {
 
 // ── types ────────────────────────────────────────────────────────────────────────────────────
 
-// Type <- TupleType / FnType / NamedType                         definitions.rs parse_type_full
+// Type <- TupleType / FnType / NamedType
 fn ty(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -511,7 +511,7 @@ fn quest(p: Syntax) -> integer? {
 
 // ── the file ─────────────────────────────────────────────────────────────────────────────────
 
-// File <- FileDirective* UseDecl* TopItem* End                               mod.rs parse_file
+// File <- FileDirective* UseDecl* TopItem* End
 pub fn parse_file(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -525,7 +525,7 @@ pub fn parse_file(p: Syntax) -> integer? {
   }
 }
 
-// `#width 32`, `#package`, `#cwd`, `#link static` — before the first `use`.   mod.rs, width32.rs
+// `#width 32`, `#package`, `#cwd`, `#link static` — before the first `use`.
 fn directive(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -546,7 +546,6 @@ fn semi(p: Syntax) -> integer? {
 }
 
 // UseDecl <- 'pub'? 'use' ('self' '::' Ident / Ident) ('as' Ident)? ImportSpec? ';'
-//                                                              imports.rs parse_use_self, mod.rs
 fn use_decl(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -590,7 +589,7 @@ fn alias(p: Syntax) -> integer? {
 }
 
 // ImportSpec <- '::' ('*' / '(' ImportName (',' ImportName)* ')' / ImportName), held in a
-// carrier `SUse` (only `star` and `names`).                         imports.rs parse_import_spec
+// carrier `SUse` (only `star` and `names`).
 // Several names are grouped with `()`: a flat comma list is no spec (@C76).
 fn import_spec(p: Syntax) -> integer? {
   at = p.pos;
@@ -612,7 +611,7 @@ fn import_name(p: Syntax) -> integer? {
 }
 
 // TopItem <- 'pub'? (Capability / Enum / TypeAlias / Function / Struct / Interface / Constant)
-//                                                                      mod.rs, in this order
+//   in this order
 fn top_item(p: Syntax) -> integer? {
   match p {
     [d: capability] => d,
@@ -630,7 +629,7 @@ fn top_item(p: Syntax) -> integer? {
   }
 }
 
-// Capability <- 'capability' Ident ('.' Ident)*                       definitions.rs (no `;`)
+// Capability <- 'capability' Ident ('.' Ident)*                       (no `;`)
 // A capability group's declaration, its dotted name the namespace (@PLN86 P6.1).
 fn capability(p: Syntax) -> integer? {
   at = p.pos;
@@ -643,7 +642,7 @@ fn capability(p: Syntax) -> integer? {
 
 // ── functions ────────────────────────────────────────────────────────────────────────────────
 
-// TestMark <- '#' 'test'                       C23-R10, mod.rs has_test_mark: a test, by its mark
+// TestMark <- '#' 'test'                       C23-R10: a test, by its mark
 fn test_mark(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -653,7 +652,7 @@ fn test_mark(p: Syntax) -> integer? {
 }
 
 // RoutineMark <- '#' ('recursive' 'unbounded'? / 'long' / 'unmeasured' / 'allocates') Str?
-//                              @FR-F-Mark (@C199), mod.rs has_routine_mark; a missing text is refused
+//                              @FR-F-Mark (@C199); a missing text is refused
 fn routine_mark(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -677,7 +676,7 @@ fn routine_word(p: Syntax) -> integer? {
 }
 
 // Function <- TestMark? ('fn' / 'operator') FnName TypeVars? '(' Params ')' ('->' 'const'? Type Deps?)?
-//             CapLink? (';' / Block ';'?) Annotation*                  definitions.rs parse_function
+//             CapLink? (';' / Block ';'?) Annotation*
 fn fn_decl(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -941,7 +940,6 @@ fn const_mark(p: Syntax) -> integer? {
 
 // FieldItem <- 'const' / 'not' 'null' / ('computed'/'virtual'/'init'/'default') '(' Expr ')'
 //            / ('assert'/'CHECK') '(' Expr (',' Expr)? ')' / Type ('=' Expr)? CapLink*
-//                                                               definitions.rs parse_field
 fn field_item(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1162,7 +1160,7 @@ fn empty_literal_allowed(p: Syntax) -> integer? {
 
 // ── statements ───────────────────────────────────────────────────────────────────────────────
 
-// Block <- '{' (';' / Stmt StmtEnd)* '}'                       control.rs parse_block_inner
+// Block <- '{' (';' / Stmt StmtEnd)* '}'
 // A block ends a control head: a `{` inside it is a block or a literal as anywhere else.
 pub fn block(p: Syntax) -> integer? {
   at = p.pos;
@@ -1236,7 +1234,7 @@ fn nested_fn(p: Syntax) -> integer? {
   d
 }
 
-// LoopMark <- '#' (('bound' / 'decreases') Expr / Ident Str?)  @FR-F-Mark (@C199), mod.rs has_loop_mark
+// LoopMark <- '#' (('bound' / 'decreases') Expr / Ident Str?)  @FR-F-Mark (@C199)
 // `#ends "…"`, `#bound <expr>`, `#decreases <expr>`, `#endless "…"`; any other word is kept for
 // the elaborator to refuse.  The expression is kept in `bound` for either word.
 fn loop_mark(p: Syntax) -> integer? {
@@ -1312,98 +1310,366 @@ fn void_if(p: Syntax) -> integer? {
   }
 }
 
-// Zero-width: the `if` here has an `else`, and each of its arms — through `else if` — is a block
-// that closes nothing or whose last token before its `}` is a `;`.
-fn void_if_ahead(p: Syntax) -> integer? {
-  i = p.pos;
-  if !(p.src[i] is KwIf) {
-    return null;
+fn is_assign_tok(t: Tok?) -> boolean {
+  t is Assign || t is PlusEq || t is MinusEq || t is StarEq || t is SlashEq || t is PercentEq
+}
+
+fn is_parallel_kw(t: Tok?) -> boolean {
+  match t {
+    Ident { name } => name == "parallel",
+    _ => false
   }
+}
+
+// Advance from `from` to the `{` at bracket depth 0 that opens a control-flow body, skipping any
+// `is Variant { field }` capture braces inside the head expression.
+fn skip_head_to_lbrace(p: Syntax, from: integer) -> integer {
+  i = from;
+  depth = 0;
   #decreases len(p.src) - i
-  while i < len(p.src) && p.src[i] is KwIf {
-    // (The condition: up to the `{` at bracket depth 0, skipping any capture / literal `{ … }`
-    // followed by `{`, `|` or another condition operator.)
-    i += 1;
-    depth = 0;
-    #decreases len(p.src) - i
-    while i < len(p.src) {
-      if depth == 0 && p.src[i] is LBrace {
-        bd0 = 0;
-        k = i;
-        #decreases len(p.src) - k
-        while k < len(p.src) {
-          if p.src[k] is LBrace {
-            bd0 += 1;
-          } else if p.src[k] is RBrace {
-            bd0 -= 1;
-            if bd0 == 0 {
-              break;
-            }
-          }
-          k += 1;
-        }
-        if k + 1 < len(p.src) && (p.src[k + 1] is LBrace || p.src[k + 1] is Pipe || p.src[k + 1] is Dot) {
+  while i < len(p.src) {
+    t = p.src[i];
+    if depth == 0 && (t is Semi || t is RBrace) {
+      return -1;
+    }
+    if depth == 0 && t is LBrace {
+      k = skip_braced_tokens(p, i);
+      if k + 1 < len(p.src) {
+        nx = p.src[k + 1];
+        if nx is LBrace || nx is Pipe || nx is Dot || nx is AndAnd || nx is OrOr || nx is KwAnd || nx is KwOr {
           i = k + 1;
           continue;
         }
-        break;
       }
-      if p.src[i] is LParen || p.src[i] is LBracket {
-        depth += 1;
-      } else if p.src[i] is RParen || p.src[i] is RBracket {
-        depth -= 1;
-      }
-      i += 1;
+      return i;
     }
-    if i >= len(p.src) {
-      return null;
-    }
-    j = void_block_end(p, i);
-    if j < 0 {
-      return null;
-    }
-    i = j + 1;
-    if i >= len(p.src) || !(p.src[i] is KwElse) {
-      return null;
+    if t is LParen || t is LBracket {
+      depth += 1;
+    } else if t is RParen || t is RBracket {
+      depth -= 1;
     }
     i += 1;
-    if i < len(p.src) && p.src[i] is LBrace {
-      return if void_block_end(p, i) >= 0 { p.pos } else { null };
-    }
-  }
-  null
-}
-
-// The `}` closing the void block opened at `i`, or -1 where it is no void block.
-fn void_block_end(p: Syntax, i: integer) -> integer {
-  bd = 0;
-  j = i;
-  #decreases len(p.src) - j
-  while j < len(p.src) {
-    if p.src[j] is LBrace {
-      bd += 1;
-    } else if p.src[j] is RBrace {
-      bd -= 1;
-      if bd == 0 {
-        return if j == i + 1 || p.src[j - 1] is Semi { j } else { -1 };
-      }
-    }
-    j += 1;
   }
   -1
 }
 
-// Zero-width: the `match` here has arms, and at its own depth every `=>` is followed by a block
-// that closes nothing or whose last token before its `}` is a `;`.
+fn void_loop_end(p: Syntax, start: integer) -> integer {
+  cur = start;
+  if cur < len(p.src) && p.src[cur] is Hash {
+    if cur + 1 >= len(p.src) || !(p.src[cur + 1] is Ident) {
+      return -1;
+    }
+    cur += 2;
+    depth = 0;
+    #decreases len(p.src) - cur
+    while cur < len(p.src) {
+      tk = p.src[cur];
+      if depth == 0 && (tk is KwFor || tk is KwWhile) {
+        break;
+      }
+      if depth == 0 && (tk is Semi || tk is LBrace || tk is RBrace) {
+        return -1;
+      }
+      if tk is LParen || tk is LBracket {
+        depth += 1;
+      } else if tk is RParen || tk is RBracket {
+        depth -= 1;
+      }
+      cur += 1;
+    }
+  }
+  if cur >= len(p.src) || !(p.src[cur] is KwFor || p.src[cur] is KwWhile || is_parallel_kw(p.src[cur])) {
+    return -1;
+  }
+  lb = skip_head_to_lbrace(p, cur + 1);
+  if lb < 0 {
+    return -1;
+  }
+  rb = skip_braced_tokens(p, lb);
+  if rb < len(p.src) { rb } else { -1 }
+}
+
+fn void_if_end(p: Syntax, start: integer, require_else: boolean) -> integer {
+  cur = start;
+  need_else = require_else;
+  #decreases len(p.src) - cur
+  while cur < len(p.src) && p.src[cur] is KwIf {
+    lb = skip_head_to_lbrace(p, cur + 1);
+    if lb < 0 {
+      return -1;
+    }
+    rb = skip_braced_tokens(p, lb);
+    if rb >= len(p.src) {
+      return -1;
+    }
+    if rb + 1 >= len(p.src) || !(p.src[rb + 1] is KwElse) {
+      return if need_else { -1 } else { rb };
+    }
+    if void_block_end(p, lb) != rb {
+      return -1;
+    }
+    after_else = rb + 2;
+    if after_else >= len(p.src) {
+      return -1;
+    }
+    if p.src[after_else] is KwIf {
+      cur = after_else;
+      need_else = false;
+      continue;
+    }
+    if p.src[after_else] is LBrace {
+      return void_block_end(p, after_else);
+    }
+    return -1;
+  }
+  -1
+}
+
+fn void_match_end(p: Syntax, start: integer) -> integer {
+  if start >= len(p.src) || !(p.src[start] is KwMatch) {
+    return -1;
+  }
+  lb = skip_head_to_lbrace(p, start + 1);
+  if lb < 0 {
+    return -1;
+  }
+  m_end = skip_braced_tokens(p, lb);
+  if m_end >= len(p.src) {
+    return -1;
+  }
+  i = lb + 1;
+  arms = 0;
+  #decreases m_end - i
+  while i < m_end {
+    fa = -1;
+    depth = 0;
+    k = i;
+    while k < m_end {
+      tk = p.src[k];
+      if depth == 0 && tk is FatArrow {
+        fa = k;
+        break;
+      }
+      if tk is LBrace || tk is LParen || tk is LBracket {
+        depth += 1;
+      } else if tk is RBrace || tk is RParen || tk is RBracket {
+        depth -= 1;
+      }
+      k += 1;
+    }
+    if fa < 0 {
+      return -1;
+    }
+    arm_start = fa + 1;
+    if arm_start >= m_end {
+      return -1;
+    }
+    at0 = p.src[arm_start];
+    if at0 is LBrace {
+      j = void_block_end(p, arm_start);
+      if j < 0 {
+        return -1;
+      }
+      i = j + 1;
+    } else if at0 is KwIf {
+      j = void_if_end(p, arm_start, false);
+      if j < 0 {
+        return -1;
+      }
+      i = j + 1;
+    } else if at0 is KwMatch {
+      j = void_match_end(p, arm_start);
+      if j < 0 {
+        return -1;
+      }
+      i = j + 1;
+    } else if at0 is KwFor || at0 is KwWhile || at0 is Hash || is_parallel_kw(at0) {
+      j = void_loop_end(p, arm_start);
+      if j < 0 {
+        return -1;
+      }
+      i = j + 1;
+    } else {
+      adepth = 0;
+      ak = arm_start;
+      has_assign = false;
+      while ak < m_end {
+        atk = p.src[ak];
+        if adepth == 0 && atk is Comma {
+          break;
+        }
+        if adepth == 0 && is_assign_tok(atk) {
+          has_assign = true;
+        }
+        if atk is LBrace || atk is LParen || atk is LBracket {
+          adepth += 1;
+        } else if atk is RBrace || atk is RParen || atk is RBracket {
+          adepth -= 1;
+        }
+        ak += 1;
+      }
+      is_jump = at0 is KwReturn || at0 is KwBreak || at0 is KwContinue;
+      if !is_jump && !has_assign {
+        return -1;
+      }
+      i = ak;
+    }
+    arms += 1;
+    if i < m_end && p.src[i] is Comma {
+      i += 1;
+    }
+  }
+  if arms > 0 { m_end } else { -1 }
+}
+
+// The `}` closing the void block opened at `i`, or -1 where it is no void block.
+fn void_block_end(p: Syntax, i: integer) -> integer {
+  if i >= len(p.src) || !(p.src[i] is LBrace) {
+    return -1;
+  }
+  end_brace = skip_braced_tokens(p, i);
+  if end_brace >= len(p.src) {
+    return -1;
+  }
+  if end_brace == i + 1 || p.src[end_brace - 1] is Semi {
+    return end_brace;
+  }
+  k = i + 1;
+  #decreases end_brace - k
+  while k < end_brace {
+    tk = p.src[k];
+    if tk is Semi {
+      k += 1;
+      continue;
+    }
+    se = if tk is LBrace {
+      void_block_end(p, k)
+    } else if tk is KwIf {
+      void_if_end(p, k, false)
+    } else if tk is KwMatch {
+      void_match_end(p, k)
+    } else if tk is KwFor || tk is KwWhile || tk is Hash || is_parallel_kw(tk) {
+      void_loop_end(p, k)
+    } else {
+      -1
+    };
+    if se >= k {
+      if se == end_brace - 1 {
+        return end_brace;
+      }
+      k = se + 1;
+      continue;
+    }
+    depth = 0;
+    m = k;
+    has_assign = false;
+    while m < end_brace {
+      mtk = p.src[m];
+      if depth == 0 && mtk is Semi {
+        break;
+      }
+      if depth == 0 && is_assign_tok(mtk) {
+        has_assign = true;
+      }
+      if mtk is LBrace || mtk is LParen || mtk is LBracket {
+        depth += 1;
+      } else if mtk is RBrace || mtk is RParen || mtk is RBracket {
+        depth -= 1;
+      }
+      m += 1;
+    }
+    if m < end_brace {
+      k = m + 1;
+      continue;
+    }
+    is_jump = tk is KwReturn || tk is KwBreak || tk is KwContinue;
+    return if is_jump || has_assign { end_brace } else { -1 };
+  }
+  end_brace
+}
+
+// Zero-width: the `if` here has an `else`, and each of its arms — through `else if` — is void.
+fn void_if_ahead(p: Syntax) -> integer? {
+  if p.pos < len(p.src) && p.src[p.pos] is KwIf && void_if_end(p, p.pos, true) >= 0 { p.pos } else { null }
+}
+
+// Zero-width: the `match` here has arms, and every arm is void.
 fn void_match_ahead(p: Syntax) -> integer? {
-  if !(p.src[p.pos] is KwMatch) {
+  if p.pos < len(p.src) && p.src[p.pos] is KwMatch && void_match_end(p, p.pos) >= 0 { p.pos } else { null }
+}
+
+// Zero-width: the `{` here opens a void block.
+fn void_ahead(p: Syntax) -> integer? {
+  if p.pos < len(p.src) && p.src[p.pos] is LBrace && void_block_end(p, p.pos) >= 0 { p.pos } else { null }
+}
+
+// An `if` with no `else` at the start of a statement answers nothing either.
+fn if_no_else(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [_v: if_no_else_ahead, KwIf, c: head_expr, t: block, _n: no_else] => add(p, SIf { at: at, cond: c, then: t, other: null }),
+    _ => null
+  }
+}
+
+fn skip_braced_tokens(p: Syntax, start: integer) -> integer {
+  bd = 0;
+  k = start;
+  #decreases len(p.src) - k
+  while k < len(p.src) {
+    if p.src[k] is LBrace {
+      bd += 1;
+    } else if p.src[k] is RBrace {
+      bd -= 1;
+      if bd == 0 {
+        return k;
+      }
+    }
+    k += 1;
+  }
+  k
+}
+
+fn if_no_else_ahead(p: Syntax) -> integer? {
+  i = p.pos;
+  if !(p.src[i] is KwIf) {
     return null;
   }
-  i = p.pos + 1;
-  // (The subject: up to the `{` at depth 0 that opens the arms.)
+  i += 1;
+  ifs = 1;
   depth = 0;
   #decreases len(p.src) - i
-  while i < len(p.src) && !(depth == 0 && p.src[i] is LBrace) {
+  while i < len(p.src) {
+    if depth == 0 && p.src[i] is KwIf {
+      ifs += 1;
+      i += 1;
+      continue;
+    }
+    if depth == 0 && p.src[i] is LBrace {
+      k = skip_braced_tokens(p, i);
+      if k + 1 < len(p.src) && (p.src[k + 1] is LBrace || p.src[k + 1] is Pipe || p.src[k + 1] is Dot) {
+        i = k + 1;
+        continue;
+      }
+      if ifs > 1 {
+        if k + 1 < len(p.src) && p.src[k + 1] is KwElse {
+          if k + 2 < len(p.src) && p.src[k + 2] is KwIf {
+            i = k + 3;
+            continue;
+          }
+          if k + 2 < len(p.src) && p.src[k + 2] is LBrace {
+            k2 = skip_braced_tokens(p, k + 2);
+            ifs -= 1;
+            i = k2 + 1;
+            continue;
+          }
+        }
+        ifs -= 1;
+        i = k + 1;
+        continue;
+      }
+      return if k + 1 < len(p.src) && p.src[k + 1] is KwElse { null } else { p.pos };
+    }
     if p.src[i] is LParen || p.src[i] is LBracket {
       depth += 1;
     } else if p.src[i] is RParen || p.src[i] is RBracket {
@@ -1411,83 +1677,7 @@ fn void_match_ahead(p: Syntax) -> integer? {
     }
     i += 1;
   }
-  if i >= len(p.src) {
-    return null;
-  }
-  i += 1;
-  arms = 0;
-  depth = 0;
-  #decreases len(p.src) - i
-  while i < len(p.src) {
-    t = p.src[i];
-    if depth == 0 && t is RBrace {
-      return if arms > 0 { p.pos } else { null };
-    }
-    if depth == 0 && t is FatArrow {
-      if !(p.src[i + 1] is LBrace) {
-        return null;
-      }
-      // The arm's block: its matching `}`.
-      j = i + 1;
-      bd = 0;
-      #decreases len(p.src) - j
-      while j < len(p.src) {
-        if p.src[j] is LBrace {
-          bd += 1;
-        } else if p.src[j] is RBrace {
-          bd -= 1;
-          if bd == 0 {
-            break;
-          }
-        }
-        j += 1;
-      }
-      if j >= len(p.src) || !(j == i + 2 || p.src[j - 1] is Semi) {
-        return null;
-      }
-      arms += 1;
-      i = j + 1;
-      continue;
-    }
-    if t is LBrace || t is LParen || t is LBracket {
-      depth += 1;
-    } else if t is RBrace || t is RParen || t is RBracket {
-      depth -= 1;
-    }
-    i += 1;
-  }
   null
-}
-
-// Zero-width: the `{` here opens a block whose matching `}` closes nothing or follows a `;`.
-fn void_ahead(p: Syntax) -> integer? {
-  if !(p.src[p.pos] is LBrace) {
-    return null;
-  }
-  depth = 0;
-  i = p.pos;
-  #decreases len(p.src) - i
-  while i < len(p.src) {
-    if p.src[i] is LBrace {
-      depth += 1;
-    } else if p.src[i] is RBrace {
-      depth -= 1;
-      if depth == 0 {
-        return if i == p.pos + 1 || p.src[i - 1] is Semi { p.pos } else { null };
-      }
-    }
-    i += 1;
-  }
-  null
-}
-
-// An `if` with no `else` at the start of a statement answers nothing either.
-fn if_no_else(p: Syntax) -> integer? {
-  at = p.pos;
-  match p {
-    [KwIf, c: head_expr, t: block, _n: no_else] => add(p, SIf { at: at, cond: c, then: t, other: null }),
-    _ => null
-  }
 }
 
 fn no_else(p: Syntax) -> integer? {
@@ -1495,7 +1685,7 @@ fn no_else(p: Syntax) -> integer? {
 }
 
 // Expr <- 'for' … / 'while' … / 'continue' / 'break' Expr? / 'return' Expr? / 'debug_assert'
-//       / 'parallel' … / 'yield' 'from'? Expr / 'const'? Assign      expressions.rs expression_inner
+//       / 'parallel' … / 'yield' 'from'? Expr / 'const'? Assign
 // `debug_assert` is a reserved word read as an intrinsic call, so a statement starting with it
 // is refused by name where it stands, not reported as a missing `;` before it (loft#1167).
 pub fn expr(p: Syntax) -> integer? {
@@ -1516,7 +1706,6 @@ pub fn expr(p: Syntax) -> integer? {
 }
 
 // Assign <- PlaceList '=' Expr / Ident ':' '&'? 'const'? Type '=' Expr / OpExpr (AssignOp OpExpr)?
-//                                       expressions.rs parse_place_destructure, parse_assign_inner
 // The value after an assignment sign is a required `Expr`: `x = ;` or `k = ? 4` does not parse,
 // so it is refused, never bound to null (loft#2543).  A `name: Type` annotation is read here off
 // the tokens, so a closure that later captures the name cannot hide it (loft#1231).
@@ -1600,7 +1789,7 @@ fn head_expr(p: Syntax) -> integer? {
   r
 }
 
-// If <- 'if' Expr Block ('else' (If / Block))?                   control.rs parse_if_expecting
+// If <- 'if' Expr Block ('else' (If / Block))?
 fn if_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1617,7 +1806,7 @@ fn else_part(p: Syntax) -> integer? {
   }
 }
 
-// 'while' Expr Block                                                expressions.rs parse_while
+// 'while' Expr Block
 fn while_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1642,7 +1831,7 @@ fn parallel_item(p: Syntax) -> integer? {
   }
 }
 
-// For <- 'for' ForBind 'in' IterSrc (ParClause / ('if' Expr)?) Block   collections.rs parse_for
+// For <- 'for' ForBind 'in' IterSrc (ParClause / ('if' Expr)?) Block
 fn for_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1688,7 +1877,7 @@ fn iter_source(p: Syntax) -> integer? {
   r
 }
 
-// Range <- OpExpr? ('..' '='? OpExpr?)?                             objects.rs parse_in_range_body
+// Range <- OpExpr? ('..' '='? OpExpr?)?
 fn range_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1736,7 +1925,7 @@ fn with_lo(p: Syntax, at: integer, lo: integer?, r: integer) -> integer {
   }
 }
 
-// ParClause <- 'par' '(' Ident '=' Worker ',' Expr ')'               collections.rs
+// ParClause <- 'par' '(' Ident '=' Worker ',' Expr ')'
 fn par_clause(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1746,7 +1935,7 @@ fn par_clause(p: Syntax) -> integer? {
   }
 }
 
-// ── operators: precedence climbing, loosest first (mod.rs OPERATORS) ─────────────────────────
+// ── operators: precedence climbing, loosest first (the operator table) ─────────────────────────
 
 // One expression's binary operators, one production per level of `@FR-G-Prec`, each level
 // binding tighter than the one that calls it; a level folds LEFT but for `??` and `**`, which
@@ -2046,7 +2235,7 @@ fn fold(p: Syntax, l: integer, ts: vector<integer>) -> integer {
   acc
 }
 
-// Unary <- ('&' / '!' / '~' / '-') Unary / Postfix                   vectors.rs parse_single
+// Unary <- ('&' / '!' / '~' / '-') Unary / Postfix
 // `@FR-G-Prefix`: a prefix takes a Postfix — a primary with every postfix it carries — so it
 // binds looser than `.`, `[]`, a call and `?`, and tighter than every binary level and `as`.
 // `&` is one token whose position decides it (@C81): at an operand's start it is the prefix
@@ -2064,7 +2253,6 @@ fn unary(p: Syntax) -> integer? {
 }
 
 // Postfix <- Primary ('.' (Int / Ident Args?) / '[' Index ']' / Args / '?' / '!')*
-//                                                               operators.rs parse_part_inner
 pub fn postfix_expr(p: Syntax) -> integer? {
   match p {
     [e: primary, (ps: postfix_step)*] => fold_postfix(p, e, ps),
@@ -2156,7 +2344,7 @@ fn fold_postfix(p: Syntax, e: integer, ps: vector<integer>) -> integer {
 }
 
 // Index <- '(' Expr (',' Expr)* ')' '..' ('(' Expr (',' Expr)* ')' / ':' Expr)?
-//        / (Expr (',' Expr)*)? ('..' '='? (':' Expr / Expr (',' Expr)*)?)?   fields.rs parse_index
+//        / (Expr (',' Expr)*)? ('..' '='? (':' Expr / Expr (',' Expr)*)?)?
 fn index_body(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -2223,8 +2411,7 @@ fn call_arg(p: Syntax) -> integer? {
 
 // Primary <- paren or tuple / AnonStruct / Block / '[' VecBody ']' / If / Match / lambda
 //          / sizeof / type_name / assert / panic / vector<T>.parse / Path (StructLit / Args /
-//          '#' VarAttr)? / '$' / literal / string                 vectors.rs parse_single,
-//                                                                 objects.rs parse_var
+//          '#' VarAttr)? / '$' / literal / string
 fn primary(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -2320,7 +2507,6 @@ fn literal(p: Syntax) -> integer? {
 }
 
 // StructLit <- Path '{' ('..' Expr ','? / Field (',' (Field / '..' Expr ','?))* ','?)? '}'
-//                                                               objects.rs parse_object_inner
 fn struct_lit(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -2337,7 +2523,7 @@ fn lit_node(p: Syntax, at: integer, n: integer, fs: vector<integer>, base: integ
 }
 
 // A `{` whose body is one bare field (`Name { x }`) is a struct literal only when the name is
-// CamelCase — the Rust parser's look-ahead (objects.rs peek_struct_literal_body, `is_camel_name`):
+// CamelCase — the parser's look-ahead (`is_camel_name`):
 // `if c { a } else { b }` is a condition and its body.  In a control head it is a literal only
 // when a body `{` follows its `}`: Rust also rules out a name it knows is no struct (the enum in
 // `for c in Ew { c }`, the constant in `for i in 0..N { i }`), which the syntax cannot see.
@@ -2366,7 +2552,7 @@ fn struct_field_init(p: Syntax) -> integer? {
   }
 }
 
-// Field <- (Ident / Str) ':' OpExpr                               objects.rs parse_object_field
+// Field <- (Ident / Str) ':' OpExpr
 fn field_init(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -2378,7 +2564,7 @@ fn field_init(p: Syntax) -> integer? {
 
 // An anonymous record takes `name: value` fields only: the shorthand `{ a, b }` a named literal
 // permits is no record here (`@FR-E-Record`).
-// AnonStruct <- '{' Field (',' Field)* ','? '}'                    control.rs parse_block_inner
+// AnonStruct <- '{' Field (',' Field)* ','? '}'
 fn anon_struct(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -2390,7 +2576,6 @@ fn anon_struct(p: Syntax) -> integer? {
 
 // '[' VecBody ']'   VecBody <- 'for' ForBind 'in' IterSrc ('if' Expr)? Block
 //                            / (Item (',' Item)* ','?)?    Item <- OpExpr (';' OpExpr)?
-//                                                               vectors.rs parse_vector_inner
 fn vector_lit(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -2405,14 +2590,19 @@ fn vector_lit(p: Syntax) -> integer? {
 fn vec_item(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [e: op_expr, Semi, n: op_expr] => add(p, SRepeat { at: at, e: e, n: n }),
-    [e: op_expr] => e,
+    [e: op_expr, (n: vec_repeat_tail)?] => if n == null { e } else { add(p, SRepeat { at: at, e: e, n: n }) },
+    _ => null
+  }
+}
+
+fn vec_repeat_tail(p: Syntax) -> integer? {
+  match p {
+    [Semi, n: op_expr] => n,
     _ => null
   }
 }
 
 // 'fn' '(' Params ')' ('->' Type)? Block / '||' Block / '|' (Ident (',' Ident)*)? '|' Block
-//                                                    vectors.rs parse_lambda, parse_lambda_short
 fn lambda(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -2442,7 +2632,7 @@ fn lambda(p: Syntax) -> integer? {
 // ── strings ──────────────────────────────────────────────────────────────────────────────────
 
 // StringLit <- (StrHole Hole '}')* Str — the lexer hands a literal over as its segments, each
-// segment that opens a hole followed by the hole's tokens and its `}`.   objects.rs parse_string
+// segment that opens a hole followed by the hole's tokens and its `}`.
 fn string_lit(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -2537,7 +2727,7 @@ fn not_hole_end(p: Syntax) -> integer? {
 
 // ── match and patterns ───────────────────────────────────────────────────────────────────────
 
-// Match <- 'match' Expr '{' Arm* '}'                             control.rs parse_match_inner
+// Match <- 'match' Expr '{' Arm* '}'
 fn match_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -2550,6 +2740,7 @@ fn match_expr(p: Syntax) -> integer? {
 fn match_arm(p: Syntax) -> integer? {
   at = p.pos;
   match p {
+    // `@FR-M-Sep` — the comma after an arm is optional here, so a block-bodied arm needs none.
     [first: top_pat, (more: more_top_pat)*, (_c: trailing_comma)?, (g: guard)?, FatArrow, b: arm_body, (_s: trailing_comma)?] => {
       pats = [first];
       pats += more;
@@ -2811,8 +3002,7 @@ fn bound_pat(p: Syntax) -> integer? {
   }
 }
 
-// Literal <- '-'? (Int / Float) / Str / Char / 'true' / 'false' / '-' Path   (a negated constant,
-//            control.rs `pattern_operand`)
+// Literal <- '-'? (Int / Float) / Str / Char / 'true' / 'false' / '-' Path   (a negated constant,)
 fn literal_pat(p: Syntax) -> integer? {
   at = p.pos;
   match p {

@@ -288,6 +288,7 @@ fn returned_ref_param(e: el::El, d: integer) -> integer {
 // the body never writes whole.  `self`, hidden parameters, the parameter a `-> &T` answer
 // borrows, a tuple, a value struct and a type variable keep their `&`.  `body_at` is the token
 // of the body's `{`: a parameter's source position is just after it (`Function::var_source`).
+// @PLN87: a `&` heap struct parameter never reassigned draws the `slow-reference-parameter` advice.
 pub fn warn_redundant_amp(e: el::El, vars: el_vars::Vars, d: integer, body_at: integer) {
   nw = env_variable("LOFT_NO_WARN_RUNTIME") ?? "";
   if nw == "1" || nw == "true" {

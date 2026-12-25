@@ -129,7 +129,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       if len(args) == 0 && (nm == "OpNullRefSentinel" || (starts_with(nm, "OpConv") && nm.ends_with("FromNull"))) {
         return;
       }
-      if (nm == "OpRefFromChildRec" || nm == "OpCreateStack" || nm == "OpVarRef" || nm == "OpSlotTag") && len(args) >= 1 {
+      if (starts_with(nm, "OpGet") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpRefFromChildRec" || nm == "OpCreateStack" || nm == "OpVarRef" || nm == "OpSlotTag") && len(args) >= 1 {
         place_leaf_roots(e, vars, args[0]!, env, marks, direct: false);
         return;
       }
@@ -159,7 +159,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
         }
         pa = el_ex_base::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
         if pa >= 0 {
-          // port: control.rs check_place_return_value's `PlaceRoot::Param` arm — a copy in the
+          // `PlaceRoot::Param` arm — a copy in the
           // frame roots no place, and a `const` one no writable place.
           pat = el::def(e, e.context).attributes[pa]!.typedef[0] ?? ir::TyVoid;
           pab = el_types::base(pat);

@@ -29,3 +29,18 @@ fn test_a_text_spec_renders_as_loft_renders_it() {
   t: text? = null;
   assert(crt::format_text(t, 0, -1, 32) == "{t}", "null text");
 }
+
+// @PLN255 E7 — a claimed file is held against every other claim until it is let go, and its file
+// goes with it.
+#test
+fn test_a_claim_holds_until_it_is_let_go() {
+  f = "{env_variable("TMPDIR") ?? "."}/loft-crt-claim-{ticks()}";
+  h = crt::claim(f, 0);
+  assert(h >= 0, "claimed: {h}");
+  assert(crt::claim(f, 1) == crt::CLAIMED_ELSEWHERE, "held");
+  crt::unclaim(h, f);
+  assert(!exists(f), "its file is gone");
+  again = crt::claim(f, 0);
+  assert(again >= 0, "free again: {again}");
+  crt::unclaim(again, f);
+}

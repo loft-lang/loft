@@ -109,7 +109,7 @@ fn ser_fields(x: Cx, fields: vector<ir::DbField>) -> text {
 // `read_data`: the value at `r` appended to `b`.
 // `@FR-L-Narrow-Decode` — a narrow integer's file form is its value, the bias undone.
 fn ser_body(x: Cx, tp: integer) -> text {
-  b = x.b;
+  b = &x.b;
   out = "    loft_store_t *s = loft_store_of(cx, r);\n    (void) s; (void) le;\n";
   out += match b.types[tp]!.parts[0]! {
     PtStruct { fields } => ser_fields(x, fields),
@@ -130,7 +130,7 @@ fn ser_body(x: Cx, tp: integer) -> text {
 }
 
 fn vector_ser(x: Cx, elem: integer) -> text {
-  b = x.b;
+  b = &x.b;
   size = b.types[elem]!.size;
   out = "    uint32_t v = loft_collection_rec(cx, s, r.rec, r.pos);\n    uint32_t n = v == 0 ? 0 : loft_u32(cx, s, v, 4);\n";
   // Elements whose stored bytes ARE their written bytes, in the host's order, are one block.
@@ -143,7 +143,7 @@ fn vector_ser(x: Cx, elem: integer) -> text {
 }
 
 fn de_fields(x: Cx, fields: vector<ir::DbField>) -> text {
-  b = x.b;
+  b = &x.b;
   out = "";
   off = 0;
   for f in fields {
@@ -159,7 +159,7 @@ fn de_fields(x: Cx, fields: vector<ir::DbField>) -> text {
 // `@FR-L-Narrow-Decode` — the file bytes of a narrow integer are its value modulo the width: the
 // one value in `[min, min + 65536)` they name is stored.
 fn de_body(x: Cx, tp: integer) -> text {
-  b = x.b;
+  b = &x.b;
   out = "    loft_store_t *s = loft_store_of(cx, r);\n    (void) s; (void) le; (void) n;\n";
   out += match b.types[tp]!.parts[0]! {
     PtStruct { fields } => de_fields(x, fields),
@@ -182,7 +182,7 @@ fn de_body(x: Cx, tp: integer) -> text {
 }
 
 fn vector_de(x: Cx, elem: integer) -> text {
-  b = x.b;
+  b = &x.b;
   size = b.types[elem]!.size;
   if size == 0 {
     return "";

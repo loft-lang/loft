@@ -1,0 +1,7 @@
+// @PLN239 P5 S8, `@FR-L-CapOwn` — the caller lends a copy of the closure.  Prints `4 9 4`, and leaks
+// nothing under LOFT_LEAK_CHECK=1.  LOFT_NO_LENT_CLOSURE_COPY=1 brings the leak back.
+struct P { a: integer }
+fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
+fn same(f: fn() -> integer) -> fn() -> integer { f }
+fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { f } }
+fn main() { f = made(4); println("{either(false, f)()} {either(true, f)()} {f()}"); }

@@ -75,7 +75,22 @@ fn remove_view_owner(view_owners: &vector<VarMove>, vname: text) {
   view_owners = kept;
 }
 
-fn proj_recv_idx(p: syntax::Syntax, idx: integer) -> integer {
+// The node a chain of `!` and `?` checks: each answers the value it is written on, so what is copied,
+// viewed or moved is that value (`@FR-H-Copy-Refuse`, `@FR-H-Move`).
+fn checked_value(p: syntax::Syntax, idx: integer) -> integer {
+  cur = idx;
+  #ends "cur descends to a child syntax node each round; the syntax tree is finite and any other node returns"
+  while cur >= 0 && cur < len(p.nodes) {
+    match p.nodes[cur]! {
+      SPostfix { e } => { if e == null { return cur; } cur = e!; },
+      _ => { return cur; }
+    }
+  }
+  cur
+}
+
+fn proj_recv_idx(p: syntax::Syntax, idx0: integer) -> integer {
+  idx = checked_value(p, idx0);
   if idx < 0 || idx >= len(p.nodes) {
     return -1;
   }
@@ -85,6 +100,21 @@ fn proj_recv_idx(p: syntax::Syntax, idx: integer) -> integer {
     STupleGet { e } => if e != null { e! } else { -1 },
     _ => -1
   }
+}
+
+// Does a bind of `idx`, typed `tp`, copy a record member straight out of what a call answers
+// (`x = mk().r`)?  An element, a member that is a collection and a deeper read hold the whole
+// answer for as long as the name lives (`@FR-H-Drop`), so they copy nothing.
+fn copies_call_member(b: ir::Bundle, p: syntax::Syntax, idx: integer, tp: ir::TypeT) -> boolean {
+  if p.nodes[checked_value(p, idx)]! is SIndex || !(el_types::base(tp) is TyReference) || !type_refuses_copy(b, tp) {
+    return false;
+  }
+  recv = proj_recv_idx(p, idx);
+  #ends "each round unwraps one SParen of the finite syntax tree"
+  while recv >= 0 && p.nodes[recv]! is SParen {
+    recv = match p.nodes[recv]! { SParen { e } => e ?? -1, _ => -1 };
+  }
+  recv >= 0 && proj_recv_idx(p, recv) < 0 && is_temp_call_proj(b, p, idx)
 }
 
 fn is_temp_call_proj(b: ir::Bundle, p: syntax::Syntax, idx: integer) -> boolean {
@@ -125,7 +155,7 @@ fn is_temp_call_proj(b: ir::Bundle, p: syntax::Syntax, idx: integer) -> boolean 
         }
         return false;
       }
-      SParen { e } => {
+      SParen { e } | SPostfix { e } => {
         if e != null {
           cur = e!;
           continue;
@@ -408,9 +438,10 @@ fn classify_syn_copy_source(
   view_owners: vector<VarMove>,
   loop_vars: vector<VarMove>,
   caller_records: vector<text>,
-  idx: integer,
+  idx0: integer,
   is_return: boolean
 ) -> SourceClass {
+  idx = checked_value(p, idx0);
   none = SourceClass { kind: "fresh", who: "", tp_name: "" };
   if idx < 0 || idx >= len(p.nodes) {
     return none;
@@ -561,6 +592,10 @@ fn syn_root_var(p: syntax::Syntax, idx: integer) -> text {
       if e != null { cur = e!; continue; }
       return "";
     }
+    if nd is SPostfix { e } {
+      if e != null { cur = e!; continue; }
+      return "";
+    }
     return "";
   }
   ""
@@ -593,7 +628,8 @@ fn syn_tuple_place_type(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, i
 }
 
 #long "inherited"
-fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx: integer) -> boolean {
+fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0: integer) -> boolean {
+  idx = checked_value(p, idx0);
   if idx < 0 || idx >= len(p.nodes) {
     return false;
   }
@@ -653,13 +689,9 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx:
     SIndex { e: recv, range: is_rng } => {
       if !is_rng {
         if recv == null { return false; }
-        rname = syn_root_var(p, recv!);
-        if rname != "" {
-          rtp = el_types::base(find_var_type(def.variables, rname));
-          if rtp is TyVector { inner } {
-            return type_refuses_copy(b, inner);
-          }
-        }
+        // An element releases what its collection does (loft#3008), whether a name, a member, a call or a
+        // literal answers that collection.
+        return slice_copies(b, p, def, recv!);
       }
     }
     SStructLit { name: sname, base } => {
@@ -784,10 +816,11 @@ fn check_placed_expr(
   loop_vars: vector<VarMove>,
   caller_records: vector<text>,
   at: integer,
-  expr_idx: integer,
+  expr_idx0: integer,
   is_return: boolean
 ) {
-  p = e.p;
+  p = &e.p;
+  expr_idx = checked_value(p, expr_idx0);
   if expr_idx < 0 || expr_idx >= len(p.nodes) {
     return;
   }
@@ -939,13 +972,14 @@ fn check_bind_slot(
   loop_defined: vector<text>,
   caller_records: vector<text>,
   at: integer,
-  expr_idx: integer,
+  expr_idx0: integer,
   in_loop: boolean,
   lname: text,
   lifted: boolean,
   moved_vars: &vector<VarMove>
 ) {
-  p = e.p;
+  p = &e.p;
+  expr_idx = checked_value(p, expr_idx0);
   if expr_idx < 0 || expr_idx >= len(p.nodes) {
     return;
   }
@@ -1027,7 +1061,8 @@ fn check_bind_slot(
 
 // The variable a projection `idx` reads a member of (`s` of `s.h`, `v[i]`, `t.0`), or `""` for
 // any other node and for a member of a call's result.
-fn bound_member_root(p: syntax::Syntax, idx: integer) -> text {
+fn bound_member_root(p: syntax::Syntax, idx0: integer) -> text {
+  idx = checked_value(p, idx0);
   is_member = match p.nodes[idx]! {
     SMember { call } => !call,
     SIndex { range } => !range,
@@ -1051,12 +1086,13 @@ fn check_structure_slot(
   loop_defined: vector<text>,
   caller_records: vector<text>,
   at: integer,
-  expr_idx: integer,
+  expr_idx0: integer,
   allow_local_move: boolean,
   in_loop: boolean,
   moved_vars: &vector<VarMove>
 ) {
-  p = e.p;
+  p = &e.p;
+  expr_idx = checked_value(p, expr_idx0);
   if expr_idx < 0 || expr_idx >= len(p.nodes) {
     return;
   }
@@ -1336,7 +1372,7 @@ fn walk_fn_lints(
     }
     SFor { binds: fbinds, source, filter, body } => {
       check_reads_of_spent(cx, source, moved_vars, spent_seen, "");
-      walk_expr_structures(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+      walk_loop_source(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
       saved_len = len(loop_vars);
       saved_def_len = len(loop_defined);
       raw_src = syn_root_var(cx.p, source);
@@ -1420,7 +1456,7 @@ fn walk_fn_lints(
       if rhs != null {
         check_reads_of_spent(cx, rhs!, moved_vars, spent_seen, "");
         if !amp {
-          rnd = cx.p.nodes[rhs!]!;
+          rnd = cx.p.nodes[checked_value(cx.p, rhs!)]!;
           is_proj_view = match rnd {
             SMember { call } => !call,
             SIndex { range } => !range,
@@ -1430,7 +1466,7 @@ fn walk_fn_lints(
           if is_proj_view {
             pr = proj_recv_idx(cx.p, rhs!);
             rname = if pr >= 0 { syn_root_var(cx.p, pr) } else { "" };
-            if rname == "" && is_temp_call_proj(b, cx.p, rhs!) && type_refuses_copy(b, find_var_type(def.variables, lname)) {
+            if rname == "" && copies_call_member(b, cx.p, rhs!, find_var_type(def.variables, lname)) {
               emit_copy_refusal(cx, at, "container", "", "");
             } else {
               owner = if rname == "" { "" } else { resolve_view_owner(view_owners, rname) };
@@ -1486,7 +1522,7 @@ fn walk_fn_lints(
         is_amp_rhs = match cx.p.nodes[rhs!]! { SUnary { op: uop } => uop == "&", _ => false };
         if !is_amp_rhs {
           if op == "=" && rebind_var != "" {
-            rnd = cx.p.nodes[rhs!]!;
+            rnd = cx.p.nodes[checked_value(cx.p, rhs!)]!;
             is_proj_view = match rnd {
               SMember { call } => !call,
               SIndex { range } => !range,
@@ -1496,7 +1532,7 @@ fn walk_fn_lints(
             if is_proj_view {
               pr = proj_recv_idx(cx.p, rhs!);
               rname = if pr >= 0 { syn_root_var(cx.p, pr) } else { "" };
-              if rname == "" && is_temp_call_proj(b, cx.p, rhs!) && type_refuses_copy(b, find_var_type(def.variables, rebind_var)) {
+              if rname == "" && copies_call_member(b, cx.p, rhs!, find_var_type(def.variables, rebind_var)) {
                 emit_copy_refusal(cx, at, "container", "", "");
               } else {
                 owner = if rname == "" { "" } else { resolve_view_owner(view_owners, rname) };
@@ -1649,6 +1685,79 @@ fn temp_copy_return_callee(p: syntax::Syntax, b: ir::Bundle, idx: integer) -> te
   cd.name
 }
 
+// Does a slice of the vector at `recv` copy elements that release something (`@FR-H-Copy-Refuse`)?
+fn slice_copies(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, recv: integer) -> boolean {
+  if expr_type_refuses(b, p, def, recv) {
+    return true;
+  }
+  cur = checked_value(p, recv);
+  if cur < 0 || cur >= len(p.nodes) {
+    return false;
+  }
+  match p.nodes[cur]! {
+    SCall { f } => if f != null {
+      match p.nodes[f!]! {
+        SName { name, member } => member == "" && len([for cd in b.data.definitions if cd.def_type == el::DT_FUNCTION && cd.name == "n_{name}" && type_refuses_copy(b, cd.returned[0] ?? ir::TyVoid) { 1 }]) > 0,
+        _ => false
+      }
+    } else { false },
+    SVecLit { items } => len([for it in items if literal_item_refuses(b, p, def, it) { 1 }]) > 0,
+    SParen { e } => if e != null { slice_copies(b, p, def, e!) } else { false },
+    _ => false
+  }
+}
+
+// Does an item of a vector literal make a value that releases something?
+fn literal_item_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, item: integer) -> boolean {
+  match p.nodes[checked_value(p, item)]! {
+    SStructLit { name } => len([for sd in b.data.definitions if (sd.def_type == el::DT_STRUCT || sd.def_type == el::DT_ENUM) && sd.name == name && type_refuses_copy(b, ir::TyReference { n: sd#index, dep: [] }) { 1 }]) > 0,
+    _ => slice_copies(b, p, def, item)
+  }
+}
+
+// The slice a loop walks (`for x in q[0..1]`, `rev(q[0..1])`), or -1: its elements are read in place.
+fn walked_slice(p: syntax::Syntax, source: integer) -> integer {
+  cur = source;
+  #ends "cur descends to a child syntax node each round; the syntax tree is finite and any other node returns"
+  while cur >= 0 && cur < len(p.nodes) {
+    match p.nodes[cur]! {
+      SParen { e } => { cur = e ?? -1; },
+      SArg { e } => { cur = e ?? -1; },
+      SCall { f, args } => {
+        is_rev = f != null && len(args) == 1 && match p.nodes[f!]! { SName { name, member } => name == "rev" && member == "", _ => false };
+        if !is_rev { return -1; }
+        cur = args[0]!;
+      },
+      SIndex { range } => { return if range { cur } else { -1 }; },
+      _ => { return -1; }
+    }
+  }
+  -1
+}
+
+// The structures inside a loop's source, whose own slice is walked and not copied.
+fn walk_loop_source(
+  cx: el::El,
+  b: ir::Bundle,
+  def: ir::Definition,
+  source: integer,
+  in_loop: boolean,
+  loop_vars: vector<VarMove>,
+  loop_defined: vector<text>,
+  caller_records: vector<text>,
+  view_owners: vector<VarMove>,
+  moved_vars: &vector<VarMove>,
+  superseded_fns: vector<VarMove>
+) {
+  ws = walked_slice(cx.p, source);
+  parts: vector<integer> = if ws < 0 { [source] } else {
+    match cx.p.nodes[ws]! { SIndex { e, keys, hi } => (if e != null { [e!] } else { [] }) + keys + hi, _ => [source] }
+  };
+  for part in parts {
+    walk_expr_structures(cx, b, def, part, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+  }
+}
+
 #long "exhaustive match over every expression syntax node"
 fn walk_expr_structures(
   cx: el::El,
@@ -1786,7 +1895,15 @@ fn walk_expr_structures(
     SPostfix { e: se } => {
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
     }
-    SIndex { e: se, keys, hi } => {
+    SIndex { at: slice_at, e: se, keys, hi, range } => {
+      if range && se != null && slice_copies(b, cx.p, def, se!) {
+        // A slice is a vector of its own, copied out of the one it is taken from, wherever it stands
+        // (a loop's own source walks the elements in place, `walk_loop_source`).
+        s_root = syn_root_var(cx.p, se!);
+        s_owner = if s_root == "" { "" } else { resolve_view_owner(view_owners, s_root) };
+        s_caller = s_owner != "" && (is_param_var(def, s_owner) || caller_records.contains(s_owner));
+        emit_copy_refusal(cx, slice_at, if s_caller { "caller" } else { "container" }, s_owner, "");
+      }
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
       for k in keys { walk_expr_structures(cx, b, def, k, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
       for h in hi { walk_expr_structures(cx, b, def, h, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
@@ -1825,7 +1942,7 @@ fn walk_expr_structures(
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
     }
     SComprehension { binds: fbinds, source, filter, body } => {
-      walk_expr_structures(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+      walk_loop_source(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
       raw_src = syn_root_var(cx.p, source);
       src_owner = if raw_src == "" { "" } else { resolve_view_owner(view_owners, raw_src) };
       inner_lv: vector<VarMove> = [for lv in loop_vars { lv }];
@@ -2023,15 +2140,17 @@ pub fn c_binding_call_unsupported(e: el::El, b: ir::Bundle) {
 // `write_backs`).  The write-back copies the new value onto itself, so the place keeps it.
 fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
   dmap = scope_view_walk::disturbed_params(b);
-  for d_nr in std_end..len(b.data.definitions) {
-    def = b.data.definitions[d_nr]!;
+  nd = len(b.data.definitions);
+  walker = scope_view_walk::new_walker(b, dmap);
+  for d_nr in std_end..nd {
+    def = &b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
     if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
     seen: vector<text> = [];
-    for wb in scope_view_walk::written_backs(b, body, def.variables, dmap) {
+    for wb in scope_view_walk::written_backs_on(walker, b, d_nr, body, def.variables) {
       name = vp_census::author_spelling(scope_fn::name(def.variables, wb.view));
       line = if wb.line == 0 { def.position.line } else { wb.line };
       key = "{name}|{scope_fn::name(def.variables, wb.container)}|{line}";
@@ -2040,6 +2159,220 @@ fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
       }
       seen += [key];
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "view-written-back", "'{name}' is a view of the place it is written back into, and line {wb.written_at} wrote that place after '{name}' was bound — the write-back copies the new value onto itself, so the place keeps it.", def_file, line, 0);
+    }
+  }
+}
+
+struct VariantHit {
+  binding: integer,
+  base: integer,
+  line: integer,
+  col: integer,
+}
+
+struct VariantArmCond {
+  v: integer,
+  f: integer,
+  tag: integer,
+}
+
+struct VariantWatch {
+  f: ir::Function,
+  place_v: integer,
+  place_f: integer,
+  tag: integer,
+  bound: vector<integer>,
+  stale: boolean,
+  line: integer,
+  col: integer,
+  has_written: boolean,
+  w_line: integer,
+  w_col: integer,
+  hits: vector<VariantHit>,
+}
+
+fn variant_check_cond(b: ir::Bundle, cond: ir::Node) -> VariantArmCond? {
+  u = el_ir::unspan(cond);
+  tail = u;
+  match u {
+    NdBlock { block } => if len(block[0]!.operators) > 0 { tail = el_ir::unspan(block[0]!.operators[-1]!); } else { tail = ir::NdNull; },
+    NdLoop { block } => if len(block[0]!.operators) > 0 { tail = el_ir::unspan(block[0]!.operators[-1]!); } else { tail = ir::NdNull; },
+    NdInsert { items } => if len(items) > 0 { tail = el_ir::unspan(items[-1]!); } else { tail = ir::NdNull; },
+    _ => {}
+  }
+  match tail {
+    NdCall { def_nr: eq_d, args: eq_args } => {
+      if eq_d < 0 || eq_d >= len(b.data.definitions) || b.data.definitions[eq_d]!.name != "OpEqInt" || len(eq_args) != 2 {
+        return null;
+      }
+      tag = match el_ir::unspan(eq_args[1]!) { NdInt { n: tn } => tn, _ => { return null; } };
+      match el_ir::unspan(eq_args[0]!) {
+        NdCall { def_nr: cv_d, args: cv_args } => {
+          if cv_d < 0 || cv_d >= len(b.data.definitions) || b.data.definitions[cv_d]!.name != "OpConvIntFromEnum" || len(cv_args) == 0 {
+            return null;
+          }
+          subj = cv_args[0]!;
+          match el_ir::unspan(cv_args[0]!) {
+            NdCall { def_nr: ge_d, args: ge_args } => if ge_d >= 0 && ge_d < len(b.data.definitions) && b.data.definitions[ge_d]!.name == "OpGetEnum" && len(ge_args) > 0 {
+              subj = ge_args[0]!;
+            },
+            _ => {}
+          }
+          vp = scope_view_walk::view_source_place_depth(b, subj);
+          if vp == null {
+            return null;
+          }
+          return VariantArmCond { v: vp!.v, f: vp!.f, tag: tag };
+        },
+        _ => { return null; }
+      }
+    },
+    _ => { return null; }
+  }
+}
+
+fn variant_watch_walk(b: ir::Bundle, node: ir::Node, w: VariantWatch) {
+  u = el_ir::unspan(node);
+  match u {
+    NdLine { n } => {
+      if n != w.line {
+        w.line = n;
+        w.col = 1;
+      }
+      return;
+    },
+    _ => {}
+  }
+  outer_line = w.line;
+  outer_col = w.col;
+  match node {
+    NdSpan { pos } => if pos.line > 0 {
+      w.line = pos.line;
+      w.col = pos.pos;
+    },
+    _ => {}
+  }
+  handled = false;
+  match u {
+    NdSet { var, inner } => {
+      variant_watch_walk(b, inner, w);
+      if starts_with(scope_fn::fn_label(w.f, var), "_mv_") {
+        if !w.bound.contains(var) {
+          w.bound += [var];
+        }
+        w.hits = [for h in w.hits if h.binding != var { h }];
+      }
+      handled = true;
+    },
+    NdVar { n } => {
+      if w.stale && w.bound.contains(n) {
+        use_w = w.has_written && (w.line < w.w_line || (w.line == w.w_line && w.col < w.w_col));
+        hl = if use_w { w.w_line } else { w.line };
+        hc = if use_w { w.w_col } else { w.col };
+        w.hits += [VariantHit { binding: n, base: w.place_v, line: hl, col: hc }];
+      }
+    },
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name == "OpSetEnum" && len(args) >= 3 {
+        vp = scope_view_walk::view_source_place_depth(b, args[0]!);
+        ord = match el_ir::unspan(args[2]!) { NdEnum { ord: eo } => eo, _ => -1 };
+        if vp != null && ord >= 0 && vp!.v == w.place_v && vp!.f == w.place_f && ord != w.tag {
+          w.stale = true;
+          if !w.has_written {
+            w.has_written = true;
+            w.w_line = w.line;
+            w.w_col = w.col;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  if !handled {
+    for c in el_ir::children(u) {
+      variant_watch_walk(b, c, w);
+    }
+  }
+  w.line = outer_line;
+  w.col = outer_col;
+}
+
+fn collect_variant_arms(b: ir::Bundle, def: ir::Definition, node: ir::Node, hits: &vector<VariantHit>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdIf { cond, t } => {
+      vc = variant_check_cond(b, cond);
+      if vc != null {
+        w = VariantWatch {
+          f: def.variables,
+          place_v: vc!.v,
+          place_f: vc!.f,
+          tag: vc!.tag,
+          bound: [],
+          stale: false,
+          line: def.position.line,
+          col: def.position.pos,
+          has_written: false,
+          w_line: 0,
+          w_col: 0,
+          hits: [],
+        };
+        variant_watch_walk(b, t, w);
+        hits += w.hits;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_variant_arms(b, def, c, hits);
+  }
+}
+
+fn warn_variant_overwritten(e: el::El, b: ir::Bundle, std_end: integer) {
+  if env_on_flag("LOFT_NO_VARIANT_OVERWRITTEN") {
+    return;
+  }
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    body = def.code[0] ?? ir::NdNull;
+    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
+      continue;
+    }
+    raw_hits: vector<VariantHit> = [];
+    collect_variant_arms(b, def, body, raw_hits);
+    if len(raw_hits) == 0 {
+      continue;
+    }
+    def_file = if def.position.file == "" { e.file } else { def.position.file };
+    seen_b: vector<integer> = [];
+    for _ in 0..len(raw_hits) {
+      best = -1;
+      for h in raw_hits {
+        if seen_b.contains(h.binding) {
+          continue;
+        }
+        if best < 0 {
+          best = h#index;
+        } else {
+          bh = raw_hits[best]!;
+          better = h.binding < bh.binding
+            || (h.binding == bh.binding && h.base < bh.base)
+            || (h.binding == bh.binding && h.base == bh.base && h.line < bh.line)
+            || (h.binding == bh.binding && h.base == bh.base && h.line == bh.line && h.col < bh.col);
+          if better {
+            best = h#index;
+          }
+        }
+      }
+      if best < 0 {
+        break;
+      }
+      hit = raw_hits[best]!;
+      seen_b += [hit.binding];
+      field = vp_census::author_spelling(scope_fn::name(def.variables, hit.binding));
+      subject = scope_fn::name(def.variables, hit.base);
+      msg = "`{field}` names the payload of the variant this arm matched, and `{subject}` is given a DIFFERENT variant while `{field}` is still read — the binding keeps naming the same slot, so this reads the new variant's bytes at `{field}`'s offset. Copy the payload out before the write (`x = {field};`) and read `x`";
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "variant-overwritten-binding", msg, def_file, hit.line, hit.col);
     }
   }
 }
@@ -2080,6 +2413,7 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   post_scope_double_move::warn_double_move(e, b, std_end);
   post_scope_linked_group::warn_linked_group_append(e, b, std_end);
   warn_written_back_views(e, b, std_end);
+  warn_variant_overwritten(e, b, std_end);
   refuse_lease = !env_on_flag("LOFT_NO_LEASE_REFUSE");
   if !refuse_lease {
     return;

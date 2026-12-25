@@ -11,6 +11,7 @@ use el_types;
 use el_ex_base;
 use el_walk_rec;
 use el_ir;
+use own;
 
 pub struct VarName {
   pub name: text,
@@ -670,6 +671,7 @@ pub struct Vars {
   pub head_cells: vector<integer> = [],
   pub head_payloads: vector<integer> = [],
   pub head_enums: vector<boolean> = [],
+  // `@C183` — per head-node local, declared dense (`τ`): its cell field is `τ?`, its reads stay `τ`.
   pub head_denses: vector<boolean> = [],
   pub unnarrow_head: integer = -1,
   pub break_check_flags: vector<integer> = [],
@@ -1288,7 +1290,7 @@ pub fn add_place_read(v: Vars, nr: integer) {
 }
 
 // `Function::save_and_clear_write_state` and `clear_write_state`: a body that may not run neither
-// sees the writes before it as unread nor shows one dead.
+// sees the writes before it as unread nor shows one dead (loft#2676).
 pub fn set_writes_aside(v: Vars) -> WriteState {
   st = WriteState { writes: v.writes, count: len(v.vars) };
   v.writes = [];
@@ -1472,7 +1474,9 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       };
       next_cur = if (cur is TyOptional) || (t is TyOptional) { ir::TyOptional { inner: jf } } else { jf };
     }
-    ds = el_types::deps(t);
+    // (`@FR-O-Complete` — a value that borrows only the local itself, `w = if c { f() } else
+    // { w }`, names no other store: on that path the local holds the one it had.)
+    ds = if el_types::deps(t) == [nr] && own::opaque_call_tail_lift() && len(el_types::deps(cur)) > 0 { el_types::deps(cur) } else { el_types::deps(t) };
     if len(ds) > 0 {
       set_type(v, nr, el_types::with_deps(next_cur, ds));
     } else if next_cur != cur {

@@ -76,17 +76,20 @@ use std::collections::BTreeMap;
 
 pub(crate) mod alias_partition;
 pub(crate) mod args;
+mod arm_binds;
 mod arm_lift;
 mod backings;
 mod branches;
 mod buffer_detach;
 mod buffers;
 mod by_index;
+mod called_closures;
 pub(crate) use buffers::{body_block_mut, free_ops};
 pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
 };
 mod capture_adoption;
+mod capture_binds;
 mod capture_copy;
 mod capture_home;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
@@ -95,9 +98,11 @@ mod closure_keep;
 mod confinement;
 mod construct_elide;
 mod convert;
+mod delivery;
 mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
-pub(crate) use displaced_closure::answers_own_closure;
+pub(crate) use displaced_closure::{answer_is_the_callers, answers_own_closure, released_here};
+pub(crate) use held_answer::{any_exit, fold_held_answer, hands_back};
 mod disturbance;
 mod drops;
 mod fn_param_targets;
@@ -124,7 +129,9 @@ mod move_elide;
 mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
+mod pass_handover;
 mod placed_facts;
+mod returned_build;
 pub(crate) use placed_facts::*;
 pub use placed_facts::{FactHooks, snapshot_parse_facts};
 mod par_writes;
@@ -140,8 +147,10 @@ mod store_flow;
 mod stored_refs;
 mod text_replace;
 mod text_return_check;
+mod tuple_binds;
 mod tuple_fn_mirror;
 mod tuple_members;
+mod value_names;
 mod value_struct;
 mod view_walk;
 mod witness;
@@ -255,6 +264,9 @@ struct Scopes<'s> {
     /// Every literal backing (`__vdb_N`) each vector local is bound to anywhere in the function
     /// ([`vector_literal_backings`]), keyed by the pre-scan id.
     vector_backings: HashMap<u16, Vec<u16>>,
+    /// Per literal backing, the backing of the snapshot it was built from
+    /// ([`snapshot_backings`]).
+    snapshot_backings: HashMap<u16, Vec<u16>>,
     /// Every call buffer (`__ref_N`) each vector local is bound through anywhere in the function
     /// ([`vector_call_buffers`]), keyed by the pre-scan id.
     vector_call_buffers: HashMap<u16, Vec<u16>>,
@@ -264,6 +276,9 @@ struct Scopes<'s> {
     /// The vector locals promoted onto the return buffer that a statement has already filled
     /// ([`Scopes::promoted_vector_refill`]).
     promoted_filled: HashSet<u16>,
+    /// The `&` variable whose displaced record was set aside at the install before its whole write,
+    /// with the release that write owes ([`Scopes::link_install_snapshot`]).
+    link_snapshot: Option<(u16, Vec<Value>)>,
     /// Recursion depth counter for `scan`; reset to 0 when scope analysis starts.
     scan_depth: usize,
     /// Counter for `__lift_N` temporary variables created to own inline struct
@@ -912,17 +927,32 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             matches!(data.def(d).def_type, DefType::Function) && !data.def(d).variables.done
         })
         .collect();
+    crate::use_analysis::pin_return_classes(data, &fresh);
     // @PLN239 P4 S4 — a local stored back, `t = f(t)`, names `f`'s MOVED variant where the
     // move cannot be observed; on the parser's final bodies, before any rewrite of this pass,
     // and the variants are checked with the rest.
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     crate::variants::fill_value_bodies(data);
     fresh.extend(crate::variants::rewrite_program(data, database, &fresh));
-    // `@FR-B-Scope` — one fn local per loop that binds its name, before anything reads closures.
+    // `@FR-H-Spent` — the reads of a moved name, found while every body is still the parser's:
+    // the passes below bind the author's names apart, and add reads of their own (releases,
+    // hooks, snapshots) that are not the author's.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/spent");
+    crate::spent::record_all(data);
+    // `@FR-O-Owner` — a droppable vector in a tuple has a local of its own.
+    tuple_binds::bind_members(data, &fresh);
+    // `@FR-B-Scope` — one fn local per loop that binds its name, and one droppable per block, before
+    // anything reads closures or places a release.
     crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
-    loop_names::one_local_per_loop(data, &fresh);
+    loop_names::one_local_per_scope(data, &fresh);
+    // `@FR-L-CapOwn` — a droppable vector a closure captures, with one producer behind it.
+    capture_binds::bind_apart(data, &fresh);
+    // `@FR-O-Owner` — a droppable vector's branch, bound where each arm makes its value.
+    arm_binds::bind_in_arms(data, &fresh);
     // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.
     held_answer::answer_in_place(data, &fresh);
+    // `@FR-L-CapOwn` — a call's closure called without a name, released where it is the caller's.
+    displaced_closure::release_unnamed_answers(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
     crate::timeout::checkpoint_phase("scopes/pre-passes/pure-reuse");
     crate::pure_reuse::rewrite_program(data, database);
@@ -934,10 +964,6 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes/param-writes");
     let _param_writes = crate::parser::param_writes_summary(data);
     let _written_params = crate::use_analysis::written_params_summary(data);
-    // `@FR-H-Spent` — the reads of a moved name, found while every body is still the parser's:
-    // the scan below adds reads of its own (releases, hooks, snapshots) that are not the author's.
-    crate::timeout::checkpoint_phase("scopes/pre-passes/spent");
-    crate::spent::record_all(data);
     // @PLN94 — the CFG/dataflow completeness oracle, an OBSERVER reached only via
     // LOFT_OWN_ORACLE (SI-1: shipped codegen byte-identical; a no-op when unset).
     crate::timeout::checkpoint_phase("scopes/pre-passes/observers");
@@ -1014,6 +1040,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         crate::data::checkpoint_def("scopes/prepare", data, d_nr);
         let mut orig_code = data.definitions[d_nr as usize].code.clone();
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
+        value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
         capture_home::one_backing_per_capture(&mut orig_code, &mut orig_vars, data);
         // A join copied into a container is written out per arm before any analysis reads it,
@@ -1021,7 +1048,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         write_out_joined_copies(&mut orig_code, &orig_vars, data);
         reassociate_coalesce_chains(&mut orig_code, &mut orig_vars, data);
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
+        called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);
         tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars);
+        delivery::release_displaced(d_nr, &mut orig_code, &orig_vars, data);
         crate::data::checkpoint_def("scopes/scan", data, d_nr);
         // Phase 1: the normal scan → apply → set-scope pass.
         let (written_out, mut late) = run_scan_phase(
@@ -1114,13 +1143,28 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             run_scan_phase(
                 data, database, d_nr, &orig_code, &orig_vars, &cmap, disturbed, &sunk, &late,
             );
-            for (&vdb, &(_local, b)) in &confined {
+            let mut moves: Vec<(u16, u16)> = confined.iter().map(|(&v, &(_, b))| (v, b)).collect();
+            if crate::keys::renumber_vars_enabled() {
+                // @PLN253 B7: each init is put at the front of its block, so the last one
+                // moved stands first; moved latest-used first, they stand in the order the
+                // body first uses each, where the variable numbers follow what was parsed.
+                let (mut seen, mut first) = (Vec::new(), Vec::new());
+                data.def(d_nr)
+                    .code
+                    .frame_vars_by_use(&mut seen, &mut first, &[]);
+                let rank = |v: u16| first.iter().position(|&u| u == v).unwrap_or(usize::MAX);
+                moves.sort_by_key(|&(v, _)| std::cmp::Reverse((rank(v), v)));
+            }
+            for (vdb, b) in moves {
                 relocate_null_init(&mut data.definitions[d_nr as usize].code, vdb, b);
             }
         }
         // `@FR-L-CapOwn` — a closure an assignment displaces, released there where the text
         // shows no other name for it: on the scan's output, before anything reads its frees.
         displaced_closure::release_displaced(data, d_nr);
+        pass_handover::hand_over_each_pass(data, database, d_nr);
+        pass_handover::release_rebuilt_once(data, d_nr);
+        returned_build::keep_what_goes_out(data, d_nr);
         // Plan-57 last-use freeing, Phase 3 (DEFAULT since Phase 5): null-init
         // relocation + early free — the combination that lowers the body-0-locked
         // watermark.  Runs before compute_intervals so the moved first_def is
@@ -1333,6 +1377,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `LOFT_VAR_TABLE=<fn substring>` — the variable table beside the IR dump, with
     // each type dep resolved to `name(index)`.  Observer only; a no-op when unset.
     crate::variables::dump_var_tables(data, 0);
+    crate::use_analysis::unpin_return_classes(data);
 }
 
 /// The live intervals of `d_nr`'s variables, computed off its FINAL body — the input

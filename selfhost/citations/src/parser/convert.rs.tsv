@@ -1,19 +1,18 @@
 uncarried	0
 port	selfhost/src/el_convert.loft
+port	selfhost/src/el_types.loft
+port	selfhost/src/el_ex_call.loft
 registered	@C118	A null collection local handed by `&` is given its slot in the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@C130	A condition that answers nothing has no truth in the port's `condition`, and the `if` or `while` refuses it by name.	selfhost/src/el_ex_pattern.loft
 registered	@C170	The integer-to-enum cast hands `OpCastEnumFromInt` its one operand in the port's cast elaboration.	selfhost/src/el_ex_cast.loft
 registered	@FR-B-Ref-Lvalue	A field, element or nullable slot handed to a `&` parameter is linked as a place in the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@FR-B-View	A materialised slice leaf is typed as a view of the store it minted in the port's vector elaboration.	selfhost/src/el_ex_vector.loft
 registered	@FR-E-Truthy-1	An untyped `[]` condition is a present vector in the port's `condition`.	selfhost/src/el_ex_pattern.loft
-registered	@FR-F-Order	A keyed cursor cast is taken on the first pass where the source's type is declared below, in the port's cast elaboration.	selfhost/src/el_ex_cast.loft
 registered	@FR-F-ParamRef	An out-of-line field handed to a `&S` parameter gets a slot cell in the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@FR-F-Render	A format hole's loop is told from a vector slice in the port's format elaboration.	selfhost/src/el_ex_format.loft
 registered	@FR-I-Cursor	`x as iterator<T>` is the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
 registered	@FR-I-Enum	The whole-enum and enum-range cursors are the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
 registered	@FR-I-Range	A range cursor's start is refused with the loop's answer in the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
-registered	@FR-I-Resume	The keyed cursor resumes by key in the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
-registered	@FR-L-Null-Which	A struct enum's `E?` slot is read through to its record in the port's `read_through_enum_slot`.	selfhost/src/el_ex_into.loft
 registered	@FR-N-Join	An inferred local widened by a nullable write is the port's assignment elaboration.	selfhost/src/el_ex_assign.loft
 registered	@FR-Slice-KeyedIter	A keyed range slice is refused at its own site in the port's vector elaboration.	selfhost/src/el_ex_vector.loft
 registered	@FR-Slice-Value	A vector slice met where a vector is wanted is materialised in the port's vector elaboration; a condition on a slice is refused by name by the port's `condition`.	selfhost/src/el_ex_vector.loft
@@ -28,14 +27,8 @@ registered	STORE_RECORDS.md	The doc names the `LOFT_NO_SLICE_LEAF_BORROWS` switc
 registered	loft#1016	The port refuses a `null` into a type variable's slot: `convert_store` answers null for it, which its caller refuses by name.
 registered	loft#1020	The port refuses a `null` into a type variable's slot: `convert_store` answers null for it, which its caller refuses by name.
 registered	loft#1028	The port refuses a `null` into a type variable's slot: `convert_store` answers null for it, which its caller refuses by name.
-registered	loft#1071	A nullable struct-enum field handed to an `E?` parameter is read as its inline slot in the port's call arguments.	selfhost/src/el_ex_call.loft
 registered	loft#1382	The port reads a branch's arms knowing whether it stands as a statement (`void_dropped_statement_arms`), so no mismatch report waits for that.	selfhost/src/el_ex_if.loft
 registered	loft#1656	The store-text dispatch of a text place handed through a function value is the port bytecode writer's store mask.	lib/loft_bgen/src/bgen.loft
-registered	loft#2146	A `__nullable<S>` slot handed to a `&S?` parameter is linked through an owned temp in the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	loft#808	The port's `convert_store` stores a tuple only when every member is already the slot's type, and answers null — refused by name by its caller — for one with a member to convert, a bare `null` among them.
 registered	loft#848	The port's `el_vars` keeps a second-pass mint from taking a name another site holds on the first.	selfhost/src/el_vars.loft
-registered	@FR-I-Break	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Break/a-break-with-no-loop-to-end-is-refused.loft shows it
-registered	loft#2435	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Key/2435-another-modules-type-of-one-name-is-refused-naming-both.loft shows it
-registered	@C101	the port owes it: a missing error cure (`write std::X` where a program type shadows the standard library's); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1094	the port owes it: a missing error wording (`expected X, got Y` does not tell same-named definitions apart); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@FR-R-CursorPlain	the rewrite is not in the port: src/cursor_plain.rs is `not ported` in NONE.tsv, and the port keeps every note

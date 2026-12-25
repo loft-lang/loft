@@ -1,0 +1,2 @@
+struct Ent { k: integer, v: integer }
+fn main() { vh: vector<hash<Ent[k]>> = []; println("{len(vh)}"); }

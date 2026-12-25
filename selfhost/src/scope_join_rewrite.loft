@@ -175,6 +175,13 @@ pub fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean
           _ => { cur = args[0]!; }
         }
       },
+      // A `&` variable's record is released by whoever holds the place it names (loft#3004).
+      NdVar { n: q } => {
+        return match scope_fn::base(scope_fn::tp(f, q)) {
+          TyRefVar { inner } => env_variable("LOFT_NO_LINK_DISPLACE") == null && opt_vr_leaves::owns_droppable(b, scope_fn::base(inner)),
+          _ => false
+        };
+      },
       _ => { return false; }
     }
   }

@@ -2857,7 +2857,14 @@ fn emit_unit_with(
     // definitions made at one place.  A file by its name from its root, the name the C gives
     // it, never where it lies: the same program writes the same C wherever loft and the
     // program are (REPRODUCIBLE_OUTPUT.md).
-    let names = data.source_roots(shape.source_root.clone());
+    // A process of a per-file build names it from the program's roots it was handed, so a file
+    // built alone orders its functions as the whole program does.
+    let names = shape
+        .source_root
+        .is_none()
+        .then(crate::source_name::program_roots)
+        .flatten()
+        .unwrap_or_else(|| data.source_roots(shape.source_root.clone()));
     fns.sort_by_cached_key(|d| {
         let def = data.def(*d);
         let at = def.position();
@@ -3091,9 +3098,13 @@ fn emit_unit_with(
         &cx.tr_bodies(),
     ]
     .iter()
-    .any(|t| t.contains("loft_drop_closure("))
+    .any(|t| t.contains("loft_drop_closure"))
         // The link unit defines it for a placed file's unit that calls it.
-        || link::seed_drops();
+        || link::seed_drops()
+        // A test that answers a closure has it released by its wrapper (`emit_tests_shaped`).
+        || roots
+            .iter()
+            .any(|&d| matches!(data.def(d).returned().base(), Type::Function(..)));
     if calls_drop {
         out.push_str(&cx.drop_code(&fns));
     }
@@ -7076,6 +7087,11 @@ fn emit_tests_shaped(
             | Type::Trie(..)
             | Type::Enum(_, true, _) => format!("loft_free_ref(cx, {call}(cx));"),
             Type::Text(_) => format!("loft_text loft_r = {call}(cx); loft_text_free(cx, &loft_r);"),
+            Type::Function(..) => {
+                format!(
+                    "loft_fn loft_r = {call}(cx); loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);"
+                )
+            }
             _ => format!("{call}(cx);"),
         };
         let _ = writeln!(

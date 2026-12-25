@@ -1,0 +1,8 @@
+// @PLN239 P5 S8, `@FR-L-CapOwn` — wants a copy of the closure (D-clo-54).  Prints `3 3`, and leaks
+// nothing under LOFT_LEAK_CHECK=1; wrong on both backends until the copy is built.
+struct P { a: integer }
+fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
+fn same(f: fn() -> integer) -> fn() -> integer { f }
+fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { f } }
+fn t(c: boolean) -> integer { s = 0; fwd = made(1); for i in 0..3 { oth = made(20); a = if c { fwd } else { oth = made(i); oth }; g = fn() -> integer { a() }; s += g(); } s }
+fn main() { println("{t(true)} {t(false)}"); }

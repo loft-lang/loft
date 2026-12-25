@@ -285,6 +285,7 @@ mod calc;
 pub mod call_graph;
 pub mod capture_takeover;
 pub mod cargo_layout;
+mod closure_copy;
 pub mod compact;
 pub mod const_fn;
 pub mod copy_manifest;
@@ -462,6 +463,7 @@ pub mod platform;
 pub mod state;
 
 pub mod compile;
+pub mod complete_writes;
 pub mod debug_token;
 pub mod engine_host;
 pub mod extensions;

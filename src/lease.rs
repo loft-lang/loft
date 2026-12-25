@@ -181,6 +181,10 @@ pub struct Frame<'a> {
     buffers: HashSet<u16>,
     /// Every assignment in the body, as `(variable, the values it may be given)`.
     assignments: Vec<(u16, Vec<Leaf>)>,
+    /// The vector each `_build_src_N` was filled from.  A literal that reads the vector it
+    /// replaces reads this snapshot of it (`@FR-I-Comp`), so a copy of the snapshot's element is a
+    /// copy of the vector's: `q = [q[1]!]` is judged as `p = [q[1]!]` (loft#2993).
+    snapshots: HashMap<u16, u16>,
 }
 
 impl<'a> Frame<'a> {
@@ -198,10 +202,20 @@ impl<'a> Frame<'a> {
             })
             .collect();
         let mut assignments = Vec::new();
-        def.code.walk(&mut |n| {
-            if let Value::Set(v, rhs) = n {
-                assignments.push((*v, leaves(data, &ops, rhs)));
+        let mut snapshots = HashMap::new();
+        let append = data.def_nr("OpAppendVector");
+        def.code.walk(&mut |n| match n {
+            Value::Set(v, rhs) => assignments.push((*v, leaves(data, &ops, rhs))),
+            Value::Call(d, args) if *d == append && crate::keys::snapshot_release() => {
+                if let (Some(Value::Var(src)), Some(Value::Var(from))) = (
+                    args.first().map(Value::unspan),
+                    args.get(1).map(Value::unspan),
+                ) && func.label(*src).starts_with("_build_src_")
+                {
+                    snapshots.insert(*src, *from);
+                }
             }
+            _ => {}
         });
         Self {
             data,
@@ -210,6 +224,7 @@ impl<'a> Frame<'a> {
             ops,
             buffers,
             assignments,
+            snapshots,
         }
     }
 
@@ -407,6 +422,10 @@ impl<'a> Frame<'a> {
             && !self.func.is_argument(current)
             && seen.insert(current)
         {
+            if let Some(&from) = self.snapshots.get(&current) {
+                current = from;
+                continue;
+            }
             let values = self.assigned(current);
             let next = match values.as_slice() {
                 // A view of `x`: its type depends on `x` — or, for a tuple hold, on exactly the
@@ -467,7 +486,12 @@ impl<'a> Frame<'a> {
             // A vector literal's value is a projection of its `__vdb_N` backing, and that store
             // is the literal's own storage, not a container something else owns: the value is
             // fresh (`member_container` says the same of a vector LOCAL's backing).
-            Leaf::Member(root) if self.is_vector_backing(self.resolve_view(root).0) => {
+            // An ELEMENT of the literal is read through the vector and is the literal's (loft#3008).
+            Leaf::Member(root)
+                if self.is_vector_backing(root)
+                    || !crate::keys::checked_member_copy()
+                        && self.is_vector_backing(self.resolve_view(root).0) =>
+            {
                 return Lease::Move;
             }
             Leaf::Member(root) => {
@@ -737,7 +761,7 @@ fn leaves(data: &Data, ops: &Ops, src: &Value) -> Vec<Leaf> {
     raw.into_iter()
         .map(|leaf| {
             if let Some(root) =
-                projection_root(leaf, data).or_else(|| literal_member_root(leaf, data))
+                projection_root(leaf, data).or_else(|| block_member_root(leaf, data))
             {
                 return Leaf::Member(root);
             }
@@ -755,27 +779,32 @@ fn leaves(data: &Data, ops: &Ops, src: &Value) -> Vec<Leaf> {
         .collect()
 }
 
-/// The work-ref a projection out of a STRUCT-LITERAL temp reads through
-/// (`OpGetField({#Object … w }, …)`, `O { h: H { … } }.h`): the literal's block delivers its
-/// record into `w`, which owns it and releases it — cascade included — so the member is a member
-/// of that container, and a copy of it a second structure the cascade still releases
-/// (`@FR-H-Copy-Refuse`, loft#2751).  `None` for anything else: `projection_root` answers every
-/// projection whose base is a place, and a block that is not a literal names no container.
-fn literal_member_root(leaf: &Value, data: &Data) -> Option<u16> {
+/// The variable a projection reads its member through when its base is no place but a BLOCK that
+/// delivers one: a struct literal's work-ref (`O { h: H { … } }.h`, loft#2751), the element a `!`
+/// checked (`b[0]!.r`), the holder of a call's vector (`two()[1]`) or a vector literal (loft#3008).
+/// The member is a member of what that variable holds or views, so a copy of it is a second
+/// structure its owner still releases (`@FR-H-Copy-Refuse`).  `projection_root` answers every
+/// projection whose base is a place.
+fn block_member_root(leaf: &Value, data: &Data) -> Option<u16> {
     let Value::Call(d, args) = leaf.unspan() else {
         return None;
     };
-    if !crate::keys::literal_member_view() || !data.def(*d).name().starts_with("OpGet") {
+    let name = data.def(*d).name();
+    if !crate::keys::literal_member_view()
+        || !(name.starts_with("OpGet") || matches!(name, "OpVectorRef" | "OpVectorRefNullable"))
+    {
         return None;
     }
-    let Value::Block(bl) = args.first()?.unspan() else {
-        return None;
-    };
-    if bl.name != "Object" {
-        return None;
-    }
-    match bl.operators.last()?.unspan() {
-        Value::Var(w) => Some(*w),
+    match args.first()?.unspan() {
+        Value::Block(bl) if bl.name == "Object" || crate::keys::checked_member_copy() => {
+            match bl.operators.last()?.unspan() {
+                Value::Var(w) => Some(*w),
+                _ => None,
+            }
+        }
+        inner @ Value::Call(..) if crate::keys::checked_member_copy() => {
+            block_member_root(inner, data)
+        }
         _ => None,
     }
 }
@@ -964,13 +993,14 @@ impl Pass<'_> {
         match node {
             Value::Call(op, args) => {
                 releases_first_arg(self.data, *op)
-                    || (*op == self.ops.copy_record && self.names_prefix(args.get(1), "__disp_"))
+                    || self.takes_snapshot(*op, args)
                     || (*op == self.ops.database && self.names_prefix(args.first(), "__disp_"))
             }
             Value::Set(w, rhs) => {
                 let name = self.func.label(*w);
                 name.starts_with("__hoff_")
                     || name.starts_with("__disp_")
+                    || name.starts_with("__vsnap_")
                     || matches!(rhs.unspan(), Value::Call(op, _) if *op == self.ops.null_ref_sentinel)
             }
             Value::If(cond, then, els) if self.is_claimant_disarm(cond, then, els) => true,
@@ -1041,7 +1071,7 @@ impl Pass<'_> {
     fn has_release(&self, node: &Value) -> bool {
         node.any_node(&mut |n| {
             matches!(n, Value::Call(op, args) if releases_first_arg(self.data, *op)
-                || (*op == self.ops.copy_record && self.names_prefix(args.get(1), "__disp_")))
+                || self.takes_snapshot(*op, args))
         })
     }
 
@@ -1051,6 +1081,14 @@ impl Pass<'_> {
             matches!(n, Value::Call(op, args) if releases_first_arg(self.data, *op)
                 && matches!(args.first().map(Value::unspan), Some(Value::Var(x)) if *x == w))
         })
+    }
+
+    /// Does this call set a displaced value aside for its release: a record into `__disp_N`, the
+    /// elements a `&vector` write displaces into `__vsnap_N` (loft#3004)?
+    fn takes_snapshot(&self, op: u32, args: &[Value]) -> bool {
+        (op == self.ops.copy_record && self.names_prefix(args.get(1), "__disp_"))
+            || (self.data.def(op).name() == "OpAppendVector"
+                && self.names_prefix(args.first(), "__vsnap_"))
     }
 
     fn names_prefix(&self, arg: Option<&Value>, prefix: &str) -> bool {

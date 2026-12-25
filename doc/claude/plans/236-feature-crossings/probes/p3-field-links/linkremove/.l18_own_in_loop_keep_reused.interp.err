@@ -1,0 +1,7 @@
+warning[never-read]: Variable r is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/linkremove/l18_own_in_loop_keep_reused.loft:9:46
+  |
+9 | fn main() { v = mk(); s = ""; for r in 0..3 { p = &v[0]; v.remove(0); p.n += 100; if s != "" { s += " "; } s += "{p.t}:{p.n}"; } println("{s} | {names(v)}"); }
+  |                                              ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

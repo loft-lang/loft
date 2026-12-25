@@ -37,79 +37,334 @@ pub fn answer_in_place(b: ir::Bundle, from: integer) {
       }
     }
   }
+  for d_nr in from..len(b.data.definitions) {
+    fold_held_answer(b, d_nr);
+    name_handed_back(b, d_nr);
+  }
+}
+
+fn answers_fn_value(d: ir::Definition) -> boolean {
+  d.def_type == 1 && len(d.code) > 0 && scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction
+}
+
+// Write each answer `d_nr` holds in a fn local where it is given.
+pub fn fold_held_answer(b: ir::Bundle, d_nr: integer) {
   if env_variable("LOFT_NO_HELD_ANSWER_IN_PLACE") != null {
     return;
   }
-  for d_nr in from..len(b.data.definitions) {
-    for d in b.data.definitions[d_nr..d_nr + 1] {
-      if d.def_type != 1 || len(d.code) == 0 || !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
-        continue;
-      }
-      if has_default(d.code[0]!, d.variables) {
-        d.code = [fold_defaults(d.code[0]!, d.variables)];
-      }
-      found: vector<integer> = [];
-      find(d.code[0]!, true, d.variables, found);
-      held = [for r in found if mentions(d.code[0]!, r) == 2 && !gives_a_locals_closure(b, d.variables, d.code[0]!, r) { r }];
-      if len(held) > 0 {
-        d.code = [write(d.code[0]!, held)];
-      }
+  for d in b.data.definitions[d_nr..d_nr + 1] {
+    if !answers_fn_value(d) {
+      continue;
+    }
+    if has_default(d.code[0]!, d.variables) {
+      d.code = [fold_defaults(d.code[0]!, d.variables)];
+    }
+    found: vector<integer> = [];
+    find(d.code[0]!, true, d.variables, found);
+    held = [for r in found if mentions(d.code[0]!, r) == 2 { r }];
+    if len(held) > 0 {
+      d.code = [write(d.code[0]!, held)];
     }
   }
 }
 
-// `@FR-L-CapOwn` — `f = made(1); r = same(f); r`: may what `r` is given be the closure a local of this
-// frame still names, handed back by a call?  Then `r` stays: it is the name the release of `f` stands
-// down for, and the call alone at the exit has none.
-fn gives_a_locals_closure(b: ir::Bundle, f: ir::Function, n: ir::Node, r: integer) -> boolean {
-  match n {
-    NdSet { var, inner } => if var == r && hands_back(b, f, inner) { return true; },
-    _ => {}
+// `@FR-L-CapOwn` — `f = made(1); g = f; same(f)`: a call at an exit may hand back a closure the frame
+// still names, and could not be handed the closure itself (`scope_variants::hand_over_closures`: `f` is
+// not its one name).  Its answer gets a name, and so does each closure a call makes for it, there and
+// where a local takes the answer (`r = one(f, made(2))`), for the releases of the frame to stand down
+// for.  A closure another one captured is left alone: which record owns it is not decided by a name
+// (D-clo-54).  `LOFT_NO_HAND_BACK_NAME=1` names none.
+fn name_handed_back(b: ir::Bundle, d_nr: integer) {
+  if env_variable("LOFT_NO_HAND_BACK_NAME") != null || b.data.definitions[d_nr]!.def_type != 1 || len(b.data.definitions[d_nr]!.code) == 0 {
+    return;
   }
-  for c in scope_fn::children(n) {
-    if gives_a_locals_closure(b, f, c, r) {
-      return true;
-    }
+  if takes_made(b, b.data.definitions[d_nr]!.variables, b.data.definitions[d_nr]!.code[0]!) {
+    named = name_made(b, b.data.definitions[d_nr].variables, b.data.definitions[d_nr]!.code[0]!);
+    b.data.definitions[d_nr].code = [named];
   }
-  false
-}
-
-// Does a call in `n` answer a function value and take one a local of the frame may name?
-fn hands_back(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
-  match n {
-    NdCall { def_nr, args } => {
-      g = b.data.definitions[def_nr]!;
-      if g.def_type == 1 && !ir_pass_tree::is_operator(g) && scope_fn::base(g.returned[0] ?? ir::TyVoid) is TyFunction
-        && len([for a in args if !scope_displaced_closure::takes_closure(b, def_nr, a#index) && lends(b, f, a) { 1 }]) > 0 {
-        return true;
+  if !answers_fn_value(b.data.definitions[d_nr]!) || !any_exit(b, b.data.definitions[d_nr]!.variables, b.data.definitions[d_nr]!.code[0]!, true, true) {
+    return;
+  }
+  answer = scope_fn::without_deps(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid);
+  code = name_returns(b, b.data.definitions[d_nr].variables, exit_by_arm(b.data.definitions[d_nr]!.code[0]!), answer);
+  match code {
+    NdBlock { block } => {
+      ops = [for o in block[0]!.operators { o }];
+      k = len(ops);
+      if k > 0 && to_name(b, b.data.definitions[d_nr]!.variables, ops[k - 1]!) {
+        before = [for o in ops[0..k - 1] { o }];
+        r = name_answer(b, b.data.definitions[d_nr].variables, ops[k - 1]!, answer, before);
+        before += [ir::NdVar { n: r }];
+        code = ir_pass_tree::with_children(code, before);
       }
     },
-    NdCallRef { args } => if len([for a in args if lends(b, f, a) { 1 }]) > 0 { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if hands_back(b, f, c) {
+  b.data.definitions[d_nr].code = [code];
+}
+
+// Is the value of some exit of `n` — a return's, the last statement's, or an arm's of either — a call
+// that may hand back a closure of the frame (`hands_back`; `named`: one `to_name` names)?
+pub fn any_exit(b: ir::Bundle, f: ir::Function, n: ir::Node, at_exit: boolean, named: boolean) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdReturn { inner } => { return any_exit(b, f, inner, true, named); },
+    NdIf { cond, t, f: e } => { return any_exit(b, f, cond, false, named) || any_exit(b, f, t, at_exit, named) || any_exit(b, f, e, at_exit, named); },
+    NdBlock { block } => {
+      last = len(block[0]!.operators) - 1;
+      for o in block[0]!.operators {
+        if any_exit(b, f, o, at_exit && o#index == last, named) {
+          return true;
+        }
+      }
+      return false;
+    },
+    _ => {}
+  }
+  if at_exit && (if named { to_name(b, f, u) } else { hands_back(b, f, u) }) {
+    return true;
+  }
+  for c in scope_fn::children(u) {
+    if any_exit(b, f, c, false, named) {
       return true;
     }
   }
   false
+}
+
+fn name_returns(b: ir::Bundle, f: ir::Function, n: ir::Node, answer: ir::TypeT) -> ir::Node {
+  match n {
+    NdReturn { inner } => if to_name(b, f, inner) {
+      ops: vector<ir::Node> = [];
+      r = name_answer(b, f, inner, answer, ops);
+      ops += [ir::NdReturn { inner: ir::NdVar { n: r } }];
+      return ir::NdInsert { items: ops };
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { name_returns(b, f, c, answer) }]) }
+}
+
+// Bind `value` to a name of its own, in `ops`, after each closure a call makes for it.
+fn name_answer(b: ir::Bundle, f: ir::Function, value: ir::Node, of: ir::TypeT, ops: vector<ir::Node>) -> integer {
+  given = name_args(b, f, value, ops);
+  r = scope_fn::add_temp_var(f, "handed back {scope_fn::count(f)}", of);
+  ops += [scope_fn::v_set(r, given)];
+  r
+}
+
+// `call` with each closure a call makes for it bound to a name, in `ops`, in the order they are made.
+fn name_args(b: ir::Bundle, f: ir::Function, call: ir::Node, ops: vector<ir::Node>) -> ir::Node {
+  u = scope_fn::unspan(call);
+  params: vector<ir::TypeT> = [];
+  args: vector<ir::Node> = [];
+  match u {
+    NdCall { def_nr, args: a } => {
+      params = [for at in b.data.definitions[def_nr]!.attributes { at.typedef[0] ?? ir::TyVoid }];
+      args = [for x in a { x }];
+    },
+    NdCallRef { var, args: a } => {
+      match scope_fn::base(scope_fn::tp(f, var)) { TyFunction { args: p } => { params = [for x in p { x }]; }, _ => {} }
+      args = [for x in a { x }];
+    },
+    _ => { return call; }
+  }
+  made = [for a in args { makes_closure(b, f, a) }];
+  last = -1;
+  for m in made {
+    if m { last = m#index; }
+  }
+  if last < 0 {
+    return call;
+  }
+  out: vector<ir::Node> = [];
+  for a in args {
+    i = a#index;
+    // An argument before a named one is evaluated before it still.
+    if i <= last && i < len(params) && (made[i]! || (is_scalar(params[i]!) && has_call(a))) {
+      out += [ir::NdVar { n: name_answer(b, f, a, scope_fn::without_deps(params[i]!), ops) }];
+    } else {
+      out += [a];
+    }
+  }
+  ir_pass_tree::with_children(u, out)
+}
+
+fn is_scalar(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyInteger => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
+  }
+}
+
+fn has_call(n: ir::Node) -> boolean {
+  if n is NdCall || n is NdCallRef {
+    return true;
+  }
+  len([for c in scope_fn::children(n) if has_call(c) { 1 }]) > 0
+}
+
+// Is `a` itself a call that answers a function value?
+fn makes_closure(b: ir::Bundle, f: ir::Function, a: ir::Node) -> boolean {
+  match scope_fn::unspan(a) {
+    NdCall { def_nr } => scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyFunction,
+    NdCallRef { var } => match scope_fn::base(scope_fn::tp(f, var)) { TyFunction { result } => scope_fn::base(result) is TyFunction, _ => false },
+    _ => false
+  }
+}
+
+// Does a fn local in `n` take the answer of a call another call makes a closure for?
+fn takes_made(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
+  if takes_made_here(b, f, n) {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if takes_made(b, f, c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn takes_made_here(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
+  match n {
+    NdSet { var, inner } => scope_fn::base(scope_fn::tp(f, var)) is TyFunction && to_name(b, f, inner)
+      && len([for a in scope_fn::children(scope_fn::unspan(inner)) if makes_closure(b, f, a) { 1 }]) > 0,
+    _ => false
+  }
+}
+
+fn name_made(b: ir::Bundle, f: ir::Function, n: ir::Node) -> ir::Node {
+  if takes_made_here(b, f, n) {
+    match n {
+      NdSet { var, inner } => {
+        ops: vector<ir::Node> = [];
+        given = name_args(b, f, inner, ops);
+        ops += [scope_fn::v_set(var, given)];
+        return ir::NdInsert { items: ops };
+      },
+      _ => {}
+    }
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { name_made(b, f, c) }]) }
+}
+
+// `hands_back`, and no closure of the frame captured what `call` is handed.
+fn to_name(b: ir::Bundle, f: ir::Function, call: ir::Node) -> boolean {
+  hands_back(b, f, call) && !reads_captured(f, call)
+}
+
+fn reads_captured(f: ir::Function, n: ir::Node) -> boolean {
+  match n {
+    NdVar { n: x } => if scope_fn::is_captured(f, x) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if reads_captured(f, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `call` one that answers a function value, and may hand back a closure this frame names or made
+// for it?
+pub fn hands_back(b: ir::Bundle, f: ir::Function, call: ir::Node) -> boolean {
+  match scope_fn::unspan(call) {
+    NdCall { def_nr, args } => {
+      g = b.data.definitions[def_nr]!;
+      g.def_type == 1 && !ir_pass_tree::is_operator(g) && scope_fn::base(g.returned[0] ?? ir::TyVoid) is TyFunction
+        && len([for a in args if !scope_displaced_closure::takes_closure(b, def_nr, a#index) && lends(b, f, a) { 1 }]) > 0
+    },
+    NdCallRef { args } => len([for a in args if lends(b, f, a) { 1 }]) > 0,
+    _ => false
+  }
 }
 
 fn lends(b: ir::Bundle, f: ir::Function, a: ir::Node) -> boolean {
-  scope_displaced_closure::value_may_carry(b, a, f) && reads_a_local(f, a)
+  scope_displaced_closure::value_may_carry(b, a, f) && reads_a_local(b, f, a)
 }
 
-fn reads_a_local(f: ir::Function, n: ir::Node) -> boolean {
+fn reads_a_local(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
   match n {
     NdVar { n: x } => if !scope_fn::is_argument(f, x) { return true; },
+    NdCall { def_nr } => if scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyFunction { return true; },
     _ => {}
   }
   for c in scope_fn::children(n) {
-    if reads_a_local(f, c) {
+    if reads_a_local(b, f, c) {
       return true;
     }
   }
   false
+}
+
+// `@FR-L-CapOwn` — write each exit of `body` that is a value branch as one exit per arm (`if c {
+// made(9) } else { f }` as `if c { return made(9); } else { return f; }`).  Which arm runs says
+// whether the moved closure is answered or released, and a release stands before an exit, not inside a
+// value.
+pub fn exit_by_arm(body: ir::Node) -> ir::Node {
+  out = exits_apart(body);
+  match out {
+    NdBlock { block } => {
+      ops = [for o in block[0]!.operators { o }];
+      k = len(ops);
+      if k > 0 && branches(ops[k - 1]!) {
+        ops[k - 1] = leave(ops[k - 1]!);
+        return ir_pass_tree::with_children(out, ops);
+      }
+      out
+    },
+    _ => out
+  }
+}
+
+fn exits_apart(n: ir::Node) -> ir::Node {
+  match n {
+    NdReturn { inner } => if branches(inner) {
+      return exits_apart(leave(inner));
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { exits_apart(c) }]) }
+}
+
+fn branches(val: ir::Node) -> boolean {
+  match scope_fn::unspan(val) {
+    NdIf => true,
+    NdBlock { block } => len(block[0]!.operators) > 0 && branches(block[0]!.operators[-1]!),
+    _ => false
+  }
+}
+
+fn leave(val: ir::Node) -> ir::Node {
+  match val {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: leave(inner) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: leave(t), f: leave(f) },
+    NdBlock { block } => {
+      ops = [for o in block[0]!.operators { o }];
+      k = len(ops);
+      if k == 0 {
+        return ir::NdReturn { inner: val };
+      }
+      ops[k - 1] = leave(ops[k - 1]!);
+      bl = ir_pass_tree::with_operators(block[0]!, ops);
+      bl.result = [ir::TyNever];
+      ir::NdBlock { block: [bl] }
+    },
+    NdReturn => val,
+    NdBreak => val,
+    NdContinue => val,
+    _ => ir::NdReturn { inner: val }
+  }
 }
 
 FIRST = "arm closure first ";

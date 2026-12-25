@@ -227,15 +227,21 @@ fn arg_at(args: vector<ir::Node>, i: integer) -> ir::Node {
   if i < len(args) { args[i]! } else { ir::NdNull }
 }
 
+// Does this call set a displaced value aside for its release: a record into `__disp_N`, the elements
+// a `&vector` write displaces into `__vsnap_N` (loft#3004)?
+fn takes_snapshot(p: Pass, name: text, args: vector<ir::Node>) -> boolean {
+  (name == "OpCopyRecord" && names_prefix(p, arg_at(args, 1), "__disp_")) || (name == "OpAppendVector" && names_prefix(p, arg_at(args, 0), "__vsnap_"))
+}
+
 fn is_scaffold(p: Pass, n: ir::Node) -> boolean {
   match n {
     NdCall { def_nr, args } => {
       name = def_name(p.b, def_nr);
-      releases_first_arg(p.b, def_nr) || (name == "OpCopyRecord" && names_prefix(p, arg_at(args, 1), "__disp_")) || (name == "OpDatabase" && names_prefix(p, arg_at(args, 0), "__disp_"))
+      releases_first_arg(p.b, def_nr) || takes_snapshot(p, name, args) || (name == "OpDatabase" && names_prefix(p, arg_at(args, 0), "__disp_"))
     },
     NdSet { var: w, inner } => {
       name = if w >= 0 && w < len(p.f.variables) { own::label_of(p.f.variables[w]!) } else { "" };
-      name.starts_with("__hoff_") || name.starts_with("__disp_") || (match loop_shape::unspan(inner) { NdCall { def_nr, args: _ } => def_name(p.b, def_nr) == "OpNullRefSentinel", _ => false })
+      name.starts_with("__hoff_") || name.starts_with("__disp_") || name.starts_with("__vsnap_") || (match loop_shape::unspan(inner) { NdCall { def_nr, args: _ } => def_name(p.b, def_nr) == "OpNullRefSentinel", _ => false })
     },
     NdIf { cond, t, f } => {
       if claimant_disarm(p, cond, t, f) {
@@ -323,7 +329,7 @@ fn has_release(p: Pass, n: ir::Node) -> boolean {
   opt_walk(n, fn(m: ir::Node) {
     match m {
       NdCall { def_nr, args } => {
-        if releases_first_arg(p.b, def_nr) || (def_name(p.b, def_nr) == "OpCopyRecord" && names_prefix(p, arg_at(args, 1), "__disp_")) {
+        if releases_first_arg(p.b, def_nr) || takes_snapshot(p, def_name(p.b, def_nr), args) {
           hit[0] = true;
         }
       },
@@ -474,7 +480,7 @@ pub fn copy_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
   if type_def < 0 || type_def >= len(b.data.definitions) {
     return opt_names::NONE;
   }
-  d = b.data.definitions[type_def]!;
+  d = &b.data.definitions[type_def]!;
   ir::kept_hook(b.data, opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_#copy"), type_def, opt_names::NONE)
 }
 
@@ -483,7 +489,7 @@ fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
   if type_def < 0 || type_def >= len(b.data.definitions) {
     return opt_names::NONE;
   }
-  d = b.data.definitions[type_def]!;
+  d = &b.data.definitions[type_def]!;
   ir::kept_hook(b.data, opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_#drop"), type_def, opt_names::NONE)
 }
 
@@ -497,26 +503,27 @@ pub struct CopyReach {
 
 pub fn copy_reach(b: ir::Bundle, t: ir::TypeT) -> CopyReach {
   out = CopyReach { refused: false, leases: false };
-  path: vector<integer> = [];
-  reach_type(b, t, path, out);
+  seen: vector<integer> = [];
+  iter_d = opt_names::named(b, 0, "iterator");
+  reach_type(b, t, iter_d, seen, out);
   out
 }
 
-fn reach_type(b: ir::Bundle, t: ir::TypeT, path: vector<integer>, out: CopyReach) {
+fn reach_type(b: ir::Bundle, t: ir::TypeT, iter_d: integer, seen: &vector<integer>, out: CopyReach) {
   match t {
-    TyReference { n } => reach_def(b, n, path, out),
-    TyEnum { n, is_ref } => if is_ref { reach_def(b, n, path, out); },
-    TySorted { n } => reach_def(b, n, path, out),
-    TyIndex { n } => reach_def(b, n, path, out),
-    TyRadix { n } => reach_def(b, n, path, out),
-    TyTrie { n } => reach_def(b, n, path, out),
-    TyHash { n } => reach_def(b, n, path, out),
-    TyVector { inner } => reach_type(b, inner, path, out),
-    TyOptional { inner } => reach_type(b, inner, path, out),
-    TyRefVar { inner } => reach_type(b, inner, path, out),
-    TyRewritten { inner } => reach_type(b, inner, path, out),
+    TyReference { n } => reach_def(b, n, iter_d, seen, out),
+    TyEnum { n, is_ref } => if is_ref { reach_def(b, n, iter_d, seen, out); },
+    TySorted { n } => reach_def(b, n, iter_d, seen, out),
+    TyIndex { n } => reach_def(b, n, iter_d, seen, out),
+    TyRadix { n } => reach_def(b, n, iter_d, seen, out),
+    TyTrie { n } => reach_def(b, n, iter_d, seen, out),
+    TyHash { n } => reach_def(b, n, iter_d, seen, out),
+    TyVector { inner } => reach_type(b, inner, iter_d, seen, out),
+    TyOptional { inner } => reach_type(b, inner, iter_d, seen, out),
+    TyRefVar { inner } => reach_type(b, inner, iter_d, seen, out),
+    TyRewritten { inner } => reach_type(b, inner, iter_d, seen, out),
     TyTuple { elems } => for e in elems {
-      reach_type(b, e, path, out);
+      reach_type(b, e, iter_d, seen, out);
     },
     // A generator handle owns its frame (loft#1585) and has no way to take a second one.
     TyIterator => { out.refused = true; },
@@ -524,26 +531,28 @@ fn reach_type(b: ir::Bundle, t: ir::TypeT, path: vector<integer>, out: CopyReach
   }
 }
 
-fn reach_def(b: ir::Bundle, d_nr: integer, path: vector<integer>, out: CopyReach) {
-  if d_nr < 0 || d_nr >= len(b.data.definitions) || path.contains(d_nr) {
+fn reach_def(b: ir::Bundle, d_nr: integer, iter_d: integer, seen: &vector<integer>, out: CopyReach) {
+  if d_nr < 0 || d_nr >= len(b.data.definitions) || seen.contains(d_nr) || (out.refused && out.leases) {
     return;
   }
-  path += [d_nr];
+  seen += [d_nr];
   drops = drop_hook_nr(b, d_nr) != opt_names::NONE;
   copies = copy_hook_nr(b, d_nr) != opt_names::NONE;
-  if d_nr == opt_names::named(b, 0, "iterator") || (drops && !copies) {
+  if d_nr == iter_d || (drops && !copies) {
     out.refused = true;
   }
   if copies {
     out.leases = true;
   }
   for a in b.data.definitions[d_nr]!.attributes {
-    reach_type(b, a.typedef[0] ?? ir::TyVoid, path, out);
+    reach_type(b, a.typedef[0] ?? ir::TyVoid, iter_d, seen, out);
   }
   // An enum's variants are its children, each with its own payload fields.
-  for c in b.data.definitions {
-    if c.parent == d_nr && c.def_type == 4 {
-      reach_def(b, c#index, path, out);
+  if b.data.definitions[d_nr]!.def_type == 3 {
+    for c in b.data.definitions {
+      if c.def_type == 4 && c.parent == d_nr {
+        reach_def(b, c#index, iter_d, seen, out);
+      }
     }
   }
 }

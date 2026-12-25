@@ -1,0 +1,7 @@
+error: cannot remove from `v` while `c` references a place inside it — a removal renumbers the remaining elements, so a write through `c` would no longer reach the element it names. Move it after the last use of `c`, or bind without `&` to work on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/linkremove/l20_droppable_refused.loft:8:1
+  |
+8 | fn main() { v = [H { id: 1 }]; c = &v[0]; v.remove(0); println("{c.id}"); }
+  | ^
+
+error: aborting due to 1 previous error

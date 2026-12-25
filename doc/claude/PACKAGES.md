@@ -652,8 +652,8 @@ Two things made it expensive to see, and both are worth remembering:
 The wider question costs one `stat` walk over the loaded packages (under a
 millisecond for a ten-package tree, against a compile).  It does mean
 a dependency edit makes every dependent stale — which is the honest answer, since
-the dependent really does contain the edited code — and `dev-interpret-on-edit`
-still keeps the compiler out of the loop until editing settles.
+the dependent really does contain the edited code — and a stale unit is interpreted,
+so the compiler stays out of the edit loop.
 
 **An auto-built library links its OWN copy of loft's runtime, so every `static` in it exists
 once per linkage unit** — the main binary, or `native-auto/libloft_auto_<pkg>.so` — so a

@@ -5,7 +5,7 @@
 //! CONSTRUCTION move elision: a value copied into a field of a record under construction, or a
 //! whole-vector field replacement, written into its destination instead of copied twice.
 
-use super::move_elide::{MoveOps, collect_move_disturbed};
+use super::move_elide::{MoveOps, collect_move_disturbed, source_escapes};
 use crate::data::{Block, Value};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
@@ -757,6 +757,10 @@ fn try_replace_one(
         return false; // paranoia: the destination container must be independent of the source
     }
     if references_var_after(b, base, c2) {
+        return false;
+    }
+    // Nor is `base` read ahead of the copy: a read keeps naming a local nothing builds any more.
+    if source_escapes(&b.operators, base, co) {
         return false;
     }
     // `base`'s build start: the first statement that sets up its wrapper or references it. Everything

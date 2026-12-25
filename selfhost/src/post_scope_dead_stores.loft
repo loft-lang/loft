@@ -423,6 +423,7 @@ fn classify_access(b: ir::Bundle, f: ir::Function, mat: vector<integer>, vs_copi
       }
       if nm == "OpCopyRecord" && len(args) >= 2 {
         classify_access(b, f, mat, vs_copies, args[0]!, acc);
+        // loft#670 — `OpCopyRecord`'s destination is its second argument: a whole-element assign counts as a write.
         elem_write = !(el_ir::unspan(args[1]!) is NdVar);
         classify_write_base(b, f, mat, vs_copies, args[1]!, acc, elem_write);
         for k in 2..len(args) {
@@ -579,6 +580,7 @@ fn bound_only_to_null_walk(b: ir::Bundle, node: ir::Node, v: integer, any_set: &
   }
 }
 
+// loft#2026 — is every whole bind of the local a bare `null`: a nullable local that never held a copy?
 fn bound_only_to_null(b: ir::Bundle, body: ir::Node, v: integer) -> boolean {
   any_set = false;
   non_null = false;
@@ -1227,6 +1229,7 @@ fn holds_jump(node: ir::Node) -> boolean {
   false
 }
 
+// `@C182` — a bind that steps into what the local already holds: a child through a link word, or its payload.
 fn steps_into(b: ir::Bundle, rhs: ir::Node, v: integer) -> boolean {
   u = el_ir::unspan(rhs);
   match u {
@@ -1954,16 +1957,18 @@ pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: in
   confined: vector<MemoBool> = [];
   apart: vector<MemoApart> = [];
   wm: vector<WrittenParamsMemo> = [];
-  for d_nr in std_end..len(b.data.definitions) {
-    def = b.data.definitions[d_nr]!;
+  nd = len(b.data.definitions);
+  walker = scope_view_walk::new_walker(b, dmap);
+  for d_nr in std_end..nd {
+    def = &b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
     if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) || starts_with(ir::def_label(def), "n___drop_") {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
-    f = def.variables;
+    f = &def.variables;
     n = scope_fn::count(f);
-    mat = scope_view_walk::collect_views_to_materialise(b, body, f, dmap);
+    mat = scope_view_walk::collect_views_on(walker, b, d_nr, body, f);
     vs_copies = compute_vs_copies(b, f);
     raw = dead_store_accesses(b, body, f, mat, vs_copies);
     acc = with_view_groups(b, body, f, mat, raw);

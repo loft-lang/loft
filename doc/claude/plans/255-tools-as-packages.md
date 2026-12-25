@@ -1,0 +1,166 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# 255 — Tools as packages
+
+## Status
+
+Active (`@PLN255`, [loft-lang/plans#255](https://github.com/loft-lang/plans/issues/255)).
+`.github/workflows/tools-build.yml` builds loft and the four check tools for Linux from the
+`integration` branch and offers them in the `tools` pre-release, and every check script takes a
+tool from there before it builds one.  The four are named in `tools/<name>/loft.toml` (`P1`).
+An offered build has not run tests of its own yet (`P2`, `P3`).  In progress: the state of a build
+per file, so that an edit builds one file (`E1`–`E4`).
+
+## Goal
+
+Each tool our checks and scripts run is a loft package with its own manifest, README and tests,
+built and validated on GitHub and fetched by every machine whose sources it fits.  Who changes a
+tool starts from GitHub's build too: an edit costs the files it reaches, not the whole tool.
+
+## Effort + design
+
+- **Effort:** M (`E1` S, `E2` XS, `E3` S, `E4` S, `E5` S, `E6` S, `E7` S, `E8` M, `E9` S, `P2` S, `P3` S for each tool, `P4` S,
+  `P5` XS for each tool, `P6` S)
+- **Design:** ~ (`E1`–`E7`, `E9` and `P2`–`P3` set, `E8` after its probe; `P4` waits for Q1)
+
+## The invariant
+
+**A tool's facts have one home: its package's `loft.toml`.**  Its name, entry program and build
+tier are read from there by every script and by the workflow, and nowhere restated.  Three rules
+follow from it or stand beside it:
+
+- **Identity is content.**  A build is named by everything it was made from
+  (`selfhost/bench/scratch.py::tool_digest`: the loft sources it uses, the manifests, the
+  runtime, the compiler), never by its version number.  A build that does not match is not used.
+- **Offered means validated.**  GitHub keeps a build only after the tool's own tests passed on
+  that build.
+- **Local always works.**  Without GitHub, or with the local override, a tool is built here.
+
+Tools stay out of the public registry: they change several times a day, and a consumer of loft
+has no use for them.
+
+## What was probed
+
+- **A package can hold a program and its tests today.**  A package whose entry file has a `main`
+  runs with `loft src/<name>.loft`, interpreted and with `--native`, and `loft test` runs its
+  tests.
+- **An unknown `[program]` table is ignored** by the manifest reader, silently, so `P1` needs no
+  change to loft.  The reverse side is Q1: a mistyped key in it is silent too.
+- **A build from GitHub starts and is found here.**  All four tools of one `main` commit were
+  fetched and placed under the keys the check asks for; an edited source, a new file beside the
+  runtime and a compiler built from other sources are each refused.
+
+## Where a build comes from
+
+- **One source: the `integration` branch** ([DEVELOPMENT.md § The `integration`
+  branch](../DEVELOPMENT.md#the-integration-branch)), moved only to a joined commit whose checks
+  passed.  No other branch starts a build that is offered.
+- **`integration-ready` names the newest commit whose builds are all offered and whose checks
+  passed**: the last job of `tools-build.yml` asks `scripts/lil_tools_publish.py --ready` and
+  moves it, never by force.
+- **One place: the `tools` pre-release** of the loft repository, no release of loft.  A file is
+  `<tool>-<key>-linux-x86_64.tar.gz`, the program with the libraries it opens; `loft` itself is
+  there under the stamp of its sources.
+- **One name is one content**, so a file is never replaced and an offered one is not built again.
+  Files older than 14 days are removed (`scripts/lil_tools_publish.py --prune 14`).
+- **What each file cost** lies beside a tool built file by file, `<tool>-<key>-linux-x86_64.times.tsv`,
+  and the costliest files on the run's page.  `cgen` is built as one program and has none.
+- **The tools are built on Ubuntu 26.10**, the one our machines run, so their objects carry the
+  C compiler version this side looks for.  They need its C library (2.44); an older machine takes
+  the builds of `loft-in-loft.yml` or its own.
+- **Linux x86_64 only.**  Every other machine builds its own.
+
+## The state of a build
+
+A tool of the semantics tier is built file by file ([SPLIT_BUILD.md](../SPLIT_BUILD.md)): each loft
+file has a header, one C file and one object.  That state is offered as one archive per tool, for
+who changes the tool.
+
+- **It fits a loft, not a tool:** it is looked up by the stamp of the loft that made it, and the
+  newest one for the tool is taken.  A header names the build of loft that wrote it, so the
+  archive goes with the loft of the pre-release, not with one built elsewhere.
+- **It says which sources it was made from**, a content hash for each file.  After unpacking, a
+  file whose source differs is marked old; length and date alone would miss an edit of equal length.
+- **It is one archive for each tool:** of the 221 C files `lil_vm` and `lil_elab` share, 193 are
+  equal; of their 222 shared headers, 111.  Merging them would need a rule for each difference.
+- **It never replaces** state a checkout made itself with the same loft.
+- **An object is shared by its content**, not by its tool: its name is the hash of the C text, the
+  flags and the compiler's version.  The three tools hold 782 C files, 397 of them different, so
+  one tool's objects serve the others.  A header is never shared this way.
+- **What it cannot shorten:** files that use each other in a cycle are built as one job, 74 files
+  in the tools today (@PLN253).  And the program's own front end reads every file on every build:
+  161 s of one processor for `lil_vm` with nothing edited and every header reused, so it is the
+  floor of a build from the state.
+
+## The package
+
+```toml
+[package]
+name = "cgen"
+version = "0.1.0"
+loft = ">=2026.12"
+
+[program]
+entry = "../../selfhost/front/cgen.loft"   # the program to build
+tier = "ship"                              # "semantics" (the default) or "ship"
+```
+
+It lies in `tools/<name>/` beside `README.md` (what it does, how to run it, what its output
+means) and `tests/`.  The programs stay where they are until their package needs them moved.
+
+## Sub-arcs
+
+| Item | Verify — what goes red | Status |
+|---|---|---|
+| **P1** — one list: the scripts, the workflow and the fetch script read the tools from `tools/*/loft.toml` | the cache keys of the four tools are the same before and after; the stand-in tests (`selfhost/bench/tool_cache_test.py`) | Done |
+| **E1** — the state holds no absolute path, and a switch that cannot change a build does not name a stored unit (`src/per_file_build.rs`, `cache::INERT_ENV`, their loft twins) | a program built once builds again when named from another directory (loft#3009); state of a removed checkout, used in a second one with a library outside the program's folder and one file edited, answers right and rebuilds that file alone; another job count rebuilds nothing | Done (`tests/per_file_build.rs`) |
+| **E2** — the tools are built with the C compiler our machines have | a tool's state, unpacked here, compiles no C of a source file before the first edit | Done: 242 of the 243 objects of `lil_vm` serve; one file, the shared unit, is compiled on the first build |
+| **E3** — pack the state with its content hashes, offer it, place it in a checkout | an edit of equal length is rebuilt; state of another loft is refused; a checkout's own state is left alone | Built; the job `state` of `tools-build.yml` checks it on a real tool |
+| **E4** — a script that must build a tool places the state first | in a fresh checkout with one leaf file edited: one front end and at most two C compiles (the file and the shared unit), and the tool gives the `lil_check` verdicts of a tool built whole | Built; the same job checks it, in a checkout at another path |
+| **E5** — what each file costs, read from GitHub: time, then peak memory, then the front end apart | a child of a process that holds several hundred MiB reports its own peak; `scripts/unit_times.py github:<tool>` lists the files | Time built; memory and front end after E1 |
+| **E6** — a tool's build on GitHub starts with the objects of the builds before it, of every tool | a second build of unchanged C compiles no file; an edit that changes one C file compiles that one, in each tool that has it; the tool answers as one built from nothing | Open |
+| **E7** — builds that run at the same time in one checkout compile a C file they share once (`src/c_driver.rs`, `split_build`) | three tools built together compile each distinct C file once; a build that is killed leaves no other build waiting; a failed compile fails every build that needs the file | Open, after E1 |
+| **E8** — the check tools of a checkout with a Rust edit are built and run with the offered loft of the integration commit it holds; its own loft is the side they are compared with | per kind of edit (codegen, runtime headers, operator, image format, standard library) the verdicts equal those of tools the edited loft built; where they cannot, the script says so and builds with the edited loft | Open |
+| **E9** — `scripts/integration.py`: `update` merges `integration-ready` and the suite commit it pins and fetches the builds; `check` checks what the branch changed since; `offer` records a pushed, checked cut where the joins find it | `scripts/integration_test.py`, on stand-in repositories: a pin conflict is resolved, any other stops the merge; an unpushed or unchecked cut is not offered | Done |
+| **P2** — `cgen`: README, tests, and the workflow offers a build only when its tests pass | a `cgen` with a seeded defect fails its own tests and is not offered; the C it writes for a fixed set of programs is unchanged | Open, after E4 |
+| **P3a** — `lil_vm` · **P3b** — `lil_elab` · **P3c** — `lil_middle`: README and tests | per tool: a seeded defect in its layer turns its own tests red without the corpus run; `lil_check` gives the verdicts it gave | Open, after P2, and when no other stream edits these programs |
+| **P4** — loft reads `[program]`: in the loft implementation first, then its Rust twin | a wrong key or tier in it is refused by name on both; every published manifest reads as before | Blocked on Q1 |
+| **P5** — further tools, first `tools/fmt` and `tools/indexer` | each arrives as a directory alone: a diff that also touches a script or the workflow fails the phase | Open, after P2 |
+| **P6** — the crossing pass | the cells below, each run on a machine without a build and on one with a stale build | Last |
+
+**P6 crosses:** offline and not logged in · a fork's or a pull request's build · an uncommitted
+edit · two checkouts wanting the same tool at once · another machine with an older C library ·
+a build GitHub no longer keeps · a tool whose tests cannot run there.
+
+## Open design questions
+
+- **Q1 — Is `[program]` part of loft's documented manifest?**  With it, any package can say it is a
+  program, and `loft install` could one day install tools.  It is then a documented format that
+  has to be kept.  Without it, the table stays a convention of our scripts, checked by them.
+  Recommended: decide after `P2`, when two tools have used it.
+
+## Cross-arc dependencies
+
+- **@PLN242** — the tools are the consumers of the compiler libraries; this plan does not move
+  library code.
+- **@PLN249** — the build per file whose state `E1`–`E4` share.
+- **@PLN253** — a member of a `use` cycle built alone: the edits the state does not shorten.
+- **@PLN254** — the list and the packages work without `cargo`; the compiler's part of the key
+  becomes the loft-built compiler.
+- **@PLN179** — ports `scripts/lil_tools_fetch.py` to loft; it is written once here, not twice.
+
+## Documentation
+
+- [COMMANDS.md](../COMMANDS.md) — a line for `scripts/lil_tools_fetch.py` and the local override
+- [DEBUG_LOFT_IN_LOFT.md](../DEBUG_LOFT_IN_LOFT.md) — where the check's tools come from
+- [PACKAGES.md](../PACKAGES.md) § the manifest — `[program]`, with `P4`
+- `tools/<name>/README.md` — one for each tool
+- [ROADMAP.md](../ROADMAP.md) — this plan's row
+
+## See also
+
+- [SPLIT_BUILD.md](../SPLIT_BUILD.md) — the per-file build and its stored state
+- [LIBRARY_AUTHORING.md](../LIBRARY_AUTHORING.md) § The testbed — the validation a package gets

@@ -207,6 +207,15 @@ fn copy_file_bytes(src: text, dst: text) -> boolean {
   write_bytes(dst, bs!)
 }
 
+// Keep `src` as `dst`: written under a private name and moved, so a concurrent build sees the
+// whole file or none.
+fn publish_file(src: text, dst: text, tag: text) {
+  staged = "{dst}.{tag}.tmp";
+  if !copy_file_bytes(src, staged) || !move(staged, dst).ok() {
+    _ = delete(staged);
+  }
+}
+
 fn native_cache_dir_for(prog_path: text) -> text {
   env_dir = env_variable("LOFT_NATIVE_CACHE_DIR") ?? "";
   if env_dir != "" {
@@ -269,7 +278,75 @@ pub fn find_package_c_shims(prog_path: text, lib_dirs: vector<text>) -> vector<t
   shims
 }
 
+fn resolve_c_library_facts(b: ir::Bundle) {
+  if len(b.c_libraries) == 0 {
+    return;
+  }
+  export_dyn = if path_sep() == '\\' {
+    ""
+  } else {
+    u = make_cmd("uname", ["-s"]).run(timeout: 5000);
+    if u.stdout.trim() == "Darwin" { "-Wl,-export_dynamic" } else { "-Wl,-export-dynamic" }
+  };
+  for ci in 0..len(b.c_libraries) {
+    if b.c_libraries[ci]!.export_dynamic == "" {
+      b.c_libraries[ci].export_dynamic = export_dyn;
+    }
+    pkg_dir = b.c_libraries[ci]!.pkg_dir;
+    pkg_nm = b.c_libraries[ci]!.package;
+    shim = b.c_libraries[ci]!.shim;
+    opt = b.c_libraries[ci]!.optional;
+    if shim != "" && b.c_libraries[ci]!.archive == "" {
+      na_dir = "{pkg_dir}/native-auto";
+      entries: vector<text> = [];
+      if path_sep() != '\\' {
+        ls_r = make_cmd("ls", ["-1t", na_dir]).run(timeout: 5000);
+        if ls_r.code == 0 {
+          for ln in ls_r.stdout.split('\n') {
+            s = ln.trim();
+            if s != "" {
+              entries += [s];
+            }
+          }
+        }
+      }
+      if len(entries) == 0 {
+        for f in file(na_dir).files() {
+          entries += [lil_test_run::base_name(f.path)];
+        }
+      }
+      pref = "lib{pkg_nm}_shim_";
+      picked_so = "";
+      picked_a = "";
+      for ent in entries {
+        if picked_so == "" && ent.starts_with(pref) && (ent.ends_with(".so") || ent.ends_with(".dylib")) {
+          dot = ent.rfind(".") ?? -1;
+          a_cand = "{ent[0..dot]}.a";
+          if exists("{na_dir}/{a_cand}") {
+            picked_so = "{na_dir}/{ent}";
+            picked_a = "{na_dir}/{a_cand}";
+          }
+        }
+      }
+      if picked_so != "" {
+        b.c_libraries[ci].name = picked_so;
+        b.c_libraries[ci].shipped = picked_so;
+        b.c_libraries[ci].archive = picked_a;
+        lazy = len([for o in b.c_libraries if o.optional && o.pkg_dir == pkg_dir { 1 }]) > 0;
+        b.c_libraries[ci].links = if lazy { "-Wl,--whole-archive\n{picked_a}\n-Wl,--no-whole-archive" } else { picked_a };
+      }
+    } else if !opt && shim == "" && b.c_libraries[ci]!.links == "" {
+      nm = b.c_libraries[ci]!.name;
+      b.c_libraries[ci].links = if nm.starts_with("-l") { nm } else { "-l{nm}" };
+    } else if opt && b.c_libraries[ci]!.variants == "" {
+      nm = b.c_libraries[ci]!.name;
+      b.c_libraries[ci].variants = "lib{nm}.so";
+    }
+  }
+}
+
 pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text) -> integer {
+  resolve_c_library_facts(b);
   missing = "";
   rt = cgen::runtime(runtime_dir, missing);
   if rt == null {
@@ -411,28 +488,48 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       todo_uo += [uo];
       todo_cached += [cached_o];
     }
-    // Compile uncached C units up to `units_jobs()` in parallel.
+    // Compile uncached C units up to `units_jobs()` in parallel.  Builds that run at the same
+    // time share them: a unit another build is compiling is put off, and taken from the cache once
+    // that build has kept it.
     width = units_jobs();
+    to_start: vector<integer> = [for i in 0..len(todo_cmd) { i }];
+    act_claim: vector<integer> = [];
     act_i: vector<integer> = [];
     act_p: vector<process::Process> = [];
-    next_u = 0;
     done_u = 0;
     n_todo = len(todo_cmd);
-    #ends "each uncached unit is spawned once and harvested once, or aborts early on failure"
+    #ends "each uncached unit is compiled once or taken from the build that claims it; a claim ends with its process, and a failure aborts"
     while done_u < n_todo && !failed {
-      #ends "spawns up to `width` concurrent `cc -c` processes"
-      while len(act_i) < width && next_u < n_todo {
-        pr = todo_cmd[next_u]!.start();
+      at = 0;
+      #ends "asks each unit left to start once: it is started, taken from the cache, or put off"
+      while len(act_i) < width && at < len(to_start) {
+        k = to_start[at]!;
+        held = -2;
+        if !no_cache {
+          held = crt::claim("{todo_cached[k]!}.claim", if len(act_i) == 0 { 20 } else { 0 });
+          if held == crt::CLAIMED_ELSEWHERE {
+            at += 1;
+            continue;
+          }
+          if exists(todo_cached[k]!) && copy_file_bytes(todo_cached[k]!, todo_uo[k]!) {
+            crt::unclaim(held, "{todo_cached[k]!}.claim");
+            to_start.remove(at);
+            done_u += 1;
+            continue;
+          }
+        }
+        to_start.remove(at);
+        pr = todo_cmd[k]!.start();
+        act_i += [k];
+        act_p += [pr];
+        act_claim += [held];
         if pr.error != "" {
           run_res = process::Run { ok: false, code: 1, stdout: "", stderr: pr.error, timed_out: false };
           failed = true;
           break;
         }
-        act_i += [next_u];
-        act_p += [pr];
-        next_u += 1;
       }
-      if failed || len(act_i) == 0 {
+      if failed {
         break;
       }
       progressed = false;
@@ -443,8 +540,13 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
         if act_p[ai]!.wait(wms) {
           k = act_i[ai]!;
           cd = act_p[ai]!.code;
+          if cd == 0 && !no_cache {
+            publish_file(todo_uo[k]!, todo_cached[k]!, tmp_tag);
+          }
+          crt::unclaim(act_claim[ai]!, "{todo_cached[k]!}.claim");
           act_i.remove(ai);
           act_p.remove(ai);
+          act_claim.remove(ai);
           done_u += 1;
           progressed = true;
           if cd != 0 {
@@ -452,8 +554,6 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
             run_res = todo_cmd[k]!.run(timeout: timeout_ms);
             failed = true;
             break;
-          } else if !no_cache {
-            _ = copy_file_bytes(todo_uo[k]!, todo_cached[k]!);
           }
         } else {
           ai += 1;
@@ -462,6 +562,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     }
     for pr in act_p {
       pr.stop();
+      crt::unclaim(act_claim[pr#index]!, "{todo_cached[act_i[pr#index]!]!}.claim");
     }
     if !failed {
       for sh in shims {
