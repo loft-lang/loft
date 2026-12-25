@@ -10,7 +10,7 @@
 // The copy is a function made from the factory, `<key>@cc`: it takes the closure, copies the struct
 // and vector stores its record owns, reads its plain captures across, and builds the factory's own
 // lambda over them.  It is taken only where no program can tell a copy from the original
-// (`(L-CapHeap)` shares what a closure captured): the lambda writes none of its captures and hands
+// (`@FR-L-CapHeap` shares what a closure captured): the lambda writes none of its captures and hands
 // none out, the factory's frame is gone, and what it captured runs no hook.
 // `LOFT_NO_LENT_CLOSURE_COPY=1` hands over the closure itself.
 // Part of the scope and lifetime tracker (`@I60`).
@@ -305,6 +305,7 @@ fn backing(b: ir::Bundle, body: ir::Node, x: integer) -> ir::Node {
 }
 
 // Does local `v` hold a plain value of its own?  A view of another value is that value's to write.
+// `@FR-O-Proxy` asks copy: a borrow found here keeps the closure shared; nothing is freed.
 fn owned(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   !scope_fn::is_argument(f, v) && len(scope_fn::deps(f, v)) == 0 && plain(b, scope_fn::tp(f, v), [])
 }

@@ -10,7 +10,7 @@
 //! The copy is a function made from the factory, `<key>@cc`: it takes the closure, copies the
 //! struct and vector stores its record owns, reads its plain captures across, and builds the
 //! factory's own lambda over them.  It is taken only where no program can tell a copy from the
-//! original (`(L-CapHeap)` shares what a closure captured): the lambda writes none of its captures
+//! original (`@FR-L-CapHeap` shares what a closure captured): the lambda writes none of its captures
 //! and hands none out, the factory's frame is gone, and what it captured runs no hook.
 //! `LOFT_NO_LENT_CLOSURE_COPY=1` hands over the closure itself.
 
@@ -318,6 +318,7 @@ fn can_copy(data: &Data, f: &Function, body: &Value, set: u32, args: &[Value]) -
         return false;
     };
     // A view of another value is that value's to write.
+    // @FR-O-Proxy asks copy: a borrow found here keeps the closure shared; nothing is freed.
     let own = |v: u16| {
         !f.is_argument(v)
             && f.tp(v).depend().is_empty()
