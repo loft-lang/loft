@@ -16,15 +16,22 @@
 // and its label land in one part.  A body this pass cannot read for certain stays whole.
 // Part of the native C generator (`@I68`).
 
+use ir;
+
 // A body over this many runtime-call sites is written in parts (`DEFAULT_BUDGET`).
 BUDGET = 300;
 
+pub fn split_shipped() -> boolean {
+  v = (env_variable("LOFT_C_SPLIT_SHIP") ?? "").trim();
+  v != "" && v != "0"
+}
+
 // The budget the split runs under, 0 when it is off (`budget`): `LOFT_NO_C_SPLIT=1` over any
-// setting — the host sets it for a unit that keeps its functions whole (a shipped artefact) —
+// setting — or a shipped unit (`--ship`) unless `LOFT_C_SPLIT_SHIP=1` asks for its parts —
 // `LOFT_C_SPLIT=0` off, 1 or unreadable the default, any other number that budget.
 // A shipped unit keeps every function whole (NATIVE.md § Optimisation tiers).
-pub fn budget() -> integer {
-  if (env_variable("LOFT_NO_C_SPLIT") ?? "0") != "0" {
+pub fn budget_for(whole: boolean) -> integer {
+  if ((whole || ir::shipped_units()) && !split_shipped()) || (env_variable("LOFT_NO_C_SPLIT") ?? "0") != "0" {
     return 0;
   }
   v = env_variable("LOFT_C_SPLIT") ?? "";
@@ -33,6 +40,10 @@ pub fn budget() -> integer {
   }
   n = (v.trim() as integer?) ?? 1;
   if n == 1 || n < 0 { BUDGET } else { n }
+}
+
+pub fn budget() -> integer {
+  budget_for(false)
 }
 
 // `everywhere`: the parts are written alone, for every C compiler and size, only where a budget
@@ -808,8 +819,8 @@ struct Unit {
 // `split`: the written text of `<storage> <ret> <name>(<params>) { <body> }` in parts, or "" when
 // it stays as it is: under the budget, or a body this pass does not split.
 #long "inherited"
-pub fn split_body(storage: text, ret: text, name: text, params: text, body: text) -> text {
-  bud = budget();
+pub fn split_body(storage: text, ret: text, name: text, params: text, body: text, whole: boolean = false) -> text {
+  bud = budget_for(whole);
   if bud == 0 {
     return "";
   }

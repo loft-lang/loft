@@ -255,10 +255,9 @@ fn synth_cascades(e: el::El, h: Hook) {
 // `arm_drop_marks` (`@FR-H-DropOnce`): the OUTERMOST release of a user struct with an `OpDrop`
 // — its cascade where it has one, the hook otherwise — is bracketed: `OpDropEnter(self, tp)`
 // first ends the run when the record is already released, `OpDropLeave(self, tp)` last marks
-// it released.  Not in a production run (`LOFT_PRODUCTION`).  (A shipped build, `--ship`, is no
-// tier the elaborator is run at.)
+// it released.  Not in a production run (`LOFT_PRODUCTION`) nor a shipped build (`--ship`).
 fn arm_drop_marks(e: el::El, h: Hook) {
-  if (env_variable("LOFT_PRODUCTION") ?? "") != "" {
+  if (env_variable("LOFT_PRODUCTION") ?? "") != "" || el::is_shipped(e) {
     return;
   }
   enter = el::def_nr(e, "OpDropEnter");

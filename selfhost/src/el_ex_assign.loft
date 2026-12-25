@@ -302,8 +302,15 @@ fn loop_marker(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
       };
       if body != null && !alone {
         loop_at = e.p.nodes[n].at;
+        shipped = el::is_shipped(e);
         if name == "bound" {
-          bound_check(e, vars, loop_at, bx.code, body!);
+          if shipped {
+            vars.bound_before = [loop_mark_shipped(e, loop_at, bx.code)];
+          } else {
+            bound_check(e, vars, loop_at, bx.code, body!);
+          }
+        } else if shipped {
+          vars.rounds += [el_vars::LoopRound { body: body!, code: loop_mark_shipped(e, loop_at, bx.code) }];
         } else {
           decreases_check(e, vars, loop_at, bx.code, body!);
         }
@@ -353,6 +360,15 @@ fn bound_check(e: el::El, vars: el_vars::Vars, at: integer, bound: ir::Node, bod
 fn mark_fail(e: el::El, at: integer, message: text) -> ir::Node {
   pos = el::pos_at(e, at);
   el::cl(e, "n___loop_check", [ir::NdBoolean { b: false }, ir::NdText { s: message }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }])
+}
+
+// `Parser::loop_mark_shipped` — a loop marker's expression in a shipped build: the assertion of
+// `0 <= e`, which the shipped build's assertion strip removes when `e` has no effect and reduces
+// to `e`'s evaluation when it has one.
+fn loop_mark_shipped(e: el::El, at: integer, expr: ir::Node) -> ir::Node {
+  pos = el::pos_at(e, at);
+  test = el::cl(e, "OpLeInt", [ir::NdInt { n: 0 }, expr]);
+  el::cl(e, "n___loop_check", [test, ir::NdText { s: "a loop marker" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }])
 }
 
 // `@FR-F-Decreases` (@C203), `Parser::loop_decreases_check` — `#decreases e` is checked: each round, where

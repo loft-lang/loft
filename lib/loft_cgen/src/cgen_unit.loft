@@ -332,7 +332,8 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   if split {
     json += "#define LOFT_FFI 1\n";
   }
-  "{head}{no_threads}{json}{frame_defs}#define LOFT_MAX_CALL_DEPTH {max_depth}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n"
+  depth = if max_depth <= 0 || ir::shipped_units() { "" } else { "#define LOFT_MAX_CALL_DEPTH {max_depth}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n" };
+  "{head}{no_threads}{json}{frame_defs}{depth}"
 }
 
 // `reflects`: does the unit reach a reflection native (`unit_defines`' third answer)?
@@ -720,6 +721,9 @@ pub fn assemble_roots(b: ir::Bundle, roots_in: vector<integer>, head: text, name
 #long "inherited"
 pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: boolean, roots_in: vector<integer>, head: text, names: text, max_depth: integer) -> Assembled {
   x = cgen::new_cx_with_placed(b, st, split);
+  if max_depth <= 0 {
+    x.whole = true;
+  }
   if split {
     seed_link_cx(x);
   }

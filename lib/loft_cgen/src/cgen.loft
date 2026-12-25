@@ -260,6 +260,7 @@ pub struct Cx {
   pub ps: opt_decode_structure::PsPlan,
   // `@PLN229` / `@PLN249`: split-unit and per-file compilation state.
   pub split_units: boolean,
+  pub whole: boolean,
   pub per_file: boolean,
   pub placed: per_file::PlacedState,
   pub tp_ids: vector<integer>,
@@ -332,6 +333,7 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     dv: opt_decode_view::no_plan(),
     ps: opt_decode_structure::no_plan(),
     split_units: split,
+    whole: ir::shipped_units(),
     per_file: placed.per_file,
     placed: placed,
     tp_ids: [],
@@ -363,8 +365,9 @@ fn empty_body(code: vector<ir::Node>) -> boolean {
 
 // The unit's defines (`unit_defines`) for a unit that reaches nothing but an empty `main`: no
 // thread, none of the optional runtimes.
-fn unit_defines() -> text {
-  "#define LOFT_NO_THREADS 1\n#define LOFT_MAX_CALL_DEPTH {MAX_CALL_DEPTH}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n"
+fn unit_defines(shipped: boolean = false) -> text {
+  depth = if shipped || ir::shipped_units() { "" } else { "#define LOFT_MAX_CALL_DEPTH {MAX_CALL_DEPTH}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n" };
+  "#define LOFT_NO_THREADS 1\n{depth}"
 }
 
 // Always written (`Cx::type_name_table`): the heap ceiling's report names a type by it too.
@@ -525,7 +528,7 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
   emit_program_placed(b, per_file::empty_placed_state(), runtime_text)
 }
 
-pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text) -> Unit {
+pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, ship: boolean = false) -> Unit {
   mi = cgen_names::main_index(b);
   main = if mi < 0 { null } else { b.data.definitions[mi] };
   if main == null {
@@ -535,7 +538,9 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     }
     return emit_tests_of_placed(b, st, runtime_text, tests, []);
   }
-  split = per_file::c_units_asked() || (st.per_file && per_file::active());
+  shipped = ship || ir::shipped_units();
+  max_depth = if shipped { 0 } else { MAX_CALL_DEPTH };
+  split = !shipped && (per_file::c_units_asked() || (st.per_file && per_file::active()));
   dups = cgen_names::duplicate_fn_names(b);
   main_c = cgen_names::c_name_mode(b, dups, mi, st.per_file);
   pre = "";
@@ -564,9 +569,9 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
       callable = cgen_unit::per_file_roots(b, st, mi, main.source);
       seed = cgen_link::read_seed();
       seeded = cgen_link::seeded_functions(b, dups, st.per_file, seed);
-      cgen_unit::emit_per_file(b, st, [mi], callable, seeded, seed, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH, keep)
+      cgen_unit::emit_per_file(b, st, [mi], callable, seeded, seed, cgen_clibs::tables(b), type_name_table(b.types), max_depth, keep)
     } else {
-      cgen_unit::assemble_roots_placed(b, st, split, [mi], cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH)
+      cgen_unit::assemble_roots_placed(b, st, split, [mi], cgen_clibs::tables(b), type_name_table(b.types), max_depth)
     };
     if a.refused != "" {
       return refuse(a.refused);
@@ -589,7 +594,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   bodies = "";
   empty_function(b, main, decls, bodies);
   written = "{cgen_clibs::tables(b)}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
-  out = "{unit_defines()}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{cgen_tidy::tidy_unit(written)}";
+  out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{cgen_tidy::tidy_unit(written)}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
   out += "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n";
   // The finished program names what it uses: what nothing names is not written.
@@ -636,7 +641,7 @@ pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, 
 }
 
 pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, tests: vector<integer>, expected: vector<ExpectedFail>) -> Unit {
-  split = per_file::c_units_asked() || (st.per_file && per_file::active());
+  split = !ir::shipped_units() && (per_file::c_units_asked() || (st.per_file && per_file::active()));
   dups = cgen_names::duplicate_fn_names(b);
   keep: vector<text> = [];
   a = if st.per_file && split {

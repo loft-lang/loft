@@ -593,6 +593,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       native_requested = true;
     } else if a == "--ship" {
       ship_build = true;
+      crt::set_env("LOFT_SHIP", "1");
     } else if a == "--native-c" {
       native_mode = true;
       native_requested = true;
@@ -1117,7 +1118,16 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       deny_warnings
     );
   }
-  open_world = native_mode && !ship_build && !lean;
+  open_world = if has_html {
+    has_debug_flag && !lean
+  } else if native_mode || has_native_wasm || has_native_emit || has_native_android {
+    !ship_build && !lean
+  } else {
+    false
+  };
+  if open_world && !has_html {
+    crt::set_env("LOFT_INLINE_OPEN_LAMBDAS", "1");
+  }
   if has_emit_image {
     return lil_test_run::emit_closed_image_from_std(std!, file_name, emit_image, lib_dirs, project_dir, no_warnings, deny_warnings, open_world);
   }
