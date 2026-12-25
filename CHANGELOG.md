@@ -551,6 +551,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A vector built by a loop and used on the spot runs each drop hook once.**  In
+`len([for i in 0..2 { Res { id: i } }])`, where `Res` has a drop hook, each hook ran in the loop
+already and a second time when the vector ended.  The same held for a `for` over such a vector, an
+arm of an `if` and an operand of `+`.  Now each hook runs once, when the vector ends.
+
 **`loft registry list` and `loft registry check` find the registry again.**  Both answered "no
 registry file found", also right after `loft registry sync` (loft#3038).  They now read the signed
 index that `loft install` uses, also offline.  `list` names the yanked and deprecated versions of

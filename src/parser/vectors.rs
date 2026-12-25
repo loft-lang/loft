@@ -5564,6 +5564,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             _ => in_t.clone(),
         };
         let comp_var = self.create_unique("comp", &comp_tp);
+        // `@FR-H-Move` — as for a literal no context typed: a comprehension read as a value
+        // (`len([for …])`, a `for` source, a branch's arm) minted its element before the body.
+        self.type_placeholder_element(elm, in_t);
         // Coroutine comprehensions `[for v in gen() { … }]` had NO
         // termination check in the loop body (the `!matches!(Iterator)`
         // guard below skipped it entirely), so they ran forever appending
@@ -7975,7 +7978,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             && val.any_node(&mut |n| matches!(n, Value::CallRef(..)))
     }
 
-    /// The element variable of a literal no context typed, once its items are read.
+    /// The element variable of a literal or comprehension no context typed, once its items are read.
     ///
     /// A literal in VALUE position with no hint — a `for` source, a format hole — mints its
     /// element variable before the first item is read, against a container whose content is

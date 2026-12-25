@@ -10,6 +10,12 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A comprehension's element is typed from its body (loft#3039)
+
+Where no context types it, the element of `[for … { … }]` kept its placeholder type, and the drop
+pass did not see the value move into the vector.  `build_comprehension_code` now settles it as a
+literal's is (`type_placeholder_element`; `@FR-H-Move`).
+
 ### Each literal buffer's release is placed once (loft#3005)
 
 - `Scopes::pair_literal_buffers` moves a buffer's release to its adopter's first mention, guarded
