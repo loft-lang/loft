@@ -6673,6 +6673,10 @@ pub struct Data {
     /// only these while the whole program's walk would not have read the callee yet
     /// (`headers::Header::declared`, `Parser::walks_later`).
     pub declared_attrs: HashMap<u32, u16>,
+    /// @PLN253 — the borrows of each function's return as the body sweep left them
+    /// ([`Self::note_swept_borrows`]); for a function placed from its header, only where its
+    /// final return has others (`headers::Header::swept`).
+    pub swept_borrows: HashMap<u32, Vec<u16>>,
     /// @PLN249 B10 — per function of [`Self::bodied_elsewhere`], the parameters its body
     /// reassigns whole (`parser::callee_param_reassigns`), rebinds to a store it owns
     /// (`parser::callee_param_rebinds_owned`) and writes whole (`callee_param_whole_writes`),
@@ -7881,6 +7885,7 @@ impl Data {
             walk_marks: HashMap::new(),
             returns_elsewhere: HashMap::new(),
             declared_attrs: HashMap::new(),
+            swept_borrows: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
             facts_elsewhere: HashMap::new(),
@@ -16326,6 +16331,18 @@ impl Data {
                 .map(|i| set.is_some_and(|s| s.contains(&(i as u16))))
                 .collect(),
         )
+    }
+
+    /// @PLN253 — the bodies are swept and none is walked for good yet: what each function's
+    /// return borrows now is what a caller on the sweep read, and what one on the final walk
+    /// reads of a function walked after it.
+    pub fn note_swept_borrows(&mut self) {
+        for d in 0..self.definitions() {
+            if self.def(d).def_type() == DefType::Function && !self.bodied_elsewhere.contains(&d) {
+                let borrows = self.def(d).returned().depend();
+                self.swept_borrows.insert(d, borrows);
+            }
+        }
     }
 
     /// Does function `d` have a loft body — here, or in the unit of the file a header placed it

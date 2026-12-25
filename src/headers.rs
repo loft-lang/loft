@@ -708,6 +708,9 @@ pub struct Header {
     /// is read (`Data::declared_attrs`): a lone job's caller read before the whole program
     /// reads the body hands only those.
     pub declared: Vec<(u32, u16)>,
+    /// @PLN253 — each loft function whose return borrows other parameters after the body sweep
+    /// than in the end, with those of the sweep (`Data::swept_borrows`).
+    pub swept: Vec<(u32, Vec<u16>)>,
     /// Each loft function's parameter facts by kind (`data::PARAMS_REASSIGNS`, …):
     /// `(place, kind, parameters)`, where it has any.
     pub params: Vec<(u32, u8, Vec<u16>)>,
@@ -911,6 +914,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         mentions: mentions_of(data, &own),
         returns: return_classes(data, &own),
         declared: declared_of(data, &own),
+        swept: swept_of(data, &own),
         params: param_facts(cx, &own),
         facts: facts_of_file(cx, &own, &local),
         never_mints: never_mints_of(data, &own),
@@ -1133,6 +1137,10 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     for &(i, n) in &header.declared {
         data.declared_attrs.insert(placed[i as usize], n);
     }
+    for (i, borrows) in &header.swept {
+        data.swept_borrows
+            .insert(placed[*i as usize], borrows.clone());
+    }
     for (i, kind, ps) in &header.params {
         data.params_elsewhere
             .insert((placed[*i as usize], *kind), ps.iter().copied().collect());
@@ -1336,6 +1344,18 @@ fn declared_of(data: &Data, own: &[u32]) -> Vec<(u32, u16)> {
         .collect()
 }
 
+/// [`Header::swept`]: by place among the file's declarations.
+fn swept_of(data: &Data, own: &[u32]) -> Vec<(u32, Vec<u16>)> {
+    own.iter()
+        .enumerate()
+        .filter_map(|(i, d)| {
+            let swept = data.swept_borrows.get(d)?;
+            (*swept != data.def(*d).returned().depend())
+                .then(|| Some((u32::try_from(i).ok()?, swept.clone())))?
+        })
+        .collect()
+}
+
 /// @PLN249 B18 — the walk marks of a file's own functions ([`Header::mentions`]), by their
 /// place among them.
 fn mentions_of(data: &Data, own: &[u32]) -> Vec<(u32, u32, u32, Vec<String>)> {
@@ -1359,13 +1379,7 @@ fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, String, Vec<Stri
             continue;
         }
         let mut callees: Vec<u32> = Vec::new();
-        data.def(d).code().walk(&mut |v| {
-            if let Value::Call(c, _) = v
-                && !callees.contains(c)
-            {
-                callees.push(*c);
-            }
-        });
+        written_callees(data, d, data.def(d).code(), &mut Vec::new(), &mut callees);
         // An operator has no body, so no edges past it: it is left out.
         let named: Vec<String> = callees
             .iter()
@@ -1383,6 +1397,24 @@ fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, String, Vec<Stri
         }
     }
     out
+}
+
+/// The functions `code`, a body of `d` or of a twin of it, calls as `d` was written: a twin
+/// `d`'s body was moved into (`f@hs`, `R-HostStore`'s split) is read in place, and a call of a
+/// twin of another function, or back to `d`'s own, is one of the function it is a twin of.  A
+/// twin is no declaration of the file and has no line of its own, so an edge to it would end
+/// there and hide the call cycle through it.
+fn written_callees(data: &Data, d: u32, code: &Value, twins: &mut Vec<u32>, out: &mut Vec<u32>) {
+    code.walk(&mut |v| {
+        let Value::Call(c, _) = v else { return };
+        let origin = data.twins.origin_of(*c);
+        if origin == d && *c != d && !twins.contains(c) {
+            twins.push(*c);
+            written_callees(data, d, data.def(*c).code(), twins, out);
+        } else if !out.contains(&origin) {
+            out.push(origin);
+        }
+    });
 }
 
 /// [`Header::writes`]: by place among the file's declarations, each loft function's written
@@ -2021,6 +2053,10 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     for (i, n) in &header.declared {
         let _ = writeln!(keys, "@declared {i} {n}");
     }
+    for (i, borrows) in &header.swept {
+        let list: String = borrows.iter().map(|b| format!(" {b}")).collect();
+        let _ = writeln!(keys, "@swept {i}{list}");
+    }
     for (i, kind, ps) in &header.params {
         let list: Vec<String> = ps.iter().map(u16::to_string).collect();
         let _ = writeln!(keys, "@params {i} {kind} {}", list.join(" "));
@@ -2148,6 +2184,7 @@ fn load_as_stored(path: &str) -> std::io::Result<Header> {
         mentions: Vec::new(),
         returns: Vec::new(),
         declared: Vec::new(),
+        swept: Vec::new(),
         params: Vec::new(),
         never_mints: Vec::new(),
         facts: Vec::new(),
@@ -2206,8 +2243,8 @@ fn load_as_stored(path: &str) -> std::io::Result<Header> {
 }
 
 /// One line of a header's key file that carries a body fact of a function (`@closure_params`,
-/// `@buffer`, `@params`, `@fact`, `@never_mints`, `@returns`, `@declared`, `@writes`,
-/// `@shared`, `@vector`), read into `header`; false for any other line.
+/// `@buffer`, `@params`, `@fact`, `@never_mints`, `@returns`, `@declared`, `@swept`,
+/// `@writes`, `@shared`, `@vector`), read into `header`; false for any other line.
 #[cfg(feature = "mmap")]
 fn read_fact_line(header: &mut Header, line: &str) -> bool {
     if let Some(list) = line.strip_prefix("@closure_params ") {
@@ -2253,6 +2290,12 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
             header
                 .declared
                 .push((i, u16::try_from(c).unwrap_or(u16::MAX)));
+        }
+    } else if let Some(r) = line.strip_prefix("@swept ") {
+        let mut n = r.split(' ').filter_map(|n| n.parse::<u32>().ok());
+        if let Some(i) = n.next() {
+            let borrows = n.filter_map(|b| u16::try_from(b).ok()).collect();
+            header.swept.push((i, borrows));
         }
     } else if let Some(r) = line.strip_prefix("@returns ") {
         let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();

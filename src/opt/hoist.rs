@@ -4667,7 +4667,7 @@ pub fn element_first(
                         if matches!(a.unspan(), Value::Var(w) if *w == buf) {
                             if is_release {
                                 released += 1;
-                            } else if callee.is_loft_defined() {
+                            } else if data.loft_defined(*d) {
                                 calls += 1;
                             }
                         }

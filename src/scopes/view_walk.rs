@@ -2683,7 +2683,7 @@ impl ViewWalk<'_> {
     fn call_disturbs_below(&self, d: u32, args: &[Value]) -> bool {
         self.disturbed.is_some_and(|m| m.contains_key(&d))
             || self.cross_frame.is_some_and(|m| m.contains_key(&d))
-            || (self.data.def(d).is_loft_defined()
+            || (self.data.loft_defined(d)
                 && reassigned_of(self.data, &self.reassigned, d)
                     .iter()
                     .any(|i| {
@@ -4100,7 +4100,7 @@ fn established_stores(
     let inline = which == Establish::Inline;
     stmt.walk(&mut |v| match v {
         // A call that reassigns one of its `&` parameters displaces the caller's store.
-        Value::Call(d, args) if data.def(*d).is_loft_defined() && !inline => {
+        Value::Call(d, args) if data.loft_defined(*d) && !inline => {
             let reassigned = reassigned_of(data, reassigned, *d);
             for (i, arg) in args.iter().enumerate() {
                 if !u16::try_from(i).is_ok_and(|i| reassigned.contains(&i)) {

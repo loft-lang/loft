@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Two files that use each other, generated: does each, built alone, equal its cut?
+
+    cycle_pairs.py --loft BIN --dir WORK [--shape records|values] FROM TO
+
+Per seed: write `r.loft`, `p.loft`, `q.loft` (a `use` cycle of `p` and `q`) and `whole.loft`;
+build the program whole with its headers; then build `p` and `q` each as a lone job from the
+other's header, and compare its unit with its cut byte for byte.  `records` makes enums, structs
+with vectors and early returns; `values` makes vector builders, `&` parameters, small records,
+texts and closures.  A seed that differs keeps its directory, with the cuts in `u/whole.*.c` and
+the lone units in `k/`; the others are removed.  One line per seed, then the counts; the exit
+code is 1 where a seed differs.  A seed the compiler refuses is counted apart: it checks nothing.
+"""
+import argparse, os, random, shutil, subprocess, sys
+
+UNITS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "units.py")
+
+
+def records(seed, out):
+    R = random.Random(seed)
+    os.makedirs(out+'/lib',exist_ok=True)
+    open(out+'/lib/r.loft','w').write('pub enum Nd { Lf { pub n: integer }, Tx { pub t: text }, Kids { pub ks: vector<Nd> }, Nil }\npub struct Bx { pub n: integer, pub t: text, pub v: vector<integer> }\n')
+    fns=[]; N=R.randint(4,7)
+    for i in range(N):
+        fns.append((f'g{i}',R.choice('pq'),R.choice(['int','nd','bx','vec','text','ndo'])))
+    RT={'int':'integer','nd':'r::Nd','bx':'r::Bx','vec':'vector<integer>','text':'text','ndo':'r::Nd?'}
+    def q(f,me): return f[0] if f[1]==me else f'{f[1]}::{f[0]}'
+    def lit(t,c):
+        return {'int':f'n + {c}','nd':R.choice([f'r::Lf {{ n: n + {c} }}',f'r::Tx {{ t: "k{{n}}" }}','r::Kids { ks: [r::Lf { n: n }, d] }']),'bx':f'r::Bx {{ n: n, t: "b{c}", v: [n, {c}] }}','vec':f'[n, {c}]','text':f'"t{{n}}{c}"','ndo':'null'}[t]
+    def use(t,v):
+        return {'int':v,'nd':f'r::weight({v})','bx':f'{v}.n + len({v}.v)','vec':f'len({v})','text':f'len({v})','ndo':f'(if {v} == null {{ 1 }} else {{ r::weight({v}!) }})'}[t]
+    files={'p':'use r;\nuse q;\n','q':'use r;\nuse p;\n'}
+    for i,f in enumerate(fns):
+        name,me,rt=f; b=[]; k=0
+        b.append(f'  if n <= 0 {{ return {lit(rt,i)}; }}'); b.append('  acc = 0;')
+        for s in range(R.randint(2,5)):
+            g=R.choice(fns); t=g[2]; call=f'{q(g,me)}(d, n - {R.randint(1,3)})'; v=f'x{s}'; c=R.randint(0,6)
+            if c==0: b+= [f'  {v} = {call};',f'  acc += {use(t,v)};']
+            elif c==1: b+= [f'  if n > {R.randint(1,3)} {{',f'    {v} = {call};',f'    acc += {use(t,v)};','  }']
+            elif c==2 and t==rt: b+= [f'  if acc > {R.randint(3,30)} {{ return {call}; }}']
+            elif c==3: b+= [f'  {v}: vector<integer> = [];',f'  for i in 0..n {{ {v} += [i + acc]; }}',f'  acc += len({v});']
+            elif c==4 and t in('nd','bx'): b+= [f'  for i in 0..2 {{',f'    {v} = {call};',f'    acc += {use(t,v)} + i;','  }']
+            elif c==5 and t in ('nd','bx'): b+= [f'  {v} = if n > 2 {{ {call} }} else {{ {lit(t,s)} }};',f'  acc += {use(t,v)};']
+            else: b+= [f'  acc += {use(t,"("+call+")") if t!="bx" else "("+call+").n"};' if t!='ndo' else f'  {v} = {call};\n  acc += {use(t,v)};']
+        same=[g for g in fns if g[2]==rt]
+        e=R.randint(0,3)
+        if e==0: b.append(f'  {q(R.choice(same),me)}(d, n - 1)')
+        elif e==1 and rt!='ndo': b+= [f'  res = {q(R.choice(same),me)}(d, n - 2);',f'  acc += {use(rt,"res")};','  if acc < 0 { return '+lit(rt,3)+'; }','  res']
+        elif rt in('nd','ndo') and e==2: b.append('  d')
+        else: b.append({'int':'  acc','nd':'  r::Lf { n: acc }','bx':'  out = r::Bx { n: acc, t: "z", v: [] };\n  out.v += [acc];\n  out','vec':'  v9: vector<integer> = [];\n  v9 += [acc];\n  v9','text':'  "{acc}"','ndo':'  r::Lf { n: acc }'}[rt])
+        files[me]+=f'pub fn {name}(d: r::Nd, n: integer) -> {RT[rt]} {{\n'+'\n'.join(b)+'\n}\n'
+    open(out+'/lib/r.loft','a').write('pub fn weight(d: Nd) -> integer {\n  match d { Lf { n: k } => k, Tx { t } => len(t), Kids { ks } => len(ks), Nil => 0 }\n}\n')
+    for x in 'pq': open(f'{out}/lib/{x}.loft','w').write(files[x])
+    b='use r;\nuse p;\nuse q;\nfn main() {\n  d = r::Lf { n: 2 };\n'
+    for f in fns: b+=f'  a_{f[0]} = {f[1]}::{f[0]}(d, 3);\n  println("{{a_{f[0]}}}");\n'
+    open(out+'/whole.loft','w').write(b+'}\n')
+
+
+def values(seed, out):
+    R = random.Random(seed * 7919)
+    os.makedirs(out+'/lib',exist_ok=True)
+    open(out+'/lib/r.loft','w').write('''pub struct Pt { pub x: integer, pub y: integer }
+    pub struct Tr { pub name: text, pub kids: vector<Tr>, pub at: Pt }
+    pub fn total(v: vector<integer>) -> integer { sum = 0; for e in v { sum += e; } sum }
+    pub fn size(t: Tr) -> integer { n = 1; for k in t.kids { n += size(k); } n }
+    ''')
+    K=['vec','tr','pt','app','txt','trs','fnv']; N=R.randint(4,7)
+    fns=[(f'g{i}',R.choice('pq'),R.choice(K)) for i in range(N)]
+    SIG={'vec':'(v: vector<integer>, n: integer) -> vector<integer>','tr':'(t: r::Tr, n: integer) -> r::Tr','pt':'(a: r::Pt, n: integer) -> r::Pt','app':'(v: &vector<integer>, n: integer)','txt':'(s: text, n: integer) -> text','trs':'(t: r::Tr, n: integer) -> vector<r::Tr>','fnv':'(f: fn(integer) -> integer, n: integer) -> integer'}
+    def q(f,me): return f[0] if f[1]==me else f'{f[1]}::{f[0]}'
+    def call(g,me,m,c):   # statements that call g and add to acc
+        k=g[2]; f=q(g,me); v=f'w{c}'
+        if k=='vec': return R.choice([[f'{v} = {f}([n, {c}], {m});',f'acc += r::total({v});'],[f'acc += r::total({f}([n], {m}));'],[f'for e{c} in {f}([n, 1], {m}) {{ acc += e{c}; }}'],[f'{v} = [n];',f'{v} += {f}({v}, {m});',f'acc += len({v});']])
+        if k=='tr': return R.choice([[f'{v} = {f}(mk(n), {m});',f'acc += r::size({v});'],[f'{v} = {f}(mk(n), {m});',f'{v}.kids += [mk({c})];',f'acc += len({v}.kids) + {v}.at.x;']])
+        if k=='pt': return R.choice([[f'{v} = {f}(r::Pt {{ x: n, y: {c} }}, {m});',f'acc += {v}.x + {v}.y;'],[f'acc += {f}(r::Pt {{ x: n, y: {c} }}, {m}).x;']])
+        if k=='app': return [f'{v}: vector<integer> = [];',f'{f}({v}, {m});',f'acc += len({v});']
+        if k=='txt': return R.choice([[f'acc += len({f}("a{{n}}", {m}));'],[f'{v} = {f}("b", {m});',f'{v} += "x";',f'acc += len({v});']])
+        if k=='trs': return R.choice([[f'for t{c} in {f}(mk(n), {m}) {{ acc += r::size(t{c}); }}'],[f'{v} = {f}(mk(2), {m});',f'acc += len({v});']])
+        return R.choice([[f'acc += {f}(fn(z: integer) -> integer {{ z + {c} }}, {m});'],[f'b{c} = acc;',f'acc += {f}(fn(z: integer) -> integer {{ z + b{c} }}, {m});']])
+    files={'p':'use r;\nuse q;\n','q':'use r;\nuse p;\n'}
+    for me in 'pq': files[me]+='fn mk(n: integer) -> r::Tr {\n  r::Tr { name: "m{n}", kids: [], at: r::Pt { x: n, y: 0 } }\n}\n'
+    for i,(name,me,k) in enumerate(fns):
+        early={'vec':R.choice(['[n]','v']),'tr':R.choice(['t','mk(n)']),'pt':R.choice(['a','r::Pt { x: n, y: 1 }']),'app':'','txt':R.choice(['s','"e{n}"']),'trs':R.choice(['[t]','t.kids']),'fnv':'f(n)'}[k]
+        b=[f'if n <= 0 {{ return {early}; }}' if early else 'if n <= 0 { return; }','acc = 0;']
+        for c in range(R.randint(1,4)):
+            g=R.choice(fns); st=call(g,me,f'n - {R.randint(1,3)}',c)
+            if R.random()<.35: b+=[f'if n > {R.randint(1,2)} {{']+['  '+x for x in st]+['}']
+            else: b+=st
+        same=[g for g in fns if g[2]==k]; s=q(R.choice(same),me); e=R.randint(0,2)
+        E={'vec':[[f'res = {s}(v, n - 1);','acc += len(res);','res'],['out: vector<integer> = [];','for i in 0..n { out += [i + acc]; }','out'],[f'{s}([acc], n - 1)']],
+         'tr':[[f'res = {s}(t, n - 1);','acc += r::size(res);','if acc < 0 { return mk(1); }','res'],[f'r::Tr {{ name: t.name, kids: [mk(acc), {s}(t, n - 2)], at: t.at }}'],['o = mk(acc);',f'o.kids += [{s}(t, n - 1)];','o']],
+         'pt':[[f'res = {s}(a, n - 1);','acc += res.x;','res'],['r::Pt { x: acc, y: a.x }'],[f'{s}(r::Pt {{ x: acc, y: n }}, n - 2)']],
+         'app':[['v += [acc];'],[f'{s}(v, n - 1);','v += [acc];'],['for i in 0..n { v += [i]; }',f'{s}(v, n - 2);']],
+         'txt':[['"{s}{acc}"'],[f'res = {s}(s, n - 1);','res += "{acc}";','res'],[f'{s}("{{acc}}", n - 1)']],
+         'trs':[[f'res = {s}(t, n - 1);','acc += len(res);','res'],['out: vector<r::Tr> = [];','out += [mk(acc)];','for k in t.kids { out += [k]; }','out'],[f'{s}(mk(acc), n - 2)']],
+         'fnv':[['f(acc)'],[f'{s}(f, n - 1) + acc'],['acc']]}[k][e]
+        files[me]+=f'pub fn {name}{SIG[k]} {{\n'+'\n'.join('  '+x for x in b+E)+'\n}\n'
+    for x in 'pq': open(f'{out}/lib/{x}.loft','w').write(files[x])
+    b='use r;\nuse p;\nuse q;\nfn mk(n: integer) -> r::Tr {\n  r::Tr { name: "w{n}", kids: [], at: r::Pt { x: n, y: 0 } }\n}\nfn main() {\n  acc = 0;\n  n = 3;\n'
+    for c,f in enumerate(fns): b+=''.join(f'  {x}\n' for x in call(f,'w','3',c))
+    open(out+'/whole.loft','w').write(b+'  println("{acc}");\n}\n')
+
+
+def loft(binary, work, args, **env):
+    e = {**os.environ, "LOFT_RENUMBER_VARS": "1", "LOFT_PIN_RETURN_CLASS": "1",
+         "LOFT_NO_CACHE": "1", "LOFT_C_UNITS": "1", "LOFT_TIMEOUT": "60", **env}
+    return subprocess.run([binary, "--lib", "lib", "--native-emit", *args], cwd=work, env=e,
+                          capture_output=True, text=True)
+
+
+def cut(work, tag, unit):
+    subprocess.run([sys.executable, UNITS, "u", tag, unit], cwd=work, check=True,
+                   stdout=subprocess.DEVNULL)
+
+
+def read(path):
+    return open(path).read() if os.path.exists(path) else None
+
+
+def check(binary, work):
+    """`ok`, `refused: …`, or the files whose lone unit differs."""
+    for d in ("hdr", "u", "k"):
+        os.makedirs(f"{work}/{d}")
+    r = loft(binary, work, ["whole.c", "whole.loft"], LOFT_WRITE_HEADERS="hdr")
+    if r.returncode:
+        return "refused: " + next((l for l in r.stderr.split("\n") if l.startswith("error")), "?")
+    cut(work, "whole", "whole.c")
+    with open(f"{work}/root.loft", "w") as f:
+        f.write("use per_file_unit_0;\n\nfn main() {\n}\n")
+    bad = []
+    for m in "pq":
+        shutil.rmtree(f"{work}/held", ignore_errors=True)
+        shutil.copytree(f"{work}/hdr", f"{work}/held")
+        for h in os.listdir(f"{work}/held"):
+            if h.startswith(m + ".hdr"):
+                os.remove(f"{work}/held/{h}")
+        r = loft(binary, work, ["alone.c", "root.loft"], LOFT_PLACE_OVER_PARSED="1",
+                 LOFT_LONE_MEMBER="1", LOFT_HEADERS="held",
+                 LOFT_UNIT_USE=f"per_file_unit_0={m}={work}/lib/{m}.loft")
+        if r.returncode:
+            bad.append(m + " fails alone")
+            continue
+        cut(work, "alone", "alone.c")
+        alone = read(f"{work}/u/alone.{m}.c")
+        if alone is not None:
+            with open(f"{work}/k/{m}.c", "w") as f:
+                f.write(alone)
+        if alone != read(f"{work}/u/whole.{m}.c"):
+            bad.append(m + " differs")
+    return ", ".join(bad) or "ok"
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    a.add_argument("--loft", required=True)
+    a.add_argument("--dir", required=True)
+    a.add_argument("--shape", choices=("records", "values"), default="records")
+    a.add_argument("first", type=int)
+    a.add_argument("last", type=int)
+    o = a.parse_args()
+    count = {}
+    for seed in range(o.first, o.last + 1):
+        work = os.path.join(os.path.abspath(o.dir), f"{o.shape}-{seed}")
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(work)
+        (records if o.shape == "records" else values)(seed, work)
+        got = check(os.path.abspath(o.loft), work)
+        kind = got if got == "ok" else "refused" if got.startswith("refused") else "differs"
+        count[kind] = count.get(kind, 0) + 1
+        if kind != "ok":
+            print(f"{seed}: {got}", flush=True)
+        if kind != "differs":
+            shutil.rmtree(work)
+    print(f"{o.shape} {o.first}..{o.last}: " + ", ".join(f"{n} {k}" for k, n in sorted(count.items())))
+    return 1 if count.get("differs") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

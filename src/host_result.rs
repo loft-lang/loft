@@ -524,7 +524,7 @@ impl Check<'_> {
             Value::Call(f, args)
                 if *f != self.d_nr
                     && self.data.def_type(*f) == DefType::Function
-                    && self.data.def(*f).is_loft_defined()
+                    && self.data.loft_defined(*f)
                     && plain_return(self.data.def(*f).returned()) =>
             {
                 args.iter().all(|a| self.is_tracked(a) || self.valid(a))

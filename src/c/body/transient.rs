@@ -2308,6 +2308,14 @@ impl FnWriter<'_> {
         if params == 0 && !result {
             return Ok((None, values, None));
         }
+        // A twin is written from its function's body, which a unit has for its own file's
+        // functions alone (`Cx::body_seen`).
+        if !self.cx.body_seen(self.d, d) {
+            return Err(format!(
+                "a transient twin of {}, in another file's unit",
+                self.cx.data.def(d).name()
+            ));
+        }
         let key = TrKey { d, params, result };
         if trace() {
             eprintln!(
