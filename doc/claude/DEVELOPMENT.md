@@ -108,6 +108,9 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
   red on; it makes way for a PR's own run and then does not run.
 - **`scripts/ready_overview.py` says of a commit** what it fixes, what that brought up, how its round
   went, and in its last line whether a PR can be cut from it.
+- **Read those checks before you merge it** (owner):
+  `gh api repos/loft-lang/loft/commits/integration-ready/check-runs` lists them; where one that
+  concerns your work is red, stay on your own tip until it is green again.
 - **The workflow moves `integration-ready`**, in its last job.  Where it is behind `integration`,
   a pass is running or it is red, and a red one is fixed first.  One case needs a hand: when that
   job alone is red because GitHub refused its push, the agent that does the joins moves the branch

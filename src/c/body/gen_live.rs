@@ -15,6 +15,8 @@
 //! The walk is the classic one over structured code: a set kills, a mention reads, an `if`
 //! joins its arms, a loop runs to a fixed point, a jump takes the set of its target.  A node
 //! it does not know reads every variable it names and sets none, which can only keep a save.
+//! One order is the writer's and not the tree's: an operand that suspends is written ahead of
+//! its call, so the operands before it are read after its `yield`.
 
 use crate::data::{Data, Value};
 use std::collections::HashSet;
@@ -94,6 +96,19 @@ impl Walk {
         after
     }
 
+    /// Operands in the order the writer reads them: one that holds a `yield` is written ahead
+    /// of the others, which are read after its resume.
+    fn operands(&mut self, ops: &[Value], after: HashSet<u16>) -> HashSet<u16> {
+        let mut l = after;
+        for o in ops.iter().rev().filter(|o| !holds_yield(o)) {
+            l = self.live(o, l);
+        }
+        for o in ops.iter().rev().filter(|o| holds_yield(o)) {
+            l = self.live(o, l);
+        }
+        l
+    }
+
     /// The variables live before `v`, given those live after it.
     fn live(&mut self, v: &Value, after: HashSet<u16>) -> HashSet<u16> {
         match v {
@@ -115,7 +130,9 @@ impl Walk {
                 self.live(e, before)
             }
             Value::Block(b) => self.list(&b.operators, after),
-            Value::Insert(ops) | Value::Tuple(ops) => self.list(ops, after),
+            Value::Insert(ops) => self.list(ops, after),
+            // A tuple's members are operands, as a call's are.
+            Value::Tuple(ops) => self.operands(ops, after),
             Value::Drop(e) => self.live(e, after),
             Value::If(test, then, other) => {
                 let mut arms = self.live(then, after.clone());

@@ -827,9 +827,24 @@ impl Parser {
             | Type::Trie(_, _, _)
             | Type::Hash(_, _, _)
             | Type::Iterator(..)
-            | Type::Function(..)
             | Type::Routine(_)
             | Type::RefVar(_) => return code,
+            // @FR-G-Mono — a function element is the 4-byte definition number in the slot,
+            // and its value is the pair the concrete read builds (`fn_ref_field_read`: the
+            // number, and no closure — a vector holds no capturing function).  Left the
+            // reference to the slot, a body over `vector<T>` at a function type called the
+            // slot's address.
+            Type::Function(..) => {
+                let (get, none) = (data.def_nr("OpGetInt4"), data.def_nr("OpNullRefSentinel"));
+                if get == u32::MAX || none == u32::MAX {
+                    return code;
+                }
+                return crate::data::v_block(
+                    vec![Value::Call(get, vec![code, p]), Value::Call(none, vec![])],
+                    tp.base().clone(),
+                    "fn_ref_field_read",
+                );
+            }
             // @FR-G-Mono — a tuple element is the stack tuple its twin unboxes (`v[i]`, `for x
             // in v`): stamped here, lowered in the monomorph's frame (`TV_TUPLE_READ`).  Left a
             // reference to the stored element, a callback over `vector<T>` at `(integer,

@@ -4,8 +4,9 @@
 // @PLN91 — Stage 1 (`lil-elab`) of the decoupled self-host toolchain: lexing, syntax parsing,
 // script desugaring, two-pass elaboration, `TestBase` library sharing, syntax/post-scope lints,
 // `[sandbox]` capability admission, multi-round error peeling (`MAX_PEEL`), and `@EXPECT_ERROR` /
-// `@EXPECT_WARNING` / `--deny-warnings` evaluation.  Imports zero `scope*`, `ir_passes`, `bgen*`,
-// `fill*`, or `cgen*` modules so edits outside the elaborator never recompile this stage.
+// `@EXPECT_WARNING` / `--deny-warnings` evaluation.  Imports no scope pass, `ir_passes`, `bgen*`,
+// `fill*`, or `cgen*` module, so edits there never recompile this stage; the two rewrites that
+// settle a chain before the scope pass (`el_chain_settle`) bring the helpers they read.
 #cwd
 use lex;
 use syntax;
@@ -25,7 +26,7 @@ use el_ship_assertions;
 use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
-use ir_gen_inline;
+use el_chain_settle;
 use el_refhome;
 use el_closure_flow;
 use el_contract;
@@ -180,7 +181,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer, observes: boolean
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
-  _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count, observes_entries: observes); // `@FR-R-GenInline`, the vector clause
+  el_chain_settle::run(e, observes_entries: observes);
   el_walk_position::register_moved_vector_walks(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
@@ -584,7 +585,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_buffers::promote_work_buffers(e);
     el_store_text::mint_store_text_instances(e);
     el_walk_replace::isolate_replaced_walk_sources(e);
-    _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count); // `@FR-R-GenInline`, the vector clause
+    el_chain_settle::run(e);
     el_walk_position::register_moved_vector_walks(e);
     scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
     el_refhome::check_stored_reference_homes(e);

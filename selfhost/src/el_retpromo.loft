@@ -771,14 +771,19 @@ fn ends_in_return_statement(e: el::El, body: integer) -> boolean {
   }
 }
 
-// `var_bound_to_branch`: `v` is set from an `if` (through a block's or an insert's last operator).
+// `var_bound_to_branch`: `v` is set from an `if` (through a block's or an insert's last operator),
+// anywhere in the body, a loop's and a branch's statements included.
 // Such a local may not be renamed onto the caller's buffer: each arm mints its own store and the
-// set rebinds the slot, so the buffer would be left with no owner (`@FR-O-Owner`).
+// set rebinds the slot, so the buffer would be left with no owner (`@FR-O-Owner`); in a loop the
+// renamed local is also handed to the arm's call as the buffer it empties (`@FR-O-Buffer`,
+// loft#2988).
 fn bound_to_branch(op: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(op) {
     NdSet { var, inner } => var == v && rhs_is_branch(inner),
     NdInsert { items } => { for o in items { if bound_to_branch(o, v) { return true; } } false },
     NdBlock { block } => { for o in block[0].operators { if bound_to_branch(o, v) { return true; } } false },
+    NdLoop { block } => { for o in block[0].operators { if bound_to_branch(o, v) { return true; } } false },
+    NdIf { cond: _, t, f } => bound_to_branch(t, v) || bound_to_branch(f, v),
     _ => false
   }
 }
@@ -950,7 +955,7 @@ fn assigns(e: el::El, n: integer, name: text, ops: vector<text>) -> integer {
 // pass's syntax: `name`'s one bind is `name = p`, the whole copy of a by-value parameter of its own
 // record type, no statement after it names `p`, and the body has no `return`.  Such a local may be
 // the return buffer, the bind a copy into it.  Asked on the first pass, which decides the rename.
-fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: integer, name: text) -> boolean {
+pub fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: integer, name: text) -> boolean {
   if env_variable("LOFT_NO_PARAM_COPY_BUFFER") != null || !e.first_pass || body < 0 || v < 0 || vars.vars[v].argument {
     return false;
   }
@@ -1040,29 +1045,23 @@ fn stmt_expr(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] { SStmt { e: se } => se ?? -1, _ => n }
 }
 
-// `var_bound_to_branch` over the syntax: `name = if …` / `name = match …`, through the blocks
-// only (not into a loop or a branch).
+// `var_bound_to_branch` over the syntax: `name = if …` / `name = match …` in a statement of the
+// body, of a loop's body or of a branch's arm.
 fn syn_bound_to_branch(e: el::El, n: integer, name: text) -> boolean {
   if n < 0 {
     return false;
   }
   match e.p.nodes[n] {
-    SBlock { stmts } => {
-      for st in stmts {
-        x = stmt_expr(e, st);
-        if x >= 0 {
-          av = assigns(e, x, name, ["="]);
-          if av >= 0 && (e.p.nodes[av] is SIf || e.p.nodes[av] is SMatch) {
-            return true;
-          }
-          if e.p.nodes[x] is SBlock && syn_bound_to_branch(e, x, name) {
-            return true;
-          }
-        }
-      }
-      false
-    },
-    _ => false
+    SBlock { stmts } => { for st in stmts { if syn_bound_to_branch(e, st, name) { return true; } } false },
+    SStmt { e: se } => se != null && syn_bound_to_branch(e, se!, name),
+    SFor { body: fb } => fb != null && syn_bound_to_branch(e, fb!, name),
+    SWhile { body: wb } => wb != null && syn_bound_to_branch(e, wb!, name),
+    SIf { then: it, other: io } => syn_bound_to_branch(e, it, name) || (io != null && syn_bound_to_branch(e, io!, name)),
+    SMatch { arms } => { for ar in arms { match e.p.nodes[ar] { SArm { body: ab } => { if ab != null && syn_bound_to_branch(e, ab!, name) { return true; } }, _ => {} } } false },
+    _ => {
+      av = assigns(e, n, name, ["="]);
+      av >= 0 && (e.p.nodes[av] is SIf || e.p.nodes[av] is SMatch)
+    }
   }
 }
 

@@ -2036,6 +2036,12 @@ pub fn rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, x: ir::N
       if !captured_here && !vars.vars[n].argument && (!starts_with(el_vars::label(vars, n), "_") || vars.promoted_shadows.contains(n)) && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 {
         return n;
       }
+      // (`@FR-R-Rebind`, U4, the bind form: a local whose one bind copies a by-value parameter
+      // is the buffer, though it views that parameter until the copy is made and its fields may
+      // grow — `c = r; c.n = 99; c`.)
+      if !captured_here && e.first_pass && el_retpromo::syn_param_copy_bind(e, vars, vars.body, n, el_vars::name_of(vars, n)) {
+        return n;
+      }
     },
     NdCall { def_nr: rcd, args } => {
       // (On the second pass too for a callee declared BELOW: the first pass met it before its

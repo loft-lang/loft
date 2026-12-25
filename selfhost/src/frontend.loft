@@ -7,7 +7,6 @@
 // the settled IR.  What the elaboration does not carry yet is recorded in `El.refused`.
 
 use ir;
-use ir_gen_inline;
 use el_loop_walk;
 use lex;
 use syntax;
@@ -23,6 +22,7 @@ use el_buffers;
 use el_store_text;
 use el_walk_position;
 use el_walk_replace;
+use el_chain_settle;
 use el_refhome;
 use el_closure_flow;
 use el_drop;
@@ -85,10 +85,7 @@ fn settle(e: el::El) {
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
-  // `@FR-R-GenInline`, the vector clause — after a replaced source has its copy and before the
-  // walks are decided, so the generator's walk is judged with the body of the loop it now
-  // stands in.
-  _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count);
+  el_chain_settle::run(e);
   el_walk_position::register_moved_vector_walks(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);

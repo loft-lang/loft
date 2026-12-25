@@ -13,6 +13,7 @@ use syntax;
 use el;
 use el_ir;
 use el_types;
+use el_dispatch;
 use diagnostics;
 
 pub struct SandboxProfile {
@@ -527,7 +528,8 @@ fn cap_of_def(b: ir::Bundle, d_nr: integer, cap_info: SyntaxCapInfo) -> text {
   if def.cap != "" {
     return def.cap;
   }
-  fnm = display_def_name(def.name);
+  // `@FR-Cap-Call` — an instance is its template at these types, behind the same gate.
+  fnm = if def.name.starts_with("i_") { el_dispatch::original_name(def.name) } else { display_def_name(def.name) };
   for fc in cap_info.fn_caps {
     if fc.selector == fnm {
       return fc.profile;
@@ -1162,6 +1164,19 @@ fn syn_children(p: syntax::Syntax, idx: integer) -> vector<integer> {
   out
 }
 
+// Is `file` one the standard library's definitions are declared in?
+fn declared_in_std(b: ir::Bundle, file: text) -> boolean {
+  if file == "" {
+    return false;
+  }
+  for d in b.data.definitions {
+    if d.source == el::STD_SOURCE && d.position.file == file {
+      return true;
+    }
+  }
+  false
+}
+
 fn check_reached_symbol(
   e: el::El,
   b: ir::Bundle,
@@ -1213,8 +1228,10 @@ fn check_reached_symbol(
     return;
   }
   // Pure stdlib intrinsics (`len`, `abs`, `min`, `max`, `assert`, `assert_eq`, math/string helpers)
-  // carry no `#cap` gate and are admitted by `@FR-Cap-Safe`.
-  if sym.source == el::STD_SOURCE {
+  // carry no `#cap` gate and are admitted by `@FR-Cap-Safe`.  So is an instance of a stdlib
+  // template (`@FR-G-Mono`): that template's body at the program's types, declared where the
+  // template is.
+  if sym.source == el::STD_SOURCE || declared_in_std(b, sym.position.file) {
     return;
   }
   if lib == from_lib {

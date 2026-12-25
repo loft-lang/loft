@@ -724,7 +724,7 @@ routine over any cursor in the `iter` library.  Decided 2026-12-23 (owner, on th
 
 **Decision.** One name each, and the receiver decides what it answers:
 
-- over a vector or a keyed collection, `map` and `filter` answer a fresh vector at once;
+- over a vector or a keyed collection, `map` and `filter` answer a fresh vector;
 - over a cursor (`iterator<T>`: a generator, `x as iterator<T>`), they answer a cursor: `f`
   runs for an item when a step takes it, and never for an item no step reaches;
 - a vector slice (`v[1..3]`) is a vector here.
@@ -745,24 +745,38 @@ vector changes: `len` and an index are refused at compile time, and a format pri
 `iterator` where it printed the items.  A program's own `map` or `filter` on `iterator<T>` is
 refused, as any redefinition of a standard-library method is.
 
-**Open — to build.** One evaluation, whatever the chain is over.  `map(filter(v, p), f)`
-over a vector is to run item by item, as it does over a cursor (`p` of the first item, `f` of
-it, then the second), to stop where its loop stops, and to build its vector where the result
-is stored: a bind, an argument, a field.  A `for` over the chain builds nothing.  Today the
-chain over a vector runs stage by stage — every `p`, then every `f`, also when the loop
-leaves at its first item — so the same text makes its calls in two orders by the receiver's
-kind.  The types above stay.  A stage a program stores (`s = filter(v, p);`) completes there,
-which the statement shows.  The change alters the output of a program whose two functions
-both have a visible effect: it is recorded as `freeze:broken` when it lands.  It waits on
-`@FR-R-GenInline` reaching text and record items and a vector that is a field or a call's
-result; before that the chain over those would run several times slower.
+**One evaluation, whatever the chain is over.**  `map(filter(v, p), f)` over a vector runs
+item by item, as it does over a cursor (`p` of the first item, `f` of it, then the second),
+stops where its loop stops, and builds its vector where the result is stored: a bind, an
+argument, a field.  A `for`, a comprehension or a `reduce` over the chain builds nothing.  A
+stage a program stores (`s = filter(v, p);`) completes there, which the statement shows; so
+does one walked in reverse (`rev(…)`) or in a format loop.  The vector form is the cursor
+form collected (`[for y in map(v as iterator<T>, f) { y }]`): there is one implementation.
+
+**A combinator never changes its source.**  The callback is handed what a cursor yields, so
+a write through its parameter cannot reach the collection.  A callback named at the call (a
+function or a lambda) that makes one is refused, naming the parameter; the cure is a copy
+(`c = r; c.n = 9; c`) or a `for` loop.  A callback held in a variable is not read: its write
+is to its own copy.
+
+**What the one evaluation costs.**  Four things a program could rely on changed (recorded as
+`freeze:broken`): the order of the calls in a chain whose functions both have a visible
+effect; a callback that wrote its record parameter to change the source (now refused); a
+`for` directly over a chain is a cursor walk, so `x#index`, `x#last` and `x#remove` are
+refused there (`x#count` numbers the items); and such a loop follows an append to the
+collection it walks, where the vector built first had the old length.
 
 **Revisit when.** A consumer's code needs the whole vector of a cursor often enough that
 `[for x in cur.map(f) { x }]` is a burden.  Decided 2026-12-23 (owner) —
 [record](DESIGN_DECISIONS-history.md#c212--map-and-filter-give-back-the-kind-they-were-given).
 **Holds at:** `@C212` — `src/parser/call_forms.rs` (`dispatch_call`: a cursor receiver leaves the
-vector lowering), `default/05_coroutine.loft` (the two generators); guards
-`c212_filter_over_a_cursor_runs_its_test_per_item_taken`, `c212_map_over_a_cursor_is_a_cursor`
-and `c212_a_vector_keeps_its_vector` in `tests/coroutine_matrix.rs`.
+vector lowering; a fold takes a chain's cursor), `src/parser/collections.rs` (`stage_cursor`,
+`collect_stage`, `walk_chain_cursor`, `report_chain_callback_writes`), `src/parser/fields.rs`
+(`slice_receiver_method`: a slice receiver is a vector, so its `map` is the vector's),
+`default/05_coroutine.loft` (the generators and the vector forms over them); guards
+`c212_filter_over_a_cursor_runs_its_test_per_item_taken`, `c212_map_over_a_cursor_is_a_cursor`,
+`c212_a_vector_keeps_its_vector`, `c212_a_chain_over_a_vector_is_one_walk` and
+`c212_a_combinator_never_changes_its_source` in `tests/coroutine_matrix.rs`, and the four
+refusals after `a_map_callback_that_writes_its_parameter_is_refused` in `tests/parse_errors.rs`.
 **Catalogue:** `formal/iteration.md` `(I-Map)`, `(I-Filter)` · [STDLIB.md](STDLIB.md).
 

@@ -1,0 +1,395 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Expression elaboration, part: chains — `map` and `filter` over a vector or a keyed collection
+// (`@FR-I-Map`, `@FR-I-Filter`, @C212).  One stage is the standard library's generator
+// (`05_coroutine.loft`) called over a cursor of its source; the vector the call answers is that
+// cursor collected by the comprehension builder; and the stage, the `for`, the comprehension
+// or the `reduce` handed exactly that vector walks the cursor in its place, so a chain is one
+// walk and builds no vector between its stages.  Over a cursor the two are plain calls of the
+// library's generator and never arrive here (`el_ex_member::find_fn`).
+// The twins of `Parser::parse_map`, `parse_filter`, `stage_cursor`, `collect_stage`,
+// `collected_cursor`, `walk_chain_cursor`, `chain_stage_source`, `map_element` and
+// `report_chain_callback_writes`.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_trace;
+use el_dispatch;
+use el_diag;
+use el_ex_call;
+use el_ex_cast;
+use el_ex_loop;
+use el_ex_member;
+use el_ex_null;
+use el_ex_parallel;
+
+// `Parser::collected_cursor`: the cursor of the stage `src` is, when `src` is the vector the
+// last `map` or `filter` collected and nothing has named it since.  Taking it empties the
+// record: the vector is never built, so one walk alone may take its cursor.
+pub fn collected_cursor(e: el::El, src: ir::Node) -> Ex? {
+  if len(e.chain_made) == 0 || len(e.chain_cursor) == 0 || len(e.chain_tp) == 0 {
+    return null;
+  }
+  if e.chain_made[0]! != el_ir::unspan(src) {
+    return null;
+  }
+  c = ex(e.chain_cursor[0]!, e.chain_tp[0]!);
+  e.chain_made = [];
+  e.chain_cursor = [];
+  e.chain_tp = [];
+  c
+}
+
+// `Parser::walk_chain_cursor`: a `for` or a comprehension over a chain walks its cursor.  A
+// reversed walk (`rev(map(v, f))`) needs the vector and keeps it.
+pub fn walk_chain_cursor(e: el::El, x: Ex, rev: boolean) -> Ex {
+  if rev || e.first_pass {
+    return x;
+  }
+  collected_cursor(e, x.code) ?? x
+}
+
+// `Parser::chain_stage_source`: the source of the comprehension that collects a stage is the
+// stage's cursor, handed over as a value where its syntax names `__chain_stage`.
+pub fn chain_stage_source(e: el::El, source: integer) -> Ex? {
+  if len(e.chain_stage) == 0 || len(e.chain_stage_tp) == 0 {
+    return null;
+  }
+  if !match e.p.nodes[source] { SName { name: sn, member: sm } => sn == "__chain_stage" && sm == "", _ => false } {
+    return null;
+  }
+  s = ex(e.chain_stage[0]!, e.chain_stage_tp[0]!);
+  e.chain_stage = [];
+  e.chain_stage_tp = [];
+  s
+}
+
+// `Parser::stage_cursor`: the cursor one stage answers — the library's generator `name` called
+// over a cursor of the source, or over the cursor of the stage the source is
+// (`map(filter(v, p), f)`).  Run on both passes, as the cast and the call a program writes
+// are: the cursor over a keyed collection is a lambda its first pass makes.
+// Fallback null: a source no cursor walks, or a call the library's generator does not take —
+// the caller reports it, and the first pass waits for the second.
+pub fn stage_cursor(e: el::El, vars: el_vars::Vars, name: text, at: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
+  if len(list) != 2 || len(types) != 2 {
+    return null;
+  }
+  src_tp = types[0]!;
+  cur = collected_cursor(e, list[0]!);
+  if cur == null {
+    item: ir::TypeT = ir::TyUnknown { n: 0 };
+    if !el_types::is_unknown(src_tp) {
+      known = el_ex_loop::combinator_source_elem(e, src_tp);
+      if known == null {
+        return null;
+      }
+      item = known!;
+      if el_types::is_unknown(item) {
+        return null;
+      }
+    }
+    want = el_types::without_deps(item);
+    to = ir::TyIterator { step: want, inner: ir::TyNull, keeps: 0 };
+    made = el_ex_cast::cursor_cast_value(e, vars, ex(list[0]!, src_tp), false, to, want, 0, at);
+    if made == null || el_types::is_unknown(src_tp) {
+      return null;
+    }
+    if !(el_types::base(made!.tp) is TyIterator) {
+      return null;
+    }
+    cur = made;
+  }
+  typed = match el_types::base(types[1]!) {
+    TyFunction { args: fa, result: fr } => !el_types::is_unknown(fr) && len([for a in fa if el_types::is_unknown(a) { 1 }]) == 0,
+    _ => false
+  };
+  if !typed {
+    return null;
+  }
+  d = el_ex_member::find_fn(e, name, cur!.tp);
+  if d < 0 {
+    return null;
+  }
+  vars.call_at = at;
+  vars.call_tok = at;
+  vars.arg_syntax = [];
+  r = el_ex_call::call_args(e, vars, d, [cur!.code, list[1]!], [cur!.tp, types[1]!]);
+  vars.call_at = -2;
+  if r == null || !(el_types::base(r!.tp) is TyIterator) {
+    return null;
+  }
+  r
+}
+
+// `Parser::collect_stage`: `map` or `filter` over a vector or a keyed collection — the stage's
+// cursor collected into a fresh vector, as `[for x in <cursor> { x }]` collects it.  The
+// vector is that comprehension, built by the builder that builds every other: one
+// construction, so the two cannot differ.  The cursor is kept beside the vector
+// (`chain_made`), for the stage or the walk that takes it instead.
+fn collect_stage(e: el::El, vars: el_vars::Vars, name: text, at: integer, list: vector<ir::Node>, types: vector<ir::TypeT>, out_elem: ir::TypeT) -> Ex {
+  result = ir::TyVector { inner: out_elem, dep: [] };
+  errors = len(e.diags.entries);
+  refused = len(e.refused);
+  st = stage_cursor(e, vars, name, at, list, types);
+  if st == null {
+    if len(e.diags.entries) == errors && len(e.refused) == refused {
+      refuse_source(e, name, at, types[0]!);
+    }
+    return ex(ir::NdNull, result);
+  }
+  // `[for __chain_item in __chain_stage { __chain_item }]`
+  e.p.nodes += [SName { at: at, name: "__chain_item", member: "", made: false }];
+  e.p.nodes += [SStmt { at: at, e: len(e.p.nodes) - 1, semi: false, orelse: null }];
+  e.p.nodes += [SBlock { at: at, stmts: [len(e.p.nodes) - 1], end: at }];
+  body = len(e.p.nodes) - 1;
+  e.p.nodes += [SName { at: at, name: "__chain_stage", member: "", made: false }];
+  e.p.nodes += [SComprehension { at: at, binds: ["__chain_item"], source: len(e.p.nodes) - 1, filter: null, body: body }];
+  outer = e.chain_stage;
+  outer_tp = e.chain_stage_tp;
+  e.chain_stage = [st!.code];
+  e.chain_stage_tp = [st!.tp];
+  collecting = e.chain_collecting;
+  e.chain_collecting = true;
+  v = el_ex_loop::comprehension_value(e, vars, len(e.p.nodes) - 1);
+  e.chain_collecting = collecting;
+  e.chain_stage = outer;
+  e.chain_stage_tp = outer_tp;
+  if v.code is NdNull || !(el_types::base(v.tp) is TyVector) {
+    if len(e.diags.entries) == errors && len(e.refused) == refused {
+      el::diag_error(e, at, "{name}: the result of `{el_dispatch::source_type_name(e, out_elem)}` could not be collected into a vector");
+    }
+    return ex(ir::NdNull, result);
+  }
+  e.chain_made = [el_ir::unspan(v.code)];
+  e.chain_cursor = [st!.code];
+  e.chain_tp = [st!.tp];
+  v
+}
+
+// `Parser::refuse_combinator_source`: what `map` and `filter` do not walk, named.
+pub fn refuse_source(e: el::El, name: text, at: integer, src: ir::TypeT) {
+  if e.first_pass || el_types::is_unknown(src) || el_types::base(src) is TyNever {
+    return;
+  }
+  if el_types::base(el_types::peel_link(src)) is TyText {
+    el::diag_error(e, at, "{name}: a text is not a {name} source — walk its characters with a comprehension: `[for c in t {{ … }}]`");
+  } else {
+    el::diag_error(e, at, "{name}: first argument must be a vector, a keyed collection or a generator");
+  }
+}
+
+// `Parser::map_element`: the element `map` collects for a callback that returns `ret` — a
+// tuple a function hands back boxed (`fn(..) -> (integer, text)`) is the tuple in the vector,
+// as the comprehension that collects it types it, on both passes.
+fn map_element(e: el::El, ret: ir::TypeT) -> ir::TypeT {
+  boxed = match el_types::base(ret) {
+    TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) && starts_with(el::def(e, n).name, "__tuple<") { ir::TyTuple { elems: [for a in el::def(e, n).attributes { a.typedef[0] ?? ir::TyVoid }] } } else { ret },
+    _ => ret
+  };
+  el_types::normalize_stored_tuple_type(boxed)
+}
+
+// `Parser::parse_map`: `map(src, f)` over a vector or a keyed collection.  The first pass
+// answers `vector<callback return>` (`vector<unknown>` where the callback is declared below)
+// and creates no unique variable of its own; the second checks the arguments and collects the
+// stage.
+pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
+  if el_trace::on() {
+    el_trace::route(e, "parse_map");
+  }
+  placeholder = ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] };
+  ret: ir::TypeT = ir::TyUnknown { n: 0 };
+  params = 0;
+  open_param = false;
+  is_fn = false;
+  elem_param: ir::TypeT = ir::TyUnknown { n: 0 };
+  elem_const = false;
+  if len(types) > 1 {
+    match el_types::base(types[1]!) {
+      TyFunction { args: fa, result: fr, consts: fc } => {
+        is_fn = true;
+        ret = fr;
+        params = len(fa);
+        for a in fa {
+          if el_types::is_unknown(a) {
+            open_param = true;
+          }
+        }
+        if len(fa) > 0 {
+          elem_param = fa[0]!;
+          elem_const = (fc & 1) != 0;
+        }
+      },
+      _ => {}
+    }
+  }
+  if e.first_pass {
+    predicted = if !el_types::is_unknown(ret) && !(ret is TyVoid) { ir::TyVector { inner: map_element(e, ret), dep: [] } } else { placeholder };
+    _ = stage_cursor(e, vars, "map", at, list, types);
+    return ex(ir::NdNull, predicted);
+  }
+  if len(list) != 2 || len(types) != 2 {
+    el::diag_error(e, at, "map requires 2 arguments: map(vector, f)");
+    return ex(ir::NdNull, placeholder);
+  }
+  if el_ex_loop::combinator_source_elem(e, types[0]!) == null {
+    // (A nullable collection is refused as `for` refuses it; the call keeps the type the first
+    // pass gave it, so the rest of the body reads one type on both passes.)
+    if el_ex_loop::nullable_collection_refusal(e, el_types::unlink(types[0]!), "map over", "can be mapped", "an empty result", at: at) {
+      return ex(ir::NdNull, if !el_types::is_unknown(ret) && !(ret is TyVoid) { ir::TyVector { inner: ret, dep: [] } } else { placeholder });
+    }
+    refuse_source(e, "map", at, types[0]!);
+    return ex(ir::NdNull, placeholder);
+  }
+  if !is_fn {
+    el::diag_error(e, at, "map: second argument must be a function — pass its name, or a lambda `|x| {{ … }}`");
+    return ex(ir::NdNull, placeholder);
+  }
+  if params != 1 {
+    el::diag_error(e, at, "map: function must take exactly one argument");
+    return ex(ir::NdNull, placeholder);
+  }
+  if el_types::is_unknown(ret) || ret is TyVoid || open_param {
+    el::diag_error(e, at, "cannot infer the type of the function passed to `map` — a short `|x|` lambda stored in a variable has no type context. Pass it inline to `.map(…)`, or use the long form `fn(x: <type>) -> <ret> {{ … }}` which declares its types");
+    return ex(ir::NdNull, placeholder);
+  }
+  // The elements of a const collection reach the callback's parameter only when it is `const`.
+  el_diag::report_const_callback_argument(e, vars, "map", 0, elem_param, elem_const, list[0]!, at);
+  out_elem = map_element(e, ret);
+  el_types::refuse_closure_carrying_collection(e, out_elem, at);
+  collect_stage(e, vars, "map", at, list, types, out_elem)
+}
+
+// `Parser::parse_filter`: `filter(src, pred)` over a vector or a keyed collection, as
+// `map_call` — the element is the source's.
+pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
+  if el_trace::on() {
+    el_trace::route(e, "parse_filter");
+  }
+  placeholder = ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] };
+  elem = if len(types) > 0 { el_ex_loop::combinator_source_elem(e, types[0]!) } else { null };
+  if e.first_pass {
+    predicted = if elem != null { ir::TyVector { inner: el_types::without_deps(elem!), dep: [] } } else { placeholder };
+    _ = stage_cursor(e, vars, "filter", at, list, types);
+    return ex(ir::NdNull, predicted);
+  }
+  if len(list) != 2 || len(types) != 2 {
+    el::diag_error(e, at, "filter requires 2 arguments: filter(vector, pred)");
+    return ex(ir::NdNull, placeholder);
+  }
+  if elem == null {
+    if !el_ex_loop::nullable_collection_refusal(e, el_types::unlink(types[0]!), "filter", "can be filtered", "an empty result", at: at) {
+      refuse_source(e, "filter", at, types[0]!);
+    }
+    return ex(ir::NdNull, placeholder);
+  }
+  params = 0;
+  answers_boolean = false;
+  is_fn = false;
+  elem_param: ir::TypeT = ir::TyUnknown { n: 0 };
+  elem_const = false;
+  match el_types::base(types[1]!) {
+    TyFunction { args: fa, result: fr, consts: fc } => {
+      is_fn = true;
+      params = len(fa);
+      answers_boolean = fr is TyBoolean;
+      if len(fa) > 0 {
+        elem_param = fa[0]!;
+        elem_const = (fc & 1) != 0;
+      }
+    },
+    _ => {}
+  }
+  if !is_fn {
+    el::diag_error(e, at, "filter: second argument must be a function — pass its name, or a lambda `|x| {{ … }}`");
+    return ex(ir::NdNull, placeholder);
+  }
+  if params != 1 {
+    el::diag_error(e, at, "filter: predicate must take exactly one argument");
+    return ex(ir::NdNull, placeholder);
+  }
+  if !answers_boolean {
+    el::diag_error(e, at, "filter: predicate must return boolean");
+    return ex(ir::NdNull, placeholder);
+  }
+  el_diag::report_const_callback_argument(e, vars, "filter", 0, elem_param, elem_const, list[0]!, at);
+  src = el_types::base(el_types::peel_link(types[0]!));
+  resolved = match src { TyVector { inner: sve } => !el_types::is_unknown(sve), _ => true };
+  if !resolved {
+    el_types::refuse_closure_carrying_collection(e, elem!, at);
+  }
+  collect_stage(e, vars, "filter", at, list, types, elem!)
+}
+
+// `Parser::parse_call`'s note of a `map` / `filter` callback (`chain_callbacks`), over a cursor
+// as over a collection: read by `report_callback_writes` once every body is elaborated, because
+// a callback may be declared below its use.
+pub fn note_callback(e: el::El, at: integer, taker: text, list: vector<ir::Node>, types: vector<ir::TypeT>) {
+  if e.first_pass || len(list) != 2 || len(types) != 2 || !(el_types::base(el_types::peel_link(types[1]!)) is TyFunction) {
+    return;
+  }
+  e.chain_callbacks += [el::ChainCallback { at: at, taker: taker, callback: list[1]! }];
+}
+
+// `Parser::report_chain_callback_writes` (`@FR-I-Map`, `@FR-I-Filter`): a combinator never
+// changes its source — its callback is handed what a cursor yields, so a write through the
+// parameter would land in a copy and be lost.  A callback that makes one is refused where it
+// is handed over, naming the parameter.  A callback held in a variable names no function here
+// and is not read.
+pub fn report_callback_writes(e: el::El) {
+  sites = e.chain_callbacks;
+  e.chain_callbacks = [];
+  seen: vector<text> = [];
+  for s in sites {
+    named = el_ir::unspan(s.callback);
+    match named {
+      NdBlock { block: nb } => {
+        if len(nb) > 0 && nb[0]!.name == "fn_ref_with_closure" && len(nb[0]!.operators) > 0 {
+          named = el_ir::unspan(nb[0]!.operators[-1]!);
+        }
+      },
+      _ => {}
+    }
+    d = match named { NdFnRef { def_nr: fd } => fd, NdInt { n: nd } => nd, _ => -1 };
+    if d < 0 || d >= len(e.b.data.definitions) {
+      continue;
+    }
+    // A function handed over as its value body (`el_ex_closure::value_body`) stands for the
+    // function the program wrote: that one has the body to read, and the name.
+    if starts_with(el::def(e, d).name, "__vb_") {
+      origin = el::def_nr(e, el::def(e, d).name[5..]);
+      if origin >= 0 {
+        d = origin;
+      }
+    }
+    key = "{s.at}:{d}";
+    if !el_ex_null::loft_defined(el::def(e, d)) || seen.contains(key) {
+      continue;
+    }
+    seen += [key];
+    def = el::def(e, d);
+    slot = -1;
+    for a in def.attributes {
+      if slot < 0 && !a.hidden && a.name != "__closure" {
+        slot = a#index;
+      }
+    }
+    if slot < 0 {
+      continue;
+    }
+    item = def.attributes[slot]!;
+    it = el_types::peel_link(item.typedef[0] ?? ir::TyVoid);
+    heap = heap_def(el_types::base(it)) >= 0 || el_types::base(it) is TyVector || keyed_kind(it);
+    writes: vector<integer> = [];
+    if !heap || item.value_const || !el_ex_parallel::callee_writes_param(e, d, slot, writes) {
+      continue;
+    }
+    whose = if def.name.find("__lambda_") != null { "the callback" } else { "`{el_dispatch::original_name(def.name)}`" };
+    el::diag_error(e, s.at, "{s.taker}: {whose} writes its parameter `{item.name}` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = {item.name};`)");
+  }
+}
