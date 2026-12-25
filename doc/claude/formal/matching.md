@@ -214,7 +214,8 @@ index `i` into a source `src`, with `elem(src,i)` / `len(src)` **null past the e
              in that range (P-Range), `( … )` groups (G-Pat-Group), `name: p` captures (P-Cap).
              A NAME alone is read by its case, as everywhere in the language: a lower_case name
              binds the value, a CamelCase name is a variant or a struct, an UPPER_CASE name is
-             the constant and the value is compared with it.  A slice pattern's rest is `..`
+             the constant and the value is compared with it; a capitalised name that is none of
+             these is refused, it never binds.  A slice pattern's rest is `..`
              after a comma or first in the brackets, so a range is never two elements around a
              rest.  A form a position cannot take yet is REFUSED there by name; it is never
              given another meaning.
@@ -416,7 +417,7 @@ is a view; `..rest` / repetition are fresh vectors); the pattern grammar + prece
 
 ## Deviations
 
-OPEN: **3** — the closed entries, `D-match-1` to `-27`, are in
+OPEN: **2** — the closed entries, `D-match-1` to `-27`, are in
 [matching-history.md](matching-history.md).
 
 - **D-match-28 (OPEN, loft#3027)** — violates `(M-Total)` and `(M-Absent)`'s typing.  A match <!-- doc-lint: ok -->
@@ -431,12 +432,7 @@ OPEN: **3** — the closed entries, `D-match-1` to `-27`, are in
   a tested value is refused in a field and after a slice's rest; a parenthesised group is
   refused in a slice element; a slice pattern is refused in a field, a tuple element and a
   slice element, and a tuple pattern in a tuple element.  `scripts/pattern_matrix.py` is the
-  instrument: 121 of its 176 cells answer as the pattern fixes, 52 are refused.
-- **D-match-30 (OPEN, loft#3025)** — violates `(P-Position)`'s NAME clause.  An UPPER_CASE <!-- doc-lint: ok -->
-  constant is compared in a field, after `|`, as a range bound and behind a `-`; alone in an
-  arm and in a slice element it BINDS, so the arm matches every value, and in a tuple element
-  it is refused as "not a variant".  The matrix's three wrong cells are this entry.
-
+  instrument: 126 of its 176 cells answer as the pattern fixes, 50 are refused, none is wrong.
 One question the rules above do not answer: whether one pattern may bind a name TWICE (it may
 today, the last binding winning: loft#3026).  It wants a rule here before its fix. <!-- doc-lint: ok -->
 

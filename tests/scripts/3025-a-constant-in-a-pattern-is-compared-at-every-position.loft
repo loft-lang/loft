@@ -1,0 +1,95 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-P-Position, the NAME clause — an UPPER_CASE constant in a pattern is a value the subject
+// is compared with, at every position.  Alone in an arm and in a slice element it BOUND: the
+// arm took every value, and in a tuple element it was refused as "not a variant".  `LATE` is
+// declared below its uses: the name is read by its case, so both passes read it alike.
+// @FR-P-Point: a constant is a point pattern, over a number, a text, a float, a character and
+// a boolean.
+//
+// @falsified-at: f5688e67f — interpret exit 3 -> 0, native exit 3 -> 0
+//   CHANNEL: exit on both backends — the control does not parse `[LIMIT | 1, n]`: it binds
+//     `LIMIT` and meets the `|`.
+//   ARMED: LOFT_LEAK_CHECK=1.
+
+LIMIT = 10;
+NAME = "bob";
+HALF = 0.5;
+MARK = 'x';
+ON = true;
+enum Sh { Circle { r: integer }, Dot }
+struct P { a: integer, b: text }
+fn arm(n: integer) -> text { match n { 1 => "one", LIMIT => "limit", LATE => "late", LIMIT..LATE => "between", _ => "-" } }
+fn alt(n: integer) -> text { match n { LIMIT | 1 => "a", 2 | LATE => "b", k if k > 50 => "big{k}", _ => "-" } }
+fn neg(n: integer) -> text { match n { -LIMIT => "neg", (LIMIT | 3) => "grp", _ => "-" } }
+fn word(t: text) -> text { match t { NAME => "me", "al" => "al", other: _ => "?{other}" } }
+fn fl(x: float) -> text { match x { HALF => "half", _ => "-" } }
+fn ch(c: character) -> text { match c { MARK => "x", _ => "-" } }
+fn bo(b: boolean) -> text { match b { ON => "on", _ => "off" } }
+fn sl(v: vector<integer>) -> text { match v { [LIMIT] => "only", [LIMIT, .., LATE] => "ends", [LIMIT | 1, n] => "p{n}", [.., LIMIT] => "last", [x, ..] => "x{x}", _ => "none" } }
+fn st(v: vector<text>) -> text { match v { [NAME, ..rest] => "r{len(rest)}", _ => "-" } }
+fn tu(p: (integer, text)) -> text { match p { (LIMIT, NAME) => "both", (LIMIT, s) => "n{s}", (n: LATE, _) => "L{n}", (k, NAME) => "k{k}", _ => "-" } }
+fn fi(s: Sh) -> text { match s { Circle { r: LIMIT } => "ten", Circle { r: LATE | 1 } => "alt", Circle { r } => "r{r}", Dot => "dot" } }
+fn re(p: P) -> text { match p { P { a: LIMIT, b: NAME } => "rec", _ => "-" } }
+LATE = 20;
+
+#test
+fn test_an_arm() {
+  a = "{arm(1)} {arm(10)} {arm(20)} {arm(15)} {arm(11)} {arm(9)}";
+  assert(a == "one limit late between between -", a);
+}
+
+#test
+fn test_an_alternation() {
+  b = "{alt(10)} {alt(1)} {alt(2)} {alt(20)} {alt(60)} {alt(5)}";
+  assert(b == "a a b b big60 -", b);
+}
+
+#test
+fn test_a_negated_constant_and_a_group() {
+  c = "{neg(-10)} {neg(10)} {neg(3)} {neg(4)}";
+  assert(c == "neg grp grp -", c);
+}
+
+#test
+fn test_a_text() {
+  d = "{word("bob")} {word("al")} {word("zed")}";
+  assert(d == "me al ?zed", d);
+}
+
+#test
+fn test_a_float_a_character_and_a_boolean() {
+  e = "{fl(0.5)} {fl(0.6)} {ch('x')} {ch('y')} {bo(true)} {bo(false)}";
+  assert(e == "half - x - on off", e);
+}
+
+#test
+fn test_a_slice_element() {
+  f = "{sl([10])} {sl([10, 5, 20])} {sl([1, 7])} {sl([3, 4, 10])} {sl([11, 1, 1])} {sl([])}";
+  assert(f == "only ends p7 last x11 none", f);
+}
+
+#test
+fn test_a_text_element_before_a_rest() {
+  g = "{st(["bob", "a", "b"])} {st(["al"])}";
+  assert(g == "r2 -", g);
+}
+
+#test
+fn test_a_tuple_element() {
+  h = "{tu((10, "bob"))} {tu((10, "z"))} {tu((20, "z"))} {tu((3, "bob"))} {tu((3, "z"))}";
+  assert(h == "both nz L20 k3 -", h);
+}
+
+#test
+fn test_a_variant_field() {
+  i = "{fi(Circle { r: 10 })} {fi(Circle { r: 20 })} {fi(Circle { r: 1 })} {fi(Circle { r: 11 })} {fi(Dot)}";
+  assert(i == "ten alt alt r11 dot", i);
+}
+
+#test
+fn test_a_struct_field() {
+  j = "{re(P { a: 10, b: "bob" })} {re(P { a: 10, b: "x" })}";
+  assert(j == "rec -", j);
+}

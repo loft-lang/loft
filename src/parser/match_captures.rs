@@ -242,6 +242,67 @@ impl Parser {
                 .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
     }
 
+    /// `@FR-P-Position`, the NAME clause — the capitalised name the parser stands at, which
+    /// never binds: an UPPER_CASE name is a constant, any other a variant or a struct.  A pure
+    /// peek; `None` at a lower-case name, `_` and every other token, which name no such thing.
+    pub(super) fn peek_capital_name(&self) -> Option<String> {
+        match &self.lexer.peek().has {
+            LexItem::Identifier(id) if id.starts_with(char::is_uppercase) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    /// Is the parser at a CONSTANT, over a value of the scalar type `tp` it is compared with?
+    /// Judged by the spelling, not by a lookup: pass 1 has not declared a constant written
+    /// below its use, and both passes must read the pattern alike.  False over any other type,
+    /// where a capitalised name is a variant or a struct.
+    pub(super) fn peek_constant_pattern(&self, tp: &Type) -> bool {
+        matches!(
+            tp.base(),
+            Type::Integer(_)
+                | Type::Float
+                | Type::Single
+                | Type::Boolean
+                | Type::Character
+                | Type::Text(_)
+        ) && self
+            .peek_capital_name()
+            .is_some_and(|id| super::is_upper(&id))
+    }
+
+    /// Refuse the capitalised name `id` over a value of type `tp`, `what` naming the value: it
+    /// is no variant of the value's enum, or the value has no variants.  A payload written
+    /// after it is stepped over whole, so the arm reaches its `=>` with one diagnostic.
+    pub(super) fn refuse_capital_name(&mut self, id: &str, tp: &Type, what: &str) {
+        if !self.first_pass {
+            if let Some((e_nr, _)) = self.pattern_variant_enum(tp) {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "'{}' is not a variant of {}",
+                    id,
+                    self.data.def(e_nr).name()
+                );
+            } else {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "'{}' is not a variant — this {} is {}, which has no variants; a binding is \
+                     lower_case",
+                    id,
+                    what,
+                    tp.source_name(&self.data)
+                );
+            }
+        }
+        // Step INSIDE the group first: `recover_to` skips a nested group as a unit, so asked
+        // from the `{` it would walk past the matching `}` and on through what follows it.
+        if self.lexer.has_token("{") {
+            self.lexer.recover_to(&["}"]);
+            self.lexer.has_token("}");
+        }
+    }
+
     /// The discriminant integer for `variant_def_nr` (a variant of enum `e_nr`).
     /// Struct-enum variants store it in their own `attributes[0]`; unit variants
     /// and plain enums read it from the parent enum's attribute for the name.

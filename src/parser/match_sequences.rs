@@ -941,7 +941,7 @@ impl Parser {
                     self.skip_rest_of_slice();
                     break;
                 }
-            } else if self.peek_is_slice_literal() {
+            } else if self.peek_is_slice_literal() || self.peek_constant_pattern(elm_tp) {
                 // @PLN35 Phase 6.3 (P-Lit) — a LITERAL head element `[ 1, … ]` /
                 // `[ "kw", … ]`.  On a SCALAR element it matches by direct EQUALITY
                 // against `v[pos]`.  On a STRUCT-ENUM element (a token stream) it matches
@@ -955,7 +955,9 @@ impl Parser {
                 } else {
                     (head.len() - seg_start) as i32
                 };
-                if self.pattern_variant_enum(elm_tp).is_none() && self.peek_literal_goes_on() {
+                if self.peek_constant_pattern(elm_tp)
+                    || (self.pattern_variant_enum(elm_tp).is_none() && self.peek_literal_goes_on())
+                {
                     // `@FR-P-Position`, `@FR-P-Alt`, `@FR-P-Range` — `[7 | 8]` lists the
                     // alternatives of ONE element and `[7..9]` is one element in that range,
                     // the reading a field and an arm take (`parse_field_sub_pattern`).  Read
@@ -992,6 +994,18 @@ impl Parser {
                         None => {}
                     }
                 }
+                if has_rest {
+                    tail.push("_".to_string());
+                } else {
+                    head.push("_".to_string());
+                }
+            } else if !elm_tp.is_unknown()
+                && let Some(id) = self.peek_capital_name()
+            {
+                // `@FR-P-Position` — a capitalised name never binds: bound, a misspelt variant
+                // took every element.  An element pass 1 cannot type yet is judged on pass 2.
+                self.lexer.has_identifier();
+                self.refuse_capital_name(&id, elm_tp, "slice element");
                 if has_rest {
                     tail.push("_".to_string());
                 } else {
@@ -1328,54 +1342,10 @@ impl Parser {
                 elem_conds.append(&mut sub_conds);
                 // The names a sub-pattern bound belong to this arm; its end restores them.
                 self.pattern_binds_pending.append(&mut aliases);
-            } else if let Some(id) = self.lexer.has_identifier() {
-                if id == "_" {
-                    // element wildcard — no condition, no binding
-                } else if id.starts_with(char::is_uppercase) {
-                    // @FR-M-Unit — a capitalised name is a VARIANT of the element's
-                    // enum, or it is nothing: the language never reads one as a
-                    // variable (`Foo = 5` is unknown), so it cannot be a binding here
-                    // either, and binding it would make the arm match every tuple.
-                    // Refused by name, as a top-level arm refuses it.
-                    bad_pattern = true;
-                    if !self.first_pass {
-                        if let Some((e_nr, _)) = self.pattern_variant_enum(&elem_type) {
-                            diagnostic!(
-                                self.lexer,
-                                Level::Error,
-                                "'{}' is not a variant of {}",
-                                id,
-                                self.data.def(e_nr).name()
-                            );
-                        } else {
-                            diagnostic!(
-                                self.lexer,
-                                Level::Error,
-                                "'{}' is not a variant — this tuple element is {}, \
-                                 which has no variants; a binding is lower_case",
-                                id,
-                                elem_type.source_name(&self.data)
-                            );
-                        }
-                    }
-                    // A payload written after a name that is no variant is skipped
-                    // whole, so the arm reaches its `=>` with one diagnostic, not a
-                    // cascade.  Step INSIDE the group first: `recover_to` skips a
-                    // nested group as a unit, so asked from the `{` it would walk
-                    // past the matching `}` and on through the elements after it.
-                    if self.lexer.has_token("{") {
-                        self.lexer.recover_to(&["}"]);
-                        self.lexer.has_token("}");
-                    }
-                } else {
-                    // binding variable — always matches, captures element value
-                    let bind_nr = self.pattern_binding(&id, &elem_type);
-                    self.vars.defined(bind_nr);
-                    self.tuple_pattern_element(i, Some(bind_nr)); // @PLN187
-                    bindings.push(v_set(bind_nr, elem_get));
-                }
             } else if !matches!(elem_type.base(), Type::Tuple(_))
-                && (self.lexer.peek_token("(") || self.peek_literal_goes_on())
+                && (self.lexer.peek_token("(")
+                    || self.peek_literal_goes_on()
+                    || self.peek_constant_pattern(&elem_type))
             {
                 // `@FR-P-Position` — `@FR-P-Alt`, `@FR-P-Range`, `@FR-G-Pat-Group` at a tuple
                 // element: `(7 | 8, _)`, `(7..=8, _)`, `((7 | 8), _)`: the reading a field and an arm
@@ -1395,6 +1365,24 @@ impl Parser {
                 }
                 elem_conds.append(&mut sub_conds);
                 self.pattern_binds_pending.append(&mut aliases);
+            } else if let Some(id) = self.lexer.has_identifier() {
+                if id == "_" {
+                    // element wildcard — no condition, no binding
+                } else if id.starts_with(char::is_uppercase) {
+                    // @FR-M-Unit — a capitalised name is a VARIANT of the element's
+                    // enum, or it is nothing: the language never reads one as a
+                    // variable (`Foo = 5` is unknown), so it cannot be a binding here
+                    // either, and binding it would make the arm match every tuple.
+                    // Refused by name, as a top-level arm refuses it.
+                    bad_pattern = true;
+                    self.refuse_capital_name(&id, &elem_type, "tuple element");
+                } else {
+                    // binding variable — always matches, captures element value
+                    let bind_nr = self.pattern_binding(&id, &elem_type);
+                    self.vars.defined(bind_nr);
+                    self.tuple_pattern_element(i, Some(bind_nr)); // @PLN187
+                    bindings.push(v_set(bind_nr, elem_get));
+                }
             } else {
                 // literal: build elem_get == literal condition
                 self.tuple_pattern_element(i, None); // @PLN187 — a literal compares the member

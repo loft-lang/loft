@@ -1690,7 +1690,7 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
               // reading a field takes).  `n: 7 | 8` parses as an alternation whose first
               // member is the capture: the name binds the member, its pattern is the first test.
               tsub_scalar = struct_enum_of(e, et) < 0 && !(el_types::base(et) is TyEnum) && (el_ex_call::scalar(el_types::base(et)) || el_types::base(et) is TyText);
-              if tsub_scalar && (e.p.nodes[tpe] is PRange || e.p.nodes[tpe] is PAlt || e.p.nodes[tpe] is PGroup) {
+              if tsub_scalar && (e.p.nodes[tpe] is PRange || e.p.nodes[tpe] is PAlt || e.p.nodes[tpe] is PGroup || el_ex_pattern::constant_pattern(e, tpe, et)) {
                 match e.p.nodes[tpe] {
                   PAlt { alts: tca } => {
                     match e.p.nodes[tca[0] ?? -1] {
@@ -4222,6 +4222,23 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
             }
             // (A single-element alternation, `[(A | B)]`: `single_alt`, at its position.)
             pat = el0;
+          } else if nm == "" && el_ex_pattern::constant_pattern(e, el0, elm) {
+            // `@FR-P-Position` — a constant is compared with the element, as in a field.
+            nm = "_";
+            sub = el0;
+          } else if nm == "" && el_ex_pattern::capital_name(e, el0) != "" {
+            // Any other capitalised name never binds: bound, a misspelt variant took every
+            // element.  An element pass 1 cannot type yet is judged on pass 2.
+            cpn0 = el_ex_pattern::capital_name(e, el0);
+            if !e.first_pass {
+              if el_types::base(elm) is TyEnum {
+                cen = match el_types::base(elm) { TyEnum { n: cen0 } => cen0, _ => -1 };
+                el::diag_error(e, e.p.nodes[el0].at, "'{cpn0}' is not a variant of {el::def(e, cen).name}");
+              } else {
+                el::diag_error(e, e.p.nodes[el0].at, "'{cpn0}' is not a variant — this slice element is {el_convert::source_type_name(e, elm)}, which has no variants; a binding is lower_case");
+              }
+            }
+            nm = "_";
           } else if nm == "" {
             el::refuse(e, "a slice pattern element of this form: {syn_kind(e, el0)}");
             return null;

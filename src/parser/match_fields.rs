@@ -632,12 +632,20 @@ impl Parser {
     /// and a second alternative, never `1..(3 | 7)`.
     fn pattern_operand(&mut self, val: &mut Value) -> Type {
         let mut parent_tp = Type::Null;
-        self.parse_operators(
+        let pos = *self.lexer.pos();
+        let tp = self.parse_operators(
             &Type::Unknown(0),
             val,
             &mut parent_tp,
             super::PATTERN_OPERAND_LEVEL,
-        )
+        );
+        // A name that names nothing is reported here, as an expression reports it: a pattern
+        // has no later reader that would, and the unwritten local reached the generator.
+        // (`Null` is the type that is compared with nothing: the report is the one error.)
+        if self.known_var_or_type(val, &pos) {
+            return Type::Null;
+        }
+        tp
     }
 
     /// Parse a match pattern literal (integer, float, text, boolean) and optionally
@@ -899,6 +907,16 @@ impl Parser {
                 }
                 // Wrap as a Block so build_scalar_chain recognizes it as a pre-built condition.
                 pattern_val = Some(v_block(vec![null_cond], Type::Boolean, "null_pattern"));
+            } else if let Some(id) = self.peek_capital_name() {
+                // `@FR-P-Position` — a capitalised name never binds: a constant is a value the
+                // subject is compared with, and any other name is refused.
+                pattern_val = Some(if self.peek_constant_pattern(subject_type) {
+                    self.parse_match_pattern(subject_type, v).0
+                } else {
+                    self.lexer.has_identifier();
+                    self.refuse_capital_name(&id, subject_type, "value");
+                    v_block(vec![Value::Boolean(false)], Type::Boolean, "no_pattern")
+                });
             // Check for wildcard `_` or binding `name @ pattern`.
             } else if let Some(id) = self.lexer.has_identifier() {
                 if id == "_" {

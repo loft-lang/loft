@@ -2074,6 +2074,34 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   ex(c!, if x.tp is TyOptional && !(at is TyOptional) { ir::TyOptional { inner: at } } else { at })
 }
 
+// `@FR-P-Position`, the NAME clause — is `pn` a bare CONSTANT, over a value of the scalar type
+// `t` it is compared with?  Judged by the spelling (`Parser::peek_constant_pattern`): pass 1
+// has not declared a constant written below its use.  False over any other type, where a
+// capitalised name is a variant or a struct.
+pub fn constant_pattern(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
+  nm = capital_name(e, pn);
+  if nm == "" || !(el_ex_call::scalar(el_types::base(t)) || el_types::base(t) is TyText) || el_types::base(t) is TyEnum {
+    return false;
+  }
+  for c in nm {
+    if c.is_lowercase() {
+      return false;
+    }
+  }
+  true
+}
+
+// The capitalised name a pattern that is one bare name spells, or "": it never binds.
+pub fn capital_name(e: el::El, pn: integer) -> text {
+  match e.p.nodes[pn] {
+    PName { name, member, fields, braces } => {
+      first = name[0..1];
+      if member == "" && len(fields) == 0 && !braces && first >= "A" && first <= "Z" { name } else { "" }
+    },
+    _ => ""
+  }
+}
+
 // The name a bare binding pattern binds (`n`), or "" — a lowercase name that names no
 // definition (a constant or a variant compares instead).
 pub fn binding_name(e: el::El, pn: integer) -> text {
@@ -2168,6 +2196,20 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
       }
       // A subject pass 1 cannot type yet is judged on pass 2.
       if e.first_pass && el_types::is_unknown(st) {
+        return null;
+      }
+      // `@FR-P-Position` — a constant is a value the subject is compared with.
+      if constant_pattern(e, pn, st) {
+        e.p.nodes += [SName { at: e.p.nodes[pn].at, name: name, member: "" }];
+        cx = el_ex_assign::expression(e, vars, len(e.p.nodes) - 1);
+        cr = call_op(e, vars, "==", [ir::NdVar { n: v }, cx.code], [st, st]);
+        return if el_types::is_unknown(cr.tp) { null } else { cr.code };
+      }
+      // Any other capitalised name never binds; over a value of no enum it names nothing.
+      if capital_name(e, pn) != "" {
+        if !e.first_pass {
+          el::diag_error(e, e.p.nodes[pn].at, "'{name}' is not a variant — this value is {el_convert::source_type_name(e, st)}, which has no variants; a binding is lower_case");
+        }
         return null;
       }
       el::refuse(e, "a pattern that binds or names a constant: `{name}` over {display_type_name(e, st)}");

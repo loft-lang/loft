@@ -8,6 +8,17 @@
 
 ## Deviations carried by matching.md until 2026-12-25
 
+* **D-match-30** *(opened 2026-12-25, CLOSED 2026-12-25, loft#3025)* — `(P-Position)`, the NAME
+  clause.  An UPPER_CASE constant was compared in a field, after `|`, as a range bound and
+  behind a `-`; alone in an arm and in a slice element it bound, so the arm took every value,
+  and in a tuple element it was refused as "not a variant".  A misspelt variant in a slice
+  element bound in the same way.  The arm, the tuple and the slice asked whether a name was
+  lower_case only after taking it for a binding; each now asks the name's case first.  A
+  pattern operand that names nothing had no reader to report it and stopped the generator
+  with a panic, `1 | nope` too; it is an unknown variable now.  Guards:
+  `tests/scripts/3025-a-constant-in-a-pattern-is-compared-at-every-position.loft` and
+  `tests/scripts/3025-a-capitalised-name-that-is-no-pattern-is-refused.loft`.
+
 * **`(P-Alt)` and `(P-Range)` at a tuple and a slice element** *(2026-12-25, loft#3028, loft#3029; a part of `D-match-29`)*.
   An alternation of literals was computed as a bitwise or in a slice element (`[7 | 8]` asked
   for 15) and in a parenthesised tuple element, and refused bare in a tuple element; a range
