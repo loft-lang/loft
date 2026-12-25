@@ -16,7 +16,7 @@ use el_rows;
 use el_definitions;
 use el_expressions;
 use el_ex_instance;
-use el_ex_match;
+use el_ex_match_check;
 use el_tret;
 use el_buffers;
 use el_store_text;
@@ -79,7 +79,7 @@ fn elab_source(e: el::El, f: text) -> boolean {
 fn settle(e: el::El) {
   el_loop_walk::decide(e);
   el_ex_instance::rebuild_stale(e);
-  el_ex_match::check_match_post_pass2(e);
+  el_ex_match_check::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
