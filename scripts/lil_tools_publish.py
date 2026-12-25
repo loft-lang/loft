@@ -15,7 +15,9 @@ What `.github/workflows/tools-build.yml` runs, one machine per tool (NAME: loft,
 
 The files go to the `tools` pre-release of the loft repository, which is no release of loft: its
 files are replaced as the integration branch moves.  Each is named for what it was built from,
-`<tool>-<key>-linux-x86_64.gz`: a tool's key is `scratch.tool_digest`, loft's is the stamp of its
+`<tool>-<key>-linux-x86_64.tar.gz`: a tool's key is `scratch.tool_digest`.  The archive holds all
+the tool needs to start, its program and the libraries it opens; one that does not start from an
+empty directory is refused.  `loft-<stamp>-linux-x86_64.gz` is loft alone, under the stamp of its
 sources (`build.rs`, `scratch.source_stamp`).  One name is one content, so a file that is there already is
 never replaced.  Run it after the checks of the joined tree passed: being listed says checked.
 
@@ -38,6 +40,7 @@ import json
 import os
 import shutil
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -45,15 +48,11 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lil_tools_fetch  # noqa: E402
-from lil_tools_fetch import ROOT, REPO, Refused, _out, download, get_loft, objects_asset, scratch  # noqa: E402
+from lil_tools_fetch import ROOT, REPO, Refused, _out, _starts, asset_of, download, get_loft, objects_asset, scratch  # noqa: E402
 import tool_state  # noqa: E402
 
 TAG = "tools"
 ENV = {"LOFT_NO_WARNINGS": "1"}
-
-
-def asset_of(key):
-    return f"{key}-linux-x86_64.gz"
 
 
 def is_offered(key):
@@ -192,6 +191,32 @@ def private(path):
     return None
 
 
+def pack(key, exe, packed):
+    """Write the build `key`, whose program is `exe`, to the file `packed`: why it is not to be
+    offered, or `None`."""
+    if key.startswith("loft-"):
+        with open(exe, "rb") as src, gzip.GzipFile(packed, "wb", 9, mtime=0) as dst:
+            shutil.copyfileobj(src, dst)
+        why = private(exe)
+        return why and f"it holds {why}"
+    top = os.path.dirname(exe)
+    # Not the `.loft/` a tool that ran leaves beside itself (its log).
+    names = [n for n in sorted(os.listdir(top)) if n != scratch.MANIFEST and os.path.isfile(os.path.join(top, n))]
+    for n in names:
+        why = private(os.path.join(top, n))
+        if why:
+            return f"{n} holds {why}"
+    with tarfile.open(packed, "w:gz", compresslevel=9) as tar:
+        for n in names:
+            tar.add(os.path.join(top, n), n)
+    with tempfile.TemporaryDirectory() as tmp:
+        with tarfile.open(packed) as tar:
+            tar.extractall(tmp, filter="data")
+        if not _starts(os.path.join(tmp, os.path.basename(exe))):
+            return "it does not start from an empty directory"
+    return None
+
+
 def candidates(loft, only):
     """`(key, file)` of each build this checkout holds."""
     check_loft(loft)
@@ -232,17 +257,15 @@ def main():
             if asset in names:
                 print(f"{key}: offered already")
                 continue
-            why = private(exe)
+            packed = os.path.join(tmp, asset)
+            why = pack(key, exe, packed)
             if why:
-                print(f"{key}: refused, it holds {why}")
+                print(f"{key}: refused, {why}")
                 refused = 1
                 continue
             if o.dry_run:
                 print(f"{key}: would be uploaded")
                 continue
-            packed = os.path.join(tmp, asset)
-            with open(exe, "rb") as src, gzip.GzipFile(packed, "wb", 9, mtime=0) as dst:
-                shutil.copyfileobj(src, dst)
             try:
                 out_of(["gh", "release", "upload", TAG, packed, "-R", REPO])
             except Refused:

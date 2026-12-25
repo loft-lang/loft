@@ -12,6 +12,7 @@ run says.  Every test runs `cached_tool` in processes of its own, as the scripts
 """
 import ast
 import gzip
+import io
 import hashlib
 import http.server
 import json
@@ -67,7 +68,10 @@ std = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "def
 text += open(std).read()
 time.sleep(float(os.environ.get("BUILD_SECONDS", "0")))
 exe = os.path.join(out, name)
-open(exe, "w").write("#!/bin/sh\ncat <<'EOF'\n" + text + "\nEOF\n")
+# As a real tool, it opens a library beside itself before anything else.
+open(os.path.join(out, "libcrt_shim_1.so"), "w").write("library")
+open(exe, "w").write("#!/bin/sh\n[ -f \"$(dirname \"$0\")/libcrt_shim_1.so\" ] ||"
+                     " { echo 'loft: cannot find the native library' >&2; exit 1; }\ncat <<'EOF'\n" + text + "\nEOF\n")
 os.chmod(exe, 0o755)
 '''
 
@@ -117,6 +121,12 @@ print(json.dumps(got), flush=True)
 if os.environ.get("HOLD"):
     sys.stdin.read()
 '''
+
+
+# A tool as GitHub builds it: it opens a library beside itself before anything else.
+NEEDS_ITS_LIBRARY = b"""#!/bin/sh
+[ -f "$(dirname "$0")/libcrt_shim_1.so" ] || exit 1
+"""
 
 
 def write(path, text, mode=0o644):
@@ -227,7 +237,8 @@ class Case(unittest.TestCase):
                 for t in TOOLS[:3] if n == "lil-bin-runner" else (n.removeprefix("lil-bin-"),):
                     at = os.path.join(self.gh, str(rid), n, *(["stages", t] if n == "lil-bin-runner" else []))
                     os.makedirs(at, exist_ok=True)
-                    shutil.copy(shutil.which("true"), os.path.join(at, t))
+                    write(os.path.join(at, t), NEEDS_ITS_LIBRARY.decode(), 0o755)
+                    write(os.path.join(at, "libcrt_shim_1.so"), "library")
         write(os.path.join(self.gh, "say.json"), json.dumps({"runs": rows, "artifacts": arts, **more}))
 
     def fits(self, event="push", repo="loft-lang/loft", status="completed", names=("lil-bin-runner", "lil-bin-cgen")):
@@ -260,19 +271,22 @@ class Case(unittest.TestCase):
         self.assertIn(said, err)
         self.assertIn("lil_elab built here", err)
 
-    def offer(self, name="lil_elab", ship=False, body=None, whole=None):
+    def offer(self, name="lil_elab", ship=False, body=NEEDS_ITS_LIBRARY, whole=None, library=True):
         """The pre-release offers the tool `name` as this checkout asks for it."""
         p = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1] + '/selfhost/bench')\n"
                             "import scratch\nfor e, _ in scratch.local_builds(sys.argv[1], sys.argv[1] + "
                             "'/target/release/loft', sys.argv[2]): print(e)", self.a, name],
                            env=self.env, check=True, capture_output=True, text=True)
         entry = p.stdout.split()[ship]
-        if body is None:
-            with open(shutil.which("true"), "rb") as fh:
-                body = fh.read()
-        packed = gzip.compress(body)[:whole]
-        self.offers.files[f"{entry}-linux-x86_64.gz"] = packed
-        self.offers.listed = {f"{entry}-linux-x86_64.gz": "sha256:" + hashlib.sha256(packed).hexdigest()}
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w:gz") as tar:
+            for n, data in ((name, body), *([("libcrt_shim_1.so", b"library")] if library else [])):
+                info = tarfile.TarInfo(n)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        packed = out.getvalue()[:whole]
+        self.offers.files[f"{entry}-linux-x86_64.tar.gz"] = packed
+        self.offers.listed = {f"{entry}-linux-x86_64.tar.gz": "sha256:" + hashlib.sha256(packed).hexdigest()}
         return entry
 
 
@@ -437,7 +451,7 @@ class PreRelease(Case):
         self.built_here("GitHub keeps no build of it")
 
     def test_a_file_that_is_cut_short_refuses(self):
-        self.offer(whole=2000)
+        self.offer(whole=60)
         self.built_here("did not arrive whole")
 
     def test_a_file_github_lists_otherwise_refuses(self):
@@ -450,6 +464,23 @@ class PreRelease(Case):
         self.offers.listed = None
         self.run_()
         self.assertEqual(self.logged("build"), [])
+
+    def test_a_tool_without_the_library_it_opens_refuses(self):
+        self.offer(library=False)
+        self.built_here("does not start on this system")
+
+    def test_a_program_offered_alone_is_not_taken(self):
+        entry = self.offer()
+        self.offers.files = {f"{entry}-linux-x86_64.gz": gzip.compress(NEEDS_ITS_LIBRARY)}
+        self.built_here("GitHub keeps no build of it")
+        self.assertNotIn(f"{entry}-linux-x86_64.gz", self.offers.asked)
+
+    def test_the_fetched_tool_starts_with_its_library_beside_it(self):
+        self.offer()
+        exe = self.run_()[0]["lil_elab"]
+        self.assertEqual(self.logged("build"), [])
+        self.assertIn("libcrt_shim_1.so", os.listdir(os.path.dirname(exe)))
+        self.assertEqual(subprocess.run([exe], cwd=self.tmp, env={}).returncode, 0)
 
     def test_a_file_that_does_not_start_refuses(self):
         self.offer(body=b"no program")
@@ -498,7 +529,7 @@ class Loft(Case):
     def ask(self, **env):
         code = ("import os, sys; sys.path.insert(0, sys.argv[1] + '/scripts')\nimport lil_tools_fetch as f\n"
                 "f.OFFERS = os.environ['OFFERS'] + '/tools'; f.OFFER_LIST = os.environ['OFFERS'] + '/list'\n"
-                "f._starts = lambda exe: True\nsys.argv[1:] = ['loft']\nsys.exit(f.main())")
+                "f._loads = lambda exe: True\nsys.argv[1:] = ['loft']\nsys.exit(f.main())")
         p = subprocess.run([sys.executable, "-c", code, self.a], env={**self.env, **env}, capture_output=True, text=True)
         return p.returncode, p.stdout + p.stderr
 
@@ -623,6 +654,40 @@ class Objects(Case):
         self.build("cgen", self.a)
         self.assertEqual([a for a in self.offers.asked if a.startswith("objects-")], [])
         self.assertIsNone(self.kept("cgen", self.a))
+
+
+class Packed(Case):
+    """A tool this checkout built, packed for the upload and taken by another checkout."""
+
+    def pack(self, exe):
+        code = ("import sys; sys.path.insert(0, sys.argv[1] + '/scripts')\nimport lil_tools_publish as p\n"
+                "print(p.pack('lil_elab-1', sys.argv[2], sys.argv[3]))")
+        self.packed = os.path.join(self.tmp, "packed.tar.gz")
+        p = subprocess.run([sys.executable, "-c", code, self.a, exe, self.packed], env=self.env,
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout.strip()
+
+    def test_a_built_tool_reaches_another_checkout_and_starts(self):
+        exe = self.run_(LOFT_LIL_TOOLS="local")[0]["lil_elab"]
+        write(os.path.join(os.path.dirname(exe), ".loft", "log.txt"), "a run")
+        self.assertEqual(self.pack(exe), "None")
+        with tarfile.open(self.packed) as tar:
+            self.assertEqual(tar.getnames(), ["libcrt_shim_1.so", "lil_elab"])
+        entry = self.offer()
+        with open(self.packed, "rb") as fh:
+            self.offers.files[f"{entry}-linux-x86_64.tar.gz"] = fh.read()
+        self.offers.listed = None
+        b = self.checkout("b")
+        write(self.log, "")
+        got = self.run_(b, LOFT_TOOL_CACHE=os.path.join(self.tmp, "none"))[0]["lil_elab"]
+        self.assertEqual(self.logged("build"), [])
+        self.assertIn("// lil_elab", subprocess.run([got], capture_output=True, text=True, env={}).stdout)
+
+    def test_a_tool_that_lost_its_library_is_not_offered(self):
+        exe = self.run_(LOFT_LIL_TOOLS="local")[0]["lil_elab"]
+        os.unlink(os.path.join(os.path.dirname(exe), "libcrt_shim_1.so"))
+        self.assertEqual(self.pack(exe), "it does not start from an empty directory")
 
 
 class Publish(unittest.TestCase):

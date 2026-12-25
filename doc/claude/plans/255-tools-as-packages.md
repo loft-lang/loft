@@ -59,7 +59,8 @@ has no use for them.
   branch](../DEVELOPMENT.md#the-integration-branch)), moved only to a joined commit whose checks
   passed.  No other branch starts a build that is offered.
 - **One place: the `tools` pre-release** of the loft repository, no release of loft.  A file is
-  `<tool>-<key>-linux-x86_64.gz`; `loft` itself is there under the stamp of its sources.
+  `<tool>-<key>-linux-x86_64.tar.gz`, the program with the libraries it opens; `loft` itself is
+  there under the stamp of its sources.
 - **One name is one content**, so a file is never replaced and an offered one is not built again.
   Files older than 14 days are removed (`scripts/lil_tools_publish.py --prune 14`).
 - **What each file cost** lies beside a tool built file by file, `<tool>-<key>-linux-x86_64.times.tsv`,
