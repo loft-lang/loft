@@ -1741,7 +1741,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             // `return deeper`.
             NdInsert { items: _ } if el_ex_deliver_exit::peel_block_insert(el_ir::last(bl.operators)) is NdIf => {
               rtd_i = heap_def(el_types::base(result));
-              if rtd_i >= 0 && (branch_locals(e, vars, el_ex_deliver_exit::peel_block_insert(el_ir::last(bl.operators)), buf) > 0 || (!(result is TyOptional) && el_ex_copy::if_tail_params(e, vars, ir::NdBlock { block: [bl] }) == null && el_ex_copy::branch_view_leaves(e, vars, el_ir::last(bl.operators), true) >= 0) || (e.ret_site_unsettled && !(result is TyOptional))) {
+              if rtd_i >= 0 && (branch_locals(e, vars, el_ex_deliver_exit::peel_block_insert(el_ir::last(bl.operators)), buf) > 0 || (!(result is TyOptional) && el_ex_copy::if_tail_params(e, vars, ir::NdBlock { block: [bl] }) == null && views_or_apart(e, vars, el_ir::last(bl.operators), buf)) || (e.ret_site_unsettled && !(result is TyOptional))) {
                 bmay_i = el_vars::label(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
                 barms_i = el_ex_copy::copy_arms(e, vars, el_ir::last(bl.operators), buf, rtd_i, el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]), may_alias: bmay_i);
                 if barms_i != null {
@@ -1751,7 +1751,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             },
             NdIf { cond: _, t: _, f: _ } => {
               rtd = heap_def(el_types::base(result));
-              if rtd >= 0 && (branch_locals(e, vars, el_ir::last(bl.operators), buf) > 0 || (!(result is TyOptional) && el_ex_copy::if_tail_params(e, vars, ir::NdBlock { block: [bl] }) == null && el_ex_copy::branch_view_leaves(e, vars, el_ir::last(bl.operators), true) >= 0) || (e.ret_site_unsettled && !(result is TyOptional))) {
+              if rtd >= 0 && (branch_locals(e, vars, el_ir::last(bl.operators), buf) > 0 || (!(result is TyOptional) && el_ex_copy::if_tail_params(e, vars, ir::NdBlock { block: [bl] }) == null && views_or_apart(e, vars, el_ir::last(bl.operators), buf)) || (e.ret_site_unsettled && !(result is TyOptional))) {
                 bmay_alias = el_vars::label(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
                 barms = el_ex_copy::copy_arms(e, vars, el_ir::last(bl.operators), buf, rtd, el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]), may_alias: bmay_alias);
                 if barms != null {
@@ -2444,6 +2444,15 @@ fn materialize_view_route(e: el::El, vars: el_vars::Vars) {
   } else {
     el_trace::route(e, "classify_reference_delivery=MaterializeView");
   }
+}
+
+// Is the branch `n` one the exit copies into the buffer `buf`: a leaf views a local, or every leaf
+// is a record of its own and none is the buffer?  Where one is the buffer itself (`__tp_p`, a
+// value struct parameter's copy) and the others own theirs, the branch is answered as it stands —
+// copied, a call of the function itself would no longer be its tail (`@FR-R-TailSelf`).
+fn views_or_apart(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer) -> boolean {
+  views = el_ex_copy::branch_view_leaves(e, vars, n, true);
+  views > 0 || (views == 0 && len([for arm in el_ex_deliver::branch_arms(el_ir::unspan(n), []) if match el_ir::unspan(join_leaf(arm)) { NdVar { n: lv } => lv == buf, _ => false } { 1 }]) == 0)
 }
 
 // The locals of the body (not the buffer `buf`, not a parameter) the branch `n` answers, its
