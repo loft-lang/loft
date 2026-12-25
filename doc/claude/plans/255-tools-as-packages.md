@@ -7,22 +7,24 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
-Open (`@PLN255`, [loft-lang/plans#255](https://github.com/loft-lang/plans/issues/255)).
-The four check tools are listed in `tools/*/loft.toml`, and the scripts, the workflow and the
-fetch script read their names, programs and tiers from there.
-`.github/workflows/tools-build.yml` builds them and loft for Linux from the `integration` branch
-and offers them in the `tools` pre-release, which every check asks first.  None has a README or
-tests of its own yet (`P2`, `P3`).
+Active (`@PLN255`, [loft-lang/plans#255](https://github.com/loft-lang/plans/issues/255)).
+`.github/workflows/tools-build.yml` builds loft and the four check tools for Linux from the
+`integration` branch and offers them in the `tools` pre-release, and every check script takes a
+tool from there before it builds one.  The four are named in `tools/<name>/loft.toml` (`P1`).
+An offered build has not run tests of its own yet (`P2`, `P3`).  In progress: the state of a build
+per file, so that an edit builds one file (`E1`–`E4`).
 
 ## Goal
 
 Each tool our checks and scripts run is a loft package with its own manifest, README and tests,
-built and validated on GitHub and fetched by every machine whose sources it fits.
+built and validated on GitHub and fetched by every machine whose sources it fits.  Who changes a
+tool starts from GitHub's build too: an edit costs the files it reaches, not the whole tool.
 
 ## Effort + design
 
-- **Effort:** M (`P1` S, `P2` S, `P3` S for each tool, `P4` S, `P5` XS for each tool, `P6` S)
-- **Design:** ~ (`P1`–`P3` set; `P4` waits for Q1)
+- **Effort:** M (`E1` S, `E2` XS, `E3` S, `E4` S, `E5` S, `P2` S, `P3` S for each tool, `P4` S,
+  `P5` XS for each tool, `P6` S)
+- **Design:** ~ (`E1`–`E5` and `P2`–`P3` set; `P4` waits for Q1)
 
 ## The invariant
 
@@ -62,7 +64,27 @@ has no use for them.
   Files older than 14 days are removed (`scripts/lil_tools_publish.py --prune 14`).
 - **What each file cost** lies beside a tool built file by file, `<tool>-<key>-linux-x86_64.times.tsv`,
   and the costliest files on the run's page.  `cgen` is built as one program and has none.
+- **The tools are built on Ubuntu 26.10**, the one our machines run, so their objects carry the
+  C compiler version this side looks for.  They need its C library (2.44); an older machine takes
+  the builds of `loft-in-loft.yml` or its own.
 - **Linux x86_64 only.**  Every other machine builds its own.
+
+## The state of a build
+
+A tool of the semantics tier is built file by file ([SPLIT_BUILD.md](../SPLIT_BUILD.md)): each loft
+file has a header, one C file and one object.  That state is offered as one archive per tool, for
+who changes the tool.
+
+- **It fits a loft, not a tool:** it is looked up by the stamp of the loft that made it, and the
+  newest one for the tool is taken.  A header names the build of loft that wrote it, so the
+  archive goes with the loft of the pre-release, not with one built elsewhere.
+- **It says which sources it was made from**, a content hash for each file.  After unpacking, a
+  file whose source differs is marked old; length and date alone would miss an edit of equal length.
+- **It is one archive for each tool:** of the 221 C files `lil_vm` and `lil_elab` share, 193 are
+  equal; of their 222 shared headers, 111.  Merging them would need a rule for each difference.
+- **It never replaces** state a checkout made itself with the same loft.
+- **What it cannot shorten:** files that use each other in a cycle are built as one job, 74 files
+  in the tools today (@PLN253).
 
 ## The package
 
@@ -84,8 +106,13 @@ means) and `tests/`.  The programs stay where they are until their package needs
 
 | Item | Verify — what goes red | Status |
 |---|---|---|
-| **P1** — one list: the scripts, the workflow and the fetch script read the tools from `tools/*/loft.toml` | the cache keys of the four tools are the same before and after; a small fifth tool is built, fetched and used by adding its directory alone; a script that still names a tool is found by a grep guard, seeded once to prove it fires | Done; the workflow's part is unproven until it runs |
-| **P2** — `cgen`: README, tests, and the workflow offers a build only when its tests pass | a `cgen` with a seeded defect fails its own tests and is not offered; the C it writes for a fixed set of programs is unchanged | Open, after P1 |
+| **P1** — one list: the scripts, the workflow and the fetch script read the tools from `tools/*/loft.toml` | the cache keys of the four tools are the same before and after; the stand-in tests (`selfhost/bench/tool_cache_test.py`) | Done |
+| **E1** — the state holds no absolute path, and a switch that cannot change a build does not name a stored unit (`src/per_file_build.rs`, `cache::INERT_ENV`, their loft twins) | a program built once builds again when named from another directory (loft#3009); state of a removed checkout, used in a second one with a library outside the program's folder and one file edited, answers right and rebuilds that file alone; another job count rebuilds nothing | In progress |
+| **E2** — the tools are built with the C compiler our machines have | a tool's state, unpacked here, compiles no C before the first edit | Built, not yet checked |
+| **E3** — pack the state with its content hashes, offer it, place it in a checkout | an edit of equal length is rebuilt; state of another loft is refused; a checkout's own state is left alone | Open; its check on a real tool after E1 |
+| **E4** — a script that must build a tool places the state first | in a fresh checkout with one leaf file edited: one front end and one C compile, and the tool gives the `lil_check` verdicts of a tool built whole | Open, after E3 |
+| **E5** — what each file costs, read from GitHub: time, then peak memory, then the front end apart | a child of a process that holds several hundred MiB reports its own peak; `scripts/unit_times.py github:<tool>` lists the files | Time built; memory and front end after E1 |
+| **P2** — `cgen`: README, tests, and the workflow offers a build only when its tests pass | a `cgen` with a seeded defect fails its own tests and is not offered; the C it writes for a fixed set of programs is unchanged | Open, after E4 |
 | **P3a** — `lil_vm` · **P3b** — `lil_elab` · **P3c** — `lil_middle`: README and tests | per tool: a seeded defect in its layer turns its own tests red without the corpus run; `lil_check` gives the verdicts it gave | Open, after P2, and when no other stream edits these programs |
 | **P4** — loft reads `[program]`: in the loft implementation first, then its Rust twin | a wrong key or tier in it is refused by name on both; every published manifest reads as before | Blocked on Q1 |
 | **P5** — further tools, first `tools/fmt` and `tools/indexer` | each arrives as a directory alone: a diff that also touches a script or the workflow fails the phase | Open, after P2 |
@@ -106,7 +133,8 @@ a build GitHub no longer keeps · a tool whose tests cannot run there.
 
 - **@PLN242** — the tools are the consumers of the compiler libraries; this plan does not move
   library code.
-- **@PLN249** — how fast a tool is built when no fitting build exists.
+- **@PLN249** — the build per file whose state `E1`–`E4` share.
+- **@PLN253** — a member of a `use` cycle built alone: the edits the state does not shorten.
 - **@PLN254** — the list and the packages work without `cargo`; the compiler's part of the key
   becomes the loft-built compiler.
 - **@PLN179** — ports `scripts/lil_tools_fetch.py` to loft; it is written once here, not twice.
