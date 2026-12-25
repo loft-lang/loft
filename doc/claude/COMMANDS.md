@@ -87,6 +87,11 @@ make release-gate                        # every nightly against THIS commit in 
                                          #   reads it by HEAD's sha).  The 03:00 daily starts
                                          #   03:34–14:45 UTC on whatever main was; this does not
                                          #   excuse a red nightly — fix those the day they appear
+scripts/integration.py update            # merge integration-ready and the suite commit it pins,
+                                         #   then fetch its loft and check tools; `check` checks
+                                         #   what the branch changed since, `offer` hands the
+                                         #   checked, pushed commit to the joins, `offers` lists
+                                         #   what is offered — DEVELOPMENT.md § The integration branch
 scripts/lil_tools_fetch.py loft          # target/release/loft for these sources from GitHub, no
                                          #   Rust build, where `integration` had the same ones
 scripts/lil_tools_fetch.py [--list]       # take the loft-in-loft check tools from GitHub's build

@@ -94,7 +94,7 @@ done: that is the branch an agent brings its own up to date with.
   changed cells pass; the rest is checked there, before `integration-ready` follows.  Nobody
   commits on it or works on it.
 - **Agents bring their branch up to date with `integration-ready`**, not with `integration`:
-  `git fetch && git merge origin/integration-ready`, never a rebase: the receipts of the tests
+  `scripts/integration.py update`, which merges it and never rebases: the receipts of the tests
   name commits (`@falsified-at`), and a rebase gives those other names.  It is the newest commit
   of `integration` whose `loft`, check tools and state of each tool built file by file can be
   downloaded, and that passed every check of `.github/workflows/tools-build.yml`.  It says nothing
@@ -103,6 +103,10 @@ done: that is the branch an agent brings its own up to date with.
   a pass is running or it is red, and a red one is fixed first.  One case needs a hand: when that
   job alone is red because GitHub refused its push, the agent that does the joins moves the branch
   to that same commit with the command the job prints.
+- **A branch reaches the joins as an offer.**  `scripts/integration.py check` checks what it
+  changed since `integration-ready`, and `offer` records the pushed, green commit on GitHub with
+  the suite commit it pins, its issues, what was run, and whether its own loft has compiled the
+  check tools.  `offers` lists them, on any machine with a git login.
 - **One pass at a time.**  A push starts a pass on GitHub: the builds, the language suite, clippy,
   the registers, the documents' checks, the censuses and loft-in-loft programs.  `integration` is
   not pushed again until that pass has finished; work that becomes ready meanwhile is gathered
