@@ -556,6 +556,9 @@ release refuses it and says so, rather than reading it wrong.
 end.  When the check ran inside a `par` worker or an arm of `parallel`, the interpreter exited 0
 (loft#3046); `--native` exited 1.  A script that reads the exit status sees such a run as failed now.
 
+**A failed `assert` in a `par` worker that returns a text no longer crashes the interpreter.**  It
+ended in a segmentation fault; it now stops the program with the assertion's message (loft#3047).
+
 **A variant without fields that has a method of its own is no longer lost.**  With
 `enum Mix { Dot, Sq { side: integer }, Gap }` and a method on `Dot` and on `Gap`, `m: Mix = Mix.Gap`
 printed `null`, matched no arm, and `m.area()` answered `Dot`'s number (loft#3042).  It is now the

@@ -602,6 +602,9 @@ pub fn run_parallel_queue_ref(
         state.database.worker_allocated_indices.clear();
         let mut batch = Vec::with_capacity(end - start);
         for row_idx in start..end {
+            if state.database.runtime_error.is_some() {
+                break;
+            }
             let row_ref = vector::get_vector(
                 &input_t,
                 element_size,

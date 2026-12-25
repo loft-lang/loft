@@ -10061,6 +10061,12 @@ impl State {
         Ok(result)
     }
 
+    /// A worker's call that halted returned nothing: its frame holds no result to read, and the
+    /// rows after it do not run (loft#1053: a halt stops the whole program at the join).
+    fn worker_halted(&self) -> bool {
+        self.database.runtime_error.is_some()
+    }
+
     /// Execute the bytecode function at `fn_pos` passing one `DbRef` argument,
     /// then return the `i32` result left on the stack.
     ///
@@ -10073,6 +10079,9 @@ impl State {
     /// # Panics
     /// Panics if the worker executes more than 10 000 000 operations (infinite-loop guard).
     pub fn execute_at(&mut self, fn_pos: u32, arg: &DbRef) -> i64 {
+        if self.worker_halted() {
+            return i64::MIN;
+        }
         // Fix #92: propagate data_ptr, stack_trace_lib_nr, and fn_positions from
         // ParallelCtx so that stack_trace() works inside parallel workers called via
         // the n_parallel_for / _light dispatch.  When parallel_ctx is None (direct
@@ -10100,6 +10109,9 @@ impl State {
         self.put_stack(u32::MAX); // 4 bytes  → stack_pos = 20
         self.code_pos = fn_pos;
         self.run_to_return(Self::WORKER_OP_CEILING);
+        if self.worker_halted() {
+            return i64::MIN;
+        }
         self.get_stack::<i64>()
     }
 
@@ -10141,6 +10153,9 @@ impl State {
         extra_args: &[WorkerExtra],
         return_size: u32,
     ) -> u64 {
+        if self.worker_halted() {
+            return 0;
+        }
         let d_nr = self.prime_worker_context(fn_pos);
         let args_size = self.worker_arg_size(&arg) + self.extras_args_size(extra_args);
         let entry = self.stack_step(4);
@@ -10156,6 +10171,9 @@ impl State {
         self.put_stack(u32::MAX); // return address sentinel
         self.code_pos = fn_pos;
         self.run_to_return(Self::WORKER_OP_CEILING);
+        if self.worker_halted() {
+            return 0;
+        }
         match return_size {
             8 => self.get_stack::<u64>(),
             1 => u64::from(self.get_stack::<u8>()),
@@ -10179,6 +10197,9 @@ impl State {
         return_size: u32,
         dst: *mut u8,
     ) {
+        if self.worker_halted() {
+            return;
+        }
         let d_nr = self.prime_worker_context(fn_pos);
         let args_size = self.worker_arg_size(&arg) + self.extras_args_size(extra_args);
         let entry = self.stack_step(4);
@@ -10194,6 +10215,9 @@ impl State {
         self.put_stack(u32::MAX); // return address sentinel
         self.code_pos = fn_pos;
         self.run_to_return(Self::WORKER_OP_CEILING);
+        if self.worker_halted() {
+            return;
+        }
         assert!(
             self.stack_step(return_size) <= self.stack_pos,
             "execute_at_raw_to: return_size {} exceeds stack_pos {}",
@@ -10262,6 +10286,9 @@ impl State {
         hidden_dests: &[DbRef],
         extra_args: &[WorkerExtra],
     ) -> DbRef {
+        if self.worker_halted() {
+            return DbRef::NULL;
+        }
         let d_nr = self.prime_worker_context(fn_pos);
         let hidden_size =
             hidden_dests.len() as u16 * self.stack_step(size_of::<DbRef>() as u32) as u16;
@@ -10283,6 +10310,9 @@ impl State {
         self.put_stack(u32::MAX);
         self.code_pos = fn_pos;
         self.run_to_return(Self::WORKER_OP_CEILING);
+        if self.worker_halted() {
+            return DbRef::NULL;
+        }
         self.get_stack::<DbRef>()
     }
 
@@ -10295,6 +10325,9 @@ impl State {
         extra_args: &[WorkerExtra],
         n_hidden_text: usize,
     ) -> String {
+        if self.worker_halted() {
+            return String::new();
+        }
         let d_nr = self.prime_worker_context(fn_pos);
         let work_size = n_hidden_text as u16 * self.stack_step(size_of::<DbRef>() as u32) as u16;
         let args_size = self.worker_arg_size(&arg) + self.extras_args_size(extra_args) + work_size;
@@ -10314,8 +10347,12 @@ impl State {
         self.put_stack(u32::MAX);
         self.code_pos = fn_pos;
         self.run_to_return(Self::WORKER_OP_CEILING);
-        let s = self.get_stack::<Str>();
-        let result = crate::text_null::own(s.str());
+        let result = if self.worker_halted() {
+            String::new()
+        } else {
+            let s = self.get_stack::<Str>();
+            crate::text_null::own(s.str())
+        };
         for cr in work_crs.iter().rev() {
             unsafe {
                 let p = self

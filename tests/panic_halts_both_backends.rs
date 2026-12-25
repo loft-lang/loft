@@ -957,6 +957,24 @@ fn a_check_that_fails_in_a_worker_makes_a_production_run_exit_1_on_both_backends
     }
 }
 
+/// loft#1053, loft#3047 — outside production the same checks stop the whole program with the
+/// check's message and exit 1, whatever the worker was to return: a call that halted has no
+/// result to read.
+///
+/// @falsified-at: 3443e66227 — `text` ended in a SIGSEGV on `--interpret`.
+#[test]
+fn a_check_that_fails_in_a_worker_stops_the_program_on_both_backends() {
+    for backend in ["--interpret", "--native"] {
+        for (name, src, _) in FAILS_IN_A_WORKER {
+            let (code, out, err) = run(backend, src, &format!("wdev_{name}"));
+            assert!(
+                code == 1 && out.is_empty() && err.contains("assertion failed: three"),
+                "{backend} {name}: ({code})\n{out}\n{err}"
+            );
+        }
+    }
+}
+
 /// `exit(code)` is the program's own verdict (@PLN179 finding 009): it ends the program with
 /// `code` as the status, says nothing, and keeps what was printed — on BOTH backends, and
 /// from inside a method called in a loop, where the interpreter's halt is a dispatch-loop
