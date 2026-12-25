@@ -676,6 +676,7 @@ as done.  `weekly-work.yml` rewrites it every day and closes it when nothing is 
 |---|---|
 | registry signature | it is less than 6 days old: from 7 days no PR can merge |
 | scan of the changed code | one was recorded this week (`weekly.py done code-scan`); the row holds a date and nothing else |
+| write-up of the fixes people could install for over a week | the pass of this week was recorded, on the day of the scan (`weekly.py done fix-write-ups`); the row holds a date and nothing else |
 | release gate, contract scope of `registry-validation`, CodeQL, `repro-build` | the newest weekly run on `main` is green |
 | stability read, performance row | the last week has its row ([STABILITY_METHOD.md § The weekly read](STABILITY_METHOD.md#the-weekly-read--make-stability-read)) |
 | file split | the read counts fewer Rust files over 5000 lines than before, or none ([RELEASE.md § File split](RELEASE.md)) |

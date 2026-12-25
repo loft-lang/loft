@@ -226,12 +226,15 @@ class Record(unittest.TestCase):
             self.assertIn("measured", w.record("done", "codeql", None, "ran it", NOW))
             self.assertIn("cannot be accepted", w.record("accept", "registry-signature", None, "later", NOW))
             self.assertIn("--note", w.record("accept", "release-gate", None, " ", NOW))
-            self.assertIn("date only", w.record("done", "code-scan", None, "found something", NOW))
-            self.assertIn("date only", w.record("done", "code-scan", "abc", None, NOW))
-            self.assertIsNone(w.record("done", "code-scan", None, None, NOW))
+            for ident in ("code-scan", "fix-write-ups"):
+                self.assertIn("date only", w.record("done", ident, None, "found something", NOW))
+                self.assertIn("date only", w.record("done", ident, "abc", None, NOW))
+                self.assertIsNone(w.record("done", ident, None, None, NOW))
             self.assertIsNone(w.record("accept", "release-gate", "abc", "waits\tfor a fix", NOW))
             with open(os.path.join(d, w.DONE), encoding="utf-8") as f:
-                self.assertEqual([r[0] for r in w.records(f.read())], ["code-scan", "release-gate"])
+                got = list(w.records(f.read()))
+            self.assertEqual([r[0] for r in got], ["code-scan", "fix-write-ups", "release-gate"])
+            self.assertEqual([r[3:] for r in got[:2]], [("-", "recorded")] * 2)
 
 
 if __name__ == "__main__":

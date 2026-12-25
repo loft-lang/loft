@@ -23,7 +23,8 @@ counts, so a record does not wait for a pull request.
   or until `accept` records why the red is accepted.  An acceptance lasts as long as the row's limit.
   A file too large to split in a week is accepted the same way; no other row can be.
 - A source that is missing or cannot be read makes its row overdue: nothing was measured.
-- The row `code-scan` holds a date and nothing else: `done` takes no commit or note for it.
+- The rows `code-scan` and `fix-write-ups` hold a date and nothing else: `done` takes no commit or
+  note for them.
 
 `--fetch` renews the branches in REFS first; `--now YYYY-MM-DDThh:mm:ssZ` measures against
 another moment.  Exit: 0 (an overdue row is a report, not a failure) · 1 GitHub refused a change
@@ -280,12 +281,14 @@ def contract_scope(run):
 
 class Row:
     """`limit`: the days after which it is overdue.  `by_hand`: `done` records it.
-    `may_accept`: it may stay red for a time, with a note that says why."""
+    `may_accept`: it may stay red for a time, with a note that says why.
+    `date_only`: its record is a date, and takes no commit or note."""
 
-    def __init__(self, ident, title, limit, source, command, passes, doc, by_hand=False, may_accept=False):
+    def __init__(self, ident, title, limit, source, command, passes, doc, by_hand=False, may_accept=False,
+                 date_only=False):
         self.id, self.title, self.limit, self.source = ident, title, limit, source
         self.command, self.passes, self.doc = command, passes, doc
-        self.by_hand, self.may_accept = by_hand, may_accept
+        self.by_hand, self.may_accept, self.date_only = by_hand, may_accept, date_only
 
 
 # A workflow of the schedule may start some hours late, so its limit is a day over the week.
@@ -295,7 +298,11 @@ ROWS = [
         "both documents carry a signature of today", "PKG_REGISTRY_TRUST.md § The heartbeat"),
     Row("code-scan", "Weekly scan of the changed code", 7, lambda: recorded("code-scan"),
         "run it, then `scripts/weekly.py done code-scan`",
-        "the scan of this week is recorded", "CI_BUDGET.md § The weekly work", by_hand=True),
+        "the scan of this week is recorded", "CI_BUDGET.md § The weekly work", by_hand=True, date_only=True),
+    Row("fix-write-ups", "Write up the fixes people could install for over a week", 7,
+        lambda: recorded("fix-write-ups"),
+        "do it on the day of the scan, close the issues, then `scripts/weekly.py done fix-write-ups`",
+        "the pass of this week is recorded", "CI_BUDGET.md § The weekly work", by_hand=True, date_only=True),
     Row("release-gate", "Release gate green on `main`", 8, lambda: runs("release-gate.yml"),
         "`make release-gate`, after the red jobs are repaired", "a green run on `main`",
         "RELEASE.md § The nightlies", may_accept=True),
@@ -411,7 +418,7 @@ def record(kind, ident, commit, note, now):
         return f"{ident} is measured, so it takes no tick.  To do: {row.command}"
     if kind == "accept" and not row.may_accept:
         return f"{ident} cannot be accepted: {row.passes}"
-    if ident == "code-scan":
+    if row.date_only:
         if commit or note:
             return "this row holds a date only: leave out the commit and the note"
         commit, note = "-", "recorded"
