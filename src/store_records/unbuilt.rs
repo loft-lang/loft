@@ -415,6 +415,55 @@ impl Run<'_> {
         }
     }
 
+    /// `@FR-H-Drop` — a whole record written over the one a `&` variable names
+    /// (`OpCopyRecord(v, q)`) replaces a value its owner still held: the old one is copied out
+    /// first (`OpCopyRecord(q, __disp_N)`), for its hook, or the hook never runs (loft#3004).  A
+    /// variable that names nothing has nothing to set aside, so one path that does is enough.
+    /// `LOFT_RECORDS_NO_WRITTEN_OVER=1` turns it off.
+    pub(super) fn written_over(&mut self, d: u32, args: &[Value], st: &mut State) {
+        if !self.elements_owed_on() || self.data.is_drop_function(self.d_nr) {
+            return;
+        }
+        let vars = &self.data.def(self.d_nr).variables;
+        let link = |a: Option<&Value>| match a.map(Value::unspan) {
+            Some(Value::Var(q)) if matches!(vars.tp(*q).base(), Type::RefVar(_)) => Some(*q),
+            _ => None,
+        };
+        if (d == self.ops.copy_record || self.data.is_drop_function(d))
+            && let Some(q) = link(args.first())
+        {
+            st.set_aside.insert(q);
+        }
+        if d != self.ops.copy_record {
+            return;
+        }
+        let Some(q) = link(args.get(1)) else {
+            return;
+        };
+        if st.set_aside.remove(&q)
+            || link(args.first()) == Some(q)
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_WRITTEN_OVER").is_some())
+        {
+            return;
+        }
+        let Type::RefVar(inner) = vars.tp(q).base() else {
+            return;
+        };
+        if matches!(inner.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
+            && self.data.release_cascade_nr(inner) != u32::MAX
+        {
+            let name = self.var_name(q);
+            self.find(
+                "hook-lost",
+                u32::MAX,
+                format!(
+                    "a value is written over the one `{name}` names, which was not set aside: \
+                     the drop hook of the one it replaces never runs"
+                ),
+            );
+        }
+    }
+
     /// The return buffer's variable, where it is a vector whose elements run a hook.
     pub(super) fn hooked_vector_buffer(&self) -> Option<u16> {
         if !self.elements_owed_on() {

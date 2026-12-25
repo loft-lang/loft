@@ -415,6 +415,49 @@ pub fn record_emptied(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   }
 }
 
+// `@FR-H-Drop` — a whole record written over the one a `&` variable names (`OpCopyRecord(v, q)`)
+// replaces a value its owner still held: the old one is copied out first (`OpCopyRecord(q, __disp_N)`),
+// for its hook, or the hook never runs (loft#3004).  A variable that names nothing has nothing to set
+// aside, so one path that does is enough.  `LOFT_RECORDS_NO_WRITTEN_OVER=1` turns it off.
+pub fn written_over(r: Run, d: integer, args: vector<ir::Node>, st: State) {
+  if !elements_owed_on(r.b) || opt_vr_layout::is_drop_function(r.b.data.definitions[r.d_nr]!) {
+    return;
+  }
+  from = if len(args) > 0 { link_var(r, args[0]!) } else { -1 };
+  if from >= 0 && (d == r.ops.copy_record || opt_vr_layout::is_drop_function(r.b.data.definitions[d]!)) {
+    st.set_aside = iset_add(st.set_aside, from);
+  }
+  if d != r.ops.copy_record || len(args) < 2 {
+    return;
+  }
+  q = link_var(r, args[1]!);
+  if q < 0 {
+    return;
+  }
+  aside = iset_has(st.set_aside, q);
+  st.set_aside = iset_rem(st.set_aside, q);
+  if aside || from == q || env_on("LOFT_RECORDS_NO_WRITTEN_OVER") {
+    return;
+  }
+  match binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[q]!.type_def[0] ?? ir::TyVoid) {
+    TyRefVar { inner } => {
+      record = match binds::base(inner) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
+      if record && release_cascade_nr(r.b, inner) != opt_names::NONE {
+        add_finding(r, "hook-lost", UMAX, "a value is written over the one `{var_name(r, q)}` names, which was not set aside: the drop hook of the one it replaces never runs");
+      }
+    },
+    _ => {}
+  }
+}
+
+// The local `n` reads whole, where it is a `&` variable; else -1.
+fn link_var(r: Run, n: ir::Node) -> integer {
+  match binds::unspan_node(n) {
+    NdVar { n: q } => if (binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[q]!.type_def[0] ?? ir::TyVoid) is TyRefVar) { q } else { -1 },
+    _ => -1
+  }
+}
+
 // The return buffer's variable, where it is a vector whose elements run a hook; -1 for none.
 pub fn hooked_vector_buffer(b: ir::Bundle, d_nr: integer) -> integer {
   if !elements_owed_on(b) {

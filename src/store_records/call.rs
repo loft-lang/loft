@@ -922,6 +922,7 @@ impl Run<'_> {
         self.buffer_written(d, args, &mut st);
         self.emptied_at_scope_end(d, args, &st);
         self.record_emptied(d, args, &st);
+        self.written_over(d, args, &mut st);
         self.buffer_held(d, args, &mut st);
         // An append moves the source's elements, and their lease with them, into the
         // destination (a tuple member's move, `OpAppendVector(_tupcopy_N, t.0)`): the source's
@@ -1755,6 +1756,24 @@ impl Run<'_> {
                 self.holder_root(args.get(1)),
             ) {
                 self.placed_in.entry(host).or_default().insert(built);
+            }
+        }
+        // …and so does the lease of what a copied CALL answers (`[mk(2), mk(3)]` of vectors: each
+        // answer is copied into its element, and the buffer it came in is freed bare).  A read of
+        // a place is no answer: its host still releases what it reads.
+        // `LOFT_RECORDS_NO_COPIED_ANSWER_LEASE=1` leaves the lease with the buffer.
+        if d == ops.copy_record
+            && args.first().is_some_and(|a| match a.unspan() {
+                Value::Call(f, _) => !self.data.def(*f).is_operator(),
+                Value::CallRef(..) => true,
+                _ => false,
+            })
+            && let Some(answer) = vals.first()
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COPIED_ANSWER_LEASE").is_some())
+        {
+            for k in Self::stores_of(&answer.pts) {
+                s.dropped.insert(k);
+                s.owed.remove(&k);
             }
         }
         // `OpCopyRecord(src, dst, tp)` copies the record's reference fields: a closure record
