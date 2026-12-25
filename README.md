@@ -4,7 +4,7 @@
 [![CI](https://github.com/loft-lang/loft/actions/workflows/ci.yml/badge.svg)](https://github.com/loft-lang/loft/actions/workflows/ci.yml)
 [![License: LGPL-3.0](https://img.shields.io/badge/License-LGPL_v3-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/github/v/release/loft-lang/loft?label=version&color=blue)](https://github.com/loft-lang/loft/releases)
-[![Libraries](https://img.shields.io/badge/registry-61_libraries-brightgreen)](https://loft-lang.org/loft/)
+[![Libraries](https://img.shields.io/badge/registry-60_libraries-brightgreen)](https://loft-lang.org/loft/)
 [![Gallery](https://img.shields.io/badge/gallery-live-brightgreen)](https://loft-lang.org/loft/gallery.html)
 
 [**▶ Try it in the browser**](https://loft-lang.org/loft/playground.html) · [**📘 Docs**](https://loft-lang.org/loft/) · [**🎮 Play Brick Buster**](https://loft-lang.org/loft/brick-buster.html) · [**🖼 Gallery**](https://loft-lang.org/loft/gallery.html) · [**✍ Blog**](https://loft-lang.org/blog/)
@@ -14,7 +14,7 @@
 **loft is a statically typed language with almost no type annotations.** The same source
 compiles to a native binary through C, to WebAssembly for the browser, or runs on a
 tree-walking interpreter for instant startup. It ships as a **distribution**: the compiler,
-a standard library, and **61 libraries** in a registry — graphics and 3D, an HTTP server and
+a standard library, and **60 libraries** in a registry — graphics and 3D, an HTTP server and
 client, cryptography, text engines, geometry — each one itself written in loft, so they read,
 debug and ship like your own code.
 
@@ -155,7 +155,7 @@ which case it says so, and CI prints the reason.
 
 | area | libraries |
 |---|---|
-| **graphics & 3D** | `graphics` · `canvas` · `stage` · `screen` · `scene3d` · `imaging` · `mesh3d` · `glb` · `text2d` · `drawing` · `gridmesh` · `lavition_ui` |
+| **graphics & 3D** | `graphics` · `canvas` · `stage` · `screen` · `scene3d` · `imaging` · `mesh3d` · `glb` · `text2d` · `drawing` · `gridmesh` |
 | **GPU** | `gpu`, its backends `gpu_gl` · `gpu_vulkan` · `gpu_metal` · `gpu_record`, and `gpu_host` · `gpu_paint` |
 | **games & audio** | `input` · `fixstep` · `tween` · `assets` · `tiles` · `tile_world` · `replay` · `game_protocol` · `audio` · `audio_bus` |
 | **geometry** | `shapes` · `hex_field` · `hex_shape` · `hex_form` · `hex_body` · `hex_edge` · and eleven more `hex_*` |
@@ -208,7 +208,7 @@ breaking change needs a documented reason and a migration
 What that means in practice today:
 
 - **The language and the standard library are stable in normal use** — thousands of tests run
-  every change on both backends, and the 61 published libraries are recompiled against every
+  every change on both backends, and the 60 published libraries are recompiled against every
   change that reaches `main`.
 - **The libraries version independently** and declare their own compatibility floors.
 - **The edges are still moving**: some diagnostics and some newer library APIs.
@@ -248,7 +248,7 @@ effectively zero**:
 
 Highest-impact areas today:
 
-- **Library guides** — most of the 61 libraries have a solid API and no introduction. One
+- **Library guides** — most of the 60 libraries have a solid API and no introduction. One
   runnable getting-started page is the highest-value thing you can write
   ([USER_DOCS.md](doc/claude/USER_DOCS.md)).
 - **Example programs** — small playable games and demos that show the language off.

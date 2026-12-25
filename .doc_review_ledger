@@ -5,17 +5,17 @@ Makefile#If you just want to try things	e49371c37328d134164aa52e7f03e73cd1e28e58
 Makefile#More specialised	89cf14238a6dbd6d2b131353ff2620797d945485694f5c4c91e3907b130890cd	2026.11.0
 Makefile#What can this Makefile do for you?	1733a30e4e2e90a7251ea8311dca7b3cfaae5227718dd7654b7f5dcd4a108c84	2026.11.0
 README.md#(intro)	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	2026.12.0
-README.md#Contributing	bda030076dd4f7b0401e43253293464d0b6f0d16b25c9d9135654e79cd6a2562	2026.12.0
+README.md#Contributing	03b6a6457edacb268c9a3d4b1920beabdb1d9e9fd76270f10b7a18a38157294a	2026.12.0
 README.md#Documentation	ad812ad7b77c19a5f8b2a5b31ac492bb6647589cd7b443159451e0fe0004ffde	2026.12.0
 README.md#Download a binary — no toolchain, no compiler	befb79ec0d7c4903d0ab2d83279b4b0af0987bd0723058732ca74a1d5882f5e8	2026.12.0
 README.md#Getting started	40869f9da5eaeb130460f2d8648cb8b50747df046d09d7ff74a5861b38065743	2026.12.0
 README.md#How loft is built — and why it cannot be orphaned	3fcb3be8663e801858dda72483640d9d4fa15d13333e6f585a5a8bcbf6d91eca	2026.12.0
 README.md#License	94bc1e091213d83510bae9d9b6f79df6ca203e3fd32d732531d930078449945c	2026.12.0
-README.md#Maturity	1f62164b88214ca07b3321b7a59fc753e215cf6e382404e175f89ddc1b337d1f	2026.12.0
+README.md#Maturity	59f3bd1f60b649bf26ee6babb83e397b3c2d53a87313a1d9c9c28dbc47015e99	2026.12.0
 README.md#Or build it yourself	703c547d25d47c0c5b147f22a22ad31079d75097adf8700bef1215517b8fbbb4	2026.12.0
-README.md#The distribution	1fc06e1c5b4401152340c56b8ea039b4cf63771c1829a1c7fa2fbf64fffd8006	2026.12.0
+README.md#The distribution	55da74bf0a153b0e0eef8af0f4edfdfda8157bcaa886ddb1af39ebe59574bc40	2026.12.0
 README.md#What it looks like when it runs	0e261f80a7c826cea05db58c4bff7663121399cf584d910492d00fe872fc7a6f	2026.12.0
-README.md#loft — a language that reads like Python, ships like a distribution	c7b10b7efd36b070aef119b79c6ef09046a137b97e2fc6c7116b07d4f6384b05	2026.12.0
+README.md#loft — a language that reads like Python, ships like a distribution	6940920c0c124a009dd716795e26837f5ed4c0aff7c2a872fb1d7dfdcef6acaf	2026.12.0
 README.md#or pin it to main, ignoring pull requests	16901c5e6126b6150ac8ddb9feb3db19146ea957d2bc48afbb887ee585940a85	2026.11.0
 README.md#requires a Rust toolchain (1.96 or later)	15c805b8096874e4d313b9bd841e3505fa7547e97e16105cf38a0cb56b54270e	2026.12.0
 README.md#the newest daily build of your platform, from any branch or PR	135a8896cf77ef7fd27fbd3c1b85ff3cec74ec7be4b8d021713fdd49956d3097	2026.11.0
