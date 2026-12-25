@@ -401,6 +401,7 @@ const SEARCH_INDEX=[
 {name:"assets::layout_descriptor",kind:"fn",url:"lib-assets-api.html"},
 {name:"assets::layout_fingerprint",kind:"fn",url:"lib-assets-api.html"},
 {name:"audio",kind:"library",url:"lib-audio.html"},
+{name:"audio guide",kind:"guide",url:"lib-audio-guide.html"},
 {name:"audio::init",kind:"fn",url:"lib-audio-api.html"},
 {name:"audio::rate",kind:"fn",url:"lib-audio-api.html"},
 {name:"audio::has_vorbis",kind:"fn",url:"lib-audio-api.html"},
