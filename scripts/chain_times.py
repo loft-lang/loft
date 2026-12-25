@@ -3,10 +3,10 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Keep what a run of the integration workflows cost, per commit, longer than an artifact lives.
 
-    scripts/chain_times.py keep --run ID [--attempt N] [--tables DIR] [--dry-run --out DIR]
+    scripts/chain_times.py keep --run ID [--kind round] [--attempt N] [--tables DIR] [--dry-run --out DIR]
 
-`keep` is the last job of `.github/workflows/tools-build.yml`.  It uploads one archive,
-`pass-<commit>-<run>-<attempt>.tar.gz`, to the pre-release `timings-<year>-<month>` of the loft
+`keep` is the last job of `.github/workflows/tools-build.yml` and, as `round`, of
+`ready-round.yml`.  It uploads one archive, `pass-<commit>-<run>-<attempt>.tar.gz`, to the pre-release `timings-<year>-<month>` of the loft
 repository, which holds nothing but these tables and which it makes when the month is new.  A
 release holds at most 1000 files, so each month has its own.  In the archive:
 
@@ -112,12 +112,16 @@ def keep(o):
         top = os.path.join(tmp, "kept")
         os.makedirs(top)
         about = gather(o.run, o.attempt, o.tables, top)
-        name = f"pass-{about['commit'][:10]}-{about['run']}-{about['attempt']}.tar.gz"
+        name = f"{o.kind}-{about['commit'][:10]}-{about['run']}-{about['attempt']}.tar.gz"
         packed = os.path.join(o.out or tmp, name)
         with tarfile.open(packed, "w:gz", compresslevel=9) as tar:
             for n in sorted(os.listdir(top)):
                 tar.add(os.path.join(top, n), n)
-        held = sum(len(names) for _, _, names in os.walk(os.path.join(top, "tables")))
+        held = 0
+        for d, _, names in sorted(os.walk(os.path.join(top, "tables"))):
+            if names:
+                held += len(names)
+                print(f"  {os.path.relpath(d, top)}: {', '.join(sorted(names))}")
         if not o.dry_run:
             upload(about, packed)
         print(f"{name}: {held} tables, {os.path.getsize(packed) >> 10} KB, "
@@ -129,6 +133,7 @@ def main():
     ap.add_argument("what", choices=("keep",))
     ap.add_argument("--run", type=int, required=True)
     ap.add_argument("--attempt", type=int)
+    ap.add_argument("--kind", choices=("pass", "round"), default="pass")
     ap.add_argument("--tables", metavar="DIR", help="the artifacts with the jobs' own tables")
     ap.add_argument("--dry-run", action="store_true", help="write the archive to --out and upload nothing")
     ap.add_argument("--out", metavar="DIR")

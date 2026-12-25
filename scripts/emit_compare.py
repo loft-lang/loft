@@ -251,6 +251,7 @@ def main():
         src, tenv, opts = scratch.tool_spec(ROOT, t, env)
         tools["tier"] = "ship" if opts["ship"] else "semantics (-O1)"
         tools[t] = scratch.cached_tool(ROOT, loft, src, tenv, **opts)
+    scratch.must_start(*(tools[t] for t in TOOL_OF.values()))
     if not os.path.isfile(tools["std"]):
         verdict_cache.ensure_std_store(ROOT, loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, tools["std"])
     if "LOFT_LIB_PATH" in os.environ:

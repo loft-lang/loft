@@ -120,12 +120,15 @@ jobs:
           # The C compiler peaks near 9 GB on the generator; the cap leaves the 15 GB runner room.
           ulimit -v 13000000
           python3 scripts/lil_tools_publish.py --build ${{ matrix.tool }}
-          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
-          cp target/tool-times/*.times.tsv times/ 2>/dev/null || true
       - name: Offer it
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/lil_tools_publish.py --only ${{ matrix.tool }}
+      - name: What the build cost
+        if: always()
+        run: |
+          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
+          cp target/tool-times/*.times.tsv times/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -340,6 +343,9 @@ jobs:
       - name: The tables a pass keeps of its own cost
         if: always()
         run: python3 scripts/chain_times_test.py
+      - name: What starts a round, and what stands in a pull request's way
+        if: always()
+        run: python3 scripts/ready_round_test.py
       - name: Links and references resolve
         run: make index && scripts/check_doc_drift.sh
       - name: The programs of the user documentation work
@@ -489,6 +495,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v5
         with:
@@ -497,17 +504,25 @@ jobs:
         # Asked twice, since an answer that did not come is no missing file.
         run: python3 scripts/lil_tools_publish.py --ready || { sleep 70; python3 scripts/lil_tools_publish.py --ready; }
       - name: Move integration-ready to this commit
+        id: move
         # Never forced: the branch only moves forward, so work based on it stays based on it.
         run: |
           if git merge-base --is-ancestor "$GITHUB_SHA" origin/integration-ready 2>/dev/null; then
             echo "integration-ready holds this commit already"
             exit 0
           fi
-          git push origin "$GITHUB_SHA:refs/heads/integration-ready" && exit 0
+          git push origin "$GITHUB_SHA:refs/heads/integration-ready" && echo "moved=yes" >> "$GITHUB_OUTPUT" && exit 0
           echo "::error::Every check passed and all is offered, but GitHub refused to move integration-ready" \
             "(its reason is above).  This job's token may not add a changed workflow file to a branch;" \
             "then the agent that does the joins moves it: git push origin $GITHUB_SHA:refs/heads/integration-ready"
           exit 1
+      - name: Start the round on it (ready-round.yml), which reports and holds nothing back
+        if: steps.move.outputs.moved == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run ready-round.yml -R "$GITHUB_REPOSITORY" --ref integration-ready \
+            || echo "::warning::integration-ready moved; the round on it did not start (the reason is above)"
 
   timings:
     # @windows-exempt: keeps the figures of the Linux jobs above
@@ -541,3 +556,7 @@ jobs:
         run: >-
           python3 scripts/chain_times.py keep --run ${{ github.run_id }}
           --attempt ${{ github.run_attempt }} --tables tables
+      - name: Say that this pass is not kept
+        # The run's colour does not show it: the job above makes nothing red.
+        if: failure()
+        run: echo "::error title=The times of this pass are not kept::the step before says why (scripts/chain_times.py)"

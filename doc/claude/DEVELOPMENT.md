@@ -98,7 +98,12 @@ done: that is the branch an agent brings its own up to date with.
   name commits (`@falsified-at`), and a rebase gives those other names.  It is the newest commit
   of `integration` whose `loft`, check tools and state of each tool built file by file can be
   downloaded, and that passed every check of `.github/workflows/tools-build.yml`.  It says nothing
-  about the full loft-in-loft run, which takes longer.
+  about the full loft-in-loft run, which takes longer: that is in the round that starts on it
+  then (`.github/workflows/ready-round.yml`), with the programs moros, crawler and routing and the
+  libraries they use.  A red round holds nothing back.  It names what a PR would be red on, so its
+  reds are fixed in the next joins; a round makes way for a PR's own run and then does not run.
+  `scripts/ready_overview.py` says of a commit what it fixes, what that brought up, how its round
+  went, and what is in the way of a PR.
 - **The workflow moves `integration-ready`**, in its last job.  Where it is behind `integration`,
   a pass is running or it is red, and a red one is fixed first.  One case needs a hand: when that
   job alone is red because GitHub refused its push, the agent that does the joins moves the branch

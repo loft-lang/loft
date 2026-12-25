@@ -1415,6 +1415,26 @@ def stage_tools(root, loft, env, *, timeout=3600):
         return tuple(f.result() for f in built)
 
 
+def not_started(exe):
+    """Why the check tool `exe` does not run on this machine, or `None`.  Called without arguments
+    each of them prints its usage; one the system could not load (a library or a C library it needs
+    is not there) prints the loader's message instead, and its exit would read as an answer about
+    the program it was given."""
+    try:
+        p = subprocess.run([exe], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    said = (p.stderr + p.stdout).strip()
+    return None if said.startswith("usage:") else (said.splitlines() or [f"exit {p.returncode} and no message"])[0]
+
+
+def must_start(*exes):
+    """End the run, with one line, before a tool that does not start is asked about a program."""
+    for exe in exes:
+        if why := not_started(exe):
+            sys.exit(f"{os.path.basename(exe)} does not start here, so no program was checked: {why}\n  ({exe})")
+
+
 def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
     """Build only the needed decoupled self-host stage binary/binaries (`lil_elab`, `lil_middle`,
     `lil_vm`) in parallel and return an executable shim for `role` (`'run_front'`, `'elab'`,

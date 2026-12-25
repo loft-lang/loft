@@ -165,6 +165,11 @@ gh api repos/loft-lang/loft/actions/jobs/<job id>/logs
 | `clippy`, `hygiene`, `census`, `rules, decisions, suite pin`, `documents and catalogues` | the Rust sources, the counted lists, the citations and the documentation are in order |
 | `integration-ready` | all of the above but the report on the C; the branch has moved to this commit |
 
+After it the round runs on that commit (`gh run list -R loft-lang/loft -w ready-round.yml`): the
+corpus whole, and programs with their libraries.  How far the loft-written compiler is from doing
+without the Rust one is in the last part of `python3 scripts/ready_overview.py`, a line per
+subject beside the round before.
+
 ## Where does my C differ, and what does each step cost
 
 On GitHub, for a sample of the corpus and its largest programs: open the page of the run
