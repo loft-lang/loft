@@ -605,6 +605,8 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   care and never several at once: one ruling each, after a look at who uses it, as R16 was.
   It is dropped from the Rust first, so loft in loft is always built to equal the Rust that is
   there; its rows turn to `leaves` when the Rust no longer has it.
+  Taking it out there shows its full effect — each test, document, script and library that
+  leaned on it — while the code is still at hand to put back.
   Time does not weigh against keeping one.
 
 ## Open design questions
