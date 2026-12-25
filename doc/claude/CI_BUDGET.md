@@ -657,7 +657,7 @@ The required checks are `Test` on the three platform names, `Clippy`, `Format`,
 ones answer without a machine: the real ones run on each push to `main` and at night.
 
 Outside the groups: the round on `integration-ready` and the comparison of the emitted C
-report and hold nothing back, and a few checks run once a week.
+report and hold nothing back, and some work is done once a week (§ The weekly work).
 
 Group 2 tests what THIS DIFF can break, group 3 what THE WORLD can break.  Toolchain drift,
 published-library rot, registry decay and time-passing checks are "the world": running them per
@@ -665,6 +665,24 @@ PR says nothing about the diff, costs the author minutes, and trains everyone to
 Memory safety, codegen correctness and internal invariants are "the diff": they must fail on the
 PR that introduced them, when the author still has the context to fix it.  So **a gate that cannot
 fail because of a diff does not belong on a PR, however cheap it is.**
+
+## The weekly work
+
+`scripts/weekly.py` holds the list and shows every row.  **When a row is overdue, one issue
+(label `weekly-work`) opens by itself**; it names the row, since when, the command and what counts
+as done.  `weekly-work.yml` rewrites it every day and closes it when nothing is overdue.
+
+| row | up to date while |
+|---|---|
+| registry signature | it is less than 6 days old: from 7 days no PR can merge |
+| scan of the changed code | one was recorded this week (`weekly.py done security-scan`); this repository is public, so the row holds a date and nothing else |
+| release gate, contract scope of `registry-validation`, CodeQL, `repro-build` | the newest weekly run on `main` is green |
+| stability read, performance row | the last week has its row ([STABILITY_METHOD.md § The weekly read](STABILITY_METHOD.md#the-weekly-read--make-stability-read)) |
+| file split | the read counts fewer Rust files over 5000 lines than before, or none ([RELEASE.md § File split](RELEASE.md)) |
+
+The dates come from the data on `main` and on the branches where work is gathered, so a record
+counts once it is pushed there.  A source that cannot be read counts as overdue.  A red run, or a
+file too large for one week, can be accepted for a time: `weekly.py accept ROW --note '…'`.
 
 ## The slot matrix's runs
 

@@ -737,14 +737,9 @@ scripts/claim.py mine              # what THIS checkout holds and has pushed no 
   `Flaky test (passed only on retry)` annotations, on that run and on main's push runs: a pass
   on retry is a finding, and the race is deleted as [GUARDS.md](GUARDS.md) § A fixed delay is
   not synchronisation describes (sequence the steps, never widen the margin), so a green run
-  stays evidence.  And it checks the weekly stability series: when the last row of
-  `index/stability_weekly.tsv` is more than seven days old, it records one
-  (`make stability-read ARGS="--record"`, [STABILITY_METHOD.md](STABILITY_METHOD.md)
-  § The weekly read), and when the read shows the performance portal's row older than a week,
-  it asks the performance stream for `make perf-check ARGS="--record"`.  Recording that row is
-  also the week's FILE SPLIT: the top Rust file past the 5000-line ceiling
-  (`make file-sizes ARGS="--pick 1 --ceiling 5000"`) is split with the `split-file` skill on the
-  `-next` branch, one pure-move commit ([RELEASE.md § File split](RELEASE.md)).
+  stays evidence.  What is due every week opens an issue of its own (label `weekly-work`) when
+  it is overdue, with the command for each row:
+  [CI_BUDGET.md § The weekly work](CI_BUDGET.md#the-weekly-work).
 
 A claim written in prose ("claimed by the … stream") is invisible to the script, the work queue
 and the hook.  Write it with the script.
