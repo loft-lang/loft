@@ -1084,8 +1084,10 @@ impl Parser {
     /// fresh-store proxy the bind itself reads; a call handing back a view carries its source
     /// in its deps, and a loft function's buffered result arrives as a block, not a bare call.
     fn own_fresh_binds(&mut self, body: &mut Value) {
-        let mut owners = Vec::new();
-        self.own_fresh_bind_sites(body, &mut owners);
+        let mut owned = Vec::new();
+        self.own_fresh_bind_sites(body, &mut owned);
+        self.name_arm_owners(&owned);
+        let owners: Vec<u16> = owned.into_iter().map(|(_, w)| w).collect();
         // Each owner is declared at the top of the frame, null: it then lives as long as the
         // frame, which outlives `p` wherever `p` is read, and its scope-exit free releases the
         // last store it adopted (a rebind releases the one it displaces).  Declared where its
@@ -1103,7 +1105,49 @@ impl Parser {
         }
     }
 
-    fn own_fresh_bind_sites(&mut self, node: &mut Value, owners: &mut Vec<u16>) {
+    /// `@FR-O-Complete` — a local bound per arm (`sink_vec_bind_into_arms`) holds whichever
+    /// arm's store ran, so the owner made for an arm's call is one of its join owners, and a
+    /// capture of the local settles by identity which store its record took.  A local that
+    /// borrowed nowhere else views the owners alone, as one bound from direct calls views the
+    /// buffers of those calls.
+    fn name_arm_owners(&mut self, owned: &[(u16, u16)]) {
+        if !crate::keys::opaque_call_tail_lift() {
+            return;
+        }
+        for (i, &(p, _)) in owned.iter().enumerate() {
+            if !self.bound_per_arm(p) || owned[..i].iter().any(|(q, _)| *q == p) {
+                continue;
+            }
+            let mine: Vec<u16> = owned
+                .iter()
+                .filter(|(q, _)| *q == p)
+                .map(|(_, w)| *w)
+                .collect();
+            // @FR-O-Proxy asks free — a `p` the proxy calls owning would release the arms' stores
+            // itself; given the owners as deps, it leaves the release to them.
+            if self.vars.proxy_says_owned(p) {
+                let mut deps = self.vars.tp(p).depend();
+                deps.extend_from_slice(&mine);
+                self.vars.depend_on_all(p, &deps);
+                if mine.len() > 1 {
+                    self.vars.add_join_owners(p, &mine);
+                }
+            } else {
+                let mut all = self.vars.tp(p).depend();
+                all.retain(|d| *d != p);
+                all.extend_from_slice(&mine);
+                self.vars.add_join_owners(p, &all);
+            }
+        }
+    }
+
+    /// Was `p`'s bind written out in the arms of a value branch?
+    fn bound_per_arm(&self, p: u16) -> bool {
+        self.branch_sunk_vectors
+            .contains(&(self.context, self.vars.name(p).to_string()))
+    }
+
+    fn own_fresh_bind_sites(&mut self, node: &mut Value, owners: &mut Vec<(u16, u16)>) {
         // `@FR-N-Shape`: `vector<τ>?` is the same store as `vector<τ>`, so both types are PEELED
         // — a nullable local or a nullable native result leaked exactly as the dense one did.
         // `deps_ref` and `with_deps` see through the wrapper themselves.
@@ -1111,11 +1155,17 @@ impl Parser {
             && let Some(returned) = self.fresh_vector_result(rhs.unspan())
             && !self.vars.is_argument(*p)
             && matches!(self.vars.tp(*p).base(), Type::Vector(_, _))
-            && self.vars.tp(*p).deps_ref().is_some_and(|d| !d.is_empty())
-            // `@FR-O-Proxy` — deps that name only a GUARDED backing (an append's conditional
-            // mint, loft#1486) are not a borrow: the local owns what it names on every path and
-            // frees it, so a work-ref owner beside it freed the call's store a second time.
-            && (fresh_bind_owner_beside_guarded() || !self.vars.proxy_says_owned(*p))
+            && (self.vars.tp(*p).deps_ref().is_some_and(|d| !d.is_empty())
+                // `@FR-O-Proxy` — deps that name only a GUARDED backing (an append's
+                // conditional mint, loft#1486) are not a borrow: the local owns what it names
+                // on every path and frees it, so a work-ref owner beside it freed the call's
+                // store a second time.
+                && (fresh_bind_owner_beside_guarded() || !self.vars.proxy_says_owned(*p))
+                // …but a local bound per arm is declared ahead of its arms, and declared
+                // owning nothing it was given an empty store no arm's bind releases.
+                || crate::keys::opaque_call_tail_lift()
+                    && matches!(rhs.unspan(), Value::CallRef(..))
+                    && self.bound_per_arm(*p))
         {
             let Type::Vector(elm, _) = returned.base() else {
                 return;
@@ -1130,7 +1180,7 @@ impl Parser {
                 owned,
                 "owned_fresh_bind",
             );
-            owners.push(w);
+            owners.push((*p, w));
             return;
         }
         node.for_each_child_mut(&mut |c| self.own_fresh_bind_sites(c, owners));
@@ -3096,8 +3146,8 @@ use a separate collection or add after the loop"
         }
     }
 
-    /// Does any arm of this value branch end in a tail a plain bind would COPY?  `Some(true)`
-    /// if one does, `Some(false)` where every arm keeps the value it has, `None` where an arm
+    /// Does any arm of this value branch end in a tail a plain bind would COPY, or in a call
+    /// through a function value?  `Some(true)` if one does, `Some(false)` where every arm keeps the value it has, `None` where an arm
     /// cannot be written out as a bind: a bare `null` (which the post-parse scan elides on a
     /// local already in scope), a block that yields nothing (a diverging arm), an empty one.
     /// A value branch is seen through its wrappers — a `Span`, a value block (a plain arm, or a
@@ -3132,6 +3182,20 @@ use a separate collection or add after the loop"
                 self.vec_arm_copies(last, var_nr, f_type, s_type, hoists)
             }
             Value::Null => None,
+            // A call through a function value has no buffer of the caller's to deliver into, so
+            // the store it answers belongs to nobody the joined value could name: the bind is
+            // written out in the arm, which gives the answer the owner `x = f()` gives it.
+            Value::CallRef(..) if crate::keys::opaque_call_tail_lift() => Some(true),
+            // `@FR-O-Detach` — so is one that reads the local it replaces: from the second
+            // evaluation the local views the buffer the call is handed, and only a bind of its
+            // own swaps that buffer for another before the call clears it.
+            Value::Call(d, args)
+                if crate::keys::opaque_call_tail_lift()
+                    && self.data.loft_defined(*d)
+                    && args.iter().any(|a| a.reads_var(var_nr)) =>
+            {
+                Some(true)
+            }
             tail => Some(matches!(
                 self.vec_arm_verdict(tail, var_nr, f_type, s_type, hoists),
                 VecBind::CopyVar | VecBind::CopyOwnedField

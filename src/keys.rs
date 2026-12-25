@@ -4310,6 +4310,15 @@ pub fn other_bind_dep_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_OTHER_BIND_DEP"))
 }
 
+/// `@FR-O-Owner` (loft#3006) — `LOFT_NO_FN_VALUE_TAIL_LIFT=1` leaves the answer of a call
+/// through a function value without an owner where it ends a block used inline, an arm whose
+/// function value nothing resolves, or a branch whose value is dropped.
+#[must_use]
+pub fn opaque_call_tail_lift() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_FN_VALUE_TAIL_LIFT"))
+}
+
 /// `@FR-L-CapOne` — `LOFT_NO_ONE_CAPTURE_SLOT=1` lets every slot of one closure record release
 /// the store it names, so a struct captured beside a view into it is freed twice.
 #[must_use]

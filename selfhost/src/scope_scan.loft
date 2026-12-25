@@ -1494,7 +1494,14 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
     },
     NdInsert { items } => ir::NdInsert { items: [for x in items { scan(s, b, x, f) }] },
     NdDrop { inner } => {
-      scanned = drop_span_peel(scan(s, b, scope_args::opened_value_call(inner), f));
+      // `@FR-O-Complete` — a discarded branch: the arm that ran made the value, so each arm's
+      // answer gets its owner here, as a branch in an argument's place does.
+      opened = if own::opaque_call_tail_lift() && scope_args::is_value_branch(inner) && scope_args::arm_tails_need_binding(s, b, inner, scope_fn::NONE, f) {
+        scope_args::lift_join_arm_tails(s, b, inner, s.scope, scope_fn::NONE, f)
+      } else {
+        scope_args::opened_value_call(inner)
+      };
+      scanned = drop_span_peel(scan(s, b, opened, f));
       // loft#490 — a discarded result that owns a fresh store is bound to a `__lift_N`.
       match scanned {
         NdInsert { items } => {
