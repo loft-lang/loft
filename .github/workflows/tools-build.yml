@@ -123,6 +123,44 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/lil_tools_publish.py --only ${{ matrix.tool }}
 
+  state:
+    # @windows-exempt: the per-file state is offered for Linux x86_64 alone
+    name: a fresh checkout builds from the state
+    needs: [loft, tools]
+    runs-on: ubuntu-latest
+    container: ubuntu:26.10
+    timeout-minutes: 30
+    env:
+      # The path of an agent's checkout, which takes what GitHub offers; a CI run builds its own.
+      CI: ''
+    steps:
+      - name: Install what the build needs
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
+            ca-certificates gcc git libc6-dev python3
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v5
+        with:
+          # Deeper than the builds' checkout, so nothing of the state may lean on its path.
+          path: another/place/loft
+          persist-credentials: false
+      - uses: ./another/place/loft/.github/actions/checkout-suite
+        with:
+          pin: another/place/loft/tests/loft-suite.pin
+      - name: Change one file, and build its tool from the state
+        working-directory: another/place/loft
+        run: |
+          python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+          python3 selfhost/bench/state_proof.py --loft target/release/loft
+      - name: One program through that tool
+        # The other tools are fetched: exit 3 of the first command would mean one is built here.
+        working-directory: another/place/loft
+        run: |
+          export LOFT_SUITE_DIR="$GITHUB_WORKSPACE/loft-suite"
+          python3 scripts/lil_tools_fetch.py --loft "$PWD/target/release/loft"
+          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 2 tests/scripts/01-integers.loft
+
   suite:
     # @windows-exempt: one platform's reading of the rules, as the PR gate's language suite is
     name: language suite (${{ matrix.shard }}/4)

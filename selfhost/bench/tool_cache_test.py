@@ -893,6 +893,34 @@ class Ready(Case):
         self.assertIn("uncommitted", err)
 
 
+class StateProof(unittest.TestCase):
+    """What `state_proof.py` changes, and how it reads the report of a build."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import state_proof
+        self.p = state_proof
+
+    def test_one_letter_of_a_message_in_the_code_changes(self):
+        text = '// "a much longer message in a comment"\nfn f() { log("no such file"); g("n_name"); h("a {b} long one"); }\n'
+        self.assertEqual(self.p.edited(text), text.replace("no such", "No such"))
+
+    def test_the_file_it_names_has_one(self):
+        with open(os.path.join(self.p.ROOT, self.p.LEAF), encoding="utf-8") as fh:
+            text = fh.read()
+        new = self.p.edited(text)
+        self.assertEqual((len(new), sum(a != b for a, b in zip(text, new))), (len(text), 1))
+
+    def test_the_counts(self):
+        head = "loft: build times\n   library front ends   wall    "
+        ran = lambda line: self.p.ran(head + line, "library front ends")
+        self.assertEqual(ran("0.33 s  1 process at most 1 at once, their sum 0.32 s (0.9x), 239 reused\n"), 1)
+        self.assertEqual(ran("9.33 s  12 processes at most 4 at once, their sum 0.32 s (0.9x), 3 reused\n"), 12)
+        self.assertEqual(ran("0.00 s, 240 reused\n"), 0)
+        self.assertIsNone(ran("0.00 s, none: a first build reads every file in the program's front end\n"))
+        self.assertIsNone(self.p.ran("lil_vm: offered already, not built\n", "C compiles"))
+
+
 class Publish(unittest.TestCase):
     """The upload, with a stand-in for `gh` and `git`."""
 

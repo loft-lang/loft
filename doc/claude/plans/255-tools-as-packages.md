@@ -88,7 +88,9 @@ who changes the tool.
   flags and the compiler's version.  The three tools hold 782 C files, 397 of them different, so
   one tool's objects serve the others.  A header is never shared this way.
 - **What it cannot shorten:** files that use each other in a cycle are built as one job, 74 files
-  in the tools today (@PLN253).
+  in the tools today (@PLN253).  And the program's own front end reads every file on every build:
+  161 s of one processor for `lil_vm` with nothing edited and every header reused, so it is the
+  floor of a build from the state.
 
 ## The package
 
@@ -111,10 +113,10 @@ means) and `tests/`.  The programs stay where they are until their package needs
 | Item | Verify — what goes red | Status |
 |---|---|---|
 | **P1** — one list: the scripts, the workflow and the fetch script read the tools from `tools/*/loft.toml` | the cache keys of the four tools are the same before and after; the stand-in tests (`selfhost/bench/tool_cache_test.py`) | Done |
-| **E1** — the state holds no absolute path, and a switch that cannot change a build does not name a stored unit (`src/per_file_build.rs`, `cache::INERT_ENV`, their loft twins) | a program built once builds again when named from another directory (loft#3009); state of a removed checkout, used in a second one with a library outside the program's folder and one file edited, answers right and rebuilds that file alone; another job count rebuilds nothing | In progress |
-| **E2** — the tools are built with the C compiler our machines have | a tool's state, unpacked here, compiles no C before the first edit | Built, not yet checked |
-| **E3** — pack the state with its content hashes, offer it, place it in a checkout | an edit of equal length is rebuilt; state of another loft is refused; a checkout's own state is left alone | Open; its check on a real tool after E1 |
-| **E4** — a script that must build a tool places the state first | in a fresh checkout with one leaf file edited: one front end and one C compile, and the tool gives the `lil_check` verdicts of a tool built whole | Open, after E3 |
+| **E1** — the state holds no absolute path, and a switch that cannot change a build does not name a stored unit (`src/per_file_build.rs`, `cache::INERT_ENV`, their loft twins) | a program built once builds again when named from another directory (loft#3009); state of a removed checkout, used in a second one with a library outside the program's folder and one file edited, answers right and rebuilds that file alone; another job count rebuilds nothing | Done (`tests/per_file_build.rs`) |
+| **E2** — the tools are built with the C compiler our machines have | a tool's state, unpacked here, compiles no C of a source file before the first edit | Done: 242 of the 243 objects of `lil_vm` serve; one file, the shared unit, is compiled on the first build |
+| **E3** — pack the state with its content hashes, offer it, place it in a checkout | an edit of equal length is rebuilt; state of another loft is refused; a checkout's own state is left alone | Built; the job `state` of `tools-build.yml` checks it on a real tool |
+| **E4** — a script that must build a tool places the state first | in a fresh checkout with one leaf file edited: one front end and at most two C compiles (the file and the shared unit), and the tool gives the `lil_check` verdicts of a tool built whole | Built; the same job checks it, in a checkout at another path |
 | **E5** — what each file costs, read from GitHub: time, then peak memory, then the front end apart | a child of a process that holds several hundred MiB reports its own peak; `scripts/unit_times.py github:<tool>` lists the files | Time built; memory and front end after E1 |
 | **E6** — a tool's build on GitHub starts with the objects of the builds before it, of every tool | a second build of unchanged C compiles no file; an edit that changes one C file compiles that one, in each tool that has it; the tool answers as one built from nothing | Open |
 | **E7** — builds that run at the same time in one checkout compile a C file they share once (`src/c_driver.rs`, `split_build`) | three tools built together compile each distinct C file once; a build that is killed leaves no other build waiting; a failed compile fails every build that needs the file | Open, after E1 |
