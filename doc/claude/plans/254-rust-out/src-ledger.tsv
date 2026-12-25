@@ -488,37 +488,37 @@ src/html_fonts.rs	one_family_cannot_come_from_two_places	rust	—	open	—	—
 src/html_fonts.rs	a_name_that_would_break_out_of_the_page_is_refused	rust	—	open	—	—
 src/html_fonts.rs	each_source_emits_its_own_shape	rust	—	open	—	—
 src/html_fonts.rs	a_format_hint_is_given_only_when_it_is_known	rust	—	open	—	—
-src/install.rs	a_declaration_binds_a_transitive_package_but_not_the_one_named	rust	—	open	—	—
-src/install.rs	a_use_driven_install_keeps_a_transitive_lock_pin	rust	—	open	—	—
-src/install.rs	resolves_linear_deps_in_order	rust	—	open	—	—
-src/install.rs	resolves_diamond_dedups_shared_node	rust	—	open	—	—
-src/install.rs	handles_cycle_without_infinite_loop	rust	—	open	—	—
-src/install.rs	rejects_missing_transitive_dep	rust	—	open	—	—
-src/install.rs	a_library_dependency_stays_in_its_floors_api_line	rust	—	open	—	—
-src/install.rs	a_projects_own_range_takes_the_newest	rust	—	open	—	—
-src/install.rs	a_project_declaring_the_dependency_chooses_for_the_tree	rust	—	open	—	—
-src/install.rs	a_floor_with_no_release_in_its_line_takes_the_newest	rust	—	open	—	—
-src/install.rs	the_top_package_keeps_the_line_its_caller_found	rust	—	open	—	—
-src/install.rs	a_range_only_deprecated_releases_satisfy_names_the_deprecation	rust	—	open	—	—
-src/install.rs	rejects_unsatisfiable_constraint	rust	—	open	—	—
-src/install.rs	two_reads_through_a_branch_address_are_told_to_try_again	rust	—	open	—	—
-src/install.rs	a_pair_read_from_one_commit_names_the_commit_and_offers_no_retry	rust	—	open	—	—
-src/install.rs	a_verdict_the_split_read_cannot_explain_keeps_its_own_words	rust	—	open	—	—
-src/install.rs	an_unsatisfiable_constraint_names_the_yank_that_caused_it	rust	—	open	—	—
-src/install.rs	a_yank_that_did_not_cause_the_failure_is_not_blamed_for_it	rust	—	open	—	—
-src/install.rs	rejects_missing_root_package	rust	—	open	—	—
-src/install.rs	resolves_highest_version_by_default	rust	—	open	—	—
-src/install.rs	exact_pin_overrides_highest	rust	—	open	—	—
-src/install.rs	resolves_specific_pinned_version	rust	—	open	—	—
-src/install.rs	build_lockfile_preserves_order	rust	—	open	—	—
-src/install.rs	format_report_empty	rust	—	open	—	—
-src/install.rs	format_report_mixed	rust	—	open	—	—
-src/install.rs	the_toolchain_is_not_installable_as_a_package	program	—	open	—	—
-src/install.rs	a_lockfile_pins_the_bytes_not_only_the_version	rust	—	open	—	—
-src/install.rs	the_lock_that_governs_is_not_the_lock_that_is_written	program	—	open	—	—
-src/install.rs	a_pin_outranks_a_range_unless_the_manifest_excluded_it	rust	—	open	—	—
-src/install.rs	a_nested_use_is_bound_by_the_declaring_packages_range_too	rust	—	open	—	—
-src/install.rs	the_options_a_use_driven_install_runs_with	program	—	open	—	—
+src/install.rs	a_declaration_binds_a_transitive_package_but_not_the_one_named	rust	not-ported	made	silent	A version constraint the project declares for a package binds that package when it is reached transitively (project `b = "=0.1.0"` wins inside `a`'s `b ^0.1`), does not bind the package named on the command line (`install b@=0.1.2` gets 0.1.2), and a project declaration that contradicts the depending package's range is refused naming both (`a` requires `b ^0.1` and this project declares `b = "=0.2
+src/install.rs	a_use_driven_install_keeps_a_transitive_lock_pin	rust	not-ported	made	silent	When a `use` triggers an install, a transitive package keeps the version the governing lock pins as long as every range still accepts it; an explicit install/update re-resolves to the newest; a pin the project's floor excludes is stale and resolves afresh; the package named itself is never bound by its own old pin.
+src/install.rs	resolves_linear_deps_in_order	rust	port	made	silent	Resolving a package resolves its dependencies recursively, each listed after the package that needs it (a→b→c gives a, b, c).
+src/install.rs	resolves_diamond_dedups_shared_node	rust	not-ported	made	—	A package reached by two paths (diamond) is resolved exactly once, at the place of its first visit (a,b,d,c).
+src/install.rs	handles_cycle_without_infinite_loop	rust	not-ported	made	—	A dependency cycle (a needs b, b needs a) terminates and yields each package once.
+src/install.rs	rejects_missing_transitive_dep	rust	not-ported	made	—	A dependency that the index does not contain makes the whole resolution fail, naming it (`b` not found).
+src/install.rs	a_library_dependency_stays_in_its_floors_api_line	rust	not-ported	made	silent	A range a published library declares for a dependency (`b >=0.1.0`) is answered with the newest release still API-compatible with the range's floor (0.1.5), not a later release that declared an API break (0.2.0).
+src/install.rs	a_projects_own_range_takes_the_newest	rust	not-ported	made	silent	A range the project itself states for the package it names takes the newest release that satisfies it, across API breaks (b >=0.1.0 → 0.2.0).
+src/install.rs	a_project_declaring_the_dependency_chooses_for_the_tree	rust	not-ported	made	silent	When the project itself declares the transitive package, its range chooses for the whole tree: the library's floor-line rule no longer holds it back (b → 0.2.0).
+src/install.rs	a_floor_with_no_release_in_its_line_takes_the_newest	rust	not-ported	made	—	If no release remains in the API line of a library range's floor, the range resolves to the newest that satisfies it; the API-line rule never turns a resolvable range into a refusal.
+src/install.rs	the_top_package_keeps_the_line_its_caller_found	rust	not-ported	made	silent	The package named at the top can be given an API line by its caller (a `use` inside a published library): with line 0.1.0, `b >=0.1.0` resolves to 0.1.5 rather than 0.2.0.
+src/install.rs	a_range_only_deprecated_releases_satisfy_names_the_deprecation	rust	not-ported	made	silent	A range that only deprecated releases satisfy is refused, and the refusal names the deprecated versions, the deprecation's reason and the newest release.
+src/install.rs	rejects_unsatisfiable_constraint	rust	port	made	—	A constraint no listed version satisfies is refused, the message quoting the constraint and what is available, and not mentioning a yank when none is involved.
+src/install.rs	two_reads_through_a_branch_address_are_told_to_try_again	rust	not-ported	made	—	When an index and its signature fetched through a moving (branch) address fail verification, the refusal keeps the INVALID verdict, names the address, tells the user to run the command again shortly (the two reads may straddle an update), and says it is a hard failure even with --allow-unsigned.
+src/install.rs	a_pair_read_from_one_commit_names_the_commit_and_offers_no_retry	rust	not-ported	made	—	When the failing index/signature pair was read from one fixed commit, the refusal names that commit and offers no retry.
+src/install.rs	a_verdict_the_split_read_cannot_explain_keeps_its_own_words	rust	not-ported	made	—	The split-read explanation is added only when it can apply: a signature taken from the cache, or a verdict other than INVALID (e.g. a malformed, wrong-length signature), keeps its original message unchanged.
+src/install.rs	an_unsatisfiable_constraint_names_the_yank_that_caused_it	rust	port	made	silent	When every version matching a constraint is yanked, the refusal says so naming the yanked versions (not listing them as available), and offers the newest non-yanked release.
+src/install.rs	a_yank_that_did_not_cause_the_failure_is_not_blamed_for_it	rust	not-ported	made	—	A yanked version that could not have matched the constraint is not blamed: the refusal names only the newest release and says older ones are held, without the yank clause or the yanked version.
+src/install.rs	rejects_missing_root_package	rust	port	made	—	Asking for a package the index does not list is refused, naming it.
+src/install.rs	resolves_highest_version_by_default	rust	port	made	silent	With no constraint, the highest version is chosen, compared as versions and regardless of listing order.
+src/install.rs	exact_pin_overrides_highest	rust	port	made	silent	An exact `=x.y.z` constraint selects that version even when newer ones exist; without it the newest wins. The constraint from the project manifest reaches the resolver.
+src/install.rs	resolves_specific_pinned_version	rust	port	made	silent	A bare version as constraint (`0.1.0`) selects exactly that version, not the newest.
+src/install.rs	build_lockfile_preserves_order	rust	port	made	silent	The lock file written lists the resolved packages in resolution order, each once, under the current schema version.
+src/install.rs	format_report_empty	rust	port	made	—	An install that had nothing to do says so ('Nothing to do…').
+src/install.rs	format_report_mixed	rust	port	made	—	The install report separates newly installed packages from those already cached, each with name and version, and states the total count.
+src/install.rs	the_toolchain_is_not_installable_as_a_package	program	port	made	silent	The toolchain's own registry entry (`loft`) cannot be installed as a package: asked for directly the refusal points to `self-update`; reached as a dependency the refusal names the package that declared it; ordinary packages still resolve.
+src/install.rs	a_lockfile_pins_the_bytes_not_only_the_version	rust	port	made	silent	A lock pins bytes: re-resolving a locked version whose index hash now differs is refused ('same version must always be the same bytes'); an unchanged hash passes; a different version with a different hash is an upgrade and passes.
+src/install.rs	the_lock_that_governs_is_not_the_lock_that_is_written	program	port	made	silent	Which lock BINDS a resolution is separate from which lock may be written: a named lock (a script's sidecar) governs even when the run may not amend it; a project's loft.lock governs and is written; with no lock named and no right to write, nothing governs; a plain `loft install` is bound by the working directory's loft.lock.
+src/install.rs	a_pin_outranks_a_range_unless_the_manifest_excluded_it	rust	port	made	silent	A lock's exact pin outranks the manifest's range while the range still admits it (also with no manifest); a pin the manifest's range now excludes is stale and the range decides; nothing pinned → the manifest decides; nothing declared → unconstrained (newest).
+src/install.rs	a_nested_use_is_bound_by_the_declaring_packages_range_too	rust	port	made	silent	A `use` inside a dependency is bound by the range that dependency declares as well as by the root's declaration and the lock: both ranges apply at once (a version must satisfy each), an identical range is not doubled, a pin that satisfies the declaring range stands alone, and an unsatisfiable floor admits no release.
+src/install.rs	the_options_a_use_driven_install_runs_with	program	not-ported	made	silent	An install triggered by a `use` never waives the index signature and never takes prereleases; a pinned script's sidecar is read and not written; a package reads and writes the lock beside its manifest; a bare script, and a dependency resolved inside the registry cache, read and write no lock; LOFT_OFFLINE makes it offline.
 src/integrity.rs	verify_sha256_accepts_match	rust	—	open	—	—
 src/integrity.rs	verify_sha256_rejects_mismatch	rust	—	open	—	—
 src/integrity.rs	verify_sha256_case_insensitive	rust	—	open	—	—
@@ -692,21 +692,21 @@ src/lifetime_check.rs	a_record_finding_becomes_a_row	rust	—	open	—	—
 src/live_dispatch.rs	bootstrap_from_bytes_parses_a_fs_identical_world	program	—	open	—	—
 src/live_dispatch.rs	bootstrap_from_bytes_ok	program	—	open	—	—
 src/live_dispatch.rs	wasm_debug_selftest_runs_the_cooperative_cycle	rust	—	open	—	—
-src/lockfile.rs	serialise_roundtrip	rust	—	open	—	—
-src/lockfile.rs	serialise_is_deterministic	rust	—	open	—	—
-src/lockfile.rs	write_atomic_creates_no_tmp	rust	—	open	—	—
-src/lockfile.rs	write_then_read	rust	—	open	—	—
-src/lockfile.rs	read_missing_returns_none	rust	—	open	—	—
-src/lockfile.rs	rejects_newer_schema_version	rust	—	open	—	—
-src/lockfile.rs	rejects_missing_schema_version	rust	—	open	—	—
-src/lockfile.rs	empty_lockfile_with_only_schema_parses	rust	—	open	—	—
-src/lockfile.rs	defaults_source_to_registry_when_missing	rust	—	open	—	—
-src/lockfile.rs	parses_string_array_deps	rust	—	open	—	—
-src/lockfile.rs	comments_and_blank_lines_ignored	program	—	open	—	—
-src/lockfile.rs	worklist_includes_declared_package_missing_from_the_lock	rust	—	open	—	—
-src/lockfile.rs	worklist_does_not_duplicate_a_declared_package_already_locked	rust	—	open	—	—
-src/lockfile.rs	worklist_keeps_transitive_lock_entries_with_no_declaration	rust	—	open	—	—
-src/lockfile.rs	worklist_from_an_empty_lock_is_the_whole_manifest	rust	—	open	—	—
+src/lockfile.rs	serialise_roundtrip	rust	port	made	silent	A lock file written by the tool reads back as the same list of pinned packages: every package's name, version, download URL, SHA-256, source kind and dependency names, in the same order.
+src/lockfile.rs	serialise_is_deterministic	rust	port	made	—	Writing the same set of pinned packages twice gives byte-identical lock-file text (packages in their given order, LF line ends, no trailing whitespace).
+src/lockfile.rs	write_atomic_creates_no_tmp	rust	port	made	silent	Writing the lock file leaves the lock in place and no scratch/temporary file beside it (the write goes to a scratch file that is renamed over the lock, so a crash never leaves a half-written lock).
+src/lockfile.rs	write_then_read	rust	port	made	silent	A lock file written to disk and read back from disk gives the same pinned packages as were written.
+src/lockfile.rs	read_missing_returns_none	rust	port	made	—	A project with no lock file is not an error: reading the absent lock answers 'no lock yet', and nothing is pinned.
+src/lockfile.rs	rejects_newer_schema_version	rust	port	made	silent	A lock file whose schema_version is higher than the tool supports is refused with a message saying the lock is newer than this loft and to upgrade — it is neither read nor rewritten.
+src/lockfile.rs	rejects_missing_schema_version	rust	port	made	silent	A lock file with no schema_version line is refused as invalid.
+src/lockfile.rs	empty_lockfile_with_only_schema_parses	rust	port	made	—	A lock file holding only `schema_version = 1` is valid and pins no packages.
+src/lockfile.rs	defaults_source_to_registry_when_missing	rust	port	made	—	A locked package with no `source` line is treated as coming from the registry.
+src/lockfile.rs	parses_string_array_deps	rust	not-ported	made	—	A locked package's `deps = ["a", "b", "c"]` line reads as the list of the names of the other locked packages it depends on, in order.
+src/lockfile.rs	comments_and_blank_lines_ignored	program	port	made	silent	Comment lines (#…) and blank lines anywhere in a lock file — before the schema line, between blocks — are skipped and do not disturb the packages read.
+src/lockfile.rs	worklist_includes_declared_package_missing_from_the_lock	rust	port	made	silent	`loft update` considers every package in the lock (in lock order, with its locked version) and then every dependency the manifest declares that the lock does not name (marked as not yet locked) — a freshly declared dependency is not skipped.
+src/lockfile.rs	worklist_does_not_duplicate_a_declared_package_already_locked	rust	port	made	—	A package that is both declared in the manifest and present in the lock appears once in the update work list, as locked.
+src/lockfile.rs	worklist_keeps_transitive_lock_entries_with_no_declaration	rust	port	made	silent	A package that is only in the lock (pulled in by another package, not declared in the manifest) is still on the update work list and gets re-resolved.
+src/lockfile.rs	worklist_from_an_empty_lock_is_the_whole_manifest	rust	port	made	—	With no lock yet, `loft update` works on every declared dependency, each marked as not locked.
 src/logger.rs	runtime_kind_user_panic_logs_at_fatal	program	—	open	—	—
 src/logger.rs	runtime_kind_assertion_failed_logs_at_error	program	—	open	—	—
 src/logger.rs	runtime_kind_div_by_zero_logs_at_warn	program	—	open	—	—
@@ -724,41 +724,41 @@ src/main.rs	a_test_target_resolves_the_same_however_it_is_spelled	program	—	op
 src/main.rs	a_selector_keeps_its_suffix_and_still_gets_the_extension	program	—	open	—	—
 src/main.rs	a_path_outside_the_package_is_not_joined	program	—	open	—	—
 src/main.rs	a_name_beginning_with_tests_is_still_a_name	program	—	open	—	—
-src/manifest.rs	width32_is_declared_in_the_package_table	rust	—	open	—	—
-src/manifest.rs	a_dated_daily_version_orders_between_its_release_and_the_next	rust	—	open	—	—
-src/manifest.rs	the_running_version_is_a_release_or_a_dated_daily	rust	—	open	—	—
-src/manifest.rs	a_floor_reaches_a_version_through_its_lower_bound	rust	—	open	—	—
-src/manifest.rs	parses_loft_version_requirement	program	—	open	—	—
-src/manifest.rs	parses_custom_entry	program	—	open	—	—
-src/manifest.rs	version_current_passes	rust	—	open	—	—
-src/manifest.rs	parses_package_name_and_version	program	—	open	—	—
-src/manifest.rs	parses_package_repository	rust	—	open	—	—
-src/manifest.rs	parses_package_description	rust	—	open	—	—
-src/manifest.rs	parses_native_runtime_libs	rust	—	open	—	—
-src/manifest.rs	a_backslash_in_a_string_is_an_escape	rust	—	open	—	—
-src/manifest.rs	parses_dependencies	rust	—	open	—	—
-src/manifest.rs	parses_inline_table_path_dep	rust	—	open	—	—
-src/manifest.rs	parses_trigger_enabled	rust	—	open	—	—
-src/manifest.rs	parses_trigger_builders	rust	—	open	—	—
-src/manifest.rs	trigger_disabled_by_default	rust	—	open	—	—
-src/manifest.rs	parses_compile_native	rust	—	open	—	—
-src/manifest.rs	compile_absent_by_default	rust	—	open	—	—
-src/manifest.rs	a_native_library_of_the_package_s_own_is_refused	program	—	open	—	—
-src/manifest.rs	parses_build_section	program	—	open	—	—
-src/manifest.rs	build_section_absent_by_default	rust	—	open	—	—
-src/manifest.rs	parses_embed_declarations	program	—	open	—	—
-src/manifest.rs	parses_font_declarations	program	—	open	—	—
-src/manifest.rs	parses_build_assets	program	—	open	—	—
-src/manifest.rs	parses_build_tests	program	—	open	—	—
-src/manifest.rs	parses_wasm_bridge_section	program	—	open	—	—
-src/manifest.rs	version_too_high_fails	rust	—	open	—	—
-src/manifest.rs	arc_b_version_constraint_matrix	rust	—	open	—	—
-src/manifest.rs	arc_b_semantic_contract_check	rust	—	open	—	—
-src/manifest.rs	extract_path_dep_recognizes_inline_table	program	—	open	—	—
-src/manifest.rs	extract_version_req_reads_both_dependency_shapes	program	—	open	—	—
-src/manifest.rs	record_dependency_opens_a_section_and_keeps_the_rest	rust	—	open	—	—
-src/manifest.rs	record_dependency_appends_inside_an_existing_section	program	—	open	—	—
-src/manifest.rs	record_dependency_leaves_a_declared_name_alone	rust	—	open	—	—
+src/manifest.rs	width32_is_declared_in_the_package_table	rust	not-ported	made	silent	A package claims to work in a 32-bit program only by `width32 = true` in its [package] table; `false`, absence, or the key in another table is no claim.
+src/manifest.rs	a_dated_daily_version_orders_between_its_release_and_the_next	rust	not-ported	made	silent	A loft version YYYY.M.yyyymmdd (a daily build) satisfies a floor on its own day or an earlier day, any floor on the release it builds on, and an upper bound on the next monthly release; it does not satisfy a floor on a later day; and a floor on a daily is not met by the plain release or its point releases but is met by the next monthly release.
+src/manifest.rs	the_running_version_is_a_release_or_a_dated_daily	rust	port	made	—	The tool's own version is three numeric parts — YYYY.M.P for a release or YYYY.M.yyyymmdd for a daily — and satisfies a floor of `>=YYYY.M.0` at its own month.
+src/manifest.rs	a_floor_reaches_a_version_through_its_lower_bound	rust	port	made	silent	A version constraint 'reaches' version V when one of its lower bounds (>=, >, = or a bare version, in any comma-separated part) is at least V; a constraint with only an upper bound, or a bound that does not parse, reaches nothing.
+src/manifest.rs	parses_loft_version_requirement	program	port	made	—	The manifest's `[package] loft = "…"` line is read as the package's required loft version range.
+src/manifest.rs	parses_custom_entry	program	port	made	—	A manifest's `[library] entry = "src/mylib.loft"` names the file a `use` of the package loads, instead of the default src/<name>.loft.
+src/manifest.rs	version_current_passes	rust	not-ported	made	—	A running loft at or above a package's `>=` floor satisfies it (>=0.1 by 0.1.0, >=1.0 by 1.2.3, an exact-equal floor), and an empty requirement is satisfied by any version.
+src/manifest.rs	parses_package_name_and_version	program	port	made	—	A manifest's [package] name, version and loft lines are read as the package's name, version and loft range; an undeclared repository is absent.
+src/manifest.rs	parses_package_repository	rust	not-ported	made	—	A manifest's `[package] repository` is read; it names the repository the package's release URL and tag are built from.
+src/manifest.rs	parses_package_description	rust	not-ported	made	—	A manifest's `[package] description` is read as the package's one-line description.
+src/manifest.rs	parses_native_runtime_libs	rust	not-ported	made	—	`[native] runtime-libs = "a, b"` reads as the trimmed list of system libraries the package needs at run time, and is empty when the key is absent.
+src/manifest.rs	a_backslash_in_a_string_is_an_escape	rust	port	made	silent	In a manifest string a doubled backslash is one backslash (so `"D:\\a\\lib"` is the path D:\a\lib); an undoubled backslash that is no valid escape is reported as an error once for its line, with the line number.
+src/manifest.rs	parses_dependencies	rust	port	made	—	The [dependencies] table is read as (name, value) pairs in file order, the value kept as written (a version range or a path string).
+src/manifest.rs	parses_inline_table_path_dep	rust	port	made	—	A dependency written as an inline table `a = { path = "../elsewhere/nested/a" }` is read so that its path can be found.
+src/manifest.rs	parses_trigger_enabled	rust	not-ported	made	silent	`[triggers] enabled = true` in a manifest turns the package's trigger derivation on.
+src/manifest.rs	parses_trigger_builders	rust	not-ported	made	silent	`[triggers] builders = ["set", "counter"]` is read as the ordered list of the package's trigger builders.
+src/manifest.rs	trigger_disabled_by_default	rust	not-ported	made	silent	A manifest with no [triggers] section has triggers off.
+src/manifest.rs	parses_compile_native	rust	rust-only	leaves	—	`[library] compile = "native"` is read as the package's compile mode.
+src/manifest.rs	compile_absent_by_default	rust	rust-only	leaves	—	A manifest without `[library] compile` has no compile mode.
+src/manifest.rs	a_native_library_of_the_package_s_own_is_refused	program	not-ported	made	—	A manifest that declares a native (Rust) library of the package's own — `[library] native`, `[native] crate`, `[native.functions]`, `[native.wasm]` — gets exactly one error at the line of the first such declaration and none of it is kept; `[native] component = "net"` is accepted and stands for loft's own component library.
+src/manifest.rs	parses_build_section	program	not-ported	made	—	The manifest's `[build] default-targets` list, each `[build.target.<name>]` table (shape, triple, features) and its `[build.target.<name>.requires]` sub-table (rust-targets, tools) are read into one target per name, whatever order the tables come in.
+src/manifest.rs	build_section_absent_by_default	rust	not-ported	made	—	A manifest without a [build] section declares no default targets and no build targets.
+src/manifest.rs	parses_embed_declarations	program	not-ported	made	—	Each `[[embed]]` block is read in order with its `path` and optional `source`, and each carries the directory of the manifest that declared it (source is relative to it); a manifest with none has none.
+src/manifest.rs	parses_font_declarations	program	not-ported	made	—	Each `[[font]]` block is read in file order with its family and whichever of native, url, stylesheet it gives; the ones not given are absent.
+src/manifest.rs	parses_build_assets	program	not-ported	made	silent	Each `[[build.asset]]` block is read in order with name, run, inputs, outputs, targets and lifetime; a trailing `# comment` after a value is not part of the value; fields not given are empty.
+src/manifest.rs	parses_build_tests	program	not-ported	made	—	Each `[[test]]` block is read in order with name, run, targets, needs and inputs; lists not given are empty.
+src/manifest.rs	parses_wasm_bridge_section	program	not-ported	made	—	`[wasm.bridge]` crate and host_js, and the `[wasm.bridge.routes]` name pairs in file order, are read from the manifest.
+src/manifest.rs	version_too_high_fails	rust	not-ported	made	silent	A package whose `loft` floor is above the running loft — by major, minor or patch — is not satisfied (and is refused when loaded).
+src/manifest.rs	arc_b_version_constraint_matrix	rust	not-ported	made	silent	Every operator of a loft version requirement enforces its bound — >=, bare (a lower bound), <=, <, >, = and comma-joined ranges — and a requirement that cannot be parsed (garbage, ^ or ~, a non-numeric part, a missing version, a trailing comma, four parts) is refused as malformed, never accepted.
+src/manifest.rs	arc_b_semantic_contract_check	rust	not-ported	made	silent	A package's `contract` requirement (an integer range) is checked against the tool's contract number: below the lower bound is 'too old'; a bare K or `>=K` accepts every K or newer; an explicit `=K`/`<=K` exceeded reports drift; an empty requirement is no gate; a non-integer, an unsupported operator, a contradictory range or an empty part is refused as malformed.
+src/manifest.rs	extract_path_dep_recognizes_inline_table	program	port	made	silent	A dependency value gives a path only when it is an inline table with a `path` field (spaces or not, other fields beside it or not); a version-only table and a plain version string give none.
+src/manifest.rs	extract_version_req_reads_both_dependency_shapes	program	port	made	silent	The version a dependency requires is the plain string itself, or the `version` field of an inline table in any field order; a path-only table and an empty value require none — and bare `loft install` installs each dependency at that requirement.
+src/manifest.rs	record_dependency_opens_a_section_and_keeps_the_rest	rust	not-ported	made	—	`loft install <pkg>` records the dependency in loft.toml: when the manifest has no [dependencies] section one is added with `<pkg> = "<requirement>"`, and everything already in the file stays, in order.
+src/manifest.rs	record_dependency_appends_inside_an_existing_section	program	not-ported	made	—	Recording a dependency into a manifest that already has [dependencies] puts the new line at the end of that section (before the next section), keeping the comments and entries already there.
+src/manifest.rs	record_dependency_leaves_a_declared_name_alone	rust	not-ported	made	silent	Recording a dependency whose name the manifest already declares — in any shape, e.g. as a path dependency — changes nothing and says so.
 src/migrate_long.rs	rewrite_long_type_keyword	program	—	open	—	—
 src/migrate_long.rs	rewrite_literal_suffix	rust	—	open	—	—
 src/migrate_long.rs	preserve_long_in_identifier	program	—	open	—	—
@@ -834,15 +834,15 @@ src/ownership_cfg.rs	early_return_edges_to_function_exit	rust	—	open	—	—
 src/ownership_cfg.rs	nested_loops_converge_with_two_headers	rust	—	open	—	—
 src/ownership_cfg.rs	ofact_meet_is_a_join_semilattice	rust	—	open	—	—
 src/ownership_cfg.rs	ofact_refines_marks_precision_and_flags_the_unsound_direction	rust	—	open	—	—
-src/package.rs	declared_levels_matrix	program	—	open	—	—
-src/package.rs	index_entry_carries_declared_levels	rust	—	open	—	—
-src/package.rs	packages_minimal_layout	program	—	open	—	—
-src/package.rs	index_url_repository_then_origin_then_refusal	rust	—	open	—	—
-src/package.rs	excludes_dotgit_and_target	program	—	open	—	—
-src/package.rs	excludes_gitignored_untracked_files	program	—	open	—	—
-src/package.rs	sha256_is_deterministic_across_runs	program	—	open	—	—
-src/package.rs	fails_when_manifest_missing	rust	—	open	—	—
-src/package.rs	local_install_matches_the_tarball	program	—	open	—	—
+src/package.rs	declared_levels_matrix	program	port	made	—	A package may be registered only when it declares all three compatibility levels — `loft` (a range), `api_compatible_with` and `data_compatible_with` (each one bare version not above the release being cut; equal to it for a first release). Every missing or wrong one is reported at once, each by name: a missing one 'is not declared', a range 'not a bare version', one above the release 'does not exi
+src/package.rs	index_entry_carries_declared_levels	rust	port	made	silent	The registry index entry `loft package` prints carries the package's own declared `loft` range and its two compatibility floors, not fixed values.
+src/package.rs	packages_minimal_layout	program	port	made	silent	Packaging a minimal package (loft.toml + src/<name>.loft) produces a tarball that exists and is not empty, and reports the manifest's name and version and a SHA-256 of 64 hex digits.
+src/package.rs	index_url_repository_then_origin_then_refusal	rust	not-ported	made	—	The release URL in a package's index entry is built from `[package] repository` (a bare name is under loft-lang, owner/repo is as given), else from the git origin remote, always as …/releases/download/<name>-v<version>/<name>-<version>.tar.gz; with neither, no URL is printed and the tool says it cannot name the release URL instead of guessing one.
+src/package.rs	excludes_dotgit_and_target	program	port	made	silent	A package tarball contains loft.toml and the sources, and nothing from the package's .git or target directories.
+src/package.rs	excludes_gitignored_untracked_files	program	port	made	silent	A file git ignores in the package's repository (a scratch file matched by .gitignore) is left out of the tarball, so a dirty tree packages to the same bytes as a clean clone.
+src/package.rs	sha256_is_deterministic_across_runs	program	port	made	—	Packaging the same unchanged package twice gives a tarball of the same size and the same SHA-256.
+src/package.rs	fails_when_manifest_missing	rust	port	made	—	Packaging a directory that has no loft.toml fails with a 'not found' error and produces nothing.
+src/package.rs	local_install_matches_the_tarball	program	port	made	silent	Installing a package from a local directory copies exactly the files the published tarball carries: native/, wasm/ (with the bridge's host_js), src/, tests/, README and loft.toml are in both; build output (target/ at any depth), node_modules and stale *.tar.gz archives are in neither.
 src/paged_reader.rs	a_plain_http_remote_host_is_told_from_loopback_and_https	rust	—	open	—	—
 src/paged_reader.rs	a_run_of_absent_pages_is_one_request_carrying_the_same_bytes	rust	—	open	—	—
 src/paged_reader.rs	resolve_returns_exact_bytes_including_page_spans	rust	—	open	—	—
@@ -1046,112 +1046,112 @@ src/radix_tree.rs	probe_finger_savings	program	—	open	—	—
 src/radix_tree.rs	r8_text_keys_sort_lexicographically_and_seek_by_prefix	rust	—	open	—	—
 src/radix_tree.rs	r8c_terminator_orders_a_prefix_below_its_extension	program	—	open	—	—
 src/radix_tree.rs	r8b_repeated_text_keys_are_distinct_records	rust	—	open	—	—
-src/registry.rs	parse_registry_entries	rust	—	open	—	—
-src/registry.rs	find_latest_skips_yanked	rust	—	open	—	—
-src/registry.rs	find_exact_version	rust	—	open	—	—
-src/registry.rs	find_latest_math	rust	—	open	—	—
-src/registry.rs	find_nonexistent	rust	—	open	—	—
-src/registry.rs	classify_yanked	rust	—	open	—	—
-src/registry.rs	classify_deprecated	rust	—	open	—	—
-src/registry.rs	classify_outdated	rust	—	open	—	—
-src/registry.rs	classify_current	rust	—	open	—	—
-src/registry.rs	classify_unknown	rust	—	open	—	—
-src/registry.rs	version_ordering	rust	—	open	—	—
-src/registry.rs	source_url_priority	rust	—	open	—	—
-src/registry.rs	validate_good_registry	rust	—	open	—	—
-src/registry.rs	validate_empty_registry	rust	—	open	—	—
-src/registry.rs	validate_malformed_line	rust	—	open	—	—
-src/registry.rs	registry_stats_count	rust	—	open	—	—
-src/registry.rs	extract_version_from_toml	program	—	open	—	—
-src/registry.rs	package_names_sorted	rust	—	open	—	—
-src/registry_advisories.rs	an_index_is_not_a_feed_of_no_advisories	program	—	open	—	—
-src/registry_advisories.rs	an_advisory_refuses_or_warns_by_its_severity	rust	—	open	—	—
-src/registry_advisories.rs	security_high_refuses_only_when_strict	rust	—	open	—	—
-src/registry_advisories.rs	parses_fixture	rust	—	open	—	—
-src/registry_advisories.rs	classifies_affected_version	rust	—	open	—	—
-src/registry_advisories.rs	skips_unaffected_version	rust	—	open	—	—
-src/registry_advisories.rs	skips_unrelated_package	rust	—	open	—	—
-src/registry_advisories.rs	rejects_missing_severity	program	—	open	—	—
-src/registry_advisories.rs	severity_rank_orders_correctly	rust	—	open	—	—
-src/registry_advisories.rs	advisories_url_derives_from_index_url	rust	—	open	—	—
-src/registry_advisories.rs	cache_stale_when_path_absent	rust	—	open	—	—
-src/registry_cache.rs	an_rfc3339_stamp_reads_as_unix_seconds	rust	—	open	—	—
-src/registry_cache.rs	the_age_of_the_copy_in_use_warns_then_refuses	rust	—	open	—	—
-src/registry_index.rs	a_ranges_api_line_floor_is_its_lower_bound	rust	—	open	—	—
-src/registry_index.rs	a_deprecated_release_is_held_for_a_pin_and_skipped_by_a_range	program	—	open	—	—
-src/registry_index.rs	a_malformed_package_is_skipped_not_fatal	program	—	open	—	—
-src/registry_index.rs	a_release_row_names_the_library_artifacts_it_built	program	—	open	—	—
-src/registry_index.rs	a_clean_index_skips_nothing	program	—	open	—	—
-src/registry_index.rs	a_structurally_broken_index_is_still_fatal	program	—	open	—	—
-src/registry_index.rs	rank_hits_orders_exact_prefix_then_description	rust	—	open	—	—
-src/registry_index.rs	render_catalog_shows_latest_stable	rust	—	open	—	—
-src/registry_index.rs	parses_triggers_field	program	—	open	—	—
-src/registry_index.rs	trigger_providers_unique_maps_ambiguous_omits	program	—	open	—	—
-src/registry_index.rs	the_catalog_maps_follow_the_newest_loadable_release	program	—	open	—	—
-src/registry_index.rs	a_builder_entry_feeds_the_builder_map_and_not_the_method_map	program	—	open	—	—
-src/registry_index.rs	trigger_owners_maps_each_trigger_to_its_package	program	—	open	—	—
-src/registry_index.rs	parses_sample_index	rust	—	open	—	—
-src/registry_index.rs	rejects_wrong_schema_version	program	—	open	—	—
-src/registry_index.rs	a_drop_in_that_needs_a_withheld_dependency_is_passed_over	program	—	open	—	—
-src/registry_index.rs	a_library_held_on_an_older_base_takes_the_dependents_that_build_against_it	program	—	open	—	—
-src/registry_index.rs	resolution_honours_declared_floors	rust	—	open	—	—
-src/registry_index.rs	resolution_is_inert_without_declared_floors	rust	—	open	—	—
-src/registry_index.rs	an_exact_pin_crosses_a_declared_break	rust	—	open	—	—
-src/registry_index.rs	a_lock_holding_a_deprecated_release_keeps_it	program	—	open	—	—
-src/registry_index.rs	a_floor_past_the_held_release_crosses_a_declared_break	rust	—	open	—	—
-src/registry_index.rs	index_parses_both_compatibility_floors	rust	—	open	—	—
-src/registry_index.rs	find_best_version_skips_yanked	rust	—	open	—	—
-src/registry_index.rs	resolution_skips_a_release_this_loft_cannot_load	program	—	open	—	—
-src/registry_index.rs	an_exact_pin_still_resolves_a_yanked_version	rust	—	open	—	—
-src/registry_index.rs	find_best_version_allows_prerelease	rust	—	open	—	—
-src/registry_index.rs	find_best_version_skips_prerelease_by_default	rust	—	open	—	—
-src/registry_index.rs	satisfies_caret	rust	—	open	—	—
-src/registry_index.rs	satisfies_range	rust	—	open	—	—
-src/registry_index.rs	satisfies_a_comma_list_whose_first_part_is_a_caret_or_tilde	rust	—	open	—	—
-src/registry_index.rs	satisfies_star_or_empty	rust	—	open	—	—
-src/registry_index.rs	compare_semver_basics	rust	—	open	—	—
-src/registry_index.rs	cache_dir_uses_dot_loft	program	—	open	—	—
-src/registry_index.rs	extract_dir_format	rust	—	open	—	—
-src/registry_index.rs	a_branch_address_splits_at_the_branch_the_advertisement_lists	rust	—	open	—	—
-src/registry_index.rs	a_branch_named_with_a_slash_wins_over_its_own_prefix	rust	—	open	—	—
-src/registry_index.rs	a_tag_or_a_malformed_commit_is_never_the_branch	rust	—	open	—	—
-src/registry_index.rs	a_half_read_advertisement_picks_no_commit	rust	—	open	—	—
-src/registry_index.rs	the_pair_is_read_from_the_commit_the_branch_is_at	rust	—	open	—	—
-src/registry_index.rs	without_the_advertisement_the_pair_is_two_reads_and_says_so	rust	—	open	—	—
-src/registry_index.rs	a_branch_the_advertisement_does_not_list_is_read_as_given	rust	—	open	—	—
-src/registry_index.rs	the_long_branch_spelling_pins_the_same_commit	rust	—	open	—	—
-src/registry_index.rs	an_address_that_names_a_commit_asks_for_no_advertisement	rust	—	open	—	—
-src/registry_index.rs	the_prefixed_signature_travels_beside_the_raw_one	rust	—	open	—	—
-src/registry_index.rs	the_cache_writes_and_reads_both_signatures	rust	—	open	—	—
-src/registry_index.rs	a_mirror_or_a_local_file_is_read_as_given	rust	—	open	—	—
-src/registry_index.rs	a_file_missing_at_the_commit_is_an_error_about_the_address_asked_for	rust	—	open	—	—
-src/registry_index.rs	a_signature_absent_at_the_commit_is_an_empty_one	rust	—	open	—	—
-src/registry_index.rs	a_signature_that_could_not_be_fetched_fails_the_fetch	rust	—	open	—	—
-src/registry_index.rs	an_advertisement_that_could_not_be_fetched_reads_the_address_as_given	rust	—	open	—	—
-src/registry_index.rs	registry_url_respects_env_override	rust	—	open	—	—
-src/registry_index.rs	search_results_surfaces_functions_stdlib_and_metadata	program	—	open	—	—
-src/registry_index.rs	search_ranks_by_relevance_not_alphabet	program	—	open	—	—
-src/registry_index.rs	a_word_starts_after_punctuation_a_case_change_or_a_digit_run	rust	—	open	—	—
-src/registry_index.rs	the_parsed_index_is_shared_until_the_file_changes	program	—	open	—	—
-src/registry_index.rs	parse_index_reads_api_field_and_defaults_empty	program	—	open	—	—
-src/registry_index.rs	search_matches_all_query_terms_google_like	program	—	open	—	—
-src/registry_index.rs	a_body_at_the_ceiling_is_kept_whole	rust	—	open	—	—
-src/registry_index.rs	a_body_over_the_ceiling_is_refused_rather_than_truncated	rust	—	open	—	—
-src/registry_index.rs	a_zero_ceiling_reads_without_limit	rust	—	open	—	—
-src/registry_index.rs	the_sidecar_is_built_from_the_index_and_then_answers_on_its_own	rust	—	open	—	—
-src/registry_index.rs	a_sidecar_stamped_for_a_different_index_is_rebuilt	rust	—	open	—	—
-src/registry_index.rs	a_sidecar_from_another_derivation_is_rebuilt	program	—	open	—	—
-src/registry_index.rs	an_absent_index_yields_an_empty_map_and_writes_nothing	rust	—	open	—	—
-src/registry_index.rs	a_replaced_file_is_never_read_half_written	rust	—	open	—	—
-src/registry_index.rs	a_matched_pair_is_accepted_on_the_first_look	rust	—	open	—	—
-src/registry_index.rs	a_pair_torn_by_a_refresh_settles_into_the_new_generation	rust	—	open	—	—
-src/registry_index.rs	a_signature_that_never_matches_is_still_refused	rust	—	open	—	—
-src/registry_index.rs	writing_a_pair_replaces_both_and_an_empty_signature_replaces_neither	rust	—	open	—	—
-src/registry_signing.rs	a_prefixed_signature_binds_its_purpose	rust	—	open	—	—
-src/registry_signing.rs	malformed_signature_detected	rust	—	open	—	—
-src/registry_signing.rs	empty_trust_roots_yield_no_trust_root	rust	—	open	—	—
-src/registry_signing.rs	non_empty_trust_root_verifies_a_matching_signature	rust	—	open	—	—
-src/registry_signing.rs	signs_and_verifies_against_known_key	rust	—	open	—	—
+src/registry.rs	parse_registry_entries	rust	not-ported	made	silent	A flat registry file is read line by line: blank lines and `#` comments are skipped, the first `# source: <url>` comment gives the sync URL, and each data line `<name> <version> <url> [status]` becomes one entry whose optional status `yanked:<slug>` / `deprecated:<slug>` marks it yanked or deprecated and yields the slug after the colon; no status means active.
+src/registry.rs	find_latest_skips_yanked	rust	port	made	silent	Asking for a package without a version never resolves to a yanked version: the highest non-yanked version is chosen.
+src/registry.rs	find_exact_version	rust	port	made	—	Asking for an exact version resolves to exactly that version even when it is yanked (the entry is returned with its yanked status so the caller can warn).
+src/registry.rs	find_latest_math	rust	port	made	silent	Asking for a package without a version resolves to the highest version by numeric major.minor.patch order among its active versions (1.1.0 over 1.0.0), not the first or last listed.
+src/registry.rs	find_nonexistent	rust	port	made	—	Resolving a package name the registry does not list yields nothing (a 'not found' refusal), never some other package.
+src/registry.rs	classify_yanked	rust	port	made	silent	An installed package whose installed version is marked yanked in the registry is reported as yanked (must update), before any other status.
+src/registry.rs	classify_deprecated	rust	not-ported	made	silent	An installed package whose installed version is marked deprecated in the registry is reported as deprecated, together with the latest version to move to.
+src/registry.rs	classify_outdated	rust	not-ported	made	silent	An installed package for which the registry holds a higher active version is reported as outdated, naming that version.
+src/registry.rs	classify_current	rust	not-ported	made	silent	An installed package at the highest active registry version is reported as current (nothing to do).
+src/registry.rs	classify_unknown	rust	port	made	silent	An installed package whose name the registry does not list at all is reported as unknown, not as current or outdated.
+src/registry.rs	version_ordering	rust	port	made	silent	Versions compare numerically field by field as major, minor, patch (1.0.0 > 0.99.99, 0.2.0 > 0.1.0, equal versions equal) — never as text.
+src/registry.rs	source_url_priority	rust	port	made	silent	The URL a registry sync reads from is chosen in order: the LOFT_REGISTRY_URL environment variable if non-empty, else the `source:` URL recorded in the local registry file, else the built-in default.
+src/registry.rs	validate_good_registry	rust	not-ported	made	—	A downloaded registry with comments, blank lines and well-formed data lines is accepted for installing as the local registry.
+src/registry.rs	validate_empty_registry	rust	not-ported	made	silent	A downloaded registry that is empty, or holds only comments/blank lines, is refused and must not replace the local registry.
+src/registry.rs	validate_malformed_line	rust	not-ported	made	silent	A downloaded registry containing a data line with fewer than three fields is refused as malformed and must not replace the local registry.
+src/registry.rs	registry_stats_count	rust	not-ported	made	silent	The registry summary counts distinct package names and total version entries separately (3 packages, 5 versions for the sample).
+src/registry.rs	extract_version_from_toml	program	port	made	silent	The version of an installed package is the quoted value of the `version = "…"` line of its loft.toml (0.3.0 for the sample), and a `loft = ">=0.8.0"` line does not disturb it.
+src/registry.rs	package_names_sorted	rust	not-ported	made	silent	The list of packages in a registry names each package once, in alphabetical order, however many versions it has and in whatever order the file lists them.
+src/registry_advisories.rs	an_index_is_not_a_feed_of_no_advisories	program	not-ported	made	silent	A document without an `advisories` list (e.g. the registry index, which is signed by the same keys and has the same schema_version) is refused as an advisory feed ('missing `advisories`'), while a feed with an explicit empty list parses as zero advisories.
+src/registry_advisories.rs	an_advisory_refuses_or_warns_by_its_severity	rust	not-ported	made	silent	A package version inside an advisory's affected range is judged by severity: security_critical refuses, naming the advisory id, the fixed release as `loft install <pkg>@<fix>` and the override variable; naming the id in LOFT_SECURITY_OVERRIDE turns the refusal into a warning that says the override applied; a `bug` advisory only warns even in strict mode; a version outside the range gets no lines a
+src/registry_advisories.rs	security_high_refuses_only_when_strict	rust	not-ported	made	silent	A security_high advisory against the installed version warns but lets the command proceed, and refuses only when strict security (LOFT_STRICT_SECURITY) is on.
+src/registry_advisories.rs	parses_fixture	rust	not-ported	made	silent	An advisory feed parses into its schema version, retention days and advisories, each with id, severity, and affected packages (name, range, optional fixed-in version) exactly as written.
+src/registry_advisories.rs	classifies_affected_version	rust	not-ported	made	silent	A package version that lies inside an advisory's affected range (`>=0.1.0, <0.1.2` for 0.1.0) is reported as hit by exactly that advisory with its severity.
+src/registry_advisories.rs	skips_unaffected_version	rust	not-ported	made	—	The version an advisory names as the fix (the exclusive upper bound of the affected range) is not reported as affected.
+src/registry_advisories.rs	skips_unrelated_package	rust	not-ported	made	—	A package no advisory names is never reported as affected, whatever its version.
+src/registry_advisories.rs	rejects_missing_severity	program	not-ported	made	silent	An advisory entry without a severity makes the whole feed fail to parse (it is not defaulted to a harmless severity or dropped).
+src/registry_advisories.rs	severity_rank_orders_correctly	rust	not-ported	made	silent	Severities rank security_critical > security_high > bug > deprecated when the worst advisory decides an audit's exit code.
+src/registry_advisories.rs	advisories_url_derives_from_index_url	rust	not-ported	made	silent	The advisory feed is fetched from beside the index: a registry URL ending in `index.json` (including one set through LOFT_REGISTRY_URL) has that last component replaced by `advisories.json`.
+src/registry_advisories.rs	cache_stale_when_path_absent	rust	not-ported	made	silent	A cached advisory feed whose freshness marker does not exist counts as stale, so the feed is fetched rather than assumed fresh.
+src/registry_cache.rs	an_rfc3339_stamp_reads_as_unix_seconds	rust	not-ported	made	silent	A UTC timestamp of the exact form YYYY-MM-DDTHH:MM:SSZ converts to its Unix seconds (1970-01-01T00:00:00Z → 0, 2000-03-01T00:00:00Z → 951868800, 2026-11-20T21:30:00Z → 1795210200, leap years right), and a date without time or with month 13 is refused rather than read as some number.
+src/registry_cache.rs	the_age_of_the_copy_in_use_warns_then_refuses	rust	not-ported	made	silent	The cached registry document in use is silent up to 7 days old, warned about (saying 'N days ago') past 7 days through 30, and past 30 days install refuses, naming `--allow-stale`; a waiver (--offline / --allow-stale) turns the refusal back into a warning; when the age is measured from the registry's own signature the refusal says it was signed by the registry and that a newer one is not reaching 
+src/registry_index.rs	a_ranges_api_line_floor_is_its_lower_bound	rust	not-ported	made	silent	The floor a dependency range names is its lower bound padded to three parts (`>=0.9`→0.9.0, `^0.4`→0.4.0, `~1.2.3`→1.2.3, the `>=` part of a comma list wherever it stands); an exact pin (`0.9.12`, `=0.9.12`), `*` and a range with only an upper bound name no floor.
+src/registry_index.rs	a_deprecated_release_is_held_for_a_pin_and_skipped_by_a_range	program	not-ported	made	silent	A release marked deprecated in the index is chosen only by an exact pin: a range or `*` lands on the newest non-deprecated release, a range only the deprecated one satisfies resolves nothing, and the API-line choice falls back past it to the newest non-deprecated release.
+src/registry_index.rs	a_malformed_package_is_skipped_not_fatal	program	port	made	silent	One package entry whose version lacks a mandatory field (url, sha256 …) does not reject the index: the healthy packages still resolve, the malformed package is not offered, and exactly one report naming the package and the missing field is kept.
+src/registry_index.rs	a_release_row_names_the_library_artifacts_it_built	program	not-ported	made	silent	A `loft` release's index row lists the prebuilt library artifacts it built, keyed `<package>@<version>` then target triple, each with the building executable's 64-bit id (read exactly, above 2^63) and its file stem; the running loft finds only its own release's entry for the exact package version and triple, and a package's older `binaries` entry reads those two fields as absent while keeping its 
+src/registry_index.rs	a_clean_index_skips_nothing	program	port	made	—	A well-formed index reports no skipped package and offers every package in it (the control for the skip rule).
+src/registry_index.rs	a_structurally_broken_index_is_still_fatal	program	port	made	silent	An index that is not JSON, has an unsupported schema_version (99) or has no schema_version is refused whole; tolerance is per package only.
+src/registry_index.rs	rank_hits_orders_exact_prefix_then_description	rust	port	made	silent	A name search lists the package whose name equals the query first, then names that start with it, then packages that only mention it in their description.
+src/registry_index.rs	render_catalog_shows_latest_stable	rust	port	made	silent	The catalogue listing has a header counting the available packages and one line per package `<name> <version> — <description>` where the version is the newest that is neither yanked nor a prerelease.
+src/registry_index.rs	parses_triggers_field	program	not-ported	made	silent	A version's `triggers` list in the index (entries `method:receiver`) is read in order, unchanged.
+src/registry_index.rs	trigger_providers_unique_maps_ambiguous_omits	program	not-ported	made	silent	A method name that exactly one package's triggers carry maps to that package (two versions of one package count once); a name carried by two different packages maps to none, and is kept apart with its providers listed sorted and comma-joined (`glob,regex`) for the refusal that names them.
+src/registry_index.rs	the_catalog_maps_follow_the_newest_loadable_release	program	not-ported	made	silent	Only the newest loadable release of a package speaks for its triggers: a name carried only by an older release, a yanked one, a prerelease or one whose `loft` floor this loft does not meet is no trigger (methods and builders alike), and a package whose only release is yanked offers none.
+src/registry_index.rs	a_builder_entry_feeds_the_builder_map_and_not_the_method_map	program	not-ported	made	silent	A trigger whose receiver is `fn` (`set:fn`) is a builder answering a bare call `set(…)`, never a method `.set(`: builders and methods are separate maps, so a builder in one package does not make the same method name in another ambiguous.
+src/registry_index.rs	trigger_owners_maps_each_trigger_to_its_package	program	not-ported	made	silent	The full `method:receiver` → package map used before publishing gives each trigger's owner, one owner for a package that carries it in several versions, and none for a trigger nobody carries.
+src/registry_index.rs	parses_sample_index	rust	port	made	silent	Reading an index gives its schema version and, per package, its categories, yanked list and every version with url, size and dependency ranges exactly as written.
+src/registry_index.rs	rejects_wrong_schema_version	program	port	made	silent	An index whose schema_version is not the supported one (999) is refused.
+src/registry_index.rs	a_drop_in_that_needs_a_withheld_dependency_is_passed_over	program	not-ported	made	silent	When a package is held at a version, a newer release that declares itself a drop-in is still passed over if one of its dependency ranges is not met by the version the resolution keeps for that dependency; the answer is the newest drop-in whose dependencies fit, and the note lists each passed-over release with the dependency and range that would drag it (`0.1.2 core >=0.5.0`). With the dependency k
+src/registry_index.rs	a_library_held_on_an_older_base_takes_the_dependents_that_build_against_it	program	not-ported	made	silent	A range resolved inside its floor's API line picks the newest release whose own dependencies are met by what the resolution keeps (gpu kept at 0.5.0 ⇒ gpu_gl 0.3.8, not 0.3.9 which needs gpu >=0.6.0), naming the release passed over and why; with nothing kept or the base kept high enough the newest is taken.
+src/registry_index.rs	resolution_honours_declared_floors	rust	not-ported	made	silent	A fresh install takes the newest release; an upgrade from a held version stops at the newest release that declares itself API-compatible with a version at or below the held one, and reports the releases withheld past the break newest first; held at or past the break, the newest is taken and nothing is withheld.
+src/registry_index.rs	resolution_is_inert_without_declared_floors	rust	not-ported	made	silent	A package whose releases declare no compatibility floor is resolved exactly as if nothing were held: the newest satisfying release, nothing withheld.
+src/registry_index.rs	an_exact_pin_crosses_a_declared_break	rust	not-ported	made	silent	An exact pin, in any spelling (`0.4.0`, `=0.4.0`, ` = 0.4.0`), names its release even across a declared compatibility break from the held version, with nothing withheld; a range from the same held version does not cross the break.
+src/registry_index.rs	a_lock_holding_a_deprecated_release_keeps_it	program	not-ported	made	silent	A lock that holds a deprecated release keeps resolving that release (the release past the break is withheld and named), no other deprecated release of the line is taken in its place (held at one not in the index: nothing), and a non-deprecated drop-in in the line wins over the held deprecated one.
+src/registry_index.rs	a_floor_past_the_held_release_crosses_a_declared_break	rust	not-ported	made	silent	A range whose lower bound is above the held version is a deliberate step: it crosses a declared break to the newest release with nothing withheld; a range the held version still satisfies stays below the break and withholds the two newer releases.
+src/registry_index.rs	index_parses_both_compatibility_floors	rust	not-ported	made	silent	A version's `api_compatible_with` is read from the index when present and reads absent when the version does not declare it.
+src/registry_index.rs	find_best_version_skips_yanked	rust	not-ported	made	silent	A range never resolves to a yanked version: `^0.1` with 0.1.0 yanked answers 0.1.1.
+src/registry_index.rs	resolution_skips_a_release_this_loft_cannot_load	program	not-ported	made	silent	A release whose `loft` floor the running loft does not meet is not a candidate for a range or `*` (the newest loadable one is answered, or none if the range holds only unloadable ones); an exact pin still names it; a release with an empty floor stays a candidate; the held-version path agrees.
+src/registry_index.rs	an_exact_pin_still_resolves_a_yanked_version	rust	port	made	silent	A yanked version stays installable by exact pin in both spellings (`0.1.0`, `=0.1.0`), so a lock pinned across a yank still resolves; no range or `*` ever selects it.
+src/registry_index.rs	find_best_version_allows_prerelease	rust	port	made	silent	With prereleases allowed, `*` resolves to the newest version including a prerelease (0.2.0-beta).
+src/registry_index.rs	find_best_version_skips_prerelease_by_default	rust	not-ported	made	silent	Without the allow flag a prerelease is never chosen by a range or `*`: the newest non-yanked stable release is (0.1.1).
+src/registry_index.rs	satisfies_caret	rust	port	made	silent	`^x.y.z` admits versions from x.y.z up to but not including x.(y+1).0: 0.1.5 and 0.1.0 meet `^0.1.0`, 0.2.0 and 0.0.9 do not.
+src/registry_index.rs	satisfies_range	rust	port	made	silent	A comma list holds only when every part holds: 0.2.5 meets `>=0.2, <0.3`; 0.3.0 and 0.1.9 do not.
+src/registry_index.rs	satisfies_a_comma_list_whose_first_part_is_a_caret_or_tilde	rust	port	made	silent	A comma list is split before `^`/`~` is read, so `^0.1, <0.1.5` admits 0.1.3 and not 0.1.6, `^0.1, =0.2.0` refuses 0.2.0, and `~0.1.2, >=0.1.4` admits 0.1.4 and not 0.1.3.
+src/registry_index.rs	satisfies_star_or_empty	rust	port	made	—	An empty range and `*` admit every version.
+src/registry_index.rs	compare_semver_basics	rust	port	made	silent	Versions order by major, then minor, then patch, each compared as a number (1.3.0 > 1.2.99, 2.0.0 > 1.99.99, equal parts are equal).
+src/registry_index.rs	cache_dir_uses_dot_loft	program	port	made	silent	The registry cache is `<home>/.loft/registry`, where home is LOFT_HOME when set, else the user's home directory.
+src/registry_index.rs	extract_dir_format	rust	port	made	—	A package version is installed in the directory `<cache>/<package>-<version>`.
+src/registry_index.rs	a_branch_address_splits_at_the_branch_the_advertisement_lists	rust	not-ported	made	—	Given the repository's ref advertisement, an address tail `<branch>/<path>` is split at a branch the advertisement lists under refs/heads and answers that branch's commit and the path below it; a pull ref, a name no branch has, and a branch with no file path after it answer nothing.
+src/registry_index.rs	a_branch_named_with_a_slash_wins_over_its_own_prefix	rust	not-ported	made	silent	When both `feature` and `feature/x` are branches, the longest branch name that is a whole path prefix wins (`feature/x/index.json` is on feature/x; `feature/y/index.json` is file y/index.json on feature); a branch whose name is only a textual start of the first component (`ma` for `main/…`) is not it.
+src/registry_index.rs	a_tag_or_a_malformed_commit_is_never_the_branch	rust	not-ported	made	—	Only refs/heads entries with a well-formed commit id (40 or 64 hex digits) name a branch: a tag of the same name and a head whose id is not a commit id answer nothing; a 64-digit id is accepted.
+src/registry_index.rs	a_half_read_advertisement_picks_no_commit	rust	not-ported	made	—	An advertisement that is cut short, has a length that is not hex, a length too small to hold itself, or is empty yields no commit at all, even when an earlier ref line is intact.
+src/registry_index.rs	the_pair_is_read_from_the_commit_the_branch_is_at	rust	not-ported	made	—	Fetching the index by a branch address first asks the host which commit the branch is at, then reads the index and both signatures at THAT commit (four requests, none through the branch address), so index and signature come from one moment even while the branch address serves an old index beside a new signature; the result records the commit.
+src/registry_index.rs	without_the_advertisement_the_pair_is_two_reads_and_says_so	rust	not-ported	made	—	When the host gives no advertisement, the index and signature are read through the address as given, and the result says no commit pinned them (control: the same host then hands out old index + new signature).
+src/registry_index.rs	a_branch_the_advertisement_does_not_list_is_read_as_given	rust	not-ported	made	—	If the advertisement does not list the branch the address names, the address is read as given and no commit is recorded.
+src/registry_index.rs	the_long_branch_spelling_pins_the_same_commit	rust	not-ported	made	—	The address spelling `…/refs/heads/<branch>/<path>` pins to the same commit as `…/<branch>/<path>`.
+src/registry_index.rs	an_address_that_names_a_commit_asks_for_no_advertisement	rust	not-ported	made	—	An address that already names a commit is read directly: exactly three requests (the file, `.sig`, `.sig2`), no advertisement, and the result records that commit.
+src/registry_index.rs	the_prefixed_signature_travels_beside_the_raw_one	rust	not-ported	made	silent	The purpose-prefixed signature `.sig2` is fetched beside `.sig` and carried with it as one value that splits back into the two; a host without `.sig2` gives the raw signature alone; a `.sig2` request that fails (as opposed to being absent) fails the fetch.
+src/registry_index.rs	the_cache_writes_and_reads_both_signatures	rust	not-ported	made	silent	The cache stores the two signatures as two files (`index.json.sig` the raw one, readable by older lofts; a `.sig2` beside it) and reads them back as the value written; writing a raw-only signature removes the previous `.sig2`.
+src/registry_index.rs	a_mirror_or_a_local_file_is_read_as_given	rust	not-ported	made	—	An address that is not a branch address of the known host shape (a mirror, a file: URL, a too-short path) is read as given: three requests (file, `.sig`, `.sig2`), no advertisement, no commit.
+src/registry_index.rs	a_file_missing_at_the_commit_is_an_error_about_the_address_asked_for	rust	not-ported	made	silent	If the index is missing at the commit the branch is at, the fetch fails with an error that starts `fetching <the address the user asked for>: `, and the stale copy at the branch address is never read in its place.
+src/registry_index.rs	a_signature_absent_at_the_commit_is_an_empty_one	rust	not-ported	made	—	A signature that is absent (not found) at the commit gives an empty signature with the index and commit still answered; it is not an error.
+src/registry_index.rs	a_signature_that_could_not_be_fetched_fails_the_fetch	rust	not-ported	made	silent	A signature whose download failed (timeout, as opposed to absent) fails the whole fetch with `fetching <asked>.sig: <cause naming the address actually read>`, with and without commit pinning; it is never answered as an empty signature.
+src/registry_index.rs	an_advertisement_that_could_not_be_fetched_reads_the_address_as_given	rust	not-ported	made	—	An advertisement request that gets no answer is treated like an absent one: the address is read as given (advertisement, file, `.sig`, `.sig2` asked in that order), no commit recorded, no error.
+src/registry_index.rs	registry_url_respects_env_override	rust	port	made	silent	The registry address is the value of LOFT_REGISTRY_URL when set, else https://raw.githubusercontent.com/loft-lang/registry/main/index.json.
+src/registry_index.rs	search_results_surfaces_functions_stdlib_and_metadata	program	port	made	silent	Search finds a function inside a registry package and lists it under that package, finds a stdlib function and marks it stdlib, ranks an exact package-name match above a function match, lists every package (no functions, no stdlib) for an empty query, and answers nothing for a miss.
+src/registry_index.rs	search_ranks_by_relevance_not_alphabet	program	port	made	silent	Search orders by how well a package answers, not by name: a query word must start a word (`date` does not match `updates`), every query word must be found, the best-matching function is listed first in its package, a plural finds the singular, and when no item has all the words strict search is empty while the closest-match fallback still names the nearest package.
+src/registry_index.rs	a_word_starts_after_punctuation_a_case_change_or_a_digit_run	rust	port	made	silent	A search term matches only at a word start, where a word starts after punctuation or `_`, at a lower-to-upper case change, and at the start of a digit run (`overlap` in rects_overlap, `message` in WsMessage, `256` in sha256, not `date` in updates/candidate); a trailing plural `s` is dropped from a term except after `s` or from a very short word (arguments→argument, class and gls unchanged).
+src/registry_index.rs	the_parsed_index_is_shared_until_the_file_changes	program	not-ported	made	silent	Looking up names in the cached index parses the file once per version of the file (a second lookup reuses the first parse), and a replaced index file is read again so the answer follows the new content.
+src/registry_index.rs	parse_index_reads_api_field_and_defaults_empty	program	not-ported	made	—	A version's `api` list (signature + doc per item) is read from the index; an index without the field reads it as empty and is not an error.
+src/registry_index.rs	search_matches_all_query_terms_google_like	program	port	made	silent	A multi-word query hits an item only when every word is found somewhere in its signature plus documentation (words may be on different doc lines, or one in the signature and one in the doc); one absent word means no hit.
+src/registry_index.rs	a_body_at_the_ceiling_is_kept_whole	rust	c-runtime	made	silent	A downloaded body exactly as long as the ceiling is accepted whole.
+src/registry_index.rs	a_body_over_the_ceiling_is_refused_rather_than_truncated	rust	c-runtime	made	silent	A body one byte over the ceiling is refused outright, never returned cut short, and the refusal names the ceiling it hit and LOFT_MAX_DOWNLOAD as the way past it.
+src/registry_index.rs	a_zero_ceiling_reads_without_limit	rust	c-runtime	made	silent	A ceiling of 0 means no ceiling: a body of any size is read whole.
+src/registry_index.rs	the_sidecar_is_built_from_the_index_and_then_answers_on_its_own	rust	not-ported	made	—	The first request for the trigger maps parses the index and leaves a derived `triggers.json` beside it; the next request is answered from that file without reading the index.
+src/registry_index.rs	a_sidecar_stamped_for_a_different_index_is_rebuilt	rust	not-ported	made	silent	A sidecar whose recorded index length/modification time does not match the current index is discarded: the maps are rebuilt from the index and the rebuilt sidecar is written back.
+src/registry_index.rs	a_sidecar_from_another_derivation_is_rebuilt	program	not-ported	made	silent	A sidecar without the current derivation stamp (written by an older loft that derived the maps differently) is rebuilt from the index even when its index stamp matches, and the rewritten sidecar carries the derivation stamp.
+src/registry_index.rs	an_absent_index_yields_an_empty_map_and_writes_nothing	rust	not-ported	made	—	With no cached index the trigger maps are empty and no sidecar file is created.
+src/registry_index.rs	a_replaced_file_is_never_read_half_written	rust	port	made	silent	Replacing a cached file (the index) is atomic for readers: while one process rewrites it repeatedly, every read by another sees one whole generation (right length, one content), never a short or mixed file.
+src/registry_index.rs	a_matched_pair_is_accepted_on_the_first_look	rust	not-ported	made	—	A cached index whose signature matches is accepted on the first read, without the settle pause.
+src/registry_index.rs	a_pair_torn_by_a_refresh_settles_into_the_new_generation	rust	not-ported	made	—	If the cached index is already the new generation while its signature file is still the old one (a refresh in progress), the reader re-reads after a short pause and accepts the matched pair on the second attempt instead of reporting an invalid signature.
+src/registry_index.rs	a_signature_that_never_matches_is_still_refused	rust	not-ported	made	silent	A cached pair whose signature never comes to match is refused after the settle attempts; retrying never turns a real mismatch into acceptance.
+src/registry_index.rs	writing_a_pair_replaces_both_and_an_empty_signature_replaces_neither	rust	not-ported	made	silent	Writing the cached index with a signature replaces both files; writing it with an EMPTY signature replaces the index and leaves the cached signature file as it was; no temporary files are left in the cache directory.
+src/registry_signing.rs	a_prefixed_signature_binds_its_purpose	rust	not-ported	made	silent	A registry document's signature is checked over the document prefixed with its purpose (`loft-registry-index-v1\0` or `loft-registry-advisories-v1\0`): a signature made for the index does not verify the same bytes as an advisory feed; when a prefixed signature is present it alone decides (a wrong prefixed one beside a valid raw one is invalid, no fallback); a raw-only signature is accepted only du
+src/registry_signing.rs	malformed_signature_detected	rust	not-ported	made	silent	A signature that is not exactly 64 bytes is reported as malformed (corrupt signature), distinct from a wrong signer, and is never accepted.
+src/registry_signing.rs	empty_trust_roots_yield_no_trust_root	rust	not-ported	made	silent	A tool built with no trusted registry keys answers 'no trust root' for any well-formed signature (so the caller can refuse unless --allow-unsigned), never 'valid'.
+src/registry_signing.rs	non_empty_trust_root_verifies_a_matching_signature	rust	not-ported	made	—	A document signed by any one of the trusted registry keys verifies as valid.
+src/registry_signing.rs	signs_and_verifies_against_known_key	rust	c-runtime	made	silent	Ed25519 verification accepts a signature made by the matching key over the exact message and rejects it when one signature byte or the message is changed.
 src/repl.rs	completes_identifier_prefix	rust	—	open	—	—
 src/repl.rs	completes_word_mid_line	rust	—	open	—	—
 src/repl.rs	completes_colon_command	rust	—	open	—	—
@@ -1252,31 +1252,31 @@ src/script.rs	split_counts_top_level_items	program	—	open	—	—
 src/script.rs	an_escaped_quote_inside_a_hole_does_not_end_the_item	program	—	open	—	—
 src/script.rs	scan_string_end_spans_holes_and_their_nested_strings	program	—	open	—	—
 src/script.rs	no_corpus_file_classifies_as_script	rust	—	open	—	—
-src/self_update.rs	an_index_without_a_toolchain_entry_is_not_up_to_date	rust	—	open	—	—
-src/self_update.rs	a_newer_release_built_for_this_host_is_offered	rust	—	open	—	—
-src/self_update.rs	a_release_floored_above_this_loft_is_still_offered	program	—	open	—	—
-src/self_update.rs	calendar_versions_order_numerically	rust	—	open	—	—
-src/self_update.rs	the_newest_version_reports_current	rust	—	open	—	—
-src/self_update.rs	an_older_registry_never_downgrades	rust	—	open	—	—
-src/self_update.rs	a_yanked_newest_is_not_offered	rust	—	open	—	—
-src/self_update.rs	a_release_without_a_build_for_this_target_says_so	rust	—	open	—	—
-src/self_update.rs	host_triple_is_one_the_release_publishes	rust	—	open	—	—
-src/self_update.rs	applying_a_bundle_replaces_the_files_it_claims	program	—	open	—	—
-src/self_update.rs	a_file_the_bundle_does_not_claim_is_never_touched	program	—	open	—	—
-src/self_update.rs	a_staged_bundle_that_fails_its_manifest_moves_nothing	program	—	open	—	—
-src/self_update.rs	a_failure_part_way_restores_the_installation	program	—	open	—	—
-src/self_update.rs	a_bundle_listing_an_escaping_path_is_refused	rust	—	open	—	—
-src/self_update.rs	a_bundle_without_a_manifest_still_installs	program	—	open	—	—
-src/self_update.rs	a_manifest_less_bundle_still_touches_only_its_own_files	rust	—	open	—	—
-src/self_update.rs	force_installs_a_bundle_that_contradicts_its_manifest	program	—	open	—	—
-src/self_update.rs	a_flagged_running_version_is_reported_with_its_fix	rust	—	open	—	—
-src/self_update.rs	the_most_severe_advisory_is_reported_first	rust	—	open	—	—
-src/self_update.rs	a_fixed_version_has_no_flags	rust	—	open	—	—
-src/self_update.rs	a_version_outside_the_affected_range_has_no_flags	rust	—	open	—	—
-src/self_update.rs	a_bundle_whose_hash_the_index_does_not_name_is_never_unpacked	program	—	open	—	—
-src/self_update.rs	a_zip_entry_that_escapes_the_staging_directory_lands_nowhere	program	—	open	—	—
-src/self_update.rs	a_bundle_listing_an_absolute_path_is_refused	rust	—	open	—	—
-src/self_update.rs	a_symlink_entry_pointing_outside_writes_nothing_there	program	—	open	—	—
+src/self_update.rs	an_index_without_a_toolchain_entry_is_not_up_to_date	rust	port	made	silent	An index with no toolchain entry is reported as 'nothing published / nothing checked', distinguishable from 'you are up to date'.
+src/self_update.rs	a_newer_release_built_for_this_host_is_offered	rust	not-ported	made	silent	A newer release that has a build for this host is offered: from the running version to the newest, with that build's URL and hash.
+src/self_update.rs	a_release_floored_above_this_loft_is_still_offered	program	not-ported	made	silent	A toolchain release whose own `loft` floor is above the running loft is still offered by self-update (library resolution skips such a release; the updater must not).
+src/self_update.rs	calendar_versions_order_numerically	rust	not-ported	made	silent	Toolchain versions order numerically, not as text: 2026.10.0 is newer than 2026.9.0.
+src/self_update.rs	the_newest_version_reports_current	rust	not-ported	made	—	Running the newest listed version reports 'current', with no offer.
+src/self_update.rs	an_older_registry_never_downgrades	rust	not-ported	made	silent	If the registry lists only older releases than the running one, no update is offered: self-update never downgrades.
+src/self_update.rs	a_yanked_newest_is_not_offered	rust	not-ported	made	silent	A yanked newest release is skipped: the newest non-yanked one is offered.
+src/self_update.rs	a_release_without_a_build_for_this_target_says_so	rust	not-ported	made	—	A newer release with no build for this host is reported as such, naming the version, this host's triple and the triples it was built for — not as 'up to date'.
+src/self_update.rs	host_triple_is_one_the_release_publishes	rust	port	made	—	The name the tool derives for its own host platform is one of the names a release is published under (aarch64-apple-darwin, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu), so the lookup for 'my build' can succeed.
+src/self_update.rs	applying_a_bundle_replaces_the_files_it_claims	program	not-ported	made	silent	Applying a verified update bundle replaces every file the bundle's manifest claims with the bundle's copy, and the updated installation then verifies against its manifest.
+src/self_update.rs	a_file_the_bundle_does_not_claim_is_never_touched	program	not-ported	made	silent	An update touches only the files the bundle's manifest claims: other files in the same prefix (someone else's binary in bin/, unrelated files) are left byte-identical.
+src/self_update.rs	a_staged_bundle_that_fails_its_manifest_moves_nothing	program	not-ported	made	silent	A staged bundle whose files contradict its own manifest is refused before anything in the installation is changed.
+src/self_update.rs	a_failure_part_way_restores_the_installation	program	not-ported	made	silent	A bundle whose manifest lists a file it does not ship is refused (naming it missing) and the installation is left exactly as it was — no partial update.
+src/self_update.rs	a_bundle_listing_an_escaping_path_is_refused	rust	not-ported	made	silent	A bundle manifest entry with a path that climbs out of the installation (`../../etc/passwd`) makes the bundle refused.
+src/self_update.rs	a_bundle_without_a_manifest_still_installs	program	not-ported	made	—	A bundle with no manifest at all (hand-assembled) is still installed: every file it contains is placed.
+src/self_update.rs	a_manifest_less_bundle_still_touches_only_its_own_files	rust	not-ported	made	silent	A manifest-less bundle touches only the files it contains: a neighbour in the same prefix is untouched.
+src/self_update.rs	force_installs_a_bundle_that_contradicts_its_manifest	program	not-ported	made	—	A bundle that contradicts its manifest is refused by default and installed when the user passes --force.
+src/self_update.rs	a_flagged_running_version_is_reported_with_its_fix	rust	port	made	silent	If the RUNNING toolchain version lies in an advisory's affected range, every such advisory is reported together with the version that fixes it.
+src/self_update.rs	the_most_severe_advisory_is_reported_first	rust	not-ported	made	—	Advisories are reported most severe first (a security-critical one before a plain bug).
+src/self_update.rs	a_fixed_version_has_no_flags	rust	not-ported	made	silent	A version at or past an advisory's fixed version gets no flag.
+src/self_update.rs	a_version_outside_the_affected_range_has_no_flags	rust	not-ported	made	silent	A version older than an advisory's affected range gets no flag (the check is a range test, not 'warn on everything').
+src/self_update.rs	a_bundle_whose_hash_the_index_does_not_name_is_never_unpacked	program	not-ported	made	silent	A downloaded update bundle is unpacked only if its hash equals the one the signed index names; on a mismatch nothing is unpacked; a staging directory that already exists is refused as not ours and nothing is written into it; on a match the staged root is where bin/loft actually is (inside the archive's wrapper directory).
+src/self_update.rs	a_zip_entry_that_escapes_the_staging_directory_lands_nowhere	program	not-ported	made	silent	An archive entry whose name escapes (`../../x` or an absolute path) writes nothing outside the staging directory, even when the archive's hash matches.
+src/self_update.rs	a_bundle_listing_an_absolute_path_is_refused	rust	not-ported	made	silent	A bundle manifest entry with an absolute path (`/etc/…`) makes the bundle refused, and nothing in the installation moves.
+src/self_update.rs	a_symlink_entry_pointing_outside_writes_nothing_there	program	not-ported	made	silent	A symlink entry in the archive that points outside the staging directory never causes a write outside it: a later entry under the link's name does not land in the link's target.
 src/serve.rs	frame_len_forms	rust	—	open	—	—
 src/serve.rs	read_masked_text_frame	rust	—	open	—	—
 src/source_name.rs	a_stored_name_reads_back_in_another_checkout	program	—	open	—	—
