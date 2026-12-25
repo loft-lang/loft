@@ -55,6 +55,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pr_checks
+
 ROOT = Path(__file__).resolve().parent.parent
 # The checkout's own git directory: `.git` is a FILE in a worktree, naming the real one.
 STATE = Path(subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=ROOT,
@@ -279,26 +281,26 @@ def plan(mode, paths, base, want_tests, pr=False, fresh=False):
     added = added_paths(base)
     # Phase A — no binary needed; these run concurrently while the dev binary builds.
     if rs:
-        steps.append(Step("fmt", "cargo fmt -- --check", rs, "A"))
+        steps.append(Step("fmt", pr_checks.command("format"), rs, "A"))
     if rs or loft or formal:
-        steps.append(Step("rule tags", "python3 scripts/rule_tags.py check", rs or loft or formal, "A"))
+        steps.append(Step("rule tags", pr_checks.command("rule-tags"), rs or loft or formal, "A"))
     if src:
-        steps.append(Step("o_proxy", "python3 scripts/o_proxy_check.py", src, "A"))
+        steps.append(Step("o_proxy", pr_checks.command("o_proxy"), src, "A"))
     if receipts:
-        steps.append(Step("receipts review", "python3 scripts/falsify-review.py --check", receipts, "A"))
+        steps.append(Step("receipts review", pr_checks.command("receipts-review"), receipts, "A"))
     if added:
-        steps.append(Step("feature coverage", "scripts/feature_coverage.sh --check",
+        steps.append(Step("feature coverage", pr_checks.command("feature-coverage"),
                           ", ".join(added[:2]) + (f" +{len(added) - 2}" if len(added) > 2 else ""), "A"))
     if md or rs or loft:
         steps.append(Step("doc gate",
-                          f"python3 scripts/doc_lint.py --gate --since \"$(git merge-base origin/main HEAD)\" --changed",
+                          pr_checks.command("doc-lint"),
                           md or rs or loft, "A"))
     if md or stdlib:
-        steps.append(Step("doc drift", "scripts/check_doc_drift.sh -q", md or stdlib, "A"))
+        steps.append(Step("doc drift", pr_checks.command("doc-drift"), md or stdlib, "A"))
     # Phase B — one cargo at a time.
     if rs or stdlib:
         steps.append(Step("build", "cargo build -q --bin loft " + " ".join(PROBE), rs or stdlib, "B"))
-        steps.append(Step("cargo check", "cargo check -q --all-targets", rs or stdlib, "B"))
+        steps.append(Step("cargo check", pr_checks.command("cargo-check"), rs or stdlib, "B"))
     if src:
         steps.append(Step("clippy", "cargo clippy -q --bin loft -- -D warnings", src, "B"))
     if tests_rs:

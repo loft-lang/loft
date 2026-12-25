@@ -99,6 +99,7 @@ scripts/lil_tools_fetch.py [--list]       # take the loft-in-loft check tools fr
                                          #   Every check does this itself; `--local-tools` or
                                          #   LOFT_LIL_TOOLS=local builds here instead
                                          #   (DEBUG_LOFT_IN_LOFT.md § Where the check's tools come from)
+scripts/pr_checks.py                     # the quick checks a pull request and a pass run, by the same commands (--list)
 scripts/ready_overview.py [COMMIT]       # can integration-ready carry `daily-pr`: what is fixed on it,
                                          #   what was found by way of that, the round on it, and how the
                                          #   loft-written compiler stands beside the Rust one

@@ -1735,7 +1735,7 @@ jobs:
             git fetch --no-tags origin main >/dev/null 2>&1 || true
             base="origin/main"
           fi
-          scripts/check_bundle_fresh.sh "$base"
+          python3 scripts/pr_checks.py browser-bundle --base "$base"
 
   # Markdown-renderer smoke test (the loft-view HTTP renderer).  Extracted from
   # the per-platform `Test` matrix: it tests platform-independent rendering (no
@@ -1822,7 +1822,7 @@ jobs:
         #
         # ⚠ Add this job to branch protection's required checks — the YAML
         # cannot make itself required.
-        run: scripts/sync-fixtures.sh --check-unreleased
+        run: python3 scripts/pr_checks.py fixtures-unreleased
 
   registry-coverage:
     # @windows-exempt: platform-free — reads the registry index
@@ -1852,7 +1852,7 @@ jobs:
         # scripts/.lint_comments_baseline.  The script always exits 0 — new flags
         # surface as GitHub warning annotations, never block the PR.  Standard
         # + baseline ratchet + cleanup workflow: doc/claude/DOC_QUALITY.md § Check.
-        run: scripts/lint_comments.sh --check
+        run: python3 scripts/pr_checks.py comments
 
   # A contract doc states what holds now; its history goes to `<doc>-history.md` (DOC_QUALITY
   # § Maintainer docs 4).  The rule is a judgement, so it is not a merge gate (RELEASE.md
@@ -1869,7 +1869,7 @@ jobs:
       - name: No new date, hash or status word in a contract doc
         run: |
           git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
-          python3 scripts/doc_lint.py --since FETCH_HEAD --changed --fail-on timeline
+          python3 scripts/pr_checks.py doc-timeline --base FETCH_HEAD
 
   # @PLAN53 Wave 2 — the per-PR ASan gate.  ASan is cheap enough (~few min,
   # ubuntu-only, parallel under the windows `Test` long pole) to gate every PR,
@@ -2014,17 +2014,14 @@ jobs:
             ubuntu-cargo-clippy-
 
       - name: Clippy (deny warnings)
-        run: cargo clippy -- -D warnings
+        run: python3 scripts/pr_checks.py clippy
 
       - name: Clippy (all targets, all features, deny warnings)
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: python3 scripts/pr_checks.py clippy-all
       # @PLN184 E1 — the Windows leg of this job: lint the code `cfg(windows)` hides from the
-      # Linux run, cross-target on this runner (no Windows runner needed for a lint).  Without
-      # default features: `ring` (registry, remote-store) needs a Windows C toolchain to build.
+      # Linux run, cross-target on this runner (no Windows runner needed for a lint).
       - name: Clippy (the Windows target, deny warnings)
-        run: |
-          rustup target add x86_64-pc-windows-msvc
-          cargo clippy --lib --bins --no-default-features --features mmap,native-extensions,threading,random --target x86_64-pc-windows-msvc -- -D warnings
+        run: python3 scripts/pr_checks.py clippy-windows
       - name: Save cargo cache (main only)
         if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
@@ -2049,7 +2046,7 @@ jobs:
           components: rustfmt
 
       - name: Check formatting
-        run: cargo fmt -- --check
+        run: python3 scripts/pr_checks.py format
 
   # loft's own source in the ONE format `loft fmt` writes (FORMATTER.md § The CI check): loft
   # in loft (`selfhost/`) and the in-tree libraries (`lib/`); a published library's own CI runs
@@ -2089,7 +2086,7 @@ jobs:
       - name: Build loft
         run: cargo build --release --bin loft
       - name: loft in loft and the in-tree libraries are in the canonical format
-        run: target/release/loft fmt --check selfhost lib
+        run: python3 scripts/pr_checks.py loft-format
 
   # Prevent browser-side "Failed to grow table" / "import mismatch"
   # errors from reaching the deployed site by rebuilding BOTH browser
@@ -2304,7 +2301,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Run drift checks
-        run: scripts/check_doc_drift.sh
+        run: python3 scripts/pr_checks.py doc-drift
 
       # The documentation lint's PR gate (doc/claude/DOC_CONTRACT.md, @PLN172).  It blocks
       # only GROWTH: a change may not add a stamp, history or two-h1 finding, and may not
@@ -2315,7 +2312,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
-          python3 scripts/doc_lint.py --gate --since FETCH_HEAD --changed
+          python3 scripts/pr_checks.py doc-lint --base FETCH_HEAD
 
       # The label guard's parser (`.github/scripts/label-guard.js`) decides which
       # triage labels an issue body asks for.  Every way it can be wrong is
@@ -2325,14 +2322,14 @@ jobs:
       # on the way in (the `wa:` dropdown was never read; a freeform filer had no
       # channel), so this is not a formality.
       - name: Label-guard parser selftest
-        run: node tools/label_guard_selftest.mjs
+        run: python3 scripts/pr_checks.py label-guard
 
       # The same argument for the `Contract:` trailer parser: the push workflow
       # applies the `contract:` label off it, and a regex that stopped matching
       # would apply nothing — indistinguishable from a fix nobody judged, which
       # is the one reading that axis must never get wrong.
       - name: Contract-trailer parser selftest
-        run: python3 scripts/contract_labels.py --self-test
+        run: python3 scripts/pr_checks.py contract-trailer
 
       - name: Summary
         if: always()
@@ -2363,9 +2360,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Coverage — every implementation file maps to a catalogue entry
-        run: scripts/feature_coverage.sh --check
+        run: python3 scripts/pr_checks.py feature-coverage
       - name: Hygiene — no dangling @F/@I tag
-        run: scripts/feature_hygiene.sh --check
+        run: python3 scripts/pr_checks.py feature-tags
 
   # @PLAN53 — surface the latest nightly health as a sticky PR comment, from
   # BOTH nightly sources: miri.yml (Miri / ASan / toolchain-matrix) and the

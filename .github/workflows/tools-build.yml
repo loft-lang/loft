@@ -202,7 +202,7 @@ jobs:
           if-no-files-found: ignore
 
   clippy:
-    # @windows-exempt: the PR gate's clippy job lints the Windows target too
+    # @windows-exempt: lints the Windows target from Linux, as the PR gate's clippy job does
     name: clippy
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -224,8 +224,28 @@ jobs:
           restore-keys: |
             ubuntu-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}-
             ubuntu-cargo-clippy-
-      - name: Clippy (deny warnings)
-        run: cargo clippy --bin loft --lib -- -D warnings
+      - name: Every target compiles, and clippy (deny warnings), for Windows too
+        run: python3 scripts/pr_checks.py cargo-check clippy clippy-all clippy-windows
+
+  quick:
+    # @windows-exempt: reads the tree's text, the same on every platform
+    name: quick checks of every push
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/checkout-suite
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Every check that reads the text alone
+        run: python3 scripts/pr_checks.py
+      - name: The documentation timeline (reports only)
+        if: always()
+        continue-on-error: true
+        run: python3 scripts/pr_checks.py doc-timeline
 
   registers:
     # @windows-exempt: reads the tree's text, the same on every platform
@@ -240,8 +260,6 @@ jobs:
         run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
       - name: No conflict marker is left
         run: "! git grep -nE '^(<<<<<<<|>>>>>>>) '"
-      - name: Every cited rule exists
-        run: python3 scripts/rule_tags.py check
       - name: Every decision has its sites
         run: make index && python3 scripts/decisions.py check
       - name: Every cell of the pinned suite sits under a rule it cites
@@ -335,8 +353,6 @@ jobs:
       - uses: ./.github/actions/checkout-suite
       - name: Get loft
         run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
-      - name: Documentation lint, no finding that main does not have
-        run: python3 scripts/doc_lint.py --gate --since "$(git merge-base origin/main HEAD)" --changed
       - name: The script that updates and offers a branch
         if: always()
         run: python3 scripts/integration_test.py
@@ -350,16 +366,20 @@ jobs:
         if: always()
         run: python3 scripts/emit_compare_test.py
       - name: Links and references resolve
-        run: make index && scripts/check_doc_drift.sh
+        run: make index && python3 scripts/pr_checks.py doc-drift
       - name: The programs of the user documentation work
         if: always()
         run: python3 scripts/user_docs_check.py
       - name: The feature catalogue is in step
         if: always()
-        run: scripts/feature_hygiene.sh --check && make features-check
+        run: make features-check
       - name: A port's citations name what is there
         if: always()
         run: python3 scripts/port_citations.py
+      - name: The format of loft's own source (reports only, FORMATTER.md § The CI check)
+        if: always()
+        continue-on-error: true
+        run: python3 scripts/pr_checks.py loft-format
 
   census:
     # @windows-exempt: counts over the compiler's sources and its output, the same on every platform
@@ -493,7 +513,7 @@ jobs:
     # @windows-exempt: moves a branch; what it stands for are the Linux builds above
     name: integration-ready
     # Every job that can be red over the commit; `emitted-c` only reports.
-    needs: [loft, tools, state, suite, clippy, registers, programs, documents, census, hygiene]
+    needs: [loft, tools, state, suite, clippy, quick, registers, programs, documents, census, hygiene]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -530,7 +550,7 @@ jobs:
   timings:
     # @windows-exempt: keeps the figures of the Linux jobs above
     name: keep what this pass cost
-    needs: [loft, tools, state, suite, clippy, registers, programs, documents, census, hygiene, emitted-c-report, ready]
+    needs: [loft, tools, state, suite, clippy, quick, registers, programs, documents, census, hygiene, emitted-c-report, ready]
     # A red pass is measured too.  This job reports: nothing depends on it, and it makes nothing red.
     if: always()
     continue-on-error: true
