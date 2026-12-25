@@ -2884,6 +2884,11 @@ fn rotate_list(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, in_loop: b
       continue;
     }
     target = tb[0]!;
+    // `@FR-O-Owner` — a vector whose elements have a drop cascade is not rotated: its rebind
+    // takes the buffer aside before the call (`Scopes::producer_owned_rebind`).
+    if el_types::type_owns(e, el_types::base(el_vars::tp(vars, target)), []) {
+      continue;
+    }
     buf = tb[1]!;
     partner = -1;
     for rp in vars.rot_partners {

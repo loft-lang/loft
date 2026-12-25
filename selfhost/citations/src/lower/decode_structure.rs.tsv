@@ -1,3 +1,2 @@
 uncarried	0
 port	lib/loft_opt/src/opt_decode_structure.loft
-registered	@FR-R-SliceInto	the port owes it: the `slice into` arm of a producer's return, a byte-string field read as a built slot (the port declines the root and keeps the built value); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

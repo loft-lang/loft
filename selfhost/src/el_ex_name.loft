@@ -644,7 +644,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   raw_subj = el_ir::unspan(x.code);
   rep = repeatable_place(e, raw_subj);
   stable = raw_subj;
-  if (captures && !(raw_subj is NdVar)) || (len(resolved) > 1 && !rep) {
+  if (captures || len(resolved) > 1) && !rep {
     tmp = el_vars::create_unique(vars, "is_subj", stp);
     el_vars::set_defined(vars, tmp);
     cond += [el_ir::v_set(tmp, x.code)];

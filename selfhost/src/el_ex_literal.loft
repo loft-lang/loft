@@ -125,7 +125,7 @@ pub fn push_op(t: ir::TypeT) -> text {
     TyCharacter => "OpPushCharacter",
     TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpPushEnum" },
     // A nullable plain integer element is pushed as the integer it is stored as.
-    TyOptional { inner } => match inner { TyInteger { spec } => if el_types::narrow_width(spec) > 0 || el_types::uint4(spec) { "" } else if el_types::int4(spec) { "OpPushInt4" } else { "OpPushInt" }, TyFloat => "OpPushFloat", TySingle => "OpPushSingle", TyBoolean => "OpPushBoolean", TyCharacter => "OpPushCharacter", _ => "" },
+    TyOptional { inner } => match inner { TyInteger { spec } => if el_types::narrow_width(spec) > 0 || el_types::uint4(spec) { "" } else if el_types::int4(spec) { "OpPushInt4" } else { "OpPushInt" }, TyFloat => "OpPushFloat", TySingle => "OpPushSingle", TyBoolean => "OpPushBoolean", TyCharacter => "OpPushCharacter", TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpPushEnum" }, _ => "" },
     _ => ""
   }
 }
