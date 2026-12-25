@@ -482,7 +482,8 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   is equal in its development, production and ship builds.  The `--ship` tier of loft in loft is
   therefore part of the switch, not of the cut.
 - **R16 — the flat `registry.txt` format goes (owner, 2026-12-25).**  It is not ported, and
-  it leaves the Rust tool too, before the cut.  Its six tests leave; choosing a version and
+  it leaves the Rust tool too, before the cut.  Taking it out of the Rust and the tools is the
+  owner's side; this plan only stops counting it.  Its six tests leave; choosing a version and
   classing an installed package stay properties of the tool, on the JSON index.
 
 ## Open design questions
