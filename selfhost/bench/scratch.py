@@ -222,6 +222,9 @@ def source_stamp(root):
     return stamp
 
 
+GET_LOFT = "`scripts/lil_tools_fetch.py loft` fetches this tree's, or says to build it"
+
+
 def loft_not_of_tree(root, loft):
     """Why `loft` is not the compiler of the tree at `root`, or None.  A binary carries a hash of
     the sources it was built from, so a copy, or a build of another checkout, is the tree's own
@@ -230,12 +233,12 @@ def loft_not_of_tree(root, loft):
     (DEBUG_LOFT_IN_LOFT.md § First, the binary)."""
     loft = os.path.realpath(loft)
     if not os.path.isfile(loft):
-        return f"no loft binary at {loft}"
+        return f"no loft binary at {loft}: {GET_LOFT}"
     ident = loft_compiler_identity(root, loft)
     if not ident.startswith("stamp:"):
         return f"{loft} does not say which sources it was built from"
     if f"|{source_stamp(root)}/" not in ident:
-        return f"{loft} was built from other sources than this tree's ({', '.join(STAMP_INPUTS)}): rebuild it"
+        return f"{loft} was built from other sources than this tree's ({', '.join(STAMP_INPUTS)}): {GET_LOFT}"
     return None
 
 
@@ -1129,6 +1132,8 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
     a build from the same inputs (`from_github`); else built here.  Two runs that want
     the same tool at once build it once, the second waiting for the first."""
     root = os.path.abspath(root)
+    if not os.path.isfile(loft):
+        sys.exit(loft_not_of_tree(root, loft))
     name = os.path.splitext(os.path.basename(src))[0]
     bin_name = name + (".exe" if os.name == "nt" else "")
     if os.environ.get("LOFT_NO_TOOL_CACHE"):

@@ -4,9 +4,15 @@
 """Take the loft-in-loft check tools from GitHub instead of building them (minutes each).
 
     scripts/lil_tools_fetch.py              fetch what fits this checkout; every check then finds it
+    scripts/lil_tools_fetch.py loft         put the compiler of these sources at target/release/loft,
+                                            without a Rust build; the tree's own stays as it is
     scripts/lil_tools_fetch.py --list       say per tool which GitHub build fits, download nothing
     scripts/lil_tools_fetch.py --same-port  also accept a build whose loft sources are equal while
                                             the Rust compiler differs (prints the exports to use)
+
+`loft` is offered by the stamp of its sources (`build.rs`, `scratch.source_stamp`), so it is there
+for a checkout whose `src/`, `default/`, `loft-ffi/src`, `Cargo.toml` and `Cargo.lock` are those
+of a commit of the `integration` branch.  It is Linux x86_64 only.
 
 A check that misses a tool does this by itself (`selfhost/bench/scratch.py`, `from_github`); by
 hand it fetches ahead.  Two places are asked:
@@ -20,7 +26,7 @@ hand it fetches ahead.  Two places are asked:
    checkout's sources.  Only runs of this repository's own branches are read, never a pull
    request's: such a run builds a merge commit, or a fork's code.
 
-Exit: 0 every tool is ready, 3 something still has to be built here, 1 an error.
+Exit: 0 all asked for is ready, 3 something still has to be built here, 1 an error.
 """
 import argparse
 import concurrent.futures as cf
@@ -349,14 +355,57 @@ def fetch(root, name, found, inputs=None):
     return from_dir
 
 
+def get_loft(dest):
+    """Put the `loft` offered for this checkout's sources at `dest`: whether one is offered.  It
+    takes the place of `dest` whole, so a run of the old one goes on undisturbed."""
+    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+    new = f"{dest}.new-{os.getpid()}"
+    try:
+        if not offered(f"loft-{scratch.source_stamp(ROOT)}", new):
+            return False
+        # Asked where it will lie, since a loft finds its standard library from there; and after
+        # the download, since the sources may have been edited meanwhile.
+        stale = scratch.loft_not_of_tree(ROOT, new)
+        if stale:
+            raise Refused(f"the loft offered does not fit: {stale}")
+        os.replace(new, dest)
+    finally:
+        for left in (new, new + ".gz"):
+            if os.path.exists(left):
+                os.unlink(left)
+    return True
+
+
+def loft_command(dest):
+    """`lil_tools_fetch.py loft`: the exit code."""
+    build = "build it: cargo build --release --bin loft"
+    if not scratch.loft_not_of_tree(ROOT, dest):
+        print(f"loft: ready here: {dest} is this checkout's own")
+        return 0
+    off = scratch.github_off()
+    try:
+        if off:
+            raise Refused(f"nothing is fetched: {off}")
+        if get_loft(dest):
+            print(f"loft: fetched from GitHub's tools pre-release: {dest}")
+            return 0
+        raise Refused(f"GitHub offers none for these sources ({scratch.source_stamp(ROOT)})")
+    except Refused as e:
+        print(f"loft: {e}; {build}")
+        return 3
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
+    ap.add_argument("what", nargs="?", choices=("loft",), help="fetch the compiler, not the tools")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--same-port", action="store_true")
     ap.add_argument("--seconds", type=int, default=60, help="how long GitHub may take to answer")
     o = ap.parse_args()
     loft = os.path.abspath(o.loft)
+    if o.what == "loft":
+        return loft_command(loft)
     off = scratch.github_off()
     if off:
         sys.exit(f"nothing is fetched: {off}")

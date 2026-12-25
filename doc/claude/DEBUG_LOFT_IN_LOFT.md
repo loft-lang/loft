@@ -28,8 +28,11 @@ that one binary agrees with itself in every cell.
   another checkout are judged like any other.  `--any-loft` overrides it.
 - `lil_check.py` warns on the same conditions and runs anyway.
 
-Both read `scratch.loft_not_of_tree` (`selfhost/bench/scratch.py`).  Build with
-`cargo build --release --bin loft` in the checkout the comparison runs from.
+Both read `scratch.loft_not_of_tree` (`selfhost/bench/scratch.py`).  `scripts/lil_tools_fetch.py
+loft` puts the binary of these sources at `target/release/loft` without a Rust build, where the
+`integration` branch had the same sources (Linux x86_64), and never replaces one that is the
+tree's own.  Otherwise run `cargo build --release --bin loft` in the checkout the comparison runs
+from.
 
 ## Where the check's tools come from
 

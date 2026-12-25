@@ -1725,6 +1725,8 @@ def main():
         return 0
     suite = os.path.realpath(run_image_survey.pinned_suite(ROOT))
     stale = scratch.loft_not_of_tree(ROOT, o.loft)
+    if not os.path.isfile(o.loft):
+        sys.exit(f"lil_check: {stale}")
     if stale:
         print(f"lil_check: warning: {stale}; every program reads its Rust side through it", file=sys.stderr)
     env = scratch.shared_native_env(ROOT, o.loft, {**os.environ, "LOFT_NO_WARNINGS": "1"})

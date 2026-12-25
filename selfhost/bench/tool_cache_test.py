@@ -463,6 +463,79 @@ class PreRelease(Case):
         self.assertEqual(self.offers.asked, [])
 
 
+class Loft(Case):
+    """`lil_tools_fetch.py loft`."""
+
+    def setUp(self):
+        super().setUp()
+        self.loft = os.path.join(self.a, "target", "release", "loft")
+        with open(self.loft, "rb") as fh:
+            self.own = fh.read()
+        sys.path.insert(0, HERE)
+        import scratch
+        self.asset = f"loft-{scratch.source_stamp(self.a)}-linux-x86_64.gz"
+        self.offers.files[self.asset] = gzip.compress(self.own)
+
+    def ask(self, **env):
+        code = ("import os, sys; sys.path.insert(0, sys.argv[1] + '/scripts')\nimport lil_tools_fetch as f\n"
+                "f.OFFERS = os.environ['OFFERS'] + '/tools'; f.OFFER_LIST = os.environ['OFFERS'] + '/list'\n"
+                "f._starts = lambda exe: True\nsys.argv[1:] = ['loft']\nsys.exit(f.main())")
+        p = subprocess.run([sys.executable, "-c", code, self.a], env={**self.env, **env}, capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+
+    def test_a_missing_one_is_fetched(self):
+        os.unlink(self.loft)
+        self.assertEqual(self.ask()[0], 0)
+        with open(self.loft, "rb") as fh:
+            self.assertEqual(fh.read(), self.own)
+        self.assertTrue(os.access(self.loft, os.X_OK))
+        self.assertEqual(os.listdir(os.path.dirname(self.loft)), ["loft"])
+
+    def test_a_stale_one_is_replaced_and_its_other_names_are_not(self):
+        os.unlink(self.loft)
+        write(self.loft, LOFT.replace("@STAMP@", "0" * 16), 0o755)
+        other = os.path.join(self.a, "target", "deps-loft")
+        os.link(self.loft, other)
+        self.assertEqual(self.ask()[0], 0)
+        with open(self.loft, "rb") as fh:
+            self.assertEqual(fh.read(), self.own)
+        self.assertIn("0" * 16, read(other))
+
+    def test_the_trees_own_is_left(self):
+        write(self.loft, self.own.decode() + "# mine\n", 0o755)
+        code, said = self.ask()
+        self.assertEqual((code, self.offers.asked), (0, []), said)
+        self.assertIn("# mine", read(self.loft))
+
+    def test_one_that_does_not_fit_is_refused(self):
+        self.offers.files[self.asset] = gzip.compress(LOFT.replace("@STAMP@", "0" * 16).encode())
+        os.unlink(self.loft)
+        code, said = self.ask()
+        self.assertEqual(code, 3)
+        self.assertIn("does not fit", said)
+        self.assertEqual(os.listdir(os.path.dirname(self.loft)), [])
+
+    def test_none_offered_says_to_build(self):
+        write(os.path.join(self.a, "src", "x.rs"), "// edited\n")
+        code, said = self.ask()
+        self.assertEqual(code, 3)
+        self.assertIn("GitHub offers none for these sources", said)
+        self.assertIn("cargo build --release --bin loft", said)
+
+    def test_the_override_fetches_none(self):
+        os.unlink(self.loft)
+        code, said = self.ask(LOFT_LIL_TOOLS="local")
+        self.assertEqual((code, self.offers.asked), (3, []), said)
+
+    def test_a_check_without_loft_names_the_command(self):
+        os.unlink(self.loft)
+        p = self.start()
+        said = p.communicate(timeout=60)[1]
+        self.assertIn("scripts/lil_tools_fetch.py loft", said)
+        self.assertNotIn("Traceback", said)
+        self.assertNotEqual(p.returncode, 0)
+
+
 class Cache(Case):
     def setUp(self):
         super().setUp()
