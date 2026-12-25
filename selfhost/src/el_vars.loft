@@ -716,6 +716,7 @@ pub struct Vars {
   pub lambda_hint: ir::TypeT = ir::TyVoid,
   // the local a `+` chain of vectors is bound to (`a = v + w` builds into it), or -1
   pub concat_dest: integer = -1,
+  pub append_dest: integer = -1,
   // The vector literal a bind's value chain starts with (`t = [..].map(f)`): Rust's first pass
   // builds it into the bound local, so its element temp is minted before its accumulator.
   pub recv_literal: integer = -1,

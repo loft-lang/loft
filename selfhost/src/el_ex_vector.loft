@@ -2667,11 +2667,13 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   }
   dest = vars.concat_dest;
   vars.concat_dest = -1;
+  appending = dest >= 0 && vars.append_dest == dest;
+  vars.append_dest = -1;
   lit_first = dest >= 0 && (e.p.nodes[first] is SVecLit);
   // A vector literal leading a bound `+` chain builds directly into `dest` (`parse_append_vector`'s
   // `Value::Insert(elms)` arm).
   a = if lit_first {
-    flit = el_ex_literal::vector_into(e, vars, dest, first, ir::TyUnknown { n: 0 });
+    flit = if appending { el_ex_literal::vector_append(e, vars, dest, first) } else { el_ex_literal::vector_into(e, vars, dest, first, ir::TyUnknown { n: 0 }) };
     ex(flit.code, el_vars::tp(vars, dest))
   } else {
     el_ex_assign::expression(e, vars, first)
@@ -2701,7 +2703,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
     for n in rights {
       parts += [if narrow_elm && e.p.nodes[n] is SVecLit { el_ex_literal::vector_value(e, vars, n, elem: celm).x } else { el_ex_assign::expression(e, vars, n) }];
     }
-    return vector_concat(e, vars, dest, a, parts, lit_first: lit_first);
+    return vector_concat(e, vars, dest, a, parts, lit_first: lit_first, appending0: appending);
   }
   // A nullable text on the left PROPAGATES (`text? + …`, @PLN25): the concatenation is built
   // into a fresh work text off the left where it is present, and is the null text where it is
@@ -2781,8 +2783,36 @@ fn fresh_vector_block(n: ir::Node) -> boolean {
   }
 }
 
+fn may_read_vector_place(e: el::El, vars: el_vars::Vars, vec: integer, val: ir::Node) -> boolean {
+  if vec < 0 {
+    return false;
+  }
+  if el_ir::reads_var(val, vec) {
+    return true;
+  }
+  for vl in vars.vec_link_pairs {
+    if vl.a == vec && el_ir::reads_var(val, vl.b) {
+      return true;
+    }
+  }
+  if starts_with(el_vars::label(vars, vec), "__vplace") {
+    vdeps = el_types::deps(el_vars::tp(vars, vec));
+    if len(vdeps) == 0 {
+      return el_ex_into::any_user_call(e, [val]);
+    }
+    for vr in vdeps {
+      if el_ir::reads_var(val, vr) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
 #long "inherited"
-pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts: vector<Ex>, lit_first: boolean = false) -> Ex {
+pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, parts: vector<Ex>, lit_first: boolean = false, appending0: boolean = false) -> Ex {
+  dest = dest0;
+  appending = appending0;
   vt = el_types::without_deps(el_types::base(a.tp));
   elm = match vt { TyVector { inner } => inner, _ => ir::TyVoid };
   // (`@FR-B-Ref-Uniform`: an operand reached through a `&` link is the vector it names.)
@@ -2802,9 +2832,17 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
     }
   }
   first = el_ir::unspan(a.code);
+  amp_vec_val = dest >= 0
+    && (match el_types::base(el_vars::tp(vars, dest)) { TyRefVar { inner: avi } => el_types::base(avi) is TyVector, _ => false })
+    && !(match first { NdVar { n: avn } => avn == dest, _ => false })
+    && !((first is NdInsert) || (e.first_pass && lit_first));
+  if amp_vec_val {
+    dest = -1;
+    appending = false;
+  }
   // A fresh first operand (a slice's `iter_vec`, a built `Vector`) is ADOPTED by a bound
   // destination — `v = <block>`, no store of its own — and appended like any other in a value.
-  fresh = (dest < 0 || (!el_ir::reads_var(first, dest) && len([for svw in el_ex_copy::store_viewers(vars, dest) if el_ir::reads_var(first, svw) { 1 }]) == 0)) && fresh_vector_block(first);
+  fresh = !appending && (dest < 0 || (!el_ir::reads_var(first, dest) && len([for svw in el_ex_copy::store_viewers(vars, dest) if el_ir::reads_var(first, svw) { 1 }]) == 0)) && fresh_vector_block(first);
   built_in_dest = dest >= 0 && ((first is NdInsert) || (e.first_pass && lit_first));
   self_concat = dest >= 0 && match first { NdVar { n: fnr } => fnr == dest, _ => false };
   slice_or_vec_block = fresh_vector_block(first);
@@ -2812,12 +2850,12 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
   // the concatenation copies, never views.)
   ok_first = fresh || slice_or_vec_block || built_in_dest || self_concat || match first {
     NdVar { n } => n != dest,
-    NdCall { def_nr: _ } => dest < 0 || !el_ir::reads_var(first, dest),
-    NdIf { cond: _ } => dest < 0 || !el_ir::reads_var(first, dest),
+    NdCall { def_nr: _ } => appending || dest < 0 || !el_ir::reads_var(first, dest),
+    NdIf { cond: _ } => appending || dest < 0 || !el_ir::reads_var(first, dest),
     // (…and so is a generic struct's field, the `tvfield` read each instance closes into that
     // `OpGetField`, a template lambda's capture, the `tvcapture` read each instance closes into
     // its closure record's field, or a `{ … }` block answering a vector view.)
-    NdBlock { block: fb } => (fb[0].name == "tvfield" || fb[0].name == "tvcapture" || fb[0].name == "block") && (dest < 0 || !el_ir::reads_var(first, dest)),
+    NdBlock { block: fb } => (fb[0].name == "tvfield" || fb[0].name == "tvcapture" || fb[0].name == "block") && (appending || dest < 0 || !el_ir::reads_var(first, dest)),
     _ => false
   };
   if !e.first_pass && (!ok_first || (!is_scalar(elm) && !(elm is TyText) && !(elm is TyVector) && struct_ref(e, elm) < 0 && !el_convert::struct_enum(elm))) {
@@ -2850,6 +2888,46 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
   if rec < 0 {
     el::refuse(e, "a vector concatenation of this element type: {type_kind(elm)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if appending {
+    als: vector<ir::Node> = [];
+    aparts = parts;
+    for ap in aparts {
+      if may_read_vector_place(e, vars, dest, ap.code) {
+        atmp0 = el_vars::create_unique(vars, "__trail_tmp", vt);
+        el_vars::set_defined(vars, atmp0);
+        atdb0 = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
+        el_vars::set_var_type(vars, atmp0, ir::TyVector { inner: elm, dep: [atdb0] });
+        als += [
+          el::cl(e, "OpDatabase", [ir::NdVar { n: atdb0 }, ir::NdInt { n: r.main_known }]),
+          el_ir::v_set(atmp0, el::cl(e, "OpGetField", [ir::NdVar { n: atdb0 }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
+          el::cl(e, "OpSetInt4", [ir::NdVar { n: atdb0 }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+          el::cl(e, "OpAppendVector", [ir::NdVar { n: atmp0 }, ap.code, ir::NdInt { n: rec }])
+        ];
+        aparts[ap#index] = ex(ir::NdVar { n: atmp0 }, ap.tp);
+      }
+    }
+    if self_concat {
+      ftmp0 = el_vars::create_unique(vars, "__trail_tmp", vt);
+      el_vars::set_defined(vars, ftmp0);
+      ftdb0 = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
+      el_vars::set_var_type(vars, ftmp0, ir::TyVector { inner: elm, dep: [ftdb0] });
+      als += [
+        el::cl(e, "OpDatabase", [ir::NdVar { n: ftdb0 }, ir::NdInt { n: r.main_known }]),
+        el_ir::v_set(ftmp0, el::cl(e, "OpGetField", [ir::NdVar { n: ftdb0 }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
+        el::cl(e, "OpSetInt4", [ir::NdVar { n: ftdb0 }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+        el::cl(e, "OpAppendVector", [ir::NdVar { n: ftmp0 }, a.code, ir::NdInt { n: rec }]),
+        el::cl(e, "OpAppendVector", [ir::NdVar { n: dest }, ir::NdVar { n: ftmp0 }, ir::NdInt { n: rec }])
+      ];
+    } else if first is NdInsert {
+      match first { NdInsert { items: afis } => { als += afis; }, _ => {} }
+    } else {
+      als += [el::cl(e, "OpAppendVector", [ir::NdVar { n: dest }, a.code, ir::NdInt { n: rec }])];
+    }
+    for ap2 in aparts {
+      als += [el::cl(e, "OpAppendVector", [ir::NdVar { n: dest }, ap2.code, ir::NdInt { n: rec }])];
+    }
+    return ex(ir::NdInsert { items: als }, ir::TyRewritten { inner: el_vars::tp(vars, dest) });
   }
   if dest >= 0 && (first is NdInsert) {
     elms = match first { NdInsert { items: fis } => fis, _ => [] };

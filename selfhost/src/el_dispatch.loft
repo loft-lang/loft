@@ -3139,8 +3139,6 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     fw = el::attribute("__fwd_{h#index}", h.typedef[0] ?? ir::TyVoid);
     fw.value = h.value;
     fw.name_made = true;
-    fw.hidden = true;
-    fw.work_buffer = h.work_buffer;
     e.b.data.definitions[c].attributes += [fw];
   }
   leaf_attrs0 = el::def(e, leaves[0]!).attributes;

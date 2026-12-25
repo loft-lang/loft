@@ -3533,10 +3533,25 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     el_vars::drop_use(vars, v);
     return ex(ir::NdInsert { items: [tinit, el_ir::v_loop(tbody, "Slice materialise")] }, ir::TyVoid);
   }
+  urhs_cat = el_ex_base::unparen(e, rhs);
+  app_concat = bin == "+" && (vt is TyVector || linked_vec) && (match e.p.nodes[urhs_cat] { SBin { op: cbo } => cbo == "+", _ => false });
+  if app_concat {
+    vars.concat_dest = v;
+    vars.append_dest = v;
+  }
   outer_into = vars.read_into;
   vars.read_into = leftmost(e, rhs);
   x = el_ex_assign::expression(e, vars, rhs);
   vars.read_into = outer_into;
+  vars.concat_dest = -1;
+  vars.append_dest = -1;
+  if app_concat && (x.tp is TyRewritten) {
+    if (vt is TyVector) && el_types::is_unknown(vt) && match el_types::base(el_types::peel_link(el_types::unrewritten(x.tp))) { TyVector { inner: axi0 } => !el_types::is_unknown(axi0), _ => false } {
+      _ = el_vars::change_var_type(e, vars, v, el_types::without_deps(el_types::base(el_types::peel_link(el_types::unrewritten(x.tp)))));
+    }
+    el_vars::drop_use(vars, v);
+    return ex(x.code, ir::TyVoid);
+  }
   if bin == "+" && promotes_text_param(e, vars, v) {
     v = el_vars::promote_text_param(vars, v);
     vt = el_vars::tp(vars, v);

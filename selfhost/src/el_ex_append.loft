@@ -1873,10 +1873,32 @@ fn may_write_param(d: ir::Definition, nr: integer) -> boolean {
 fn gives_to_a_writer(e: el::El, n: integer, name: text) -> boolean {
   match e.p.nodes[n] {
     SCall { f, args } => {
-      callee = if f == null { -1 } else { match e.p.nodes[f!] { SName { name: fname, member } => if member == "" { el::def_nr(e, "n_{fname}") } else { -1 }, _ => -1 } };
+      fname = if f == null { "" } else { match e.p.nodes[f!] { SName { name: fn0, member } => if member == "" { fn0 } else { "" }, _ => "" } };
+      callee = if fname != "" { el::def_nr(e, "n_{fname}") } else { -1 };
       for a in args {
-        if el_ex_into::syntax_names(e, a, name) && (callee < 0 || (el::def(e, callee).rust == "" && may_write_param(el::def(e, callee), a#index))) {
-          return true;
+        if el_ex_into::syntax_names(e, a, name) {
+          if callee >= 0 {
+            if el::def(e, callee).rust == "" && may_write_param(el::def(e, callee), a#index) {
+              return true;
+            }
+          } else if fname != "" {
+            found_method = false;
+            may_write = false;
+            msuf = "_{fname}";
+            for d in e.b.data.definitions {
+              if d.def_type == el::DT_FUNCTION && (starts_with(d.name, "t_") || starts_with(d.name, "f_") || starts_with(d.name, "i_")) && ends_with(d.name, msuf) && el_dispatch::original_name(d.name) == fname {
+                found_method = true;
+                if (d.source != el::STD_SOURCE && may_write_param(d, a#index)) || (a#index < len(d.attributes) && (d.attributes[a#index]!.typedef[0] ?? ir::TyVoid) is TyRefVar) {
+                  may_write = true;
+                }
+              }
+            }
+            if !found_method || may_write {
+              return true;
+            }
+          } else {
+            return true;
+          }
         }
       }
     },
