@@ -100,6 +100,29 @@ member that cleared its neighbour (`owed7/c182.loft`) and the cursor walk over o
 **Done when** each program is refused with Rust's text on both of the port's backends, and its
 register line under `selfhost/citations/` is a carry.
 
+## Part 5 — The port's package tool does what it says
+
+From the ledger of the tests inside `src/` ([README § The registry and
+installing](README.md#the-registry-and-installing)): `selfhost/src/lil_registry.loft` and
+`lil_project.loft` against the Rust tool.  These are the faults that are the port's own, in
+order; the unported rest (the resolver, advisories, self-update, the manifest's other tables)
+is P2's and P4's work and has its rows in [src-ledger.tsv](src-ledger.tsv).  Read in the
+source, none run.
+
+| Order | Fault | Where | Checked |
+|---|---|---|---|
+| 1 | No signature is verified: `--allow-unsigned` is taken and ignored, and the sha256 that is compared comes from the index nobody checked | `run_install` | in the source |
+| 2 | The file hash falls back, in silence, to an FNV hash of the text when neither `sha256sum` nor `shasum` runs, and is still called sha256; it verifies downloads and `verify-self` | `sha256_of_file` | in the source |
+| 3 | `loft pin` writes `<script>.loft.lock` — `s.loft.loft.lock` — and the port's resolver reads `s.loft.lock`: a pin governs nothing | `run_pin`; `governing_lock` in `el_def_package.loft` | in the source |
+| 4 | With `LOFT_HOME` set the installer writes `$LOFT_HOME/registry` and the compiler reads `$LOFT_HOME/.loft/registry`: what the port installs it does not find | `user_loft_home`; `home_dir` in `el_def_package.loft` | in the source |
+| 5 | A version is taken from a `latest` field the index does not have; yanked, deprecated and prerelease marks are not read; `--allow-stale` and `--allow-prerelease` do nothing | `run_install` | the field and the flags in the source |
+| 6 | `self-update` prints a fixed line and answers 0; `audit` prints "0 advisories" and reads no feed | `lil_registry.loft` | `self-update` in the source |
+| 7 | The index and the lock are written in place, so a reader can meet half a file; a lock of a newer schema is read and appended to | `ensure_cached_index`, `write_lock_entry` | read by the ledger's pass |
+| 8 | A manifest: `version` read only under `[package]`; a missing name becomes `main`, so the refusals of a nameless package cannot fire; an inline table with two fields is cut from the first quote to the last | `read_project_manifest` | read by the ledger's pass |
+
+**Done when** each row has a test that needs no Rust and goes red on the fault, and the row of
+that test in `src-ledger-judged.tsv` reads `made` with its name.
+
 ## What others have in hand
 
 Do not take these up: the type numbers and a file compiled alone (@PLN253) — with it the nine
