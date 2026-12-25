@@ -825,6 +825,9 @@ pub struct El {
   pub stored_ref_targets: vector<integer> = [],
   pub lib_dirs: vector<text> = [],
   pub flag_lib_dirs: vector<text> = [],
+  // A `[sandbox]` policy governs the program (`Parser::sandbox_is_active`): every file is parsed,
+  // none placed from its header, since admission judges bodies (`@FR-Cap-Deny`).
+  pub sandboxed: boolean = false,
   pub preloaded_uses: vector<PreloadedUse> = [],
   pub nstore_what: text = "",
   // The first token of the argument being converted; -1 outside one.

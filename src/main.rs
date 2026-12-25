@@ -9645,6 +9645,21 @@ fn main() {
     // `name(65535)` with `-` in the slot table.
     // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
     // fresh parse to the caller's path.
+    // @PLN86 — load the program's `[sandbox]` policy (loft.toml next to the file)
+    // BEFORE the per-file and warm-load decisions.  A whole-program warm load restores the IR
+    // WITHOUT re-parsing, so the per-def designations (`def_sandbox`) would never
+    // form and admission — AND the force-interpret guard — would be silently
+    // skipped on every warm run; worse, the cache is keyed by program content, not
+    // policy, so a TIGHTENED policy would be ignored.  A sandboxed program must
+    // therefore always parse fresh: disable the warm-load when a policy is active.
+    // A per-file build is the same case: a library placed from its header has no bodies for
+    // admission to judge (`@FR-Cap-Deny`), so a sandboxed program is built whole.
+    // The host owns this policy — a script cannot designate itself.
+    if let Some(dir) = std::path::Path::new(&abs_file).parent()
+        && let Ok(content) = fa::read_to_string(dir.join("loft.toml"))
+    {
+        p.set_sandbox_config(loft::sandbox::parse_sandbox_config(&content));
+    }
     // @PLN249 — the semantics build of a native program is per file (the default;
     // `LOFT_PER_FILE=0` builds it whole).  A production build stays whole: units compiled
     // apart lose the inlining across them, and a hot loop that calls into the runtime or a
@@ -9667,6 +9682,7 @@ fn main() {
     let per_file_wanted = loft::per_file::asked()
         && std::env::var_os("LOFT_CGEN").is_none()
         && !headers_by_hand
+        && !p.sandbox_is_active()
         && native_mode
         && (!check_only || native_requested)
         && !ship_build
@@ -9698,19 +9714,6 @@ fn main() {
     // @PLN11 G2/M6 — on a warm hit with LOFT_CODEGEN_STORE, the cache is loaded
     // as a SKELETON (def table only) and the mmap'd bundle store is returned
     // here so codegen reads bodies straight from it (no read_data body rebuild).
-    // @PLN86 — load the program's `[sandbox]` policy (loft.toml next to the file)
-    // BEFORE the warm-load decision.  A whole-program warm load restores the IR
-    // WITHOUT re-parsing, so the per-def designations (`def_sandbox`) would never
-    // form and admission — AND the force-interpret guard — would be silently
-    // skipped on every warm run; worse, the cache is keyed by program content, not
-    // policy, so a TIGHTENED policy would be ignored.  A sandboxed program must
-    // therefore always parse fresh: disable the warm-load when a policy is active.
-    // The host owns this policy — a script cannot designate itself.
-    if let Some(dir) = std::path::Path::new(&abs_file).parent()
-        && let Ok(content) = fa::read_to_string(dir.join("loft.toml"))
-    {
-        p.set_sandbox_config(loft::sandbox::parse_sandbox_config(&content));
-    }
     // @PLN166 B3 — the source-keyed native fast path.  The binary cache is keyed by the
     // GENERATED Rust, which only a parse and a codegen can produce, so on its own it makes
     // every native run of an unchanged program pay the whole front end first.  The

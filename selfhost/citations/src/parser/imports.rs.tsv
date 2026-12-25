@@ -5,7 +5,7 @@ port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_def_fields.loft
 port	selfhost/src/el_def_types.loft
 port	selfhost/src/el_def_place_return.loft
-registered	@FR-F-Package	A `#package` file's internals shown to its directory are the port's `note_package_file` and `shares_internals`.	selfhost/src/el.loft
+port	selfhost/src/el_headers.loft
 registered	tests/package_layout.rs	The guard tests the importer's note, which the port does not take: it keeps the refusal (`unknown_function`).
 registered	tests/load.loft	An example of a package's own test file in prose, not a pointer to a file of the repo.
 registered	tests/lower.loft	An example of a package's own test file in prose, not a pointer to a file of the repo.
@@ -16,4 +16,3 @@ registered	COMPATIBILITY.md	The port keeps the split the doc justifies: an ambig
 registered	@FR-Disp-Trigger	the port owes it: no trigger map — a method, type or builder the program names with no `use` of the library that provides it loads no package, so p3/settle/w58 (a `bag(…)` builder from a `path =` dependency) answers `Unknown function bag` on both halves where Rust prints 2 — loft-in-loft parity, @PLN91
 registered	@PLN179	the port owes it: the trigger map, and with it the type triggers of a registry dependency read through the catalogue; with no trigger map no dependency is loaded unasked (p3/settle/w58 answers `Unknown function bag`) — loft-in-loft parity, @PLN91
 registered	loft#1761	the port owes it: the trigger map's scan of a library directory's packages (`packages_in`), whose hidden entries this skips; with no trigger map the port scans no library directory for triggers (p3/settle/w58 answers `Unknown function bag`) — loft-in-loft parity, @PLN91
-registered	@PLN253	the per-file build has no port yet: a cycle member built alone is part of it (@PLN249 B11)

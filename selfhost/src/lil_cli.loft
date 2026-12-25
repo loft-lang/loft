@@ -1182,11 +1182,13 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   c_tmp = lil_c_driver::default_native_emit_path(file_name);
+  // A program a `[sandbox]` policy governs is built whole (`@FR-Cap-Deny`).
   auto_per_file = open_world
     && per_file::active()
     && per_file::headers_dir() == ""
     && per_file::write_dir() == ""
-    && per_file::check_dir() == "";
+    && per_file::check_dir() == ""
+    && !lil_test_run::is_sandboxed(file_name, project_dir);
   used_per_file = false;
   prog_cwd = false;
   if auto_per_file {
