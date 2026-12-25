@@ -43,7 +43,13 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
 Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_TOOL_CACHE=<dir>`
 names another place, `LOFT_NO_TOOL_CACHE=1` rebuilds).  One that is missing is taken from GitHub
 where the loft-in-loft workflow built it from the same inputs, else built here
-(`--local-tools` or `LOFT_LIL_TOOLS=local`: always built here); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
+(`--local-tools` or `LOFT_LIL_TOOLS=local`: always built here, by `--loft`).  In a checkout whose
+compiler was edited, the loft of the newest `integration` commit it holds builds them, or has built
+them already on GitHub (`offered_loft.py`); your loft is then what they are compared with, and it
+compiles and runs each program itself.  The C your loft writes is then tested on the checked
+programs alone, not on the tools' own large sources: `--local-tools` tests that too, and so does
+the next pass on `integration`.  Every such run names the commit; where that loft does
+not serve, the run says why and yours builds them.  `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
 `LOFT_LIL_STAGES=<dir>` hands the three stage binaries `--build-tool runner` writes under its
 `stages/` (`lil_elab/lil_elab`, `lil_middle/lil_middle`, `lil_vm/lil_vm`): each program is then
 elaborated once for both halves, where the `run_front` shim elaborates it once per half.  Either
@@ -100,6 +106,7 @@ def report_tools(loft, env):
     for name in scratch.tools():
         src, tenv, opts = scratch.tool_spec(ROOT, name, env)
         print("\n".join(scratch.tool_report(ROOT, loft, src, tenv, **opts)))
+    print(f"note: {scratch.OFFERED_LOFT_NOTE}")
 
 
 def build_cli(loft, out, env):
@@ -950,6 +957,46 @@ def _sig_why(rec_sig, want_sig, keep):
     return "run settings changed"
 
 
+def _own_compiled_run(f, loft, base, env, suite, tmp, timeout):
+    """Where `base`, the offered loft, built the check tools, the C that `loft` writes was not run
+    by any of them: so `loft` compiles the program `f` itself.  Why that answers otherwise than
+    its interpreter does, or `""`.  A program that `base` too answers so is no fault of the edit."""
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        src = fh.read()
+    if _parse_test_meta(src)[0]:
+        return ""
+    libs = tuple(elab_gate.lib_dirs(src, f))
+    is_script = SCRIPT_ANN.search(src) is not None
+    suite_abs = os.path.abspath(suite) if suite else ""
+    run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
+    job_tmp = tempfile.mkdtemp(prefix="own-", dir=tmp)
+    try:
+        cenv = {**_cell_env_for(src, env), "TMPDIR": job_tmp}
+
+        def differs(of, native):
+            if of is loft:
+                run = lambda n: verdict_cache.tests_oracle(ROOT, of, f, libs, is_script, run_cwd, cenv, timeout,
+                                                           job_tmp=job_tmp, native=n)
+            else:
+                flags = lambda n: ["--native" if n else "--interpret"] if is_script else ["--tests", *(["--native"] if n else [])]
+                run = lambda n: _proc([of, *flags(n), f], cenv, timeout, cwd=run_cwd)
+            (rc, out, err), (rc_n, out_n, err_n) = run(False), run(native)
+            if rc_n == -9:
+                return "timeout"
+            if (rc == 0) != (rc_n == 0):
+                said = [s.strip() for s in (err_n + out_n if rc_n else err + out).splitlines() if s.strip()]
+                said = [s for s in said if re.search(r"error|panic|FAIL", s)] or said[-1:] or ["no message"]
+                return f"exit {rc_n}, interpreted exit {rc}: {said[0][:160]}"
+            if is_script and STORE_REPORT_RE.sub("", out) != STORE_REPORT_RE.sub("", out_n):
+                return "another output than interpreted"
+            return ""
+
+        why = differs(loft, True)
+        return "" if why and differs(base, True) else why
+    finally:
+        shutil.rmtree(job_tmp, ignore_errors=True)
+
+
 def _oracle_sig(f, libs, loft, src, env, suite, tmp, timeout):
     """`--keep-stages`: the digest of Rust's own run of the program (`rc`, stdout), which every
     verdict compares against; `None` when it timed out, so nothing is cached on it."""
@@ -1742,6 +1789,8 @@ def main():
         report_tools(o.loft, {**os.environ, "LOFT_NO_WARNINGS": "1"})
         return 0
     suite = os.path.realpath(run_image_survey.pinned_suite(ROOT))
+    if not o.build_tool:
+        scratch.allow_offered_loft()
     stale = scratch.loft_not_of_tree(ROOT, o.loft)
     if not os.path.isfile(o.loft):
         sys.exit(f"lil_check: {stale}")
@@ -1808,6 +1857,12 @@ def main():
             runner = pre_runner or ""
             cgen = pre_cgen or fc.result()
         scratch.must_start(*(stages or ()), cgen)
+        by = scratch.offered_loft_used()
+        if by:
+            verdict_cache.set_tools_by(by[2])
+            tools_by = (f"check tools: {', '.join(by[0])} built by the loft of {by[2][:10]}, "
+                        "your loft has not compiled them; it compiles and runs each program itself")
+            print(tools_by, flush=True)
         std = os.path.join(tmp, "std.store")
         if not verdict_cache.ensure_std_store(ROOT, o.loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, std):
             sys.exit("the empty program wrote no image")
@@ -1848,6 +1903,12 @@ def main():
             }
             for fut in cf.as_completed(futs):
                 results[futs[fut]] = fut.result()
+        own = {}
+        if by:
+            with cf.ThreadPoolExecutor(o.jobs) as ex:
+                runs = {n: ex.submit(_own_compiled_run, target_paths[n], o.loft, by[1], env, suite, tmp, o.timeout)
+                        for n in names}
+                own = {n: why for n, r in runs.items() if (why := r.result())}
         audit = _audit(o, names, target_paths, results, runner, cgen, std, tmp, env, suite, stages) if o.cache_audit > 0 else None
         for n, _, fresh in (audit[1] if audit else ()):
             results[n] = fresh
@@ -1882,6 +1943,8 @@ def main():
     for n in unexpected:
         fr, co = results[n]
         print(f"FAIL\t{n}\tinterpreter: {fr}\tcompiler: {co}")
+    for n in sorted(own):
+        print(f"FAIL\t{n}\tcompiled by your loft: {own[n]} (the loft of {by[2][:10]} answers alike both ways)")
     if unexpected:
         print(f"where the two implementations part: make lil-diff P={unexpected[0]}  (DEBUG_LOFT_IN_LOFT.md)")
     for n in fixed:
@@ -1905,12 +1968,14 @@ def main():
             updated = {n: results[n] for n in sorted(results) if n in corpus_set and n not in passing}
         write_fails(updated, fails_path, fails_header)
         print(f"{os.path.relpath(fails_path, ROOT)}: {len(updated)} failing program(s) recorded")
-        return 0
+        return 1 if own else 0
 
     suffix = f" (shard {shard[0]}/{shard[1]})" if shard else ""
     extra = f", {len(skipped)} skipped" if skipped else ""
     print(f"{len(passing)} of {len(names)} program(s) pass both halves{suffix}; "
           f"{len(unexpected)} unexpected failure(s), {len(held)} known failing, {len(fixed)} newly fixed{extra}")
+    if by:
+        print(tools_by + (f": {len(own)} answer(s) wrong" if own else ""))
     if stale and unexpected:
         # Said again beside the count it may explain: a compiler source newer than the binary
         # makes nearly every program read "unit differs", and the first warning is long scrolled away.
@@ -1919,7 +1984,7 @@ def main():
     if audit and audit[1]:
         print(f"{len(audit[1])} cached verdict(s) differ from a fresh check: the cache is not to be trusted")
         return 1
-    return 1 if unexpected else 0
+    return 1 if unexpected or own else 0
 
 
 if __name__ == "__main__":

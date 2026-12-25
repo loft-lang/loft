@@ -316,6 +316,8 @@ selfhost/bench/lil_diff.py	--help
 selfhost/bench/lil_front_driver.py	--help
 selfhost/bench/lil_loft.py	--help
 selfhost/bench/measure.py	--help
+selfhost/bench/offered_loft.py	--help
+selfhost/bench/offered_loft_proof.py	--help
 selfhost/bench/passes_survey.py	--help
 selfhost/bench/run_image_bytecode.py	--help
 selfhost/bench/run_image_libtests.py	--help

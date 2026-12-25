@@ -178,7 +178,9 @@ target/release/loft --interpret prog.loft
   ([README](../../README.md)).
 - **They fit the sources they were built from.**  On a branch that changes `src/` or `default/` loft is
   built here (`cargo build --release --bin loft`), and a tool after an edit in what it uses; the
-  script says which one fits and why another does not (`--list`).
+  script says which one fits and why another does not (`--list`).  After an edit of `src/` alone the
+  tools are still downloaded, built by the loft you started from
+  ([DEBUG_LOFT_IN_LOFT.md](DEBUG_LOFT_IN_LOFT.md#after-an-edit-of-the-compiler)).
 - **A tool you edit in such a container compiles all its C once**, a few minutes: the offered objects
   are those of the C compiler of Ubuntu 26.10, and an object serves only the compiler that made it.
   The C itself is taken from the offered state.
