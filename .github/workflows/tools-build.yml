@@ -21,6 +21,11 @@ concurrency:
   # A run is finished, not cancelled: what it offers, the next one does not build.
   cancel-in-progress: false
 
+env:
+  # Where `.github/actions/checkout-suite` puts the language suite, for every script that reads it.
+  LOFT_SUITE_DIR: loft-suite
+  PYTHONUTF8: '1'
+
 jobs:
   loft:
     # @windows-exempt: the pre-release holds Linux builds only; `daily-build.yml` covers the platforms
@@ -310,7 +315,6 @@ jobs:
       # Empty: this job runs the tools as an agent's checkout does, taken from the pre-release,
       # where a CI run builds its own.
       CI: ''
-      LOFT_SUITE_DIR: loft-suite
     steps:
       - name: Install what the check needs
         run: |
