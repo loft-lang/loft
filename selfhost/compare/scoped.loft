@@ -6,7 +6,6 @@
 // program definitions reported as `defs <image> program <std image>` reports the Rust image AFTER
 // it (`--emit-image`).  A function the pass cannot lay out is named on an `unscoped:` row.
 use loft_ir;
-use loft_syntax;
 use loft_opt;
 use load;
 use report;
