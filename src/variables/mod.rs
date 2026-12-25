@@ -4184,6 +4184,18 @@ impl Function {
         v
     }
 
+    /// A temporary of type `tp` with the name `v` has in `of`, whoever spelled it: a capture is
+    /// looked up by that name.
+    pub fn add_named_as(&mut self, of: &Function, v: u16, tp: Type) -> u16 {
+        let nr = self.add_temp_var(&format!("copied {v}"), &tp);
+        self.made_names.remove(&format!("copied {v}"));
+        let named = &of.variables[v as usize];
+        self.variables[nr as usize].name.clone_from(&named.name);
+        self.variables[nr as usize].kind = named.kind;
+        self.bind(of.var_name(v), nr);
+        nr
+    }
+
     /// Create an exact copy of a variable, used to duplicate them when reused in later scopes.
     pub fn copy_variable(&mut self, var: u16) -> u16 {
         let v = self.variables.len() as u16;

@@ -36,6 +36,7 @@ use scope_witness;
 use scope_displaced_closure;
 use scope_held_answer;
 use scope_capture_builds;
+use scope_closure_copy;
 
 // `variants::LET_GO`: the block a bound move places after its statement.
 pub const LET_GO = "bound move let-go";
@@ -161,6 +162,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     caller = queue[at]!;
     at += 1;
     settle_exits(b, caller);
+    lend_copies(b, ops, from, caller, queue);
     hand_over_closures(b, ops, from, caller, built, queue);
     f = b.data.definitions[caller]!.variables;
     body = b.data.definitions[caller]!.code[0]!;
@@ -367,6 +369,81 @@ fn fn_calls(b: ir::Bundle, ops: own::Ops, x: Exits, f: ir::Function, n: ir::Node
   for c in scope_fn::children(n) {
     fn_calls(b, ops, x, f, c, false, given, out, masks);
   }
+}
+
+// `@FR-L-CapOwn`, loft#2929 — `f = made(4); either(c, f)()`: give each call whose answer nothing names,
+// and may be `f`'s closure on one run and one of the callee's on another, a copy of `f`'s
+// (`scope_closure_copy`), where the callee may then own it: the answer is the caller's.
+fn lend_copies(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, queue: vector<integer>) {
+  if scope_closure_copy::off() || env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") != null {
+    return;
+  }
+  k = len(b.data.definitions);
+  if !calls_answer(b, b.data.definitions[caller]!.code[0]!) {
+    return;
+  }
+  // Copies of its own: a copier added to the program moves the definitions.
+  held: vector<ir::Node> = [b.data.definitions[caller]!.code[0]!];
+  f = scope_fn::copy_function(b.data.definitions[caller]!.variables);
+  code = lend(b, ops, from, caller, f, held[0]!, held[0]!, false);
+  b.data.definitions[caller].code = [code];
+  for d in k..len(b.data.definitions) {
+    queue += [d];
+  }
+}
+
+fn calls_answer(b: ir::Bundle, n: ir::Node) -> boolean {
+  if answers_fn(b, n) {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if calls_answer(b, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `n` with its copies lent; `unnamed_here`: a function value `n` answers goes to no name.
+fn lend(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::Function, body: ir::Node, n: ir::Node, unnamed_here: boolean) -> ir::Node {
+  match n {
+    NdCall { def_nr, args } => if unnamed_here && answers_fn(b, n) && wants_copy(b, ops, from, caller, f, n) {
+      out = scope_closure_copy::copied_call(b, from, f, body, def_nr, args);
+      if moved_closures(b, ops, from, caller, f, out, [], []) >= 0 {
+        return out;
+      }
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  // The answer called at once is bound to the block's own temporary; an argument has no name either.
+  temp = match n { NdBlock { block } => block[0]!.name == "fn_call_tmp", _ => false };
+  arg = match n { NdCall => true, NdCallRef => true, _ => false };
+  through = match n { NdSpan => unnamed_here, NdLine => unnamed_here, _ => false };
+  ir_pass_tree::with_children(n, [for c in kids {
+    if temp && c#index == 0 { lend_bound(b, ops, from, caller, f, body, c) } else { lend(b, ops, from, caller, f, body, c, arg || through) }
+  }])
+}
+
+fn lend_bound(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::Function, body: ir::Node, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lend_bound(b, ops, from, caller, f, body, inner) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: lend(b, ops, from, caller, f, body, inner, true) },
+    _ => lend(b, ops, from, caller, f, body, n, false)
+  }
+}
+
+// May `call` answer a closure of its own, and a closure it is handed, with nobody to release the first?
+fn wants_copy(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::Function, call: ir::Node) -> boolean {
+  g = match call { NdCall { def_nr } => def_nr, _ => -1 };
+  if g < 0 || scope_displaced_closure::released_here(b, call, f) || moved_closures(b, ops, from, caller, f, call, [], []) >= 0 {
+    return false;
+  }
+  of = scope_closure_copy::gives(b, g, []);
+  len(of.params) > 0 && (of.own || scope_closure_copy::args_give_own(b, f, call, of.params))
 }
 
 // Is `a`, an argument of a call, a closure nothing else names: one a call made for it, a local's the

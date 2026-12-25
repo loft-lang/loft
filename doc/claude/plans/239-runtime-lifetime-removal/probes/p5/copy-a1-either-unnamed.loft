@@ -1,5 +1,5 @@
-// @PLN239 P5 S8, `@FR-L-CapOwn` — wants a copy of the closure (D-clo-54).  Prints `4 9 4`, and leaks
-// nothing under LOFT_LEAK_CHECK=1; wrong on both backends until the copy is built.
+// @PLN239 P5 S8, `@FR-L-CapOwn` — the caller lends a copy of the closure.  Prints `4 9 4`, and leaks
+// nothing under LOFT_LEAK_CHECK=1.  LOFT_NO_LENT_CLOSURE_COPY=1 brings the leak back.
 struct P { a: integer }
 fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
 fn same(f: fn() -> integer) -> fn() -> integer { f }
