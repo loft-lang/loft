@@ -10218,9 +10218,7 @@ fn main() {
     // fallbacks are unchanged.  Enforced at two points (the only places native can
     // degrade to interpretation): the auto-native library loop just below, and the
     // main-program chokepoint past the `'native` block.
-    let native_required = std::env::var("LOFT_REQUIRE_NATIVE")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
+    let native_required = loft::native_artifact::requires_units();
     // A browser build compiles every library into the page's wasm, and a C build links each
     // package's `[c] shim`: a default-native host cdylib would be built and never linked
     // (`extensions::browser_target`, `extensions::c_target`).
