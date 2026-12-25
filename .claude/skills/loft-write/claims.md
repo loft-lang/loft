@@ -200,15 +200,23 @@ fn main() {
 
 ### A negative index counts from the end
 
-- says: `v[-1]` is the last element; only `i >= len(v)` answers null
-- answers: 2 true
+- says: **A negative index counts from the end.**
+- answers: 5 4 [3,4,5] true [1,2,3,4,50] true 9
 
 ```loft-claim
+struct R { n: integer }
 fn main() {
-  v = [1, 2];
-  i = -1;
-  j = 5;
-  println("{v[i]} {v[j] == null}");
+  v = [1, 2, 3, 4, 5];
+  k = 2;
+  println("{v[-1]} {v[-k]} {v[-3..]} {v[-9] == null}");
+  v[-1] = 50;
+  println("{v}");
+  e: vector<integer> = [];
+  println("{e[-1] == null}");
+  s = [R { n: 1 }, R { n: 2 }];
+  l = &s[-1];
+  l.n = 9;
+  println("{s[-1].n}");
 }
 ```
 

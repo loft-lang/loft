@@ -24,8 +24,9 @@ compile in a way that sends you looking in the wrong place.
    binds (§ Copy or view).
 3. **`len(t)` counts characters, `t[a..b]` counts bytes** — cut by a character count with
    `t.char_slice(a, b)` (§ Text pitfalls).
-4. **`v[-1]` is the last element; only `i >= len(v)` answers null** — a `-1` sentinel reads a
-   real element.  Test `i >= 0` before trusting a null guard.
+4. **A search that found nothing answers `null`, not `-1`** — `v[-1]` is the last element, so a
+   `-1` sentinel reads a real one.  Return `integer?` (§ Vectors, A negative index counts from
+   the end).
 5. **Uncomputable arithmetic answers null and keeps running** — `÷0` and overflow yield null.
    Defend with `?? fallback`, or `x?` for the type's zero.
 6. **`a / b?` is `a / (b?)` and answers null** — postfix `?` binds tightest, `??` loosest.
@@ -376,7 +377,20 @@ v[i];                // index read
 
 **Slices are iterators, materialised on assignment.** `sub = arr[lo..hi]` (annotated or not) builds a fresh vector, and negative bounds count from the end (`arr[2..-1]`, @P384).  A slice passes directly where a `vector<T>` argument is expected (`total(a[1..3])`).
 
-**`v[i]` with a possibly-negative index does NOT null-guard.** Scalar indexing counts from the end for negative `i`, exactly like slices: `v[-1]` is the LAST element, `v[-len]` the first — NOT `null`.  Only `i >= len` (and `i < -len`) yield `null`.  So `if v[i] { … }` and `v[i] ?? d` catch an over-range index but NOT a negative one — a `-1` "not-found" sentinel or a `a - b` underflow silently reads a real element from the end.  When `i` can go negative, test `if i >= 0` FIRST (that `>= 0` check is not redundant with a later null-guard).
+**A negative index counts from the end.**  The last elements are often the ones that matter (the
+top of a stack, the newest event, the current block), and this is how loft names them, in a read, a
+write, a link and a slice, with a constant or a computed index:
+
+```loft
+top = v[-1];              // the last element
+v[-1] = 50;               // written in place;  l = &v[-1] links it
+before = v[-k];           // the k-th from the end
+tail = v[-3..];           // the last three
+```
+
+Write `v[-1]`, not `v[len(v) - 1]`.  `null` is the answer outside the vector on either side
+(`i >= len(v)`, `i < -len(v)`), so `v[-1] ?? d` covers the empty vector.  A search that found
+nothing therefore answers `null` (`-> integer?`), never `-1`: `-1` is a position.
 
 ### Copy or view
 
