@@ -190,6 +190,7 @@ scripts/integration.py	--help
 scripts/integration_test.py	--help
 scripts/interp_gap.py	--help
 scripts/introspect_fn_diff.py	--help
+scripts/invariant_sweep.sh	--help
 scripts/join.py	--help
 scripts/late_reads.py	--help
 scripts/lean_build.sh	--help

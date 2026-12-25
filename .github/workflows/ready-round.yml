@@ -1,8 +1,8 @@
 name: Round on integration-ready (reports, holds nothing back)
 
 # What a pass on `integration` leaves out for its length, over the commit `integration-ready`
-# stands on: a few programs built with loft and the libraries they use, on both backends, and the
-# loft-in-loft corpus whole.  `tools-build.yml` starts it when it moves the branch.  Linux only:
+# stands on: a few programs built with loft and the libraries they use, on both backends, the
+# loft-in-loft corpus whole, the C backend's sweep, and the tests with loft's own checks on.  `tools-build.yml` starts it when it moves the branch.  Linux only:
 # Windows and macOS are the pull request's.  A red round holds nothing back; it says before a pull
 # request does what would be red there.  `scripts/ready_overview.py` reads the last one.
 #
@@ -176,10 +176,74 @@ jobs:
           path: times
           if-no-files-found: ignore
 
+  sweeps:
+    # @windows-exempt: the pull request's own legs run on Linux too
+    name: ${{ matrix.name }}
+    needs: [loft, corpus]
+    if: ${{ !cancelled() && needs.loft.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:   # the longest first
+          - {name: tests with claimed memory filled (POISON_CLAIM), check: poison-claim, cache: poison-claim}
+          - {name: tests with debug assertions, check: debug-asserts, cache: da}
+          - {name: tests with the stack verified (VERIFY_STACK), check: verify-stack, cache: stack-shadow}
+          - {name: C backend sweep (0/6), shard: 0}
+          - {name: C backend sweep (1/6), shard: 1}
+          - {name: C backend sweep (2/6), shard: 2}
+          - {name: C backend sweep (3/6), shard: 3}
+          - {name: C backend sweep (4/6), shard: 4}
+          - {name: C backend sweep (5/6), shard: 5}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft
+        if: matrix.check == ''
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      # Read-only, from the pull request's sweep.
+      - name: Restore the C results of the last sweep
+        if: matrix.check == ''
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/csweep
+          key: csweep-${{ runner.os }}-${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: |
+            csweep-${{ runner.os }}-${{ matrix.shard }}-
+      - name: Sweep this shard of the corpus through the C backend
+        if: matrix.check == ''
+        env:
+          LOFT_CSWEEP_CACHE: ${{ runner.temp }}/csweep
+        run: python3 scripts/c_sweep.py --shard ${{ matrix.shard }}/6
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.check != ''
+      - name: Install mold
+        if: matrix.check != ''
+        run: timeout 300 sudo apt-get -o Acquire::Retries=3 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 install -y mold
+      # Read-only, from the job of miri.yml that runs the same check: the path list must stay its.
+      - uses: actions/cache/restore@v4
+        if: matrix.check != ''
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ubuntu-${{ matrix.cache }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ubuntu-${{ matrix.cache }}-cargo-
+      - uses: taiki-e/install-action@nextest
+        if: matrix.check != ''
+      - name: Test
+        if: matrix.check != ''
+        run: scripts/invariant_sweep.sh ${{ matrix.check }}
+
   timings:
     # @windows-exempt: keeps the figures of the Linux jobs above
     name: keep what this round cost
-    needs: [start, loft, programs, libraries, corpus]
+    needs: [start, loft, programs, libraries, corpus, sweeps]
     if: ${{ !cancelled() && needs.start.result == 'success' }}
     continue-on-error: true
     runs-on: ubuntu-latest

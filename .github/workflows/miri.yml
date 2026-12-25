@@ -1157,14 +1157,7 @@ jobs:
       # overran — fails loudly and deterministically.  The free-side twin is the `poison` job
       # above.  Both backends: half of what this found was native-only (the par workers).
       - name: Poison-claim sweep (LOFT_POISON_CLAIM=1, both backends)
-        env:
-          LOFT_POISON_CLAIM: '1'
-        run: >
-          cargo nextest run --profile ci --release
-          --lib --test issues --test wrap --test strings --test frame_vars --test native
-          --test par_nested --test text_buffer_ledger --test leak --test entry_signature
-          --test callee_disturb
-          -E 'not test(library_suite)'
+        run: scripts/invariant_sweep.sh poison-claim
       - name: Save cargo cache (main only)
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -1235,12 +1228,7 @@ jobs:
       # Same lean surface as the poison job, and for the same reasons: native / wasm / html
       # tests spawn separate binaries that never reach this path.
       - name: Stack-shadow sweep (LOFT_VERIFY_STACK=1, interpreter corpus)
-        env:
-          LOFT_VERIFY_STACK: '1'
-        run: >
-          cargo nextest run --profile ci --release
-          --lib --test issues --test wrap --test strings --test frame_vars
-          -E 'not test(library_suite)'
+        run: scripts/invariant_sweep.sh verify-stack
       - name: Save cargo cache (main only)
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -1572,16 +1560,10 @@ jobs:
       # `LOFT_STORE_GUARD=1` (Goal E) additionally runs the block-confinement
       # detector (`store_lifetime_guard`) over these targets — its enforced twin,
       # the `reclaim_guard` `assert_eq!`, already hard-gates here via
-      # `cfg(debug_assertions)`.  This is the only workflow that sets the env var;
+      # `cfg(debug_assertions)`.  `scripts/invariant_sweep.sh` sets the env var;
       # it is silent over this scope, which is not yet the whole corpus.
       - name: Debug-assertions sweep (interpreter corpus)
-        env:
-          RUSTFLAGS: '-C debug-assertions=on'
-          LOFT_STORE_GUARD: '1'
-        run: >
-          cargo test --release --no-fail-fast
-          --lib --test issues --test wrap --test strings --test frame_vars
-          -- --skip library_suite
+        run: scripts/invariant_sweep.sh debug-asserts
       - name: Save cargo cache (main only)
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
