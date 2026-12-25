@@ -1,0 +1,1481 @@
+file	test	kind	subject	verdict	silent	property
+src/android.rs	a_ship_build_signs_with_the_key_its_manifest_names	rust	—	open	—	—
+src/android.rs	a_password_written_into_the_manifest_is_refused	rust	—	open	—	—
+src/android.rs	a_ship_build_without_a_key_is_left_unsigned	rust	—	open	—	—
+src/android.rs	a_debug_build_signs_with_the_debug_key	rust	—	open	—	—
+src/android.rs	an_app_asks_for_the_network_only_when_its_c_uses_it	rust	—	open	—	—
+src/android.rs	an_app_carries_its_files_below_the_program	program	—	open	—	—
+src/api_diff.rs	an_added_field_is_reported_as_what_a_whole_record_read_writes	rust	—	open	—	—
+src/api_diff.rs	a_field_gaining_pub_is_additive_and_losing_it_breaks	rust	—	open	—	—
+src/api_diff.rs	pure_additions_are_a_superset	rust	—	open	—	—
+src/api_diff.rs	public_rename_is_a_break	rust	—	open	—	—
+src/api_diff.rs	a_receiver_renamed_both_to_self_is_not_a_break	rust	—	open	—	—
+src/api_diff.rs	an_ordinary_first_parameter_rename_still_breaks	rust	—	open	—	—
+src/api_diff.rs	both_to_self_away_from_the_receiver_still_breaks	rust	—	open	—	—
+src/api_diff.rs	a_receiver_whose_type_changed_still_breaks	rust	—	open	—	—
+src/api_diff.rs	a_safe_widening_still_breaks	rust	—	open	—	—
+src/api_diff.rs	publishing_a_sealed_type_with_its_shape_is_not_a_break	rust	—	open	—	—
+src/api_diff.rs	publishing_a_sealed_type_with_a_changed_field_still_breaks	rust	—	open	—	—
+src/api_diff.rs	sealed_rename_is_not_a_break	rust	—	open	—	—
+src/api_diff.rs	sealed_field_change_is_a_break	rust	—	open	—	—
+src/api_diff.rs	sealed_field_change_names_the_public_break_point	rust	—	open	—	—
+src/api_diff.rs	nested_sealed_field_change_breaks_transitively	rust	—	open	—	—
+src/arena.rs	every_index_lands_in_exactly_one_slot	rust	—	open	—	—
+src/arena.rs	chunk_starts_are_the_running_total	rust	—	open	—	—
+src/arena.rs	slots_fit_inside_their_chunk	rust	—	open	—	—
+src/arena.rs	allocated_slots_do_not_overlap	rust	—	open	—	—
+src/arena.rs	every_chunk_carries_the_owner	rust	—	open	—	—
+src/arena.rs	a_freed_slot_is_reused_and_cleared	rust	—	open	—	—
+src/arena.rs	index_of_inverts_locate	rust	—	open	—	—
+src/arena.rs	all_records_names_every_chunk_and_the_directory	rust	—	open	—	—
+src/arena.rs	appending_a_chunk_never_moves_an_existing_slot	rust	—	open	—	—
+src/build_phase.rs	builtins_resolve_with_known_shapes_and_requires	rust	—	open	—	—
+src/build_phase.rs	unknown_target_is_an_error	rust	—	open	—	—
+src/build_phase.rs	manifest_entry_overlays_the_builtin	rust	—	open	—	—
+src/build_phase.rs	custom_target_needs_a_shape	rust	—	open	—	—
+src/build_phase.rs	default_targets_falls_back_to_native	rust	—	open	—	—
+src/build_phase.rs	missing_requires_splits_hard_and_soft	rust	—	open	—	—
+src/build_phase.rs	parse_duration_units	rust	—	open	—	—
+src/build_phase.rs	staleness_precedence	rust	—	open	—	—
+src/build_phase.rs	segment_matching	rust	—	open	—	—
+src/build_phase.rs	glob_expand_and_fingerprint_react_to_change	rust	—	open	—	—
+src/build_phase.rs	applicable_assets_respects_target_scope	rust	—	open	—	—
+src/build_phase.rs	test_backend_mapping	rust	—	open	—	—
+src/build_phase.rs	test_fingerprint_reacts_to_script_input_and_target	program	—	open	—	—
+src/build_phase.rs	an_asset_that_does_not_produce_its_declared_output_fails	rust	—	open	—	—
+src/build_phase.rs	unmet_needs_detects_missing_asset_output	rust	—	open	—	—
+src/build_times.rs	a_phase_line_gives_the_gain_of_running_side_by_side	program	—	open	—	—
+src/c/body/switch.rs	a_long_integer_match_is_one_switch_a_short_one_its_if_chain	rust	—	open	—	—
+src/c/body/value.rs	a_leaf_is_keyed_by_both_its_addresses	rust	—	open	—	—
+src/c/reltable.rs	a_long_run_of_releases_becomes_one_call_over_tables	rust	—	open	—	—
+src/c/reltable.rs	a_run_that_ends_another_reuses_its_tail	rust	—	open	—	—
+src/c/split.rs	under_the_budget_nothing_changes	rust	—	open	—	—
+src/c/split.rs	parts_share_one_frame	rust	—	open	—	—
+src/c/split.rs	a_local_of_one_part_stays_in_it	rust	—	open	—	—
+src/c/split.rs	the_hold_list_stays_in_the_function	rust	—	open	—	—
+src/c/split.rs	a_return_moves_with_its_part	rust	—	open	—	—
+src/c/split.rs	an_address_taken_local_stays_in_the_frame	rust	—	open	—	—
+src/c/split.rs	a_goto_and_its_label_share_a_part	rust	—	open	—	—
+src/c/split.rs	a_body_it_cannot_read_stays_whole	rust	—	open	—	—
+src/c/split.rs	a_directive_inside_a_statement_moves_with_it	rust	—	open	—	—
+src/c/split.rs	a_region_that_acts_moves_as_one_unit	program	—	open	—	—
+src/c/split.rs	a_region_that_declares_keeps_its_condition_on_the_declaration	rust	—	open	—	—
+src/c/split.rs	a_static_slot_moves_out_under_the_functions_name	rust	—	open	—	—
+src/c/split.rs	a_macro_initializer_stays_an_initializer	rust	—	open	—	—
+src/c/split.rs	several_declarators_on_a_line_each_join_the_frame	rust	—	open	—	—
+src/c/tail.rs	a_shared_tail_is_written_once	rust	—	open	—	—
+src/c/tail.rs	a_read_of_a_name_the_tail_releases_stays_where_it_was	rust	—	open	—	—
+src/c/tail.rs	a_tail_under_a_braceless_if_or_naming_a_nested_local_stays	rust	—	open	—	—
+src/c/tail.rs	a_release_of_the_returned_name_keeps_the_exit	rust	—	open	—	—
+src/c/tidy.rs	an_unused_label_and_local_go_and_a_used_one_stays	rust	—	open	—	—
+src/c/tidy.rs	a_write_only_local_keeps_its_effect	rust	—	open	—	—
+src/c/tidy.rs	an_initializer_with_an_effect_is_kept	rust	—	open	—	—
+src/c/tidy.rs	a_name_in_a_string_or_comment_is_no_use	rust	—	open	—	—
+src/c/tidy.rs	a_function_and_a_table_nothing_names_are_dropped	rust	—	open	—	—
+src/c/tidy.rs	a_parameter_only_assigned_keeps_its_effect	rust	—	open	—	—
+src/c/tidy.rs	a_pointer_local_nothing_reads_goes	rust	—	open	—	—
+src/c/tidy.rs	a_write_only_local_in_a_compound_line_keeps_its_effect	rust	—	open	—	—
+src/c/tidy.rs	a_line_of_two_declarations_is_left_alone	rust	—	open	—	—
+src/c/tidy.rs	an_unused_parameter_is_marked	rust	—	open	—	—
+src/c/tls.rs	the_tls_sources_are_the_directory	rust	—	open	—	—
+src/c/units.rs	a_bodys_parts_are_copies_each_unit_carries	program	—	open	—	—
+src/c/units.rs	a_function_line_names_its_function_and_a_variable_none	rust	—	open	—	—
+src/c/units.rs	the_link_directives_stay_with_the_shared_unit	program	—	open	—	—
+src/c/units.rs	the_units_share_the_head_and_each_file_gets_its_functions	program	—	open	—	—
+src/c/units.rs	the_cold_runtime_is_one_unit_and_the_hot_part_stays_in_every_unit	rust	—	open	—	—
+src/c/units.rs	a_callback_the_head_defines_is_declared_in_every_unit	program	—	open	—	—
+src/c/units.rs	a_pointer_to_constant_data_is_no_constant	rust	—	open	—	—
+src/c/units.rs	a_head_item_declares_its_names	rust	—	open	—	—
+src/c/units.rs	a_unit_carries_the_head_items_it_names_and_what_they_name	rust	—	open	—	—
+src/c/wide_ledger.rs	a_conversion_is_charged_to_the_call_it_serves	rust	—	open	—	—
+src/c/wide_ledger.rs	a_wide_type_is_told_from_the_plain_integer	rust	—	open	—	—
+src/c_call.rs	a_narrow_return_is_recovered_by_its_declared_width	rust	—	open	—	—
+src/c_call.rs	every_narrow_width_round_trips_its_sign	rust	—	open	—	—
+src/c_call.rs	resolves_a_process_symbol_and_refuses_a_missing_one	rust	—	open	—	—
+src/c_call.rs	the_trampolines_call_libc	rust	—	open	—	—
+src/c_call.rs	an_arity_past_the_ladder_is_refused_not_truncated	rust	—	open	—	—
+src/c_call.rs	a_lazily_resolved_pointer_keeps_its_declared_width	rust	—	open	—	—
+src/c_call.rs	an_optional_library_opens_on_the_miss_that_needs_it	rust	—	open	—	—
+src/c_driver.rs	a_binding_that_clashes_with_a_header_is_named_with_the_headers_line	program	—	open	—	—
+src/c_driver.rs	a_release_unit_compiles_its_shims_from_their_sources	rust	—	open	—	—
+src/c_driver.rs	build_key_tells_a_wrapper_from_the_compiler_it_wraps	rust	—	open	—	—
+src/c_driver.rs	a_cl_compiler_takes_the_flags_in_its_own_spelling	rust	—	open	—	—
+src/c_driver.rs	a_system_library_reaches_the_linker_as_its_own_argument	rust	—	open	—	—
+src/c_driver.rs	link_lines_are_read_exactly	rust	—	open	—	—
+src/c_driver.rs	every_flag_and_the_text_move_the_key	rust	—	open	—	—
+src/c_driver.rs	an_object_is_compiled_by_the_build_that_claims_it	rust	—	open	—	—
+src/c_shim.rs	a_shims_key_covers_the_headers_it_includes	rust	—	open	—	—
+src/c_signature.rs	parses_the_shapes_a_c_header_actually_shows	rust	—	open	—	—
+src/c_signature.rs	long_is_not_one_width	rust	—	open	—	—
+src/c_signature.rs	char_signedness_follows_the_target	rust	—	open	—	—
+src/c_signature.rs	refuses_what_it_cannot_check	rust	—	open	—	—
+src/c_signature.rs	a_float_argument_is_refused_with_the_cure_and_a_float_return_is_not	rust	—	open	—	—
+src/c_signature.rs	arity_counts_c_parameters_not_loft_ones	rust	—	open	—	—
+src/c_signature.rs	a_fortran_argument_list_costs_one_slot_per_argument	rust	—	open	—	—
+src/c_signature.rs	the_count_is_assigned_by_looking_ahead_not_greedily	rust	—	open	—	—
+src/c_signature.rs	every_reachable_shape_has_at_most_one_reading	rust	—	open	—	—
+src/c_signature.rs	a_loft_record_is_refused_because_the_store_can_move_it	rust	—	open	—	—
+src/c_signature.rs	a_returned_pointer_may_be_held_as_an_integer	rust	—	open	—	—
+src/c_signature.rs	a_nullable_value_cannot_cross	rust	—	open	—	—
+src/c_signature.rs	a_handle_crosses_in_both_directions	rust	—	open	—	—
+src/c_signature.rs	a_void_return_and_a_value_return_are_not_interchangeable	rust	—	open	—	—
+src/cache.rs	a_release_binary_is_named_by_its_build_not_its_file_time	rust	—	open	—	—
+src/cache.rs	the_lib_search_path_is_part_of_the_program_cache_key	program	—	open	—	—
+src/cache.rs	key_is_deterministic	rust	—	open	—	—
+src/cache.rs	key_changes_on_stdlib_content	program	—	open	—	—
+src/cache.rs	key_changes_on_stdlib_name	program	—	open	—	—
+src/cache.rs	key_changes_on_file_count	program	—	open	—	—
+src/cache.rs	key_is_order_sensitive	rust	—	open	—	—
+src/cache.rs	boundary_shift_changes_key	rust	—	open	—	—
+src/cache.rs	feature_signature_is_stable	rust	—	open	—	—
+src/cache.rs	collect_stdlib_sources_reads_default_dir_sorted	program	—	open	—	—
+src/cache.rs	native_cache_key_is_rustflags_sensitive	rust	—	open	—	—
+src/cache.rs	native_cache_key_is_independent_of_the_loft_build	rust	—	open	—	—
+src/cache.rs	stdlib_fingerprint_follows_the_sources_through_its_stamp	program	—	open	—	—
+src/cache.rs	collect_stdlib_sources_missing_dir_is_empty	rust	—	open	—	—
+src/cache.rs	native_artifact_fingerprint_sidecar_gate	rust	—	open	—	—
+src/cache.rs	a_runtime_rlib_is_stamped_for_every_build_it_serves	rust	—	open	—	—
+src/cache.rs	loft_build_fingerprint_is_deterministic	rust	—	open	—	—
+src/cache.rs	loft_build_fingerprint_is_never_spuriously_zero	rust	—	open	—	—
+src/cache.rs	cache_decision_precedence	rust	—	open	—	—
+src/cache.rs	clear_stale_native_target_clears_only_mismatched_artifacts	program	—	open	—	—
+src/cache.rs	a_header_is_held_against_the_sources_not_the_commit	rust	—	open	—	—
+src/cache.rs	build_signature_is_deterministic_and_carries_version	rust	—	open	—	—
+src/cache.rs	prune_dir_evicts_oldest_over_budget	rust	—	open	—	—
+src/cache.rs	prune_dir_idle_ttl_evicts_unused	rust	—	open	—	—
+src/cache.rs	stdlib_images_keep_the_newest_and_nothing_else	rust	—	open	—	—
+src/cache.rs	stdlib_stamps_keep_the_newest_and_nothing_else	rust	—	open	—	—
+src/cache.rs	an_orphaned_sidecar_is_evicted	rust	—	open	—	—
+src/cache.rs	cache_path_is_deterministic_and_key_specific	program	—	open	—	—
+src/cache_gc.rs	build_cache_drops_only_the_generations_this_loft_cannot_select	program	—	open	—	—
+src/cache_gc.rs	an_unstamped_build_tree_is_left_alone	rust	—	open	—	—
+src/cache_gc.rs	native_auto_keeps_the_window_and_spares_a_foreign_cdylib	rust	—	open	—	—
+src/cache_gc.rs	a_missing_root_surveys_as_empty	rust	—	open	—	—
+src/cache_gc.rs	sizes_read_at_the_scale_they_are	rust	—	open	—	—
+src/compile.rs	$name	rust	—	open	—	—
+src/const_eval.rs	fold_add_int	rust	—	open	—	—
+src/const_eval.rs	fold_mul_int	rust	—	open	—	—
+src/const_eval.rs	fold_div_by_zero	rust	—	open	—	—
+src/const_eval.rs	fold_min_div_minus_one	rust	—	open	—	—
+src/const_eval.rs	fold_wrapping_overflow	rust	—	open	—	—
+src/const_eval.rs	fold_float_nan	rust	—	open	—	—
+src/const_eval.rs	fold_cast_nonfinite_float_to_int	rust	—	open	—	—
+src/const_eval.rs	fold_negation	rust	—	open	—	—
+src/const_eval.rs	fold_unknown_op	rust	—	open	—	—
+src/const_eval.rs	fold_nullary_math_consts	rust	—	open	—	—
+src/coroutine_layout.rs	channel_tag_distinguishes_float_kinds_from_same_size_scalars	rust	—	open	—	—
+src/crash_report.rs	writer_basic	rust	—	open	—	—
+src/crash_report.rs	writer_zero	rust	—	open	—	—
+src/crash_report.rs	writer_max	rust	—	open	—	—
+src/crash_report.rs	context_updates	rust	—	open	—	—
+src/crash_report.rs	a_running_context_holds_one_slot_while_it_runs	rust	—	open	—	—
+src/crash_report.rs	install_is_idempotent	rust	—	open	—	—
+src/crash_report.rs	crash_file_choice	rust	—	open	—	—
+src/crash_report.rs	a_span_answers_only_for_the_pcs_it_covers	program	—	open	—	—
+src/crash_report.rs	source_loc_lookup_returns_none_when_no_snapshot	rust	—	open	—	—
+src/crash_report.rs	a_published_op_name_table_is_never_rebuilt	rust	—	open	—	—
+src/data.rs	read_and_clear_reach_the_same_variants	rust	port	made	—	For every kind of type that carries a list of frame variables it depends on (text, record, vector, enum, sorted, hash, index, spatial, trie, function value), a dependency that can be read from the type can also be removed from it, and after removal it is no longer read.
+src/data.rs	a_stub_under_a_wrapper_is_settled_but_not_decidable	rust	port	made	—	A type whose top is written (a `?`, a vector, a tuple) but which holds a not-yet-resolved name somewhere inside counts as "written" yet as "not decidable yet"; a bare unresolved name is both, and a fully resolved nullable is neither.
+src/data.rs	the_dep_transparent_wrappers_peel_on_both_faces	rust	port	made	—	A nullable (`T?`) or by-reference (`&T`) wrapper around any dependency-carrying type is transparent: the dependency of the wrapped type is both read and removable through the wrapper.
+src/data.rs	plain_frame_dep_moves	rust	port	made	silent	Renumbering frame variable 2 to 99 in a type turns a dependency on variable 2 into one on variable 99.
+src/data.rs	non_matching_dep_untouched	rust	port	made	silent	Renumbering one frame variable leaves a dependency on any other variable unchanged.
+src/data.rs	u16_max_marker_preserved	rust	port	made	silent	The reserved marker entry in a dependency list (the highest 16-bit number) survives a renumber while the ordinary entries beside it move.
+src/data.rs	recurses_into_vector_and_function	rust	port	made	silent	A renumber reaches the dependency of a vector and of its element type; for a function-value type it moves only the value's own dependency and leaves the parameter and return types of the signature untouched.
+src/data.rs	three_way_swap_exchanges_two_indices	rust	port	made	silent	Exchanging two frame variables through a temporary number swaps every dependency on them in every member of a tuple, including a member that depends on both.
+src/data.rs	stack_offsets_two_integers	rust	port	covered	silent	A tuple of two integers held on the evaluation stack places its members at byte 0 and byte 8 and is 16 bytes wide.
+src/data.rs	stack_offsets_three_bools	rust	language	made	silent	A tuple of three booleans on the evaluation stack takes one full 8-byte slot per member (offsets 0, 8, 16; 24 bytes), not the packed 3 bytes it takes in a store - so a callee reads each member where the caller pushed it.
+src/data.rs	storage_view_packs_like_a_record	rust	language	covered	silent	A tuple stored in a record or collection is laid out like a struct: members placed largest alignment first, each on its own boundary, the whole padded to its largest alignment - (u8, u32, u16) is 8 bytes with the u32 first; (u8, u16) is 4 bytes.
+src/data.rs	stack_view_stays_wide_where_storage_narrows	rust	language	covered	silent	The same tuple of narrow integers (u8, u32, u16) is 24 bytes on the evaluation stack (a full slot per member) and 8 bytes in a store; the two layouts are distinct and neither is used for the other.
+src/data.rs	storage_and_stack_agree_for_plain_integers	rust	language	made	—	A tuple of two plain integers is 16 bytes both on the evaluation stack and in a store.
+src/data.rs	stack_alignment_max_member	rust	port	made	silent	A tuple on the evaluation stack is aligned to its most strictly aligned member: (boolean, integer) aligns to 8.
+src/data.rs	a_tuple_reaches_a_store_without_occupying_a_dbref_slot	rust	language	covered	silent	A tuple with a record member is not itself a store handle (it takes no handle slot) yet does reach a store through that member, so a variable bound to it borrows rather than owns; a tuple of scalars reaches nothing.
+src/data.rs	holds_dbref_looks_through_a_nested_tuple_and_through_optional	rust	port	made	silent	The "reaches a store" question is answered through any depth of tuple nesting and through a nullable member: ((integer, Record), integer) and (integer, Record?) both reach a store; ((integer, boolean), integer) does not.
+src/data.rs	value_sizes	rust	rust-only	leaves	—	The in-memory size of the Rust IR node type and of its variants stays at fixed byte counts (32 bytes for a node).
+src/data.rs	span_clone_and_eq_roundtrip	program	rust-only	leaves	—	A source-position wrapper around an IR node copies to an equal node and shows its file, line and inner node when printed for debugging.
+src/data.rs	span_unspan_strips_wrapper	program	port	made	—	Stripping source-position wrappers from an IR node answers the innermost non-wrapper node through any number of wraps, and a node with no wrapper answers itself.
+src/data.rs	user_fn_d_nrs_excludes_null_body_natives	rust	language	made	—	The list of functions offered as "did you mean" candidates for an unknown function name holds only functions with a body; a body-less native is never offered.
+src/data.rs	callers_of_finds_direct_callers	rust	rust-only	leaves	—	Asking which functions call a given function answers each direct caller once, however many call sites it has.
+src/data.rs	callers_of_uncalled_returns_empty	rust	rust-only	leaves	—	A function nobody calls has an empty caller list.
+src/data.rs	callers_of_caches_after_first_call	rust	rust-only	leaves	—	The reverse call index is built on first use and reused by the next question.
+src/data.rs	callers_of_finds_a_call_under_a_wrapper	rust	rust-only	leaves	—	A call that sits under a `return` or under a discarded-value wrapper is still recorded as a call edge.
+src/data.rs	callers_of_walks_block_and_call_args_recursively	rust	rust-only	leaves	—	A call inside the condition of an `if` (and inside blocks and call arguments) is recorded as a call edge.
+src/data.rs	synthetic_vector_wrapper_is_global_source_zero	rust	port	made	—	The hidden wrapper type the compiler makes for `vector<Foo>` belongs to no particular source file: made first while a library is being read, it is still found from any other file, also after the definition table is rebuilt from a cache.
+src/data.rs	vector_wrapper_is_per_element_def_not_per_spelling	rust	language	covered	silent	Two different types that are spelled alike - a generic's `<T>` placeholder, a second header's `<T>`, and a program's own `struct T` - each get their own vector wrapper, whose element is that very type; the program's `vector<T>` never reads at the placeholder's layout.
+src/data.rs	type_var_diagnostic_spelling_is_unchanged	rust	language	covered	—	A diagnostic names a generic type variable as the author wrote it (`vector<T>`), never by its internal numbered or escaped name.
+src/data.rs	unknown_renders_as_unknown	rust	port	made	—	A type that is not resolved yet is spelled `unknown` wherever a type is named.
+src/data.rs	null_renders_as_null	rust	language	covered	—	The type of a bare `null` is spelled `null` in a diagnostic.
+src/data.rs	void_renders_as_void	rust	language	covered	—	The type of an expression with no value is spelled `void` in a diagnostic.
+src/data.rs	never_renders_as_never	rust	port	made	—	The type of an expression that never completes is spelled `never` where a type is named.
+src/data.rs	boolean_renders_as_boolean	rust	language	covered	—	The boolean type is spelled `boolean` in a diagnostic.
+src/data.rs	float_renders_as_float	rust	language	covered	—	The float type is spelled `float` in a diagnostic.
+src/data.rs	single_renders_as_single	rust	language	covered	—	The single-precision type is spelled `single` in a diagnostic.
+src/data.rs	character_renders_as_character	rust	language	covered	—	The character type is spelled `character` in a diagnostic.
+src/data.rs	integer_default_renders_as_integer	rust	language	covered	—	The plain integer type is spelled `integer` in a diagnostic.
+src/data.rs	integer_byte_renders_as_byte	rust	port	made	—	An integer whose range is 0 up to 256 is spelled `byte` where its type is named.
+src/data.rs	integer_bounded_renders_with_range	rust	language	made	—	An integer with a declared range that has no name of its own is spelled with its bounds: `integer(1, 99)`.
+src/data.rs	keys_renders_as_keys	rust	port	made	—	The type of a key list is spelled `keys`.
+src/data.rs	iterator_renders_with_inner_type	rust	language	covered	—	An iterator type is spelled with its element type: `iterator<boolean>`.
+src/data.rs	tuple_renders_as_paren_csv	rust	language	covered	—	A tuple type is spelled as its member types in parentheses, comma and space between: `(boolean, text)`.
+src/data.rs	function_void_return_omits_arrow	rust	language	covered	—	A function type that returns nothing is spelled without an arrow: `fn(boolean)`.
+src/data.rs	function_const_parameter_renders_const	rust	language	covered	—	A `const` parameter of a function type is shown: `fn(boolean, const float)`.
+src/data.rs	function_with_return_includes_arrow	rust	language	covered	—	A function type with a result is spelled `fn(boolean, float) -> text`.
+src/data.rs	reference_renders_struct_name	rust	language	covered	—	A record type is spelled by its struct name.
+src/data.rs	vector_of_text_renders_with_angle_brackets	rust	language	covered	—	A vector type is spelled with its element in angle brackets: `vector<text>`.
+src/data.rs	keyed_collections_render_their_keys_the_way_the_source_writes_them	rust	language	covered	—	In a diagnostic a keyed collection is spelled as the program writes it - `index<Foo[id]>`, `sorted<Foo[id]>`, `hash<Foo[id]>`, `spatial<Foo[pos]>` - never as an internal key dump.
+src/data.rs	a_descending_key_renders_with_its_minus	rust	language	made	—	A descending key is shown with its minus and a multi-key list keeps its order: `index<Foo[nr, -key]>`, text that can be pasted back into a program.
+src/data.rs	name_is_the_schema_key_and_keeps_its_spelling	program	port	made	—	The internal identifying name of a keyed collection type keeps its exact (ugly) spelling `index<Foo,[("id", true)]>`, because wrapper types and stores are found by that text; only the diagnostic spelling is pretty, and for a non-keyed type both spellings agree.
+src/data.rs	vector_of_unknown_renders_as_bare_vector	rust	port	made	—	A vector whose element type is not known yet is spelled `vector` with no brackets.
+src/data.rs	ref_var_renders_with_ampersand	rust	language	covered	—	A by-reference type is spelled with a leading ampersand: `&text`.
+src/data.rs	every_shape_verb_answers_alike_for_a_nullable_type	rust	port	made	silent	Every question about how a value is stored - is it a scalar, which record definition backs it, which variables it depends on or borrows from - gets the same answer for a type `T` and for its nullable `T?`, across integer, float, boolean, character, text, record, vector, hash, sorted, index, both kinds of enum and a tuple.
+src/data.rs	is_dbref_is_the_documented_exception_to_shape_agreement	rust	port	made	silent	The one storage question that does NOT look through `?`: "is this a store handle" answers no for a nullable record and yes for the record under it; callers rely on that difference as a nullability test.
+src/data.rs	optional_is_idempotent_normalising_and_renders_with_question_mark	rust	port	made	silent	Making a type nullable twice is the same as once (`T??` is `T?`); making "never" or "null" nullable changes nothing; a nullable type is spelled `T?`, reads as nullable, and peels back to `T`.
+src/data.rs	a_key_over_ninety_nine_characters_decodes_to_its_name	rust	port	made	silent	An internal function key that embeds a type spelling of 100 characters or more (a three-digit length) still decodes to the right function name, kind and spelling - the length is not assumed to be two digits.
+src/data.rs	every_key_form_decodes_through_one_reader	rust	port	made	silent	Method keys, vector-method keys, free-overload keys whose spelling contains the separator, and plain function keys all decode to the name the author wrote; strings that only look like a key (no length, a length longer than the text, no separator after the spelling) are not treated as one.
+src/data.rs	a_spelling_that_begins_with_a_digit_is_refused_at_the_encoder	program	port	made	silent	A function key is never built over a type spelling that starts with a digit, because the length prefix and the spelling would run together and the key could not be read back; the attempt is refused loudly.
+src/data.rs	a_lookup_prefers_the_source_and_falls_back_to_the_stdlib	rust	language	covered	silent	A name is looked up in the file being compiled first and in the standard library second; the standard library's own lookups never fall back to a program; a name bound only in another file is not found.
+src/data.rs	insert_replace_and_remove_follow_the_map_they_replaced	rust	rust-only	leaves	—	The name table answers what a new binding replaced, keeps a sitting binding when asked to insert only if absent, removes one file's binding without touching another file's, and forgets the name when its last binding goes.
+src/data.rs	a_remembered_answer_never_outlives_the_index_or_the_bytes_it_was_read_from	rust	rust-only	leaves	—	A remembered lookup answer is never returned after the table changed (insert, remove, clear) or after the memory that held the asked name was rewritten with another name.
+src/data.rs	children_of_matches_the_scan_in_every_order	rust	rust-only	leaves	—	The list of definitions under a parent (an enum's variants) is in ascending order and equals a scan of every definition's parent field, whatever order parents were set in, after re-parenting, and after rebuilding from the fields alone.
+src/data.rs	package_reaches_its_directory_and_the_one_above	program	language	made	—	A file marked `#package` shares its non-public items with files in its own directory and in the directory directly above - not two levels up, not a subdirectory, not a sibling directory with a same-named file, not itself, and only the marked file shares; the places are compared as real locations, so `..` in a path and a symlinked directory name the same place.
+src/data.rs	package_tests_read_as_their_src	program	language	made	—	A file anywhere under a package's `tests/` directory reads `#package` items as if it sat in the `src/` beside that `tests/`; a helper in `tests/` shares with the tests beside it; a `tests` directory inside `src`, another package's tests, and an unmarked file gain nothing.
+src/data.rs	package_compares_an_in_memory_source_as_written	program	port	made	—	A source with no file on disk is compared by its written path: it shares with a same-directory path and not with another directory.
+src/data_store.rs	ndcall_reads_back_through_handles	rust	—	open	—	—
+src/data_store.rs	ndblock_name_and_operators_round_trip	rust	—	open	—	—
+src/data_store.rs	baked_layout_mirrors_loft_schema	program	—	open	—	—
+src/database/allocation.rs	verify_graph_catches_a_dangling_pointer	program	c-runtime	made	silent	The store soundness walk (store_verify) accepts a well-formed keyed hash and, when the hash's root names a record beyond the store, reports a problem naming the broken edge instead of faulting or passing.
+src/database/allocation.rs	hash_deepcopy_survives_oversized_dest_bucket	rust	c-runtime	made	silent	A deep copy of a record holding a populated hash keeps every key findable with its payload, even when the allocator hands the copy's bucket table a block larger than was asked for.
+src/database/allocation.rs	free_and_teardown_no_op_on_the_null_sentinel	rust	c-runtime	made	—	Releasing the claims of, or freeing, the null reference (no store) does nothing and does not fault.
+src/database/allocation.rs	array_copy_and_free_skip_an_absent_element_slot	rust	c-runtime	made	silent	A record-per-element list whose slot list has an empty slot (0) copies that slot as empty and, on teardown, skips it: record 0 is never read as an element nor deleted.
+src/database/allocation.rs	a_trie_frees_every_element_and_its_tree	rust	c-runtime	made	silent	Tearing down a text-keyed trie frees every element record and the tree itself, and clears the field, so the store's count of claimed records returns to what it was before the inserts.
+src/database/format.rs	empty_string_renders_as_quoted_empty	program	language	covered	silent	The JSON form of an empty text is two double quotes.
+src/database/format.rs	ascii_passes_through_unchanged	program	language	covered	silent	Plain ASCII text is written into JSON unchanged between quotes.
+src/database/format.rs	double_quote_is_backslash_escaped	program	language	covered	silent	A double quote inside a text is written to JSON as backslash-quote.
+src/database/format.rs	backslash_is_doubled	program	language	covered	silent	A backslash inside a text is written to JSON doubled.
+src/database/format.rs	newline_uses_short_form	program	language	covered	silent	A newline inside a text is written to JSON as \n.
+src/database/format.rs	tab_uses_short_form	program	language	covered	silent	A tab inside a text is written to JSON as \t.
+src/database/format.rs	carriage_return_uses_short_form	program	language	covered	silent	A carriage return inside a text is written to JSON as \r.
+src/database/format.rs	backspace_uses_short_form	program	language	covered	silent	A backspace (U+0008) inside a text is written to JSON as \b.
+src/database/format.rs	form_feed_uses_short_form	program	language	covered	silent	A form feed (U+000C) inside a text is written to JSON as \f.
+src/database/format.rs	other_low_control_chars_use_unicode_escape	rust	language	covered	silent	Any other character below U+0020 (e.g. U+0001, U+001F) is written to JSON as \u00XX in lower-case hex, never raw.
+src/database/format.rs	space_passes_through_as_first_non_control_char	program	language	made	silent	A space (U+0020), the first character above the control range, is written to JSON unescaped.
+src/database/format.rs	utf8_multibyte_passes_through_unchanged	program	language	covered	silent	Multi-byte UTF-8 characters (accented letters, emoji) are written to JSON as their literal bytes, not \u escapes.
+src/database/format.rs	quotes_inside_unicode_string_still_escape	program	language	made	silent	In a text mixing ASCII, non-ASCII and double quotes, the quotes are still escaped while the non-ASCII passes through.
+src/database/io.rs	read_data_struct_field_positions	rust	language	covered	silent	Reading a record's binary file form takes each field from its own position in the record: a two-field record (10, 20) serialises as 10 then 20, not the first field twice.
+src/database/io.rs	write_data_struct_field_positions	rust	language	covered	silent	Writing a record's binary file form into a record puts each field's bytes at that field's own position and advances through the input: bytes (77, 99) leave a=77 and b=99.
+src/database/journal.rs	claim_is_deterministic_from_history	rust	c-runtime	made	silent	Two fresh stores driven through the same sequence of claims and frees (a hole reused, adjacent frees merged, a claim that forces growth) hand out the same record position at every step.
+src/database/journal.rs	modify_reverts_then_replays	rust	rust-only	leaves	—	A recorded in-place change of one field can be undone to the exact earlier bytes and redone to the exact later bytes.
+src/database/journal.rs	overlapping_edits_revert_in_reverse	rust	rust-only	leaves	—	Two recorded changes to the same field are undone newest first, ending at the original value.
+src/database/journal.rs	multi_field_edit_round_trips	rust	rust-only	leaves	—	Recorded changes to two fields of one record are both undone together.
+src/database/journal.rs	whole_record_snapshot_restores	rust	rust-only	leaves	—	A recorded change spanning several fields of a record (one multi-field region) is undone as a whole.
+src/database/journal.rs	cross_store_changes	rust	rust-only	leaves	—	Recorded changes in two different stores are each undone in their own store.
+src/database/journal.rs	index_grows_past_initial_capacity	rust	rust-only	leaves	—	A journal of more entries than its first index capacity (32) keeps every entry, and all of them are undone exactly.
+src/database/journal.rs	empty_journal_is_noop	rust	rust-only	leaves	—	Redoing or undoing a journal with no entries changes nothing in the store.
+src/database/journal.rs	freelist_repurposes_a_freed_blocks_body	rust	c-runtime	made	—	Freeing an interior record larger than the small-block limit overwrites its bytes at offsets 4 and 8 at once (the free tree's links live there), so a freed record's old contents cannot be read back.
+src/database/journal.rs	relocation_flips_the_owning_pointer	rust	language	covered	silent	When a vector that cannot grow in place is appended to, its elements move to a new record, the owner's cell names the new record, and the length and every element (old and new) read correctly through the owner.
+src/database/journal.rs	deferred_free_pointer_flip_round_trips	rust	c-runtime	made	silent	With a pre-grow and a grown copy of a vector both claimed, writing one record number or the other into the owner's cell makes reads through the cell see exactly that copy, and neither copy's bytes are disturbed by the switch.
+src/database/journal.rs	claim_at_carves_a_mid_block_region	rust	c-runtime	made	silent	Claiming a record at an exact position that lies in the middle of free space (three freed neighbours, merged or still parked apart) yields that position at that size, leaves the space before and after it free with correct sizes, the record writable, and the store's blocks still tiling it end to end.
+src/database/journal.rs	bidirectional_position_exact_replay	rust	c-runtime	made	silent	A logged sequence of frees and claims (adjacent frees merging, new claims reusing the merged space) can be played backwards, re-claiming each freed record at its exact logged position and restoring its bytes, to give the starting records byte for byte, and then forwards again to give the edited records byte for byte, with the store structurally valid after each pass.
+src/database/journal.rs	bidirectional_replay_fuzz	program	c-runtime	made	silent	The same backward-then-forward replay holds for 12 fixed-seed random sessions of 600 claims and frees each: the baseline records return byte for byte after the reverse pass, the records live at the end return after the forward pass, and the store stays structurally valid.
+src/database/journal.rs	insert_and_free_round_trip	rust	rust-only	leaves	—	A journalled record creation is undone by freeing the record and redone by re-claiming it at the same position and size with its bytes; a journalled free is undone the same way; a neighbouring record is untouched throughout.
+src/database/journal.rs	relocation_insert_modify_free_round_trips	rust	rust-only	leaves	—	A journalled vector relocation (new record created, owner cell switched, old record freed) is undone to the pre-grow vector and redone to the grown vector, owner cell and record bytes exact.
+src/database/journal.rs	stores_recording_drains_to_journal	rust	rust-only	leaves	—	While recording is switched on, each claim and free in any store is logged with its store number and gathered into one journal; records claimed before recording started are not logged; undo and redo of that journal restore and repeat the edit.
+src/database/layout_parse.rs	split_top_keeps_bracketed_commas	rust	c-runtime	made	—	A store layout line's field list is split at commas only outside <>, [] and (): 'a@0:byte<-128,false>, b@1:hash<X[k, j]>, c@2:fn(a, b) -> c' is three fields.
+src/database/layout_parse.rs	a_foreign_placement_is_carried_not_lost	rust	c-runtime	made	silent	A layout dump that carries a placement token this build does not write itself parses, records the token, and renders back byte-for-byte: the token is carried, not dropped.
+src/database/layout_parse.rs	a_line_that_does_not_read_back_is_refused	rust	c-runtime	made	silent	A layout dump line whose stated facts disagree with what the parsed types give (a vector line claiming elem_size=99 for an 8-byte element) is refused with a message, not accepted.
+src/database/loft_file.rs	small_reads_see_every_byte_in_order	rust	language	covered	silent	Reading a file in many small reads through the read buffer yields every byte of the file exactly once, in order, across buffer refills.
+src/database/loft_file.rs	a_read_fills_the_request_across_a_refill_and_stops_at_the_end	rust	language	covered	silent	A read that straddles the buffer's refill boundary returns the full request with the right bytes, and a read at the end of the file returns only what is left, then nothing.
+src/database/loft_file.rs	a_write_after_a_read_lands_at_the_logical_position	rust	language	covered	silent	A write through a handle that has just read lands at the position after the bytes the program read, not after the bytes the buffer pulled in.
+src/database/loft_file.rs	a_reader_written_through_reopens_at_the_logical_position	rust	language	covered	silent	A handle first opened for reading, when written through, is reopened for writing at the position the program had read to, so the write lands there.
+src/database/loft_file.rs	a_seek_to_the_remembered_position_keeps_every_write_in_place	rust	language	made	silent	Positioning the file at the place it is already remembered to be, then writing, keeps every write in place - including after a buffered read has moved the OS position ahead of the logical one.
+src/database/loft_file.rs	a_placed_read_inside_the_buffer_reads_there_and_keeps_writes_in_place	rust	language	made	silent	Moving the cursor to a place inside the bytes already buffered reads from there (backward and forward), and a write after such a move lands at the logical position.
+src/database/loft_file.rs	seeks_answer_and_move_from_the_logical_position	rust	language	covered	silent	The position a file reports, and the place a seek moves to, are counted from the bytes the program has read, not from where the read buffer left the OS file.
+src/database/mod.rs	a_taken_slot_is_reused_only_after_its_free_bit_is_restored	rust	c-runtime	made	—	A store number borrowed for scratch work and then explicitly released is handed out again for the next store (so each load-time compaction does not burn a number), while a store merely taken out of the table without release keeps its number reserved.
+src/database/mod.rs	add_output_slot_returns_next_index	rust	rust-only	leaves	—	A result store added to a parallel worker's table gets the next free number after the stores the worker started with, and holds at least the asked number of words.
+src/database/mod.rs	add_output_slot_minimum_one_word	rust	rust-only	leaves	—	A worker result store asked for with zero words still has room for at least one word.
+src/database/mod.rs	take_slot_returns_owned_store_and_leaves_sentinel	rust	rust-only	leaves	—	Taking a result store out of a worker's table yields the store itself (same capacity) and leaves a placeholder marked not live in its place.
+src/database/mod.rs	adopt_store_pushes_to_parent_allocations	rust	c-runtime	covered	silent	A store taken from a worker and adopted by the caller's table gets a valid number there and is live.
+src/database/mod.rs	take_slot_out_of_range_panics	program	rust-only	leaves	—	Asking a worker table for a store number it does not have stops with a message naming the slot, not a silent out-of-bounds access.
+src/database/mod.rs	take_all_owned_skips_parent_clone_slots	rust	c-runtime	covered	silent	When a worker's stores are handed to the caller, stores the worker only received as copies of the caller's (numbers below the caller's count) are not handed over; only stores the worker made are.
+src/database/mod.rs	take_all_owned_returns_multiple_in_order	rust	c-runtime	covered	silent	Several stores made by one worker are all handed over, each once, in ascending store-number order.
+src/database/mod.rs	take_all_owned_skips_freed_slots	rust	c-runtime	made	silent	A store a worker made and already freed is not handed to the caller.
+src/database/mod.rs	translate_passes_through_unmapped	rust	c-runtime	made	silent	When a worker's result is moved to the caller, a reference inside it that names a store the caller already had keeps its store number, record and position unchanged.
+src/database/mod.rs	translate_cross_worker_is_a_debug_panic	program	rust-only	leaves	—	A reference in a worker result that names neither a store the worker made and handed over nor one the caller had is a compiler fault: a debug build stops with a message, a release build leaves the reference as it is.
+src/database/mod.rs	translate_rewrites_mapped	rust	c-runtime	covered	silent	A reference in a worker result that names a store the worker made is renumbered to that store's new number in the caller's table, its record and position unchanged.
+src/database/mod.rs	multiple_translations_disjoint	rust	c-runtime	covered	silent	When several worker stores are handed over, each is renumbered to its own new number and references follow the right one.
+src/database/mod.rs	get_type_out_of_range_panics	program	rust-only	leaves	—	Asking the type table for a type number past its end stops with a message naming the number and the range, not an unexplained crash.
+src/database/mod.rs	sizes	rust	rust-only	leaves	—	Nothing: the body is entirely commented out (it once pinned the byte sizes of the Rust reference, String and &str types).
+src/database/release.rs	a_store_below_the_oldest_release_is_refused_naming_the_bridge	rust	c-runtime	made	—	Opening a store written by a release older than the oldest this program reads is refused with a message naming the writer's release, the oldest readable release and the bridge release to open it with once; versions compare numerically (10.0 is not below 2.0), and an unrecorded release or an undeclared floor admits.
+src/database/release.rs	newer_compares_numerically	rust	c-runtime	made	silent	Whether this program's release is newer than the one that wrote a store is decided numerically per component (10.0 is newer than 9.0), equal is not newer, any release is newer than an unrecorded one, and a program with no release is never newer.
+src/database/search.rs	find_non_collection_panics	program	rust-only	leaves	—	Asking the runtime to look up a key in a value that is not a collection stops with a message saying so.
+src/database/search.rs	remove_non_collection_panics	program	rust-only	leaves	—	Asking the runtime to remove an element from a value that is not a collection stops with a message saying so.
+src/database/snapshot.rs	unknown_parts_tag_is_an_error	program	rust-only	leaves	—	Decoding the cached type-schema JSON refuses an unknown type-shape tag by name instead of guessing.
+src/database/spans.rs	record_spans_across_the_generator_matrix	program	rust-only	leaves	—	(A measurement, not an invariant: prints how far one record's blocks are spread across a store over a matrix of generator settings.)
+src/database/spans.rs	one_tile_footprint_is_the_blocks_it_owns	rust	rust-only	leaves	—	One record holding two short vectors owns exactly its own slot plus each vector's starting-room block (three blocks), and that is less than everything the collection claims.
+src/database/structures.rs	a_child_write_keeps_its_record_and_a_null_write_releases_it	rust	c-runtime	covered	silent	Overwriting a present out-of-line child field keeps the child's record (so a view of it stays valid and reads the new value); writing null to it leaves the field absent and releases the record.
+src/database/structures.rs	a_struct_enum_field_resolves_to_the_variant_that_declares_it	rust	language	covered	silent	A collection field written through an enum value goes to the variant that declares it, even when another variant has a different collection at the same byte offset.
+src/database/structures.rs	an_unclaimed_field_leaves_the_enum_type_alone	rust	rust-only	leaves	—	Resolving a field against an enum answers the enum type unchanged when no variant has a field at that offset or of that type, and a plain struct is answered unchanged.
+src/database/structures.rs	a_field_the_parent_cannot_hold_is_named_rather_than_indexed	program	rust-only	leaves	—	Creating a record of a type that has no fields of its own (the enum type itself) stops with a message naming the type and field, not an index-out-of-bounds.
+src/database/types.rs	a_record_may_not_be_allocated_with_a_type_variable_row	program	port	made	silent	Asking for the record size of a generic's type-variable placeholder type (its `__typevar_<name>` row) is refused with a message, so a record is never allocated with a placeholder's layout.
+src/database/types.rs	an_ordinary_row_still_answers_its_size	rust	language	covered	—	A real struct that happens to be named `T` is an ordinary type: it has a positive size and its records work.
+src/database/types.rs	a_variant_registered_by_the_native_replay_sizes_as_its_enum	rust	language	covered	silent	A record stored as a small variant of a struct-enum takes the room of the enum's largest variant, however the type table was built (here: replayed by a compiled program at start-up).
+src/database/types.rs	a_variant_registered_by_the_parse_path_sizes_as_its_enum	rust	language	covered	silent	A record stored as a small variant of a struct-enum takes the room of the enum's largest variant when the types come from compiling the source.
+src/database/types.rs	validate_all_layouts_clean_after_init_returns_no_issues	rust	rust-only	leaves	—	The built-in types alone pass the layout self-check with no finding.
+src/database/types.rs	validate_all_layouts_reports_a_misaligned_field	rust	rust-only	leaves	—	The layout self-check reports a field placed off the boundary its alignment requires (an 8-byte integer one byte off), naming the field, its offset and the alignment.
+src/database/types.rs	install_schema_keeps_the_lookup_key_of_a_promoted_collection	rust	port	made	—	After the type table is saved and reloaded, asking again for `vector<Node>` or `sorted<Node[id]>` whose type was renamed on layout (to `array<Node>` / `ordered<Node[id]>`) finds the existing type and creates no second one, so the table does not grow.
+src/database/types.rs	install_schema_alias_never_overwrites_a_real_name	rust	port	made	silent	When a reloaded type table holds both a renamed `array<Node>` and a separate real `vector<Node>`, each name keeps its own type; the compatibility alias never displaces a real name.
+src/database/types.rs	validate_layout_unknown_type_reports_unknown	rust	rust-only	leaves	—	The layout self-check asked about a type name that does not exist answers one line saying the type is unknown.
+src/database/types.rs	validate_layout_by_nr_silently_skips_u16_max	rust	rust-only	leaves	—	The layout self-check adds no finding for a field whose type is the unresolved marker (65535), since the parse error behind it was already reported.
+src/database/types.rs	validate_layout_by_nr_flags_real_out_of_range	rust	rust-only	leaves	—	The layout self-check reports a type number past the end of the type table as out of range.
+src/database/types.rs	validate_layout_clean_struct_after_finish_no_issues	rust	rust-only	leaves	—	A normally laid out two-field struct (a text and an integer) passes the layout self-check with no finding.
+src/database/types.rs	debug_layout_clean_struct_includes_fields_and_size	rust	rust-only	leaves	—	The layout dump of a laid out struct names the type and each field, every field with a real position.
+src/database/types.rs	debug_layout_unknown_type_reports_unknown	rust	rust-only	leaves	—	The layout dump asked about an unknown type name says the type is unknown.
+src/database/types.rs	validate_layout_detects_overlapping_fields	rust	rust-only	leaves	—	The layout self-check reports two fields of a struct that occupy the same bytes, and adds the struct's layout summary to the report.
+src/database/types.rs	validate_layout_detects_field_beyond_size	rust	rust-only	leaves	—	The layout self-check reports a field that ends past the size recorded for its struct.
+src/database/types.rs	validate_layout_detects_field_without_position	rust	rust-only	leaves	—	The layout self-check reports a field that was never given a position.
+src/database/types.rs	layout_summary_contains_size_align_and_field_byte_ranges	rust	rust-only	leaves	—	The one-line layout summary of a struct gives its name, size, alignment and each field as name:type@start..end.
+src/database/types.rs	validate_all_layouts_skips_unlaid_types	rust	rust-only	leaves	—	The layout self-check skips a type that has not been laid out yet, without a finding or a crash.
+src/database/types.rs	validate_layout_enum_variant_overlap_within_variant_detected	rust	rust-only	leaves	—	The layout self-check reports two fields overlapping inside one enum variant (fields of different variants may share bytes and are not compared).
+src/database/types.rs	validate_layout_default_constructed_field_compiles	rust	rust-only	leaves	—	A struct whose field is built by hand (not through the registration call) still lays out and passes the self-check.
+src/database/types.rs	spatial_registers_its_coordinate_keys	rust	language	covered	silent	A `spatial<Mob[x, y]>` has exactly its two coordinate fields as keys, ascending, in the order written (x before y), which is the order the Morton key interleaves them.
+src/database/types.rs	group_alignment_helper_returns_max_member_alignment	rust	port	made	silent	A group of fields placed as one unit (a tuple, an index's link triple) is aligned to the largest alignment among its members; an empty group has alignment 1.
+src/database/types.rs	group_size_helper_packs_members_at_natural_alignment	rust	port	made	silent	A group's size is its members packed in order, each pushed up to its own alignment, with no padding after the last: (4,4,1) is 9 bytes, (byte, integer) 16, (integer, byte) 9, (byte, 4-byte) 8.
+src/debug_token.rs	only_the_runs_token_admits	rust	—	open	—	—
+src/debug_token.rs	a_handed_on_token_is_hex_of_at_least_128_bits	rust	—	open	—	—
+src/debug_token.rs	the_request_target_is_the_first_lines_second_word	rust	—	open	—	—
+src/develop.rs	a_declared_library_is_developed_and_restored_exactly	rust	—	open	—	—
+src/develop.rs	an_undeclared_library_is_added_and_removed	rust	—	open	—	—
+src/develop.rs	a_line_loft_develop_did_not_write_is_not_ended	rust	—	open	—	—
+src/develop.rs	a_comment_starts_outside_quotes_only	rust	—	open	—	—
+src/develop.rs	a_path_is_written_as_loft_toml_reads_it_back	rust	—	open	—	—
+src/diagnostic_render.rs	pretty_renders_single_error_with_caret	program	—	open	—	—
+src/diagnostic_render.rs	pretty_line_only_diagnostic_marks_the_statement	program	—	open	—	—
+src/diagnostic_render.rs	pretty_handles_tabs_in_source_line	program	—	open	—	—
+src/diagnostic_render.rs	pretty_handles_multibyte_utf8_column	program	—	open	—	—
+src/diagnostic_render.rs	pretty_omits_source_when_loader_returns_none	program	—	open	—	—
+src/diagnostic_render.rs	pretty_omits_location_when_file_empty	rust	—	open	—	—
+src/diagnostic_render.rs	pretty_color_mode_emits_ansi_escapes	program	—	open	—	—
+src/diagnostic_render.rs	cascade_dedup_drops_warning_at_same_position_as_preceding_error	program	—	open	—	—
+src/diagnostic_render.rs	summary_line_pluralises_correctly	program	—	open	—	—
+src/diagnostic_render.rs	debug_entries_dropped_in_pretty_render	program	—	open	—	—
+src/diagnostic_render.rs	error_mode_parses_env_and_cli	rust	—	open	—	—
+src/diagnostics.rs	a_cached_entry_comes_back_with_its_fixes	rust	—	open	—	—
+src/diagnostics.rs	a_repeated_code_is_interned_not_reallocated	rust	—	open	—	—
+src/diagnostics.rs	an_entry_without_fixes_gains_none	rust	—	open	—	—
+src/diagnostics.rs	a_fix_whose_prose_holds_the_separators_survives	rust	—	open	—	—
+src/diagnostics.rs	a_line_with_no_fix_groups_still_decodes	program	—	open	—	—
+src/documentation.rs	inline_format_reads_an_apostrophe_as_prose_unless_it_delimits	program	—	open	—	—
+src/documentation.rs	extract_api_items_pulls_pub_sig_and_full_doc	program	—	open	—	—
+src/documentation.rs	extract_api_items_gathers_types_and_excludes_consts	rust	—	open	—	—
+src/documentation.rs	a_wrapped_signature_is_read_whole	program	—	open	—	—
+src/documentation.rs	members_keep_their_order_comments_and_nesting	rust	—	open	—	—
+src/documentation.rs	a_trailing_comment_documents_an_item_with_no_doc_above	rust	—	open	—	—
+src/documentation.rs	a_worked_example_tag_block_is_not_rendered_as_prose	program	—	open	—	—
+src/documentation.rs	a_worked_example_citation_is_dropped_with_its_continuation_lines	rust	—	open	—	—
+src/documentation.rs	a_tag_inside_a_sentence_is_prose_and_survives	rust	—	open	—	—
+src/documentation.rs	consecutive_citations_all_go_and_a_trailing_one_needs_no_blank	rust	—	open	—	—
+src/documentation.rs	the_citation_predicate_accepts_a_line_with_or_without_its_comment_marker	rust	—	open	—	—
+src/documentation.rs	the_example_tag_shape_excludes_the_tracker_families	rust	—	open	—	—
+src/documentation.rs	a_rule_citation_line_never_reaches_the_page	program	—	open	—	—
+src/engine_host.rs	hmac_sha256_matches_rfc_4231	rust	—	open	—	—
+src/engine_host.rs	a_sealed_datagram_opens_only_under_its_key_and_direction	rust	—	open	—	—
+src/engine_host.rs	the_replay_window_takes_each_seq_once	rust	—	open	—	—
+src/engine_host.rs	an_offer_round_trips	rust	—	open	—	—
+src/engine_host.rs	debug_frames_route_off_the_shared_input_channel	rust	—	open	—	—
+src/engine_host.rs	a_message_that_trickles_in_runs_out_of_budget	rust	—	open	—	—
+src/esp_width64.rs	the_functions_that_call_a_64_bit_helper_are_found	rust	—	open	—	—
+src/esp_width64.rs	an_exception_allows_its_function_and_nothing_else	rust	—	open	—	—
+src/esp_width64.rs	an_exception_covers_a_functions_twins	rust	—	open	—	—
+src/esp_width64.rs	an_exception_without_a_reason_is_refused	rust	—	open	—	—
+src/esp_width64.rs	the_helpers_are_told_from_other_functions	rust	—	open	—	—
+src/exit_code.rs	the_higher_ranked_outcome_is_the_code	rust	—	open	—	—
+src/extensions.rs	the_declared_name_is_always_tried_first	rust	—	open	—	—
+src/extensions.rs	a_versioned_soname_becomes_the_macos_spelling	rust	—	open	—	—
+src/extensions.rs	a_relative_path_keeps_its_directory	rust	—	open	—	—
+src/extensions.rs	a_windows_name_drops_the_prefix_and_the_version	rust	—	open	—	—
+src/extensions.rs	a_non_linux_spelling_is_left_alone	rust	—	open	—	—
+src/extensions.rs	a_file_that_cannot_be_mapped_is_not_reported_as_loaded	rust	—	open	—	—
+src/extensions.rs	the_message_names_the_library_and_each_dead_function	rust	—	open	—	—
+src/extensions.rs	a_long_list_is_truncated_but_the_count_is_not	rust	—	open	—	—
+src/extensions.rs	a_bridge_named_after_its_own_symbol_redirects_nothing	rust	—	open	—	—
+src/extensions.rs	a_remapped_bridge_names_the_function_to_link	rust	—	open	—	—
+src/extensions.rs	a_name_that_is_not_a_bridge_yields_nothing	rust	—	open	—	—
+src/extensions.rs	a_library_index_names_its_own_programs_native	rust	—	open	—	—
+src/extensions.rs	a_long_argument_list_keeps_every_slot	rust	—	open	—	—
+src/extensions.rs	missing_declared_runtime_lib_is_detected	rust	—	open	—	—
+src/extensions.rs	first_missing_runtime_lib_skips_foreign_platform_names	rust	—	open	—	—
+src/extensions.rs	runtime_lib_diag_keeps_install_advice_for_host_targeted_name	rust	—	open	—	—
+src/extensions.rs	missing_system_lib_names_it_and_says_install	rust	—	open	—	—
+src/extensions.rs	glibc_too_old_is_flagged	rust	—	open	—	—
+src/extensions.rs	undefined_symbol_is_abi_mismatch	rust	—	open	—	—
+src/extensions.rs	the_host_spelling_beside_a_package_is_found	rust	—	open	—	—
+src/fault_log.rs	a_field_is_escaped_as_json	program	—	open	—	—
+src/file_access/emulated.rs	a_reserved_character_is_refused	rust	—	open	—	—
+src/file_access/emulated.rs	a_trailing_dot_or_space_is_stripped	rust	—	open	—	—
+src/file_access/emulated.rs	a_device_name_is_refused	rust	—	open	—	—
+src/file_access/emulated.rs	a_colon_writes_a_silent_stream	rust	—	open	—	—
+src/file_access/emulated.rs	a_name_matches_ignoring_case	rust	—	open	—	—
+src/file_access/emulated.rs	a_modification_time_has_windows_resolution	rust	—	open	—	—
+src/file_access/emulated.rs	off_the_switch_a_unix_host_keeps_its_own_rules	rust	—	open	—	—
+src/file_access/guard.rs	compiler_code_reaches_the_file_system_only_through_file_access	rust	—	open	—	—
+src/file_access/guard.rs	the_guard_sees_what_it_must_and_nothing_else	program	—	open	—	—
+src/file_access/guard.rs	the_clippy_opt_outs_only_shrink	rust	—	open	—	—
+src/file_access/mod.rs	operations_round_trip_on_the_host	rust	—	open	—	—
+src/file_access/mod.rs	an_error_names_its_path	program	—	open	—	—
+src/file_access/mod.rs	a_foreign_flavor_never_reaches_the_os	program	—	open	—	—
+src/file_access/mod.rs	canonical_is_plain_and_answers_none_for_what_does_not_exist	rust	—	open	—	—
+src/file_access/mod.rs	a_program_path_reads_both_separators_and_refuses_what_no_platform_takes	rust	—	open	—	—
+src/file_access/mod.rs	a_name_that_differs_only_in_case_clashes	rust	—	open	—	—
+src/file_access/mod.rs	package_questions_are_answered_by_component	program	—	open	—	—
+src/file_access/mod.rs	the_program_host_follows_the_switch	rust	—	open	—	—
+src/file_access/mod.rs	the_emulated_spelling_round_trips	rust	—	open	—	—
+src/file_access/mod.rs	operations_reach_the_disk_through_the_emulated_spelling	rust	—	open	—	—
+src/file_access/mod.rs	a_host_path_through_a_name_that_is_not_text_still_reaches_its_files	rust	—	open	—	—
+src/file_access/mod.rs	an_empty_path_names_nothing_and_dot_is_here	program	—	open	—	—
+src/file_access/mod.rs	a_plain_host_path_is_its_own_rendering	program	—	open	—	—
+src/file_access/mod.rs	uri_rendering_is_not_platform_rendering	program	—	open	—	—
+src/file_access/mod.rs	a_verbatim_prefix_is_shed_and_nothing_else_is_touched	program	—	open	—	—
+src/file_access/path.rs	windows_separators_mix_freely	program	—	open	—	—
+src/file_access/path.rs	a_unix_backslash_is_part_of_the_name	program	—	open	—	—
+src/file_access/path.rs	verbatim_paths_are_their_plain_twins	program	—	open	—	—
+src/file_access/path.rs	containment_is_by_component	program	—	open	—	—
+src/file_access/path.rs	dot_components_fold_lexically	rust	—	open	—	—
+src/file_access/path.rs	stems_extensions_and_relative_paths	program	—	open	—	—
+src/file_access/path.rs	join_appends_or_replaces	program	—	open	—	—
+src/file_access/path.rs	names_and_parents	program	—	open	—	—
+src/file_access/path.rs	a_program_path_allows_a_drive_only_before_a_root	program	—	open	—	—
+src/file_access/path.rs	the_stdlib_is_recognised_however_it_was_loaded	program	—	open	—	—
+src/fix_apply.rs	an_insertion_lands_at_its_column	rust	—	open	—	—
+src/fix_apply.rs	a_replacement_covers_its_span	rust	—	open	—	—
+src/fix_apply.rs	edits_on_one_line_do_not_shift_each_other	rust	—	open	—	—
+src/fix_apply.rs	an_out_of_range_span_is_skipped_not_clamped	rust	—	open	—	—
+src/fix_apply.rs	a_multibyte_line_keeps_its_characters	rust	—	open	—	—
+src/fix_apply.rs	overlapping_edits_do_not_both_apply	rust	—	open	—	—
+src/fix_apply.rs	a_conditional_fix_is_never_written_unattended	program	—	open	—	—
+src/fuzz_keyed.rs	generated_programs_compile_run_and_selfcheck	rust	—	open	—	—
+src/fuzz_keyed.rs	generated_programs_clean_under_poison	rust	—	open	—	—
+src/fuzz_keyed.rs	f26_wide_poison_sweep	program	—	open	—	—
+src/fuzz_keyed.rs	corrupted_expectation_is_reported_as_a_finding	rust	—	open	—	—
+src/fuzz_oracle.rs	observer_reports_a_panic_as_finding	rust	—	open	—	—
+src/fuzz_oracle.rs	garbage_bytes_are_rejected_not_a_finding	rust	—	open	—	—
+src/fuzz_oracle.rs	non_utf8_is_clean	rust	—	open	—	—
+src/fuzz_oracle.rs	valid_program_runs_to_completion	program	—	open	—	—
+src/fuzz_oracle.rs	definitions_without_main_compile_but_do_not_run	program	—	open	—	—
+src/fuzz_oracle.rs	runtime_fault_is_clean_not_a_finding	program	—	open	—	—
+src/fuzz_oracle.rs	compile_time_fault_is_rejected	program	—	open	—	—
+src/fuzz_oracle.rs	seed_corpus_replay	program	—	open	—	—
+src/fxhash.rs	a_str_and_its_string_hash_alike	rust	—	open	—	—
+src/fxhash.rs	sequential_keys_spread	rust	—	open	—	—
+src/gendoc.rs	a_maintainer_note_is_not_published	program	—	open	—	—
+src/gendoc.rs	sig_kind_interface_returns_interface	rust	—	open	—	—
+src/gendoc.rs	sig_name_of_an_interface_is_its_name	rust	—	open	—	—
+src/gendoc.rs	collect_sig_keeps_an_interface_body	program	—	open	—	—
+src/git_query.rs	a_value_never_reaches_an_option_position	rust	—	open	—	—
+src/git_query.rs	the_caller_chooses_no_subcommand_and_no_config	rust	—	open	—	—
+src/git_query.rs	a_count_is_bounded	rust	—	open	—	—
+src/hash.rs	a_new_inline_table_holds_no_byte_it_did_not_write	rust	—	open	—	—
+src/host.rs	a_call_shares_the_definition_table	program	—	open	—	—
+src/html_embed.rs	a_relative_path_becomes_the_key_the_program_asks_for	rust	—	open	—	—
+src/html_embed.rs	a_path_that_is_not_the_programs_path_is_refused	rust	—	open	—	—
+src/html_embed.rs	a_source_that_is_not_there_stops_the_build	rust	—	open	—	—
+src/html_embed.rs	one_page_path_cannot_come_from_two_files	rust	—	open	—	—
+src/html_embed.rs	a_librarys_source_is_relative_to_the_library	rust	—	open	—	—
+src/html_embed.rs	a_store_image_carries_the_sidecar_beside_it	rust	—	open	—	—
+src/html_embed.rs	nothing_declared_emits_nothing	rust	—	open	—	—
+src/html_embed.rs	the_emitted_seed_carries_the_bytes_under_the_page_key	program	—	open	—	—
+src/html_fonts.rs	base_name_is_what_the_browser_sees	rust	—	open	—	—
+src/html_fonts.rs	a_family_that_drifts_from_its_native_path_is_refused	rust	—	open	—	—
+src/html_fonts.rs	one_family_cannot_come_from_two_places	rust	—	open	—	—
+src/html_fonts.rs	a_name_that_would_break_out_of_the_page_is_refused	rust	—	open	—	—
+src/html_fonts.rs	each_source_emits_its_own_shape	rust	—	open	—	—
+src/html_fonts.rs	a_format_hint_is_given_only_when_it_is_known	rust	—	open	—	—
+src/install.rs	a_declaration_binds_a_transitive_package_but_not_the_one_named	rust	—	open	—	—
+src/install.rs	a_use_driven_install_keeps_a_transitive_lock_pin	rust	—	open	—	—
+src/install.rs	resolves_linear_deps_in_order	rust	—	open	—	—
+src/install.rs	resolves_diamond_dedups_shared_node	rust	—	open	—	—
+src/install.rs	handles_cycle_without_infinite_loop	rust	—	open	—	—
+src/install.rs	rejects_missing_transitive_dep	rust	—	open	—	—
+src/install.rs	a_library_dependency_stays_in_its_floors_api_line	rust	—	open	—	—
+src/install.rs	a_projects_own_range_takes_the_newest	rust	—	open	—	—
+src/install.rs	a_project_declaring_the_dependency_chooses_for_the_tree	rust	—	open	—	—
+src/install.rs	a_floor_with_no_release_in_its_line_takes_the_newest	rust	—	open	—	—
+src/install.rs	the_top_package_keeps_the_line_its_caller_found	rust	—	open	—	—
+src/install.rs	a_range_only_deprecated_releases_satisfy_names_the_deprecation	rust	—	open	—	—
+src/install.rs	rejects_unsatisfiable_constraint	rust	—	open	—	—
+src/install.rs	two_reads_through_a_branch_address_are_told_to_try_again	rust	—	open	—	—
+src/install.rs	a_pair_read_from_one_commit_names_the_commit_and_offers_no_retry	rust	—	open	—	—
+src/install.rs	a_verdict_the_split_read_cannot_explain_keeps_its_own_words	rust	—	open	—	—
+src/install.rs	an_unsatisfiable_constraint_names_the_yank_that_caused_it	rust	—	open	—	—
+src/install.rs	a_yank_that_did_not_cause_the_failure_is_not_blamed_for_it	rust	—	open	—	—
+src/install.rs	rejects_missing_root_package	rust	—	open	—	—
+src/install.rs	resolves_highest_version_by_default	rust	—	open	—	—
+src/install.rs	exact_pin_overrides_highest	rust	—	open	—	—
+src/install.rs	resolves_specific_pinned_version	rust	—	open	—	—
+src/install.rs	build_lockfile_preserves_order	rust	—	open	—	—
+src/install.rs	format_report_empty	rust	—	open	—	—
+src/install.rs	format_report_mixed	rust	—	open	—	—
+src/install.rs	the_toolchain_is_not_installable_as_a_package	program	—	open	—	—
+src/install.rs	a_lockfile_pins_the_bytes_not_only_the_version	rust	—	open	—	—
+src/install.rs	the_lock_that_governs_is_not_the_lock_that_is_written	program	—	open	—	—
+src/install.rs	a_pin_outranks_a_range_unless_the_manifest_excluded_it	rust	—	open	—	—
+src/install.rs	a_nested_use_is_bound_by_the_declaring_packages_range_too	rust	—	open	—	—
+src/install.rs	the_options_a_use_driven_install_runs_with	program	—	open	—	—
+src/integrity.rs	verify_sha256_accepts_match	rust	—	open	—	—
+src/integrity.rs	verify_sha256_rejects_mismatch	rust	—	open	—	—
+src/integrity.rs	verify_sha256_case_insensitive	rust	—	open	—	—
+src/integrity.rs	verify_sha256_rejects_corruption	rust	—	open	—	—
+src/ir_node.rs	cross_backing_accessors_agree	program	—	open	—	—
+src/ir_node.rs	cross_backing_unspan_agrees	rust	—	open	—	—
+src/ir_node.rs	native_kind_is_total	rust	—	open	—	—
+src/ir_read.rs	value_leaves_round_trip	rust	—	open	—	—
+src/ir_read.rs	value_recursive_round_trips	rust	—	open	—	—
+src/ir_read.rs	value_block_and_loop_round_trip	rust	—	open	—	—
+src/ir_read.rs	value_inline_substructs_round_trip	program	—	open	—	—
+src/ir_read.rs	type_all_variants_round_trip	rust	—	open	—	—
+src/ir_read.rs	type_nested_recursion_round_trips	rust	—	open	—	—
+src/ir_read.rs	integer_forced_size_round_trips_exactly	rust	—	open	—	—
+src/ir_read.rs	read_whole_stdlib_compare_data_green	rust	—	open	—	—
+src/ir_read.rs	stdlib_round_trip_preserves_derived_indices	rust	—	open	—	—
+src/ir_read.rs	multi_source_round_trip_preserves_derived_indices	program	—	open	—	—
+src/ir_read.rs	ir_roundtrip_check_stdlib_ok	program	—	open	—	—
+src/ir_read.rs	read_stdlib_function_variables_round_trip	rust	—	open	—	—
+src/ir_read.rs	mmap_file_round_trip_stdlib	program	—	open	—	—
+src/ir_read.rs	data_save_open_round_trip_stdlib	program	—	open	—	—
+src/ir_read.rs	cap_annotation_survives_store_round_trip	program	—	open	—	—
+src/ir_read.rs	optional_type_survives_store_round_trip	program	—	open	—	—
+src/ir_read.rs	member_links_survive_store_round_trip	program	—	open	—	—
+src/ir_read.rs	null_safe_survives_store_round_trip	program	—	open	—	—
+src/ir_read.rs	superseded_survives_store_round_trip	program	—	open	—	—
+src/ir_read.rs	c_binding_survives_store_round_trip	program	—	open	—	—
+src/ir_read.rs	source_ownership_distinguishes_entry_dependency_stdlib	program	—	open	—	—
+src/ir_read.rs	steer_fires_from_owned_source_silent_from_dependency	program	—	open	—	—
+src/ir_read.rs	fold_lint_flags_dangling_and_unfolded_superseded	program	—	open	—	—
+src/ir_read.rs	stdlib_fn_can_call_a_generic	program	—	open	—	—
+src/ir_read.rs	bench_stdlib_load_mmap_vs_parse	program	—	open	—	—
+src/ir_read.rs	bench_read_data_breakdown	program	—	open	—	—
+src/ir_read.rs	read_stdlib_schema_round_trips	program	—	open	—	—
+src/ir_read.rs	bundle_save_open_round_trips_stdlib	program	—	open	—	—
+src/ir_read.rs	a_saved_bundle_carries_the_layout_ir_loft_declares	program	—	open	—	—
+src/ir_read.rs	stdlib_schema_round_trips	program	—	open	—	—
+src/ir_schema.rs	type_round_trip_all_variants	rust	—	open	—	—
+src/ir_schema.rs	string_fields_escape_round_trip	rust	—	open	—	—
+src/ir_schema.rs	unknown_tag_is_an_error	rust	—	open	—	—
+src/ir_schema.rs	malformed_json_is_an_error	rust	—	open	—	—
+src/ir_schema.rs	golden_bare_variant	program	—	open	—	—
+src/ir_schema.rs	golden_integer_spec	program	—	open	—	—
+src/ir_schema.rs	golden_index_carrying_variant	program	—	open	—	—
+src/ir_schema.rs	golden_recursive_variant	program	—	open	—	—
+src/ir_schema.rs	golden_sort_keys	program	—	open	—	—
+src/ir_schema.rs	golden_function_variant	program	—	open	—	—
+src/ir_schema.rs	golden_output_is_valid_json	rust	—	open	—	—
+src/ir_schema.rs	value_leaf_round_trip	rust	—	open	—	—
+src/ir_schema.rs	value_golden_leaf_format	program	—	open	—	—
+src/ir_schema.rs	value_encoder_emits_valid_json_for_recursive	program	—	open	—	—
+src/ir_schema.rs	value_recursive_round_trip	rust	—	open	—	—
+src/ir_schema.rs	value_golden_recursive_format	program	—	open	—	—
+src/ir_schema.rs	value_block_span_round_trip	program	—	open	—	—
+src/ir_schema.rs	value_golden_block_span_format	program	—	open	—	—
+src/ir_schema.rs	value_fnref_round_trip	rust	—	open	—	—
+src/ir_schema.rs	value_golden_fnref_format	program	—	open	—	—
+src/ir_schema.rs	value_decoder_covers_every_shape	rust	—	open	—	—
+src/ir_schema.rs	value_unknown_tag_is_an_error	program	—	open	—	—
+src/ir_schema.rs	attribute_round_trip_via_reencode	rust	—	open	—	—
+src/ir_schema.rs	attribute_default_shape_round_trips	rust	—	open	—	—
+src/ir_schema.rs	alias_fact_codec_roundtrips_every_shape	rust	—	open	—	—
+src/ir_schema.rs	attribute_golden_format	program	—	open	—	—
+src/ir_schema.rs	attribute_emit_is_valid_json	rust	—	open	—	—
+src/ir_schema.rs	definition_round_trip_via_reencode	rust	—	open	—	—
+src/ir_schema.rs	definition_default_shape_round_trips	rust	—	open	—	—
+src/ir_schema.rs	definition_emit_is_valid_json	rust	—	open	—	—
+src/ir_schema.rs	definition_unknown_def_type_errors	rust	—	open	—	—
+src/ir_store.rs	the_run_image_format_is_the_loft_schemas	program	—	open	—	—
+src/ir_store.rs	materialize_call_tree_round_trips	rust	—	open	—	—
+src/ir_store.rs	materialize_block_round_trips	rust	—	open	—	—
+src/ir_store.rs	materialize_leaf_scalars_round_trip	rust	—	open	—	—
+src/ir_store.rs	materialize_control_flow_round_trip	rust	—	open	—	—
+src/ir_store.rs	materialize_box_of_one_and_multi_vector_round_trip	rust	—	open	—	—
+src/ir_store.rs	materialize_loop_round_trip	rust	—	open	—	—
+src/ir_store.rs	materialize_span_round_trip	program	—	open	—	—
+src/ir_store.rs	materialize_keys_round_trip	rust	—	open	—	—
+src/ir_store.rs	materialize_all_variants_round_trip	program	—	open	—	—
+src/ir_store.rs	materialize_type_round_trips	rust	—	open	—	—
+src/ir_store.rs	materialize_type_sorted_keys_round_trips	rust	—	open	—	—
+src/ir_store.rs	materialize_fn_ref_round_trips	rust	—	open	—	—
+src/ir_store.rs	materialize_attributes_round_trip	rust	—	open	—	—
+src/ir_store.rs	materialize_field_groups_round_trip	rust	—	open	—	—
+src/ir_store.rs	materialize_whole_stdlib_smoke	program	—	open	—	—
+src/ir_store.rs	materialize_stdlib_schema_smoke	program	—	open	—	—
+src/json.rs	an_error_offset_after_a_multibyte_char_is_a_byte_offset	rust	—	open	—	—
+src/json.rs	several_multibyte_chars_before_the_error_offset	rust	—	open	—	—
+src/json.rs	a_huge_single_line_document_parses_in_linear_time	rust	—	open	—	—
+src/json.rs	to_json_string_round_trips_through_parse	rust	—	open	—	—
+src/json.rs	primitives	rust	—	open	—	—
+src/json.rs	numbers	rust	—	open	—	—
+src/json.rs	a_delimiter_after_a_literal_or_a_closer_is_read_where_it_ends	program	—	open	—	—
+src/json.rs	plain_digits_are_an_integer_only_as_json_writes_one	rust	—	open	—	—
+src/json.rs	a_plain_string_ends_after_its_closing_quote	program	—	open	—	—
+src/json.rs	strings	program	—	open	—	—
+src/json.rs	p264_multibyte_utf8_passthrough	program	—	open	—	—
+src/json.rs	p285_surrogate_pairs	program	—	open	—	—
+src/json.rs	p285_leading_bom_skipped	program	—	open	—	—
+src/json.rs	whitespace_tolerated	rust	—	open	—	—
+src/json.rs	arrays	rust	—	open	—	—
+src/json.rs	objects	program	—	open	—	—
+src/json.rs	nested_mixed	program	—	open	—	—
+src/json.rs	err_root_failure_has_empty_path	rust	—	open	—	—
+src/json.rs	err_inside_array_carries_index_path	rust	—	open	—	—
+src/json.rs	err_inside_object_carries_field_path	program	—	open	—	—
+src/json.rs	err_nested_path_is_full_pointer	program	—	open	—	—
+src/json.rs	err_path_escapes_slash_and_tilde	program	—	open	—	—
+src/json.rs	line_col_basic	rust	—	open	—	—
+src/json.rs	format_error_includes_path_line_col_and_caret	rust	—	open	—	—
+src/json.rs	format_error_root_path_renders_as_root_label	rust	—	open	—	—
+src/json.rs	malformed_collections	program	—	open	—	—
+src/json.rs	malformed_returns_err	program	—	open	—	—
+src/json.rs	parse_with_strict_rejects_bare_key	rust	—	open	—	—
+src/json.rs	parse_with_lenient_accepts_bare_key	rust	—	open	—	—
+src/json.rs	parse_with_lenient_allows_mixed_quoted_and_bare	program	—	open	—	—
+src/json.rs	parse_with_lenient_rejects_non_identifier_keys	rust	—	open	—	—
+src/json.rs	parse_default_is_strict	rust	—	open	—	—
+src/json.rs	parse_with_lenient_accepts_bare_ident_value	rust	—	open	—	—
+src/json.rs	parse_with_lenient_recognises_true_false_null_as_bare	rust	—	open	—	—
+src/json.rs	parse_with_strict_still_rejects_bare_ident_value	rust	—	open	—	—
+src/json.rs	parse_with_lenient_top_level_bare_ident	rust	—	open	—	—
+src/json.rs	parse_with_lenient_bare_ident_in_array	rust	—	open	—	—
+src/json.rs	parse_with_lenient_mixed_example_from_data_structures_test	program	—	open	—	—
+src/json.rs	a_document_with_windows_line_ends_reads_as_with_unix_ones	rust	—	open	—	—
+src/keys.rs	a_text_view_owned_is_what_display_writes	rust	—	open	—	—
+src/keys.rs	str_does_not_cap_large_text	rust	—	open	—	—
+src/keys.rs	str_empty_and_null_guard_preserved	rust	—	open	—	—
+src/leaf_inline.rs	a_literal_fold_never_answers_an_overflow_or_the_sentinel	rust	—	open	—	—
+src/leaf_inline.rs	a_power_of_two_scale_folds_only_where_both_forms_round_alike	rust	—	open	—	—
+src/ledger.rs	a_merge_adds_runs_and_faults_per_site_and_renders_sorted	rust	—	open	—	—
+src/ledger.rs	a_file_that_is_not_a_ledger_is_refused	rust	—	open	—	—
+src/lexer.rs	one_parse_reads_a_file_once_and_the_next_parse_reads_it_again	program	—	open	—	—
+src/lexer.rs	a_read_resumed_at_a_function_reads_what_the_sequential_read_did	rust	—	open	—	—
+src/lexer.rs	a_comment_is_stepped_over_where_it_is_scanned	rust	—	open	—	—
+src/lexer.rs	a_token_reports_the_byte_it_was_read_at	rust	—	open	—	—
+src/lexer.rs	a_plainly_written_token_reports_its_source_length	rust	—	open	—	—
+src/lexer.rs	a_string_read_in_runs_is_the_string_read_by_character	rust	—	open	—	—
+src/lexer.rs	json_number_classification	rust	—	open	—	—
+src/lexer.rs	json_string_escapes	rust	—	open	—	—
+src/lexer.rs	loft_string_escapes_unchanged	rust	—	open	—	—
+src/lexer.rs	stray_unrecognized_char_errors_and_advances	rust	—	open	—	—
+src/lexer.rs	test_lexer	rust	—	open	—	—
+src/lexer.rs	p195_chained_tuple_index_does_not_glue_into_float	rust	—	open	—	—
+src/lexer.rs	p234_tuple_index_then_field_does_not_glue_into_float	rust	—	open	—	—
+src/lexer.rs	integer_then_member_does_not_glue_into_float	rust	—	open	—	—
+src/lexer.rs	lexer_errors	rust	—	open	—	—
+src/lexer.rs	test_links	rust	—	open	—	—
+src/lexer.rs	link_revert_replays_a_queued_number_split	rust	—	open	—	—
+src/lexer.rs	link_taken_on_a_number_before_a_range_replays_the_number	rust	—	open	—	—
+src/lexer.rs	a_queued_follow_up_sits_where_its_text_starts	rust	—	open	—	—
+src/lexer.rs	link_revert_repeatable_same_region	rust	—	open	—	—
+src/lexer.rs	link_revert_nested_links	rust	—	open	—	—
+src/lexer.rs	test_formats	rust	—	open	—	—
+src/libscan.rs	finds_top_level_type_declarations	rust	—	open	—	—
+src/libscan.rs	a_files_enum_variants_are_declared_names_and_their_field_types_are_not	program	—	open	—	—
+src/libscan.rs	finds_type_references_in_type_positions	rust	—	open	—	—
+src/libscan.rs	a_wide_character_outside_a_literal_is_skipped_not_sliced	program	—	open	—	—
+src/libscan.rs	finds_method_calls	program	—	open	—	—
+src/libscan.rs	method_calls_in_format_string_and_skip_ranges	rust	—	open	—	—
+src/libscan.rs	a_package_name_is_lowercase_ascii_digits_and_underscore	rust	—	open	—	—
+src/libscan.rs	finds_plain_code_reference	program	—	open	—	—
+src/libscan.rs	finds_reference_inside_format_string	rust	—	open	—	—
+src/libscan.rs	skips_plain_string_text_and_comments	rust	—	open	—	—
+src/libscan.rs	skips_capitalised_enum_variants	rust	—	open	—	—
+src/libscan.rs	dedups_and_keeps_order	rust	—	open	—	—
+src/libscan.rs	mixed_code_and_interpolation	program	—	open	—	—
+src/libscan.rs	finds_bare_calls_and_fn_declarations	program	—	open	—	—
+src/libscan.rs	a_generic_declaration_is_a_declaration	program	—	open	—	—
+src/lifetime_check.rs	each_kind_names_the_rule_it_breaks	rust	—	open	—	—
+src/lifetime_check.rs	a_record_finding_becomes_a_row	rust	—	open	—	—
+src/live_dispatch.rs	bootstrap_from_bytes_parses_a_fs_identical_world	program	—	open	—	—
+src/live_dispatch.rs	bootstrap_from_bytes_ok	program	—	open	—	—
+src/live_dispatch.rs	wasm_debug_selftest_runs_the_cooperative_cycle	rust	—	open	—	—
+src/lockfile.rs	serialise_roundtrip	rust	—	open	—	—
+src/lockfile.rs	serialise_is_deterministic	rust	—	open	—	—
+src/lockfile.rs	write_atomic_creates_no_tmp	rust	—	open	—	—
+src/lockfile.rs	write_then_read	rust	—	open	—	—
+src/lockfile.rs	read_missing_returns_none	rust	—	open	—	—
+src/lockfile.rs	rejects_newer_schema_version	rust	—	open	—	—
+src/lockfile.rs	rejects_missing_schema_version	rust	—	open	—	—
+src/lockfile.rs	empty_lockfile_with_only_schema_parses	rust	—	open	—	—
+src/lockfile.rs	defaults_source_to_registry_when_missing	rust	—	open	—	—
+src/lockfile.rs	parses_string_array_deps	rust	—	open	—	—
+src/lockfile.rs	comments_and_blank_lines_ignored	program	—	open	—	—
+src/lockfile.rs	worklist_includes_declared_package_missing_from_the_lock	rust	—	open	—	—
+src/lockfile.rs	worklist_does_not_duplicate_a_declared_package_already_locked	rust	—	open	—	—
+src/lockfile.rs	worklist_keeps_transitive_lock_entries_with_no_declaration	rust	—	open	—	—
+src/lockfile.rs	worklist_from_an_empty_lock_is_the_whole_manifest	rust	—	open	—	—
+src/logger.rs	runtime_kind_user_panic_logs_at_fatal	program	—	open	—	—
+src/logger.rs	runtime_kind_assertion_failed_logs_at_error	program	—	open	—	—
+src/logger.rs	runtime_kind_div_by_zero_logs_at_warn	program	—	open	—	—
+src/logger.rs	runtime_kind_oob_carries_structured_fields	program	—	open	—	—
+src/logger.rs	runtime_kind_stack_overflow_is_fatal	rust	—	open	—	—
+src/logger.rs	runtime_kind_without_position_logs_with_empty_file	rust	—	open	—	—
+src/logger.rs	runtime_kind_rate_limit_suppresses_repeats	program	—	open	—	—
+src/lsp.rs	path_to_uri_is_editor_shaped_and_never_has_backslashes	program	—	open	—	—
+src/lsp.rs	uri_to_path_inverts_path_to_uri_on_this_platform	rust	—	open	—	—
+src/main.rs	a_withdrawn_release_is_replaced_by_the_nearest_installable_one	rust	—	open	—	—
+src/main.rs	source_uses_that_the_manifest_does_not_declare_are_reported	program	—	open	—	—
+src/main.rs	a_package_with_only_local_modules_reports_nothing	program	—	open	—	—
+src/main.rs	a_directory_target_keeps_its_name	program	—	open	—	—
+src/main.rs	a_test_target_resolves_the_same_however_it_is_spelled	program	—	open	—	—
+src/main.rs	a_selector_keeps_its_suffix_and_still_gets_the_extension	program	—	open	—	—
+src/main.rs	a_path_outside_the_package_is_not_joined	program	—	open	—	—
+src/main.rs	a_name_beginning_with_tests_is_still_a_name	program	—	open	—	—
+src/manifest.rs	width32_is_declared_in_the_package_table	rust	—	open	—	—
+src/manifest.rs	a_dated_daily_version_orders_between_its_release_and_the_next	rust	—	open	—	—
+src/manifest.rs	the_running_version_is_a_release_or_a_dated_daily	rust	—	open	—	—
+src/manifest.rs	a_floor_reaches_a_version_through_its_lower_bound	rust	—	open	—	—
+src/manifest.rs	parses_loft_version_requirement	program	—	open	—	—
+src/manifest.rs	parses_custom_entry	program	—	open	—	—
+src/manifest.rs	version_current_passes	rust	—	open	—	—
+src/manifest.rs	parses_package_name_and_version	program	—	open	—	—
+src/manifest.rs	parses_package_repository	rust	—	open	—	—
+src/manifest.rs	parses_package_description	rust	—	open	—	—
+src/manifest.rs	parses_native_runtime_libs	rust	—	open	—	—
+src/manifest.rs	a_backslash_in_a_string_is_an_escape	rust	—	open	—	—
+src/manifest.rs	parses_dependencies	rust	—	open	—	—
+src/manifest.rs	parses_inline_table_path_dep	rust	—	open	—	—
+src/manifest.rs	parses_trigger_enabled	rust	—	open	—	—
+src/manifest.rs	parses_trigger_builders	rust	—	open	—	—
+src/manifest.rs	trigger_disabled_by_default	rust	—	open	—	—
+src/manifest.rs	parses_compile_native	rust	—	open	—	—
+src/manifest.rs	compile_absent_by_default	rust	—	open	—	—
+src/manifest.rs	a_native_library_of_the_package_s_own_is_refused	program	—	open	—	—
+src/manifest.rs	parses_build_section	program	—	open	—	—
+src/manifest.rs	build_section_absent_by_default	rust	—	open	—	—
+src/manifest.rs	parses_embed_declarations	program	—	open	—	—
+src/manifest.rs	parses_font_declarations	program	—	open	—	—
+src/manifest.rs	parses_build_assets	program	—	open	—	—
+src/manifest.rs	parses_build_tests	program	—	open	—	—
+src/manifest.rs	parses_wasm_bridge_section	program	—	open	—	—
+src/manifest.rs	version_too_high_fails	rust	—	open	—	—
+src/manifest.rs	arc_b_version_constraint_matrix	rust	—	open	—	—
+src/manifest.rs	arc_b_semantic_contract_check	rust	—	open	—	—
+src/manifest.rs	extract_path_dep_recognizes_inline_table	program	—	open	—	—
+src/manifest.rs	extract_version_req_reads_both_dependency_shapes	program	—	open	—	—
+src/manifest.rs	record_dependency_opens_a_section_and_keeps_the_rest	rust	—	open	—	—
+src/manifest.rs	record_dependency_appends_inside_an_existing_section	program	—	open	—	—
+src/manifest.rs	record_dependency_leaves_a_declared_name_alone	rust	—	open	—	—
+src/migrate_long.rs	rewrite_long_type_keyword	program	—	open	—	—
+src/migrate_long.rs	rewrite_literal_suffix	rust	—	open	—	—
+src/migrate_long.rs	preserve_long_in_identifier	program	—	open	—	—
+src/migrate_long.rs	preserve_l_suffix_inside_identifier	rust	—	open	—	—
+src/migrate_long.rs	preserve_inside_string	program	—	open	—	—
+src/migrate_long.rs	preserve_inside_comment	rust	—	open	—	—
+src/migrate_long.rs	rewrite_mixed	program	—	open	—	—
+src/migrate_long.rs	preserve_underscore_separators_in_literal	rust	—	open	—	—
+src/migrate_long.rs	preserve_longitude_identifier	rust	—	open	—	—
+src/narrow.rs	every_kind_round_trips_its_range_and_its_absence	rust	—	open	—	—
+src/native_gate.rs	walk_classifies_leaves_and_denylist	rust	—	open	—	—
+src/native_gate.rs	walk_finds_nested_denylist_construct	rust	—	open	—	—
+src/native_gate.rs	stdlib_is_mostly_native_compilable	program	—	open	—	—
+src/native_gate.rs	scalar_dispatchable_is_a_nonempty_subset	program	—	open	—	—
+src/native_utils.rs	plain_release_and_debug_layouts_resolve_to_the_root	rust	—	open	—	—
+src/native_utils.rs	explicit_target_triple_layout_resolves_to_the_root	rust	—	open	—	—
+src/native_utils.rs	renamed_target_dir_and_custom_profile_resolve_to_the_root	rust	—	open	—	—
+src/native_utils.rs	binary_beside_the_stdlib_resolves_to_its_own_dir	rust	—	open	—	—
+src/native_utils.rs	no_stdlib_above_falls_back_to_the_binary_dir	rust	—	open	—	—
+src/native_utils.rs	nonexistent_cache_is_unsafe	rust	—	open	—	—
+src/native_utils.rs	freshly_written_owner_only_cache_is_safe	rust	—	open	—	—
+src/native_utils.rs	group_writable_cache_is_unsafe	rust	—	open	—	—
+src/native_utils.rs	symlink_cache_is_unsafe	rust	—	open	—	—
+src/native_utils.rs	suid_cache_is_unsafe	rust	—	open	—	—
+src/native_utils.rs	accepts_loft_gl_and_loft_io	rust	—	open	—	—
+src/native_utils.rs	rejects_wbindgen_stomp	rust	—	open	—	—
+src/native_utils.rs	no_imports_is_ok	rust	—	open	—	—
+src/native_utils.rs	malformed_does_not_false_abort	rust	—	open	—	—
+src/native_utils.rs	missing_host_import_is_named	program	—	open	—	—
+src/native_utils.rs	browser_gl_handles_are_one_based	rust	—	open	—	—
+src/native_utils.rs	assignment_form_counts_as_provided	rust	—	open	—	—
+src/native_utils.rs	method_and_property_forms_still_count	rust	—	open	—	—
+src/native_utils.rs	a_mention_or_comparison_is_not_a_definition	rust	—	open	—	—
+src/native_utils.rs	a_longer_identifier_is_not_the_same_name	rust	—	open	—	—
+src/native_utils.rs	a_publish_swaps_the_inode_instead_of_truncating_in_place	rust	—	open	—	—
+src/native_utils.rs	the_sweep_takes_other_hashes_and_spares_the_published_entry	rust	—	open	—	—
+src/native_utils.rs	the_bound_keeps_the_most_recently_used_entries	rust	—	open	—	—
+src/native_utils.rs	a_source_named_native_sweeps_nothing_of_others	rust	—	open	—	—
+src/net.rs	a_503_then_200_answers_the_bytes_on_the_second_ask	rust	—	open	—	—
+src/net.rs	three_504s_fail_after_three_asks	rust	—	open	—	—
+src/net.rs	a_404_is_absent_and_asked_once	rust	—	open	—	—
+src/net_profile.rs	record_io_carries_stamps_and_volume	rust	—	open	—	—
+src/net_profile.rs	an_accepted_connection_is_recorded	rust	—	open	—	—
+src/net_profile.rs	a_call_close_to_its_deadline_is_flagged	rust	—	open	—	—
+src/null_census.rs	a_plain_and_a_single_optional_read_zero	rust	—	open	—	—
+src/null_census.rs	a_hand_built_nested_optional_reads_one	rust	—	open	—	—
+src/null_census.rs	an_optional_over_the_tagged_synthetic_reads_one	rust	—	open	—	—
+src/null_census.rs	the_former_is_idempotent	rust	—	open	—	—
+src/ops.rs	numbers_written_in_place	rust	—	open	—	—
+src/ops.rs	test_layouts	rust	—	open	—	—
+src/ops.rs	add_int_normal	rust	—	open	—	—
+src/ops.rs	add_int_null_propagation	rust	—	open	—	—
+src/ops.rs	add_int_overflow_is_null	rust	—	open	—	—
+src/ops.rs	sub_int_overflow_is_null	rust	—	open	—	—
+src/ops.rs	mul_int_overflow_is_null	rust	—	open	—	—
+src/ops.rs	sub_int_onto_sentinel_is_null	rust	—	open	—	—
+src/ops.rs	and_int_sentinel	program	—	open	—	—
+src/ops.rs	add_long_normal	rust	—	open	—	—
+src/ops.rs	add_long_overflow_is_null	rust	—	open	—	—
+src/ops.rs	sub_long_onto_sentinel_is_null	rust	—	open	—	—
+src/ops/number_text.rs	fixed_matches_core_fmt	rust	—	open	—	—
+src/ops/number_text.rs	integers_match_core_fmt	rust	—	open	—	—
+src/ops/number_text.rs	shortest_breaks_a_tie_to_even	rust	—	open	—	—
+src/opt/hoist.rs	a_free_after_the_last_use_is_fine_and_one_before_a_use_is_not	rust	—	open	—	—
+src/opt/hoist.rs	a_returning_block_carries_no_free_past_itself	rust	—	open	—	—
+src/opt/hoist.rs	a_break_or_continue_keeps_running_this_function	rust	—	open	—	—
+src/opt/hoist.rs	a_free_at_the_end_of_one_pass_precedes_a_use_in_the_next	rust	—	open	—	—
+src/opt/hoist.rs	either_arm_of_an_if_may_have_freed	rust	—	open	—	—
+src/opt/hoist.rs	every_scalar_only_native_op_is_classified	program	—	open	—	—
+src/ownership_cfg.rs	branch_join_unions_arms_and_kills_initial	rust	—	open	—	—
+src/ownership_cfg.rs	loop_carried_def_reaches_header_and_converges	rust	—	open	—	—
+src/ownership_cfg.rs	early_return_edges_to_function_exit	rust	—	open	—	—
+src/ownership_cfg.rs	nested_loops_converge_with_two_headers	rust	—	open	—	—
+src/ownership_cfg.rs	ofact_meet_is_a_join_semilattice	rust	—	open	—	—
+src/ownership_cfg.rs	ofact_refines_marks_precision_and_flags_the_unsound_direction	rust	—	open	—	—
+src/package.rs	declared_levels_matrix	program	—	open	—	—
+src/package.rs	index_entry_carries_declared_levels	rust	—	open	—	—
+src/package.rs	packages_minimal_layout	program	—	open	—	—
+src/package.rs	index_url_repository_then_origin_then_refusal	rust	—	open	—	—
+src/package.rs	excludes_dotgit_and_target	program	—	open	—	—
+src/package.rs	excludes_gitignored_untracked_files	program	—	open	—	—
+src/package.rs	sha256_is_deterministic_across_runs	program	—	open	—	—
+src/package.rs	fails_when_manifest_missing	rust	—	open	—	—
+src/package.rs	local_install_matches_the_tarball	program	—	open	—	—
+src/paged_reader.rs	a_plain_http_remote_host_is_told_from_loopback_and_https	rust	—	open	—	—
+src/paged_reader.rs	a_run_of_absent_pages_is_one_request_carrying_the_same_bytes	rust	—	open	—	—
+src/paged_reader.rs	resolve_returns_exact_bytes_including_page_spans	rust	—	open	—	—
+src/paged_reader.rs	resolve_past_eof_zero_pads	rust	—	open	—	—
+src/paged_reader.rs	only_touched_pages_are_fetched	rust	—	open	—	—
+src/paged_reader.rs	correctness_is_independent_of_residency	rust	—	open	—	—
+src/paged_reader.rs	typed_reads_are_native_endian_at_rec_times_8	rust	—	open	—	—
+src/paged_reader.rs	a_multi_page_run_yields_the_right_page_contents	rust	—	open	—	—
+src/paged_reader.rs	the_alloc_free_read_agrees_with_the_owning_one_across_a_page_seam	rust	—	open	—	—
+src/paged_reader.rs	an_uncapped_reader_keeps_no_recency_list	rust	—	open	—	—
+src/paged_reader.rs	a_non_batching_provider_is_not_prefetched	rust	—	open	—	—
+src/paged_reader.rs	a_batching_provider_is_still_prefetched	rust	—	open	—	—
+src/paged_reader.rs	the_default_is_uncapped_on_every_target	rust	—	open	—	—
+src/parallel.rs	enum_size_is_at_most_8_bytes	rust	—	open	—	—
+src/parallel.rs	variants_distinguishable_by_match	rust	—	open	—	—
+src/parser/expressions.rs	inline_ref_set_in_deep_nesting_is_safe	rust	—	open	—	—
+src/parser/h5_changed_source_tests.rs	a_file_written_after_the_parse_began_is_named	program	—	open	—	—
+src/parser/h5_changed_source_tests.rs	a_file_untouched_since_the_parse_began_is_not_named	program	—	open	—	—
+src/parser/h5_changed_source_tests.rs	a_file_that_cannot_be_stat_ed_is_not_evidence	program	—	open	—	—
+src/parser/h5_changed_source_tests.rs	without_a_recorded_start_nothing_is_claimed	program	—	open	—	—
+src/parser/header_sweep_tests.rs	the_header_sweep_declares_every_signature_the_parse_ends_with	program	—	open	—	—
+src/parser/header_sweep_tests.rs	the_header_sweep_declares_what_every_corpus_program_ends_with	rust	—	open	—	—
+src/parser/operators.rs	fault_warnings_are_all_retired	rust	—	open	—	—
+src/parser/plan86_admission_tests.rs	allow_listing_the_sandboxed_code_s_own_library_is_rejected	rust	—	open	—	—
+src/parser/plan86_admission_tests.rs	allow_listing_a_host_library_is_still_admitted	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	a_same_library_helper_cannot_launder_an_escaping_raw_write	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	complexity_counts_loops_in_a_designated_file_s_helpers	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	reaching_an_own_library_helper_suggests_designation_not_allow_libs	rust	—	open	—	—
+src/parser/plan86_admission_tests.rs	admission_grants_allowed_caps_and_rejects_ungranted_and_untagged	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	admission_rejects_indirect_fnref_call_l4	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	coverage_lint_lists_untagged_public_functions	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	stdlib_fs_env_caps_gate_real_functions	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	wholesale_allowed_library_admits_untagged_functions	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	admission_errors_name_symbol_rule_and_fix	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	admission_error_for_external_ffi_names_crate	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	totality_rejects_while_admits_for	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	totality_rejects_recursion_admits_acyclic	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	totality_excludes_abort_ops_admits_total_arithmetic	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	has_sandboxed_defs_on_any_designation	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	complexity_degree_counts_loop_nesting_inter_procedural	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	space_degree_counts_accumulating_appends_only	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	space_footprint_reports_degree_and_record_coefficient	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	data_budget_rejects_over_envelope_and_admits_under	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	unbounded_string_build_rejected_unless_capped	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	capability_totality_flags_abort_reaching_caps	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	admission_escape_suite_rejects_every_breakout	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	a_scalar_field_has_no_append_right	rust	—	open	—	—
+src/parser/plan86_admission_tests.rs	access_corpus_red_green	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	no_raw_write_rejects_field_index_admits_construction	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	no_raw_write_admits_script_owned_struct_mutation	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	field_read_gates_private_field_admits_unlinked	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	field_update_gates_writable_fields_unlinked_read_only	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	field_append_gates_collection_grow	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	param_default_lock_gates_override	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	undeclared_capability_link_is_a_load_error	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	l4_fn_ref_in_collection_cannot_escape_capability	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	bounded_while_is_admitted	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	unprovable_while_is_rejected	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	an_ungated_stdlib_function_is_admitted_with_no_library_allowed	program	—	open	—	—
+src/parser/plan86_admission_tests.rs	the_ungated_stdlib_surface_is_the_reviewed_list	program	—	open	—	—
+src/parser/plan86_nesting_guard_tests.rs	capability_declarations_register_and_resolve	program	—	open	—	—
+src/parser/plan86_nesting_guard_tests.rs	field_capability_links_are_recorded	program	—	open	—	—
+src/parser/plan86_nesting_guard_tests.rs	deep_nesting_in_sandboxed_def_is_a_clean_error_not_a_crash	program	—	open	—	—
+src/parser/plan86_nesting_guard_tests.rs	ordinary_nesting_in_sandboxed_def_parses_clean	program	—	open	—	—
+src/parser/plan86_reachable_set_tests.rs	closure_descends_sandboxed_defs_and_stops_at_trusted_leaves	program	—	open	—	—
+src/parser/plan86_reachable_set_tests.rs	fnref_passed_as_argument_is_reachable_l4	program	—	open	—	—
+src/parser/plan86_reachable_set_tests.rs	fnref_laundered_through_a_variable_is_reachable_l4	program	—	open	—	—
+src/parser/plan86_reachable_set_tests.rs	reachable_external_ffi_bridge_is_flagged_local_native_is_not	program	—	open	—	—
+src/parser/plan86_reachable_set_tests.rs	cap_annotation_is_parsed_and_readable	program	—	open	—	—
+src/parser/plan86_sandbox_designation_tests.rs	fn_designation_tags_only_the_designated_function	program	—	open	—	—
+src/parser/vectors.rs	read_only_capture_yields_empty_set	program	—	open	—	—
+src/parser/vectors.rs	whole_binding_reassign_detected	program	—	open	—	—
+src/parser/vectors.rs	struct_field_write_detected	program	—	open	—	—
+src/parser/vectors.rs	text_append_detected	program	—	open	—	—
+src/parser/vectors.rs	multiple_captures_only_mutated_one_flagged	program	—	open	—	—
+src/parser/vectors.rs	read_only_capture_yields_empty_box_set	program	—	open	—	—
+src/parser/vectors.rs	integer_mutated_capture_pushed	program	—	open	—	—
+src/parser/vectors.rs	text_mutated_capture_pushed	program	—	open	—	—
+src/parser/vectors.rs	struct_capture_not_pushed	program	—	open	—	—
+src/parser/vectors.rs	multiple_captures_only_mutated_scalars_pushed	program	—	open	—	—
+src/parser/vectors.rs	multi_scalar_capture_all_pushed	program	—	open	—	—
+src/parser/vectors.rs	dedup_when_two_lambdas_mutate_same_capture	program	—	open	—	—
+src/parser/vectors.rs	integer_capture_creates_cell_integer	program	—	open	—	—
+src/parser/vectors.rs	text_capture_creates_cell_text	program	—	open	—	—
+src/parser/vectors.rs	read_only_capture_creates_no_cell	program	—	open	—	—
+src/parser/vectors.rs	struct_capture_creates_no_cell	program	—	open	—	—
+src/parser/vectors.rs	dedup_two_integer_captures_share_one_cell	program	—	open	—	—
+src/parser/vectors.rs	distinct_types_create_distinct_cells	program	—	open	—	—
+src/parser/vectors.rs	cell_value_field_carries_canonical_type	program	—	open	—	—
+src/parser/vectors.rs	dedup_across_two_lambdas	program	—	open	—	—
+src/parser/vectors.rs	integer_mutated_capture_flipped_to_reference_cell_integer	program	—	open	—	—
+src/parser/vectors.rs	read_only_capture_keeps_integer_type	program	—	open	—	—
+src/parser/vectors.rs	struct_capture_keeps_struct_reference_type	program	—	open	—	—
+src/parser/vectors.rs	no_mutation_no_flip	program	—	open	—	—
+src/parser/vectors.rs	multi_scalar_capture_flips_each	program	—	open	—	—
+src/parser/vectors.rs	integer_cell_wraps_with_op_get_int	rust	—	open	—	—
+src/parser/vectors.rs	text_cell_wraps_with_op_get_text	rust	—	open	—	—
+src/parser/vectors.rs	boolean_cell_wraps_byte_then_eq	rust	—	open	—	—
+src/parser/vectors.rs	float_cell_wraps_with_op_get_float	rust	—	open	—	—
+src/parser/vectors.rs	character_cell_wraps_with_op_get_character	rust	—	open	—	—
+src/parser/vectors.rs	non_cell_reference_returns_unchanged	program	—	open	—	—
+src/parser/vectors.rs	non_reference_type_returns_unchanged	program	—	open	—	—
+src/parser/vectors.rs	parse_var_path_no_op_for_non_cell_locals	program	—	open	—	—
+src/parser/vectors.rs	first_set_integer_emits_alloc_and_fill	rust	—	open	—	—
+src/parser/vectors.rs	subsequent_set_integer_emits_field_write_only	rust	—	open	—	—
+src/parser/vectors.rs	text_first_set_uses_op_set_text	rust	—	open	—	—
+src/parser/vectors.rs	float_first_set_uses_op_set_float	rust	—	open	—	—
+src/parser/vectors.rs	non_boxed_var_returns_none	program	—	open	—	—
+src/parser/vectors.rs	non_cell_reference_returns_none	program	—	open	—	—
+src/parser/vectors.rs	compound_op_returns_none	rust	—	open	—	—
+src/parser/vectors.rs	boolean_first_set_uses_op_set_boolean	rust	—	open	—	—
+src/parser/vectors.rs	change_var_type_guard_preserves_flipped_type	rust	—	open	—	—
+src/parser/vectors.rs	first_set_wraps_with_alloc	rust	—	open	—	—
+src/parser/vectors.rs	subsequent_set_unchanged	rust	—	open	—	—
+src/parser/vectors.rs	closure_body_lhs_is_no_op	program	—	open	—	—
+src/parser/vectors.rs	non_boxed_lhs_is_no_op	program	—	open	—	—
+src/parser/vectors.rs	non_call_lhs_is_no_op	rust	—	open	—	—
+src/parser/vectors.rs	lhs_with_non_zero_offset_is_no_op	rust	—	open	—	—
+src/parser/vectors.rs	text_cell_first_set_uses_correct_kt	rust	—	open	—	—
+src/per_file_build.rs	a_member_without_code_never_empties_the_unit_another_job_stored	program	—	open	—	—
+src/platform.rs	the_scratch_dir_is_never_empty_or_relative	rust	—	open	—	—
+src/platform.rs	a_new_build_sweeps_only_the_old_entries_of_its_own_cache	rust	—	open	—	—
+src/platform.rs	eviction_takes_idle_binaries_and_their_keys_only	rust	—	open	—	—
+src/platform.rs	pid_liveness_is_decidable_and_never_asks_about_a_group	rust	—	open	—	—
+src/platform.rs	the_binarys_debug_symbol_companion_is_claimed_like_the_binary	rust	—	open	—	—
+src/platform.rs	reclaim_spares_live_and_fresh_files	rust	—	open	—	—
+src/platform.rs	windows_asks_for_an_import_library_and_other_hosts_do_not	rust	—	open	—	—
+src/platform.rs	macos_pins_the_final_name_and_other_hosts_add_nothing	rust	—	open	—	—
+src/platform.rs	the_install_name_is_relative_to_rpath	rust	—	open	—	—
+src/platform.rs	git_bash_is_found_beside_git_and_never_on_the_search_path	rust	—	open	—	—
+src/platform.rs	git_bash_falls_back_to_the_program_directories_and_then_to_nothing	rust	—	open	—	—
+src/platform.rs	the_bash_program_is_bash_off_windows	rust	—	open	—	—
+src/platform.rs	a_second_bind_is_shared_on_unix_and_refused_on_windows	rust	—	open	—	—
+src/platform_census.rs	platform_gates_only_fall	rust	—	open	—	—
+src/platform_census.rs	every_python_reads_utf8	rust	—	open	—	—
+src/platform_census.rs	the_census_sees_a_gate_and_nothing_else	program	—	open	—	—
+src/platform_census.rs	script_hazards_only_fall	rust	—	open	—	—
+src/platform_census.rs	the_script_census_sees_a_hazard_and_nothing_else	rust	—	open	—	—
+src/platform_census.rs	ci_jobs_without_a_windows_verdict_only_fall	rust	—	open	—	—
+src/platform_census.rs	the_ci_census_reads_a_job_and_its_verdict	rust	—	open	—	—
+src/platform_census.rs	scripts_without_a_windows_smoke_only_fall	rust	—	open	—	—
+src/platform_process.rs	a_dropped_child_is_let_go_of_once_it_finishes	rust	—	open	—	—
+src/platform_process.rs	a_signal_ended_msys_child_reads_as_128_plus_n_on_windows	rust	—	open	—	—
+src/platform_process.rs	a_program_path_reaches_its_file_under_the_emulated_host	rust	—	open	—	—
+src/platform_process.rs	a_path_of_another_platform_is_refused	rust	—	open	—	—
+src/platform_process.rs	a_child_dies_with_its_driver	program	—	open	—	—
+src/platform_process.rs	an_interrupt_reaches_an_owned_child	rust	—	open	—	—
+src/platform_process_guard.rs	every_process_goes_through_platform_process	program	—	open	—	—
+src/platform_process_guard.rs	harness_command_stays_out_of_src	rust	—	open	—	—
+src/platform_process_guard.rs	the_guard_sees_a_spawn_and_nothing_else	program	—	open	—	—
+src/png_store.rs	a_png_whose_size_is_not_a_whole_word_decodes_completely	program	—	open	—	—
+src/png_store.rs	show_png	rust	—	open	—	—
+src/process_run.rs	an_argv_decodes_word_for_word_or_not_at_all	rust	—	open	—	—
+src/profiler.rs	keeps_the_innermost_frames_of_a_deep_chain	rust	—	open	—	—
+src/profiler.rs	a_short_chain_is_kept_whole	rust	—	open	—	—
+src/profiler.rs	jitter_breaks_lock_step_with_a_periodic_program	rust	—	open	—	—
+src/profiler.rs	a_long_op_is_charged_to_its_own_position_not_the_next_sample	rust	—	open	—	—
+src/profiler.rs	a_sample_inside_a_long_op_is_not_counted_again	rust	—	open	—	—
+src/profiler.rs	a_short_op_is_left_to_the_sampler	rust	—	open	—	—
+src/profiler.rs	jitter_keeps_the_mean_it_was_given	rust	—	open	—	—
+src/radix_db.rs	d1_insert_and_find_round_trip	rust	—	open	—	—
+src/radix_db.rs	d2_same_cell_keeps_every_record	rust	—	open	—	—
+src/radix_db.rs	d4_range_matches_the_code_interval	rust	—	open	—	—
+src/radix_db.rs	d5_box_walk_is_exactly_the_box	rust	—	open	—	—
+src/radix_db.rs	d6_box_walk_skips_the_gaps	rust	—	open	—	—
+src/radix_db.rs	d3_offset_binary_orders_negatives_below_positives	rust	—	open	—	—
+src/radix_db/paged.rs	a_paged_box_agrees_with_the_resident_one	rust	—	open	—	—
+src/radix_db/paged.rs	a_box_query_fetches_a_small_fraction_of_what_a_full_scan_does	rust	—	open	—	—
+src/radix_db/paged.rs	a_capped_box_stops_fetching_at_the_cap	rust	—	open	—	—
+src/radix_db/paged.rs	every_axis_width_decodes_to_what_was_written	rust	—	open	—	—
+src/radix_db/paged.rs	a_text_key_is_not_a_spatial_one	rust	—	open	—	—
+src/radix_db/pages.rs	box_query_page_span	program	—	open	—	—
+src/radix_db/pages.rs	interval_versus_box	program	—	open	—	—
+src/radix_db/pages.rs	record_placement	program	—	open	—	—
+src/radix_db/pages.rs	pan_session	program	—	open	—	—
+src/radix_tree.rs	bench_vs_btreemap	program	—	open	—	—
+src/radix_tree.rs	bench_move_and_proximity	program	—	open	—	—
+src/radix_tree.rs	r0_cursor_is_two_words_and_allocates_nothing	rust	—	open	—	—
+src/radix_tree.rs	r1_init_and_free_leak_nothing	rust	—	open	—	—
+src/radix_tree.rs	r2_insert_two_and_find	rust	—	open	—	—
+src/radix_tree.rs	r2b_get_is_exact_where_find_is_a_candidate	rust	—	open	—	—
+src/radix_tree.rs	r2c_reinserting_the_same_record_is_a_noop	rust	—	open	—	—
+src/radix_tree.rs	r2d_duplicate_user_keys_form_a_contiguous_bucket	rust	—	open	—	—
+src/radix_tree.rs	r2e_get_rejects_prefixes_and_extensions	rust	—	open	—	—
+src/radix_tree.rs	r3_insert_many_keeps_the_invariant	rust	—	open	—	—
+src/radix_tree.rs	r4_walk_is_ordered_both_ways	rust	—	open	—	—
+src/radix_tree.rs	r5_seek_is_a_lower_bound	rust	—	open	—	—
+src/radix_tree.rs	r6_remove_matches_a_btreemap	rust	—	open	—	—
+src/radix_tree.rs	r6b_free_list_reuses_node_ids	rust	—	open	—	—
+src/radix_tree.rs	r7_growth_relocates_and_survives	rust	—	open	—	—
+src/radix_tree.rs	r9_multiword_keys_order_across_the_word_boundary	rust	—	open	—	—
+src/radix_tree.rs	r10_layout_orders_are_permutations	rust	—	open	—	—
+src/radix_tree.rs	r11_relayout_preserves_every_answer	rust	—	open	—	—
+src/radix_tree.rs	r11b_relayout_compacts_what_removal_freed	rust	—	open	—	—
+src/radix_tree.rs	r11c_relayout_handles_trees_with_no_nodes	rust	—	open	—	—
+src/radix_tree.rs	m1_moving_objects_reorder_in_the_index	rust	—	open	—	—
+src/radix_tree.rs	m2_query_from_a_position_is_exact_while_the_raw_walk_is_not	rust	—	open	—	—
+src/radix_tree.rs	m3_finger_move_matches_remove_then_insert	rust	—	open	—	—
+src/radix_tree.rs	bench_move_finger	program	—	open	—	—
+src/radix_tree.rs	probe_finger_savings	program	—	open	—	—
+src/radix_tree.rs	r8_text_keys_sort_lexicographically_and_seek_by_prefix	rust	—	open	—	—
+src/radix_tree.rs	r8c_terminator_orders_a_prefix_below_its_extension	program	—	open	—	—
+src/radix_tree.rs	r8b_repeated_text_keys_are_distinct_records	rust	—	open	—	—
+src/registry.rs	parse_registry_entries	rust	—	open	—	—
+src/registry.rs	find_latest_skips_yanked	rust	—	open	—	—
+src/registry.rs	find_exact_version	rust	—	open	—	—
+src/registry.rs	find_latest_math	rust	—	open	—	—
+src/registry.rs	find_nonexistent	rust	—	open	—	—
+src/registry.rs	classify_yanked	rust	—	open	—	—
+src/registry.rs	classify_deprecated	rust	—	open	—	—
+src/registry.rs	classify_outdated	rust	—	open	—	—
+src/registry.rs	classify_current	rust	—	open	—	—
+src/registry.rs	classify_unknown	rust	—	open	—	—
+src/registry.rs	version_ordering	rust	—	open	—	—
+src/registry.rs	source_url_priority	rust	—	open	—	—
+src/registry.rs	validate_good_registry	rust	—	open	—	—
+src/registry.rs	validate_empty_registry	rust	—	open	—	—
+src/registry.rs	validate_malformed_line	rust	—	open	—	—
+src/registry.rs	registry_stats_count	rust	—	open	—	—
+src/registry.rs	extract_version_from_toml	program	—	open	—	—
+src/registry.rs	package_names_sorted	rust	—	open	—	—
+src/registry_advisories.rs	an_index_is_not_a_feed_of_no_advisories	program	—	open	—	—
+src/registry_advisories.rs	an_advisory_refuses_or_warns_by_its_severity	rust	—	open	—	—
+src/registry_advisories.rs	security_high_refuses_only_when_strict	rust	—	open	—	—
+src/registry_advisories.rs	parses_fixture	rust	—	open	—	—
+src/registry_advisories.rs	classifies_affected_version	rust	—	open	—	—
+src/registry_advisories.rs	skips_unaffected_version	rust	—	open	—	—
+src/registry_advisories.rs	skips_unrelated_package	rust	—	open	—	—
+src/registry_advisories.rs	rejects_missing_severity	program	—	open	—	—
+src/registry_advisories.rs	severity_rank_orders_correctly	rust	—	open	—	—
+src/registry_advisories.rs	advisories_url_derives_from_index_url	rust	—	open	—	—
+src/registry_advisories.rs	cache_stale_when_path_absent	rust	—	open	—	—
+src/registry_cache.rs	an_rfc3339_stamp_reads_as_unix_seconds	rust	—	open	—	—
+src/registry_cache.rs	the_age_of_the_copy_in_use_warns_then_refuses	rust	—	open	—	—
+src/registry_index.rs	a_ranges_api_line_floor_is_its_lower_bound	rust	—	open	—	—
+src/registry_index.rs	a_deprecated_release_is_held_for_a_pin_and_skipped_by_a_range	program	—	open	—	—
+src/registry_index.rs	a_malformed_package_is_skipped_not_fatal	program	—	open	—	—
+src/registry_index.rs	a_release_row_names_the_library_artifacts_it_built	program	—	open	—	—
+src/registry_index.rs	a_clean_index_skips_nothing	program	—	open	—	—
+src/registry_index.rs	a_structurally_broken_index_is_still_fatal	program	—	open	—	—
+src/registry_index.rs	rank_hits_orders_exact_prefix_then_description	rust	—	open	—	—
+src/registry_index.rs	render_catalog_shows_latest_stable	rust	—	open	—	—
+src/registry_index.rs	parses_triggers_field	program	—	open	—	—
+src/registry_index.rs	trigger_providers_unique_maps_ambiguous_omits	program	—	open	—	—
+src/registry_index.rs	the_catalog_maps_follow_the_newest_loadable_release	program	—	open	—	—
+src/registry_index.rs	a_builder_entry_feeds_the_builder_map_and_not_the_method_map	program	—	open	—	—
+src/registry_index.rs	trigger_owners_maps_each_trigger_to_its_package	program	—	open	—	—
+src/registry_index.rs	parses_sample_index	rust	—	open	—	—
+src/registry_index.rs	rejects_wrong_schema_version	program	—	open	—	—
+src/registry_index.rs	a_drop_in_that_needs_a_withheld_dependency_is_passed_over	program	—	open	—	—
+src/registry_index.rs	a_library_held_on_an_older_base_takes_the_dependents_that_build_against_it	program	—	open	—	—
+src/registry_index.rs	resolution_honours_declared_floors	rust	—	open	—	—
+src/registry_index.rs	resolution_is_inert_without_declared_floors	rust	—	open	—	—
+src/registry_index.rs	an_exact_pin_crosses_a_declared_break	rust	—	open	—	—
+src/registry_index.rs	a_lock_holding_a_deprecated_release_keeps_it	program	—	open	—	—
+src/registry_index.rs	a_floor_past_the_held_release_crosses_a_declared_break	rust	—	open	—	—
+src/registry_index.rs	index_parses_both_compatibility_floors	rust	—	open	—	—
+src/registry_index.rs	find_best_version_skips_yanked	rust	—	open	—	—
+src/registry_index.rs	resolution_skips_a_release_this_loft_cannot_load	program	—	open	—	—
+src/registry_index.rs	an_exact_pin_still_resolves_a_yanked_version	rust	—	open	—	—
+src/registry_index.rs	find_best_version_allows_prerelease	rust	—	open	—	—
+src/registry_index.rs	find_best_version_skips_prerelease_by_default	rust	—	open	—	—
+src/registry_index.rs	satisfies_caret	rust	—	open	—	—
+src/registry_index.rs	satisfies_range	rust	—	open	—	—
+src/registry_index.rs	satisfies_a_comma_list_whose_first_part_is_a_caret_or_tilde	rust	—	open	—	—
+src/registry_index.rs	satisfies_star_or_empty	rust	—	open	—	—
+src/registry_index.rs	compare_semver_basics	rust	—	open	—	—
+src/registry_index.rs	cache_dir_uses_dot_loft	program	—	open	—	—
+src/registry_index.rs	extract_dir_format	rust	—	open	—	—
+src/registry_index.rs	a_branch_address_splits_at_the_branch_the_advertisement_lists	rust	—	open	—	—
+src/registry_index.rs	a_branch_named_with_a_slash_wins_over_its_own_prefix	rust	—	open	—	—
+src/registry_index.rs	a_tag_or_a_malformed_commit_is_never_the_branch	rust	—	open	—	—
+src/registry_index.rs	a_half_read_advertisement_picks_no_commit	rust	—	open	—	—
+src/registry_index.rs	the_pair_is_read_from_the_commit_the_branch_is_at	rust	—	open	—	—
+src/registry_index.rs	without_the_advertisement_the_pair_is_two_reads_and_says_so	rust	—	open	—	—
+src/registry_index.rs	a_branch_the_advertisement_does_not_list_is_read_as_given	rust	—	open	—	—
+src/registry_index.rs	the_long_branch_spelling_pins_the_same_commit	rust	—	open	—	—
+src/registry_index.rs	an_address_that_names_a_commit_asks_for_no_advertisement	rust	—	open	—	—
+src/registry_index.rs	the_prefixed_signature_travels_beside_the_raw_one	rust	—	open	—	—
+src/registry_index.rs	the_cache_writes_and_reads_both_signatures	rust	—	open	—	—
+src/registry_index.rs	a_mirror_or_a_local_file_is_read_as_given	rust	—	open	—	—
+src/registry_index.rs	a_file_missing_at_the_commit_is_an_error_about_the_address_asked_for	rust	—	open	—	—
+src/registry_index.rs	a_signature_absent_at_the_commit_is_an_empty_one	rust	—	open	—	—
+src/registry_index.rs	a_signature_that_could_not_be_fetched_fails_the_fetch	rust	—	open	—	—
+src/registry_index.rs	an_advertisement_that_could_not_be_fetched_reads_the_address_as_given	rust	—	open	—	—
+src/registry_index.rs	registry_url_respects_env_override	rust	—	open	—	—
+src/registry_index.rs	search_results_surfaces_functions_stdlib_and_metadata	program	—	open	—	—
+src/registry_index.rs	search_ranks_by_relevance_not_alphabet	program	—	open	—	—
+src/registry_index.rs	a_word_starts_after_punctuation_a_case_change_or_a_digit_run	rust	—	open	—	—
+src/registry_index.rs	the_parsed_index_is_shared_until_the_file_changes	program	—	open	—	—
+src/registry_index.rs	parse_index_reads_api_field_and_defaults_empty	program	—	open	—	—
+src/registry_index.rs	search_matches_all_query_terms_google_like	program	—	open	—	—
+src/registry_index.rs	a_body_at_the_ceiling_is_kept_whole	rust	—	open	—	—
+src/registry_index.rs	a_body_over_the_ceiling_is_refused_rather_than_truncated	rust	—	open	—	—
+src/registry_index.rs	a_zero_ceiling_reads_without_limit	rust	—	open	—	—
+src/registry_index.rs	the_sidecar_is_built_from_the_index_and_then_answers_on_its_own	rust	—	open	—	—
+src/registry_index.rs	a_sidecar_stamped_for_a_different_index_is_rebuilt	rust	—	open	—	—
+src/registry_index.rs	a_sidecar_from_another_derivation_is_rebuilt	program	—	open	—	—
+src/registry_index.rs	an_absent_index_yields_an_empty_map_and_writes_nothing	rust	—	open	—	—
+src/registry_index.rs	a_replaced_file_is_never_read_half_written	rust	—	open	—	—
+src/registry_index.rs	a_matched_pair_is_accepted_on_the_first_look	rust	—	open	—	—
+src/registry_index.rs	a_pair_torn_by_a_refresh_settles_into_the_new_generation	rust	—	open	—	—
+src/registry_index.rs	a_signature_that_never_matches_is_still_refused	rust	—	open	—	—
+src/registry_index.rs	writing_a_pair_replaces_both_and_an_empty_signature_replaces_neither	rust	—	open	—	—
+src/registry_signing.rs	a_prefixed_signature_binds_its_purpose	rust	—	open	—	—
+src/registry_signing.rs	malformed_signature_detected	rust	—	open	—	—
+src/registry_signing.rs	empty_trust_roots_yield_no_trust_root	rust	—	open	—	—
+src/registry_signing.rs	non_empty_trust_root_verifies_a_matching_signature	rust	—	open	—	—
+src/registry_signing.rs	signs_and_verifies_against_known_key	rust	—	open	—	—
+src/repl.rs	completes_identifier_prefix	rust	—	open	—	—
+src/repl.rs	completes_word_mid_line	rust	—	open	—	—
+src/repl.rs	completes_colon_command	rust	—	open	—	—
+src/repl.rs	colon_command_arg_completes_identifier	rust	—	open	—	—
+src/repl.rs	empty_prefix_yields_nothing	rust	—	open	—	—
+src/repl.rs	dot_lists_all_struct_members	rust	—	open	—	—
+src/repl.rs	dot_filters_struct_fields_by_prefix	rust	—	open	—	—
+src/repl.rs	dot_completes_method_with_paren	rust	—	open	—	—
+src/repl.rs	dot_lists_methods_for_non_struct	rust	—	open	—	—
+src/repl.rs	dot_completes_enum_variants	rust	—	open	—	—
+src/repl.rs	dot_completes_mid_line	rust	—	open	—	—
+src/repl.rs	dot_unknown_field_yields_nothing	rust	—	open	—	—
+src/repl.rs	dot_unknown_receiver_yields_nothing	rust	—	open	—	—
+src/repl.rs	dot_non_identifier_receiver_yields_nothing	rust	—	open	—	—
+src/repl.rs	a_caught_panic_keeps_its_message	rust	—	open	—	—
+src/repl.rs	a_bare_word_naming_a_live_local_is_read_not_run	program	—	open	—	—
+src/repl.rs	a_bare_verb_with_no_such_local_still_runs	program	—	open	—	—
+src/resolution_scope.rs	the_scope_table	program	—	open	—	—
+src/resolution_scope.rs	a_sidecar_outranks_an_enclosing_package	program	—	open	—	—
+src/resolution_scope.rs	the_scope_does_not_depend_on_the_cwd	program	—	open	—	—
+src/resolution_scope.rs	a_scope_answers_the_version_its_lock_pins	program	—	open	—	—
+src/resolution_scope.rs	only_a_package_is_written_to	program	—	open	—	—
+src/runtime_error.rs	user_panic_carries_message_and_position	program	—	open	—	—
+src/runtime_error.rs	assertion_failed_carries_message_and_position	program	—	open	—	—
+src/runtime_error.rs	empty_file_means_no_position	rust	—	open	—	—
+src/runtime_error.rs	to_diag_entry_renders_level_and_position	program	—	open	—	—
+src/runtime_error.rs	kinds_have_distinct_labels	rust	—	open	—	—
+src/runtime_error.rs	a_relayed_fault_keeps_its_label_and_its_rendered_detail	program	—	open	—	—
+src/sandbox.rs	prefix_match_is_dotted_segment	rust	—	open	—	—
+src/sandbox.rs	allows_is_deny_by_default	rust	—	open	—	—
+src/sandbox.rs	parses_profiles_and_designations	program	—	open	—	—
+src/sandbox.rs	parses_data_envelope_fields	program	—	open	—	—
+src/sandbox.rs	fn_designation_resolves_only_designated_functions	rust	—	open	—	—
+src/sandbox.rs	empty_profile_section_registers_a_deny_all_profile	program	—	open	—	—
+src/sandbox.rs	no_sandbox_section_is_inactive	rust	—	open	—	—
+src/sandbox.rs	path_selector_matches_relative_and_glob_forms	program	—	open	—	—
+src/sandbox.rs	suggested_path_selector_is_relative	program	—	open	—	—
+src/schema_sidecar.rs	identical_when_hash_and_dump_match	rust	—	open	—	—
+src/schema_sidecar.rs	detects_added_dropped_changed	rust	—	open	—	—
+src/schema_sidecar.rs	add_only_and_drop_only_are_told_apart	rust	—	open	—	—
+src/schema_sidecar.rs	endian_flip_is_never_a_raw_handoff	rust	—	open	—	—
+src/schema_sidecar.rs	not_null_flip_is_never_a_raw_handoff	rust	—	open	—	—
+src/schema_sidecar.rs	absent_schema_is_grandfathered	rust	—	open	—	—
+src/schema_sidecar.rs	sidecar_round_trips	rust	—	open	—	—
+src/schema_sidecar.rs	a_sidecar_before_version_3_reads_a_nul_record_as_null	rust	—	open	—	—
+src/schema_sidecar.rs	bad_sidecar_rejects	rust	—	open	—	—
+src/schema_sidecar.rs	dschema_lifecycle_beside_a_store	rust	—	open	—	—
+src/schema_sidecar.rs	baseline_accept_and_recheck	rust	—	open	—	—
+src/scope_check.rs	a_release_some_path_reaches_unwritten_is_reported	program	—	open	—	—
+src/scope_check.rs	releases_every_path_reaches_written_are_not_reported	program	—	open	—	—
+src/scope_check.rs	a_local_homed_in_an_arm_and_read_after_it_is_reported	program	—	open	—	—
+src/scope_check.rs	uses_the_rule_allows_are_not_reported	program	—	open	—	—
+src/scope_check.rs	a_tuple_read_out_of_scope_is_reported	program	—	open	—	—
+src/scope_check.rs	a_block_s_yielded_variable_outlives_the_block	program	—	open	—	—
+src/scope_check.rs	a_condition_binder_read_in_the_else_branch_is_reported	program	—	open	—	—
+src/scopes/get_free_vars.rs	a_distinct_free_runs_before_its_witness_is_released	rust	—	open	—	—
+src/scopes/get_free_vars.rs	a_guarded_free_runs_before_the_local_its_guard_reads	rust	—	open	—	—
+src/scopes/get_free_vars.rs	an_ordered_sweep_and_a_pair_that_read_each_other_keep_their_turn	rust	—	open	—	—
+src/scopes/get_free_vars.rs	a_reader_moves_across_a_release_with_its_reset	rust	—	open	—	—
+src/scopes/get_free_vars.rs	a_reader_moves_before_the_drop_hook_of_the_release_it_reads	rust	—	open	—	—
+src/scopes/get_free_vars.rs	a_reader_does_not_move_across_a_statement_that_is_no_release	rust	—	open	—	—
+src/scopes/par_writes.rs	deep_parent_write_is_found_through_a_return	rust	—	open	—	—
+src/scopes/par_writes.rs	deep_walks_through_user_helper	rust	—	open	—	—
+src/scopes/par_writes.rs	deep_skips_unannotated_native	rust	—	open	—	—
+src/scopes/par_writes.rs	deep_handles_recursive_user_fn	rust	—	open	—	—
+src/scopes/par_writes.rs	deep_par_call_callee_is_safe	rust	—	open	—	—
+src/scopes/par_writes.rs	deep_local_arg_to_parent_write_is_safe	rust	—	open	—	—
+src/scopes/par_writes.rs	deep_mutating_helper_is_safe_on_worker_local_and_refused_on_worker_param	rust	—	open	—	—
+src/scopes/text_return_check.rs	free_then_return_same_var	program	—	open	—	—
+src/scopes/text_return_check.rs	free_then_return_same_var_in_arm	program	—	open	—	—
+src/scopes/text_return_check.rs	free_in_arm_that_falls_through	program	—	open	—	—
+src/scopes/text_return_check.rs	free_in_arm_that_returns_another_var	rust	—	open	—	—
+src/scopes/text_return_check.rs	each_arm_frees_what_it_does_not_return	rust	—	open	—	—
+src/scopes/text_return_check.rs	free_in_a_break_arm_does_not_reach_the_bodys_return	rust	—	open	—	—
+src/scopes/text_return_check.rs	free_without_a_break_still_reaches_the_bodys_return	program	—	open	—	—
+src/scopes/text_return_check.rs	a_break_arms_free_still_reaches_after_the_loop	program	—	open	—	—
+src/script.rs	loose_statements_are_a_script	rust	—	open	—	—
+src/script.rs	a_struct_constant_is_one_item	program	—	open	—	—
+src/script.rs	all_defs_is_not_a_script	program	—	open	—	—
+src/script.rs	operator_definitions_are_not_a_script	program	—	open	—	—
+src/script.rs	explicit_main_is_not_a_script	program	—	open	—	—
+src/script.rs	annotated_and_commented_defs_are_not_scripts	program	—	open	—	—
+src/script.rs	implicit_uppercase_constants_are_not_scripts	rust	—	open	—	—
+src/script.rs	backtick_strings_and_braceless_bodies_are_not_scripts	program	—	open	—	—
+src/script.rs	file_directives_are_not_statements	rust	—	open	—	—
+src/script.rs	a_loop_marker_stays_with_its_loop	program	—	open	—	—
+src/script.rs	else_continues_the_item	rust	—	open	—	—
+src/script.rs	desugar_none_for_non_scripts	program	—	open	—	—
+src/script.rs	t02_line_map_tracks_the_source	program	—	open	—	—
+src/script.rs	desugar_all_loose_into_one_main	program	—	open	—	—
+src/script.rs	desugar_hoists_defs_and_keeps_statement_order	program	—	open	—	—
+src/script.rs	mistyped_def_keyword_is_not_a_script	rust	—	open	—	—
+src/script.rs	semicolon_less_statements_split_at_newlines	program	—	open	—	—
+src/script.rs	semicolon_less_multiline_expression_stays_one_item	rust	—	open	—	—
+src/script.rs	desugar_terminates_semicolon_less_body	program	—	open	—	—
+src/script.rs	shebang_is_skipped	rust	—	open	—	—
+src/script.rs	split_counts_top_level_items	program	—	open	—	—
+src/script.rs	an_escaped_quote_inside_a_hole_does_not_end_the_item	program	—	open	—	—
+src/script.rs	scan_string_end_spans_holes_and_their_nested_strings	program	—	open	—	—
+src/script.rs	no_corpus_file_classifies_as_script	rust	—	open	—	—
+src/self_update.rs	an_index_without_a_toolchain_entry_is_not_up_to_date	rust	—	open	—	—
+src/self_update.rs	a_newer_release_built_for_this_host_is_offered	rust	—	open	—	—
+src/self_update.rs	a_release_floored_above_this_loft_is_still_offered	program	—	open	—	—
+src/self_update.rs	calendar_versions_order_numerically	rust	—	open	—	—
+src/self_update.rs	the_newest_version_reports_current	rust	—	open	—	—
+src/self_update.rs	an_older_registry_never_downgrades	rust	—	open	—	—
+src/self_update.rs	a_yanked_newest_is_not_offered	rust	—	open	—	—
+src/self_update.rs	a_release_without_a_build_for_this_target_says_so	rust	—	open	—	—
+src/self_update.rs	host_triple_is_one_the_release_publishes	rust	—	open	—	—
+src/self_update.rs	applying_a_bundle_replaces_the_files_it_claims	program	—	open	—	—
+src/self_update.rs	a_file_the_bundle_does_not_claim_is_never_touched	program	—	open	—	—
+src/self_update.rs	a_staged_bundle_that_fails_its_manifest_moves_nothing	program	—	open	—	—
+src/self_update.rs	a_failure_part_way_restores_the_installation	program	—	open	—	—
+src/self_update.rs	a_bundle_listing_an_escaping_path_is_refused	rust	—	open	—	—
+src/self_update.rs	a_bundle_without_a_manifest_still_installs	program	—	open	—	—
+src/self_update.rs	a_manifest_less_bundle_still_touches_only_its_own_files	rust	—	open	—	—
+src/self_update.rs	force_installs_a_bundle_that_contradicts_its_manifest	program	—	open	—	—
+src/self_update.rs	a_flagged_running_version_is_reported_with_its_fix	rust	—	open	—	—
+src/self_update.rs	the_most_severe_advisory_is_reported_first	rust	—	open	—	—
+src/self_update.rs	a_fixed_version_has_no_flags	rust	—	open	—	—
+src/self_update.rs	a_version_outside_the_affected_range_has_no_flags	rust	—	open	—	—
+src/self_update.rs	a_bundle_whose_hash_the_index_does_not_name_is_never_unpacked	program	—	open	—	—
+src/self_update.rs	a_zip_entry_that_escapes_the_staging_directory_lands_nowhere	program	—	open	—	—
+src/self_update.rs	a_bundle_listing_an_absolute_path_is_refused	rust	—	open	—	—
+src/self_update.rs	a_symlink_entry_pointing_outside_writes_nothing_there	program	—	open	—	—
+src/serve.rs	frame_len_forms	rust	—	open	—	—
+src/serve.rs	read_masked_text_frame	rust	—	open	—	—
+src/source_name.rs	a_stored_name_reads_back_in_another_checkout	program	—	open	—	—
+src/source_name.rs	a_name_climbs_past_the_root_nowhere	program	—	open	—	—
+src/source_name.rs	a_standard_library_file_is_named_from_default	program	—	open	—	—
+src/source_name.rs	a_program_file_is_named_from_the_main_directory	program	—	open	—	—
+src/source_name.rs	a_relative_name_is_kept	program	—	open	—	—
+src/source_name.rs	a_file_outside_every_root_without_a_package_is_its_file_name	program	—	open	—	—
+src/source_name.rs	a_directory_prefix_is_not_a_root	program	—	open	—	—
+src/spatial.rs	s0_morton_is_monotone_per_axis	rust	—	open	—	—
+src/spatial.rs	s1_within_matches_brute_force	rust	—	open	—	—
+src/spatial.rs	s2_nearest_matches_brute_force	rust	—	open	—	—
+src/spatial.rs	s2b_nearest_breaks_ties_by_record_id	rust	—	open	—	—
+src/spatial.rs	s3_near_is_a_total_walk_in_morton_order	rust	—	open	—	—
+src/spatial.rs	s3b_near_is_not_euclidean_order	rust	—	open	—	—
+src/spatial.rs	s5_runtime_morton_key_matches_the_compile_time_one	rust	—	open	—	—
+src/spatial.rs	bench_queries	program	—	open	—	—
+src/spatial.rs	s4_moving_a_point_updates_what_queries_see	rust	—	open	—	—
+src/stack.rs	fn_ref_slot_matches_variables_size	rust	—	open	—	—
+src/stack.rs	fnref_gap_tracks_the_declared_text_size	rust	—	open	—	—
+src/startup_cache.rs	manifest_state_parses_ncrate_native_packages	program	—	open	—	—
+src/startup_cache.rs	the_native_fast_path_refuses_a_manifest_with_a_registration	program	—	open	—	—
+src/state/codegen.rs	a_free_of_the_variable_is_not_a_read	rust	—	open	—	—
+src/state/codegen.rs	an_ordinary_read_of_the_variable_still_counts	rust	—	open	—	—
+src/state/codegen.rs	a_frees_witness_argument_is_a_read	rust	—	open	—	—
+src/state/codegen.rs	the_slice_loop_shape_is_excused_while_its_neighbours_are_read	rust	—	open	—	—
+src/state/mod.rs	the_operator_table_follows_the_stack_mode	rust	—	open	—	—
+src/stdlib_ops.rs	a_matching_library_passes	rust	—	open	—	—
+src/stdlib_ops.rs	a_shifted_slot_names_both_operators_and_its_slot	rust	—	open	—	—
+src/stdlib_ops.rs	a_declaration_past_the_table_names_make_fill	rust	—	open	—	—
+src/stdlib_ops.rs	a_library_short_of_the_table_names_the_missing_operator	rust	—	open	—	—
+src/store.rs	a_block_copy_that_leaves_the_store_stops	program	c-runtime	made	silent	A block move inside one store whose length runs past the end of the store stops the program instead of copying over whatever lies beside the store's memory.
+src/store.rs	a_block_copy_between_stores_that_leaves_its_target_stops	program	c-runtime	made	silent	A block move from one store into another whose length runs past the end of the target store stops the program instead of writing past the target's memory.
+src/store.rs	refill_str_writes_over_a_fitting_block_and_replaces_one_that_does_not	rust	c-runtime	covered	silent	Replacing a text field: an empty slot claims a block; a text that fits the field's existing block is written into it with no new claim; one that does not fit releases the old block and claims a new one, so any number of replacements leaves exactly one live block and the field always reads the last text written.
+src/store.rs	a_foreign_store_answers_a_vector_read_through_the_same_accessors	rust	language	covered	silent	A vector served in place from bytes the store does not own (a mapped file) answers its length and every element exactly as a copied vector of the same bytes does, a read past its end is refused/absent rather than reading what lies beyond, and it is read-only.
+src/store.rs	a_cdylib_block_is_read_in_place_and_released_once_with_the_last_store	program	c-runtime	made	silent	Bytes handed over by a native library are read in place, stay alive while any store (the handle or a view cut from it) still serves them, and the library's release callback is called exactly once, when the last such store lets go.
+src/store.rs	a_view_of_a_foreign_store_reads_beside_the_copied_slice	rust	language	covered	silent	A slice of a mapped vector is a view of the same bytes: it reads what the copied slice reads, a view of a view adds its offset, clamped/reversed bounds give the clamped/empty span, the bytes outlive the handle while a view is bound, and a released view's local is an ordinary writable empty vector again.
+src/store.rs	a_cleared_claims_set_does_not_inherit_its_width	rust	c-runtime	made	—	Clearing a store's set of claimed positions resets how many words it describes to zero while keeping its allocation, so reusing a store slot costs what the new occupant holds, not the widest the slot ever was.
+src/store.rs	a_cleared_set_answers_exactly_as_a_zeroed_one_did	rust	c-runtime	made	silent	A cleared claims set answers every membership, removal and count question exactly as a set whose bits were all zeroed, for positions inside, at the edge of and beyond its old width, before and after it is filled again.
+src/store.rs	addr_refuses_a_misaligned_field	program	rust-only	leaves	—	(Rust only) handing out a typed reference to a field whose offset is not aligned for the type is refused.
+src/store.rs	read_and_write_claim_no_alignment	rust	c-runtime	made	silent	A value written at a field offset that is not aligned for its width (an 8-byte integer at byte 4) reads back the same value.
+src/store.rs	a_record_claiming_size_zero_is_refused_not_wrapped	program	c-runtime	made	—	A record whose size word has been corrupted to zero is refused with a message naming the record when its whole payload is walked, instead of the length wrapping to a huge value and the process dying in the copy.
+src/store.rs	a_well_formed_record_still_zero_fills_its_payload	rust	c-runtime	made	silent	Clearing a whole record zeroes every payload byte after the size word and leaves the size word itself unchanged.
+src/store.rs	read_only_still_refuses_a_delete	program	c-runtime	made	silent	Releasing a record in a store that is locked (a constant store, a worker's view, an explicit lock) is refused: nothing in a locked store changes.
+src/store.rs	a_corrupt_record_number_is_refused_on_the_read_path	program	c-runtime	made	silent	Reading a field through a corrupt record number (the largest 32-bit value) is refused on every target, not turned into a read of arbitrary process memory.
+src/store.rs	a_corrupt_record_number_is_refused_on_the_write_path	program	c-runtime	made	silent	Writing a field through a corrupt record number is refused, never a write to arbitrary process memory.
+src/store.rs	one_word_past_the_end_is_refused	program	c-runtime	made	silent	The store bound is exact: a read of the word immediately past the store's last word is refused.
+src/store.rs	the_last_word_of_a_store_is_still_readable	rust	c-runtime	made	—	The last word inside a store can still be written and read back (the bound is not off by one against correct programs).
+src/store.rs	store_grows_without_overflow	rust	language	covered	silent	Claiming many more records than a store's first size holds grows the store so that all of them fit, without wrapping or silently failing.
+src/store.rs	from_bytes_rejects_crafted_buffers_fail_closed	rust	c-runtime	made	silent	A store image is accepted only if it is at least 16 bytes, carries the store signature, and its block headers tile it exactly: a zero-size block, a claimed or free block reaching past the end (including a span of 2^31), or a chain that lands on a zero header is rejected before any structure is rebuilt; a well-formed image is accepted.
+src/store.rs	a_fake_footer_in_claimed_data_never_merges	rust	c-runtime	made	silent	When a block is freed, data in the claimed block before it that happens to look like a free block's footer and header must not make the free merge backward into that claimed block: the claimed block keeps its size and the freed block is exactly itself.
+src/store.rs	a_backward_merge_leaves_a_parked_predecessor	rust	c-runtime	made	silent	A backward merge at a delete takes only a free predecessor that the delete can confirm in its own bookkeeping: a small freed block parked for reuse is left parked and apart when the block after it is freed (lazily or exactly), and the next claim of its size takes it back while the later block stays whole.
+src/store.rs	an_exact_delete_leaves_a_lazily_freed_predecessor	rust	c-runtime	made	silent	A backward merge at a delete takes only a free predecessor that the delete can confirm in its own bookkeeping: a block freed in the lazy phase (recorded but in no tree) is not absorbed by the exact delete of a large block after it; each stays its own free block where it was filed.
+src/store.rs	a_backward_merge_leaves_a_one_word_predecessor	rust	c-runtime	made	silent	A backward merge at a delete takes only a free predecessor that the delete can confirm in its own bookkeeping: a one-word free rest (tracked nowhere) before a freed block is left alone by both delete paths, and the store is marked as needing a merge sweep.
+src/store.rs	a_lazy_delete_merges_backward_into_a_lazy_predecessor	rust	c-runtime	made	—	In the lazy phase, freeing a block right after a lazily freed block merges the two into one free block that keeps a single lazy record, counts its words as dead, and is handed back whole to a claim of the combined size.
+src/store.rs	one_word_frees_still_fall_to_the_lazy_sweep	rust	c-runtime	made	—	A one-word free block followed by a freed block is left as an adjacent free pair at the delete, and the merge sweep then joins them so no adjacent free pair remains.
+src/store.rs	a_lazy_delete_is_untracked_and_the_claim_takes_the_tail	rust	c-runtime	made	—	A fresh store starts in a lazy phase: two adjacent frees merge at the delete, are recorded as dead words in no tree, the usage count still sees them free, the next claim comes from the tail without growing, and a block freed next to the free tail folds back into the tail and is the next claim.
+src/store.rs	an_empty_image_from_a_larger_store_adopts_into_a_smaller_one	rust	c-runtime	made	silent	Adopting the image of an EMPTY store that was larger than the receiving store leaves the receiver with one free block of the receiver's own size (not one that runs past its end), nothing claimed, and its first word handed out again by the next claim.
+src/store.rs	below_the_floor_a_lazy_store_grows_rather_than_sweeps	rust	c-runtime	made	—	While the untracked freed words of a lazy store are below the floor (256 words), a claim that fits nowhere grows the store instead of sweeping, and the lazy phase continues.
+src/store.rs	at_the_growth_bound_one_sweep_ends_the_phase	rust	c-runtime	made	—	Once the untracked freed words reach the floor and a fifth of the store, the next claim that does not fit sweeps once instead of growing: the freed blocks merge and are reused, the lazy phase ends, the dead count is zero, and later adjacent deletes merge at the delete.
+src/store.rs	a_lazy_free_block_beside_a_tree_is_claimed_at_its_position	rust	c-runtime	made	silent	Claiming a record at an exact recorded position that is a lazily freed (untracked) block, while the free tree is not empty, claims that block without disturbing the tree, and no later claim hands the same block out again.
+src/store.rs	a_large_block_is_tracked_at_its_delete_even_in_the_phase	rust	c-runtime	made	—	In the lazy phase a freed block larger than the phase's size cap (64 words) is tracked immediately, counts no dead words, and is reused by the next claim of its size instead of the tail.
+src/store.rs	a_delete_never_reads_an_unwritten_claim	rust	c-runtime	made	silent	No delete or claim path reads the payload of a neighbouring CLAIMED block (whose bytes may never have been written) to decide a merge or a tail fit; it decides from the claims bookkeeping, and surviving records keep their bytes.
+src/store.rs	coalesce_free_merges_adjacent_and_reuses_space	rust	c-runtime	made	—	Two adjacent blocks freed in forward order end as one free block (no adjacent free pair survives the second delete), and that merged block serves a request neither could alone, without the store growing.
+src/store.rs	high_water_mark_ends_at_the_last_claimed_block	rust	c-runtime	made	silent	The store's usage report puts the high-water mark at the word just past the last claimed block; with the top records freed and no interior gap, all free space is the tail above the mark and the claimed count is exactly the surviving record.
+src/store.rs	an_incomplete_walk_leaves_a_live_record_above_the_mark	rust	c-runtime	made	silent	If a block header inside the store is zero, the usage walk stops there, reports that the chain does not tile the store, and its mark is only a lower bound (a live record lies above it) — so nothing may be cut on that mark.
+src/store.rs	a_carve_in_place_takes_the_blocks_the_delete_and_insert_take	rust	c-runtime	made	silent	Carving a claimed piece out of a free-tree node in place changes only how the tree is updated: for any sequence of claims, deletes and resizes it answers the same positions and leaves the same blocks and the same tree keys as removing and re-inserting the node, with and without the tail optimisation, and the tree stays a valid balanced search tree.
+src/store.rs	a_fresh_store_never_claims_its_wilderness	rust	c-runtime	made	silent	A freshly initialised store, before its first claim, has its whole free space as the tail block, and that block is not also listed as a claimed record.
+src/store.rs	a_text_from_its_own_store_survives_the_claim_that_moves_it	rust	c-runtime	made	silent	Writing into a text field a text whose bytes lie in the same store (the field's own value, a slice of it) stores the right text even when the write has to grow — and so move — the store.
+src/store.rs	bump_tail_claims_are_the_tree_paths_layout	rust	c-runtime	made	—	Claims on a fresh store come off the free tail one after another, each headed by its own size, the rest staying the single free block; when the rest would be a single word the claim still takes exactly its size and that one word is a free block tracked nowhere.
+src/store.rs	the_wilderness_takes_the_blocks_the_tree_takes	rust	c-runtime	made	silent	Holding the free tail apart from the free tree changes only which structure holds it: any sequence of claims, deletes and in-place resizes answers the same positions and leaves the same blocks and claims with it and without it, through growth, sweeps and merges into the tail.
+src/store.rs	a_parked_block_is_the_next_claim_of_its_size	rust	c-runtime	made	silent	A freed small block is parked rather than merged: it stays a free block of its own size, a larger block freed beside it does not absorb it, and the next claim of exactly its size takes it back.
+src/store.rs	a_content_swap_carries_the_parked_blocks	rust	c-runtime	made	silent	When two stores exchange their contents, each store's list of parked free blocks goes with the memory it describes: a claim in the receiving store takes the parked block, the giving store parks nothing it no longer holds, and a later delete parks a block once.
+src/store.rs	a_flush_merges_parked_neighbours_into_one_block	rust	c-runtime	made	—	Flushing the parked blocks frees each through the normal path, so parked neighbours end as one free block, and a claim of a size no parked list holds flushes before it would grow, reusing that merged block.
+src/store.rs	the_report_counts_a_parked_run_as_the_block_its_flush_leaves	rust	language	covered	—	The store usage report counts a run of adjacent free blocks that includes a parked one as the single block a flush would leave, with no mergeable pair, and reports the same counts after the flush.
+src/store.rs	parking_keeps_every_live_record_and_its_bytes	rust	c-runtime	made	silent	Under any mix of claims, deletes and resizes on a store that parks small freed blocks, every live record keeps the bytes written into it, the blocks tile the store exactly, and the parked lists stay consistent — with the lazy phase on and off.
+src/store.rs	the_indexed_scan_takes_the_block_the_walk_takes	rust	c-runtime	made	silent	The indexed search for a free block in a lazy store names the same first fit — or, when nothing fits, the same end and free tail — as a plain walk of the block chain, and on a store whose last block is claimed it answers 'append' without reading that block's payload.
+src/store.rs	shrink_to_the_mark_keeps_every_record	rust	c-runtime	made	silent	Shrinking a store to its high-water mark cuts only free tail: every record below keeps its values, the blocks tile the smaller store with no free block left, and the next claim grows the store instead of handing out a cut word.
+src/store.rs	shrink_to_above_the_mark_leaves_a_usable_free_tail	rust	c-runtime	made	silent	Shrinking a store to a size above its mark leaves exactly one free block from the mark to the new end, which the next claim reuses without growing the store.
+src/store.rs	shrink_to_refuses_anything_that_would_cut_or_grow	rust	c-runtime	made	silent	A shrink request below the high-water mark, to zero, to the current size or larger, or on a store whose blocks do not tile it, is refused and leaves the store unchanged.
+src/store.rs	reclaim_tail_returns_the_tail_and_merges_the_interior	rust	language	covered	silent	Reclaiming a store gives back the free tail above the last record plus an eighth of slack, merges interior free blocks that were left adjacent, keeps every record and leaves the store usable, the interior serving the next claim; merging first does not change how much tail comes back.
+src/store.rs	reclaim_tail_reports_zero_when_there_is_no_tail	rust	language	covered	—	Reclaiming a store that has no free tail above its slack returns zero and leaves its capacity unchanged.
+src/store.rs	a_mark_past_capacity_is_caught	program	rust-only	leaves	—	(Rust debug builds only) a final block whose header claims more words than remain in the store trips an assertion in the usage walk.
+src/store.rs	resize_store_exceeds_max_panics	program	c-runtime	made	—	Asking a store to grow beyond the largest size a store may have stops the program with a 'store offset overflow' report instead of wrapping to a smaller size.
+src/store.rs	write_to_locked_store_panics	program	language	made	silent	An unguarded write into a locked (read-only) store stops the program with a lock report; it is never a silently successful or silently dropped write.
+src/store.rs	borrow_locked_reads_original_data	rust	rust-only	leaves	—	(Rust only) a second handle that shares a store's memory read-only reads the same data, and dropping it does not free the memory of the store it was borrowed from.
+src/store.rs	borrow_locked_write_panics	program	rust-only	leaves	—	(Rust only) a write through a borrowed read-only handle of a store stops the program.
+src/store.rs	freed_sentinel_is_free	rust	c-runtime	made	—	A store slot that has been freed holds a minimal placeholder store that is marked not live.
+src/store.rs	resize_in_place_keeps_its_own_bytes	rust	c-runtime	made	silent	Growing a record in place into the free block after it keeps the record's position and the bytes it had already written, and makes no promise about the bytes of the region it absorbs.
+src/store.rs	a_tail_record_grows_where_it_is	rust	c-runtime	made	silent	A record with nothing claimed after it, doubled repeatedly, keeps its position and its bytes at every step, so the store never holds an old copy beside a new one, and everything past it stays one free tail.
+src/store.rs	a_claim_that_grows_the_stack_store_is_refused	program	rust-only	leaves	—	(Rust interpreter only) a claim that would move the buffer of the interpreter's stack store by any route other than the stack's own growth stops the program, so a cached stack base cannot dangle.
+src/store.rs	a_raw_read_past_the_store_still_refuses	program	c-runtime	made	silent	A field read that skips the record's size header (the fast element path) still refuses a record number past the store's end.
+src/store.rs	a_claim_that_grows_another_store_is_allowed	rust	rust-only	leaves	—	(Control of the stack-store guard) the same growing claims on a store that is not the interpreter's stack succeed.
+src/store.rs	a_read_surface_open_writes_nothing_to_its_file	rust	c-runtime	made	—	Opening a store file as a read-only surface (a shared cache bundle) changes no byte of the file, even when the image holds interior free blocks and ends in a free block; the ordinary open of the same image does write to it.
+src/store/layout.rs	the_store_prefix_is_the_c_runtimes_loft_store_t	rust	—	open	—	—
+src/store_budget.rs	parses_sizes_a_person_would_write	rust	—	open	—	—
+src/store_budget.rs	sizes_read_at_a_glance	rust	—	open	—	—
+src/store_budget.rs	releasing_more_than_was_added_stops_at_zero	rust	—	open	—	—
+src/store_records.rs	a_buffer_its_parameter_and_its_mint_join_in_any_order	rust	—	open	—	—
+src/store_records.rs	a_referent_beside_a_fresh_store_is_a_slot_join	rust	—	open	—	—
+src/store_records.rs	a_free_of_a_maybe_parameter_store_is_a_wrong_end	program	—	open	—	—
+src/store_records.rs	a_keyed_remint_through_a_field_view_ends_the_record_holding_it	program	—	open	—	—
+src/store_records.rs	a_keyed_remint_through_a_parameter_field_view_is_a_wrong_end	program	—	open	—	—
+src/store_records.rs	an_alias_made_after_the_end_still_reads_as_a_second_free	program	—	open	—	—
+src/timeout.rs	shared_holders_coexist_and_keep_an_exclusive_one_out	rust	—	open	—	—
+src/trie_db.rs	text_keys_order_lexicographically_through_the_db_layout	rust	—	open	—	—
+src/trie_db.rs	text_keys_answer_exact_lookups_through_the_db_layout	rust	—	open	—	—
+src/trie_db.rs	the_collection_round_trips_every_key	rust	—	open	—	—
+src/trie_db.rs	the_collection_walks_in_key_order	rust	—	open	—	—
+src/trie_db.rs	removal_takes_one_key_and_leaves_the_rest	rust	—	open	—	—
+src/trie_db.rs	a_prefix_yields_its_extensions_and_stops	rust	—	open	—	—
+src/trie_db.rs	a_prefix_reflects_a_removal_in_its_run	rust	—	open	—	—
+src/trie_db.rs	the_paged_walk_answers_what_the_resident_walk_answers	rust	—	open	—	—
+src/trie_db.rs	a_query_fetches_a_small_fraction_of_what_a_full_scan_does	rust	—	open	—	—
+src/trie_db.rs	a_tree_of_six_records_answers_every_lookup	rust	—	open	—	—
+src/trie_db.rs	a_capped_prefix_walk_stops_fetching_at_the_cap	rust	—	open	—	—
+src/trie_db.rs	a_cyclic_node_pointer_ends_the_walk_instead_of_spinning	rust	—	open	—	—
+src/trie_db.rs	prefix_query_page_span	program	—	open	—	—
+src/trie_db.rs	record_placement	program	—	open	—	—
+src/trie_db.rs	warm_cache_session	program	—	open	—	—
+src/triggers.rs	derives_only_text_method_triggers	rust	—	open	—	—
+src/triggers.rs	a_builder_is_declared_and_checked_against_the_source	program	—	open	—	—
+src/triggers.rs	ignores_free_functions_and_internals	rust	—	open	—	—
+src/triggers.rs	derives_public_types	rust	—	open	—	—
+src/triggers.rs	a_generic_method_is_a_trigger_under_its_bare_name	rust	—	open	—	—
+src/triggers.rs	empty_surface_is_empty	program	—	open	—	—
+src/twins.rs	canonical_assumptions_order_independent	rust	—	open	—	—
+src/twins.rs	registry_deduplicates_writer_and_chains_ir_origin	rust	—	open	—	—
+src/unit_times.rs	a_row_round_trips_and_a_merge_keeps_what_it_did_not_measure	program	—	open	—	—
+src/use_analysis.rs	flags_deref_after_free	rust	—	open	—	—
+src/use_analysis.rs	silent_on_bare_delivery_after_free	rust	—	open	—	—
+src/use_analysis.rs	silent_when_deref_precedes_free	rust	—	open	—	—
+src/use_analysis.rs	silent_after_realloc	rust	—	open	—	—
+src/use_analysis.rs	silent_when_free_on_one_branch_only	rust	—	open	—	—
+src/use_analysis.rs	check_reads_matches_walk	rust	—	open	—	—
+src/use_analysis.rs	flags_plain_free_of_return_source	rust	—	open	—	—
+src/use_analysis.rs	silent_on_free_if_distinct	rust	—	open	—	—
+src/use_analysis.rs	silent_when_other_path_returns_it	rust	—	open	—	—
+src/use_analysis.rs	silent_after_realloc_before_return	rust	—	open	—	—
+src/use_analysis.rs	flags_plain_free_after_ref_param_publish	rust	—	open	—	—
+src/use_analysis.rs	silent_on_free_if_distinct	rust	—	open	—	—
+src/use_analysis.rs	silent_when_target_is_a_local	rust	—	open	—	—
+src/use_analysis.rs	flags_free_after_conditional_publish	rust	—	open	—	—
+src/use_analysis.rs	silent_without_a_publish	rust	—	open	—	—
+src/variables/mod.rs	align_values_for_stack_layout	rust	—	open	—	—
+src/variables/mod.rs	aligned_stack_step_contract	rust	—	open	—	—
+src/variables/mod.rs	a_depless_pass1_binding_adopts_pass2s_dep	program	—	open	—	—
+src/variables/mod.rs	a_binding_that_has_a_dep_does_not_lose_it	program	—	open	—	—
+src/variables/mod.rs	a_binding_that_borrows_two_sources_records_both	program	—	open	—	—
+src/variables/mod.rs	an_empty_incoming_dep_list_does_not_clear_the_established_ones	program	—	open	—	—
+src/variables/validate.rs	i2_local_below_local_start_flagged	rust	—	open	—	—
+src/variables/validate.rs	i2_local_at_or_above_local_start_ok	rust	—	open	—	—
+src/variables/validate.rs	i4_missing_slot_flagged	rust	—	open	—	—
+src/variables/validate.rs	i4_placed_variable_passes	rust	—	open	—	—
+src/variables/validate.rs	i4_unused_variable_ok	rust	—	open	—	—
+src/variables/validate.rs	i5_same_slot_disjoint_lifetimes_matching_refslot_ok	rust	—	open	—	—
+src/variables/validate.rs	i5_kind_mismatch_on_shared_slot_flagged	rust	—	open	—	—
+src/variables/validate.rs	i5_refslot_size_mismatch_flagged	rust	—	open	—	—
+src/variables/validate.rs	i5_two_inline_sharing_slot_partial_overlap_ok	rust	—	open	—	—
+src/variables/validate.rs	i5_refslot_same_size_different_types_ok	rust	—	open	—	—
+src/variables/validate.rs	i7_slot_inside_scope_frame_ok	rust	—	open	—	—
+src/variables/validate.rs	i7_slot_above_frame_top_flagged	rust	—	open	—	—
+src/variables/validate.rs	i8_slot_exceeding_u16_claim_flagged	rust	—	open	—	—
+src/variables/validate.rs	i8_normal_slot_ok	rust	—	open	—	—
+src/variables/validate.rs	i7_slot_below_frame_base_flagged	rust	—	open	—	—
+src/variables/validate.rs	i7_arg_is_skipped	rust	—	open	—	—
+src/variables/validate.rs	i7_unscoped_var_is_skipped	rust	—	open	—	—
+src/variables/validate.rs	i7_zone_2_var_is_skipped	rust	—	open	—	—
+src/variables/validate.rs	i7_loop_scope_var_is_skipped	rust	—	open	—	—
+src/vector.rs	front_end_and_nothing	rust	—	open	—	—
+src/vector.rs	limits	rust	—	open	—	—
+src/vector.rs	null_is_distinct_from_empty	rust	—	open	—	—
+src/vector.rs	length_of_null_is_zero	rust	—	open	—	—
+src/vector.rs	index_into_null_yields_null_element	rust	—	open	—	—
+src/vector.rs	mutators_on_null_are_safe_noops	rust	—	open	—	—
+src/vector.rs	the_start_room_is_88_bytes_of_elements	rust	—	open	—	—
+src/vector.rs	a_full_vector_grows_to_twice_what_it_needs	rust	—	open	—	—
+src/vector.rs	an_insert_takes_the_same_growth_step	rust	—	open	—	—
+src/vector.rs	a_known_count_is_reserved_exactly	rust	—	open	—	—
+src/verify_self.rs	the_escape_rule_refuses_every_shape_that_replaces_the_root	program	—	open	—	—
+src/verify_self.rs	manifest_parses_both_dialects_and_the_combined_trailer	program	—	open	—	—
+src/verify_self.rs	an_intact_bundle_verifies	program	—	open	—	—
+src/verify_self.rs	an_edited_file_fails_and_is_named	program	—	open	—	—
+src/verify_self.rs	a_missing_file_fails_as_missing	program	—	open	—	—
+src/verify_self.rs	a_manifest_path_cannot_escape_the_bundle	rust	—	open	—	—
+src/verify_self.rs	a_tree_without_a_manifest_is_skipped_not_failed	rust	—	open	—	—
+src/verify_self.rs	a_shadowing_stdlib_tree_fails_even_though_the_bundle_is_intact	program	—	open	—	—
+src/verify_self.rs	a_shadow_that_matches_is_still_reported	program	—	open	—	—
+src/verify_self.rs	an_added_stdlib_file_is_caught_even_though_every_shipped_file_matches	program	—	open	—	—
+src/verify_self.rs	an_unrelated_file_in_default_is_not_flagged	rust	—	open	—	—
+src/verify_self.rs	the_anchor_distinguishes_intact_from_authentic	program	—	open	—	—
+src/verify_self.rs	bundle_root_is_the_parent_of_bin	rust	—	open	—	—
+src/walks.rs	forward_and_rev_shifts_and_clear	rust	—	open	—	—
+src/walks.rs	coroutine_walk_survives_end_frame	rust	—	open	—	—
+src/wasm_debug.rs	debug_session_bp_run_eval_resume_cycle	program	—	open	—	—
+src/wasm_debug.rs	a_failed_eval_does_not_end_the_session	program	—	open	—	—
+src/wasm_debug.rs	eval_calls_the_programs_own_functions_and_the_stdlib	program	—	open	—	—
+src/wasm_debug.rs	a_text_or_vector_valued_eval_answers_its_value	program	—	open	—	—
+src/web_bytes.rs	a_byte_outside_the_text_is_minus_one	rust	—	open	—	—
+src/web_bytes.rs	a_packed_buffer_keeps_its_bytes	rust	—	open	—	—
+src/ws_handshake.rs	sha1_known_vectors	rust	—	open	—	—
+src/ws_handshake.rs	ws_accept_rfc6455_example	rust	—	open	—	—
