@@ -7836,6 +7836,20 @@ impl Data {
         if c_tp == u16::MAX { None } else { Some(c_tp) }
     }
 
+    /// Take `table`, a definition table read back from a cached image, in place of this one.
+    /// How this run compiles — the modes its caller set before the load — stays: an image
+    /// records what was parsed, not what for.
+    pub fn take_table(&mut self, table: Data) {
+        *self = Data {
+            limits: self.limits,
+            open_world: self.open_world,
+            inline_open_lambdas: self.inline_open_lambdas,
+            per_file: self.per_file,
+            observes_entries: self.observes_entries,
+            ..table
+        };
+    }
+
     #[must_use]
     #[expect(
         clippy::too_many_lines,
