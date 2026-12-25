@@ -61,9 +61,9 @@ with `HMAIN=hmain.loft` it writes the headers from a main the whole build accept
 probes that hold an `hmain.loft`). `scopes_link_reaim` writes its headers from `main_ok.loft`
 and compiles `main_real.loft`.
 
-**Run each through the real driver first.** What stands above was measured on tools built
-from an older commit than this tree, with the library unit linked by hand, and the harness
-was not run again after its paths were made portable. The caller's side is the real compile
+**Run each through the real driver first.** All nine were run again on tools built from
+`tuxedo-merger` @ `61df71c2`, with the answers of the table above, the library unit still
+linked by hand. The caller's side is the real compile
 against the header, so a row that reproduces through `lil_per_file.loft` is confirmed; one
 that does not is a fault of the stand-in, and its register line says so.
 
