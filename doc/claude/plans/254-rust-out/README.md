@@ -199,6 +199,43 @@ the file agreed for 43.  Its errors lean one way: of the 21 hand-judged output t
 9 language or wrapper.  It sizes the pass and orders it; the verdict on a test is still its
 row in `test-ledger-closed.tsv`.
 
+## What the output tests read
+
+The 715 tests the ledger classes output, by the output each names:
+
+| Output | Tests | The port's source names it |
+|---|---|---|
+| A trace or dump switch (`LOFT_TRACE_*` and the like) | 262 | 126 yes (93 of them one switch, the destination trace); 21 in the C runtime only; 115 nowhere, over some 35 switches of one to seven tests each |
+| The `introspect` report | 140 | yes |
+| The per-file build: units, headers, their traces | 118 | yes |
+| A dump, a golden file, a census | 102 | — |
+| The emitted C | 93 | the generator is the port's own; `--emit-c` and `--native-emit` are not in its source |
+
+A sample of 36, drawn across the five rows and read one by one
+([test-ledger-output-sample.tsv](test-ledger-output-sample.tsv)):
+
+- **A third are not output tests** (12 of 36): five host tests, four language tests run
+  under a switch or a second build, two that become behaviour tests, one Rust unit test.
+  All 7 drawn from the dump row and 3 of the 5 per-file ones were of this kind — those two
+  rows are the classifier's weak names — against 2 of the 24 from the other three rows.  Read
+  that way the class holds about 500 tests.
+- **What an output test is for**: 16 of the 24 real ones show a rewrite fired, or did not,
+  where the program answers the same either way; 4 pin the shape of emitted code; 3 read a
+  report that is the product; 1 stands in for behaviour.
+- **Two thirds carry over as they are**: 16 of 24 are the same check on the port's output,
+  most with only a switch name or a searched text changed.  The port's `introspect` prints
+  the IR in the same form, and one trace matches to the line.
+- **The usual gap is a switch, not an output**: where the port lacks something it is more
+  often the `LOFT_NO_*` switch that turns a rewrite off than the text the test reads.  A test
+  that only wants a marker absent under its switch passes on a port that never writes the
+  marker: two of the sample are that.
+- **7 of 24 need the port to print something new**: five a trace line or a verdict each,
+  two a whole report (a drop-copy census, the `--report-copies` classes).
+
+All of it is read from the sources; no test was run against the port.  So this class does not
+wait on a design: it waits on the one executable (P2) for the flags, and on a list of
+switches and trace lines that the sample puts at roughly a third of its tests.
+
 ## What the scripts need first
 
 Read from the 44 gate-level scripts; each line is work that precedes a retarget, or a hazard
