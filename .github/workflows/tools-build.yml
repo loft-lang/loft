@@ -1,15 +1,15 @@
 name: Tools (loft and its check tools, for Linux)
 
-# Builds `loft` and the loft-in-loft check tools for Linux x86_64 on each push to the integration
-# branch that changes one of them, and offers them in the `tools` pre-release, each under the key
+# Builds `loft` and the loft-in-loft check tools for Linux x86_64 on each push to `integration`
+# that changes one of them (DEVELOPMENT.md § The `integration` branch), and offers them in the `tools` pre-release, each under the key
 # of what it was built from (`scripts/lil_tools_publish.py`), so another machine downloads them
 # instead of building them.  What is offered already is not built again: a push that leaves the
-# compiler alone builds no Rust.  It is no gate: a branch is pushed after its own checks passed,
-# and this only builds what was pushed.
+# compiler alone builds no Rust.  It is no gate: `integration` moves
+# after the checks passed, and this only builds what was pushed.
 
 on:
   push:
-    branches: ['tuxedo-pr*-next']
+    branches: [integration]
     paths:
       - 'src/**'
       - 'default/**'

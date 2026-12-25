@@ -162,7 +162,11 @@ def main():
             packed = os.path.join(tmp, asset)
             with open(exe, "rb") as src, gzip.GzipFile(packed, "wb", 9, mtime=0) as dst:
                 shutil.copyfileobj(src, dst)
-            out_of(["gh", "release", "upload", TAG, packed, "-R", REPO])
+            try:
+                out_of(["gh", "release", "upload", TAG, packed, "-R", REPO])
+            except RuntimeError:
+                if not is_offered(key):  # else another run offered the same content first
+                    raise
             print(f"{key}: uploaded, {os.path.getsize(packed) >> 20} MB, for {head[:10]}")
     if o.prune:
         limit = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=o.prune)

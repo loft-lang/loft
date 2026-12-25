@@ -8,8 +8,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 ## Status
 
 Open (`@PLN255`, [loft-lang/plans#255](https://github.com/loft-lang/plans/issues/255)).
-`scripts/lil_tools_fetch.py` takes a fitting build of the four check tools from GitHub; their
-names, sources and tiers are still written out in the scripts and the workflow.  No tool is a
+`.github/workflows/tools-build.yml` builds loft and the four check tools for Linux from the
+`integration` branch and offers them in the `tools` pre-release;
+`scripts/lil_tools_fetch.py` takes a fitting build of the four from the workflow that runs
+them.  An offered build has not run tests of its own yet (`P2`, `P3`).  The tools' names, sources and tiers are still written out in the scripts and the workflow.  No tool is a
 package yet.
 
 ## Goal
@@ -48,6 +50,17 @@ has no use for them.
 - **A build from GitHub starts and is found here.**  All four tools of one `main` commit were
   fetched and placed under the keys the check asks for; an edited source, a new file beside the
   runtime and a compiler built from other sources are each refused.
+
+## Where a build comes from
+
+- **One source: the `integration` branch** ([DEVELOPMENT.md § The `integration`
+  branch](../DEVELOPMENT.md#the-integration-branch)), moved only to a joined commit whose checks
+  passed.  No other branch starts a build that is offered.
+- **One place: the `tools` pre-release** of the loft repository, no release of loft.  A file is
+  `<tool>-<key>-linux-x86_64.gz`; `loft` itself is there under the stamp of its sources.
+- **One name is one content**, so a file is never replaced and an offered one is not built again.
+  Files older than 14 days are removed (`scripts/lil_tools_publish.py --prune 14`).
+- **Linux x86_64 only.**  Every other machine builds its own.
 
 ## The package
 
