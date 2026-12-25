@@ -22,6 +22,10 @@ never replaced.  Run it after the checks of the joined tree passed: being listed
 Beside a tool built file by file lies `<tool>-<key>-linux-x86_64.times.tsv`: what each file cost,
 as `scripts/unit_times.py` reads it.
 
+And `objects-<tool>-linux-x86_64.tar.gz`: the objects the newest build of the tool linked.  A
+build in the workflow starts with those of all tools, so C that did not change, or that another
+tool came to before, is not compiled again.  It is the one name whose content is replaced.
+
 Refused: a checkout with uncommitted changes, a commit that is not pushed, a compiler built from
 other sources, and a file that names the home directory it was built in.
 """
@@ -40,7 +44,9 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from lil_tools_fetch import ROOT, REPO, Refused, _out, get_loft, scratch  # noqa: E402
+import lil_tools_fetch  # noqa: E402
+from lil_tools_fetch import ROOT, REPO, Refused, _out, download, get_loft, objects_asset, scratch  # noqa: E402
+import tool_state  # noqa: E402
 
 TAG = "tools"
 ENV = {"LOFT_NO_WARNINGS": "1"}
@@ -50,14 +56,15 @@ def asset_of(key):
     return f"{key}-linux-x86_64.gz"
 
 
-def url_of(key):
-    return f"https://github.com/{REPO}/releases/download/{TAG}/{asset_of(key)}"
-
-
 def is_offered(key):
+    return is_there(asset_of(key))
+
+
+def is_there(asset):
     """Asked of the public address, so a build needs no token."""
+    url = f"{lil_tools_fetch.OFFERS}/{asset}"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url_of(key), method="HEAD"), timeout=30):
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=30):
             return True
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -71,14 +78,19 @@ def check_loft(loft):
         sys.exit(stale)
 
 
+def key_of(name, loft, ship):
+    return scratch.local_builds(ROOT, loft, name)[1 if ship else 0][0]
+
+
 def build(name, loft):
     check_loft(loft)
     src, env, opts = scratch.tool_spec(ROOT, name, ENV)
-    keys = [key for key, _ in scratch.local_builds(ROOT, loft, name)]
-    key = keys[1 if opts["ship"] else 0]
+    key = key_of(name, loft, opts["ship"])
     if is_offered(key):
         print(f"{key}: offered already, not built")
         return
+    if os.environ.get("CI") and not opts["ship"]:
+        take_objects(name)
     begin = time.monotonic()
     exe = scratch.cached_tool(ROOT, loft, src, {**env, "LOFT_BUILD_TIMES": "1"}, timeout=3600, **opts)
     seconds = time.monotonic() - begin
@@ -87,6 +99,36 @@ def build(name, loft):
     print(f"{key}: built")
     if os.environ.get("CI"):
         keep_times(name, key, seconds)
+        if not opts["ship"]:
+            keep_objects(name)
+
+
+def objects_file(name):
+    return os.path.join(ROOT, "target", "tool-state", objects_asset(name))
+
+
+def take_objects(name):
+    """Lay the objects of every tool's newest build where the build of `name` looks for its own."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for tool, row in scratch.tools().items():
+            if row["tier"] == "ship":
+                continue  # built as one program: it leaves no objects per file
+            packed = os.path.join(tmp, tool)
+            try:
+                if download(objects_asset(tool), packed, replaced=True):
+                    count = tool_state.place_objects(ROOT, scratch.tools()[name]["source"], packed)
+                    print(f"{name}: {count} objects more from the last build of {tool}")
+                else:
+                    print(f"{name}: no objects of {tool} are offered")
+            except (Refused, tool_state.Unfit) as e:  # they are compiled here
+                print(f"{name}: no objects of {tool}: {e}")
+
+
+def keep_objects(name):
+    """The objects this build linked, to upload for the next build of any tool."""
+    os.makedirs(os.path.dirname(objects_file(name)), exist_ok=True)
+    count = tool_state.pack_objects(ROOT, scratch.tools()[name]["source"], objects_file(name))
+    print(f"{name}: {count} objects kept for the next build")
 
 
 def times_file(key):
@@ -214,7 +256,21 @@ def main():
                     print(f"{key}: its times uploaded")
                 except Refused as e:  # a figure lost is no failed build
                     print(f"{key}: its times were not uploaded: {e}")
+    for name in scratch.tools():
+        packed = objects_file(name)
+        if o.only in (None, name) and os.path.isfile(packed):
+            said = f"{os.path.basename(packed)}: {os.path.getsize(packed) >> 20} MB"
+            if o.dry_run:
+                print(f"{said}, would be uploaded")
+                continue
+            try:
+                out_of(["gh", "release", "upload", TAG, packed, "-R", REPO, "--clobber"])
+                print(f"{said}, uploaded for {head[:10]}")
+            except Refused as e:  # the tool itself is offered: no failed build
+                print(f"{said}, not uploaded: {e}")
     if o.prune:
+        # Listed again: a file that was replaced just now is new.
+        there = json.loads(out_of(["gh", "release", "view", TAG, "-R", REPO, "--json", "assets"]))["assets"]
         limit = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=o.prune)
         for a in there:
             if datetime.datetime.fromisoformat(a["createdAt"].replace("Z", "+00:00")) < limit:

@@ -111,27 +111,44 @@ def _listed_sha(asset):
         return _LISTED.get(asset)
 
 
+def download(asset, dest, replaced=False):
+    """The file `asset` of the pre-release to the file `dest`: whether there is one.  GitHub's list
+    of sha256 is a minute old at times, so it says nothing of a name whose content is `replaced`."""
+    answer = _open(f"{OFFERS}/{asset}")
+    if answer is None:
+        return False
+    ends = time.monotonic() + DOWNLOAD_SECONDS
+    sha = hashlib.sha256()
+    try:
+        with answer, open(dest, "wb") as out:
+            while chunk := answer.read(1 << 16):
+                sha.update(chunk)
+                out.write(chunk)
+                if time.monotonic() > ends:
+                    raise Refused(f"the download of {asset} took over {DOWNLOAD_SECONDS} s")
+    except OSError as e:
+        raise Refused(f"{asset} did not arrive whole: {e}")
+    told = None if replaced else _listed_sha(asset)
+    if told and told != f"sha256:{sha.hexdigest()}":
+        raise Refused(f"{asset} is not the file GitHub lists")
+    return True
+
+
+def objects_asset(name):
+    """The objects of the newest build of the tool `name`, for any build that comes to the same C."""
+    return f"objects-{name}-linux-x86_64.tar.gz"
+
+
 def offered(entry, exe):
     """Download the tool the pre-release offers as `entry` (`<tool>-<key>`) to the file `exe`:
     whether there is one.  A file that is not whole or does not start here is refused."""
     if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
         return False
     asset = f"{entry}-linux-x86_64.gz"
-    answer = _open(f"{OFFERS}/{asset}")
-    if answer is None:
+    packed = exe + ".gz"
+    if not download(asset, packed):
         return False
-    ends = time.monotonic() + DOWNLOAD_SECONDS
-    sha, packed = hashlib.sha256(), exe + ".gz"
     try:
-        with answer, open(packed, "wb") as out:
-            while chunk := answer.read(1 << 16):
-                sha.update(chunk)
-                out.write(chunk)
-                if time.monotonic() > ends:
-                    raise Refused(f"the download of {asset} took over {DOWNLOAD_SECONDS} s")
-        told = _listed_sha(asset)
-        if told and told != f"sha256:{sha.hexdigest()}":
-            raise Refused(f"{asset} is not the file GitHub lists")
         with gzip.open(packed) as src, open(exe, "wb") as dst:
             shutil.copyfileobj(src, dst)
     except (OSError, EOFError, zlib.error) as e:
