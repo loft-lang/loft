@@ -1160,6 +1160,88 @@ class Publish(unittest.TestCase):
             self.assertEqual(publish.pack("loft-1", tmp + "/lib.so", tmp + "/packed"), "it asks for glibc 2.43")
 
 
+class Crossing(Case):
+    """Each way a build can be out of reach, on a machine without a build and on one that holds a
+    build of other sources: the run never takes the old one, and says where its tool came from."""
+
+    def machines(self):
+        """The two machines in turn; yields the program the second one holds, `None` for the first."""
+        shared = os.path.join(self.a, "selfhost", "src", "shared.loft")
+        for stale in (False, True):
+            shutil.rmtree(os.path.join(self.a, "target", "selfhost-tools"), True)
+            old = None
+            if stale:
+                write(shared, "// before\n")
+                old = self.run_(LOFT_LIL_TOOLS="local")[0]["lil_elab"]
+                write(shared, "// shared\n")
+            write(self.log, "")
+            with self.subTest("a stale build" if stale else "no build"):
+                yield old
+                if old:
+                    self.assertTrue(os.path.isfile(old), "the old build is left where it was")
+
+    def builds(self, said, names="lil_elab", **env):
+        for old in self.machines():
+            got, err = self.run_(names=names, **env)
+            self.assertNotEqual(got["lil_elab"], old)
+            self.assertEqual(len(self.logged("build")), 1, err)
+            self.assertIn(said, err)
+            self.assertIn("lil_elab built here", err)
+
+    def test_offline(self):
+        self.offer()
+        self.builds("GitHub is not reached", OFFERS="http://127.0.0.1:9")
+
+    def test_not_logged_in(self):
+        self.say(fail="To get started with GitHub CLI, please run:  gh auth login")
+        self.builds("gh: To get started with GitHub CLI")
+
+    def test_an_offered_build_needs_no_login(self):
+        self.offer()
+        self.say(fail="To get started with GitHub CLI, please run:  gh auth login")
+        for old in self.machines():
+            got, err = self.run_()
+            self.assertNotEqual(got["lil_elab"], old)
+            self.assertEqual(self.logged(""), [], err)
+
+    def test_the_build_of_a_pull_request_or_a_fork(self):
+        for other in ({"event": "pull_request"}, {"repo": "someone/loft"}):
+            self.fits(**other)
+            self.builds("GitHub keeps no build of it")
+
+    def test_an_uncommitted_edit(self):
+        self.offer()
+        self.fits()
+        edited = os.path.join(self.a, "selfhost", "crt", "src", "crt.loft")
+        write(edited, "// mine\n")
+        self.builds("selfhost/crt/src/crt.loft")
+
+    def test_two_checkouts_at_once(self):
+        self.offer()
+        b = self.checkout("b")
+        for old in self.machines():
+            shutil.rmtree(os.path.join(b, "target", "selfhost-tools"), True)
+            runs = [self.start(r) for r in (self.a, b)]
+            out = [p.communicate(timeout=60) for p in runs]
+            self.assertEqual([p.returncode for p in runs], [0, 0], out)
+            self.assertEqual(self.logged("build"), [])
+            got = [json.loads(o)["lil_elab"] for o, _ in out]
+            self.assertNotIn(old, got)
+            self.assertNotEqual(*got)
+
+    def test_a_machine_with_an_older_c_library(self):
+        self.offer(body=b"#!/bin/sh\necho \"version \\`GLIBC_2.39' not found\" >&2\nexit 1\n")
+        self.builds("does not start on this system")
+
+    def test_a_build_github_no_longer_keeps(self):
+        self.fits()
+        say = json.loads(read(os.path.join(self.gh, "say.json")))
+        for kept in say["artifacts"]:
+            kept["expired"] = True
+        write(os.path.join(self.gh, "say.json"), json.dumps(say))
+        self.builds("GitHub keeps no build of it")
+
+
 class Cache(Case):
     def setUp(self):
         super().setUp()
