@@ -2345,7 +2345,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // The literal a plain bind's value chain starts with is built as a receiver (`recv_literal`).
   if op == "=" && rhs != null && e.p.nodes[target] is SName {
-    receiver_literal(e, vars, rhs!);
+    bound = el_vars::var(vars, target_root_name(e, target));
+    receiver_literal(e, vars, rhs!, typed: bound >= 0 && !el_types::is_unknown(el_vars::tp(vars, bound)));
   }
   if rhs != null {
     el_ex_place::unqualify_literal(e, rhs!);
@@ -4294,11 +4295,13 @@ fn target_root_name(e: el::El, n: integer) -> text {
 }
 
 // The literal a bind's value chain starts with (`t = [..].map(f)`, `a = [10, 20][1]`) is built
-// as a receiver (`recv_literal`); one SUBSCRIPTED directly (`[..][i]`, `[..][a..b]`) is a known
-// receiver in Rust (`parse_vector`'s `subscripted`): no rename, so no inline mark
-// (`recv_subscripted`).  Either way the literal is not the value the bind receives, so it is
-// never built into the bound local (loft#1923).
-pub fn receiver_literal(e: el::El, vars: el_vars::Vars, rhs: integer) {
+// as a receiver (`recv_literal`); one SUBSCRIPTED directly (`[..][i]`, `[..][a..b]`), and one
+// bound to a variable that has a type already (`typed`: `p: vector<integer> = [..].filter(f)`,
+// `s = [7, 8].len()` over an integer `s` — `@FR-E-Asgn`), is a known receiver in Rust
+// (`parse_vector`'s `subscripted` and `received`): no rename, so no inline mark (`recv_known`).
+// Either way the literal is not the value the bind receives, so it is never built into the
+// bound local (loft#1923).
+pub fn receiver_literal(e: el::El, vars: el_vars::Vars, rhs: integer, typed: boolean = false) {
   root = rhs;
   parent = -1;
   more = true;
@@ -4313,7 +4316,7 @@ pub fn receiver_literal(e: el::El, vars: el_vars::Vars, rhs: integer) {
   }
   if root != rhs && e.p.nodes[root] is SVecLit {
     vars.recv_literal = root;
-    vars.recv_subscripted = parent >= 0 && e.p.nodes[parent] is SIndex;
+    vars.recv_known = typed || (parent >= 0 && e.p.nodes[parent] is SIndex);
   }
 }
 

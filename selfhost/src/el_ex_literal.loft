@@ -231,7 +231,7 @@ pub fn vector_value(e: el::El, vars: el_vars::Vars, n: integer, hinted: boolean 
   // pass alone: the second knows the receiver before it builds it and renames nothing, so the
   // name it gives the receiver there, which a collected chain's own vector can shift, carries
   // no mark.)
-  if is_recv && !vars.recv_subscripted && e.first_pass {
+  if is_recv && !vars.recv_known && e.first_pass {
     el_vars::mark_inline(vars, v, "parse_single");
   }
   vector_build(e, vars, v, n, elem, value: true, hinted: hinted, borrows: borrows, at_close: !el_types::is_unknown(elem), elm_made: pre)

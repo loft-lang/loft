@@ -697,8 +697,9 @@ pub struct Vars {
   // C23-R7 — `Function::made_loop_labels`: the loop variables' names the compiler minted (a
   // destructuring `for`'s `__destructure_t_<line>_<pos>`), so `loop_kind` gives them their kind.
   pub made_loop_labels: vector<text> = [],
-  // The receiver literal (`recv_literal`) is subscripted directly (`[..][i]`): no inline mark.
-  pub recv_subscripted: boolean = false,
+  // The receiver literal (`recv_literal`) is known as one before it is built — subscripted
+  // directly (`[..][i]`), or bound to a variable that has a type already: no inline mark.
+  pub recv_known: boolean = false,
   // A `__place_N` holding an element reached through an effectful index whose COLLECTION field
   // is written (`k[bump()].mpts += […]`): Rust's F2 hoist writes that field through
   // `OpGetField(place, off, tp)`, the port through the place itself.

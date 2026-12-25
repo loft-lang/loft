@@ -4216,7 +4216,8 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     return ex(ir::NdNull, ir::TyVoid);
   }
   ended = el_ex_assign::ended_binding(vars, name);
-  el_ex_assign::receiver_literal(e, vars, rhs!);
+  // (A declared bind's variable has its type before its value is built.)
+  el_ex_assign::receiver_literal(e, vars, rhs!, typed: true);
   v = el_ex_object::binding_var(e, vars, name);
   if v < 0 {
     return ex(ir::NdNull, ir::TyVoid);
