@@ -8128,6 +8128,7 @@ impl Function {
         }
     }
 
+    #[track_caller]
     pub fn set_type(&mut self, var_nr: u16, tp: Type) {
         self.trace_type_change(var_nr, &tp, "set_type");
         self.variables[var_nr as usize].type_def = tp;

@@ -23,18 +23,30 @@ alone.  It builds the whole group where a call cycle crosses the member's file
 (`in_call_cycles`), where the lone job fails, and where the member's `@api` moved.  Step 6 lifts
 the first of these, step 7 the third.
 
+The first gate is not lifted by removing its test.  An edit of a body in a call cycle can take
+away the only support of a fact, and the member then reads that fact back from a partner's
+header, which was computed with it (finding 5): the `@api` does not move, and the unit differs
+from a fresh whole build's.  A member `m` built alone against its partners' last facts `X` is
+exact where its facts do not hang on the cycle: where they are the same with every partner on
+its call cycle at the start values of P1 as with `X`.  Then `m`'s facts are at least what the
+start values give and at most what `X` gives, so they are `X`'s; and the partners' facts, least
+for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, as today.
+
 | step | item | proven by | Rust | loft in loft |
 |---|---|---|---|---|
-| 1 | recount and census on the present tree, with `lil_middle`, `lil_vm` and `cgen` | a table of every file: its peers placed, its unit compared with its cut byte for byte | open | step 9 |
+| 1a | recount and census on the present tree | done for the elaborator's cycle, 135 files on `7c012dcf8f`: 131 equal their cuts; 3 differ in a wrapper's name in a comment (step 2), `el_ex_assign` in one record buffer (3b) | built | step 9 |
+| 1b | the same for `lil_middle`, `lil_vm` and `cgen` | a table of every file | open | step 9 |
 | 2 | B4, a type's number in a `@type` comment | the files of that row equal their cuts | open | open |
-| 3a | `el_ex_tuple` | equals its cut | open | open |
-| 3b | `el_ex_deliver` | equals its cut; the census has no row that differs | open | open |
+| 3a | `el_ex_tuple`: the borrows of a callee's return, read before the whole walk has them | equals its cut; a two-file guard | open | open |
+| 3b | `el_ex_assign` (`el_ex_deliver` on the older tree): a work ref numbered before an argument | equals its cut; the census has no row that differs; a two-file guard | open | open |
 | 4a | `LOFT_RENUMBER_VARS` and `LOFT_PIN_RETURN_CLASS` on by default | the speed of the compiled programs before and after (slower anywhere: stop and ask); every program's C compared; the suite in both modes; a guard for each that is red without it | open | 5b |
 | 4b | both switches removed | no site reads them; NATIVE_SWITCHES.md and the like name neither | open | 5b |
 | 5a | the header lines loft in loft lacks (`@value @holders @mentions @returns @declared @params @never_mints @buffer @closure_params @shared @vector @keyed`) and the facts `rebind_safe`, `buffer_complete`, `return_class` | `.hdr.keys` equal to Rust's on the cycle probe | built | open |
 | 5b | the work-buffer pool per call cycle, the numbering and the pinned class | units equal to Rust's on the suite's programs | built, switches off | open |
 | 5c | the lone job's walk order, from `@mentions` | lone units equal to Rust's on the cycle probe | built | open |
-| 6 | P4 for an edit of a body: the call-cycle gate lifted | a wrapper counts one front end, for a member of a call cycle too; the units equal a fresh whole build's | open | open |
+| 5d | a file with a parse error answers alone as in a whole build | the same diagnostics at the same place and the same exit code (`a_library_that_does_not_parse_answers_alone_as_in_a_whole_build`); a panic seen once (`types.rs`, index 65535, `el_ex_assign_link.loft` with `if … is NdBlock {`, on `a15298cbee`) found and cured, which that edit alone does not give again | the exit code: built; the panic: open | open |
+| 6a | how many of the cycle's files have facts that hang on their call cycle, by the condition above | a count over the elaborator's files, with the facts that differ | open | n/a |
+| 6b | P4 for an edit of a body: a member whose facts do not hang on the cycle is built alone | a wrapper counts one front end, for a member of a call cycle too; an edit that takes away a fact's only support builds the group, and is red where the condition is not asked; the units equal a fresh whole build's | open | open |
 | 7 | P1, and P4 for an edit that moves a header; until then that edit builds its group whole: slower, and exact | the composition matrix, a fact added and a fact removed, from every member; the front ends counted | open | open |
 | 8a | `LOFT_PLACE_OVER_PARSED` on by default and removed | the driver's lone jobs run without it | open | open |
 | 8b | P3b's rest and P3c: every read of a callee's body | a header line, or a comparison that shows the read does not matter, per site | open | open |

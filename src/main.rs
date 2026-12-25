@@ -9859,6 +9859,10 @@ fn main() {
             // A library file the C backend refuses: the whole build answers, refusing or
             // falling back as it is asked to.
             Err(per_file_build::Stop::Refused(why)) => std::process::exit(run_whole(&why)),
+            Err(per_file_build::Stop::Diagnosed(why, code)) => {
+                eprintln!("{why}");
+                std::process::exit(code);
+            }
             Err(per_file_build::Stop::Failed(why)) => {
                 eprintln!("{why}");
                 std::process::exit(1);

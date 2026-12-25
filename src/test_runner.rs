@@ -1302,7 +1302,10 @@ pub(crate) fn run_tests(
                     // A library file the C backend refuses: the test file is built whole,
                     // which answers for it as a whole build does.
                     Err(crate::per_file_build::Stop::Refused(_)) => None,
-                    Err(crate::per_file_build::Stop::Failed(why)) => {
+                    Err(
+                        crate::per_file_build::Stop::Diagnosed(why, _)
+                        | crate::per_file_build::Stop::Failed(why),
+                    ) => {
                         println!("  FAIL  {display_name}  ({why})");
                         dir_fail += 1;
                         total_files += 1;
