@@ -55,7 +55,7 @@ first word tells the kind:
 
 | Kind | How it reads | Look next at |
 |---|---|---|
-| **It answers something else.**  The worst kind: nothing stops | `differ stdout mismatch`, `fail stdout mismatch` (a `@SCRIPT` program printed other text); `differ silent-pass` (Rust ends with an error, loft in loft does not) | `make lil-diff P=prog.loft` |
+| **It answers something else.**  The worst kind: nothing stops | `differ …`, `fail stdout mismatch`, `fail exit 0/0 line N` (the program printed other text); `differ silent-pass` (Rust ends with an error, loft in loft does not) | `make lil-diff P=prog.loft` |
 | **It refuses** what Rust accepts | `refused …` (the elaborator), `unscoped …` (the scope pass), `unpassed …` (the IR passes), `stopped …` or `unwritten` (the bytecode writer); in the second verdict `refused …` can also be `cgen`'s; `noimage …`: no image was written | the message, then `make lil-diff` |
 | **It crashes**, an assertion fails, or it hangs | `fault exit N …`, `fault timeout`, `fault double-free`; `nobuild …`: the C compiler refuses its C | the message; `--timings` for the step |
 | **Only the C differs**, the answers agree | no `FAIL`: `emit_compare.py` says `differs` | [Where does my C differ](#where-does-my-c-differ-and-what-does-each-step-cost) |
@@ -85,10 +85,15 @@ answer, and `--write` takes it off the list.  A difference in the C alone is in 
 
 `agree` and `pass` say less than they seem to.  Nothing fails on any of these:
 
-- **What a test prints.**  Text is compared for a `@SCRIPT` program only.  Of every other program
-  only the exit is compared: a wrong value that no assertion reads passes.
+- **What a test prints.**  Text is compared for a `@SCRIPT` program, and for a program with a `main`
+  and no annotations under `tests/scripts` or in the suite.  Of every other program, a file of
+  `test_` functions above all, only the exit is compared: a wrong value that no assertion reads
+  passes.  That holds for a file of your own, outside those directories, too.
+- **Stores that the compiled program leaves behind.**  It warns and ends with exit 0.
 - **A warning or an advice that no annotation claims**, and the wording of a store report.
-  `make lil-diff` shows both, for the program you give it.
+  `make lil-diff` shows both, for the program you give it.  Its row `diagnostics` also has what the
+  tools say of themselves: `stores not freed … main_vector<TypeT>` is a leak of the elaborator,
+  since `TypeT` is a type of the compiler and not of your program.
 - **The C itself.**  The report counts the differences, and makes nothing red.
 - **Programs outside the corpus**: a consumer's program or library is not run through loft in loft.
   A run after each pass is planned for that.
