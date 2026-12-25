@@ -358,17 +358,17 @@ fn record_type(data: &Data, tp: &Type) -> Value {
     }
 }
 
-fn fill_copier(data: &mut Data, t: u32, g: u32, of: &Build, like: &Attribute) {
-    let src = data.def(g);
+fn fill_copier(data: &mut Data, copier: u32, factory: u32, of: &Build, like: &Attribute) {
+    let src = data.def(factory);
     let sf = &src.variables;
     let body = src.code();
-    let mut f = Function::new(&data.def(t).name, &sf.file);
+    let mut f = Function::new(&data.def(copier).name, &sf.file);
     // No name of the program's is spelled with a space.
     let arg_name = "copied closure";
     let arg_type = like.typedef.without_deps();
     let from = f.add_temp_var(arg_name, &arg_type);
     f.become_argument(from);
-    let rec = f.add_named_as(sf, of.record, sf.tp(of.record).without_deps());
+    let rec = f.add_named_as(sf, of.record, &sf.tp(of.record).without_deps());
     let op = |name: &str, args: Vec<Value>| Value::Call(data.def_nr(name), args);
     let record = op("OpFnRefClosure", vec![Value::Var(from)]);
     let mint = |v: u16, kt: Value| op("OpDatabase", vec![Value::Var(v), kt]);
@@ -396,8 +396,8 @@ fn fill_copier(data: &mut Data, t: u32, g: u32, of: &Build, like: &Attribute) {
         let held = op("OpGetDbRef", vec![record.clone(), args[1].clone()]);
         let (store, c, kt);
         if let Some((field, v, rest)) = backing(data, body, *x) {
-            store = f.add_named_as(sf, v, sf.tp(v).without_deps());
-            c = f.add_named_as(sf, *x, sf.tp(*x).with_deps(&Deps::frame1(store)));
+            store = f.add_named_as(sf, v, &sf.tp(v).without_deps());
+            c = f.add_named_as(sf, *x, &sf.tp(*x).with_deps(&Deps::frame1(store)));
             kt = record_type(data, sf.tp(v));
             first.push(v_set(store, Value::Null));
             stores.push(mint(store, kt.clone()));
@@ -405,7 +405,7 @@ fn fill_copier(data: &mut Data, t: u32, g: u32, of: &Build, like: &Attribute) {
             read.extend(rest);
             stores.push(v_set(c, Value::Call(field, read)));
         } else {
-            c = f.add_named_as(sf, *x, sf.tp(*x).without_deps());
+            c = f.add_named_as(sf, *x, &sf.tp(*x).without_deps());
             store = c;
             kt = record_type(data, sf.tp(*x));
             stores.push(v_set(c, Value::Null));
@@ -433,7 +433,7 @@ fn fill_copier(data: &mut Data, t: u32, g: u32, of: &Build, like: &Attribute) {
     p.name = arg_name.to_string();
     p.name_made = true;
     p.typedef = arg_type;
-    let def = &mut data.definitions[t as usize];
+    let def = &mut data.definitions[copier as usize];
     def.attr_names.clear();
     def.attr_names.insert(p.name.clone(), 0);
     def.attributes = vec![p];
@@ -494,7 +494,7 @@ fn copied(
     match n {
         Value::Span(s) => {
             let inner = copied(data, cx, &s.1, like, in_reach, made);
-            Value::Span(Box::new((s.0.clone(), inner)))
+            Value::Span(Box::new((s.0, inner)))
         }
         Value::Var(v) => factory_of(data, cx, *v, in_reach)
             .and_then(|g| copier(data, g, like, made))
