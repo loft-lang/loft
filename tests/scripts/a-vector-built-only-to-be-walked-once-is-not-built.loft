@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ALSO-ARMED: LOFT_NO_STREAM=1
 // `@FR-R-Stream` — a vector that a comprehension builds and one forward walk then reads, and
 // that nothing else names, is not built: the walk's body runs at the push.  Every function
 // here answers what the staged program answers; tests/stream_fusion.rs runs it with the rule
 // on and off on every backend, and checks which walks the rule fused (`f_…`) and which it kept
 // (`k_…`) and why.  Each answer is hand-computed over V = [3,1,4,1,5,9,2,6,5,3] (sum 39).
-// @falsified-at: none — a conformance guard: it answers the same with the rule on or off; the
+// @falsified-at: none — a conformance guard: it asserts the same answers with the rule on or off; the
 //   rule's reach is pinned by tests/stream_fusion.rs's trace check, which is falsified.
 struct P { a: integer }
 struct N { name: text, a: integer }
@@ -358,51 +359,58 @@ fn k_walker_record_not_a_variable(v: const vector<integer>) -> integer {
   pre_reads(Ctr { n: 5 }, [for y in v { y * 2 }])
 }
 
+// The line `tests/stream_fusion.rs` reads, and the answer with it.  (What the functions print on the
+// way, and in which order, only that test sees.)
+fn told(name: text, got: text, want: text) {
+  println("{name} {got}");
+  assert(got == want, "{name}: {got}, not {want}");
+}
+
 fn main() {
-  println("f_for_filter {f_for_filter(V)}");
-  println("f_chain {f_chain(V)}");
-  println("f_map_map {f_map_map(V)}");
-  println("f_float {f_float(V)}");
-  println("f_bool {f_bool(V)}");
-  println("f_scalar_read {f_scalar_read(V, 3)}");
-  println("f_continue {f_continue(V)}");
-  println("f_break_pure {f_break_pure(V)}");
-  println("f_sum {f_sum(V)}");
-  println("f_producer_prints {f_producer_prints(V)}");
-  println("k_walk_prints {k_walk_prints(V)}");
-  println("k_break_producer_prints {k_break_producer_prints(V)}");
-  println("k_walk_calls {k_walk_calls(V)}");
-  println("k_index {k_index(V)}");
-  println("k_walk_writes_read {k_walk_writes_read(V)}");
-  println("k_producer_writes {k_producer_writes(V)}");
-  println("k_walk_reads_producer_set {k_walk_reads_producer_set(V)}");
-  println("f_inner_break {f_inner_break(V)}");
-  println("k_break_producer_writes_element {k_break_producer_writes_element()}");
-  println("k_break_producer_writes_field {k_break_producer_writes_field()}");
-  println("k_break_producer_appends_text {k_break_producer_appends_text()}");
-  println("k_break_producer_counts {k_break_producer_counts()}");
-  println("k_walk_may_fault {k_walk_may_fault()}");
-  println("f_record {f_record(V)}");
-  println("f_record_lifted {f_record_lifted(V)}");
-  println("f_record_text_field {f_record_text_field(V)}");
-  println("f_record_vector_field {f_record_vector_field(V)}");
-  println("k_record_kept {k_record_kept(V)}");
-  println("k_record_break {k_record_break(V)}");
-  println("f_record_helper {f_record_helper(V)}");
-  println("k_record_value_helper {k_record_value_helper(V)}");
-  println("k_text {k_text(V)}");
-  println("f_user_reduce {f_user_reduce(V)}");
-  println("f_walker_args {f_walker_args(V)}");
-  println("k_walker_index {k_walker_index(V)}");
-  println("k_walker_twice {k_walker_twice(V)}");
-  println("k_walker_hands_on {k_walker_hands_on(V)}");
-  println("k_walker_not_const {k_walker_not_const(V)}");
-  println("k_walker_prologue_prints {k_walker_prologue_prints(V)}");
-  println("k_walker_arg_after_calls {k_walker_arg_after_calls(V)}");
-  println("k_walker_walk_prints {k_walker_walk_prints(V)}");
-  println("k_walker_prologue_reads_field {k_walker_prologue_reads_field(V)}");
-  println("k_walker_arg_after_reads_field {k_walker_arg_after_reads_field(V)}");
-  println("k_walker_arg_after_reads_counter {k_walker_arg_after_reads_counter(V)}");
-  println("f_walker_prologue_reads_untouched {f_walker_prologue_reads_untouched(V)}");
-  println("k_walker_record_not_a_variable {k_walker_record_not_a_variable(V)}");
+  told("f_for_filter", "{f_for_filter(V)}", "42");
+  told("f_chain", "{f_chain(V)}", "270");
+  told("f_map_map", "{f_map_map(V)}", "[12,6,15,6,18,30,9,21,18,12]");
+  told("f_float", "{f_float(V)}", "19.5");
+  told("f_bool", "{f_bool(V)}", "4");
+  told("f_scalar_read", "{f_scalar_read(V, 3)}", "147");
+  told("f_continue", "{f_continue(V)}", "183");
+  told("f_break_pure", "{f_break_pure(V)}", "27");
+  told("f_sum", "{f_sum(V)}", "42");
+  told("f_producer_prints", "{f_producer_prints(V)}", "39");
+  told("k_walk_prints", "{k_walk_prints(V)}", "78");
+  told("k_break_producer_prints", "{k_break_producer_prints(V)}", "9");
+  told("k_walk_calls", "{k_walk_calls(V)}", "18");
+  told("k_index", "{k_index(V)}", "198");
+  told("k_walk_writes_read", "{k_walk_writes_read(V)}", "3911");
+  told("k_producer_writes", "{k_producer_writes(V)}", "390");
+  told("k_walk_reads_producer_set", "{k_walk_reads_producer_set(V)}", "390");
+  told("f_inner_break", "{f_inner_break(V)}", "18");
+  told("k_break_producer_writes_element", "{k_break_producer_writes_element()}", "1 [10,11,12,13,14,15]");
+  told("k_break_producer_writes_field", "{k_break_producer_writes_field()}", "1 15");
+  told("k_break_producer_appends_text", "{k_break_producer_appends_text()}", "1 012345");
+  told("k_break_producer_counts", "{k_break_producer_counts()}", "1 6");
+  told("k_walk_may_fault", "{k_walk_may_fault()}", "274");
+  told("f_record", "{f_record(V)}", "39");
+  told("f_record_lifted", "{f_record_lifted(V)}", "3910");
+  told("f_record_text_field", "{f_record_text_field(V)}", "39");
+  told("f_record_vector_field", "{f_record_vector_field(V)}", "39");
+  told("k_record_kept", "{k_record_kept(V)}", "3");
+  told("k_record_break", "{k_record_break(V)}", "14");
+  told("f_record_helper", "{f_record_helper(V)}", "78");
+  told("k_record_value_helper", "{k_record_value_helper(V)}", "49");
+  told("k_text", "{k_text(V)}", "20");
+  told("f_user_reduce", "{f_user_reduce(V)}", "138");
+  told("f_walker_args", "{f_walker_args(V)}", "103");
+  told("k_walker_index", "{k_walker_index(V)}", "117");
+  told("k_walker_twice", "{k_walker_twice(V)}", "78");
+  told("k_walker_hands_on", "{k_walker_hands_on(V)}", "49");
+  told("k_walker_not_const", "{k_walker_not_const(V)}", "39");
+  told("k_walker_prologue_prints", "{k_walker_prologue_prints(V)}", "39");
+  told("k_walker_arg_after_calls", "{k_walker_arg_after_calls(V)}", "103");
+  told("k_walker_walk_prints", "{k_walker_walk_prints(V)}", "49");
+  told("k_walker_prologue_reads_field", "{k_walker_prologue_reads_field(V)}", "1039");
+  told("k_walker_arg_after_reads_field", "{k_walker_arg_after_reads_field(V)}", "1039");
+  told("k_walker_arg_after_reads_counter", "{k_walker_arg_after_reads_counter(V)}", "1039");
+  told("f_walker_prologue_reads_untouched", "{f_walker_prologue_reads_untouched(V)}", "578");
+  told("k_walker_record_not_a_variable", "{k_walker_record_not_a_variable(V)}", "578");
 }

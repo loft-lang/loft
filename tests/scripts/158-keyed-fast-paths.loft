@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @ALSO-ARMED: LOFT_KEYED_VERIFY=1
+//
 // The keyed fast paths answer what the general paths answer (@PLN158, the keyed class).
 //
 // A keyed insert and a keyed search each had a general form that re-derived per step what
