@@ -165,7 +165,7 @@ pub(super) fn release_unnamed_answers(data: &mut Data, fresh: &[u32]) {
         def.code().walk(&mut |n| {
             if let Value::Block(b) = n
                 && b.name == "fn_call_tmp"
-                && let Some(Value::Set(v, call)) = b.operators.first().map(Value::unspan)
+                && let Some(Value::Set(v, call)) = b.operators.first().map(bound_last)
                 && vars.is_skip_free(*v)
                 && released_here(call, vars, data)
             {
@@ -175,6 +175,15 @@ pub(super) fn release_unnamed_answers(data: &mut Data, fresh: &[u32]) {
         for v in found {
             data.definitions[d_nr as usize].variables.clear_skip_free(v);
         }
+    }
+}
+
+/// The bind of the answer in the block's first statement: the last of a list, where the closures a
+/// call made for it were given names ahead of it (`held_answer`).
+fn bound_last(n: &Value) -> &Value {
+    match n.unspan() {
+        Value::Insert(ops) => ops.last().map_or(n, bound_last),
+        n => n,
     }
 }
 

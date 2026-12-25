@@ -506,7 +506,8 @@ behind on every call.  A function that sometimes hands `f` itself back still doe
 **A closure made for another call is released by the function it is given to.**  In
 `either(c, copy(f))()`, where `copy` only calls `f` and `either` may hand its closure back, the
 answer and what it captured were left behind on every call; `a = either(c, copy(f))` in a loop
-stopped the program.  The same holds where the argument is a branch that makes one in every arm.
+stopped the program.  The same holds where the argument is a branch that makes one in every arm.  So is the
+answer of a function in another file that only calls its argument.
 
 **A closure name given another closure after a lambda captured it.**  `f = made(1); g = fn() { f() };
 f = made(2); h = fn() { f() }` followed by returning `g` or `h` stopped the program: one of the two

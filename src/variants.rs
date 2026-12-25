@@ -2185,7 +2185,7 @@ fn answers_param_whole_in(
     let is_p = |x: &Value| matches!(last_value(x), Value::Var(y) if *y == p);
     def.code.walk(&mut |n| {
         if let Value::Return(x) = n {
-            ok = ok && leaf_answers(data, f, &def.variables, p, x, true, &given, open);
+            ok = ok && leaf_answers(data, f, p, x, true, &given, open);
             answered = answered || is_p(x);
         }
     });
@@ -2195,7 +2195,7 @@ fn answers_param_whole_in(
             !valued
                 || bl.operators.last().is_none_or(|l| {
                     answered = answered || is_p(l);
-                    leaf_answers(data, f, &def.variables, p, l, true, &given, open)
+                    leaf_answers(data, f, p, l, true, &given, open)
                 })
         }
         _ => true,
@@ -2338,14 +2338,14 @@ fn read_once(call: &Value, given: &[u16]) -> Vec<u16> {
 fn leaf_answers(
     data: &Data,
     f: u32,
-    vars: &Function,
     p: u16,
     val: &Value,
     whole: bool,
     given: &[u16],
     open: &[(u32, u64)],
 ) -> bool {
-    let leaf = |l: &Value, whole: bool| leaf_answers(data, f, vars, p, l, whole, given, open);
+    let vars = &data.def(f).variables;
+    let leaf = |l: &Value, whole: bool| leaf_answers(data, f, p, l, whole, given, open);
     match val.unspan() {
         Value::Var(x) if *x == p => whole,
         Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,

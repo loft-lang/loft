@@ -315,6 +315,12 @@ build names the captured local, whose type tells them apart: no new stored fact.
 argument still takes the shared body; (b) the caller's copy of a named closure from a factory (`copy-a1`, `copy-a2`);
 (c) the chooser, for a lambda known by number; (d) the lambda's answer and the link.
 
+*Owed across files.*  A per-file build has no moved variant of another file's function
+(`variants::in_reach`), so `lib::lend(true, lib::made(4))()`, where `lend` may hand its argument back,
+leaks its answer under `--native` and nowhere else.  A callee that only calls its argument is right:
+its header says so (`ONLY_CALLED`).  The unit of the callee has to emit the variant, or its header
+say that the caller's unit must.
+
 *Owed by the checker.*  With `LOFT_NO_CALLED_ARGUMENT_ANSWER=1`, `f = made(4); a = either(false,
 copy(f)); g = fn() { f() }` releases one closure twice, and the store records report nothing: they
 follow what `copy` answers, not that `either` may hand its argument back.  The leaks of the same

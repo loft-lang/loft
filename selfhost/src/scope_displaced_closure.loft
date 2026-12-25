@@ -505,7 +505,7 @@ pub fn release_unnamed_answers(b: ir::Bundle, from: integer) {
 fn unnamed_answers(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
   match n {
     NdBlock { block } => if block[0]!.name == "fn_call_tmp" && len(block[0]!.operators) > 0 {
-      match scope_fn::unspan(block[0]!.operators[0]!) {
+      match bound_last(block[0]!.operators[0]!) {
         NdSet { var, inner } => if scope_fn::is_skip_free(f, var) && released_here(b, inner, f) {
           out += [var];
         },
@@ -516,6 +516,16 @@ fn unnamed_answers(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<inte
   }
   for c in scope_fn::children(n) {
     unnamed_answers(b, c, f, out);
+  }
+}
+
+// The bind of the answer in the block's first statement: the last of a list, where the closures a call
+// made for it were given names ahead of it (`scope_held_answer`).
+fn bound_last(n: ir::Node) -> ir::Node {
+  u = scope_fn::unspan(n);
+  match u {
+    NdInsert { items } => if len(items) > 0 { bound_last(items[-1]!) } else { u },
+    _ => u
   }
 }
 
