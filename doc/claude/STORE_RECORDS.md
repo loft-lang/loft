@@ -65,12 +65,12 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   release frees its closure record, never those stores, and the graphs do not veto a finding
   about them.  The caller's take-over (`capture_takeover`) reads as the owner's store handed on.
   `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` and `LOFT_RECORDS_NO_TAKEOVER=1` read them as the ops.
-  A captured FN-REF parameter's argument is the closure record the caller's fn-ref owns, so
-  one store can be one fn-ref's own record and another's borrow: which fn-refs borrow it is
-  kept per holder (`fn_borrowed`, set where a fn-ref is bound to a factory's answer), and a
-  borrowing fn-ref's release ends none of it, holds none of it for a drop, and is never the
-  record an identity test (`OpDistinctStore`, `OpFnRefDetachShared`) compares — two records,
-  one borrowing the other's store, are distinct.
+  A captured FN-REF parameter's argument is the closure record the caller's fn-ref owns, so one
+  store can be one fn-ref's own record and another's borrow: who borrows it is kept per holder
+  (`fn_borrowed`, set where a fn-ref is bound to a factory's answer; a record its own build made is
+  no borrow, `LOFT_RECORDS_NO_OWN_BUILD=1`), and a borrowing fn-ref's release ends none of it, holds
+  none of it for a drop, and is never the record an identity test (`OpDistinctStore`,
+  `OpFnRefDetachShared`) compares — two records, one borrowing the other's store, are distinct.
 - **Call through a value, keyed** — a call through a function value whose answer is a keyed
   collection answers a store of its own or one of its arguments' stores (@PLN239 P4 S7): a
   caller that copies the answer and frees nothing leaves that store live at its exit, a leak.

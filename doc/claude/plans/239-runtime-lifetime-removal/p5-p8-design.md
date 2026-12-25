@@ -324,12 +324,14 @@ say that the caller's unit must.
 *Owed by the checker.*  With `LOFT_NO_CALLED_ARGUMENT_ANSWER=1`, `f = made(4); a = either(false,
 copy(f)); g = fn() { f() }` releases one closure twice, and the store records report nothing: they
 follow what `copy` answers, not that `either` may hand its argument back.  The leaks of the same
-cure they do report.
+cure they do report.  The cause: `either` answers a closure of its own in one arm and its argument in the
+other, and the records read such an answer as holding no store.
 
 *The loft checker reports fewer findings than Rust's.*  With the cures on both report nothing for the
 `L-CapOwn/2961*` cells.  With each cell's own cure off, the loft port misses the findings Rust gives in
 `n_s_cond_build` (2961k) and `n_struct_written_twice` (2961i), and it reports two more in each of the
-2886 and 2889 cells.  Open: port parity with a cure off.
+2886 and 2889 cells.  One cause is known: the port
+does not follow a factory's captures (`factory_shared`) at all.  Open: port parity with a cure off.
 
 *The copy at the escape has no step yet (loft#3002).*  Two closures of a loop pass capture one value
 and both may outlive the pass: one takes the store, the other needs a copy.  Where the copy is taken is
