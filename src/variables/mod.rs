@@ -3136,7 +3136,8 @@ impl Function {
         // `@FR-O-Complete` — a value that borrows only `var_nr` itself (`w = if c { f() } else
         // { w }`) names no other store: on that path the variable holds the one it had.  Written
         // over the backing it names, the self-dep read as "has no store", and the next append
-        // minted an empty one in its place.
+        // minted an empty one in its place.  @FR-O-Proxy asks alloc: a list that names a
+        // backing is what keeps the append from making one.
         if on.as_slice() == [var_nr]
             && crate::keys::opaque_call_tail_lift()
             && var_nr != u16::MAX

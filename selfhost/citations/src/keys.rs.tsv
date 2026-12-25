@@ -195,3 +195,4 @@ registered	loft#2983	the port reads the switch where the bind is taken apart, no
 registered	loft#2984	the port reads the switch where a branch is bound or read, not in a switch table	selfhost/src/scope_arm_binds.loft
 registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
 registered	loft#2992	the port reads the switch where the members are bound, not in a switch table	selfhost/src/scope_tuple_binds.loft
+registered	loft#3006	the port reads the switch where the answer is lifted or bound, not in a switch table	lib/loft_ir/src/own.loft

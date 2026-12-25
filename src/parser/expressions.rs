@@ -1123,6 +1123,8 @@ impl Parser {
                 .filter(|(q, _)| *q == p)
                 .map(|(_, w)| *w)
                 .collect();
+            // @FR-O-Proxy asks free — a `p` the proxy calls owning would release the arms' stores
+            // itself; given the owners as deps, it leaves the release to them.
             if self.vars.proxy_says_owned(p) {
                 let mut deps = self.vars.tp(p).depend();
                 deps.extend_from_slice(&mine);
