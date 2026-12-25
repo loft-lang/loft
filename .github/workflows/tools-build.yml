@@ -317,6 +317,9 @@ jobs:
         run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
       - name: Documentation lint, no finding that main does not have
         run: python3 scripts/doc_lint.py --gate --since "$(git merge-base origin/main HEAD)" --changed
+      - name: The script that updates and offers a branch
+        if: always()
+        run: python3 scripts/integration_test.py
       - name: Links and references resolve
         run: make index && scripts/check_doc_drift.sh
       - name: The programs of the user documentation work
