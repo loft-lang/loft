@@ -92,6 +92,11 @@ what the shared tools are built from.
 
 - **Only the agent that does the joins moves it**, to a joined commit whose checks passed (the
   suite on both backends, clippy, the loft-in-loft sample).  Nobody commits on it or works on it.
+- **An agent is asked to merge or rebase onto it only once its builds can be downloaded**: `loft`,
+  the check tools, and the state of each tool built file by file.  A push to it starts those
+  builds, and that they succeed on a clean machine is the proof that the commit itself builds; a
+  red one is fixed before anyone is asked to move.  So the branch can be ahead of the commit
+  agents were last asked to move to; until the next ask they go on from their own tip.
 - **It only moves forward**, never by a forced push, so a branch based on it stays based on it.
   Where the stacked branch was rebased after a PR landed, it moves by a merge commit that holds
   the rebased branch's tree.
