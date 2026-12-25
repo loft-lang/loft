@@ -425,7 +425,7 @@ pub fn link_displaced(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: i
   kept = s.link_snapshot;
   s.link_snapshot = -1;
   if kept == q {
-    return PrePost { some: true, pre: [], post: [for op in s.link_release { op }], waits: false };
+    return PrePost { some: true, pre: [], post: snapshot_end(s, b, f, s.link_taken), waits: false };
   }
   tp = scope_fn::without_deps(linked_type(f, q));
   d = own::heap_def_nr(tp);
@@ -458,7 +458,8 @@ pub fn link_install_snapshot(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Nod
     return [];
   }
   s.link_snapshot = link_write(s, b, ops[next]!, f);
-  s.link_release = [for op in taken.post { op }];
+  // The snapshot is the variable the release ends on (`snapshot_end`).
+  s.link_taken = match taken.post[-1]! { NdSet { var } => var, _ => -1 };
   taken.pre
 }
 
@@ -503,6 +504,11 @@ fn snapshot_release(s: scope_scan::Scopes, b: ir::Bundle, v: integer, d: integer
   if flag >= 0 {
     take = ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: take };
   }
+  PrePost { some: true, pre: [scope_fn::v_set(disp, ir::NdNull), take], post: snapshot_end(s, b, f, disp), waits: false }
+}
+
+// The release of the snapshot `disp`: its hook, its free, and the variable cleared.
+fn snapshot_end(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, disp: integer) -> vector<ir::Node> {
   post: vector<ir::Node> = [];
   hook = drop_hook(s, b, f, disp);
   if hook != null {
@@ -510,7 +516,7 @@ fn snapshot_release(s: scope_scan::Scopes, b: ir::Bundle, v: integer, d: integer
   }
   post += [ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: disp }] }];
   post += [scope_fn::v_set(disp, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
-  PrePost { some: true, pre: [scope_fn::v_set(disp, ir::NdNull), take], post: post, waits: false }
+  post
 }
 
 // `OpDatabase(v, tp)` on a local already in scope (also
