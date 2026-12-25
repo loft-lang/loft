@@ -1368,7 +1368,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
     // A plain enum into its `τ?` field or element is written as its byte, a `null` as the
     // enum's own null byte (`OpConvEnumFromNull`, `@FR-L-Null`).
-    if op == "=" && el_convert::plain_enum(pb) && (x.tp is TyNull || (el_convert::plain_enum(el_types::base(x.tp)) && el_ex_substitute::type_def_nr(e, el_types::base(x.tp)) == el_ex_substitute::type_def_nr(e, pb))) && (field_place || elem_nullable) {
+    if op == "=" && el_convert::plain_enum(pb) && ((x.tp is TyNull && (field_place || elem_nullable)) || (el_convert::plain_enum(el_types::base(x.tp)) && el_ex_substitute::type_def_nr(e, el_types::base(x.tp)) == el_ex_substitute::type_def_nr(e, pb))) {
       enl = if x.tp is TyNull { el_convert::null_of(e, pb) } else { x.code };
       we = if enl == null { null } else { place_write(e, rd_place, enl!) };
       if we != null {
