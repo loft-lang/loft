@@ -1557,11 +1557,11 @@ pub(crate) fn run_tests(
                             eprintln!("{line}");
                         }
                     }
-                    // A state built for another layout of a type is removed, and this file
-                    // is built whole; its next run builds the state again (loft#3041).
+                    // A unit built for another layout of a type is removed, and this file is
+                    // built whole; its next run builds that unit again (loft#3041).
                     if let Some(prepared) = &per_file
-                        && crate::per_file_build::state_disagrees(prepared, &p.data, &p.database)
-                            .is_some()
+                        && crate::per_file_build::layouts_moved(prepared, &p.data, &p.database)
+                            != crate::per_file_build::Layouts::Agree
                     {
                         queue.push_front((file_path, true));
                         continue 'files;

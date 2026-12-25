@@ -151,16 +151,19 @@ names agree with every other unit's.
   type's layout is decided by files its readers never see, so the program's process stores what
   it found (`hdr/program.links`), each library process lays its types out from that, and each
   header keeps beside it the layouts its unit was generated with (`<header>.layouts`).  The
-  program's process compares every placed file's layouts with its own before it writes C: where
-  one differs, the state is removed and the same command builds every file again
-  (`per_file_build::state_disagrees`; a test file is built whole).  `LOFT_TRACE_PER_FILE` names
+  program's process compares every placed file's layouts with its own before it writes C.
+  Where one differs, the units of the files whose uses lead to the type's file are removed and
+  the same command builds those again (`per_file_build::layouts_moved`; a test file is built
+  whole, and its next run builds them).  Where that settles nothing, as with a hook in the
+  program's own file after an edit of the type's file, the state is removed and every file is
+  built again.  `LOFT_TRACE_PER_FILE` names
   the file, the type and both layouts.
 
   | Fact of the whole program | Decided by | How a unit holds it |
   |---|---|---|
   | a type's records are named by id, so its vectors hold ids | a keyed collection, a linked group or a stored reference over it, or over a type inside it, in any file | handed to the job, compared |
   | a `T?` slot keeps its payload in a record of its own | a stored `reference<T>` in any file | handed to the job, compared |
-  | the drop and copy hooks of a type | its own file, or the program's (`@FR-Op-Hook`) | compared; after an edit of the type's own file every file is built again |
+  | the drop and copy hooks of a type | its own file, or the program's (`@FR-Op-Hook`) | compared; an edit of the type's own file builds every file again where the hook is the program's |
   | size, alignment, field offsets, variants, value struct | the declaring file, through what its fields hold | `@api` rebuilds the users, compared |
   | a closure record beside a fn field | the file that assigns the lambda | refused: the program is built whole (`c::layout_from_another_file`) |
   | type numbers, function values, dispatchers | the program | constants the link unit defines (`src/c/link.rs`) |

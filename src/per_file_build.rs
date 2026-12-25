@@ -1106,9 +1106,8 @@ fn store_absent_unit(
     Err(missing())
 }
 
-fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
-    let f = unit_file(units, path);
-    // A unit stored under other inputs is never read again.
+/// Remove every stored unit of library file `path`, whatever inputs it was stored under.
+fn remove_units(units: &Path, path: &str) {
     let prefix = unit_prefix(units, path);
     for old in fa::read_dir(units).unwrap_or_default() {
         if fa::has_extension(&old, "c")
@@ -1117,6 +1116,12 @@ fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
             let _ = fa::remove_file(&old);
         }
     }
+}
+
+fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
+    let f = unit_file(units, path);
+    // A unit stored under other inputs is never read again.
+    remove_units(units, path);
     let tmp = with_ext(&f, &format!("{}.tmp", crate::file_access::scratch_tag()));
     fa::write(&tmp, text).map_err(|e| e.to_string())?;
     fa::rename(&tmp, &f).map_err(|e| e.to_string())
@@ -1130,21 +1135,91 @@ fn units_of(c: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// Was every placed file's unit generated with the layouts this program gives its types
-/// (`@FR-L-Total`, loft#3041)?  When not, the state is removed, since any unit of it may hold the
-/// other layout, and the reason is answered: the caller builds the program again, which then
-/// parses every file.
-pub(crate) fn state_disagrees(
+/// In the state while files are built again for a moved layout ([`layouts_moved`]).
+const AGAIN: &str = "layouts.moved";
+
+/// What [`layouts_moved`] answers.
+#[derive(PartialEq, Eq)]
+pub(crate) enum Layouts {
+    /// Every unit agrees with the program.
+    Agree,
+    /// Units were removed: the program is to be built again.
+    Moved,
+    /// The state could not be removed and would answer the same again: build whole.
+    Stuck,
+}
+
+/// Was a placed file's unit generated with another layout of a type than this program gives it
+/// (`@FR-L-Total`, loft#3041)?  Then the units of the files that can reach the type go, so the
+/// next build runs those files again, with the program's linked types as this one stored them,
+/// and the caller builds the program again.  Where that settles nothing (a hook the program's
+/// own file puts on a library's type is seen by no library process), the whole state goes, and
+/// the next build parses every file.
+pub(crate) fn layouts_moved(
     prepared: &Prepared,
     data: &Data,
     stores: &loft::database::Stores,
-) -> Option<String> {
-    let why = loft::program_layouts::disagreement(&prepared.hdr.to_string_lossy(), data, stores)?;
-    if trace() {
-        eprintln!("per-file: every file is built again: {why}");
+) -> Layouts {
+    let again = prepared.state.join(AGAIN);
+    let moved = loft::program_layouts::disagreements(&prepared.hdr.to_string_lossy(), data, stores);
+    let path_of = |s: u16| loft::headers::source_path(data, s).map(fa::plain_canonical_str);
+    let mut uses: HashMap<String, Vec<String>> = HashMap::new();
+    if !moved.is_empty() {
+        for lib in known_libs(&prepared.state, &prepared.hdr) {
+            let of = lib.keys.map(|k| k.uses).unwrap_or_default();
+            uses.insert(lib.path, of.into_iter().map(|(_, p)| p).collect());
+        }
     }
-    let _ = fa::remove_dir_all(&prepared.state);
-    Some(why)
+    // A file reads a type's records only where its uses lead to the file that declares it.
+    let reaches = |from: &str, of: &HashSet<String>| {
+        let mut seen: HashSet<&str> = HashSet::from([from]);
+        let mut todo = vec![from];
+        while let Some(f) = todo.pop() {
+            if of.contains(f) {
+                return true;
+            }
+            for u in uses.get(f).into_iter().flatten() {
+                if seen.insert(u) {
+                    todo.push(u);
+                }
+            }
+        }
+        false
+    };
+    let mut stale: Vec<(String, String)> = Vec::new();
+    for m in moved {
+        let Some(path) = path_of(m.source) else {
+            continue;
+        };
+        let std = m.types_of.contains(&loft::data::STD_SOURCE);
+        let of: HashSet<String> = m.types_of.iter().filter_map(|&s| path_of(s)).collect();
+        if std || reaches(&path, &of) {
+            stale.push((path, m.why));
+        }
+    }
+    if stale.is_empty() {
+        let _ = fa::remove_file(&again);
+        return Layouts::Agree;
+    }
+    let everything = fa::exists(&again);
+    if trace() {
+        let what = if everything { "every file" } else { "one file" };
+        for (path, why) in &stale {
+            eprintln!("per-file: {what} is built again: {path} {why}");
+        }
+    }
+    if everything || fa::write(&again, "").is_err() {
+        let _ = fa::remove_dir_all(&prepared.state);
+        return if fa::exists(&prepared.hdr) {
+            Layouts::Stuck
+        } else {
+            Layouts::Moved
+        };
+    }
+    for (path, _) in &stale {
+        remove_units(&prepared.units, path);
+    }
+    Layouts::Moved
 }
 
 /// The extern lines of every stored unit: what the link unit defines (`c::link`).

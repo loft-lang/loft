@@ -10,13 +10,13 @@
 //! (`Stores::finish`).  So the program's process stores which types it linked
 //! ([`store_links`]), every library process lays its types out from that ([`given_links`]), and
 //! each library file keeps the layouts its unit was generated with ([`store_layouts`]).  The
-//! process that links the program compares those with its own ([`disagreement`]); a unit that
-//! disagrees was generated for another program than this one, and the state is built again.
+//! process that links the program compares those with its own ([`disagreements`]); a file whose
+//! unit disagrees was generated for another program than this one, and is built again.
 
 use crate::data::{Data, DefType};
 use crate::database::{Parts, Stores};
 use crate::headers::{FileKeys, type_names};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 /// The program's linked types, in the directory of its headers.
@@ -143,9 +143,10 @@ pub fn given_ref_targets(dir: &str, data: &Data) -> Vec<u32> {
 
 /// Every declared type of the program with what generated code reads of its layout, as text:
 /// its size and alignment, whether its collections hold record ids, where each field lies and
-/// what lies there, whether it is copied as a value, and which drop and copy hooks run for it: a hook over a
-/// library's type may be the program's own (`@FR-Op-Hook`).
-fn layouts(data: &Data, stores: &Stores) -> BTreeMap<String, String> {
+/// what lies there, whether it is copied as a value, and which drop and copy hooks run for it: a
+/// hook over a library's type may be the program's own (`@FR-Op-Hook`).  With the file that
+/// declares it.
+fn layouts(data: &Data, stores: &Stores) -> BTreeMap<String, (u16, String)> {
     let names = type_names(data, stores);
     let mut defs: Vec<Option<u32>> = vec![None; stores.types.len()];
     for d in 0..data.definitions() {
@@ -205,7 +206,8 @@ fn layouts(data: &Data, stores: &Stores) -> BTreeMap<String, String> {
             }
             _ => {}
         }
-        out.insert(names.key(tp), text);
+        let of = defs[t].map_or(crate::data::STD_SOURCE, |d| data.def(d).source);
+        out.insert(names.key(tp), (of, text));
     }
     out
 }
@@ -214,42 +216,73 @@ fn layouts(data: &Data, stores: &Stores) -> BTreeMap<String, String> {
 #[must_use]
 pub fn layouts_text(data: &Data, stores: &Stores) -> String {
     let mut text = String::new();
-    for (key, layout) in layouts(data, stores) {
+    for (key, (_, layout)) in layouts(data, stores) {
         let _ = writeln!(text, "{key}\t{layout}");
     }
     text
 }
 
-/// The first type a placed file's unit was generated with another layout of than this program
-/// gives it, said with the file; `None` when every unit agrees.  A type either side does not
-/// know is not compared: its code is in the units that know it.
+/// A placed file whose unit was generated with other layouts than this program's.
+pub struct Moved {
+    /// The placed file.
+    pub source: u16,
+    /// The files that declare the types whose layouts differ.
+    pub types_of: HashSet<u16>,
+    /// The first of them, with both layouts.
+    pub why: String,
+}
+
+/// The placed files whose units were generated with another layout of a type than this program
+/// gives it.  A type either side does not know is not compared: its code is in the units that
+/// know it.
 #[must_use]
-pub fn disagreement(dir: &str, data: &Data, stores: &Stores) -> Option<String> {
+pub fn disagreements(dir: &str, data: &Data, stores: &Stores) -> Vec<Moved> {
     let files = FileKeys::new(data);
     let mine = layouts(data, stores);
     let mut placed: Vec<u16> = data.placed_sources.iter().copied().collect();
     placed.sort_unstable();
-    let mut agreed: HashSet<u64> = HashSet::new();
+    // One process writes the same text beside each of its headers.
+    let mut read: HashMap<u64, (HashSet<u16>, String)> = HashMap::new();
+    let mut out = Vec::new();
     for source in placed {
         let label = files.of(data, source);
         let path = format!("{dir}/{}.hdr.{LAYOUTS}", label.replace("::", "."));
         let Ok(text) = crate::file_access::read_to_string(&path) else {
-            return Some(format!("{label} has no stored layouts"));
-        };
-        // One process writes the same text beside each of its headers.
-        if !agreed.insert(crate::cache::stable_hash(&[text.as_bytes()])) {
+            out.push(Moved {
+                source,
+                types_of: HashSet::from([source]),
+                why: "has no stored layouts".to_string(),
+            });
             continue;
-        }
-        for line in text.lines() {
-            if let Some((key, theirs)) = line.split_once('\t')
-                && let Some(here) = mine.get(key)
-                && here != theirs
-            {
-                return Some(format!(
-                    "{label} was built with {key} laid out as `{theirs}`, the program has `{here}`"
-                ));
-            }
+        };
+        let (types_of, why) = read
+            .entry(crate::cache::stable_hash(&[text.as_bytes()]))
+            .or_insert_with(|| {
+                let mut types_of = HashSet::new();
+                let mut why = String::new();
+                for line in text.lines() {
+                    if let Some((key, theirs)) = line.split_once('\t')
+                        && let Some((of, here)) = mine.get(key)
+                        && here != theirs
+                    {
+                        types_of.insert(*of);
+                        if why.is_empty() {
+                            why = format!(
+                                "was built with {key} laid out as `{theirs}`, the program has \
+                                 `{here}`"
+                            );
+                        }
+                    }
+                }
+                (types_of, why)
+            });
+        if !types_of.is_empty() {
+            out.push(Moved {
+                source,
+                types_of: types_of.clone(),
+                why: why.clone(),
+            });
         }
     }
-    None
+    out
 }

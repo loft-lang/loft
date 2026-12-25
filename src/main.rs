@@ -9904,18 +9904,20 @@ fn main() {
         }
     }
     // A unit generated with another layout of a type than this program gives it is not linked:
-    // the program is built again from its sources (loft#3041).  A state that cannot be removed
-    // would answer the same again, so the whole build answers then.
-    if let Some(prepared) = &per_file
-        && let Some(why) = per_file_build::state_disagrees(prepared, &p.data, &p.database)
-    {
-        let left = fa::exists(&prepared.hdr);
-        drop(per_file);
-        std::process::exit(if left {
-            run_whole(&why)
-        } else {
-            run_again(false)
-        });
+    // its file is built again, and the program with it (loft#3041).  The second time removes the
+    // whole state; one that cannot be removed would answer the same again, so the whole build
+    // answers then.
+    if let Some(prepared) = &per_file {
+        let layouts = per_file_build::layouts_moved(prepared, &p.data, &p.database);
+        if layouts != per_file_build::Layouts::Agree {
+            // The next build takes the state's lock.
+            drop(per_file);
+            std::process::exit(if layouts == per_file_build::Layouts::Moved {
+                run_again(false)
+            } else {
+                run_whole("the state of a moved layout cannot be removed")
+            });
+        }
     }
     report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());
     // `--check` with warnings denied fails on a warning, as `--tests` does: a library's CI
