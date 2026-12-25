@@ -5,7 +5,11 @@ is pushed; take the parts in this order, and inside a part the rows in theirs.  
 the commit that ends it.  The goal behind all of it is [README § The switch](README.md).
 
 **Before you start:** merge `origin/integration-ready` (`python3 scripts/integration.py update`;
-never a rebase).  How to read the results of its checks:
+never a rebase); it fetches loft and the check tools of that branch ready built
+([DEVELOPMENT.md § The integration branch](../../DEVELOPMENT.md#the-integration-branch)).  Where
+this file is newer on the branch `tuxedo-merger`, that one counts:
+`git fetch origin && git show origin/tuxedo-merger:doc/claude/plans/254-rust-out/PORT_WORK.md`.
+How to read the results of its checks:
 [LOFT_IN_LOFT_WORKFLOW.md](../../LOFT_IN_LOFT_WORKFLOW.md).
 
 ## Part 0 — Programs that Rust runs and loft in loft does not
@@ -119,6 +123,15 @@ placed from a header is trusted as a native: all nine still go wrong on `61df71c
 `emit_compare.py`, and the store that
 `rules/ownership/O-Complete/a-place-answer-discharged-with-a-default-owns-nothing.loft` leaks on
 the port's interpreter.
+
+**Files to leave alone until loft#3021 is joined** (a bind that copies the element or field it
+names; both halves are being changed).  In `selfhost/src/`: `scope_copy_events` and
+`scope_view_places` (both new), `scope_view_walk`, `scope_call_writes`, `scope_value_struct`,
+`scope_placed_facts`, `scope_phase`, `scope_fn`, `scope_par_writes`, `scope_check`,
+`scope_const_fn`, `scope_scan`, `scope_reshape_refusals`, `scope_capture_builds`,
+`scope_capture_adoption`, `el_walk_places`, `ir_gen_inline`, `ir_elem_pairs`,
+`post_scope_lints`, `header_write`.  A row that needs one of them waits: take the next one and
+name the row and the file in the commit message.
 
 ## How to hand it over
 
