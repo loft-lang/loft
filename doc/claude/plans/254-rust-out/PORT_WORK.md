@@ -171,7 +171,7 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 
 | Order | What | State |
 |---|---|---|
-| 1 | A source path with a backslash on a host where it is a name: `probes/src-ledger/backslash/` holds `weird\name.loft` and `weird/name.loft`; the Rust runs the first, the port the second | run on the builds of this tree |
+| 1 | A source path with a backslash on a host where it is a name: `probes/src-ledger/backslash.sh` makes `weird\name.loft` and `weird/name.loft`; the Rust runs the first, the port the second | run on the builds of this tree |
 | 2 | The TLS sources: the port is handed ready `tls_lines` that `src/c/mod.rs` fills; nothing else lists the BearSSL files or builds the archive | read |
 | 3 | The wide ledger: `scripts/wide_ledger.py` and its Makefile targets read `LOFT_WIDE_LEDGER` output of the Rust binary | read |
 | 4 | The `.loft` tests in `selfhost/tests/` are run by `tests/selfhost.rs` alone | the callers searched |
