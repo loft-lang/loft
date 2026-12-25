@@ -559,6 +559,9 @@ fn load_index_inner(
     fallback_on_fetch_failure: bool,
 ) -> Result<LoadedIndex, String> {
     let url = registry_index::registry_url();
+    if let Some(why) = registry_index::flat_list_refusal(&url) {
+        return Err(why);
+    }
     let (idx_path, sig_path, _) = registry_index::index_paths();
     // A machine with no copy, or a stale one, first takes the one its loft bundle carries,
     // which only ever moves the cache forward (`registry_cache::seed_into`).

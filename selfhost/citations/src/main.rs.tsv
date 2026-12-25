@@ -68,7 +68,6 @@ registered	loft#1056	The rendering of a runtime error at the end of a run, which
 registered	loft#1059	The wasm trap report of an `--html` page; the port builds no page.
 registered	loft#1088	The network summary printed at the end of a run, which the port's driver does not replace.
 registered	loft#1136	`loft publish` and the package's declared dependencies, which the port does not replace.
-registered	loft#1137	A package command's manifest reading, which the port does not replace.
 registered	loft#1171	The profiler notice of a native run, which the port's driver does not replace.
 registered	loft#1238	The native artifacts built up front and the wasm-opt step, which the port's driver does not replace.
 registered	loft#1497	`loft verify-self` reading the stdlib the loader reads, which the port does not replace.

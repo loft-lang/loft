@@ -2849,17 +2849,16 @@ fn a_seed_or_a_bundle_never_moves_the_cache_back() {
 
 // ── `loft install` reaches packages only through the signed index ─────────────────────────
 //
-// The flat `registry.txt` lists a name, a version and a URL — no hash and no signature — so a
-// package fetched from it is whatever that URL serves.  It serves `loft registry list` and
-// `check`; no environment switches `loft install` over to it.
+// A text list of a name, a version and a URL carries no hash and no signature, so a package
+// fetched from it is whatever that URL serves.  No loft command reads one.
 
 // Guards the finding written up in doc/security/2026-11-legacy-registry-env-removed.md.
-/// A package that only the flat list names is never fetched.  The list (`LOFT_REGISTRY`)
-/// names `flat 1.0.0` at a zip the fixture serves — a complete package, so an install that
-/// trusted the list would succeed — and the signed registry (`LOFT_REGISTRY_URL`) serves no
-/// index; `LOFT_LEGACY_REGISTRY`, the switch that once routed installs through the list, is
-/// set.  The install fails, the zip is never asked for, and no `flat` reaches the library
-/// directory or the registry cache.
+/// A package that only a text list names is never fetched, wherever the list stands: beside a
+/// signed registry that serves no index (`LOFT_REGISTRY` names the file, `LOFT_LEGACY_REGISTRY`
+/// asks for it), as `LOFT_REGISTRY_URL` itself, and at the address of the index.  It names
+/// `flat 1.0.0` at a zip the fixture serves — a complete package, so an install that trusted
+/// the list would succeed.  With and without `--allow-unsigned` the install fails, the zip is
+/// never asked for, and no `flat` reaches the library directory or the registry cache.
 /// @falsified-at: f13fd9ac6 — by hand: the LOFT_LEGACY_REGISTRY route restored (download the
 /// listed zip, install it) → the install succeeded.
 #[test]
@@ -2882,40 +2881,183 @@ fn install_never_fetches_a_package_only_the_unsigned_list_names() {
     let mut files = HashMap::new();
     files.insert("/flat-1.0.0.zip".to_string(), zip);
     let server = FixtureServer::new(files);
-    let list = tmp.join("registry.txt");
-    write_file(
-        &list,
-        &format!("flat 1.0.0 {}\n", server.url_for("/flat-1.0.0.zip")),
-    );
-    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
-        .arg("install")
-        .arg("flat")
-        .current_dir(&tmp)
-        .env("HOME", &home)
-        .env("LOFT_HOME", &home)
-        .env("TMPDIR", &scratch)
-        .env("XDG_CACHE_HOME", tmp.join("cache"))
-        .env("LOFT_REGISTRY", &list)
-        .env("LOFT_REGISTRY_URL", server.url_for("/index.json"))
-        .env("LOFT_LEGACY_REGISTRY", "1")
-        .env_remove("LOFT_OFFLINE")
-        .output()
-        .expect("run loft install");
+    let list = format!("flat 1.0.0 {}\n", server.url_for("/flat-1.0.0.zip"));
+    let list_file = tmp.join("registry.txt");
+    write_file(&list_file, &list);
+    {
+        let mut served = server.files.lock().unwrap();
+        served.insert("/registry.txt".to_string(), list.clone().into_bytes());
+        served.insert("/list/index.json".to_string(), list.into_bytes());
+    }
+    for (address, says) in [
+        ("/index.json", ""),
+        ("/registry.txt", "names a text list"),
+        ("/list/index.json", ""),
+    ] {
+        for flags in [&[][..], &["--allow-unsigned"][..]] {
+            let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+                .arg("install")
+                .arg("flat")
+                .args(flags)
+                .current_dir(&tmp)
+                .env("HOME", &home)
+                .env("LOFT_HOME", &home)
+                .env("TMPDIR", &scratch)
+                .env("XDG_CACHE_HOME", tmp.join("cache"))
+                .env("LOFT_REGISTRY", &list_file)
+                .env("LOFT_REGISTRY_URL", server.url_for(address))
+                .env("LOFT_LEGACY_REGISTRY", "1")
+                .env_remove("LOFT_OFFLINE")
+                .output()
+                .expect("run loft install");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && err.contains(says),
+                "{address} {flags:?}: the install fails: {err}"
+            );
+            assert!(
+                !fa::exists(home.join(".loft").join("lib").join("flat")),
+                "{address} {flags:?}: nothing installed"
+            );
+            assert!(
+                !fa::exists(home.join(".loft").join("registry").join("flat-1.0.0")),
+                "{address} {flags:?}: nothing cached"
+            );
+        }
+    }
     let asked = server.asked.lock().unwrap().clone();
     drop(server);
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "the install fails: {err}");
     assert!(
         !asked.iter().any(|p| p.ends_with(".zip")),
-        "the package the flat list names is never fetched: {asked:?}"
+        "the package the text list names is never fetched: {asked:?}"
     );
+    let _ = fa::remove_dir_all(&tmp);
+}
+
+// ── `loft registry sync`, `list` and `check` ──────────────────────────────────────────────
+
+/// `loft registry <args>` with `home` as the home directory and `url` as the registry:
+/// `(succeeded, stdout, stderr)`.
+fn registry_command(home: &Path, url: &str, args: &[&str]) -> (bool, String, String) {
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("registry")
+        .args(args)
+        .env("HOME", home)
+        .env("LOFT_HOME", home)
+        .env("LOFT_REGISTRY_URL", url)
+        .env_remove("LOFT_OFFLINE")
+        .env_remove("LOFT_REGISTRY_SEED")
+        .output()
+        .expect("run loft registry");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// loft#3038: what `loft registry sync` fetched is what `list` and `check` read, also with
+/// the registry gone, with each yanked and deprecated version shown as one; `check` fails for
+/// an installed copy the registry yanked, and only for that; and an index without a signature
+/// is refused by all three unless `--allow-unsigned` is given.
+/// @falsified-at: 0801bff7fe — `sync` takes the unsigned index for a text list ("3 packages");
+/// `list` and `check` after a sync with `--allow-unsigned` answer "no registry file found".
+#[test]
+fn list_and_check_read_the_index_that_sync_fetched() {
+    let tmp = tmpdir("registry_list_check");
+    let home = tmp.join("home");
+    let row = |v: &str, more: &str| {
+        format!(
+            r#""{v}": {{"url": "u", "sha256": "0", "size": 1, "published": "", "loft": ""{more}}}"#
+        )
+    };
+    let index = format!(
+        r#"{{"schema_version": 1, "updated": "2026-01-01T00:00:00Z", "packages": {{
+            "maths": {{"yanked": ["0.2.0"], "versions": {{{}, {}, {}}}}},
+            "words": {{"yanked": [], "versions": {{{}}}}}}}}}"#,
+        row("0.1.0", r#", "deprecated": "needs an old loft""#),
+        row("0.2.0", ""),
+        row("0.3.0", ""),
+        row("1.0.0", ""),
+    );
+    let mut files = HashMap::new();
+    files.insert("/index.json".to_string(), index.into_bytes());
+    let server = FixtureServer::new(files);
+    let url = server.url_for("/index.json");
+    let install = |name: &str, version: &str| {
+        write_file(
+            &home.join(format!(".loft/registry/{name}-{version}/loft.toml")),
+            &format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\n"),
+        );
+    };
+
+    for verb in ["sync", "list", "check"] {
+        let (ok, out, err) = registry_command(&home, &url, &[verb]);
+        assert!(
+            !ok && out.is_empty(),
+            "{verb} of an unsigned index: {out}{err}"
+        );
+    }
+    let (ok, out, err) = registry_command(&home, &url, &["sync", "--allow-unsigned"]);
+    assert!(ok && out.contains("2 packages, 4 versions"), "{out}{err}");
+    // From here on the cached copy alone answers.
+    drop(server);
+
+    let offline = |verb: &[&str]| {
+        let mut args = verb.to_vec();
+        args.extend(["--offline", "--allow-unsigned"]);
+        registry_command(&home, &url, &args)
+    };
+    let (ok, out, err) = registry_command(&home, &url, &["check", "--offline"]);
     assert!(
-        !fa::exists(home.join(".loft").join("lib").join("flat")),
-        "nothing installed"
+        !ok && out.is_empty(),
+        "the cached copy is verified too: {out}{err}"
     );
+    let (ok, out, err) = offline(&["list"]);
+    assert!(ok, "{out}{err}");
+    assert_eq!(
+        out,
+        "name                 newest       installed\n\
+         maths                0.3.0\n  yanked: 0.2.0\n  deprecated: 0.1.0\n\
+         words                1.0.0\n"
+    );
+    let (ok, out, err) = offline(&["check"]);
+    assert!(ok && out == "no packages installed.\n", "{out}{err}");
+
+    install("maths", "0.1.0");
+    install("words", "1.0.0");
+    let (ok, out, err) = offline(&["list", "--installed"]);
     assert!(
-        !fa::exists(home.join(".loft").join("registry").join("flat-1.0.0")),
-        "nothing cached"
+        ok && out.contains("0.3.0        0.1.0 (deprecated)")
+            && out.contains("1.0.0        1.0.0\n"),
+        "{out}{err}"
     );
+    let (ok, out, err) = offline(&["check"]);
+    assert!(
+        ok && out.contains("deprecated  needs an old loft") && !out.contains("up to date"),
+        "a deprecated copy is told and does not fail the check: {out}{err}"
+    );
+    install("maths", "0.2.0");
+    let (ok, out, err) = offline(&["check"]);
+    assert!(!ok && out.contains("0.2.0        YANKED"), "{out}{err}");
+    let _ = fa::remove_dir_all(&tmp);
+}
+
+/// `LOFT_REGISTRY_URL` naming a text list is refused by each command that reads the registry,
+/// with what it has to name.
+#[test]
+fn a_registry_url_that_names_a_text_list_is_refused() {
+    let tmp = tmpdir("registry_text_list");
+    for verb in ["sync", "list", "check"] {
+        let (ok, _, err) = registry_command(
+            &tmp.join("home"),
+            "https://example.invalid/Registry.TXT?raw=1",
+            &[verb, "--allow-unsigned"],
+        );
+        assert!(
+            !ok && err.contains("names a text list") && err.contains("index.json"),
+            "{verb}: {err}"
+        );
+    }
     let _ = fa::remove_dir_all(&tmp);
 }

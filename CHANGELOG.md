@@ -14,6 +14,13 @@ invariants, internal phase numbers)?  See
 
 ## 2027-01
 
+### May need a change in your setup
+
+**The text list of packages is gone.**  `~/.loft/registry.txt` and the setting `LOFT_REGISTRY`,
+which named another such file, are no longer read, and a `LOFT_REGISTRY_URL` that names a `.txt`
+file is refused.  The list had no hashes and no signatures, and the registry stopped serving it.
+For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delete the old file.
+
 ### May need a change in your code
 
 **A closure may not write through a link to a number or a text.**  After `q = &s`, the write in
@@ -543,6 +550,11 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**`loft registry list` and `loft registry check` find the registry again.**  Both answered "no
+registry file found", also right after `loft registry sync` (loft#3038).  They now read the signed
+index that `loft install` uses, also offline.  `list` names the yanked and deprecated versions of
+each package, and `check` fails when a yanked version is installed.
 
 **A `return` that is a whole match arm no longer stops the interpreter.**  With
 `Stop => return if found { E { a: 1 } } else { null },` beside an arm that goes on, the

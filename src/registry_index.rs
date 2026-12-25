@@ -976,6 +976,19 @@ pub fn registry_url() -> String {
     std::env::var("LOFT_REGISTRY_URL").unwrap_or_else(|_| DEFAULT_REGISTRY_URL.to_string())
 }
 
+/// Why no index is read from `url`, or `None`: it names a text list of packages, a format
+/// without hashes or signatures that loft does not read.
+#[must_use]
+pub fn flat_list_refusal(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.to_ascii_lowercase().ends_with(".txt").then(|| {
+        format!(
+            "LOFT_REGISTRY_URL names a text list, {url}, which loft does not read: it has to \
+             name the registry's index.json, with its signature index.json.sig beside it"
+        )
+    })
+}
+
 /// Published packages exporting a FREE function named `name` — the data behind
 /// the "you probably meant `pkg::name`" diagnostic.
 ///

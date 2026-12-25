@@ -529,6 +529,7 @@ pub mod native_gate;
 pub mod package;
 pub mod package_layout;
 pub mod per_file;
+#[cfg(feature = "registry")]
 pub mod registry;
 #[cfg(feature = "registry")]
 pub mod registry_advisories;

@@ -27,7 +27,9 @@ selfhost/src/lil_project.loft	port only: the unified self-hosted CLI project, ca
 selfhost/src/lil_registry.loft	port only: the unified self-hosted CLI package, lockfile, self-verification, and registry subcommands
 selfhost/src/lil_targets.loft	port only: the unified self-hosted CLI WebAssembly, HTML, ESP-IDF, and Android cross-target builders
 selfhost/src/lil_test.loft	port only: the loft-in-loft test runner
+selfhost/src/registry_list.loft	port only: `src/registry.rs` in loft, the texts of `loft registry list` and `check`
 selfhost/src/run_image.loft	port only: run-image setup for the loft runner
+selfhost/src/semver.loft	port only: version order and ranges, the `compare_semver` and `satisfies` of `src/registry_index.rs`
 src/android.rs	host
 src/api_diff.rs	host
 src/api_surface.rs	host
