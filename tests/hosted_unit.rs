@@ -153,6 +153,7 @@ fn the_hosted_verify_passes_a_sound_unit_and_names_a_planted_write() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = private_lib(if plant { "plant" } else { "verify" });
         let mut cmd = harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.env("LOFT_REQUIRE_NATIVE", "1");
         cmd.arg("--interpret")
             .arg("--lib")
             .arg(&lib)
@@ -217,6 +218,7 @@ fn a_hosted_unit_built_by_one_program_runs_in_another() {
     }
     let run_one = |script: &str| {
         let out = harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .arg("--interpret")
             .arg("--lib")
             .arg(&lib)
@@ -336,6 +338,7 @@ fn a_hosted_unit_shares_its_shim_with_the_interpreter() {
         fa::write(to, text).expect("write");
     }
     let out = harness_command(env!("CARGO_BIN_EXE_loft"))
+        .env("LOFT_REQUIRE_NATIVE", "1")
         .arg("--interpret")
         .arg("--lib")
         .arg(&lib)
@@ -408,6 +411,7 @@ fn the_verify_twin_answers_where_an_interpreted_caller_reads() {
         fa::write(to, text).expect("write");
     }
     let out = harness_command(env!("CARGO_BIN_EXE_loft"))
+        .env("LOFT_REQUIRE_NATIVE", "1")
         .arg("--interpret")
         .arg("--lib")
         .arg(&lib)
@@ -568,6 +572,7 @@ fn a_hosted_unit_is_the_same_text_wherever_it_is_built() {
             fa::write(pkg.join(f), text).expect("write");
         }
         let out = harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .arg("build-native")
             .arg(&pkg)
             .env("LOFT_NO_CACHE", "1")
@@ -859,6 +864,7 @@ fn a_unit_never_reads_a_struct_the_program_lays_out() {
         ("verified", true),
     ] {
         let mut cmd = harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.env("LOFT_REQUIRE_NATIVE", "1");
         cmd.arg("--interpret")
             .arg("--lib")
             .arg(&lib)

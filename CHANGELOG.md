@@ -393,6 +393,12 @@ no longer told to drop its `&`.
 
 ### New
 
+**An interpreted program starts at once, whatever libraries it uses.**  `loft --interpret` used
+to compile each library to C before the program ran: 48 seconds for a guide over seven map
+libraries that itself takes four.  It now runs a library's compiled form when there is one, and
+interprets the library otherwise.  To have a library compiled, run `loft build-native <library>`,
+or set `LOFT_REQUIRE_NATIVE=1` for one run.
+
 **A function can be defined inside a function, and may call itself.**  `fn go(n: integer) ->
 integer { … go(n - 1) … }` inside a body is a local function.  It uses the variables around it as
 a lambda does, and can be passed on or returned.  Before, a helper that calls itself had to move
@@ -489,6 +495,16 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**Two records made in one function, each captured by a closure, compile.**  Where their elements
+had a drop hook and each record was handed to a function with its closure, the compiler never
+finished.
+
+**A closure called straight from a call that may hand back its argument is released.**  In
+`f = made(4); either(c, f)()`, where `either` answers `f` or a closure of its own, the one it made
+was never freed, and handed on (`run(either(c, f))`) a closure could be freed twice.  Answers do
+not change.  Where `f` counts or otherwise writes what it captured, name the answer first:
+`g = either(c, f); g()`.
 
 **A function that ends by calling an unnamed closure answers what that closure answers.**
 `n = made(1); pick(c, n, made(2))()` as a function's last expression answered a number out of

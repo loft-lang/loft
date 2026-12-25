@@ -21,7 +21,6 @@ struct Append {
 }
 
 struct Blocks {
-  b: ir::Bundle,
   file: text,
   cur: ir::Position,
   has_cur: boolean
@@ -55,7 +54,7 @@ fn scan_block(w: Blocks, e: el::El, f: ir::Function, n: ir::Node) {
   here: vector<Append> = [];
   saved = w.cur;
   saved_has = w.has_cur;
-  collect(w, n, true, here);
+  collect(e.b, w, n, true, here);
   report(w, e, f, here);
   w.cur = saved;
   w.has_cur = saved_has;
@@ -73,7 +72,7 @@ fn scan_nested(w: Blocks, e: el::El, f: ir::Function, n: ir::Node, top: boolean)
   }
 }
 
-fn collect(w: Blocks, n: ir::Node, top: boolean, out: &vector<Append>) {
+fn collect(b: ir::Bundle, w: Blocks, n: ir::Node, top: boolean, out: &vector<Append>) {
   match n {
     NdSpan { pos } => {
       w.cur = pos;
@@ -90,7 +89,7 @@ fn collect(w: Blocks, n: ir::Node, top: boolean, out: &vector<Append>) {
     return;
   }
   match u {
-    NdCall { def_nr, args } => if w.has_cur && len(args) >= 3 && w.b.data.definitions[def_nr]!.name == "OpNewRecord" {
+    NdCall { def_nr, args } => if w.has_cur && len(args) >= 3 && b.data.definitions[def_nr]!.name == "OpNewRecord" {
       v = match el_ir::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 };
       fld = match el_ir::unspan(args[2]!) { NdInt { n: x } => x, _ => -1 };
       if v >= 0 && fld >= 0 && fld != 65535 {
@@ -100,7 +99,7 @@ fn collect(w: Blocks, n: ir::Node, top: boolean, out: &vector<Append>) {
     _ => {}
   }
   for c in el_ir::children(u) {
-    collect(w, c, false, out);
+    collect(b, w, c, false, out);
   }
 }
 
@@ -121,7 +120,7 @@ fn report(w: Blocks, e: el::El, f: ir::Function, here: vector<Append>) {
       continue;
     }
     members: vector<Member> = [];
-    for a in w.b.data.definitions[td]!.attributes {
+    for a in e.b.data.definitions[td]!.attributes {
       t = a.typedef[0] ?? ir::TyVoid;
       el_nr = collection_element(t);
       if el_nr >= 0 {
@@ -166,7 +165,7 @@ pub fn warn_linked_group_append(e: el::El, b: ir::Bundle, std_end: integer) {
     if def.def_type != el::DT_FUNCTION || (el_ir::unspan(body) is NdNull) {
       continue;
     }
-    w = Blocks { b: b, file: if def.position.file == "" { e.file } else { def.position.file }, cur: def.position, has_cur: false };
+    w = Blocks { file: if def.position.file == "" { e.file } else { def.position.file }, cur: def.position, has_cur: false };
     scan_block(w, e, def.variables, body);
   }
 }

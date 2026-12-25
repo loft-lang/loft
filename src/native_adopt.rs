@@ -18,7 +18,7 @@ use crate::host_abi::{HOST_ABI, HostTable, LibArg};
 use crate::keys::DbRef;
 use crate::opt::native_key::{
     artifact_sources, auto_cdylib_stem, contributing_fingerprint, generation_switches,
-    library_export_set, mix_fp, platform_cdylib_name, source_content_hash, source_newer_than,
+    library_export_set, mix_fp, platform_cdylib_name, source_newer_than,
 };
 use std::collections::HashSet;
 
@@ -852,8 +852,6 @@ pub(crate) fn report_unprobeable(so: &std::path::Path, why: &str) {
 pub enum Adopt {
     /// An artifact built for this program and this loft: dispatch to it.
     Fresh(std::path::PathBuf),
-    /// The library is being edited: interpret it this run, and build nothing.
-    Interpret,
     /// No artifact this program can adopt: build one under this key.
     Build(ArtifactKey),
 }
@@ -871,19 +869,41 @@ pub struct ArtifactKey {
     _lock: crate::file_access::File,
 }
 
-/// The adopting half of `native_artifact::cached_or_build_shared_cdylib`: the artifact's key, whether one on
-/// disk serves this run, and — under the build lock — whether to build one or interpret.
-///
-/// # Errors
-/// When the package's `native-auto/` directory or its build lock cannot be made.
-pub fn adopt_shared_cdylib(
+/// What a run finds when it looks for a library's unit and builds none ([`find_unit`]).
+pub struct FoundUnit {
+    /// Where this run's unit for the library is, or would be.
+    pub path: std::path::PathBuf,
+    /// Whether it is there, built from the sources as they are now.
+    pub fresh: bool,
+}
+
+/// The unit of the library at `pkg_dir` that serves this run, looked for and never built: a
+/// program that is interpreted starts at once, on the unit when there is a fresh one and on the
+/// library's bytecode otherwise.  Writes nothing into the package.
+#[must_use]
+pub fn find_unit(
     data: &Data,
     export_set: &HashSet<u32>,
     pkg_dir: &str,
     pending: &[String],
-) -> Result<Adopt, String> {
-    let out_dir = std::path::Path::new(pkg_dir).join("native-auto");
+) -> FoundUnit {
     let contributing = &artifact_sources(data, pkg_dir, pending, export_set)[..];
+    let (stem, fp) = unit_key(pkg_dir, contributing);
+    let path = std::path::Path::new(pkg_dir)
+        .join("native-auto")
+        .join(platform_cdylib_name(&stem));
+    let mut fresh = crate::file_access::exists(&path) && !source_newer_than(contributing, &path);
+    if fresh {
+        // The layout probe OPENS the artifact, so whatever it links must be loadable first.
+        crate::opt::native_key::load_linked_packages(data, export_set);
+        fresh = artifact_matches_layout(&path, fp);
+    }
+    FoundUnit { path, fresh }
+}
+
+/// The name (without the platform's affixes) and the fingerprint of the unit this loft builds
+/// from `contributing`, the sources of the library at `pkg_dir` (`@FR-Art-Key`, `@FR-Art-Name`).
+fn unit_key(pkg_dir: &str, contributing: &[String]) -> (String, u64) {
     // #461 — type-table INDICES shift with which libraries are loaded (an `i32` write is
     // `db_tp=64` standalone, `67` once `hex_grid` is parsed), and a cdylib that hardcoded
     // them, reused by a consumer whose table differs, read the WRONG type and corrupted
@@ -948,7 +968,23 @@ pub fn adopt_shared_cdylib(
     //
     // Content-addressing removes the class rather than narrowing the window: a
     // context only ever opens its own file, lock or no lock.  `@FR-Art-Name`.
-    let stem = format!("{}_{fp:016x}", auto_cdylib_stem(pkg_dir));
+    (format!("{}_{fp:016x}", auto_cdylib_stem(pkg_dir)), fp)
+}
+
+/// The adopting half of `native_artifact::cached_or_build_shared_cdylib`: the artifact's key, whether one on
+/// disk serves it, and — under the build lock — the build when none does.
+///
+/// # Errors
+/// When the package's `native-auto/` directory or its build lock cannot be made.
+pub fn adopt_shared_cdylib(
+    data: &Data,
+    export_set: &HashSet<u32>,
+    pkg_dir: &str,
+    pending: &[String],
+) -> Result<Adopt, String> {
+    let out_dir = std::path::Path::new(pkg_dir).join("native-auto");
+    let contributing = &artifact_sources(data, pkg_dir, pending, export_set)[..];
+    let (stem, fp) = unit_key(pkg_dir, contributing);
     let so = out_dir.join(platform_cdylib_name(&stem));
 
     // 1. Fresh artifact → native, no hashing.  The FILENAME carries `fp`, so its
@@ -993,39 +1029,15 @@ pub fn adopt_shared_cdylib(
     {
         return Ok(Adopt::Fresh(so));
     }
-    let build = |out_dir: std::path::PathBuf| {
-        Ok(Adopt::Build(ArtifactKey {
-            out_dir,
-            stem: stem.clone(),
-            fp,
-            _lock: lock,
-        }))
-    };
-
-    // 2. No artifact yet, or `loft` changed → build eagerly (native from the start).
-    // An artifact built for a DIFFERENT type layout counts as "no artifact"
-    // (loft#717): it can never be adopted, and letting it reach the edit-loop
-    // branch below would leave a foreign artifact sitting at this name — branch 3
-    // does NOT always rebuild, its edit-loop arm answers `Ok(None)` and leaves the
-    // file alone.
-    //
-    // The probe never touches this path — see [`layout_fp_off_path`].  This branch
-    // is about to REPLACE the file it is asking about, and on macOS dyld caches a
-    // loaded image by PATH for the process, so probing here and rebuilding at the
-    // same path made the later load return the stale image (loft#777, and loft#999
-    // for the one-unlucky-`copy` route back into it).
-    if !crate::file_access::exists(&so) || !artifact_matches_layout(&so, fp) {
-        crate::cache::write_run_source_hash(&out_dir, source_content_hash(contributing));
-        return build(out_dir);
-    }
-
-    // 3. Stale artifact (the library was edited) → dev-interpret-on-edit.
-    let cur = source_content_hash(contributing);
-    let stable = crate::cache::read_run_source_hash(&out_dir) == Some(cur);
-    crate::cache::write_run_source_hash(&out_dir, cur);
-    if stable {
-        build(out_dir) // editing settled → rebuild, native again
-    } else {
-        Ok(Adopt::Interpret) // still being edited → interpret this run, no rustc
-    }
+    // None, one built for a DIFFERENT type layout (loft#717), or one older than an edit to a
+    // source it carries: build.  The probe never touched this path — see [`layout_fp_off_path`]:
+    // the build REPLACES the file, and on macOS dyld caches a loaded image by PATH for the
+    // process, so probing here and rebuilding at the same path made the later load return the
+    // stale image (loft#777, and loft#999 for the one-unlucky-`copy` route back into it).
+    Ok(Adopt::Build(ArtifactKey {
+        out_dir,
+        stem,
+        fp,
+        _lock: lock,
+    }))
 }

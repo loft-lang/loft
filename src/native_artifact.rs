@@ -14,32 +14,10 @@ use crate::database::Stores;
 use crate::interp::native_adopt::Adopt;
 use std::collections::HashSet;
 
-/// @PLN11 Arc N / N3 (Step 4 — **dev-interpret-on-edit**) — decide how the library
-/// at `pkg_dir` should run this invocation, and build its cdylib only when warranted.
-///
-/// Returns:
-/// - `Ok(Some(so))` — dispatch native against the cdylib at `so` (fresh cached, or
-///   just built);
-/// - `Ok(None)` — **interpret this run** (the library is being actively edited);
-/// - `Err(_)` — a build was attempted and failed (the caller interprets + warns).
-///
-/// The policy reconciles "a library is always native" with "no `rustc` per save":
-/// 1. **Fresh artifact** (`.so` exists, fingerprint matches, source not newer) →
-///    native, no work.
-/// 2. **No artifact yet, or `loft` itself changed** (fingerprint mismatch) → **build
-///    eagerly** → native.  First use of a library, and a deployed/stable dep, pay the
-///    one-time build and run native from the start (this is also why the parity tests,
-///    which wipe `native-auto/` then run once, still dispatch native).
-/// 3. **Stale artifact** (an `.so` exists but the source is newer — the library was
-///    edited) → consult the last-run source hash:
-///    - *changed since the previous run* → the edit loop is live → **interpret this
-///      run** (`Ok(None)`); record the new hash.  No `rustc`.
-///    - *unchanged since the previous run* → editing has settled → **rebuild** → native.
-///
-/// So an edit-run-edit-run loop interprets each time (no `rustc`); the first run after
-/// you stop editing rebuilds and the library is native again.  (Polish: do that
-/// rebuild in the background so even the settling run never blocks — see the plan's
-/// Step 4 option 3.)
+/// The compiled unit of the library at `pkg_dir`, for a command that asked for one
+/// (`loft build-native`, `LOFT_REQUIRE_NATIVE=1`): the fresh one on disk, else one built now.
+/// A run that asked for none looks with [`find_unit`](crate::interp::native_adopt::find_unit)
+/// and builds nothing.
 ///
 /// # Errors
 /// Propagates a build failure from [`build_artifact`](crate::c::hosted::build_artifact).
@@ -49,10 +27,9 @@ pub fn cached_or_build_shared_cdylib(
     pkg_dir: &str,
     pending: &[String],
     context: &LibraryContext,
-) -> Result<Option<std::path::PathBuf>, String> {
+) -> Result<std::path::PathBuf, String> {
     match crate::interp::native_adopt::adopt_shared_cdylib(data, export_set, pkg_dir, pending)? {
-        Adopt::Fresh(so) => Ok(Some(so)),
-        Adopt::Interpret => Ok(None),
+        Adopt::Fresh(so) => Ok(so),
         // `@PLN206` — a library's compiled form is a hosted C unit, which works on this
         // interpreter's stores; no rustc takes part.
         Adopt::Build(key) => {
@@ -81,7 +58,7 @@ pub fn cached_or_build_shared_cdylib(
                 &key.out_dir,
                 &crate::opt::native_key::auto_cdylib_stem(pkg_dir),
             );
-            Ok(Some(built))
+            Ok(built)
         }
     }
 }
@@ -102,23 +79,17 @@ pub struct LibraryContext {
 /// `@PLN206 P7a` — adopt the compiled units of the libraries `parser` loaded, for a session that
 /// runs the program (the debugger): the steps a plain run takes per library
 /// (`native_adopt::scope_library`, the export set and `hosted_split`,
-/// `cached_or_build_shared_cdylib`, `probe_and_mark_exports`), each adopted artifact queued for
-/// `extensions::load_all`.  A library that does not build interprets, as it did, with nothing
-/// said: a debug session asked for no build.  `LOFT_NO_NATIVE_LIBS` keeps every library
+/// `native_adopt::find_unit`, `probe_and_mark_exports`), each adopted artifact queued for
+/// `extensions::load_all`.  A library with no fresh unit interprets, with nothing said: a debug
+/// session asked for no build.  `LOFT_NO_NATIVE_LIBS` keeps every library
 /// interpreted.
-pub fn adopt_for_session(parser: &mut crate::parser::Parser, entry: &str, default_dir: &str) {
+pub fn adopt_for_session(parser: &mut crate::parser::Parser, entry: &str) {
     let pending = std::mem::take(&mut parser.pending_native_compile);
     if pending.is_empty() || std::env::var_os("LOFT_NO_NATIVE_LIBS").is_some() {
         return;
     }
     let hand_written = parser.pending_native_libs.clone();
     crate::interp::extensions::preload_native_libs(&mut parser.data, &hand_written);
-    let context = LibraryContext {
-        default_dir: default_dir.to_string(),
-        lib_dirs: parser.lib_dirs.clone(),
-        flag_lib_dirs: parser.flag_lib_dirs.clone(),
-        scope_entry: Some(entry.to_string()),
-    };
     for pkg_dir in &pending {
         if crate::file_access::is_under(entry, pkg_dir)
             || crate::manifest::read_manifest(&format!("{pkg_dir}/loft.toml"))
@@ -131,9 +102,9 @@ pub fn adopt_for_session(parser: &mut crate::parser::Parser, entry: &str, defaul
         if export.is_empty() {
             continue;
         }
-        let built =
-            cached_or_build_shared_cdylib(&parser.data, &export, pkg_dir, &pending, &context);
-        if let Ok(Some(so)) = built {
+        let unit = crate::interp::native_adopt::find_unit(&parser.data, &export, pkg_dir, &pending);
+        if unit.fresh {
+            let so = unit.path;
             let probe = crate::interp::native_adopt::probe_and_mark_exports(
                 &mut parser.data,
                 &parser.database,

@@ -159,7 +159,7 @@ fn returned_stub(ret: ir::TypeT) -> integer {
 fn stub_returns(e: el::El) -> vector<integer> {
   fns: vector<integer> = [];
   for sf in e.swept_fns {
-    if returned_stub(el::def(e, sf.def).returned[0] ?? ir::TyVoid) >= 0 {
+    if returned_stub(e.b.data.definitions[sf.def]!.returned[0] ?? ir::TyVoid) >= 0 {
       fns += [sf.def];
     }
   }
@@ -175,7 +175,7 @@ fn stub_returns(e: el::El) -> vector<integer> {
 // signature, a call lowers alike whichever file of the cycle the program entered first.
 fn settle_swept_returns(e: el::El, stubbed: vector<integer>) {
   for d in stubbed {
-    ret = el::def(e, d).returned[0] ?? ir::TyVoid;
+    ret = e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid;
     stub = returned_stub(ret);
     named = ret;
     if stub >= 0 {
@@ -246,12 +246,25 @@ pub fn elab_file(e: el::El, file: integer) {
         // The item read last is `it` itself, which stands above the bodies read ahead: its
         // statements are marked from the line the sweep had reached (`Walk::back`).
         keep_line = e.line;
-        for at in el_walk::ahead(e, it) {
-          el_walk::trace(e, at, it);
+        ahead_list = el_walk::ahead(e, it);
+        ai = 0;
+        #decreases len(ahead_list) - ai
+        while ai < len(ahead_list) {
+          at = ahead_list[ai]!;
           if at / el_walk::AT != e.source {
-            read_ahead_in(e, at / el_walk::AT, at % el_walk::AT);
+            aj = ai + 1;
+            #decreases len(ahead_list) - aj
+            while aj < len(ahead_list) && ahead_list[aj]! / el_walk::AT != e.source {
+              aj += 1;
+            }
+            for ak in ai..aj {
+              el_walk::trace(e, ahead_list[ak]!, it);
+            }
+            read_ahead_batch(e, ahead_list, ai, aj);
+            ai = aj;
             continue;
           }
+          el_walk::trace(e, at, it);
           x = at % el_walk::AT;
           if x == it {
             e.line = keep_line;
@@ -262,6 +275,7 @@ pub fn elab_file(e: el::El, file: integer) {
           if item_public(e, x) {
             publish(e, x, before);
           }
+          ai += 1;
         }
         el_walk::note_item(e, it, it#index);
       }
@@ -299,32 +313,41 @@ pub fn elab_file(e: el::El, file: integer) {
 // the header sweep read it, with that file's state — its source, its lines counted from 0, the
 // `use` names it may not have bound yet this pass (`el_walk::lend_uses`) — and this file's
 // state back after.
-fn read_ahead_in(e: el::El, source: integer, item: integer) {
-  w = el_walk::file_at(e, source);
-  if w < 0 {
-    return;
-  }
-  // Copies (record updates), not plain binds: a struct field's plain bind views its place,
-  // which the other file's tree is about to overwrite (`@FR-B-View`).
+fn read_ahead_batch(e: el::El, ahead_list: vector<integer>, from: integer, to: integer) {
   keep_p = syntax::Syntax { ..e.p };
   keep_file = e.file;
   keep_lines = [for l in e.lines { l }];
   keep_source = e.source;
   keep_line = e.line;
   keep_decl_line = e.decl_line;
-  e.p = syntax::Syntax { ..e.walk_files[w]!.p };
-  e.file = e.walk_files[w]!.file;
-  e.lines = [for l in e.walk_files[w]!.lines { l }];
-  e.source = source;
-  e.line = 0;
-  el_walk::lend_uses(e);
-  el_walk::item_key(e, item);
-  before = len(e.b.data.definitions);
-  top_item(e, item);
-  if item_public(e, item) {
-    publish(e, item, before);
+  cur_src = -1;
+  for ak in from..to {
+    at = ahead_list[ak]!;
+    source = at / el_walk::AT;
+    item = at % el_walk::AT;
+    if source != cur_src {
+      w = el_walk::file_at(e, source);
+      if w < 0 {
+        cur_src = -1;
+        continue;
+      }
+      e.p = syntax::Syntax { ..e.walk_files[w]!.p };
+      e.file = e.walk_files[w]!.file;
+      e.lines = [for l in e.walk_files[w]!.lines { l }];
+      e.source = source;
+      cur_src = source;
+    }
+    e.line = 0;
+    e.decl_line = keep_decl_line;
+    el_walk::lend_uses(e);
+    el_walk::item_key(e, item);
+    before = len(e.b.data.definitions);
+    top_item(e, item);
+    if item_public(e, item) {
+      publish(e, item, before);
+    }
+    el_walk::take_back_uses(e);
   }
-  el_walk::take_back_uses(e);
   e.p = keep_p;
   e.file = keep_file;
   e.lines = keep_lines;
@@ -471,22 +494,22 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
             el_schema::lay_out_late_enum(e, inst);
           }
         }
-        target_t = el::def(e, inst).returned[0] ?? ir::TyUnknown { n: fgs.stub };
+        target_t = e.b.data.definitions[inst]!.returned[0] ?? ir::TyUnknown { n: fgs.stub };
         if fgs.attr_nr < 0 {
-          rr_fg = rewrite_unknown(el::def(e, fgs.fn_nr).returned[0] ?? ir::TyVoid, fgs.stub, target_t);
+          rr_fg = rewrite_unknown(e.b.data.definitions[fgs.fn_nr]!.returned[0] ?? ir::TyVoid, fgs.stub, target_t);
           if rr_fg != null {
             e.b.data.definitions[fgs.fn_nr].returned = [rr_fg!];
           }
         } else if fgs.attr_nr < len(el::def(e, fgs.fn_nr).attributes) {
-          ra_fg = rewrite_unknown(el::def(e, fgs.fn_nr).attributes[fgs.attr_nr]!.typedef[0] ?? ir::TyVoid, fgs.stub, target_t);
+          ra_fg = rewrite_unknown(e.b.data.definitions[fgs.fn_nr]!.attributes[fgs.attr_nr]!.typedef[0] ?? ir::TyVoid, fgs.stub, target_t);
           if ra_fg != null {
             e.b.data.definitions[fgs.fn_nr].attributes[fgs.attr_nr].typedef = [ra_fg!];
             if el::def(e, fgs.fn_nr).def_type == el::DT_TYPE_TEMPLATE {
-              fgs_anm = el::def(e, fgs.fn_nr).attributes[fgs.attr_nr]!.name;
+              fgs_anm = e.b.data.definitions[fgs.fn_nr]!.attributes[fgs.attr_nr]!.name;
               fgs_tps = el::def(e, fgs.fn_nr).type_params;
               for id_fg in 0..len(e.b.data.definitions) {
                 if el::def(e, id_fg).instance_of == fgs.fn_nr && len(el::def(e, id_fg).instance_args) == len(fgs_tps) {
-                  fgs_binds = [for tpi in 0..len(fgs_tps) { el_types::TypeBinding { holder: fgs_tps[tpi]!, bound: el::def(e, id_fg).instance_args[tpi]! } }];
+                  fgs_binds = [for tpi in 0..len(fgs_tps) { el_types::TypeBinding { holder: fgs_tps[tpi]!, bound: e.b.data.definitions[id_fg]!.instance_args[tpi]! } }];
                   fgs_ia = el_ex_base::attr_nr(el::def(e, id_fg), fgs_anm);
                   if fgs_ia >= 0 {
                     e.b.data.definitions[id_fg].attributes[fgs_ia].typedef = [el_types::close_open(e, ra_fg!, fgs_binds)];
@@ -496,7 +519,7 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
             }
           }
           if fgs.attr_nr < len(el::def(e, fgs.fn_nr).variables.variables) {
-            rv_fg = rewrite_unknown(el::def(e, fgs.fn_nr).variables.variables[fgs.attr_nr]!.type_def[0] ?? ir::TyVoid, fgs.stub, target_t);
+            rv_fg = rewrite_unknown(e.b.data.definitions[fgs.fn_nr]!.variables.variables[fgs.attr_nr]!.type_def[0] ?? ir::TyVoid, fgs.stub, target_t);
             if rv_fg != null {
               e.b.data.definitions[fgs.fn_nr].variables.variables[fgs.attr_nr].type_def = [rv_fg!];
             }
@@ -516,12 +539,13 @@ fn judge_cycle_stubs(e: el::El) {
     return;
   }
   for d in 0..len(e.b.data.definitions) {
-    df = el::def(e, d);
-    if df.def_type != el::DT_UNKNOWN || df.source == e.source || e.speculative.contains(d) {
+    df_dt = e.b.data.definitions[d]!.def_type;
+    df_src = e.b.data.definitions[d]!.source;
+    if df_dt != el::DT_UNKNOWN || df_src == e.source || e.speculative.contains(d) {
       continue;
     }
-    bound = el::source_nr(e, df.source, df.name);
-    if bound >= 0 && bound != d && el::def(e, bound).def_type != el::DT_UNKNOWN {
+    bound = el::source_nr(e, df_src, e.b.data.definitions[d]!.name);
+    if bound >= 0 && bound != d && e.b.data.definitions[bound]!.def_type != el::DT_UNKNOWN {
       rewrite_unknown_refs(e, d, bound);
       continue;
     }
@@ -534,51 +558,95 @@ fn judge_cycle_stubs(e: el::El) {
 // runs it so a type declared after a signature named it is that signature's type before any
 // body is read; between the passes it runs again inside `resolve_adopted_stubs`.
 fn rewrite_adopted_stubs(e: el::El) {
+  if len(e.adopted) == 0 {
+    return;
+  }
+  n_defs = len(e.b.data.definitions);
+  is_stub: vector<boolean> = [for _ in 0..n_defs { false }];
+  targets: vector<ir::TypeT> = [for _ in 0..n_defs { ir::TyVoid }];
+  active: vector<integer> = [];
   for _round in 0..4 {
+    any_round = false;
     for st in e.adopted {
-      target = el_schema::named_type(e, st);
-      if el::def(e, st).def_type == el::DT_TYPE_TEMPLATE || target is TyUnknown {
+      if st < 0 || st >= len(e.b.data.definitions) {
         continue;
       }
-      rewrite_stub(e, st, target);
+      target = el_schema::named_type(e, st);
+      if e.b.data.definitions[st]!.def_type == el::DT_TYPE_TEMPLATE || target is TyUnknown {
+        if st < len(is_stub) {
+          is_stub[st] = false;
+        }
+        continue;
+      }
+      #ends "grows `is_stub` and `targets` up to `st + 1`"
+      while st >= len(is_stub) {
+        is_stub += [false];
+        targets += [ir::TyVoid];
+      }
+      was_active = is_stub[st]!;
+      is_stub[st] = false;
+      rt = rewrite_unknown_batch(target, is_stub, targets);
+      if rt != null {
+        target = rt!;
+      }
+      for prev in active {
+        if prev != st && is_stub[prev]! {
+          rp = rewrite_unknown(targets[prev]!, st, target);
+          if rp != null {
+            targets[prev] = rp!;
+          }
+        }
+      }
+      is_stub[st] = true;
+      if !was_active {
+        active += [st];
+      }
+      targets[st] = target;
+      any_round = true;
+    }
+    if any_round {
+      rewrite_stubs_batch(e, is_stub, targets);
     }
   }
   // (`Data::resolve_adopted_stubs`' last step: a tuple whose member was a stub could not register
   // its `__tuple<…>` record — a struct field above all, `struct W { t: (integer, Q) }`, which
   // nothing re-parses — so every signature's and field's tuple is minted now, before the layout.)
-  if len(e.adopted) > 0 {
-    for td0 in 0..len(e.b.data.definitions) {
-      td0_pos = ir::Position { ..el::def(e, td0).position };
-      el_ex_closure::ensure_tuple_defs(e, el::def(e, td0).returned[0] ?? ir::TyVoid, td0_pos);
-      for ta0_i in 0..len(el::def(e, td0).attributes) {
-        el_ex_closure::ensure_tuple_defs(e, el::def(e, td0).attributes[ta0_i]!.typedef[0] ?? ir::TyVoid, td0_pos);
-      }
+  for td0 in 0..len(e.b.data.definitions) {
+    td0_pos = ir::Position { ..e.b.data.definitions[td0]!.position };
+    td0_ret = el_ir::clone_type(e.b.data.definitions[td0]!.returned[0] ?? ir::TyVoid);
+    el_ex_closure::ensure_tuple_defs(e, td0_ret, td0_pos);
+    for ta0_i in 0..len(e.b.data.definitions[td0]!.attributes) {
+      td0_at = el_ir::clone_type(e.b.data.definitions[td0]!.attributes[ta0_i]!.typedef[0] ?? ir::TyVoid);
+      el_ex_closure::ensure_tuple_defs(e, td0_at, td0_pos);
     }
   }
 }
 
-// `Data::rewrite_unknown_refs`: every `Unknown(st)` in an attribute, a variable or a return
-// becomes `target`.
-fn rewrite_stub(e: el::El, st: integer, target: ir::TypeT) {
+// `Data::rewrite_unknown_refs`: every `Unknown(st)` for an active stub in an attribute, a
+// variable or a return becomes `targets[st]`.
+fn rewrite_stubs_batch(e: el::El, is_stub: vector<boolean>, targets: vector<ir::TypeT>) {
   for d in 0..len(e.b.data.definitions) {
-    for a in 0..len(e.b.data.definitions[d]!.attributes) {
-      r = rewrite_unknown(e.b.data.definitions[d]!.attributes[a]!.typedef[0] ?? ir::TyVoid, st, target);
+    n_attrs = len(e.b.data.definitions[d]!.attributes);
+    for a in 0..n_attrs {
+      r = rewrite_unknown_batch(e.b.data.definitions[d]!.attributes[a]!.typedef[0] ?? ir::TyVoid, is_stub, targets);
       if r != null {
         e.b.data.definitions[d].attributes[a].typedef = [r!];
       }
     }
-    for v in 0..len(e.b.data.definitions[d]!.variables.variables) {
-      r = rewrite_unknown(e.b.data.definitions[d]!.variables.variables[v]!.type_def[0] ?? ir::TyVoid, st, target);
+    n_vars = len(e.b.data.definitions[d]!.variables.variables);
+    for v in 0..n_vars {
+      r = rewrite_unknown_batch(e.b.data.definitions[d]!.variables.variables[v]!.type_def[0] ?? ir::TyVoid, is_stub, targets);
       if r != null {
         e.b.data.definitions[d].variables.variables[v].type_def = [r!];
       }
     }
     // loft#2497: a return that holds an adopted stub inside it (`vector<Memo>`) is rewritten to the type.
-    if e.b.data.definitions[d]!.def_type == el::DT_FUNCTION || e.b.data.definitions[d]!.def_type == el::DT_TYPE {
+    dt = e.b.data.definitions[d]!.def_type;
+    if dt == el::DT_FUNCTION || dt == el::DT_TYPE {
       ret0 = e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid;
       rb0 = el_types::base(ret0);
-      if (!(rb0 is TyUnknown) || e.b.data.definitions[d]!.def_type == el::DT_TYPE || e.b.data.definitions[d]!.synthetic == "enum_dispatcher") && !(rb0 is TyTuple) {
-        rr = rewrite_unknown(ret0, st, target);
+      if (!(rb0 is TyUnknown) || dt == el::DT_TYPE || e.b.data.definitions[d]!.synthetic == "enum_dispatcher") && !(rb0 is TyTuple) {
+        rr = rewrite_unknown_batch(ret0, is_stub, targets);
         if rr != null {
           e.b.data.definitions[d].returned = [rr!];
         }
@@ -596,7 +664,8 @@ fn rewrite_unknown_refs(e: el::El, stub: integer, target: integer) {
     if rr != null {
       e.b.data.definitions[d].returned = [rr!];
     }
-    for a in 0..len(e.b.data.definitions[d]!.attributes) {
+    n_attrs = len(e.b.data.definitions[d]!.attributes);
+    for a in 0..n_attrs {
       r = rewrite_unknown(e.b.data.definitions[d]!.attributes[a]!.typedef[0] ?? ir::TyVoid, stub, tt);
       if r != null {
         e.b.data.definitions[d].attributes[a].typedef = [r!];
@@ -675,14 +744,14 @@ fn resolve_late_lambda_returns(e: el::El) {
     if cd < 0 || lr.lambda < 0 || lr.lambda >= len(e.b.data.definitions) {
       continue;
     }
-    raw = el_types::without_deps(el_types::unrewritten(el::def(e, cd).returned[0] ?? ir::TyVoid));
+    raw = el_types::without_deps(el_types::unrewritten(e.b.data.definitions[cd]!.returned[0] ?? ir::TyVoid));
     if el_types::is_unknown(raw) || (el_types::base(raw) is TyVoid) || (el_types::base(raw) is TyNever) {
       continue;
     }
-    if lr.set_param0 && len(el::def(e, lr.lambda).attributes) > 0 && el_types::is_unknown(el::def(e, lr.lambda).attributes[0]!.typedef[0] ?? ir::TyVoid) {
+    if lr.set_param0 && len(el::def(e, lr.lambda).attributes) > 0 && el_types::is_unknown(e.b.data.definitions[lr.lambda]!.attributes[0]!.typedef[0] ?? ir::TyVoid) {
       e.b.data.definitions[lr.lambda].attributes[0].typedef = [raw];
     }
-    cur_ret = el::def(e, lr.lambda).returned[0] ?? ir::TyVoid;
+    cur_ret = e.b.data.definitions[lr.lambda]!.returned[0] ?? ir::TyVoid;
     if (el_types::base(cur_ret) is TyVoid) || el_types::is_unknown(cur_ret) {
       boxed = el_ex_tuple::tuple_return_rewrite(e, raw, false, ir::Position { ..el::def(e, lr.lambda).position });
       e.b.data.definitions[lr.lambda].returned = [boxed];
@@ -698,7 +767,7 @@ fn widen_late_call_joins(e: el::El) {
     if cd < 0 || j.ctx < 0 || j.ctx >= len(e.b.data.definitions) {
       continue;
     }
-    inner = match el::def(e, cd).returned[0] ?? ir::TyVoid { TyOptional { inner: oi } => oi, _ => ir::TyVoid };
+    inner = match e.b.data.definitions[cd]!.returned[0] ?? ir::TyVoid { TyOptional { inner: oi } => oi, _ => ir::TyVoid };
     if inner is TyVoid {
       continue;
     }
@@ -712,6 +781,52 @@ fn widen_late_call_joins(e: el::El) {
     }
     e.b.data.definitions[j.ctx].variables.variables[j.v].type_def = [ir::TyOptional { inner: cur }];
     e.late_null_lines += [el::VarNullLine { ctx: j.ctx, v: j.v, line: j.line }];
+  }
+}
+
+fn rewrite_unknown_batch(t: ir::TypeT, is_stub: vector<boolean>, targets: vector<ir::TypeT>) -> ir::TypeT? {
+  match t {
+    TyUnknown { n } => if n >= 0 && n < len(is_stub) && is_stub[n]! { targets[n]! } else { null },
+    TyReference { n, dep } => if n >= 0 && n < len(is_stub) && is_stub[n]! {
+      target = targets[n]!;
+      if dep.contains(el_types::MARKER) {
+        td = match target { TyReference { n: rn } => rn, TyEnum { n: en, is_ref } => if is_ref { en } else { -1 }, _ => -1 };
+        if td >= 0 && td != n { ir::TyReference { n: td, dep: dep } } else { null }
+      } else {
+        el_types::with_deps(target, dep)
+      }
+    } else { null },
+    TyVector { inner, dep } => {
+      r = rewrite_unknown_batch(inner, is_stub, targets);
+      if r == null { null } else { ir::TyVector { inner: r!, dep: dep } }
+    },
+    TyRefVar { inner } => {
+      r = rewrite_unknown_batch(inner, is_stub, targets);
+      if r == null { null } else { ir::TyRefVar { inner: r! } }
+    },
+    TyRewritten { inner } => {
+      r = rewrite_unknown_batch(inner, is_stub, targets);
+      if r == null { null } else { ir::TyRewritten { inner: r! } }
+    },
+    TyOptional { inner } => {
+      r = rewrite_unknown_batch(inner, is_stub, targets);
+      if r == null { null } else if (r! is TyOptional) { r } else { ir::TyOptional { inner: r! } }
+    },
+    TyTuple { elems } => {
+      changed = false;
+      out: vector<ir::TypeT> = [];
+      for x in elems {
+        r = rewrite_unknown_batch(x, is_stub, targets);
+        if r != null {
+          changed = true;
+          out += [r!];
+        } else {
+          out += [x];
+        }
+      }
+      if changed { ir::TyTuple { elems: out } } else { null }
+    },
+    _ => null
   }
 }
 
@@ -1284,7 +1399,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
   } else {
     for upa in arguments {
-      if upa#index < len(el::def(e, e.context).attributes) && el_types::any_unresolved([el::def(e, e.context).attributes[upa#index]!.typedef[0] ?? ir::TyVoid]) && !el_types::any_unresolved([upa.typedef]) {
+      if upa#index < len(el::def(e, e.context).attributes) && el_types::any_unresolved([e.b.data.definitions[e.context]!.attributes[upa#index]!.typedef[0] ?? ir::TyVoid]) && !el_types::any_unresolved([upa.typedef]) {
         e.b.data.definitions[e.context].attributes[upa#index].typedef = [upa.typedef];
       }
     }
@@ -1367,10 +1482,10 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   // A short lambda whose hint names no result answers what its body does: the first pass reads
   // the body and records that, the second finds it on the definition.
-  entry_rt = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+  entry_rt = e.b.data.definitions[e.context]!.returned[0] ?? ir::TyVoid;
   infers = hint is TyFunction && el_types::is_unknown(hint_ret) && ret == null && (len(short_names) > 0 || short);
   if infers && !e.first_pass {
-    rt = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+    rt = el_ir::clone_type(e.b.data.definitions[e.context]!.returned[0] ?? ir::TyVoid);
   }
   // A lambda is declared where it is first read, on any first-pass walk (`parse_lambda` sets
   // its result on `first_pass`): its body is read only on the body sweep, which declares no
@@ -1453,7 +1568,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           el_vars::set_value_const(vars, v, lam_site);
         }
       } else {
-        if a#index < len(el::def(e, e.context).attributes) && el_types::type_has_unresolved(el::def(e, e.context).attributes[a#index]!.typedef[0] ?? ir::TyVoid) && !el_types::type_has_unresolved(a.typedef) {
+        if a#index < len(el::def(e, e.context).attributes) && el_types::type_has_unresolved(e.b.data.definitions[e.context]!.attributes[a#index]!.typedef[0] ?? ir::TyVoid) && !el_types::type_has_unresolved(a.typedef) {
           e.b.data.definitions[e.context].attributes[a#index].typedef = [a.typedef];
         }
         if a#index < len(vars.vars) && el_types::type_has_unresolved(el_vars::tp(vars, a#index)) && !el_types::type_has_unresolved(a.typedef) {
@@ -1547,12 +1662,12 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     if !e.first_pass && (!(made && starts_with(name, "__lambda_")) || env_variable("LOFT_NO_LAMBDA_CLOSURE_PARENT") == null) {
       seeds = el_cell::flip(e, vars);
     }
-    vars.start_ret_deps = el_types::deps(el::def(e, e.context).returned[0] ?? ir::TyVoid);
+    vars.start_ret_deps = el_types::deps(e.b.data.definitions[e.context]!.returned[0] ?? ir::TyVoid);
     e.self_view_tail = !e.first_pass && body != null && el_def_types::tail_names_one_of(e, body!, [for ta in arguments { ta.name }]);
     // (The return buffer the first pass held back from the result is named before the body.)
     if !e.first_pass && e.owed_buffer.contains(e.context) {
       oba = el_ex_base::attr_nr(el::def(e, e.context), "__retbuf");
-      oret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+      oret = e.b.data.definitions[e.context]!.returned[0] ?? ir::TyVoid;
       if oba >= 0 && !el_types::deps(oret).contains(oba) {
         e.b.data.definitions[e.context].returned = [el_types::with_deps(oret, el_types::deps(oret) + [oba])];
       }
@@ -2057,7 +2172,7 @@ fn reject_shared_mutable_scalar_captures(e: el::El, vars: el_vars::Vars, parent:
     // `@FR-L-CapOne` — closures that cannot both be built on one run (opposite arms, or an
     // arm that returns and the code after it) leave the cell one owner on each run, which is all
     // @C74 asks for (P17-G4): refused where two of them can coexist, at the second.
-    body_c = el::def(e, parent).code[0] ?? ir::NdNull;
+    body_c = e.b.data.definitions[parent]!.code[0] ?? ir::NdNull;
     no_excl = env_variable("LOFT_NO_EXCLUSIVE_CAPTURERS") != null;
     second = -1;
     for ca in capturing {
@@ -2253,7 +2368,7 @@ pub fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
       // (A `-> Self?` vector answer is not carried past its stub: registered as Rust registers it,
       // then refused by name.  Record and struct-enum `-> Self?` answers share their dense twin's
       // `__retbuf` ABI, `@FR-N-Road`, loft#1934.)
-      rt_chk = el::def(e, sd).returned[0] ?? ir::TyVoid;
+      rt_chk = e.b.data.definitions[sd]!.returned[0] ?? ir::TyVoid;
       if (el_types::base(rt_chk) is TyVector) && (rt_chk is TyOptional) {
         el::refuse(e, "a bound method answering a tuple, a keyed collection or a nullable heap value");
         return false;
@@ -2388,7 +2503,7 @@ fn promote_forward_tuple_returns(e: el::El, adopted: vector<integer>) {
     if dt != el::DT_FUNCTION && dt != el::DT_GENERIC {
       continue;
     }
-    ret = el::def(e, d).returned[0] ?? ir::TyVoid;
+    ret = e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid;
     // (A nullable tuple return stays as declared, as `boxed_tuple_return` boxes the plain one.)
     if ret is TyOptional || !(el_types::base(ret) is TyTuple) {
       continue;
@@ -2434,7 +2549,7 @@ fn promote_forward_ref_tuple_params(e: el::El, adopted: vector<integer>) {
       continue;
     }
     for a in 0..len(el::def(e, d).attributes) {
-      at0 = el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid;
+      at0 = e.b.data.definitions[d]!.attributes[a]!.typedef[0] ?? ir::TyVoid;
       rel = match at0 { TyRefVar { inner: rin } => match rin { TyTuple { elems: rie } => rie, _ => [] }, _ => [] };
       if len(rel) == 0 || len([for rm in rel if rm is TyOptional || el_types::base(rm) is TyRoutine || el_types::base(rm) is TyTuple || el_types::type_has_unresolved(rm) { 1 }]) > 0 {
         continue;
@@ -2447,7 +2562,7 @@ fn promote_forward_ref_tuple_params(e: el::El, adopted: vector<integer>) {
       linked = ir::TyRefVar { inner: ir::TyReference { n: rtd, dep: [] } };
       e.b.data.definitions[d].attributes[a].typedef = [linked];
       vars = el_vars::load(el::def(e, d).variables);
-      v = el_vars::var(vars, el::def(e, d).attributes[a]!.name);
+      v = el_vars::var(vars, e.b.data.definitions[d]!.attributes[a]!.name);
       if v >= 0 {
         el_vars::set_type(vars, v, linked);
         e.b.data.definitions[d].variables = el_vars::stored(vars);
@@ -2552,7 +2667,7 @@ fn forward_enum_dispatch_retbuf(e: el::El, n: ir::Node, rv: integer) -> ir::Node
     NdCall { def_nr, args } => {
       if el::def(e, def_nr).name == "OpIf" && len(args) == 3 {
         ir::NdCall { def_nr: def_nr, args: [args[0]!, forward_enum_dispatch_retbuf(e, args[1]!, rv), args[2]!] }
-      } else if len(args) + 1 == len(el::def(e, def_nr).attributes) && el::def(e, def_nr).attributes[-1]!.hidden {
+      } else if len(args) + 1 == len(el::def(e, def_nr).attributes) && e.b.data.definitions[def_nr]!.attributes[-1]!.hidden {
         ir::NdCall { def_nr: def_nr, args: args + [ir::NdVar { n: rv }] }
       } else {
         n
@@ -2649,7 +2764,7 @@ fn one_body_per_receiver(e: el::El, name: text, arguments: vector<Argument>, aft
     }
     for c in candidates {
       if other < 0 && c >= 0 && len(el::def(e, c).attributes) > 0 {
-        p = el::def(e, c).attributes[0]!;
+        p = e.b.data.definitions[c]!.attributes[0]!;
         if p.name != "self" && p.name != "both" {
           pt = p.typedef[0] ?? ir::TyVoid;
           ptwin = if el_types::unlink(pt) is TyOptional { el_types::peel_link(pt) } else { ir::TyOptional { inner: el_types::peel_link(pt) } };
@@ -2751,7 +2866,7 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
           }
           // `@FR-F-Recv`: `m(τ)` and `m(τ?)` are one method's two receiver spellings, two keys
           // sharing the type's slot — which the DENSE one owns, in either declaration order.
-          slot_nullable = slot >= 0 && el_types::unlink(el::def(e, slot).attributes[0]!.typedef[0] ?? ir::TyVoid) is TyOptional;
+          slot_nullable = slot >= 0 && el_types::unlink(e.b.data.definitions[slot]!.attributes[0]!.typedef[0] ?? ir::TyVoid) is TyOptional;
           new_nullable = el_types::unlink(t) is TyOptional;
           if slot >= 0 && slot_nullable != new_nullable {
             take_slot = if new_nullable { -1 } else { a#index };
@@ -2885,7 +3000,7 @@ fn withdraw_written_text_buffers(e: el::El, vars: el_vars::Vars, d: integer) {
     if a < 0 {
       continue;
     }
-    at = el::def(e, d).attributes[a]!;
+    at = e.b.data.definitions[d]!.attributes[a]!;
     if !at.hidden || !match el_types::base(at.typedef[0] ?? ir::TyVoid) { TyRefVar { inner: ti } => el_types::base(ti) is TyText, _ => false } {
       continue;
     }

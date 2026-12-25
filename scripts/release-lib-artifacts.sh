@@ -7,7 +7,7 @@
 #
 # For every library the registry publishes, at its latest non-yanked version, install it
 # into a scratch home and run a program
-# that only `use`s it, the way a user's first run does: that run compiles the library and
+# that only `use`s it under LOFT_REQUIRE_NATIVE=1: that run compiles the library and
 # its dependencies into each package's `native-auto/`, under the names a user's run of this
 # loft computes for them.  Every artifact found there is copied to OUT, and
 # OUT/lib-artifacts-<triple>.json lists them — package, version, triple, stem, file, sha256,
@@ -79,7 +79,7 @@ identity="$("$loft" build-native --identity)" \
   || { echo "release-lib-artifacts: $loft cannot report its identity" >&2; exit 2; }
 exe_id="$(printf '%s\n' "$identity" | sed -n 's/^loft_exe_id: //p')"
 triple="$(printf '%s\n' "$identity" | sed -n 's/^triple: //p')"
-# Each library's hosted C unit, as a user's first run builds it (@PLN206 P6): what a run with
+# Each library's hosted C unit (@PLN206 P6): what a run with
 # no C compiler adopts.
 env_run() {
   env LOFT_HOME="$home" HOME="$home" LOFT_NO_CACHE=1 LOFT_TIMEOUT=900 \
@@ -100,7 +100,7 @@ while IFS=$'\t' read -r name version; do
     failed=$((failed + 1))
     continue
   fi
-  if (cd "$proj" && env_run "$loft" --interpret src/main.loft >"$work/$name.run" 2>&1); then
+  if (cd "$proj" && env_run env LOFT_REQUIRE_NATIVE=1 "$loft" --interpret src/main.loft >"$work/$name.run" 2>&1); then
     built=$((built + 1))
   else
     echo "  --  $name $version: the run failed — $(tail -1 "$work/$name.run")"

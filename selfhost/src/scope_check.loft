@@ -183,6 +183,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   ops.disturbed = scope_view_walk::disturbed_params(b);
   ops.cw_done = [for _ in 0..len(b.data.definitions) { false }];
   ops.cw_mask = [for _ in 0..len(b.data.definitions) { 0 }];
+  vw = scope_view_walk::new_walker(b, ops.disturbed);
+  ref_reach = scope_literal_host::set_ref_reach(b);
   // The definitions with a settled body: the standard library's, and each one laid out below.
   settled: vector<boolean> = [for d in b.data.definitions { d#index < from }];
   // The functions refused so far: Rust laid each out before the ones after it, so a summary of
@@ -237,7 +239,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // Rust reads the definition's code during a scan (`data.def(d_nr).code()`): the parsed body
       // first, then each scan's result, installed before the next.
       installed = d.code[0]!;
-      ph = scope_phase::run_scan_phase(b, ops, d_nr, orig_code, vars, stale, [], [], [], installed);
+      ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], [], [], installed);
       installed = ph.code;
       late = ph.late;
       // A reassignment the scan wrote out per arm was seen in its VALUE form by every analysis
@@ -253,7 +255,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
         rw = scope_scan_set::rewrite_written_out(b, orig_code, vars, ph.written_v, ph.written_t, hit);
         if hit[0] {
           orig_code = rw;
-          ph = scope_phase::run_scan_phase(b, ops, d_nr, orig_code, vars, stale, [], late, sunk, installed);
+          ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], late, sunk, installed);
           installed = ph.code;
           for v in ph.late {
             if !late.contains(v) {
@@ -268,7 +270,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // A local an early sweep skipped as a view and the scan then made an owner: scan again
       // with it read as an owner from the start.  The rescans below carry the set.
       if why == "" && len(late) > 0 {
-        ph = scope_phase::run_scan_phase(b, ops, d_nr, orig_code, vars, stale, [], late, sunk, installed);
+        ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], late, sunk, installed);
         installed = ph.code;
         why = ph.why;
         for v in ph.late {
@@ -290,7 +292,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
               scope_scan::put(cmap, c.local, c.block);
             }
           }
-          ph = scope_phase::run_scan_phase(b, ops, d_nr, orig_code, vars, stale, cmap, late, sunk, installed);
+          ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, cmap, late, sunk, installed);
           installed = ph.code;
           why = ph.why;
           for c in confined {
@@ -354,7 +356,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // `@FR-R-ForwardResult` — a returned local bound from a call is built in the return buffer.
       code = scope_forward_result::rewrite(b, d_nr, code, ph.function);
       // `@FR-R-MoveLast`'s host clause, then `@FR-R-LiteralAppend`.
-      code = scope_literal_host::rewrite(b, d, code, ph.function, d.code[0]!, d.variables);
+      code = scope_literal_host::rewrite(b, d, code, ph.function, d.code[0]!, d.variables, d_nr: d_nr, reach_set_ref: ref_reach);
       code = scope_literal_append::rewrite(b, d, code, ph.function);
       // `@FR-R-ReturnField`.
       code = scope_return_field::rewrite(b, d, code, ph.function);
@@ -417,6 +419,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f));
       zcode = scope::zero_var_size(code);
       b.data.definitions[d_nr].code = [zcode];
+      scope_view_walk::clear_pd_memo(vw);
       settled[d_nr] = true;
     }
   }

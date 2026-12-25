@@ -31,7 +31,6 @@ struct FnCapture {
 }
 
 struct SharedWalk {
-  b: ir::Bundle,
   f: ir::Function,
   set_dbref: integer,
   held: vector<Held>,
@@ -168,15 +167,15 @@ fn note_capture(sw: SharedWalk, w: integer, c: integer) {
 
 // The walk, path by path: the arms of a branch start from
 // one state and meet in one.
-fn visit(sw: SharedWalk, n: ir::Node) {
+fn visit(b: ir::Bundle, sw: SharedWalk, n: ir::Node) {
   match scope_fn::unspan(n) {
     NdIf { cond, t, f: e } => {
-      visit(sw, cond);
+      visit(b, sw, cond);
       before = copy_held(sw.held);
-      visit(sw, t);
+      visit(b, sw, t);
       then = copy_held(sw.held);
       sw.held = before;
-      visit(sw, e);
+      visit(b, sw, e);
       if scope_free_vars::expr_ends_in_return(e) {
         sw.held = then;
       } else if !scope_free_vars::expr_ends_in_return(t) {
@@ -188,13 +187,13 @@ fn visit(sw: SharedWalk, n: ir::Node) {
       for _pass in 0..2 {
         before = copy_held(sw.held);
         for op in block[0]!.operators {
-          visit(sw, op);
+          visit(b, sw, op);
         }
         meet(sw, before);
       }
     },
     NdSet { var: v, inner } => {
-      visit(sw, inner);
+      visit(b, sw, inner);
       // A name set to null holds nothing to share: the scope pass empties each name where it
       // lets go, and this walk answers the same before that pass and after.
       if v >= 0 && is_fn_local(sw.f, v) && !(scope_fn::unspan(inner) is NdNull) {
@@ -214,18 +213,18 @@ fn visit(sw: SharedWalk, n: ir::Node) {
     NdCall { def_nr, args } => {
       if def_nr == sw.set_dbref && len(args) > 2 {
         w = match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 };
-        c = scope_capture_builds::filled_capture(sw.b, args[2]);
+        c = scope_capture_builds::filled_capture(b, args[2]);
         if w >= 0 && c >= 0 && c % 2 == 1 && scope_capture_builds::is_record_local(sw.f, w) {
           note_capture(sw, w, c / 2);
         }
       }
       for ch in args {
-        visit(sw, ch);
+        visit(b, sw, ch);
       }
     },
     _ => {
       for ch in scope_fn::children(n) {
-        visit(sw, ch);
+        visit(b, sw, ch);
       }
     }
   }
@@ -242,8 +241,8 @@ pub fn branch_shared_captures(b: ir::Bundle, f: ir::Function, set_dbref: integer
   if env_variable("LOFT_NO_BRANCH_SHARED_BORROW") != null {
     return out;
   }
-  sw = SharedWalk { b: b, f: f, set_dbref: set_dbref, held: [], count: [], caps: [] };
-  visit(sw, code);
+  sw = SharedWalk { f: f, set_dbref: set_dbref, held: [], count: [], caps: [] };
+  visit(b, sw, code);
   caps = sw.caps;
   if len(caps) < 2 || len([for c in caps if c.branch { 1 }]) == 0 {
     return out;

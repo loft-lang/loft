@@ -377,6 +377,12 @@ impl Parser {
                 Delivery::Rename(extra)
             } else if native_forwarder {
                 Delivery::ForwardCopy
+            } else if !self.first_pass
+                && context == "return from block"
+                && Self::is_built_apart(last)
+                && !slice_tail_delivery_off()
+            {
+                Delivery::Materialize
             } else {
                 Delivery::AsIs
             }
@@ -1883,4 +1889,10 @@ impl Parser {
             }
         });
     }
+}
+
+/// `LOFT_NO_SLICE_TAIL_DELIVERY=1` (loft#2998): a tail that is a slice or a file read hands back
+/// the store it built, and the function's return buffer goes unused.
+pub(super) fn slice_tail_delivery_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_SLICE_TAIL_DELIVERY").is_some())
 }
