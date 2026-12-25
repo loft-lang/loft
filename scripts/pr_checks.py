@@ -53,8 +53,15 @@ BY_NAME = {
     "clippy-windows": "rustup target add x86_64-pc-windows-msvc && cargo clippy --lib --bins "
                       "--no-default-features --features mmap,native-extensions,threading,random "
                       "--target x86_64-pc-windows-msvc -- -D warnings",
+    # The front end's allocation counts against their pins, a row per build profile.
+    "allocation-pins": "cargo test -q --test frontend_counts -- --ignored",
+    "allocation-pins-release": "cargo test --release -q --test frontend_counts -- --ignored",
     "doc-drift": "scripts/check_doc_drift.sh",
     "doc-timeline": "python3 scripts/doc_lint.py --since {base} --changed --fail-on timeline",
+    # What a runner regenerates (`scripts/derive-ci.sh`), and is there a check for: the browser
+    # bundle's source stamp, and the sprite pack of the gallery's game.
+    "bundle-stamp": "[ \"$(scripts/wasm_bundle_stamp.sh)\" = \"$(cat doc/pkg-src.stamp)\" ]",
+    "sprite-pack": "cd tools/brick-buster && LOFT_NO_NATIVE_LIBS=1 ../../target/release/loft --interpret check_pack.loft",
     "loft-format": "target/release/loft fmt --check selfhost lib",
 }
 

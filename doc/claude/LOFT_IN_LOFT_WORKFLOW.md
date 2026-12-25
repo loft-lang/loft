@@ -164,6 +164,7 @@ gh api repos/loft-lang/loft/actions/jobs/<job id>/logs
 | `C from Rust and from loft in loft` | nothing: it reports, see the next question |
 | `clippy`, `hygiene`, `census`, `rules, decisions, suite pin`, `documents and catalogues` | the Rust sources, the counted lists, the citations and the documentation are in order |
 | `quick checks of every push` | the text checks a pull request runs are green too: format, catalogue, receipts, documentation (`scripts/pr_checks.py`) |
+| `Rust tests 1/3 (…)`, `front-end allocation pins` | the Rust tests of what changed since `integration-ready`, which the name says; the whole curated set where the change reaches every test (`scripts/pass_tests.py plan`) |
 | `integration-ready` | all of the above but the report on the C; the branch has moved to this commit |
 
 After it the round runs on that commit (`gh run list -R loft-lang/loft -w ready-round.yml`): the
