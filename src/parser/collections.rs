@@ -1721,28 +1721,6 @@ impl Parser {
         v_block(ops, Type::Void, "keyed_link_write")
     }
 
-    /// The whole write `p = val` through a `&R` / `&R?` parameter `v` whose place holds a record
-    /// of type `inner` (@C185): a copy INTO that record, after a fresh one is installed where a
-    /// nullable place is empty.
-    pub(crate) fn write_into_param(
-        &mut self,
-        to: &Value,
-        v: u16,
-        val: &Value,
-        inner: &Type,
-    ) -> Value {
-        let Type::Optional(rec) = inner else {
-            return self.copy_ref(to, val, inner);
-        };
-        let rec = (**rec).clone();
-        let copy = self.copy_ref(to, val, &rec);
-        if self.first_pass {
-            return copy;
-        }
-        let install = self.install_into_empty_param(v, &rec);
-        Value::Insert(vec![install, copy])
-    }
-
     /// `r = p` into the return buffer `r` (`@FR-R-Rebind`, `@FR-B-Copy`): the buffer the caller
     /// offers is kept, a fresh record minted only where it offers none, as a record literal
     /// built in the buffer does (`@PLN157 § V-d`), and `p` is copied into it.  Where the caller
@@ -1772,7 +1750,7 @@ impl Parser {
     /// (@C185): the place then holds a record the write copies into.  The fresh record goes to
     /// the place, which releases it as it releases every record it holds; the work ref that
     /// made it is never this frame's to free.
-    fn install_into_empty_param(&mut self, v: u16, rec: &Type) -> Value {
+    pub(crate) fn install_into_empty_param(&mut self, v: u16, rec: &Type) -> Value {
         let w = self.vars.work_refs_p2(rec, &mut self.lexer);
         self.vars.set_skip_free(w);
         let d = match rec.base() {
@@ -2364,15 +2342,17 @@ impl Parser {
         // A `&R?` (and a struct-enum `&E?`) place may be empty: a fresh record is installed
         // there first (`install_into_empty_param`), so the write copies into a record either
         // way and its value is this frame's to release — no run-time test picks a release.  A
-        // value that may be null keeps the swap, which ends the record as the place's release.
+        // value that may be null keeps the swap, which ends the record as the place's release;
+        // a choice is written out by its arms, and so is one through a link to a local
+        // (`link_writes_into`, loft#3013).
         if op == "="
             && let Value::Var(v) = to.unspan()
-            && self.param_writes_into(*v, src_tp)
             && let Type::RefVar(inner) = f_type.base()
             && (!rhs_link || self.produces_whole_record(val))
+            && (self.param_writes_into(*v, src_tp) || self.link_writes_into(*v, val, src_tp))
         {
             let inner = (**inner).clone();
-            return self.write_into_param(to, *v, val, &inner);
+            return self.write_into_link(to, *v, val, &inner, src_tp);
         }
         // @PLN25 index flip — an element WRITE `v[i] = h` is an lvalue slot, not a nullable
         // read: under the flip `v[i]` types `Optional(Reference/Enum)`, but the slot itself

@@ -3832,6 +3832,7 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
       // An `&` local is bound to the variable `OpCreateStack` names: it points there, and
       // every later read and write of it goes through.
       if w.links[var]! && (!w.params[var]! || link_set_repoints(x.b, w, var, inner)) {
+        if cgen_transient::refuses_link(x.b, w, inner) { return; }
         to = stack_target(x.b, w, inner);
         checked_ptr = false;
         if to == "" && cgen_types::is_link_target(shape) && ((loop_shape::unspan(inner) is NdCall) || (loop_shape::unspan(inner) is NdCallRef)) && !(w.store_links[var] ?? false) {

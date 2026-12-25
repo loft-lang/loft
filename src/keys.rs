@@ -1931,6 +1931,22 @@ pub fn snapshot_release() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_SNAPSHOT_RELEASE"))
 }
 
+/// `@FR-B-Ref-Write`, **DEFAULT ON**, both backends: a choice written through a `&` variable is
+/// copied into the place it names, by its arms where the place may be empty (loft#3013).
+/// `LOFT_NO_LINK_CHOICE_INTO=1` makes the arm's record the place's own: its store is freed twice.
+pub fn link_choice_into() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LINK_CHOICE_INTO"))
+}
+
+/// `@FR-H-Copy`, **DEFAULT ON**, both backends: only the arm of a choice whose value lies inside
+/// the place it is written to is copied out first (loft#3014).  `LOFT_NO_ARM_STAGE=1` copies the
+/// whole choice out where any part of it reads the place, its condition too.
+pub fn arm_stage() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ARM_STAGE"))
+}
+
 /// `@FR-H-Drop`'s scope-end clause, **DEFAULT ON**, both backends: where the paths that reach a
 /// vector's scope end bound it through different backings, each backing released there is emptied by its
 /// own name (loft#2982).  `LOFT_NO_EMPTIED_BY_NAME=1` empties the one the local names: the elements of

@@ -2144,16 +2144,90 @@ pub fn use_place_root(e: el::El, n: ir::Node) -> integer {
 // staged, and neither is the place itself (`c.tp = c.tp`), the copy's identity no-op
 // (`@FR-H-CopySelf`).  A call's answer bound to a local is that copy; any other source is read
 // once into a view, and an absent one stays absent.
+//
+// A choice (`if`, `match`, `??`) is asked arm by arm, and only the arm whose value lies inside is
+// staged (loft#3014): a condition reads the place before the write, and an arm that makes its record
+// has nothing in the place.  `LOFT_NO_ARM_STAGE=1` asks the choice as one source.
 pub fn staged_place_source(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, rd: integer, kt: integer) -> ir::Node {
   root = use_place_root(e, place);
   if root < 0 {
     return code;
   }
+  staged_in(e, vars, place, code, rd, kt, root, binds_inside(e, vars, code, place))
+}
+
+// `staged_place_source` for a value of a larger choice, `bound` where that choice binds a local to
+// a value inside the place.
+pub fn staged_in(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, rd: integer, kt: integer, root: integer, bound: boolean) -> ir::Node {
+  if env_variable("LOFT_NO_ARM_STAGE") != null {
+    return staged_leaf(e, vars, place, code, rd, kt, root, false);
+  }
+  staged_arms(e, vars, place, code, rd, kt, root, bound)
+}
+
+fn staged_arms(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, rd: integer, kt: integer, root: integer, bound: boolean) -> ir::Node {
+  if !ends_in_value(code) {
+    return staged_leaf(e, vars, place, code, rd, kt, root, bound);
+  }
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: staged_arms(e, vars, place, inner, rd, kt, root, bound) },
+    NdIf { cond, t, f } => {
+      then = staged_arms(e, vars, place, t, rd, kt, root, bound);
+      ir::NdIf { cond: cond, t: then, f: staged_arms(e, vars, place, f, rd, kt, root, bound) }
+    },
+    NdBlock { block } => {
+      ops = block[0].operators;
+      el_ir::v_block(ops[0..len(ops) - 1] + [staged_arms(e, vars, place, ops[len(ops) - 1]!, rd, kt, root, bound)], block[0].result[0] ?? ir::TyVoid, block[0].name)
+    },
+    NdInsert { items } => ir::NdInsert { items: items[0..len(items) - 1] + [staged_arms(e, vars, place, items[len(items) - 1]!, rd, kt, root, bound)] },
+    _ => code
+  }
+}
+
+// Is `n` a choice or a block, whose value is the one it ends in?  A record's literal is a value
+// itself, and so is the copy a write through a link made of a view.
+pub fn ends_in_value(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => ends_in_value(inner),
+    NdIf => true,
+    NdBlock { block } => len(block[0].operators) > 0 && block[0].name != "Object" && block[0].name != "EnumUnitLit" && block[0].name != "materialized_amp_field",
+    NdInsert { items } => len(items) > 0,
+    _ => false
+  }
+}
+
+// Does `n` bind a heap local to the place, or to a value read through it?  An arm that ends in
+// such a local, or calls with one, may answer a value inside the place.
+pub fn binds_inside(e: el::El, vars: el_vars::Vars, n: ir::Node, place: ir::Node) -> boolean {
+  match n {
+    NdSet { var, inner } => {
+      if own::is_dbref(el_types::base(el_vars::tp(vars, var))) && (same_place_node(e, inner, place) || reads_through(e, inner, place)) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if binds_inside(e, vars, c, place) {
+      return true;
+    }
+  }
+  false
+}
+
+// One value of the source, staged where it may lie inside the place.  `bound`: a local of the
+// choice around it is bound to a value inside.
+fn staged_leaf(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, rd: integer, kt: integer, root: integer, bound: boolean) -> ir::Node {
   call = false;
   views_root = match el_ir::unspan(code) {
-    NdVar { n: _ } => false,
+    NdVar { n: _ } => bound,
     NdBlock { block } => block[0].name != "Object" && reads_through(e, code, place),
-    NdCall { def_nr } => if starts_with(el::def(e, def_nr).name, "Op") { reads_through(e, code, place) } else { call = true; returns_argument_view(el::def(e, def_nr)) && el_ir::reads_var(code, root) },
+    NdCall { def_nr } => if starts_with(el::def(e, def_nr).name, "Op") {
+      reads_through(e, code, place) || (bound && len(el_ir::vars_read(code, [])) > 0)
+    } else {
+      call = true;
+      returns_argument_view(el::def(e, def_nr)) && (bound || el_ir::reads_var(code, root))
+    },
     _ => reads_through(e, code, place)
   };
   if !views_root {
@@ -2163,14 +2237,21 @@ pub fn staged_place_source(e: el::El, vars: el_vars::Vars, place: ir::Node, code
     w = el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [] });
     return el_ir::v_block([el_ir::v_set(w, code), ir::NdVar { n: w }], ir::TyReference { n: rd, dep: [w] }, "staged_place_source");
   }
-  view = el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [root] });
-  el_vars::set_skip_free(vars, view, "stage_source_inside_place");
-  el_vars::mark_inline(vars, view, "stage_source_inside_place");
+  // A local is a view already; any other source is read once, into one.
+  view = match el_ir::unspan(code) { NdVar { n } => n, _ => -1 };
+  ops: vector<ir::Node> = [];
+  if view < 0 {
+    view = el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [root] });
+    el_vars::set_skip_free(vars, view, "stage_source_inside_place");
+    el_vars::mark_inline(vars, view, "stage_source_inside_place");
+    ops += [el_ir::v_set(view, code)];
+  }
   w = el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [] });
   k = ir::NdInt { n: kt };
   copy = el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, k]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: view }, ir::NdVar { n: w }, k]), ir::NdVar { n: w }], ir::TyReference { n: rd, dep: [w] }, "staged_place_source");
   absent = el::cl(e, "OpRefIsNull", [ir::NdVar { n: view }]);
-  el_ir::v_block([el_ir::v_set(view, code), el_ir::v_if(absent, el::cl(e, "OpNullRefSentinel", []), copy)], ir::TyReference { n: rd, dep: [w] }, "staged_place_source")
+  ops += [el_ir::v_if(absent, el::cl(e, "OpNullRefSentinel", []), copy)];
+  el_ir::v_block(ops, ir::TyReference { n: rd, dep: [w] }, "staged_place_source")
 }
 
 // `@FR-R-InPlaceLiteral` for a record literal written into a field or a vector element

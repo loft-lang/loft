@@ -198,3 +198,6 @@ registered	loft#2992	the port reads the switch where the members are bound, not 
 registered	loft#2993	the port reads the switch where the snapshot is named, not in a switch table	selfhost/src/scope_backings.loft
 registered	loft#3008	the loft lint reads the source syntax, where a `!` and a call are seen through by one walk, so it has no switch	selfhost/src/post_scope_lints.loft
 registered	loft#3004	the port writes the release where the statement is converted, not behind a switch table	selfhost/src/scope_drops.loft
+registered	loft#3013	the port reads the switch where the write and the hand-off are decided, not in a switch table	selfhost/src/el_ex_assign_link.loft
+registered	loft#3014	the port reads the switch where the source is staged, not in a switch table	selfhost/src/el_ex_place.loft
+registered	@FR-H-Copy	cited where the port stages the source, not in a switch table	selfhost/src/el_ex_place.loft
