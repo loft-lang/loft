@@ -161,15 +161,6 @@ prefix.  Callers that manage their own length tracking (e.g. GLB chunks
 with the count in the outer header) continue to use this form and read
 with `f#read(N) as text` / `f#read(N) as vector<T>`.
 
-**Retained caveat (@P293)**: `u32`/`i32` values ≥ 2³¹ round-trip via
-raw bytes but read back as negative i64 in loft expressions.
-
-**Known limitation**: `q = f#read as Struct` leaks one record per read.
-This is a pre-existing general loft ownership bug — `x = { …; struct_temp }`
-leaks the temp store even with no file I/O (function returns and direct
-struct literals are clean; only the inline-block-returning-a-struct form
-leaks).  Tracked separately as an ownership-model issue.
-
 Guard: `tests/binary_io_matrix.rs`, on both backends.
 
 ### Directories

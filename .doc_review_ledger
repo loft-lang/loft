@@ -20,16 +20,16 @@ README.md#or pin it to main, ignoring pull requests	16901c5e6126b6150ac8ddb9feb3
 README.md#requires a Rust toolchain (1.96 or later)	15c805b8096874e4d313b9bd841e3505fa7547e97e16105cf38a0cb56b54270e	2026.12.0
 README.md#the newest daily build of your platform, from any branch or PR	135a8896cf77ef7fd27fbd3c1b85ff3cec74ec7be4b8d021713fdd49956d3097	2026.11.0
 default/01_code.loft#(intro)	16b9daff3aa843d9e0ce9c7e76259d3ab0b202211aa134b3bd99824732abdddd	2026.11.0
-default/01_code.loft#Assertions that report both sides	c93651e020b6f821018e8bf276f856dd301f338f967e17759074368233759b2f	2026.11.0
+default/01_code.loft#Assertions that report both sides	ff93682408e5352506fbf6f77e7f6e1a2e76cdac53d57a426eb3bd32a5888125	2026.12.0
 default/01_code.loft#Collections	e4eb4ef6306143d8eb9f3b735f492516f15d257cfa0d02aa08903d7436931e89	2026.12.0
 default/01_code.loft#Field iteration support types	999b41d95a3c6c62bfe2449ae6138368586b12d2b686c0b146a5c4a642816867	2026.12.0
-default/01_code.loft#Interfaces	271fc48b1790b2978eded43342cc7293cdf2d07cd46fe09ecfa55056fc24baa2	2026.11.0
+default/01_code.loft#Interfaces	1e4df2cceacff16857e6d9ad401baf15c9bf8308a0c8fcdc651e6f0a0dcf3429	2026.12.0
 default/01_code.loft#Math	c3f9e58efd0c69cedc6d4eca3839e52e64fb6e7338daed45eb5f1e338c34f059	2026.12.0
 default/01_code.loft#Output and Diagnostics	a6f003fb6d9a07fba8cf8892cda004eb9040dbc600871bf7179b1fba1860ff6b	2026.12.0
 default/01_code.loft#Parallel	60d21d2b96c5f855f8a0f6656e2e22596b68c32522a70d5d6ff21c3858cadd71	2026.11.0
 default/01_code.loft#Text	c20d842f1e4c4503708722737e88e9eca3957ec56b7408342a37d830df69947c	2026.12.0
 default/01_code.loft#Types	ea156e4664b077603f8c45807b4bbc5dddc662b134c2069def148832babb0608	2026.11.0
-default/01_code.loft#Vector aggregates	7e8bfdea5581e3c51cd159370cd4b55281cbe84e2d999897990a92654e4ba9de	2026.11.0
+default/01_code.loft#Vector aggregates	bb181ac0ffbc6e89fcf22cc00ef0327d1857b380fbd3af0314aeb8ad200249e0	2026.12.0
 default/01_code.loft#exp / ln / log2 / log10	b7e9455b0123aef4071bbdeb432077b9818554f7cdf6de1bf6687c7acfb8f679	2026.11.0
 default/01_code.loft#min / max / clamp	a467cd937fca8db6ae65532eaf10fdaac691d7c0eaaed43beb99c0f28274f38e	2026.12.0
 default/02_files.loft#(intro)	8d8bdbcb96e7b1e45ab6ab1488e8fdbfb96a95655af375c2d53b743bfddcac02	2026.12.0
@@ -56,6 +56,7 @@ default/04_stacktrace.loft#(intro)	3709b4c3111c2b58561719ab913d8b4c5de6e77e9f52e
 default/04_stacktrace.loft#Stack traces	bbc1f3eeb870fb2d7cacb2bf4a57e23a75368e255ba56627be47f8363de1cbfb	2026.11.0
 default/05_coroutine.loft#(intro)	3bee8be0a7c486c9d88726034049ffb9a83f31f7f8a1c060c281197fcaa599c1	2026.12.0
 default/05_coroutine.loft#Coroutines	b79c86a9e5961224cdea58fe50f42b7903e7c1b14542ec52947eda84fb8cc3a8	2026.12.0
+default/05_coroutine.loft#Cursors	60ed5a41935b2e8f3a808417ae6217deeee23bd3e4f36cacfd21aa63205ff819	2026.12.0
 default/05_coroutine.loft#Lazy map and filter	2d3788880d71dd019d9bea37182f75abd48c6a3e44708125d8bea4b0b20120bf	2026.12.0
 default/06_json.loft#(intro)	d9e8c5805432da04984d40cfa30d0eb8c9dcc70bf0567143517d375f0fb75641	2026.12.0
 default/06_json.loft#JSON	129c13792583bf5a941d7dc0e85047ed5efb5b0a52e3a012f2e1e5c12ecd4126	2026.12.0
@@ -79,6 +80,7 @@ doc/00-vs-python.html#11. Generic functions — interface bounds, no duck typing
 doc/00-vs-python.html#12. Function signatures — defaults and named args, but no *args	8d25d1a3d08919ab226142d24653d8bc09371e69f68e4b6f7b372069832bc42b	2026.12.0
 doc/00-vs-python.html#13. Ecosystem — minimal standard library	2a0af657737622c5b55b16a279924f34e615d667255584a2ea2e6cbd27ca77ce	2026.12.0
 doc/00-vs-python.html#14. Exponentiation with ** or pow(); ^ is XOR	d7cf0aa3fbe208982d0fa023033dcc9323ee9ff1a1c8be7832ca3ed5f8bf8073	2026.12.0
+doc/00-vs-python.html#15. Iterators and generators — typed cursors, and a map that keeps the kind it was given	51934b99b9569a535b3ab06d53ca47c861863e654aa36753097a27de3a417678	2026.12.0
 doc/00-vs-python.html#2. Null — structured absence, not a universal wildcard	e5a395d9c526d453e4de5a6f47aa2beb18513df025ef2fde2e016a41df34ebdd	2026.12.0
 doc/00-vs-python.html#3. Structs vs classes and dicts	a71ef37143540b78c134ae7f9ae2bcc382bd75cabbda01c13bd4f2d905571c80	2026.12.0
 doc/00-vs-python.html#4. while loop — yes, and while true; no while ... else	0259d7311bf51b6245420638c55be112b4041f263edfa81324e92e068cada9a6	2026.12.0
@@ -235,8 +237,8 @@ tests/docs/03-integer.loft#(intro)	1daeeff64620558527f14d6628653569c2c31152c916b
 tests/docs/04-boolean.loft#(intro)	0ecc1e87b037a00819b045423229d01475580e3e964debb5652f6a71ad436249	2026.11.0
 tests/docs/05-float.loft#(intro)	93b85d9f0164becd8b3b258604ad57aedb95029a6498195d14098e32c795ef0b	2026.11.0
 tests/docs/06-function.loft#(intro)	b0a6cd3662ce6ed1b0dc675ae9254049bef8f0d109b26581e64cc5cd7368bc25	2026.12.0
-tests/docs/07-vector.loft#(intro)	0f10b748f2afa689bc228bf759614bbcbe9385ad346e179ffa8d5e22dc7d4b75	2026.11.0
-tests/docs/08-struct.loft#(intro)	f97feaea85d602a8816560153aa3e920341a9824b752b4cf7ee6eb2b6ebd6d32	2026.11.0
+tests/docs/07-vector.loft#(intro)	177ed0068031256a6aa40acefb068d4fbf3bfcb20f09a9dc902921c8379c41ea	2026.12.0
+tests/docs/08-struct.loft#(intro)	f723259ad0ff567b8c2d2d756b871caf420393b6be55ed5e886a6e3f2e309bc8	2026.12.0
 tests/docs/09-enum.loft#(intro)	61341a0ba6ac769c9891f332863f9a553d589cf10fb369cb41fe5e40018759a3	2026.12.0
 tests/docs/10-sorted.loft#(intro)	77e801fd1447ed2710379f521183fcf9ef6764ce77e22db8b7f7d338aec76977	2026.12.0
 tests/docs/11-index.loft#(intro)	ca6619fc58472084e03f9997ffe72c51b6717b50b49476cbf1dd069eb9014fc5	2026.11.0
@@ -253,11 +255,11 @@ tests/docs/23-safety.loft#(intro)	84fe75660effa24e9023d8dd4d4de0a02746875cb32eb7
 tests/docs/24-json.loft#(intro)	b256db287ac6ea3b0894a653418259e12f70284fa5e140f281901ef0c2158b2f	2026.12.0
 tests/docs/25-generics.loft#(intro)	c04fb1ac0fae7665a43dcaedd19b6bce902dea1a9391f2f1611092a6129b20dd	2026.12.0
 tests/docs/26-closures.loft#(intro)	c6e900fb42116da2b1abbe25335a2d533666af8c0fbfd72cdad17a9f15effefd	2026.12.0
-tests/docs/27-coroutines.loft#(intro)	1798880d4996c75ace5c689b043f84e2daca61a9fafad2868497dbb95adee637	2026.11.0
+tests/docs/27-coroutines.loft#(intro)	ad9ae494288e6c01fe2bb02c7e98637897fd07a4f1c4a0efff44873e332cefcd	2026.12.0
 tests/docs/28-tuples.loft#(intro)	7bc219c249fdb40cb76db2b006c7926648728e7ac0eaac7588139d223df5ce69	2026.11.0
 tests/docs/29-match.loft#(intro)	22c3421b5600fd379113dcfb2d466e207e3cb938c09c419ee95c9e25efff368e	2026.12.0
-tests/docs/30-formatting.loft#(intro)	502eab51e603d1f537e35288c1b70254f4224cb09c3b0f0856b480c73a6e102e	2026.11.0
-tests/docs/31-ref-forward.loft#(intro)	a1117cdf4d6307b55f65105646c95c463bc5c788ca3a62830dc6117e578f0357	2026.11.0
+tests/docs/30-formatting.loft#(intro)	0fa6b24ed33ac180374f9bf5e3afe7c53feb758758529f6ed723fa802a64398c	2026.12.0
+tests/docs/31-ref-forward.loft#(intro)	d35647d9c25c320e4618f47193acb83651adc7869af8847fb6da04f857d8ec54	2026.12.0
 tests/docs/33-features.loft#(intro)	d7a6f405e22b1299e52c9e690f266bf8d44b8614cffbb049235ca8708614e796	2026.12.0
 tests/docs/34-running.loft#(intro)	58b272b166e474d9cbe1033caed3bdf6f7077c58da0031e290bbd71533d07b31	2026.11.0
 tests/docs/35-testing.loft#(intro)	036c0e68887ee8b67fe5ed234cb93d8a0321dd5b52a4d9c868494750e61ec273	2026.12.0
