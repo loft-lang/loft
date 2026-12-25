@@ -1298,6 +1298,11 @@ fn recorded_layout(
             "{what}.dschema does not say which of its types is the store's root"
         ));
     };
+    // `@FR-S-Sound`: the root is held by the store itself.
+    if old.sizes.get(&old_root).is_none_or(|s| *s == 0) {
+        let name = old.names.get(&old_root).map_or("?", String::as_str);
+        return Err(format!("the type `{name}` has no size"));
+    }
     Ok((id, old, old_root))
 }
 
