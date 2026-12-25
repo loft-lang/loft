@@ -700,6 +700,21 @@ pub fn find_compatible_version_kept<'a>(
     held: Option<&str>,
     kept: &dyn Fn(&str) -> Option<String>,
 ) -> Resolution<'a> {
+    drop_in(pkg, constraint, allow_prerelease, held, held, kept)
+}
+
+/// [`find_compatible_version_kept`] with the two things `held` says kept apart: `held` is the
+/// version a release must be a drop-in for, and `locked` the one a lock names.  A deprecated
+/// release is kept for the lock alone: a range's lower bound is a version to be a drop-in for
+/// and no holder, even where a release carries that very number (loft#3023).
+fn drop_in<'a>(
+    pkg: &'a Package,
+    constraint: &str,
+    allow_prerelease: bool,
+    held: Option<&str>,
+    locked: Option<&str>,
+    kept: &dyn Fn(&str) -> Option<String>,
+) -> Resolution<'a> {
     let exact_pin = is_exact_pin(constraint);
     let Some(held) = held.filter(|h| !exact_pin && satisfies(h, constraint)) else {
         return Resolution {
@@ -717,7 +732,7 @@ pub fn find_compatible_version_kept<'a>(
         // Deprecation): the consumer keeps it, and the install's note names the reason and
         // the newest release.  No other holder's range lands on it.
         if yanked.contains(ver.semver.as_str())
-            || (ver.deprecated.is_some() && ver.semver != held)
+            || (ver.deprecated.is_some() && locked != Some(ver.semver.as_str()))
             || (ver.prerelease && !allow_prerelease)
             || !satisfies(&ver.semver, constraint)
             || !floor_admits(ver)
@@ -789,8 +804,8 @@ pub fn api_line_floor(constraint: &str) -> Option<String> {
 /// The release a published library's dependency resolves to: the newest that satisfies
 /// `constraint` and stays in the API line of `line` — no release whose `api_compatible_with`
 /// is past it ([`find_compatible_version`] with `line` as the held version).  Where nothing in
-/// the line remains (every such release yanked, or none published), it is the newest that
-/// satisfies `constraint`, as before the rule: the rule moves which release a range lands on,
+/// the line remains (every such release yanked or deprecated, or none published), it is the newest
+/// that satisfies `constraint`, as before the rule: the rule moves which release a range lands on,
 /// and never refuses a range that resolved.  A release in the line whose own dependency needs
 /// a release past the one the resolution keeps for it (`kept`) is passed over into
 /// [`Resolution::dragging`], as [`find_compatible_version_kept`] passes it over (@C166: the
@@ -805,8 +820,7 @@ pub fn find_in_api_line<'a>(
     line: Option<&str>,
     kept: &dyn Fn(&str) -> Option<String>,
 ) -> Resolution<'a> {
-    let in_line = line
-        .map(|l| find_compatible_version_kept(pkg, constraint, allow_prerelease, Some(l), kept));
+    let in_line = line.map(|l| drop_in(pkg, constraint, allow_prerelease, Some(l), None, kept));
     match in_line {
         Some(r) if r.best.is_some() => Resolution {
             best: r.best,
@@ -2467,6 +2481,16 @@ mod tests {
             Some("0.12.1"),
             "nothing buildable is left in the line, so the newest"
         );
+        // loft#3023 — the lower bound names the deprecated release itself.  It is no lock.
+        for bound in ["0.9.12", "0.9.0"] {
+            assert_eq!(
+                find_in_api_line(g, &format!(">={bound}"), false, Some(bound), &|_| None)
+                    .best
+                    .map(|v| v.semver.as_str()),
+                Some("0.12.1"),
+                "a range from {bound} on"
+            );
+        }
     }
 
     // ── One bad entry must not take the registry down ─────────────────────────────

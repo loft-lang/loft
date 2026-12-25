@@ -800,7 +800,8 @@ Index signing, reproducible-build verification and nightly toolchain validation 
 A release this loft cannot build is **deprecated**: its `versions` entry gains
 `"deprecated": "<reason>"`.  Like a yank it is held, never withdrawn — it stays listed and
 downloadable, and an exact pin or a `loft.lock` still resolves it — and no range lands on it, so
-`>=0.9.0` and a library's API line (@C166) skip it.  Unlike a yank it states WHY, and the
+`>=0.9.0` and a library's API line (@C166) skip it, also where 0.9.0 is the deprecated release:
+the lower bound names a version to be a drop-in for, not one that is held.  Unlike a yank it states WHY, and the
 refusals say so:
 
 - a range only deprecated releases satisfy is refused with the reason and the newest release;
