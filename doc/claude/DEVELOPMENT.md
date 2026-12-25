@@ -99,6 +99,10 @@ done: that is the branch an agent brings its own up to date with.
   of `integration` whose `loft`, check tools and state of each tool built file by file can be
   downloaded, and that passed every check of `.github/workflows/tools-build.yml`.  It says nothing
   about the full loft-in-loft run, which takes longer.
+- **Read its checks before you merge it** (owner): `integration-ready` moves once a minimal set
+  of checks is done, and others still run on that commit, the full loft-in-loft run among them.
+  `gh api repos/loft-lang/loft/commits/integration-ready/check-runs` lists them; where one that
+  concerns your work is red, stay on your own tip until it is green again.
 - **The workflow moves `integration-ready`**, in its last job.  Where it is behind `integration`,
   a pass is running or it is red, and a red one is fixed first.  One case needs a hand: when that
   job alone is red because GitHub refused its push, the agent that does the joins moves the branch
