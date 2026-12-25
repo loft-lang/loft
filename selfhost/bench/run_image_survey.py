@@ -302,6 +302,7 @@ def main():
                     help="list the programs of a verdict (agree, stores, leak, differ, stopped, fault, noimage, refused, unscoped, unpassed; repeatable)")
     ap.add_argument("--check", metavar="BASELINE", help="exit 1 on a drop against BASELINE or any differ")
     ap.add_argument("--write-baseline", metavar="BASELINE", help="write this layer's block of BASELINE")
+    scratch.add_tools_flag(ap)
     o = ap.parse_args()
     if (o.check or o.write_baseline) and (o.chapter or o.scripts_only):
         sys.exit("--check and --write-baseline read the whole corpus: drop --chapter and --scripts-only")

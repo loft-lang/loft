@@ -345,6 +345,11 @@ def main(argv=None):
         print(__doc__.strip())
         return 0
 
+    if "--local-tools" in raw_args:
+        raw_args = [a for a in raw_args if a != "--local-tools"]
+        os.environ["LOFT_LIL_TOOLS"] = "local"
+    # Standard error is the program's: a harness that reads it must not find the tools' lines.
+    scratch.QUIET = not sys.stderr.isatty()
     args, _ = _strip_global_flags(raw_args)
     _, runner, cgen, std, env = _find_tools()
     env = dict(env, PWD=os.getcwd())

@@ -17,6 +17,7 @@ documentation and tooling above code.  Everything needed to work on loft is in t
 
 ## Contents
 - [Branches](#branches) — [Stay close to `main`](#stay-close-to-main--rebase-rigorously) ·
+  [The `integration` branch](#the-integration-branch) ·
   [Opening a PR is the owner's call](#opening-a-pr-is-the-owners-call)
   · [The PR cycle](#the-pr-cycle) · [Probing a red step](#probing-a-red-step-during-pr-validation)
 - [Working on a change](#working-on-a-change) —

@@ -16,7 +16,7 @@ lil_middle, lil_vm or cgen):
 The files go to the `tools` pre-release of the loft repository, which is no release of loft: its
 files are replaced as the integration branch moves.  Each is named for what it was built from,
 `<tool>-<key>-linux-x86_64.gz`: a tool's key is `scratch.tool_digest`, loft's is the stamp of its
-sources (`build.rs`, `source_stamp`).  One name is one content, so a file that is there already is
+sources (`build.rs`, `scratch.source_stamp`).  One name is one content, so a file that is there already is
 never replaced.  Run it after the checks of the joined tree passed: being listed says checked.
 
 Refused: a checkout with uncommitted changes, a commit that is not pushed, a compiler built from
@@ -34,8 +34,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import lil_tools_fetch as fetch  # noqa: E402
-from lil_tools_fetch import ROOT, REPO, TOOLS, out_of, scratch  # noqa: E402
+from lil_tools_fetch import ROOT, REPO, Refused, _out, scratch  # noqa: E402
 
 TAG = "tools"
 ENV = {"LOFT_NO_WARNINGS": "1"}
@@ -62,37 +61,34 @@ def is_offered(key):
 
 def get_loft(dest):
     os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
-    with urllib.request.urlopen(url_of(f"loft-{fetch.source_stamp()}"), timeout=60) as src:
+    with urllib.request.urlopen(url_of(f"loft-{scratch.source_stamp(ROOT)}"), timeout=60) as src:
         with gzip.GzipFile(fileobj=src) as body, open(dest, "wb") as dst:
             shutil.copyfileobj(body, dst)
     os.chmod(dest, 0o755)
 
 
-def key_of(name, loft, ship):
-    env = {**ENV, **({"LOFT_C_SPLIT_SHIP": "1"} if ship else {})}
-    return f"{name}-" + scratch.tool_digest(ROOT, loft, os.path.join(ROOT, TOOLS[name][0]), env, ship=ship,
-                                            split_ship=ship, libs=scratch.selfhost_lib_dirs(ROOT))[:16]
-
-
 def check_loft(loft):
-    stamp = fetch.source_stamp()
-    if f"|{stamp}/" not in scratch.loft_compiler_identity(ROOT, loft):
-        sys.exit(f"{loft} was not built from this checkout's sources")
-    return stamp
+    stale = scratch.loft_not_of_tree(ROOT, loft)
+    if stale:
+        sys.exit(stale)
 
 
 def build(name, loft):
     check_loft(loft)
-    src, _, ship = TOOLS[name]
-    key = key_of(name, loft, ship)
+    src, env, opts = scratch.tool_spec(ROOT, name, ENV)
+    keys = [key for key, _ in scratch.local_builds(ROOT, loft, name)]
+    key = keys[1 if opts["ship"] else 0]
     if is_offered(key):
         print(f"{key}: offered already, not built")
         return
-    exe = scratch.cached_tool(ROOT, loft, os.path.join(ROOT, src), ENV, ship=ship, split_ship=ship,
-                              libs=scratch.selfhost_lib_dirs(ROOT), timeout=3600)
+    exe = scratch.cached_tool(ROOT, loft, src, env, timeout=3600, **opts)
     if os.path.basename(os.path.dirname(exe)) != key:
         sys.exit(f"{exe} was built under another key than {key}")
     print(f"{key}: built")
+
+
+def out_of(cmd):
+    return _out(cmd, ROOT, 600)
 
 
 def private(path):
@@ -110,15 +106,12 @@ def private(path):
 
 def candidates(loft, only):
     """`(key, file)` of each build this checkout holds."""
-    stamp = check_loft(loft)
+    check_loft(loft)
     if only in (None, "loft"):
-        yield f"loft-{stamp}", loft
-    for name in TOOLS:
-        for ship in (False, True) if only in (None, name) else ():
-            key = key_of(name, loft, ship)
-            exe = os.path.join(fetch.cache_base(), key, name)
-            if os.path.isfile(exe):
-                yield key, exe
+        yield f"loft-{scratch.source_stamp(ROOT)}", loft
+    for name in scratch.tools():
+        if only in (None, name):
+            yield from ((key, exe) for key, exe in scratch.local_builds(ROOT, loft, name) if os.path.isfile(exe))
 
 
 def main():
@@ -128,11 +121,11 @@ def main():
     ap.add_argument("--prune", type=int, metavar="DAYS")
     ap.add_argument("--offered", choices=("loft",))
     ap.add_argument("--get-loft", metavar="FILE")
-    ap.add_argument("--build", choices=tuple(TOOLS))
-    ap.add_argument("--only", choices=("loft", *TOOLS))
+    ap.add_argument("--build", choices=tuple(scratch.tools()))
+    ap.add_argument("--only", choices=("loft", *scratch.tools()))
     o = ap.parse_args()
     if o.offered:
-        return 0 if is_offered(f"loft-{fetch.source_stamp()}") else 1
+        return 0 if is_offered(f"loft-{scratch.source_stamp(ROOT)}") else 1
     if o.get_loft:
         return get_loft(o.get_loft)
     if o.build:
@@ -164,7 +157,7 @@ def main():
                 shutil.copyfileobj(src, dst)
             try:
                 out_of(["gh", "release", "upload", TAG, packed, "-R", REPO])
-            except RuntimeError:
+            except Refused:
                 if not is_offered(key):  # else another run offered the same content first
                     raise
             print(f"{key}: uploaded, {os.path.getsize(packed) >> 20} MB, for {head[:10]}")
@@ -181,5 +174,5 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (RuntimeError, OSError) as e:
+    except (Refused, OSError) as e:
         sys.exit(f"lil_tools_publish: {e}")
