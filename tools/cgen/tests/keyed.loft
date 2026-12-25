@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The keyed collections: insert, look up, a missing key, a walk in key order, a removal.
+
+struct Word { word: text, count: integer }
+struct Seen { by_word: hash<Word[word]>, in_order: sorted<Word[word]> }
+
+fn main() {
+  seen = Seen { };
+  for w in ["pear", "fig", "pear", "apple", "fig", "pear"] {
+    if seen.by_word[w] == null {
+      seen.by_word += [Word { word: w, count: 0 }];
+    }
+    seen.by_word[w].count += 1;
+  }
+  for w in ["pear", "fig", "apple"] {
+    seen.in_order += [Word { word: w, count: seen.by_word[w].count ?? 0 }];
+  }
+  line = "";
+  for w in seen.in_order { line += "{w.word}={w.count} "; }
+  assert(line == "apple=1 fig=2 pear=3 ", line);
+  seen.in_order["fig"] = null;
+  assert(len(seen.in_order) == 2, "removed one: {len(seen.in_order)}");
+  assert(seen.by_word["plum"] == null, "a missing key");
+}

@@ -273,6 +273,7 @@ scripts/tanmatsu_log.py	--help
 scripts/test_speed.py	--help
 scripts/thirdparty.py	--help
 scripts/timing_compare.py	--help
+scripts/tools_build_in_container.sh	--help
 scripts/try_gate.sh	--help
 scripts/unit_times.py	--help
 scripts/unreleased-work.py	--help
@@ -319,6 +320,7 @@ selfhost/bench/state_proof.py	--help
 selfhost/bench/step_timings.py	--help
 selfhost/bench/tool_cache_test.py	--help
 selfhost/bench/tool_state.py	--help
+selfhost/bench/tool_tests.py	--help
 selfhost/bench/verdict_cache.py	--help
 selfhost/compare/compare.py	--help
 selfhost/cover/census.py	--help

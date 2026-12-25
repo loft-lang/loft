@@ -208,7 +208,8 @@ class Case(unittest.TestCase):
 
     def checkout(self, name):
         r = os.path.join(self.tmp, name)
-        for f in ("selfhost/bench/scratch.py", "selfhost/bench/tool_state.py", "scripts/lil_tools_fetch.py",
+        for f in ("selfhost/bench/scratch.py", "selfhost/bench/tool_state.py",
+                  "selfhost/bench/tool_tests.py", "scripts/lil_tools_fetch.py",
                   "scripts/lil_tools_publish.py", *(f"tools/{t}/loft.toml" for t in TOOLS)):
             write(os.path.join(r, f), read(os.path.join(ROOT, f)))
         for f, text in (("default/a.loft", "// std\n"), ("src/x.rs", "// rust\n"), ("src/c/rt.h", "// c\n"),
@@ -949,9 +950,37 @@ class Publish(unittest.TestCase):
             with mock.patch.object(publish, "out_of", gh), mock.patch.object(publish, "candidates", lambda *_: []), \
                     mock.patch.object(publish, "state_file", lambda name: packed if name == "lil_vm" else tmp + "/none"), \
                     mock.patch.object(publish, "objects_file", lambda name: objects if name == "lil_vm" else tmp + "/none"), \
+                    mock.patch.object(publish, "oldest_system", lambda: ("24.04", "24.04")), \
                     mock.patch.object(sys, "argv", ["publish", "--prune", "14"]):
                 self.assertFalse(publish.main())
+                before = dict(assets)
+                with mock.patch.object(publish, "oldest_system", lambda: ("24.04", "26.10")), \
+                        self.assertRaisesRegex(SystemExit, "offered from Ubuntu 24.04"):
+                    publish.main()
         self.assertEqual(assets, {"state-lil_vm": new, "objects-lil_vm": new})
+        self.assertEqual(assets, before)
+
+    def test_every_tool_has_a_readme_and_tests(self):
+        import scratch
+        for name in scratch.tools():
+            d = os.path.join(HERE, "..", "..", "tools", name)
+            self.assertTrue(os.path.isfile(os.path.join(d, "README.md")), name)
+            self.assertTrue(any(f.endswith(".loft") for f in os.listdir(os.path.join(d, "tests"))), name)
+
+    def test_a_program_for_a_newer_c_library_is_not_offered(self):
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "scripts"))
+        from unittest import mock
+        import lil_tools_publish as publish
+        self.assertRegex(publish.oldest_system()[0], r"^\d\d\.\d\d$")
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(os, "confstr", lambda _: "glibc 2.39", create=True):
+            exe = os.path.join(tmp, "lil_vm")
+            write(exe, "#!/bin/sh\n# GLIBC_2.2.5 GLIBC_2.39\nexit 2\n", 0o755)
+            self.assertIsNone(publish.pack("lil_vm-1", exe, tmp + "/packed"))
+            self.assertIsNone(publish.pack("loft-1", exe, tmp + "/packed"))
+            write(os.path.join(tmp, "lib.so"), "GLIBC_2.4 GLIBC_2.43")
+            self.assertEqual(publish.pack("lil_vm-1", exe, tmp + "/packed"), "lib.so: it asks for glibc 2.43")
+            self.assertEqual(publish.pack("loft-1", tmp + "/lib.so", tmp + "/packed"), "it asks for glibc 2.43")
 
 
 class Cache(Case):
@@ -1090,6 +1119,77 @@ class Cache(Case):
             self.assertEqual(len(self.entries("lil_elab")), 1)
         finally:
             p.communicate()
+
+
+class Tests(unittest.TestCase):
+    """The tests beside a tool, on stand-in tools: a script that copies a file."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "scripts"))
+        import tool_tests
+        self.tests = tool_tests
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        here = mock.patch.object(tool_tests, "ROOT", self.dir)
+        here.start()
+        self.addCleanup(here.stop)
+        self.top = os.path.join(self.dir, "tools", "cgen", "tests")
+        write(os.path.join(self.top, "one.loft"), "fn main() {}\n")
+        write(os.path.join(self.top, "steps"), "# copied\n{tool} {program} {out}/a\n{loft} {program} {out}/b\n"
+                                               "same {out}/a {out}/b\n")
+        self.good, self.bad = os.path.join(self.dir, "good"), os.path.join(self.dir, "bad")
+        write(self.good, '#!/bin/sh\necho "copies $1"\n[ -n "$1" ] || exit 2\ncat "$1" > "$2"\n', 0o755)
+        write(self.bad, '#!/bin/sh\n(cat "$1"; echo "// more") > "$2"\n', 0o755)
+
+    def test_a_tool_that_writes_something_else_fails(self):
+        self.assertEqual(self.tests.failures("cgen", self.good, self.good), [])
+        ((test, why),) = self.tests.failures("cgen", self.bad, self.good)
+        self.assertEqual(test, "one.loft")
+        self.assertIn("line 2 differs:\n  a: // more\n  b: (the end)", why)
+
+    def test_a_program_with_steps_of_its_own(self):
+        for steps, fails in (("exit 2 {tool}\nsays copies\n", None), ("exit 3 {tool}\n", "exit 2"),
+                             ("{tool}\n", "exit 2"), ("exit 2 {tool}\nsays moves\n", "it printed:\n  copies"),
+                             ("{tol}\n", "is no step"), ("{out}/none\n", "No such file"),
+                             ("same {out}/a {program}\n", "No such file")):
+            with self.subTest(steps):
+                write(os.path.join(self.top, "one.steps"), steps)
+                got = self.tests.failures("cgen", self.good, self.good)
+                self.assertEqual(len(got), 1 if fails else 0, got)
+                self.assertIn(fails or "", got[0][1] if got else "")
+
+    def test_a_tool_without_tests_fails(self):
+        shutil.rmtree(self.top)
+        self.assertEqual(self.tests.report("cgen", self.good, self.good), 1)
+
+    def test_a_tool_that_fails_its_tests_is_not_offered(self):
+        import json
+        from unittest import mock
+        import lil_tools_publish as publish
+        state = os.path.join(self.dir, "state")
+        write(state, "state")
+        for exe, offered in ((self.good, ["asset", "state"]), (self.bad, [])):
+            tool = os.path.join(self.dir, os.path.basename(exe) + "-build", "cgen")
+            write(tool, read(exe), 0o755)
+            sent = []
+
+            def gh(args, **_):
+                if "upload" in args:
+                    sent.append(args[4])
+                return json.dumps({"assets": []}) if "view" in args else "" if "status" in args else "0123456789"
+
+            def pack(_key, _exe, packed):
+                write(packed, "x")
+            with mock.patch.object(publish, "out_of", gh), mock.patch.object(publish, "pack", pack), \
+                    mock.patch.object(publish, "candidates", lambda *_, t=tool: [("cgen-1", t)]), \
+                    mock.patch.object(publish, "state_file", lambda n: state if n == "cgen" else self.dir + "/none"), \
+                    mock.patch.object(publish, "objects_file", lambda n: self.dir + "/none"), \
+                    mock.patch.object(publish, "oldest_system", lambda: ("24.04", "24.04")), \
+                    mock.patch.object(sys, "argv", ["publish", "--only", "cgen", "--loft", self.good]):
+                self.assertEqual(publish.main(), 0 if offered else 1)
+            self.assertEqual(len(sent), len(offered), sent)
 
 
 def names_a_tool(path, text, tools):

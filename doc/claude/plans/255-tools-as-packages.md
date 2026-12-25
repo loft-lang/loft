@@ -10,9 +10,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 Active (`@PLN255`, [loft-lang/plans#255](https://github.com/loft-lang/plans/issues/255)).
 `.github/workflows/tools-build.yml` builds loft and the four check tools for Linux from the
 `integration` branch and offers them in the `tools` pre-release, and every check script takes a
-tool from there before it builds one.  The four are named in `tools/<name>/loft.toml` (`P1`).
-An offered build has not run tests of its own yet (`P2`, `P3`).  In progress: the state of a build
-per file, so that an edit builds one file (`E1`–`E4`).
+tool from there before it builds one.  Each tool is a directory under `tools/` with its manifest,
+README and tests, and a build is offered only when those tests pass on Ubuntu 24.04, the oldest
+system it has to run on.  The state of a build per file is offered beside it, so an edit builds the
+files it reaches.
 
 ## Goal
 
@@ -22,7 +23,7 @@ tool starts from GitHub's build too: an edit costs the files it reaches, not the
 
 ## Effort + design
 
-- **Effort:** M (`E1` S, `E2` XS, `E3` S, `E4` S, `E5` S, `E6` S, `E7` S, `E8` M, `E9` S, `P2` S, `P3` S for each tool, `P4` S,
+- **Effort:** M (`E1` S, `E2` XS, `E3` S, `E4` S, `E5` S, `E6` S, `E7` S, `E8` M, `E9` S, `E10` S, `P2` S, `P3` S for each tool, `P4` S,
   `P5` XS for each tool, `P6` S)
 - **Design:** ~ (`E1`–`E7`, `E9` and `P2`–`P3` set, `E8` after its probe; `P4` waits for Q1)
 
@@ -68,9 +69,11 @@ has no use for them.
   Files older than 14 days are removed (`scripts/lil_tools_publish.py --prune 14`).
 - **What each file cost** lies beside a tool built file by file, `<tool>-<key>-linux-x86_64.times.tsv`,
   and the costliest files on the run's page.  `cgen` is built as one program and has none.
-- **The tools are built on Ubuntu 26.10**, the one our machines run, so their objects carry the
-  C compiler version this side looks for.  They need its C library (2.44); an older machine takes
-  the builds of `loft-in-loft.yml` or its own.
+- **One build runs from Ubuntu 24.04 (glibc 2.39) up**, the system of the cloud containers; nothing
+  older is supported.  The tools are compiled on Ubuntu 26.10, the one our machines run, so their
+  objects carry the C compiler version this side looks for; only the last link reads the C library
+  of 24.04.  loft is built on 24.04 itself.  The oldest system is stated once, in the `runs-on` line
+  of the job `loft` of `tools-build.yml`.
 - **Linux x86_64 only.**  Every other machine builds its own.
 
 ## The state of a build
@@ -121,12 +124,13 @@ means) and `tests/`.  The programs stay where they are until their package needs
 | **E3** — pack the state with its content hashes, offer it, place it in a checkout | an edit of equal length is rebuilt; state of another loft is refused; a checkout's own state is left alone | Built; the job `state` of `tools-build.yml` checks it on a real tool |
 | **E4** — a script that must build a tool places the state first | in a fresh checkout with one leaf file edited: one front end and at most two C compiles (the file and the shared unit), and the tool gives the `lil_check` verdicts of a tool built whole | Built; the same job checks it, in a checkout at another path |
 | **E5** — what each file costs, read from GitHub: time, then peak memory, then the front end apart | a child of a process that holds several hundred MiB reports its own peak; `scripts/unit_times.py github:<tool>` lists the files | Time built; memory and front end after E1 |
-| **E6** — a tool's build on GitHub starts with the objects of the builds before it, of every tool | a second build of unchanged C compiles no file; an edit that changes one C file compiles that one, in each tool that has it; the tool answers as one built from nothing | Open |
-| **E7** — builds that run at the same time in one checkout compile a C file they share once (`src/c_driver.rs`, `split_build`) | three tools built together compile each distinct C file once; a build that is killed leaves no other build waiting; a failed compile fails every build that needs the file | Open, after E1 |
+| **E6** — a tool's build on GitHub starts with the objects of the builds before it, of every tool | a second build of unchanged C compiles no file; an edit that changes one C file compiles that one, in each tool that has it; the tool answers as one built from nothing | Built |
+| **E7** — builds that run at the same time in one checkout compile a C file they share once (`src/c_driver.rs`, `split_build`) | three tools built together compile each distinct C file once; a build that is killed leaves no other build waiting; a failed compile fails every build that needs the file | Built |
 | **E8** — the check tools of a checkout with a Rust edit are built and run with the offered loft of the integration commit it holds; its own loft is the side they are compared with | per kind of edit (codegen, runtime headers, operator, image format, standard library) the verdicts equal those of tools the edited loft built; where they cannot, the script says so and builds with the edited loft | Open |
 | **E9** — `scripts/integration.py`: `update` merges `integration-ready` and the suite commit it pins and fetches the builds; `check` checks what the branch changed since; `offer` records a pushed, checked cut where the joins find it | `scripts/integration_test.py`, on stand-in repositories: a pin conflict is resolved, any other stops the merge; an unpushed or unchecked cut is not offered | Done |
-| **P2** — `cgen`: README, tests, and the workflow offers a build only when its tests pass | a `cgen` with a seeded defect fails its own tests and is not offered; the C it writes for a fixed set of programs is unchanged | Open, after E4 |
-| **P3a** — `lil_vm` · **P3b** — `lil_elab` · **P3c** — `lil_middle`: README and tests | per tool: a seeded defect in its layer turns its own tests red without the corpus run; `lil_check` gives the verdicts it gave | Open, after P2, and when no other stream edits these programs |
+| **E10** — one build of loft and the tools for every system from Ubuntu 24.04 up | each tool passes its own tests on 24.04 before it is offered, and nothing offered asks for a newer glibc than that system has (`tool_cache_test.py`); on 26.10 they write the same C and give the same `lil_check` verdicts as builds linked there | Built; offered from the next pass on |
+| **P2** — `cgen`: README, tests, and the workflow offers a build only when its tests pass | a `cgen` with a seeded defect fails its own tests and is not offered; the C it writes for a fixed set of programs is unchanged | Built: with a product written as a sum in the C, `tools/cgen/tests/records.loft` fails |
+| **P3a** — `lil_vm` · **P3b** — `lil_elab` · **P3c** — `lil_middle`: README and tests | per tool: a seeded defect in its layer turns its own tests red without the corpus run; `lil_check` gives the verdicts it gave | README, tests and the refusal built; the seeded defects are owed |
 | **P4** — loft reads `[program]`: in the loft implementation first, then its Rust twin | a wrong key or tier in it is refused by name on both; every published manifest reads as before | Blocked on Q1 |
 | **P5** — further tools, first `tools/fmt` and `tools/indexer` | each arrives as a directory alone: a diff that also touches a script or the workflow fails the phase | Open, after P2 |
 | **P6** — the crossing pass | the cells below, each run on a machine without a build and on one with a stale build | Last |

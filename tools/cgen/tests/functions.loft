@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Function values that keep a value, map and filter, a generator, a recursive function.
+
+fn above(low: integer) -> fn(integer) -> boolean {
+  fn(n: integer) -> boolean { n > low }
+}
+
+fn evens(last: integer) -> iterator<integer> {
+  for i in 0..last { if i % 2 == 0 { yield i; } }
+}
+
+fn fib(n: integer) -> integer {
+  if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+fn main() {
+  big = above(3);
+  kept = [1, 5, 3, 8].filter(big).map(fn(n: integer) -> integer { n * 10 });
+  assert(kept == [50, 80], "{kept}");
+  sum = 0;
+  #ends "the range in evens"
+  for e in evens(9) { sum += e; }
+  assert(sum == 20, "the even numbers: {sum}");
+  assert(fib(15) == 610, "fib {fib(15)}");
+}

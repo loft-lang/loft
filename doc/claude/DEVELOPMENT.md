@@ -149,7 +149,8 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
 
 A checkout of `integration-ready` compiles neither loft nor the check tools: GitHub has built them.
 The download is public, takes about half a minute and needs no login and no `gh`, also in a clone
-that holds one branch; Linux x86_64 only.
+that holds one branch.  They run on Ubuntu 24.04 (glibc 2.39), the system of the cloud containers,
+and on every newer Linux of x86_64.
 
 ```bash
 scripts/integration.py update                    # on your branch: merge it and fetch loft and the tools
@@ -161,8 +162,12 @@ target/release/loft --interpret prog.loft
 - **They fit the sources they were built from.**  On a branch that changes `src/` or `default/` loft is
   built here (`cargo build --release --bin loft`), and a tool after an edit in what it uses; the
   script says which one fits and why another does not (`--list`).
-- **An executable the system cannot load is refused**, with "does not start on this system": its C
-  library is older than the build asks for.  loft is then built with `cargo`.
+- **A tool you edit in such a container compiles all its C once**, a few minutes: the offered objects
+  are those of the C compiler of Ubuntu 26.10, and an object serves only the compiler that made it.
+  The C itself is taken from the offered state.
+- **Nothing older than that system is supported.**  An executable the system cannot load is refused,
+  with "does not start on this system"; loft is then built with `cargo`.  When the containers move to
+  a newer Ubuntu, change one line, `runs-on` of the job `loft` in `.github/workflows/tools-build.yml`.
 - **Before you merge, read the branch's checks**, as above; afterwards hand your work on with
   `scripts/integration.py check` and `offer`.
 

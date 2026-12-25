@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Names and types: a method, a generic function, a struct built from its parts, a constant, a
+// default argument, and a name used above the place that declares it.
+
+LIMIT = 40;
+
+struct Pair { left: integer, right: integer }
+
+fn main() {
+  p = Pair { left: 1, right: later() };
+  assert(p.sum() == 42, "sum {p.sum()}");
+  assert(first(["a", "b"]) == "a" && first([7, 8]) == 7, "a generic function");
+  assert(scaled(3) == 6 && scaled(3, 5) == 15, "a default argument");
+}
+
+fn sum(self: Pair) -> integer { self.left + self.right }
+
+fn first<T>(v: vector<T>) -> T { v[0]! }
+
+fn scaled(n: integer, by: integer = 2) -> integer { n * by }
+
+fn later() -> integer { LIMIT + 1 }

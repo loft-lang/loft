@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Arithmetic at its limits, bits, comparisons and casts, printed: the text has to be that of the
+// Rust interpreter.
+
+fn main() {
+  zero = [0][0]!;
+  println("{7 / 2} {-7 / 2} {7 % 3} {-7 % 3} {1 << 10} {255 >> 3} {6 & 3} {6 | 3} {6 ^ 3}");
+  println("{1.0 / 3.0} {2.5 as integer} {'a' as integer} {"12" as integer?} {"x" as integer?}");
+  println("{1 / zero ?? -1} {null ?? 5} {3 < 4 && !(4 <= 3)} {"b" > "a"}");
+  big = 9007199254740993;
+  println("{big} {big * 3} {big as float}");
+  println("{[1, 2, 3]} {'é'} {"tab\tend"}");
+}

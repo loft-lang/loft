@@ -359,7 +359,7 @@ jobs:
     name: C from Rust and from loft in loft (${{ matrix.part }}/4)
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    # The offered tools need the C library of the Ubuntu they were built on.
+    # The Ubuntu of the machines that use the offered tools most.
     container: ubuntu:26.10
     timeout-minutes: 40
     # A report: what is red here is seen in this job and makes the run no redder.

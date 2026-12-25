@@ -136,7 +136,7 @@ jobs:
     needs: [loft, libraries]
     if: ${{ !cancelled() && needs.loft.result == 'success' }}
     runs-on: ubuntu-latest
-    # The offered tools need the C library of the Ubuntu they were built on.
+    # The Ubuntu of the machines that use the offered tools most.
     container: ubuntu:26.10
     timeout-minutes: 45
     strategy:
