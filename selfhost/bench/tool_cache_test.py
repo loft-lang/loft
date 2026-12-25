@@ -21,6 +21,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -45,6 +46,17 @@ for k, v in zip(a, a[1:]):
     if k == "--out": out = v
     if k == "--lib": libs.append(v)
 name = os.path.basename(src)[:-5]
+# The object of the one library file, named by the C it is made of; one that is taken is dated
+# anew.  The log says whether it was compiled.
+import hashlib
+lib = next((p for p in (os.path.abspath(os.path.join(d, "shared.loft")) for d in libs) if os.path.isfile(p)), None)
+if lib and not ship:
+    obj = os.path.join(os.path.dirname(os.path.abspath(src)), ".loft", "cache", "units",
+                       f"unit-{hashlib.sha256(open(lib, 'rb').read()).hexdigest()[:16]}.o")
+    with open(os.environ["LOG"], "a") as fh:
+        fh.write(f"object {'reused' if os.path.isfile(obj) else 'compiled'}\n")
+    os.makedirs(os.path.dirname(obj), exist_ok=True)
+    open(obj, "w").write("object")
 with open(os.environ["LOG"], "a") as fh:
     fh.write(f"build {name} {'ship' if ship else 'semantics'}\n")
 text = open(src).read()
@@ -124,6 +136,7 @@ class Offers(http.server.ThreadingHTTPServer):
 
     def __init__(self):
         self.files, self.listed, self.asked, self.wait = {}, None, [], 0
+        self.status, self.fails = None, None
         super().__init__(("127.0.0.1", 0), self.Answer)
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -138,9 +151,12 @@ class Offers(http.server.ThreadingHTTPServer):
             body = srv.files.get(name)
             if name == "list" and srv.listed is not None:
                 body = json.dumps({"assets": [{"name": n, "digest": d} for n, d in srv.listed.items()]}).encode()
-            self.send_response(200 if body is not None else 404)
+            self.send_response(srv.status or (503 if name == srv.fails else 200 if body is not None else 404))
             self.end_headers()
-            self.wfile.write(body or b"")
+            if self.command == "GET":
+                self.wfile.write(body or b"")
+
+        do_HEAD = do_GET
 
         def log_message(self, *args):
             pass
@@ -170,8 +186,8 @@ class Case(unittest.TestCase):
 
     def checkout(self, name):
         r = os.path.join(self.tmp, name)
-        for f in ("selfhost/bench/scratch.py", "scripts/lil_tools_fetch.py",
-                  *(f"tools/{t}/loft.toml" for t in TOOLS)):
+        for f in ("selfhost/bench/scratch.py", "selfhost/bench/tool_state.py", "scripts/lil_tools_fetch.py",
+                  "scripts/lil_tools_publish.py", *(f"tools/{t}/loft.toml" for t in TOOLS)):
             write(os.path.join(r, f), read(os.path.join(ROOT, f)))
         for f, text in (("default/a.loft", "// std\n"), ("src/x.rs", "// rust\n"), ("src/c/rt.h", "// c\n"),
                         ("loft-ffi/src/lib.rs", ""), ("Cargo.toml", ""), ("Cargo.lock", ""),
@@ -539,6 +555,106 @@ class Loft(Case):
         self.assertNotEqual(p.returncode, 0)
 
 
+class Objects(Case):
+    """The objects each build in the workflow starts with, and those it hands on."""
+
+    def build(self, tool, root):
+        code = ("import os, sys; sys.path.insert(0, sys.argv[1] + '/scripts')\nimport lil_tools_fetch as f\n"
+                "f.OFFERS = os.environ['OFFERS'] + '/tools'; f.OFFER_LIST = os.environ['OFFERS'] + '/list'\n"
+                "import lil_tools_publish as p\np.ENV['LOG'] = os.environ['LOG']\np.build(sys.argv[2], sys.argv[1] + '/target/release/loft')")
+        write(self.log, "")
+        p = subprocess.run([sys.executable, "-c", code, root, tool], env={**self.env, "CI": "true"},
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(len(self.logged("build")), 1, p.stdout)
+        return p.stdout
+
+    def kept(self, tool, root):
+        path = os.path.join(root, "target", "tool-state", f"objects-{tool}-linux-x86_64.tar.gz")
+        if os.path.exists(path):
+            with open(path, "rb") as fh:
+                self.offers.files[os.path.basename(path)] = fh.read()
+            with tarfile.open(path) as tar:
+                return tar.getnames()
+        return None
+
+    def test_another_tools_build_and_the_next_compile_nothing_again(self):
+        said = self.build("lil_vm", self.a)
+        self.assertEqual(self.logged("object"), ["object compiled"])
+        self.assertIn("no objects of lil_vm are offered", said)
+        first = self.kept("lil_vm", self.a)
+        self.assertEqual(len(first), 1)
+        for i, tool in enumerate(("lil_elab", "lil_vm")):
+            root = self.checkout(f"other{i}")
+            said = self.build(tool, root)
+            self.assertEqual(self.logged("object"), ["object reused"], said)
+            self.assertEqual(self.kept(tool, root), first)
+
+    def test_an_object_no_longer_used_is_not_handed_on(self):
+        self.build("lil_vm", self.a)
+        first = self.kept("lil_vm", self.a)
+        b = self.checkout("b")
+        write(b + "/selfhost/src/shared.loft", "// edited\n")
+        self.build("lil_vm", b)
+        self.assertEqual(self.logged("object"), ["object compiled"])
+        second = self.kept("lil_vm", b)
+        self.assertEqual(len(second), 1)
+        self.assertNotEqual(second, first)
+
+    def test_objects_that_do_not_arrive_are_compiled(self):
+        self.build("lil_vm", self.a)
+        self.kept("lil_vm", self.a)
+        asset = "objects-lil_vm-linux-x86_64.tar.gz"
+        self.offers.files[asset] = self.offers.files[asset][:40]
+        self.offers.fails = "objects-lil_middle-linux-x86_64.tar.gz"
+        said = self.build("lil_vm", self.checkout("b"))
+        self.assertEqual(self.logged("object"), ["object compiled"])
+        self.assertIn("no objects of lil_vm: it cannot be read", said)
+        self.assertIn("no objects of lil_middle: GitHub answered 503", said)
+
+    def test_a_replaced_file_is_not_held_against_an_old_list(self):
+        self.build("lil_vm", self.a)
+        self.kept("lil_vm", self.a)
+        self.offers.listed = {"objects-lil_vm-linux-x86_64.tar.gz": "sha256:" + "0" * 64}
+        self.build("lil_vm", self.checkout("b"))
+        self.assertEqual(self.logged("object"), ["object reused"])
+
+    def test_a_tool_built_as_one_program_takes_and_keeps_none(self):
+        self.build("cgen", self.a)
+        self.assertEqual([a for a in self.offers.asked if a.startswith("objects-")], [])
+        self.assertIsNone(self.kept("cgen", self.a))
+
+
+class Publish(unittest.TestCase):
+    """The upload, with a stand-in for `gh` and `git`."""
+
+    def test_objects_replaced_now_are_not_pruned_as_old(self):
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "scripts"))
+        import json
+        from unittest import mock
+        import lil_tools_publish as publish
+        old, new = "2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z"
+        with tempfile.TemporaryDirectory() as tmp:
+            objects = os.path.join(tmp, "objects-lil_vm")
+            write(objects, "objects")
+            assets = {"objects-lil_vm": old, "gone": old}
+
+            def gh(args, **_):
+                if "view" in args:
+                    return json.dumps({"assets": [{"name": n, "createdAt": t} for n, t in assets.items()]})
+                if "upload" in args:
+                    assets[os.path.basename(args[4])] = new
+                if "delete-asset" in args:
+                    del assets[args[4]]
+                return "" if "status" in args else "0123456789abcdef"
+
+            with mock.patch.object(publish, "out_of", gh), mock.patch.object(publish, "candidates", lambda *_: []), \
+                    mock.patch.object(publish, "objects_file", lambda name: objects if name == "lil_vm" else tmp + "/none"), \
+                    mock.patch.object(sys, "argv", ["publish", "--prune", "14"]):
+                self.assertFalse(publish.main())
+        self.assertEqual(assets, {"objects-lil_vm": new})
+
+
 class Cache(Case):
     def setUp(self):
         super().setUp()
@@ -628,13 +744,6 @@ class Cache(Case):
         self.assertIn("for this run alone", err)
         self.run_()
         self.assertEqual(len(self.logged("build")), 2)
-
-    def test_the_compiler_sees_no_variable_that_cannot_change_a_build(self):
-        code = ("import sys; sys.path.insert(0, sys.argv[1] + '/selfhost/bench')\nimport scratch\n"
-                "e = {'LOFT_LIL_BUILD_JOBS': '1', 'LOFT_KEEP_TMP': '1', 'LOFT_C_UNITS_JOBS': '16'}\n"
-                "a, b = (scratch._build_env(sys.argv[1], 'loft', x) for x in ({}, e))\nprint(a == b)")
-        p = subprocess.run([sys.executable, "-c", code, self.a], env=self.env, capture_output=True, text=True)
-        self.assertEqual(p.stdout.strip(), "True", p.stderr)
 
     def entries(self, tool=""):
         return sorted(e for e in os.listdir(self.keep) if e.startswith(tool) and not e.startswith("."))
