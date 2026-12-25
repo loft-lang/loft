@@ -367,7 +367,7 @@ def write_tables(rows, found, out, part="0/1"):
     apart = sum(int(r[k] or 0) for r in rows for k in ("differ", "only_rust", "only_loft"))
     table(os.path.join(out, "ready.tsv"), ["subject", "count", "of", "part"],
           [{"subject": "functions", "count": total - apart, "of": total, "part": part},
-           {"subject": "same-c", "count": sum(r["answer"] == SAME for r in rows), "of": len(rows), "part": part}])
+           {"subject": "same-c", "count": sum(r["answer"] == SAME for r in rows), "of": sum(r["answer"] != "neither writes C" for r in rows), "part": part}])
 
 
 def write(rows, found, out, part="0/1"):

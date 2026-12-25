@@ -39,7 +39,7 @@ ON_MAIN = re.compile(r"measured on main @ `?([0-9a-f]{7,40})", re.I)
 # A round's state as it is said here, by the run's conclusion.
 ROUND = {"success": "green", "failure": "RED", "cancelled": "not run (it made way for a pull request, or was stopped)",
          "timed_out": "RED (out of time)", "startup_failure": "not run (GitHub could not start it)"}
-# What the page of readiness holds: a round's job writes the number, in `ready.tsv` among its tables
+# What the page of readiness holds: a job of the pass or of the round writes the number, in `ready.tsv` among its tables
 # (`subject`, `count`, `of`, `part`).  A `~` counts what is still to go, any other what is there.
 SUBJECTS = [
     ("programs", "programs that pass both halves", "selfhost/bench/lil_check.py"),
@@ -47,6 +47,7 @@ SUBJECTS = [
     ("leaks", "compiled programs that leave no store", "selfhost/bench/lil_check.py --outputs FILE"),
     ("diagnostics", "programs with the same errors and warnings", ""),
     ("functions", "functions with the same C", "scripts/emit_compare.py"),
+    ("same-c", "programs with the same C", "scripts/emit_compare.py"),
     ("layer-elab", "elaborator: programs of one tree", "selfhost/front/elab_gate.py"),
     ("layer-scope", "scope pass: programs that agree", "selfhost/bench/scope_survey.py"),
     ("layer-passes", "later passes: programs that agree", "selfhost/bench/passes_survey.py"),
@@ -123,22 +124,34 @@ def measures(text):
     return {k: (a, b, len(seen), parts) for k, (a, b, seen, parts) in sums.items()}
 
 
-def kept_rounds():
-    """The measures of the last two rounds that kept any, the newest first."""
+def by_commit(names):
+    """The archives of a commit's pass and of its round together, the newest commit first.
+    `names` are `(made, release, archive)`; a run made again counts once, by its last archive."""
+    groups = {}
+    for _, tag, name in sorted(names, reverse=True):
+        kind, commit = name.split("-")[:2]
+        groups.setdefault(commit, {}).setdefault(kind, (tag, name))
+    return [(commit, list(kinds.values())) for commit, kinds in groups.items()]
+
+
+def kept_measures():
+    """The measures of the last two commits that have any, the newest first."""
     names = []
     listed = json.loads(out("gh", "release", "list", "-R", REPO, "-L", "200", "--json", "tagName"))
     for tag in sorted((r["tagName"] for r in listed if r["tagName"].startswith("timings-")), reverse=True)[:2]:
         assets = json.loads(out("gh", "release", "view", tag, "-R", REPO, "--json", "assets"))["assets"]
-        names += [(a["createdAt"], tag, a["name"]) for a in assets if a["name"].startswith("round-")]
+        names += [(a["createdAt"], tag, a["name"]) for a in assets if a["name"].startswith(("pass-", "round-"))]
     kept = []
     with tempfile.TemporaryDirectory() as tmp:
-        for _, tag, name in sorted(names, reverse=True)[:12]:
-            out("gh", "release", "download", tag, "-R", REPO, "-p", name, "-D", tmp)
-            with tarfile.open(os.path.join(tmp, name)) as tar:
-                tables = [tar.extractfile(m).read().decode() for m in tar.getmembers() if os.path.basename(m.name) == "ready.tsv"]
+        for commit, archives in by_commit(names)[:12]:
+            tables = []
+            for tag, name in archives:
+                out("gh", "release", "download", tag, "-R", REPO, "-p", name, "-D", tmp)
+                with tarfile.open(os.path.join(tmp, name)) as tar:
+                    tables += [tar.extractfile(m).read().decode() for m in tar.getmembers() if os.path.basename(m.name) == "ready.tsv"]
             if tables:
                 head = tables[0].split("\n", 1)[0]
-                kept.append((name.split("-")[1], measures("\n".join([head] + [t.split("\n", 1)[1].rstrip("\n") for t in tables if "\n" in t]))))
+                kept.append((commit, measures("\n".join([head] + [t.split("\n", 1)[1].rstrip("\n") for t in tables if "\n" in t]))))
             if len(kept) == 2:
                 break
     return kept
@@ -154,7 +167,7 @@ def number(m):
 
 def readiness(kept):
     now, before = (kept + [(None, {}), (None, {})])[:2]
-    print(f"\nwithout Rust (the round of {now[0] or 'no commit yet'}, before it {before[0] or 'none'})")
+    print(f"\nwithout Rust (measured on {now[0] or 'no commit yet'}, before it on {before[0] or 'none'})")
     rows = [(what, number(now[1].get(key.rstrip("~"))), number(before[1].get(key.rstrip("~"))) if before[0] else "", cmd)
             for key, what, cmd in SUBJECTS]
     wide = [max(len(r[i]) for r in rows) for i in range(3)]
@@ -202,7 +215,7 @@ def main():
         way.append("no green round on this commit")
         if ran and ran != mine:
             print(f"  the last one ran on the older {ran['head_sha'][:10]}: {say(ran)}  {ran['html_url']}")
-    readiness(kept_rounds())
+    readiness(kept_measures())
     print("\n" + (f"in the way: {', '.join(way)}" if way else "nothing in the way: this commit can carry a pull request"))
 
 
