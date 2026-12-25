@@ -565,7 +565,7 @@ fn buffer_witness_of_call(b: ir::Bundle, f: ir::Function, v: integer, call: ir::
 
 // ── definitions (`Definition`, `Data`) ──
 
-fn def(b: ir::Bundle, d: integer) -> ir::Definition {
+fn def(b: ir::Bundle, d: integer) -> &ir::Definition {
   b.data.definitions[d]!
 }
 
@@ -3058,8 +3058,18 @@ pub fn moves_in(b: ir::Bundle, value: ir::Node, v: integer) -> boolean {
 }
 
 fn slot_is(arg: ir::Node, slot: integer) -> boolean {
-  match unspan_node(arg) {
+  match arg {
+    NdSpan { pos: _, inner } => slot_is(inner, slot),
     NdVar { n } => n == slot,
+    _ => false,
+  }
+}
+
+fn is_null_or_sentinel(b: ir::Bundle, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => is_null_or_sentinel(b, inner),
+    NdNull => true,
+    NdCall { def_nr: d, args: a } => len(a) == 0 && def(b, d).name == "OpNullRefSentinel",
     _ => false,
   }
 }
@@ -3078,17 +3088,7 @@ pub fn writes_slot_here(b: ir::Bundle, n: ir::Node, slot: integer, fresh: boolea
       if !fresh {
         return true;
       }
-      vu = unspan_node(val);
-      if vu is NdNull {
-        return false;
-      }
-      match vu {
-        NdCall { def_nr: d, args: a } => if len(a) == 0 && def(b, d).name == "OpNullRefSentinel" {
-          return false;
-        },
-        _ => {}
-      }
-      true
+      !is_null_or_sentinel(b, val)
     },
     NdCallRef => true,
     NdIter { var: ix } => ix == slot,
@@ -3106,8 +3106,8 @@ pub fn writes_slot_here(b: ir::Bundle, n: ir::Node, slot: integer, fresh: boolea
       if !any_v || d < 0 || d >= len(b.data.definitions) {
         return false;
       }
-      def = b.data.definitions[d]!;
-      nm = def.name;
+      callee = &b.data.definitions[d]!;
+      nm = callee.name;
       if nm.starts_with("Op") {
         len(args) > 0 && slot_is(args[0]!, slot)
           && (nm.starts_with("OpInit")
@@ -3120,7 +3120,7 @@ pub fn writes_slot_here(b: ir::Bundle, n: ir::Node, slot: integer, fresh: boolea
         for a in args {
           k = a#index;
           if slot_is(a, slot) {
-            if k >= len(def.attributes) || (peel_base(def.attributes[k]!.typedef[0] ?? ir::TyVoid) is TyRefVar) {
+            if k >= len(callee.attributes) || (peel_base(callee.attributes[k]!.typedef[0] ?? ir::TyVoid) is TyRefVar) {
               return true;
             }
           }
@@ -3156,6 +3156,10 @@ fn null_bind_leaves_null(f: ir::Function, v: integer) -> boolean {
 // The stores `n` and its children write into slot `v`, counted 2 for any that may repeat; stops
 // counting at 2.
 fn stores_to(b: ir::Bundle, f: ir::Function, v: integer, n: ir::Node, in_loop: boolean) -> integer {
+  match n {
+    NdSpan { pos: _, inner } => return stores_to(b, f, v, inner, in_loop),
+    _ => {}
+  }
   looped = in_loop || match n {
     NdLoop { block: _ } => true,
     NdIter { var: _, create: _, next: _, init: _ } => true,
@@ -3176,11 +3180,72 @@ fn stores_to(b: ir::Bundle, f: ir::Function, v: integer, n: ir::Node, in_loop: b
       c = 2;
     }
   }
-  for ch in children(n) {
-    if c >= 2 {
-      return c;
-    }
-    c += stores_to(b, f, v, ch, looped);
+  if c >= 2 {
+    return c;
+  }
+  match n {
+    NdBlock { block } => if len(block) > 0 {
+      for ch in block[0]!.operators {
+        c += stores_to(b, f, v, ch, looped);
+        if c >= 2 { return c; }
+      }
+    },
+    NdLoop { block } => if len(block) > 0 {
+      for ch in block[0]!.operators {
+        c += stores_to(b, f, v, ch, looped);
+        if c >= 2 { return c; }
+      }
+    },
+    NdInsert { items } => {
+      for ch in items {
+        c += stores_to(b, f, v, ch, looped);
+        if c >= 2 { return c; }
+      }
+    },
+    NdTuple { items } => {
+      for ch in items {
+        c += stores_to(b, f, v, ch, looped);
+        if c >= 2 { return c; }
+      }
+    },
+    NdParallel { arms } => {
+      for ch in arms {
+        c += stores_to(b, f, v, ch, looped);
+        if c >= 2 { return c; }
+      }
+    },
+    NdCall { def_nr: _, args } => {
+      for ch in args {
+        c += stores_to(b, f, v, ch, looped);
+        if c >= 2 { return c; }
+      }
+    },
+    NdCallRef { var: _, args } => {
+      for ch in args {
+        c += stores_to(b, f, v, ch, looped);
+        if c >= 2 { return c; }
+      }
+    },
+    NdSet { var: _, inner } => { c += stores_to(b, f, v, inner, looped); },
+    NdReturn { inner } => { c += stores_to(b, f, v, inner, looped); },
+    NdDrop { inner } => { c += stores_to(b, f, v, inner, looped); },
+    NdYield { inner } => { c += stores_to(b, f, v, inner, looped); },
+    NdTuplePut { var: _, idx: _, inner } => { c += stores_to(b, f, v, inner, looped); },
+    NdIf { cond, t, f: other } => {
+      c += stores_to(b, f, v, cond, looped);
+      if c >= 2 { return c; }
+      c += stores_to(b, f, v, t, looped);
+      if c >= 2 { return c; }
+      c += stores_to(b, f, v, other, looped);
+    },
+    NdIter { var: _, create, next, init } => {
+      c += stores_to(b, f, v, create, looped);
+      if c >= 2 { return c; }
+      c += stores_to(b, f, v, next, looped);
+      if c >= 2 { return c; }
+      c += stores_to(b, f, v, init, looped);
+    },
+    _ => {}
   }
   c
 }
@@ -3193,7 +3258,7 @@ pub fn sole_witness(b: ir::Bundle, d: integer, f: ir::Function, v: integer, valu
   if !in_range(f, w) || !is_compiler_generated(f, w) || f.variables[w]!.argument || is_captured(f, w) {
     return false;
   }
-  witness_uses(b, def(b, d).code[0] ?? ir::NdNull, w, v, -1, ir::NdNull, unspan_node(value), false, false) == 1
+  witness_uses(b, def(b, d).code[0] ?? ir::NdNull, w, v, -1, ir::NdNull, value, false, false) == 1
 }
 
 // An operator that takes the slot it works on as its first argument without handing the store on.
@@ -3201,6 +3266,16 @@ fn keeps_slot(name: text) -> boolean {
   name.starts_with("OpDatabase") || name.starts_with("OpFree") || name.starts_with("OpClear")
     || name.starts_with("OpSet") || name.starts_with("OpInit") || name.starts_with("OpAppend")
     || name == "OpDistinctStore" || name == "OpConvBoolFromRef" || name == "OpRefIsNull"
+}
+
+fn unspan_eq(a: ir::Node, b: ir::Node) -> boolean {
+  match a {
+    NdSpan { pos: _, inner: ai } => unspan_eq(ai, b),
+    _ => match b {
+      NdSpan { pos: _, inner: bi } => unspan_eq(a, bi),
+      _ => a == b,
+    },
+  }
 }
 
 // For one local: each place under `n` where `w`'s store
@@ -3212,10 +3287,10 @@ fn witness_uses(b: ir::Bundle, n: ir::Node, w: integer, v: integer, bind_var: in
     NdIter { var: _, create: _, next: _, init: _ } => true,
     _ => false,
   };
-  here = bind_var == v && !looped && unspan_node(bind_val) == value;
-  esc = if here { 1 } else { 2 };
   match n {
-    NdVar { n: x } => if x == w && !slot { esc } else { 0 },
+    NdVar { n: x } => if x == w && !slot {
+      if bind_var == v && !looped && unspan_eq(bind_val, value) { 1 } else { 2 }
+    } else { 0 },
     NdSpan { pos: _, inner } => witness_uses(b, inner, w, v, bind_var, bind_val, value, looped, slot),
     NdCall { def_nr, args } => {
       keeps = keeps_slot(def(b, def_nr).name);
@@ -3231,27 +3306,86 @@ fn witness_uses(b: ir::Bundle, n: ir::Node, w: integer, v: integer, bind_var: in
       c
     },
     NdSet { var: x, inner } => witness_uses(b, inner, w, v, x, inner, value, looped, false),
-    _ => {
+    NdBlock { block } => {
       c = 0;
-      x = match n {
-        NdIter { var, create: _, next: _, init: _ } => var,
-        NdTupleGet { var, idx: _ } => var,
-        NdTuplePut { var, idx: _, inner: _ } => var,
-        NdFnRef { def_nr: _, var, t: _ } => var,
-        NdFnRefDnr { n: dn } => dn,
-        _ => -1,
-      };
-      if x == w {
-        c = esc;
-      }
-      for ch in children(n) {
-        if c >= 2 {
-          return c;
+      if len(block) > 0 {
+        for ch in block[0]!.operators {
+          c += witness_uses(b, ch, w, v, bind_var, bind_val, value, looped, false);
+          if c >= 2 { return c; }
         }
-        c += witness_uses(b, ch, w, v, bind_var, bind_val, value, looped, false);
       }
       c
-    }
+    },
+    NdLoop { block } => {
+      c = 0;
+      if len(block) > 0 {
+        for ch in block[0]!.operators {
+          c += witness_uses(b, ch, w, v, bind_var, bind_val, value, looped, false);
+          if c >= 2 { return c; }
+        }
+      }
+      c
+    },
+    NdInsert { items } => {
+      c = 0;
+      for ch in items {
+        c += witness_uses(b, ch, w, v, bind_var, bind_val, value, looped, false);
+        if c >= 2 { return c; }
+      }
+      c
+    },
+    NdTuple { items } => {
+      c = 0;
+      for ch in items {
+        c += witness_uses(b, ch, w, v, bind_var, bind_val, value, looped, false);
+        if c >= 2 { return c; }
+      }
+      c
+    },
+    NdParallel { arms } => {
+      c = 0;
+      for ch in arms {
+        c += witness_uses(b, ch, w, v, bind_var, bind_val, value, looped, false);
+        if c >= 2 { return c; }
+      }
+      c
+    },
+    NdCallRef { var: _, args } => {
+      c = 0;
+      for ch in args {
+        c += witness_uses(b, ch, w, v, bind_var, bind_val, value, looped, false);
+        if c >= 2 { return c; }
+      }
+      c
+    },
+    NdReturn { inner } => witness_uses(b, inner, w, v, bind_var, bind_val, value, looped, false),
+    NdDrop { inner } => witness_uses(b, inner, w, v, bind_var, bind_val, value, looped, false),
+    NdYield { inner } => witness_uses(b, inner, w, v, bind_var, bind_val, value, looped, false),
+    NdIf { cond, t, f: other } => {
+      c = witness_uses(b, cond, w, v, bind_var, bind_val, value, looped, false);
+      if c >= 2 { return c; }
+      c += witness_uses(b, t, w, v, bind_var, bind_val, value, looped, false);
+      if c >= 2 { return c; }
+      c + witness_uses(b, other, w, v, bind_var, bind_val, value, looped, false)
+    },
+    NdIter { var, create, next, init } => {
+      c = if var == w { if bind_var == v && !looped && unspan_eq(bind_val, value) { 1 } else { 2 } } else { 0 };
+      if c >= 2 { return c; }
+      c += witness_uses(b, create, w, v, bind_var, bind_val, value, looped, false);
+      if c >= 2 { return c; }
+      c += witness_uses(b, next, w, v, bind_var, bind_val, value, looped, false);
+      if c >= 2 { return c; }
+      c + witness_uses(b, init, w, v, bind_var, bind_val, value, looped, false)
+    },
+    NdTuplePut { var, idx: _, inner } => {
+      c = if var == w { if bind_var == v && !looped && unspan_eq(bind_val, value) { 1 } else { 2 } } else { 0 };
+      if c >= 2 { return c; }
+      c + witness_uses(b, inner, w, v, bind_var, bind_val, value, looped, false)
+    },
+    NdTupleGet { var, idx: _ } => if var == w { if bind_var == v && !looped && unspan_eq(bind_val, value) { 1 } else { 2 } } else { 0 },
+    NdFnRef { def_nr: _, var, t: _ } => if var == w { if bind_var == v && !looped && unspan_eq(bind_val, value) { 1 } else { 2 } } else { 0 },
+    NdFnRefDnr { n: dn } => if dn == w { if bind_var == v && !looped && unspan_eq(bind_val, value) { 1 } else { 2 } } else { 0 },
+    _ => 0
   }
 }
 
@@ -3262,25 +3396,16 @@ pub fn released_at(b: ir::Bundle, d: integer, f: ir::Function, v: integer, value
   if !in_range(f, v) || f.variables[v]!.argument || is_captured(f, v) {
     return false;
   }
-  facts = RelFacts { known: [], found: 0, bad: 0 };
-  rel_walk(b, f, def(b, d).code[0] ?? ir::NdNull, v, unspan_node(value), facts);
+  facts = RelFacts { known: false, found: 0, bad: 0 };
+  rel_walk(b, f, def(b, d).code[0] ?? ir::NdNull, v, value, facts);
   facts.found > 0 && facts.bad == 0
 }
 
-// The released slots at a point, and the binds of the asked local found so far.
+// Whether the asked local `v` is currently released, and the binds of `v = value` found so far.
 struct RelFacts {
-  known: vector<integer>,
+  known: boolean,
   found: integer,
   bad: integer
-}
-
-fn rel_has(v: vector<integer>, x: integer) -> boolean {
-  for y in v {
-    if y == x {
-      return true;
-    }
-  }
-  false
 }
 
 fn rel_leaves_null(b: ir::Bundle, f: ir::Function, x: integer, value: ir::Node) -> boolean {
@@ -3291,23 +3416,77 @@ fn rel_leaves_null(b: ir::Bundle, f: ir::Function, x: integer, value: ir::Node) 
 // or any other write but a free)?
 fn rel_live_write(b: ir::Bundle, f: ir::Function, n: ir::Node, x: integer) -> boolean {
   match n {
-    NdSet { var, inner } => if var == x && !rel_leaves_null(b, f, x, inner) {
-      return true;
+    NdSpan { pos: _, inner } => return rel_live_write(b, f, inner, x),
+    NdSet { var, inner } => {
+      if var == x && !rel_leaves_null(b, f, x, inner) {
+        return true;
+      }
+      return rel_live_write(b, f, inner, x);
     },
-    NdCall { def_nr, args: _ } => if !def(b, def_nr).name.starts_with("OpFree") && writes_slot_here(b, n, x, false) {
-      return true;
+    NdCall { def_nr, args } => {
+      if !def(b, def_nr).name.starts_with("OpFree") && writes_slot_here(b, n, x, false) {
+        return true;
+      }
+      for ch in args {
+        if rel_live_write(b, f, ch, x) {
+          return true;
+        }
+      }
+      return false;
     },
-    NdSpan { pos: _, inner: _ } => {},
-    _ => if writes_slot_here(b, n, x, false) {
-      return true;
-    }
+    NdBlock { block } => {
+      if len(block) > 0 {
+        for ch in block[0]!.operators {
+          if rel_live_write(b, f, ch, x) {
+            return true;
+          }
+        }
+      }
+      return false;
+    },
+    NdLoop { block } => {
+      if len(block) > 0 {
+        for ch in block[0]!.operators {
+          if rel_live_write(b, f, ch, x) {
+            return true;
+          }
+        }
+      }
+      return false;
+    },
+    NdInsert { items } => {
+      for ch in items {
+        if rel_live_write(b, f, ch, x) {
+          return true;
+        }
+      }
+      return false;
+    },
+    NdTuple { items } => {
+      for ch in items {
+        if rel_live_write(b, f, ch, x) {
+          return true;
+        }
+      }
+      return false;
+    },
+    NdParallel { arms } => {
+      for ch in arms {
+        if rel_live_write(b, f, ch, x) {
+          return true;
+        }
+      }
+      return false;
+    },
+    NdCallRef { var: _, args: _ } => return true,
+    NdReturn { inner } => return rel_live_write(b, f, inner, x),
+    NdDrop { inner } => return rel_live_write(b, f, inner, x),
+    NdYield { inner } => return rel_live_write(b, f, inner, x),
+    NdIf { cond, t, f: other } => return rel_live_write(b, f, cond, x) || rel_live_write(b, f, t, x) || rel_live_write(b, f, other, x),
+    NdIter { var, create, next, init } => return var == x || rel_live_write(b, f, create, x) || rel_live_write(b, f, next, x) || rel_live_write(b, f, init, x),
+    NdTuplePut { var, idx: _, inner } => return var == x || rel_live_write(b, f, inner, x),
+    _ => return writes_slot_here(b, n, x, false)
   }
-  for ch in children(n) {
-    if rel_live_write(b, f, ch, x) {
-      return true;
-    }
-  }
-  false
 }
 
 // For the one asked bind: a forward walk over the
@@ -3315,7 +3494,7 @@ fn rel_live_write(b: ir::Bundle, f: ir::Function, n: ir::Node, x: integer) -> bo
 // writes a store into, and a conditional free changes nothing.
 fn rel_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, v: integer, value: ir::Node, facts: RelFacts) {
   match n {
-    NdBlock { block } => {
+    NdBlock { block } => if len(block) > 0 {
       for op in block[0]!.operators {
         rel_walk(b, f, op, v, value, facts);
       }
@@ -3327,27 +3506,23 @@ fn rel_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, v: integer, value: ir::
     },
     NdIf { cond, t, f: other } => {
       rel_walk(b, f, cond, v, value, facts);
-      tf = RelFacts { known: [for x in facts.known { x }], found: 0, bad: 0 };
+      tf = RelFacts { known: facts.known, found: 0, bad: 0 };
       rel_walk(b, f, t, v, value, tf);
       rel_walk(b, f, other, v, value, facts);
-      facts.known = [for x in facts.known if rel_has(tf.known, x) { x }];
+      facts.known = facts.known && tf.known;
       facts.found += tf.found;
       facts.bad += tf.bad;
     },
     NdSet { var: x, inner } => {
       rel_walk(b, f, inner, v, value, facts);
-      if x == v && unspan_node(inner) == value {
-        facts.found += 1;
-        if !rel_has(facts.known, x) {
-          facts.bad += 1;
+      if x == v {
+        if unspan_eq(inner, value) {
+          facts.found += 1;
+          if !facts.known {
+            facts.bad += 1;
+          }
         }
-      }
-      if rel_leaves_null(b, f, x, inner) {
-        if !rel_has(facts.known, x) {
-          facts.known += [x];
-        }
-      } else {
-        facts.known = [for y in facts.known if y != x { y }];
+        facts.known = rel_leaves_null(b, f, x, inner);
       }
     },
     NdCall { def_nr, args } => {
@@ -3356,36 +3531,68 @@ fn rel_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, v: integer, value: ir::
       }
       name = def(b, def_nr).name;
       if name == "OpFreeRef" && len(args) == 1 {
-        match unspan_node(args[0]!) {
-          NdVar { n: x } => if !rel_has(facts.known, x) {
-            facts.known += [x];
-          },
-          _ => {}
+        if slot_is(args[0]!, v) {
+          facts.known = true;
         }
-      } else if !name.starts_with("OpFree") {
-        facts.known = [for y in facts.known if !writes_slot_here(b, n, y, false) { y }];
+      } else if facts.known && !name.starts_with("OpFree") {
+        if writes_slot_here(b, n, v, false) {
+          facts.known = false;
+        }
       }
     },
     NdSpan { pos: _, inner } => rel_walk(b, f, inner, v, value, facts),
-    _ => {
-      looping = match n {
-        NdLoop { block: _ } => true,
-        NdIter { var: _, create: _, next: _, init: _ } => true,
-        _ => false,
-      };
-      if looping {
-        facts.known = [for x in facts.known if !rel_live_write(b, f, n, x) { x }];
-        inner = RelFacts { known: [for x in facts.known { x }], found: 0, bad: 0 };
-        for ch in children(n) {
+    NdLoop { block } => {
+      if facts.known && rel_live_write(b, f, n, v) {
+        facts.known = false;
+      }
+      inner = RelFacts { known: facts.known, found: 0, bad: 0 };
+      if len(block) > 0 {
+        for ch in block[0]!.operators {
           rel_walk(b, f, ch, v, value, inner);
         }
-        facts.found += inner.found;
-        facts.bad += inner.bad;
-      } else {
-        for ch in children(n) {
-          rel_walk(b, f, ch, v, value, facts);
-        }
-        facts.known = [for y in facts.known if !writes_slot_here(b, n, y, false) { y }];
+      }
+      facts.found += inner.found;
+      facts.bad += inner.bad;
+    },
+    NdIter { var: _, create, next, init } => {
+      if facts.known && rel_live_write(b, f, n, v) {
+        facts.known = false;
+      }
+      inner = RelFacts { known: facts.known, found: 0, bad: 0 };
+      rel_walk(b, f, create, v, value, inner);
+      rel_walk(b, f, next, v, value, inner);
+      rel_walk(b, f, init, v, value, inner);
+      facts.found += inner.found;
+      facts.bad += inner.bad;
+    },
+    NdTuple { items } => {
+      for ch in items {
+        rel_walk(b, f, ch, v, value, facts);
+      }
+    },
+    NdParallel { arms } => {
+      for ch in arms {
+        rel_walk(b, f, ch, v, value, facts);
+      }
+    },
+    NdCallRef { var: _, args } => {
+      for ch in args {
+        rel_walk(b, f, ch, v, value, facts);
+      }
+      facts.known = false;
+    },
+    NdReturn { inner } => rel_walk(b, f, inner, v, value, facts),
+    NdDrop { inner } => rel_walk(b, f, inner, v, value, facts),
+    NdYield { inner } => rel_walk(b, f, inner, v, value, facts),
+    NdTuplePut { var: px, idx: _, inner } => {
+      rel_walk(b, f, inner, v, value, facts);
+      if px == v {
+        facts.known = false;
+      }
+    },
+    _ => {
+      if facts.known && writes_slot_here(b, n, v, false) {
+        facts.known = false;
       }
     }
   }
@@ -3398,8 +3605,9 @@ fn recompute_fresh(rb: ReBind) -> boolean {
 }
 
 pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
-  f = b.data.definitions[d]!.variables;
-  var = f.variables[v]!;
+  def_d = &b.data.definitions[d]!;
+  f = &def_d.variables;
+  var = &f.variables[v]!;
   rb = re_bind_arm_of(b, own_ops, defs, d, v, value);
   reads_view = rhs_reads_a_view_of(b, d, f, value, v);
   stash_for_null_only = rb.owned_ref && nullable_local(f, v) && !rb.reads_v && !rb.new_record && !reads_view;
@@ -3467,7 +3675,8 @@ fn s1_buffer_call(b: ir::Bundle, v: integer, value: ir::Node) -> boolean {
 // witness and is not captured, and a buffer witness, if any, cannot hold the stash (the bind runs
 // once per frame).  The stashed free after the bind is then plain (@PLN239 P3 S5).
 pub fn stash_distinct(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, value: ir::Node, rb: ReBind) -> boolean {
-  f = b.data.definitions[d]!.variables;
+  def_d = &b.data.definitions[d]!;
+  f = &def_d.variables;
   reads_nothing_of_v = !rb.reads_v && !rhs_reads_a_view_of(b, d, f, value, v);
   mints_its_store = !rb.s1 && env_variable("LOFT_NO_STASH_DISTINCT_MINT") == null
     && (own::ownership_of(b, ops, d, value) is Owned);
@@ -3498,8 +3707,9 @@ fn stash_carrier_clear(b: ir::Bundle, d: integer, f: ir::Function, v: integer, v
 
 #long "inherited"
 fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
-  f = b.data.definitions[d]!.variables;
-  var = f.variables[v]!;
+  def_d = &b.data.definitions[d]!;
+  f = &def_d.variables;
+  var = &f.variables[v]!;
   tp = var.type_def[0] ?? ir::TyVoid;
   s1 = s1_substituted(b, v, value);
   reads_v = reads_var(value, v);
@@ -3610,7 +3820,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     // (@PLN157 § V-g); a local whose one bind after its pre-init is its first adopts the
     // callee's minted store (@PLN164 B1).  A method takes the caller's buffer as a global does,
     // so the fact is read for both (`is_loft_defined`, loft#810).
-    cd = b.data.definitions[callee!]!;
+    cd = &b.data.definitions[callee!]!;
     if !return_adopts_fresh_store(cd)
         && !(reads_v && !witnessed && own::returns_borrowed_view(cd)
              && !(rhs_base == own::MAX && stashed) && alias_v)

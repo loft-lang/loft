@@ -2607,7 +2607,7 @@ fn copy_instance_field(e: el::El, d: integer, field: ir::Attribute, bindings: ve
   f = ir::Attribute { ..field };
   tp = close_open(e, f.typedef[0] ?? ir::TyVoid, bindings);
   for s in tuples_in(tp) {
-    _ = tuple_def(e, s, el::def(e, d).position);
+    _ = tuple_def(e, s, ir::Position { ..el::def(e, d).position });
   }
   a = el::attribute(f.name, tp);
   a.mutable = f.mutable;

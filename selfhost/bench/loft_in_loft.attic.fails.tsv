@@ -2,14 +2,5 @@
 #   <program> <TAB> <interpreter> <TAB> <compiler>
 # Every attic test not listed here must pass both halves (`agree` and `pass`).
 # Shrink-only ratchet checked by `selfhost/bench/lil_check.py --attic` and `tests/doc_hygiene.rs`.
-loft-suite/attic/scripts/1074-combinators-over-tuple-elements.loft	agree	pass, unit differs
-loft-suite/attic/scripts/1148-a-linked-collection-type-is-emitted-under-its-own-id.loft	agree	pass, unit differs
-loft-suite/attic/scripts/1365-a-tuple-member-typed-by-a-type-variable-is-copied.loft	agree	pass, unit differs
-loft-suite/attic/scripts/1578b-a-rebinding-lambda-captures-the-previous-value.loft	noimage error: aborting due to 1 previous error	refused error: aborting due to 1 previous error
-loft-suite/attic/scripts/1708-every-holder-of-a-generator-releases-its-own-hold.loft	agree	pass, unit differs
-loft-suite/attic/scripts/1925-a-set-member-takes-the-conversions-its-lone-twin-takes.loft	noimage error: aborting due to 2 previous errors	refused error: aborting due to 2 previous errors
-loft-suite/attic/scripts/823-element-bind-ownership.loft	agree	pass, unit differs
-loft-suite/attic/scripts/a-conversion-and-an-instantiation-are-not-ranked.loft	oracle-fail exit 1	refused (exit 1)
 loft-suite/attic/scripts/a-variant-compared-in-a-condition-keeps-its-body.loft	noimage error: aborting due to 1 previous error	refused error: aborting due to 1 previous error
-loft-suite/attic/scripts/a-yielded-null-record-reaches-the-consumer.loft	agree	pass, unit differs
 loft-suite/attic/scripts/the-lexer-decodes-an-escape-once.loft	noimage error: aborting due to 1 previous error	refused error: aborting due to 1 previous error

@@ -600,7 +600,20 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
       nm = el::def(e, ud).name;
       if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(ua) == 3 {
         is_vec_get = true;
-        root = place_root(e, el_ir::unspan(ua[0]!));
+        uvec = el_ir::unspan(ua[0]!);
+        root = place_root(e, uvec);
+        if root < 0 {
+          ic_node = match uvec {
+            NdCall { def_nr: icd, args: ica } => if el::def(e, icd).name == "OpGetField" && len(ica) > 0 { el_ir::unspan(ica[0]!) } else { uvec },
+            _ => uvec
+          };
+          match ic_node {
+            NdBlock { block: icb } => if icb[0].name == "inline_container" && len(icb[0].operators) > 0 {
+              root = place_root(e, icb[0].operators[-1]!);
+            },
+            _ => {}
+          }
+        }
       }
     },
     _ => {}
@@ -2539,10 +2552,32 @@ pub fn tuple_hint_type(e: el::El, tp: ir::TypeT) -> ir::TypeT {
   ir::TyVoid
 }
 
+fn peel_leaf_tuple_lhs(e: el::El, node: ir::Node) -> ir::Node {
+  u = el_ir::unspan(node);
+  match u {
+    NdTuple { items } => if len(items) > 0 { peel_leaf_tuple_lhs(e, items[0]!) } else { u },
+    NdBlock { block } => if block[0].name == "fn_ref_field_read" && len(block[0].operators) > 0 { peel_leaf_tuple_lhs(e, block[0].operators[0]!) } else { u },
+    NdCall { def_nr: cd, args: ca } => if len(ca) == 1 && el::def(e, cd).name == "OpRefFromChildRec" { peel_leaf_tuple_lhs(e, ca[0]!) } else { u },
+    _ => u
+  }
+}
+
+fn first_member_offset(e: el::El, elems: vector<ir::TypeT>) -> integer {
+  td = el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]);
+  if td < 0 || len(el::def(e, td).attributes) == 0 {
+    return 0;
+  }
+  a0 = el::def(e, td).attributes[0]!;
+  off = el_schema::field_position(e, el::def(e, td).known_type, a0.name);
+  match el_types::base(a0.typedef[0] ?? ir::TyVoid) {
+    TyTuple { elems: sub } => off + first_member_offset(e, sub),
+    _ => off
+  }
+}
+
 pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple_reads: vector<ir::Node>, rhs: integer) -> Ex {
   tx = el_ex_assign::expression(e, vars, rhs);
-  r0 = el_ir::unspan(tuple_reads[0]!);
-  r0 = match r0 { NdCall { def_nr: r0d, args: r0a } => if el::def(e, r0d).name == "OpRefFromChildRec" && len(r0a) == 1 { el_ir::unspan(r0a[0]!) } else { r0 }, _ => r0 };
+  r0 = peel_leaf_tuple_lhs(e, tuple_reads[0]!);
   first = match r0 { NdCall { args: fa } => fa, _ => [] };
   fpos = match el_ir::unspan(first[1] ?? ir::NdNull) { NdInt { n: fp } => fp, _ => -1 };
   pe = match p.tp { TyTuple { elems: tpe } => tpe, _ => [] };
@@ -2569,8 +2604,7 @@ pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple
   }
   tw: ir::Node? = null;
   if op == "=" && fpos >= 0 {
-    td = if e.first_pass { -1 } else { el_types::tuple_def_of(e, pe) };
-    m0_off = if td >= 0 && len(el::def(e, td).attributes) > 0 { el_schema::field_position(e, el::def(e, td).known_type, el::def(e, td).attributes[0]!.name) } else { 0 };
+    m0_off = if e.first_pass { 0 } else { first_member_offset(e, pe) };
     tw = el_ex_object::tuple_field_set(e, vars, pe, first[0]!, fpos - m0_off, tx.code, tx.tp, "tuple_field_set_via_assign");
   }
   if e.first_pass {

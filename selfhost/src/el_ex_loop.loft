@@ -4574,7 +4574,7 @@ fn rewrite_yield_copy_nodes(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::
 pub fn settle_parametric_yield_copies(e: el::El, d: integer, code: ir::Node) -> ir::Node {
   vars = el_vars::load(el::def(e, d).variables);
   first = len(vars.vars);
-  out = el_yield_fn::settle_returned_looks(e, vars, el::def(e, d), rewrite_yield_copy_nodes(e, vars, code));
+  out = el_yield_fn::settle_returned_looks(e, vars, d, rewrite_yield_copy_nodes(e, vars, code));
   if len(vars.vars) > first {
     heads: vector<ir::Node> = [];
     vi = first;

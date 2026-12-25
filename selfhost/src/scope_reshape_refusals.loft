@@ -456,8 +456,8 @@ fn keyed_read(b: ir::Bundle, v: ir::Node) -> boolean {
 
 // `@C187`, `@FR-B-Copy` — the plain binds that hold their own copy: every bind is a plain bind
 // and something writes through it, so the copy rule copies it at the bind.
-fn own_copies(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
-  written = scope_view_walk::copy_rule_locals(b, code, f);
+fn own_copies(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<integer> {
+  written = scope_view_walk::copy_rule_locals(b, code, f, cw_done: cw_done, cw_mask: cw_mask);
   if written == null {
     return [];
   }
@@ -531,7 +531,9 @@ struct Ctx {
   calls: integer,
   // `def_reshape_hazards`' `hazards`: kept only when `keep`.
   keep: boolean,
-  hazards: vector<GrowthHazard>
+  hazards: vector<GrowthHazard>,
+  cw_done: vector<boolean> = [],
+  cw_mask: vector<integer> = []
 }
 
 // The definition a function value holds, or -1 (none known, or two).
@@ -880,7 +882,7 @@ fn no_collection(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean 
 fn view_refusals(cx: Ctx, line: integer, out: vector<ReshapeRefusal>, temps: &vector<integer>) {
   b = cx.b;
   f = cx.f;
-  ends = scope_view_walk::view_ends(b, cx.body, f, cx.dmap, cx.defs, line, false);
+  ends = scope_view_walk::view_ends(b, cx.body, f, cx.dmap, cx.defs, line, false, cw_done: cx.cw_done, cw_mask: cx.cw_mask);
   // `@FR-H-View-Drop`, `@FR-B-Copy` — a plain bind of a droppable that is written through, or
   // whose place is written while it is used, would be COPIED there, and that copy is the one
   // this refusal exists to stop.  So the walk runs a second time with the copy rule's set, in
@@ -897,7 +899,7 @@ fn view_refusals(cx: Ctx, line: integer, out: vector<ReshapeRefusal>, temps: &ve
     for e in ends {
       seen[e.view] = true;
     }
-    for e in scope_view_walk::view_ends(b, cx.body, f, cx.dmap, cx.defs, line, true) {
+    for e in scope_view_walk::view_ends(b, cx.body, f, cx.dmap, cx.defs, line, true, cw_done: cx.cw_done, cw_mask: cx.cw_mask) {
       if !seen[e.view]! && (e.d.cause == scope_view_walk::WRITTEN || e.d.cause == scope_view_walk::WRITTEN_THROUGH) {
         ends += [e];
       }
@@ -995,9 +997,12 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<ReshapeRefusal> 
   }
   dmap = opt_vr_disturb::params_map(b);
   ops = own::ops_of(b);
-  for d_nr in std_end..len(b.data.definitions) {
+  nd = len(b.data.definitions);
+  cw_done: vector<boolean> = [for _ in 0..nd { false }];
+  cw_mask: vector<integer> = [for _ in 0..nd { 0 }];
+  for d_nr in std_end..nd {
     hz: vector<GrowthHazard> = [];
-    mine = def_reshape_hazards(b, d_nr, dmap, ops, false, hz);
+    mine = def_reshape_hazards(b, d_nr, dmap, ops, false, hz, cw_done: cw_done, cw_mask: cw_mask);
     // Sorted by line, then message; a repeat dropped.
     for i in 1..len(mine) {
       j = i;
@@ -1023,18 +1028,18 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<ReshapeRefusal> 
 // The refusals of definition `d_nr` (both producers), and with `keep` each call it refuses for an
 // argument inside another one the callee grows or removes from, into `hazards`
 // (`def_reshape_hazards`; `def_reshape_refusals` is this with `keep` false).
-pub fn def_reshape_hazards(b: ir::Bundle, d_nr: integer, dmap: vector<opt_vr_disturb::DPlace>, ops: own::Ops, keep: boolean, hazards: &vector<GrowthHazard>) -> vector<ReshapeRefusal> {
+pub fn def_reshape_hazards(b: ir::Bundle, d_nr: integer, dmap: vector<opt_vr_disturb::DPlace>, ops: own::Ops, keep: boolean, hazards: &vector<GrowthHazard>, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<ReshapeRefusal> {
   mine: vector<ReshapeRefusal> = [];
   if !enabled() {
     return mine;
   }
-  def = b.data.definitions[d_nr]!;
+  def = &b.data.definitions[d_nr]!;
   if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
     return mine;
   }
   code = def.code[0]!;
   defs = if has_fn_var(def.variables) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
-  cx = Ctx { b: b, dmap: dmap, d_nr: d_nr, f: def.variables, file: def.position.file, body: code, copies: own_copies(b, code, def.variables), defs: defs, calls: 0, keep: keep, hazards: [] };
+  cx = Ctx { b: b, dmap: dmap, d_nr: d_nr, f: def.variables, file: def.position.file, body: code, copies: own_copies(b, code, def.variables, cw_done: cw_done, cw_mask: cw_mask), defs: defs, calls: 0, keep: keep, hazards: [], cw_done: cw_done, cw_mask: cw_mask };
   all: vector<ReshapeRefusal> = [];
   temps: vector<integer> = [];
   called: vector<integer> = [];

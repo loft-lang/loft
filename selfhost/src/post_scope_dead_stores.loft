@@ -1957,16 +1957,19 @@ pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: in
   confined: vector<MemoBool> = [];
   apart: vector<MemoApart> = [];
   wm: vector<WrittenParamsMemo> = [];
-  for d_nr in std_end..len(b.data.definitions) {
-    def = b.data.definitions[d_nr]!;
+  nd = len(b.data.definitions);
+  cw_done: vector<boolean> = [for _ in 0..nd { false }];
+  cw_mask: vector<integer> = [for _ in 0..nd { 0 }];
+  for d_nr in std_end..nd {
+    def = &b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
     if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) || starts_with(ir::def_label(def), "n___drop_") {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
-    f = def.variables;
+    f = &def.variables;
     n = scope_fn::count(f);
-    mat = scope_view_walk::collect_views_to_materialise(b, body, f, dmap);
+    mat = scope_view_walk::collect_views_to_materialise(b, body, f, dmap, cw_done: cw_done, cw_mask: cw_mask);
     vs_copies = compute_vs_copies(b, f);
     raw = dead_store_accesses(b, body, f, mat, vs_copies);
     acc = with_view_groups(b, body, f, mat, raw);

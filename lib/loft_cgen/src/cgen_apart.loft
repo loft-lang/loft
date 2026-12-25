@@ -138,7 +138,7 @@ pub fn vec_op(x: Cx, w: W, name: text, v: ir::Node, args: vector<ir::Node>, ind:
   if !w.apv.any {
     return none();
   }
-  b = x.b;
+  b = &x.b;
   rv = opt_apart_vector::read(b, v);
   if rv >= 0 && is_vec(w, rv) {
     done = true;
@@ -633,7 +633,7 @@ fn av_construction_block(x: Cx, w: W, v: ir::Node) -> opt_apart_value::Construct
 // `av_twin_call`: a twin's call `<g>__apv(…, dest)` — a record argument as a pointer to its
 // value, the buffer left out, every other argument (a number) as itself.
 fn av_twin_call(x: Cx, w: W, g: integer, args: vector<ir::Node>, dest: text, ind: integer) {
-  gdef = x.b.data.definitions[g]!;
+  gdef = &x.b.data.definitions[g]!;
   rbi = binds::hidden_return_buffer_attr(gdef) ?? -1;
   xs: vector<text> = [];
   for a in args {
@@ -674,7 +674,7 @@ pub fn av_op(x: Cx, w: W, v: ir::Node, ind: integer, done: &boolean) -> E {
   if !w.av.any || !opt_apart_value::has_apart(w.av) {
     return none();
   }
-  b = x.b;
+  b = &x.b;
   rv = opt_apart_value::read_var(b, v);
   if av_rec(w, rv) >= 0 {
     l = av_layout(x, w, rv);

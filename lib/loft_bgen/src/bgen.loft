@@ -334,7 +334,7 @@ fn pushed(t: ir::TypeT) -> integer {
   frame::stepped(frame::width(t, true))
 }
 
-fn def_of(g: Gen, d: integer) -> ir::Definition {
+fn def_of(g: Gen, d: integer) -> &ir::Definition {
   g.b.data.definitions[d]!
 }
 

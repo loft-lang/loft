@@ -667,15 +667,24 @@ pub fn children(n: ir::Node) -> vector<ir::Node> {
 // A `Var(v)` anywhere in `n`.
 pub fn reads_var(n: ir::Node, v: integer) -> boolean {
   match n {
-    NdVar { n: x } => if x == v { return true; },
-    _ => {}
+    NdSpan { inner } => reads_var(inner, v),
+    NdVar { n: x } => x == v,
+    NdSet { inner } => reads_var(inner, v),
+    NdReturn { inner } => reads_var(inner, v),
+    NdDrop { inner } => reads_var(inner, v),
+    NdYield { inner } => reads_var(inner, v),
+    NdTuplePut { inner } => reads_var(inner, v),
+    NdIf { cond, t, f } => reads_var(cond, v) || reads_var(t, v) || reads_var(f, v),
+    NdIter { create, next, init } => reads_var(create, v) || reads_var(next, v) || reads_var(init, v),
+    NdCall { args } => { for c in args { if reads_var(c, v) { return true; } } false },
+    NdCallRef { args } => { for c in args { if reads_var(c, v) { return true; } } false },
+    NdInsert { items } => { for c in items { if reads_var(c, v) { return true; } } false },
+    NdTuple { items } => { for c in items { if reads_var(c, v) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if reads_var(c, v) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if reads_var(c, v) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if reads_var(c, v) { return true; } } false },
+    _ => false
   }
-  for c in children(n) {
-    if reads_var(c, v) {
-      return true;
-    }
-  }
-  false
 }
 
 // The argument a shadow local stands for, -1 for none.
@@ -848,10 +857,11 @@ fn kind_of(t: ir::TypeT) -> integer {
 pub fn type_may_hold(b: ir::Bundle, from: ir::TypeT, goals: vector<ir::TypeT>) -> boolean {
   seen: vector<integer> = [];
   work: vector<ir::TypeT> = [from];
+  wi = 0;
   #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met (seen guards it)"
-  while len(work) > 0 {
-    cur = work[len(work) - 1]!;
-    work = work[..-1];
+  while wi < len(work) {
+    cur = work[wi]!;
+    wi += 1;
     peeled = false;
     match cur {
       TyRefVar { inner } => { work += [inner]; peeled = true; },

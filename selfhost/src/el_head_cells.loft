@@ -708,7 +708,7 @@ pub fn mint_head_cells(e: el::El) {
     cell_nm = "__head<{el::def(e, t).name}>";
     cell = el::made_nr(e, cell_nm);
     if cell < 0 {
-      cell = el::add_made_def(e, cell_nm, el::def(e, t).position, el::DT_STRUCT);
+      cell = el::add_made_def(e, cell_nm, ir::Position { ..el::def(e, t).position }, el::DT_STRUCT);
       e.b.data.definitions[cell].returned = [ir::TyReference { n: cell, dep: [] }];
       fld_base = if is_enum { ir::TyEnum { n: t, is_ref: true, dep: [] } } else { ir::TyReference { n: t, dep: [] } };
       att = el::attribute("f", ir::TyOptional { inner: fld_base });

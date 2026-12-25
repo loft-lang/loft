@@ -257,9 +257,9 @@ pub fn disturbed_params(b: ir::Bundle) -> vector<opt_vr_disturb::DPlace> {
 // used, -1 otherwise (`scope_scan::get` / `put` format): @PLN130 F2 + F8, the views live across
 // a disturbance of their container.  A short-term view holds still only while its container
 // takes no growth, removal or reordering (`@FR-H-ShortRef`); across one it gets its own copy.
-pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>) -> vector<integer> {
+pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<integer> {
   n = scope_fn::count(f);
-  w = new_walk(b, code, f, dmap, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "");
+  w = new_walk(b, code, f, dmap, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "", cw_done: cw_done, cw_mask: cw_mask);
   walk_block(w, b, [code]);
   record_condemned_backs(w, scope_write_back::end_backs(w.wb));
   res: vector<integer> = [for _ in 0..n { -1 }];
@@ -275,8 +275,8 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
 
 // `collect_views_to_materialise`'s second answer: the views written back into their own place
 // after that place was written (`view-written-back`, `@FR-B-View`, `@FR-B-Disturb`).
-pub fn written_backs(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>) -> vector<WriteBack> {
-  w = new_walk(b, code, f, dmap, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "");
+pub fn written_backs(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<WriteBack> {
+  w = new_walk(b, code, f, dmap, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "", cw_done: cw_done, cw_mask: cw_mask);
   walk_block(w, b, [code]);
   w.write_backs
 }
@@ -287,16 +287,15 @@ pub fn written_backs(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vecto
 // statement's (`disturbance_site`: the definition's line when the walk recorded none); "" for the
 // rest.  The strip that copies the view says it (`scope_scan::vp_census_view`).  Empty unless
 // `LOFT_VP_CENSUS` is set.
-pub fn vp_census_table(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, fname: text, at: ir::Position) -> vector<text> {
+pub fn vp_census_table(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, fname: text, at: ir::Position, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<text> {
   res: vector<text> = [];
   if !vp_census::on() {
     return res;
   }
-  w = new_walk(b, code, f, dmap, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "");
+  w = new_walk(b, code, f, dmap, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "", cw_done: cw_done, cw_mask: cw_mask);
   walk_block(w, b, [code]);
   record_condemned_backs(w, scope_write_back::end_backs(w.wb));
-  nd = len(b.data.definitions);
-  wt = scope_call_writes::written_through_locals(b, code, [for _ in 0..nd { false }], [for _ in 0..nd { 0 }]);
+  wt = scope_call_writes::written_through_locals(b, code, w.cw_done, w.cw_mask);
   causes = ["Reshaped", "Grown", "Reassigned", "Overwritten", "Written", "WrittenThrough", "Released"];
   res = [for _ in 0..scope_fn::count(f) { "" }];
   for o in w.out {
@@ -326,8 +325,8 @@ pub struct ViewEnd {
 // The walk of producer (1) of the reshape refusals: every view used after a
 // disturbance of its container, the copy rule off, with the body's function-value facts and the
 // definition's first line.
-pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, defs: own::Defs, line: integer, copy_on: boolean) -> vector<ViewEnd> {
-  w = new_walk(b, code, f, dmap, copy_on, false);
+pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, defs: own::Defs, line: integer, copy_on: boolean, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<ViewEnd> {
+  w = new_walk(b, code, f, dmap, copy_on, false, cw_done: cw_done, cw_mask: cw_mask);
   w.defs = defs;
   w.fn_defs_on = has_fn_var_in(f) || len(defs.fnref_var) > 0 || len(defs.cap_fn) > 0;
   w.line = line;
@@ -357,12 +356,14 @@ fn copy_rule_set(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector
 // `copy_rule_locals` for a caller outside the walk: null where the copy rule is off.  The locals
 // something writes through, which the copy rule's walk asks about (`@FR-B-Copy`, @C181): a
 // plain bind holds the value at the bind.
-pub fn copy_rule_locals(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer>? {
+pub fn copy_rule_locals(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<integer>? {
   if (env_variable("LOFT_NO_COPY_RULE") ?? "") != "" {
     return null;
   }
   nd = len(b.data.definitions);
-  copy_rule_set(b, code, f, [for _ in 0..nd { false }], [for _ in 0..nd { 0 }])
+  cd = if len(cw_done) >= nd { cw_done } else { [for _ in 0..nd { false }] };
+  cm = if len(cw_mask) >= nd { cw_mask } else { [for _ in 0..nd { 0 }] };
+  copy_rule_set(b, code, f, cd, cm)
 }
 
 // `param_dead_at_disturbance`'s two walks: is parameter `param`,
@@ -397,7 +398,7 @@ pub fn param_dead(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<o
 
 // The walk's state before its first statement, with
 // the copy rule on or off.
-fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, copy_on: boolean, load_defs: boolean = true) -> VW {
+fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, copy_on: boolean, load_defs: boolean = true, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> VW {
   n = scope_fn::count(f);
   dhas: vector<boolean> = [for _ in 0..len(b.data.definitions) { false }];
   for e in dmap {
@@ -406,8 +407,8 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     }
   }
   nd = len(b.data.definitions);
-  cw_done: vector<boolean> = [for _ in 0..nd { false }];
-  cw_mask: vector<integer> = [for _ in 0..nd { 0 }];
+  cd = if len(cw_done) >= nd { cw_done } else { [for _ in 0..nd { false }] };
+  cm = if len(cw_mask) >= nd { cw_mask } else { [for _ in 0..nd { 0 }] };
   alias_p: vector<integer> = [];
   alias_q: vector<integer> = [];
   alias_moved: vector<boolean> = [];
@@ -424,11 +425,11 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
   }
   by_closures: vector<integer> = [];
   if has_fn_var_in(f) && env_variable("LOFT_NO_CLOSURE_CALL_WRITES") == null {
-    scope_call_writes::closure_written_captures(b, code, cw_done, cw_mask, by_closures);
+    scope_call_writes::closure_written_captures(b, code, cd, cm, by_closures);
   }
   crule: vector<boolean> = [for _ in 0..n { false }];
   if copy_on {
-    for v in copy_rule_set(b, code, f, cw_done, cw_mask) {
+    for v in copy_rule_set(b, code, f, cd, cm) {
       if v >= 0 && v < n {
         crule[v] = true;
       }
@@ -476,8 +477,8 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     closure_written: by_closures,
     copy_rule: crule,
     plain_binds: [for _ in 0..n { false }],
-    cw_done: cw_done,
-    cw_mask: cw_mask,
+    cw_done: cd,
+    cw_mask: cm,
     steps: loop_step_view_places(b, code, f),
     defs: if load_defs && d_nr >= 0 && has_fn_var_in(f) { own::function_defs(b, d_nr, own::ops_of(b)) } else { own::new_defs() },
     fn_defs_on: load_defs && has_fn_var_in(f),
@@ -4637,8 +4638,11 @@ pub fn rewrite_link_reaims(b: ir::Bundle, std_end: integer) {
   }
   dmap = opt_vr_disturb::params_map(b);
   ops = own::ops_of(b);
-  for d_nr in std_end..len(b.data.definitions) {
-    def = b.data.definitions[d_nr]!;
+  nd_all = len(b.data.definitions);
+  cw_done_all: vector<boolean> = [for _ in 0..nd_all { false }];
+  cw_mask_all: vector<integer> = [for _ in 0..nd_all { 0 }];
+  for d_nr in std_end..nd_all {
+    def = &b.data.definitions[d_nr]!;
     if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
       continue;
     }
@@ -4654,7 +4658,7 @@ pub fn rewrite_link_reaims(b: ir::Bundle, std_end: integer) {
     }
     code = def.code[0]!;
     idt = scope_link_reaim::number_root(code);
-    w = new_walk(b, code, def.variables, dmap, false, false);
+    w = new_walk(b, code, def.variables, dmap, false, false, cw_done: cw_done_all, cw_mask: cw_mask_all);
     if has_fn_var_in(def.variables) {
       w.defs = own::function_defs(b, d_nr, ops);
       w.fn_defs_on = true;

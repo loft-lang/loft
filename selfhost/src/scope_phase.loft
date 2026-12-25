@@ -142,8 +142,8 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     views_to_materialise: [],
     materialise_buffers: [],
     arm_projection_temps: arm_projection_temps_in(b, orig_code, orig_vars),
-    read_only_locals: scope_const_fn::read_only_record_locals(b, orig_code, scope_fn::count(orig_vars)),
-    written_through: scope_call_writes::frame_written_through(b, orig_code),
+    read_only_locals: scope_const_fn::read_only_record_locals(b, orig_code, scope_fn::count(orig_vars), cw_done: ops.cw_done, cw_mask: ops.cw_mask),
+    written_through: scope_call_writes::frame_written_through(b, orig_code, cw_done: ops.cw_done, cw_mask: ops.cw_mask),
     store_flow: scope_store_flow::sources(flow),
     flow_edges: flow.edges,
     flow_ats: flow.ats,
@@ -206,7 +206,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   s.literal_moves = lm.moves;
   s.linked_moves = lm.linked;
   callref_join_bases_in(s, b, orig_code, s.callref_join_bases);
-  s.views_to_materialise = scope_view_walk::collect_views_to_materialise(b, orig_code, orig_vars, ops.disturbed);
+  s.views_to_materialise = scope_view_walk::collect_views_to_materialise(b, orig_code, orig_vars, ops.disturbed, cw_done: ops.cw_done, cw_mask: ops.cw_mask);
   // `LOFT_TRACE_DISTURB=1` — each view the walk copies, and the container a disturbance reached
   // it through (the `[materialise]` line the Rust walk prints, without its source positions).
   if (env_variable("LOFT_TRACE_DISTURB") ?? "") != "" {
@@ -217,7 +217,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       }
     }
   }
-  s.vp_views = scope_view_walk::vp_census_table(b, orig_code, orig_vars, ops.disturbed, ir::source_name_of_key(b.data.definitions[d_nr]!.name), b.data.definitions[d_nr]!.position);
+  s.vp_views = scope_view_walk::vp_census_table(b, orig_code, orig_vars, ops.disturbed, ir::source_name_of_key(b.data.definitions[d_nr]!.name), b.data.definitions[d_nr]!.position, cw_done: ops.cw_done, cw_mask: ops.cw_mask);
   function = scope_fn::copy_function(orig_vars);
   for mv in 0..scope_fn::count(function) {
     if scope_scan::get(s.views_to_materialise, mv) >= 0 {

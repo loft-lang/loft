@@ -630,25 +630,46 @@ fn build_replaced_params_map(e: el::El) -> vector<ReplacedFn> {
     }
   }
   changed = len(out) > 0;
-  rounds = 0;
-  #decreases 64 - rounds
-  while changed && rounds < 64 {
-    changed = false;
-    rounds += 1;
+  fn_envs: vector<FnCallMeta> = [];
+  if changed {
     for d in 0..len(e.b.data.definitions) {
       if !live_function(e, d) {
         continue;
       }
       def = el::def(e, d);
-      call_places = collect_call_replaced_places(e, def.variables, def.code[0]!, def.code[0]!, out, links_for(fn_links, d));
+      code = def.code[0]!;
+      fn_envs += [FnCallMeta {
+        d: d,
+        links: links_for(fn_links, d),
+        fnref: el_walk_places::collect_fnref_targets(code),
+        clos: el_walk_places::collect_closure_builds(e, def.variables, code)
+      }];
+    }
+  }
+  rounds = 0;
+  #decreases 64 - rounds
+  while changed && rounds < 64 {
+    changed = false;
+    rounds += 1;
+    for fm in fn_envs {
+      def = el::def(e, fm.d);
+      call_places: vector<ReplacePlace> = [];
+      call_places_in(e, def.variables, def.code[0]!, out, fm.links, fm.fnref, fm.clos, call_places);
       for place in call_places {
-        if record_param_or_capture_replace(e, d, place, def.variables, max_steps, out) {
+        if record_param_or_capture_replace(e, fm.d, place, def.variables, max_steps, out) {
           changed = true;
         }
       }
     }
   }
   out
+}
+
+struct FnCallMeta {
+  d: integer,
+  links: vector<el_walk_places::LinkEntry>,
+  fnref: vector<el_walk_places::FnRefEntry>,
+  clos: vector<el_walk_places::ClosCapEntry>
 }
 
 fn entry_equal(a: ReplacedEntry, b: ReplacedEntry) -> boolean {
@@ -745,6 +766,7 @@ fn collect_call_replaced_places(e: el::El, f: ir::Function, full_code: ir::Node,
 }
 
 fn call_places_in(e: el::El, f: ir::Function, n: ir::Node, replaced: vector<ReplacedFn>, links: vector<el_walk_places::LinkEntry>, fnref: vector<el_walk_places::FnRefEntry>, clos: vector<el_walk_places::ClosCapEntry>, found: &vector<ReplacePlace>) {
+  match n { NdSpan { inner } => { call_places_in(e, f, inner, replaced, links, fnref, clos, found); return; }, _ => {} }
   match n {
     NdCall { def_nr, args } => {
       for en in replaced_for(replaced, def_nr) {
@@ -756,6 +778,7 @@ fn call_places_in(e: el::El, f: ir::Function, n: ir::Node, replaced: vector<Repl
           push_place(found, el_walk_places::resolve_place_links(el_walk_places::with_suffix(bp, en.steps), links));
         }
       }
+      for c in args { call_places_in(e, f, c, replaced, links, fnref, clos, found); }
     },
     NdCallRef { var: fv, args } => {
       targets = fnref_targets_of(fnref, fv);
@@ -794,11 +817,15 @@ fn call_places_in(e: el::El, f: ir::Function, n: ir::Node, replaced: vector<Repl
           _ => {}
         }
       }
+      for c in args { call_places_in(e, f, c, replaced, links, fnref, clos, found); }
     },
+    NdSet { inner } => call_places_in(e, f, inner, replaced, links, fnref, clos, found), NdReturn { inner } => call_places_in(e, f, inner, replaced, links, fnref, clos, found),
+    NdDrop { inner } => call_places_in(e, f, inner, replaced, links, fnref, clos, found), NdYield { inner } => call_places_in(e, f, inner, replaced, links, fnref, clos, found), NdTuplePut { inner } => call_places_in(e, f, inner, replaced, links, fnref, clos, found),
+    NdIf { cond, t, f: fb } => { call_places_in(e, f, cond, replaced, links, fnref, clos, found); call_places_in(e, f, t, replaced, links, fnref, clos, found); call_places_in(e, f, fb, replaced, links, fnref, clos, found); },
+    NdIter { create, next, init } => { call_places_in(e, f, create, replaced, links, fnref, clos, found); call_places_in(e, f, next, replaced, links, fnref, clos, found); call_places_in(e, f, init, replaced, links, fnref, clos, found); },
+    NdInsert { items } => { for c in items { call_places_in(e, f, c, replaced, links, fnref, clos, found); } }, NdTuple { items } => { for c in items { call_places_in(e, f, c, replaced, links, fnref, clos, found); } }, NdParallel { arms } => { for c in arms { call_places_in(e, f, c, replaced, links, fnref, clos, found); } },
+    NdBlock { block } => { for c in block[0]!.operators { call_places_in(e, f, c, replaced, links, fnref, clos, found); } }, NdLoop { block } => { for c in block[0]!.operators { call_places_in(e, f, c, replaced, links, fnref, clos, found); } },
     _ => {}
-  }
-  for c in el_ir::children(n) {
-    call_places_in(e, f, c, replaced, links, fnref, clos, found);
   }
 }
 
@@ -811,6 +838,7 @@ fn collect_local_view_aliases(e: el::El, f: ir::Function, code: ir::Node) -> vec
 }
 
 fn view_aliases_in(e: el::El, f: ir::Function, n: ir::Node, entries: &vector<el_walk_places::LinkEntry>) {
+  match n { NdSpan { inner } => { view_aliases_in(e, f, inner, entries); return; }, _ => {} }
   match n {
     NdSet { var: lhs, inner: rhs } => {
       if !el_walk_places::fn_is_arg(f, lhs) && !(el_ir::unspan(rhs) is NdNull) && !is_walk_copy(f, rhs) && len(el_types::deps(el_walk_places::fn_var_tp(f, lhs))) > 0 {
@@ -820,11 +848,16 @@ fn view_aliases_in(e: el::El, f: ir::Function, n: ir::Node, entries: &vector<el_
         }
         upsert(entries, lhs, t);
       }
+      view_aliases_in(e, f, rhs, entries);
     },
+    NdReturn { inner } => view_aliases_in(e, f, inner, entries), NdDrop { inner } => view_aliases_in(e, f, inner, entries),
+    NdYield { inner } => view_aliases_in(e, f, inner, entries), NdTuplePut { inner } => view_aliases_in(e, f, inner, entries),
+    NdIf { cond, t, f: fb } => { view_aliases_in(e, f, cond, entries); view_aliases_in(e, f, t, entries); view_aliases_in(e, f, fb, entries); },
+    NdIter { create, next, init } => { view_aliases_in(e, f, create, entries); view_aliases_in(e, f, next, entries); view_aliases_in(e, f, init, entries); },
+    NdCall { args } => { for c in args { view_aliases_in(e, f, c, entries); } }, NdCallRef { args } => { for c in args { view_aliases_in(e, f, c, entries); } },
+    NdInsert { items } => { for c in items { view_aliases_in(e, f, c, entries); } }, NdTuple { items } => { for c in items { view_aliases_in(e, f, c, entries); } }, NdParallel { arms } => { for c in arms { view_aliases_in(e, f, c, entries); } },
+    NdBlock { block } => { for c in block[0]!.operators { view_aliases_in(e, f, c, entries); } }, NdLoop { block } => { for c in block[0]!.operators { view_aliases_in(e, f, c, entries); } },
     _ => {}
-  }
-  for c in el_ir::children(n) {
-    view_aliases_in(e, f, c, entries);
   }
 }
 
@@ -895,8 +928,8 @@ fn walk_lined_call_replaces(
   clos: vector<el_walk_places::ClosCapEntry>,
   out: &vector<LinedCallReplace>
 ) {
-  u = el_ir::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { walk_lined_call_replaces(e, f, inner, cur_line, replaced, links, fnref, clos, out); return; }, _ => {} }
+  match n {
     NdBlock { block } => {
       ln = cur_line;
       for op in block[0]!.operators {
@@ -905,7 +938,6 @@ fn walk_lined_call_replaces(
           _ => { walk_lined_call_replaces(e, f, op, ln, replaced, links, fnref, clos, out); }
         }
       }
-      return;
     },
     NdLoop { block } => {
       ln = cur_line;
@@ -915,7 +947,6 @@ fn walk_lined_call_replaces(
           _ => { walk_lined_call_replaces(e, f, op, ln, replaced, links, fnref, clos, out); }
         }
       }
-      return;
     },
     NdInsert { items } => {
       ln = cur_line;
@@ -925,7 +956,6 @@ fn walk_lined_call_replaces(
           _ => { walk_lined_call_replaces(e, f, op, ln, replaced, links, fnref, clos, out); }
         }
       }
-      return;
     },
     NdCall { def_nr, args } => {
       for en in replaced_for(replaced, def_nr) {
@@ -937,6 +967,7 @@ fn walk_lined_call_replaces(
           out += [LinedCallReplace { line: cur_line, place: el_walk_places::resolve_place_links(el_walk_places::with_suffix(bp, en.steps), links) }];
         }
       }
+      for ch in args { walk_lined_call_replaces(e, f, ch, cur_line, replaced, links, fnref, clos, out); }
     },
     NdCallRef { var: fv, args } => {
       for t in fnref_targets_of(fnref, fv) {
@@ -957,11 +988,26 @@ fn walk_lined_call_replaces(
           }
         }
       }
+      for ch in args { walk_lined_call_replaces(e, f, ch, cur_line, replaced, links, fnref, clos, out); }
     },
+    NdSet { inner } => walk_lined_call_replaces(e, f, inner, cur_line, replaced, links, fnref, clos, out),
+    NdReturn { inner } => walk_lined_call_replaces(e, f, inner, cur_line, replaced, links, fnref, clos, out),
+    NdDrop { inner } => walk_lined_call_replaces(e, f, inner, cur_line, replaced, links, fnref, clos, out),
+    NdYield { inner } => walk_lined_call_replaces(e, f, inner, cur_line, replaced, links, fnref, clos, out),
+    NdTuplePut { inner } => walk_lined_call_replaces(e, f, inner, cur_line, replaced, links, fnref, clos, out),
+    NdIf { cond, t, f: fb } => {
+      walk_lined_call_replaces(e, f, cond, cur_line, replaced, links, fnref, clos, out);
+      walk_lined_call_replaces(e, f, t, cur_line, replaced, links, fnref, clos, out);
+      walk_lined_call_replaces(e, f, fb, cur_line, replaced, links, fnref, clos, out);
+    },
+    NdIter { create, next, init } => {
+      walk_lined_call_replaces(e, f, create, cur_line, replaced, links, fnref, clos, out);
+      walk_lined_call_replaces(e, f, next, cur_line, replaced, links, fnref, clos, out);
+      walk_lined_call_replaces(e, f, init, cur_line, replaced, links, fnref, clos, out);
+    },
+    NdTuple { items } => { for ch in items { walk_lined_call_replaces(e, f, ch, cur_line, replaced, links, fnref, clos, out); } },
+    NdParallel { arms } => { for ch in arms { walk_lined_call_replaces(e, f, ch, cur_line, replaced, links, fnref, clos, out); } },
     _ => {}
-  }
-  for ch in el_ir::children(u) {
-    walk_lined_call_replaces(e, f, ch, cur_line, replaced, links, fnref, clos, out);
   }
 }
 
@@ -1030,15 +1076,14 @@ fn scan_cursor_vars_in(
   copies: &vector<VarCopyPair>,
   enclosing_lhs: integer
 ) {
-  u = el_ir::unspan(node);
-  match u {
+  match node { NdSpan { inner } => { scan_cursor_vars_in(inner, cursors, links, seen, var_map, copies, enclosing_lhs); return; }, _ => {} }
+  match node {
     NdSet { var: lhs, inner: rhs } => {
       match el_ir::unspan(rhs) {
         NdVar { n: src } => { copies += [VarCopyPair { dst: lhs, src: src }]; },
         _ => {}
       }
       scan_cursor_vars_in(rhs, cursors, links, seen, var_map, copies, lhs);
-      return;
     },
     NdCall { def_nr: d, args } => {
       for a in args {
@@ -1073,12 +1118,28 @@ fn scan_cursor_vars_in(
           }
         }
       }
-      return;
     },
+    NdReturn { inner } => scan_cursor_vars_in(inner, cursors, links, seen, var_map, copies, enclosing_lhs),
+    NdDrop { inner } => scan_cursor_vars_in(inner, cursors, links, seen, var_map, copies, enclosing_lhs),
+    NdYield { inner } => scan_cursor_vars_in(inner, cursors, links, seen, var_map, copies, enclosing_lhs),
+    NdTuplePut { inner } => scan_cursor_vars_in(inner, cursors, links, seen, var_map, copies, enclosing_lhs),
+    NdIf { cond, t, f } => {
+      scan_cursor_vars_in(cond, cursors, links, seen, var_map, copies, enclosing_lhs);
+      scan_cursor_vars_in(t, cursors, links, seen, var_map, copies, enclosing_lhs);
+      scan_cursor_vars_in(f, cursors, links, seen, var_map, copies, enclosing_lhs);
+    },
+    NdIter { create, next, init } => {
+      scan_cursor_vars_in(create, cursors, links, seen, var_map, copies, enclosing_lhs);
+      scan_cursor_vars_in(next, cursors, links, seen, var_map, copies, enclosing_lhs);
+      scan_cursor_vars_in(init, cursors, links, seen, var_map, copies, enclosing_lhs);
+    },
+    NdCallRef { args } => { for ch in args { scan_cursor_vars_in(ch, cursors, links, seen, var_map, copies, enclosing_lhs); } },
+    NdInsert { items } => { for ch in items { scan_cursor_vars_in(ch, cursors, links, seen, var_map, copies, enclosing_lhs); } },
+    NdTuple { items } => { for ch in items { scan_cursor_vars_in(ch, cursors, links, seen, var_map, copies, enclosing_lhs); } },
+    NdParallel { arms } => { for ch in arms { scan_cursor_vars_in(ch, cursors, links, seen, var_map, copies, enclosing_lhs); } },
+    NdBlock { block } => { for ch in block[0]!.operators { scan_cursor_vars_in(ch, cursors, links, seen, var_map, copies, enclosing_lhs); } },
+    NdLoop { block } => { for ch in block[0]!.operators { scan_cursor_vars_in(ch, cursors, links, seen, var_map, copies, enclosing_lhs); } },
     _ => {}
-  }
-  for ch in el_ir::children(u) {
-    scan_cursor_vars_in(ch, cursors, links, seen, var_map, copies, enclosing_lhs);
   }
 }
 
@@ -1110,8 +1171,8 @@ fn walk_arg_cursor_places(
   links: vector<el_walk_places::LinkEntry>,
   out: &vector<ReplacePlace>
 ) {
-  u = el_ir::unspan(node);
-  match u {
+  match node { NdSpan { inner } => { walk_arg_cursor_places(inner, cursors, cursor_vars, links, out); return; }, _ => {} }
+  match node {
     NdVar { n: v } => {
       for p in cursor_var_places_of(cursor_vars, v) {
         el_walk_places::push_unique_place(out, p);
@@ -1127,11 +1188,30 @@ fn walk_arg_cursor_places(
           }
         }
       }
+      for ch in cargs { walk_arg_cursor_places(ch, cursors, cursor_vars, links, out); }
     },
+    NdSet { inner } => walk_arg_cursor_places(inner, cursors, cursor_vars, links, out),
+    NdReturn { inner } => walk_arg_cursor_places(inner, cursors, cursor_vars, links, out),
+    NdDrop { inner } => walk_arg_cursor_places(inner, cursors, cursor_vars, links, out),
+    NdYield { inner } => walk_arg_cursor_places(inner, cursors, cursor_vars, links, out),
+    NdTuplePut { inner } => walk_arg_cursor_places(inner, cursors, cursor_vars, links, out),
+    NdIf { cond, t, f } => {
+      walk_arg_cursor_places(cond, cursors, cursor_vars, links, out);
+      walk_arg_cursor_places(t, cursors, cursor_vars, links, out);
+      walk_arg_cursor_places(f, cursors, cursor_vars, links, out);
+    },
+    NdIter { create, next, init } => {
+      walk_arg_cursor_places(create, cursors, cursor_vars, links, out);
+      walk_arg_cursor_places(next, cursors, cursor_vars, links, out);
+      walk_arg_cursor_places(init, cursors, cursor_vars, links, out);
+    },
+    NdCallRef { args } => { for ch in args { walk_arg_cursor_places(ch, cursors, cursor_vars, links, out); } },
+    NdInsert { items } => { for ch in items { walk_arg_cursor_places(ch, cursors, cursor_vars, links, out); } },
+    NdTuple { items } => { for ch in items { walk_arg_cursor_places(ch, cursors, cursor_vars, links, out); } },
+    NdParallel { arms } => { for ch in arms { walk_arg_cursor_places(ch, cursors, cursor_vars, links, out); } },
+    NdBlock { block } => { for ch in block[0]!.operators { walk_arg_cursor_places(ch, cursors, cursor_vars, links, out); } },
+    NdLoop { block } => { for ch in block[0]!.operators { walk_arg_cursor_places(ch, cursors, cursor_vars, links, out); } },
     _ => {}
-  }
-  for ch in el_ir::children(u) {
-    walk_arg_cursor_places(ch, cursors, cursor_vars, links, out);
   }
 }
 
@@ -1148,9 +1228,16 @@ fn walk_lined_cursor_cross_calls(
   replaced: vector<ReplacedFn>,
   refused: &vector<RefusedCallSite>
 ) {
-  ln0 = match n { NdSpan { pos } => if pos.line > 0 { pos.line } else { cur_line }, _ => cur_line };
-  u = el_ir::unspan(n);
-  match u {
+  match n {
+    NdSpan { pos, inner } => {
+      ln0 = if pos.line > 0 { pos.line } else { cur_line };
+      walk_lined_cursor_cross_calls(e, d_nr, f, file, inner, ln0, cursors, cursor_vars, links, replaced, refused);
+      return;
+    },
+    _ => {}
+  }
+  ln0 = cur_line;
+  match n {
     NdBlock { block } => {
       ln = ln0;
       for op in block[0]!.operators {
@@ -1159,7 +1246,6 @@ fn walk_lined_cursor_cross_calls(
           _ => { walk_lined_cursor_cross_calls(e, d_nr, f, file, op, ln, cursors, cursor_vars, links, replaced, refused); }
         }
       }
-      return;
     },
     NdLoop { block } => {
       ln = ln0;
@@ -1169,7 +1255,6 @@ fn walk_lined_cursor_cross_calls(
           _ => { walk_lined_cursor_cross_calls(e, d_nr, f, file, op, ln, cursors, cursor_vars, links, replaced, refused); }
         }
       }
-      return;
     },
     NdInsert { items } => {
       ln = ln0;
@@ -1179,7 +1264,6 @@ fn walk_lined_cursor_cross_calls(
           _ => { walk_lined_cursor_cross_calls(e, d_nr, f, file, op, ln, cursors, cursor_vars, links, replaced, refused); }
         }
       }
-      return;
     },
     NdCall { def_nr: callee, args } => {
       entries = replaced_for(replaced, callee);
@@ -1229,11 +1313,27 @@ fn walk_lined_cursor_cross_calls(
           }
         }
       }
+      for ch in args { walk_lined_cursor_cross_calls(e, d_nr, f, file, ch, ln0, cursors, cursor_vars, links, replaced, refused); }
     },
+    NdSet { inner } => walk_lined_cursor_cross_calls(e, d_nr, f, file, inner, ln0, cursors, cursor_vars, links, replaced, refused),
+    NdReturn { inner } => walk_lined_cursor_cross_calls(e, d_nr, f, file, inner, ln0, cursors, cursor_vars, links, replaced, refused),
+    NdDrop { inner } => walk_lined_cursor_cross_calls(e, d_nr, f, file, inner, ln0, cursors, cursor_vars, links, replaced, refused),
+    NdYield { inner } => walk_lined_cursor_cross_calls(e, d_nr, f, file, inner, ln0, cursors, cursor_vars, links, replaced, refused),
+    NdTuplePut { inner } => walk_lined_cursor_cross_calls(e, d_nr, f, file, inner, ln0, cursors, cursor_vars, links, replaced, refused),
+    NdIf { cond, t, f: fb } => {
+      walk_lined_cursor_cross_calls(e, d_nr, f, file, cond, ln0, cursors, cursor_vars, links, replaced, refused);
+      walk_lined_cursor_cross_calls(e, d_nr, f, file, t, ln0, cursors, cursor_vars, links, replaced, refused);
+      walk_lined_cursor_cross_calls(e, d_nr, f, file, fb, ln0, cursors, cursor_vars, links, replaced, refused);
+    },
+    NdIter { create, next, init } => {
+      walk_lined_cursor_cross_calls(e, d_nr, f, file, create, ln0, cursors, cursor_vars, links, replaced, refused);
+      walk_lined_cursor_cross_calls(e, d_nr, f, file, next, ln0, cursors, cursor_vars, links, replaced, refused);
+      walk_lined_cursor_cross_calls(e, d_nr, f, file, init, ln0, cursors, cursor_vars, links, replaced, refused);
+    },
+    NdCallRef { args } => { for ch in args { walk_lined_cursor_cross_calls(e, d_nr, f, file, ch, ln0, cursors, cursor_vars, links, replaced, refused); } },
+    NdTuple { items } => { for ch in items { walk_lined_cursor_cross_calls(e, d_nr, f, file, ch, ln0, cursors, cursor_vars, links, replaced, refused); } },
+    NdParallel { arms } => { for ch in arms { walk_lined_cursor_cross_calls(e, d_nr, f, file, ch, ln0, cursors, cursor_vars, links, replaced, refused); } },
     _ => {}
-  }
-  for ch in el_ir::children(u) {
-    walk_lined_cursor_cross_calls(e, d_nr, f, file, ch, ln0, cursors, cursor_vars, links, replaced, refused);
   }
 }
 
@@ -1719,21 +1819,22 @@ fn find_walk_loop(code: ir::Node, anchor: integer) -> ir::Node? {
 
 // The value the first `Set(target, …)` binds.
 fn take_set_rhs(n: ir::Node, target: integer) -> ir::Node? {
-  match el_ir::unspan(n) {
-    NdSet { var, inner } => {
-      if var == target {
-        return inner;
-      }
-    },
-    _ => {}
+  match n { NdSpan { inner } => return take_set_rhs(inner, target), _ => {} }
+  match n {
+    NdSet { var, inner } => if var == target { inner } else { take_set_rhs(inner, target) },
+    NdReturn { inner } => take_set_rhs(inner, target), NdDrop { inner } => take_set_rhs(inner, target),
+    NdYield { inner } => take_set_rhs(inner, target), NdTuplePut { inner } => take_set_rhs(inner, target),
+    NdIf { cond, t, f } => take_set_rhs(cond, target) ?? take_set_rhs(t, target) ?? take_set_rhs(f, target),
+    NdIter { create, next, init } => take_set_rhs(create, target) ?? take_set_rhs(next, target) ?? take_set_rhs(init, target),
+    NdCall { args } => { for c in args { r = take_set_rhs(c, target); if r != null { return r; } } null },
+    NdCallRef { args } => { for c in args { r = take_set_rhs(c, target); if r != null { return r; } } null },
+    NdInsert { items } => { for c in items { r = take_set_rhs(c, target); if r != null { return r; } } null },
+    NdTuple { items } => { for c in items { r = take_set_rhs(c, target); if r != null { return r; } } null },
+    NdParallel { arms } => { for c in arms { r = take_set_rhs(c, target); if r != null { return r; } } null },
+    NdBlock { block } => { for c in block[0]!.operators { r = take_set_rhs(c, target); if r != null { return r; } } null },
+    NdLoop { block } => { for c in block[0]!.operators { r = take_set_rhs(c, target); if r != null { return r; } } null },
+    _ => null
   }
-  for c in el_ir::children(el_ir::unspan(n)) {
-    r = take_set_rhs(c, target);
-    if r != null {
-      return r;
-    }
-  }
-  null
 }
 
 // The first `Set(target, …)` becomes `by`.
@@ -1775,6 +1876,7 @@ fn insert_before_anchor(n: ir::Node, anchor: integer, setup: vector<ir::Node>, d
 
 // The statements marked `k` inside the walk's loop: from its `walk replace` block to its end.
 fn marked_parts(n: ir::Node, want: integer) -> vector<ir::Node>? {
+  match n { NdSpan { inner } => return marked_parts(inner, want), _ => {} }
   st = stmts_of(n);
   if st != null {
     ops = st!;
@@ -1792,17 +1894,25 @@ fn marked_parts(n: ir::Node, want: integer) -> vector<ir::Node>? {
       }
     }
   }
-  for c in el_ir::children(el_ir::unspan(n)) {
-    r = marked_parts(c, want);
-    if r != null {
-      return r;
-    }
+  match n {
+    NdSet { inner } => marked_parts(inner, want), NdReturn { inner } => marked_parts(inner, want),
+    NdDrop { inner } => marked_parts(inner, want), NdYield { inner } => marked_parts(inner, want), NdTuplePut { inner } => marked_parts(inner, want),
+    NdIf { cond, t, f } => marked_parts(cond, want) ?? marked_parts(t, want) ?? marked_parts(f, want),
+    NdIter { create, next, init } => marked_parts(create, want) ?? marked_parts(next, want) ?? marked_parts(init, want),
+    NdCall { args } => { for c in args { r = marked_parts(c, want); if r != null { return r; } } null },
+    NdCallRef { args } => { for c in args { r = marked_parts(c, want); if r != null { return r; } } null },
+    NdInsert { items } => { for c in items { r = marked_parts(c, want); if r != null { return r; } } null },
+    NdTuple { items } => { for c in items { r = marked_parts(c, want); if r != null { return r; } } null },
+    NdParallel { arms } => { for c in arms { r = marked_parts(c, want); if r != null { return r; } } null },
+    NdBlock { block } => { for c in block[0]!.operators { r = marked_parts(c, want); if r != null { return r; } } null },
+    NdLoop { block } => { for c in block[0]!.operators { r = marked_parts(c, want); if r != null { return r; } } null },
+    _ => null
   }
-  null
 }
 
 fn collect_finishes(n: ir::Node, op_finish: integer, out: &vector<integer>, has: &boolean) {
-  match el_ir::unspan(n) {
+  match n { NdSpan { inner } => { collect_finishes(inner, op_finish, out, has); return; }, _ => {} }
+  match n {
     NdCall { def_nr, args } => {
       if def_nr == op_finish {
         has = true;
@@ -1811,11 +1921,16 @@ fn collect_finishes(n: ir::Node, op_finish: integer, out: &vector<integer>, has:
           _ => {}
         }
       }
+      for c in args { collect_finishes(c, op_finish, out, has); }
     },
+    NdSet { inner } => collect_finishes(inner, op_finish, out, has), NdReturn { inner } => collect_finishes(inner, op_finish, out, has),
+    NdDrop { inner } => collect_finishes(inner, op_finish, out, has), NdYield { inner } => collect_finishes(inner, op_finish, out, has), NdTuplePut { inner } => collect_finishes(inner, op_finish, out, has),
+    NdIf { cond, t, f } => { collect_finishes(cond, op_finish, out, has); collect_finishes(t, op_finish, out, has); collect_finishes(f, op_finish, out, has); },
+    NdIter { create, next, init } => { collect_finishes(create, op_finish, out, has); collect_finishes(next, op_finish, out, has); collect_finishes(init, op_finish, out, has); },
+    NdCallRef { args } => { for c in args { collect_finishes(c, op_finish, out, has); } },
+    NdInsert { items } => { for c in items { collect_finishes(c, op_finish, out, has); } }, NdTuple { items } => { for c in items { collect_finishes(c, op_finish, out, has); } }, NdParallel { arms } => { for c in arms { collect_finishes(c, op_finish, out, has); } },
+    NdBlock { block } => { for c in block[0]!.operators { collect_finishes(c, op_finish, out, has); } }, NdLoop { block } => { for c in block[0]!.operators { collect_finishes(c, op_finish, out, has); } },
     _ => {}
-  }
-  for c in el_ir::children(el_ir::unspan(n)) {
-    collect_finishes(c, op_finish, out, has);
   }
 }
 
@@ -1850,16 +1965,22 @@ fn marks_reaching(e: el::El, loop_ir: ir::Node, src: vector<ReplacePlace>, marks
 }
 
 fn marks_inside(n: ir::Node, out: &vector<integer>) {
-  match el_ir::unspan(n) {
+  match n { NdSpan { inner } => { marks_inside(inner, out); return; }, _ => {} }
+  match n {
     NdBlock { block } => {
       if block[0]!.name == "walk replace" && block[0]!.var_size > 0 {
         out += [block[0]!.var_size - 1];
       }
+      for c in block[0]!.operators { marks_inside(c, out); }
     },
+    NdSet { inner } => marks_inside(inner, out), NdReturn { inner } => marks_inside(inner, out),
+    NdDrop { inner } => marks_inside(inner, out), NdYield { inner } => marks_inside(inner, out), NdTuplePut { inner } => marks_inside(inner, out),
+    NdIf { cond, t, f } => { marks_inside(cond, out); marks_inside(t, out); marks_inside(f, out); },
+    NdIter { create, next, init } => { marks_inside(create, out); marks_inside(next, out); marks_inside(init, out); },
+    NdCall { args } => { for c in args { marks_inside(c, out); } }, NdCallRef { args } => { for c in args { marks_inside(c, out); } },
+    NdInsert { items } => { for c in items { marks_inside(c, out); } }, NdTuple { items } => { for c in items { marks_inside(c, out); } }, NdParallel { arms } => { for c in arms { marks_inside(c, out); } },
+    NdLoop { block } => { for c in block[0]!.operators { marks_inside(c, out); } },
     _ => {}
-  }
-  for c in el_ir::children(el_ir::unspan(n)) {
-    marks_inside(c, out);
   }
 }
 
@@ -2243,7 +2364,8 @@ fn count_type(e: el::El) -> ir::TypeT {
 }
 
 fn find_get_record(e: el::El, f: ir::Function, n: ir::Node, nkeys: integer, place: ReplacePlace, links: vector<el_walk_places::LinkEntry>) -> vector<ir::Node>? {
-  match el_ir::unspan(n) {
+  match n { NdSpan { inner } => return find_get_record(e, f, inner, nkeys, place, links), _ => {} }
+  match n {
     NdCall { def_nr, args } => {
       if op_named(e, def_nr, "OpGetRecord") && len(args) == 3 + nkeys {
         p = el_walk_places::replace_place_of(e, f, args[0]!);
@@ -2251,16 +2373,21 @@ fn find_get_record(e: el::El, f: ir::Function, n: ir::Node, nkeys: integer, plac
           return args[3..];
         }
       }
+      for c in args { r = find_get_record(e, f, c, nkeys, place, links); if r != null { return r; } }
+      null
     },
-    _ => {}
+    NdSet { inner } => find_get_record(e, f, inner, nkeys, place, links), NdReturn { inner } => find_get_record(e, f, inner, nkeys, place, links),
+    NdDrop { inner } => find_get_record(e, f, inner, nkeys, place, links), NdYield { inner } => find_get_record(e, f, inner, nkeys, place, links), NdTuplePut { inner } => find_get_record(e, f, inner, nkeys, place, links),
+    NdIf { cond, t, f: fb } => find_get_record(e, f, cond, nkeys, place, links) ?? find_get_record(e, f, t, nkeys, place, links) ?? find_get_record(e, f, fb, nkeys, place, links),
+    NdIter { create, next, init } => find_get_record(e, f, create, nkeys, place, links) ?? find_get_record(e, f, next, nkeys, place, links) ?? find_get_record(e, f, init, nkeys, place, links),
+    NdCallRef { args } => { for c in args { r = find_get_record(e, f, c, nkeys, place, links); if r != null { return r; } } null },
+    NdInsert { items } => { for c in items { r = find_get_record(e, f, c, nkeys, place, links); if r != null { return r; } } null },
+    NdTuple { items } => { for c in items { r = find_get_record(e, f, c, nkeys, place, links); if r != null { return r; } } null },
+    NdParallel { arms } => { for c in arms { r = find_get_record(e, f, c, nkeys, place, links); if r != null { return r; } } null },
+    NdBlock { block } => { for c in block[0]!.operators { r = find_get_record(e, f, c, nkeys, place, links); if r != null { return r; } } null },
+    NdLoop { block } => { for c in block[0]!.operators { r = find_get_record(e, f, c, nkeys, place, links); if r != null { return r; } } null },
+    _ => null
   }
-  for c in el_ir::children(el_ir::unspan(n)) {
-    r = find_get_record(e, f, c, nkeys, place, links);
-    if r != null {
-      return r;
-    }
-  }
-  null
 }
 
 // For each keyed insert among `hits`, the walk's
@@ -2586,7 +2713,8 @@ pub struct ParkedPart {
 // The `walk switch` that rebinds `view` to the
 // walk's own copy, somewhere in `n`.
 fn switches_view(n: ir::Node, view: integer) -> boolean {
-  match el_ir::unspan(n) {
+  match n { NdSpan { inner } => return switches_view(inner, view), _ => {} }
+  match n {
     NdBlock { block } => {
       if block[0]!.name == "walk switch" {
         for o in block[0]!.operators {
@@ -2600,15 +2728,21 @@ fn switches_view(n: ir::Node, view: integer) -> boolean {
           }
         }
       }
+      for c in block[0]!.operators { if switches_view(c, view) { return true; } }
+      false
     },
-    _ => {}
+    NdSet { inner } => switches_view(inner, view), NdReturn { inner } => switches_view(inner, view),
+    NdDrop { inner } => switches_view(inner, view), NdYield { inner } => switches_view(inner, view), NdTuplePut { inner } => switches_view(inner, view),
+    NdIf { cond, t, f } => switches_view(cond, view) || switches_view(t, view) || switches_view(f, view),
+    NdIter { create, next, init } => switches_view(create, view) || switches_view(next, view) || switches_view(init, view),
+    NdCall { args } => { for c in args { if switches_view(c, view) { return true; } } false },
+    NdCallRef { args } => { for c in args { if switches_view(c, view) { return true; } } false },
+    NdInsert { items } => { for c in items { if switches_view(c, view) { return true; } } false },
+    NdTuple { items } => { for c in items { if switches_view(c, view) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if switches_view(c, view) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if switches_view(c, view) { return true; } } false },
+    _ => false
   }
-  for c in el_ir::children(el_ir::unspan(n)) {
-    if switches_view(c, view) {
-      return true;
-    }
-  }
-  false
 }
 
 fn held_place() -> ir::Node {
@@ -2691,7 +2825,8 @@ pub fn unpark_switched_writes(n: ir::Node, parts: vector<ParkedPart>, at: &integ
 // The flag a `walk switch` of `view` sets once it
 // switched (`__walk_rep_N`), or -1.
 pub fn switch_flag(n: ir::Node, view: integer) -> integer {
-  match el_ir::unspan(n) {
+  match n { NdSpan { inner } => return switch_flag(inner, view), _ => {} }
+  match n {
     NdBlock { block } => {
       if block[0]!.name == "walk switch" && switches_view(n, view) {
         for o in block[0]!.operators {
@@ -2706,16 +2841,27 @@ pub fn switch_flag(n: ir::Node, view: integer) -> integer {
         }
         return -1;
       }
+      for c in block[0]!.operators { r = switch_flag(c, view); if r >= 0 { return r; } }
+      -1
     },
-    _ => {}
+    NdSet { inner } => switch_flag(inner, view), NdReturn { inner } => switch_flag(inner, view),
+    NdDrop { inner } => switch_flag(inner, view), NdYield { inner } => switch_flag(inner, view), NdTuplePut { inner } => switch_flag(inner, view),
+    NdIf { cond, t, f } => {
+      r0 = switch_flag(cond, view);
+      if r0 >= 0 { r0 } else { r1 = switch_flag(t, view); if r1 >= 0 { r1 } else { switch_flag(f, view) } }
+    },
+    NdIter { create, next, init } => {
+      r0 = switch_flag(create, view);
+      if r0 >= 0 { r0 } else { r1 = switch_flag(next, view); if r1 >= 0 { r1 } else { switch_flag(init, view) } }
+    },
+    NdCall { args } => { for c in args { r = switch_flag(c, view); if r >= 0 { return r; } } -1 },
+    NdCallRef { args } => { for c in args { r = switch_flag(c, view); if r >= 0 { return r; } } -1 },
+    NdInsert { items } => { for c in items { r = switch_flag(c, view); if r >= 0 { return r; } } -1 },
+    NdTuple { items } => { for c in items { r = switch_flag(c, view); if r >= 0 { return r; } } -1 },
+    NdParallel { arms } => { for c in arms { r = switch_flag(c, view); if r >= 0 { return r; } } -1 },
+    NdLoop { block } => { for c in block[0]!.operators { r = switch_flag(c, view); if r >= 0 { return r; } } -1 },
+    _ => -1
   }
-  for c in el_ir::children(el_ir::unspan(n)) {
-    r = switch_flag(c, view);
-    if r >= 0 {
-      return r;
-    }
-  }
-  -1
 }
 
 // The index fix-ups beside the moves the
@@ -2894,8 +3040,8 @@ fn local_binds(e: el::El, f: ir::Function, code: ir::Node) -> vector<LocalBind> 
 }
 
 fn local_binds_in(e: el::El, f: ir::Function, n: ir::Node, out: &vector<LocalBind>) {
-  u = el_ir::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { local_binds_in(e, f, inner, out); return; }, _ => {} }
+  match n {
     NdSet { var: lhs, inner: rhs } => {
       if lhs >= 0 && lhs < len(f.variables) && !el_walk_places::fn_is_arg(f, lhs) && ((el_types::base(el_walk_places::fn_var_tp(f, lhs)) is TyRefVar) || f.variables[lhs]!.amp_link || f.variables[lhs]!.place_argument_link) && !(el_ir::unspan(rhs) is NdNull) && !is_walk_copy(f, rhs) {
         t = el_walk_places::replace_place_of(e, f, rhs);
@@ -2903,11 +3049,16 @@ fn local_binds_in(e: el::El, f: ir::Function, n: ir::Node, out: &vector<LocalBin
           add_local_bind(out, lhs, t);
         }
       }
+      local_binds_in(e, f, rhs, out);
     },
+    NdReturn { inner } => local_binds_in(e, f, inner, out), NdDrop { inner } => local_binds_in(e, f, inner, out),
+    NdYield { inner } => local_binds_in(e, f, inner, out), NdTuplePut { inner } => local_binds_in(e, f, inner, out),
+    NdIf { cond, t, f: fb } => { local_binds_in(e, f, cond, out); local_binds_in(e, f, t, out); local_binds_in(e, f, fb, out); },
+    NdIter { create, next, init } => { local_binds_in(e, f, create, out); local_binds_in(e, f, next, out); local_binds_in(e, f, init, out); },
+    NdCall { args } => { for c in args { local_binds_in(e, f, c, out); } }, NdCallRef { args } => { for c in args { local_binds_in(e, f, c, out); } },
+    NdInsert { items } => { for c in items { local_binds_in(e, f, c, out); } }, NdTuple { items } => { for c in items { local_binds_in(e, f, c, out); } }, NdParallel { arms } => { for c in arms { local_binds_in(e, f, c, out); } },
+    NdBlock { block } => { for c in block[0]!.operators { local_binds_in(e, f, c, out); } }, NdLoop { block } => { for c in block[0]!.operators { local_binds_in(e, f, c, out); } },
     _ => {}
-  }
-  for c in el_ir::children(u) {
-    local_binds_in(e, f, c, out);
   }
 }
 
@@ -3006,23 +3157,31 @@ fn deepest_call_argument(e: el::El) -> integer {
 }
 
 fn deepest_in(e: el::El, f: ir::Function, n: ir::Node, deepest: integer) -> integer {
-  u = el_ir::unspan(n);
-  r = deepest;
-  match u {
+  match n { NdSpan { inner } => return deepest_in(e, f, inner, deepest), _ => {} }
+  match n {
     NdCall { args } => {
+      r = deepest;
       for a in args {
         p = el_walk_places::replace_place_of(e, f, a);
         if p.valid && len(p.steps) > r {
           r = len(p.steps);
         }
+        r = deepest_in(e, f, a, r);
       }
+      r
     },
-    _ => {}
+    NdSet { inner } => deepest_in(e, f, inner, deepest), NdReturn { inner } => deepest_in(e, f, inner, deepest),
+    NdDrop { inner } => deepest_in(e, f, inner, deepest), NdYield { inner } => deepest_in(e, f, inner, deepest), NdTuplePut { inner } => deepest_in(e, f, inner, deepest),
+    NdIf { cond, t, f: fb } => deepest_in(e, f, fb, deepest_in(e, f, t, deepest_in(e, f, cond, deepest))),
+    NdIter { create, next, init } => deepest_in(e, f, init, deepest_in(e, f, next, deepest_in(e, f, create, deepest))),
+    NdCallRef { args } => { r = deepest; for c in args { r = deepest_in(e, f, c, r); } r },
+    NdInsert { items } => { r = deepest; for c in items { r = deepest_in(e, f, c, r); } r },
+    NdTuple { items } => { r = deepest; for c in items { r = deepest_in(e, f, c, r); } r },
+    NdParallel { arms } => { r = deepest; for c in arms { r = deepest_in(e, f, c, r); } r },
+    NdBlock { block } => { r = deepest; for c in block[0]!.operators { r = deepest_in(e, f, c, r); } r },
+    NdLoop { block } => { r = deepest; for c in block[0]!.operators { r = deepest_in(e, f, c, r); } r },
+    _ => deepest
   }
-  for c in el_ir::children(u) {
-    r = deepest_in(e, f, c, r);
-  }
-  r
 }
 
 // `seed_walk_hazards`: each function's own hazards — a walk over a parameter's place, and in its
@@ -3067,18 +3226,19 @@ fn seed_walk_hazards(e: el::El, replaced: vector<ReplacedFn>) -> vector<FnHazard
   out
 }
 
+struct FnLocalBinds {
+  d: integer,
+  binds: vector<LocalBind>
+}
+
 // `inherit_walk_hazards`: one round of the least fixpoint — a function that hands two of its own
 // parameters to a callee with a hazard, where they reach its walked and its replaced place,
 // takes that hazard over its own parameters.  Answers whether any function gained one.
-fn inherit_walk_hazards(e: el::El, hazards: &vector<FnHazards>) -> boolean {
+fn inherit_walk_hazards(e: el::El, fn_binds: vector<FnLocalBinds>, hazards: &vector<FnHazards>) -> boolean {
   gained: vector<FnHazards> = [];
-  for d in 0..len(e.b.data.definitions) {
-    if !live_function(e, d) {
-      continue;
-    }
-    def = el::def(e, d);
-    binds = local_binds(e, def.variables, def.code[0]!);
-    inherit_in(e, d, def.variables, def.code[0]!, hazards, binds, gained);
+  for fb in fn_binds {
+    def = el::def(e, fb.d);
+    inherit_in(e, fb.d, def.variables, def.code[0]!, hazards, fb.binds, gained);
   }
   changed = false;
   for g in gained {
@@ -3092,8 +3252,8 @@ fn inherit_walk_hazards(e: el::El, hazards: &vector<FnHazards>) -> boolean {
 }
 
 fn inherit_in(e: el::El, d: integer, f: ir::Function, n: ir::Node, hazards: vector<FnHazards>, binds: vector<LocalBind>, gained: &vector<FnHazards>) {
-  u = el_ir::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { inherit_in(e, d, f, inner, hazards, binds, gained); return; }, _ => {} }
+  match n {
     NdCall { def_nr: callee, args } => {
       list = hazards_of(hazards, callee);
       if len(list) > 0 {
@@ -3110,20 +3270,24 @@ fn inherit_in(e: el::El, d: integer, f: ir::Function, n: ir::Node, hazards: vect
           }
         }
       }
+      for c in args { inherit_in(e, d, f, c, hazards, binds, gained); }
     },
+    NdSet { inner } => inherit_in(e, d, f, inner, hazards, binds, gained), NdReturn { inner } => inherit_in(e, d, f, inner, hazards, binds, gained),
+    NdDrop { inner } => inherit_in(e, d, f, inner, hazards, binds, gained), NdYield { inner } => inherit_in(e, d, f, inner, hazards, binds, gained), NdTuplePut { inner } => inherit_in(e, d, f, inner, hazards, binds, gained),
+    NdIf { cond, t, f: fb } => { inherit_in(e, d, f, cond, hazards, binds, gained); inherit_in(e, d, f, t, hazards, binds, gained); inherit_in(e, d, f, fb, hazards, binds, gained); },
+    NdIter { create, next, init } => { inherit_in(e, d, f, create, hazards, binds, gained); inherit_in(e, d, f, next, hazards, binds, gained); inherit_in(e, d, f, init, hazards, binds, gained); },
+    NdCallRef { args } => { for c in args { inherit_in(e, d, f, c, hazards, binds, gained); } },
+    NdInsert { items } => { for c in items { inherit_in(e, d, f, c, hazards, binds, gained); } }, NdTuple { items } => { for c in items { inherit_in(e, d, f, c, hazards, binds, gained); } }, NdParallel { arms } => { for c in arms { inherit_in(e, d, f, c, hazards, binds, gained); } },
+    NdBlock { block } => { for c in block[0]!.operators { inherit_in(e, d, f, c, hazards, binds, gained); } }, NdLoop { block } => { for c in block[0]!.operators { inherit_in(e, d, f, c, hazards, binds, gained); } },
     _ => {}
-  }
-  for c in el_ir::children(u) {
-    inherit_in(e, d, f, c, hazards, binds, gained);
   }
 }
 
 // `overlapping_calls`: the calls in `d` whose replaced place may hold their walked place.  It
 // does where it is that place or a holder of it (`replaces`), an element step matching any
 // index, so `f(hs[i].items, hs[j])` is one of them.
-fn overlapping_calls(e: el::El, d: integer, hazards: vector<FnHazards>) -> vector<OverlapCall> {
+fn overlapping_calls(e: el::El, d: integer, binds: vector<LocalBind>, hazards: vector<FnHazards>) -> vector<OverlapCall> {
   def = el::def(e, d);
-  binds = local_binds(e, def.variables, def.code[0]!);
   found: vector<OverlapCall> = [];
   overlap_in(e, def.variables, def.code[0]!, def.position.line, hazards, binds, found);
   found
@@ -3132,8 +3296,8 @@ fn overlapping_calls(e: el::El, d: integer, hazards: vector<FnHazards>) -> vecto
 // Every node with the source line in effect for it (`walk_lined_ir`): a block, loop or list
 // re-reads it per statement from its `Line` markers.
 fn overlap_in(e: el::El, f: ir::Function, n: ir::Node, line: integer, hazards: vector<FnHazards>, binds: vector<LocalBind>, found: &vector<OverlapCall>) {
-  u = el_ir::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { overlap_in(e, f, inner, line, hazards, binds, found); return; }, _ => {} }
+  match n {
     NdCall { def_nr: callee, args } => {
       list = hazards_of(hazards, callee);
       if len(list) > 0 {
@@ -3150,27 +3314,36 @@ fn overlap_in(e: el::El, f: ir::Function, n: ir::Node, line: integer, hazards: v
           }
         }
       }
+      for c in args { overlap_in(e, f, c, line, hazards, binds, found); }
     },
-    _ => {}
-  }
-  stmts: vector<ir::Node> = match u {
-    NdBlock { block } => block[0]!.operators,
-    NdLoop { block } => block[0]!.operators,
-    NdInsert { items } => items,
-    _ => {
-      for c in el_ir::children(u) {
-        overlap_in(e, f, c, line, hazards, binds, found);
+    NdBlock { block } => {
+      cur = line;
+      for s in block[0]!.operators {
+        match el_ir::unspan(s) { NdLine { n: l } => { cur = l; }, _ => {} }
+        overlap_in(e, f, s, cur, hazards, binds, found);
       }
-      return;
-    }
-  };
-  cur = line;
-  for s in stmts {
-    match el_ir::unspan(s) {
-      NdLine { n: l } => { cur = l; },
-      _ => {}
-    }
-    overlap_in(e, f, s, cur, hazards, binds, found);
+    },
+    NdLoop { block } => {
+      cur = line;
+      for s in block[0]!.operators {
+        match el_ir::unspan(s) { NdLine { n: l } => { cur = l; }, _ => {} }
+        overlap_in(e, f, s, cur, hazards, binds, found);
+      }
+    },
+    NdInsert { items } => {
+      cur = line;
+      for s in items {
+        match el_ir::unspan(s) { NdLine { n: l } => { cur = l; }, _ => {} }
+        overlap_in(e, f, s, cur, hazards, binds, found);
+      }
+    },
+    NdSet { inner } => overlap_in(e, f, inner, line, hazards, binds, found), NdReturn { inner } => overlap_in(e, f, inner, line, hazards, binds, found),
+    NdDrop { inner } => overlap_in(e, f, inner, line, hazards, binds, found), NdYield { inner } => overlap_in(e, f, inner, line, hazards, binds, found), NdTuplePut { inner } => overlap_in(e, f, inner, line, hazards, binds, found),
+    NdIf { cond, t, f: fb } => { overlap_in(e, f, cond, line, hazards, binds, found); overlap_in(e, f, t, line, hazards, binds, found); overlap_in(e, f, fb, line, hazards, binds, found); },
+    NdIter { create, next, init } => { overlap_in(e, f, create, line, hazards, binds, found); overlap_in(e, f, next, line, hazards, binds, found); overlap_in(e, f, init, line, hazards, binds, found); },
+    NdCallRef { args } => { for c in args { overlap_in(e, f, c, line, hazards, binds, found); } },
+    NdTuple { items } => { for c in items { overlap_in(e, f, c, line, hazards, binds, found); } }, NdParallel { arms } => { for c in arms { overlap_in(e, f, c, line, hazards, binds, found); } },
+    _ => {}
   }
 }
 
@@ -3192,19 +3365,28 @@ fn report_walk_replace_cross_args(e: el::El, replaced: vector<ReplacedFn>, refus
   if len(hazards) == 0 {
     return;
   }
+  fn_binds: vector<FnLocalBinds> = [];
+  for d in 0..len(e.b.data.definitions) {
+    if !live_function(e, d) {
+      continue;
+    }
+    def = el::def(e, d);
+    fn_binds += [FnLocalBinds { d: d, binds: local_binds(e, def.variables, def.code[0]!) }];
+  }
   rounds = 0;
   #decreases 64 - rounds
-  while rounds < 64 && inherit_walk_hazards(e, hazards) {
+  while rounds < 64 && inherit_walk_hazards(e, fn_binds, hazards) {
     rounds += 1;
   }
   seen: vector<integer> = [];
-  for d in 0..len(e.b.data.definitions) {
+  for fb in fn_binds {
+    d = fb.d;
     if !unit_function(e, d) {
       continue;
     }
     def = el::def(e, d);
     file = if def.position.file == "" { e.file } else { def.position.file };
-    for oc in overlapping_calls(e, d, hazards) {
+    for oc in overlapping_calls(e, d, fb.binds, hazards) {
       if is_refused_call_site(refused, d, oc.line) {
         continue;
       }

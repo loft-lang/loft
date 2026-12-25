@@ -4813,25 +4813,74 @@ fn check_match_guards(e: el::El) {
   }
 }
 
-fn nodes_sub_rule_pure(e: el::El, n: ir::Node, visited: &vector<integer>) -> boolean {
-  u = el_ir::unspan(n);
-  match u {
-    NdCallRef => return false,
-    NdCall { def_nr: c } => if !walk_sub_rule_pure(e, c, visited) {
-      return false;
+fn nodes_sub_rule_pure(e: el::El, n: ir::Node, visited: &vector<integer>, pure_memo: &vector<integer>) -> boolean {
+  match n {
+    NdSpan { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
+    NdCallRef => false,
+    NdCall { def_nr: c, args } => {
+      if !walk_sub_rule_pure(e, c, visited, pure_memo) {
+        return false;
+      }
+      for a in args {
+        if !nodes_sub_rule_pure(e, a, visited, pure_memo) {
+          return false;
+        }
+      }
+      true
     },
-    _ => {}
+    NdBlock { block } => {
+      for op in block[0].operators {
+        if !nodes_sub_rule_pure(e, op, visited, pure_memo) {
+          return false;
+        }
+      }
+      true
+    },
+    NdLoop { block } => {
+      for op in block[0].operators {
+        if !nodes_sub_rule_pure(e, op, visited, pure_memo) {
+          return false;
+        }
+      }
+      true
+    },
+    NdInsert { items } => {
+      for it in items {
+        if !nodes_sub_rule_pure(e, it, visited, pure_memo) {
+          return false;
+        }
+      }
+      true
+    },
+    NdTuple { items } => {
+      for it in items {
+        if !nodes_sub_rule_pure(e, it, visited, pure_memo) {
+          return false;
+        }
+      }
+      true
+    },
+    NdParallel { arms } => {
+      for a in arms {
+        if !nodes_sub_rule_pure(e, a, visited, pure_memo) {
+          return false;
+        }
+      }
+      true
+    },
+    NdIf { cond, t, f } => nodes_sub_rule_pure(e, cond, visited, pure_memo) && nodes_sub_rule_pure(e, t, visited, pure_memo) && nodes_sub_rule_pure(e, f, visited, pure_memo),
+    NdIter { create, next, init } => nodes_sub_rule_pure(e, create, visited, pure_memo) && nodes_sub_rule_pure(e, next, visited, pure_memo) && nodes_sub_rule_pure(e, init, visited, pure_memo),
+    NdSet { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
+    NdTuplePut { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
+    NdReturn { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
+    NdDrop { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
+    NdYield { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
+    _ => true
   }
-  for ch in el_ir::children(u) {
-    if !nodes_sub_rule_pure(e, ch, visited) {
-      return false;
-    }
-  }
-  true
 }
 
-fn walk_sub_rule_pure(e: el::El, d_nr: integer, visited: &vector<integer>) -> boolean {
-  if visited.contains(d_nr) {
+fn walk_sub_rule_pure(e: el::El, d_nr: integer, visited: &vector<integer>, pure_memo: &vector<integer>) -> boolean {
+  if pure_memo.contains(d_nr) || visited.contains(d_nr) {
     return true;
   }
   visited += [d_nr];
@@ -4848,11 +4897,10 @@ fn walk_sub_rule_pure(e: el::El, d_nr: integer, visited: &vector<integer>) -> bo
   if df.purity == 2 || df.purity == 3 || df.purity == 4 || df.purity == 6 {
     return false;
   }
-  body = df.code[0] ?? ir::NdNull;
-  if el_ir::unspan(body) is NdNull {
+  if len(df.code) == 0 {
     return true;
   }
-  nodes_sub_rule_pure(e, body, visited)
+  nodes_sub_rule_pure(e, df.code[0]!, visited, pure_memo)
 }
 
 fn rule_display_name(e: el::El, d_nr: integer) -> text {
@@ -4871,15 +4919,25 @@ fn check_subrule_wellformedness(e: el::El) {
     return;
   }
   checked: vector<integer> = [];
+  pure_memo: vector<integer> = [];
   for edge in edges {
     if checked.contains(edge.callee) {
       continue;
     }
     checked += [edge.callee];
+    if pure_memo.contains(edge.callee) {
+      continue;
+    }
     visited: vector<integer> = [];
-    if !walk_sub_rule_pure(e, edge.callee, visited) {
+    if !walk_sub_rule_pure(e, edge.callee, visited, pure_memo) {
       rname = rule_display_name(e, edge.callee);
       el::diag_error(e, edge.at, "sub-rule `{rname}` is not pure — a cursor `match` may invoke it speculatively (even when its arm is not taken) and backtrack over it, so its side effects would be observable; a sub-rule must only advance the cursor and return (no I/O, host mutation, or randomness)");
+    } else {
+      for v in visited {
+        if !pure_memo.contains(v) {
+          pure_memo += [v];
+        }
+      }
     }
   }
 }

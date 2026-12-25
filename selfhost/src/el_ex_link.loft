@@ -819,7 +819,7 @@ pub fn record_forward_ref_tuple_links(e: el::El) {
       _ => {}
     }
     if len(record_elems) > 0 {
-      _ = el_types::tuple_def(e, record_elems, el::def(e, p.d).position);
+      _ = el_types::tuple_def(e, record_elems, ir::Position { ..el::def(e, p.d).position });
     }
     if record_param && len([for rl in e.ref_tuple_links if rl.d == p.d && rl.name == p.local { 1 }]) == 0 {
       e.ref_tuple_links += [el::StepOver { d: p.d, name: p.local, site: -1 }];
@@ -1085,7 +1085,7 @@ pub fn settle_parametric_amp_links(e: el::El, d: integer, tmpl_vars: ir::Functio
           TyTuple { elems } => {
             if ref_tuple_record_ok(elems) {
               clean = [for m in elems { el_types::without_deps(m) }];
-              synth = el_types::tuple_def(e, clean, el::def(e, d).position);
+              synth = el_types::tuple_def(e, clean, ir::Position { ..el::def(e, d).position });
               if synth >= 0 {
                 if el::def(e, synth).known_type == el_schema::NO_TYPE {
                   el_schema::lay_out_late(e, synth);

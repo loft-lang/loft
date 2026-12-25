@@ -592,7 +592,9 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
   }
   raw_place = place;
-  place = el_ex_into::enum_slot_read(e, place, x.tp, vars);
+  if x.tp is TyOptional {
+    place = el_ex_into::enum_slot_read(e, place, x.tp, vars);
+  }
   // The declaring variants by offset, in declaration order.
   offsets: vector<integer> = [];
   for v in owning {
