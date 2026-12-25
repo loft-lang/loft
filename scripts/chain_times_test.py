@@ -32,13 +32,13 @@ JOBS = [
 GH = f"""#!{sys.executable}
 import json, os, sys
 a, d = sys.argv[1:], os.environ["GH_DIR"]
-open(d + "/calls", "a").write(json.dumps(a) + "\\n")
+open(d + "/calls", "a", encoding="utf-8").write(json.dumps(a) + "\\n")
 if a[0] == "api":
-    print(open(d + ("/jobs" if "--paginate" in a else "/run")).read())
+    print(open(d + ("/jobs" if "--paginate" in a else "/run"), encoding="utf-8").read())
 elif a[1] == "view" and not os.path.exists(d + "/release"):
     sys.exit(os.environ.get("GH_SAYS", "release not found"))
 elif a[1] == "create":
-    open(d + "/release", "w").close()
+    open(d + "/release", "w", encoding="utf-8").close()
 """
 
 

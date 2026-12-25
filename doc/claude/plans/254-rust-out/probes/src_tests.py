@@ -50,7 +50,7 @@ def main():
         return
     per = collections.defaultdict(collections.Counter)
     for f, _, kind in rows:
-        per["/".join(f.split("/")[:2])][kind] += 1
+        per["/".join(f.split("/", 2)[:2])][kind] += 1
     print(f"{len(rows)} tests in src/: {sum(c['rust'] for c in per.values())} rust, {sum(c['program'] for c in per.values())} program")
     for d, c in sorted(per.items(), key=lambda x: -x[1]["rust"]):
         print(f"{c['rust']:5} rust {c['program']:5} program  {d}")
