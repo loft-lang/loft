@@ -726,7 +726,8 @@ pub fn store_sharing_params(e: el::El, d_nr: integer, p: integer) -> vector<inte
   if d_nr < 0 || d_nr >= len(e.b.data.definitions) || p < 0 {
     return [];
   }
-  attrs = el::def(e, d_nr).attributes;
+  def_d = el::def(e, d_nr);
+  attrs = &def_d.attributes;
   if p >= len(attrs) || attrs[p]!.hidden {
     return [];
   }

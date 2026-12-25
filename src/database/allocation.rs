@@ -4646,6 +4646,7 @@ impl Stores {
         // frees nothing for one whose vectors are empty: the heap-slot test answers nothing
         // the plan does not.
         if placed && self.owns_plain_vectors(tp) && self.release_plain_vectors(rec, tp) {
+            self.zero_cleared_enum(rec, tp);
             return;
         }
         if placed
@@ -4655,9 +4656,31 @@ impl Stores {
             )
             && self.holds_no_heap_fast(rec, tp) == Some(true)
         {
+            self.zero_cleared_enum(rec, tp);
             return;
         }
         self.remove_claims_mode(rec, tp, false);
+    }
+
+    /// Zero a cleared struct-enum slot so a subsequent in-place refill with a different
+    /// variant never reads the previous variant's scalar payload bytes at a heap-field
+    /// (`text` / `child_rec` / collection) offset (`@FR-H-ClearRelease`).
+    fn zero_cleared_enum(&mut self, rec: &DbRef, tp: u16) {
+        if rec.rec != 0
+            && rec.store_nr != u16::MAX
+            && (rec.store_nr as usize) < self.allocations.len()
+            && matches!(
+                self.types.get(tp as usize).map(|t| &t.parts),
+                Some(Parts::Enum(_))
+            )
+        {
+            let size = u32::from(self.enum_parent_size(tp));
+            if u64::from(rec.pos) + u64::from(size)
+                <= u64::from(self.store(rec).capacity_words()) * 8
+            {
+                self.store_mut(rec).zero_range(rec.rec, rec.pos, size);
+            }
+        }
     }
 
     /// `@FR-R-Reuse`'s reset clause — the release of a pooled call buffer `rec` of type `tp`
@@ -4892,18 +4915,22 @@ impl Stores {
                 // scalar, and not a record of scalars either, whose walk would build
                 // a child per field to free nothing.
                 if !borrowed && !self.type_owns_heap(tp) {
+                    self.zero_cleared_enum(rec, tp);
                     return;
                 }
                 if !borrowed && self.owns_plain_vectors(tp) && self.release_plain_vectors(rec, tp) {
+                    self.zero_cleared_enum(rec, tp);
                     return;
                 }
                 if !borrowed && self.release_by_plan(rec, tp) {
+                    self.zero_cleared_enum(rec, tp);
                     return;
                 }
                 // A record whose heap slots are all empty RIGHT NOW frees nothing either —
                 // a reused return buffer is released before every refill (`@FR-H-ClearRelease`),
                 // and most refills follow a result that held no heap.
                 if !borrowed && self.holds_no_heap(rec, tp) {
+                    self.zero_cleared_enum(rec, tp);
                     return;
                 }
                 // A record's own children are its fields, inline: the walk below would
@@ -4943,6 +4970,9 @@ impl Stores {
                 }
                 if walk.zero_field {
                     self.store_mut(rec).set_u32_raw(rec.rec, rec.pos, 0);
+                }
+                if !borrowed {
+                    self.zero_cleared_enum(rec, tp);
                 }
             }
         }

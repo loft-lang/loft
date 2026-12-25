@@ -70,7 +70,9 @@ pub struct Ops {
   pub vec_cascades: vector<integer>,
   // `disturbed_params_map`: the places each loft function disturbs through its
   // parameters, built by `check` before its loop.
-  pub disturbed: vector<opt_vr_disturb::DPlace>
+  pub disturbed: vector<opt_vr_disturb::DPlace>,
+  pub cw_done: vector<boolean> = [],
+  pub cw_mask: vector<integer> = []
 }
 
 pub fn ops_of(b: ir::Bundle) -> Ops {
@@ -101,7 +103,9 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     put_ref: scope_fn::def_nr(b, "OpPutRef"),
     any_closure_drop: any_closure_drop(b),
     vec_cascades: vec_cascades(b),
-    disturbed: []
+    disturbed: [],
+    cw_done: [],
+    cw_mask: []
   }
 }
 

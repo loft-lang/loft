@@ -323,10 +323,10 @@ pub fn mark_borrowed_captures(b: ir::Bundle, ops: scope_scan::Ops, settled: vect
 
 // The verdicts of one settled frame, appended to `borrowed`.
 fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: vector<integer>, owned_by_takeover: vector<integer>) {
-  d = b.data.definitions[d_nr]!;
-  f = d.variables;
+  d = &b.data.definitions[d_nr]!;
+  f = &d.variables;
   code = d.code[0]!;
-  mat = scope_view_walk::collect_views_to_materialise(b, code, f, ops.disturbed);
+  mat = scope_view_walk::collect_views_to_materialise(b, code, f, ops.disturbed, cw_done: ops.cw_done, cw_mask: ops.cw_mask);
   s = scope_phase::new_scopes(b, ops, d_nr, code, f, [], [], [], [], code);
   builds = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, f, code, mat);
   s.capture_build_backing = builds;

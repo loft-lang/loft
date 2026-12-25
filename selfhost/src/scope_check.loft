@@ -164,6 +164,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // @PLN164 C3 — the callee half of `@FR-B-Disturb`, built once over the parser's bodies as the
   // pre-loop rewrites left them.
   ops.disturbed = scope_view_walk::disturbed_params(b);
+  ops.cw_done = [for _ in 0..len(b.data.definitions) { false }];
+  ops.cw_mask = [for _ in 0..len(b.data.definitions) { 0 }];
   // The definitions with a settled body: the standard library's, and each one laid out below.
   settled: vector<boolean> = [for d in b.data.definitions { d#index < from }];
   // The functions refused so far: Rust laid each out before the ones after it, so a summary of

@@ -1585,17 +1585,32 @@ fn arguments_apart(
   apart_ok = true;
 }
 
-fn pairs_of_def(e: el::El, d_nr: integer, count: integer) -> vector<ParamPair> {
-  out: vector<ParamPair> = [];
+struct PairsMemo {
+  done: vector<boolean>,
+  start: vector<integer>,
+  end_at: vector<integer>,
+  pi: vector<integer>,
+  pj: vector<integer>
+}
+
+fn ensure_pairs_memo(e: el::El, memo: PairsMemo, d_nr: integer) {
+  if memo.done[d_nr]! {
+    return;
+  }
+  memo.done[d_nr] = true;
+  st = len(memo.pi);
+  memo.start[d_nr] = st;
+  count = len(el::def(e, d_nr).attributes);
   for i in 0..count {
     others = el_walk_places::store_sharing_params(e, d_nr, i);
     for j in others {
       if j > i && j < count {
-        out += [ParamPair { i: i, j: j }];
+        memo.pi += [i];
+        memo.pj += [j];
       }
     }
   }
-  out
+  memo.end_at[d_nr] = len(memo.pi);
 }
 
 fn is_user_fn_def(e: el::El, d_nr: integer) -> boolean {
@@ -1623,23 +1638,26 @@ fn scan_caller_shared_pairs(
   node: ir::Node,
   links: vector<el_walk_places::LinkEntry>,
   aliases: vector<el_walk_places::LinkEntry>,
+  memo: PairsMemo,
   called_defs: &vector<integer>,
   shared: &hash<SharedKeyEntry[key]>,
   needs: &vector<SharedEdge>
 ) {
-  match node { NdSpan { inner } => { scan_caller_shared_pairs(e, caller, inner, links, aliases, called_defs, shared, needs); return; }, _ => {} }
+  match node { NdSpan { inner } => { scan_caller_shared_pairs(e, caller, inner, links, aliases, memo, called_defs, shared, needs); return; }, _ => {} }
   match node {
     NdFnRef { def_nr: d } => {
       if is_user_fn_def(e, d) {
-        for pr in pairs_of_def(e, d, len(el::def(e, d).attributes)) {
-          shared_add(shared, shared_key(d, pr.i, pr.j));
+        ensure_pairs_memo(e, memo, d);
+        for idx in memo.start[d]!..memo.end_at[d]! {
+          shared_add(shared, shared_key(d, memo.pi[idx]!, memo.pj[idx]!));
         }
       }
     },
     NdInt { n: d } => {
       if is_user_fn_def(e, d) {
-        for pr in pairs_of_def(e, d, len(el::def(e, d).attributes)) {
-          shared_add(shared, shared_key(d, pr.i, pr.j));
+        ensure_pairs_memo(e, memo, d);
+        for idx in memo.start[d]!..memo.end_at[d]! {
+          shared_add(shared, shared_key(d, memo.pi[idx]!, memo.pj[idx]!));
         }
       }
     },
@@ -1648,33 +1666,39 @@ fn scan_caller_shared_pairs(
         called_defs += [d];
       }
       if is_user_fn_def(e, d) {
-        for pr in pairs_of_def(e, d, len(args)) {
-          apart_ok = false;
-          rests: vector<ParamPair> = [];
-          arguments_apart(e, caller, args[pr.i]!, args[pr.j]!, links, aliases, apart_ok, rests);
-          k_callee = shared_key(d, pr.i, pr.j);
-          if !apart_ok {
-            shared_add(shared, k_callee);
-          } else {
-            for r in rests {
-              needs += [SharedEdge { need_key: k_callee, on_key: shared_key(caller, r.i, r.j) }];
+        ensure_pairs_memo(e, memo, d);
+        nargs = len(args);
+        for idx in memo.start[d]!..memo.end_at[d]! {
+          pi = memo.pi[idx]!;
+          pj = memo.pj[idx]!;
+          if pi < nargs && pj < nargs {
+            apart_ok = false;
+            rests: vector<ParamPair> = [];
+            arguments_apart(e, caller, args[pi]!, args[pj]!, links, aliases, apart_ok, rests);
+            k_callee = shared_key(d, pi, pj);
+            if !apart_ok {
+              shared_add(shared, k_callee);
+            } else {
+              for r in rests {
+                needs += [SharedEdge { need_key: k_callee, on_key: shared_key(caller, r.i, r.j) }];
+              }
             }
           }
         }
       }
       for ch in args {
         if !number_argument(e, node, ch#index) {
-          scan_caller_shared_pairs(e, caller, ch, links, aliases, called_defs, shared, needs);
+          scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, called_defs, shared, needs);
         }
       }
     },
-    NdSet { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, called_defs, shared, needs), NdReturn { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, called_defs, shared, needs),
-    NdDrop { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, called_defs, shared, needs), NdYield { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, called_defs, shared, needs), NdTuplePut { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, called_defs, shared, needs),
-    NdIf { cond, t, f: fb } => { scan_caller_shared_pairs(e, caller, cond, links, aliases, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, t, links, aliases, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, fb, links, aliases, called_defs, shared, needs); },
-    NdIter { create, next, init } => { scan_caller_shared_pairs(e, caller, create, links, aliases, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, next, links, aliases, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, init, links, aliases, called_defs, shared, needs); },
-    NdCallRef { args } => { for ch in args { scan_caller_shared_pairs(e, caller, ch, links, aliases, called_defs, shared, needs); } },
-    NdInsert { items } => { for ch in items { scan_caller_shared_pairs(e, caller, ch, links, aliases, called_defs, shared, needs); } }, NdTuple { items } => { for ch in items { scan_caller_shared_pairs(e, caller, ch, links, aliases, called_defs, shared, needs); } }, NdParallel { arms } => { for ch in arms { scan_caller_shared_pairs(e, caller, ch, links, aliases, called_defs, shared, needs); } },
-    NdBlock { block } => { for ch in block[0]!.operators { scan_caller_shared_pairs(e, caller, ch, links, aliases, called_defs, shared, needs); } }, NdLoop { block } => { for ch in block[0]!.operators { scan_caller_shared_pairs(e, caller, ch, links, aliases, called_defs, shared, needs); } },
+    NdSet { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, memo, called_defs, shared, needs), NdReturn { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, memo, called_defs, shared, needs),
+    NdDrop { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, memo, called_defs, shared, needs), NdYield { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, memo, called_defs, shared, needs), NdTuplePut { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, memo, called_defs, shared, needs),
+    NdIf { cond, t, f: fb } => { scan_caller_shared_pairs(e, caller, cond, links, aliases, memo, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, t, links, aliases, memo, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, fb, links, aliases, memo, called_defs, shared, needs); },
+    NdIter { create, next, init } => { scan_caller_shared_pairs(e, caller, create, links, aliases, memo, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, next, links, aliases, memo, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, init, links, aliases, memo, called_defs, shared, needs); },
+    NdCallRef { args } => { for ch in args { scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, called_defs, shared, needs); } },
+    NdInsert { items } => { for ch in items { scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, called_defs, shared, needs); } }, NdTuple { items } => { for ch in items { scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, called_defs, shared, needs); } }, NdParallel { arms } => { for ch in arms { scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, called_defs, shared, needs); } },
+    NdBlock { block } => { for ch in block[0]!.operators { scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, called_defs, shared, needs); } }, NdLoop { block } => { for ch in block[0]!.operators { scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, called_defs, shared, needs); } },
     _ => {}
   }
 }
@@ -1699,29 +1723,37 @@ fn param_pairs_shared_at_calls(e: el::El) -> hash<SharedKeyEntry[key]> {
   shared: hash<SharedKeyEntry[key]> = [];
   needs: vector<SharedEdge> = [];
   called_defs: vector<integer> = [];
-  for d in e.b.data.definitions {
-    d_nr = d#index;
+  nd = len(e.b.data.definitions);
+  memo = PairsMemo {
+    done: [for _ in 0..nd { false }],
+    start: [for _ in 0..nd { 0 }],
+    end_at: [for _ in 0..nd { 0 }],
+    pi: [],
+    pj: []
+  };
+  for d_nr in 0..nd {
     if is_user_fn_def(e, d_nr) && callable_from_outside(e, d_nr) {
-      for pr in pairs_of_def(e, d_nr, len(d.attributes)) {
-        shared_add(shared, shared_key(d_nr, pr.i, pr.j));
+      ensure_pairs_memo(e, memo, d_nr);
+      for idx in memo.start[d_nr]!..memo.end_at[d_nr]! {
+        shared_add(shared, shared_key(d_nr, memo.pi[idx]!, memo.pj[idx]!));
       }
     }
   }
-  for caller_def in e.b.data.definitions {
-    caller = caller_def#index;
+  for caller in 0..nd {
     if !is_user_fn_def(e, caller) {
       continue;
     }
+    caller_def = el::def(e, caller);
     code = caller_def.code[0]!;
     links = el_walk_places::collect_local_links(e, caller_def.variables, code);
     aliases = el_walk_places::collect_local_source_aliases(e, caller_def.variables, code);
-    scan_caller_shared_pairs(e, caller, code, links, aliases, called_defs, shared, needs);
+    scan_caller_shared_pairs(e, caller, code, links, aliases, memo, called_defs, shared, needs);
   }
-  for d in e.b.data.definitions {
-    d_nr = d#index;
+  for d_nr in 0..nd {
     if is_user_fn_def(e, d_nr) && !called_defs.contains(d_nr) {
-      for pr in pairs_of_def(e, d_nr, len(d.attributes)) {
-        shared_add(shared, shared_key(d_nr, pr.i, pr.j));
+      ensure_pairs_memo(e, memo, d_nr);
+      for idx in memo.start[d_nr]!..memo.end_at[d_nr]! {
+        shared_add(shared, shared_key(d_nr, memo.pi[idx]!, memo.pj[idx]!));
       }
     }
   }
