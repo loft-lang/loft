@@ -125,10 +125,14 @@ impl Parser {
             // A function value answers a record of its own (loft#2984).
             Some(call) if crate::keys::binds_in_arms() => {
                 match self.vars.tp(call.value_call()?).base() {
-                    Type::Function(_, ret, _, consts) if !consts.ret_ref() => match ret.as_ref() {
-                        Type::Reference(rec, _) => *rec,
-                        _ => return None,
-                    },
+                    Type::Function(_, ret, _, consts)
+                        if !consts.ret_ref() && !matches!(ret.as_ref(), Type::Optional(_)) =>
+                    {
+                        match ret.base() {
+                            Type::Reference(rec, _) => *rec,
+                            _ => return None,
+                        }
+                    }
                     _ => return None,
                 }
             }

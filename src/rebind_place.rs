@@ -554,6 +554,28 @@ fn own_buffer_viewers(func: &Function, buffer: u16) -> HashSet<u16> {
         .collect()
 }
 
+/// The variable that receives `f`'s parameter `k`: a record of type `td` handed by value.
+fn param_var(data: &Data, f: u32, k: usize, td: u32) -> Result<u16, &'static str> {
+    let callee = data.def(f);
+    let vars = callee.variables();
+    let attr = &callee.attributes()[k];
+    if attr.hidden
+        || matches!(attr.typedef.base(), Type::RefVar(_))
+        || attr.typedef.base().heap_def_nr() != Some(td)
+    {
+        return Err("the parameter receiving the local is not by value");
+    }
+    // `@FR-F-ParamValue` — while the copy stands the name names the parameter's shadow.
+    let p = match vars.var(attr.var_name()) {
+        v if v != u16::MAX && vars.promoted_from(v) != u16::MAX => vars.promoted_from(v),
+        v => v,
+    };
+    if p == u16::MAX || !vars.is_argument(p) {
+        return Err("the callee's parameter has no variable");
+    }
+    Ok(p)
+}
+
 /// The callee's half: every exit answers parameter `k` or a literal built into `__retbuf`
 /// that is safe when the two are one record.
 fn callee_safe(
@@ -584,24 +606,7 @@ fn callee_safe(
     }
     // No parameter: the question is whether every exit answers the buffer (`compose`).
     let p_var = match k {
-        Some(k) => {
-            let attr = &callee.attributes()[k];
-            if attr.hidden
-                || matches!(attr.typedef.base(), Type::RefVar(_))
-                || attr.typedef.base().heap_def_nr() != Some(td)
-            {
-                return Err("the parameter receiving the local is not by value");
-            }
-            // `@FR-F-ParamValue` — while the copy stands the name names the parameter's shadow.
-            let p = match vars.var(attr.var_name()) {
-                v if v != u16::MAX && vars.promoted_from(v) != u16::MAX => vars.promoted_from(v),
-                v => v,
-            };
-            if p == u16::MAX || !vars.is_argument(p) {
-                return Err("the callee's parameter has no variable");
-            }
-            p
-        }
+        Some(k) => param_var(data, f, k, td)?,
         None => u16::MAX,
     };
     let struct_tp = data.def(td).known_type();
