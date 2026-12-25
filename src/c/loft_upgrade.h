@@ -520,6 +520,60 @@ static int loft_ld_key_orders(loft_cx *cx, const loft_ld *d, const loft_ln *n) {
     return 0;
 }
 
+/* `LayoutDesc::sizes_hold` (`@FR-S-Sound` for the layout an image is read through): every type
+ * takes room, a field and a variant lie inside the type that holds them, and no type holds itself
+ * other than through a collection.  A reader follows these offsets as they are. */
+static int loft_ld_sizes_hold(loft_cx *cx, const loft_ld *d, loft_ub *err) {
+    /* In how many places each type is held, and the types nothing holds, to be taken away. */
+    uint32_t *held = (uint32_t *) calloc((size_t) d->count + 1, sizeof *held);
+    uint16_t *freed = (uint16_t *) malloc(((size_t) d->count + 1) * sizeof *freed);
+    if (!held || !freed) { fputs("loft: out of memory\n", stderr); abort(); }
+    uint32_t nfreed = 0, taken = 0;
+    int ok = 1;
+    for (uint16_t id = 0; ok && id < d->count; id++) {
+        const loft_ln *n = &d->n[id];
+        if (n->size == 0) {
+            loft_ub_printf(cx, err, "the store's layout type `%s` has no size", n->name);
+            ok = 0;
+            break;
+        }
+        int choices = n->kind == LOFT_LN_CHOICES;
+        uint16_t parts = choices ? n->nv : n->kind == LOFT_LN_RECORD || n->kind == LOFT_LN_EVALUE ? n->nf : 0;
+        for (uint16_t i = 0; i < parts; i++) {
+            uint16_t part = choices ? n->vt[i] : n->f[i].content;
+            uint32_t at = choices ? 0 : n->f[i].pos;
+            if (part >= d->count) continue;
+            if (at + d->n[part].size > n->size) {
+                loft_ub_printf(cx, err, "the store's layout type `%s` at byte %u does not lie inside `%s`, which takes %u",
+                               d->n[part].name, at, n->name, (unsigned) n->size);
+                ok = 0;
+                break;
+            }
+            held[part]++;
+        }
+    }
+    for (uint16_t id = 0; ok && id < d->count; id++)
+        if (held[id] == 0) freed[nfreed++] = id;
+    while (ok && taken < nfreed) {
+        const loft_ln *n = &d->n[freed[taken++]];
+        int choices = n->kind == LOFT_LN_CHOICES;
+        uint16_t parts = choices ? n->nv : n->kind == LOFT_LN_RECORD || n->kind == LOFT_LN_EVALUE ? n->nf : 0;
+        for (uint16_t i = 0; i < parts; i++) {
+            uint16_t part = choices ? n->vt[i] : n->f[i].content;
+            if (part < d->count && --held[part] == 0) freed[nfreed++] = part;
+        }
+    }
+    /* The types of a ring are never free. */
+    for (uint16_t id = 0; ok && id < d->count; id++)
+        if (held[id] != 0) {
+            loft_ub_printf(cx, err, "the store's layout type `%s` holds itself", d->n[id].name);
+            ok = 0;
+        }
+    free(held);
+    free(freed);
+    return ok;
+}
+
 /* `LayoutDesc::from_dump`: the dump (from its `@endian` line) read into `d`; 0 with `err` set when
  * a line does not read.  Ids are given in line order. */
 static int loft_ld_parse(loft_cx *cx, loft_ld *d, const char *dump, loft_ub *err) {
@@ -622,7 +676,7 @@ static int loft_ld_parse(loft_cx *cx, loft_ld *d, const char *dump, loft_ub *err
             return 0;
         }
     }
-    return 1;
+    return loft_ld_sizes_hold(cx, d, err);
 }
 
 /* `LayoutDesc::apply_facts`: the facts the dump does not render — linked types, nullable fields,
@@ -937,6 +991,9 @@ static const char *loft_um_closure(loft_cx *cx, loft_upmap *m, int nw, uint16_t 
     for (uint16_t t = 0; t < d->count; t++) {
         if (!seen[t]) continue;
         const loft_ln *n = &d->n[t];
+        /* A `File` names a handle of the process that wrote it, which the conversion of its
+         * record drops (`@FR-H-Handle`): a closure holding one is never copied whole either. */
+        if (strcmp(n->name, "File") == 0) LOFT_UM_LINE(loft_up_dup(cx, nw ? "@file new" : "@file old", 9));
         if (n->kind != LOFT_LN_NAME) LOFT_UM_LINE(loft_up_dup(cx, n->line, strlen(n->line)));
         if (n->kind == LOFT_LN_RECORD || n->kind == LOFT_LN_EVALUE)
             for (uint16_t k = 0; k < n->nf; k++) {
@@ -2127,6 +2184,7 @@ static int loft_uc_convert_at(loft_cx *cx, loft_urun *r, uint32_t pair, loft_ref
                 break;
             }
         }
+        if (r->T[new_tp].file == 2) loft_set_u32(cx, loft_store_of(cx, to), to.rec, to.pos + 28, 0x80000000u);
         for (uint32_t k = 0; k < r->m->nproj; k++)
             if (r->m->proj_new[k] == p->nw) return loft_uc_owe_routine(cx, r, r->m->proj_pair[k], from, to, new_tp, p->nw);
         return 1;

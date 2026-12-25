@@ -641,7 +641,9 @@ fn inline_sound(
         store.get_u32_raw(claim, arena::FREE_FLD),
     );
     let said = u64::from(live) + u64::from(tombs);
-    if used > said || said > u64::from(places) {
+    // An insert takes an empty bucket, never a tombstone's, and a removal leaves its bucket in
+    // use: the two counts name every bucket in use, so none of the entries goes unwalked.
+    if used != said || said > u64::from(places) {
         return Err(format!(
             "hash table record {claim} has {used} buckets in use of {count} and says \
              {live} entries and {tombs} removed"
@@ -653,6 +655,12 @@ fn inline_sound(
     if dense && next - 1 != said {
         return Err(format!(
             "hash table record {claim} hands out entry {next} next and says {said} filed"
+        ));
+    }
+    if dense && let Some(past) = named.iter().skip(said as usize).position(|n| *n) {
+        return Err(format!(
+            "hash table record {claim} names entry {}; it has handed out {said}",
+            said + 1 + past as u64
         ));
     }
     Ok(out)

@@ -231,7 +231,7 @@ impl Stores {
             // conversion follows a number of it — every loader walks what it loads, this one
             // included.  Its stored references still name the slot it was written from.
             let mut problems = 0u32;
-            let older = self.validate_image_claims(
+            let adopt = self.validate_image_claims(
                 &DbRef {
                     store_nr: slot,
                     rec: crate::store::PRIMARY,
@@ -249,7 +249,7 @@ impl Stores {
                 );
             }
             // `(S-Inline)` — the conversion reads entries through this build's placement.
-            for (nr, claim) in older {
+            for (nr, claim) in adopt.older_inline {
                 crate::hash::inline_densify(&mut self.allocations[nr as usize], claim)?;
             }
             let mut run = Run {
@@ -619,6 +619,9 @@ impl Stores {
                             }
                         }
                     }
+                }
+                if self.types[new_tp as usize].name == "File" {
+                    self.clear_file_handle(to);
                 }
                 if let Some(&proj) = run.map.projections.get(&new_tp) {
                     self.owe_routine(run, proj, from, to, new_tp)?;
