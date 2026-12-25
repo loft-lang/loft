@@ -89,33 +89,24 @@ impl Walk {
         after
     }
 
-    /// Every variable `v` names, live: an operand the writer reads after the operand that
-    /// follows it has run.
-    fn named(v: &Value, after: &mut HashSet<u16>) {
-        v.walk(&mut |n| match n {
-            Value::Var(y)
-            | Value::Set(y, _)
-            | Value::TupleGet(y, _)
-            | Value::TuplePut(y, _, _)
-            | Value::FnRefDnr(y)
-            | Value::CallRef(y, _)
-            | Value::Iter(y, _, _, _)
-            | Value::FnRef(_, y, _) => {
-                after.insert(*y);
-            }
-            _ => {}
-        });
-    }
-
-    fn suspends(v: &Value) -> bool {
-        v.any_node(&mut |n| matches!(n, Value::Yield(_)))
-    }
-
     fn list(&mut self, ops: &[Value], mut after: HashSet<u16>) -> HashSet<u16> {
         for o in ops.iter().rev() {
             after = self.live(o, after);
         }
         after
+    }
+
+    /// Operands in the order the writer reads them: one that holds a `yield` is written ahead
+    /// of the others, which are read after its resume.
+    fn operands(&mut self, ops: &[Value], after: HashSet<u16>) -> HashSet<u16> {
+        let mut l = after;
+        for o in ops.iter().rev().filter(|o| !holds_yield(o)) {
+            l = self.live(o, l);
+        }
+        for o in ops.iter().rev().filter(|o| holds_yield(o)) {
+            l = self.live(o, l);
+        }
+        l
     }
 
     /// The variables live before `v`, given those live after it.
@@ -141,18 +132,7 @@ impl Walk {
             Value::Block(b) => self.list(&b.operators, after),
             Value::Insert(ops) => self.list(ops, after),
             // A tuple's members are operands, as a call's are.
-            Value::Tuple(ops) => {
-                let mut l = after;
-                for (i, a) in ops.iter().enumerate().rev() {
-                    if i > 0 && Self::suspends(a) {
-                        for earlier in &ops[..i] {
-                            Self::named(earlier, &mut l);
-                        }
-                    }
-                    l = self.live(a, l);
-                }
-                l
-            }
+            Value::Tuple(ops) => self.operands(ops, after),
             Value::Drop(e) => self.live(e, after),
             Value::If(test, then, other) => {
                 let mut arms = self.live(then, after.clone());
@@ -209,14 +189,6 @@ impl Walk {
                         }
                         l.insert(*x);
                     } else {
-                        // An operand that suspends is written as statements ahead of the
-                        // call, and the operands before it are read where the call is: after
-                        // its `yield` (`x += { yield i; 5 }` reads `x` on the resume).
-                        if i > 0 && Self::suspends(a) {
-                            for earlier in &args[..i] {
-                                Self::named(earlier, &mut l);
-                            }
-                        }
                         l = self.live(a, l);
                     }
                 }
