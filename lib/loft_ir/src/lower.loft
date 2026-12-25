@@ -2357,7 +2357,9 @@ fn wrapper_disambig(b: ir::Bundle, t0: ir::TypeT, seen: &vector<integer>, out: &
       }
       if earlier {
         seen += [d];
-        out += "#{d}";
+        de = b.data.definitions[d]!;
+        owner = if de.def_type == 4 && de.parent >= 0 { "{b.data.definitions[de.parent]!.name}::" } else { "" };
+        out += "#{owner}{declared_identity(b, d) ?? dnm}";
       }
       return;
     }

@@ -668,12 +668,22 @@ impl Parser {
         //
         // Same peel `scopes.rs` already does for the ownership question (loft#879's
         // `peel_optional` + [`Self::reopt`]); this is the dep-translation half.
-        let (declared, opt) = self.data.def(d_nr).returned().peel_optional();
+        //
+        // A placed callee the whole program's body sweep reads after this body has returned
+        // nothing yet: its type is the declared one, without the borrows its header holds
+        // (@PLN253, `walks_later`).
+        let returned = self.data.def(d_nr).returned();
+        let returned = if self.walks_later(d_nr) {
+            returned.without_deps()
+        } else {
+            returned.clone()
+        };
+        let (declared, opt) = returned.peel_optional();
         let was_optional = opt && crate::keys::optional_dep_peel();
         let unopt = if was_optional {
             declared.clone()
         } else {
-            self.data.def(d_nr).returned().clone()
+            returned.clone()
         };
         let (tp, was_refvar) = match unopt {
             Type::RefVar(inner) => (*inner, true),

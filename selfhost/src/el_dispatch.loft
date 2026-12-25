@@ -272,7 +272,7 @@ fn integer_name(spec: ir::IntegerSpec) -> text {
 // `Data::declared_identity`: the bare name of the standard library's and the program's own
 // definitions, `<library>::<name>` for a library's (a name is unique only within its source); a
 // name spelled from other types (`__tuple<…>`, an instance, a type variable's `T#4`) stays bare.
-fn declared(e: el::El, d: integer) -> text {
+pub fn declared(e: el::El, d: integer) -> text {
   df = el::def(e, d);
   if df.source == el::STD_SOURCE || df.source == el::MAIN_SOURCE || df.name.contains("<") || df.name.contains("#") {
     df.name
