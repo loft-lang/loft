@@ -10329,6 +10329,62 @@ fn a_closure_built_outside_a_loop_takes_no_kept_record_handover() {
     );
 }
 
+/// `@FR-L-CapKeep`: a kept-record hand-over names only the fn-refs that can hold the record.
+/// `a`, `b` and `y` hold closures built ahead of the loop, never the one it builds, so neither
+/// their binds nor the binds of `found` and `g` ask about them.  Asked of every fn-ref, the code
+/// grew with their number squared times the captures, and MSVC passed its compile limit on one
+/// function.  `LOFT_NO_HELD_RECORDS=1` asks every one: the falsifier.
+#[test]
+fn a_kept_record_handover_asks_only_the_names_that_can_hold_the_record() {
+    let dir = scratch("handover_held");
+    let file = dir.join("chosen.loft");
+    fa::write(
+        &file,
+        "fn chosen(k: integer, c: boolean) -> fn(integer) -> integer {\n\
+           found = fn(q: integer) -> integer { q };\n\
+           a = fn(q: integer) -> integer { q + k };\n\
+           b = fn(q: integer) -> integer { q * k };\n\
+           y = if c { a } else { b };\n\
+           for i in 0..3 { g = fn(q: integer) -> integer { y(q) * 10 + i }; if i == 1 { found = g; } }\n\
+           found\n\
+         }\n\
+         fn main() { f = chosen(4, true); println(\"{f(3)}\"); }\n",
+    )
+    .expect("write program");
+    let views = |every_name: bool| {
+        let c = dir.join(if every_name { "all.c" } else { "held.c" });
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.arg("--emit-c")
+            .arg(&c)
+            .arg(&file)
+            .env("LOFT_NO_CACHE", "1");
+        if every_name {
+            cmd.env("LOFT_NO_HELD_RECORDS", "1");
+        }
+        let out = cmd.output().expect("run loft --emit-c");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = fa::read_to_string(&c).expect("read the unit");
+        let mut names: Vec<&str> = text
+            .match_indices("__kept_")
+            .map(|(at, _)| {
+                let end = text[at + 7..]
+                    .find(|ch: char| !ch.is_ascii_digit())
+                    .map_or(text.len(), |n| at + 7 + n);
+                &text[at..end]
+            })
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names.len()
+    };
+    assert_eq!(views(false), 2, "one kept view each for `found` and `g`");
+    assert_eq!(views(true), 5, "the falsifier: one for every fn-ref");
+}
+
 /// The lowering census reads only what the C writer emitted: a writer attempt it declines (here
 /// `make_db`'s transient twin, which cannot hold `OpReplaceKeyed`) leaves no `LOFT_TRACE_BIND_C`
 /// rows (`Cx::trace_attempt`).  Its rows for the statements it reached used to stay, so line
