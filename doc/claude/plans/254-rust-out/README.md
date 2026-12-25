@@ -457,7 +457,7 @@ All 1,480 tests inside `src/` have a property and a verdict.
 
 For the owner:
 
-1. **A C test harness for `src/c`, or more calls in the `crt` shim?**  216 rows wait on it.
+1. ~~A C test harness for `src/c`, or more calls in the `crt` shim?~~  Ruled: R17, tests in C.
 2. **Does the port's store-records checker stand for the three checks of
    `use_analysis.rs`?**  15 rows leave if so; the checker lacks one of the Rust's own rules
    and has no test, so today it does not.
@@ -581,6 +581,12 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   it leaves the Rust tool too, before the cut.  Taking it out of the Rust and the tools is the
   owner's side; this plan only stops counting it.  Its six tests leave; choosing a version and
   classing an installed package stay properties of the tool, on the JSON index.
+- **R17 — the C runtime is tested in C (owner, 2026-12-25).**  What a loft program cannot see
+  of `src/c` — where a block lies, a capacity, a count of fetches — gets a test in C beside
+  the runtime, built with the C compiler alone; the runtime is headers, so a test that includes
+  one reaches its `static` functions.  Tried: twelve lines that claim three records, free the
+  middle one and claim again build with `cc -I src/c` and find the block reused.  Behaviour at
+  the runtime's edge stays a `.loft` test.
 
 ## Open design questions
 
