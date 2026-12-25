@@ -1,29 +1,43 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
 """Take the loft-in-loft check tools from GitHub instead of building them (minutes each).
 
-    scripts/lil_tools_fetch.py              fetch what fits this checkout; lil_check then finds it
+    scripts/lil_tools_fetch.py              fetch what fits this checkout; every check then finds it
     scripts/lil_tools_fetch.py --list       say per tool which GitHub build fits, download nothing
     scripts/lil_tools_fetch.py --same-port  also accept a build whose loft sources are equal while
                                             the Rust compiler differs (prints the exports to use)
 
-The `loft-in-loft` workflow builds `lil_elab`, `lil_middle`, `lil_vm` and `cgen` and keeps them as
-artifacts.  A tool FITS when everything its cache key covers (`scratch.tool_digest`) is the same
-here as in the commit GitHub built: each loft source it uses, the manifests, `selfhost/crt`, and
-the compiler, whose stamp is a hash of its own sources.  A fitting tool goes into this checkout's
-tool cache under that key, so `lil_check.py` finds it with no further setting and any later edit
-makes it build again.  Only runs of this repository's own branches are read, never a pull
-request's: such a run builds a merge commit, or a fork's code.
+A check that misses a tool does this by itself (`selfhost/bench/scratch.py`, `from_github`); by
+hand it fetches ahead.  Two places are asked:
+
+1. The `tools` pre-release: Linux x86_64 builds of a checked tree, uploaded by
+   `scripts/lil_tools_publish.py`.  A file is named by the tool's key (`scratch.tool_digest`), so
+   one download without a login answers it.
+2. The artifacts of the `loft-in-loft` workflow, through `gh`.  A tool FITS when everything it is
+   built from is the same here as in the commit GitHub built: each loft source it uses, the
+   manifests, `selfhost/crt`, and the compiler, whose binary here must carry the stamp of this
+   checkout's sources.  Only runs of this repository's own branches are read, never a pull
+   request's: such a run builds a merge commit, or a fork's code.
 
 Exit: 0 every tool is ready, 3 something still has to be built here, 1 an error.
 """
 import argparse
-import fcntl
+import concurrent.futures as cf
+import gzip
+import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "selfhost", "bench"))
@@ -31,100 +45,265 @@ import scratch  # noqa: E402
 
 REPO = "loft-lang/loft"
 WORKFLOW = "loft-in-loft.yml"
-STAGES = ("lil_elab", "lil_middle", "lil_vm")
-# tool: (source, artifact, built at the shipped tier).  CI builds `cgen` with `--ship`.
-TOOLS = {n: (f"selfhost/bench/{n}.loft", "lil-bin-runner", False) for n in STAGES}
-TOOLS["cgen"] = ("selfhost/front/cgen.loft", "lil-bin-cgen", True)
-# What the compiler's stamp hashes (`build.rs`, `source_stamp`).
-RUST_INPUTS = ("src", "default", "loft-ffi/src", "Cargo.toml", "Cargo.lock")
-KEEP_DOWNLOADS = 5
+EVENTS = ("push", "workflow_dispatch")
+LOOKUP_SECONDS = 10
+DOWNLOAD_SECONDS = 300
+KEEP_DOWNLOADS = 3
+SOURCES = "selfhost and lib sources"
+OFFERS = f"https://github.com/{REPO}/releases/download/tools"
+OFFER_LIST = f"https://api.github.com/repos/{REPO}/releases/tags/tools"
+_LISTED = {}
+_LIST_GUARD = threading.Lock()
 
 
-def out_of(cmd, **kw):
-    p = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, **kw)
+class Refused(Exception):
+    """No tool from GitHub, and why, in one line."""
+
+
+class Unreachable(Refused):
+    """GitHub does not answer at all: asking for another tool costs the same wait again."""
+
+
+def _open(url):
+    """The answer to a plain request of `url`, or `None` where nothing is there.  A thread of its
+    own keeps the whole wait, the name lookup too, within `LOOKUP_SECONDS`."""
+    got = {}
+
+    def ask():
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "loft-tools"})
+            got["answer"] = urllib.request.urlopen(req, timeout=LOOKUP_SECONDS)
+        except Exception as e:  # noqa: BLE001 - told below, by kind
+            got["error"] = e
+
+    t = threading.Thread(target=ask, daemon=True)
+    t.start()
+    t.join(LOOKUP_SECONDS)
+    e = got.get("error")
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code == 404:
+            return None
+        raise Refused(f"GitHub answered {e.code}")
+    if e is not None:
+        raise Unreachable(f"GitHub is not reached: {getattr(e, 'reason', e)}")
+    if "answer" not in got:
+        raise Unreachable(f"GitHub did not answer within {LOOKUP_SECONDS} s")
+    return got["answer"]
+
+
+def _listed_sha(asset):
+    """GitHub's own sha256 of the offered file, or `None` where it does not say: the list is
+    asked once, and may be refused to a machine that asked often."""
+    with _LIST_GUARD:
+        if not _LISTED:
+            _LISTED[""] = None
+            try:
+                with _open(OFFER_LIST) as fh:
+                    _LISTED.update({a["name"]: a.get("digest") for a in json.load(fh)["assets"]})
+            except (Refused, OSError, ValueError, KeyError, AttributeError, TypeError):
+                pass
+        return _LISTED.get(asset)
+
+
+def offered(entry, exe):
+    """Download the tool the pre-release offers as `entry` (`<tool>-<key>`) to the file `exe`:
+    whether there is one.  A file that is not whole or does not start here is refused."""
+    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
+        return False
+    asset = f"{entry}-linux-x86_64.gz"
+    answer = _open(f"{OFFERS}/{asset}")
+    if answer is None:
+        return False
+    ends = time.monotonic() + DOWNLOAD_SECONDS
+    sha, packed = hashlib.sha256(), exe + ".gz"
+    try:
+        with answer, open(packed, "wb") as out:
+            while chunk := answer.read(1 << 16):
+                sha.update(chunk)
+                out.write(chunk)
+                if time.monotonic() > ends:
+                    raise Refused(f"the download of {asset} took over {DOWNLOAD_SECONDS} s")
+        told = _listed_sha(asset)
+        if told and told != f"sha256:{sha.hexdigest()}":
+            raise Refused(f"{asset} is not the file GitHub lists")
+        with gzip.open(packed) as src, open(exe, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    except (OSError, EOFError, zlib.error) as e:
+        raise Refused(f"{asset} did not arrive whole: {e}")
+    os.unlink(packed)
+    os.chmod(exe, 0o755)
+    if not _starts(exe):
+        raise Refused(f"{asset} does not start on this system")
+    return True
+
+
+class Found:
+    """What GitHub has for one tool: the run that fits, or `why` none does."""
+
+    def __init__(self, run=0, sha="", why="", port=None):
+        self.run, self.sha, self.why, self.port = run, sha, why, port
+
+
+def _out(cmd, root, seconds, **kw):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, cwd=root, timeout=max(0.1, seconds), **kw)
+    except subprocess.TimeoutExpired:
+        raise Refused(f"{cmd[0]} did not answer within its time")
+    except OSError as e:
+        raise Refused(f"{cmd[0]} does not run: {e.strerror}")
     if p.returncode:
-        raise RuntimeError(f"{' '.join(cmd[:4])}: {p.stderr.strip() or p.returncode}")
+        said = (p.stderr.strip() or f"exit {p.returncode}").splitlines()[0]
+        raise Refused(f"{cmd[0]}: {said[:160]}")
     return p.stdout
 
 
-def builds(limit):
-    """The latest runs that still hold tools, newest first: `(run id, commit, {artifact names})`."""
-    runs = json.loads(out_of(["gh", "api", f"repos/{REPO}/actions/workflows/{WORKFLOW}/runs?per_page={limit}"]))
-    for r in runs["workflow_runs"]:
-        if r["event"] not in ("push", "workflow_dispatch"):
-            continue
-        if (r.get("head_repository") or {}).get("full_name") != REPO:
-            continue
-        arts = json.loads(out_of(["gh", "api", f"repos/{REPO}/actions/runs/{r['id']}/artifacts?per_page=100"]))
-        names = {a["name"] for a in arts["artifacts"] if not a["expired"]}
-        if names & {t[1] for t in TOOLS.values()}:
-            yield r["id"], r["head_sha"], names
+def _candidates(root, left):
+    """The runs of this repository's own branches that hold a tool or may yet: `(run, sha, going,
+    {artifact names})`, newest first."""
+    api = lambda path: json.loads(_out(["gh", "api", f"repos/{REPO}/actions/{path}"], root, left()))
+    names = sorted({t["artifact"] for t in scratch.tools().values()})
+    with cf.ThreadPoolExecutor(len(EVENTS) + len(names)) as ex:
+        runs = [ex.submit(api, f"workflows/{WORKFLOW}/runs?per_page=10&event={e}") for e in EVENTS]
+        arts = [ex.submit(api, f"artifacts?per_page=50&name={n}") for n in names]
+        held = {}
+        for f in arts:
+            for a in f.result()["artifacts"]:
+                if not a["expired"]:
+                    held.setdefault(a["workflow_run"]["id"], set()).add(a["name"])
+        out = []
+        for f in runs:
+            for r in f.result()["workflow_runs"]:
+                own = (r.get("head_repository") or {}).get("full_name") == REPO
+                going = r["status"] != "completed"
+                if own and r["event"] in EVENTS and (going or r["id"] in held):
+                    out.append((r["created_at"], r["id"], r["head_sha"], going, held.get(r["id"], set())))
+    return [c[1:] for c in sorted(out, reverse=True)]
 
 
-def have_commit(sha):
-    seen = subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=ROOT, capture_output=True)
-    if seen.returncode:
-        out_of(["git", "fetch", "-q", "origin", sha])
-
-
-def loft_inputs(src, libs):
-    """The files of the tool's key that are loft's own, relative to the root."""
-    files = set(scratch.transitive_loft_sources(ROOT, os.path.join(ROOT, src), libs))
-    for m in ("selfhost/loft.toml", *(f"lib/{p}/loft.toml" for p in scratch.COMPILER_LIB_PKGS)):
-        if os.path.isfile(os.path.join(ROOT, m)):
-            files.add(os.path.join(ROOT, m))
-    return sorted(os.path.relpath(f, ROOT) for f in files)
-
-
-def differing(sha, files):
-    """Which of `files` are not, here, what they are in `sha`."""
-    tree = {}
-    for line in out_of(["git", "ls-tree", "-r", sha, "--", "selfhost", "lib", "default"]).splitlines():
+def _tree(root, sha, left):
+    """`{path: blob}` of commit `sha`, below what a tool is built from."""
+    if subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=root, capture_output=True).returncode:
+        _out(["git", "fetch", "-q", "origin", sha], root, left())
+    out = {}
+    for line in _out(["git", "ls-tree", "-r", sha, "--", "selfhost", "lib", *scratch.STAMP_INPUTS],
+                     root, left()).splitlines():
         meta, path = line.split("\t", 1)
-        tree[path] = meta.split()[2]
-    here = out_of(["git", "hash-object", "--stdin-paths"], input="".join(f"{f}\n" for f in files)).split()
-    return [f for f, h in zip(files, here) if tree.get(f) != h]
+        out[path] = meta.split()[2]
+    return out
 
 
-def dir_differs(sha, paths):
-    """Tracked changes against `sha`, and new files git does not know yet."""
-    changed = out_of(["git", "diff", "--name-only", sha, "--", *paths]).split()
-    return changed + out_of(["git", "ls-files", "--others", "--exclude-standard", "--", *paths]).split()
+def _sources(root, loft):
+    """`(what each tool is built from, what the compiler is built from)`: the paths, and per tool
+    the names it uses, so that a file only the other commit has is seen too."""
+    per = {}
+    for name in scratch.tools():
+        src, env, opts = scratch.tool_spec(root, name, {})
+        inputs, _ = scratch.tool_inputs(root, loft, src, env, **opts)
+        if "elsewhere" in inputs["options"]:
+            raise Refused(f"{name} uses a library outside the checkout")
+        std = {os.path.join("default", p): sha for p, sha in inputs["default/"].items()}
+        here = {p: scratch._file_facts(os.path.join(root, p))[0] for p in
+                (os.path.relpath(f, root) for f in scratch._tree_files(os.path.join(root, "default")))}
+        if std != here:
+            raise Refused(f"{loft} reads another checkout's default/")
+        files = {*inputs[SOURCES], *inputs["selfhost/crt"]}
+        stems = {u for p in files if p.endswith(".loft") for u in scratch._file_facts(os.path.join(root, p))[1]}
+        per[name] = (files, stems)
+    rust = [p.replace(os.sep, "/") for p in scratch.stamp_files(root)]
+    return per, rust
 
 
-def source_stamp():
-    """The stamp a compiler built from this checkout carries: `source_stamp` of `build.rs`."""
-    paths = []
-    for top in RUST_INPUTS:
-        full = os.path.join(ROOT, top)
-        if os.path.isfile(full):
-            paths.append(top)
-        for dp, _, names in os.walk(full):
-            paths += [os.path.relpath(os.path.join(dp, n), ROOT) for n in names]
-    h = 0xCBF2_9CE4_8422_2325
-    for path in sorted(paths, key=lambda f: f.split(os.sep)):  # the order of Rust's `Path`
-        with open(os.path.join(ROOT, path), "rb") as fh:
-            body = fh.read()
-        for b in path.replace(os.sep, "/").encode() + len(body).to_bytes(8, "little") + body:
-            h = (h ^ b) * 0x100_0000_01B3 & 0xFFFF_FFFF_FFFF_FFFF
-    return f"{h:016x}"
+def _moved(tree, here, files, stems, dirs):
+    """The files a tool reads that differ between the commit and the checkout."""
+    out = [f for f in files if tree.get(f) != here[f]]
+    for path in tree:
+        d, _, fn = path.rpartition("/")
+        crt = path.startswith("selfhost/crt/") and not path.startswith("selfhost/crt/tests/")
+        if path not in files and ((d in dirs and fn.endswith(".loft") and fn[:-5] in stems)
+                                  or (crt and fn.endswith(scratch.SOURCE_EXTS))):
+            out.append(path)
+    return sorted(out)
 
 
-def download(run, artifact):
+def look(root, loft, seconds=LOOKUP_SECONDS):
+    """`{tool: Found}`: which kept GitHub build fits this checkout, asked within `seconds`."""
+    root = os.path.abspath(root)
+    if not shutil.which("gh"):
+        raise Refused("gh is not installed")
+    stale = scratch.loft_not_of_tree(root, loft)
+    if stale:
+        raise Refused(stale)
+    per, rust = _sources(root, loft)
+    paths = sorted({f for files, _ in per.values() for f in files} | set(rust))
+    here = dict(zip(paths, _out(["git", "hash-object", "--stdin-paths"], root, 60,
+                                input="".join(f"{p}\n" for p in paths)).split()))
+    dirs = {os.path.relpath(d, root).replace(os.sep, "/") for d in scratch.selfhost_lib_dirs(root)}
+    dirs |= {os.path.dirname(t["source"]) for t in scratch.tools().values()}
+    ends = time.monotonic() + seconds
+    left = lambda: ends - time.monotonic()
+    found, near, going_on, port = {}, {}, {}, {}
+    late = ""
+    in_rust = tuple(p if "." in p else p + "/" for p in scratch.STAMP_INPUTS)
+    try:
+        for run, sha, going, arts in _candidates(root, left):
+            if len(found) == len(per):
+                break
+            tree = _tree(root, sha, left)
+            old = {p: b for p, b in tree.items() if p.startswith(in_rust)}
+            compiler = sorted(p for p in {*old, *rust} if old.get(p) != here.get(p))
+            for name, (files, stems) in per.items():
+                if name in found:
+                    continue
+                kept = scratch.tools()[name]["artifact"] in arts
+                loft_moved = _moved(tree, here, files, stems, dirs)
+                moved = loft_moved + compiler
+                if not moved and kept:
+                    found[name] = Found(run, sha)
+                elif not moved and going:
+                    going_on.setdefault(name, (run, sha))
+                elif moved and kept:
+                    if name not in near or len(moved) < len(near[name][1]):
+                        near[name] = (sha, moved)
+                    if not loft_moved and not any(p.startswith("default/") for p in compiler):
+                        port.setdefault(name, (run, sha))
+    except Refused as e:
+        # What was found before the time ran out still serves.
+        if not found:
+            raise
+        late = str(e)
+    for name in per:
+        if name in found:
+            continue
+        if name in going_on:
+            run, sha = going_on[name]
+            why = f"GitHub is still building {sha[:10]}, which fits (run {run})"
+        elif late:
+            why = late
+        elif name in near:
+            sha, moved = near[name]
+            more = f" and {len(moved) - 3} more" if len(moved) > 3 else ""
+            why = f"nearest on GitHub is {sha[:10]}, {len(moved)} files differ: {', '.join(moved[:3])}{more}"
+        else:
+            why = "GitHub keeps no build of it"
+        found[name] = Found(why=why, port=port.get(name))
+    return found
+
+
+def _download(root, run, artifact):
     base = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "loft-lil-tools")
     dest = os.path.join(base, f"{run}-{artifact}")
     if not os.path.isdir(dest):
-        os.makedirs(base, exist_ok=True)
+        os.makedirs(base, mode=0o700, exist_ok=True)
         tmp = tempfile.mkdtemp(prefix=".get-", dir=base)
         try:
-            out_of(["gh", "run", "download", str(run), "-R", REPO, "-n", artifact, "-D", tmp])
+            _out(["gh", "run", "download", str(run), "-R", REPO, "-n", artifact, "-D", tmp], root, DOWNLOAD_SECONDS)
             for top, _, names in os.walk(tmp):
                 for n in names:  # an artifact drops the executable bit
                     os.chmod(os.path.join(top, n), 0o755)
             try:
                 os.replace(tmp, dest)
             except OSError:
-                if not os.path.isdir(dest):  # else another run of this script was first
+                if not os.path.isdir(dest):  # else another run was first
                     raise
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -136,37 +315,38 @@ def download(run, artifact):
     return dest
 
 
-def starts(exe):
+def _starts(exe):
     """Whether the system can load `exe`: a build for a newer C library is refused here, not later."""
-    p = subprocess.run(["ldd", exe], capture_output=True, text=True)
+    try:
+        p = subprocess.run(["ldd", exe], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
     return p.returncode == 0 and "not found" not in p.stdout + p.stderr
 
 
-def key_of(name, loft, libs):
-    src, _, ship = TOOLS[name]
-    env = {**os.environ, "LOFT_NO_WARNINGS": "1", **({"LOFT_C_SPLIT_SHIP": "1"} if ship else {})}
-    return scratch.tool_digest(ROOT, loft, os.path.join(ROOT, src), env, ship=ship, split_ship=ship, libs=libs)[:16]
-
-
-def cache_base():
-    return os.environ.get("LOFT_TOOL_CACHE") or os.path.join(ROOT, "target", "selfhost-tools")
-
-
-def install(name, key, from_dir):
-    """Place the tool as `scratch.cached_tool` would have, under the same lock."""
-    base = cache_base()
-    os.makedirs(base, exist_ok=True)
-    entry = os.path.join(base, f"{name}-{key}")
-    with open(os.path.join(base, f".lock-{name}-{key}"), "wb") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        if os.path.isfile(os.path.join(entry, name)):
-            return
-        stage = tempfile.mkdtemp(prefix=f".fetch-{name}-", dir=base)
-        try:
-            shutil.copytree(from_dir, stage, dirs_exist_ok=True)
-            os.replace(stage, entry)
-        finally:
-            shutil.rmtree(stage, ignore_errors=True)
+def fetch(root, name, found, inputs=None):
+    """The directory of the tool `name` from the run `found` names, downloaded and checked: it
+    loads here, and where the build kept its manifest, that names the `inputs` of this checkout."""
+    row = scratch.tools()[name]
+    try:
+        got = _download(root, found.run, row["artifact"])
+    except OSError as e:
+        raise Refused(f"the download of run {found.run} was not kept: {e.strerror}")
+    from_dir = os.path.normpath(os.path.join(got, row["in_artifact"]))
+    exe = os.path.join(from_dir, name)
+    if not os.path.isfile(exe):
+        raise Refused(f"run {found.run} on GitHub holds no {name}")
+    if not _starts(exe):
+        raise Refused(f"GitHub's build of {found.sha[:10]} does not start on this system")
+    manifest = os.path.join(from_dir, scratch.MANIFEST)
+    if inputs is not None and os.path.isfile(manifest):
+        with open(manifest, encoding="utf-8") as fh:
+            theirs = json.load(fh)
+        # The compilers' flags may differ; their sources are what the commit was compared on.
+        if theirs["tool"] == name and any(theirs["inputs"].get(g) != inputs.get(g)
+                                          for g in ("options", "default/", "selfhost/crt", SOURCES)):
+            raise Refused(f"GitHub's build of {found.sha[:10]} names other inputs than its commit")
+    return from_dir
 
 
 def main():
@@ -174,70 +354,53 @@ def main():
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--same-port", action="store_true")
-    ap.add_argument("--runs", type=int, default=15, help="how many of the latest runs to look at")
+    ap.add_argument("--seconds", type=int, default=60, help="how long GitHub may take to answer")
     o = ap.parse_args()
     loft = os.path.abspath(o.loft)
-    if not os.access(loft, os.X_OK):
-        sys.exit(f"no compiler at {loft}: build it first, the tools are keyed on it")
-    # What follows compares the checkout's sources, so the compiler must have been built from them.
-    if f"|{source_stamp()}/" not in scratch.loft_compiler_identity(ROOT, loft):
-        sys.exit(f"{loft} was not built from this checkout's sources: rebuild it, then fetch again")
-    libs = scratch.selfhost_lib_dirs(ROOT)
-    keys = {n: key_of(n, loft, libs) for n in TOOLS}
-    todo = [n for n in TOOLS if not os.path.isfile(os.path.join(cache_base(), f"{n}-{keys[n]}", n))]
-    for n in TOOLS:
-        if n not in todo:
-            print(f"{n}: ready here already")
-    files = {n: loft_inputs(TOOLS[n][0], libs) for n in todo}
-    nearest, port_only = {}, {}
-    for run, sha, arts in builds(o.runs) if todo else ():
-        have_commit(sha)
-        crt = dir_differs(sha, ["selfhost/crt"])
-        rust = dir_differs(sha, RUST_INPUTS)
-        for n in list(todo):
-            if TOOLS[n][1] not in arts:
-                continue
-            diff = differing(sha, files[n]) + crt
-            if diff or rust:
-                if n not in nearest or len(diff) + len(rust) < nearest[n][0]:
-                    nearest[n] = (len(diff) + len(rust), sha, diff + rust)
-                if not diff and not any(f.startswith("default/") for f in rust):
-                    port_only.setdefault(n, (run, sha))
-                continue
-            if o.list:
-                print(f"{n}: fits the build of {sha[:10]} (run {run})")
-                todo.remove(n)
-                continue
-            got = download(run, TOOLS[n][1])
-            from_dir = os.path.join(got, "stages", n) if n in STAGES else got
-            if not starts(os.path.join(from_dir, n)):
-                print(f"{n}: the build of {sha[:10]} does not start on this system")
-                continue
-            install(n, keys[n], from_dir)
-            print(f"{n}: fetched, built from {sha[:10]}")
-            todo.remove(n)
-    if "cgen" not in todo:
-        print("cgen is the shipped tier: run lil_check.py with LOFT_CGEN_TOOL_BUILD=ship")
-    if o.same_port and not o.list and all(n in port_only for n in STAGES if n in todo) and set(todo) & set(STAGES):
-        run, sha = next(iter(port_only.values()))
-        got = download(run, "lil-bin-runner")
-        if all(starts(os.path.join(got, "stages", n, n)) for n in STAGES):
-            print(f"# same loft sources as {sha[:10]}, another Rust compiler: verdicts are not cached")
-            print(f"export LOFT_LIL_STAGES={os.path.join(got, 'stages')}")
-            todo = [n for n in todo if n not in STAGES]
-    for n in todo:
-        if n not in nearest:
-            print(f"{n}: must be built here; no GitHub build is kept")
+    off = scratch.github_off()
+    if off:
+        sys.exit(f"nothing is fetched: {off}")
+    global LOOKUP_SECONDS
+    LOOKUP_SECONDS = o.seconds
+    left, found = [], {}
+    for n in scratch.tools():
+        src, env, opts = scratch.tool_spec(ROOT, n, os.environ)
+        at = scratch.is_tool_cached(ROOT, loft, src, env, **opts)
+        if at:
+            print(f"{n}: ready here: {os.path.dirname(at)}")
             continue
-        count, sha, diff = nearest[n]
-        more = f" and {count - 3} more" if count > 3 else ""
-        hint = "; --same-port can use it" if n in port_only and n in STAGES and not o.same_port else ""
-        print(f"{n}: must be built here; nearest is {sha[:10]}, {count} files differ: {', '.join(diff[:3])}{more}{hint}")
-    return 3 if todo else 0
+        if not o.list:
+            at, how = scratch.fetch_tool(ROOT, loft, n, os.environ)
+            if at:
+                print(f"{n}: {how}: {at}")
+                continue
+        else:
+            entry = next((e for e in scratch.wanted(ROOT, loft, n, os.environ)
+                          if _open(f"{OFFERS}/{e}-linux-x86_64.gz")), None)
+            if entry:
+                print(f"{n}: GitHub's tools pre-release offers {entry}")
+                continue
+            found = found or look(ROOT, loft, o.seconds)
+            how = found[n].why
+            if not how:
+                print(f"{n}: fits GitHub's build of {found[n].sha[:10]} (run {found[n].run})")
+                continue
+        left.append(n)
+        print(f"{n}: must be built here; {how}")
+    if o.same_port and not o.list and left:
+        found = look(ROOT, loft, o.seconds)
+    ports = {found[n].port for n in left} if o.same_port and not o.list else ()
+    if ports and None not in ports and "cgen" not in left:
+        run, sha = found[left[0]].port
+        got = [fetch(ROOT, n, Found(run, sha)) for n in ("lil_elab", "lil_middle", "lil_vm")]
+        print(f"# same loft sources as {sha[:10]}, another Rust compiler: verdicts are not cached")
+        print(f"export LOFT_LIL_STAGES={os.path.dirname(got[0])}")
+        left = []
+    return 3 if left else 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (RuntimeError, OSError) as e:
+    except (Refused, OSError) as e:
         sys.exit(f"lil_tools_fetch: {e}")

@@ -17,6 +17,7 @@ documentation and tooling above code.  Everything needed to work on loft is in t
 
 ## Contents
 - [Branches](#branches) — [Stay close to `main`](#stay-close-to-main--rebase-rigorously) ·
+  [The `integration` branch](#the-integration-branch) ·
   [Opening a PR is the owner's call](#opening-a-pr-is-the-owners-call)
   · [The PR cycle](#the-pr-cycle) · [Probing a red step](#probing-a-red-step-during-pr-validation)
 - [Working on a change](#working-on-a-change) —
@@ -82,6 +83,26 @@ A long-lived branch that skips this ends with squash-merged duplicates of its ow
 git cannot drop, and the only way out is to cherry-pick the genuine delta onto a fresh `main`.
 The mechanics of rebasing onto a squash and of joining sibling checkouts are
 [JOINING.md](JOINING.md).
+
+### The `integration` branch
+
+`integration` is the joined work of all agents that passed its checks, under one name that
+outlives every PR.  It answers two questions: what an agent brings its branch up to date with, and
+what the shared tools are built from.
+
+- **Only the agent that does the joins moves it**, to a joined commit whose checks passed (the
+  suite on both backends, clippy, the loft-in-loft sample).  Nobody commits on it or works on it.
+- **It only moves forward**, never by a forced push, so a branch based on it stays based on it.
+  Where the stacked branch was rebased after a PR landed, it moves by a merge commit that holds
+  the rebased branch's tree.
+- **It is not a release and not a PR's head.**  `main` changes through a PR alone; the stacked
+  branch (`<host>-pr<N>-next`) carries the commits there, and `integration` names its last
+  checked commit.
+- **It is the one source of the tool builds.**  A push to it that changes loft or a check tool
+  starts `.github/workflows/tools-build.yml`, which offers `loft`, `lil_elab`, `lil_middle`,
+  `lil_vm` and `cgen` for Linux in the `tools` pre-release.  Each file is named for the content it
+  was built from, so a checkout takes a file that fits it exactly or builds its own
+  ([plan 255](plans/255-tools-as-packages.md)).
 
 ### Opening a PR is the owner's call
 

@@ -23,13 +23,49 @@ empty program), and it compiles the loft-side tools.  A binary built before the 
 compiler edit makes every program look broken in the same way, and a matrix of trees run with
 that one binary agrees with itself in every cell.
 
-- `lil_diff.py` refuses a binary that is not this tree's current build: one outside the tree's
-  `target/` (a copy takes the time it was copied, so it cannot be checked), or one older than a
-  file under `src/` or `default/`.  `--any-loft` overrides it.
+- `lil_diff.py` refuses a binary built from other sources than this tree's: a binary carries a
+  stamp of the text it was built from (`build.rs`, `source_stamp`), so a copy and a build of
+  another checkout are judged like any other.  `--any-loft` overrides it.
 - `lil_check.py` warns on the same conditions and runs anyway.
 
 Both read `scratch.loft_not_of_tree` (`selfhost/bench/scratch.py`).  Build with
 `cargo build --release --bin loft` in the checkout the comparison runs from.
+
+## Where the check's tools come from
+
+Four loft programs do the loft side of every check: `lil_elab`, `lil_middle` and `lil_vm` (the
+three stages) and `cgen` (the C writer).  Building one takes minutes and about 3 GB, so every
+script that needs one asks `scratch.cached_tool`, which takes the first that serves:
+
+1. a build kept on this machine, under `target/selfhost-tools/`;
+2. the `tools` pre-release of the loft repository (Linux x86_64), by plain download;
+3. a build the `loft-in-loft` workflow kept, through `gh`;
+4. a build made here.
+
+A build serves only when it was made from the same inputs: the loft sources the tool uses, the
+manifests, `selfhost/crt`, the standard library, the compiler and the switches that change a
+build (`scratch.tool_inputs`).  An edit under `selfhost/src/` that a tool uses therefore builds
+that tool here.  A pull request's build is never taken.  Looking takes a few seconds, at most
+about ten when GitHub does not answer; then the tool is built here and one line says why.  Each
+run says once where its tools came from:
+
+```
+check tools: lil_vm is built here: nearest on GitHub is f5688e67f3, 1 files differ: selfhost/bench/lil_vm.loft
+check tools: cgen ready here; lil_elab, lil_middle fetched from GitHub's tools pre-release; lil_vm built here
+```
+
+| To | Use |
+|---|---|
+| never take GitHub's builds, for a test of the build itself | `--local-tools`, or `LOFT_LIL_TOOLS=local` for every script |
+| see what a check would use, changing nothing | `selfhost/bench/lil_check.py --tools` |
+| see what GitHub has for this checkout | `scripts/lil_tools_fetch.py --list` |
+| fetch ahead of the first check | `scripts/lil_tools_fetch.py` |
+| offer this checkout's builds to every machine | `scripts/lil_tools_publish.py` |
+
+`cgen` has two tiers.  A run that sets no `LOFT_CGEN_TOOL_BUILD` accepts either: they write the
+same C, the shipped one faster.  CI builds its own tools and takes none.
+`selfhost/bench/cgen_cycle.sh` and `cgen_build_survey.sh` build `cgen` themselves: they measure
+that build.  `selfhost/bench/tool_cache_test.py` checks all of this without a compiler or a network.
 
 ## The tool
 

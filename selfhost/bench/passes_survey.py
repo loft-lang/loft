@@ -98,6 +98,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--show", type=int, default=10, help="difference shapes listed")
     ap.add_argument("--verdicts", metavar="FILE", help="write `verdict<TAB>program::definition` rows")
+    scratch.add_tools_flag(ap)
     o = ap.parse_args()
     loft = o.loft if os.path.isabs(o.loft) else os.path.join(ROOT, o.loft)
     suite = os.path.realpath(os.environ.get("LOFT_SUITE_DIR", os.path.join(os.path.dirname(ROOT), "loft-suite-91")))

@@ -418,6 +418,7 @@ def main():
     ap.add_argument("--timeout", type=int, default=120)
     ap.add_argument("--show", action="append", default=[],
                     help="list the programs of a verdict (agree, differ, refused, nounit; repeatable)")
+    scratch.add_tools_flag(ap)
     o = ap.parse_args()
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     loft = o.loft or os.path.join(root, "target", "release", "loft")

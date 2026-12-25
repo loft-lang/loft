@@ -171,6 +171,7 @@ def main():
     ap.add_argument("--write-baseline", metavar="BASELINE", help="write the `scope` blocks of BASELINE")
     ap.add_argument("--verdicts", metavar="FILE", help="write every definition's verdict and reason, one per line")
     ap.add_argument("--facts", action="store_true", help="also compare @PLN237 [state] store_facts per agreeing definition")
+    scratch.add_tools_flag(ap)
     o = ap.parse_args()
     if (o.check or o.write_baseline) and (o.files or o.part):
         sys.exit("--check and --write-baseline read the whole corpus: drop the files and --part")
