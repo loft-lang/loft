@@ -91,10 +91,24 @@ file uses).  A build then runs:
    one file owns (a standard-library function, a generic instance) is copied into each unit
    that reaches it; two copies that differ refuse the build by name.
 
+The state holds in any checkout and from any working directory.  Its headers name every file
+from the directory they lie in (`../../../../b.loft`; `default/…` for the standard library:
+`source_name::Places`), and a stored name is that one file, looked for nowhere else.  A file is
+unchanged when its text is: the header holds the length and content hash of what the parse read
+(`@source`), and `headers::source_unchanged` notes the length and modification time a match
+had in this checkout (`<header>.seen`), so an unchanged file is not read again.  Two
+places keep a path of this machine: the directory of a job that failed (`jobs/<n>`, its
+`rerun.sh`), which no build reads, and a unit whose C calls a component where this loft keeps
+it, which is built again where the component lies elsewhere.
+
 A fresh state, or one written by another loft, is a whole build that writes every header and
-unit.  So the first per-file run after loft itself is rebuilt places nothing: a check of the
+unit.  Another loft is one built from other sources, whatever commit it was built at
+(`cache::header_signature`).  So is a state built with other library directories (`--lib`,
+`LOFT_LIB`), where a `use` may find another file, and one with a file whose name from its root
+is another by now (`@file`: a `loft.toml` came or went), since its functions' C names hold it.
+So the first per-file run after loft itself is rebuilt places nothing: a check of the
 per-file build runs the program twice, and only the second run tests placement.  A stored unit
-is named by what it was generated from besides its source (`per_file_build::unit_inputs`: the
+is named by what it was generated from besides its source (`native_key::unit_inputs`: the
 switches that change generated code, and the components its package binds, found or absent,
 and where); a unit stored under other inputs is built again.  Where the C backend refuses any
 part of a per-file build, the same command runs again whole (`LOFT_PER_FILE=0`), which answers

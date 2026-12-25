@@ -4,7 +4,8 @@
 // @I68, @PLN91 / @PLN249 B10d + B18 — Automatic incremental per-file build driver for the unified
 // self-hosted `loft` CLI executable (`doc/claude/plans/91-self-host/cli-driver.md` Step 10).
 //
-// Maintains `<prog_dir>/.loft/per-file/<stem>/{hdr,units,jobs,main.uses}`, detects moved library
+// Maintains `<prog_dir>/.loft/per-file/<stem>/{hdr,units,jobs,main.uses}`, in which every file is
+// named from the directory that names it (`per_file::stored_file`), detects moved library
 // files and `@api` header-hash cascades, partitions library use-cycles and cross-file `@calls`
 // cycles via iterative Tarjan SCCs, spawns parallel child `loft --native-emit` processes (with
 // `LOFT_LONE_MEMBER=1` for single moved members of a use-cycle outside cross-file call cycles),
@@ -33,6 +34,8 @@ struct CallRow {
 struct Keys {
   valid: boolean,
   source_len: integer,
+  source_hash: text,
+  file_name: text,
   build: text,
   uses: vector<UsePair>,
   api: text,
@@ -91,7 +94,7 @@ fn copy_mark() -> text {
 }
 
 fn empty_keys() -> Keys {
-  Keys { valid: false, source_len: -1, build: "", uses: [], api: "", bodied: false, calls: [] }
+  Keys { valid: false, source_len: -1, source_hash: "", file_name: "", build: "", uses: [], api: "", bodied: false, calls: [] }
 }
 
 fn read_keys(keys_path: text) -> Keys {
@@ -99,10 +102,14 @@ fn read_keys(keys_path: text) -> Keys {
   if raw == null {
     return empty_keys();
   }
-  k = Keys { valid: true, source_len: 0, build: "", uses: [], api: "", bodied: false, calls: [] };
+  k = Keys { valid: true, source_len: 0, source_hash: "", file_name: "", build: "", uses: [], api: "", bodied: false, calls: [] };
   for line in (raw ?? "").split('\n') {
     if line.starts_with("@source ") {
-      k.source_len = (line[8..line.size()].trim() as integer?) ?? 0;
+      stamp = line[8..line.size()].trim().split(' ');
+      k.source_len = (stamp[0]! as integer?) ?? 0;
+      k.source_hash = if len(stamp) > 1 { stamp[1]! } else { "" };
+    } else if line.starts_with("@file ") {
+      k.file_name = line[6..line.size()];
     } else if line.starts_with("@build ") {
       k.build = line[7..line.size()].trim();
     } else if line.starts_with("@use ") || line.starts_with("@reaches ") {
@@ -110,7 +117,7 @@ fn read_keys(keys_path: text) -> Keys {
       tb = rest.find("\t") ?? -1;
       if tb > 0 {
         lbl = rest[0..tb];
-        cp = lil_test_run::canonical_path(rest[tb + 1..rest.size()].trim());
+        cp = per_file::found_file(per_file::dir_of(keys_path), rest[tb + 1..rest.size()].trim());
         k.uses += [UsePair { label: lbl, path: cp }];
       }
     } else if line.starts_with("@api ") {
@@ -147,9 +154,9 @@ fn remove_header(hdr_dir: text, label: text) {
   _ = delete(h);
 }
 
-fn unit_prefix(path: text) -> text {
+fn unit_prefix(units_dir: text, path: text) -> text {
   stem = lil_c_driver::file_stem(path);
-  ph = lil_c_driver::fnv_hex([path]);
+  ph = lil_c_driver::fnv_hex([per_file::stored_file(units_dir, path)]);
   "{stem}-{ph}-"
 }
 
@@ -162,12 +169,7 @@ fn unit_inputs() -> text {
 }
 
 fn unit_file(units_dir: text, path: text) -> text {
-  "{units_dir}/{unit_prefix(path)}{unit_inputs()}.c"
-}
-
-fn file_byte_len(path: text) -> integer {
-  raw = read_bytes(path);
-  if raw == null { -1 } else { len(raw!) }
+  "{units_dir}/{unit_prefix(units_dir, path)}{unit_inputs()}.c"
 }
 
 fn fresh(hdr_dir: text, lib: Lib) -> boolean {
@@ -178,10 +180,10 @@ fn fresh(hdr_dir: text, lib: Lib) -> boolean {
   if !exists(h) || !exists(lib.path) {
     return false;
   }
-  if file_byte_len(lib.path) != lib.keys.source_len {
-    return false;
-  }
-  mtime(h) >= mtime(lib.path)
+  // The text itself, not its modification time: a state copied from another checkout has none
+  // that says anything.
+  source = file(lib.path).content();
+  source != null && source!.size() == lib.keys.source_len && per_file::content_hash(source!) == lib.keys.source_hash
 }
 
 pub fn state_dir(abs_file: text) -> text {
@@ -218,7 +220,7 @@ fn known_libs(state: text, hdr_dir: text) -> vector<Lib> {
       tb = line.find("\t") ?? -1;
       if tb > 0 {
         lbl = line[0..tb];
-        cp = lil_test_run::canonical_path(line[tb + 1..line.size()].trim());
+        cp = per_file::found_file(hdr_dir, line[tb + 1..line.size()].trim());
         if cp != "" && !paths.contains(cp) {
           paths += [cp];
           labels += [lbl];
@@ -493,7 +495,7 @@ fn stored_unit_text(main_dir: text, std_dir: text, path: text, body: text) -> te
 
 fn store_unit(units_dir: text, path: text, content_txt: text) -> boolean {
   f = unit_file(units_dir, path);
-  pref = unit_prefix(path);
+  pref = unit_prefix(units_dir, path);
   entries = list_dir(units_dir);
   if entries != null {
     for nm in entries! {
@@ -514,10 +516,40 @@ fn trace_on() -> boolean {
   (env_variable("LOFT_TRACE_PER_FILE") ?? "") != ""
 }
 
+// Where job `work` writes its headers: beside the state's own `hdr`, since a header names files
+// from the directory it lies in, so one moved from there to `hdr` still names them.
+fn job_headers(state: text, work: text) -> text {
+  "{state}/hdr-job-{work[(work.rfind("/") ?? -1) + 1..work.size()]}"
+}
+
+fn remove_tree(dir_path: text) {
+  remove_dir_contents(dir_path);
+  _ = rmdir(dir_path);
+}
+
+// The directories a run looks for libraries in, in order, as `main.uses` keeps them: which file
+// a `use` found holds only while the same directories are asked.
+fn looked_in(hdr_dir: text, lib_dirs: vector<text>) -> text {
+  dirs = lib_dirs;
+  for d in (env_variable("LOFT_LIB") ?? "").split(':') {
+    if d != "" {
+      dirs += [d];
+    }
+  }
+  [for d in dirs { "@lib {per_file::stored_file(hdr_dir, d)}\n" }].join("")
+}
+
+fn recorded_looks(state: text) -> text {
+  raw = file("{state}/main.uses").content() ?? "";
+  [for line in raw.split('\n') if line.starts_with("@lib ") { "{line}\n" }].join("")
+}
+
 fn prepare_job_dir(state: text, roots: text, lib_dirs: vector<text>, libs: vector<Lib>, job: Job, work_out: &text) -> process::Command {
   work = "{state}/jobs/{job.group}-{ticks()}";
   work_out = work;
-  _ = mkdir_all("{work}/hdr");
+  _ = mkdir_all(work);
+  new_hdr = job_headers(state, work);
+  _ = mkdir_all(new_hdr);
   root_loft = "{work}/root.loft";
   out_c = "{work}/unit.c";
   src_txt = "";
@@ -535,7 +567,7 @@ fn prepare_job_dir(state: text, roots: text, lib_dirs: vector<text>, libs: vecto
   script = "#!/bin/sh\n";
   script += "unset LOFT_CHECK_WORLD\n";
   script += "LOFT_HEADERS={sh_quote("{state}/hdr")} \\\n";
-  script += "LOFT_WRITE_HEADERS={sh_quote("{work}/hdr")} \\\n";
+  script += "LOFT_WRITE_HEADERS={sh_quote(new_hdr)} \\\n";
   script += "LOFT_C_UNITS='1' \\\n";
   script += "LOFT_UNIT_USE={sh_quote(binds.join(";"))} \\\n";
   script += "LOFT_PER_FILE='0' \\\n";
@@ -566,7 +598,9 @@ fn prepare_job_dir(state: text, roots: text, lib_dirs: vector<text>, libs: vecto
 
 fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, job: Job, work: text, code: integer) -> JobOutcome {
   out_c = "{work}/unit.c";
+  new_hdr = job_headers(state, work);
   if code != 0 {
+    remove_tree(new_hdr);
     refused_txt = file("{out_c}.refused").content();
     if refused_txt != null {
       return JobOutcome { status: 1, msg: (refused_txt ?? "").trim() };
@@ -583,7 +617,6 @@ fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, jo
     }
   }
   stems: vector<text> = [for mi in job.members { header_stem(libs[mi]!.label) }];
-  new_hdr = "{work}/hdr";
   hdr_entries = list_dir(new_hdr);
   if hdr_entries != null {
     for nm in hdr_entries! {
@@ -595,6 +628,7 @@ fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, jo
       }
     }
   }
+  remove_tree(new_hdr);
   c_raw = file(out_c).content() ?? "";
   mark = split_unit_mark();
   placed_mk = split_placed_mark();
@@ -630,8 +664,7 @@ fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, jo
       _ = store_unit("{state}/units", mp, "");
     }
   }
-  remove_dir_contents(work);
-  _ = rmdir(work);
+  remove_tree(work);
   JobOutcome { status: 0, msg: "" }
 }
 
@@ -700,16 +733,23 @@ fn prepare_libraries(abs_file: text, lib_dirs: vector<text>, main_dir: text, std
   _ = mkdir_all(units_dir);
   roots = "{main_dir}\n{std_dir}";
 
+  for nm in list_dir(state) ?? [] {
+    // The headers of a job a stopped build left.
+    if nm.starts_with("hdr-job-") {
+      remove_tree("{state}/{nm}");
+    }
+  }
   libs = known_libs(state, hdr_dir);
   build_sig = env_variable("LOFT_BUILD_SIG") ?? "selfhost-v1";
   sig_mismatch = false;
   for l in libs {
-    if l.keys.valid && l.keys.build != build_sig {
+    // A file named otherwise since (a `loft.toml` came or went) has other C names too.
+    if l.keys.valid && (l.keys.build != build_sig || (exists(l.path) && l.keys.file_name != cgen_names::name_from(l.path, main_dir, std_dir))) {
       sig_mismatch = true;
       break;
     }
   }
-  if !exists("{state}/main.uses") || sig_mismatch {
+  if !exists("{state}/main.uses") || sig_mismatch || recorded_looks(state) != looked_in(hdr_dir, lib_dirs) {
     remove_dir_contents(state);
     _ = mkdir_all(hdr_dir);
     _ = mkdir_all(units_dir);
@@ -905,7 +945,7 @@ fn check_copies(units: vector<text>) -> text {
   ""
 }
 
-fn record_program_uses(b: ir::Bundle, st: per_file::PlacedState, state: text) {
+fn record_program_uses(b: ir::Bundle, st: per_file::PlacedState, state: text, lib_dirs: vector<text>) {
   used_sources: vector<integer> = [];
   for bu in st.bare_uses {
     if bu.into_source == el::MAIN_SOURCE && bu.lib_source != 0 && bu.lib_source != el::MAIN_SOURCE && !used_sources.contains(bu.lib_source) {
@@ -917,18 +957,18 @@ fn record_program_uses(b: ir::Bundle, st: per_file::PlacedState, state: text) {
       used_sources += [ai.lib_source];
     }
   }
-  lines = "";
+  lines = looked_in("{state}/hdr", lib_dirs);
   for s in used_sources {
     p = per_file::get_source_path(st, s);
     lbl = per_file::get_source_label(st, b, s);
     if p != "" && lbl != "" {
-      lines += "{lbl}\t{lil_test_run::canonical_path(p)}\n";
+      lines += "{lbl}\t{per_file::stored_file("{state}/hdr", p)}\n";
     }
   }
   _ = file("{state}/main.uses").write(lines);
 }
 
-fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: text, main_dir: text, std_dir: text, abs_file: text, err_out: &text) -> text {
+fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: text, main_dir: text, std_dir: text, abs_file: text, lib_dirs: vector<text>, err_out: &text) -> text {
   units_dir = "{state}/units";
   hdr_dir = "{state}/hdr";
   placed_paths: vector<text> = [];
@@ -1020,7 +1060,7 @@ fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: te
     err_out = copy_err;
     return "";
   }
-  record_program_uses(b, st, state);
+  record_program_uses(b, st, state, lib_dirs);
   for lb in known_libs(state, hdr_dir) {
     if lb.keys.valid && !lb.keys.bodied && !exists(unit_file(units_dir, lb.path)) {
       _ = store_unit(units_dir, lb.path, "");
@@ -1111,7 +1151,7 @@ pub fn build_program_per_file_c(
   c_text = file(raw_main_c).content() ?? "";
   _ = delete(raw_main_c);
   sp_err = "";
-  spliced = splice_units(c_text, b_main!, placed, state, main_dir, std_dir, abs_file, sp_err);
+  spliced = splice_units(c_text, b_main!, placed, state, main_dir, std_dir, abs_file, lib_dirs, sp_err);
   if sp_err != "" {
     if trace_on() {
       eprintln("per-file: splice fallback ({sp_err})");

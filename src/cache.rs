@@ -164,6 +164,20 @@ pub fn build_signature() -> String {
     )
 }
 
+/// [`build_signature`] for a library file's header and its stored unit (`headers`,
+/// `per_file_build`), without the commit the loft was built at: the content hash of its sources
+/// ([`build_identity_tag`]) says which compiler wrote them, so two lofts built from equal sources
+/// at different commits read each other's.
+#[must_use]
+pub fn header_signature() -> String {
+    format!(
+        "v{CACHE_FORMAT_VERSION}|{LOFT_VERSION}|{}|{}|{}",
+        target_triple(),
+        feature_signature(),
+        build_identity_tag(),
+    )
+}
+
 /// Which compiler BUILD this is, for the two startup caches (loft#1859): the content hash of
 /// the sources it was built from (`build.rs` `source_stamp`), the flags it was built with,
 /// and whether debug assertions are compiled in — the facts that decide what a parse
@@ -1895,6 +1909,19 @@ mod tests {
             0
         ));
         let _ = crate::file_access::remove_dir_all(&root);
+    }
+
+    /// `@FR-Art-Key` — a header is held against the sources of the loft that wrote it, not the
+    /// commit it was built at: two lofts of equal sources read each other's, and one source
+    /// changed refuses it.
+    /// @falsified-at f5beacaad9 — a header carried `build_signature`, which holds the commit
+    #[test]
+    fn a_header_is_held_against_the_sources_not_the_commit() {
+        let sig = header_signature();
+        assert!(sig.contains(env!("LOFT_BUILD_STAMP")), "{sig}");
+        if BUILD_ID.len() >= 7 {
+            assert!(!sig.contains(BUILD_ID), "{sig}");
+        }
     }
 
     #[test]
