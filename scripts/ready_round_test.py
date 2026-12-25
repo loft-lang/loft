@@ -105,6 +105,12 @@ class Overview(unittest.TestCase):
         self.assertEqual([over.number(got.get(k)) for k in ("programs", "text", "time", "leaks")],
                          ["17 of 20", "5 of 6 (1 of 2 parts)", "7.5", "not measured"])
 
+    def test_a_commits_pass_and_round_stand_together(self):
+        names = [("1", "t", "pass-aaa-10-1.tar.gz"), ("2", "t", "pass-bbb-11-1.tar.gz"), ("3", "t", "round-aaa-12-1.tar.gz"),
+                 ("4", "t", "pass-bbb-11-2.tar.gz")]
+        self.assertEqual(over.by_commit(names), [("bbb", [("t", "pass-bbb-11-2.tar.gz")]),
+                                                 ("aaa", [("t", "round-aaa-12-1.tar.gz"), ("t", "pass-aaa-10-1.tar.gz")])])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -346,6 +346,9 @@ jobs:
       - name: What starts a round, and what stands in a pull request's way
         if: always()
         run: python3 scripts/ready_round_test.py
+      - name: What counts as the same C, and to which cause a difference is put
+        if: always()
+        run: python3 scripts/emit_compare_test.py
       - name: Links and references resolve
         run: make index && scripts/check_doc_drift.sh
       - name: The programs of the user documentation work
