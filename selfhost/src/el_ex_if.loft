@@ -885,15 +885,23 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     }
     return ex(joined, jt);
   }
-  // A `τ?` record join borrows what either arm does; each arm keeps its own type.
+  // A `τ?` record join borrows what either arm does; an arm's own minted literal marker is
+  // stripped from its block, and an owning call arm in a borrowing join gets a home.
   if el_types::base(t.tp) is TyReference && t.tp is TyOptional && f.tp is TyOptional {
-    ds = el_types::deps(t.tp);
-    for x in el_types::deps(f.tp) {
+    td = keep_user_locals(vars, outside_deps(e, t.code, el_types::deps(t.tp)), el_types::deps(t.tp));
+    fd = keep_user_locals(vars, outside_deps(e, f.code, el_types::deps(f.tp)), el_types::deps(f.tp));
+    ds = td;
+    for x in fd {
       if !ds.contains(x) {
         ds += [x];
       }
     }
-    return ex(el_ir::v_if(c.code, t.code, f.code), el_types::with_deps(t.tp, ds));
+    ojt = el_types::with_deps(t.tp, ds);
+    ojoined = el_ir::v_if(c.code, arm_typed(t.code, td), arm_typed(f.code, fd));
+    if !e.first_pass && len(ds) > 0 && el_types::is_heap_record(el_types::base(ojt)) {
+      ojoined = own_join_arm(e, vars, ojoined, ojt);
+    }
+    return ex(ojoined, ojt);
   }
   // `merge_dependencies` for a vector join: the `if` borrows what either arm's vector does —
   // each arm's own `__vdb_N` included.  A union, not a pick: an arm's fresh vector reads as

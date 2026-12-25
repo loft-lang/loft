@@ -575,7 +575,7 @@ pub fn write_through(e: el::El, vars: el_vars::Vars, v: integer, link_inner: ir:
   if !whole && !by_arm && (absent || vars.vars[v].argument || !names_no_fresh_record(e, x.code)) {
     return null;
   }
-  rec_tp = if is_senum { ir::TyEnum { n: rd, is_ref: true, dep: [] } } else { ir::TyReference { n: rd, dep: [] } };
+  rec_tp = if is_senum { ir::TyEnum { n: rd, is_ref: true, dep: [v] } } else { ir::TyReference { n: rd, dep: [v] } };
   place = LinkPlace { v: v, rd: rd, rec_tp: rec_tp, nullable: nullable, absent: absent, bound: el_ex_place::binds_inside(e, vars, x.code, ir::NdVar { n: v }) };
   if by_arm { write_arms(e, vars, place, x.code) } else { write_into(e, vars, place, x.code) }
 }
