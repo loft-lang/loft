@@ -3321,6 +3321,12 @@ impl Function {
         self.variables[var_nr as usize].defined = true;
     }
 
+    /// Pass 2, before the bind that starts `var_nr`: pass 1 marked it set, and its first write
+    /// here still has a cell to allocate.
+    pub fn starts_unset(&mut self, var_nr: u16) {
+        self.variables[var_nr as usize].defined = false;
+    }
+
     /// Check for dead assignment (overwritten before read) and update write tracking.
     /// Call this on every `=` assignment to a user variable during the second pass.
     pub fn track_write(&mut self, var_nr: u16, lexer: &mut Lexer) {

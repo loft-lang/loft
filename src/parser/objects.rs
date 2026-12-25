@@ -732,6 +732,7 @@ impl Parser {
         if v != u16::MAX {
             // Assigned by the statement that split it; the caller's own mark went to `old`.
             self.vars.defined(v);
+            self.note_split_bind(self.bind_name_at, v);
             self.vars.set_name(
                 crate::variables::VarName::new(&name, self.vars.name_kind(old)),
                 v,
@@ -1201,6 +1202,9 @@ impl Parser {
             .vars
             .name_exists(crate::variables::VarName::written(name))
         {
+            if self.at_binding_name() {
+                self.enter_split_bind(name, (name_pos.line, name_pos.pos));
+            }
             let index_var = self.vars.var(crate::variables::VarName::written(name));
             // Only when the variable IS the name written: a user's `s` can resolve to the
             // compiler's own `_mv_s_1` (a match binding), which stays the compiler's.
@@ -1212,6 +1216,7 @@ impl Parser {
             // (loft#1700).
             self.bind_after_end = (self.at_binding_name() && self.binding_ended(index_var))
                 .then(|| (index_var, self.binding_loop(index_var)));
+            self.bind_name_at = self.bind_after_end.map(|_| (name_pos.line, name_pos.pos));
             self.check_block_scope(index_var, name, name_pos);
             self.check_read_in_own_binding(index_var, name, name_pos);
             // on pass 2, if a variable has Unknown type, it may be a pass-1

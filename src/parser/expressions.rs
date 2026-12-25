@@ -6501,6 +6501,7 @@ use a separate collection or add after the loop"
         // The same note before that filter: the per-loop split asks it too, of a bind that
         // differs from the ended one only in absence.
         let ended_any = self.bind_after_end.map(|(v, _)| v);
+        let ended_name_at = self.bind_name_at;
         let ended_bind = self
             .bind_after_end
             .take()
@@ -6818,6 +6819,7 @@ use a separate collection or add after the loop"
                         || self.vars.rebind_views_another_base(var_nr, &s_type))))
         {
             let ended = var_nr;
+            self.bind_name_at = ended_name_at;
             var_nr = self.rebind_after_block(var_nr, &s_type);
             // The value was parsed before the split, and a literal builds IN PLACE into the
             // variable its bind named (`OpDatabase(jt)`, `OpSetInt(jt, …)`): the ended one.  The
@@ -8756,6 +8758,7 @@ use a separate collection or add after the loop"
                 &s_type,
                 &mut self.lexer,
             );
+            self.note_split_bind(ended_name_at, var_nr);
             // Bound HERE, in this loop's body (`@FR-B-Scope`): without the record the new
             // binding never ended, and a later loop could not take the spelling for its
             // variable ("shadows a local still in scope").

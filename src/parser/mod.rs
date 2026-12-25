@@ -1637,6 +1637,9 @@ pub struct Parser {
     /// With the loop ordinal the ended binding was made in, which decides whether loft#1145's
     /// per-loop split owns the bind instead.
     pub(crate) bind_after_end: Option<(u16, Option<u16>)>,
+    /// Where the name `bind_after_end` is about stands in the text, and the splits pass 1 made.
+    pub(crate) bind_name_at: Option<(u32, u32)>,
+    pub(crate) capture_bindings: capture_bindings::CaptureBindings,
     /// The slot the last `_ =` target made (`Parser::parse_assign` wraps that bind as the
     /// statement discard it is).
     pub(crate) discard_slot: Option<u16>,
@@ -2513,6 +2516,7 @@ pub(crate) const OUTPUT_DEFAULT: OutputState = OutputState {
 // Sub-modules
 pub(super) mod abstract_alias;
 pub(super) mod builtins;
+mod capture_bindings;
 pub(super) mod collections;
 pub(super) mod control;
 pub(super) mod definitions;
@@ -2958,6 +2962,8 @@ impl Parser {
             bound_in_block: std::collections::HashMap::new(),
             block_rebinds: Vec::new(),
             bind_after_end: None,
+            bind_name_at: None,
+            capture_bindings: capture_bindings::CaptureBindings::default(),
             discard_slot: None,
             late_join_ended: None,
             match_cursor: None,

@@ -185,12 +185,14 @@ impl Parser {
         // `SkipOwnedLocal`.  The list is filled as each lambda is parsed, before the tail
         // asks, on both passes.
         if !self.vars.is_argument(v)
-            && self
-                .data
-                .def(self.context)
-                .scalars_to_box()
-                .iter()
-                .any(|s| s == n)
+            && (self.capture_bindings.is_written(self.context, v)
+                || self
+                    .data
+                    .def(self.context)
+                    .scalars_to_box()
+                    .iter()
+                    .any(|s| s == n)
+                    && self.capture_bindings.writes(self.context, n, v))
         {
             return TextDep::SkipOwnedLocal;
         }

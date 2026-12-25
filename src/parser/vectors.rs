@@ -2408,11 +2408,16 @@ that variable, field or element by its own name"
             // inline instead of 12B share-by-DbRef — runtime
             // then misroutes writes through `OpSetInt` and
             // crashes on the locked store.
+            self.note_capture_bindings(d_nr, outer_context, &outer_vars);
             box_captured_names_for_outer_scalars(
                 &mut self.captured_names,
                 &self.data,
                 outer_context,
                 &self.capture_owner,
+                &|name| {
+                    self.capture_bindings
+                        .captures_written(outer_context, d_nr, name)
+                },
             );
             self.note_value_capture_writes(d_nr, outer_context);
             self.synthesize_closure_record(d_nr, &lambda_name);
@@ -2957,11 +2962,16 @@ that variable, field or element by its own name"
             // inline instead of 12B share-by-DbRef — runtime
             // then misroutes writes through `OpSetInt` and
             // crashes on the locked store.
+            self.note_capture_bindings(d_nr, outer_context, &outer_vars);
             box_captured_names_for_outer_scalars(
                 &mut self.captured_names,
                 &self.data,
                 outer_context,
                 &self.capture_owner,
+                &|name| {
+                    self.capture_bindings
+                        .captures_written(outer_context, d_nr, name)
+                },
             );
             self.note_value_capture_writes(d_nr, outer_context);
             self.synthesize_closure_record(d_nr, &lambda_name);
@@ -3751,9 +3761,21 @@ that variable, field or element by its own name"
         // directly.  As a proxy it was both too wide (it also skipped a text local the
         // function does not return, which boxes fine) and useless for a PARAMETER, which
         // has no indirection of its own to reuse.
+        // One entry per variable: a name bound more than once has a cell for the bindings a
+        // closure writes, and for no other (`capture_bindings`, loft#3017).
         let names = self.data.def(self.context).scalars_to_box().to_vec();
-        for name in &names {
-            let mut v_nr = self.vars.var(crate::variables::VarName::written(name));
+        let targets: Vec<(String, u16)> = names
+            .into_iter()
+            .flat_map(|name| {
+                let first = self.vars.var(crate::variables::VarName::written(&name));
+                self.capture_bindings
+                    .boxed(self.context, &name, first, &self.vars)
+                    .into_iter()
+                    .map(move |v| (name.clone(), v))
+            })
+            .collect();
+        for (name, target) in &targets {
+            let mut v_nr = *target;
             if v_nr == u16::MAX {
                 continue;
             }
@@ -3893,6 +3915,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
             self.vars
                 .set_type(v_nr, Type::Reference(cell_d_nr, Deps::none()));
+            // A binding split off in pass 1 was marked set there; its first write allocates.
+            if self.vars.name(v_nr).contains('#') {
+                self.vars.starts_unset(v_nr);
+            }
         }
     }
 
@@ -3995,6 +4021,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         for name in self.data.def(parent_d).scalars_to_box().to_vec() {
             let v_nr = self.vars.var(crate::variables::VarName::written(&name));
+            // Another binding of the name is the one a closure writes: this one takes no cell.
+            if !self.capture_bindings.writes(parent_d, &name, v_nr) {
+                continue;
+            }
             // `RefVar` is the fact: this binding already carries its own indirection.
             if v_nr == u16::MAX || !matches!(self.vars.tp(v_nr), Type::RefVar(_)) {
                 continue;
@@ -4008,7 +4038,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             };
             for lam in &lambdas {
                 let rec = self.data.def(*lam).closure_record();
-                if rec == u32::MAX {
+                if rec == u32::MAX
+                    || !self
+                        .capture_bindings
+                        .captures_written(parent_d, *lam, &name)
+                {
                     continue;
                 }
                 let a_nr = self.capture_attr(*lam, rec, &name);
@@ -4095,6 +4129,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             &mut self.lexer,
         );
         self.vars.mark_used(local);
+        self.capture_bindings.moved(parent_d, v_nr, local);
         true
     }
 
@@ -4248,12 +4283,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // The same exemption `finalize_capture_storage` applies: a binding that already
             // carries its own indirection (a hidden `&text` out-parameter) must stay inline.
             let v_nr = self.vars.var(crate::variables::VarName::written(name));
-            if v_nr != u16::MAX && matches!(self.vars.tp(v_nr), Type::RefVar(_)) {
+            if v_nr != u16::MAX
+                && matches!(self.vars.tp(v_nr), Type::RefVar(_))
+                && self.capture_bindings.writes(parent_d, name, v_nr)
+            {
                 continue;
             }
             for lam in &seen {
                 let rec = self.data.def(*lam).closure_record();
-                if rec == u32::MAX {
+                if rec == u32::MAX || !self.capture_bindings.captures_written(parent_d, *lam, name)
+                {
                     continue;
                 }
                 let a_nr = self.capture_attr(*lam, rec, name);
@@ -4290,7 +4329,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         for name in self.data.def(parent_d).scalars_to_box().to_vec() {
             for lam in lambdas {
                 let rec = self.data.def(*lam).closure_record();
-                if rec == u32::MAX {
+                if rec == u32::MAX
+                    || !self
+                        .capture_bindings
+                        .captures_written(parent_d, *lam, &name)
+                {
                     continue;
                 }
                 let a_nr = self.capture_attr(*lam, rec, &name);
@@ -4381,6 +4424,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                         })
                         .unwrap_or_else(|| self.data.def(lam).closure_record());
                     rec != u32::MAX
+                        && self.capture_bindings.captures_written(parent_d, lam, name)
                         && (0..self.data.attributes(rec))
                             .any(|a_nr| self.data.attr_name(rec, a_nr) == *name)
                 })
@@ -4390,6 +4434,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // which is all @C74 asks for (P17-G4).  Refused where two of them can coexist.
             let body = self.data.def(parent_d).code().clone();
             let coexist = |a: u32, b: u32| {
+                let of = |lam| self.capture_bindings.captured(parent_d, lam, name);
+                if of(a) != of(b) {
+                    return false; // two bindings of one name, a cell each
+                }
                 crate::env_once!(std::env::var_os("LOFT_NO_EXCLUSIVE_CAPTURERS").is_some())
                     || !crate::scopes::lambdas_are_mutually_exclusive(&body, a, b)
             };
@@ -11954,6 +12002,7 @@ fn box_captured_names_for_outer_scalars(
     data: &crate::data::Data,
     outer_context: u32,
     owner: &std::collections::HashMap<String, u32>,
+    captures_written: &dyn Fn(&str) -> bool,
 ) {
     if outer_context == u32::MAX || (outer_context as usize) >= data.definitions.len() {
         return;
@@ -11978,7 +12027,8 @@ fn box_captured_names_for_outer_scalars(
     // something now: pass 1 freezes the record's storage, so leaving the un-flipped
     // scalar here would lay the field out as 8B inline instead of a 12B shared DbRef.
     for (name, tp) in captured_names {
-        if !scalars_of(name).iter().any(|s| s == name) {
+        // The name may be another binding's here (`capture_bindings`).
+        if !scalars_of(name).iter().any(|s| s == name) || !captures_written(name) {
             continue;
         }
         if let Some(cell_name) = cell_struct_name(tp, data) {
