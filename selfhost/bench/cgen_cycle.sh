@@ -21,14 +21,15 @@ out="${LOFT_CGEN_OUT:-${TMPDIR:-/tmp}/loft-cgen}"
 mkdir -p "$out"
 loft="$root/target/release/loft"
 cd "$root" || exit 2
+src="$(python3 selfhost/bench/scratch.py entry cgen)" || exit 2
 errors=$(LOFT_NO_CACHE=1 LOFT_NO_NATIVE_LIBS=1 "$loft" --interpret --lib selfhost/src --lib selfhost/crt/src \
-  selfhost/front/cgen.loft 2>&1 | grep -A6 "^error" | head -30)
+  "$src" 2>&1 | grep -A6 "^error" | head -30)
 if [ -n "$errors" ]; then
   printf '%s\n' "$errors"
   exit 1
 fi
 LOFT_NO_CACHE=1 "$loft" --native-c --ship --out "$out/gen" --lib selfhost/src --lib selfhost/crt/src \
-  selfhost/front/cgen.loft 2>&1 | grep -A8 "^error\|rejected" | head -30
+  "$src" 2>&1 | grep -A8 "^error\|rejected" | head -30
 if [ ! -x "$out/gen/cgen" ]; then
   echo "cgen_cycle: the generator did not build ($out/gen/cgen)"
   exit 1

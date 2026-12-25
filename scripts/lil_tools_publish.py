@@ -5,8 +5,8 @@
     scripts/lil_tools_publish.py --dry-run    say what would be uploaded
     scripts/lil_tools_publish.py --prune 14   also remove files uploaded more than 14 days ago
 
-What `.github/workflows/tools-build.yml` runs, one machine per tool (NAME: loft, lil_elab,
-lil_middle, lil_vm or cgen):
+What `.github/workflows/tools-build.yml` runs, one machine per tool (NAME: loft, or a tool with a
+`tools/<name>/loft.toml`):
 
     scripts/lil_tools_publish.py --offered loft     exit 0 when loft for these sources is offered
     scripts/lil_tools_publish.py --get-loft FILE    download that loft
@@ -40,7 +40,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from lil_tools_fetch import ROOT, REPO, Refused, _out, scratch  # noqa: E402
+from lil_tools_fetch import ROOT, REPO, Refused, _out, get_loft, scratch  # noqa: E402
 
 TAG = "tools"
 ENV = {"LOFT_NO_WARNINGS": "1"}
@@ -63,14 +63,6 @@ def is_offered(key):
         if e.code == 404:
             return False
         raise
-
-
-def get_loft(dest):
-    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
-    with urllib.request.urlopen(url_of(f"loft-{scratch.source_stamp(ROOT)}"), timeout=60) as src:
-        with gzip.GzipFile(fileobj=src) as body, open(dest, "wb") as dst:
-            shutil.copyfileobj(body, dst)
-    os.chmod(dest, 0o755)
 
 
 def check_loft(loft):
@@ -181,7 +173,7 @@ def main():
     if o.offered:
         return 0 if is_offered(f"loft-{scratch.source_stamp(ROOT)}") else 1
     if o.get_loft:
-        return get_loft(o.get_loft)
+        return 0 if get_loft(os.path.abspath(o.get_loft)) else sys.exit("no loft is offered for these sources")
     if o.build:
         return build(o.build, os.path.abspath(o.loft))
     if out_of(["git", "status", "--porcelain", "--untracked-files=no"]).strip():

@@ -28,8 +28,11 @@ that one binary agrees with itself in every cell.
   another checkout are judged like any other.  `--any-loft` overrides it.
 - `lil_check.py` warns on the same conditions and runs anyway.
 
-Both read `scratch.loft_not_of_tree` (`selfhost/bench/scratch.py`).  Build with
-`cargo build --release --bin loft` in the checkout the comparison runs from.
+Both read `scratch.loft_not_of_tree` (`selfhost/bench/scratch.py`).  `scripts/lil_tools_fetch.py
+loft` puts the binary of these sources at `target/release/loft` without a Rust build, where the
+`integration` branch had the same sources (Linux x86_64), and never replaces one that is the
+tree's own.  Otherwise run `cargo build --release --bin loft` in the checkout the comparison runs
+from.
 
 ## Where the check's tools come from
 
@@ -61,6 +64,12 @@ check tools: cgen ready here; lil_elab, lil_middle fetched from GitHub's tools p
 | see what GitHub has for this checkout | `scripts/lil_tools_fetch.py --list` |
 | fetch ahead of the first check | `scripts/lil_tools_fetch.py` |
 | offer this checkout's builds to every machine | `scripts/lil_tools_publish.py` |
+
+Each tool's name, program and tier are stated in `tools/<name>/loft.toml`, table `[program]`,
+and read from there by the scripts and the workflow (`scratch.tools`).  Adding a tool is adding
+its directory.  `tier = "ship"` says GitHub offers the optimised build; a build here is the
+semantics one, ready sooner, unless `LOFT_CGEN_TOOL_BUILD` (`LOFT_<NAME>_TOOL_BUILD`; for the
+three stages `LOFT_LIL_STAGE_TOOL_BUILD`) names a tier.
 
 `cgen` has two tiers.  A run that sets no `LOFT_CGEN_TOOL_BUILD` accepts either: they write the
 same C, the shipped one faster.  CI builds its own tools and takes none.

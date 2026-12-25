@@ -19,6 +19,7 @@ on:
       - 'build.rs'
       - 'selfhost/**'
       - 'lib/**'
+      - 'tools/*/loft.toml'
       - 'scripts/lil_tools_publish.py'
       - '.github/workflows/tools-build.yml'
 
@@ -37,10 +38,17 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+    outputs:
+      tools: ${{ steps.list.outputs.tools }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: List the tools (tools/*/loft.toml)
+        id: list
+        run: |
+          tools=$(python3 selfhost/bench/scratch.py tools)
+          echo "tools=$tools" >> "$GITHUB_OUTPUT"
       - name: Is this loft offered already
         id: have
         run: |
@@ -84,14 +92,26 @@ jobs:
     name: ${{ matrix.tool }} (linux x86_64)
     needs: loft
     runs-on: ubuntu-latest
+    # The Ubuntu of the machines that use these builds: an object is found again only under the
+    # version line of the C compiler that made it (`c_driver::cc_identity`), so with another gcc
+    # every C file would be compiled once more there.  loft itself, above, needs no such match and
+    # is built on the runner's older Ubuntu, so it starts on more machines.
+    container: ubuntu:26.10
     timeout-minutes: 45
     permissions:
       contents: write
     strategy:
       fail-fast: false
       matrix:
-        tool: [lil_elab, lil_middle, lil_vm, cgen]
+        tool: ${{ fromJSON(needs.loft.outputs.tools) }}
     steps:
+      - name: Install what the build needs
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
+            ca-certificates gcc gh git libc6-dev python3 zstd
+          cc --version | head -1
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
