@@ -69,7 +69,7 @@ jobs:
             ubuntu-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}-
             ubuntu-cargo-clippy-
       - name: Every target compiles, and clippy (deny warnings), for Windows too
-        run: python3 scripts/pr_checks.py cargo-check clippy clippy-all clippy-windows
+        run: python3 scripts/pr_checks.py cargo-check clippy clippy-all clippy-no-default clippy-windows
 
   quick:
     # @windows-exempt: reads the tree's text, the same on every platform
@@ -271,6 +271,11 @@ jobs:
       - name: The files a runner regenerates are current (reports only; `scripts/derive-ci.sh` renews them)
         if: always()
         run: python3 scripts/pr_checks.py --report bundle-stamp sprite-pack
+      - name: Output that is the same anywhere, and what other repositories hold (reports only)
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # reads the libraries' manifests
+        run: python3 scripts/pr_checks.py --report repro-output contract-goldens fixtures-pinned registry-coverage
 
   census:
     # @windows-exempt: counts over the compiler's sources and its output, the same on every platform

@@ -52,6 +52,7 @@ BY_NAME = {
     "cargo-check": "cargo check -q --all-targets",
     "clippy": "cargo clippy -- -D warnings",
     "clippy-all": "cargo clippy --all-targets --all-features -- -D warnings",
+    "clippy-no-default": "cargo clippy --no-default-features --all-targets -- -D warnings",
     # The code `cfg(windows)` hides from the Linux run, linted for that target without a Windows
     # machine.  Without default features: `ring` (registry, remote-store) needs a Windows C
     # toolchain to build.
@@ -66,6 +67,13 @@ BY_NAME = {
     # bundle's source stamp, and the sprite pack of the gallery's game.
     "bundle-stamp": "[ \"$(scripts/wasm_bundle_stamp.sh)\" = \"$(cat doc/pkg-src.stamp)\" ]",
     "sprite-pack": "cd tools/brick-buster && LOFT_NO_NATIVE_LIBS=1 ../../target/release/loft --interpret check_pack.loft",
+    # The same program gives the same C and the same executable wherever it is built.
+    "repro-output": "bash scripts/repro-output.sh",
+    # Read other repositories: the fixture libraries against their pinned tags, and the libraries
+    # the registry lacks or has an older release of.
+    "fixtures-pinned": "scripts/sync-fixtures.sh --check",
+    "registry-coverage": "scripts/check_registry_coverage.sh",
+    "contract-goldens": "BASE_REF={base} make check-contract-goldens",
     "loft-format": "target/release/loft fmt --check selfhost lib",
 }
 

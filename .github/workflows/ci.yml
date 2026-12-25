@@ -702,7 +702,7 @@ jobs:
       # here rather than left dead in the build without it.
       - name: Clippy (no default features)
         if: runner.os == 'Linux'
-        run: cargo clippy --no-default-features --all-targets -- -D warnings
+        run: python3 scripts/pr_checks.py clippy-no-default
 
       # `--html` compiles through the C and clang, but the html tests still skip
       # when `rustup target list --installed` lacks wasm32-unknown-unknown
@@ -1485,7 +1485,7 @@ jobs:
       # another directory gives the same C and the same executable.  One shard is enough.
       - name: Reproducible output
         if: matrix.shard == 0
-        run: bash scripts/repro-output.sh
+        run: python3 scripts/pr_checks.py repro-output
 
   # The store records' lifetime report over `tests/scripts`, `selfhost/front/cells` and the suite
   # (`LOFT_LIFETIME_CHECK`, compile-only): a STATIC check of every store a function makes — a
@@ -1723,7 +1723,7 @@ jobs:
         # control.  When the drift is intentional (a dogfood lib shipped a new
         # version), bump PINNED_REFS + re-sync in the same PR — see
         # LIBRARY_PUBLISH.md § 5d.
-        run: scripts/sync-fixtures.sh --check
+        run: python3 scripts/pr_checks.py fixtures-pinned
 
   fixtures-unreleased:
     # @windows-exempt: platform-free — compares fixture files with their repositories
@@ -1764,7 +1764,7 @@ jobs:
         # in the registry repo, not here.  Network trouble is a skip, not a red.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: scripts/check_registry_coverage.sh
+        run: python3 scripts/pr_checks.py registry-coverage
 
   comment-quality:
     # @windows-exempt: platform-free — lints comment text
