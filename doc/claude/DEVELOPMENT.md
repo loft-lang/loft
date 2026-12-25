@@ -195,6 +195,9 @@ for the PR with tickets open, and then it is opened as asked.  The measurements 
 
 ### The PR cycle
 
+Which checks keep every pass green, which belong to the PR and which run at night, and who stops
+when one is red: [CI_BUDGET.md § The rule that decides placement](CI_BUDGET.md#the-rule-that-decides-placement).
+
 Once the owner asks for a PR, it runs in three phases — **before-PR open-issue validation** (with the run-time lifetime audit),
 **PR red-step validation**, and **after-PR CI monitoring that stops once the post-merge runs
 finish** — on a box where other agents work on their own branches at the same time (no step

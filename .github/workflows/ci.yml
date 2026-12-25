@@ -5,13 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # Daily FULL run (03:00 UTC, clear of the 04:00 miri nightly).  Windows does
-  # NOT run per-PR any more: the Windows leg costs ~30 min and almost never
-  # regresses independently of the Linux/macOS legs that DO run per-PR.
-  # push-to-main and this schedule run the WHOLE matrix on every OS, so Windows
-  # is validated daily and on every merge; the non-required `Windows (daily)`
-  # job mirrors the latest daily result onto each PR — visible, never blocking
-  # (see that job + the `os` matrix in `changes`).
+  # Daily FULL run (03:00 UTC, clear of the 04:00 miri nightly).  Windows and macOS do
+  # not run per PR: they cost much and almost never regress independently of the Linux leg
+  # that does.  push-to-main and this schedule run the WHOLE matrix on every OS (see the
+  # `os` matrix in `changes`); a red there gets an agent the same day (CI_BUDGET.md
+  # § The rule that decides placement).
   schedule:
     - cron: '0 3 * * *'
   # Run the FULL matrix — macOS and Windows included — on any branch, on demand:
@@ -375,9 +373,8 @@ jobs:
   # `Test (windows-latest)` is a branch-protection REQUIRED check, but Windows is
   # validated DAILY now (off the per-PR matrix — see the `on:` comment), so on a
   # PR this job reports that context green as a non-blocking PLACEHOLDER: the
-  # required check is satisfied without spending the ~30-min Windows leg, and the
-  # LIVE Windows state is surfaced by the non-required `Windows (daily)` job below
-  # (which goes RED when the last daily run failed).  To drop this placeholder,
+  # required check is satisfied without spending the ~30-min Windows leg; a red daily
+  # leg is in the issue `advisory-failures.yml` keeps.  To drop this placeholder,
   # remove `Test (windows-latest)` from branch protection's required contexts —
   # a repo-settings change; left required here so this needs no settings change.
   windows-pr-placeholder:
@@ -386,7 +383,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Windows is validated DAILY (off the PR matrix). Live state in the 'Windows (daily)' check. This required context is a non-blocking placeholder on PRs."
+      - run: echo "Windows is validated DAILY (off the PR matrix). The latest daily run of this workflow on main has its state. This required context is a non-blocking placeholder on PRs."
 
   # Same placeholder, same reason, for macOS (@CI_BUDGET): the full macOS leg left
   # the PR matrix because it duplicated ubuntu at ~50% higher cost and WAS the
