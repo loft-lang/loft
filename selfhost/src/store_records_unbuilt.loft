@@ -19,8 +19,10 @@ use own;
 use binds;
 use scope_fn;
 use ir_buffer_guards;
+use opt_lease;
 use opt_names;
 use opt_vr_layout;
+use opt_vr_leaves;
 use store_records_types::*;
 use store_records_state::*;
 
@@ -248,6 +250,130 @@ pub fn buffer_refilled(r: Run, d: integer, args: vector<ir::Node>, answer: vecto
     }
     st.owed = iset_add(st.owed, k);
   }
+}
+
+// `@FR-L-CapOne` — `OpSetDbRef(record, off, q)` into a slot the record's cascade frees: the record
+// takes over the store `q` names, and runs the hooks of `q`'s type.  Where the store was made for a
+// value `q` is a place in, the hooks outside `q` never run (loft#3007), and where another slot of the
+// build took the same store, the cascade frees it twice.
+pub fn place_taken(r: Run, args: vector<ir::Node>, held: vector<Pt>) {
+  if env_on("LOFT_RECORDS_NO_PLACE_TAKEN") || len(held) != 1 || held[0]!.kind != PT_STORE {
+    return;
+  }
+  k = held[0]!.sk;
+  w = first_var(args, 0) ?? -1;
+  q = first_var(args, 2) ?? -1;
+  at = const_offset(args, 1) ?? -1;
+  if w < 0 || q < 0 || at < 0 || !is_closure_record(r, w) {
+    return;
+  }
+  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  if q >= len(vars) {
+    return;
+  }
+  place = record_type_of(vars[q]!.type_def[0] ?? ir::TyVoid);
+  if place < 0 {
+    return;
+  }
+  record = record_type_of(vars[w]!.type_def[0] ?? ir::TyVoid);
+  if record < 0 {
+    return;
+  }
+  frees = iset_has(type_cascade_frees(r, record), at);
+  // `@FR-L-CapFields` — each closure field of a struct has its own record, which ends when the
+  // field takes another closure: a store it releases is held by no other field.
+  for x in r.hosted_in {
+    if x.record == w {
+      shared = len([for t in r.fields_took if t.h == x.h && t.slot != x.slot && t.sk == k && (t.ends || frees) { 1 }]) > 0;
+      r.fields_took += [FieldTook { h: x.h, slot: x.slot, sk: k, ends: frees }];
+      if shared {
+        both = "the closures in two fields of `{var_name(r, x.h)}` hold one store, and the closure in one releases it while the other may still read it";
+        // The struct may leave with both: the read is then the caller's.
+        r.caller_contract_found += [Finding { kind: "use-after-end", site: skey_site(k), detail: both, line: r.line }];
+        add_finding(r, "use-after-end", skey_site(k), both);
+      }
+      break;
+    }
+  }
+  if !frees {
+    return;
+  }
+  // One build writes its slots in order, each once.
+  if r.taken_by != w || (len(r.taken) > 0 && r.taken[len(r.taken) - 1]!.off >= at) {
+    r.taken_by = w;
+    r.taken = [];
+  }
+  first = -1;
+  for t in r.taken {
+    if t.sk == k && first < 0 {
+      first = t.off;
+    }
+  }
+  r.taken += [TakenSlot { off: at, sk: k }];
+  if first >= 0 {
+    detail = "the record `{var_name(r, w)}` takes one store over in two of its capture slots (offsets {first} and {at}), and releases it through each";
+    // The release may be the caller's, where the closure leaves: no graph of this function follows
+    // it.
+    r.caller_contract_found += [Finding { kind: "double-end", site: skey_site(k), detail: detail, line: r.line }];
+    add_finding(r, "double-end", skey_site(k), detail);
+  }
+  if !any_drop_hook_of(r.b) {
+    return;
+  }
+  site = skey_site(k);
+  if site < 0 || site >= len(r.sites) {
+    return;
+  }
+  made: vector<integer> = [];
+  for h in r.sites[site]!.holders {
+    if h >= 0 && h < len(vars) {
+      tp = vars[h]!.type_def[0] ?? ir::TyVoid;
+      d = record_type_of(tp);
+      // @FR-O-Proxy asks oracle — which holder is the value and not a place in it.
+      if d >= 0 && len(own::depend_of(tp)) == 0 {
+        made = iset_add(made, d);
+      }
+    }
+  }
+  if len(made) == 1 && has_hook_outside(r.b, made[0]!, place) {
+    add_finding(r, "hook-lost", site, "the record `{var_name(r, w)}` releases a value through its capture `{var_name(r, q)}`, a place in it: the drop hooks outside `{var_name(r, q)}` never run");
+  }
+}
+
+// The definition a record type names; -1 for any other type.
+fn record_type_of(t: ir::TypeT) -> integer {
+  match binds::base(t) {
+    TyReference { n, dep: _ } => n,
+    _ => -1
+  }
+}
+
+// Does a value of type `d` have a drop hook that releasing the `place` in it does not run?
+fn has_hook_outside(b: ir::Bundle, d: integer, place: integer) -> boolean {
+  at = d;
+  seen: vector<integer> = [];
+  #ends "each type is entered once: seen marks it"
+  while at != place && !iset_has(seen, at) {
+    seen = iset_add(seen, at);
+    if opt_lease::drop_hook_nr(b, at) != opt_names::NONE {
+      return true;
+    }
+    hooked: vector<integer> = [];
+    for a in b.data.definitions[at]!.attributes {
+      tp = a.typedef[0] ?? ir::TyVoid;
+      if opt_vr_leaves::owns_droppable(b, tp) {
+        hooked += [record_type_of(tp)];
+      }
+    }
+    if len(hooked) == 0 {
+      return false;
+    }
+    if len(hooked) > 1 || hooked[0]! < 0 {
+      return true;
+    }
+    at = hooked[0]!;
+  }
+  false
 }
 
 // Is store `k` live with a value no hook has run on and nothing took?

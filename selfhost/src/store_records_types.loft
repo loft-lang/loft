@@ -868,6 +868,10 @@ pub fn sum_eq(x: Summary, y: Summary) -> boolean {
   x.kind == y.kind && x.a == y.a && x.b == y.b
 }
 
+pub struct TakenSlot { off: integer, sk: integer }
+pub struct HostedIn { record: integer, h: integer, slot: integer }
+pub struct FieldTook { h: integer, slot: integer, sk: integer, ends: boolean }
+
 pub struct SiteRec {
   pub origin_kind: integer,
   pub origin_nr: integer,
@@ -991,6 +995,14 @@ pub struct Run {
   pub vector_buffer: integer,
   // The statement just read is a guarded drop hook: a clear right after it is the scope end's.
   pub after_hook: boolean,
+  // The slots the closure build being read has handed a store to (`place_taken`): the record, and
+  // per slot its offset and the store.
+  pub taken_by: integer,
+  pub taken: vector<TakenSlot>,
+  // The struct and field each closure record built in a field stands in, and the stores those
+  // records hold, with whether the record releases each.
+  pub hosted_in: vector<HostedIn>,
+  pub fields_took: vector<FieldTook>,
   pub answer: Summary,
   pub answer_holds: boolean,
   pub imprecise: boolean,

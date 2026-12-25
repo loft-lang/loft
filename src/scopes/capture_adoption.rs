@@ -1599,7 +1599,8 @@ pub(super) fn capture_store_adopters(
 /// The keeper's release runs the hooks of its own type, so it is the slot that holds the whole
 /// value: `root`'s own capture, or the collection over its hidden backing (`v` over `__vdb_1`).
 /// Where only views were captured, any of them keeps a store with no hooks; one WITH hooks has
-/// no slot that runs them all, and the group is left as it is (D-clo-55).
+/// no slot that runs them all, and the group is left as it is:
+/// such a value is captured beside the views (`Function::viewed_values`).
 fn keep_one_slot(
     data: &Data,
     function: &Function,
@@ -3101,6 +3102,19 @@ pub(super) fn record_adopts_capture(
     // "never return function arguments"), so it has no free to hand over.
     if v == u16::MAX || function.is_argument(v) {
         return false;
+    }
+    // loft#3007, `@FR-L-CapOne` — a place in values this record captures by name as well: their
+    // slots own the stores, whichever of them the place is in.
+    if crate::keys::viewed_value_capture() {
+        let mut values = Vec::new();
+        function.viewed_values(v, &|t| data.type_owns_droppable_anywhere(t), &mut values);
+        if !values.is_empty()
+            && values
+                .iter()
+                .all(|&o| data.attr(record, function.name(o)) != usize::MAX)
+        {
+            return false;
+        }
     }
     // loft#2929 — a closure a branch may have chosen for another record as well: this one never
     // leaves, so the frame, or the one record that leaves, releases it (`borrow_branch_shared`).

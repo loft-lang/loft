@@ -11304,6 +11304,61 @@ pub(crate) fn closure_written_captures(body: &Value, data: &Data) -> HashSet<u16
     written
 }
 
+/// `@FR-L-CapOwn` with `@FR-B-Copy` — the locals a closure of `body` captured that may be read
+/// after the frame's other names let go (loft#3007): the captures of every build but one bound to
+/// a name that is only called, or handed to a call that answers no closure and no record.
+pub(crate) fn kept_captures(
+    body: &Value,
+    vars: &crate::variables::Function,
+    data: &Data,
+) -> HashSet<u16> {
+    let record = |n: &Value| match n.unspan() {
+        Value::Block(bl) if bl.name == "fn_ref_with_closure" => {
+            match bl.operators.last().map(Value::unspan) {
+                Some(Value::FnRef(_, w, _)) => Some(*w),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let mut named: HashSet<u16> = HashSet::default();
+    let mut bound: Vec<(u16, u16)> = Vec::new();
+    let mut stays: HashSet<u16> = HashSet::default();
+    body.walk(&mut |n| match n.unspan() {
+        Value::Var(v) => {
+            named.insert(*v);
+        }
+        Value::Set(f, rhs) => bound.extend(record(rhs).map(|w| (*f, w))),
+        Value::Call(d, args) if !data.def(*d).is_operator() => {
+            let answer = data.def(*d).returned().base();
+            if !matches!(answer, Type::Function(..)) && !crate::data::holds_dbref(answer) {
+                stays.extend(args.iter().filter_map(record));
+            }
+        }
+        _ => {}
+    });
+    stays.extend(
+        bound
+            .iter()
+            .filter(|(f, _)| !named.contains(f))
+            .map(|(_, w)| *w),
+    );
+    let mut kept = HashSet::default();
+    body.walk(&mut |n| {
+        // A closure in a fn field is built by a block of another kind: the fill is what they share.
+        if let Value::Call(set, args) = n.unspan()
+            && data.def(*set).name() == "OpSetDbRef"
+            && let [w, _, fill] = args.as_slice()
+            && let Value::Var(w) = w.unspan()
+            && vars.label(*w).starts_with("___clos_")
+            && !stays.contains(w)
+        {
+            kept.extend(arg_roots(data, fill));
+        }
+    });
+    kept
+}
+
 /// A closure build (`fn_ref_with_closure`): the lambda it makes, and each capture field the
 /// build fills with the value it is filled from.  Any other node is no build.
 fn closure_build<'a>(n: &'a Value, data: &Data) -> Option<(u32, Vec<(i32, &'a Value)>)> {

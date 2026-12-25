@@ -21,6 +21,7 @@ use store_records_story;
 use store_records_shapes;
 use store_records_unbuilt;
 use store_records_ends::*;
+use store_records_hosted;
 use store_records_decide;
 use store_records_join::*;
 use store_records_call;
@@ -1975,6 +1976,10 @@ fn clone_run_for_shadow(r: Run) -> Run {
     buffer: r.buffer,
     vector_buffer: r.vector_buffer,
     after_hook: r.after_hook,
+    taken_by: r.taken_by,
+    taken: [for x in r.taken { x }],
+    hosted_in: [for x in r.hosted_in { x }],
+    fields_took: [for x in r.fields_took { x }],
     answer: r.answer,
     answer_holds: r.answer_holds,
     imprecise: r.imprecise,
@@ -2440,6 +2445,10 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       s = asg!.st;
       out_val = asg!.val;
       if child_rec {
+        hp = store_records_hosted::hosted_place(r, val, "OpChildRec");
+        if hp != null {
+          r.hosted_in += [HostedIn { record: x, h: hp!.h, slot: hp!.slot }];
+        }
         s.nonnull = iset_add(s.nonnull, x);
       }
       s.placed = [for pl in s.placed if pair_a(pl) != x { pl }];

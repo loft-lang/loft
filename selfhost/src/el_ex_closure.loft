@@ -46,6 +46,7 @@ use el_ex_link;
 use el_ex_copy;
 use scope_fn;
 use opt_length;
+use opt_vr_leaves;
 use el_vp_census;
 use diagnostics;
 use el_ex_into;
@@ -455,6 +456,24 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           }
         }
         raw_caps += chosen;
+      }
+      // The same for a capture that names a place in a value (`q = &o.i`): the lambda captures `o`
+      // as well, and that slot owns the store (loft#3007).
+      if e.context >= 0 && env_variable("LOFT_NO_VIEWED_VALUE_CAPTURE") == null {
+        viewed: vector<text> = [];
+        droppable = [for x in vars.vars { opt_vr_leaves::owns_droppable(e.b, x.type_def[0] ?? ir::TyVoid) }];
+        for rc in raw_caps {
+          rv = el_vars::program_var(vars, rc);
+          if rv >= 0 && !vars.vars[rv].argument {
+            for o in own::viewed_values(vars.vars, rv, droppable) {
+              on = vars.vars[o]!.name;
+              if !viewed.contains(on) && !raw_caps.contains(on) && !el_vars::binding_ended(vars, o) {
+                viewed += [on];
+              }
+            }
+          }
+        }
+        raw_caps += viewed;
       }
       // (The captures are the FIRST pass's, as Rust's `capture_context` is: a local of the
       // enclosing body bound only after the lambda, `h = …` below it, is no capture on the

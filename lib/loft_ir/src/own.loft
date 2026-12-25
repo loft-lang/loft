@@ -374,6 +374,59 @@ pub fn depend_of(t: ir::TypeT) -> vector<integer> {
   out
 }
 
+// loft#3007, `@FR-L-CapOne` — `Function::viewed_values`: the locals of this frame that hold the
+// values local `v` names a place in: `o` for `q = &o.i`, and `o` and `p` for `q = if c { o.i } else
+// { p.i }` where the place owns a droppable.  None for a value of its own, which a plain bind of
+// anything that can be copied is (`@FR-B-Copy`); `droppable` says per variable what cannot.  A
+// parameter's value is the caller's, and a hidden local is no name a lambda can capture.  So a loop
+// variable names no value here: it reads the walked vector through the loop's own name for it, and a
+// record rebuilt each pass cannot own that vector.
+pub fn viewed_values(vars: vector<ir::Variable>, v: integer, droppable: vector<boolean>) -> vector<integer> {
+  out: vector<integer> = [];
+  seen = [v];
+  work = named_deps(vars, v, droppable);
+  #ends "each local is followed once, and only following one adds to the work"
+  while len(work) > 0 {
+    r = work[len(work) - 1]!;
+    work.remove(len(work) - 1);
+    if has(seen, r) {
+      continue;
+    }
+    seen += [r];
+    through = named_deps(vars, r, droppable);
+    if len(through) == 0 {
+      out += [r];
+    }
+    append_all(work, through);
+  }
+  out
+}
+
+// The locals of this frame, each named by the program, that link or droppable `v` borrows from.
+fn named_deps(vars: vector<ir::Variable>, v: integer, droppable: vector<boolean>) -> vector<integer> {
+  out: vector<integer> = [];
+  if !vars[v]!.amp_link && !vars[v]!.amp_container_link && !droppable[v]! {
+    return out;
+  }
+  for r in depend_of(vars[v]!.type_def[0] ?? ir::TyVoid) {
+    if r != v && r >= 0 && r < len(vars) {
+      x = vars[r]!;
+      if !x.argument && !label_of(x).starts_with("_") && !holds_fn(x.type_def[0] ?? ir::TyVoid) {
+        out += [r];
+      }
+    }
+  }
+  out
+}
+
+fn holds_fn(t: ir::TypeT) -> boolean {
+  match t {
+    TyFunction { args: _, result: _, dep: _, consts: _ } => true,
+    TyOptional { inner } => holds_fn(inner),
+    _ => false
+  }
+}
+
 // `@FR-B-Ref-StoredRef` — can a value of type `from` hold, anywhere inside it, a stored
 // `reference<T>` field: a pointer into a store the value does not own, which no dependency of
 // its variable names?  The field's type carries the share marker in its deps.  An unresolved

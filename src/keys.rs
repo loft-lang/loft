@@ -4209,6 +4209,15 @@ pub fn chosen_closure_capture() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CHOSEN_CLOSURE_CAPTURE"))
 }
 
+/// `LOFT_NO_VIEWED_VALUE_CAPTURE=1` — a lambda that captures a place in a value (`q = &o.i`)
+/// captures only that name (`Function::viewed_values`, `@FR-L-CapOne`): no slot of its record has
+/// the value's type, so the drop hooks outside the place never run, and two places free it twice.
+#[must_use]
+pub fn viewed_value_capture() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_VIEWED_VALUE_CAPTURE"))
+}
+
 /// `LOFT_NO_ARM_CAPTURE_RELEASE=1` — a closure record a return's arm leaves behind lets go of
 /// every capture where it shares one (`ArmLetsGo`, `@FR-L-CapOwn`): a store only that record
 /// adopted is then released by nobody.
