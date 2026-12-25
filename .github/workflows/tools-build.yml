@@ -6,7 +6,8 @@ name: Tools (loft and its check tools, for Linux)
 # downloads them instead of building them.  What is offered already is not built again: a push that
 # changes no tool builds nothing.  Beside the builds run the language suite, clippy, the
 # registers, the documents' checks and the censuses, and after them loft-in-loft programs with
-# the tools as they are offered.
+# the tools as they are offered.  When all of them pass and all is offered, the last job moves
+# `integration-ready`, the branch agents bring their work up to date with.
 # One pass at a time: `integration` is pushed again once the pass before is finished.
 
 on:
@@ -445,3 +446,32 @@ jobs:
           python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --changed "$base"
       - name: A fixed sample of the corpus
         run: python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --shard 0/40
+
+  ready:
+    # @windows-exempt: moves a branch; what it stands for are the Linux builds above
+    name: integration-ready
+    # Every job that can be red over the commit; `emitted-c` only reports.
+    needs: [loft, tools, state, suite, clippy, registers, programs, documents, census, hygiene]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Can all of it be downloaded
+        # Asked twice, since an answer that did not come is no missing file.
+        run: python3 scripts/lil_tools_publish.py --ready || { sleep 70; python3 scripts/lil_tools_publish.py --ready; }
+      - name: Move integration-ready to this commit
+        # Never forced: the branch only moves forward, so work based on it stays based on it.
+        run: |
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/integration-ready 2>/dev/null; then
+            echo "integration-ready holds this commit already"
+            exit 0
+          fi
+          git push origin "$GITHUB_SHA:refs/heads/integration-ready" && exit 0
+          echo "::error::Every check passed and all is offered, but GitHub refused to move integration-ready" \
+            "(its reason is above).  This job's token may not add a changed workflow file to a branch;" \
+            "then the agent that does the joins moves it: git push origin $GITHUB_SHA:refs/heads/integration-ready"
+          exit 1
