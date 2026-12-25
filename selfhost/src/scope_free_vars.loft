@@ -366,10 +366,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   // A null-arm or joined record return: hoist the value to `__ret_N`, run the sweep's frees
   // against it, then free each join source unless it is the value returned.
   if is_return && !expr_is_terminal && (len(null_arm) > 0 || len(rebound_sources) > 0 || view_guarded) {
-    s.ret_temp_counter += 1;
-    tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
-    scope_scan::set_scope_of(s, tmp, s.scope);
-    s.var_order += [tmp];
+    tmp = returned_temp(s, f, tp);
     // A function whose published return names its `__closure` keeps the guarded release on
     // every arm, never the per-arm one: the store it hands back may be its closure's, and only
     // the identity guard tells the two apart.  Its callers reach it through a function value
@@ -487,10 +484,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     _ => {}
   }
   if is_return && is_value_return_type(tp) {
-    s.ret_temp_counter += 1;
-    tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
-    scope_scan::set_scope_of(s, tmp, s.scope);
-    s.var_order += [tmp];
+    tmp = returned_temp(s, f, tp);
     result = bind_return_temp(s, b, tmp, expr, f);
     free_copied_text_sources(b, s, result, expr, ls, f);
     result += ls;
@@ -499,10 +493,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   }
   // loft#754 — a HEAP return whose tail is a PLACE read: evaluate, free, return the value.
   if is_return && ret_var == scope_fn::NONE && is_heap_return_type(tp) && !(expr is NdVar) && is_place_read(b, expr) {
-    s.ret_temp_counter += 1;
-    tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
-    scope_scan::set_scope_of(s, tmp, s.scope);
-    s.var_order += [tmp];
+    tmp = returned_temp(s, f, tp);
     result = bind_return_temp(s, b, tmp, expr, f);
     result += ls;
     result += [ir::NdReturn { inner: ir::NdVar { n: tmp } }];
@@ -511,10 +502,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   // loft#793 — the CALL sibling for a heap return with no return buffer (a nullable one): hoist
   // the call, each pending record or vector free conditional on not being the hoisted store.
   if is_return && ret_var == scope_fn::NONE && is_heap_return_type(tp) && !has_return_buffer(def) && tail_is_value_call(b, expr) {
-    s.ret_temp_counter += 1;
-    tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
-    scope_scan::set_scope_of(s, tmp, s.scope);
-    s.var_order += [tmp];
+    tmp = returned_temp(s, f, tp);
     for i in 0..len(ls) {
       match ls[i]! {
         NdCall { def_nr, args } => if def_nr == s.ops.free_ref && len(args) > 0 {
@@ -1250,6 +1238,20 @@ fn sink_borrowing_branch(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, exp
     return [scope_fn::v_set(tmp, ir::NdNull), sink(s, expr, tmp)];
   }
   []
+}
+
+// `@FR-H-Free` — the temp `__ret_N` a `return` binds its value to while the frame's frees run.  The
+// return hands the value out on every path that writes the temp, so no sweep owes it a release and
+// it stays out of `var_order`.  Swept, the end of an enclosing scope freed the slot on the path
+// that did not return, where nothing wrote it.
+fn returned_temp(s: scope_scan::Scopes, f: ir::Function, tp: ir::TypeT) -> integer {
+  s.ret_temp_counter += 1;
+  tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
+  scope_scan::set_scope_of(s, tmp, s.scope);
+  if env_variable("LOFT_NO_RETURN_TEMP_LEAVES") != null {
+    s.var_order += [tmp];
+  }
+  tmp
 }
 
 // A value branch an arm of which borrows a frame

@@ -455,6 +455,12 @@ and a candidate the early `return` of another store frees, as its dense twin is 
 loft#2727); **`LOFT_NO_NULLABLE_JOIN_SOURCE=1`** asks its type bare, so the run that hands out <!-- doc-lint: ok -->
 another store leaves the one it minted owned by nobody.  Guards
 `loft-suite/rules/ownership/O-Buffer/2727-…`.
+The temp a `return` binds its value to while the frame's frees run (`__ret_N`) is released by no
+scope's end, since the return hands it out on every path that writes it (`@FR-H-Free`, loft#3020,
+`Scopes::returned_temp`); **`LOFT_NO_RETURN_TEMP_LEAVES=1`** sweeps it, so a match arm that goes on
+beside a bare `return if c { E { .. } } else { null }` frees a slot nothing wrote: the interpreter
+frees what an earlier value left there, and C reads null.  Guards
+`loft-suite/rules/heap/H-Free/3020-…`.
 A call to a generic given a nullable record VALUE (a field, an element read) binds its type
 variable to `S?`, the author's spelling of the `__nullable<S>` storage (`@FR-L-Null`,
 `@FR-G-Mono`, loft#2729, `Parser::resolve_type_var`); inside a collection's type the wrapper is <!-- doc-lint: ok -->

@@ -496,6 +496,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A `return` that is a whole match arm no longer stops the interpreter.**  With
+`Stop => return if found { E { a: 1 } } else { null },` beside an arm that goes on, the
+interpreter could stop a correct program with "a store was freed twice" (loft#3020).  A compiled
+program was right already.
+
 **Two records made in one function, each captured by a closure, compile.**  Where their elements
 had a drop hook and each record was handed to a function with its closure, the compiler never
 finished.
