@@ -174,8 +174,11 @@ subject beside the round before.
 
 On GitHub, for a sample of the corpus and its largest programs: open the page of the run
 (`gh run view <run id> -R loft-lang/loft --web`).  The report has the number of programs and
-functions that differ, the programs that are furthest apart, the ones only one side accepts, and
-the processor time and peak memory of Rust and of each of the three steps.  The differences:
+functions that differ, the causes with the one in most programs first, the programs that are
+furthest apart, the ones only one side accepts, and the processor time and peak memory of Rust and
+of each of the three steps.  A cause has the first line that differs, the step it comes from, and
+the smallest program that shows it.  Every function that differs is a line of `functions.tsv`,
+beside the differences themselves:
 
 ```bash
 gh run download <run id> -R loft-lang/loft -n emitted-c -D /tmp/emitted-c
@@ -188,12 +191,13 @@ python3 scripts/emit_compare.py prog.loft --out /tmp/emit
 ```
 
 It ends with the same report, and `/tmp/emit/0000-prog.loft.diff` is the difference, Rust's lines
-with `-`.  The first word of its answer:
+with `-`.  Rust's side is `loft --emit-c`.  A run and `--ship` compile other forms, which are not
+compared.  Only `same` is equal:
 
 | Answer | Meaning |
 |---|---|
 | `same` | the texts are equal |
-| `differs in numbers or order only` | often another numbering of types, which means nothing; a changed constant reads the same, so look |
+| `differs in numbers or order only` | a difference as the next one; often another numbering of types or functions |
 | `differs` | another text; the answer of the program can still be the same |
 | `only Rust writes C`, `only loft in loft writes C` | one side refused; the column `why` has the message |
 
