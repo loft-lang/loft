@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,8 +50,8 @@ class Plan(unittest.TestCase):
         self.assertEqual(legs[0]["args"], "--test btree --lib --test ownership_drop_gate")
         self.assertEqual(pins, "yes")
 
-    def test_without_a_ready_commit_every_curated_binary_runs_once(self):
-        legs, pins = self.plan([], base=("b" * 40, "origin/integration-ready does not exist"))
+    def test_without_a_green_commit_every_curated_binary_runs_once(self):
+        legs, pins = self.plan([], base=("b" * 40, "no commit before it was green"))
         self.assertEqual((len(legs), pins), (pass_tests.MOST, "yes"))
         flags = " ".join(l["args"] for l in legs)
         for b in set(ci_shards.all_binaries()) - ci_shards.heavy_of_a_push() - ci_shards.excluded_binaries() - pass_tests.OWN_JOB:
@@ -63,9 +64,35 @@ class Plan(unittest.TestCase):
             self.plan([step("tests"), step("a new check")])
 
     def test_every_answer_names_a_job(self):
-        text = (after.ROOT / ".github/workflows/tools-build.yml").read_text(encoding="utf-8")
-        for job in set(pass_tests.ANSWERED.values()):
-            self.assertIn(f"\n  {job}:\n", text)
+        jobs = self.jobs("tools-build.yml") | self.jobs("ready-checks.yml")
+        self.assertLessEqual(set(pass_tests.ANSWERED.values()), jobs)
+
+    def jobs(self, name):
+        text = (after.ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+        return set(re.findall(r"^  ([a-z][a-z-]*):$", text.split("\njobs:\n")[1], re.M))
+
+    def test_no_check_runs_on_integration_and_on_ready(self):
+        self.assertEqual(self.jobs("tools-build.yml") & self.jobs("ready-checks.yml"), {"timings"})
+
+
+class Base(unittest.TestCase):
+    """From which commit the change is measured: HEAD~1 and HEAD~2 stand for ready commits."""
+
+    def base(self, green):
+        with mock.patch.object(pass_tests, "green_commits", lambda: green):
+            return pass_tests.base_of(None)
+
+    def setUp(self):
+        self.one, self.two = (pass_tests.git("rev-parse", r).stdout.strip() for r in ("HEAD~1", "HEAD~2"))
+
+    def test_the_newest_green_ancestor(self):
+        self.assertEqual(self.base(["0" * 40, self.one, self.two]), (self.one, None))
+        # The checks of HEAD~1 were red, so it is not among the green ones: its change is tested again.
+        self.assertEqual(self.base([self.two]), (self.two, None))
+
+    def test_none_and_no_answer_take_the_whole_set(self):
+        self.assertIn("no commit", self.base([])[1])
+        self.assertIn("does not say", self.base(None)[1])
 
 
 if __name__ == "__main__":

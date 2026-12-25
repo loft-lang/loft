@@ -95,9 +95,16 @@ class Overview(unittest.TestCase):
         runs = [run("new", "cancelled"), run("off", "success"), run("old", "failure")]
         with mock.patch.object(over, "out", lambda *a, **k: json.dumps({"workflow_runs": runs})), \
              mock.patch.object(over, "is_ancestor", lambda a, b: a in ("old", "new")):
-            mine, ran = over.rounds("new")
+            mine, ran = over.runs_of("ready-round.yml", "new")
         self.assertIn("not run", over.say(mine))
         self.assertEqual((ran["head_sha"], over.say(ran)), ("old", "RED"))
+
+    def test_only_green_checks_carry_a_pull_request(self):
+        run = lambda how, state="completed": {"conclusion": how, "status": state, "html_url": "url"}
+        self.assertIn("a pull request can be cut", over.verdict(run("success")))
+        self.assertIn("not run", over.verdict(run("cancelled")))
+        for other in (None, run("failure"), run("cancelled"), run("timed_out"), run(None, "in_progress")):
+            self.assertIn("no pull request", over.verdict(other))
 
     def test_the_parts_of_a_round_add_up_and_a_missing_one_shows(self):
         got = over.measures("subject\tcount\tof\tpart\nprograms\t9\t10\t0/2\nprograms\t8\t10\t1/2\nprograms\t8\t10\t1/2\n"

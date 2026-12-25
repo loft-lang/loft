@@ -5,19 +5,20 @@
 
     scripts/ready_overview.py [COMMIT]       COMMIT is origin/integration-ready unless given
 
-It asks GitHub and git, and changes nothing.  Four parts:
+It asks GitHub and git, and changes nothing.  Its parts:
 
   fixed         the issues whose fix (`Fixes #N`) the commit has and `main` has not.
   found         the open issues found by way of those (`Found-via: #N`, and so on from there)
                 whose fix it does not have.  One whose text says `measured on main @ <sha>`, with a
-                commit of main, is a defect main has already.  Any other is in the way: nobody has
-                said yet that the fixes did not cause it.
-  the round     what `ready-round.yml` said of this commit, or of which older one.
+                commit of main, is a defect main has already.  Any other is to be looked at first:
+                nobody has said yet that the fixes did not cause it.
+  the round     what `ready-round.yml` said of this commit, or of which older one.  It only reports.
   without Rust  what the last round measured of the loft-written compiler against the Rust one, a
                 line per subject beside the round before.  A line nobody measured says so.
 
-The last line says whether anything is in the way.  Whether a pull request is opened is not decided
-here.
+The last line says whether a pull request can be cut from the commit: when its checks
+(`ready-checks.yml`) are green.  The line before it names what to look at first.  Whether a pull
+request is opened is not decided here.
 """
 import argparse
 import csv
@@ -36,10 +37,10 @@ FIXES = re.compile(r"^\s*(?:Fixes|Closes|Resolves):?\s+(?:loft)?#(\d+)\b", re.I 
 # `loft-libs-world#81` is an issue of another repository.
 FOUND_VIA = re.compile(r"(?<![\w/-])#(\d+)")
 ON_MAIN = re.compile(r"measured on main @ `?([0-9a-f]{7,40})", re.I)
-# A round's state as it is said here, by the run's conclusion.
-ROUND = {"success": "green", "failure": "RED", "cancelled": "not run (it made way for a pull request, or was stopped)",
+# A run's state as it is said here, by its conclusion.
+ROUND = {"success": "green", "failure": "RED", "cancelled": "not run (stopped, or it made way for a pull request or a newer commit)",
          "timed_out": "RED (out of time)", "startup_failure": "not run (GitHub could not start it)"}
-# What the page of readiness holds: a job of the pass or of the round writes the number, in `ready.tsv` among its tables
+# What the page of readiness holds: a job of the checks or of the round writes the number, in `ready.tsv` among its tables
 # (`subject`, `count`, `of`, `part`).  A `~` counts what is still to go, any other what is there.
 SUBJECTS = [
     ("programs", "programs that pass both halves", "selfhost/bench/lil_check.py"),
@@ -99,9 +100,9 @@ def measured_on(body, main):
     return next((sha for sha in ON_MAIN.findall(body or "") if is_ancestor(sha, main)), None)
 
 
-def rounds(commit):
-    """The round of `commit`, or the newest one that ran on a commit before it."""
-    runs = json.loads(out("gh", "api", f"repos/{REPO}/actions/workflows/ready-round.yml/runs?event=workflow_dispatch&per_page=50",
+def runs_of(workflow, commit):
+    """The run of `workflow` on `commit`, and the newest one that ran on it or a commit before it."""
+    runs = json.loads(out("gh", "api", f"repos/{REPO}/actions/workflows/{workflow}/runs?event=workflow_dispatch&per_page=50",
                           ok=(0, 1)) or "{}").get("workflow_runs") or []
     mine = [r for r in runs if r["head_sha"] == commit]
     ran = [r for r in runs if r["conclusion"] in ("success", "failure") and is_ancestor(r["head_sha"], commit)]
@@ -110,6 +111,13 @@ def rounds(commit):
 
 def say(run):
     return ROUND.get(run["conclusion"], run["conclusion"]) if run["status"] == "completed" else f"still {run['status']}"
+
+
+def verdict(run):
+    """The one line: can a pull request be cut from the commit whose checks are `run`."""
+    if run and run["conclusion"] == "success":
+        return f"a pull request can be cut from this commit: its checks are green  {run['html_url']}"
+    return ("no pull request from this commit: its checks " + (f"are {say(run)}  {run['html_url']}" if run else "were not started"))
 
 
 def measures(text):
@@ -125,7 +133,7 @@ def measures(text):
 
 
 def by_commit(names):
-    """The archives of a commit's pass and of its round together, the newest commit first.
+    """The archives of a commit's pass, checks and round together, the newest commit first.
     `names` are `(made, release, archive)`; a run made again counts once, by its last archive."""
     groups = {}
     for _, tag, name in sorted(names, reverse=True):
@@ -140,7 +148,7 @@ def kept_measures():
     listed = json.loads(out("gh", "release", "list", "-R", REPO, "-L", "200", "--json", "tagName"))
     for tag in sorted((r["tagName"] for r in listed if r["tagName"].startswith("timings-")), reverse=True)[:2]:
         assets = json.loads(out("gh", "release", "view", tag, "-R", REPO, "--json", "assets"))["assets"]
-        names += [(a["createdAt"], tag, a["name"]) for a in assets if a["name"].startswith(("pass-", "round-"))]
+        names += [(a["createdAt"], tag, a["name"]) for a in assets if a["name"].startswith(("pass-", "checks-", "round-"))]
     kept = []
     with tempfile.TemporaryDirectory() as tmp:
         for commit, archives in by_commit(names)[:12]:
@@ -209,14 +217,16 @@ def main():
         if not sha:
             way.append(f"#{n}")
 
-    mine, ran = rounds(commit)
+    mine, ran = runs_of("ready-round.yml", commit)
     print("\nthe round: " + (f"{say(mine)}  {mine['html_url']}" if mine else "not started for this commit"))
     if not mine or mine["conclusion"] != "success":
-        way.append("no green round on this commit")
         if ran and ran != mine:
             print(f"  the last one ran on the older {ran['head_sha'][:10]}: {say(ran)}  {ran['html_url']}")
     readiness(kept_measures())
-    print("\n" + (f"in the way: {', '.join(way)}" if way else "nothing in the way: this commit can carry a pull request"))
+    print()
+    if way:
+        print(f"to look at first: {', '.join(way)}")
+    print(verdict(runs_of("ready-checks.yml", commit)[0]))
 
 
 if __name__ == "__main__":
