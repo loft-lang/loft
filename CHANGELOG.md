@@ -496,6 +496,13 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A vector bound to a call or to itself keeps what it holds.**  After
+`w = if c { f() } else { w }`, where `f` is a function value, `w += [x]` answered `[x]` alone:
+everything `w` held was gone.  In a loop, `w = if c { grow(w) } else { w }` lost it as well, for a
+named function too.  Both now answer what they say.  In the same shapes, a call through a function
+value that ends a block (`total({ …; f() })`), or whose answer is dropped, no longer leaks, and
+`w = if c { f() } else { g() }` no longer frees a store twice.
+
 **A closure that captures a value and a part of it frees the value once.**  `q = o.i;
 fn() { q.a + o.k }`, with `o` a local of the function that answers the closure, freed `o` twice,
 and ran a drop hook in it twice.  The same held for an element, a loop variable or a link into a

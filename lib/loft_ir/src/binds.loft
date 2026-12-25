@@ -2600,6 +2600,16 @@ fn reads_a_view_over(f: ir::Function, value: ir::Node, v: integer, ws: vector<in
             break;
           }
         }
+        // A local bound per arm views the store of whichever arm ran, and its type names one of
+        // them: the others are its join owners.
+        if own::opaque_call_tail_lift() {
+          for x in f.variables[w]!.join_owners {
+            if x >= 0 && !(views[w] ?? false) && (views[x] ?? false) {
+              views[w] = true;
+              grew = true;
+            }
+          }
+        }
       }
     }
     for bw in ws {

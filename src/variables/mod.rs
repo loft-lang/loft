@@ -3132,7 +3132,19 @@ impl Function {
         {
             self.join_tuple_backings(var_nr, &b);
         }
-        self.depend_on_all(var_nr, &type_def.depend());
+        let on = type_def.depend();
+        // `@FR-O-Complete` — a value that borrows only `var_nr` itself (`w = if c { f() } else
+        // { w }`) names no other store: on that path the variable holds the one it had.  Written
+        // over the backing it names, the self-dep read as "has no store", and the next append
+        // minted an empty one in its place.
+        if on.as_slice() == [var_nr]
+            && crate::keys::opaque_call_tail_lift()
+            && var_nr != u16::MAX
+            && !self.tp(var_nr).depend().is_empty()
+        {
+            return;
+        }
+        self.depend_on_all(var_nr, &on);
     }
 
     /// Give `var_nr` every dep in `on`, for a caller that already holds the list.

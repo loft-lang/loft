@@ -494,7 +494,7 @@ fn lift_deps(base_witness: integer) -> vector<integer> {
 // loft#1248), since the deps proxy (`@FR-O-Proxy`) is right about one arm only; a collection
 // `Join` is decided by store identity against its base (loft#1257), and a collection result is
 // owned as a record is (loft#1177).
-fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function, outer_call: integer) -> ir::TypeT? {
+pub fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function, outer_call: integer) -> ir::TypeT? {
   v_nr = match scope_fn::unspan(val) { NdCallRef { var } => var, _ => return null };
   defs = scope_scan::defs(s, b);
   target = own::fnref_target(defs, v_nr);
@@ -946,12 +946,15 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   // callee's fresh record is the block's value, read inline, and owned by nothing.  Lifted
   // whole, it is the bound spelling `x = { … }; vif(x, …)`, whose local the scope frees.  Only a
   // call or another plain block is asked.  `LOFT_NO_BLOCK_TAIL_LIFT=1` leaves it inline.
-  if u is NdBlock && bname != "ncc" && bname != "ncr" && bname != "Object" && len(scope_fn::depend(bres)) == 0
+  if u is NdBlock && bname != "ncc" && bname != "ncr" && bname != "Object"
     && len(bops) > 0 && !env_set("LOFT_NO_BLOCK_TAIL_LIFT") {
     last = bops[len(bops) - 1]!;
     tail_asked = match scope_fn::unspan(last) {
-      NdCall => true,
-      NdBlock { block: inner } => inner[0].name != "ncc" && inner[0].name != "ncr" && inner[0].name != "Object",
+      NdCall => len(scope_fn::depend(bres)) == 0,
+      // (The type of a call through a function value names an argument whatever the function
+      // does with it, so it decides nothing here: `callref_owned_return` does.)
+      NdCallRef => own::opaque_call_tail_lift(),
+      NdBlock { block: inner } => inner[0].name != "ncc" && inner[0].name != "ncr" && inner[0].name != "Object" && (len(scope_fn::depend(bres)) == 0 || own::opaque_call_tail_lift()),
       _ => false
     };
     if tail_asked {

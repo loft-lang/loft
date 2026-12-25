@@ -341,6 +341,13 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_BLOCK_TAIL_LIFT=1`** (scope pass, BOTH backends) leaves a plain block argument
   whose tail is a call inline (`vif({ mk(k) }, mk(1))`; `scopes::inline_returns`): the record
   the call made is owned by nothing, one store per evaluation (`@FR-H-Free`).
+- **`LOFT_NO_FN_VALUE_TAIL_LIFT=1`** (parser and scope pass, BOTH backends) gives the answer of a
+  call through a function value no owner where it ends a block used inline, where nothing resolves
+  the function an arm calls, or where the value is dropped: one store per evaluation leaks.  A
+  vector local bound to such an arm is then bound as one value: the next append drops what it held
+  (`w = if c { f() } else { w }; w += [0]`), two such arms free one store twice, and a call that
+  reads the local it replaces reads it cleared (`Parser::vec_arm_copies`, `name_arm_owners`;
+  `@FR-O-Complete`, `@FR-O-Detach`).
 - **`LOFT_NO_WRITE_ROOT_INDEX=1`** (scope pass, BOTH backends) counts every variable of a written
   place as written, the locals of its index included (`parser::collect_write_roots`): a plain
   bind read only to choose the element (`op` in `stack[base + op.a] = x`) then copies
