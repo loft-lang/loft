@@ -352,10 +352,8 @@ fn check_type_qual_visibility(e: el::El, lib_source: integer, lib: text, name: t
   if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
     return;
   }
-  for ex_nm in el::exported_names(e, lib_source) {
-    if ex_nm.key == name && !e.name_only.contains(d) {
-      return;
-    }
+  if el::exported(e, lib_source, name) >= 0 && !e.name_only.contains(d) {
+    return;
   }
   spelling = "`{lib}::{name}`";
   if el::is_private_import(e, lib_source, name, d) {
@@ -498,7 +496,7 @@ pub fn narrow_width(spec: ir::IntegerSpec) -> integer {
 // depth of a vector or a `?`.  Pass 1 compares a field declared before its struct this way.
 pub fn adopted(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
-    TyUnknown { n } => if n > 0 && e.adopted.contains(n) && len(el::def(e, n).returned) > 0 && !(el::def(e, n).returned[0]! is TyUnknown) { el::def(e, n).returned[0]! } else { t },
+    TyUnknown { n } => if n > 0 && e.adopted.contains(n) && len(el::def(e, n).returned) > 0 && !(e.b.data.definitions[n]!.returned[0]! is TyUnknown) { e.b.data.definitions[n]!.returned[0]! } else { t },
     TyVector { inner, dep } => ir::TyVector { inner: adopted(e, inner), dep: dep },
     TyOptional { inner } => ir::TyOptional { inner: adopted(e, inner) },
     _ => t
@@ -1207,7 +1205,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
                 vt = ir::TyReference { n: vd, dep: [] };
                 return if nullable { ir::TyOptional { inner: vt } } else { vt };
               }
-              it = el::def(e, inst).returned[0] ?? ir::TyVoid;
+              it = e.b.data.definitions[inst]!.returned[0] ?? ir::TyVoid;
               return if nullable { ir::TyOptional { inner: it } } else { it };
             }
             if inst < 0 {
@@ -1264,7 +1262,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
             }
           }
           if len(matches) == 1 {
-            art = el::def(e, matches[0]!).returned[0] ?? ir::TyReference { n: matches[0]!, dep: [] };
+            art = e.b.data.definitions[matches[0]!]!.returned[0] ?? ir::TyReference { n: matches[0]!, dep: [] };
             return if nullable { ir::TyOptional { inner: art } } else { art };
           }
           au = ir::TyUnknown { n: 0 };
@@ -1287,7 +1285,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           for aif2 in el::expand_interface_bounds(e, [id0]) {
             ad2 = el::def_nr(e, "{el::def(e, aif2).name}.{assoc}");
             if ad2 >= 0 {
-              art2 = el::def(e, ad2).returned[0] ?? ir::TyReference { n: ad2, dep: [] };
+              art2 = e.b.data.definitions[ad2]!.returned[0] ?? ir::TyReference { n: ad2, dep: [] };
               return if nullable { ir::TyOptional { inner: art2 } } else { art2 };
             }
           }
@@ -1344,7 +1342,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       // enum its values have.  A plain enum's value names no type; diagnosed on pass 2 (loft#1577).
       if el::def(e, d).def_type == el::DT_ENUM_VALUE {
         parent_d = el::def(e, d).parent;
-        plain = match el::def(e, parent_d).returned[0] ?? ir::TyVoid { TyEnum { is_ref } => !is_ref, _ => false };
+        plain = match e.b.data.definitions[parent_d]!.returned[0] ?? ir::TyVoid { TyEnum { is_ref } => !is_ref, _ => false };
         if !e.first_pass && plain {
           enum_name = el::def(e, parent_d).name;
           el::diag_error(e, at, "'{name}' is a value of the plain enum '{enum_name}', not a type — nothing ever has type '{name}', so it cannot be a parameter, field or result type; take a '{enum_name}' and 'match' on its value");
@@ -1352,7 +1350,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         r = ir::TyReference { n: d, dep: [] };
         return if nullable { ir::TyOptional { inner: r } } else { r };
       }
-      t = el::def(e, d).returned[0] ?? ir::TyUnknown { n: d };
+      t = e.b.data.definitions[d]!.returned[0] ?? ir::TyUnknown { n: d };
       // An integer alias with a `size(n)` (`u8`, `i32`) stamps that width onto the spec, so it
       // travels with the type into a collection's element and a narrow store's checks.
       fs = el::def(e, d).forced_size;
@@ -1491,7 +1489,7 @@ pub fn function_value_type(e: el::El, d: integer) -> ir::TypeT {
   if el::def(e, d).returned_const {
     bits += 1 << 33;
   }
-  fret = el::def(e, d).returned[0] ?? ir::TyVoid;
+  fret = e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid;
   if el::def(e, d).returned_ref {
     match base(fret) {
       TyEnum { n: syn, is_ref } => {
@@ -2048,7 +2046,7 @@ pub fn hook_of(e: el::El, t: integer, h: text) -> integer {
 }
 
 // `owns_droppable_walk`: a value of definition `t` holds a droppable — its own hook, a field's,
-// a variant's — each definition visited once on a path.
+// a variant's — each definition visited once per walk.
 pub fn owns_droppable(e: el::El, t: integer, path: vector<integer>) -> boolean {
   owns_hook(e, t, "#drop", path)
 }
@@ -2056,15 +2054,20 @@ pub fn owns_droppable(e: el::El, t: integer, path: vector<integer>) -> boolean {
 // `owns_droppable_walk` for any hook (`copy_reach`'s `leases` for `OpCopy`): a value of
 // definition `t` holds a type declaring hook `h` — its own, a field's, a variant's.
 pub fn owns_hook(e: el::El, t: integer, h: text, path: vector<integer>) -> boolean {
-  if t < 0 || path.contains(t) {
+  seen = [for p in path { p }];
+  owns_hook_seen(e, t, h, seen)
+}
+
+fn owns_hook_seen(e: el::El, t: integer, h: text, seen: &vector<integer>) -> boolean {
+  if t < 0 || seen.contains(t) {
     return false;
   }
-  path += [t];
+  seen += [t];
   if hook_of(e, t, h) >= 0 {
     return true;
   }
   for a in el::def(e, t).attributes {
-    if type_owns_hook(e, a.typedef[0] ?? ir::TyVoid, h, path) {
+    if type_owns_hook_seen(e, a.typedef[0] ?? ir::TyVoid, h, seen) {
       return true;
     }
     // (`@FR-L-CapOwn`: once the fn fields are settled, a fn field whose closure record has
@@ -2073,9 +2076,11 @@ pub fn owns_hook(e: el::El, t: integer, h: text, path: vector<integer>) -> boole
       return true;
     }
   }
-  for x in e.b.data.definitions {
-    if x.def_type == el::DT_ENUM_VALUE && x.parent == t && owns_hook(e, x#index, h, path) {
-      return true;
+  if e.b.data.definitions[t]!.def_type == el::DT_ENUM {
+    for x in e.b.data.definitions {
+      if x.def_type == el::DT_ENUM_VALUE && x.parent == t && owns_hook_seen(e, x#index, h, seen) {
+        return true;
+      }
     }
   }
   false
@@ -2098,17 +2103,22 @@ pub fn fn_field_record(e: el::El, a: ir::Attribute) -> integer {
 
 // `Data::type_holds_generator`: a value of this type holds a generator's frame — an
 // `iterator<…>` itself, or one in a field, a variant's field, an element or a tuple member —
-// each definition visited once on a path.
+// each definition visited once per walk.
 pub fn holds_generator(e: el::El, t: ir::TypeT, path: vector<integer>) -> boolean {
+  seen = [for p in path { p }];
+  holds_generator_seen(e, t, seen)
+}
+
+fn holds_generator_seen(e: el::El, t: ir::TypeT, seen: &vector<integer>) -> boolean {
   match t {
     TyIterator { step: _ } => true,
-    TyVector { inner } => holds_generator(e, inner, path),
-    TyOptional { inner } => holds_generator(e, inner, path),
-    TyRefVar { inner } => holds_generator(e, inner, path),
-    TyRewritten { inner } => holds_generator(e, inner, path),
+    TyVector { inner } => holds_generator_seen(e, inner, seen),
+    TyOptional { inner } => holds_generator_seen(e, inner, seen),
+    TyRefVar { inner } => holds_generator_seen(e, inner, seen),
+    TyRewritten { inner } => holds_generator_seen(e, inner, seen),
     TyTuple { elems } => {
       for m in elems {
-        if holds_generator(e, m, path) {
+        if holds_generator_seen(e, m, seen) {
           return true;
         }
       }
@@ -2116,20 +2126,22 @@ pub fn holds_generator(e: el::El, t: ir::TypeT, path: vector<integer>) -> boolea
     },
     _ => {
       d = match t { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => keyed_elem(t) };
-      if d < 0 || path.contains(d) {
+      if d < 0 || seen.contains(d) {
         return false;
       }
-      path += [d];
+      seen += [d];
       for a in el::def(e, d).attributes {
-        if holds_generator(e, a.typedef[0] ?? ir::TyVoid, path) {
+        if holds_generator_seen(e, a.typedef[0] ?? ir::TyVoid, seen) {
           return true;
         }
       }
-      for x in e.b.data.definitions {
-        if x.def_type == el::DT_ENUM_VALUE && x.parent == d {
-          for a in x.attributes {
-            if holds_generator(e, a.typedef[0] ?? ir::TyVoid, path) {
-              return true;
+      if e.b.data.definitions[d]!.def_type == el::DT_ENUM {
+        for x in e.b.data.definitions {
+          if x.def_type == el::DT_ENUM_VALUE && x.parent == d {
+            for a in x.attributes {
+              if holds_generator_seen(e, a.typedef[0] ?? ir::TyVoid, seen) {
+                return true;
+              }
             }
           }
         }
@@ -2146,21 +2158,26 @@ pub fn type_owns(e: el::El, t: ir::TypeT, path: vector<integer>) -> boolean {
 
 // `type_owns` for any hook: a generator's frame is a droppable, and never a lease.
 pub fn type_owns_hook(e: el::El, t: ir::TypeT, h: text, path: vector<integer>) -> boolean {
+  seen = [for p in path { p }];
+  type_owns_hook_seen(e, t, h, seen)
+}
+
+fn type_owns_hook_seen(e: el::El, t: ir::TypeT, h: text, seen: &vector<integer>) -> boolean {
   match t {
-    TyReference { n } => owns_hook(e, n, h, path),
-    TyEnum { n, is_ref } => is_ref && owns_hook(e, n, h, path),
-    TySorted { n } => owns_hook(e, n, h, path),
-    TyIndex { n } => owns_hook(e, n, h, path),
-    TyRadix { n } => owns_hook(e, n, h, path),
-    TyTrie { n } => owns_hook(e, n, h, path),
-    TyHash { n } => owns_hook(e, n, h, path),
-    TyVector { inner } => type_owns_hook(e, inner, h, path),
-    TyOptional { inner } => type_owns_hook(e, inner, h, path),
-    TyRefVar { inner } => type_owns_hook(e, inner, h, path),
-    TyRewritten { inner } => type_owns_hook(e, inner, h, path),
+    TyReference { n } => owns_hook_seen(e, n, h, seen),
+    TyEnum { n, is_ref } => is_ref && owns_hook_seen(e, n, h, seen),
+    TySorted { n } => owns_hook_seen(e, n, h, seen),
+    TyIndex { n } => owns_hook_seen(e, n, h, seen),
+    TyRadix { n } => owns_hook_seen(e, n, h, seen),
+    TyTrie { n } => owns_hook_seen(e, n, h, seen),
+    TyHash { n } => owns_hook_seen(e, n, h, seen),
+    TyVector { inner } => type_owns_hook_seen(e, inner, h, seen),
+    TyOptional { inner } => type_owns_hook_seen(e, inner, h, seen),
+    TyRefVar { inner } => type_owns_hook_seen(e, inner, h, seen),
+    TyRewritten { inner } => type_owns_hook_seen(e, inner, h, seen),
     TyTuple { elems } => {
       for m in elems {
-        if type_owns_hook(e, m, h, path) {
+        if type_owns_hook_seen(e, m, h, seen) {
           return true;
         }
       }
@@ -2338,7 +2355,7 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
             if dep.contains(MARKER) {
               return ir::TyReference { n: inst, dep: dep };
             }
-            return match el::def(e, inst).returned[0] ?? ir::TyVoid { TyEnum { n: en, is_ref } => ir::TyEnum { n: en, is_ref: is_ref, dep: dep }, _ => ir::TyReference { n: inst, dep: dep } };
+            return match e.b.data.definitions[inst]!.returned[0] ?? ir::TyVoid { TyEnum { n: en, is_ref } => ir::TyEnum { n: en, is_ref: is_ref, dep: dep }, _ => ir::TyReference { n: inst, dep: dep } };
           }
         }
       } else if is_open_instance(e, n) {
@@ -2386,7 +2403,7 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
 pub fn stored_ref_read(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
     TyReference { n, dep } => {
-      enum_ref = dep.contains(MARKER) && n >= 0 && n < len(e.b.data.definitions) && match el::def(e, n).returned[0] ?? ir::TyVoid { TyEnum { is_ref } => is_ref, _ => false };
+      enum_ref = dep.contains(MARKER) && n >= 0 && n < len(e.b.data.definitions) && match e.b.data.definitions[n]!.returned[0] ?? ir::TyVoid { TyEnum { is_ref } => is_ref, _ => false };
       if enum_ref { ir::TyEnum { n: n, is_ref: true, dep: dep } } else { t }
     },
     TyOptional { inner } => ir::TyOptional { inner: stored_ref_read(e, inner) },
@@ -2471,7 +2488,7 @@ fn open_instances_named_by(e: el::El, g: integer) -> vector<integer> {
     return out;
   }
   types: vector<ir::TypeT> = [for a in el::def(e, g).attributes { a.typedef[0] ?? ir::TyVoid }];
-  types += [el::def(e, g).returned[0] ?? ir::TyVoid];
+  types += [e.b.data.definitions[g]!.returned[0] ?? ir::TyVoid];
   types += [for v in el::def(e, g).variables.variables { v.type_def[0] ?? ir::TyVoid }];
   walked = 0;
   #ends "a round goes on only when out gained a def, and out holds distinct definitions"
@@ -2561,7 +2578,7 @@ pub fn open_instance_bindings(e: el::El, g: integer, vars: vector<integer>, boun
           args = [for a in el::def(e, d).instance_args { close_open(e, a, binds) }];
           bound = if tuple_record { tuple_def(e, args, if at >= 0 { el::pos_at(e, at) } else if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, d).position } }) } else { instance_def(e, el::def(e, d).instance_of, args) };
           if bound >= 0 && bound != d {
-            binds += [TypeBinding { holder: d, bound: el::def(e, bound).returned[0] ?? ir::TyReference { n: bound, dep: [] } }];
+            binds += [TypeBinding { holder: d, bound: e.b.data.definitions[bound]!.returned[0] ?? ir::TyReference { n: bound, dep: [] } }];
           }
         }
       }
@@ -2666,7 +2683,7 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
     return -1;
   }
   position = ir::Position { ..el::def(e, template).position };
-  enum_mixed = match el::def(e, template).returned[0] ?? ir::TyVoid { TyEnum { is_ref } => if is_ref { 1 } else { 0 }, _ => -1 };
+  enum_mixed = match e.b.data.definitions[template]!.returned[0] ?? ir::TyVoid { TyEnum { is_ref } => if is_ref { 1 } else { 0 }, _ => -1 };
   d = el::add_def(e, name, position, if enum_mixed >= 0 { el::DT_ENUM } else { el::DT_STRUCT });
   e.b.data.definitions[d].source = el::STD_SOURCE;
   el::name_in(e, el::STD_SOURCE, name, d);
@@ -2689,9 +2706,9 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
   fi = 0;
   #decreases len(el::def(e, template).attributes) - fi
   while fi < len(el::def(e, template).attributes) {
-    ft = el::def(e, template).attributes[fi]!.typedef[0] ?? ir::TyVoid;
+    ft = e.b.data.definitions[template]!.attributes[fi]!.typedef[0] ?? ir::TyVoid;
     if !(ft is TyRoutine) {
-      copy_instance_field(e, d, el::def(e, template).attributes[fi]!, bindings);
+      copy_instance_field(e, d, e.b.data.definitions[template]!.attributes[fi]!, bindings);
     }
     fi += 1;
   }
@@ -2725,7 +2742,7 @@ fn fill_enum_instance(e: el::El, template: integer, d: integer, bindings: vector
   while v < count {
     if el::def(e, v).parent == template && el::def(e, v).def_type == el::DT_ENUM_VALUE {
       vname = "{el::def(e, v).name}";
-      mixed = match el::def(e, v).returned[0] ?? ir::TyVoid { TyEnum { is_ref } => is_ref, _ => false };
+      mixed = match e.b.data.definitions[v]!.returned[0] ?? ir::TyVoid { TyEnum { is_ref } => is_ref, _ => false };
       vd = el::add_def(e, vname, position, el::DT_ENUM_VALUE);
       e.b.data.definitions[vd].source = el::STD_SOURCE;
       e.b.data.definitions[vd].parent = d;
@@ -2733,7 +2750,7 @@ fn fill_enum_instance(e: el::El, template: integer, d: integer, bindings: vector
       fi = 0;
       #decreases len(el::def(e, v).attributes) - fi
       while fi < len(el::def(e, v).attributes) {
-        copy_instance_field(e, vd, el::def(e, v).attributes[fi]!, bindings);
+        copy_instance_field(e, vd, e.b.data.definitions[v]!.attributes[fi]!, bindings);
         fi += 1;
       }
     }
@@ -2807,7 +2824,7 @@ pub fn catch_up_open_instance(e: el::El, template: integer, d: integer, bindings
         vname = el::def(e, v).name;
         vd = el::variant_of(e, d, vname);
         if vd < 0 {
-          mixed = match el::def(e, v).returned[0] ?? ir::TyVoid { TyEnum { is_ref } => is_ref, _ => false };
+          mixed = match e.b.data.definitions[v]!.returned[0] ?? ir::TyVoid { TyEnum { is_ref } => is_ref, _ => false };
           vd = el::add_def(e, "{vname}", ir::Position { ..el::def(e, d).position }, el::DT_ENUM_VALUE);
           e.b.data.definitions[vd].source = el::STD_SOURCE;
           e.b.data.definitions[vd].parent = d;
@@ -2816,11 +2833,11 @@ pub fn catch_up_open_instance(e: el::El, template: integer, d: integer, bindings
         fi = 0;
         #decreases len(el::def(e, v).attributes) - fi
         while fi < len(el::def(e, v).attributes) {
-          vf = ir::Attribute { ..el::def(e, v).attributes[fi]! };
+          vf = ir::Attribute { ..e.b.data.definitions[v]!.attributes[fi]! };
           va_ix = instance_has_attr(e, vd, vf.name);
           if va_ix < 0 {
             copy_instance_field(e, vd, vf, bindings);
-          } else if any_unresolved([el::def(e, vd).attributes[va_ix]!.typedef[0] ?? ir::TyVoid]) {
+          } else if any_unresolved([e.b.data.definitions[vd]!.attributes[va_ix]!.typedef[0] ?? ir::TyVoid]) {
             e.b.data.definitions[vd].attributes[va_ix].typedef = [close_open(e, vf.typedef[0] ?? ir::TyVoid, bindings)];
           }
           fi += 1;
@@ -2833,13 +2850,13 @@ pub fn catch_up_open_instance(e: el::El, template: integer, d: integer, bindings
   fi = 0;
   #decreases len(el::def(e, template).attributes) - fi
   while fi < len(el::def(e, template).attributes) {
-    tf = ir::Attribute { ..el::def(e, template).attributes[fi]! };
+    tf = ir::Attribute { ..e.b.data.definitions[template]!.attributes[fi]! };
     ft = tf.typedef[0] ?? ir::TyVoid;
     if !(ft is TyRoutine) {
       da = instance_has_attr(e, d, tf.name);
       if da < 0 {
         copy_instance_field(e, d, tf, bindings);
-      } else if any_unresolved([el::def(e, d).attributes[da]!.typedef[0] ?? ir::TyVoid]) {
+      } else if any_unresolved([e.b.data.definitions[d]!.attributes[da]!.typedef[0] ?? ir::TyVoid]) {
         e.b.data.definitions[d].attributes[da].typedef = [close_open(e, ft, bindings)];
       }
     }

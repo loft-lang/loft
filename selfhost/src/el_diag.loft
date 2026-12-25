@@ -1998,10 +1998,8 @@ fn importer_boundary_note(e: el::El, me: integer, name: text) -> text {
 pub fn bare_use_provider(e: el::El, name: text) -> text {
   for pi in e.applied_imports {
     if pi.for_source == e.source && !pi.star && len(pi.names) == 0 && pi.lib_source >= 0 {
-      for x in el::exported_names(e, pi.lib_source) {
-        if x.key == name || x.key == "n_{name}" {
-          return qualifier_of(e, pi.lib_source);
-        }
+      if el::exported(e, pi.lib_source, name) >= 0 || el::exported(e, pi.lib_source, "n_{name}") >= 0 {
+        return qualifier_of(e, pi.lib_source);
       }
     }
   }
@@ -2060,11 +2058,9 @@ pub fn hidden_import_cure(e: el::El, what: text, name: text) -> text {
     // (A bare `use` inside the library that took the name: `exported` by its source.)
     for bi in e.applied_imports {
       if bi.for_source == lib && !bi.star && len(bi.names) == 0 && bi.lib_source >= 0 {
-        for x in el::exported_names(e, bi.lib_source) {
-          if x.key == name || x.key == "n_{name}" {
-            bq = qualifier_of(e, bi.lib_source);
-            return hidden_cure_text(e, what, name, via, bq, bq, bi.lib_source);
-          }
+        if el::exported(e, bi.lib_source, name) >= 0 || el::exported(e, bi.lib_source, "n_{name}") >= 0 {
+          bq = qualifier_of(e, bi.lib_source);
+          return hidden_cure_text(e, what, name, via, bq, bq, bi.lib_source);
         }
       }
     }
@@ -2294,7 +2290,7 @@ pub fn binder_peek(e: el::El, body: integer, name: text, nth: integer) -> intege
 
 // Check unused parameters/locals (`never-read`) and unmodified `const` primitive parameters.
 pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer, params: vector<integer>, body_clean: boolean = true) {
-  body_node = el::def(e, d).code[0] ?? ir::NdNull;
+  body_node = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
   body_at = e.p.nodes[body_syn].at;
   for v in vars.vars {
     nr = v#index;
@@ -3114,14 +3110,7 @@ pub fn check_qualified_visibility(e: el::El, lib_source: integer, lib: text, nam
     if el::def(e, d).def_type == el::DT_UNKNOWN {
       return false;
     }
-    is_exported = false;
-    for ex_nm in el::exported_names(e, lib_source) {
-      if ex_nm.key == k && !e.name_only.contains(d) {
-        is_exported = true;
-        break;
-      }
-    }
-    if is_exported {
+    if el::exported(e, lib_source, k) >= 0 && !e.name_only.contains(d) {
       return false;
     }
     if el::is_private_import(e, lib_source, k, d) {

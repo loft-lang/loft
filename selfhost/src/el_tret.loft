@@ -66,10 +66,10 @@ pub fn promote_text_returns(e: el::El) {
 // keeps its signature, and `patch_callers` leaves its calls alone: they already pass every
 // argument it declares.
 fn promote_def(e: el::El, d: integer) {
-  if !(el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyText) {
+  if !(el_types::base(e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyText) {
     return;
   }
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
   bl = match code {
     NdBlock { block } => block[0],
     _ => {
@@ -297,19 +297,33 @@ fn patch_callers(e: el::El, promoted: vector<integer>, after_decls: boolean = fa
 
 fn calls_short(e: el::El, n: ir::Node, promoted: vector<integer>) -> boolean {
   match n {
+    NdSpan { inner } => calls_short(e, inner, promoted),
     NdCall { def_nr, args } => {
       if promoted.contains(def_nr) && len(args) < len(el::def(e, def_nr).attributes) {
         return true;
       }
+      for ch in args {
+        if calls_short(e, ch, promoted) {
+          return true;
+        }
+      }
+      false
     },
-    _ => {}
+    NdCallRef { args } => { for ch in args { if calls_short(e, ch, promoted) { return true; } } false },
+    NdBlock { block } => { for ch in block[0]!.operators { if calls_short(e, ch, promoted) { return true; } } false },
+    NdLoop { block } => { for ch in block[0]!.operators { if calls_short(e, ch, promoted) { return true; } } false },
+    NdInsert { items } => { for ch in items { if calls_short(e, ch, promoted) { return true; } } false },
+    NdTuple { items } => { for ch in items { if calls_short(e, ch, promoted) { return true; } } false },
+    NdParallel { arms } => { for ch in arms { if calls_short(e, ch, promoted) { return true; } } false },
+    NdSet { inner } => calls_short(e, inner, promoted),
+    NdReturn { inner } => calls_short(e, inner, promoted),
+    NdDrop { inner } => calls_short(e, inner, promoted),
+    NdYield { inner } => calls_short(e, inner, promoted),
+    NdTuplePut { inner } => calls_short(e, inner, promoted),
+    NdIf { cond, t, f } => calls_short(e, cond, promoted) || calls_short(e, t, promoted) || calls_short(e, f, promoted),
+    NdIter { create, next, init } => calls_short(e, create, promoted) || calls_short(e, next, promoted) || calls_short(e, init, promoted),
+    _ => false
   }
-  for ch in el_ir::children(n) {
-    if calls_short(e, ch, promoted) {
-      return true;
-    }
-  }
-  false
 }
 
 // `patch_tret_call`: the arguments first, then the call's missing text buffers.
