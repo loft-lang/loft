@@ -170,6 +170,32 @@ Forty tests give the shape, not the count.  What the sample settles:
 So the pass over this class is read as the Rust test first, then the cell: the ledger's
 candidates are not a list to tick off.
 
+## The ledger by test
+
+A file's class is its majority, and the two readings above found a fifth to a half of the
+tests in a file outside it.  `test_ledger.py` therefore classes each test again, from its own
+body and the helpers of the file it calls, and `test-ledger-tests.tsv` carries that class.
+
+| A test's class | Tests | What closes it |
+|---|---|---|
+| language — a loft program and the answer or refusal it must give | 1,763 | A suite cell: found, extended by a case, or written |
+| wrapper — runs a `.loft` file that exists | 477 | The file, once the runner can arm it as the wrapper does |
+| output — reads what the compiler prints | 715 | The same output of the loft toolchain (waits on P2) |
+| host — a host tool, the command line, the harness | 788 | Moves with that tool's port (P4) |
+| script — runs a script or reads the tree | 83 | The ledger of scripts (R6) |
+| leaves — a Rust type or function | 245 | Nothing to make |
+
+So 2,240 of the 4,071 tests want a `.loft` equivalent, where the classes of the files said
+2,700; 296 of the language tests have a `.loft` test naming their rule or issue.  The
+language tests sit in every class of file: 1,180 in the candidate files, 325 in the owed
+ones, 253 in files that mostly read output.
+
+Against the 106 tests judged by hand the per-test class agrees for 77, and for 84 on the
+split that sizes the work (wants an equivalent, reads output, host or leaves); the class of
+the file agreed for 43.  Its errors lean one way: of the 21 hand-judged output tests it calls
+9 language or wrapper.  It sizes the pass and orders it; the verdict on a test is still its
+row in `test-ledger-closed.tsv`.
+
 ## What the scripts need first
 
 Read from the 44 gate-level scripts; each line is work that precedes a retarget, or a hazard
