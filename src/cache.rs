@@ -469,6 +469,31 @@ pub const INERT_ENV: &[(&str, EnvKey)] = &[
     ("LOFT_STORE_GUARD", EnvKey::Unit),
     ("LOFT_DEBUG_TOKEN", EnvKey::Unit), // the debug channel's token
     ("LOFT_DEBUG_CONTROL", EnvKey::Unit), // the debug control channel
+    // How a build is run and what it reports, never what it writes: another job count threw
+    // away every stored unit of a per-file build.
+    ("LOFT_C_UNITS_JOBS", EnvKey::Unit), // how many processes run at once
+    ("LOFT_BUILD_TIMES", EnvKey::Unit),  // the report of what a build cost
+    ("LOFT_TRACE_PER_FILE", EnvKey::Unit), // which front ends and compiles run
+    ("LOFT_TRACE_HEADERS", EnvKey::Unit), // which headers are placed
+    ("LOFT_TRACE_SCOPE_SLOW", EnvKey::Unit), // which functions the scope pass is slow on
+    // Read by the scripts that build and run the check tools (`selfhost/bench/`), by no
+    // compiler.
+    ("LOFT_LIL_BUILD_JOBS", EnvKey::Unit),
+    ("LOFT_LIL_CGEN", EnvKey::Unit),
+    ("LOFT_LIL_ELAB", EnvKey::Unit),
+    ("LOFT_LIL_KEEP_STAGES", EnvKey::Unit),
+    ("LOFT_LIL_MIDDLE", EnvKey::Unit),
+    ("LOFT_LIL_RUNNER", EnvKey::Unit),
+    ("LOFT_LIL_STAGES", EnvKey::Unit),
+    ("LOFT_LIL_STAGE_TOOL_BUILD", EnvKey::Unit),
+    ("LOFT_LIL_STD_STORE", EnvKey::Unit),
+    ("LOFT_LIL_TOOLS", EnvKey::Unit),
+    ("LOFT_LIL_VM", EnvKey::Unit),
+    ("LOFT_HOST_BIN", EnvKey::Unit),
+    ("LOFT_TOOL_CACHE", EnvKey::Unit),
+    ("LOFT_TOOL_CACHE_MB", EnvKey::Unit),
+    ("LOFT_NO_TOOL_CACHE", EnvKey::Unit),
+    ("LOFT_NO_VERDICT_CACHE", EnvKey::Unit),
 ];
 
 /// Whether `name` is an environment variable that is part of `key`: any `LOFT_*` not on
