@@ -740,7 +740,7 @@ to report precisely what was wrong.  Both are supported.
 
 ## Higher-order functions
 
-`map`, `filter`, and `reduce` are compiler special-cases (like `parallel_for`) — they take a function by its bare name (or a lambda) and a source, and produce an eager `vector` (`map`, `filter`) or folded accumulator (`reduce`).  The source is anything a `for` walks except a `text`: a `vector`, a keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial` — its records, in the order a `for` visits them), or an `iterator<T>` generator (its items), spelled `map(src, f)` or `src.map(f)`.  A `text` maps through the comprehension, `[for c in t { … }]`.  `reduce` folds any of those sources into a scalar, `text`, tuple, struct, enum or collection accumulator.
+`map`, `filter`, and `reduce` are compiler special-cases (like `parallel_for`) — they take a function by its bare name (or a lambda) and a source, and produce a `vector` or a cursor (`map`, `filter`) or a folded accumulator (`reduce`).  The source is anything a `for` walks except a `text`: a `vector`, a keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial` — its records, in the order a `for` visits them), or an `iterator<T>` generator (its items), spelled `map(src, f)` or `src.map(f)`.  A `text` maps through the comprehension, `[for c in t { … }]`.  `reduce` folds any of those sources into a scalar, `text`, tuple, struct, enum or collection accumulator.
 
 | Signature | Description |
 |---|---|
@@ -749,7 +749,7 @@ to report precisely what was wrong.  Both are supported.
 | `map(cur: iterator<T>, f: fn(T) -> U) -> iterator<U>` | Over a cursor: a cursor that gives `f(x)` for each item, one per step |
 | `filter(cur: iterator<T>, pred: fn(T) -> boolean) -> iterator<T>` | Over a cursor: a cursor that gives the items `pred` returns `true` for, one per step |
 
-`map` and `filter` give back the kind they were given (@C212): a vector or a keyed collection in, a vector out at once; a cursor in, a cursor out, where `f` runs for an item only when a step takes it.  `[for x in cur.map(f) { x }]` collects a cursor into a vector, and `v as iterator<T>` walks a vector as a cursor.
+`map` and `filter` give back the kind they were given (@C212): a vector or a keyed collection in, a vector out; a cursor in, a cursor out, where `f` runs for an item only when a step takes it.  A chain is one walk whatever it is over: in `for x in v.filter(p).map(f)`, `v.filter(p).map(f).reduce(a, g)` and `w = map(filter(v, p), f)` each item passes every stage before the next is read, no vector is built between the stages, and a `for` that is left stops them.  A stage stored in a variable (`s = filter(v, p);`) is built there, whole; a `for` directly over a chain has `x#count` and `x#first` and no `x#index`, `x#last` or `x#remove`.  Neither changes its source: the callback gets what a cursor yields, and a function or lambda written at the call that writes through its record parameter is refused — build the changed record from a copy (`|r| { c = r; c.n = 9; c }`), or change the elements in a `for` loop.  `[for x in cur.map(f) { x }]` collects a cursor into a vector, and `v as iterator<T>` walks a vector as a cursor.
 | `reduce(src, init: U, f: fn(U, T) -> U) -> U` | Left-folds `src` starting from `init`, applying `f(acc, elm)` at each step. `U` may be a scalar, `text`, tuple, struct, enum or collection; when `init` is `[]`, `U` is read off `f`'s first parameter |
 
 <!-- from tests/reference/higher-order.loft -->

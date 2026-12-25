@@ -133,10 +133,10 @@
 <h2 id="higher-order-functions">Higher-order functions</h2>
 <p><code>map</code> applies a function to every element and returns a new vector.</p>
 <pre><code>  nums =[<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>, <span class="nm">4</span>, <span class="nm">5</span>];
-  tripled = <span class="fn-call"><a href="stdlib-vector-aggregates.html">map</a></span>(nums,  triple);
+  tripled = <span class="fn-call"><a href="stdlib-lazy-map-and-filter.html">map</a></span>(nums,  triple);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{tripled}"</span> == <span class="st">"[3,6,9,12,15]"</span>, <span class="st">"map triple: {tripled}"</span>);</code></pre>
 <p><code>filter</code> keeps only elements for which the predicate returns true.</p>
-<pre><code>  evens2 = <span class="fn-call"><a href="stdlib-vector-aggregates.html">filter</a></span>(nums,  is_even_n);
+<pre><code>  evens2 = <span class="fn-call"><a href="stdlib-lazy-map-and-filter.html">filter</a></span>(nums,  is_even_n);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{evens2}"</span> == <span class="st">"[2,4]"</span>, <span class="st">"filter evens: {evens2}"</span>);</code></pre>
 <p><code>reduce</code> folds all elements into a single value, starting from an initial accumulator. Argument order: reduce(vector, initial_value, combiner).</p>
 <pre><code>  total = <span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(nums, <span class="nm">0</span>,  sum_acc);
@@ -144,9 +144,9 @@
   product = <span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(nums, <span class="nm">1</span>,  mul_acc);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(product == <span class="nm">120</span>, <span class="st">"reduce product: {product}"</span>);</code></pre>
 <p>You can chain these calls: filter first, then map, then reduce. Method syntax (<code>nums.filter(...)</code>) works identically, <code>reduce</code> can fold into any accumulator type (such as <code>text</code>), and all three also accept keyed collections (<code>hash</code>, <code>sorted</code>, <code>index</code>, <code>trie</code>, <code>spatial</code>) and <code>iterator&lt;T&gt;</code> generators.</p>
-<pre><code>  result = <span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(<span class="fn-call"><a href="stdlib-vector-aggregates.html">map</a></span>(<span class="fn-call"><a href="stdlib-vector-aggregates.html">filter</a></span>(nums,  is_even_n),  triple), <span class="nm">0</span>,  sum_acc);
+<pre><code>  result = <span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(<span class="fn-call"><a href="stdlib-lazy-map-and-filter.html">map</a></span>(<span class="fn-call"><a href="stdlib-lazy-map-and-filter.html">filter</a></span>(nums,  is_even_n),  triple), <span class="nm">0</span>,  sum_acc);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(result == <span class="nm">18</span>, <span class="st">"filter+map+reduce: {result}"</span>);
-  joined = nums.<span class="fn-call"><a href="stdlib-vector-aggregates.html">filter</a></span>(is_even_n).<span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(<span class="st">""</span>, |acc, x| { <span class="st">"{acc}{x};"</span> });
+  joined = nums.<span class="fn-call"><a href="stdlib-lazy-map-and-filter.html">filter</a></span>(is_even_n).<span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(<span class="st">""</span>, |acc, x| { <span class="st">"{acc}{x};"</span> });
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(joined == <span class="st">"2;4;"</span>, <span class="st">"method chain + text accumulator: {joined}"</span>);
 }</code></pre>
 <section id="loft-panel" class="loft-panel" hidden>

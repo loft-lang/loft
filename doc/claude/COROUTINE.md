@@ -880,9 +880,9 @@ is then a call through the generator table:
 - **Interpreter:** a yield copies the generator's stack span into the frame's buffer and a
   resume copies it back; nothing is allocated per step.
 
-A stepped chain is slower than the eager chain over a vector — about 2.5 times on both
+A stepped chain is slower than a chain one loop owns — about 2.5 times on both
 backends for a chain of three over numbers — because every item crosses one suspend and one
-resume per stage, where the eager chain runs one tight loop per stage.  A stepped cursor over
+resume per stage, where the owned chain is one tight loop.  A stepped cursor over
 a VECTOR costs more again: on every item it steps a registered walk, so that it follows what
 its holders do to the vector between two steps, and — where its receiver's type keeps
 `#index` or `#remove` — notes its position for them.  Where speed matters and the whole chain is wanted, let one `for` own

@@ -123,7 +123,7 @@ fn __cursor_steps<T: Steps>(c: T) -> iterator<T.Item> {
 
 // `@FR-I-Map`, `@FR-I-Filter` (@C212) — over a CURSOR, `map` and `filter` answer a cursor: one
 // item per step, `f` run only for an item that is taken.  Over a vector or a keyed collection
-// they answer a vector at once (`01_code.loft`); the receiver's kind decides which.
+// they answer a vector, which is that cursor collected; the receiver's kind decides which.
 
 /// What `f` answers for each item of a cursor, one per step: `map(g, f)` or `g.map(f)`.
 pub fn map<T, U>(self: iterator<T>, f: fn(T) -> U) -> iterator<U> {
@@ -134,3 +134,16 @@ pub fn map<T, U>(self: iterator<T>, f: fn(T) -> U) -> iterator<U> {
 pub fn filter<T>(self: iterator<T>, f: fn(T) -> boolean) -> iterator<T> {
   for x in self { if f(x) { yield x; } }
 }
+
+/// Keep the elements `f` answers true for, in order: `filter(v, f)` or `v.filter(f)`.
+pub fn filter<T>(self: vector<T>, f: fn(T) -> boolean) -> vector<T> {
+  [for x in filter(self as iterator<T>, f) { x }]
+}
+#builtin
+
+/// What `f` answers for each element, in order: `map(v, f)` or `v.map(f)` — the result's
+/// element is what `f` returns, so a map can change the element type.
+pub fn map<T, U>(self: vector<T>, f: fn(T) -> U) -> vector<U> {
+  [for x in map(self as iterator<T>, f) { x }]
+}
+#builtin

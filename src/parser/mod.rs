@@ -1570,6 +1570,17 @@ pub struct Parser {
     pub(crate) last_slice_subject: Option<Value>,
     pub(crate) last_slice_bounds: Option<RawSliceBounds>,
     pub(crate) rev_cursor_pending: bool,
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — the vector the last `map` or `filter` over a vector
+    /// collected, beside the cursor it collected: `(vector, cursor, cursor type)`.  The stage
+    /// or the `for` that walks that vector takes the cursor in its place.
+    pub(crate) collected_chain: Option<(Value, Value, Type)>,
+    /// The cursor a stage's collecting comprehension walks, while that comprehension is
+    /// parsed from its own text: the source it names (`__chain_stage`) is this value.
+    pub(crate) chain_snippet: Option<(Value, Type)>,
+    /// `@FR-I-Map`, `@FR-I-Filter` — the callback of each `map` and `filter` call, with where
+    /// it stands and which of the two took it: read once every body is parsed
+    /// (`report_chain_callback_writes`), because a callback may be declared below its use.
+    pub(crate) chain_callbacks: Vec<(crate::lexer::Position, &'static str, Value)>,
     loop_lasts: Vec<(u16, Result<Value, &'static str>)>,
     /// `@FR-N-Road` — the local a return copy's enclosing branch has just PROVEN present:
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
@@ -2940,6 +2951,9 @@ impl Parser {
             last_slice_subject: None,
             last_slice_bounds: None,
             rev_cursor_pending: false,
+            collected_chain: None,
+            chain_snippet: None,
+            chain_callbacks: Vec::new(),
             loop_lasts: Vec::new(),
             ret_proven_present: None,
             ret_buffer_tested_absent: false,

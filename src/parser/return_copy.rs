@@ -112,6 +112,11 @@ impl Parser {
     /// The two passes must agree here — the verdict decides whether the function takes a
     /// hidden buffer argument, so a verdict that differed would move the ABI between them.
     /// `match` lowers to nested `If`, so one shape covers both spellings.
+    ///
+    /// Asked of the WHOLE body, a loop's and a branch's statements included, as the sibling
+    /// questions below are: `for … { v = if c { f(v) } else { v } }` is the same rebind one
+    /// level in, and a local renamed there is handed to `f` as the argument AND as the buffer
+    /// `f` empties first (@FR-O-Buffer) — the function answered `[]` (loft#2988).
     /// Is the vector local `v` rebound, inside a LOOP or a BRANCH, from a call handed a return
     /// buffer of its own (`v = f(…, __ref_N)`)?  Such a rebind points `v` at that buffer's store
     /// instead of filling `v`'s, and the collapse that hands the call `v` itself fires only for
@@ -247,7 +252,8 @@ impl Parser {
             match op.unspan() {
                 Value::Set(w, rhs) => *w == v && rhs_is_branch(rhs),
                 Value::Insert(ops) => ops.iter().any(|o| scan(o, v)),
-                Value::Block(bl) => bl.operators.iter().any(|o| scan(o, v)),
+                Value::Block(bl) | Value::Loop(bl) => bl.operators.iter().any(|o| scan(o, v)),
+                Value::If(_, t, f) => scan(t, v) || scan(f, v),
                 _ => false,
             }
         }

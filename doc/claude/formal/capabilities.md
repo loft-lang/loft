@@ -87,7 +87,10 @@ is a literal the script owns), so such a call is judged by `Cap-Call`, never by 
 profile may call it (`Cap-Safe`): every stdlib function that reaches the host carries a gate
 (`fs#…`, `env#read`, `time#read`, `io#append` for the output stream, `process#update` for
 `exit`, `thread#update` for `par` and `parallel { … }`, `host#read` / `host#append`), and
-`index/stdlib_ungated.txt` is the reviewed list of the rest, held by a guard.  To **call** any
+`index/stdlib_ungated.txt` is the reviewed list of the rest, held by a guard.  An INSTANCE of a
+generic function is that function at the program's types (`G-Mono`): it is of its template's
+library and behind its template's gate, so an instance of an ungated stdlib generic (`map`
+over a cursor) is `Cap-Safe` and an instance of a gated one is judged by `Cap-Call`.  To **call** any
 other host function you need its gate granted, or its whole library allowed (`Cap-Call`); once you may call it, you may pass any **argument** — except a parameter the
 host **locked** to its default, which needs the lock (`Cap-Set`). **Reading** a host field is
 free unless the host marked it private (`Cap-Read`); **updating or appending** to one needs

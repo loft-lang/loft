@@ -603,15 +603,18 @@ pub fn nullable_record_of(e: el::El, t: ir::TypeT) -> integer {
 // `Data::nullable_enum_for`: the synthetic `__nullable<S>` — a struct enum of a unit `Null`
 // (discriminant 1) and a `Some` (2) holding `payload: S` inline — made once per struct.  The
 // enum is keyed on the struct's own source (two libraries may each have a `Chunk`); its
-// variants are added under the current one, at the position `at` the lexer stands on (the
-// file's end for a field, the token after the `>` for a `vector<S?>`).
-pub fn nullable_enum_for(e: el::El, sd: integer, at: ir::Position) -> integer {
+// variants are added under the current one.  It stands at the STRUCT's place, never where
+// the parse stands: the file a definition lies in names its functions in a per-file build,
+// so the wrapper is one definition whichever file first names `S?`.
+pub fn nullable_enum_for(e: el::El, sd: integer) -> integer {
   name = "__nullable<{el::def(e, sd).name}>";
   src = el::def(e, sd).source;
   have = el::source_nr(e, src, name);
   if have >= 0 {
     return have;
   }
+  // (A copy: the definitions grow below.)
+  at = ir::Position { file: el::def(e, sd).position.file, line: el::def(e, sd).position.line, pos: el::def(e, sd).position.pos };
   own = e.source;
   e.source = src;
   en = el::add_def(e, name, at, el::DT_ENUM);
@@ -950,13 +953,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               if element_is_link_word(e, sd) {
                 el_t = ir::TyOptional { inner: ir::TyReference { n: sd, dep: [] } };
               } else {
-                close = args[0];
-                match e.p.nodes[args[0]] { STy { at: ia } => { close = ia; }, _ => {} }
-                #decreases len(e.p.src) - close
-                while close < len(e.p.src) && !(e.p.src[close] is Gt || e.p.src[close] is GtGlued) {
-                  close += 1;
-                }
-                el_t = ir::TyEnum { n: nullable_enum_for(e, sd, el::pos_at(e, close + 1)), is_ref: true, dep: [] };
+                el_t = ir::TyEnum { n: nullable_enum_for(e, sd), is_ref: true, dep: [] };
               }
             }
           }
@@ -2013,6 +2010,9 @@ pub fn carried_step(t: ir::TypeT) -> boolean {
     TyCharacter => true,
     // A fn value rides channel 2: its definition and its closure handle (`@FR-G-Own`).
     TyFunction { args: _ } => true,
+    // (`@FR-N-Shape`: a nullable text, handle or scalar rides the default channel as its base
+    // does — an instance's item, `iterator<T>` at `T = i8?`; a declared one is refused.)
+    TyOptional { inner } => !(inner is TyTuple) && !(inner is TyFunction) && !(inner is TyOptional) && carried_step(inner),
     _ => false
   }
 }

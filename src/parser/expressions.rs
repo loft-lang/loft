@@ -1265,6 +1265,9 @@ impl Parser {
     ) {
         let mut i = 0;
         while i < ops.len() {
+            if in_loop {
+                self.bind_where_the_value_is(&mut ops[i]);
+            }
             self.rotate_retbufs_in(&mut ops[i], in_loop, partners);
             // `@FR-O-Owner` — a vector whose elements have a drop cascade is not rotated: its
             // rebind takes the buffer aside before the call (`Scopes::producer_owned_rebind`,
@@ -1290,6 +1293,113 @@ impl Parser {
                 i += 2;
             }
             i += 1;
+        }
+    }
+
+    /// `@FR-O-Buffer`, the caller's half — a loop-carried bind whose VALUE is a branch or a
+    /// block with a self-feeding call where its value is (`v = if c { f(v) } else { v }`, a
+    /// `match`, `v = { n = len(v); f(v) }`) is written as the statements it stands for: the
+    /// bind moves to each place the value is (`if c { v = f(v) } else {}`).  There the call
+    /// is the plain `v = f(v)` that [`Self::self_feeding_call`] and the scope pass's rebind
+    /// read, so the buffer it is handed is never the store `v` lives in: left as a value, the
+    /// site handed the same buffer every pass and the callee cleared its own argument
+    /// (loft#2988).  The arm that answers `v` itself binds nothing.  Fallback: a value with
+    /// no self-feeding call, or with a leaf this does not name, is left as it is.
+    fn bind_where_the_value_is(&self, stmt: &mut Value) {
+        let Value::Set(target, value) = stmt.unspan() else {
+            return;
+        };
+        let target = *target;
+        if !matches!(value.unspan(), Value::Block(_) | Value::If(..)) {
+            return;
+        }
+        let mut feeds = false;
+        let mut plain = true;
+        Self::value_leaves(value, &mut |leaf| match leaf {
+            Value::Call(..) => {
+                feeds |= self
+                    .self_feeding_call(&v_set(target, leaf.clone()))
+                    .is_some();
+            }
+            Value::CallRef(..)
+            | Value::Var(_)
+            | Value::Return(_)
+            | Value::Break(_)
+            | Value::Continue(_) => {}
+            _ => plain = false,
+        });
+        if !feeds || !plain {
+            return;
+        }
+        let Value::Set(_, value) = std::mem::replace(stmt.unspan_mut(), Value::Null) else {
+            unreachable!("the statement was read as a bind above");
+        };
+        *stmt.unspan_mut() = Self::bind_leaves(target, *value);
+    }
+
+    /// The expressions whose value a block or branch answers: a block's last expression,
+    /// both arms of an `if`, through any nesting of the two.
+    fn value_leaves(v: &Value, f: &mut impl FnMut(&Value)) {
+        match v.unspan() {
+            Value::Block(bl) => match bl
+                .operators
+                .iter()
+                .rev()
+                .find(|o| !matches!(o, Value::Line(_)))
+            {
+                Some(last) => Self::value_leaves(last, f),
+                None => f(&Value::Null),
+            },
+            Value::If(_, t, e) => {
+                Self::value_leaves(t, f);
+                Self::value_leaves(e, f);
+            }
+            leaf => f(leaf),
+        }
+    }
+
+    /// What a block answers once its value is bound inside it.
+    fn no_answer() -> Type {
+        Type::Void
+    }
+
+    /// `value` with the bind of `target` at each of its [`Self::value_leaves`]: a block and a
+    /// branch answer nothing, a leaf that leaves the statement stays as it is, and the leaf
+    /// that is `target` itself binds nothing.
+    fn bind_leaves(target: u16, value: Value) -> Value {
+        match value {
+            Value::Span(mut inner) => {
+                inner.1 = Self::bind_leaves(target, std::mem::replace(&mut inner.1, Value::Null));
+                Value::Span(inner)
+            }
+            Value::Block(mut bl) => {
+                if let Some(at) = bl
+                    .operators
+                    .iter()
+                    .rposition(|o| !matches!(o, Value::Line(_)))
+                {
+                    let last = std::mem::replace(&mut bl.operators[at], Value::Null);
+                    bl.operators[at] = Self::bind_leaves(target, last);
+                }
+                bl.result = Self::no_answer();
+                Value::Block(bl)
+            }
+            Value::If(c, t, e) => {
+                // A bind is a statement: in a list, where the rotation and the scope pass
+                // read it.
+                let arm = |a: Value| {
+                    let bound = Self::bind_leaves(target, a);
+                    if matches!(bound.unspan(), Value::Set(..)) {
+                        v_block(vec![bound], Self::no_answer(), "branch bind")
+                    } else {
+                        bound
+                    }
+                };
+                v_if(*c, arm(*t), arm(*e))
+            }
+            Value::Var(x) if x == target => Value::Null,
+            leave @ (Value::Return(_) | Value::Break(_) | Value::Continue(_)) => leave,
+            leaf => v_set(target, leaf),
         }
     }
 

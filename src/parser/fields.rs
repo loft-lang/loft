@@ -103,7 +103,8 @@ impl Parser {
     }
 
     /// Is the member about to be read off a slice receiver a METHOD call that a vector
-    /// declares and no iterator does (`@FR-Slice-Value`)?  Looked at, not consumed.
+    /// declares (`@FR-Slice-Value`)?  Looked at, not consumed.  A method an iterator declares
+    /// too (`map`, `filter`: @C212) is the vector's here, because a slice is a vector.
     fn slice_receiver_method(&mut self) -> bool {
         let link = self.lexer.link();
         let name = self.lexer.has_identifier();
@@ -116,7 +117,7 @@ impl Parser {
             return false;
         }
         let (receivers, _) = self.find_method_receivers(&name);
-        receivers.iter().any(|r| r == "vector") && !receivers.iter().any(|r| r == "iterator")
+        receivers.iter().any(|r| r == "vector")
     }
 
     /// The loft spelling of a member another language gives a vector or a text, for a name that

@@ -4,3 +4,7 @@
 # not listed here, and on a line here whose cell passes; a fix removes its lines in the same
 # change (`seq gate --update`, then read the diff).  Columns, tab-separated: cell, backend,
 # channel.  A line starting with `~` ends in a crash and may pass.
+l|bind:w.lit|bind:id.mk|=jn	c	store
+l|bind:w.lit|bind:id.mk|=jn	interp	leak
+l|bind:wt.lit|loop.pre:lit:p|bind:id.mk|=jn	c	store
+l|bind:wt.lit|loop.pre:lit:p|bind:id.mk|=jn	interp	leak

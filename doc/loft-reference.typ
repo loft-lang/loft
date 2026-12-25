@@ -9200,18 +9200,6 @@ pub fn sum_by < T, K: Addable > (self: vector<T>, key: fn(T) -> K, init: K? = nu
 The sum of a key over the elements: `v.sum\_by(fn(o: Order) -\> float { o.price })`.  The key is any `Addable` value; `init` is the identity to start from, and left out it is the key type's own zero (0, 0.0), so an empty vector sums to it.
 
 ```rust
-pub fn filter < T > (self: vector<T>, f: fn(T) -> boolean) -> vector<T>
-```
-
-Keep the elements `f` answers true for, in order: `filter(v, f)` or `v.filter(f)`.
-
-```rust
-pub fn map < T, U > (self: vector<T>, f: fn(T) -> U) -> vector<U>
-```
-
-What `f` answers for each element, in order: `map(v, f)` or `v.map(f)` — the result's element is what `f` returns, so a map can change the element type.
-
-```rust
 pub fn reduce < T, U > (self: vector<T>, init: U, f: fn(U, T) -> U) -> U
 ```
 
@@ -10117,6 +10105,18 @@ pub fn filter<T>(self: iterator<T>, f: fn(T) -> boolean) -> iterator<T>
 ```
 
 The items of a cursor `f` answers true for, one per step: `filter(g, f)` or `g.filter(f)`.
+
+```rust
+pub fn filter<T>(self: vector<T>, f: fn(T) -> boolean) -> vector<T>
+```
+
+Keep the elements `f` answers true for, in order: `filter(v, f)` or `v.filter(f)`.
+
+```rust
+pub fn map<T, U>(self: vector<T>, f: fn(T) -> U) -> vector<U>
+```
+
+What `f` answers for each element, in order: `map(v, f)` or `v.map(f)` — the result's element is what `f` returns, so a map can change the element type.
 
 == JSON
 

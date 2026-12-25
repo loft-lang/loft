@@ -2967,6 +2967,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       present = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: cp }]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: cp }]));
       mint = el_ir::v_if(present, el_ir::v_if(offered, ir::NdNull, el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kt }])), el::cl(e, "OpInitRefSentinel", [ir::NdVar { n: v }]));
       copy = el_ir::v_if(present, el::cl(e, "OpCopyRecord", [ir::NdVar { n: cp }, ir::NdVar { n: v }, ir::NdInt { n: kt }]), ir::NdNull);
+      // (The buffer holds a copy: it borrows nothing of the parameter.)
+      el_vars::set_var_type(vars, v, el_types::without_deps(el_vars::tp(vars, v)));
       return ex(ir::NdInsert { items: [mint, copy] }, ir::TyVoid);
     }
   }
