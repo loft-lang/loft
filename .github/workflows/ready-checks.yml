@@ -262,6 +262,9 @@ jobs:
       - name: The programs of the user documentation work
         if: always()
         run: python3 scripts/user_docs_check.py
+      - name: What the loft-write skill says of loft still holds
+        if: always()
+        run: python3 scripts/skill_claims.py
       - name: The feature catalogue is in step
         if: always()
         run: make features-check
