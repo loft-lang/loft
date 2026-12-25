@@ -1073,6 +1073,8 @@ fn run_fn(
     buffer: buffer,
     vector_buffer: store_records_unbuilt::hooked_vector_buffer(b, d_nr),
     after_hook: false,
+    taken_by: -1,
+    taken: [],
     answer: sum_bottom(),
     answer_holds: false,
     imprecise: false,

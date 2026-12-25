@@ -8656,10 +8656,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// record owns them all, where it leaves the frame, is a fact of the text
     /// (`borrow_branch_shared`).  `outer` is the enclosing function's table.
     ///
+    /// The same for a capture that names a place in a value (`q = &o.i`): the lambda captures `o`
+    /// as well, and that slot owns the store (loft#3007, [`Function::viewed_values`]).
+    ///
     /// Only a local the enclosing frame built, still in scope: a parameter's closure is the
     /// caller's.  The record's layout is the first pass's.
     fn capture_chosen_closures(&mut self, d_nr: u32, outer: &mut Function) {
-        if self.captured_names.is_empty() || !crate::keys::chosen_closure_capture() {
+        if self.captured_names.is_empty() {
             return;
         }
         std::mem::swap(&mut self.vars, outer);
@@ -8667,7 +8670,17 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         for (name, _) in &self.captured_names {
             let v = self.vars.var(crate::variables::VarName::written(name));
             if v != u16::MAX && !self.vars.is_argument(v) {
-                self.chosen_closures(v, &mut found);
+                if crate::keys::chosen_closure_capture() {
+                    self.chosen_closures(v, &mut found);
+                }
+                if crate::keys::viewed_value_capture() {
+                    let data = &self.data;
+                    self.vars.viewed_values(
+                        v,
+                        &|t| data.type_owns_droppable_anywhere(t),
+                        &mut found,
+                    );
+                }
             }
         }
         let names: Vec<String> = found

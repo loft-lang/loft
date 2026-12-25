@@ -1388,6 +1388,8 @@ struct Run<'a> {
     /// The statement just read is a guarded drop hook (`unbuilt.rs`): a clear right after it is
     /// the scope end's own.
     after_hook: bool,
+    /// The slots the closure build being read has handed a store to (`Run::place_taken`).
+    taken: (u16, Vec<(i32, SKey)>),
     /// The function's answer, joined over every return.
     answer: Answer,
     /// The analysis lost track somewhere (a construct it does not follow, or its budget):
@@ -2012,6 +2014,7 @@ fn run_fn<'a>(
         buffer: None,
         vector_buffer: None,
         after_hook: false,
+        taken: (u16::MAX, Vec::new()),
         answer: Answer {
             summary: Summary::Bottom,
             holds: false,

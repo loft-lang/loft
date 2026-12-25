@@ -1629,7 +1629,8 @@ fn yield_to_owner_slot(b: ir::Bundle, f: ir::Function, builds: scope_capture_bui
 // release of each frees the store twice.  One slot keeps it and the rest borrow: the one that
 // holds the whole value, whose type runs its hooks (the root's own capture, or the collection
 // over its hidden backing).  With only views captured, any of them keeps a store with no hooks;
-// one WITH hooks has no slot that runs them all, and the group is left as it is (D-clo-55).
+// one WITH hooks has no slot that runs them all, and the group is left as it is: such a
+// value is captured beside the views (`own::viewed_values`).
 fn keep_one_slot(b: ir::Bundle, f: ir::Function, g: Adopters, never: vector<integer>) {
   if len(g.locals) < 2 || g.capture >= scope_fn::count(f) {
     return;
@@ -2752,6 +2753,14 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   v = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
   if v < 0 || scope_fn::is_argument(f, v) {
     return false;
+  }
+  // loft#3007, `@FR-L-CapOne` — a place in values this record captures by name as well: their
+  // slots own the stores, whichever of them the place is in.
+  if env_variable("LOFT_NO_VIEWED_VALUE_CAPTURE") == null {
+    values = own::viewed_values(f.variables, v, [for x in f.variables { opt_vr_leaves::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) }]);
+    if len(values) > 0 && len([for o in values if scope_capture_builds::attr(b, record, f.variables[o]!.name) < 0 { 1 }]) == 0 {
+      return false;
+    }
   }
   // loft#2929 — a closure a branch may have chosen for another record as well: this one never
   // leaves, so the frame, or the one record that leaves, releases it.

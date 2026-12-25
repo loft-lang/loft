@@ -627,8 +627,8 @@ impl Found {
         // whole counts as a writer here.
         let shares = !takers.iter().all(|c| {
             self.lambdas.get(&c.record).is_some_and(|&l| {
-                let answer = data.def(l).returned().base();
-                (crate::data::is_scalar(answer) || matches!(answer, Type::Text(_)))
+                let answer = data.def(l).returned();
+                (crate::data::is_scalar(answer.base()) || matches!(answer.base(), Type::Text(_)))
                     && crate::use_analysis::only_reads_captures(data, l)
             })
         });

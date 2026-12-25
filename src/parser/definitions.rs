@@ -9672,7 +9672,7 @@ impl Parser {
         self.init_field_tracking = false;
         self.record_default_sources(d_nr, a_name);
         // (A named type declared below is unknown yet, and stays the field's.)
-        if matches!(a_type, Type::Unknown(0)) {
+        if matches!(a_type.base(), Type::Unknown(0)) {
             *a_type = tp.clone();
         }
         // A field default is a store into the field, so it meets the field's conversion

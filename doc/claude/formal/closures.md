@@ -227,6 +227,14 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  as long as it lives.  One the text gives no name of its own — a call's answer
                  in an arm, a local that ends with its arm, what `fwd` held before `if c { fwd =
                  oth; }` — is given one.
+                 A lambda that captures a PLACE in a local's value — a link (`q = &o.i`), or a
+                 bind of a place that owns a droppable (`q = o.i`, or a branch's choice of such
+                 places), which cannot be copied — captures the value as well, each by its own
+                 name: the slot of the value owns the store and runs every hook in it, and the
+                 slot of the place borrows.  What holds of a captured value then holds of `o`:
+                 it is not copied (H-Copy-Refuse), and two closure fields do not share it
+                 (L-CapFields).  Any other plain bind is a copy (B-Copy), and a closure that may
+                 outlive it captures that copy: it shares nothing with `o`.
                  Where a function answers one of several records, exactly one OWNS the store in
                  each arm: of the records that leave with that arm's value — the one handed
                  out, and every closure it reaches through its captures — one.  That is one
@@ -408,7 +416,7 @@ with the closure's environment in scope.
 
 ## Deviations
 
-**OPEN: 2.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
+**OPEN: 4.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
 - **D-clo-54** *(loft#2929, loft#3002)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
   stands for a closure the frame owns and one it does not:
@@ -427,13 +435,20 @@ with the closure's environment in scope.
   x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the
   answer of such a call; in a loop, build the closure in a function of its own.
   Closes with closures as values (@PLN239 P5), whose copy owns its state.
-- **D-clo-55** *(loft#3007)* — `(L-CapOne)` within one record: the slot that owns a captured store is the one that
-  holds the whole value, and a record that captured only places in it has none.  With drop hooks in
-  the value, the hooks outside a captured view never run (`o = N { i: H, j: H }; q = &o.i;
-  fn() { q.a }`: `o.j`'s), and two views each release the store (freed twice).  Nor has a view chosen
-  on the run one owner beside one of its values (`q = if c { o.i } else { p.i }; fn() { q.a + o.k }`:
-  freed twice).  The workaround: capture the value itself (`fn() { o.i.a }`).  Closes with an owner
-  slot for the value a captured view stands in.
+- **D-clo-56** *(loft#3010)* — `(L-CapOwn)` / `(L-CapOne)` in a loop: a closure that outlives its pass and captures <!-- doc-lint: ok -->
+  a value that outlives the loop, beside a copy the pass made (`for e in v { if e.n == k { c = e;
+  f = fn() { c.n + len(v) } } }`), leaves `v` to the frame as well as to its record: freed twice.  And one that
+  captures only the loop variable (`for x in v { f = fn() { x.n } }`) owns the element, not `v`, so
+  the hooks of the other elements never run.  The workaround: capture what is read of the outer
+  value (`m = len(v)`).  Closes with a slot the frame fills at its exit, as a fn field has
+  (`<x>__exit`).
+- **D-clo-58** *(loft#3016)* — `(L-CapHeap)` with `(B-Copy)`: a returned closure over a plain bind of a <!-- doc-lint: ok -->
+  place in a PARAMETER's value (`q = o.i; fn() { q.a }`) sees what the caller writes into the value
+  later.  The workaround: copy what the closure reads (`q = P { a: o.i.a }`).
+- **D-clo-57** *(loft#3011, loft#3012)* — `(L-CapWrite)`: a write through a captured link to a <!-- doc-lint: ok -->
+  scalar (`q = &s; fn() { q = 7; }`) reaches neither `q` nor `s`, and a captured link to a text
+  field crashes the interpreter.  The workaround: name the variable or the field itself in the
+  closure.
 
 > **An `OPEN: 0` is a claim to re-measure, and this one moved four times in a day** — 0 → 1 → 2
 > → 0 → 1, each step a probe pushed one axis off what the oracle below holds fixed, and each

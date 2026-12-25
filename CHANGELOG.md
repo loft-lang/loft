@@ -505,6 +505,16 @@ fn() { q.a + o.k }`, with `o` a local of the function that answers the closure, 
 and ran a drop hook in it twice.  The same held for an element, a loop variable or a link into a
 captured value, and for one closure captured under two names.
 
+**A closure that captures a part of a value runs every drop hook of the value.**  `q = &o.i;
+fn() { q.n }` captures `o` too, so the hooks in the rest of `o` run, and `o` is freed once.  Two
+programs that compiled before are now refused, as they were where the closure names `o` itself: a
+copy of `o` where it has a drop hook, and two closure fields of one struct that each capture a link
+to a part of `o`.
+
+**A closure keeps its own copy of what a plain bind holds.**  `c = o.i; d = o.j` captured by two
+closure fields of one struct read freed memory once one of them was replaced, and a closure in a
+field that changed `c` changed `o.i` as well.
+
 **A closure called straight from a call that may hand back its argument is released.**  In
 `f = made(4); either(c, f)()`, where `either` answers `f` or a closure of its own, the one it made
 was never freed, and handed on (`run(either(c, f))`) a closure could be freed twice.  Answers do

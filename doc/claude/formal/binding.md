@@ -302,7 +302,9 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                       function value, a native, a closure that writes it as its capture —
                       what the walk cannot see into counts as a write);
                     - the place it names, or a place inside it, is WRITTEN by another route
-                      (a field set, a record copied in, in this frame or by a callee); or
+                      (a field set, a record copied in, in this frame or by a callee);
+                    - a closure that may outlive it captured it (closures.md L-CapOne): the
+                      closure keeps the copy, and shares nothing with the place; or
                     - its container is DISTURBED (B-Disturb).
                   Every other projection bind stays a view: one only READ, whose source nothing
                   writes while it is live, costs nothing (heap.md H-View).  The decision is the
