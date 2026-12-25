@@ -181,6 +181,10 @@ pub struct Frame<'a> {
     buffers: HashSet<u16>,
     /// Every assignment in the body, as `(variable, the values it may be given)`.
     assignments: Vec<(u16, Vec<Leaf>)>,
+    /// The vector each `_build_src_N` was filled from.  A literal that reads the vector it
+    /// replaces reads this snapshot of it (`@FR-I-Comp`), so a copy of the snapshot's element is a
+    /// copy of the vector's: `q = [q[1]!]` is judged as `p = [q[1]!]` (loft#2993).
+    snapshots: HashMap<u16, u16>,
 }
 
 impl<'a> Frame<'a> {
@@ -198,10 +202,20 @@ impl<'a> Frame<'a> {
             })
             .collect();
         let mut assignments = Vec::new();
-        def.code.walk(&mut |n| {
-            if let Value::Set(v, rhs) = n {
-                assignments.push((*v, leaves(data, &ops, rhs)));
+        let mut snapshots = HashMap::new();
+        let append = data.def_nr("OpAppendVector");
+        def.code.walk(&mut |n| match n {
+            Value::Set(v, rhs) => assignments.push((*v, leaves(data, &ops, rhs))),
+            Value::Call(d, args) if *d == append && crate::keys::snapshot_release() => {
+                if let (Some(Value::Var(src)), Some(Value::Var(from))) = (
+                    args.first().map(Value::unspan),
+                    args.get(1).map(Value::unspan),
+                ) && func.label(*src).starts_with("_build_src_")
+                {
+                    snapshots.insert(*src, *from);
+                }
             }
+            _ => {}
         });
         Self {
             data,
@@ -210,6 +224,7 @@ impl<'a> Frame<'a> {
             ops,
             buffers,
             assignments,
+            snapshots,
         }
     }
 
@@ -407,6 +422,10 @@ impl<'a> Frame<'a> {
             && !self.func.is_argument(current)
             && seen.insert(current)
         {
+            if let Some(&from) = self.snapshots.get(&current) {
+                current = from;
+                continue;
+            }
             let values = self.assigned(current);
             let next = match values.as_slice() {
                 // A view of `x`: its type depends on `x` — or, for a tuple hold, on exactly the

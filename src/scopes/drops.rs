@@ -194,7 +194,9 @@ impl Scopes<'_> {
                 out.extend(self.release_and_empty(b, nr, data));
             }
         }
-        for &b in candidates {
+        // The old elements are in the snapshot a self-reading literal took of them (loft#2993).
+        let taken = new_backing.and_then(|b| self.snapshot_backings.get(&b));
+        for &b in candidates.iter().chain(taken.into_iter().flatten()) {
             if Some(b) == new_backing || !self.var_scope.contains_key(&b) {
                 continue;
             }

@@ -44,7 +44,10 @@ struct Frame {
   buffers: vector<integer>,
   caller_records: vector<integer>,
   assign_v: vector<integer>,
-  assign_leaves: vector<vector<Leaf>>
+  assign_leaves: vector<vector<Leaf>>,
+  // Per `_build_src_N` (`@FR-I-Comp`), the vector it was filled from (`-1`: no snapshot): a copy of the snapshot's
+  // element is a copy of that vector's (loft#2993).
+  snapshots: vector<integer>
 }
 
 struct Census {
@@ -165,7 +168,33 @@ fn new_frame(b: ir::Bundle, def: ir::Definition, code: ir::Node, create_stack: i
     buffers: buffers,
     caller_records: scope_handoff::caller_record_locals(b, code, f),
     assign_v: assign_v,
-    assign_leaves: assign_leaves
+    assign_leaves: assign_leaves,
+    snapshots: snapshot_sources(b, f, code)
+  }
+}
+
+fn snapshot_sources(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [for _v in 0..scope_fn::count(f) { -1 }];
+  if env_variable("LOFT_NO_SNAPSHOT_RELEASE") == null {
+    collect_snapshots(f, scope_fn::def_nr(b, "OpAppendVector"), code, out);
+  }
+  out
+}
+
+fn collect_snapshots(f: ir::Function, append_vector: integer, n: ir::Node, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => if def_nr == append_vector && len(args) > 1 {
+      src = match scope_fn::unspan(args[0]!) { NdVar { n: sv } => sv, _ => -1 };
+      from = match scope_fn::unspan(args[1]!) { NdVar { n: fv } => fv, _ => -1 };
+      if src >= 0 && from >= 0 && scope_fn::fn_label(f, src).starts_with("_build_src_") {
+        out[src] = from;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    collect_snapshots(f, append_vector, c, out);
   }
 }
 
@@ -272,6 +301,10 @@ fn resolve_view(fr: Frame, var: integer) -> ViewRes {
   #ends "seen gains current each round and the loop stops at a variable already seen; f has finitely many variables"
   while scope_fn::is_compiler_generated(fr.f, current) && !scope_fn::is_argument(fr.f, current) && !scope_fn::has(seen, current) {
     seen += [current];
+    if fr.snapshots[current]! >= 0 {
+      current = fr.snapshots[current]!;
+      continue;
+    }
     values = assigned(fr, current);
     if len(values) != 1 {
       break;

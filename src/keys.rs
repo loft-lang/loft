@@ -1913,6 +1913,14 @@ pub fn binds_in_arms() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_BINDS_IN_ARMS"))
 }
 
+/// `@FR-H-Drop`'s reassignment clause, **DEFAULT ON**, both backends: a vector literal that reads
+/// the vector it replaces releases the old elements at the statement's end, from the snapshot it
+/// took of them (loft#2993).  `LOFT_NO_SNAPSHOT_RELEASE=1` runs their hooks at the scope's end.
+pub fn snapshot_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_SNAPSHOT_RELEASE"))
+}
+
 /// `@FR-H-Drop`'s scope-end clause, **DEFAULT ON**, both backends: where the paths that reach a
 /// vector's scope end bound it through different backings, each backing released there is emptied by its
 /// own name (loft#2982).  `LOFT_NO_EMPTIED_BY_NAME=1` empties the one the local names: the elements of
