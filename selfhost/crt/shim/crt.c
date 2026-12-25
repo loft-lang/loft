@@ -4314,3 +4314,57 @@ int64_t loft_crt_chmod_exec(const char *path, int64_t plen) {
     return chmod(pb, 0755) == 0 ? 1 : 0;
 #endif
 }
+
+#if defined(LOFT_POSIX)
+#include <fcntl.h>
+#include <sys/file.h>
+#endif
+
+/* One build's claim on a file it is about to make, so that another build waits for it instead of
+ * making it too: a handle the system gives back when the process ends, however it ends, so the
+ * file a killed build leaves claims nothing.  Answers the handle, -1 while another build holds the
+ * claim (after waiting `wait_ms`), -2 where there is none to be had: the file is then made as
+ * with no other build. */
+int64_t loft_crt_claim(const char *path, int64_t plen, int64_t wait_ms) {
+    if (!path || plen <= 0 || plen >= 4096) return -2;
+    char pb[4096];
+    memcpy(pb, path, (size_t) plen);
+    pb[plen] = '\0';
+#if defined(_WIN32)
+    HANDLE h = CreateFileA(pb, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (h != INVALID_HANDLE_VALUE) return (int64_t) (intptr_t) h;
+    DWORD why = GetLastError();
+    if (why != ERROR_SHARING_VIOLATION && why != ERROR_ACCESS_DENIED) return -2;
+    if (wait_ms > 0) Sleep((DWORD) wait_ms);
+    return -1;
+#elif defined(LOFT_POSIX)
+    int fd = open(pb, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0) return -2;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) return fd;
+    int held = errno == EWOULDBLOCK || errno == EINTR;
+    close(fd);
+    if (!held) return -2;
+    if (wait_ms > 0) {
+        struct timespec t = {(time_t) (wait_ms / 1000), (long) (wait_ms % 1000) * 1000000L};
+        nanosleep(&t, NULL);
+    }
+    return -1;
+#else
+    (void) wait_ms;
+    return -2;
+#endif
+}
+
+/* Let the claim `h` on `path` go: the file first, while it is still held. */
+void loft_crt_unclaim(int64_t h, const char *path, int64_t plen) {
+    if (h < 0 || !path || plen <= 0 || plen >= 4096) return;
+#if defined(_WIN32)
+    CloseHandle((HANDLE) (intptr_t) h);
+#elif defined(LOFT_POSIX)
+    char pb[4096];
+    memcpy(pb, path, (size_t) plen);
+    pb[plen] = '\0';
+    unlink(pb);
+    close((int) h);
+#endif
+}
