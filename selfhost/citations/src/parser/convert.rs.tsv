@@ -13,7 +13,6 @@ registered	@FR-F-Render	A format hole's loop is told from a vector slice in the 
 registered	@FR-I-Cursor	`x as iterator<T>` is the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
 registered	@FR-I-Enum	The whole-enum and enum-range cursors are the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
 registered	@FR-I-Range	A range cursor's start is refused with the loop's answer in the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
-registered	@FR-N-Join	An inferred local widened by a nullable write is the port's assignment elaboration.	selfhost/src/el_ex_assign.loft
 registered	@FR-Slice-KeyedIter	A keyed range slice is refused at its own site in the port's vector elaboration.	selfhost/src/el_ex_vector.loft
 registered	@FR-Slice-Value	A vector slice met where a vector is wanted is materialised in the port's vector elaboration; a condition on a slice is refused by name by the port's `condition`.	selfhost/src/el_ex_vector.loft
 registered	@FR-T-Record	The port's `link_argument` refuses a tuple member handed to a `&` parameter by name.	selfhost/src/el_ex_link.loft
