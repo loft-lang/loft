@@ -523,7 +523,10 @@ impl Parser {
             let stmt_arm = arm_of_sibling
                 && self.arms_of_statement_construct
                 && (matches!(t, Type::Void) || matches!(result, Type::Void));
+            // A generator's tail delivers nothing, and one that is a slice was reported above.
+            let discarded_slice = is_generator && Self::slice_shaped(&l[last]);
             let needs_convert = !tuple_rewritten
+                && !discarded_slice
                 && !if_unified
                 && !vec_match_candidate
                 && !vec_arm_handled

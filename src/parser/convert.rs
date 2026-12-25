@@ -299,6 +299,67 @@ impl Parser {
         Some(self.materialise_slice_leaves(code, elm, &vec_tp))
     }
 
+    /// `@FR-Slice-Value`, `@FR-I-Cursor` — a vector slice where an `iterator<τ>` is wanted: a
+    /// slice is a vector, and a vector is no cursor until `as` makes one of it, so it is refused
+    /// as the vector is.  The slice is typed `iterator<τ>` until a position makes a vector of
+    /// it, so no comparison of the types can say it; every position that wants a cursor asks
+    /// here.  Reported once, the value replaced; a trial (`convert_admitting`) is only told no.
+    pub(crate) fn slice_as_cursor(
+        &mut self,
+        code: &mut Value,
+        is_type: &Type,
+        should: &Type,
+    ) -> bool {
+        let (Type::Iterator(elm, ..), Type::Iterator(..)) = (is_type.base(), should.base()) else {
+            return false;
+        };
+        if self.first_pass || !Self::slice_shaped(code) {
+            return false;
+        }
+        if self.admit_unwrap == 0 {
+            let got = Type::Vector(elm.clone(), Deps::none()).source_name(&self.data);
+            let want = should.base().source_name(&self.data);
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "expected {want}, got {got}: a slice is a vector, and `v[a..b] as {want}` makes \
+                 a cursor over it"
+            );
+            *code = self.cl("OpNullRefSentinel", &[]);
+        }
+        true
+    }
+
+    /// `@FR-I-Cursor` — a cursor where a vector is wanted, the other half of
+    /// [`Self::slice_as_cursor`]: a generator or an `as iterator<τ>` value is a handle, and
+    /// read as a vector it answered no element.  The type comparison admits it for the slice's
+    /// sake (`can_convert`), so it is told apart by its shape here.
+    fn cursor_as_vector(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
+        let (Type::Iterator(elm, ..), Type::Vector(want, _)) = (is_type.base(), should.base())
+        else {
+            return false;
+        };
+        if self.first_pass
+            || matches!(code.unspan(), Value::Iter(..) | Value::Null)
+            || Self::slice_shaped(code)
+            || !(elm.is_equal(want) || self.can_convert(elm, want))
+        {
+            return false;
+        }
+        if self.admit_unwrap == 0 {
+            let got = is_type.base().source_name(&self.data);
+            let want = should.base().source_name(&self.data);
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "expected {want}, got {got}: a cursor is no vector, and `[for x in it {{ x }}]` \
+                 collects what it gives"
+            );
+            *code = self.cl("OpNullRefSentinel", &[]);
+        }
+        true
+    }
+
     /// Is every VALUE position of `code` a vector slice — the `Value::Iter` a range
     /// subscript builds (its step a block), reached through the arms of an `if` and the
     /// tail of a block?  The shape [`Parser::iterator_as_vector`] materialises.
@@ -1234,6 +1295,9 @@ impl Parser {
         {
             return false;
         }
+        if self.slice_as_cursor(code, is_type, should) {
+            return self.admit_unwrap == 0;
+        }
         self.convert_cursor_keeps(code, is_type, should);
         // `@FR-N-Intro`, `@FR-C-Never` — a value typed `null` that is not the literal itself is
         // an `if` or `match` whose other arms never finish (`if c { return x } else { null }`):
@@ -1396,6 +1460,9 @@ impl Parser {
         // would make of it ([`Parser::iterator_as_vector`]).
         if self.iterator_as_vector(code, is_type, should).is_some() {
             return true;
+        }
+        if self.cursor_as_vector(code, is_type, should) {
+            return self.admit_unwrap == 0;
         }
         // `LOFT_TRACE_ITERVEC=1` — name an iterator that meets a vector slot and is NOT
         // materialised: the shape the arm above declined.

@@ -3971,12 +3971,14 @@ impl Parser {
                     // Parse arguments (both passes).
                     let mut list: Vec<Value> = Vec::new();
                     let mut types: Vec<Type> = Vec::new();
+                    let mut arg_pos: Vec<Position> = Vec::new();
                     let mut first = true;
                     while !self.lexer.peek_token(")") && !self.lexer.peek_token("") {
                         if !first {
                             self.lexer.token(",");
                         }
                         first = false;
+                        arg_pos.push(*self.lexer.peek_pos());
                         let mut arg_val = Value::Null;
                         let arg_tp = self.expression(&mut arg_val);
                         list.push(arg_val);
@@ -3987,6 +3989,17 @@ impl Parser {
                         self.note_fn_value_hand_ons(&param_types, &list);
                     }
                     if !self.first_pass {
+                        if list.len() != param_types.len() {
+                            diagnostic!(
+                                self.lexer,
+                                Level::Error,
+                                "a function value of type {} expects {} argument(s), got {}",
+                                fn_type.source_name(&self.data),
+                                param_types.len(),
+                                list.len()
+                            );
+                            return *ret_type;
+                        }
                         for (i, expected) in param_types.iter().enumerate() {
                             if let Some(arg) = list.get(i) {
                                 self.report_const_argument(
@@ -4004,9 +4017,13 @@ impl Parser {
                         self.pending_arg_pres.clear();
                         self.pending_arg_posts.clear();
                         for (i, expected) in param_types.iter().enumerate() {
-                            if i < converted.len() {
-                                self.convert(&mut converted[i], &types[i], expected);
-                            }
+                            self.convert_fn_value_arg(
+                                &mut converted[i],
+                                &types[i],
+                                expected,
+                                (i, "a function value"),
+                                arg_pos.get(i),
+                            );
                         }
                         self.push_fnref_text_buffers(&mut converted, &work_vars);
                         let pres = std::mem::take(&mut self.pending_arg_pres);

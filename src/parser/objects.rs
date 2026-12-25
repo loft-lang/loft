@@ -7390,6 +7390,7 @@ impl Parser {
                 if let Some(vt) = self.iterator_as_vector(&mut value, &t, &td) {
                     t = vt;
                 }
+                self.slice_as_cursor(&mut value, &t, &td);
                 // A name READ must resolve — the check `expression()` makes of its operand,
                 // which a value parsed straight through `parse_operators` never met: a bare
                 // unknown name reported "Cannot assign unknown(0)" for a scalar field and
@@ -7935,6 +7936,7 @@ impl Parser {
                 if let Some(vt) = self.iterator_as_vector(&mut value, &tp, &declared) {
                     tp = vt;
                 }
+                self.slice_as_cursor(&mut value, &tp, &declared);
             }
             fields.push(v_block(
                 vec![Value::Text(field), value],

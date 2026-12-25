@@ -50,7 +50,6 @@ registered	loft#2017	The port answers who owes a local's free in its expression 
 registered	@FR-I-Keep	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"); it has no refinement test between a declared and an incoming type.
 registered	@FR-G-Mono	The port substitutes an instance's variable types and drops its dangling deps where it instantiates a template.	selfhost/src/el_ex_generic.loft
 registered	loft#1252	The port refuses a write to a const binding in its diagnostics pass, from the signature's syntax.	selfhost/src/el_diag.loft
-registered	loft#2627	The port asks whether a bind after a block views another base where it binds a closure's locals.	selfhost/src/el_ex_closure.loft
 registered	@FR-R-CopyView	The port runs the read-only copy rewrite, its walk clause included, in its own pass.	selfhost/src/scope_copy_view.loft
 registered	@FR-O-Borrow-Scalar	The port stretches a link's place over the link in its slot allocator, reading the link edges from the code rather than from a mark on the variable.	selfhost/src/scope.loft
 registered	@C168	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-Order/items-used-above-their-declaration-functions-below.loft shows it

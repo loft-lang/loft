@@ -77,7 +77,6 @@ registered	@FR-E-Record	An anonymous record's fields are read by the port's synt
 registered	loft#1301	The port refuses two bounds requiring one method at two arities (`bound_stubs`) on the first pass, where it makes the stubs, so it keeps no origin for pass 2.
 registered	@FR-Col-Unordered	An `unordered(c)` walk skips the key sort in the port's loop module.	selfhost/src/el_ex_loop.loft
 registered	@FR-I-Last	A loop's `#last` is answered by the port's iterator attributes.	selfhost/src/el_ex_iter_attr.loft
-registered	@FR-I-Cursor	`x as iterator<T>` is the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
 registered	loft#2673	A return copied into a buffer its source may be is tested in the port's `unless_source_is_buffer`, beside the issue.	selfhost/src/el_ex_copy.loft
 registered	@FR-R-LiteralWalk	A `for` over a short scalar literal is walked through its temps in the port's `literal_walk`.	selfhost/src/el_ex_for.loft
 registered	@PLN35	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/P-Rule/a-sub-rule-reads-between-fixed-elements.loft shows it

@@ -46,3 +46,4 @@ registered	loft#1397	the port owes it: a missing warning (`variant-overwritten-b
 registered	loft#2026	the port owes it: a missing warning (`lost-write`, with its bound-only-to-null exemption); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	tests/frontend_counts.rs	the port owes it: a missing warning (`lost-write`, the dead-after-write half this test counts); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#670	the port owes it: a whole-element `OpCopyRecord` counted as a write in the work-buffer dead-store decline; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@PLN253	stands under a switch that is off by default (`LOFT_PIN_RETURN_CLASS`); the port has no such switch.

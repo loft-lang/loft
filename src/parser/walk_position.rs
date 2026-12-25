@@ -2364,8 +2364,10 @@ impl Parser {
                     "{}:{}={:?}",
                     self.vars.name(p.root),
                     self.steps_text(&p.steps),
-                    self.place_types(p)
-                        .map(|ts| ts.iter().map(|t| t.name(&self.data)).collect::<Vec<_>>())
+                    self.place_types(p).map(|ts| ts
+                        .iter()
+                        .map(|t| t.source_name(&self.data))
+                        .collect::<Vec<_>>())
                 )
             };
             eprintln!(

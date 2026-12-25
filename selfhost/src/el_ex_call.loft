@@ -524,6 +524,13 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         }
       }
     }
+    for ga in def.attributes {
+      // (Named by the element the slice gives, not by the template's variable.)
+      gat_tp = types[ga#index] ?? ir::TyVoid;
+      if ga#index < len(given) && el_types::base(ga.typedef[0] ?? ir::TyVoid) is TyIterator && cursor_vector_mismatch(e, ex(given[ga#index]!, gat_tp), ir::TyIterator { step: match el_types::base(gat_tp) { TyVector { inner: gsi } => gsi, _ => ir::TyVoid }, inner: ir::TyNull }) {
+        return ex(ir::NdNull, ir::TyNever);
+      }
+    }
     inst = el_ex_instance::instance_for(e, d, types);
     if inst < 0 {
       if e.reported_binding_clash {
@@ -1043,6 +1050,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
       el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}");
+      conv += [arg];
+    } else if cursor_vector_mismatch(e, ex(arg, at), pt) {
       conv += [arg];
     } else {
       refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");

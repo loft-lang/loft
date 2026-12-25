@@ -3649,6 +3649,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el_vars::drop_use(vars, v);
     return ex(x.code, ir::TyVoid);
   }
+  // (`@FR-I-Cursor`: a slice is no cursor, so a local declared one keeps its type.)
+  if op == "=" && el_types::base(el_vars::tp(vars, v)) is TyIterator && (slice_value(x.code) || (e.first_pass && el_types::base(x.tp) is TyVector && rhs != null && match e.p.nodes[rhs!] { SIndex { range: crg } => crg, _ => false })) {
+    _ = cursor_vector_mismatch(e, x, el_vars::tp(vars, v));
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   if x.code is NdIter {
     vars.bind_starts = if declaring { v } else { -1 };
     sb = el_ex_vector::slice_bind(e, vars, v, x, rhs ?? -1);
@@ -3976,6 +3981,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     bound_tp = el_types::with_deps(bound_tp, kept);
   }
   el_ex_bind::rebuild_call_deps(e, vars, v, op, x);
+  if !promoted_text && op == "=" && el_types::base(prev_tp) is TyIterator && el_types::base(bound_tp) is TyVector {
+    // (A vector where the local is a cursor: the second pass, which tells a slice, reports.)
+    if e.first_pass || cursor_vector_mismatch(e, x, prev_tp) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+  }
   if !promoted_text && !el_vars::change_var_type(e, vars, v, bound_tp) {
     el_convert::reject_retype(e, vars, v, prev_tp, bound_tp, e.at);
   }

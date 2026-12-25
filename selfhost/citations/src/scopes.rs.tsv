@@ -10,3 +10,4 @@ registered	@PLN153	The null census is an observer behind a switch that changes n
 registered	@PLN35	The `..rest` store-lifetime oracle is an observer behind a switch that changes no IR; the port's confinement leaves its reporting halves out.	selfhost/src/scope_confinement.loft
 registered	@FR-B-Ref-Lvalue	The link-to-target interval extension is ported with the intervals (`extend_links_to_their_targets`).	selfhost/src/scope.loft
 registered	PERFORMANCE.md	The scope-time trace (`LOFT_TRACE_SCOPE_SLOW`) is the Rust compiler's own instrument; the port has no twin of it.
+registered	@PLN253	stands under a switch that is off by default (`LOFT_RENUMBER_VARS`); the port has no such switch.

@@ -2651,7 +2651,7 @@ fn view_binds(b: ir::Bundle, n: ir::Node, ws: &vector<integer>, roots: &vector<i
   }
 }
 
-// src/bind_lowering.rs fn join_tail_locals — the locals a JOIN answers: each arm's tail variable
+// `join_tail_locals` — the locals a JOIN answers: each arm's tail variable
 // of `w = if c { …; t } else { u }`, through the blocks the arms are.  The bind takes that arm's
 // store by pointer and the join's type names no owning temporary.  A bare `w = t` is a copy.
 fn join_tail_locals(val: ir::Node, in_join: boolean, out: &vector<integer>) {
