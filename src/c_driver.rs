@@ -1449,11 +1449,11 @@ enum Turn {
 fn claim(cached: &std::path::Path, o: &std::path::Path) -> Turn {
     let file = std::path::PathBuf::from(format!("{}.claim", cached.display()));
     let lock = match fa::open_lock_file(&file) {
-        Ok(f) => match f.try_lock() {
-            Ok(()) => Some(f),
-            Err(std::fs::TryLockError::WouldBlock) => return Turn::Elsewhere,
+        Ok(f) => match fa::try_lock_file(&f) {
+            Ok(true) => Some(f),
+            Ok(false) => return Turn::Elsewhere,
             // A file system without locks: compile, as with no other build.
-            Err(std::fs::TryLockError::Error(_)) => None,
+            Err(_) => None,
         },
         Err(_) => None,
     };

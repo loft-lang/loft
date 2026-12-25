@@ -76,20 +76,36 @@ pub struct LibraryContext {
     pub scope_entry: Option<String>,
 }
 
+/// Whether this run asks for its libraries' compiled units to be built where there is none
+/// (`LOFT_REQUIRE_NATIVE=1`), where a run otherwise interprets the library.
+#[must_use]
+pub fn requires_units() -> bool {
+    std::env::var("LOFT_REQUIRE_NATIVE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
 /// `@PLN206 P7a` — adopt the compiled units of the libraries `parser` loaded, for a session that
 /// runs the program (the debugger): the steps a plain run takes per library
 /// (`native_adopt::scope_library`, the export set and `hosted_split`,
 /// `native_adopt::find_unit`, `probe_and_mark_exports`), each adopted artifact queued for
-/// `extensions::load_all`.  A library with no fresh unit interprets, with nothing said: a debug
-/// session asked for no build.  `LOFT_NO_NATIVE_LIBS` keeps every library
-/// interpreted.
-pub fn adopt_for_session(parser: &mut crate::parser::Parser, entry: &str) {
+/// `extensions::load_all`.  A library with no fresh unit interprets, with nothing said, unless
+/// the session asks for units ([`requires_units`]): then it is built, and one that does not
+/// build is named and interprets, since a debug session goes on.  `LOFT_NO_NATIVE_LIBS` keeps
+/// every library interpreted.
+pub fn adopt_for_session(parser: &mut crate::parser::Parser, entry: &str, default_dir: &str) {
     let pending = std::mem::take(&mut parser.pending_native_compile);
     if pending.is_empty() || std::env::var_os("LOFT_NO_NATIVE_LIBS").is_some() {
         return;
     }
     let hand_written = parser.pending_native_libs.clone();
     crate::interp::extensions::preload_native_libs(&mut parser.data, &hand_written);
+    let context = requires_units().then(|| LibraryContext {
+        default_dir: default_dir.to_string(),
+        lib_dirs: parser.lib_dirs.clone(),
+        flag_lib_dirs: parser.flag_lib_dirs.clone(),
+        scope_entry: Some(entry.to_string()),
+    });
     for pkg_dir in &pending {
         if crate::file_access::is_under(entry, pkg_dir)
             || crate::manifest::read_manifest(&format!("{pkg_dir}/loft.toml"))
@@ -103,8 +119,18 @@ pub fn adopt_for_session(parser: &mut crate::parser::Parser, entry: &str) {
             continue;
         }
         let unit = crate::interp::native_adopt::find_unit(&parser.data, &export, pkg_dir, &pending);
-        if unit.fresh {
-            let so = unit.path;
+        let unit = if unit.fresh {
+            Some(unit.path)
+        } else if let Some(context) = &context {
+            cached_or_build_shared_cdylib(&parser.data, &export, pkg_dir, &pending, context)
+                .map_err(|e| {
+                    eprintln!("loft: library '{pkg_dir}' runs interpreted: no compiled form ({e})");
+                })
+                .ok()
+        } else {
+            None
+        };
+        if let Some(so) = unit {
             let probe = crate::interp::native_adopt::probe_and_mark_exports(
                 &mut parser.data,
                 &parser.database,

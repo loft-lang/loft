@@ -236,6 +236,7 @@ impl Prepared {
             main_dir: main_dir.to_string(),
             std_dir: std_dir.to_string(),
             reads: true,
+            found: loft::source_name::Found::default(),
         }
     }
 }

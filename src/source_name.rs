@@ -16,6 +16,7 @@
 //! The name is for PRINTING.  A source line shown under a fault is read from the file itself:
 //! [`locate`] finds it again from a name.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// The two roots a program's files are named from: the main file's directory and the
@@ -28,7 +29,22 @@ pub struct Roots {
     /// the file it is: a per-file build's processes name one file alike, whichever of them
     /// found it there.  Unset, a relative name is one already given and is kept.
     pub reads: bool,
+    pub found: Found,
 }
+
+/// The files [`absolute`] found by a relative name, held per name since a build asks once per
+/// function.  The clones of one [`Roots`] share it, and it says nothing about which roots they
+/// are, so any two are equal.
+#[derive(Clone, Default, Debug)]
+pub struct Found(std::sync::Arc<std::sync::Mutex<HashMap<String, Option<String>>>>);
+
+impl PartialEq for Found {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Found {}
 
 impl Roots {
     /// The roots of a program whose main file is `main_file` and whose standard library was
@@ -44,6 +60,7 @@ impl Roots {
             main_dir: dir(main_file),
             std_dir: dir(std_file),
             reads: false,
+            found: Found::default(),
         }
     }
 }
@@ -102,6 +119,7 @@ pub fn adopt_roots_env() {
             main_dir: main_dir.to_string(),
             std_dir: std_dir.to_string(),
             reads: std::env::var_os("LOFT_UNIT_USE").is_some(),
+            found: Found::default(),
         });
     }
 }
@@ -127,7 +145,7 @@ pub fn name(file: &str, roots: &Roots) -> String {
     let portable = crate::file_access::portable_str(file);
     let file = portable.as_str();
     if !Path::new(file).is_absolute() {
-        return match roots.reads.then(|| absolute(file)).flatten() {
+        return match roots.reads.then(|| absolute(file, &roots.found)).flatten() {
             Some(read) => name(&read, roots),
             None => portable,
         };
@@ -153,21 +171,19 @@ pub fn name(file: &str, roots: &Roots) -> String {
 }
 
 /// The file a relative name reads from the working directory, by its absolute path; `None` when
-/// there is none.  Held per name: a build asks once per function.
-fn absolute(file: &str) -> Option<String> {
-    thread_local! {
-        static HELD: std::cell::RefCell<std::collections::HashMap<String, Option<String>>> =
-            std::cell::RefCell::default();
-    }
-    HELD.with_borrow_mut(|held| {
-        held.entry(file.to_string())
-            .or_insert_with(|| {
-                crate::file_access::try_plain_canonical(file)
-                    .filter(|p| p.is_absolute())
-                    .map(|p| p.to_string_lossy().into_owned())
-            })
-            .clone()
-    })
+/// there is none.
+fn absolute(file: &str, found: &Found) -> Option<String> {
+    found
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(file.to_string())
+        .or_insert_with(|| {
+            crate::file_access::try_plain_canonical(file)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.to_string_lossy().into_owned())
+        })
+        .clone()
 }
 
 /// The file a printed `name` stands for, to show its source line: the name itself when it can
@@ -356,6 +372,7 @@ mod tests {
             main_dir: abs("/work/app"),
             std_dir: abs("/opt/loft/default"),
             reads: false,
+            found: Found::default(),
         }
     }
 
