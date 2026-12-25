@@ -22,9 +22,9 @@ tool starts from GitHub's build too: an edit costs the files it reaches, not the
 
 ## Effort + design
 
-- **Effort:** M (`E1` S, `E2` XS, `E3` S, `E4` S, `E5` S, `P2` S, `P3` S for each tool, `P4` S,
+- **Effort:** M (`E1` S, `E2` XS, `E3` S, `E4` S, `E5` S, `E6` S, `E7` S, `P2` S, `P3` S for each tool, `P4` S,
   `P5` XS for each tool, `P6` S)
-- **Design:** ~ (`E1`–`E5` and `P2`–`P3` set; `P4` waits for Q1)
+- **Design:** ~ (`E1`–`E7` and `P2`–`P3` set; `P4` waits for Q1)
 
 ## The invariant
 
@@ -83,6 +83,9 @@ who changes the tool.
 - **It is one archive for each tool:** of the 221 C files `lil_vm` and `lil_elab` share, 193 are
   equal; of their 222 shared headers, 111.  Merging them would need a rule for each difference.
 - **It never replaces** state a checkout made itself with the same loft.
+- **An object is shared by its content**, not by its tool: its name is the hash of the C text, the
+  flags and the compiler's version.  The three tools hold 782 C files, 397 of them different, so
+  one tool's objects serve the others.  A header is never shared this way.
 - **What it cannot shorten:** files that use each other in a cycle are built as one job, 74 files
   in the tools today (@PLN253).
 
@@ -112,6 +115,8 @@ means) and `tests/`.  The programs stay where they are until their package needs
 | **E3** — pack the state with its content hashes, offer it, place it in a checkout | an edit of equal length is rebuilt; state of another loft is refused; a checkout's own state is left alone | Open; its check on a real tool after E1 |
 | **E4** — a script that must build a tool places the state first | in a fresh checkout with one leaf file edited: one front end and one C compile, and the tool gives the `lil_check` verdicts of a tool built whole | Open, after E3 |
 | **E5** — what each file costs, read from GitHub: time, then peak memory, then the front end apart | a child of a process that holds several hundred MiB reports its own peak; `scripts/unit_times.py github:<tool>` lists the files | Time built; memory and front end after E1 |
+| **E6** — a tool's build on GitHub starts with the objects of the builds before it, of every tool | a second build of unchanged C compiles no file; an edit that changes one C file compiles that one, in each tool that has it; the tool answers as one built from nothing | Open |
+| **E7** — builds that run at the same time in one checkout compile a C file they share once (`src/c_driver.rs`, `split_build`) | three tools built together compile each distinct C file once; a build that is killed leaves no other build waiting; a failed compile fails every build that needs the file | Open, after E1 |
 | **P2** — `cgen`: README, tests, and the workflow offers a build only when its tests pass | a `cgen` with a seeded defect fails its own tests and is not offered; the C it writes for a fixed set of programs is unchanged | Open, after E4 |
 | **P3a** — `lil_vm` · **P3b** — `lil_elab` · **P3c** — `lil_middle`: README and tests | per tool: a seeded defect in its layer turns its own tests red without the corpus run; `lil_check` gives the verdicts it gave | Open, after P2, and when no other stream edits these programs |
 | **P4** — loft reads `[program]`: in the loft implementation first, then its Rust twin | a wrong key or tier in it is refused by name on both; every published manifest reads as before | Blocked on Q1 |
