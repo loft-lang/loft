@@ -610,6 +610,20 @@ fn expected_subs_for(expected: vector<ExpectedFail>, name: text) -> vector<text>
   []
 }
 
+// The releases of the closures the tuple `at` holds: a test that answers one hands it to nobody.
+fn drop_closure_members(elems: vector<ir::TypeT>, at: text) -> text {
+  out = "";
+  for e in elems {
+    place = "{at}.f{e#index}";
+    out += match binds::base(e) {
+      TyFunction => " loft_drop_closure(cx, {place}); loft_free_var(cx, &{place}.clos);",
+      TyTuple { elems: inner } => drop_closure_members(inner, place),
+      _ => ""
+    };
+  }
+  out
+}
+
 fn test_run_call(b: ir::Bundle, dups: vector<boolean>, per_f: boolean, d: integer) -> text {
   def = b.data.definitions[d]!;
   // A function that takes the file's `@ARGS` is handed what follows the selector, as `main` is.
@@ -617,6 +631,7 @@ fn test_run_call(b: ir::Bundle, dups: vector<boolean>, per_f: boolean, d: intege
   post = if len(def.attributes) == 0 { "" } else { " loft_free_ref(cx, loft_args);" };
   given = if len(def.attributes) == 0 { "cx" } else { "cx, loft_args" };
   call = "{cgen_names::c_name_mode(b, dups, d, per_f)}({given})";
+  ends = match binds::base(def.returned[0] ?? ir::TyVoid) { TyTuple { elems } => drop_closure_members(elems, "loft_r"), _ => "" };
   run = match binds::base(def.returned[0] ?? ir::TyVoid) {
     TyReference { n: _, dep: _ } => "loft_free_ref(cx, {call});",
     TyVector { inner: _, dep: _ } => "loft_free_ref(cx, {call});",
@@ -628,7 +643,7 @@ fn test_run_call(b: ir::Bundle, dups: vector<boolean>, per_f: boolean, d: intege
     TyEnum { n: _, is_ref, dep: _ } => if is_ref { "loft_free_ref(cx, {call});" } else { "{call};" },
     TyText { dep: _ } => "loft_text loft_r = {call}; loft_text_free(cx, &loft_r);",
     TyFunction { result: _ } => "loft_fn loft_r = {call}; loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);",
-    _ => "{call};",
+    _ => if ends == "" { "{call};" } else { "__typeof__({call}) loft_r = {call};{ends}" },
   };
   "{pre}{run}{post}"
 }

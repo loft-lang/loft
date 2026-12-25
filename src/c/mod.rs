@@ -7013,6 +7013,24 @@ pub fn emit_tests_of(
     emit_tests_shaped(data, stores, tests, expected, &UnitShape::default())
 }
 
+/// The releases of the closures the tuple `at` holds, written after it: a test that answers one
+/// hands it to nobody.  A tuple with a text, a record or a collection is written into the caller's
+/// buffers, hidden parameters, so its function is no test.
+fn drop_closure_members(elems: &[Type], at: &str, out: &mut String) {
+    for (i, e) in elems.iter().enumerate() {
+        match e.base() {
+            Type::Function(..) => {
+                let _ = write!(
+                    out,
+                    " loft_drop_closure(cx, {at}.f{i}); loft_free_var(cx, &{at}.f{i}.clos);"
+                );
+            }
+            Type::Tuple(inner) => drop_closure_members(inner, &format!("{at}.f{i}"), out),
+            _ => {}
+        }
+    }
+}
+
 /// [`emit_tests_of`] written for `shape`.
 fn emit_tests_shaped(
     data: &Data,
@@ -7102,6 +7120,15 @@ fn emit_tests_shaped(
                 format!(
                     "loft_fn loft_r = {call}; loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);"
                 )
+            }
+            Type::Tuple(elems) => {
+                let mut ends = String::new();
+                drop_closure_members(elems, "loft_r", &mut ends);
+                if ends.is_empty() {
+                    format!("{call};")
+                } else {
+                    format!("__typeof__({call}) loft_r = {call};{ends}")
+                }
             }
             _ => format!("{call};"),
         };
