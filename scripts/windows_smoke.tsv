@@ -166,6 +166,8 @@ scripts/corpus.py	--help
 scripts/corpus_files.sh	--help
 scripts/crate_layers.py	--help
 scripts/crossings.py	check
+scripts/daily_release.py	--help
+scripts/daily_release_test.py	--help
 scripts/decisions.py	--help
 scripts/decline_census.py	--help
 scripts/doc-review.sh	--help

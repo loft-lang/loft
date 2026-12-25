@@ -159,6 +159,10 @@ scripts/lil_tools_fetch.py                       # or only cgen, lil_elab, lil_m
 target/release/loft --interpret prog.loft
 ```
 
+- **On `main` the same command takes the daily build** where no integration commit had these sources.
+  That is the build for users, from the public pre-release `daily`: it has no `LOFT_STRICT_STORES`
+  and no `LOFT_VERIFY_STACK`.  Without a checkout: `scripts/install.sh --daily`
+  ([README](../../README.md)).
 - **They fit the sources they were built from.**  On a branch that changes `src/` or `default/` loft is
   built here (`cargo build --release --bin loft`), and a tool after an edit in what it uses; the
   script says which one fits and why another does not (`--list`).

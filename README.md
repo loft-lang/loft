@@ -55,29 +55,27 @@ it and run it; nothing else is required.
 | | what it is | where |
 |---|---|---|
 | **Stable** | the monthly release, through the full release checklist | [Releases](https://github.com/loft-lang/loft/releases) — pick the `.zip` for your platform |
-| **Daily build** | the newest code, built for every pull request and every push to `main` | the [Daily build](https://github.com/loft-lang/loft/actions/workflows/daily-build.yml) workflow → open the newest green run → **Artifacts** |
+| **Daily build** | the newest code of `main`, built after each merge; it has not been through the release checklist | [Linux](https://github.com/loft-lang/loft/releases/download/daily/loft-x86_64-unknown-linux-gnu.zip) · [Windows](https://github.com/loft-lang/loft/releases/download/daily/loft-x86_64-pc-windows-msvc.zip) · [macOS (Apple Silicon)](https://github.com/loft-lang/loft/releases/download/daily/loft-aarch64-apple-darwin.zip) |
 
-Three platforms are built each time: `x86_64-pc-windows-msvc`, `aarch64-apple-darwin`
-(Apple Silicon), and `x86_64-unknown-linux-gnu` (runs on any Linux
+The Windows and Linux builds are for x86_64 processors.  The Linux build runs on any Linux
 with glibc 2.28 or newer: RHEL 8, Debian 10, Ubuntu 20.04 and later; on a musl system such
-as Alpine, build from source).  On an Intel Mac, build from source too: 2026.11.0 is the last release with an Intel
-Mac bundle, because a release ships only what CI has run and GitHub has no lasting Intel
+as Alpine, build from source.  On an Intel Mac, build from source too: 2026.11.0 is the last
+release with an Intel Mac bundle, because a release ships only what CI has run and GitHub has no lasting Intel
 macOS runner.
 
-The fastest way to the daily build is the [`gh` CLI](https://cli.github.com), which skips
-the web UI entirely — replace the target with your own:
+The links stay the same from build to build, so the daily build of Linux is always:
 
 ```sh
-# the newest daily build of your platform, from any branch or PR
-gh run download -R loft-lang/loft -n loft-daily-x86_64-pc-windows-msvc
-
-# or pin it to main, ignoring pull requests
-id=$(gh run list -R loft-lang/loft --workflow daily-build.yml --branch main \
-       --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-gh run download -R loft-lang/loft "$id" -n loft-daily-x86_64-unknown-linux-gnu
-
+curl -fLO https://github.com/loft-lang/loft/releases/download/daily/loft-x86_64-unknown-linux-gnu.zip
 unzip loft-*.zip && cd loft-*/                        # then run it in place:
 bin/loft --interpret examples/hello.loft              # bin\loft.exe on Windows
+```
+
+On Linux and macOS a script installs it into `~/.local` and checks the download; without
+`--daily` it installs the latest release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/loft-lang/loft/main/scripts/install.sh | sh -s -- --daily
 ```
 
 **Without a C compiler, a downloaded bundle runs your program on the interpreter.** loft's
@@ -90,12 +88,18 @@ libclang-rt-dev-wasm32`, and `binaryen` for `--html`; macOS and Windows lists ar
 [install page](doc/install.html#native-c)). Keep `bin/` and `default/` together:
 the binary loads the standard library from `<binary-dir>/../default`.
 
-Two things worth knowing about daily builds. **GitHub requires you to be signed in to
-download a workflow artifact** — they are not anonymous links, which is the one way they
-differ from the Releases page. And each bundle carries a `DAILY-BUILD-INFO.txt` naming the
-commit, the PR and the build time, because *"which code is this?"* is the question a daily
-build gets asked most. They are kept for 30 days, and they have **not** been through the
-release checklist — for anything you depend on, use a release.
+*Which code is this?* The file `loft-<system>.txt` beside each daily build names the commit and
+the build time: [all files of the daily build](https://github.com/loft-lang/loft/releases/tag/daily).
+For anything you depend on, use a release.
+
+A pull request is built too. Its builds are files of its run, so they need the
+[`gh` CLI](https://cli.github.com) and a GitHub login, and they are kept for 30 days:
+
+```sh
+id=$(gh run list -R loft-lang/loft --workflow daily-build.yml --branch BRANCH \
+       --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run download -R loft-lang/loft "$id" -n loft-daily-x86_64-unknown-linux-gnu
+```
 
 ### Or build it yourself
 

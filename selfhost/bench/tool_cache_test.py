@@ -542,6 +542,7 @@ class Loft(Case):
     def ask(self, **env):
         code = ("import os, sys; sys.path.insert(0, sys.argv[1] + '/scripts')\nimport lil_tools_fetch as f\n"
                 "f.OFFERS = os.environ['OFFERS'] + '/tools'; f.OFFER_LIST = os.environ['OFFERS'] + '/list'\n"
+                "f.DAILY = os.environ['OFFERS'] + '/daily'; f.DAILY_WAITS = (0,)\n"
                 "f._loads = lambda exe: True\nsys.argv[1:] = ['loft']\nsys.exit(f.main())")
         p = subprocess.run([sys.executable, "-c", code, self.a], env={**self.env, **env}, capture_output=True, text=True)
         return p.returncode, p.stdout + p.stderr
@@ -584,6 +585,47 @@ class Loft(Case):
         self.assertEqual(code, 3)
         self.assertIn("GitHub offers none for these sources", said)
         self.assertIn("cargo build --release --bin loft", said)
+
+    def daily(self, stamp, broken=b""):
+        """Offer this loft as main's daily build alone, made from the sources of `stamp`."""
+        import hashlib
+        import io
+        import tarfile
+        self.offers.files.pop(self.asset)
+        held = io.BytesIO()
+        with tarfile.open(fileobj=held, mode="w:gz") as tar:
+            info = tarfile.TarInfo("loft-runtime-x86_64-unknown-linux-gnu/bin/loft")
+            info.size = len(self.own)
+            tar.addfile(info, io.BytesIO(self.own))
+        name = "loft-runtime-x86_64-unknown-linux-gnu.tar.gz"
+        self.offers.files[name] = held.getvalue() + broken
+        self.offers.files["loft-x86_64-unknown-linux-gnu.txt"] = (
+            f"commit: 1\nsources: {stamp}\nsha256: {hashlib.sha256(held.getvalue()).hexdigest()}  {name}\n").encode()
+
+    def test_main_takes_its_daily_build(self):
+        os.unlink(self.loft)
+        self.daily(self.asset.split("-")[1])
+        code, said = self.ask()
+        self.assertEqual(code, 0, said)
+        self.assertIn("daily build of main", said)
+        with open(self.loft, "rb") as fh:
+            self.assertEqual(fh.read(), self.own)
+        self.assertEqual(os.listdir(os.path.dirname(self.loft)), ["loft"])
+
+    def test_the_daily_build_of_other_sources_is_not_taken(self):
+        os.unlink(self.loft)
+        self.daily("0" * 16)
+        code, said = self.ask()
+        self.assertEqual(code, 3)
+        self.assertIn("GitHub offers none for these sources", said)
+
+    def test_a_daily_build_that_is_being_replaced_is_refused(self):
+        os.unlink(self.loft)
+        self.daily(self.asset.split("-")[1], broken=b"more")
+        code, said = self.ask()
+        self.assertEqual(code, 3)
+        self.assertIn("ask again in a minute", said)
+        self.assertEqual(os.listdir(os.path.dirname(self.loft)), [])
 
     def test_the_override_fetches_none(self):
         os.unlink(self.loft)
