@@ -496,6 +496,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A closure that captures a value and a part of it frees the value once.**  `q = o.i;
+fn() { q.a + o.k }`, with `o` a local of the function that answers the closure, freed `o` twice,
+and ran a drop hook in it twice.  The same held for an element, a loop variable or a link into a
+captured value, and for one closure captured under two names.
+
 **Two records made in one function, each captured by a closure, compile.**  Where their elements
 had a drop hook and each record was handed to a function with its closure, the compiler never
 finished.

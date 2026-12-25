@@ -1572,7 +1572,69 @@ pub(super) fn capture_store_adopters(
             }
         }
     }
+    if crate::keys::one_capture_slot() {
+        for (&(root, _), group) in &mut adopters {
+            // An OWNER slot beside the root's own capture takes the store whenever the record is
+            // its owner (loft#2131), and is in no group: a view of the root only borrows.
+            group.retain(|&(_, record, a)| {
+                let takes = root < function.count()
+                    && owner_slot_takes(data, function, builds, record, root);
+                if takes {
+                    never_adopted.push((record, a));
+                }
+                !takes
+            });
+            keep_one_slot(data, function, root, group, &mut never_adopted);
+        }
+        adopters.retain(|_, group| !group.is_empty());
+    }
     (adopters, never_adopted)
+}
+
+/// `@FR-L-CapOne` within ONE record — `q = o.i; fn() { q.a + o.k }` captures one store in two
+/// slots.  They live and die with the record, so neither the arm nor the exit that tells two
+/// RECORDS apart (`group_every_record_leaves`) says anything of them, and a release of each frees
+/// the store twice.  One slot keeps it and the rest borrow.
+///
+/// The keeper's release runs the hooks of its own type, so it is the slot that holds the whole
+/// value: `root`'s own capture, or the collection over its hidden backing (`v` over `__vdb_1`).
+/// Where only views were captured, any of them keeps a store with no hooks; one WITH hooks has
+/// no slot that runs them all, and the group is left as it is (D-clo-55).
+fn keep_one_slot(
+    data: &Data,
+    function: &Function,
+    root: u16,
+    group: &mut Vec<(u16, u32, usize)>,
+    never_adopted: &mut Vec<(u32, usize)>,
+) {
+    if group.len() < 2 || root >= function.count() {
+        return;
+    }
+    let whole = |&(_, record, a): &(u16, u32, usize)| {
+        let c = function.var(crate::variables::VarName::written(
+            &super::capture_builds::capture_name(data, function, record, a),
+        ));
+        c == root
+            || (c != u16::MAX
+                && match function.tp(c).base() {
+                    Type::Reference(..) => false,
+                    Type::Function(..) => true,
+                    _ => function.tp(c).depend().contains(&root),
+                })
+    };
+    let hooks = data.type_owns_droppable_anywhere(function.tp(root));
+    let members = group.clone();
+    group.retain(|m| {
+        let mut same = members.iter().filter(|n| n.0 == m.0);
+        let first = same.clone().next();
+        let keeper = same
+            .find(|n| whole(n))
+            .or(if hooks { Some(m) } else { first });
+        if keeper != Some(m) {
+            never_adopted.push((m.1, m.2));
+        }
+        keeper == Some(m)
+    });
 }
 
 /// loft#2281, `@FR-L-CapOne` — is WHICH record of `group` leaves the frame a fact of the RUN?

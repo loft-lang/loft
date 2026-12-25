@@ -4310,6 +4310,14 @@ pub fn other_bind_dep_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_OTHER_BIND_DEP"))
 }
 
+/// `@FR-L-CapOne` — `LOFT_NO_ONE_CAPTURE_SLOT=1` lets every slot of one closure record release
+/// the store it names, so a struct captured beside a view into it is freed twice.
+#[must_use]
+pub fn one_capture_slot() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ONE_CAPTURE_SLOT"))
+}
+
 /// `@PLN239` P4 S4 — `LOFT_NO_MOVED_VARIANT=1` keeps every `t = f(t)` on the shared body: the
 /// caller frees the displaced store unless the answer names it, where the moved variant
 /// (`variants::rewrite_program`) hands the store to the callee, which frees it on every exit

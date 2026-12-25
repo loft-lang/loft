@@ -503,6 +503,24 @@ pub(crate) fn capture_build_backings(
                         .unwrap_or((*w, *generation.get(w).unwrap_or(&0))),
                 );
             }
+            // A loop's step names a place in the walked store too (`__cur_e = {… _vector_1[i] };
+            // e = __cur_e`): with the statement run, its last operator says which.  Only a root
+            // assigned before this statement counts, and only for a destination typed as a view.
+            if root_now.is_none()
+                && crate::keys::one_capture_slot()
+                && !function.tp(*v).depend().is_empty()
+                && !function.materialised_views.contains(v)
+                && let Some([root]) = crate::use_analysis::arg_root_slots(data, rhs).as_deref()
+                && root != v
+                && !function.is_argument(*root)
+                && generation.contains_key(root)
+            {
+                let holder = store_holder(&latest, *root);
+                root_now = root_of.get(root).or_else(|| root_of.get(&holder)).copied();
+                if root_now.is_none() && !rhs_is_a_bare_local_read(rhs) {
+                    root_now = Some((holder, *generation.get(&holder).unwrap_or(&0)));
+                }
+            }
             // …and the local now names a different store, so a build after this one adopts
             // something the builds before it never held.
             let slot_step = crate::keys::null_slot_generation()
