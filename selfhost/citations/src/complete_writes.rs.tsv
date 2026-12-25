@@ -1,0 +1,4 @@
+uncarried	0
+port	lib/loft_ir/src/ret_adopt.loft
+port	selfhost/src/ir_complete_write.loft
+port	selfhost/src/ir_loop_records.loft

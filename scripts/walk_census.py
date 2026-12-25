@@ -4,6 +4,7 @@
 """The walk census: fail when a program leaves a loop on the walk table that it did not before.
 
     scripts/walk_census.py              # census the self-hosted compiler's entry programs
+    scripts/walk_census.py --changed REF    # …only the programs that a file changed since REF reaches
     scripts/walk_census.py --bless      # …and write what it counted as the new baseline
     LOFT_BIN=<loft> scripts/walk_census.py   # census another build (default target/release/loft)
 
@@ -31,12 +32,18 @@ walk that left the table, a new program and a removed one are printed and pass; 
 records them, in the same commit, so the change is visible in its review.  A program the
 baseline marks `skip` is not compiled (its reason says why); one that fails to compile
 otherwise fails the census, and `--bless` records it as a `skip` with its last error line.
+
+`--changed` is what a branch runs before it is offered (`scripts/integration.py check`).  It reads
+the `.loft` files a program reaches through `use`; a change of the compiler itself reaches every
+program, and is counted on GitHub.  It also says which program reaches many more files than at REF.
 """
 
+import io
 import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from collections import Counter
@@ -70,6 +77,43 @@ def programs():
         if any(re.match(r"fn main\s*\(", line) for line in text.splitlines()):
             found.append(rel)
     return sorted(found, key=lambda p: -(ROOT / p).stat().st_size)
+
+
+def grown(progs, since):
+    """`(program, files then, files now)` where a program that was there at `since` now reaches
+    many more files: a `use` of one small function can bring in a whole front end."""
+    sys.path.insert(0, str(ROOT / "selfhost" / "bench"))
+    import scratch
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        packed = subprocess.run(["git", "-C", str(ROOT), "archive", since, "selfhost", "lib"], capture_output=True, check=True)
+        with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
+            tar.extractall(tmp, filter="data")
+        for p in progs:
+            if (Path(tmp) / p).is_file():
+                then, now = (len(scratch.transitive_loft_sources(str(r), str(Path(r) / p))) for r in (tmp, ROOT))
+                if now >= then + 10 and now > then * 1.5:
+                    out.append((p, then, now))
+    return out
+
+
+def reached(progs, since):
+    """Those of `progs` with a file changed since `since` among their sources, or a `use` of one
+    that is gone."""
+    sys.path.insert(0, str(ROOT / "selfhost" / "bench"))
+    import scratch
+    names = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", since, "--", "*.loft"],
+                           capture_output=True, text=True, check=True).stdout.splitlines()
+    changed = {str(ROOT / n) for n in names}
+    gone = {Path(n).stem for n in names if not (ROOT / n).is_file()}
+    uses = re.compile(r"^\s*(?:pub\s+)?use\s+(\w+)", re.M)
+    out = []
+    for p in progs if changed else []:
+        sources = scratch.transitive_loft_sources(str(ROOT), str(ROOT / p))
+        if changed & set(sources) or gone and any(
+                gone & set(uses.findall(Path(s).read_text(encoding="utf-8", errors="replace"))) for s in sources):
+            out.append(p)
+    return out
 
 
 def read_baseline():
@@ -148,7 +192,12 @@ def main():
     if {"-h", "--help"} & set(sys.argv[1:]):
         print(__doc__.split("\n\nWhy")[0])
         return 0
-    bless = "--bless" in sys.argv[1:]
+    args = sys.argv[1:]
+    bless = "--bless" in args
+    since = args[args.index("--changed") + 1] if "--changed" in args[:-1] else None
+    if "--changed" in args and (bless or since is None):
+        print("walk_census: --changed takes a commit, and a baseline is written from the whole census", file=sys.stderr)
+        return 2
     loft = os.path.abspath(os.environ.get("LOFT_BIN") or str(ROOT / "target" / "release" / "loft"))
     if not Path(loft).exists():
         print(f"walk_census: no loft at {loft}: build it, or name one with LOFT_BIN=<loft>.",
@@ -157,11 +206,17 @@ def main():
     base = read_baseline()
     progs = programs()
     todo = [p for p in progs if base.get(p, ("walks",))[0] != "skip"]
+    if since:
+        todo = reached(todo, since)
+        for p, then, now in grown(todo, since):
+            print(f"walk census: {p} now reaches {now} files, {then} at {since[:10]}: is that meant?  A small "
+                  f"function it needs may belong in a file of its own")
+        print(f"walk census: {len(todo)} of {len(progs)} selfhost programs reach a changed file" + "".join(f"\n  {p}" for p in todo), flush=True)
     with ThreadPoolExecutor(max_workers=4) as pool:
         done = list(pool.map(lambda p: census(loft, p), todo))
     results = {prog: (walks, err) for prog, walks, err in done}
     for p in progs:
-        if p not in results:
+        if p not in results and p in base:
             results[p] = (None, base[p][1])
 
     rises, notes = [], []

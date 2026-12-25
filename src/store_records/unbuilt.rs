@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
 
 //! `@FR-H-Drop` with `@FR-O-Buffer` — does the function's own return buffer hold a value where a
 //! drop hook runs on it (loft#2976)?
@@ -495,6 +496,51 @@ impl Run<'_> {
              function put there: their drop hooks never run"
                 .to_string(),
         );
+    }
+
+    /// `@FR-F-Ret`, `@FR-O-Buffer` — `op` empties a vector and `next` appends to it what is built
+    /// from it: the build reads it empty (loft#2981).  A local that stands in the return buffer is
+    /// read as it stands, so the answer is built ahead of the clear.  The author's own `clear()`
+    /// is a statement of its own, with a line mark behind it.
+    /// `LOFT_RECORDS_NO_READ_EMPTIED=1` reports none.
+    pub(super) fn read_emptied(&mut self, op: &Value, next: Option<&Value>, st: &State) {
+        let Value::Call(d, args) = op.unspan() else {
+            return;
+        };
+        let Some(Value::Call(copy, from)) = next.map(Value::unspan) else {
+            return;
+        };
+        if self.data.def(*d).name() != "OpClearVector"
+            || self.data.def(*copy).name() != "OpAppendVector"
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_READ_EMPTIED").is_some())
+        {
+            return;
+        }
+        let Some(target) = Self::first_var(args, 0) else {
+            return;
+        };
+        let Some(build) = from.get(1) else {
+            return;
+        };
+        // A bare name is copied whole, which `delivered_over` asks about.
+        if Self::first_var(from, 0) != Some(target) || matches!(build.unspan(), Value::Var(_)) {
+            return;
+        }
+        let into = Self::pts(st, target);
+        let reads = build.any_node(&mut |n| {
+            matches!(n, Value::Var(x) if st.vars.get(x).is_some_and(|pts| {
+                pts.intersection(&into)
+                    .any(|p| !matches!(p, Pt::Null | Pt::Unknown))
+            }))
+        });
+        if reads {
+            let name = self.var_name(target);
+            self.find(
+                "read-emptied",
+                u32::MAX,
+                format!("`{name}` is emptied for an answer whose build reads it: it is read empty"),
+            );
+        }
     }
 
     /// `@FR-O-Buffer` — call `d` fills the vector buffer it is handed.  Handed null it has none to

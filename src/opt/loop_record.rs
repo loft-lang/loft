@@ -152,7 +152,7 @@ fn admit(
     apr: &crate::opt::apart_records::RecPlan,
     ops: &Ops,
 ) -> HashMap<u16, Rec> {
-    let complete = crate::opt::ret_adopt::complete_writes(data, stores, d).db_vars;
+    let complete = crate::complete_writes::complete_writes(data, stores, d).db_vars;
     // A record another rule owns (`opt::buffer_owner`: an apart record holds no store at
     // all, which a kept store cannot beat) is left to it.
     let owned = crate::opt::buffer_owner::owners(data, stores, d, apr);
@@ -727,7 +727,7 @@ fn literal_temporaries(
         declined: std::collections::HashSet::default(),
     };
     lit.check(code, false);
-    let complete = crate::opt::ret_adopt::complete_writes(data, stores, d).db_vars;
+    let complete = crate::complete_writes::complete_writes(data, stores, d).db_vars;
     let owned = crate::opt::buffer_owner::owners(data, stores, d, apr);
     lit.temps
         .iter()

@@ -1255,8 +1255,10 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
       continue;
     }
     rd_node = field_get(e, rd, a, ir::NdVar { n: w });
+    // `@FR-L-CapScalar` — a link to a text field or element is read through its place.
+    held = if el_ex_vector::store_text_link(vars, cv) { el_ex_vector::store_link_read(e, cv) } else { ir::NdVar { n: cv } };
     // A text field of the fresh record is set, not replaced (`OpSetText`).
-    wr = if rd_node == null { null } else if el_types::base(c.tp) is TyText { el::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, ir::NdVar { n: cv }]) } else { el_ex_place::place_write(e, rd_node!, ir::NdVar { n: cv }) };
+    wr = if rd_node == null { null } else if el_types::base(c.tp) is TyText { el::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, held]) } else { el_ex_place::place_write(e, rd_node!, held) };
     if wr == null || cv < 0 {
       el::refuse(e, "a lambda capture written into its closure record");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });

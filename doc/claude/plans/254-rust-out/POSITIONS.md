@@ -7,23 +7,23 @@ are held from the fixpoint on, since until then the Rust still follows every cha
 
 | count | now | held | what it counts |
 |---|---:|---|---|
-| `rust_files` | 1134 | reported | `.rs` files |
-| `rust_lines_src` | 700916 | reported | lines of Rust under `src/` |
-| `rust_lines_tests` | 225042 | reported | lines of Rust under `tests/` |
+| `rust_files` | 1164 | reported | `.rs` files |
+| `rust_lines_src` | 715079 | reported | lines of Rust under `src/` |
+| `rust_lines_tests` | 227324 | reported | lines of Rust under `tests/` |
 | `rust_lines_crates` | 3293 | held | lines of Rust in `loft-ffi*`, `plugin-api`, `wasm-sync`, `fuzz` |
 | `rust_lines_bench` | 5436 | held | lines of Rust under `bench/` (the performance twins) |
 | `rust_lines_elsewhere` | 5810 | held | lines of Rust anywhere else |
-| `rust_test_files` | 480 | reported | `tests/*.rs` files (P3's ledger has a row for each) |
+| `rust_test_files` | 484 | reported | `tests/*.rs` files (P3's ledger has a row for each) |
 | `cargo_files` | 24 | held | Cargo manifests, lock files, `build.rs` and toolchain files |
 | `workflows_calling_rust` | 25 | held | workflows that name `cargo`, `rustc` or `rustup` |
 | `makefile_lines_calling_rust` | 151 | reported | Makefile lines that name one |
-| `scripts_calling_rust` | 88 | held | Python and shell scripts that name one |
-| `rust_bodies` | 392 | reported | `#rust` bodies in `default/` and `lib/` |
-| `port_lines_naming_rs` | 0 | held | port comment lines naming a `.rs` file (@PLN246's pin) |
+| `scripts_calling_rust` | 90 | held | Python and shell scripts that name one |
+| `rust_bodies` | 393 | reported | `#rust` bodies in `default/` and `lib/` |
+| `port_lines_naming_rs` | 2 | held | port comment lines naming a `.rs` file (@PLN246's pin) |
 
 ## The loft-in-loft surveys
 
-Programs `lil_check.py` still holds: **0** of the defined corpus, **11** of the suite's attic.
+Programs `lil_check.py` still holds: **0** of the defined corpus, **2** of the suite's attic.
 That gate compares ANSWERS.  The surveys below compare a layer byte for byte, which is the
 gate @PLN91's port method asks for; a baseline written against another suite commit than
 `tests/loft-suite.pin` is marked stale and is not the position until it is run again.

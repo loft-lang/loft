@@ -370,12 +370,13 @@ pub fn capture_view(b: ir::Bundle, d: integer) -> CapView? {
     return null;
   }
   vars = def.variables;
-  for o in offs {
-    cap = def.variables.variables[clos]!;
-    cap.name = "cap";
-    cap.argument = false;
-    cap.type_def = [ir::TySorted { n: 0, keys: [], dep: [] }];
-    vars.variables += [cap];
+  for _ in offs {
+    vars.variables += [ir::Variable {
+      name: "cap",
+      type_def: [ir::TySorted { n: 0, keys: [], dep: [] }],
+      argument: false,
+      ..def.variables.variables[clos]!
+    }];
   }
   CapView { code: code, vars: vars, first: first, slots: [for o in offs { CAPTURE + o / 4 }] }
 }

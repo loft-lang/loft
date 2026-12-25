@@ -98,7 +98,8 @@ def red_identity(line):
 # Which checker kinds answer a runtime fault kind: a CAUGHT whose findings answer none of the
 # run's faults is a coincidence, and `matched` says so.
 ANSWERS = {"uaf": {"use-after-end", "wrong-end", "re-free", "double-end"},
-           "wrong": {"out-of-scope", "use-after-end", "copied-lease", "reset-read", "hook-lost", "null-buffer"},
+           "wrong": {"out-of-scope", "use-after-end", "copied-lease", "reset-read", "hook-lost", "null-buffer",
+                     "read-emptied"},
            "re-free": {"re-free", "double-end", "wrong-end", "unwritten-free"},
            # A bind the C writer lowered unlike the IR's decision (`store-diverge`,
            # @FR-O-NoDiverge): a store the records never see, so a leak or a free of it.
