@@ -502,6 +502,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A `return` that is a whole match arm no longer stops the interpreter.**  With
+`Stop => return if found { E { a: 1 } } else { null },` beside an arm that goes on, the
+interpreter could stop a correct program with "a store was freed twice" (loft#3020).  A compiled
+program was right already.
+
 **A closure may capture a link to a text field.**  `q = &o.name; f = fn() -> text { q }` crashed
 the interpreter.  The closure now holds the text the link read when the closure was made, as it
 does for a link to a text variable.
