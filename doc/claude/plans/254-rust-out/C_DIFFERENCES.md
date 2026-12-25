@@ -64,16 +64,3 @@ to become the same.
     `a-disturbance-ends-every-place-a-view-can-name`,
     `n_test_a_remove_loop_over_a_group_member_terminates`.  Not tried: nested walks, `rev`, the
     removal of another element than the current one.
-
-## Refused by loft in loft
-
-14. Two calls of one `S?` parameter in one function, one with a call's result and one with an
-    element: `cgen` says "a reference expected, a Void found".  Either call alone is written.
-    `1993-a-nullable-record-parameter-crosses-as-its-fields` (N-Road); smallest:
-
-```loft
-struct S { a: integer }
-fn g(n: integer) -> S { S { a: n } }
-fn q5(p: S?) -> integer { if p == null { -5 } else { p.a ?? -9 } }
-fn main() { v: vector<S> = [S { a: 7 }]; a = q5(g(5)); b = q5(v[9]); println("{a} {b}"); }
-```

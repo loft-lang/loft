@@ -221,18 +221,74 @@ fn place_field_check(e: el::El, host: integer, to: ir::Node) -> vector<ir::Node>
 fn place_assignment_inner(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex {
   vars.last_place = [];
   vars.place_setup = [];
+  had_bang = match e.p.nodes[target] { SPostfix { op: bpop0, e: bpin0 } => bpop0 == "!" && bpin0 != null, _ => false };
   x = place_assignment_to(e, vars, op, target, rhs);
   if len(vars.place_setup) > 0 {
     x = ex(ir::NdInsert { items: vars.place_setup + [x.code] }, x.tp);
     vars.place_setup = [];
+    if had_bang && op != "=" && !e.first_pass {
+      dseeded0 = el_ex_bind::discharge_seeded(e, x.code);
+      if dseeded0 != null {
+        return ex(dseeded0!, x.tp);
+      }
+    }
     return x;
   }
   if e.first_pass || len(vars.last_place) == 0 {
+    if had_bang && op != "=" && !e.first_pass {
+      dseeded1 = el_ex_bind::discharge_seeded(e, x.code);
+      if dseeded1 != null {
+        return ex(dseeded1!, x.tp);
+      }
+    }
     return x;
   }
   to = vars.last_place[0]!;
   vars.last_place = [];
-  ex(fix_place_before_value(e, vars, x.code, to), x.tp)
+  out = fix_place_before_value(e, vars, x.code, to);
+  if had_bang && op != "=" && !e.first_pass {
+    dseeded2 = el_ex_bind::discharge_seeded(e, out);
+    if dseeded2 != null {
+      return ex(dseeded2!, x.tp);
+    }
+  }
+  ex(out, x.tp)
+}
+
+fn peel_bang_place(e: el::El, p: Ex) -> Ex {
+  code = p.code;
+  tp = p.tp;
+  match el_ir::unspan(code) {
+    NdBlock { block: ncrb } => if (ncrb[0].name == "ncr" || ncrb[0].name == "ncc") && len(ncrb[0].operators) > 0 {
+      match el_ir::unspan(ncrb[0].operators[0]!) {
+        NdSet { inner: nsubj } => { code = nsubj; },
+        _ => {}
+      }
+    },
+    NdIf { t: nif_t, f: nif_f } => if !calls(e, el_ir::unspan(nif_f), "OpNullRefSentinel") {
+      code = nif_t;
+    },
+    _ => {}
+  }
+  // If `read_through_tag` turned a `__nullable<S>` slot into its payload pick, restore the slot.
+  sd = struct_ref(e, el_types::base(tp));
+  if sd >= 0 {
+    syn = el::def_nr(e, "__nullable<{el::def(e, sd).name}>");
+    if syn >= 0 {
+      match el_ir::unspan(code) {
+        NdIf { t: npt, f: npf } => if calls(e, el_ir::unspan(npf), "OpNullRefSentinel") {
+          match el_ir::unspan(npt) {
+            NdCall { def_nr: npd, args: npa } => if (el::def(e, npd).name == "OpGetField" || el::def(e, npd).name == "OpRefFromChildRec") && len(npa) >= 2 {
+              return ex(npa[0]!, ir::TyEnum { n: syn, is_ref: true, dep: el_types::deps(tp) });
+            },
+            _ => {}
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  ex(code, tp)
 }
 
 #long "inherited"
@@ -240,6 +296,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // `@FR-E-Asgn-Discharge` (loft#1214): `h?[k] = v` peels the `?` discharge on the subscript's
   // receiver so the write lands in the collection itself rather than in a throwaway default.
   target = target_in;
+  eff_target = match e.p.nodes[target] { SPostfix { op: bpop, e: bpin } => if bpop == "!" && bpin != null { bpin! } else { target }, _ => target };
+  peeled_bang = eff_target != target;
   if op == "=" {
     match e.p.nodes[target] {
       SIndex { at: idx_at, e: idx_e, keys: idx_keys, range: idx_r, inclusive: idx_inc, hi: idx_hi, limit: idx_lim, spatial: idx_sp } => if !idx_r && idx_e != null {
@@ -247,6 +305,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
           SPostfix { op: idx_qop, e: idx_pe } => if idx_qop == "?" && idx_pe != null {
             e.p.nodes += [SIndex { at: idx_at, e: idx_pe, keys: idx_keys, range: false, inclusive: idx_inc, hi: idx_hi, limit: idx_lim, spatial: idx_sp }];
             target = len(e.p.nodes) - 1;
+            eff_target = target;
           },
           _ => {}
         }
@@ -255,16 +314,20 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
   }
   // The place, read as a value: its code names the record and position the write takes.
-  vars.tuple_raw = target;
+  vars.tuple_raw = eff_target;
   keep_pts = vars.place_tuple_subject;
   keep_pto = vars.place_tuple_opt;
-  vars.place_tuple_subject = match e.p.nodes[target] { STupleGet { e: pte } => pte ?? -1, _ => -1 };
+  vars.place_tuple_subject = match e.p.nodes[eff_target] { STupleGet { e: pte } => pte ?? -1, _ => -1 };
   vars.place_tuple_opt = false;
   keep_fpa = vars.field_place_at;
-  vars.field_place_at = match e.p.nodes[target] { SMember { at: fpa } => fpa, _ => -1 };
+  vars.field_place_at = match e.p.nodes[eff_target] { SMember { at: fpa } => fpa, _ => -1 };
   keep_fph = vars.field_place_host;
   vars.field_place_host = -1;
   p = el_ex_assign::expression(e, vars, target);
+  if peeled_bang {
+    target = eff_target;
+    p = peel_bang_place(e, p);
+  }
   place_host = vars.field_place_host;
   vars.field_place_at = keep_fpa;
   vars.field_place_host = keep_fph;
@@ -862,7 +925,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     pay_sd = el_ex_into::nullable_payload(e, syn);
     // (Built as the holder's `Some` and copied in: no place hint, so Rust's trace reports no
     // `literal_into_place` for it.)
-    if el_ex_into::literal_of(e, rhs, pay_sd) {
+    if !peeled_bang && el_ex_into::literal_of(e, rhs, pay_sd) {
       nb = el_ex_into::nullable_some_literal(e, vars, syn, rhs);
       if nb == null || e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
@@ -921,7 +984,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // (An element at an index nothing proves reads as `τ?`; a literal is still written into it
   // field by field, a record there or a fault.)
   // (So is an embedded struct field of such an element, `os[k].f = It { … }`.)
-  if op == "=" && match e.p.nodes[rhs] { SStructLit { base: sb } => sb == null, _ => false } && !el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code)) && (!(p.tp is TyOptional) || element_rooted(e, el_ir::unspan(p.code))) && !grouped_vector_elem(e, vars, el_ir::unspan(p.code)) && struct_ref(e, el_types::base(p.tp)) >= 0 {
+  if !peeled_bang && op == "=" && match e.p.nodes[rhs] { SStructLit { base: sb } => sb == null, _ => false } && !el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code)) && (!(p.tp is TyOptional) || element_rooted(e, el_ir::unspan(p.code))) && !grouped_vector_elem(e, vars, el_ir::unspan(p.code)) && struct_ref(e, el_types::base(p.tp)) >= 0 {
     return literal_into_place(e, vars, el_ir::unspan(p.code), struct_ref(e, el_types::base(p.tp)), rhs);
   }
   // `assign_var_nr`'s text arm: `o.s += t` appends to a `_field_N` local and writes it back.
@@ -1176,7 +1239,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       el_ex_into::note_stored_ref_value(e, vars, x.code);
     }
     p1wr = place_write(e, p1pl, ir::NdNull);
-    if p1wr == null && op == "=" && (struct_ref(e, el_types::base(pt)) >= 0 || el_types::struct_enum_def(el_types::base(pt)) >= 0) && (calls(e, p1pl, "OpGetField") || calls(e, p1pl, "OpGetVector") || calls(e, p1pl, "OpVectorRef")) {
+    if p1wr == null && op == "=" && (struct_ref(e, el_types::base(pt)) >= 0 || el_types::struct_enum_def(el_types::base(pt)) >= 0) && (calls(e, p1pl, "OpGetField") || calls(e, p1pl, "OpGetVector") || calls(e, p1pl, "OpGetVectorNullable") || calls(e, p1pl, "OpVectorRef") || calls(e, p1pl, "OpVectorRefNullable")) {
       p1wr = el::cl(e, "OpCopyRecord", [ir::NdNull, p1pl, ir::NdInt { n: 0 }]);
     }
     return ex(p1wr ?? ir::NdNull, ir::TyVoid);
@@ -1524,7 +1587,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   }
   if op == "=" && struct_ref(e, el_types::base(pt)) >= 0 {
     // (An element whose index is proven is a dense place too.)
-    dense_place = calls(e, el_ir::unspan(p.code), "OpGetField") || calls(e, el_ir::unspan(p.code), "OpGetVector") || calls(e, el_ir::unspan(p.code), "OpVectorRef");
+    dense_place = calls(e, el_ir::unspan(p.code), "OpGetField") || calls(e, el_ir::unspan(p.code), "OpGetVector") || calls(e, el_ir::unspan(p.code), "OpGetVectorNullable") || calls(e, el_ir::unspan(p.code), "OpVectorRef") || calls(e, el_ir::unspan(p.code), "OpVectorRefNullable");
     // A bare `null` into a dense record place is the type's default (@C163, `copy_ref`).
     if !(pt is TyOptional) && x.tp is TyNull && el::def(e, struct_ref(e, el_types::base(pt))).def_type == el::DT_STRUCT && dense_place {
       ntd = el_ex_object::object_expr(e, vars, el::def(e, struct_ref(e, el_types::base(pt))).name, "", [], null);
@@ -1979,7 +2042,7 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
   rd = struct_ref(e, pt);
   // (An element of a LINKED vector — any keyed collection over the record exists — is read
   // through `OpVectorRef`: the same place.)
-  if !el_ex_link::is_place_return_call(e, vars, place) && (!(place is NdCall) || !(calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef") || calls(e, place, "OpGetRecord"))) {
+  if !el_ex_link::is_place_return_call(e, vars, place) && (!(place is NdCall) || !(calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || calls(e, place, "OpGetVectorNullable") || calls(e, place, "OpVectorRef") || calls(e, place, "OpVectorRefNullable") || calls(e, place, "OpGetRecord"))) {
     el::refuse(e, "an assignment to a place that is not a plain local: {place_read(e, place)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
