@@ -69,8 +69,10 @@ closure itself to a call whose answer nothing names (`f = made(4); either(c, f)(
 (`src/closure_copy.rs`), the caller hands over a copy, where every value `f` holds is one factory's
 and nobody can tell a copy from the closure, and the callee's moved variant owns it.  Off as well
 under `LOFT_NO_CALLED_ARGUMENT_ANSWER=1` and `LOFT_NO_MOVED_VARIANT=1`.  The bisect step for a closure
-called through such an answer that leaks, is freed twice, or answers from a value of its own.  Guard:
-`L-CapOwn/2929w-a-named-closure-is-copied-for-a-callee-whose-answer-nothing-names.loft`.
+called through such an answer that leaks, is freed twice, or answers from a value of its own.
+Guards, in `L-CapOwn/`:
+`2929w-a-named-closure-is-copied-for-a-callee-whose-answer-nothing-names.loft`, and for what is
+never copied `2929x-a-closure-a-copy-would-be-told-from-is-never-copied.loft`.
 
 **`LOFT_NO_DISPLACED_CLOSURE_RELEASE=1`** (`@FR-L-CapOwn`, after the scope pass, BOTH backends)
 leaves the closure `f = made(1); f = made(2)` displaces to the scan, which declines where `f` is
