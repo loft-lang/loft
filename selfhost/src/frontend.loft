@@ -26,6 +26,7 @@ use el_walk_replace;
 use el_refhome;
 use el_closure_flow;
 use el_drop;
+use el_ship_assertions;
 use el_upgrade;
 use scope_by_index;
 
@@ -96,6 +97,7 @@ fn settle(e: el::El) {
   el_upgrade::synth_upgrade_drain(e);
   el_drop::synth_drop_cascades(e);
   el_definitions::mark_width32(e, 0);
+  el_ship_assertions::strip(e);
 }
 
 // The standard library elaborated from its sources in `dir` (`default/`), source 0.

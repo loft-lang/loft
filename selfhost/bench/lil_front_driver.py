@@ -114,7 +114,9 @@ def main(argv=None):
                 elif tok in ("--lib", "--project") and i + 1 < len(args):
                     eflags.extend([tok, args[i + 1]])
                     i += 2
-                elif tok in ("--no-warnings", "--deny-warnings"):
+                elif tok in ("--no-warnings", "--deny-warnings", "--open-world", "--ship"):
+                    if tok == "--ship":
+                        os.environ["LOFT_SHIP"] = "1"
                     eflags.append(tok)
                     i += 1
                 else:
@@ -143,7 +145,9 @@ def main(argv=None):
                 if tok in ("--lib", "--project") and i + 1 < len(args):
                     eflags.extend([tok, args[i + 1]])
                     i += 2
-                elif tok in ("--no-warnings", "--deny-warnings"):
+                elif tok in ("--no-warnings", "--deny-warnings", "--open-world", "--ship"):
+                    if tok == "--ship":
+                        os.environ["LOFT_SHIP"] = "1"
                     eflags.append(tok)
                     i += 1
                 elif tok in ("--log-conf", "--timeout", "--width") and i + 1 < len(args):
@@ -216,7 +220,9 @@ def main(argv=None):
                     i += 2
                 elif tok in ("--log-conf", "--timeout", "--width") and i + 1 < len(args):
                     i += 2
-                elif tok in ("--no-warnings", "--deny-warnings"):
+                elif tok in ("--no-warnings", "--deny-warnings", "--open-world", "--ship"):
+                    if tok == "--ship":
+                        os.environ["LOFT_SHIP"] = "1"
                     eflags.append(tok)
                     i += 1
                 elif tok in ("--native", "--native-c"):

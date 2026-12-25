@@ -857,7 +857,8 @@ pub struct El {
   pub late_stub_keys: vector<text> = [],
   pub late_call_edges: vector<text> = [],
   pub placing_files: vector<text> = [],
-  pub source_keys: vector<SourceKeys> = []
+  pub source_keys: vector<SourceKeys> = [],
+  pub ship: boolean = false
 }
 
 pub struct DeferredPar {
@@ -906,6 +907,10 @@ pub fn def_type_name(dt: integer) -> text {
   names[dt] ?? "a definition of kind {dt}"
 }
 
+pub fn is_shipped(el: El) -> boolean {
+  el.ship || ir::shipped_units()
+}
+
 pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
   dg = diagnostics::new_diagnostics();
   if !default && file != "" {
@@ -923,6 +928,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     swept_fns: [],
     stepping: false,
     default: default,
+    ship: ir::shipped_units(),
     context: -1,
     line: 0,
     refused: [],
@@ -1465,6 +1471,7 @@ pub fn freeze_uses(el: El) {
 // `TestBase` `El` so sibling test files never mutate the cached base in place.
 pub fn clone_base(base: El, p: syntax::Syntax, file: text) -> El {
   e = new_el(p, file, false);
+  e.ship = base.ship || ir::shipped_units();
   e.lib_dirs = [for x in base.lib_dirs { x }];
   e.flag_lib_dirs = [for x in base.flag_lib_dirs { x }];
   e.b.data.definitions = [for d in base.b.data.definitions { d }];

@@ -28,6 +28,7 @@ use el_buffers;
 use el_store_text;
 use el_tret;
 use el_drop;
+use el_ship_assertions;
 use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
@@ -279,6 +280,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_drop::synth_drop_cascades(e);
   el_definitions::mark_width32(e, upto);
   el_headers::refuse_lone_cycles(e);
+  el_ship_assertions::strip(e);
 }
 
 fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs) -> el::El? {

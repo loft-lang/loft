@@ -33,6 +33,7 @@ use el_expressions;
 use el_ex_instance;
 use el_ex_match;
 use el_loop_walk;
+use el_ship_assertions;
 use load;
 use el_buffers;
 use el_store_text;
@@ -207,6 +208,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_upgrade::synth_upgrade_drain(e);
     el_drop::synth_drop_cascades(e);
     el_definitions::mark_width32(e, upto);
+    el_ship_assertions::strip(e);
   }
   print(report::defs_report(e.b, upto, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
   if env_variable("LOFT_REPORT_STATE") == "1" {
@@ -629,6 +631,7 @@ fn main() {
     el_upgrade::synth_upgrade_drain(e);
     el_drop::synth_drop_cascades(e);
     el_definitions::mark_width32(e, upto);
+    el_ship_assertions::strip(e);
   }
   if len(e.refused) > 0 {
     for r in e.refused {
