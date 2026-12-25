@@ -58,6 +58,26 @@ runs on the same programs; where the two differ the rule decides, not the Rust.
 | S6 | **Loft in loft is fast enough** | Its time against Rust per step and program, the largest gap first | On those 8 programs 18.4 times Rust's processor time (tools at `-O1`, Rust in full), 54 times on 720 lines.  The bound is an open question below |
 | S7 | **The port reports a use after free and a double free** (R21): its interpreter at run time, its lifetime report at compile time | [PORT_WORK.md](PORT_WORK.md) Part 2, and Part 9's planted fault found where the Rust finds it | The lifetime report finds the planted fault at all 40 places the Rust's does, and at no other.  At run time a double free is reported on both backends, a use after free on neither |
 
+### Where the port's time goes
+
+Measured for S6 on 2026-12-25, one container, the tools at `-O1`.  Thirteen programs of
+`tests/scripts` with a `main` took 15.2 times the Rust's processor time.  An empty program takes
+8.7 times: 1.4 seconds against 0.16, so a small program pays for the start.
+
+| Program | Elaborator | Middle | Interpreter |
+|---|---|---|---|
+| empty | 0.47 s | 0.57 s | 0.24 s |
+| 108 lines | 1.05 s | 1.61 s | 0.57 s |
+| 419 lines | 1.85 s | 2.52 s | 0.55 s |
+
+On the empty program 46% of the elaborator's instructions and 48% of the middle's are in the
+functions that copy a record (`loft_copy_claims*`, `loft_copy_bytes`), before the stores made and
+freed for the copies.  One place to look first: `children` (`selfhost/src/scope_fn.loft:646`),
+which answers a node's children as a new vector and is called by the walks of many passes.
+
+In CI three green runs of `loft-in-loft` took 56, 59 and 82 minutes, 20 to 24 of them for building
+the tools; three green runs of `ci.yml` took 38, 47 and 66.
+
 ### The three forms of the C
 
 Equal C (S2) holds for each form Rust writes.  `--production` sets `LOFT_PRODUCTION`, under which
