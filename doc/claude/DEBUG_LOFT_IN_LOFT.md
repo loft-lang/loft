@@ -13,7 +13,9 @@ run time — is usually several layers after the cause, and reading it first is 
 the wrong layer.  The tool is `make lil-diff`.
 
 The two implementations are meant to agree on every one of these outputs, not only on the
-answer (§ The parity goal).
+answer (§ The parity goal).  What to type for the rest of the work, from taking a version to
+offering yours, and how to read what GitHub says of a commit:
+[LOFT_IN_LOFT_WORKFLOW.md](LOFT_IN_LOFT_WORKFLOW.md).
 
 ## First, the binary
 
@@ -196,8 +198,7 @@ as the twins are written.  The conventions a ported trace follows are
 - `selfhost/front/elab_trace.py` — the elaborator's own trace, statement by statement, when the
   first difference is in the `front` layer:
   [plans/91-self-host/debugging-the-port.md](plans/91-self-host/debugging-the-port.md).
-- `scripts/emit_compare.py PROG.loft…` writes the C of each program with both compilers and
-  reports whether the texts are the same, which functions differ, and the processor time and peak
-  memory of each step.  Every push to `integration` runs it over a sample of the corpus and its
-  largest programs: the report is on the page of that `tools-build.yml` run, and its `emitted-c`
-  artifact holds each difference.  It fails nothing; it is the measure of what @PLN254 has left.
+- `scripts/emit_compare.py PROG.loft…` compares the C of both compilers, here and in every pass
+  on `integration`: [LOFT_IN_LOFT_WORKFLOW.md § Where does my C
+  differ](LOFT_IN_LOFT_WORKFLOW.md#where-does-my-c-differ-and-what-does-each-step-cost).  It fails
+  nothing; it is the measure of what @PLN254 has left.
