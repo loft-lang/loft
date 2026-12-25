@@ -1357,6 +1357,12 @@ fn a_layout_that_does_not_hold_together_refuses_the_conversion() {
             "integer\tsize=0",
             "has no size",
         ),
+        (
+            "element_without_size",
+            "integer\tsize=8",
+            "Zero\tsize=0\tstruct{}\ninteger\tsize=8",
+            "`Zero` has no size",
+        ),
         ("struct_in_itself", "a@0:integer", "a@0:W", "holds itself"),
     ];
     for (tag, from, to, _) in cells {
@@ -1366,6 +1372,13 @@ fn a_layout_that_does_not_hold_together_refuses_the_conversion() {
         let mut changed = sidecar.replace(from, to);
         if tag == "type_without_size" {
             changed = changed.replace("elem_size=8", "elem_size=0");
+        }
+        if tag == "element_without_size" {
+            changed = changed.replace("vector<integer>(elem_size=8)", "vector<Zero>(elem_size=0)");
+            assert!(
+                changed.contains("vector<Zero>"),
+                "{tag}: no vector in\n{changed}"
+            );
         }
         fa::write(dir.join(format!("{tag}.store.dschema")), changed).expect("a sidecar");
     }

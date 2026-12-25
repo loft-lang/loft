@@ -4107,63 +4107,63 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 
 <tr>
   <td class="bench-name">01 fibonacci (recursive <code>fib(30)</code> / <code>fib(31)</code>)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:calc(1.19/2.30*120px)"></div><span class="bench-ms">1.19 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:120px"></div><span class="bench-ms">2.30 ms</span></div></td>
-  <td class="ms">0.52×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:calc(1.21/2.26*120px)"></div><span class="bench-ms">1.21 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:120px"></div><span class="bench-ms">2.26 ms</span></div></td>
+  <td class="ms">0.54×</td>
 </tr>
 <tr>
   <td class="bench-name">02 sum loop (5 M steps of a loop-carried integer mix)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:calc(1.78/2.56*120px)"></div><span class="bench-ms">1.78 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:120px"></div><span class="bench-ms">2.56 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:calc(1.74/2.50*120px)"></div><span class="bench-ms">1.74 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:120px"></div><span class="bench-ms">2.50 ms</span></div></td>
   <td class="ms">0.70×</td>
 </tr>
 <tr>
   <td class="bench-name">03 prime sieve (trial division below 300 000)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">15.37 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(9.15/15.37*120px)"></div><span class="bench-ms">9.15 ms</span></div></td>
-  <td class="ms">1.68×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">14.82 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(9.07/14.82*120px)"></div><span class="bench-ms">9.07 ms</span></div></td>
+  <td class="ms">1.63×</td>
 </tr>
 <tr>
   <td class="bench-name">04 Collatz lengths (starts below 200 000)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">27.56 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(20.26/27.56*120px)"></div><span class="bench-ms">20.26 ms</span></div></td>
-  <td class="ms">1.36×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">27.15 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(20.26/27.15*120px)"></div><span class="bench-ms">20.26 ms</span></div></td>
+  <td class="ms">1.34×</td>
 </tr>
 <tr>
   <td class="bench-name">05 Mandelbrot (200×200, 256 iter)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">4.85 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(4.84/4.85*120px)"></div><span class="bench-ms">4.84 ms</span></div></td>
-  <td class="ms">1.00×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:calc(4.84/4.87*120px)"></div><span class="bench-ms">4.84 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:120px"></div><span class="bench-ms">4.87 ms</span></div></td>
+  <td class="ms">0.99×</td>
 </tr>
 <tr>
   <td class="bench-name">06 Newton sqrt (100 000 calls of 50 steps)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">13.68 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(10.08/13.68*120px)"></div><span class="bench-ms">10.08 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">13.66 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(10.08/13.66*120px)"></div><span class="bench-ms">10.08 ms</span></div></td>
   <td class="ms">1.36×</td>
 </tr>
 <tr>
   <td class="bench-name">07 string build (200 000 formatted appends)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">4.16 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(3.59/4.16*120px)"></div><span class="bench-ms">3.59 ms</span></div></td>
-  <td class="ms">1.16×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:calc(2.59/3.32*120px)"></div><span class="bench-ms">2.59 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:120px"></div><span class="bench-ms">3.32 ms</span></div></td>
+  <td class="ms">0.78×</td>
 </tr>
 <tr>
   <td class="bench-name">08 word frequency (hash map, 300 000 operations)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">4.79 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(4.16/4.79*120px)"></div><span class="bench-ms">4.16 ms</span></div></td>
-  <td class="ms">1.15×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">4.92 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(4.02/4.92*120px)"></div><span class="bench-ms">4.02 ms</span></div></td>
+  <td class="ms">1.22×</td>
 </tr>
 <tr>
   <td class="bench-name">09 dot product (2 M floats)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">1.53 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(1.29/1.53*120px)"></div><span class="bench-ms">1.29 ms</span></div></td>
-  <td class="ms">1.19×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">1.46 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(1.27/1.46*120px)"></div><span class="bench-ms">1.27 ms</span></div></td>
+  <td class="ms">1.15×</td>
 </tr>
 <tr>
   <td class="bench-name">10 insertion sort (3 000 integers)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">0.98 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(0.74/0.98*120px)"></div><span class="bench-ms">0.74 ms</span></div></td>
-  <td class="ms">1.33×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">0.96 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(0.73/0.96*120px)"></div><span class="bench-ms">0.73 ms</span></div></td>
+  <td class="ms">1.32×</td>
 </tr>
 
 </tbody>
@@ -4178,7 +4178,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>The interpreter runs your program without a separate compilation step. Loft is statically typed, so the interpreter never checks the type of a value at run time; its cost is dispatching each bytecode operation and reaching collection data through the store layer (with looping standard-library helpers compiled ahead of time when a C compiler is available). It is <strong>slower than CPython</strong> on tight loops and keyed kernels. For hot code, compile with <code>--native</code> or <code>--ship</code>.</p>
 
 <h3>loft native vs Rust</h3>
-<p>The native pipeline compiles loft source to C99 via <code>--native</code> (checked) or <code>--ship</code> (release, <code>cc -O3</code> with proven-safe fault checks elided), then invokes the host C compiler. Every one of the ten engine benchmarks runs within 1.7× of hand-written Rust: <strong>recursion and scalar mixes</strong> beat the <code>rustc -O</code> twin (Fibonacci 0.52×, sum loop 0.70×), <strong>floating-point kernels</strong> match or stay close (Mandelbrot 1.00×, dot product 1.19×, Newton sqrt 1.36×), and <strong>text, hash, and sorting workloads</strong> sit right alongside them (word count 1.15×, string build 1.16×, insertion sort 1.33×, Collatz 1.36×, prime sieve 1.68×).</p>
+<p>The native pipeline compiles loft source to C99 via <code>--native</code> (checked) or <code>--ship</code> (release, <code>cc -O3</code> with proven-safe fault checks elided), then invokes the host C compiler. Every one of the ten engine benchmarks runs within 1.7× of hand-written Rust: <strong>recursion, scalar mixes and formatted text</strong> beat the <code>rustc -O</code> twin (Fibonacci 0.54×, sum loop 0.70×, string build 0.78×), <strong>floating-point kernels</strong> match or stay close (Mandelbrot 0.99×, dot product 1.15×, Newton sqrt 1.36×), and <strong>hash, sorting and integer workloads</strong> follow (word count 1.22×, insertion sort 1.32×, Collatz 1.34×, prime sieve 1.63×).</p>
 
 <h3>loft wasm vs loft native</h3>
 <p>The wasm build (<code>--native-wasm</code>) compiles the generated C99 via <code>clang</code> for WASI (and <code>--html</code> bundles it for the browser), so it runs anywhere <code>wasmtime</code> or a browser is installed. Arithmetic runs close to native speed; text and store growth trail native slightly because heap expansion inside WebAssembly linear memory goes through <code>memory.grow</code>. Wasm is a good target when native execution is unavailable or portable single-file delivery is the goal.</p>
@@ -4192,12 +4192,12 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 
 <div class="bottleneck">
   <strong>Native — collection access through the store layer</strong>
-  Hash lookup (word count: 1.15×) and indexed vector reads and writes (insertion sort: 1.33×) go through the C store runtime in <code>src/c/</code>. Store-backed records keep headers, bounds checks, and null-sentinel handling that hand-written Rust slices and maps avoid.
+  Hash lookup (word count: 1.22×) and indexed vector reads and writes (insertion sort: 1.32×) go through the C store runtime in <code>src/c/</code>. Store-backed records keep headers, bounds checks, and null-sentinel handling that hand-written Rust slices and maps avoid.
 </div>
 
 <div class="bottleneck">
   <strong>Native — checked integer and division arithmetic</strong>
-  Integer overflow and division by zero answer null rather than wrapping or trapping (Collatz: 1.36×, Newton sqrt: 1.36×, prime sieve: 1.68×). Counted loops run their index chains unchecked behind one guard; general integer and division expressions still check for the null sentinel.
+  Integer overflow and division by zero answer null rather than wrapping or trapping (Collatz: 1.34×, Newton sqrt: 1.36×, prime sieve: 1.63×). Counted loops run their index chains unchecked behind one guard; general integer and division expressions still check for the null sentinel.
 </div>
 
 <div class="bottleneck">
