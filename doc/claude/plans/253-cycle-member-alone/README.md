@@ -37,8 +37,8 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 | 1a | recount and census on the present tree | done for the elaborator's cycle, 135 files on `7c012dcf8f`: 131 equal their cuts; 3 differ in a wrapper's name in a comment (step 2), `el_ex_assign` in one record buffer (3b) | built | step 9 |
 | 1b | the same for `lil_middle`, `lil_vm` and `cgen` | a table of every file | open | step 9 |
 | 2 | B4, a type's number in a `@type` comment | the files of that row equal their cuts | open | open |
-| 3a | `el_ex_tuple`: the borrows of a callee's return, read before the whole walk has them | equals its cut; a two-file guard | open | open |
-| 3b | `el_ex_assign` (`el_ex_deliver` on the older tree): a work ref numbered before an argument | equals its cut; the census has no row that differs; a two-file guard | open | open |
+| 3a | `el_ex_tuple`: the borrows of a callee's return, read before the whole walk has them | equals its cut in the census of `7c012dcf8f`; guard `a_lone_member_types_a_call_of_an_unread_partner_by_its_declaration` | built | open |
+| 3b | `el_ex_assign`: a placed callee read later taken as one without a body on pass 2; and a work ref numbered before an argument | equals its cut; the census has no row that differs; guard `a_lone_member_clears_a_borrow_at_a_call_of_a_partner_read_later`; a guard for the number is owed | built, its census open | open |
 | 4a | `LOFT_RENUMBER_VARS` and `LOFT_PIN_RETURN_CLASS` on by default | the speed of the compiled programs before and after (slower anywhere: stop and ask); every program's C compared; the suite in both modes; a guard for each that is red without it | open | 5b |
 | 4b | both switches removed | no site reads them; NATIVE_SWITCHES.md and the like name neither | open | 5b |
 | 5a | the header lines loft in loft lacks (`@value @holders @mentions @returns @declared @params @never_mints @buffer @closure_params @shared @vector @keyed`) and the facts `rebind_safe`, `buffer_complete`, `return_class` | `.hdr.keys` equal to Rust's on the cycle probe | built | open |

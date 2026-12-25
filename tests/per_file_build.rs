@@ -859,6 +859,186 @@ fn a_unit_names_a_vectors_wrapper_alike_whichever_type_of_a_name_comes_first() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// Each file of the `use` cycle `cycle`, built as a lone job from its partners' headers, is its
+/// cut of the whole build byte for byte; the program first answers `answer`.
+fn each_member_alone_is_its_cut(name: &str, files: &[(&str, &str)], cycle: &[&str], answer: &str) {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch(name);
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        answer,
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in cycle {
+        let bind = format!(
+            "{file}={file}={}",
+            fa::plain_canonical_str(&dir.join(format!("lib/{file}.loft")).to_string_lossy())
+        );
+        let (cut, alone) = unit_alone(
+            loft,
+            &dir,
+            "whole.loft",
+            file,
+            &[
+                ("LOFT_PLACE_OVER_PARSED", "1"),
+                ("LOFT_LONE_MEMBER", "1"),
+                ("LOFT_UNIT_USE", &bind),
+                ("LOFT_RENUMBER_VARS", "1"),
+                ("LOFT_PIN_RETURN_CLASS", "1"),
+            ],
+        );
+        assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built as a lone job differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-O-Borrow-Final`, `@FR-F-Order` (@PLN253 3a) — on the body sweep a lone job types a call of
+/// a partner the whole walk reads later by the partner's DECLARED return: the borrows its header
+/// holds are what its body gave it, which the whole build has not read there.  `p::f` answers
+/// `bt`, bound from `q::later(d, n)`, which hands back `d`.  Answers by hand: `later` gives null
+/// for an even `n`, so `f` answers `Lf { 1 + n }`; `d` itself for 5; and `f(d, 2)`, 3, for 7.
+/// @falsified-at 057eed7e8c: the lone job takes `__retbuf` where its cut takes `bt`.
+#[test]
+fn a_lone_member_types_a_call_of_an_unread_partner_by_its_declaration() {
+    each_member_alone_is_its_cut(
+        "late_borrow",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub enum Nd { Lf { pub n: integer }, Tx { pub t: text }, Nil }
+pub struct Vs { pub items: vector<Nd> }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn f(d: r::Nd, n: integer) -> r::Nd {
+  if n > 3 {
+    bt = q::later(d, n);
+    if bt != null { return bt!; }
+  }
+  match d {
+    Lf { n: k } => { return r::Lf { n: k + n }; },
+    _ => {}
+  }
+  d
+}
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn later(d: r::Nd, n: integer) -> r::Nd? {
+  if n % 2 == 0 { return null; }
+  if n > 6 { return p::f(d, n - 5); }
+  d
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+fn main() {
+  l = r::Lf { n: 1 };
+  for i in 2..9 { print("{p::f(l, i)} "); }
+  println("");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "Lf {n:3} Lf {n:4} Lf {n:5} Lf {n:1} Lf {n:7} Lf {n:3} Lf {n:9}",
+    );
+}
+
+/// `@FR-O-Borrow-Final` (@PLN253 3b) — pass 2 clears a local's borrows at its first bind from a
+/// call whose callee has a body, and there every callee has one: pass 1 wrote it, whichever the
+/// walk reads first.  `slot` borrows `raw` in the first block and is bound from `q::later`, read
+/// after `f`, in the second.  Taken as a callee without a body, the lone job kept the borrow,
+/// `raw` moved to the function's scope, and its call's buffer was not pooled.  Answer by hand:
+/// `later(5)` is `Lf { 5 }`, so 5 + 5 * 10.
+/// @falsified-at 80e8eee6c6: `p`'s unit built alone differs from its cut.
+#[test]
+fn a_lone_member_clears_a_borrow_at_a_call_of_a_partner_read_later() {
+    each_member_alone_is_its_cut(
+        "late_body",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub enum Nd { Lf { pub n: integer }, Tx { pub t: text }, Box { pub inner: Nd }, Nil }
+pub struct Vs { pub items: vector<Nd> }
+pub struct Kd { pub d: vector<Nd> }
+pub struct Ws { pub kinds: vector<Kd> }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn f(vs: r::Ws, n: integer) -> integer {
+  out = 0;
+  if n > 2 {
+    raw = q::later(vs, n);
+    slot = if n > 3 { match raw { Box { inner } => inner, _ => raw } } else { raw };
+    out += weigh(slot);
+  }
+  if n > 1 {
+    slot = q::later(vs, n);
+    out += weigh(slot) * 10;
+  }
+  out
+}
+fn weigh(d: r::Nd) -> integer {
+  match d { Lf { n: k } => k, Tx { t } => len(t), Box { inner } => weigh(inner) + 100, Nil => 0 }
+}
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn later(vs: r::Ws, at: integer) -> r::Nd {
+  if at > 50 && p::f(vs, 1) > 0 { println("deep"); }
+  r::Lf { n: at }
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+fn main() {
+  vs = r::Ws { kinds: [r::Kd { d: [r::Lf { n: 1 }] }, r::Kd { d: [r::Tx { t: "abc" }] }, r::Kd { d: [r::Lf { n: 5 }] }] };
+  println("{p::f(vs, 5)}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "55",
+    );
+}
+
 /// `@FR-H-LongRef`, `@FR-F-Order` (loft#2964) — a closure record's capture fields link nothing,
 /// whatever name the type table gives the record, and a file's lambdas are numbered by the file
 /// alone.  `a` and `c` each declare `count` with a lambda; `c`'s captures `d`, a `b::Def`.  The
