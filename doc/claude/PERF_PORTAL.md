@@ -24,7 +24,7 @@ lanes printed the same result hash or the row would not be here.
 | host | arch | measured | commit | routines | median | within 2× | over 3× | over 4.5× | over 5× | at or under 1× |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|
 | firewall02.lan.betterbe.com | arm64-darwin | 2026-10-19 | `6dc9c64a6` | 205 | **1.84×** | 110 | 33 | 5 | 2 | 19 |
-| laptop | x86_64-linux | 2026-12-09 | `783ccd1ffc` | 229 | **1.19×** | 211 | 2 | 0 | 0 | 71 |
+| laptop | x86_64-linux | 2026-12-25 | `0801bff7fe` | 229 | **1.19×** | 213 | 3 | 0 | 0 | 73 |
 | lima-default | aarch64-linux | 2026-09-30 | `1c010450` | 205 | **2.78×** | 65 | 95 | 62 | 59 | 6 |
 
 The rows over 5× are the release cut (`bench/portal/analysis/worklist.md` § 0); `scripts/perf_trend.py --population` is the same table over every committed measurement.
@@ -363,20 +363,20 @@ Why it is slow, priced, and what to build: [analysis/vector-write.md](../../benc
 |---|---|---|---:|---|---:|---:|---|---|
 | `parse_num` | 13_stdlib_text | stdlib | **1.09** | 1.08–1.13 | 37.9 µs | 34.7 µs | ok | `as float?` over 2,000 tokens |
 
-## laptop · x86_64-linux · 2026-12-09
+## laptop · x86_64-linux · 2026-12-25
 
-Commit `783ccd1ffc`, rustc 1.100.0 (0ef1bc386 2026-11-09), reference `rustc -O`, 7 samples of ~400 ms, pinned to the fastest core.
+Commit `0801bff7fe`, rustc 1.101.0 (4fe83d837 2026-12-22), reference `rustc -O`, 7 samples of ~400 ms, pinned to the fastest core.
 
 ### Where we stand
 
 | population | routines | median | within 2× | 2–3× | over 3× |
 |---|---:|---:|---:|---:|---:|
-| every measured routine | 229 | **1.19×** | 211 | 16 | 2 |
-| shipped routines — stdlib + libraries (the `(Perf-Weight)` population) | 171 | **1.21×** | 158 | 11 | 2 |
-| stdlib | 37 | **1.21×** | 37 | 0 | 0 |
-| libraries | 134 | **1.23×** | 121 | 11 | 2 |
-| consumer shapes — hot loops of real programs, modelled | 33 | **1.12×** | 30 | 3 | 0 |
-| engine programs (informational) | 25 | **1.14×** | 23 | 2 | 0 |
+| every measured routine | 229 | **1.19×** | 213 | 13 | 3 |
+| shipped routines — stdlib + libraries (the `(Perf-Weight)` population) | 170 | **1.23×** | 159 | 8 | 3 |
+| stdlib | 37 | **1.23×** | 37 | 0 | 0 |
+| libraries | 133 | **1.24×** | 122 | 8 | 3 |
+| consumer shapes — hot loops of real programs, modelled | 33 | **1.18×** | 30 | 3 | 0 |
+| engine programs (informational) | 26 | **1.01×** | 24 | 2 | 0 |
 
 ### By class — which KINDS of routine are slow
 
@@ -385,22 +385,22 @@ class points at one part of the compiler or runtime rather than at one program.
 
 | class | what bounds it | rows | median | best | worst | within 2× | over 3× |
 |---|---|---:|---:|---:|---|---:|---:|
-| **record-build** | appending records to a vector, and returning built records | 19 | **1.56×** | 0.87× | 2.94× `delete_range` | 15 | 0 |
-| **keyed** | hash, sorted and index collections: insert, find, update, remove, ordered walk | 22 | **1.50×** | 1.03× | 2.83× `keys_near` | 19 | 0 |
-| **parallel** | `par`: work split over threads and its results gathered | 6 | **1.31×** | 0.68× | 2.39× `par` | 5 | 0 |
-| **record-field** | reading and writing fields of records reached through a vector | 17 | **1.29×** | 0.85× | 3.02× `compose` | 16 | 1 |
-| **alloc-temp** | short-lived records and vectors handed between helper calls | 11 | **1.28×** | 0.30× | 2.62× `flow_layout_full` | 10 | 0 |
-| **text-parse** | numbers parsed out of text | 1 | **1.26×** | 1.26× | 1.26× `parse_num` | 1 | 0 |
-| **int-loop** | scalar integer arithmetic in loops: the checked operators and the loop counter | 10 | **1.21×** | 0.60× | 2.15× `get` | 9 | 0 |
-| **native-boundary** | a native (Rust cdylib) routine: the cost of crossing into it | 9 | **1.21×** | 0.46× | 1.65× `base64_to_bytes` | 9 | 0 |
-| **float-kernel** | float arithmetic in loops: the operators, libm calls, the null (NaN) handling | 20 | **1.19×** | 0.99× | 2.10× `roof_match` | 19 | 0 |
-| **vector-read** | indexed reads of scalar vectors, and reductions over them | 17 | **1.17×** | 0.69× | 1.71× `render_marks` | 17 | 0 |
-| **call** | many small calls or recursion: the per-call frame and argument passing | 17 | **1.08×** | 0.54× | 3.68× `forms_upto` | 16 | 1 |
-| **text-scan** | reading text: byte and character walks, find, contains, a line loop | 11 | **1.06×** | 0.22× | 2.05× `parse` | 10 | 0 |
-| **vector-write** | element writes and fills of scalar vectors, in place | 21 | **1.05×** | 0.74× | 1.64× `fov_rays` | 21 | 0 |
-| **vector-build** | making a scalar vector: push, comprehension, copy, a vector of vectors | 14 | **0.96×** | 0.37× | 2.44× `binary_read` | 13 | 0 |
-| **linked-record** | records that hold records of their own type out of line — lists and trees: building them a node at a time, walking, finding, unlinking | 11 | **0.94×** | 0.42× | 2.86× `lru_mixed` | 10 | 0 |
-| **text-build** | making text: format, replace, join, lowercase, trim, the collected pieces of a split | 23 | **0.90×** | 0.12× | 2.13× `map_json` | 21 | 0 |
+| **record-build** | appending records to a vector, and returning built records | 19 | **1.65×** | 0.91× | 3.99× `request` | 15 | 1 |
+| **keyed** | hash, sorted and index collections: insert, find, update, remove, ordered walk | 22 | **1.52×** | 1.02× | 2.77× `keys_near` | 20 | 0 |
+| **alloc-temp** | short-lived records and vectors handed between helper calls | 11 | **1.31×** | 0.29× | 2.28× `flow_layout_full` | 10 | 0 |
+| **int-loop** | scalar integer arithmetic in loops: the checked operators and the loop counter | 10 | **1.25×** | 0.60× | 2.10× `get` | 9 | 0 |
+| **text-parse** | numbers parsed out of text | 1 | **1.23×** | 1.23× | 1.23× `parse_num` | 1 | 0 |
+| **parallel** | `par`: work split over threads and its results gathered | 6 | **1.21×** | 0.67× | 2.64× `par` | 5 | 0 |
+| **record-field** | reading and writing fields of records reached through a vector | 17 | **1.20×** | 0.78× | 3.03× `compose` | 16 | 1 |
+| **vector-read** | indexed reads of scalar vectors, and reductions over them | 17 | **1.19×** | 0.67× | 1.72× `render_marks` | 17 | 0 |
+| **float-kernel** | float arithmetic in loops: the operators, libm calls, the null (NaN) handling | 20 | **1.17×** | 0.98× | 2.14× `roof_match` | 19 | 0 |
+| **text-scan** | reading text: byte and character walks, find, contains, a line loop | 11 | **1.09×** | 0.23× | 1.99× `parse` | 11 | 0 |
+| **call** | many small calls or recursion: the per-call frame and argument passing | 17 | **1.08×** | 0.54× | 1.87× `forms_upto` | 17 | 0 |
+| **vector-write** | element writes and fills of scalar vectors, in place | 21 | **1.04×** | 0.77× | 1.61× `fov_rays` | 21 | 0 |
+| **native-boundary** | a native (Rust cdylib) routine: the cost of crossing into it | 9 | **1.04×** | 0.47× | 4.11× `base64_to_bytes` | 8 | 1 |
+| **vector-build** | making a scalar vector: push, comprehension, copy, a vector of vectors | 14 | **0.97×** | 0.36× | 2.59× `binary_read` | 13 | 0 |
+| **linked-record** | records that hold records of their own type out of line — lists and trees: building them a node at a time, walking, finding, unlinking | 12 | **0.86×** | 0.55× | 2.88× `lru_mixed` | 11 | 0 |
+| **text-build** | making text: format, replace, join, lowercase, trim, the collected pieces of a split | 22 | **0.82×** | 0.13× | 2.42× `render_inline` | 20 | 0 |
 
 ### Every routine, under its class
 
@@ -410,25 +410,25 @@ Why it is slow, priced, and what to build: [analysis/records.md](../../bench/por
 
 | routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
 |---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `delete_range` | zttext | library:zttext | **2.94** | 3.45 | 2.94 | 2.74–3.09 (noisy) | 1.17 ms | 399.8 µs | over 2x | a fresh `vector<Piece>` per edit, and the piece count only grows |
-| `request` | pluginabi | library:pluginabi | **2.41** | 2.88 | 2.41 | 2.36–2.46 | 1.98 ms | 819.6 µs | over 2x | three nested enum records built, two native base64 crossings, then a canonical encode |
-| `slope_path_with_undo` | 17_consumer_moros_dryopea | consumer:moros | **2.09** | 3.10 | 2.09 | 2.04–2.13 | 81.1 µs | 38.9 µs | over 2x | per step a record read out of a nested container and appended by value into an undo stack |
-| `smooth` | drawing | library:drawing | **2.05** | 2.70 | 2.05 | 1.88–2.19 (noisy coarse) | 479 ns | 234 ns | over 2x | Catmull-Rom smoothing of a point list |
-| `invert` | zttext | library:zttext | **1.99** | 2.28 | 1.99 | 1.95–2.07 | 2.24 ms | 1.12 ms | ok | undo REBUILDS the whole accumulated op vector on every op: quadratic in the op count |
-| `decode` | cbor | library:cbor | **1.94** | 2.92 | 1.94 | 1.91–1.95 | 3.52 ms | 1.82 ms | ok | one record appended per item, a fresh `Decoded` returned per node, recursion per element |
-| `panel_build` | 17_consumer_moros_dryopea | consumer:moros | **1.87** | 2.00 | 1.87 | 1.82–1.91 | 1.18 ms | 630.7 µs | ok | one frame's panel: records with nested fields and texts, a hit test answering a struct-enum |
-| `cells_outlines` | hex_draw | library:hex_draw | **1.87** | 2.56 | 1.87 | 1.73–1.93 (noisy) | 1.04 ms | 554.8 µs | ok | one outline record per boundary loop, each walls and corners built from its walk |
-| `cells_built` | hex_draw | library:hex_draw | **1.82** | 2.44 | 1.82 | 1.73–1.93 (noisy) | 793.2 µs | 436.0 µs | ok | one boundary walk, then a record of five vectors built from it: wall surfaces, merged runs, mitred corners |
-| `fronds` | drawing | library:drawing | **1.56** | 1.66 | 1.56 | 1.51–1.62 | 72.6 µs | 46.7 µs | ok | fractal fronds: records with vector fields appended |
-| `marked_turn` | hex_place | library:hex_place | **1.54** | 1.81 | 1.54 | 1.51–1.57 | 1.29 ms | 836.1 µs | ok | cells_turn plus the walls built twice and the openings read and placed again |
-| `sphere` | mesh3d | library:mesh3d | **1.46** | 1.80 | 1.46 | 1.44–1.51 | 360.1 µs | 246.0 µs | ok | every vertex built from three nested records through `add_vertex` |
-| `patch` | zttext | library:zttext | **1.46** | 1.53 | 1.46 | 1.42–1.52 | 1.53 ms | 1.04 ms | ok | the "incremental" path scans every old box and rebuilds every tail box per keystroke |
-| `draw_list` | stage | library:stage | **1.36** | 1.48 | 1.36 | 1.27–1.40 | 61.0 µs | 44.8 µs | ok | a `vector<DrawRect>` of NESTED records, one `+=` at a time |
-| `layout` | text2d | library:text2d | **1.20** | 1.16 | 1.20 | 1.16–1.24 (noisy) | 1.62 ms | 1.35 ms | ok | one Quad record appended per character |
-| `side_edges` | hex_form | library:hex_form | **1.16** | 1.55 | 1.16 | 1.14–1.17 | 1.20 ms | 1.04 ms | ok | a window sweep appending into FIVE parallel vectors, re-run by every surface routine |
-| `mesh_emit` | 16_consumer_shapes | consumer:moros | **1.02** | 1.03 | 1.02 | 0.99–1.06 | 33.7 µs | 33.0 µs | ok | `build_hex_meshes`: NESTED records (`Vec3 + Vec3 + Vec2`) appended, 7 vertices + 6 triangles per hex |
-| `record_append` | 14_stdlib_vector | stdlib | **0.99** | 0.99 | 0.99 | 0.99–1.03 | 32.8 µs | 33.1 µs | ok | `v += [P {…}]`, 20k |
-| `extract_headings` | markdown | library:markdown | **0.87** | 0.97 | 0.87 | 0.87–0.88 | 275.8 µs | 316.3 µs | ok | a 3-field record with two built texts appended per heading |
+| `request` | pluginabi | library:pluginabi | **3.99** | 4.31 | 3.99 | 3.98–4.05 | 3.07 ms | 769.0 µs | **over 3x** | three nested enum records built, two native base64 crossings, then a canonical encode |
+| `smooth` | drawing | library:drawing | **2.17** | 2.85 | 2.17 | 1.99–2.26 (noisy coarse) | 428 ns | 197 ns | over 2x | Catmull-Rom smoothing of a point list |
+| `slope_path_with_undo` | 17_consumer_moros_dryopea | consumer:moros | **2.16** | 3.10 | 2.16 | 2.11–2.17 | 76.1 µs | 35.3 µs | over 2x | per step a record read out of a nested container and appended by value into an undo stack |
+| `invert` | zttext | library:zttext | **2.04** | 2.25 | 2.04 | 1.83–2.16 (noisy) | 2.05 ms | 1.01 ms | over 2x | undo REBUILDS the whole accumulated op vector on every op: quadratic in the op count |
+| `cells_outlines` | hex_draw | library:hex_draw | **1.93** | 2.54 | 1.93 | 1.91–1.94 | 995.1 µs | 516.7 µs | ok | one outline record per boundary loop, each walls and corners built from its walk |
+| `panel_build` | 17_consumer_moros_dryopea | consumer:moros | **1.92** | 2.00 | 1.92 | 1.87–1.93 | 1.09 ms | 570.9 µs | ok | one frame's panel: records with nested fields and texts, a hit test answering a struct-enum |
+| `cells_built` | hex_draw | library:hex_draw | **1.89** | 2.46 | 1.89 | 1.87–1.91 | 739.3 µs | 391.8 µs | ok | one boundary walk, then a record of five vectors built from it: wall surfaces, merged runs, mitred corners |
+| `delete_range` | zttext | library:zttext | **1.89** | 2.29 | 1.89 | 1.75–1.99 (noisy) | 663.4 µs | 350.6 µs | ok | a fresh `vector<Piece>` per edit, and the piece count only grows |
+| `decode` | cbor | library:cbor | **1.85** | 2.17 | 1.85 | 1.83–1.89 | 3.10 ms | 1.67 ms | ok | one record appended per item, a fresh `Decoded` returned per node, recursion per element |
+| `layout` | text2d | library:text2d | **1.65** | 1.51 | 1.65 | 1.62–1.67 | 1.54 ms | 936.3 µs | ok | one Quad record appended per character |
+| `fronds` | drawing | library:drawing | **1.61** | 1.68 | 1.61 | 1.59–1.64 | 67.8 µs | 42.2 µs | ok | fractal fronds: records with vector fields appended |
+| `marked_turn` | hex_place | library:hex_place | **1.50** | 2.23 | 1.50 | 1.47–1.83 (noisy) | 1.18 ms | 783.5 µs | ok | cells_turn plus the walls built twice and the openings read and placed again |
+| `sphere` | mesh3d | library:mesh3d | **1.48** | 1.78 | 1.48 | 1.46–1.51 | 335.4 µs | 226.7 µs | ok | every vertex built from three nested records through `add_vertex` |
+| `patch` | zttext | library:zttext | **1.47** | 1.58 | 1.47 | 1.33–1.57 (noisy) | 1.23 ms | 835.9 µs | ok | the "incremental" path scans every old box and rebuilds every tail box per keystroke |
+| `draw_list` | stage | library:stage | **1.40** | 1.48 | 1.40 | 1.35–1.47 (noisy) | 52.5 µs | 37.5 µs | ok | a `vector<DrawRect>` of NESTED records, one `+=` at a time |
+| `record_append` | 14_stdlib_vector | stdlib | **1.27** | 1.26 | 1.27 | 1.04–1.29 (noisy) | 28.5 µs | 22.5 µs | ok | `v += [P {…}]`, 20k |
+| `side_edges` | hex_form | library:hex_form | **1.14** | 1.59 | 1.14 | 1.12–1.14 | 1.08 ms | 947.7 µs | ok | a window sweep appending into FIVE parallel vectors, re-run by every surface routine |
+| `mesh_emit` | 16_consumer_shapes | consumer:moros | **1.08** | 1.05 | 1.08 | 1.05–1.10 | 31.4 µs | 29.1 µs | ok | `build_hex_meshes`: NESTED records (`Vec3 + Vec3 + Vec2`) appended, 7 vertices + 6 triangles per hex |
+| `extract_headings` | markdown | library:markdown | **0.91** | 1.02 | 0.91 | 0.89–0.92 | 261.0 µs | 288.1 µs | ok | a 3-field record with two built texts appended per heading |
 
 #### keyed — hash, sorted and index collections: insert, find, update, remove, ordered walk
 
@@ -436,63 +436,28 @@ Why it is slow, priced, and what to build: [analysis/keyed.md](../../bench/porta
 
 | routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
 |---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `keys_near` | assets | library:assets | **2.83** | 2.87 | 2.83 | 2.75–2.86 | 428.3 µs | 151.4 µs | over 2x | an `index` walk plus THREE hash lookups per surviving instance, then an O(n^2) linear dedup |
-| `build_index` | gridmesh | library:gridmesh | **2.19** | 2.18 | 2.19 | 2.12–2.26 | 4.96 ms | 2.26 ms | over 2x | 100,000 dedup-inserts of a record into a hash |
-| `field_add_cell` | gridmesh | library:gridmesh | **2.17** | 2.32 | 2.17 | 2.12–2.19 | 6.23 ms | 2.86 ms | over 2x | a paint: an insert, a bucket probe and append, border dedup-inserts |
-| `collect_dirty_inputs` | gridmesh | library:gridmesh | **1.90** | 2.10 | 1.90 | 1.85–1.95 | 3.52 ms | 1.86 ms | ok | halo-cell hash lookups plus a seen-set insert per dirty chunk |
-| `hash_find` | 15_stdlib_keyed | stdlib | **1.85** | 1.90 | 1.85 | 1.78–1.97 (noisy) | 168.3 µs | 90.9 µs | ok | 10k lookups, half of them misses |
-| `hash_update` | 15_stdlib_keyed | stdlib | **1.72** | 1.73 | 1.72 | 1.68–1.81 (noisy) | 79.2 µs | 46.0 µs | ok | a lookup followed by a field write |
-| `grouped_fill_find` | 15_stdlib_keyed | stdlib | **1.66** | 1.71 | 1.66 | 1.62–1.72 | 328.8 µs | 197.8 µs | ok | a `vector` + `hash` group over one record set: filled through the vector, found through the hash |
-| `anim_of` | assets | library:assets | **1.66** | 1.60 | 1.66 | 1.65–1.67 | 19.04 ms | 11.48 ms | ok | every lookup FORMATS its composite text key (`"{def}/{action}/{facing}"`) before it can hash it |
-| `composite_hash` | 16_consumer_shapes | consumer:dryopea | **1.55** | 1.60 | 1.55 | 1.53–1.60 | 166.9 µs | 107.4 µs | ok | `paint_line`: a hash on a COMPOSITE two-integer key — find-or-insert, removal by null, probes |
-| `hash_remove` | 15_stdlib_keyed | stdlib | **1.53** | 1.54 | 1.53 | 1.47–1.58 | 368.9 µs | 241.1 µs | ok | fill, remove every second key, count |
-| `index_build` | hex_recover | library:hex_recover | **1.51** | 1.83 | 1.51 | 1.48–1.52 | 1.20 ms | 796.9 µs | ok | a hash probe + insert per candidate, keyed on a freshly built text |
-| `get_cell` | hex_world | library:hex_world | **1.50** | 1.52 | 1.50 | 1.49–1.51 | 16.07 ms | 10.72 ms | ok | a linear scan of the chunk list comparing two fields, then a record returned BY VALUE |
-| `hash_text_keys` | 15_stdlib_keyed | stdlib | **1.47** | 1.47 | 1.47 | 1.43–1.49 | 171.1 µs | 116.8 µs | ok | find-or-insert and lookup on 2,000 text keys |
-| `sorted_fill_walk` | 15_stdlib_keyed | stdlib | **1.40** | 1.40 | 1.40 | 1.34–1.45 | 1.28 ms | 912.7 µs | ok | `sorted<ES[id]>` (inline elements) filled out of order, walked in order |
-| `index_fill_find` | 15_stdlib_keyed | stdlib | **1.39** | 1.39 | 1.39 | 1.36–1.49 (noisy) | 727.5 µs | 521.7 µs | ok | `index<EI[id]>` filled out of order, then found in |
-| `hash_fill` | 15_stdlib_keyed | stdlib | **1.34** | 1.33 | 1.34 | 1.30–1.42 | 215.8 µs | 161.6 µs | ok | `hash<E[id]>` filled from empty, 5k integer keys |
-| `word_count` | 08_word_count | engine | **1.27** | 1.30 | 1.27 | 1.26–1.29 | 5.49 ms | 4.33 ms | ok | a text-keyed hash: find-or-insert on an 18-word cycle |
-| `build_walls` | 18_consumer_crawler | consumer:crawler | **1.18** | 1.52 | 1.18 | 1.15–1.19 | 1.32 ms | 1.12 ms | ok | a corner rounded to two integers per wall face probing a hash, a record appended on a miss |
-| `atlas_cell` | text2d | library:text2d | **1.13** | 1.01 | 1.13 | 1.09–1.17 | 1.25 ms | 1.10 ms | ok | a linear scan of the atlas codes per character |
-| `reload_and_record` | 17_consumer_moros_dryopea | consumer:dryopea | **1.12** | 1.13 | 1.12 | 1.08–1.15 | 372.1 µs | 333.6 µs | ok | a two-way hash diff with u8 fields: walk A probing B, walk B probing A |
-| `blob_put` | assets | library:assets | **1.05** | 1.03 | 1.05 | 1.03–1.10 | 6.10 ms | 5.80 ms | ok | a record carrying a `vector<u8>` inserted under a text key |
-| `hash_walk` | 15_stdlib_keyed | stdlib | **1.03** | 1.06 | 1.03 | 1.00–1.10 (noisy) | 82.7 µs | 80.4 µs | ok | `for e in hash`: 5k records walked in key order, the order built per walk |
-
-#### parallel — `par`: work split over threads and its results gathered
-
-| routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
-|---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `par` | 11_par | engine | **2.39** | 2.50 | 2.39 | 2.36–2.41 | 3.65 ms | 1.53 ms | over 2x | `par` over 100k records, four threads |
-| `par_reduce` | 19_stdlib_par | stdlib | **1.63** | 1.90 | 1.63 | 1.55–1.73 (noisy) | 2.87 ms | 1.76 ms | ok | per-element integer work gathered, then summed |
-| `par_records` | 19_stdlib_par | stdlib | **1.41** | 1.79 | 1.41 | 1.36–1.51 (noisy) | 796.7 µs | 564.3 µs | ok | a vector of records read per worker, integer results gathered |
-| `par_text` | 19_stdlib_par | stdlib | **1.21** | 1.24 | 1.21 | 1.18–1.23 | 8.24 ms | 6.80 ms | ok | per-element text formatting, texts gathered |
-| `par_small` | 19_stdlib_par | stdlib | **0.72** | 0.73 | 0.72 | 0.71–0.73 | 7.96 ms | 11.01 ms | ok | many small par regions: the fixed cost of one region |
-| `par_map_float` | 19_stdlib_par | stdlib | **0.68** | 0.74 | 0.68 | 0.67–0.70 | 4.64 ms | 6.80 ms | ok | a float kernel per element of a large vector, results gathered |
-
-#### record-field — reading and writing fields of records reached through a vector
-
-Why it is slow, priced, and what to build: [analysis/records.md](../../bench/portal/analysis/records.md)
-
-| routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
-|---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `compose` | stage | library:stage | **3.02** | 3.31 | 3.02 | 2.90–3.07 | 792.7 µs | 262.5 µs | **over 3x** | per node a cos/sin, an affine compose, and 12+ separate `self.st_nodes[i].field = …` writes |
-| `enum_match` | 16_consumer_shapes | consumer:moros | **1.88** | 2.48 | 1.88 | 1.84–1.94 | 13.7 µs | 7.3 µs | ok | `EditKind`: 3,000 struct-ENUM values built, then matched and destructured |
-| `entity_tick` | 16_consumer_shapes | consumer:crawler | **1.69** | 1.70 | 1.69 | 1.66–1.78 | 95.2 µs | 56.5 µs | ok | `sim_tick`: a record copied out, mutated, written back, with an O(N) scan of the same vector |
-| `save_glb` | glb | library:glb | **1.48** | 1.47 | 1.48 | 1.44–1.51 | 717.2 µs | 485.3 µs | ok | four walks of `vector<Vertex>` reading NESTED `.pos.x / .normal.y / .uv.x` |
-| `terrain_relief_pass` | hex_terrain | library:hex_terrain | **1.45** | 1.59 | 1.45 | 1.43–1.47 | 3.46 ms | 2.38 ms | ok | the second pass reads a type through a NULLABLE record per cell |
-| `encode` | cbor | library:cbor | **1.42** | 1.58 | 1.42 | 1.41–1.43 | 2.14 ms | 1.51 ms | ok | canonical map order: since 0.1.5 each key is encoded ONCE into a flat buffer and ranked by an O(n^2) `key_lt`  |
-| `cells_openings` | hex_draw | library:hex_draw | **1.37** | 1.60 | 1.37 | 1.17–1.47 (noisy) | 248.7 µs | 181.2 µs | ok | per wall-run edge a record read out of the boundary and its four fields handed to an edge-set lookup |
-| `timer_spend` | fixstep | library:fixstep | **1.33** | 2.35 | 1.33 | 1.31–1.34 | 3.86 ms | 2.89 ms | ok | two fields read and written behind three branches per timer per tick |
-| `fill_polygon` | graphics | library:graphics | **1.29** | 1.77 | 1.29 | 1.26–1.34 | 352.2 µs | 272.5 µs | ok | per scanline a walk of `vector<Coord>` reading `.px/.py`, a FRESH crossings vector and an insertion sort |
-| `mesh_aabb` | 16_consumer_shapes | consumer:moros | **1.10** | 2.41 | 1.10 | 1.07–1.16 | 7.6 µs | 6.9 µs | ok | `mesh_aabb`: a min/max over NESTED fields (`v.pos.x / .y / .z`) of 7,168 vertices |
-| `chunk_lookup` | 16_consumer_shapes | consumer:moros | **1.09** | 1.22 | 1.09 | 1.05–1.12 | 359.9 µs | 331.0 µs | ok | `map_get_hex` / `map_set_hex`: a linear chunk scan, then a record in a vector in a record |
-| `record_walk` | 14_stdlib_vector | stdlib | **1.06** | 1.09 | 1.06 | 1.04–1.07 | 10.6 µs | 10.0 µs | ok | `for p in v` reading three fields |
-| `stencil_rotate` | hex_field | library:hex_field | **1.05** | 2.88 | 1.05 | 1.04–1.07 | 2.83 ms | 2.69 ms | ok | two full passes through four accessor families, then a halo pass of three calls per slot |
-| `record_update` | 14_stdlib_vector | stdlib | **0.99** | 1.00 | 0.99 | 0.98–1.01 | 7.0 µs | 7.1 µs | ok | `v[i].x = …` over 20k |
-| `locate` | zttext | library:zttext | **0.94** | 3.11 | 0.94 | 0.91–0.96 | 1.39 ms | 1.49 ms | ok | a linear scan reading `.count` off a record fetched through a vector, once per insert |
-| `mesh_to_floats` | mesh3d | library:mesh3d | **0.91** | 1.17 | 0.91 | 0.86–0.94 (noisy) | 221.6 µs | 242.7 µs | ok | per triangle an index, a null test and six fields two structs deep |
-| `wide_line` | drawing | library:drawing | **0.85** | 1.37 | 0.85 | 0.82–0.87 | 3.9 µs | 4.6 µs | ok | wide line through the polygon crossing table |
+| `keys_near` | assets | library:assets | **2.77** | 2.80 | 2.77 | 2.69–2.81 | 378.6 µs | 136.6 µs | over 2x | an `index` walk plus THREE hash lookups per surviving instance, then an O(n^2) linear dedup |
+| `field_add_cell` | gridmesh | library:gridmesh | **2.04** | 2.22 | 2.04 | 1.96–2.10 (noisy) | 5.28 ms | 2.59 ms | over 2x | a paint: an insert, a bucket probe and append, border dedup-inserts |
+| `collect_dirty_inputs` | gridmesh | library:gridmesh | **1.90** | 2.04 | 1.90 | 1.88–1.94 | 3.26 ms | 1.71 ms | ok | halo-cell hash lookups plus a seen-set insert per dirty chunk |
+| `get_cell` | hex_world | library:hex_world | **1.88** | 1.91 | 1.88 | 1.85–1.95 | 14.91 ms | 7.93 ms | ok | a linear scan of the chunk list comparing two fields, then a record returned BY VALUE |
+| `hash_find` | 15_stdlib_keyed | stdlib | **1.87** | 1.90 | 1.87 | 1.80–1.94 (noisy) | 153.0 µs | 81.8 µs | ok | 10k lookups, half of them misses |
+| `atlas_cell` | text2d | library:text2d | **1.84** | 1.72 | 1.84 | 1.83–1.87 | 1.14 ms | 617.3 µs | ok | a linear scan of the atlas codes per character |
+| `build_index` | gridmesh | library:gridmesh | **1.78** | 1.79 | 1.78 | 1.73–1.82 | 3.56 ms | 2.00 ms | ok | 100,000 dedup-inserts of a record into a hash |
+| `hash_update` | 15_stdlib_keyed | stdlib | **1.75** | 1.75 | 1.75 | 1.69–1.84 (noisy) | 72.0 µs | 41.1 µs | ok | a lookup followed by a field write |
+| `grouped_fill_find` | 15_stdlib_keyed | stdlib | **1.68** | 1.71 | 1.68 | 1.62–1.71 | 293.2 µs | 174.4 µs | ok | a `vector` + `hash` group over one record set: filled through the vector, found through the hash |
+| `composite_hash` | 16_consumer_shapes | consumer:dryopea | **1.54** | 1.57 | 1.54 | 1.53–1.55 | 151.9 µs | 98.5 µs | ok | `paint_line`: a hash on a COMPOSITE two-integer key — find-or-insert, removal by null, probes |
+| `hash_remove` | 15_stdlib_keyed | stdlib | **1.52** | 1.52 | 1.52 | 1.48–1.58 | 326.8 µs | 215.3 µs | ok | fill, remove every second key, count |
+| `anim_of` | assets | library:assets | **1.51** | 1.54 | 1.51 | 1.51–1.52 | 16.65 ms | 11.01 ms | ok | every lookup FORMATS its composite text key (`"{def}/{action}/{facing}"`) before it can hash it |
+| `index_build` | hex_recover | library:hex_recover | **1.50** | 1.88 | 1.50 | 1.48–1.52 | 1.05 ms | 698.6 µs | ok | a hash probe + insert per candidate, keyed on a freshly built text |
+| `hash_text_keys` | 15_stdlib_keyed | stdlib | **1.46** | 1.47 | 1.46 | 1.44–1.50 | 154.8 µs | 105.9 µs | ok | find-or-insert and lookup on 2,000 text keys |
+| `index_fill_find` | 15_stdlib_keyed | stdlib | **1.38** | 1.39 | 1.38 | 1.35–1.42 | 640.1 µs | 462.9 µs | ok | `index<EI[id]>` filled out of order, then found in |
+| `hash_fill` | 15_stdlib_keyed | stdlib | **1.37** | 1.37 | 1.37 | 1.31–1.40 | 193.5 µs | 141.0 µs | ok | `hash<E[id]>` filled from empty, 5k integer keys |
+| `sorted_fill_walk` | 15_stdlib_keyed | stdlib | **1.37** | 1.38 | 1.37 | 1.31–1.41 | 1.13 ms | 826.8 µs | ok | `sorted<ES[id]>` (inline elements) filled out of order, walked in order |
+| `word_count` | 08_word_count | engine | **1.22** | 1.24 | 1.22 | 1.22–1.23 | 4.92 ms | 4.02 ms | ok | a text-keyed hash: find-or-insert on an 18-word cycle |
+| `reload_and_record` | 17_consumer_moros_dryopea | consumer:dryopea | **1.18** | 1.22 | 1.18 | 1.17–1.21 | 360.7 µs | 304.5 µs | ok | a two-way hash diff with u8 fields: walk A probing B, walk B probing A |
+| `build_walls` | 18_consumer_crawler | consumer:crawler | **1.18** | 1.52 | 1.18 | 1.18–1.19 | 1.15 ms | 969.3 µs | ok | a corner rounded to two integers per wall face probing a hash, a record appended on a miss |
+| `blob_put` | assets | library:assets | **1.16** | 1.14 | 1.16 | 1.09–1.18 (noisy) | 5.09 ms | 4.38 ms | ok | a record carrying a `vector<u8>` inserted under a text key |
+| `hash_walk` | 15_stdlib_keyed | stdlib | **1.02** | 1.12 | 1.02 | 0.99–1.07 (noisy) | 72.9 µs | 71.7 µs | ok | `for e in hash`: 5k records walked in key order, the order built per walk |
 
 #### alloc-temp — short-lived records and vectors handed between helper calls
 
@@ -500,137 +465,158 @@ Why it is slow, priced, and what to build: [analysis/alloc-temp.md](../../bench/
 
 | routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
 |---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `flow_layout_full` | zttext | library:zttext | **2.62** | 2.85 | 2.62 | 2.58–2.69 | 4.89 ms | 1.87 ms | over 2x | per line, per token a fresh `vector<Run>` with a freshly built text per run, discarded at once — and built twi |
-| `parse` | drawing | library:drawing | **1.95** | 2.91 | 1.95 | 1.88–2.02 | 11.1 µs | 5.7 µs | ok | scene text to records: scan, split, records handed between helpers |
-| `req_state_b64` | pluginabi | library:pluginabi | **1.73** | 2.25 | 1.73 | 1.69–2.15 (noisy) | 244.6 µs | 141.8 µs | ok | a whole CBOR tree decoded and discarded for ONE field; a host reading three fields decodes three times |
-| `draw_bezier` | graphics | library:graphics | **1.63** | 2.61 | 1.63 | 1.56–1.69 | 3.24 ms | 1.99 ms | ok | two slice-copies of the whole explicit stack per subdivision |
-| `surface_fitted_spread` | hex_draw | library:hex_draw | **1.31** | 1.72 | 1.31 | 1.27–1.33 | 195.8 µs | 148.9 µs | ok | FOUR full window sweeps, each returning a fresh five-vector run, for a result that needs one |
-| `check_request` | pluginabi | library:pluginabi | **1.28** | 1.47 | 1.28 | 1.25–1.31 | 202.8 µs | 158.4 µs | ok | the mandatory front door decodes the frame TWICE before six text compares |
-| `mat4_transform` | mesh3d | library:mesh3d | **1.24** | 1.30 | 1.24 | 1.22–1.27 | 2.23 ms | 1.80 ms | ok | 12 float operations and a FRESH `Vec3` record returned per call |
-| `slugify` | markdown | library:markdown | **0.91** | 0.96 | 0.91 | 0.91–0.92 | 1.90 ms | 2.08 ms | ok | a 1-character text and its lowercased copy per uppercase byte |
-| `draft_fit_p` | hex_fit | library:hex_fit | **0.88** | 3.65 | 0.88 | 0.88–0.89 | 2.14 ms | 2.42 ms | ok | each of up to 24 trials allocates a fresh edge set, element by element into two vectors |
-| `msg_ping` | game_protocol | library:game_protocol | **0.74** | 0.81 | 0.74 | 0.74–0.75 | 1.51 ms | 2.03 ms | ok | a nested record pair built and returned by value, nothing else |
-| `catalog_churn` | 16_consumer_shapes | consumer:crawler | **0.30** | 0.29 | 0.30 | 0.29–0.30 | 158.8 µs | 535.4 µs | ok | `game_items`: a 64-record catalogue with text fields REBUILT on every call, one field read |
-
-#### text-parse — numbers parsed out of text
-
-| routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
-|---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `parse_num` | 13_stdlib_text | stdlib | **1.26** | 1.35 | 1.26 | 1.21–1.31 | 38.6 µs | 30.7 µs | ok | `as float?` over 2,000 tokens |
+| `flow_layout_full` | zttext | library:zttext | **2.28** | 2.52 | 2.28 | 2.14–2.43 (noisy) | 3.67 ms | 1.61 ms | over 2x | per line, per token a fresh `vector<Run>` with a freshly built text per run, discarded at once — and built twi |
+| `parse` | drawing | library:drawing | **1.97** | 2.90 | 1.97 | 1.90–2.02 | 10.2 µs | 5.2 µs | ok | scene text to records: scan, split, records handed between helpers |
+| `req_state_b64` | pluginabi | library:pluginabi | **1.73** | 2.27 | 1.73 | 1.70–1.76 | 221.4 µs | 128.1 µs | ok | a whole CBOR tree decoded and discarded for ONE field; a host reading three fields decodes three times |
+| `draw_bezier` | graphics | library:graphics | **1.70** | 2.62 | 1.70 | 1.65–1.75 | 3.06 ms | 1.80 ms | ok | two slice-copies of the whole explicit stack per subdivision |
+| `surface_fitted_spread` | hex_draw | library:hex_draw | **1.32** | 1.78 | 1.32 | 1.31–1.33 | 184.5 µs | 139.7 µs | ok | FOUR full window sweeps, each returning a fresh five-vector run, for a result that needs one |
+| `mat4_transform` | mesh3d | library:mesh3d | **1.31** | 1.30 | 1.31 | 1.29–1.34 | 2.12 ms | 1.62 ms | ok | 12 float operations and a FRESH `Vec3` record returned per call |
+| `check_request` | pluginabi | library:pluginabi | **1.22** | 1.40 | 1.22 | 1.20–1.25 | 175.8 µs | 143.9 µs | ok | the mandatory front door decodes the frame TWICE before six text compares |
+| `slugify` | markdown | library:markdown | **1.06** | 1.15 | 1.06 | 1.04–1.07 | 1.93 ms | 1.82 ms | ok | a 1-character text and its lowercased copy per uppercase byte |
+| `draft_fit_p` | hex_fit | library:hex_fit | **0.84** | 3.33 | 0.84 | 0.83–0.84 | 1.94 ms | 2.31 ms | ok | each of up to 24 trials allocates a fresh edge set, element by element into two vectors |
+| `msg_ping` | game_protocol | library:game_protocol | **0.74** | 0.80 | 0.74 | 0.74–0.74 | 1.38 ms | 1.86 ms | ok | a nested record pair built and returned by value, nothing else |
+| `catalog_churn` | 16_consumer_shapes | consumer:crawler | **0.29** | 0.29 | 0.29 | 0.29–0.29 | 137.9 µs | 471.1 µs | ok | `game_items`: a 64-record catalogue with text fields REBUILT on every call, one field read |
 
 #### int-loop — scalar integer arithmetic in loops: the checked operators and the loop counter
 
 | routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
 |---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `get` | random | library:random | **2.15** | 1.50 | 2.15 | 2.12–2.17 | 10.84 ms | 5.04 ms | over 2x | a combined LCG in loft: two divisions and two field writes per draw |
-| `clock_advance` | fixstep | library:fixstep | **1.69** | 1.59 | 1.69 | 1.64–1.74 | 15.40 ms | 9.14 ms | ok | divisions, two field writes and a nested call per frame |
-| `sieve` | 03_sieve | engine | **1.64** | 1.65 | 1.64 | 1.60–1.68 | 17.08 ms | 10.43 ms | ok | trial division: `%`, `*`, compare, a call per candidate |
-| `parts_fill` | hex_shape | library:hex_shape | **1.50** | 5.52 | 1.50 | 1.48–1.51 | 333.5 µs | 223.0 µs | ok | per window cell two integer dot products and an exact sign test per part |
-| `collatz` | 04_collatz | engine | **1.38** | 1.61 | 1.38 | 1.36–1.40 | 30.53 ms | 22.13 ms | ok | `%`, `/`, `*` on a data-dependent branch |
-| `fill_triangle` | graphics | library:graphics | **1.05** | 1.42 | 1.05 | 1.03–1.09 | 6.14 ms | 5.83 ms | ok | two multiply-before-divide edge interpolations per scanline |
-| `interp_mix` | 20_interpreter | consumer:selfhost | **1.04** | 1.55 | 1.04 | 1.02–1.06 | 2.09 ms | 2.01 ms | ok | the same loop running mix(50000): ~1.15M interpreted ops of a loop-carried bit mix |
-| `iso_week` | time | library:time | **0.79** | 1.32 | 0.79 | 0.73–0.84 (noisy) | 677.2 µs | 859.6 µs | ok | the ISO week: four helpers deep |
-| `sum_loop` | 02_sum_loop | engine | **0.69** | 2.48 | 0.69 | 0.68–0.71 | 2.00 ms | 2.89 ms | ok | a loop-carried integer mix, 5M steps |
-| `day` | time | library:time | **0.60** | 1.18 | 0.60 | 0.56–0.66 (noisy) | 531.3 µs | 879.6 µs | ok | civil-date arithmetic: two helper hops, four divisions, a tuple |
+| `get` | random | library:random | **2.10** | 1.50 | 2.10 | 2.06–2.17 | 9.98 ms | 4.75 ms | over 2x | a combined LCG in loft: two divisions and two field writes per draw |
+| `clock_advance` | fixstep | library:fixstep | **1.70** | 1.59 | 1.70 | 1.67–1.71 | 14.82 ms | 8.71 ms | ok | divisions, two field writes and a nested call per frame |
+| `sieve` | 03_sieve | engine | **1.63** | 1.66 | 1.63 | 1.62–1.65 | 14.82 ms | 9.07 ms | ok | trial division: `%`, `*`, compare, a call per candidate |
+| `parts_fill` | hex_shape | library:hex_shape | **1.48** | 5.33 | 1.48 | 1.48–1.49 | 312.5 µs | 210.7 µs | ok | per window cell two integer dot products and an exact sign test per part |
+| `collatz` | 04_collatz | engine | **1.34** | 1.55 | 1.34 | 1.34–1.34 | 27.15 ms | 20.26 ms | ok | `%`, `/`, `*` on a data-dependent branch |
+| `interp_mix` | 20_interpreter | consumer:selfhost | **1.15** | 1.65 | 1.15 | 1.14–1.15 | 1.90 ms | 1.65 ms | ok | the same loop running mix(50000): ~1.15M interpreted ops of a loop-carried bit mix |
+| `fill_triangle` | graphics | library:graphics | **1.10** | 1.45 | 1.10 | 1.07–1.13 | 5.88 ms | 5.34 ms | ok | two multiply-before-divide edge interpolations per scanline |
+| `iso_week` | time | library:time | **0.79** | 1.33 | 0.79 | 0.79–0.80 | 650.4 µs | 818.7 µs | ok | the ISO week: four helpers deep |
+| `sum_loop` | 02_sum_loop | engine | **0.70** | 2.52 | 0.70 | 0.69–0.70 | 1.74 ms | 2.50 ms | ok | a loop-carried integer mix, 5M steps |
+| `day` | time | library:time | **0.60** | 1.15 | 0.60 | 0.59–0.61 | 510.5 µs | 849.3 µs | ok | civil-date arithmetic: two helper hops, four divisions, a tuple |
 
-#### native-boundary — a native (Rust cdylib) routine: the cost of crossing into it
-
-| routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
-|---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `base64_to_bytes` | crypto | library:crypto | **1.65** | 2.16 | 1.65 | 1.61–1.69 | 15.15 ms | 9.17 ms | ok | a crossing that ALLOCATES a store-owned `vector<u8>` |
-| `byte_at` | ssh | library:ssh | **1.39** | 1.05 | 1.39 | 1.38–1.40 | 997.9 µs | 716.1 µs | ok | one cdylib crossing per received byte; the callee is one load |
-| `byte_at` | web | library:web | **1.28** | 1.46 | 1.28 | 1.25–1.35 | 904.2 µs | 706.4 µs | ok | one cdylib crossing per byte read |
-| `sha256_1m` | crypto | library:crypto | **1.26** | 1.10 | 1.26 | 1.20–1.32 (noisy) | 4.33 ms | 3.42 ms | ok | sha256 of 1 MiB: the boundary amortised |
-| `rand` | random | library:random | **1.21** | 2.47 | 1.21 | 1.20–1.23 | 1.79 ms | 1.48 ms | ok | the minimum crossing: two integers in, one out |
-| `rand_indices` | random | library:random | **1.08** | 1.36 | 1.08 | 1.06–1.09 | 1.14 ms | 1.06 ms | ok | a crossing that builds and returns a store vector |
-| `doc_read` | hex_field | library:hex_field | **0.80** | 0.92 | 0.80 | 0.79–0.81 | 598.7 µs | 751.0 µs | ok | one file-read builtin crossing PER CELL per section |
-| `sha256_small` | crypto | library:crypto | **0.65** | 0.64 | 0.65 | 0.63–0.66 | 27.80 ms | 42.81 ms | ok | sha256 of a 64-byte text: the crossing around ~1 µs of work |
-| `pack_u8` | web | library:web | **0.46** | 0.47 | 0.46 | 0.46–0.47 | 491.6 µs | 1.06 ms | ok | one cdylib crossing per byte packed: the calibration constant |
-
-#### float-kernel — float arithmetic in loops: the operators, libm calls, the null (NaN) handling
+#### text-parse — numbers parsed out of text
 
 | routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
 |---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `roof_match` | hex_roof | library:hex_roof | **2.10** | 2.87 | 2.10 | 2.08–2.17 | 4.22 ms | 2.01 ms | over 2x | up to four fits; the ridge climb drives thousands of full-footprint sqrt sweeps |
-| `rig_world_frame3` | hex_body | library:hex_body | **1.94** | 1.96 | 1.94 | 1.89–1.96 | 5.79 ms | 2.99 ms | ok | TWELVE parallel float vectors allocated per call to carry a Rodrigues + 3x3 matmul chain |
-| `cells_turn` | hex_place | library:hex_place | **1.84** | 2.24 | 1.84 | 1.81–1.87 | 447.2 µs | 242.9 µs | ok | a point-in-polygon float test per cell of the reach, then the turned offsets written into a fresh set |
-| `terrain_surface_at` | hex_terrain | library:hex_terrain | **1.51** | 2.25 | 1.51 | 1.49–1.52 | 6.85 ms | 4.54 ms | ok | per sample a weight vector ALLOCATED, a 3x4 kernel-tap loop, and hundreds of hashed-noise evaluations |
-| `way_stamp` | hex_way | library:hex_way | **1.47** | 1.70 | 1.47 | 1.45–1.47 | 9.54 ms | 6.50 ms | ok | two full window sweeps of sqrt / atan2 per point per segment |
-| `track_distance` | hex_way | library:hex_way | **1.39** | 1.63 | 1.39 | 1.38–1.40 | 35.50 ms | 25.46 ms | ok | the innermost float primitive of hex_way AND hex_roof: a sqrt per straight, atan2 + wrap per arc |
-| `ease` | tween | library:tween | **1.37** | 1.68 | 1.37 | 1.34–1.39 | 1.65 ms | 1.20 ms | ok | an 11-arm match with cos, pow, sin and sqrt |
-| `newton_sqrt` | 06_newton_sqrt | engine | **1.35** | 1.32 | 1.35 | 1.24–1.43 (noisy) | 16.32 ms | 12.09 ms | ok | float division, with the nullable quotient discharged |
-| `px_to_hex` | hex_grid | library:hex_grid | **1.33** | 1.54 | 1.33 | 1.33–1.34 | 34.91 ms | 26.15 ms | ok | two divides then a round with three `round`, three `abs` and a three-way branch |
-| `composite_light` | stage | library:stage | **1.19** | 1.47 | 1.19 | 1.15–1.24 | 7.79 ms | 6.54 ms | ok | `sqrt` + `pow` per light per pixel |
-| `sweep_path_from` | hex_edge | library:hex_edge | **1.18** | 2.31 | 1.18 | 1.16–1.20 | 1.77 ms | 1.50 ms | ok | up to 256 lattice steps, each solving 6 bisector intersections in doubles |
-| `tuple_kernel` | 16_consumer_shapes | consumer:crawler | **1.08** | 1.40 | 1.08 | 1.05–1.11 | 126.1 µs | 116.3 µs | ok | `ov_sample`: a leaf returning a TUPLE, scanning a polyline of records, 1,024 cells |
-| `seat_blend` | hex_place | library:hex_place | **1.07** | 1.84 | 1.07 | 1.06–1.08 | 16.57 ms | 15.54 ms | ok | per cell round the footprint a nearest-centre search: a float distance loop over two vectors |
-| `roof_cone` | hex_roof | library:hex_roof | **1.04** | 1.67 | 1.04 | 1.03–1.04 | 3.08 ms | 2.96 ms | ok | one sqrt plus two accessor calls per cell: the cleanest one-op-per-cell float lane |
-| `terrain_fbm` | hex_terrain | library:hex_terrain | **1.03** | 1.65 | 1.03 | 1.03–1.04 | 11.59 ms | 11.21 ms | ok | per octave four integer hashes and a smoothstep lerp: the densest per-op kernel in the tree |
-| `mandelbrot` | 05_mandelbrot | engine | **1.01** | 1.01 | 1.01 | 0.98–1.03 | 5.45 ms | 5.40 ms | ok | float multiply-add with an escape test |
-| `hash` | 12_drawing | engine | **1.01** | 1.02 | 1.01 | 0.97–1.03 | 99.6 µs | 98.3 µs | ok | the drawing library's seeded noise hash |
-| `hash` | drawing | library:drawing | **1.01** | 1.01 | 1.01 | 0.97–1.04 | 101.5 µs | 100.4 µs | ok | seeded noise hash, 100k samples |
-| `mat4_mul` | mesh3d | library:mesh3d | **1.00** | 0.99 | 1.00 | 0.98–1.02 | 1.24 ms | 1.24 ms | ok | 64 multiply-adds indexing a `vector<float>` INSIDE a record |
-| `approach` | fixstep | library:fixstep | **0.99** | 1.09 | 0.99 | 0.99–1.00 | 21.99 ms | 22.27 ms | ok | one exp per eased value per frame |
+| `parse_num` | 13_stdlib_text | stdlib | **1.23** | 1.28 | 1.23 | 1.20–1.29 | 33.2 µs | 27.0 µs | ok | `as float?` over 2,000 tokens |
+
+#### parallel — `par`: work split over threads and its results gathered
+
+| routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
+|---|---|---|---:|---:|---:|---|---:|---:|---|---|
+| `par` | 11_par | engine | **2.64** | 2.76 | 2.64 | 2.63–2.67 | 3.56 ms | 1.35 ms | over 2x | `par` over 100k records, four threads |
+| `par_reduce` | 19_stdlib_par | stdlib | **1.78** | 2.07 | 1.78 | 1.76–1.83 | 2.76 ms | 1.55 ms | ok | per-element integer work gathered, then summed |
+| `par_records` | 19_stdlib_par | stdlib | **1.47** | 1.87 | 1.47 | 1.42–1.49 | 722.5 µs | 490.6 µs | ok | a vector of records read per worker, integer results gathered |
+| `par_text` | 19_stdlib_par | stdlib | **0.94** | 0.97 | 0.94 | 0.93–0.95 | 5.15 ms | 5.47 ms | ok | per-element text formatting, texts gathered |
+| `par_small` | 19_stdlib_par | stdlib | **0.72** | 0.72 | 0.72 | 0.71–0.72 | 6.42 ms | 8.95 ms | ok | many small par regions: the fixed cost of one region |
+| `par_map_float` | 19_stdlib_par | stdlib | **0.67** | 0.73 | 0.67 | 0.67–0.68 | 4.38 ms | 6.53 ms | ok | a float kernel per element of a large vector, results gathered |
+
+#### record-field — reading and writing fields of records reached through a vector
+
+Why it is slow, priced, and what to build: [analysis/records.md](../../bench/portal/analysis/records.md)
+
+| routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
+|---|---|---|---:|---:|---:|---|---:|---:|---|---|
+| `compose` | stage | library:stage | **3.03** | 3.32 | 3.03 | 2.98–3.11 | 754.7 µs | 249.4 µs | **over 3x** | per node a cos/sin, an affine compose, and 12+ separate `self.st_nodes[i].field = …` writes |
+| `enum_match` | 16_consumer_shapes | consumer:moros | **1.85** | 2.44 | 1.85 | 1.83–1.91 | 12.4 µs | 6.7 µs | ok | `EditKind`: 3,000 struct-ENUM values built, then matched and destructured |
+| `entity_tick` | 16_consumer_shapes | consumer:crawler | **1.63** | 1.63 | 1.63 | 1.61–1.66 | 87.8 µs | 53.8 µs | ok | `sim_tick`: a record copied out, mutated, written back, with an O(N) scan of the same vector |
+| `encode` | cbor | library:cbor | **1.50** | 1.62 | 1.50 | 1.49–1.50 | 1.95 ms | 1.30 ms | ok | canonical map order: since 0.1.5 each key is encoded ONCE into a flat buffer and ranked by an O(n^2) `key_lt`  |
+| `terrain_relief_pass` | hex_terrain | library:hex_terrain | **1.45** | 1.59 | 1.45 | 1.44–1.45 | 3.13 ms | 2.16 ms | ok | the second pass reads a type through a NULLABLE record per cell |
+| `cells_openings` | hex_draw | library:hex_draw | **1.36** | 1.63 | 1.36 | 1.33–1.39 | 217.8 µs | 160.1 µs | ok | per wall-run edge a record read out of the boundary and its four fields handed to an edge-set lookup |
+| `fill_polygon` | graphics | library:graphics | **1.35** | 1.71 | 1.35 | 1.33–1.38 | 338.3 µs | 250.6 µs | ok | per scanline a walk of `vector<Coord>` reading `.px/.py`, a FRESH crossings vector and an insertion sort |
+| `save_glb` | glb | library:glb | **1.32** | 1.32 | 1.32 | 1.26–1.33 | 844.1 µs | 639.4 µs | ok | four walks of `vector<Vertex>` reading NESTED `.pos.x / .normal.y / .uv.x` |
+| `timer_spend` | fixstep | library:fixstep | **1.20** | 2.24 | 1.20 | 1.19–1.24 | 3.23 ms | 2.69 ms | ok | two fields read and written behind three branches per timer per tick |
+| `mesh_aabb` | 16_consumer_shapes | consumer:moros | **1.13** | 2.49 | 1.13 | 1.11–1.16 | 6.7 µs | 6.0 µs | ok | `mesh_aabb`: a min/max over NESTED fields (`v.pos.x / .y / .z`) of 7,168 vertices |
+| `record_walk` | 14_stdlib_vector | stdlib | **1.08** | 1.11 | 1.08 | 1.07–1.10 | 9.1 µs | 8.4 µs | ok | `for p in v` reading three fields |
+| `chunk_lookup` | 16_consumer_shapes | consumer:moros | **1.06** | 1.15 | 1.06 | 1.04–1.07 | 328.0 µs | 308.4 µs | ok | `map_get_hex` / `map_set_hex`: a linear chunk scan, then a record in a vector in a record |
+| `stencil_rotate` | hex_field | library:hex_field | **1.06** | 2.88 | 1.06 | 1.04–1.07 | 2.59 ms | 2.44 ms | ok | two full passes through four accessor families, then a halo pass of three calls per slot |
+| `record_update` | 14_stdlib_vector | stdlib | **1.00** | 1.01 | 1.00 | 0.99–1.01 | 6.1 µs | 6.1 µs | ok | `v[i].x = …` over 20k |
+| `mesh_to_floats` | mesh3d | library:mesh3d | **0.90** | 1.19 | 0.90 | 0.89–0.91 | 199.9 µs | 222.9 µs | ok | per triangle an index, a null test and six fields two structs deep |
+| `wide_line` | drawing | library:drawing | **0.85** | 1.41 | 0.85 | 0.81–0.88 | 3.5 µs | 4.2 µs | ok | wide line through the polygon crossing table |
+| `locate` | zttext | library:zttext | **0.78** | 2.62 | 0.78 | 0.71–0.81 (noisy) | 1.20 ms | 1.55 ms | ok | a linear scan reading `.count` off a record fetched through a vector, once per insert |
 
 #### vector-read — indexed reads of scalar vectors, and reductions over them
 
 | routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
 |---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `render_marks` | drawing | library:drawing | **1.71** | 2.90 | 1.71 | 1.64–1.76 | 1.39 ms | 810.0 µs | ok | render + Lanczos resample |
-| `draw_quads` | text2d | library:text2d | **1.61** | 1.95 | 1.61 | 1.52–1.67 (noisy) | 239.8 µs | 149.0 µs | ok | get_pixel on the atlas and set_pixel on the target per texel |
-| `resize` | drawing | library:drawing | **1.60** | 2.33 | 1.60 | 1.54–1.65 | 28.24 ms | 17.65 ms | ok | Lanczos resample 1024 to 256 |
-| `wall_chain_walk` | hex_shape | library:hex_shape | **1.58** | 1.83 | 1.58 | 1.58–1.60 | 2.36 ms | 1.49 ms | ok | triple-nested rescans of the endpoint table, two O(n) helpers inside |
-| `sum` | 14_stdlib_vector | stdlib | **1.55** | 1.62 | 1.55 | 1.50–1.58 | 2.6 µs | 1.7 µs | ok | the `sum` aggregate (a reduction the reference vectorises) |
-| `render_lock` | drawing | library:drawing | **1.54** | 2.19 | 1.54 | 1.48–1.58 | 4.15 ms | 2.69 ms | ok | render + Lanczos resample |
-| `index_read` | 14_stdlib_vector | stdlib | **1.32** | 2.75 | 1.32 | 1.31–1.34 | 14.3 µs | 10.8 µs | ok | `v[i]` with a loop-carried result |
-| `min_max_of` | 14_stdlib_vector | stdlib | **1.23** | 1.28 | 1.23 | 1.22–1.27 | 19.0 µs | 15.5 µs | ok | the generic `min_of` / `max_of` |
-| `dot_product` | 09_matrix_mul | engine | **1.17** | 1.10 | 1.17 | 1.16–1.18 | 2.06 ms | 1.77 ms | ok | a float dot product over two vectors |
-| `binary_map` | 18_consumer_crawler | consumer:crawler | **1.14** | 1.57 | 1.14 | 1.09–1.17 | 280.7 µs | 246.8 µs | ok | the same 150 000 i16 off a MAPPED file (file_map): two byte reads per element, no copy of the file (@PLN174 F3) |
-| `boundary_loops` | hex_form | library:hex_form | **1.14** | 1.14 | 1.14 | 1.12–1.15 | 7.74 ms | 6.79 ms | ok | label propagation rescans all ORDERED pairs of boundary edges to a fixpoint |
-| `cell_proxy` | assets | library:assets | **1.04** | 1.08 | 1.04 | 1.03–1.06 | 3.34 ms | 3.19 ms | ok | two banded texel passes per sprite: a bounds-checked `vector<u8>` read, then up to four reads-plus-writes into |
-| `opaque_texels` | assets | library:assets | **1.01** | 1.10 | 1.01 | 0.98–1.02 | 2.08 ms | 2.06 ms | ok | the alpha-count pass: a nested loop calling `texel_alpha` per texel |
-| `blend_pixel` | graphics | library:graphics | **0.99** | 2.96 | 0.99 | 0.97–1.04 | 830.8 µs | 842.0 µs | ok | read-modify-write plus a `blend` call: 4 unpacks, 3 multiply-adds, a repack |
-| `terrain_hydrology` | hex_terrain | library:hex_terrain | **0.93** | 1.16 | 0.93 | 0.92–0.95 | 22.96 ms | 24.65 ms | ok | a SELECTION-scan priority flood, O(n^2) by its own comment, over seven parallel vectors |
-| `blur_region` | stage | library:stage | **0.90** | 3.03 | 0.90 | 0.87–0.92 | 3.43 ms | 3.81 ms | ok | `(2r+1)^2` clamped reads per pixel out of a copied source |
-| `trace` | hex_field | library:hex_field | **0.69** | 0.79 | 0.69 | 0.68–0.70 | 2.41 ms | 3.48 ms | ok | the loop stitcher rescans ALL edges to find each next one: O(n^2) reads over five parallel vectors |
+| `render_marks` | drawing | library:drawing | **1.72** | 2.84 | 1.72 | 1.68–1.76 | 1.29 ms | 747.6 µs | ok | render + Lanczos resample |
+| `resize` | drawing | library:drawing | **1.63** | 2.46 | 1.63 | 1.56–1.68 | 24.47 ms | 14.97 ms | ok | Lanczos resample 1024 to 256 |
+| `wall_chain_walk` | hex_shape | library:hex_shape | **1.60** | 1.82 | 1.60 | 1.60–1.61 | 2.28 ms | 1.42 ms | ok | triple-nested rescans of the endpoint table, two O(n) helpers inside |
+| `sum` | 14_stdlib_vector | stdlib | **1.58** | 1.64 | 1.58 | 1.56–1.60 | 2.2 µs | 1.4 µs | ok | the `sum` aggregate (a reduction the reference vectorises) |
+| `render_lock` | drawing | library:drawing | **1.54** | 2.16 | 1.54 | 1.51–1.56 | 3.71 ms | 2.41 ms | ok | render + Lanczos resample |
+| `index_read` | 14_stdlib_vector | stdlib | **1.34** | 2.63 | 1.34 | 1.31–1.36 | 12.2 µs | 9.1 µs | ok | `v[i]` with a loop-carried result |
+| `blend_pixel` | graphics | library:graphics | **1.29** | 1.38 | 1.29 | 1.25–1.33 | 974.9 µs | 756.3 µs | ok | read-modify-write plus a `blend` call: 4 unpacks, 3 multiply-adds, a repack |
+| `min_max_of` | 14_stdlib_vector | stdlib | **1.24** | 1.24 | 1.24 | 1.22–1.26 | 16.3 µs | 13.2 µs | ok | the generic `min_of` / `max_of` |
+| `draw_quads` | text2d | library:text2d | **1.19** | 1.83 | 1.19 | 1.18–1.21 | 180.1 µs | 151.3 µs | ok | get_pixel on the atlas and set_pixel on the target per texel |
+| `dot_product` | 09_matrix_mul | engine | **1.15** | 1.18 | 1.15 | 1.13–1.16 | 1.46 ms | 1.27 ms | ok | a float dot product over two vectors |
+| `binary_map` | 18_consumer_crawler | consumer:crawler | **1.15** | 1.57 | 1.15 | 1.14–1.15 | 239.1 µs | 207.7 µs | ok | the same 150 000 i16 off a MAPPED file (file_map): two byte reads per element, no copy of the file (@PLN174 F3) |
+| `boundary_loops` | hex_form | library:hex_form | **1.12** | 1.12 | 1.12 | 1.10–1.14 | 7.13 ms | 6.34 ms | ok | label propagation rescans all ORDERED pairs of boundary edges to a fixpoint |
+| `terrain_hydrology` | hex_terrain | library:hex_terrain | **1.10** | 1.37 | 1.10 | 1.08–1.12 | 21.39 ms | 19.40 ms | ok | a SELECTION-scan priority flood, O(n^2) by its own comment, over seven parallel vectors |
+| `cell_proxy` | assets | library:assets | **1.07** | 1.09 | 1.07 | 1.05–1.08 | 3.01 ms | 2.81 ms | ok | two banded texel passes per sprite: a bounds-checked `vector<u8>` read, then up to four reads-plus-writes into |
+| `opaque_texels` | assets | library:assets | **1.01** | 1.20 | 1.01 | 1.00–1.03 | 1.60 ms | 1.58 ms | ok | the alpha-count pass: a nested loop calling `texel_alpha` per texel |
+| `blur_region` | stage | library:stage | **0.82** | 2.77 | 0.82 | 0.81–0.83 | 3.12 ms | 3.79 ms | ok | `(2r+1)^2` clamped reads per pixel out of a copied source |
+| `trace` | hex_field | library:hex_field | **0.67** | 0.79 | 0.67 | 0.66–0.68 | 2.18 ms | 3.25 ms | ok | the loop stitcher rescans ALL edges to find each next one: O(n^2) reads over five parallel vectors |
 
-#### call — many small calls or recursion: the per-call frame and argument passing
+#### float-kernel — float arithmetic in loops: the operators, libm calls, the null (NaN) handling
 
 | routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
 |---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `forms_upto` | hex_recover | library:hex_recover | **3.68** | 4.19 | 3.68 | 3.66–3.71 | 524.2 µs | 142.3 µs | **over 3x** | six nested loops x a deep predicate chain x `form_write` x a LINEAR text dedup; the source itself calls it "th |
-| `clock_pump` | fixstep | library:fixstep | **1.69** | 1.83 | 1.69 | 1.65–1.73 | 15.47 ms | 9.16 ms | ok | three frames deep for about six integer operations |
-| `bone_shape_has` | hex_body | library:hex_body | **1.41** | 1.37 | 1.41 | 1.39–1.44 | 2.71 ms | 1.92 ms | ok | the whole chain re-walked on EVERY point query |
-| `value` | tween | library:tween | **1.40** | 2.00 | 1.40 | 1.39–1.43 | 7.10 ms | 5.08 ms | ok | progress, ease and lerp: three calls and a record read per number |
-| `resolve_move` | 17_consumer_moros_dryopea | consumer:moros | **1.32** | 1.55 | 1.32 | 1.30–1.35 | 1.19 ms | 898.4 µs | ok | per-frame physics: a chain of small functions passing small records by value |
-| `interp_fib` | 20_interpreter | consumer:selfhost | **1.32** | 1.80 | 1.32 | 1.31–1.36 | 652.2 µs | 493.0 µs | ok | the @PLN91 interpreter's run loop running fib(20): 21,891 interpreted calls, each pushing and popping three frame vectors |
-| `hex_neighbor` | hex_grid | library:hex_grid | **1.19** | 1.09 | 1.19 | 1.16–1.21 | 16.87 ms | 14.14 ms | ok | a branchy parity table returning a TUPLE: the innermost callee of every 6-direction sweep in the family |
-| `interp_collatz` | 20_interpreter | consumer:selfhost | **1.09** | 1.54 | 1.09 | 1.06–1.10 | 920.6 µs | 844.5 µs | ok | the same loop running longest(1, 300): calls, `%`, `/` and a `break` per Collatz step |
-| `write_text` | text2d | library:text2d | **1.08** | 2.34 | 1.08 | 1.06–1.10 | 1.39 ms | 1.28 ms | ok | one set_pixel call per lit sub-pixel of every glyph |
-| `proxies_overlap` | shapes | library:shapes | **1.07** | 1.88 | 1.07 | 1.04–1.08 | 19.03 ms | 17.78 ms | ok | 16 x 16 nested predicate calls, each reading 8 fields off two records |
-| `draw_line` | graphics | library:graphics | **0.95** | 2.20 | 0.95 | 0.92–0.98 | 5.46 ms | 5.75 ms | ok | Bresenham calling the METHOD `set_pixel` once per step |
-| `passable` | hex_edge | library:hex_edge | **0.94** | 1.56 | 0.94 | 0.92–0.95 | 12.48 ms | 13.21 ms | ok | the movement loop's innermost query: four calls and a 6-iteration search to read one slot |
-| `combine_cut` | hex_place | library:hex_place | **0.93** | 1.45 | 0.93 | 0.91–0.94 | 560.6 µs | 604.9 µs | ok | a fresh set allocated and swept, then four reads and a write per boundary edge |
-| `edgeset_count` | hex_field | library:hex_field | **0.89** | 2.79 | 0.89 | 0.88–0.92 | 536.4 µs | 599.5 µs | ok | a triple loop through `edge_mat` -> `eg_index` -> `eg_dir_from`, which linear-scans six neighbours |
-| `render_stage` | stage | library:stage | **0.85** | 1.74 | 0.85 | 0.83–0.87 | 1.77 ms | 2.08 ms | ok | THE per-frame software path: `get_pixel` + 3x `over` + `set_pixel` — five calls per pixel per node |
-| `edges_cut` | hex_edge | library:hex_edge | **0.80** | 1.31 | 0.80 | 0.78–0.81 | 1.40 ms | 1.76 ms | ok | every boundary edge pays a 6-deep helper chain |
-| `fibonacci` | 01_fibonacci | engine | **0.54** | 1.51 | 0.54 | 0.52–0.55 | 1.40 ms | 2.59 ms | ok | recursive calls, two per frame |
+| `roof_match` | hex_roof | library:hex_roof | **2.14** | 2.82 | 2.14 | 2.13–2.15 | 3.72 ms | 1.74 ms | over 2x | up to four fits; the ridge climb drives thousands of full-footprint sqrt sweeps |
+| `rig_world_frame3` | hex_body | library:hex_body | **1.92** | 1.93 | 1.92 | 1.90–1.95 | 5.24 ms | 2.73 ms | ok | TWELVE parallel float vectors allocated per call to carry a Rodrigues + 3x3 matmul chain |
+| `cells_turn` | hex_place | library:hex_place | **1.82** | 2.89 | 1.82 | 1.79–2.22 (noisy) | 405.9 µs | 222.9 µs | ok | a point-in-polygon float test per cell of the reach, then the turned offsets written into a fresh set |
+| `terrain_surface_at` | hex_terrain | library:hex_terrain | **1.51** | 2.21 | 1.51 | 1.49–1.53 | 6.36 ms | 4.21 ms | ok | per sample a weight vector ALLOCATED, a 3x4 kernel-tap loop, and hundreds of hashed-noise evaluations |
+| `way_stamp` | hex_way | library:hex_way | **1.48** | 1.72 | 1.48 | 1.46–1.50 | 8.45 ms | 5.73 ms | ok | two full window sweeps of sqrt / atan2 per point per segment |
+| `track_distance` | hex_way | library:hex_way | **1.41** | 1.63 | 1.41 | 1.38–1.42 | 32.02 ms | 22.74 ms | ok | the innermost float primitive of hex_way AND hex_roof: a sqrt per straight, atan2 + wrap per arc |
+| `ease` | tween | library:tween | **1.37** | 1.69 | 1.37 | 1.35–1.38 | 1.51 ms | 1.11 ms | ok | an 11-arm match with cos, pow, sin and sqrt |
+| `newton_sqrt` | 06_newton_sqrt | engine | **1.36** | 1.35 | 1.36 | 1.36–1.36 | 13.66 ms | 10.08 ms | ok | float division, with the nullable quotient discharged |
+| `px_to_hex` | hex_grid | library:hex_grid | **1.35** | 1.58 | 1.35 | 1.34–1.36 | 32.06 ms | 23.82 ms | ok | two divides then a round with three `round`, three `abs` and a three-way branch |
+| `composite_light` | stage | library:stage | **1.19** | 1.44 | 1.19 | 1.18–1.21 | 7.08 ms | 5.94 ms | ok | `sqrt` + `pow` per light per pixel |
+| `sweep_path_from` | hex_edge | library:hex_edge | **1.14** | 2.25 | 1.14 | 1.13–1.17 | 1.59 ms | 1.39 ms | ok | up to 256 lattice steps, each solving 6 bisector intersections in doubles |
+| `hash` | drawing | library:drawing | **1.04** | 1.05 | 1.04 | 0.99–1.07 | 94.3 µs | 91.0 µs | ok | seeded noise hash, 100k samples |
+| `seat_blend` | hex_place | library:hex_place | **1.04** | 1.88 | 1.04 | 1.03–1.06 | 14.94 ms | 14.32 ms | ok | per cell round the footprint a nearest-centre search: a float distance loop over two vectors |
+| `terrain_fbm` | hex_terrain | library:hex_terrain | **1.03** | 1.63 | 1.03 | 1.02–1.05 | 10.62 ms | 10.28 ms | ok | per octave four integer hashes and a smoothstep lerp: the densest per-op kernel in the tree |
+| `roof_cone` | hex_roof | library:hex_roof | **1.02** | 1.63 | 1.02 | 1.02–1.02 | 2.59 ms | 2.54 ms | ok | one sqrt plus two accessor calls per cell: the cleanest one-op-per-cell float lane |
+| `mat4_mul` | mesh3d | library:mesh3d | **1.02** | 1.00 | 1.02 | 0.97–1.03 | 1.14 ms | 1.12 ms | ok | 64 multiply-adds indexing a `vector<float>` INSIDE a record |
+| `approach` | fixstep | library:fixstep | **1.01** | 1.11 | 1.01 | 1.00–1.01 | 19.69 ms | 19.59 ms | ok | one exp per eased value per frame |
+| `tuple_kernel` | 16_consumer_shapes | consumer:crawler | **1.00** | 1.27 | 1.00 | 1.00–1.01 | 107.6 µs | 107.3 µs | ok | `ov_sample`: a leaf returning a TUPLE, scanning a polyline of records, 1,024 cells |
+| `mandelbrot` | 05_mandelbrot | engine | **0.99** | 1.01 | 0.99 | 0.99–0.99 | 4.84 ms | 4.87 ms | ok | float multiply-add with an escape test |
+| `hash` | 12_drawing | engine | **0.98** | 0.99 | 0.98 | 0.98–0.99 | 81.0 µs | 82.6 µs | ok | the drawing library's seeded noise hash |
 
 #### text-scan — reading text: byte and character walks, find, contains, a line loop
 
 | routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
 |---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `parse` | arguments | library:arguments | **2.05** | 2.12 | 2.05 | 2.04–2.07 | 6.27 ms | 3.06 ms | over 2x | a linear scan of the options with a text compare per entry, per argv token |
-| `char_walk` | 13_stdlib_text | stdlib | **1.98** | 2.05 | 1.98 | 1.91–2.09 | 9.3 µs | 4.7 µs | ok | `for c in text` |
-| `mapfile_to_painted` | 17_consumer_moros_dryopea | consumer:dryopea | **1.48** | 1.57 | 1.48 | 1.46–1.53 | 470.1 µs | 316.8 µs | ok | per entry a linear palette scan comparing a text field, then a composite-key insert |
-| `parse` | time | library:time | **1.45** | 1.72 | 1.45 | 1.36–1.55 (noisy) | 976.1 µs | 674.2 µs | ok | an ISO timestamp parsed with a whole-text digit walk per field |
-| `seg` | zttext | library:zttext | **1.18** | 1.24 | 1.18 | 1.14–1.23 (noisy) | 644.1 µs | 547.9 µs | ok | the choke point of six entry points: it MATERIALISES the whole document, explodes it to characters, then class |
-| `header` | server | library:server | **1.06** | 1.08 | 1.06 | 1.06–1.07 | 671.4 µs | 630.6 µs | ok | EVERY request header lowercased per lookup, the value rejoined piece by piece |
-| `form_read` | hex_form | library:hex_form | **0.97** | 1.08 | 0.97 | 0.94–0.98 | 6.66 ms | 6.88 ms | ok | every word helper re-splits the line: a 12-field line is split a dozen times |
-| `rig_read` | hex_body | library:hex_body | **0.90** | 0.89 | 0.90 | 0.88–0.93 | 4.21 ms | 4.69 ms | ok | every word helper re-splits the line: a 12-field bone line is split ~15 times |
-| `split_walk` | 13_stdlib_text | stdlib | **0.64** | 0.68 | 0.64 | 0.61–0.67 (noisy) | 1.1 µs | 1.7 µs | ok | `for line in text.split(c)` |
-| `byte_walk` | 13_stdlib_text | stdlib | **0.52** | 0.52 | 0.52 | 0.50–0.54 | 1.4 µs | 2.7 µs | ok | `byte_at` over `0..size` |
-| `find_contains` | 13_stdlib_text | stdlib | **0.22** | 0.23 | 0.22 | 0.21–0.23 | 1.8 µs | 8.0 µs | ok | `contains` and `find`, per line |
+| `parse` | arguments | library:arguments | **1.99** | 2.14 | 1.99 | 1.98–2.02 | 5.49 ms | 2.76 ms | ok | a linear scan of the options with a text compare per entry, per argv token |
+| `char_walk` | 13_stdlib_text | stdlib | **1.91** | 2.18 | 1.91 | 1.82–1.98 (noisy) | 7.6 µs | 4.0 µs | ok | `for c in text` |
+| `mapfile_to_painted` | 17_consumer_moros_dryopea | consumer:dryopea | **1.54** | 1.67 | 1.54 | 1.54–1.55 | 444.5 µs | 287.8 µs | ok | per entry a linear palette scan comparing a text field, then a composite-key insert |
+| `parse` | time | library:time | **1.40** | 1.72 | 1.40 | 1.40–1.41 | 916.1 µs | 652.4 µs | ok | an ISO timestamp parsed with a whole-text digit walk per field |
+| `seg` | zttext | library:zttext | **1.19** | 1.33 | 1.19 | 1.12–1.28 (noisy) | 554.1 µs | 463.9 µs | ok | the choke point of six entry points: it MATERIALISES the whole document, explodes it to characters, then class |
+| `header` | server | library:server | **1.09** | 1.14 | 1.09 | 1.08–1.09 | 621.0 µs | 572.0 µs | ok | EVERY request header lowercased per lookup, the value rejoined piece by piece |
+| `form_read` | hex_form | library:hex_form | **1.07** | 1.10 | 1.07 | 1.06–1.09 | 6.65 ms | 6.20 ms | ok | every word helper re-splits the line: a 12-field line is split a dozen times |
+| `rig_read` | hex_body | library:hex_body | **0.85** | 0.87 | 0.85 | 0.85–0.86 | 3.81 ms | 4.48 ms | ok | every word helper re-splits the line: a 12-field bone line is split ~15 times |
+| `split_walk` | 13_stdlib_text | stdlib | **0.58** | 0.63 | 0.58 | 0.56–0.62 (noisy) | 912 ns | 1.6 µs | ok | `for line in text.split(c)` |
+| `byte_walk` | 13_stdlib_text | stdlib | **0.52** | 1.42 | 0.52 | 0.49–0.53 | 1.2 µs | 2.4 µs | ok | `byte_at` over `0..size` |
+| `find_contains` | 13_stdlib_text | stdlib | **0.23** | 0.25 | 0.23 | 0.22–0.24 | 1.5 µs | 6.4 µs | ok | `contains` and `find`, per line |
+
+#### call — many small calls or recursion: the per-call frame and argument passing
+
+| routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
+|---|---|---|---:|---:|---:|---|---:|---:|---|---|
+| `forms_upto` | hex_recover | library:hex_recover | **1.87** | 2.48 | 1.87 | 1.85–1.88 | 236.5 µs | 126.7 µs | ok | six nested loops x a deep predicate chain x `form_write` x a LINEAR text dedup; the source itself calls it "th |
+| `clock_pump` | fixstep | library:fixstep | **1.69** | 1.73 | 1.69 | 1.67–1.74 | 14.88 ms | 8.80 ms | ok | three frames deep for about six integer operations |
+| `interp_fib` | 20_interpreter | consumer:selfhost | **1.47** | 1.94 | 1.47 | 1.46–1.47 | 588.0 µs | 401.1 µs | ok | the @PLN91 interpreter's run loop running fib(20): 21,891 interpreted calls, each pushing and popping three frame vectors |
+| `value` | tween | library:tween | **1.45** | 1.99 | 1.45 | 1.43–1.45 | 6.72 ms | 4.65 ms | ok | progress, ease and lerp: three calls and a record read per number |
+| `bone_shape_has` | hex_body | library:hex_body | **1.40** | 1.35 | 1.40 | 1.37–1.41 | 2.49 ms | 1.78 ms | ok | the whole chain re-walked on EVERY point query |
+| `hex_neighbor` | hex_grid | library:hex_grid | **1.39** | 1.56 | 1.39 | 1.38–1.41 | 15.38 ms | 11.03 ms | ok | a branchy parity table returning a TUPLE: the innermost callee of every 6-direction sweep in the family |
+| `resolve_move` | 17_consumer_moros_dryopea | consumer:moros | **1.32** | 1.53 | 1.32 | 1.29–1.32 | 1.08 ms | 823.4 µs | ok | per-frame physics: a chain of small functions passing small records by value |
+| `interp_collatz` | 20_interpreter | consumer:selfhost | **1.21** | 1.62 | 1.21 | 1.20–1.22 | 858.8 µs | 707.6 µs | ok | the same loop running longest(1, 300): calls, `%`, `/` and a `break` per Collatz step |
+| `write_text` | text2d | library:text2d | **1.08** | 2.24 | 1.08 | 1.07–1.09 | 1.30 ms | 1.21 ms | ok | one set_pixel call per lit sub-pixel of every glyph |
+| `proxies_overlap` | shapes | library:shapes | **1.06** | 1.61 | 1.06 | 1.04–1.09 | 17.42 ms | 16.41 ms | ok | 16 x 16 nested predicate calls, each reading 8 fields off two records |
+| `draw_line` | graphics | library:graphics | **0.99** | 2.22 | 0.99 | 0.96–1.02 | 5.20 ms | 5.26 ms | ok | Bresenham calling the METHOD `set_pixel` once per step |
+| `render_stage` | stage | library:stage | **0.91** | 1.88 | 0.91 | 0.88–0.94 | 1.56 ms | 1.71 ms | ok | THE per-frame software path: `get_pixel` + 3x `over` + `set_pixel` — five calls per pixel per node |
+| `passable` | hex_edge | library:hex_edge | **0.90** | 1.52 | 0.90 | 0.89–0.91 | 11.29 ms | 12.53 ms | ok | the movement loop's innermost query: four calls and a 6-iteration search to read one slot |
+| `edgeset_count` | hex_field | library:hex_field | **0.89** | 2.70 | 0.89 | 0.86–0.90 | 487.3 µs | 546.5 µs | ok | a triple loop through `edge_mat` -> `eg_index` -> `eg_dir_from`, which linear-scans six neighbours |
+| `combine_cut` | hex_place | library:hex_place | **0.87** | 1.42 | 0.87 | 0.85–0.89 | 491.4 µs | 564.0 µs | ok | a fresh set allocated and swept, then four reads and a write per boundary edge |
+| `edges_cut` | hex_edge | library:hex_edge | **0.83** | 1.37 | 0.83 | 0.82–0.84 | 1.27 ms | 1.54 ms | ok | every boundary edge pays a 6-deep helper chain |
+| `fibonacci` | 01_fibonacci | engine | **0.54** | 1.35 | 0.54 | 0.53–0.54 | 1.21 ms | 2.26 ms | ok | recursive calls, two per frame |
 
 #### vector-write — element writes and fills of scalar vectors, in place
 
@@ -638,27 +624,41 @@ Why it is slow, priced, and what to build: [analysis/vector-write.md](../../benc
 
 | routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
 |---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `fov_rays` | 16_consumer_shapes | consumer:crawler | **1.64** | 1.65 | 1.64 | 1.58–1.70 | 5.8 µs | 3.5 µs | ok | `sim_compute_fov`: cells in a radius, a short ray each, flags written |
-| `sort_floats` | 18_consumer_crawler | consumer:crawler | **1.55** | 1.82 | 1.55 | 1.52–1.58 | 534.9 µs | 344.3 µs | ok | a selection sort into a fresh vector per scanline |
-| `single_scale` | 14_stdlib_vector | stdlib | **1.54** | 7.36 | 1.54 | 1.48–1.58 | 2.3 µs | 1.5 µs | ok | `dst[i] = src[i] * a + k` over 20k `single`s |
-| `hydro_pitfill` | 18_consumer_crawler | consumer:crawler | **1.51** | 1.60 | 1.51 | 1.48–1.54 | 596.3 µs | 394.5 µs | ok | a priority flood on a min-heap of two parallel integer vectors |
-| `index_write` | 14_stdlib_vector | stdlib | **1.42** | 1.43 | 1.42 | 1.38–1.46 | 4.8 µs | 3.4 µs | ok | `v[i] = …` over 20k |
-| `sort` | 10_sort | engine | **1.40** | 1.37 | 1.40 | 1.34–1.44 | 1.15 ms | 815.3 µs | ok | insertion sort: indexed read, compare, indexed write |
-| `composite` | drawing | library:drawing | **1.34** | 1.34 | 1.34 | 1.29–1.38 | 127.1 µs | 95.2 µs | ok | layer compositing: read, blend, write per pixel |
-| `talus_relax` | 18_consumer_crawler | consumer:crawler | **1.31** | 1.49 | 1.31 | 1.29–1.33 | 558.0 µs | 425.2 µs | ok | a 4-neighbour relaxation over const and & float vectors, 120 sweeps |
-| `hair` | drawing | library:drawing | **1.15** | 1.40 | 1.15 | 1.10–1.19 | 15.4 µs | 13.4 µs | ok | hair brush footprint |
-| `remove_front` | 14_stdlib_vector | stdlib | **1.06** | 1.06 | 1.06 | 1.04–1.09 | 33.4 µs | 31.5 µs | ok | `v.remove(0)` until empty, 1,024 |
-| `indices` | random | library:random | **1.05** | 1.49 | 1.05 | 1.04–1.06 | 2.35 ms | 2.24 ms | ok | Fisher-Yates: two indexed reads and two writes per step |
-| `fill_rect` | graphics | library:graphics | **1.02** | 1.05 | 1.02 | 0.99–1.06 | 2.52 ms | 2.46 ms | ok | the commonest primitive: `y*width+x` and a bounds test per pixel |
-| `canvas` | graphics | library:graphics | **0.99** | 0.99 | 0.99 | 0.93–1.03 (noisy) | 225.9 µs | 228.3 µs | ok | every frame, atlas and layer allocates one through the doubling fill |
-| `clear` | graphics | library:graphics | **0.99** | 0.99 | 0.99 | 0.94–1.03 | 95.8 µs | 96.5 µs | ok | the per-frame wipe: one indexed store per pixel |
-| `lock` | 12_drawing | engine | **0.98** | 1.02 | 0.98 | 0.95–1.00 | 1.37 ms | 1.40 ms | ok | the drawing library's brush-lock raster |
-| `lock` | drawing | library:drawing | **0.98** | 0.99 | 0.98 | 0.95–1.01 | 1.40 ms | 1.43 ms | ok | brush-lock raster |
-| `field_digest` | hex_recover | library:hex_recover | **0.98** | 1.54 | 0.98 | 0.97–0.99 | 1.48 ms | 1.51 ms | ok | twelve insertion sorts writing a growing vector in place |
-| `fill_circle` | drawing | library:drawing | **0.96** | 1.98 | 0.96 | 0.93–0.99 | 11.1 µs | 11.6 µs | ok | polygon scanline fill |
-| `bfs_flow` | 16_consumer_shapes | consumer:crawler | **0.86** | 0.84 | 0.86 | 0.85–0.87 | 125.2 µs | 145.6 µs | ok | `compute_flow`: a BFS over a flat vector, six TUPLE-returning neighbour probes per cell |
-| `fill_star` | drawing | library:drawing | **0.83** | 1.52 | 0.83 | 0.80–0.87 | 7.4 µs | 8.9 µs | ok | polygon scanline fill, concave |
-| `lock_curved` | drawing | library:drawing | **0.74** | 0.74 | 0.74 | 0.71–0.75 | 953.5 µs | 1.29 ms | ok | brush-lock raster along a curve |
+| `fov_rays` | 16_consumer_shapes | consumer:crawler | **1.61** | 1.63 | 1.61 | 1.59–1.63 | 5.2 µs | 3.2 µs | ok | `sim_compute_fov`: cells in a radius, a short ray each, flags written |
+| `single_scale` | 14_stdlib_vector | stdlib | **1.58** | 7.25 | 1.58 | 1.54–1.60 | 2.0 µs | 1.3 µs | ok | `dst[i] = src[i] * a + k` over 20k `single`s |
+| `hydro_pitfill` | 18_consumer_crawler | consumer:crawler | **1.49** | 1.68 | 1.49 | 1.47–1.50 | 517.1 µs | 347.9 µs | ok | a priority flood on a min-heap of two parallel integer vectors |
+| `sort_floats` | 18_consumer_crawler | consumer:crawler | **1.36** | 1.69 | 1.36 | 1.34–1.37 | 411.6 µs | 303.3 µs | ok | a selection sort into a fresh vector per scanline |
+| `composite` | drawing | library:drawing | **1.35** | 1.35 | 1.35 | 1.28–1.40 (noisy) | 116.5 µs | 86.1 µs | ok | layer compositing: read, blend, write per pixel |
+| `index_write` | 14_stdlib_vector | stdlib | **1.33** | 1.33 | 1.33 | 1.31–1.35 | 4.1 µs | 3.1 µs | ok | `v[i] = …` over 20k |
+| `talus_relax` | 18_consumer_crawler | consumer:crawler | **1.33** | 1.57 | 1.33 | 1.33–1.34 | 489.7 µs | 367.3 µs | ok | a 4-neighbour relaxation over const and & float vectors, 120 sweeps |
+| `sort` | 10_sort | engine | **1.32** | 1.35 | 1.32 | 1.30–1.36 | 964.1 µs | 728.1 µs | ok | insertion sort: indexed read, compare, indexed write |
+| `hair` | drawing | library:drawing | **1.17** | 1.39 | 1.17 | 1.13–1.23 | 14.2 µs | 12.2 µs | ok | hair brush footprint |
+| `indices` | random | library:random | **1.06** | 1.45 | 1.06 | 1.05–1.08 | 2.22 ms | 2.09 ms | ok | Fisher-Yates: two indexed reads and two writes per step |
+| `fill_rect` | graphics | library:graphics | **1.04** | 1.04 | 1.04 | 1.00–1.08 | 2.31 ms | 2.22 ms | ok | the commonest primitive: `y*width+x` and a bounds test per pixel |
+| `lock` | 12_drawing | engine | **1.03** | 1.03 | 1.03 | 1.02–1.03 | 1.19 ms | 1.16 ms | ok | the drawing library's brush-lock raster |
+| `remove_front` | 14_stdlib_vector | stdlib | **1.03** | 1.04 | 1.03 | 1.01–1.05 | 28.4 µs | 27.6 µs | ok | `v.remove(0)` until empty, 1,024 |
+| `lock` | drawing | library:drawing | **1.00** | 0.98 | 1.00 | 0.97–1.03 | 1.28 ms | 1.28 ms | ok | brush-lock raster |
+| `clear` | graphics | library:graphics | **0.99** | 0.99 | 0.99 | 0.96–1.05 | 86.0 µs | 86.5 µs | ok | the per-frame wipe: one indexed store per pixel |
+| `field_digest` | hex_recover | library:hex_recover | **0.98** | 1.51 | 0.98 | 0.96–0.99 | 1.32 ms | 1.35 ms | ok | twelve insertion sorts writing a growing vector in place |
+| `canvas` | graphics | library:graphics | **0.97** | 0.99 | 0.97 | 0.94–1.03 | 195.8 µs | 200.9 µs | ok | every frame, atlas and layer allocates one through the doubling fill |
+| `fill_circle` | drawing | library:drawing | **0.95** | 1.98 | 0.95 | 0.91–1.00 (noisy) | 10.0 µs | 10.5 µs | ok | polygon scanline fill |
+| `bfs_flow` | 16_consumer_shapes | consumer:crawler | **0.93** | 0.98 | 0.93 | 0.91–0.93 | 114.7 µs | 123.9 µs | ok | `compute_flow`: a BFS over a flat vector, six TUPLE-returning neighbour probes per cell |
+| `fill_star` | drawing | library:drawing | **0.84** | 1.55 | 0.84 | 0.81–0.88 | 6.8 µs | 8.1 µs | ok | polygon scanline fill, concave |
+| `lock_curved` | drawing | library:drawing | **0.77** | 0.78 | 0.77 | 0.74–0.79 | 853.8 µs | 1.11 ms | ok | brush-lock raster along a curve |
+
+#### native-boundary — a native (Rust cdylib) routine: the cost of crossing into it
+
+| routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
+|---|---|---|---:|---:|---:|---|---:|---:|---|---|
+| `base64_to_bytes` | crypto | library:crypto | **4.11** | 4.57 | 4.11 | 4.07–4.14 | 32.29 ms | 7.86 ms | **over 3x** | a crossing that ALLOCATES a store-owned `vector<u8>` |
+| `byte_at` | ssh | library:ssh | **1.38** | 1.04 | 1.38 | 1.37–1.38 | 908.7 µs | 659.8 µs | ok | one cdylib crossing per received byte; the callee is one load |
+| `byte_at` | web | library:web | **1.33** | 1.50 | 1.33 | 1.30–1.35 | 858.2 µs | 645.7 µs | ok | one cdylib crossing per byte read |
+| `rand` | random | library:random | **1.06** | 2.31 | 1.06 | 1.04–1.09 | 1.48 ms | 1.40 ms | ok | the minimum crossing: two integers in, one out |
+| `rand_indices` | random | library:random | **1.04** | 1.35 | 1.04 | 1.02–1.06 | 1.04 ms | 997.0 µs | ok | a crossing that builds and returns a store vector |
+| `sha256_1m` | crypto | library:crypto | **0.91** | 0.90 | 0.91 | 0.87–0.92 | 2.78 ms | 3.06 ms | ok | sha256 of 1 MiB: the boundary amortised |
+| `doc_read` | hex_field | library:hex_field | **0.77** | 0.72 | 0.77 | 0.76–0.80 | 504.3 µs | 654.4 µs | ok | one file-read builtin crossing PER CELL per section |
+| `sha256_small` | crypto | library:crypto | **0.66** | 0.64 | 0.66 | 0.65–0.67 | 25.61 ms | 38.76 ms | ok | sha256 of a 64-byte text: the crossing around ~1 µs of work |
+| `pack_u8` | web | library:web | **0.47** | 0.48 | 0.47 | 0.47–0.48 | 436.7 µs | 931.7 µs | ok | one cdylib crossing per byte packed: the calibration constant |
 
 #### vector-build — making a scalar vector: push, comprehension, copy, a vector of vectors
 
@@ -666,64 +666,64 @@ Why it is slow, priced, and what to build: [analysis/vector-build.md](../../benc
 
 | routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
 |---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `binary_read` | 18_consumer_crawler | consumer:crawler | **2.44** | 3.03 | 2.44 | 2.38–2.48 | 446.7 µs | 182.9 µs | over 2x | a binary file read one i16 at a time (f#read(2) as i16) |
-| `pack_instances` | stage | library:stage | **1.96** | 2.17 | 1.96 | 1.89–2.00 | 101.9 µs | 51.9 µs | ok | 16 separate one-element appends per visible node |
-| `trace_edges` | hex_field | library:hex_field | **1.74** | 2.28 | 1.74 | 1.73–1.77 | 2.47 ms | 1.42 ms | ok | six parallel integer vectors pushed per boundary edge, then copied rotated into six more |
-| `encode_bytes` | cbor | library:cbor | **1.64** | 1.80 | 1.64 | 1.61–1.65 | 114.8 µs | 70.2 µs | ok | a text payload appended ONE byte at a time (`buf += [value.byte_at(i) as u8]`) |
-| `insert_text` | zttext | library:zttext | **1.57** | 1.58 | 1.57 | 1.47–1.64 (noisy) | 1.22 ms | 778.0 µs | ok | every keystroke copies the WHOLE append-only buffer element by element (`for c0 in d.buf { nb += [c0] }`): typ |
-| `comprehension` | 14_stdlib_vector | stdlib | **1.13** | 1.13 | 1.13 | 1.11–1.14 | 6.6 µs | 5.9 µs | ok | `[for i in 0..n { … }]`, 20k |
-| `copy` | 14_stdlib_vector | stdlib | **0.98** | 0.98 | 0.98 | 0.96–1.01 | 2.8 µs | 2.8 µs | ok | `w = v` of 20k integers |
-| `grid` | 14_stdlib_vector | stdlib | **0.95** | 0.95 | 0.95 | 0.93–0.96 | 7.8 µs | 8.2 µs | ok | a 128x128 vector of vectors by nested comprehension |
-| `truncate_to` | 17_consumer_moros_dryopea | consumer:dryopea | **0.88** | 0.95 | 0.88 | 0.84–0.90 | 10.7 µs | 12.2 µs | ok | a timeline of records with inner vectors rebuilt element by element to drop a prefix |
-| `emit_segment` | gridmesh | library:gridmesh | **0.69** | 0.69 | 0.69 | 0.69–0.70 | 8.17 ms | 11.80 ms | ok | nine parallel narrow-vector appends per segment |
-| `f32_build` | 16_consumer_shapes | consumer:crawler | **0.68** | 0.72 | 0.68 | 0.64–0.70 (noisy) | 57.4 µs | 84.8 µs | ok | `emit_hex_tris`: `vector<single>` built six values at a time, 331,776 pushes |
-| `field_union` | hex_place | library:hex_place | **0.64** | 1.19 | 0.64 | 0.62–0.65 | 178.4 µs | 280.8 µs | ok | a set allocated by a push loop, then written one cell at a time through an accessor |
-| `build_vis` | 18_consumer_crawler | consumer:crawler | **0.58** | 0.70 | 0.58 | 0.57–0.60 | 128.6 µs | 221.8 µs | ok | per frame a 101x101 push loop, two indexed reads and a small call per pixel |
-| `push` | 14_stdlib_vector | stdlib | **0.37** | 0.37 | 0.37 | 0.36–0.37 | 4.9 µs | 13.4 µs | ok | `v += [x]` from empty, 20k |
+| `binary_read` | 18_consumer_crawler | consumer:crawler | **2.59** | 3.13 | 2.59 | 2.56–2.60 | 376.3 µs | 145.5 µs | over 2x | a binary file read one i16 at a time (f#read(2) as i16) |
+| `pack_instances` | stage | library:stage | **1.91** | 2.10 | 1.91 | 1.86–1.95 | 92.2 µs | 48.4 µs | ok | 16 separate one-element appends per visible node |
+| `trace_edges` | hex_field | library:hex_field | **1.73** | 2.15 | 1.73 | 1.71–1.77 | 2.25 ms | 1.30 ms | ok | six parallel integer vectors pushed per boundary edge, then copied rotated into six more |
+| `encode_bytes` | cbor | library:cbor | **1.60** | 1.74 | 1.60 | 1.58–1.62 | 103.2 µs | 64.4 µs | ok | a text payload appended ONE byte at a time (`buf += [value.byte_at(i) as u8]`) |
+| `insert_text` | zttext | library:zttext | **1.57** | 1.60 | 1.57 | 1.37–1.77 (noisy) | 1.11 ms | 707.0 µs | ok | every keystroke copies the WHOLE append-only buffer element by element (`for c0 in d.buf { nb += [c0] }`): typ |
+| `comprehension` | 14_stdlib_vector | stdlib | **1.14** | 1.13 | 1.14 | 1.13–1.15 | 5.7 µs | 5.0 µs | ok | `[for i in 0..n { … }]`, 20k |
+| `copy` | 14_stdlib_vector | stdlib | **1.00** | 1.02 | 1.00 | 0.99–1.02 | 2.3 µs | 2.3 µs | ok | `w = v` of 20k integers |
+| `grid` | 14_stdlib_vector | stdlib | **0.94** | 0.96 | 0.94 | 0.93–0.96 | 6.7 µs | 7.2 µs | ok | a 128x128 vector of vectors by nested comprehension |
+| `truncate_to` | 17_consumer_moros_dryopea | consumer:dryopea | **0.86** | 0.95 | 0.86 | 0.84–0.87 | 9.5 µs | 11.1 µs | ok | a timeline of records with inner vectors rebuilt element by element to drop a prefix |
+| `emit_segment` | gridmesh | library:gridmesh | **0.73** | 0.72 | 0.73 | 0.68–0.78 (noisy) | 6.49 ms | 8.92 ms | ok | nine parallel narrow-vector appends per segment |
+| `f32_build` | 16_consumer_shapes | consumer:crawler | **0.67** | 0.68 | 0.67 | 0.66–0.67 | 51.8 µs | 77.3 µs | ok | `emit_hex_tris`: `vector<single>` built six values at a time, 331,776 pushes |
+| `field_union` | hex_place | library:hex_place | **0.65** | 1.22 | 0.65 | 0.63–0.65 | 163.2 µs | 252.9 µs | ok | a set allocated by a push loop, then written one cell at a time through an accessor |
+| `build_vis` | 18_consumer_crawler | consumer:crawler | **0.59** | 0.70 | 0.59 | 0.58–0.60 | 118.2 µs | 201.6 µs | ok | per frame a 101x101 push loop, two indexed reads and a small call per pixel |
+| `push` | 14_stdlib_vector | stdlib | **0.36** | 0.37 | 0.36 | 0.35–0.37 | 4.2 µs | 11.6 µs | ok | `v += [x]` from empty, 20k |
 
 #### linked-record — records that hold records of their own type out of line — lists and trees: building them a node at a time, walking, finding, unlinking
 
 | routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
 |---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `lru_mixed` | 23_lru | engine | **2.86** | 2.88 | 2.86 | 2.80–2.92 | 527.3 µs | 184.6 µs | over 2x | a 500-entry LRU cache — a `hash` owning the entries, a recency list of `reference<Node>?` back-links — given 4,000 accesses over 1,000 keys |
-| `build_rec` | 21_tree | engine | **1.94** | 2.10 | 1.94 | 1.88–2.02 | 295.5 µs | 152.1 µs | ok | the 2,000-key tree of tree_insert built by the textbook recursion, `t.left = insert_rec(t.left, k)`, then its height and an in-order walk |
-| `expr_simplify` | 22_expr | engine | **1.24** | 1.32 | 1.24 | 1.22–1.27 | 50.4 µs | 40.6 µs | ok | a prebuilt 2,047-node expression rewritten without `x * 0`, `x * 1` and `x + 0`, then the size and value of the result |
-| `expr_eval` | 22_expr | engine | **1.15** | 1.41 | 1.15 | 1.13–1.18 | 4.8 µs | 4.2 µs | ok | the value of a prebuilt 2,047-node expression by a `match` over the user's tree |
-| `tree_query` | 21_tree | engine | **1.14** | 1.16 | 1.14 | 1.11–1.17 | 286.8 µs | 251.3 µs | ok | 4,000 lookups (half misses) in a 2,000-key search tree, an in-order walk and the height |
-| `tree_delete` | 21_tree | engine | **0.94** | 0.95 | 0.94 | 0.92–0.99 | 86.9 µs | 92.8 µs | ok | a fresh 1,200-key search tree with every third key unlinked (two children: the successor's key), then an ordered walk |
-| `tree_insert` | 21_tree | engine | **0.88** | 0.91 | 0.88 | 0.85–0.89 | 131.4 µs | 149.4 µs | ok | 2,000 keys inserted into a fresh search tree through a `&` link re-pointed down its out-of-line children, then its height and an in-order walk |
-| `lookup_copy` | 21_tree | engine | **0.82** | 0.81 | 0.82 | 0.80–0.86 | 210.2 µs | 254.9 µs | ok | tree_query's 4,000 lookups by the cursor written first, `cur: Tree? = t; … cur = cur.left` |
-| `expr_build` | 22_expr | engine | **0.64** | 0.76 | 0.64 | 0.63–0.65 | 32.5 µs | 50.6 µs | ok | a complete depth-10 expression of a recursive enum (`Num`, `Add`, `Mul`) built by recursion, then its size and its value |
-| `list_ops` | 21_tree | engine | **0.43** | 0.43 | 0.43 | 0.42–0.43 | 42.2 µs | 99.1 µs | ok | a linked list grown by 2,000 front pushes and 500 inserts after its head (`@FR-R-Demote`), reversed into a second list, both walked |
-| `enum_list` | 21_tree | engine | **0.42** | 0.43 | 0.42 | 0.41–0.43 | 33.3 µs | 78.8 µs | ok | a 2,000-cell `Cons` list of a recursive enum built at its front (`l = Cons { v, next: l }`), walked, reversed into a second list and walked |
+| `lru_mixed` | 23_lru | engine | **2.88** | 2.83 | 2.88 | 2.85–2.94 | 473.5 µs | 164.5 µs | over 2x | a 500-entry LRU cache — a `hash` owning the entries, a recency list of `reference<Node>?` back-links — given 4,000 accesses over 1,000 keys |
+| `build_rec` | 21_tree | engine | **1.93** | 2.00 | 1.93 | 1.92–1.94 | 272.1 µs | 141.3 µs | ok | the 2,000-key tree of tree_insert built by the textbook recursion, `t.left = insert_rec(t.left, k)`, then its height and an in-order walk |
+| `expr_unspan` | 22_expr | engine | **1.70** | 2.16 | 1.70 | 1.65–1.74 | 6.9 µs | 4.1 µs | ok | a prebuilt 2,047-node tree, each node under 0-2 `Span` wrappers, folded by a walk that strips the wrappers at every node with a helper answering a view of its argument (loft in loft's `unspan`) |
+| `expr_eval` | 22_expr | engine | **1.13** | 1.37 | 1.13 | 1.09–1.15 | 4.2 µs | 3.7 µs | ok | the value of a prebuilt 2,047-node expression by a `match` over the user's tree |
+| `expr_simplify` | 22_expr | engine | **1.06** | 1.16 | 1.06 | 1.04–1.08 | 38.7 µs | 36.7 µs | ok | a prebuilt 2,047-node expression rewritten without `x * 0`, `x * 1` and `x + 0`, then the size and value of the result |
+| `tree_delete` | 21_tree | engine | **0.88** | 0.90 | 0.88 | 0.86–0.89 | 73.1 µs | 83.0 µs | ok | a fresh 1,200-key search tree with every third key unlinked (two children: the successor's key), then an ordered walk |
+| `lookup_copy` | 21_tree | engine | **0.84** | 0.79 | 0.84 | 0.83–0.85 | 194.9 µs | 231.3 µs | ok | tree_query's 4,000 lookups by the cursor written first, `cur: Tree? = t; … cur = cur.left` |
+| `tree_insert` | 21_tree | engine | **0.84** | 0.86 | 0.84 | 0.81–0.86 | 115.5 µs | 137.1 µs | ok | 2,000 keys inserted into a fresh search tree through a `&` link re-pointed down its out-of-line children, then its height and an in-order walk |
+| `tree_query` | 21_tree | engine | **0.71** | 0.70 | 0.71 | 0.69–0.73 | 167.2 µs | 235.2 µs | ok | 4,000 lookups (half misses) in a 2,000-key search tree, an in-order walk and the height |
+| `expr_build` | 22_expr | engine | **0.63** | 0.74 | 0.63 | 0.62–0.64 | 27.4 µs | 43.5 µs | ok | a complete depth-10 expression of a recursive enum (`Num`, `Add`, `Mul`) built by recursion, then its size and its value |
+| `list_ops` | 21_tree | engine | **0.56** | 0.57 | 0.56 | 0.55–0.56 | 49.9 µs | 89.4 µs | ok | a linked list grown by 2,000 front pushes and 500 inserts after its head (`@FR-R-Demote`), reversed into a second list, both walked |
+| `enum_list` | 21_tree | engine | **0.55** | 0.56 | 0.55 | 0.55–0.56 | 38.6 µs | 69.5 µs | ok | a 2,000-cell `Cons` list of a recursive enum built at its front (`l = Cons { v, next: l }`), walked, reversed into a second list and walked |
 
 #### text-build — making text: format, replace, join, lowercase, trim, the collected pieces of a split
 
 | routine | lane | population | × Rust | C × Rust | C ship × Rust | range | native | Rust | | what it stands for |
 |---|---|---|---:|---:|---:|---|---:|---:|---|---|
-| `map_json` | 17_consumer_moros_dryopea | consumer:moros | **2.13** | 2.12 | 2.13 | 2.08–2.16 | 3.05 ms | 1.43 ms | over 2x | a whole map serialised with {m:j} and parsed back with Map.parse |
-| `escape_html_blob` | html | library:html | **2.02** | 2.14 | 2.02 | 1.92–2.08 (noisy) | 2.33 ms | 1.16 ms | over 2x | the same loop over a 64 KiB blob |
-| `trim_lower` | 13_stdlib_text | stdlib | **1.94** | 1.99 | 1.94 | 1.88–2.04 | 10.1 µs | 5.2 µs | ok | `trim` + `to_lowercase` + `starts_with`, per line |
-| `materialise` | zttext | library:zttext | **1.86** | 1.82 | 1.86 | 1.81–1.90 | 150.9 µs | 81.3 µs | ok | every piece span concatenated ONE character at a time (`out += "{ch}"`) |
-| `render_inline` | markdown | library:markdown | **1.40** | 1.65 | 1.40 | 1.39–1.41 | 2.14 ms | 1.53 ms | ok | a 1-character text built and appended per character, recursing per span |
-| `string_build` | 07_string_build | engine | **1.24** | 1.25 | 1.24 | 1.23–1.24 | 4.79 ms | 3.87 ms | ok | 200k formatted appends to one text |
-| `join` | 13_stdlib_text | stdlib | **1.20** | 1.28 | 1.20 | 1.15–1.24 | 6.4 µs | 5.4 µs | ok | `join` of 2,000 texts |
-| `escape_html` | html | library:html | **1.13** | 1.23 | 1.13 | 1.11–1.14 | 1.89 ms | 1.67 ms | ok | one per-character append loop over a 120-byte text |
-| `html_escape` | markdown | library:markdown | **1.12** | 1.13 | 1.12 | 1.12–1.13 | 3.34 ms | 2.97 ms | ok | a character walk appending an entity or the character |
-| `expr_render` | 22_expr | engine | **1.01** | 0.97 | 1.01 | 0.99–1.02 | 113.0 µs | 111.7 µs | ok | a prebuilt 2,047-node expression rendered as fully parenthesised text by recursion, then a hash of its characters |
-| `format_iso` | time | library:time | **1.01** | 1.06 | 1.01 | 0.96–1.09 (noisy) | 1.16 ms | 1.15 ms | ok | three zero-padded interpolations through two helpers |
-| `render` | markdown | library:markdown | **0.90** | 1.04 | 0.90 | 0.89–0.91 | 1.08 ms | 1.20 ms | ok | the block state machine over a 107 KiB document |
-| `replace` | 13_stdlib_text | stdlib | **0.70** | 0.57 | 0.70 | 0.66–0.72 | 1.8 µs | 2.6 µs | ok | `replace` of every occurrence |
-| `char_roundtrip` | 18_consumer_crawler | consumer:crawler | **0.67** | 0.81 | 0.67 | 0.67–0.68 | 885.1 µs | 1.32 ms | ok | per character a code changed and formatted back as a character |
-| `slice_shrink` | 18_consumer_crawler | consumer:crawler | **0.66** | 0.65 | 0.66 | 0.65–0.66 | 2.43 ms | 3.71 ms | ok | a text shrunk one character at a time by slicing, and substrings sliced per line |
-| `wrap` | text2d | library:text2d | **0.61** | 0.63 | 0.61 | 0.59–0.63 | 259.5 µs | 426.0 µs | ok | per character `word += c`, per word a concatenation and a re-measure |
-| `split` | 13_stdlib_text | stdlib | **0.58** | 0.60 | 0.58 | 0.54–0.59 | 1.3 µs | 2.2 µs | ok | `split` with its pieces collected into a vector |
-| `save_scene_glb` | glb | library:glb | **0.55** | 0.57 | 0.55 | 0.55–0.56 | 572.0 µs | 1.03 ms | ok | 170 lines of `result += "…{x:.6}…"` per node, material and light |
-| `format_specs` | 18_consumer_crawler | consumer:crawler | **0.49** | 0.53 | 0.49 | 0.49–0.50 | 1.43 ms | 2.90 ms | ok | per-frame format widths and precisions, {x:4.1} {n:3} {m:X} |
-| `emit_to_material` | 17_consumer_moros_dryopea | consumer:moros | **0.46** | 0.47 | 0.46 | 0.45–0.50 (noisy) | 94.0 µs | 202.7 µs | ok | per hex an integer formatted to text and a mesh list scanned comparing a text field |
-| `form_write` | hex_form | library:hex_form | **0.46** | 0.45 | 0.46 | 0.45–0.47 | 282.6 µs | 618.7 µs | ok | interpolation and `+=` per side, called once per proposal in the recovery enumeration |
-| `quadratic_out` | 18_consumer_crawler | consumer:crawler | **0.29** | 0.26 | 0.29 | 0.28–0.29 | 3.88 ms | 13.61 ms | ok | a 2 MB text grown by out = out + "{v:.9}" |
-| `format_num` | 13_stdlib_text | stdlib | **0.12** | 0.12 | 0.12 | 0.12–0.13 | 38.8 µs | 310.6 µs | ok | integers and floats formatted into a text |
+| `render_inline` | markdown | library:markdown | **2.42** | 2.60 | 2.42 | 2.39–2.48 | 3.34 ms | 1.38 ms | over 2x | a 1-character text built and appended per character, recursing per span |
+| `map_json` | 17_consumer_moros_dryopea | consumer:moros | **2.32** | 2.35 | 2.32 | 2.28–2.36 | 2.94 ms | 1.27 ms | over 2x | a whole map serialised with {m:j} and parsed back with Map.parse |
+| `trim_lower` | 13_stdlib_text | stdlib | **1.89** | 1.76 | 1.89 | 1.86–1.94 | 9.4 µs | 5.0 µs | ok | `trim` + `to_lowercase` + `starts_with`, per line |
+| `materialise` | zttext | library:zttext | **1.63** | 1.68 | 1.63 | 1.53–1.71 (noisy) | 128.6 µs | 79.0 µs | ok | every piece span concatenated ONE character at a time (`out += "{ch}"`) |
+| `render` | markdown | library:markdown | **1.24** | 1.32 | 1.24 | 1.22–1.24 | 1.34 ms | 1.08 ms | ok | the block state machine over a 107 KiB document |
+| `join` | 13_stdlib_text | stdlib | **1.20** | 1.29 | 1.20 | 1.17–1.23 | 5.5 µs | 4.5 µs | ok | `join` of 2,000 texts |
+| `escape_html` | html | library:html | **0.99** | 1.05 | 0.99 | 0.98–1.00 | 1.71 ms | 1.72 ms | ok | one per-character append loop over a 120-byte text |
+| `html_escape` | markdown | library:markdown | **0.98** | 1.19 | 0.98 | 0.97–1.01 | 2.56 ms | 2.62 ms | ok | a character walk appending an entity or the character |
+| `format_iso` | time | library:time | **0.98** | 1.03 | 0.98 | 0.96–0.98 | 1.04 ms | 1.07 ms | ok | three zero-padded interpolations through two helpers |
+| `escape_html_blob` | html | library:html | **0.92** | 0.99 | 0.92 | 0.91–0.94 | 1.27 ms | 1.38 ms | ok | the same loop over a 64 KiB blob |
+| `expr_render` | 22_expr | engine | **0.87** | 0.89 | 0.87 | 0.86–0.89 | 90.7 µs | 104.5 µs | ok | a prebuilt 2,047-node expression rendered as fully parenthesised text by recursion, then a hash of its characters |
+| `string_build` | 07_string_build | engine | **0.78** | 0.77 | 0.78 | 0.78–0.78 | 2.59 ms | 3.32 ms | ok | 200k formatted appends to one text |
+| `replace` | 13_stdlib_text | stdlib | **0.65** | 0.55 | 0.65 | 0.63–0.66 | 1.5 µs | 2.3 µs | ok | `replace` of every occurrence |
+| `slice_shrink` | 18_consumer_crawler | consumer:crawler | **0.62** | 0.65 | 0.62 | 0.61–0.62 | 2.05 ms | 3.32 ms | ok | a text shrunk one character at a time by slicing, and substrings sliced per line |
+| `char_roundtrip` | 18_consumer_crawler | consumer:crawler | **0.61** | 0.72 | 0.61 | 0.60–0.61 | 783.1 µs | 1.29 ms | ok | per character a code changed and formatted back as a character |
+| `save_scene_glb` | glb | library:glb | **0.58** | 0.58 | 0.58 | 0.56–0.58 | 520.3 µs | 904.5 µs | ok | 170 lines of `result += "…{x:.6}…"` per node, material and light |
+| `split` | 13_stdlib_text | stdlib | **0.55** | 0.59 | 0.55 | 0.53–0.58 (noisy) | 1.0 µs | 1.9 µs | ok | `split` with its pieces collected into a vector |
+| `format_specs` | 18_consumer_crawler | consumer:crawler | **0.52** | 0.52 | 0.52 | 0.51–0.52 | 1.31 ms | 2.52 ms | ok | per-frame format widths and precisions, {x:4.1} {n:3} {m:X} |
+| `emit_to_material` | 17_consumer_moros_dryopea | consumer:moros | **0.45** | 0.47 | 0.45 | 0.44–0.46 | 86.2 µs | 192.6 µs | ok | per hex an integer formatted to text and a mesh list scanned comparing a text field |
+| `form_write` | hex_form | library:hex_form | **0.43** | 0.44 | 0.43 | 0.43–0.44 | 242.4 µs | 564.4 µs | ok | interpolation and `+=` per side, called once per proposal in the recovery enumeration |
+| `quadratic_out` | 18_consumer_crawler | consumer:crawler | **0.29** | 0.26 | 0.29 | 0.28–0.29 | 3.39 ms | 11.86 ms | ok | a 2 MB text grown by out = out + "{v:.9}" |
+| `format_num` | 13_stdlib_text | stdlib | **0.13** | 0.13 | 0.13 | 0.12–0.13 (noisy) | 33.3 µs | 256.1 µs | ok | integers and floats formatted into a text |
 
 ## lima-default · aarch64-linux · 2026-09-30
 
