@@ -1,0 +1,59 @@
+diff --git a/selfhost/src/ir_buffer_guards.loft b/selfhost/src/ir_buffer_guards.loft
+index b6a68b66..11cac8d8 100644
+--- a/selfhost/src/ir_buffer_guards.loft
++++ b/selfhost/src/ir_buffer_guards.loft
+@@ -846,7 +846,29 @@ fn is_null_buffer_cand(b: ir::Bundle, f: ir::Function, code: ir::Node, buf: inte
+     && always_null(b, code, buf)
+ }
+ 
++fn sabotage_walk(n: ir::Node, guarded: integer, plain: integer) -> ir::Node {
++  kids = scope_fn::children(n);
++  if ir_pass_tree::is_call(n, guarded) {
++    return ir::NdCall { def_nr: plain, args: [ir_pass_tree::args_of(n)[0]!] };
++  }
++  if len(kids) == 0 { return n; }
++  ir_pass_tree::with_children(n, [for k in kids { sabotage_walk(k, guarded, plain) }])
++}
++
+ pub fn rewrite_program(b: ir::Bundle) -> integer {
++  want = env_variable("LOFT_SABOTAGE_PLAIN_FREE") ?? "";
++  if want != "" {
++    sg = lower::find(b, "OpFreeRefIfDistinct") ?? -1;
++    sp = lower::find(b, "OpFreeRef") ?? -1;
++    for d in b.data.definitions {
++      if ir_pass_tree::has_body(d) && d.name.ends_with(want) {
++        eprintln("SABOTAGED {d.name}");
++        sd = d#index;
++        b.data.definitions[sd].code = [sabotage_walk(d.code[0]!, sg, sp)];
++      }
++    }
++    return 0;
++  }
+   if env_set("LOFT_NO_BUFFER_GUARDS") {
+     return 0;
+   }
+diff --git a/src/opt/buffer_guards.rs b/src/opt/buffer_guards.rs
+index 4b906e6d..d2b25e6f 100644
+--- a/src/opt/buffer_guards.rs
++++ b/src/opt/buffer_guards.rs
+@@ -984,6 +984,20 @@ fn always_null_slots(code: &Value, data: &Data) -> HashSet<u16> {
+ /// Remove (or, in report mode, list) every call-buffer guard over an always-null buffer;
+ /// answers how many.
+ pub fn rewrite_program(data: &mut Data) -> usize {
++    if let Ok(want) = std::env::var("LOFT_SABOTAGE_PLAIN_FREE") {
++        let (g, p) = (data.def_nr("OpFreeRefIfDistinct"), data.def_nr("OpFreeRef"));
++        for d in 0..data.definitions() {
++            let name = data.def(d).name().to_string();
++            if !name.ends_with(&want) { continue; }
++            let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
++            let mut n = 0;
++            code.map_nodes(&mut |v| if let Value::Call(op, args) = v
++                && *op == g { *op = p; args.truncate(1); n += 1; });
++            data.definitions[d as usize].code = code;
++            eprintln!("SABOTAGED {name}: {n}");
++        }
++        return 0;
++    }
+     if crate::keys::env_set("LOFT_NO_BUFFER_GUARDS") {
+         return 0;
+     }

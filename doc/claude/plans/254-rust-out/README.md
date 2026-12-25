@@ -56,6 +56,7 @@ runs on the same programs; where the two differ the rule decides, not the Rust.
 | S4 | **A test's switch works in the port** | Per `LOFT_*` switch on an `@ARMED` line a program that must FAIL with it on, through both halves | 110 programs name one; 14 use a switch the port names nowhere; for the rest a name in the source is no proof |
 | S5 | **The rule against run-time deciders is guarded on the port** | `scripts/runtime_lifetime.py` counts `selfhost/src` and `lib/loft_*` too | It reads `src` and `default` |
 | S6 | **Loft in loft is fast enough** | Its time against Rust per step and program, the largest gap first | On those 8 programs 18.4 times Rust's processor time (tools at `-O1`, Rust in full), 54 times on 720 lines.  The bound is an open question below |
+| S7 | **The port reports a use after free and a double free** (R21): its interpreter at run time, its lifetime report at compile time | [PORT_WORK.md](PORT_WORK.md) Part 2, and Part 9's planted fault found where the Rust finds it | The interpreter reports neither; the report is not measured on a fault |
 
 ### The three forms of the C
 
@@ -365,8 +366,8 @@ them.  The rest is read.
   the walk that finds a text freed on the way to its own return.  Their 12 tests that must
   fire are `made`, by hand, where the reading said `leaves`: what they hold is a property of
   every compiled program.  The other 15 leave.
-- **Three ownership checks of `use_analysis.rs` are not ported** (15 rows, `made`).  For the
-  owner: they are `leaves` if the port's store-records checker is ruled to stand for them.
+- **Three ownership checks of `use_analysis.rs` are not ported** (15 rows, `made`).  R21: they
+  stay owed, as tests of the lifetime report.
 - **Covered rows lean on few files**: 47 of the 52 closure-cell tests on two.
 
 ### The C writer, JSON, file access and the IR readers
@@ -458,9 +459,8 @@ All 1,480 tests inside `src/` have a property and a verdict.
 For the owner:
 
 1. ~~A C test harness for `src/c`, or more calls in the `crt` shim?~~  Ruled: R17, tests in C.
-2. **Does the port's store-records checker stand for the three checks of
-   `use_analysis.rs`?**  15 rows leave if so; the checker lacks one of the Rust's own rules
-   and has no test, so today it does not.
+2. ~~Does the port's store-records checker stand for the three checks of
+   `use_analysis.rs`?~~  Ruled: R21, yes, on two conditions.
 3. ~~What is a backslash in a path the compiler is given?~~  Ruled: R18, an error.
 4. ~~Which of the unported features does the tool keep?~~  Ruled: R20, each one until it is dropped by a ruling of its own.
 
@@ -506,7 +506,7 @@ switched before the cut, never at it.  "now" in the table reads: once @PLN253 is
 | Step | What | Starts when | Why here |
 |---|---|---|---|
 | **0** | **@PLN253**, and beside it what measures: S2 to S6's reports, the ledger of P3b. | now | Only a file that compiles alone has a time and a memory of its own to work on, and equal C needs no judgement. |
-| **0b** | **The switch**: S1 to S6 hold, S2b with them, then loft in loft decides. | S1–S6 | The Rust beside it shows every difference while it can still be asked. |
+| **0b** | **The switch**: S1 to S7 hold, S2b with them, then loft in loft decides. | S1–S7 | The Rust beside it shows every difference while it can still be asked. |
 | **1** | **P0 — the positions and the pins.**  One session. | now | Every later step is read as a count that falls.  Without the pins nobody can say which push moved one, and @PLN91's tables still describe the tree before parity. |
 | **1** | **P1's probe — the toolchain's own sources through itself** (in flight, the porter). | now | Its answer sizes P1: what is refused, how long a build takes.  Everything in step 3 waits on P1. |
 | **2a** | **P5 — the 23 C twins, the `cref` lane, the table of both ratios.** | now | Needs no fixpoint.  It sets the form P5L copies, and its table is what the open question on @C136's number is ruled from. |
@@ -608,6 +608,17 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   Taking it out there shows its full effect — each test, document, script and library that
   leaned on it — while the code is still at hand to put back.
   Time does not weigh against keeping one.
+- **R21 — the lifetime report takes the place of the three ownership checks of
+  `use_analysis.rs` (owner, 2026-12-25).**  A use after free and a double free are found during
+  development and testing, and the tool that explains a lifetime stays.  `introspect
+  --show-ownership` prints the lines of `LOFT_LIFETIME_CHECK` for the function it shows, in the
+  Rust first, then in the port; the three checks go after that.  Their 15 rows stay `made`, as
+  tests of the report.  With a guarded free made plain in one function at a time, 128 places in
+  `tests/scripts`, the store-records checker reported 40 and the three checks 4, none of them
+  alone; of 60 such programs run, the 10 that broke are the 10 it reported; the three checks
+  also warned on 2 of 120 clean programs.  Two conditions, both before the switch (S7): the
+  port's checker finds the same faults at those places, and the port's interpreter reports both
+  kinds under `LOFT_STRICT_STORES` and `LOFT_POISON`.
 
 ## Open design questions
 

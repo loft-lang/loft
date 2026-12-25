@@ -68,6 +68,8 @@ cause runs with the same answer on both of the port's backends.
 
 ## Part 2 — The port's interpreter reports a defect when it is asked to
 
+A condition of the switch (S7, R21).
+
 A program armed with `LOFT_STRICT_STORES=1` or `LOFT_POISON=1` is an ordinary run on the port's
 interpreter: with a cure switched off on purpose, Rust on both backends and the port's C report
 the defect, and the port's interpreter passes.  Of 102 programs that arm a switch, 67 therefore
@@ -208,6 +210,24 @@ Stand-ins that answer success: `debug`, `develop`, `compat check`, `cache prune`
 `self-update`, `audit`.  Their rows are in [src-ledger.tsv](src-ledger.tsv).
 
 **Done when** each row has a test that needs no Rust and goes red on the fault.
+
+## Part 9 — The lifetime report finds what the Rust's finds, and the inspector shows it
+
+A condition of the switch (S7, R21).  Both compilers have the report, `LOFT_LIFETIME_CHECK=-`.
+
+1. **The same faults.**  [plant.patch](probes/planted-free/plant.patch) adds a switch to both
+   compilers, in a scratch copy and never in a commit: `LOFT_SABOTAGE_PLAIN_FREE=<function>` makes each
+   guarded free of that function a plain one.  [sites.tsv](probes/planted-free/sites.tsv) has
+   128 places and what the Rust's checker says at each: `reported` for 40, `quiet` for 88.
+   A quiet place is not always a miss: the plain free often harms nothing.
+2. **The rule the port lacks**: a re-mint through a key that ends the record the caller's store
+   held (`src/store_records/call.rs`, `shapes.rs`; off with `LOFT_RECORDS_NO_KEYED_REMINT_ENDS`).
+3. **The inspector.**  `introspect --show-ownership` prints the report's lines for the function
+   it shows.  The Rust gets this first; the port follows.
+
+**Done when** the port's report names a problem at each of the 40 places and at none of the 88,
+the port has a test for each of the 15 rows of `use_analysis.rs`, and both compilers' inspectors
+show the lines.
 
 ## What others have in hand
 
