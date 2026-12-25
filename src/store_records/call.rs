@@ -1736,6 +1736,17 @@ impl Run<'_> {
         {
             Self::carry_points(&mut s, src, dst);
         }
+        // The lease of what an appended CALL answers moves with its elements too (`q += f(2)`):
+        // only the evaluated argument says which store that is.
+        if def.name() == "OpAppendVector"
+            && let (Some(Value::Call(..)), Some(answer)) =
+                (args.get(1).map(Value::unspan), vals.get(1))
+        {
+            for k in Self::stores_of(&answer.pts) {
+                s.dropped.insert(k);
+                s.owed.remove(&k);
+            }
+        }
         // …and a whole collection's: the copied elements point where the source's did
         // (`out.items = v`, `out.items += v`, a keyed `out.m = m`; loft#2907).
         let coll = match def.name() {

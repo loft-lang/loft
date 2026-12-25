@@ -565,7 +565,7 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
   s.var_order += [tmp];
   pre: vector<ir::Node> = [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
   for bf in buffers {
-    take: vector<ir::Node> = [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: v }] })];
+    take: vector<ir::Node> = [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: v }] })] + moved_out(s, bf, tmp);
     if bf == incoming {
       // Detached, then given a store of its own: a callee that fills the buffer it was handed
       // owes the caller nothing for a sentinel (`@FR-O-Buffer`, loft#2919).
@@ -602,10 +602,30 @@ fn producer_release_ops(s: scope_scan::Scopes, nr: integer, x: integer) -> vecto
   ]
 }
 
+// `op` on the paths that did not move the elements of `x` to another owner.
+fn unless_moved(s: scope_scan::Scopes, x: integer, op: ir::Node) -> ir::Node {
+  flag = scope_scan::get(s.handed_off, x);
+  if flag < 0 || env_variable("LOFT_NO_MOVED_BUFFER") != null { op } else { ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: op } }
+}
+
+// Buffer `x`, taken aside into `tmp` ahead of a rebind: where its elements moved to another owner,
+// `tmp` is emptied, so releasing it runs no hook for them (`@FR-H-Move`).
+fn moved_out(s: scope_scan::Scopes, x: integer, tmp: integer) -> vector<ir::Node> {
+  flag = scope_scan::get(s.handed_off, x);
+  if flag < 0 || env_variable("LOFT_NO_MOVED_BUFFER") != null {
+    return [];
+  }
+  live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: tmp }] };
+  empty = ir::NdCall { def_nr: s.ops.clear_vector, args: [ir::NdVar { n: tmp }] };
+  [ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdIf { cond: live, t: empty, f: ir::NdNull }, f: ir::NdNull }]
+}
+
 // `@FR-H-Drop` with `@FR-O-Buffer`: the elements of call buffer `x` released through its cascade
 // and the buffer emptied, its store kept.  The next pass of a loop hands that store to a callee
 // again; freed and set to the sentinel, a callee that fills its buffer in place answered an empty
 // vector there.  Emptying runs no hook, so a buffer already empty releases nothing.
+// Elements a whole-value copy moved out (`x`'s `__hoff_` flag) are the new owner's to release
+// (`@FR-H-Move`): the buffer is emptied and runs no hook for them.
 fn release_and_empty(s: scope_scan::Scopes, nr: integer, x: integer) -> vector<ir::Node> {
   if env_variable("LOFT_REBIND_FREES_BUFFERS") != null {
     return producer_release_ops(s, nr, x);
@@ -613,7 +633,7 @@ fn release_and_empty(s: scope_scan::Scopes, nr: integer, x: integer) -> vector<i
   [ir::NdIf {
     cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: x }] },
     t: ir::NdInsert { items: [
-      ir::NdCall { def_nr: nr, args: [ir::NdVar { n: x }] },
+      unless_moved(s, x, ir::NdCall { def_nr: nr, args: [ir::NdVar { n: x }] }),
       ir::NdCall { def_nr: s.ops.clear_vector, args: [ir::NdVar { n: x }] }
     ] },
     f: ir::NdNull
@@ -676,7 +696,8 @@ fn producer_owned_rebind(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs: 
   sentinel = ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] };
   pre: vector<ir::Node> = [
     scope_fn::v_set(tmp, sentinel),
-    ir::NdCall { def_nr: put_ref, args: [ir::NdVar { n: tmp }, ir::NdVar { n: cb }] },
+    ir::NdCall { def_nr: put_ref, args: [ir::NdVar { n: tmp }, ir::NdVar { n: cb }] }
+  ] + moved_out(s, cb, tmp) + [
     scope_fn::v_set(cb, sentinel),
     // Given a store of its own: a callee that fills the buffer it was handed answers an empty
     // vector for a sentinel (`@FR-O-Buffer`, loft#2919).

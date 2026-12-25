@@ -8091,6 +8091,9 @@ impl Census<'_> {
                     whole = Some(root);
                 } else if let Some((rhs, v)) = self.rhs_of
                     && std::ptr::eq(rhs, node)
+                    // The snapshot a tuple rebuilt from its own members reads is no line of the
+                    // author's: a member it leaves in place is read there, not copied.
+                    && !self.func.label(v).starts_with("_tsnap_")
                 {
                     // An item that places an existing droppable in a tuple literal is written as a
                     // copy whether the compiler copies it or views it (`(p, 1)`, `(s.h, 1)`): the

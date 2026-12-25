@@ -87,6 +87,21 @@ fn proj_recv_idx(p: syntax::Syntax, idx: integer) -> integer {
   }
 }
 
+// Does a bind of `idx`, typed `tp`, copy a record member straight out of what a call answers
+// (`x = mk().r`)?  An element, a member that is a collection and a deeper read hold the whole
+// answer for as long as the name lives (`@FR-H-Drop`), so they copy nothing.
+fn copies_call_member(b: ir::Bundle, p: syntax::Syntax, idx: integer, tp: ir::TypeT) -> boolean {
+  if p.nodes[idx]! is SIndex || !(el_types::base(tp) is TyReference) || !type_refuses_copy(b, tp) {
+    return false;
+  }
+  recv = proj_recv_idx(p, idx);
+  #ends "each round unwraps one SParen of the finite syntax tree"
+  while recv >= 0 && p.nodes[recv]! is SParen {
+    recv = match p.nodes[recv]! { SParen { e } => e ?? -1, _ => -1 };
+  }
+  recv >= 0 && proj_recv_idx(p, recv) < 0 && is_temp_call_proj(b, p, idx)
+}
+
 fn is_temp_call_proj(b: ir::Bundle, p: syntax::Syntax, idx: integer) -> boolean {
   cur = proj_recv_idx(p, idx);
   if cur < 0 {
@@ -1430,7 +1445,7 @@ fn walk_fn_lints(
           if is_proj_view {
             pr = proj_recv_idx(cx.p, rhs!);
             rname = if pr >= 0 { syn_root_var(cx.p, pr) } else { "" };
-            if rname == "" && is_temp_call_proj(b, cx.p, rhs!) && type_refuses_copy(b, find_var_type(def.variables, lname)) {
+            if rname == "" && copies_call_member(b, cx.p, rhs!, find_var_type(def.variables, lname)) {
               emit_copy_refusal(cx, at, "container", "", "");
             } else {
               owner = if rname == "" { "" } else { resolve_view_owner(view_owners, rname) };
@@ -1496,7 +1511,7 @@ fn walk_fn_lints(
             if is_proj_view {
               pr = proj_recv_idx(cx.p, rhs!);
               rname = if pr >= 0 { syn_root_var(cx.p, pr) } else { "" };
-              if rname == "" && is_temp_call_proj(b, cx.p, rhs!) && type_refuses_copy(b, find_var_type(def.variables, rebind_var)) {
+              if rname == "" && copies_call_member(b, cx.p, rhs!, find_var_type(def.variables, rebind_var)) {
                 emit_copy_refusal(cx, at, "container", "", "");
               } else {
                 owner = if rname == "" { "" } else { resolve_view_owner(view_owners, rname) };

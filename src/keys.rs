@@ -1878,6 +1878,31 @@ pub fn rebind_frees_buffers() -> bool {
     *ON.get_or_init(|| env_set("LOFT_REBIND_FREES_BUFFERS"))
 }
 
+/// `@FR-H-Drop`, `@FR-O-Owner`, **DEFAULT ON**, both backends: a droppable vector in a tuple has a
+/// local of its own, released as any other local is.  `LOFT_NO_TUPLE_BINDS=1` leaves the member
+/// to the producer it was made in, and its hooks run late, twice or never (loft#2992).
+pub fn tuple_binds() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_TUPLE_BINDS"))
+}
+
+/// `@FR-H-Drop`, **DEFAULT ON**, both backends: a store a declared local holds is released in that
+/// local's turn, also where a literal in an arm of its rebind is built in a temporary.
+/// `LOFT_NO_NAMED_TURN=1` gives the store the temporary's turn, ahead of locals declared later.
+pub fn no_named_turn() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_NAMED_TURN"))
+}
+
+/// `@FR-H-Move`, **DEFAULT ON**, both backends: a rebind of a vector local whose elements moved
+/// to another owner (`u = q; q = f(2)`) empties the call buffer they were copied out of and runs
+/// no hook for them.  `LOFT_NO_MOVED_BUFFER=1` releases them as the local's own, and each hook
+/// runs twice.
+pub fn no_moved_buffer() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_MOVED_BUFFER"))
+}
+
 /// `@FR-O-Owner`, `@FR-H-DropOnce`, **DEFAULT ON**, both backends: a vector of droppables bound to
 /// a branch of fresh values is bound in the arms, each naming the producer it filled, and what a
 /// call through a function value answers has an owner of its own.  `LOFT_NO_BINDS_IN_ARMS=1` binds

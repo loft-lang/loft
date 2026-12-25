@@ -143,6 +143,7 @@ mod store_flow;
 mod stored_refs;
 mod text_replace;
 mod text_return_check;
+mod tuple_binds;
 mod tuple_fn_mirror;
 mod tuple_members;
 mod value_struct;
@@ -921,6 +922,13 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     crate::variants::fill_value_bodies(data);
     fresh.extend(crate::variants::rewrite_program(data, database, &fresh));
+    // `@FR-H-Spent` — the reads of a moved name, found while every body is still the parser's:
+    // the passes below bind the author's names apart, and add reads of their own (releases,
+    // hooks, snapshots) that are not the author's.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/spent");
+    crate::spent::record_all(data);
+    // `@FR-O-Owner` — a droppable vector in a tuple has a local of its own.
+    tuple_binds::bind_members(data, &fresh);
     // `@FR-B-Scope` — one fn local per loop that binds its name, and one droppable per block, before
     // anything reads closures or places a release.
     crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
@@ -942,10 +950,6 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes/param-writes");
     let _param_writes = crate::parser::param_writes_summary(data);
     let _written_params = crate::use_analysis::written_params_summary(data);
-    // `@FR-H-Spent` — the reads of a moved name, found while every body is still the parser's:
-    // the scan below adds reads of its own (releases, hooks, snapshots) that are not the author's.
-    crate::timeout::checkpoint_phase("scopes/pre-passes/spent");
-    crate::spent::record_all(data);
     // @PLN94 — the CFG/dataflow completeness oracle, an OBSERVER reached only via
     // LOFT_OWN_ORACLE (SI-1: shipped codegen byte-identical; a no-op when unset).
     crate::timeout::checkpoint_phase("scopes/pre-passes/observers");
