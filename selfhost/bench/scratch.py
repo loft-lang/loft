@@ -63,6 +63,9 @@ INERT_CACHE_VARS = {
 }
 # What the C compiler and the shim's archiver read from the environment.
 CC_VARS = ("CC", "AR", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX")
+# Read by the scripts, not by the compiler.
+NOT_THE_COMPILERS = {"LOFT_NO_VERDICT_CACHE", "LOFT_NO_TOOL_CACHE", "LOFT_TOOL_CACHE", "LOFT_TOOL_CACHE_MB",
+                     "LOFT_NO_CACHE", "LOFT_KEEP_TMP", "LOFT_CGEN_TOOL_BUILD", "LOFT_SUITE_DIR"}
 _BUILD_LOCKS_GUARD = threading.Lock()
 _BUILD_LOCKS = {}
 _LOFT_ID_GUARD = threading.Lock()
@@ -598,6 +601,7 @@ class _Variant:
     def __init__(self, root, loft, src, env, ship, split_ship, libs, timeout, fetched=False):
         self.name = os.path.splitext(os.path.basename(src))[0]
         self.env = _build_env(root, loft, env, ship=ship, split_ship=split_ship, timeout=timeout)
+        self.times_asked = bool(env.get("LOFT_BUILD_TIMES"))
         self.look = lambda: tool_inputs(root, loft, src, self.env, ship=ship, libs=libs, split_ship=split_ship)
         self.base, self.ship, self.fetched = tool_cache_base(root), ship, fetched
         self.again()
@@ -1126,13 +1130,17 @@ def _build_env(root, loft, env, *, ship=False, split_ship=False, timeout=1800):
     benv = shared_native_env(root, loft, dict(env, LOFT_TIMEOUT=str(timeout)))
     if "PATH" not in benv and "PATH" in os.environ:
         benv["PATH"] = os.environ["PATH"]
-    for k in ("LOFT_NO_CACHE", "LOFT_TOOL_CACHE", "LOFT_TOOL_CACHE_MB"):
-        benv.pop(k, None)
+    # The per-file state names each unit by every `LOFT_*` variable the compiler does not know to
+    # be inert (`cache::INERT_ENV`), so a build is given none that cannot change it, and the ones
+    # it needs always alike: else an edit builds every file again.
+    for k in [k for k in benv if k.startswith("LOFT_LIL_") or k in NOT_THE_COMPILERS]:
+        del benv[k]
+    benv["LOFT_BUILD_TIMES"] = "1"
+    benv["LOFT_C_UNITS_JOBS"] = "4"
     if split_ship:
         benv["LOFT_C_SPLIT_SHIP"] = "1"
     if not ship:
         benv.setdefault("LOFT_C_UNITS", "1")
-        benv.setdefault("LOFT_C_UNITS_JOBS", str(min(os.cpu_count() or 4, 12)))
     return benv
 
 
@@ -1216,7 +1224,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
     return os.path.join(entry_dir, bin_name)
 
 
-def _build_tool(loft, src, benv, dest, ship, libs, timeout):
+def _build_tool(loft, src, benv, dest, ship, libs, timeout, times=False):
     cmd = [loft, "--native-c", *(["--ship"] if ship else []), "--out", dest,
            *(a for d in libs for a in ("--lib", d)), src]
     p = subprocess.run(cmd, capture_output=True, text=True, env=benv, timeout=timeout + 60)
@@ -1224,7 +1232,7 @@ def _build_tool(loft, src, benv, dest, ship, libs, timeout):
     if not os.path.exists(exe):
         shutil.rmtree(dest, ignore_errors=True)
         sys.exit(f"{os.path.basename(src)} did not build:\n{_format_build_err(p.stderr)}")
-    if benv.get("LOFT_BUILD_TIMES"):
+    if times:
         _say(p.stderr.rstrip())
     return exe
 
@@ -1251,7 +1259,7 @@ def _build_here(root, loft, src, want, libs, timeout):
                 started = time.time()
                 stage = tempfile.mkdtemp(prefix=f".build-{want.name}-", dir=want.base)
                 try:
-                    _build_tool(loft, src, want.env, stage, want.ship, libs, timeout)
+                    _build_tool(loft, src, want.env, stage, want.ship, libs, timeout, want.times_asked)
                     if want.look()[1] != want.times:
                         # Which text the compiler read is unknown, so no digest names this tool:
                         # it serves this run, and the verdicts it gives are not kept.
@@ -1359,15 +1367,12 @@ def tool_report(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
 
 def stage_tools(root, loft, env, *, timeout=3600):
     """Build or fetch the three decoupled self-host stage binaries `(lil_elab, lil_middle, lil_vm)`
-    in parallel, scaling `LOFT_C_UNITS_JOBS` inversely to how many stages actually miss cache.
+    in parallel.
     `LOFT_LIL_BUILD_JOBS` bounds how many build at once: one takes about 3 GB."""
     root = os.path.abspath(root)
     specs = [tool_spec(root, n, env) for n in STAGES]
-    misses = sum(1 for src, tenv, opts in specs if not is_tool_cached(root, loft, src, tenv, **opts))
-    cpus = os.cpu_count() or 4
-    jobs = {"LOFT_C_UNITS_JOBS": str(max(2, min(cpus // max(1, misses), 16)))}
     with tools_in_use(), cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "3"))) as ex:
-        built = [ex.submit(cached_tool, root, loft, src, {**jobs, **tenv}, timeout=timeout, **opts)
+        built = [ex.submit(cached_tool, root, loft, src, tenv, timeout=timeout, **opts)
                  for src, tenv, opts in specs]
         return tuple(f.result() for f in built)
 
