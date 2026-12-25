@@ -51,7 +51,7 @@ SOURCE_EXTS = (".loft", ".c", ".h", ".toml")
 INERT_CACHE_VARS = {
     "LOFT_NO_VERDICT_CACHE", "LOFT_NO_TOOL_CACHE", "LOFT_TOOL_CACHE", "LOFT_TOOL_CACHE_MB",
     "LOFT_NO_CACHE", "LOFT_NO_WARNINGS", "LOFT_KEEP_TMP", "LOFT_C_UNITS_JOBS",
-    "LOFT_CGEN_TOOL_BUILD", "LOFT_SUITE_DIR",
+    "LOFT_CGEN_TOOL_BUILD", "LOFT_SUITE_DIR", "LOFT_BUILD_TIMES",
     "LOFT_PER_FILE", "LOFT_TIMING", "LOFT_TIMING_LEDGER", "LOFT_TIMING_TEST", "LOFT_TIMEOUT",
     "LOFT_TIMEOUT_GRACE", "LOFT_MEMORY_LIMIT", "LOFT_PROGRAM_CACHE", "LOFT_STDLIB_CACHE",
     "LOFT_STDLIB_UNIT_DIR", "LOFT_NATIVE_CACHE_DIR", "LOFT_CACHE_MAX_MB", "LOFT_CACHE_TTL_HOURS",
@@ -1172,6 +1172,8 @@ def _build_tool(loft, src, benv, dest, ship, libs, timeout):
     if not os.path.exists(exe):
         shutil.rmtree(dest, ignore_errors=True)
         sys.exit(f"{os.path.basename(src)} did not build:\n{_format_build_err(p.stderr)}")
+    if benv.get("LOFT_BUILD_TIMES"):
+        _say(p.stderr.rstrip())
     return exe
 
 

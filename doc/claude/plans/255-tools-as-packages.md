@@ -60,6 +60,8 @@ has no use for them.
   `<tool>-<key>-linux-x86_64.gz`; `loft` itself is there under the stamp of its sources.
 - **One name is one content**, so a file is never replaced and an offered one is not built again.
   Files older than 14 days are removed (`scripts/lil_tools_publish.py --prune 14`).
+- **What each file cost** lies beside a tool built file by file, `<tool>-<key>-linux-x86_64.times.tsv`,
+  and the costliest files on the run's page.  `cgen` is built as one program and has none.
 - **Linux x86_64 only.**  Every other machine builds its own.
 
 ## The package

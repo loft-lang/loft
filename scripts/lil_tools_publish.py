@@ -19,17 +19,23 @@ files are replaced as the integration branch moves.  Each is named for what it w
 sources (`build.rs`, `scratch.source_stamp`).  One name is one content, so a file that is there already is
 never replaced.  Run it after the checks of the joined tree passed: being listed says checked.
 
+Beside a tool built file by file lies `<tool>-<key>-linux-x86_64.times.tsv`: what each file cost,
+as `scripts/unit_times.py` reads it.
+
 Refused: a checkout with uncommitted changes, a commit that is not pushed, a compiler built from
 other sources, and a file that names the home directory it was built in.
 """
 import argparse
+import contextlib
 import datetime
+import glob
 import gzip
 import json
 import os
 import shutil
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 
@@ -81,10 +87,58 @@ def build(name, loft):
     if is_offered(key):
         print(f"{key}: offered already, not built")
         return
-    exe = scratch.cached_tool(ROOT, loft, src, env, timeout=3600, **opts)
+    begin = time.monotonic()
+    exe = scratch.cached_tool(ROOT, loft, src, {**env, "LOFT_BUILD_TIMES": "1"}, timeout=3600, **opts)
+    seconds = time.monotonic() - begin
     if os.path.basename(os.path.dirname(exe)) != key:
         sys.exit(f"{exe} was built under another key than {key}")
     print(f"{key}: built")
+    if os.environ.get("CI"):
+        keep_times(name, key, seconds)
+
+
+def times_file(key):
+    return os.path.join(ROOT, "target", "tool-times", f"{key}-linux-x86_64.times.tsv")
+
+
+def times_rows(tops):
+    """The rows of every `times.tsv` a build left below `tops`, one per file, named from the root.
+    The memory cells stay empty: what the build records there is not the process's own."""
+    rows = {}
+    for path in sorted(p for top in tops for p in glob.glob(f"{top}/**/times.tsv", recursive=True, include_hidden=True)):
+        with open(path, encoding="utf-8") as fh:
+            next(fh, None)
+            for line in fh:
+                cells = line.rstrip("\n").split("\t")
+                if len(cells) != 7:
+                    continue
+                file = cells[0].removeprefix(ROOT + os.sep)
+                row = rows.setdefault(file, ["", "", "", "", ""])
+                for i in (0, 2, 4):  # front_ms, cc_ms, unit_bytes
+                    row[i] = cells[1 + i] or row[i]
+    return rows
+
+
+def keep_times(name, key, seconds):
+    """What each file of this build cost: a table to upload beside the tool, and the costliest files
+    on the run's page.  On a runner alone: elsewhere the tables hold rows of other builds too."""
+    rows = times_rows([os.path.join(ROOT, "selfhost")])
+    text = [f"### {key}: built in {seconds:.0f} s"]
+    if rows:
+        os.makedirs(os.path.dirname(times_file(key)), exist_ok=True)
+        with open(times_file(key), "w", encoding="utf-8") as fh:
+            fh.write("file\tfront_ms\tfront_kib\tcc_ms\tcc_kib\tunit_bytes\tprogram\n")
+            for file, row in sorted(rows.items()):
+                fh.write("\t".join([file, *row, name]) + "\n")
+        cost = sorted(((int(r[2] or 0), int(r[4] or 0), f) for f, r in rows.items()), reverse=True)
+        text += ["", f"{len(rows)} files, {sum(c[0] for c in cost) / 1000:.0f} s of C compiles in all.", "",
+                 "| file | C compile | size of its C |", "|---|---|---|"]
+        text += [f"| `{f}` | {ms / 1000:.1f} s | {size >> 10} KB |" for ms, size, f in cost[:15]]
+    else:
+        text += ["", "Built as one program: no figures per file."]
+    page = os.environ.get("GITHUB_STEP_SUMMARY")
+    with open(page, "a", encoding="utf-8") if page else contextlib.nullcontext(sys.stdout) as out:
+        print("\n".join(text), file=out)
 
 
 def out_of(cmd):
@@ -161,6 +215,13 @@ def main():
                 if not is_offered(key):  # else another run offered the same content first
                     raise
             print(f"{key}: uploaded, {os.path.getsize(packed) >> 20} MB, for {head[:10]}")
+            table = times_file(key)
+            if os.path.isfile(table) and os.path.basename(table) not in names:
+                try:
+                    out_of(["gh", "release", "upload", TAG, table, "-R", REPO])
+                    print(f"{key}: its times uploaded")
+                except Refused as e:  # a figure lost is no failed build
+                    print(f"{key}: its times were not uploaded: {e}")
     if o.prune:
         limit = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=o.prune)
         for a in there:
