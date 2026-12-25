@@ -191,6 +191,12 @@ make slot-matrix [ARGS="--filler all"]     # THE SLOT MATRIX (@PLN221): each ope
                                          #   which `scripts/wait_for.sh` waits for.  `explain
                                          #   <cell>` lays one failing cell open: its program kept,
                                          #   loft's diagnostics on, its IR diffed with its twin's
+scripts/pattern_matrix.py [--list]       # EVERY PATTERN AT EVERY POSITION: one program per (pattern form,
+                                         #   place a pattern stands) — the arm, a field, a tuple or
+                                         #   slice element — compared with the answer the form
+                                         #   fixes; `ok`, `WRONG` or `refused` per cell, `--list`
+                                         #   the first diagnostic of each cell that is not `ok`.
+                                         #   A report, no gate (bars/OCAML_BAR_PATTERNS.md)
 make reason-census                       # WHICH REWRITES SAY WHY: per R- rule, the source sites
                                          #   that report why it refused a site and which site it
                                          #   admitted (a scan of `src/`, no build), and its state:

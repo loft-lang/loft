@@ -1891,7 +1891,9 @@ fn yield_in_place(b: ir::Bundle, stmts: vector<ir::Node>, v: integer) -> vector<
 
 // Where the consuming body goes: the receiver's element variable `x` (bound to the yielded
 // value unless it IS the generator's variable, `item`), the body's statements, and the loops
-// that stand between and around (`rejump`).
+// that stand between and around (`rejump`).  `scope` is the consumed loop's own
+// (`@FR-B-Scope`): the body's locals were declared in it, and the block that holds the body
+// once for each item is the block they end with, as the loop's round was.
 struct Yielded {
   x: integer,
   item: boolean,
@@ -1932,7 +1934,7 @@ fn at_yield(v: ir::Node, d: integer, y: Yielded) -> ir::Node {
 // The statement that replaces the consuming loop: the generator `pl` as code, with `body`
 // (the loop's statements after its header) at the yield and `x` bound to the yielded value.
 // The arguments' bindings go to `prologue`.
-fn expand(b: ir::Bundle, p: Pass, f: ir::Function, scope: integer, pl: Plan, x: integer, body: vector<ir::Node>, prologue: vector<ir::Node>) -> ir::Node {
+fn expand(b: ir::Bundle, p: Pass, f: ir::Function, scope: integer, body_scope: integer, pl: Plan, x: integer, body: vector<ir::Node>, prologue: vector<ir::Node>) -> ir::Node {
   def = b.data.definitions[pl.f]!;
   params = arguments(def.variables);
   stmts = callee_statements(def).list;
@@ -1951,7 +1953,7 @@ fn expand(b: ir::Bundle, p: Pass, f: ir::Function, scope: integer, pl: Plan, x: 
   once = if l.again { 1 } else { 0 };
   wrap = if l.out || pl.returns { 1 } else { 0 };
   // The body at the yield, then the generator's own early returns.
-  y = Yielded { x: x, item: pl.item >= 0, body: body, once: once, wrap: wrap, scope: scope };
+  y = Yielded { x: x, item: pl.item >= 0, body: body, once: once, wrap: wrap, scope: body_scope };
   stmts = [for s in stmts { at_yield(s, 0, y) }];
   // The arguments, in their order; a cursor that is inlined puts its own in between.
   for pv in params {
@@ -1986,7 +1988,7 @@ fn inline_walk(b: ir::Bundle, p: Pass, f: ir::Function, scope: integer, pl: Plan
         h = header(p, block[0]!, g);
         if h.elem >= 0 {
           c.n += 1;
-          out += [expand(b, p, f, scope, pl, h.elem, tail_from(block[0]!.operators, h.from), prologue)];
+          out += [expand(b, p, f, scope, block[0]!.scope, pl, h.elem, tail_from(block[0]!.operators, h.from), prologue)];
         } else {
           out += [s];
         }
@@ -2096,7 +2098,7 @@ fn rewrite_list(b: ir::Bundle, p: Pass, f: ir::Function, rc: Roots, list: vector
       NdBlock { block } => if held >= 0 { block[0]!.scope } else { scope },
       _ => scope
     };
-    placed = expand(b, p, f, inner_scope, pl, h.elem, body, prologue);
+    placed = expand(b, p, f, inner_scope, lp.scope, pl, h.elem, body, prologue);
     next: vector<ir::Node> = [];
     for s in cur {
       i = s#index;
