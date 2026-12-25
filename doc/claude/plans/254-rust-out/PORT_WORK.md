@@ -5,8 +5,23 @@ is pushed; take the parts in this order, and inside a part the rows in theirs.  
 the commit that ends it.  The goal behind all of it is [README § The switch](README.md).
 
 **Before you start:** merge `origin/integration-ready` (`python3 scripts/integration.py update`;
-never a rebase).  How to read the results of its checks:
+never a rebase); it fetches loft and the check tools of that branch ready built
+([DEVELOPMENT.md § The integration branch](../../DEVELOPMENT.md#the-integration-branch)).  Where
+this file is newer on the branch `tuxedo-merger`, that one counts:
+`git fetch origin && git show origin/tuxedo-merger:doc/claude/plans/254-rust-out/PORT_WORK.md`.
+How to read the results of its checks:
 [LOFT_IN_LOFT_WORKFLOW.md](../../LOFT_IN_LOFT_WORKFLOW.md).
+
+## Part 0 — Programs that Rust runs and loft in loft does not
+
+Rust is right on both backends for each.  The first one answers wrong and says nothing, so it
+comes before everything else.  Each ends with a suite cell: the suite does not guard them yet.
+
+| Order | Program | Loft in loft |
+|---|---|---|
+| 1 | in a loop, `v = if i == 2 { if c { break; } else { null } } else { mk(2) }` with `v: Res?` | drops the `break`: null where Rust answers 2 |
+| 2 | `q = &v; q = if c { q } else { mk(3) }` | refuses an `if` arm that is itself a link |
+| 3 | `a[0]! = <value>` | refuses the target |
 
 ## Part 1 — The same C as Rust, byte for byte
 
@@ -22,6 +37,9 @@ never a rebase).  How to read the results of its checks:
 | 6 | 6, `d += e + [len(d)]` on a return buffer | other statements, not only other names |
 | 7 | 4, an index or a field read written another way | |
 | 8 | 11, 12 and 13 | the same answer already, only the text differs |
+
+One difference in the IR has no program with other C yet: the work variable of `param_install`
+names no source (`q`) in its deps here and is hoisted; Rust does neither.  Take it with row 2.
 
 Not part of this: item 8 (the table of type names, with the type numbers of @PLN253), items 9
 and 10 (speed).  Item 7 (`--ship`) is built; it stays listed until the comparison has run in
@@ -97,6 +115,9 @@ descends.  Two findings of the same reading are cured since: the write to an out
 member that cleared its neighbour (`owed7/c182.loft`) and the cursor walk over one
 (`owed-probes/b0_7_walk.loft`) answer as Rust does.
 
+The issues are the port's: claim each with `python3 scripts/claim.py take N` when you start on it,
+and put `Fixes #N` in its commit.
+
 **Done when** each program is refused with Rust's text on both of the port's backends, and its
 register line under `selfhost/citations/` is a carry.
 
@@ -150,7 +171,7 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 
 | Order | What | State |
 |---|---|---|
-| 1 | A source path with a backslash on a host where it is a name: `probes/src-ledger/backslash/` holds `weird\name.loft` and `weird/name.loft`; the Rust runs the first, the port the second | run on the builds of this tree |
+| 1 | A source path with a backslash on a host where it is a name: `probes/src-ledger/backslash.sh` makes `weird\name.loft` and `weird/name.loft`; the Rust runs the first, the port the second | run on the builds of this tree |
 | 2 | The TLS sources: the port is handed ready `tls_lines` that `src/c/mod.rs` fills; nothing else lists the BearSSL files or builds the archive | read |
 | 3 | The wide ledger: `scripts/wide_ledger.py` and its Makefile targets read `LOFT_WIDE_LEDGER` output of the Rust binary | read |
 | 4 | The `.loft` tests in `selfhost/tests/` are run by `tests/selfhost.rs` alone | the callers searched |
@@ -170,6 +191,15 @@ placed from a header is trusted as a native: all nine still go wrong on `61df71c
 `emit_compare.py`, and the store that
 `rules/ownership/O-Complete/a-place-answer-discharged-with-a-default-owns-nothing.loft` leaks on
 the port's interpreter.
+
+**Files to leave alone until loft#3021 is joined** (a bind that copies the element or field it
+names; both halves are being changed).  In `selfhost/src/`: `scope_copy_events` and
+`scope_view_places` (both new), `scope_view_walk`, `scope_call_writes`, `scope_value_struct`,
+`scope_placed_facts`, `scope_phase`, `scope_fn`, `scope_par_writes`, `scope_check`,
+`scope_const_fn`, `scope_scan`, `scope_reshape_refusals`, `scope_capture_builds`,
+`scope_capture_adoption`, `el_walk_places`, `ir_gen_inline`, `ir_elem_pairs`,
+`post_scope_lints`, `header_write`.  A row that needs one of them waits: take the next one and
+name the row and the file in the commit message.
 
 ## How to hand it over
 
