@@ -1143,7 +1143,7 @@ const AGAIN: &str = "layouts.moved";
 pub(crate) enum Layouts {
     /// Every unit agrees with the program.
     Agree,
-    /// Units were removed: the program is to be built again.
+    /// Some units hold another layout and are gone: build the program again.
     Moved,
     /// The state could not be removed and would answer the same again: build whole.
     Stuck,
