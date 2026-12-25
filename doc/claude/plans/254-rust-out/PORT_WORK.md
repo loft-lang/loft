@@ -1,0 +1,91 @@
+# The port's next work, in order
+
+One list for whoever works on the port, so a part can be taken at once.  A part is done when it
+is pushed; take the parts in this order, and inside a part the rows in theirs.  Remove a row in
+the commit that ends it.  The goal behind all of it is [README § The switch](README.md).
+
+**Before you start:** merge `origin/integration-ready` (`python3 scripts/integration.py update`;
+never a rebase).  How to read the results of its checks:
+[LOFT_IN_LOFT_WORKFLOW.md](../../LOFT_IN_LOFT_WORKFLOW.md).
+
+## Part 1 — The same C as Rust, byte for byte
+
+[C_DIFFERENCES.md](C_DIFFERENCES.md) has each cause with its smallest program.  In this order:
+
+| Order | Item there | Why here |
+|---|---|---|
+| 1 | 14, "a reference expected, a Void found" | a correct program is refused |
+| 2 | 1, other hidden variables | the most programs |
+| 3 | 2, a default argument that calls a method | one missing lookup |
+| 4 | 3, dispatch on an enum with a text answer | one buffer more in Rust |
+| 5 | 5, a removal through a field | reads the element twice |
+| 6 | 6, `d += e + [len(d)]` on a return buffer | other statements, not only other names |
+| 7 | 4, an index or a field read written another way | |
+| 8 | 11, 12 and 13 | the same answer already, only the text differs |
+
+Not part of this: item 8 (the table of type names, with the type numbers of @PLN253), items 9
+and 10 (speed).  Item 7 (`--ship`) is built; it stays listed until the comparison has run in
+that form.
+
+The comparison of `a214a43c2b` had 237 of 3611 functions with other C.  The programs with the
+most of them, to see what a cause is worth:
+
+| Program | Functions that differ |
+|---|---|
+| `tests/scripts/164-view-field.loft` | 43 of 139 |
+| `tests/scripts/a-decoded-value-is-read-at-its-position.loft` | 41 of 125, and 40 that only loft in loft writes |
+| `tests/scripts/164-element-place.loft` | 33 of 97 |
+| `tests/scripts/1990-a-nullable-result-that-joins-a-dense-leaf-returns-in-registers.loft` | 30 of 78 |
+| `rules/binding/B-Scope/1700c-a-later-bind-splits-where-pass-one-cannot-type-the-ended-binding.loft` | 11 of 43 |
+| `rules/ownership/O-Buffer/1618-a-returned-nullable-vector-local-is-delivered.loft` | 8 of 41 |
+| `rules/calls/F-Default/1758-a-text-tuple-default-answers-what-its-argument-would.loft` | 8 of 45 |
+
+```bash
+scripts/emit_compare.py --out DIR PROG.loft               # emit-c; DIR/<nr>-<program>.diff
+scripts/emit_compare.py --form run --out DIR PROG.loft    # the C that a run compiles
+```
+
+**Done when** both forms say "same" for the programs of a row, and the program that showed the
+cause runs with the same answer on both of the port's backends.
+
+## Part 2 — The port's interpreter reports a defect when it is asked to
+
+A program armed with `LOFT_STRICT_STORES=1` or `LOFT_POISON=1` is an ordinary run on the port's
+interpreter: with a cure switched off on purpose, Rust on both backends and the port's C report
+the defect, and the port's interpreter passes.  Of 102 programs that arm a switch, 67 therefore
+prove nothing there.
+
+| Switch | Program | Cure to switch off, to see the report |
+|---|---|---|
+| `LOFT_STRICT_STORES=1` | `rules/closures/L-CapOne/2363-an-owner-slot-passes-its-store-to-the-record-that-outlives-it.loft` | `LOFT_NO_OWNER_WITNESS=1` |
+| `LOFT_STRICT_STORES=1` | `rules/heap/H-Free/a-block-read-inline-as-an-argument-frees-the-record-its-tail-made.loft` | `LOFT_NO_BLOCK_TAIL_LIFT=1` |
+| `LOFT_STRICT_STORES=1` | `rules/closures/L-CapOwn/2873-a-closure-in-an-enum-payload-is-released-with-its-variant.loft` | `LOFT_NO_VARIANT_RELEASES_MEMBERS=1` |
+| `LOFT_POISON=1` | `rules/ownership/O-Witness/2699-a-coalesce-temp-in-a-loop-hands-its-store-to-the-witness.loft` | `LOFT_NO_NCC_WITNESS_HANDOVER=1` |
+| `LOFT_POISON=1` | `rules/closures/L-CapOwn/a-fn-field-rewritten-in-its-own-frame-over-one-store-releases-it-once.loft` | `LOFT_NO_EXIT_CAPTURE_HANDOVER=1` |
+
+**Done when** each row fails on the port's interpreter with the cure off and passes with it on,
+with and without the switch.  Then run every armed program there: a new red is a real defect of
+the port that nothing showed before.  Send that list, also when it is long.
+
+## Part 3 — The test runner does what the Rust wrappers do
+
+[runner-handoff.md](runner-handoff.md) has the seven features and the 31 Rust tests that wait on
+them.  Feature 1 is mostly Part 2.  Then 4 (an expected output), 3 (one file run several ways),
+2 (a leak of a text buffer), 5, 6 and 7.
+
+**Done when** the equivalent of a row fails on a build with its defect.  Mark the row in
+[test-ledger-closed.tsv](test-ledger-closed.tsv).
+
+## What others have in hand
+
+Do not take these up: the type numbers and a file compiled alone (@PLN253), the time of
+`lil_elab` and `lil_middle`, the constant vectors and `inline`, the `--ship` form of
+`emit_compare.py`, and the store that
+`rules/ownership/O-Complete/a-place-answer-discharged-with-a-default-owns-nothing.loft` leaks on
+the port's interpreter.
+
+## How to hand it over
+
+One push per row or per few rows, each with the C comparison of its programs in the commit text
+and `Contract: settled — …` or `strained — …`.  Say which commit is finished; only a commit
+named finished is joined.
