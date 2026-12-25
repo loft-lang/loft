@@ -16,6 +16,12 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A closure may not write through a link to a number or a text.**  After `q = &s`, the write in
+`f = fn() { q = 7; }` changed only the closure's own copy: `s` kept its value and nothing said so.
+It is now refused.  Write the source by its own name in the closure (`s = 7`, `o.a = 7`), or, for a
+count the closure keeps to itself, copy it first (`c = q`) and count in `c`.  Links to records and
+collections write through as before.
+
 **A method named `map`, `filter` or `reduce` on a generator or a keyed collection is refused.**
 The standard library answers those calls, as it does `filter` on a vector, which was refused
 already.  A library with such a method on the path changed what `g.filter(p)` did in a program

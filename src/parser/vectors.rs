@@ -2021,6 +2021,55 @@ or build a local and use that."
         }
     }
 
+    /// `@FR-L-CapLink` — refuse a write, made inside a closure, to a captured LOCAL link to a
+    /// scalar (`q = &s`, `q = &o.a`, `q = &v[i]!`).
+    ///
+    /// The capture is a copy of the value ([`Self::closure_attr_type`] captures the pointee), so
+    /// the write would stay in the closure while the program's `q = 7` writes the source
+    /// everywhere else (`@FR-B-Ref-Write`).  A link to a record or a collection is shared, and
+    /// writes through.  A `&` PARAMETER is refused where its cell would be made
+    /// ([`Self::flip_scalars_to_box_types`]).
+    ///
+    /// Asked in pass 1, right after the lambda: the name still means the binding the closure
+    /// captured, where a later block may bind it to something else.  A write a nested lambda
+    /// makes was relayed to its encloser, so the frame that binds the link sees it too.
+    fn reject_written_link_captures(&mut self, lambda: u32) {
+        if !self.first_pass {
+            return;
+        }
+        let mut names = self.data.def(lambda).mutated_captures().to_vec();
+        names.extend(
+            self.relayed_capture_writes
+                .get(&lambda)
+                .into_iter()
+                .flatten()
+                .cloned(),
+        );
+        names.sort();
+        names.dedup();
+        for name in names {
+            let v_nr = self.vars.var(crate::variables::VarName::written(&name));
+            if v_nr == u16::MAX || self.vars.is_argument(v_nr) {
+                continue;
+            }
+            let Type::RefVar(inner) = self.vars.tp(v_nr).clone() else {
+                continue;
+            };
+            if cell_struct_name(&inner, &self.data).is_none() {
+                continue;
+            }
+            let at = self.data.def(lambda).position().clone();
+            diagnostic_at!(
+                self.lexer,
+                &at,
+                Level::Error,
+                "Cannot write through the link '{name}' from a closure — a closure captures a \
+scalar BY VALUE, so the write would not reach what '{name}' links to. In the closure, write \
+that variable, field or element by its own name"
+            );
+        }
+    }
+
     /// Take, in THIS scope, every capture the lambda just parsed reaches past it for.
     ///
     /// A closure record is filled by the scope that BUILDS it, from what that scope can name.
@@ -2386,6 +2435,7 @@ or build a local and use that."
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (@C115).
         self.vp_closure_census(d_nr);
+        self.reject_written_link_captures(d_nr);
         self.reject_rebound_heap_parameter_captures(d_nr);
         self.relay_nested_captures(&captured);
 
@@ -2934,6 +2984,7 @@ or build a local and use that."
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (@C115).
         self.vp_closure_census(d_nr);
+        self.reject_written_link_captures(d_nr);
         self.reject_rebound_heap_parameter_captures(d_nr);
         self.relay_nested_captures(&captured);
 
