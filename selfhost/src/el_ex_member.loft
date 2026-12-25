@@ -166,9 +166,10 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   }
   // `T.parse(text)` on a struct, a record variant or a struct enum (`parse_var`'s type arm).
   if call && name == "parse" {
+    into_bind = (vars.site == vars.read_into || re! == vars.read_into) && vars.bind_rhs && vars.assign_target >= 0;
     pd = el_ex_member::parse_target(e, vars, re!);
     if pd >= 0 {
-      return el_ex_member::type_parse(e, vars, pd, args);
+      return el_ex_member::type_parse(e, vars, pd, args, into_target: if into_bind { vars.assign_target } else { -1 });
     }
   }
   // A call through a function-valued FIELD of a record local (`o.f(4)`, `try_fn_ref_call`):
@@ -2067,7 +2068,7 @@ fn parse_unfillable_in(e: el::El, t: ir::TypeT, seen: &vector<integer>) -> text 
 // keys).  Answers a `T` in its own spelling: a struct enum as its enum, so it can be bound,
 // stored and returned where that type is declared (loft#1986).  A type the parse can leave a
 // field of unfilled (`parse_unfillable`) is refused, as `text as T` is (`@FR-N-Cast`).
-pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integer>) -> Ex {
+pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integer>, into_target: integer = -1) -> Ex {
   arg_n: integer? = null;
   if len(args) == 1 {
     arg_n = match e.p.nodes[args[0]!] { SArg { name: an, e: ae } => if an == "" { ae } else { null }, _ => null };
@@ -2079,7 +2080,7 @@ pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integ
   arg = el_ex_assign::expression(e, vars, arg_n!);
   rt = if el::def(e, d).def_type == el::DT_ENUM { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
   if e.first_pass {
-    return ex(ir::NdNull, rt);
+    return ex(if into_target >= 0 { ir::NdVar { n: into_target } } else { ir::NdNull }, rt);
   }
   // `T.parse(…)` answers a T, so a field the parse can leave without a value (a bare enum with
   // no default, `@FR-D-NoEnumF`) is refused here as `text as T` is (`@FR-N-Cast`).

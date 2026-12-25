@@ -45,7 +45,6 @@ registered	@FR-N-Coal	The port lowers `v ?? d` and bounds it in `int_range`.	sel
 registered	@FR-N-Default	A discharge through a slot takes the slot's default in the port's `place_through_discharge`.	selfhost/src/el_ex_bind.loft
 registered	@FR-N-Domain	The port gives an index read its `?` in `index`.	selfhost/src/el_ex_vector.loft
 registered	@FR-O-Latest	The port's scope pass learns a reassignment from the `Set` nodes it scans (`scan_set`).	selfhost/src/scope_scan_set.loft
-registered	@FR-O-Owner	The port's scope pass gives every store one owner (`scan_set`).	selfhost/src/scope_scan_set.loft
 registered	@FR-R-Const	The port elides a read-only bind's copy after the parse, in the scope check.	selfhost/src/scope_check.loft
 registered	@FR-W-Op	The port's 32-bit operation keeps the low bits in `width32_op`.	selfhost/src/el_ex_binary.loft
 registered	loft#1009	The port clamps a compound assignment's result to a narrow alias's range in `guard_compound`.	selfhost/src/el_convert.loft

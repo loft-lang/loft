@@ -500,6 +500,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       at = ir::NdVar { n: elm };
       if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
         out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
+        out += [el::cl(e, "OpCopyRecord", [el::cl(e, "OpNullRefSentinel", []), at, ir::NdInt { n: el::def(e, sen).known_type + 16384 }])];
         out += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
       } else {
         fill = el_ex_link::record_item_copy(e, vars, elm, sen, x);

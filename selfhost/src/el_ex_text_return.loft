@@ -261,7 +261,7 @@ pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean 
   }
   code = def.code[0] ?? ir::NdNull;
   if code is NdNull {
-    return true;
+    return !e.bodied_ahead.contains(d);
   }
   t = match code { NdBlock { block } => if len(block[0].operators) > 0 { el_ir::unspan(el_ir::last(block[0].operators)) } else { ir::NdNull }, _ => ir::NdNull };
   match t {

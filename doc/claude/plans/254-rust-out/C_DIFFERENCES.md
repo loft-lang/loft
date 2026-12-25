@@ -18,10 +18,10 @@ A cell named by its rule is in the language suite (`rules/` or `attic/`).
 
 ## The elaborator and the port
 
-1. **Other hidden variables** (`__ref`, `_elm`, `__vdb`, `__ret_tail`, `__lift`, `__disp`,
-   `__work`): one side makes one more.  11 programs, several causes.  Smallest:
-   `872-vector-return-into-struct-literal-field`, where `n_world_set_dressing` has `__ret` in
-   Rust and `__p154_rhs` in loft in loft.
+1. **Other hidden variables** (`__disp`): `2929-a-closure-a-branch-may-share-is-borrowed-by-the-records-that-stay`,
+   where Rust makes one `__disp` more (`scope_capture_builds.loft`, waiting on `loft#3021`);
+   and `cgen`'s `-> const &T?` positional reader twins (`#2714`) on
+   `tests/scripts/a-decoded-value-is-read-at-its-position.loft`.
 2. **A default argument that calls a method**: `calls_undeclared` in
    `selfhost/src/el_def_fields.loft` does not know methods.  `tests/docs/06-function.loft`,
    `tests/docs/08-struct.loft`.

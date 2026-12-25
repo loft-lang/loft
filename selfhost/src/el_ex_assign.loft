@@ -3341,9 +3341,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     return ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, klist, kops!) }, ir::TyVoid);
   }
-  if e.p.nodes[rhs!] is SVecLit {
+  urhs_lit = el_ex_base::unparen(e, rhs!);
+  if e.p.nodes[urhs_lit] is SVecLit {
     ve_hint = match el_types::base(el_vars::tp(vars, v)) { TyVector { inner: vei } => if !el_types::is_unknown(vei) { vei } else { ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
-    return el_ex_literal::vector_into(e, vars, v, rhs!, ve_hint);
+    return el_ex_literal::vector_into(e, vars, v, urhs_lit, ve_hint);
   }
   // (A keyed local is filed record by record from a vector of its own, `comprehension_filed`,
   // its old store released after the build reads it.)
