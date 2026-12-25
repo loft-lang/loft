@@ -3184,9 +3184,7 @@ that variable, field or element by its own name"
                     .filter(|base| self.data.attr(closure_rec_d, base) != usize::MAX)
                     .and_then(|_| cap_name.strip_suffix("__clos"))
                     .map(str::to_string);
-                let v_nr = self.vars.var(crate::variables::VarName::written(
-                    fn_ref_half.as_deref().unwrap_or(&cap_name),
-                ));
+                let v_nr = self.captured_here(d_nr, fn_ref_half.as_deref().unwrap_or(&cap_name));
                 // `@FR-L-CapScalar` — a value struct held inline is a copy the record owns, not a
                 // store it shares: the variable stays its frame's own (`Parser::capture_storage`).
                 let attr_tp = self.data.attr_type(closure_rec_d, aid);
@@ -4178,7 +4176,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if matches!(self.data.attr_type(rec, a).base(), Type::Function(..))
                     && !name.starts_with("__")
                     && self.data.attr(rec, &format!("{name}__clos")) != usize::MAX
-                    && let v = self.vars.var(crate::variables::VarName::written(&name))
+                    && let v = self.captured_here(lam, &name)
                     && v != u16::MAX
                     && self.vars.is_argument(v)
                 {
@@ -4192,7 +4190,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if name.starts_with("__") {
                     continue;
                 }
-                let v = self.vars.var(crate::variables::VarName::written(&name));
+                let v = self.captured_here(lam, &name);
                 if v == u16::MAX {
                     continue;
                 }

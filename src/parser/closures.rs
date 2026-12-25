@@ -1607,7 +1607,7 @@ impl Parser {
             let mut held: Vec<u16> = inline
                 .iter()
                 .filter(|(_, n)| *n == name)
-                .map(|(lam, _)| self.captured_in_instance(*lam, &name))
+                .map(|(lam, _)| self.captured_here(*lam, &name))
                 .collect();
             held.dedup();
             let [v] = held[..] else { continue };

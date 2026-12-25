@@ -1483,6 +1483,7 @@ impl Parser {
             }
             inst = self.data.add_made_def(&name, &pos, DefType::Function);
             self.data.definitions[inst as usize].synthetic = Some("lambda_instance");
+            self.instance_captures(d, inst, self.context);
             let rec_inst = if rec == u32::MAX {
                 u32::MAX
             } else {
@@ -1828,7 +1829,7 @@ impl Parser {
             .attributes
             .iter()
             .map(|a| {
-                let v = self.captured_in_instance(lambda, &a.name);
+                let v = self.captured_here(lambda, &a.name);
                 // A shared vector's attribute names its ELEMENT, which for a `vector<T>` would
                 // bind to the bare `T`: the vector itself is what the instance captures.
                 let written = self

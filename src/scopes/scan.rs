@@ -217,12 +217,13 @@ impl Scopes<'_> {
         let Type::Reference(record, _) = function.tp(rec).base() else {
             return None;
         };
-        if data.attr(*record, field) == usize::MAX {
+        let field = super::capture_builds::slot_spelling(field);
+        if data.attr(*record, &field) == usize::MAX {
             return None;
         }
         let pos = self
             .database
-            .position(data.def(*record).known_type(), field);
+            .position(data.def(*record).known_type(), &field);
         (pos != u16::MAX).then_some(pos)
     }
 

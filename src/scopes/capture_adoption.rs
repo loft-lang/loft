@@ -1550,7 +1550,8 @@ pub(super) fn capture_store_adopters(
             // witnessed: the build hands it the witness's store, so each store reaches one
             // record by IDENTITY and the slot never enters the one-store grouping below.  With
             // no witness nothing writes it, and it leaves the cascade.
-            if let Some(cap) = super::capture_builds::owner_slot_capture(data, record, a) {
+            if let Some(cap) = super::capture_builds::owner_slot_capture(data, function, record, a)
+            {
                 let c = function.var(crate::variables::VarName::written(&cap));
                 // @C180 — a captured PARAMETER's owner slot is filled by the CALLER, where the
                 // closure outlives the argument's owner (`capture_takeover`): the record's.

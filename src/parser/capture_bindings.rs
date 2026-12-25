@@ -12,13 +12,16 @@
 use super::Parser;
 use crate::parser::vectors::boxed_cell_def;
 use crate::variables::{Function, VarName};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// See the module text.  Pass 1 fills it, pass 2 reads it.
 #[derive(Default)]
 pub(crate) struct CaptureBindings {
     /// `(lambda, spelling)` — the definition that holds the captured variable, and its number.
     of: HashMap<(u32, String), (u32, u16)>,
+    /// The keys of `of` whose lambda captures through the record of a lambda around it, so that
+    /// the variable is not one of the body it is written in.
+    through: HashSet<(u32, String)>,
     /// `(definition, spelling)` — the variables of that spelling a closure writes.
     written: HashMap<(u32, String), BTreeSet<u16>>,
     /// `(definition, line, column)` of a bound name — the variable the bind was split off to.
@@ -102,10 +105,11 @@ impl Parser {
                 continue;
             }
             for d in std::iter::once(lambda).chain(nested.iter().copied()) {
-                self.capture_bindings
-                    .of
-                    .entry((d, name.clone()))
-                    .or_insert((parent, v));
+                let key = (d, name.clone());
+                if d != lambda && !self.capture_bindings.of.contains_key(&key) {
+                    self.capture_bindings.through.insert(key.clone());
+                }
+                self.capture_bindings.of.entry(key).or_insert((parent, v));
             }
             let written = self.data.def(lambda).mutated_captures().contains(name)
                 || self
@@ -137,15 +141,40 @@ impl Parser {
         out
     }
 
-    /// The variable of the body being parsed that `lambda` captures as `name`.  An instance's
-    /// table is its template's, number for number, and the capture is recorded for the
-    /// template; without a record the spelling has one variable.
-    pub(crate) fn captured_in_instance(&self, lambda: u32, name: &str) -> u16 {
-        let template = self.data.def(self.context).instance_of;
-        [self.context, template]
-            .into_iter()
-            .find_map(|owner| self.capture_bindings.captured(owner, lambda, name))
-            .unwrap_or_else(|| self.vars.var(VarName::written(name)))
+    /// The variable of the body being parsed that `lambda`, a lambda of that body, captures as
+    /// `name`.  Three are asked by the spelling: a capture through the record of a lambda around
+    /// it, which is no variable of this body; a parameter, whose name a written capture passes
+    /// to a local of its own; and an unrecorded name, which has one variable.
+    pub(crate) fn captured_here(&self, lambda: u32, name: &str) -> u16 {
+        let key = (lambda, name.to_string());
+        match self.capture_bindings.of.get(&key) {
+            Some((_, v))
+                if !self.capture_bindings.through.contains(&key)
+                    && *v < self.vars.count()
+                    && !self.vars.is_argument(*v) =>
+            {
+                *v
+            }
+            _ => self.vars.var(VarName::written(name)),
+        }
+    }
+
+    /// `(G-Mono)` — the instance `inst` of the template lambda `lambda`, made for the body
+    /// `owner`, captures what the template's does: the table of a generic's instance is its
+    /// template's, number for number.
+    pub(crate) fn instance_captures(&mut self, lambda: u32, inst: u32, owner: u32) {
+        let b = &mut self.capture_bindings;
+        let held: Vec<(String, u16)> =
+            b.of.iter()
+                .filter(|((l, _), _)| *l == lambda)
+                .map(|((_, n), (_, v))| (n.clone(), *v))
+                .collect();
+        for (name, v) in held {
+            if b.through.contains(&(lambda, name.clone())) {
+                b.through.insert((inst, name.clone()));
+            }
+            b.of.insert((inst, name), (owner, v));
+        }
     }
 
     /// Pass 1: the bind of the name at `at` was split off to the variable `v`.

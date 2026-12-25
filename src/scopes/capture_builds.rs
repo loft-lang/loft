@@ -2182,7 +2182,7 @@ fn captured_binding(data: &Data, function: &Function, record: u32, name: &str) -
 
 /// The spelling in a slot's name: a variable's own name without the `#…` that tells it from
 /// another of its spelling, a suffix (`__own`) kept.
-fn slot_spelling(name: &str) -> String {
+pub(super) fn slot_spelling(name: &str) -> String {
     let Some((spelling, rest)) = name.split_once('#') else {
         return name.to_string();
     };
@@ -2244,11 +2244,17 @@ fn frame_local_name(data: &Data, function: &Function, record: u32, a: usize) -> 
 
 /// loft#2131 — the capture whose OWNER slot attribute `a` of `record` is
 /// (`Parser::add_capture_owner_slots`): `<name>__own` beside a capture `<name>`.
-pub(crate) fn owner_slot_capture(data: &Data, record: u32, a: usize) -> Option<String> {
+pub(crate) fn owner_slot_capture(
+    data: &Data,
+    function: &Function,
+    record: u32,
+    a: usize,
+) -> Option<String> {
     let name = data.attr_name(record, a);
-    name.strip_suffix("__own")
-        .filter(|base| data.attr(record, base) != usize::MAX)
-        .map(str::to_string)
+    let base = name
+        .strip_suffix("__own")
+        .filter(|base| data.attr(record, base) != usize::MAX)?;
+    Some(captured_binding(data, function, record, base).unwrap_or_else(|| base.to_string()))
 }
 
 /// loft#2131 — does a closure record this frame BUILDS carry an owner slot for local `v`?
