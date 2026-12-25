@@ -1569,7 +1569,19 @@ pub fn comprehension_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     return ex(ir::NdNull, vt);
   }
   items = match built.code { NdInsert { items: its } => its, _ => return ex(ir::NdNull, ir::TyUnknown { n: 0 }) };
+  // `@FR-I-Map`, `@FR-I-Filter`, `@FR-O-Detach` — a collected chain bound to the vector local
+  // its stage reads (`vals = s.map(|e| { e.v + vals[0] })`, `vals = vals.map(f)`) is built in
+  // the one store its site holds.  From the second pass of a loop on, that is the store the
+  // local names, and the mint would empty it ahead of the read: the local is copied first and
+  // the stage reads the copy.
   ops: vector<ir::Node> = [];
+  if e.chain_collecting && len(items) > 3 {
+    parts = items[3..];
+    ops = combinator_self_snapshot(e, vars, parts);
+    if len(ops) > 0 {
+      items = items[0..3] + parts;
+    }
+  }
   for it in items {
     if it#index < 3 {
       ops += [it];

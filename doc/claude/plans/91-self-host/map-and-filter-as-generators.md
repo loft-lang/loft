@@ -35,6 +35,10 @@ that one loop walks is already the counted loop over that vector there.
 | the callback's hint | the special form's, when the program declares no function of the name | the argument loop of the two call spellings (`el_ex_member.loft`), `el_ex_loop::special_form_hint` |
 | the callback refusal | `report_chain_callback_writes`, from `after_pass2` | `el_ex_chain::report_callback_writes`, from `el_chain_settle::run` |
 | the two rewrites | `gen_inline::rewrite_program_early`, `cursor_plain::rewrite_program` | `ir_gen_inline`, `ir_cursor_plain`, run by `el_chain_settle::run` in every driver that settles a program |
+| a chain bound to the local its stage reads | the comprehension's block snapshot (`build_comprehension_code`, `snapshot_read_destination`) | `el_ex_loop::comprehension_value`, for a collected chain: `combinator_self_snapshot` |
+| a closure handed to a call | `handed_closure_replaces` (`src/parser/walk_replace.rs`) | `el_walk_replace::handed_closure_replaces`, at the four call arms of its two walkers |
+| a chain in a sandboxed function | `admit_capabilities`: an instance of a standard-library template is admitted as the template is, and carries its gate (`src/sandbox.rs`, `src/parser/generics.rs`) | `sandbox::declared_in_std`, `cap_of_def`; `el_ex_instance::signature_instance` |
+| a chain over a keyed collection in a template | the instance calls its own instance of the generator the cursor walks (`rewrite_generic_type_defaults`, `src/parser/monomorph.rs`) | `el_ex_instance::lower_tv_blocks`; `collect_nested` leaves that call to it |
 
 The port builds the collecting comprehension from syntax it adds for the stage
 (`__chain_item`, `__chain_stage`), so the builder that builds every other comprehension builds
@@ -100,8 +104,6 @@ Each is a difference the gate shows on a small program; none is in the chain's o
   comprehension's vector before its loop variables, Rust after.
 - **A yield of an existing record that holds more than plain scalars and texts**: the port
   refuses it (`tests/coroutine_view.rs`'s program is the guard still to pass).
-- **A callback that is a generic function no argument type binds**: the port refuses the
-  program (`a generic call whose argument types bind no type`), where Rust builds it.
 - **The first pass's traced borrow of a collected chain's element temporary**, where the
   generated code and the function state agree: in Rust it borrows the local the statement
   binds, in the port nothing (`LOFT_STATE_TRACE`; the gate does not judge it).

@@ -22,4 +22,3 @@ registered	loft#2190	the port boxes a substituted function type's tuple result i
 registered	@FR-F-Spec	the port keeps the format spec in its format elaboration	selfhost/src/el_ex_format.loft
 registered	@FR-R-WorkBuffer	A template lambda's instance delivers into its return buffer in the port's `lambda_instance_delivers`.	selfhost/src/el_ex_generic.loft
 registered	loft#2947	The port's `lambda_instance_delivers` and `instantiate_closure_record` carry the instance's delivery and its closure record's field types.	selfhost/src/el_ex_generic.loft
-registered	@FR-Cap-Call	the port owes it: an instance of a gated generic function carries its template's gate; the port's instance is made without one; read, not probed

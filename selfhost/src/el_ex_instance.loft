@@ -425,6 +425,8 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
 // (`@FR-F-Ret`): the substitution drops them, and they say which argument the answer borrows.
 fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text) -> integer {
   d = el::add_def(e, nm, ir::Position { ..el::def(e, g).position }, el::DT_FUNCTION);
+  // `@FR-Cap-Call` — the instance is the template at these types, behind the same gate.
+  e.b.data.definitions[d].cap = el::def(e, g).cap;
   ai = 0;
   #decreases len(el::def(e, g).attributes) - ai
   while ai < len(el::def(e, g).attributes) {
@@ -1651,6 +1653,16 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
     },
     NdCall { def_nr, args } => {
       a2: vector<ir::Node> = [for a in args { lower_tv_blocks(e, vars, a, bound, stale, h: h, ctx_d: ctx_d, ahs: ahs, abounds: abounds) }];
+      // `@FR-G-Mono` — a template lambda CALLED where it is made: the generator a cursor over a
+      // keyed collection walks.  The instance calls its own instance of it, as it does one it
+      // only names.
+      if !is_tv_bound && el_ex_generic::is_template_lambda(e, def_nr) {
+        rhs_l = if len(ahs) > 0 { ahs } else { [h] };
+        rbs_l = if len(abounds) > 0 { abounds } else { [bound] };
+        if len([for rbl in rbs_l if el_types::type_var(e, el_types::peel_link(rbl)) >= 0 { 1 }]) == 0 {
+          return ir::NdCall { def_nr: el_ex_generic::instantiate_template_lambda(e, vars, ctx_d, def_nr, rhs_l, rbs_l), args: a2 };
+        }
+      }
       nm = el::def(e, def_nr).name;
       // `resolve_pending_formats`: a format hole over the variable is the bound type's
       // (`append_data`, the lowering a concrete hole gets).
@@ -2178,7 +2190,10 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
       // it, instantiated as any template is: `@FR-G-Default`.)
       dflt = if cd.def_type == el::DT_GENERIC || ph >= 0 { -1 } else { el_ex_substitute::bound_stub_default_fn(e, def_nr) };
       tmpl_t = if cd.def_type == el::DT_GENERIC { def_nr } else if ph >= 0 { ph } else { dflt };
-      if tmpl_t >= 0 && !seen && !(user_only && el::def(e, tmpl_t).source == el::STD_SOURCE) {
+      // (A template lambda called where it is made — the generator a cursor over a keyed
+      // collection walks — is no template of its own: `lower_tv_blocks` aims the call at this
+      // instance's instance of it.)
+      if tmpl_t >= 0 && !seen && !(user_only && el::def(e, tmpl_t).source == el::STD_SOURCE) && !el_ex_generic::is_template_lambda(e, tmpl_t) {
         ts: vector<ir::TypeT> = [];
         nhs = if len(all_hs) > 0 { all_hs } else { [h] };
         nbs = if len(all_bounds) > 0 { all_bounds } else { [bound] };
