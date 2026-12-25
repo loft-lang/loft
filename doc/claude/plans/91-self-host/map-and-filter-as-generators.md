@@ -46,8 +46,8 @@ Each is a fact of Rust's front end that the port repeats, with where it repeats 
   `map(v, f)`): every chained step is wrapped at its own position.  `method_call_on`
   (`el_ex_member.loft`) wraps the two results.
 - **A vector type the collecting comprehension is the first to make is positioned `1:53`**, the
-  end of the text Rust parses for it: `El.chain_collecting`, read by
-  `el_schema::make_vector_def`.
+  end of the text Rust parses for it, and its one statement stands at `1:50` in the state
+  trace: `El.chain_collecting`, read by `el_schema::make_vector_def` and `el_trace::vars`.
 - **A short lambda's parameter takes the type the second pass hints**, also where the first
   pass typed it otherwise (a lambda after a collected text chain is typed by the chain's item):
   `el_definitions.loft`, where a lambda's attributes are settled.
@@ -61,6 +61,8 @@ Each is a fact of Rust's front end that the port repeats, with where it repeats 
   (`walk_replace`'s reach; `LOFT_NO_WALK_LOOP_REACH=1` restores "any loop").  The port names
   each open `for` and `while` (`el_vars::open_loops`) and records the names with the cursor and
   with the write (`el_walk_replace.loft`).
+- **A nullable item of an instance's generator rides the default channel as its base does**
+  (`iterator<T>` at `T = i8?`): `el_types::carried_step`.
 - **The plain twin of an instance is found by its name among the definitions of the instance's
   own source** (`ir_cursor_plain::plain_twin`): while a program is elaborated the bundle names
   no source yet.
@@ -90,6 +92,10 @@ Each is a difference the gate shows on a small program; none is in the chain's o
   comprehension's vector before its loop variables, Rust after.
 - **A yield of an existing record that holds more than plain scalars and texts**: the port
   refuses it (`tests/coroutine_view.rs`'s program is the guard still to pass).
+- **The first pass's traced facts of a collected chain**, where the generated code agrees: in
+  Rust the element temporary borrows the local the statement binds, in the port nothing, and
+  the inline-reference fact differs (`tests/scripts/501-map-filter-literal-receiver.loft`,
+  `tests/scripts/85-short-lambda-capture.loft`, `tests/coroutine_capture.rs`'s program).
 - **The refusals** (a callback that writes its parameter, `x#index` over a chain) are not
   compared by the gate, which skips a program Rust refuses.
 
