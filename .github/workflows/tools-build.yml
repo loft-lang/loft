@@ -120,12 +120,15 @@ jobs:
           # The C compiler peaks near 9 GB on the generator; the cap leaves the 15 GB runner room.
           ulimit -v 13000000
           python3 scripts/lil_tools_publish.py --build ${{ matrix.tool }}
-          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
-          cp target/tool-times/*.times.tsv times/ 2>/dev/null || true
       - name: Offer it
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/lil_tools_publish.py --only ${{ matrix.tool }}
+      - name: What the build cost
+        if: always()
+        run: |
+          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
+          cp target/tool-times/*.times.tsv times/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -541,3 +544,7 @@ jobs:
         run: >-
           python3 scripts/chain_times.py keep --run ${{ github.run_id }}
           --attempt ${{ github.run_attempt }} --tables tables
+      - name: Say that this pass is not kept
+        # The run's colour does not show it: the job above makes nothing red.
+        if: failure()
+        run: echo "::error title=The times of this pass are not kept::the step before says why (scripts/chain_times.py)"

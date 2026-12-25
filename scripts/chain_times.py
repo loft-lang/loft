@@ -117,7 +117,11 @@ def keep(o):
         with tarfile.open(packed, "w:gz", compresslevel=9) as tar:
             for n in sorted(os.listdir(top)):
                 tar.add(os.path.join(top, n), n)
-        held = sum(len(names) for _, _, names in os.walk(os.path.join(top, "tables")))
+        held = 0
+        for d, _, names in sorted(os.walk(os.path.join(top, "tables"))):
+            if names:
+                held += len(names)
+                print(f"  {os.path.relpath(d, top)}: {', '.join(sorted(names))}")
         if not o.dry_run:
             upload(about, packed)
         print(f"{name}: {held} tables, {os.path.getsize(packed) >> 10} KB, "
