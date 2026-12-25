@@ -3,4 +3,4 @@ port	selfhost/src/el_refhome.loft
 port	selfhost/src/scope_literal_host.loft
 port	selfhost/src/scope_stored_refs.loft
 registered	loft#2620	the call-graph summary serves the write-through walk of `@FR-H-Removed`, which the port owes: the loft-in-loft holdout loft-suite/rules/heap/H-RefHome/a-reassigned-home-local-writes-in-place-and-its-null-clears-the-references.loft shows it
-registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
+registered	@PLN249	the port owes it: under the per-file build (weaker, read) together with loft#2620: it has no callee summary of linked parameter pairs (`param_pairs`) at all, and the header carries no `stored_pairs` fact for a placed callee — loft-in-loft parity, @PLN91

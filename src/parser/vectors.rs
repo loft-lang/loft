@@ -1063,7 +1063,16 @@ impl Parser {
             // everything downstream is unchanged.  A value a postfix follows (`(v + [9]).len()`)
             // is the postfix's operand, not the destination, and is diverted the same way: it
             // was built into the destination and read back as a void insert (P395).
-            let divert = matches!(val, Value::Var(_)) && self.peek_paren_value_apart();
+            //
+            // A PLACE that is no variable (a field, an element) is never adopted: a literal
+            // built in it from inside the parentheses answers no value to them
+            // (`b.v = ([7] + w)`, `@FR-E-Asgn`).  Its own type still says what the literal holds.
+            let into_place = matches!(val.unspan(), Value::Call(_, _));
+            if into_place && !seeding && is_collection(var_tp) {
+                self.expected = var_tp.without_deps();
+            }
+            let divert =
+                into_place || matches!(val, Value::Var(_)) && self.peek_paren_value_apart();
             let mut member0 = Value::Null;
             let t = if divert {
                 let t = self.expression(&mut member0);
@@ -1358,7 +1367,18 @@ impl Parser {
             // `@FR-E-Eq` — a compared literal (`c = [1, 2] == v`) is an operand, not the value
             // its destination receives: the comparison's boolean is.
             let compared = matches!(follow, Some(Ls::Compared));
-            let known_receiver = known_receiver || subscripted || compared;
+            // `@FR-E-Asgn` — a field receives what the method answers, not its receiver, and so
+            // does a variable that has a type already: held to that type, the receiver of
+            // `s = [7, 8].len()` was refused as a retype of the integer `s`.  (The receiver of
+            // a FIRST bind is renamed after the parse, below.)
+            // So does a place that holds no collection: `b.n = [1, 2].len()` stores the count.
+            let received = matches!(follow, Some(Ls::Receiver))
+                && (is_field || !known_receiver && !var_tp.is_unknown())
+                || orig_lhs.is_none()
+                    && !var_tp.is_unknown()
+                    && !is_collection(var_tp.peel_link())
+                    && !matches!(var_tp.base(), Type::Iterator(..));
+            let known_receiver = known_receiver || subscripted || compared || received;
             if known_receiver {
                 *val = Value::Null;
             }
@@ -1399,7 +1419,7 @@ impl Parser {
             // parent is the FIELD's holder, and a temp minted against it is a borrow of that
             // holder that no scope ever declares.
             let unowned = Type::Unknown(0);
-            let lit_parent = if subscripted || compared {
+            let lit_parent = if subscripted || compared || received {
                 &unowned
             } else {
                 &*parent_tp
@@ -1407,7 +1427,10 @@ impl Parser {
             let t = self.parse_vector(elem_tp, val, lit_parent);
             // The field half of the post-parse recognition: record it for pass 2, and mint
             // the accumulator pass 2 will build in, so both passes number their temps alike.
-            if field_unknown && self.first_pass && self.lexer.peek_token("[") {
+            if field_unknown
+                && self.first_pass
+                && (self.lexer.peek_token("[") || self.lexer.peek_token("."))
+            {
                 self.literal_chain_lhs
                     .insert((self.context, u16::MAX, lit_at.0, lit_at.1));
                 let built = t.unrewritten();
@@ -2037,19 +2060,8 @@ or build a local and use that."
     /// other file first or placed it from its header.  The names meet only in the type table,
     /// where the second closure record takes its file's qualifier (`types::declared_name`).
     pub(crate) fn next_lambda_name(&mut self) -> String {
-        let root = if self.context == u32::MAX {
-            String::new()
-        } else {
-            let def = self.data.def(self.context);
-            match def.label().strip_prefix("n___lambda_") {
-                Some(rest) => rest.rsplit_once('_').map_or("", |(r, _)| r).to_string(),
-                None => def
-                    .name()
-                    .strip_prefix("n_")
-                    .unwrap_or(def.name())
-                    .to_string(),
-            }
-        };
+        let root = self.lambda_root();
+        self.lambdas_named += 1;
         let k = self
             .lambda_counters
             .entry(format!("{}:{root}", self.data.source))
@@ -2061,6 +2073,42 @@ or build a local and use that."
         };
         *k += 1;
         name
+    }
+
+    /// The function whose lambdas are counted together with the one being parsed; empty
+    /// outside any.
+    fn lambda_root(&self) -> String {
+        if self.context == u32::MAX {
+            return String::new();
+        }
+        let def = self.data.def(self.context);
+        match def.label().strip_prefix("n___lambda_") {
+            Some(rest) => rest.rsplit_once('_').map_or("", |(r, _)| r).to_string(),
+            None => def
+                .name()
+                .strip_prefix("n_")
+                .unwrap_or(def.name())
+                .to_string(),
+        }
+    }
+
+    /// The struct literal at `key` is about to be read a second time; `named` is
+    /// [`Parser::lambdas_named`] from before its first read.  A lambda in it is the definition
+    /// pass 1 made under its ordinal, so pass 2 gives the ordinals back where pass 1 read the
+    /// literal once: numbered on, the second read asked for a lambda nobody defined.
+    pub(crate) fn reread_literal(&mut self, key: (u32, u32, u32), named: u32) {
+        if self.first_pass {
+            self.reread_literals.insert(key);
+            return;
+        }
+        let taken = self.lambdas_named - named;
+        if taken == 0 || self.reread_literals.contains(&key) {
+            return;
+        }
+        let root = format!("{}:{}", self.data.source, self.lambda_root());
+        if let Some(k) = self.lambda_counters.get_mut(&root) {
+            *k = k.saturating_sub(taken);
+        }
     }
 
     /// loft#2188 — a lambda's body is a return position of its own, not the bind around it;
@@ -5165,7 +5213,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // is exactly the route `map` takes below in `collections.rs`, which is why
         // `s.v = s.v.map(…)` and `a += a.map(…)` already answer correctly.  Pass-2 only —
         // the early return above means the two passes cannot disagree about the mint.
-        if (is_field && self.keyed_destination(vec, val))
+        if (is_field && (self.keyed_destination(vec, val) || self.chain_gives_to_a_call()))
             || self.comprehension_needs_own_buffer(
                 vec,
                 val,
@@ -6083,16 +6131,24 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // A `&` vector parameter or `&`-linked vector local (including a hoisted `-> &vector`
         // place-return `__vplace_N`) takes the same fresh-buffer build whenever any item may
         // read that shared vector place (`@FR-B-Ref-Write`, `@FR-E-Asgn-Compound`, `@FR-I-Comp`).
+        // So does a literal at the head of a `+` chain into a field when a later operand gives
+        // something to a call (`b.ints = [7] + rd(b)`): that operand is read after this build,
+        // and the callee reads the field through what it is given (`@FR-E-Asgn`, loft#2996).
         if !self.first_pass
             && !keyed_dest
-            && ((is_field
-                && !crate::data::is_scalar(&in_t)
-                && !matches!(in_t.base(), Type::Text(_))
-                && self.reads_destination_by_another_name(
-                    val,
-                    &in_t,
-                    &res.iter().collect::<Vec<_>>(),
-                ))
+            && ((is_field && self.chain_gives_to_a_call())
+                || (is_field
+                    && !crate::data::is_scalar(&in_t)
+                    && !matches!(in_t.base(), Type::Text(_))
+                    && self.reads_destination_by_another_name(
+                        val,
+                        &in_t,
+                        &res.iter().collect::<Vec<_>>(),
+                    ))
+                // An append to a captured local: the closure an item calls reads or writes it.
+                || (is_var
+                    && !self.assign_replaces
+                    && res.iter().any(|p| self.captured_and_called(vec, p)))
                 || (is_var
                     && (self.is_amp_vector_local(vec)
                         || matches!(self.vars.tp(vec).base(), Type::RefVar(_)))
@@ -7161,6 +7217,64 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         })
     }
 
+    /// Is `n` a call of a loft function given the holder of `place` — a prefix of it, `b` or
+    /// `&b` for `b.ints` (`&b` lowers to `OpCreateStack(b)`)?  The callee reaches the place
+    /// through it, and no read of the place stands in the caller to say so.  A call through a
+    /// function value may too ([`Self::closure_may_reach`]).
+    fn gives_holder_to_a_call(&self, n: &Value, place: &(u16, Vec<PlaceStep>)) -> bool {
+        match n {
+            Value::Call(d, args) => {
+                !self.data.def(*d).name().starts_with("Op")
+                    && args.iter().any(|a| self.is_holder_of(a, place))
+            }
+            Value::CallRef(..) => self.closure_may_reach(place.0, true),
+            _ => false,
+        }
+    }
+
+    /// May a function value called here reach what the local `root` holds?  A closure of this
+    /// function that captured it does, or one that captured what `root` views; the caller of a
+    /// parameter may have captured its argument (`param`).  Nothing else can: a local that owns
+    /// its value and was never captured is reached by its name alone.
+    ///
+    /// Asked for a WRITE, `param` is false: a value kept against a closure the caller made that
+    /// writes this function's argument is a copy of the whole vector, which `items += [f(x)]` in
+    /// a loop would pay on every pass.
+    fn closure_may_reach(&self, root: u16, param: bool) -> bool {
+        self.vars.is_captured(root)
+            || param && self.vars.is_argument(root)
+            || self
+                .vars
+                .tp(root)
+                .depend()
+                .into_iter()
+                .any(|d| !self.vars.label(d).starts_with("__"))
+    }
+
+    /// [`crate::lexer::Lexer::peek_chain_gives_to_a_call`], a local's name being a function
+    /// value's.
+    fn chain_gives_to_a_call(&mut self) -> bool {
+        let vars = &self.vars;
+        self.lexer.peek_chain_gives_to_a_call(|name| {
+            vars.name_exists(crate::variables::VarName::written(name))
+        })
+    }
+
+    /// Is `a`, or what `&a` refers to, a proper prefix of `place`?
+    fn is_holder_of(&self, a: &Value, place: &(u16, Vec<PlaceStep>)) -> bool {
+        let handed = match a.unspan() {
+            Value::Call(op, inner)
+                if inner.len() == 1 && *op == self.data.def_nr("OpCreateStack") =>
+            {
+                &inner[0]
+            }
+            _ => a,
+        };
+        self.field_place(handed).is_some_and(|p| {
+            p.0 == place.0 && p.1.len() < place.1.len() && place.1.starts_with(&p.1)
+        })
+    }
+
     /// Whether a part of a literal built for `dest` may WRITE `dest`: the destination — the
     /// variable or a vector-linked partner of it, or the field's place, or a prefix of that
     /// place — is an argument of a call that is not a primitive or `#pure`, at a parameter
@@ -7211,10 +7325,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     !(primitive || def.purity == crate::data::Purity::Pure)
                         && args.iter().enumerate().any(|(i, a)| {
                             params.get(i).is_none_or(|p| !p.value_const)
-                                && a.any_node(&mut |m| names_dest(m))
+                                && (a.any_node(&mut |m| names_dest(m))
+                                    || field_place
+                                        .as_ref()
+                                        .is_some_and(|place| self.is_holder_of(a, place)))
                         })
                 }
-                Value::CallRef(_, args) => args.iter().any(|a| a.any_node(&mut |m| names_dest(m))),
+                Value::CallRef(_, args) => {
+                    field_place
+                        .as_ref()
+                        .is_some_and(|place| self.closure_may_reach(place.0, false))
+                        || args.iter().any(|a| a.any_node(&mut |m| names_dest(m)))
+                }
                 _ => false,
             })
         })
@@ -7299,16 +7421,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         // A place PREFIX handed to a function — `tp(v, 0)` for the destination `v.vars[0].td` —
         // lets the callee read the destination through it, which no rename can redirect: such
-        // a part is a read, and only staging below carries it (loft#2335).
-        let reads_through = |this: &Self, n: &Value| match (&field_place, n) {
-            (Some(place), Value::Call(d, args)) if !this.data.def(*d).name().starts_with("Op") => {
-                args.iter().any(|a| {
-                    this.field_place(a).is_some_and(|p| {
-                        p.0 == place.0 && p.1.len() < place.1.len() && place.1.starts_with(&p.1)
-                    })
-                })
-            }
-            _ => false,
+        // a part is a read, and only staging below carries it (loft#2335).  A prefix handed to a
+        // `&` parameter — `grow(b)` for `b.v`, lowered to `OpCreateStack(b)` — is the same
+        // hand-over, and its callee may write the destination too.  @FR-E-Asgn
+        let reads_through = |this: &Self, n: &Value| {
+            field_place
+                .as_ref()
+                .is_some_and(|place| this.gives_holder_to_a_call(n, place))
         };
         let reads = {
             let ro: Vec<&Value> = parts.iter().map(|p| &**p).collect();
@@ -7773,9 +7892,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     || self.reads_destination_by_another_name(dest, in_t, parts);
             };
             // A read under another name — a view of the field, an index that may be the same
-            // element — reads it too (loft#2397).
+            // element — reads it too (loft#2397), and so may a call given the field's holder
+            // (loft#2996).
             return parts.iter().any(|v| {
-                v.any_node(&mut |n| self.field_place(n).is_some_and(|p| p == dest_place))
+                v.any_node(&mut |n| {
+                    self.field_place(n).is_some_and(|p| p == dest_place)
+                        || self.gives_holder_to_a_call(n, &dest_place)
+                })
             }) || self.reads_destination_by_another_name(dest, in_t, parts);
         }
         is_var
@@ -7784,9 +7907,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             && (!self.assign_replaces
                 || self.is_amp_vector_local(vec)
                 || matches!(self.vars.tp(vec).base(), Type::RefVar(_)))
-            && parts
-                .iter()
-                .any(|v| self.value_may_read_vector_place(vec, v))
+            && parts.iter().any(|v| {
+                self.value_may_read_vector_place(vec, v) || self.captured_and_called(vec, v)
+            })
+    }
+
+    /// Does `val` call a function value while a closure holds the local `vec`?
+    fn captured_and_called(&self, vec: u16, val: &Value) -> bool {
+        vec != u16::MAX
+            && self.vars.is_captured(vec)
+            && val.any_node(&mut |n| matches!(n, Value::CallRef(..)))
     }
 
     /// The element variable of a literal no context typed, once its items are read.

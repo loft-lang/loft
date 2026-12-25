@@ -342,7 +342,7 @@ fn put_int_at(s: integer, r: integer, p: integer, fld: integer, wide: boolean, v
   }
 }
 
-// `reflect_type(kt)` / `type_named(name)` (native.rs `reflect_type_into`): a `TypeInfo` record
+// `reflect_type(kt)` / `type_named(name)` (`reflect_type_into`): a `TypeInfo` record
 // for type `kt` in a store of its own — its name, kind, size, collection and element, then the
 // field, variant and key vectors — its reference pushed.  The record positions are the
 // program schema's `TypeInfo`, `FieldInfo`, `VariantInfo`, `KeyInfo`.
@@ -459,7 +459,7 @@ fn data_field(self: state::State, kt: integer, position: integer) -> integer {
   -1
 }
 
-// `field_value(x, position)` / `field_value(x, path)` (native.rs `reflect_field_at`): the value
+// `field_value(x, position)` / `field_value(x, path)` (`reflect_field_at`): the value
 // at a reflected position of the record `(vs, vr, vp)` of type `kt` — each step of a path an
 // inline record field — as a `ValueInfo` in a store of its own, its reference pushed.  A
 // position no data field begins at, or a null record, answers `OtherKind` with nothing read;

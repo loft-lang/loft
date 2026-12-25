@@ -622,40 +622,136 @@ fn syn_binds_from_coalesce(e: el::El, n: integer, name: text) -> boolean {
 // does not own — a `??`, or a view its dep list names (`x = v[i]!`, loft#2965) — gives the
 // buffer its name back, the variable table its flags back, and pass 2 never renames it.
 // `LOFT_NO_MIXED_MID_RETURN_UNRENAME=1` keeps the rename.
-pub fn unrename_mixed_mid_returns(e: el::El, vars: el_vars::Vars, d: integer, body: integer) {
+pub fn unrename_mixed_mid_returns(e: el::El, vars: el_vars::Vars, d: integer, body: integer, code: ir::Node) {
   mine = [for r in e.mid_renames if r.fn_nr == d { r }];
   e.mid_renames = [for r in e.mid_renames if r.fn_nr != d { r }];
   if env_variable("LOFT_NO_MIXED_MID_RETURN_UNRENAME") != null {
     return;
   }
   for r in mine {
-    name = el_vars::name_of(vars, r.local);
     views_another = false;
     for dv in el_types::deps(el_vars::tp(vars, r.local)) {
       if dv != r.local {
         views_another = true;
       }
     }
-    if !views_another && !syn_binds_from_coalesce(e, body, name) {
-      continue;
+    if views_another || syn_binds_from_coalesce(e, body, el_vars::name_of(vars, r.local)) {
+      take_back_rename(e, vars, r);
+    } else if dies_in_an_inner_block(code, r.local) {
+      // Whether such a local's type runs a hook is known once every declaration is read
+      // (`unrename_block_locals`).
+      e.mid_renames += [r];
     }
-    if attr_nr(el::def(e, d), name) != r.attr {
-      continue;
+  }
+}
+
+// `@FR-H-Drop`'s scope-end clause with `@FR-O-Buffer` (`Parser::unrename_block_locals`), between
+// the passes: a local of an inner block, renamed onto the return buffer at a `return` in it, that
+// the block may also end without returning.  The buffer lives to the function's end, the local to
+// its block's, so where its type runs a hook the buffer gets its name back (loft#2979).
+// `LOFT_NO_BLOCK_LOCAL_UNRENAME=1` keeps the rename.
+pub fn unrename_block_locals(e: el::El) {
+  renames = [for r in e.mid_renames { r }];
+  e.mid_renames = [];
+  if env_variable("LOFT_NO_BLOCK_LOCAL_UNRENAME") != null {
+    return;
+  }
+  for r in renames {
+    vars = el_vars::load(el::def(e, r.fn_nr).variables);
+    held = match el_types::base(el_vars::tp(vars, r.local)) {
+      TyReference { n } => n,
+      TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+      _ => -1
+    };
+    if held >= 0 && el_types::owns_droppable(e, held, []) && take_back_rename(e, vars, r) {
+      e.b.data.definitions[r.fn_nr].variables = el_vars::stored(vars);
     }
-    e.b.data.definitions[d].attributes[r.attr].name = "__retbuf";
-    e.b.data.definitions[d].attributes[r.attr].name_made = true;
-    vars.vars[r.local].argument = false;
-    vars.defined[r.local] = r.defined;
-    vars.vars[r.local].stack_allocated = r.stack_allocated;
-    if r.placeholder >= 0 {
-      el_vars::become_argument(vars, r.placeholder);
-      if !r.placeholder_skip_free {
-        vars.vars[r.placeholder].skip_free = false;
+  }
+}
+
+// Give the buffer a `return` renamed onto local `r.local` its own name back, and the variable table
+// its flags.  Answers false where the attribute no longer carries the local's name.
+fn take_back_rename(e: el::El, vars: el_vars::Vars, r: el::MidRename) -> boolean {
+  d = r.fn_nr;
+  name = el_vars::name_of(vars, r.local);
+  if attr_nr(el::def(e, d), name) != r.attr {
+    return false;
+  }
+  e.b.data.definitions[d].attributes[r.attr].name = "__retbuf";
+  e.b.data.definitions[d].attributes[r.attr].name_made = true;
+  vars.vars[r.local].argument = false;
+  vars.defined[r.local] = r.defined;
+  vars.vars[r.local].stack_allocated = r.stack_allocated;
+  if r.placeholder >= 0 {
+    el_vars::become_argument(vars, r.placeholder);
+    if !r.placeholder_skip_free {
+      vars.vars[r.placeholder].skip_free = false;
+    }
+  }
+  e.mixed_mid_fn += [d];
+  e.mixed_mid_name += [name];
+  true
+}
+
+struct BlockBinds { falls: boolean }
+
+// Is `v` a local of blocks inside `code` alone, one of which can end without leaving the function?
+// A local's block is the one that binds it (`@FR-B-Scope`); a block that always returns hands it out
+// on every path.  `v` is already the return buffer here, so a delivery's own writes to it (a
+// `return`'s value, a tail's copy) are the buffer's and say nothing about the local.
+fn dies_in_an_inner_block(code: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(code) {
+    NdBlock { block } => {
+      found = BlockBinds { falls: false };
+      outer = false;
+      for op in block[0].operators {
+        if binds_here(op, v, found) {
+          outer = true;
+        }
+      }
+      found.falls && !outer
+    },
+    _ => false
+  }
+}
+
+// Whether `n` binds `v` outside any block of its own, and into `found` whether a block in `n` that
+// binds it can fall through.
+fn binds_here(n: ir::Node, v: integer, found: BlockBinds) -> boolean {
+  u = el_ir::unspan(n);
+  inner = match u {
+    NdBlock { block } => block,
+    NdLoop { block } => block,
+    _ => []
+  };
+  if len(inner) > 0 {
+    bl = inner[0]!;
+    if (u is NdBlock) && (bl.name == "one_buffer_chain" || bl.name == "materialized_view_return") {
+      return false;
+    }
+    home = false;
+    for op in bl.operators {
+      if binds_here(op, v, found) {
+        home = true;
       }
     }
-    e.mixed_mid_fn += [d];
-    e.mixed_mid_name += [name];
+    if home && !((bl.result[0] ?? ir::TyVoid) is TyNever) {
+      found.falls = true;
+    }
+    return false;
   }
+  match u {
+    NdReturn => { return false; },
+    NdSet { var } => if var == v { return true; },
+    _ => {}
+  }
+  home = false;
+  for c in el_ir::children(u) {
+    if binds_here(c, v, found) {
+      home = true;
+    }
+  }
+  home
 }
 
 // Did pass 1 find the local named `n` renamed at a `return` and bound from a `??`?
@@ -831,7 +927,7 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
       NdBlock { block } => {
         lb = literal_backing_store(block[0]);
         bl = block[0];
-        if len(bl.operators) == 0 || lb == buf {
+        if len(bl.operators) == 0 || lb == buf || (lb >= 0 && el_ex_copy::literal_delivered(bl)) {
           return n;
         }
         b = ir::NdVar { n: buf };
@@ -1061,7 +1157,7 @@ pub fn stored(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> ir::Node?
   el_convert::convert_store(e, vars, x.code, x.tp, to)
 }
 
-// port: data.rs display_type_name (`type_name_with`, named)
+// `type_name_with`, named.
 // A type as its reader writes it: an integer by its source spelling, inside a collection or a
 // function type too (loft#1824); an instance of a generic struct as its template applied to its
 // arguments, never by its key, which no program can write (loft#2072); any other type by its name.
@@ -1124,7 +1220,6 @@ pub fn instance_display(e: el::El, n: integer) -> text {
   "{el::def(e, d.instance_of).name}<{join([for a in d.instance_args { display_type_name(e, a) }], ", ")}>"
 }
 
-// port: data.rs integer_spec_name
 // An integer's source spelling: `integer` / `byte` for the templates (`IntegerSpec::
 // source_name`), a width alias by its range — never by width and sign alone (loft#1247) — else
 // an alias some source declares, else the range.
@@ -1149,7 +1244,7 @@ pub fn integer_spec_name(e: el::El, s: ir::IntegerSpec) -> text {
   if a != "" { a } else { "integer limit({s.min}, {s.max})" }
 }
 
-// port: data.rs integer_alias_any_source (all sources)
+// All sources.
 // The first type alias of exactly this range and width, the standard library's first; "" for
 // none.  The range and the width identify the type (a slot's not-null claim does not), the width
 // the alias's own `size(N)` where its range is plain (loft#1938); a user's alias is the fallback,
@@ -1201,7 +1296,28 @@ pub fn leftmost(e: el::El, n: integer) -> integer {
   }
 }
 
-// port: objects.rs parse_var_inner (`Value::Var(into)` without `.` / `[` / `#` / `as`)
+// `n` without the parentheses around it.
+pub fn unparen(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SParen { e: pe } => if pe == null { n } else { unparen(e, pe!) },
+    _ => n
+  }
+}
+
+// The vector literal or comprehension a right side in parentheses starts with (`([7])`,
+// `([7] + w)`): the value a place takes, so the place's type says what it holds.  -1 for a right
+// side without parentheses, and for a literal something else reads (`([1, 2].map(f))`).
+pub fn paren_value(e: el::El, n: integer, inside: boolean = false) -> integer {
+  match e.p.nodes[n] {
+    SParen { e: pe } => if pe == null { -1 } else { paren_value(e, pe!, inside: true) },
+    SBin { op, l } => if op == "+" { paren_value(e, l, inside) } else { -1 },
+    SVecLit => if inside { n } else { -1 },
+    SComprehension => if inside { n } else { -1 },
+    _ => -1
+  }
+}
+
+// `Value::Var(into)` without `.` / `[` / `#` / `as`.
 pub fn bind_copy_leaf(e: el::El, n0: integer) -> integer {
   n = n0;
   for _step in 0..64 {
@@ -1428,7 +1544,7 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
     NdSpan { inner } => place_root(e, inner),
     NdVar { n: v } => v,
     NdTupleGet { var } => var,
-    NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_root(e, t) } else { -1 },
+    NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_root(e, t) } else if calls(e, el_ir::unspan(t), "OpNullRefSentinel") { place_root(e, f) } else { -1 },
     NdBlock { block } => {
       bl = block[0]!;
       if (bl.name == "place_ref_call" || bl.name == "place_ref_ret") && len(bl.operators) >= 2 {
@@ -1458,7 +1574,7 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
       if (bl.name == "nullable_slot_read" || bl.name == "ncr") && len(bl.operators) > 0 {
         return match el_ir::unspan(bl.operators[0]!) {
           NdSet { inner: rhs } => place_root(e, rhs),
-          _ => place_root(e, bl.operators[-1]!),
+          _ => place_root(e, bl.operators[0]!),
         };
       }
       if bl.name == "tvfield" && len(bl.operators) >= 3 {
@@ -1927,9 +2043,9 @@ pub fn pm_bounds(e: el::El, n: ir::Node) -> Bounds {
 }
 
 // A local's definition: what it is set from.
-pub struct VarSet { pub v: integer, pub rhs: ir::Node }
+pub struct BoundSet { pub v: integer, pub rhs: ir::Node }
 
-pub struct ViewCtx { pub sets: vector<VarSet>, pub xs: vector<integer>, pub selfs: vector<integer>, pub assumed: vector<integer> = [], pub whole_bind_views: boolean = false }
+pub struct ViewCtx { pub sets: vector<BoundSet>, pub xs: vector<integer>, pub selfs: vector<integer>, pub assumed: vector<integer> = [], pub whole_bind_views: boolean = false }
 
 pub struct Leaves { pub found: boolean, pub all: boolean }
 
@@ -3055,7 +3171,7 @@ pub fn wide_spec() -> ir::IntegerSpec {
   ir::IntegerSpec { min: -2147483647, max: 4294967295, not_null: false, forced_size: 0 }
 }
 
-// `rename` (src/parser/mod.rs): an operator token's `Op…` name.
+// `rename`: an operator token's `Op…` name.
 pub fn rename(op: text) -> text {
   if op == "*" { return "Mul"; }
   if op == "+" { return "Add"; }
@@ -3079,7 +3195,6 @@ pub fn rename(op: text) -> text {
   op
 }
 
-// port: generics.rs has_bound_for_method
 // Does a bound of the type variable `holder` (else of the function being read) declare `method`
 // with `arity` parameters, itself or through an interface it extends (`@FR-G-Iface`)?
 pub fn has_bound_for_method(e: el::El, method: text, holder: integer, arity: integer) -> boolean {
@@ -3422,7 +3537,7 @@ fn has_null_ref_sentinel(e: el::El, n: ir::Node) -> boolean {
   false
 }
 
-// `Parser::place_buffer_of` (src/parser/expressions.rs): `@FR-R-Place`'s admission for "the buffer
+// `Parser::place_buffer_of`: `@FR-R-Place`'s admission for "the buffer
 // IS the place", shared by `h.v = f(…)` and `H { v: f(…) }`.
 pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node) -> PlaceBuf? {
   if e.first_pass || (env_variable("LOFT_NO_BUFFER_IS_PLACE") ?? "0") != "0" {
@@ -3456,7 +3571,7 @@ pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::No
   }
 }
 
-// `Parser::place_answer_copy` (src/parser/expressions.rs): `@FR-R-Place`'s foreign-exit clause —
+// `Parser::place_answer_copy`: `@FR-R-Place`'s foreign-exit clause —
 // the call handed the place, then its answer copied in when the exit taken answered another store.
 pub fn place_answer_copy(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node, vr: integer, elem_tp: ir::Node) -> vector<ir::Node> {
   tp = el_types::with_deps(el_vars::tp(vars, vr), [vr]);
@@ -3469,7 +3584,7 @@ pub fn place_answer_copy(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::
   [el_ir::v_set(ans, rhs), ir::NdIf { cond: same, t: ir::NdNull, f: copy }]
 }
 
-// `@FR-I-For` (`objects.rs:5911`): is `n` a loop source place (variable, `OpGet*` / `OpVarRef` chain, or `tvfield` off one)?
+// `@FR-I-For`: is `n` a loop source place (variable, `OpGet*` / `OpVarRef` chain, or `tvfield` off one)?
 pub fn is_loop_source_place(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdVar { n: _ } => true,
@@ -3479,7 +3594,7 @@ pub fn is_loop_source_place(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-// `@FR-I-For` (`objects.rs:5894`): record on the innermost active loop every place a loop source reads.
+// `@FR-I-For`: record on the innermost active loop every place a loop source reads.
 pub fn record_loop_source_places(e: el::El, vars: el_vars::Vars, n: ir::Node) {
   if len(vars.active_loops) == 0 {
     return;
@@ -3508,7 +3623,7 @@ pub fn record_loop_source_places(e: el::El, vars: el_vars::Vars, n: ir::Node) {
   }
 }
 
-// `@FR-I-For` (`expressions.rs:2116`): raise a held `loop-source-written` notice unless `next_stmt_expr` leaves the loop (`return`, or bare `break` of the innermost loop).
+// `@FR-I-For`: raise a held `loop-source-written` notice unless `next_stmt_expr` leaves the loop (`return`, or bare `break` of the innermost loop).
 pub fn settle_loop_write(e: el::El, vars: el_vars::Vars, next_stmt_expr: integer = -1) {
   if len(vars.pending_loop_write) == 0 {
     return;
@@ -3530,4 +3645,4 @@ pub fn settle_loop_write(e: el::El, vars: el_vars::Vars, next_stmt_expr: integer
   el::diag_warn(e, "loop-source-written", pw.at, "the loop read {pw.what} once, before its first round, so this write does not change what the loop walks — to loop until a condition changes, use `while`");
 }
 
-// `@FR-I-For` (`expressions.rs:2073`): `check_loop_source_write` lives in `el_ex_loop`.
+// `@FR-I-For`: `check_loop_source_write` lives in `el_ex_loop`.

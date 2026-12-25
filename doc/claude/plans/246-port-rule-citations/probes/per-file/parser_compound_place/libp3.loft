@@ -1,0 +1,4 @@
+pub enum VpShape { VpDot { pub w: integer }, VpBox { pub w: integer, pub h: integer } }
+pub fn vp_size(s: const VpShape) -> integer { match s { VpDot { w } => w, VpBox { w, h } => w * h } }
+operator plus(self: VpShape, o: VpShape) -> VpShape { VpDot { w: vp_size(self) + vp_size(o) } }
+pub fn vp_grow(s: VpShape, n: integer) { for i in 0..n { s += VpDot { w: 10 + i }; } }

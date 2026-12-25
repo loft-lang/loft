@@ -533,6 +533,88 @@ pub fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
   ""
 }
 
+// A TOML string or single-line string array (`"a"` or `["a", "b"]`).
+fn toml_string_list(v: text) -> vector<text> {
+  out: vector<text> = [];
+  s = v.trim();
+  if s == "" {
+    return out;
+  }
+  if starts_with(s, "[") {
+    body = s[1..];
+    if body.ends_with("]") {
+      body = body[..size(body) - 1];
+    }
+    for part in body.split(',') {
+      u = toml_unquote(part.trim());
+      if u != "" {
+        out += [u];
+      }
+    }
+    return out;
+  }
+  u = toml_unquote(s);
+  if u != "" {
+    out += [u];
+  }
+  out
+}
+
+// `Parser::register_c_libraries`: record `[c] libs`, `shim`, and `optional_libs` of `f`'s package
+// once per bundle so emitted C carries the same `loft_clibs` / `loft_cboundlibs` metadata as Rust.
+pub fn register_package_c_libraries(e: el::El, f: text) {
+  if e.default || f == "" {
+    return;
+  }
+  pkg_dir = package_root(el::absolute(f));
+  if pkg_dir == "" {
+    return;
+  }
+  toml = "{pkg_dir}/loft.toml";
+  c_libs = toml_string_list(toml_raw(toml, "[c]", 0, "libs"));
+  c_shims = toml_string_list(toml_raw(toml, "[c]", 0, "shim"));
+  c_opt = toml_string_list(toml_raw(toml, "[c]", 0, "optional_libs"));
+  if len(c_libs) == 0 && len(c_shims) == 0 && len(c_opt) == 0 {
+    return;
+  }
+  for cl in e.b.c_libraries {
+    if cl.pkg_dir == pkg_dir {
+      return;
+    }
+  }
+  pkg_name = toml_unquote(toml_raw(toml, "[package]", 0, "name"));
+  if pkg_name == "" {
+    slash = pkg_dir.rfind("/") ?? -1;
+    pkg_name = if slash >= 0 { pkg_dir[slash + 1..] } else { pkg_dir };
+  }
+  pkg_ver = toml_unquote(toml_raw(toml, "[package]", 0, "version"));
+  if pkg_ver == "" {
+    pkg_ver = "0";
+  }
+  for l in c_libs {
+    e.b.c_libraries += [ir::ImageCLib {
+      name: l, pkg_dir: pkg_dir, optional: false, shim: "",
+      shipped: "", links: "", bound: "", archive: "", variants: "",
+      package: pkg_name, version: pkg_ver, export_dynamic: ""
+    }];
+  }
+  if len(c_shims) > 0 {
+    abs_shims = [for sh in c_shims { if starts_with(sh, "/") { sh } else { "{pkg_dir}/{sh}" } }];
+    e.b.c_libraries += [ir::ImageCLib {
+      name: "", pkg_dir: pkg_dir, optional: false, shim: join(abs_shims, "\n"),
+      shipped: "", links: "", bound: "", archive: "", variants: "",
+      package: pkg_name, version: pkg_ver, export_dynamic: ""
+    }];
+  }
+  for ol in c_opt {
+    e.b.c_libraries += [ir::ImageCLib {
+      name: ol, pkg_dir: pkg_dir, optional: true, shim: "",
+      shipped: "", links: "", bound: "", archive: "", variants: "",
+      package: pkg_name, version: pkg_ver, export_dynamic: ""
+    }];
+  }
+}
+
 // A raw TOML string value without its quotes ("" for no quoted string).
 pub fn toml_unquote(v: text) -> text {
   q = v.find("\"");

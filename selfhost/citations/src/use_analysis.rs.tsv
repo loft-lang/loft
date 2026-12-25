@@ -17,7 +17,7 @@ port	selfhost/src/scope_scan_set.loft
 port	selfhost/src/scope_text_replace.loft
 port	selfhost/src/scope_use_analysis.loft
 port	selfhost/src/scope_witness.loft
-registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
+registered	@PLN249	the port owes it: under the per-file build (probed, a wrong answer: probes/per-file/use_analysis) return ownership, never-mints, heap delivery and return places of a placed callee are read from its absent body or its signature (`own::return_ownership`, `binds::never_mints`), and the header neither carries `@returns`/`return_places` nor are they read — loft-in-loft parity, @PLN91
 registered	@PLN166	Names the hasher the Rust pass's own maps use; the port's maps are the runtime's and have no hasher to choose.
 registered	COPY_DIAGNOSTICS.md	The copy diagnostic rows and their report (`--report-copies`, `LOFT_WARN_COPIES`) are host tooling the port does not replace, as its header says.
 registered	@PLN131	The copy-site locations and the fixes' tiers serve the diagnostic rows and suggestions, host tooling the port does not replace: its diagnostics carry no fixes.
@@ -39,11 +39,9 @@ registered	loft#2039	Inside `warn_copies`, the copy diagnostic rows, host toolin
 registered	loft#2342	Inside `warn_copies`, the copy diagnostic rows, host tooling the port does not replace.
 registered	loft#1190	Inside `survival_class`, the copy survival split, which the port does not carry as its header says.
 registered	loft#1460	`root_element_index`'s literal-index sparing is left out of the port's view walk, which answers a superset of the Rust as its header says.	selfhost/src/scope_view_walk.loft
-registered	@C182	the port owes it: a missing warning (`lost-write`, the dead-after-write half); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@F126	the port owes it: a missing warning (`lost-write`, the dead-store half); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1227	the port owes it: a missing warning (`linked-group-double-fill`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1397	the port owes it: a missing warning (`variant-overwritten-binding`); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#2026	the port owes it: a missing warning (`lost-write`, with its bound-only-to-null exemption); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	tests/frontend_counts.rs	the port owes it: a missing warning (`lost-write`, the dead-after-write half this test counts); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#670	the port owes it: a whole-element `OpCopyRecord` counted as a write in the work-buffer dead-store decline; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
 registered	@PLN253	stands under a switch that is off by default (`LOFT_PIN_RETURN_CLASS`); the port has no such switch.

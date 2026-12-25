@@ -1,0 +1,502 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-H-Drop`, `@FR-O-Owner` (loft#2992): a tuple member that is a vector whose elements run a drop
+// hook has a local of its own: `t = (f(1), 7)` is written `m = null; t = ({ m = f(1); m }, 7)`.
+//
+// A tuple is no store: its member names the producer the value was made in, a call's buffer or a
+// literal's backing, and no release asked the member.  The local is asked as any other is, so a
+// rebind, a branch, a pass of a loop and every way out of the block release what the member holds.
+// A tuple handed to a call straight away has such locals too, and a destructuring bind binds the
+// local it names.
+//
+// A tuple rebuilt from its own members reads a snapshot of them (`_tsnap_N`).  The snapshot takes
+// the members over (`@FR-H-Move`) and lives in a block of its own around that statement, so what
+// it displaced is released there.  A write of one member releases what it held without its hook
+// (`@FR-H-Drop-Not`).  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use ir_pass_tree;
+use opt_vr_leaves;
+use scope_arm_binds;
+use scope_fn;
+use scope_move_elide;
+
+// A member with a local of its own; `path` leads to it through the tuples it is nested in.
+struct Member { tuple: integer, path: vector<integer>, local: integer }
+
+// A statement that reads a snapshot of the tuple it writes; `put` the one member written, -1 for
+// the whole tuple.
+struct Snap { snap: integer, of: integer, put: integer }
+
+struct Binds {
+  get_field: integer,
+  clear_vector: integer,
+  snaps: vector<Snap>,
+  members: vector<Member>,
+  // The variables an enclosing statement list already names.
+  named: vector<integer>,
+  // The locals the statement being written needs declared ahead of it.
+  ahead: vector<integer>,
+  // The producers made for calls through a function value, declared at the body's head.
+  minted: vector<integer>,
+}
+
+// Give each droppable vector member its local, in every body from `from` on.
+pub fn bind_members(b: ir::Bundle, from: integer) {
+  if env_variable("LOFT_NO_TUPLE_BINDS") != null {
+    return;
+  }
+  for d_nr in from..len(b.data.definitions) {
+    for d in b.data.definitions[d_nr..d_nr + 1] {
+      if d.def_type != 1 || len(d.code) == 0 || !builds_a_tuple(d.code[0]!) {
+        continue;
+      }
+      c = Binds { get_field: scope_fn::def_nr(b, "OpGetField"), clear_vector: scope_fn::def_nr(b, "OpClearVector"), snaps: [], members: [], named: [], ahead: [], minted: [] };
+      for t in 0..len(d.variables.variables) {
+        if is_asked(d.variables, t) && literals_only(d.code[0]!, d.variables, t) {
+          typed = typed_members(b, d.variables, t, scope_fn::tp(d.variables, t), [], c);
+          d.variables.variables[t].type_def = [typed];
+        }
+      }
+      snapshots(d.code[0]!, d.variables, c);
+      for sn in c.snaps {
+        typed = snapshot_type(b, d.variables, sn, c);
+        d.variables.variables[sn.snap].type_def = [typed];
+      }
+      code = walk(b, d.code[0]!, d.variables, c);
+      d.code = [scope_arm_binds::declared(code, c.minted)];
+    }
+  }
+}
+
+fn builds_a_tuple(n: ir::Node) -> boolean {
+  if n is NdTuple {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if builds_a_tuple(c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_asked(f: ir::Function, t: integer) -> boolean {
+  scope_fn::tp(f, t) is TyTuple && !scope_fn::is_argument(f, t) && !scope_fn::is_compiler_generated(f, t) && !scope_fn::is_captured(f, t)
+}
+
+fn is_member(b: ir::Bundle, e: ir::TypeT) -> boolean {
+  scope_fn::base(e) is TyVector && opt_vr_leaves::owns_droppable(b, e)
+}
+
+// `tp`, the type of `t` at `path`, with a local minted for each member that needs one, and named by it.
+fn typed_members(b: ir::Bundle, f: ir::Function, t: integer, tp: ir::TypeT, path: vector<integer>, c: Binds) -> ir::TypeT {
+  match tp {
+    TyTuple { elems } => ir::TyTuple { elems: [for e in elems { typed_members(b, f, t, e, path + [e#index], c) }] },
+    _ => {
+      if !is_member(b, tp) {
+        return tp;
+      }
+      // (A snapshot's local owns what it took over, so its name is not a temporary's.)
+      name = scope_fn::name(f, t);
+      if name.starts_with("_") { name = name[1..]; }
+      for i in path {
+        name += ".{i}";
+      }
+      m = scope_fn::add_temp_var(f, "{name}#{t}", scope_fn::without_deps(scope_fn::base(tp)));
+      c.members += [Member { tuple: t, path: path, local: m }];
+      scope_move_elide::with_deps(tp, [m])
+    }
+  }
+}
+
+// The snapshots of tuples whose members have locals.
+fn snapshots(n: ir::Node, f: ir::Function, c: Binds) {
+  ops: vector<ir::Node> = match n {
+    NdInsert { items } => items,
+    NdBlock { block } => block[0].operators,
+    NdLoop { block } => block[0].operators,
+    _ => []
+  };
+  for i in 1..len(ops) {
+    sn = bound_var(ops[i - 1]!);
+    if sn >= 0 && scope_fn::fn_label(f, sn).starts_with("_tsnap_") {
+      match scope_fn::unspan(ops[i]!) {
+        NdSet { var: t } => if has_local(c, t) { c.snaps += [Snap { snap: sn, of: t, put: -1 }]; },
+        NdTuplePut { var: t, idx } => if has_local(c, t) { c.snaps += [Snap { snap: sn, of: t, put: idx }]; },
+        _ => {}
+      }
+    }
+  }
+  for k in scope_fn::children(n) {
+    snapshots(k, f, c);
+  }
+}
+
+fn snap_of(c: Binds, v: integer) -> Snap? {
+  for sn in c.snaps {
+    if sn.snap == v {
+      return sn;
+    }
+  }
+  null
+}
+
+// Does the snapshot take member `i` over?  One a member write leaves alone is only read.
+fn taken(sn: Snap, i: integer) -> boolean {
+  sn.put < 0 || sn.put == i
+}
+
+fn snapshot_type(b: ir::Bundle, f: ir::Function, sn: Snap, c: Binds) -> ir::TypeT {
+  match scope_fn::tp(f, sn.snap) {
+    TyTuple { elems } => ir::TyTuple { elems: [for e in elems {
+      m = local_of(c, sn.of, [e#index]);
+      if taken(sn, e#index) {
+        typed_members(b, f, sn.snap, e, [e#index], c)
+      } else if m >= 0 {
+        scope_move_elide::with_deps(e, [m])
+      } else {
+        e
+      }
+    }] },
+    _ => scope_fn::tp(f, sn.snap)
+  }
+}
+
+fn bound_var(n: ir::Node) -> integer {
+  match scope_fn::unspan(n) { NdSet { var } => var, _ => -1 }
+}
+
+fn local_of(c: Binds, t: integer, path: vector<integer>) -> integer {
+  for m in c.members {
+    if m.tuple == t && m.path == path {
+      return m.local;
+    }
+  }
+  -1
+}
+
+fn has_local(c: Binds, t: integer) -> boolean {
+  len([for m in c.members if m.tuple == t { 1 }]) > 0
+}
+
+// Is `t` bound to tuples written out alone, none of whose members reads the `t` it replaces behind
+// a member that is bound first?
+fn literals_only(n: ir::Node, f: ir::Function, t: integer) -> boolean {
+  match n {
+    NdSet { var: v, inner } => if v == t && !writes_out(inner, t) { return false; },
+    NdTuplePut { var: v, idx, inner } => if v == t && (names(inner, t) || holds_a_tuple(scope_fn::tp(f, t), idx)) { return false; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if !literals_only(c, f, t) {
+      return false;
+    }
+  }
+  true
+}
+
+fn holds_a_tuple(tp: ir::TypeT, idx: integer) -> boolean {
+  match tp { TyTuple { elems } => (elems[idx] ?? ir::TyVoid) is TyTuple, _ => true }
+}
+
+fn writes_out(n: ir::Node, t: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdNull => true,
+    NdTuple { items } => len([for i in items if i#index > 0 && names(i, t) { 1 }]) == 0,
+    NdIf { t: a, f: o } => writes_out(a, t) && writes_out(o, t),
+    NdBlock { block } => len(block[0].operators) > 0 && writes_out(block[0].operators[-1]!, t),
+    NdReturn => true,
+    NdBreak => true,
+    NdContinue => true,
+    _ => false
+  }
+}
+
+fn named_here(n: ir::Node) -> integer {
+  match n {
+    NdSet { var } => var,
+    NdVar { n: v } => v,
+    NdTupleGet { var } => var,
+    NdTuplePut { var } => var,
+    _ => -1
+  }
+}
+
+fn names(n: ir::Node, t: integer) -> boolean {
+  if named_here(n) == t {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if names(c, t) {
+      return true;
+    }
+  }
+  false
+}
+
+fn walk(b: ir::Bundle, n: ir::Node, f: ir::Function, c: Binds) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: walk(b, inner, f, c) },
+    NdBlock { block } => return ir::NdBlock { block: [with_ops(block[0], listed(b, block[0].operators, f, c))] },
+    NdLoop { block } => return ir::NdLoop { block: [with_ops(block[0], listed(b, block[0].operators, f, c))] },
+    // The snapshot and what is rebuilt from it: a block of their own, at whose end it is released.
+    NdInsert { items } => {
+      sn = if len(items) == 2 { snap_of(c, bound_var(items[0]!)) } else { null };
+      if sn != null {
+        ops = [for i in items { i }];
+        kept = local_of(c, sn!.snap, [sn!.put]);
+        // A member write runs no hook on what it displaced.
+        if sn!.put >= 0 && kept >= 0 {
+          ops += [ir::NdCall { def_nr: c.clear_vector, args: [ir::NdVar { n: kept }] }];
+        }
+        return ir::NdBlock { block: [ir::Block { name: "tuple_self_read", operators: listed(b, ops, f, c), result: [ir::TyVoid], scope: 0, var_size: 0 }] };
+      }
+      return ir::NdInsert { items: [for i in grouped(items, c) { walk(b, i, f, c) }] };
+    },
+    _ => {}
+  }
+  mine = match n {
+    NdSet { var: t, inner } => if has_local(c, t) || snap_of(c, t) != null { ir::NdSet { var: t, inner: bound(untaken(inner, t, c), t, [], f, c) } } else { n },
+    NdTuplePut { var: t, idx, inner } => {
+      m = local_of(c, t, [idx]);
+      if m < 0 { n } else {
+        put = ir::NdTuplePut { var: t, idx: idx, inner: walk(b, held(inner, m, f, c), f, c) };
+        // Where the value read the tuple, the snapshot has already taken the old member over.
+        if len([for sn in c.snaps if sn.of == t && names(inner, sn.snap) { 1 }]) > 0 {
+          return put;
+        }
+        return ir::NdInsert { items: [ir::NdCall { def_nr: c.clear_vector, args: [ir::NdVar { n: m }] }, put] };
+      }
+    },
+    // A member copied whole is read through its local, so the copy takes its release over.
+    NdCall { def_nr, args } => if len(args) > 1 && copies_whole(b, def_nr) && member_read(args[1]!, c) >= 0 {
+      ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == 1 { ir::NdVar { n: member_read(a, c) } } else { a } }] }
+    } else { ir::NdCall { def_nr: def_nr, args: [for a in args { handed(b, a, f, c) }] } },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { handed(b, a, f, c) }] },
+    _ => n
+  };
+  kids = scope_fn::children(mine);
+  if len(kids) == 0 {
+    return mine;
+  }
+  ir_pass_tree::with_children(mine, [for k in kids { walk(b, k, f, c) }])
+}
+
+// A statement list with each snapshot and the statement that reads it as one.
+fn grouped(ops: vector<ir::Node>, c: Binds) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for op in ops {
+    if len(out) > 0 && snap_of(c, bound_var(out[-1]!)) != null {
+      out[-1] = ir::NdInsert { items: [out[-1]!, op] };
+    } else {
+      out += [op];
+    }
+  }
+  out
+}
+
+fn snap_block(ops: vector<ir::Node>, c: Binds) -> boolean {
+  len(ops) > 0 && len(ops) <= 3 && snap_of(c, bound_var(ops[0]!)) != null && (len(ops) == 2 || calls_clear(ops[-1]!, c))
+}
+
+fn calls_clear(n: ir::Node, c: Binds) -> boolean {
+  match n { NdCall { def_nr } => def_nr == c.clear_vector, _ => false }
+}
+
+fn copies_whole(b: ir::Bundle, d_nr: integer) -> boolean {
+  nm = b.data.definitions[d_nr]!.name;
+  nm == "OpAppendVector" || nm == "OpReplaceVector"
+}
+
+// The local of the tuple member `n` reads, -1 for anything else.
+fn member_read(n: ir::Node, c: Binds) -> integer {
+  match scope_fn::unspan(n) { NdTupleGet { var, idx } => local_of(c, var, [idx]), _ => -1 }
+}
+
+// `n`, the value of a snapshot, with each member it does not take over read where it is.
+fn untaken(n: ir::Node, v: integer, c: Binds) -> ir::Node {
+  sn = snap_of(c, v);
+  if sn == null {
+    return n;
+  }
+  match scope_fn::unspan(n) {
+    NdTuple { items } => ir::NdTuple { items: [for i in items {
+      if !taken(sn!, i#index) && local_of(c, sn!.of, [i#index]) >= 0 { ir::NdTupleGet { var: sn!.of, idx: i#index } } else { i }
+    }] },
+    _ => n
+  }
+}
+
+// A destructuring bind (`T = (a, b); p = T.0; q = T.1`): each droppable vector it names is bound
+// where its value is made, in place of the read off `T`.
+fn destructured(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, c: Binds) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for op in ops {
+    into = -1;
+    t = -1;
+    match scope_fn::unspan(op) {
+      NdSet { var: p, inner } => match scope_fn::unspan(inner) {
+        NdTupleGet { var, idx } => if scope_fn::is_compiler_generated(f, var) && snap_of(c, var) == null && is_named(b, f, p) {
+          at = len(out) - 1;
+          #ends "at only falls"
+          while at >= 0 && bound_var(out[at]!) != var { at -= 1; }
+          if at >= 0 && binds_fresh(out[at]!, p) && len([for o in out[at + 1..] if names(o, p) { 1 }]) == 0 {
+            t = var;
+            into = p;
+            c.members += [Member { tuple: t, path: [idx], local: p }];
+            tp = scope_fn::tp(f, t);
+            match tp {
+              TyTuple { elems } => { f.variables[t].type_def = [ir::TyTuple { elems: [for e in elems { if e#index == idx { scope_move_elide::with_deps(e, [p]) } else { e } }] }]; },
+              _ => {}
+            }
+          }
+        },
+        _ => {}
+      },
+      _ => {}
+    }
+    if into < 0 {
+      out += [op];
+    }
+  }
+  out
+}
+
+fn is_named(b: ir::Bundle, f: ir::Function, p: integer) -> boolean {
+  is_member(b, scope_fn::tp(f, p)) && !scope_fn::is_argument(f, p) && !scope_fn::is_compiler_generated(f, p) && !scope_fn::is_captured(f, p)
+}
+
+fn binds_fresh(n: ir::Node, p: integer) -> boolean {
+  match scope_fn::unspan(n) { NdSet { inner } => writes_out(inner, p) && !names(inner, p), _ => false }
+}
+
+fn with_ops(bl: ir::Block, ops: vector<ir::Node>) -> ir::Block {
+  ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }
+}
+
+// A statement list: a member's local is declared ahead of the statement that names its tuple first,
+// so it lives as long as the tuple.
+fn listed(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, c: Binds) -> vector<ir::Node> {
+  before = len(c.named);
+  outer = [for a in c.ahead { a }];
+  out: vector<ir::Node> = [];
+  // (A pair already standing alone is the snapshot's own block.)
+  for op in destructured(b, if snap_block(ops, c) { ops } else { grouped(ops, c) }, f, c) {
+    c.ahead = [];
+    // A snapshot's locals are declared in the block made around it.
+    inner = match op { NdInsert { items } => bound_var(items[0] ?? ir::NdNull), _ => -1 };
+    for m in c.members {
+      if !c.named.contains(m.local) && declares(op, m.tuple) && !(m.tuple == inner && snap_of(c, inner) != null) {
+        c.named += [m.local];
+        out += [ir::NdSet { var: m.local, inner: ir::NdNull }];
+      }
+    }
+    written = walk(b, op, f, c);
+    out += [for a in c.ahead { ir::NdSet { var: a, inner: ir::NdNull } }] + [written];
+    names_bound(op, c);
+  }
+  c.ahead = outer;
+  c.named = c.named[..before];
+  out
+}
+
+// The variables statement `op` of a list binds, named from there on.
+fn names_bound(op: ir::Node, c: Binds) {
+  match scope_fn::unspan(op) {
+    NdSet { var } => { if !c.named.contains(var) { c.named += [var]; } },
+    NdInsert { items } => for i in items { names_bound(i, c); },
+    _ => {}
+  }
+}
+
+// Is `op` the statement of this list that binds `t`, not one of a list inside it?
+fn declares(op: ir::Node, t: integer) -> boolean {
+  match scope_fn::unspan(op) {
+    NdSet { var } => var == t,
+    NdInsert { items } => len([for i in items if declares(i, t) { 1 }]) > 0,
+    _ => false
+  }
+}
+
+// The value of a bind of `t`, or of its member at `path`, each member that has a local bound in it.
+fn bound(n: ir::Node, t: integer, path: vector<integer>, f: ir::Function, c: Binds) -> ir::Node {
+  m = local_of(c, t, path);
+  if m >= 0 {
+    return held(read_back(n, t, path, m), m, f, c);
+  }
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: bound(inner, t, path, f, c) },
+    NdTuple { items } => ir::NdTuple { items: [for i in items { bound(i, t, path + [i#index], f, c) }] },
+    NdIf { cond, t: a, f: o } => ir::NdIf { cond: cond, t: bound(a, t, path, f, c), f: bound(o, t, path, f, c) },
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if len(ops) == 0 { return n; }
+      ir::NdBlock { block: [with_ops(block[0], ops[..len(ops) - 1] + [bound(ops[-1]!, t, path, f, c)])] }
+    },
+    _ => n
+  }
+}
+
+// `v` bound to the member's local `m` where it is made, and read back from it.
+fn held(v: ir::Node, m: integer, f: ir::Function, c: Binds) -> ir::Node {
+  one = scope_arm_binds::bind_value(v, m, f, c.get_field);
+  if one == null {
+    // A name of the program's own is bound whatever its value is.
+    if scope_fn::name(f, m).contains("#") {
+      return v;
+    }
+    return ir::NdBlock { block: [ir::Block { name: "tuple_member_copy", operators: [ir::NdSet { var: m, inner: v }, ir::NdVar { n: m }], result: [scope_fn::tp(f, m)], scope: 0, var_size: 0 }] };
+  }
+  c.minted += one!.minted;
+  scope_arm_binds::views(f, m, one!.producers);
+  tp = scope_move_elide::with_deps(scope_fn::without_deps(scope_fn::tp(f, m)), [m]);
+  ir::NdBlock { block: [ir::Block { name: "tuple_member_copy", operators: [one!.stmt, ir::NdVar { n: m }], result: [tp], scope: 0, var_size: 0 }] }
+}
+
+// An argument: a tuple written out there holds its droppable vectors in locals of the statement list.
+fn handed(b: ir::Bundle, a: ir::Node, f: ir::Function, c: Binds) -> ir::Node {
+  match a {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: handed(b, inner, f, c) },
+    NdTuple { items } => ir::NdTuple { items: [for i in items {
+      tp = answered(b, i, f);
+      if is_member(b, tp) {
+        k = 1;
+        #ends "a function has finitely many names"
+        while len([for n in f.names if n.made && n.name == "arg.{i#index}#{k}" { 1 }]) > 0 { k += 1; }
+        m = scope_fn::add_temp_var(f, "arg.{i#index}#{k}", scope_fn::without_deps(scope_fn::base(tp)));
+        c.ahead += [m];
+        held(i, m, f, c)
+      } else {
+        handed(b, i, f, c)
+      }
+    }] },
+    _ => a
+  }
+}
+
+// The type a call answers, straight or in the arms of a branch; `TyVoid` for anything else.
+fn answered(b: ir::Bundle, n: ir::Node, f: ir::Function) -> ir::TypeT {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr } => b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid,
+    NdCallRef { var } => match scope_fn::base(scope_fn::tp(f, var)) { TyFunction { result } => result, _ => ir::TyVoid },
+    NdIf { t } => answered(b, t, f),
+    NdBlock { block } => if len(block[0].operators) > 0 && !(block[0].name == "Vector") { answered(b, block[0].operators[-1]!, f) } else { ir::TyVoid },
+    _ => ir::TyVoid
+  }
+}
+
+// `n` with the member it replaces read through its local.
+fn read_back(n: ir::Node, t: integer, path: vector<integer>, m: integer) -> ir::Node {
+  match n {
+    NdTupleGet { var, idx } => if var == t && path == [idx] { return ir::NdVar { n: m }; },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for k in kids { read_back(k, t, path, m) }])
+}

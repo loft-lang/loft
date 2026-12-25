@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — the part of `src/scopes/buffers.rs` a record binding asks: the calls at the value
+// @PLN91 — the part of the buffer pass a record binding asks: the calls at the value
 // positions of a branch, the call a diverging `??` block delivers, and `reuse_record_buffers`.
 // `lazy_buffer_mints` acts on vector buffers, whose bindings refuse.  Part of the scope and
 // lifetime tracker (@I60).
@@ -61,7 +61,7 @@ pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
   []
 }
 
-// port: buffers.rs fn reuse_record_buffers — `@FR-R-Reuse`: a call's hidden RECORD buffer an
+// `@FR-R-Reuse`: a call's hidden RECORD buffer an
 // inner-scoped local adopts (`witness_buffer`) is minted once per activation and refilled,
 // minted lazily in front of its uses (`@FR-O-LazyBuffer`; every exit's free tolerates the
 // sentinel a path that never made the call leaves, `@FR-H-FreeNull`).  `code` is the body with
@@ -209,7 +209,6 @@ fn sort_ints(v: vector<integer>) -> vector<integer> {
   out
 }
 
-// port: data.rs fn is_amp_rebindable_heap
 pub fn is_amp_rebindable_heap(t: ir::TypeT) -> boolean {
   match t {
     TyRefVar { inner } => scope_fn::has_heap_dep(inner),
@@ -217,7 +216,6 @@ pub fn is_amp_rebindable_heap(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: buffers.rs fn amp_rebound_locals
 pub fn amp_rebound_locals(b: ir::Bundle, create_stack: integer, ops: vector<ir::Node>) -> vector<integer> {
   cache = param_walk::new();
   out: vector<integer> = [];
@@ -257,8 +255,9 @@ fn amp_rebound_walk(b: ir::Bundle, create_stack: integer, v: ir::Node, cache: &p
   }
 }
 
-// port: parser/mod.rs fn callee_param_reassigns — over a cycle of calls, the least fixpoint
+// Over a cycle of calls, the least fixpoint
 // `param_walk` settles.
+// loft#1286: a forwarder reassigns a parameter its callee reassigns; a cycle settles at the least fixpoint.
 fn callee_param_reassigns(b: ir::Bundle, fn_nr: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
   if param_walk::known(w, fn_nr) {
     return param_walk::answer(w, fn_nr);
@@ -296,7 +295,6 @@ fn reassigns_here(b: ir::Bundle, fn_nr: integer, w: &param_walk::ParamWalk) -> v
   out
 }
 
-// port: parser/closures.rs fn collect_param_reassigns
 fn collect_param_reassigns(b: ir::Bundle, code: ir::Node, n_params: integer, out: vector<boolean>, w: &param_walk::ParamWalk) {
   u = scope_fn::unspan(code);
   match u {
@@ -327,7 +325,6 @@ fn collect_param_reassigns(b: ir::Bundle, code: ir::Node, n_params: integer, out
   }
 }
 
-// port: buffers.rs fn free_ops
 pub fn free_ops(b: ir::Bundle) -> vector<integer> {
   out: vector<integer> = [];
   for nm in ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRefTag", "OpStoreTag", "OpDistinctStore"] {
@@ -339,7 +336,7 @@ pub fn free_ops(b: ir::Bundle) -> vector<integer> {
   out
 }
 
-// port: buffers.rs fn null_init_at — -1 for none.
+// -1 for none.
 fn null_init_at(ops: vector<ir::Node>, av: integer) -> integer {
   for op in ops {
     match scope_fn::unspan(op) {
@@ -381,7 +378,6 @@ fn is_scalar(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: buffers.rs fn buffer_feeds_optional_answer
 fn buffer_feeds_optional_answer(b: ir::Bundle, ops: vector<ir::Node>, av: integer) -> boolean {
   for op in ops {
     if feeds_optional_in(b, op, av) {
@@ -413,7 +409,7 @@ fn feeds_optional_in(b: ir::Bundle, n: ir::Node, av: integer) -> boolean {
   false
 }
 
-// port: buffers.rs fn buffer_call_uses — the loft calls handed `av` as an argument.
+// The loft calls handed `av` as an argument.
 fn buffer_call_uses(b: ir::Bundle, ops: vector<ir::Node>, av: integer) -> integer {
   k = 0;
   for op in ops {
@@ -448,7 +444,7 @@ fn is_var(n: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(n) { NdVar { n: x } => x == v, _ => false }
 }
 
-// port: buffers.rs fn call_result_locals — the locals a call handed buffer `av` is bound to:
+// The locals a call handed buffer `av` is bound to:
 // `Set(x, Call(f, [.., av, ..]))` anywhere in `ops`, `f` loft-defined.
 fn call_result_locals(b: ir::Bundle, ops: vector<ir::Node>, av: integer) -> vector<integer> {
   out: vector<integer> = [];
@@ -482,7 +478,6 @@ fn call_result_walk(b: ir::Bundle, n: ir::Node, av: integer, out: vector<integer
   }
 }
 
-// port: buffers.rs fn frees_unguarded
 fn frees_unguarded(b: ir::Bundle, op: ir::Node, local: integer, buffer: integer) -> boolean {
   match scope_fn::unspan(op) {
     NdCall { def_nr, args } => {
@@ -541,7 +536,6 @@ fn names_no_store(n: ir::Node) -> boolean {
   match scope_fn::unspan(n) { NdNull => true, NdCall { args } => len(args) == 0, _ => false }
 }
 
-// port: buffers.rs fn names_outside_free
 fn names_outside_free(v: ir::Node, av: integer, frees: vector<integer>) -> boolean {
   u = scope_fn::unspan(v);
   match u {
@@ -575,7 +569,7 @@ fn respan(orig: ir::Node, n: ir::Node) -> ir::Node {
   }
 }
 
-// port: buffers.rs fn insert_before_uses — `guard` in front of every statement that uses `av`,
+// `guard` in front of every statement that uses `av`,
 // on the innermost statement list that holds the use.
 fn insert_before_uses(ops: vector<ir::Node>, av: integer, guard: ir::Node, frees: vector<integer>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
@@ -632,7 +626,7 @@ fn place_stmt(op: ir::Node, av: integer, guard: ir::Node, frees: vector<integer>
   Placed { before: names_outside_free(u, av, frees), node: op }
 }
 
-// port: buffers.rs fn place_in_if — answers whether the guard goes in front of the whole `if`.
+// Answers whether the guard goes in front of the whole `if`.
 fn place_in_if(cond: ir::Node, t: ir::Node, f: ir::Node, av: integer, guard: ir::Node, frees: vector<integer>) -> Placed {
   if names_outside_free(cond, av, frees) {
     return Placed { before: true, node: ir::NdIf { cond: cond, t: t, f: f } };
@@ -662,7 +656,7 @@ fn place_in_if(cond: ir::Node, t: ir::Node, f: ir::Node, av: integer, guard: ir:
   Placed { before: bare, node: ir::NdIf { cond: cond, t: arms[0]!, f: arms[1]! } }
 }
 
-// port: buffers.rs fn lazy_buffer_mints — @PLN164 A0 (`@FR-O-LazyBuffer`): a hidden VECTOR
+// @PLN164 A0 (`@FR-O-LazyBuffer`): a hidden VECTOR
 // return buffer (`__ref_N`) is minted in front of the statements that hand it to a callee, behind
 // `OpRefIsNull`, instead of at function entry.  Declined for a body that suspends or forks, a
 // buffer with a second assignment, a `vector<T>?` buffer, and the buffer a `for` iterates.
@@ -759,7 +753,7 @@ fn sets_of(n: ir::Node, av: integer) -> integer {
   k
 }
 
-// port: buffers.rs fn iterates_a_call_into — is `av` the buffer of a call a `for` loop iterates?
+// Is `av` the buffer of a call a `for` loop iterates?
 fn iterates_a_call_into(ops: vector<ir::Node>, av: integer) -> boolean {
   for op in ops {
     if iterates_walk(op, av) {

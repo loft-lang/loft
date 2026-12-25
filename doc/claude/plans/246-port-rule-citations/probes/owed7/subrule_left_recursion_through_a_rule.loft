@@ -1,0 +1,6 @@
+enum Tok { Num { x: integer }, Plus }
+struct Cur { src: vector<Tok>, pos: integer }
+struct N { v: integer }
+fn a(c: Cur) -> N? { match c { [ Num { x } ] => N { v: x }, [ l: b, Plus ] => l, _ => null } }
+fn b(c: Cur) -> N? { match c { [ x: a ] => x, [ Plus, y: a, z: a ] => N { v: y.v + z.v }, _ => null } }
+fn main() { print("ran"); }

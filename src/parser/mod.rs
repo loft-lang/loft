@@ -1824,6 +1824,11 @@ pub struct Parser {
     /// ([`Parser::next_lambda_name`]).  The same names come out of both passes because each
     /// function's body is parsed in the same token order on both.
     pub lambda_counters: HashMap<String, u32>,
+    /// How many ordinals [`Parser::next_lambda_name`] has handed out: a literal read again
+    /// gives back those its first read took ([`Parser::reread_literal`]).
+    pub(crate) lambdas_named: u32,
+    /// `(function, line, column)` of each struct literal pass 1 read twice.
+    pub(crate) reread_literals: HashSet<(u32, u32, u32)>,
     /// The single **expected type** — the `⇐` checking mode (`@FR-T-Chk`) pushed into
     /// the value currently being parsed, where the operand's own `var_tp` does not already
     /// carry it (a call argument, a function return-body tail, an `f#read` RHS).  Set before
@@ -3034,6 +3039,8 @@ impl Parser {
             expr_not_null_name: String::new(),
             fn_ref_read_attr: None,
             lambda_counters: HashMap::new(),
+            lambdas_named: 0,
+            reread_literals: HashSet::new(),
             expected: Type::Unknown(0),
             reported_dynamic_refusal: false,
             fn_has_body: false,

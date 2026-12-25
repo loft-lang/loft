@@ -1,0 +1,398 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-H-Drop` with `@FR-O-Buffer` — does the function's own return buffer hold a value where a
+// drop hook runs on it (loft#2976)?  A caller hands its buffer empty: null, or the store of an
+// earlier answer, cleared.  Nothing is in it until this frame builds a record there or a call it
+// hands it to answers it, so a hook run on it before that is a hook on a value nobody made.  What
+// the buffer may hold is followed per path (`State.entry_buffer`); the finding is `hook-unbuilt`.
+// `LOFT_RECORDS_NO_UNBUILT_HOOK=1` turns it off.
+//
+// And the other side of a buffer, in the caller: the elements a call delivered in one are owed
+// their hooks (`State.owed`) until a hook runs on that store, and emptying it before loses them.
+// The finding is `hook-lost`; `LOFT_RECORDS_NO_OWED_HOOK=1` turns it off.
+// Part of the scope and dependency/lifetime tracker (`@I60`).
+
+use ir;
+use own;
+use binds;
+use scope_fn;
+use opt_names;
+use opt_vr_layout;
+use store_records_types::*;
+use store_records_state::*;
+
+// The ways the buffer may stand on a path reaching here with no value of this frame's in it.
+// Nothing was put in it since the caller handed it over.
+const UNBUILT_NOTHING = 0;
+// It was handed to a call that may have answered another store, and the answer is not bound yet.
+const UNBUILT_UNBOUND = 1;
+
+// ... and the answer is variable `x`: the buffer holds a value exactly where `x` names it.
+fn unless_answer(x: integer) -> integer {
+  x + 2
+}
+
+// The function's return buffer, where its type runs a hook at its release; -1 for none.
+pub fn hooked_buffer(b: ir::Bundle, d_nr: integer) -> integer {
+  if !any_drop_hook_of(b) || !lease_on() || env_on("LOFT_RECORDS_NO_UNBUILT_HOOK") {
+    return -1;
+  }
+  def = b.data.definitions[d_nr]!;
+  a = binds::hidden_return_buffer_attr(def);
+  if a == null {
+    return -1;
+  }
+  name = own::attr_label(def.attributes[a!]!);
+  for vr in def.variables.variables {
+    if vr.name == name {
+      tp = vr.type_def[0] ?? ir::TyVoid;
+      // A cleared collection holds no element, so its cascade runs no hook.
+      record = match binds::base(tp) {
+        TyReference { n: _, dep: _ } => true,
+        TyEnum { n: _, is_ref, dep: _ } => is_ref,
+        _ => false,
+      };
+      if !record {
+        return -1;
+      }
+      heap = own::heap_def_nr(tp);
+      if heap == null || opt_names::drop_cascade_nr(b, heap!) == opt_names::NONE {
+        return -1;
+      }
+      return vr#index;
+    }
+  }
+  -1
+}
+
+// The state of the buffer at the function's entry.
+pub fn at_entry(buffer: integer) -> vector<integer> {
+  if buffer < 0 { [] } else { [UNBUILT_NOTHING] }
+}
+
+fn names_buffer(r: Run, st: State, args: vector<ir::Node>, i: integer) -> boolean {
+  if r.buffer < 0 {
+    return false;
+  }
+  x = first_var(args, i);
+  x != null && pts_has(state_pts(st, x!), pt_param(r.buffer))
+}
+
+// An op that writes a record into the buffer builds it.
+pub fn buffer_written(r: Run, d: integer, args: vector<ir::Node>, st: State) {
+  if len(st.entry_buffer) == 0 {
+    return;
+  }
+  into = if d == r.ops.copy_record {
+    1
+  } else if d == r.ops.database || r.b.data.definitions[d]!.name.starts_with("OpSet") {
+    0
+  } else {
+    -1
+  };
+  if into >= 0 && names_buffer(r, st, args, into) {
+    st.entry_buffer = [];
+  }
+}
+
+// A call the buffer is handed to: built where the callee answers it, on some paths only where it
+// may answer another store, and as it was where it never answers it.
+pub fn buffer_handed(r: Run, sum: Summary, args: vector<ir::Node>, st: State) {
+  if len(st.entry_buffer) == 0 {
+    return;
+  }
+  for i in 0..len(args) {
+    if names_buffer(r, st, args, i) {
+      if sum.kind == SUM_JOIN && sum.a == i {
+        st.entry_buffer = [UNBUILT_UNBOUND];
+      } else if sum.kind != SUM_FRESH {
+        st.entry_buffer = [];
+      }
+      return;
+    }
+  }
+}
+
+// `x` is bound: to the answer of the call the buffer was just handed to, or to a value that ends
+// what an earlier answer in `x` said.
+pub fn buffer_answer_bound(st: State, x: integer) {
+  if len(st.entry_buffer) == 0 {
+    return;
+  }
+  st.entry_buffer = iset_rem(st.entry_buffer, unless_answer(x));
+  if iset_has(st.entry_buffer, UNBUILT_UNBOUND) {
+    st.entry_buffer = iset_add(iset_rem(st.entry_buffer, UNBUILT_UNBOUND), unless_answer(x));
+  }
+}
+
+// A drop hook on `v`, run only where `v` is none of the stores `unless` names.
+pub fn hook_on_unbuilt(r: Run, d: integer, v: integer, unless: vector<integer>, st: State) {
+  if r.buffer < 0 || !pts_has(state_pts(st, v), pt_param(r.buffer)) {
+    return;
+  }
+  spared = false;
+  for w in unless {
+    wp = state_pts(st, w);
+    if len(wp) == 1 && pt_eq(wp[0]!, pt_param(r.buffer)) {
+      spared = true;
+    }
+  }
+  faulty = false;
+  for u in st.entry_buffer {
+    if u == UNBUILT_NOTHING {
+      faulty = faulty || !spared;
+    } else if u != UNBUILT_UNBOUND && iset_has(unless, u - 2) {
+      faulty = true;
+    }
+  }
+  if faulty {
+    add_finding(r, "hook-unbuilt", UMAX, "{r.b.data.definitions[d]!.name} runs its drop hook on `{var_name(r, v)}`, the caller's return buffer, on a path where no value was built in it");
+  }
+}
+
+// `@FR-H-Drop` — the release a scope end runs on a value of type `tp`: a record's cascade, a
+// collection's own cascade over its elements, `NONE` for a type whose end runs no hook
+// (`Data::release_cascade_nr`; the scope pass's `scope_drops::collection_cascade_nr`).
+pub fn release_cascade_nr(b: ir::Bundle, tp: ir::TypeT) -> integer {
+  def = own::heap_def_nr(tp);
+  if def != null {
+    return opt_names::drop_cascade_nr(b, def!);
+  }
+  match binds::base(tp) {
+    TyVector { inner, dep: _ } => {
+      want = scope_fn::without_deps(inner);
+      for d in b.data.definitions {
+        if d.def_type == 6 {
+          match d.returned[0] ?? ir::TyVoid {
+            TyVector { inner: di, dep: _ } => if scope_fn::without_deps(di) == want {
+              return opt_names::drop_cascade_nr(b, d#index);
+            },
+            _ => {}
+          }
+        }
+      }
+      opt_names::NONE
+    },
+    _ => opt_names::NONE,
+  }
+}
+
+// Is this `if` a release's hook as the scope pass writes it, `if <b is live> <hook b>`?
+pub fn is_guarded_hook(r: Run, cond: ir::Node, hook: ir::Node, other: ir::Node) -> boolean {
+  if !(binds::unspan_node(other) is NdNull) {
+    return false;
+  }
+  tested = match binds::unspan_node(cond) {
+    NdCall { def_nr, args } => if r.b.data.definitions[def_nr]!.name == "OpConvBoolFromRef" { first_var(args, 0) } else { null },
+    _ => null
+  };
+  run_on = match binds::unspan_node(hook) {
+    NdCall { def_nr, args } => if opt_vr_layout::is_drop_function(r.b.data.definitions[def_nr]!) { first_var(args, 0) } else { null },
+    _ => null
+  };
+  tested != null && run_on != null && tested! == run_on!
+}
+
+fn elements_owed_on(b: ir::Bundle) -> boolean {
+  any_drop_hook_of(b) && lease_on() && !env_on("LOFT_RECORDS_NO_OWED_HOOK")
+}
+
+// `@FR-H-Drop` — the clear a scope end puts behind a vector's hooks finds nothing owed: a hook run
+// on another buffer than the one the elements are in is lost here (loft#2977), and so is a
+// literal's, emptied behind the hook of another literal's backing (loft#2982).  A clear the
+// program wrote runs no hook by rule (`@FR-H-Drop-Not`), and stands behind none.
+pub fn emptied_at_scope_end(r: Run, d: integer, args: vector<ir::Node>, st: State) {
+  after = r.after_hook;
+  r.after_hook = false;
+  if !after || r.b.data.definitions[d]!.name != "OpClearVector" || !elements_owed_on(r.b) {
+    return;
+  }
+  v = first_var(args, 0);
+  if v == null {
+    return;
+  }
+  for k in stores_of(state_pts(st, v!)) {
+    if iset_has(st.owed, k) || holds_unhooked(st, k) {
+      add_finding(r, "hook-lost", UMAX, "`{var_name(r, v!)}` is emptied at its scope's end behind a hook that ran on another buffer: its elements' drop hooks never run");
+      return;
+    }
+  }
+}
+
+// Call `d` answers `answer`: a vector of droppables in the return buffer it was handed is owed its
+// elements' hooks from here on.  A buffer handed over while an earlier answer is still owed them
+// loses those hooks, because the callee empties it and emptying runs none.
+pub fn buffer_refilled(r: Run, d: integer, args: vector<ir::Node>, answer: vector<Pt>, st: State) {
+  def = r.b.data.definitions[d]!;
+  a = binds::hidden_return_buffer_attr(def);
+  if a == null || !elements_owed_on(r.b) {
+    return;
+  }
+  tp = def.attributes[a!]!.typedef[0] ?? ir::TyVoid;
+  if !(binds::base(tp) is TyVector) || release_cascade_nr(r.b, tp) == opt_names::NONE {
+    return;
+  }
+  b = first_var(args, a!);
+  if b == null {
+    return;
+  }
+  for k in stores_of(state_pts(st, b!)) {
+    if !pts_has(answer, pt_store(k)) {
+      continue;
+    }
+    if iset_has(st.owed, k) {
+      add_finding(r, "hook-lost", UMAX, "{def.name} is handed `{var_name(r, b!)}` while it holds elements of an earlier answer, and empties it: their drop hooks never run");
+    }
+    st.owed = iset_add(st.owed, k);
+  }
+}
+
+// Is store `k` live with a value no hook has run on and nothing took?
+fn holds_unhooked(st: State, k: integer) -> boolean {
+  sinfo_has(info_of(st, k), ST_LIVE) && !iset_has(st.dropped, k) && !iset_has(st.placeholders, k) && len([for u in st.dropped_unless if u.sk == k { 1 }]) == 0
+}
+
+// `@FR-H-Drop` — `x`'s record store is emptied or minted anew for its next value while it holds one
+// no hook has run on and nothing took: that value's hook never runs (loft#2985).  A record placed
+// inside a host's store is the host's to release.
+pub fn record_emptied(r: Run, d: integer, args: vector<ir::Node>, st: State) {
+  if (d != r.ops.database && r.b.data.definitions[d]!.name != "OpClear") || !elements_owed_on(r.b) {
+    return;
+  }
+  x = first_var(args, 0);
+  if x == null {
+    return;
+  }
+  tp = r.b.data.definitions[r.d_nr]!.variables.variables[x!]!.type_def[0] ?? ir::TyVoid;
+  // What a closure's record releases is its captures' question (`@FR-L-CapOwn`).
+  record = match binds::base(tp) {
+    TyReference { n, dep: _ } => n,
+    TyEnum { n, is_ref, dep: _ } => if is_ref { n } else { -1 },
+    _ => -1
+  };
+  if record < 0 || release_cascade_nr(r.b, tp) == opt_names::NONE || ir::def_label(r.b.data.definitions[record]!).starts_with("__closure_") {
+    return;
+  }
+  for p in st.placed {
+    if pair_a(p) == x! {
+      return;
+    }
+  }
+  for k in stores_of(state_pts(st, x!)) {
+    if holds_unhooked(st, k) {
+      add_finding(r, "hook-lost", UMAX, "`{var_name(r, x!)}` is emptied for its next value while it holds one whose drop hook has not run: it never runs");
+      return;
+    }
+  }
+}
+
+// The return buffer's variable, where it is a vector whose elements run a hook; -1 for none.
+pub fn hooked_vector_buffer(b: ir::Bundle, d_nr: integer) -> integer {
+  if !elements_owed_on(b) {
+    return -1;
+  }
+  def = b.data.definitions[d_nr]!;
+  a = binds::hidden_return_buffer_attr(def);
+  if a == null {
+    return -1;
+  }
+  name = own::attr_label(def.attributes[a!]!);
+  for vr in def.variables.variables {
+    if vr.name == name {
+      tp = vr.type_def[0] ?? ir::TyVoid;
+      return if (binds::base(tp) is TyVector) && release_cascade_nr(b, tp) != opt_names::NONE { vr#index } else { -1 };
+    }
+  }
+  -1
+}
+
+fn names_vector_buffer(r: Run, st: State, args: vector<ir::Node>, i: integer) -> boolean {
+  if r.vector_buffer < 0 {
+    return false;
+  }
+  x = first_var(args, i);
+  x != null && pts_has(state_pts(st, x!), pt_param(r.vector_buffer))
+}
+
+// The operator `d` puts droppables in the function's own vector buffer, or takes them out.
+pub fn buffer_held(r: Run, d: integer, args: vector<ir::Node>, st: State) {
+  if r.vector_buffer < 0 {
+    return;
+  }
+  into = names_vector_buffer(r, st, args, 0);
+  nm = r.b.data.definitions[d]!.name;
+  // An append takes the source's elements along (`@FR-H-Move`).
+  if into && (nm == "OpFinishRecord" || nm == "OpAdoptVector" || nm == "OpReplaceVector" || nm == "OpAppendVector") {
+    st.held = r.vector_buffer;
+  } else if (nm == "OpAppendVector" && names_vector_buffer(r, st, args, 1)) || (nm == "OpClearVector" && into) {
+    st.held = -1;
+  }
+}
+
+// `@FR-H-Drop` at a `return` — `op`, with `next` behind it, empties the function's own buffer and
+// copies the answer in (`clear; append`, or a replace) while elements this frame put there are
+// still in it: no hook runs on them again (loft#2978).  The author's own `clear()`
+// (`@FR-H-Drop-Not`) runs no hook by rule.
+pub fn delivered_over(r: Run, op: ir::Node, next: ir::Node, st: State) {
+  if st.held < 0 {
+    return;
+  }
+  // A clear with a place in the source is the author's.
+  over = match op {
+    NdCall { def_nr, args } => {
+      nm = r.b.data.definitions[def_nr]!.name;
+      if !names_vector_buffer(r, st, args, 0) {
+        false
+      } else if nm == "OpReplaceVector" {
+        !names_vector_buffer(r, st, args, 1)
+      } else if nm == "OpClearVector" {
+        match binds::unspan_node(next) {
+          NdCall { def_nr: copy, args: from } => {
+            cn = r.b.data.definitions[copy]!.name;
+            (cn == "OpAppendVector" || cn == "OpAdoptVector") && names_vector_buffer(r, st, from, 0) && !names_vector_buffer(r, st, from, 1)
+          },
+          _ => false
+        }
+      } else {
+        false
+      }
+    },
+    _ => false
+  };
+  if over {
+    add_finding(r, "hook-lost", UMAX, "the return buffer is emptied for another answer while it holds elements this function put there: their drop hooks never run");
+  }
+}
+
+// `@FR-O-Buffer` — call `d` fills the vector buffer it is handed.  Handed null it has none to fill,
+// and answers an empty vector whatever it built (loft#2977).  `LOFT_RECORDS_NO_NULL_BUFFER=1`
+// reports none.
+pub fn handed_no_buffer(r: Run, d: integer, args: vector<ir::Node>, st: State) {
+  def = r.b.data.definitions[d]!;
+  a = binds::hidden_return_buffer_attr(def);
+  if a == null || !(binds::base(def.attributes[a!]!.typedef[0] ?? ir::TyVoid) is TyVector) || env_on("LOFT_RECORDS_NO_NULL_BUFFER") {
+    return;
+  }
+  b = first_var(args, a!);
+  if b == null {
+    return;
+  }
+  // A buffer of this frame's: the function's own is the caller's to hand over.
+  known = vpts_get(st.vars, b!);
+  if known == null {
+    return;
+  }
+  nulled = false;
+  for p in known! {
+    if pt_eq(p, pt_null()) {
+      nulled = true;
+    } else if len(stores_of([p])) == 0 {
+      return;
+    }
+  }
+  if nulled {
+    add_finding(r, "null-buffer", UMAX, "{def.name} is handed `{var_name(r, b!)}`, which may be null here: it then has no buffer to fill, and answers an empty vector");
+  }
+}

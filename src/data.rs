@@ -755,6 +755,22 @@ impl Value {
         }
     }
 
+    /// The variable a call through a FUNCTION VALUE goes through, where this node is one: `a(1)`, or
+    /// the same call of a value read off a field or an element (`h.go(1)`, `v[0]!(1)`), which is
+    /// held in a temporary of its own ahead of the call (`fn_call_tmp`).  The one question every
+    /// reader of such a call asks, so that neither spelling is missed (loft#2984).
+    #[must_use]
+    pub fn value_call(&self) -> Option<u16> {
+        match self.unspan() {
+            Value::CallRef(f, _) => Some(*f),
+            Value::Block(bl) if bl.name == "fn_call_tmp" => match bl.operators.last()?.unspan() {
+                Value::CallRef(f, _) => Some(*f),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Mutable counterpart of `unspan()` — returns `&mut` to the inner
     /// non-Span node, for sites that need to rewrite the wrapped value
     /// in place (e.g. compound-assignment LHS rewrites).

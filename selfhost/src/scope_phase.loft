@@ -142,8 +142,8 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     views_to_materialise: [],
     materialise_buffers: [],
     arm_projection_temps: arm_projection_temps_in(b, orig_code, orig_vars),
-    read_only_locals: scope_const_fn::read_only_record_locals(b, orig_code, scope_fn::count(orig_vars)),
-    written_through: scope_call_writes::frame_written_through(b, orig_code),
+    read_only_locals: scope_const_fn::read_only_record_locals(b, orig_code, scope_fn::count(orig_vars), cw_done: ops.cw_done, cw_mask: ops.cw_mask),
+    written_through: scope_call_writes::frame_written_through(b, orig_code, cw_done: ops.cw_done, cw_mask: ops.cw_mask),
     store_flow: scope_store_flow::sources(flow),
     flow_edges: flow.edges,
     flow_ats: flow.ats,
@@ -206,7 +206,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   s.literal_moves = lm.moves;
   s.linked_moves = lm.linked;
   callref_join_bases_in(s, b, orig_code, s.callref_join_bases);
-  s.views_to_materialise = scope_view_walk::collect_views_to_materialise(b, orig_code, orig_vars, ops.disturbed);
+  s.views_to_materialise = scope_view_walk::collect_views_to_materialise(b, orig_code, orig_vars, ops.disturbed, cw_done: ops.cw_done, cw_mask: ops.cw_mask);
   // `LOFT_TRACE_DISTURB=1` — each view the walk copies, and the container a disturbance reached
   // it through (the `[materialise]` line the Rust walk prints, without its source positions).
   if (env_variable("LOFT_TRACE_DISTURB") ?? "") != "" {
@@ -217,7 +217,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       }
     }
   }
-  s.vp_views = scope_view_walk::vp_census_table(b, orig_code, orig_vars, ops.disturbed, ir::source_name_of_key(b.data.definitions[d_nr]!.name), b.data.definitions[d_nr]!.position);
+  s.vp_views = scope_view_walk::vp_census_table(b, orig_code, orig_vars, ops.disturbed, ir::source_name_of_key(b.data.definitions[d_nr]!.name), b.data.definitions[d_nr]!.position, cw_done: ops.cw_done, cw_mask: ops.cw_mask);
   function = scope_fn::copy_function(orig_vars);
   for mv in 0..scope_fn::count(function) {
     if scope_scan::get(s.views_to_materialise, mv) >= 0 {
@@ -292,6 +292,13 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       s.entry_buf = buf;
       s.entry_w = w;
     }
+  }
+  // `@FR-H-Drop` (loft#2976) — a local whose type runs a hook is null until it is built; renamed
+  // onto the buffer it starts as the caller's cleared store.  Set null at entry it is owned from
+  // there on, and its build mints a store of its own (`@FR-O-Buffer`).
+  starts_null = s.entry_w >= 0 && starts_unbuilt(b, function, s.entry_buf, orig_code);
+  if starts_null {
+    scope_scan::put(s.owned_refs, s.entry_buf, 0);
   }
   // `@FR-O-Owner` — producer-owned vector locals (`producer_owned_vectors`), whose call
   // buffers release through themselves from here on.
@@ -456,6 +463,9 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
     head = [scope_fn::v_set(s.rbuf_flag, ir::NdBoolean { b: false })];
   }
   if s.entry_w >= 0 {
+    if starts_null {
+      head = prepend_ops([scope_fn::v_set(s.entry_buf, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })], head);
+    }
     head = prepend_ops([scope_fn::v_set(s.entry_w, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: s.entry_buf }] })], head);
   }
   // loft#1645 — every tuple member's move flag starts false: before the arm runs no move has
@@ -544,6 +554,95 @@ pub fn hidden_return_buffer_var(b: ir::Bundle, d_nr: integer, f: ir::Function) -
   }
   v = binds::var_named(f, a!.name);
   if v == own::MAX { -1 } else { v }
+}
+
+// Is `buf` a local the program named, renamed onto the return buffer, whose type runs a hook at
+// its release and which some path has not built where the body leaves with another answer or
+// builds it (loft#2976)?  `LOFT_NO_UNBUILT_LOCAL_NULL=1` answers no.
+fn starts_unbuilt(b: ir::Bundle, f: ir::Function, buf: integer, code: ir::Node) -> boolean {
+  if scope_fn::fn_label(f, buf) != "" || env_variable("LOFT_NO_UNBUILT_LOCAL_NULL") != null {
+    return false;
+  }
+  cascade = match scope_fn::base(scope_fn::tp(f, buf)) {
+    TyReference { n } => opt_names::drop_cascade_nr(b, n),
+    TyEnum { n, is_ref } => if is_ref { opt_names::drop_cascade_nr(b, n) } else { opt_names::NONE },
+    _ => opt_names::NONE
+  };
+  if cascade == opt_names::NONE {
+    return false;
+  }
+  found = first_unbuilt(code, buf, scope_fn::def_nr(b, "OpDatabase"));
+  found == 1 || found == 0 && scope_backings::block_tail_var(code) != buf
+}
+
+// Does `n` build `buf`: a bind of it to a value, or a mint into it?
+fn builds_local(n: ir::Node, buf: integer, mint: integer) -> boolean {
+  match n {
+    NdSet { var, inner } => var == buf && !(scope_fn::unspan(inner) is NdNull),
+    NdCall { def_nr, args } => def_nr == mint && len(args) > 0 && (ir_pass_tree::var_of(args[0]!) ?? -1) == buf,
+    _ => binds::buffer_mint_if_absent(n, buf, mint)
+  }
+}
+
+// Does `n` leave the function with an answer other than `buf`?
+fn leaves_without(n: ir::Node, buf: integer) -> boolean {
+  match n {
+    NdReturn { inner } => scope_backings::block_tail_var(inner) != buf,
+    _ => false
+  }
+}
+
+fn builds_or_leaves(n: ir::Node, buf: integer, mint: integer) -> boolean {
+  if builds_local(n, buf, mint) || leaves_without(n, buf) {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if builds_or_leaves(c, buf, mint) {
+      return true;
+    }
+  }
+  false
+}
+
+// What the statements of `n`, in order, do first: 1 leave with another answer or build `buf` on
+// some paths only (in an arm, in a loop), 2 the build of `buf` every later statement passes (the
+// null-guarded mint is one: `buf` holds a store past it either way), 0 neither.  The value of a
+// build is evaluated before it.
+fn first_unbuilt(n: ir::Node, buf: integer, mint: integer) -> integer {
+  st = scope_fn::unspan(n);
+  ops: vector<ir::Node> = [];
+  listed = match st {
+    NdBlock { block } => {
+      ops = block[0].operators;
+      true
+    },
+    NdInsert { items } => {
+      ops = items;
+      true
+    },
+    _ => false
+  };
+  if listed {
+    for op in ops {
+      found = first_unbuilt(op, buf, mint);
+      if found != 0 {
+        return found;
+      }
+    }
+    return 0;
+  }
+  if st is NdIf && builds_local(st, buf, mint) {
+    return 2;
+  }
+  for c in scope_fn::children(st) {
+    if builds_or_leaves(c, buf, mint) {
+      return 1;
+    }
+  }
+  if leaves_without(st, buf) {
+    return 1;
+  }
+  if builds_local(st, buf, mint) { 2 } else { 0 }
 }
 
 // Does this body ever displace a store held by the return-buffer parameter `v`?  Asked once per
@@ -689,7 +788,7 @@ fn prepend_scope_inits(code: ir::Node, inits: vector<integer>) -> ir::Node {
 fn pre_scan_refusals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) {
   // loft#1664 `group_write_views` (not in the image): a `_mv_` payload binding some group write
   // names through its element, with the collection type its own bind reads the field as —
-  // the `known_tp` / `keyed_known_type` the parser records (`vectors.rs`).
+  // the `known_tp` / `keyed_known_type` the parser records.
   for v in 0..scope_fn::count(f) {
     if scope_fn::fn_label(f, v).starts_with("_mv_") && has_group_write_for(b, code, f, v) {
       gt = mv_bind_type(b, code, v);

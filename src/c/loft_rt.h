@@ -5910,7 +5910,10 @@ static void loft_remove_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp
         /* An absent collection slot owns nothing and reads as empty afterwards. */
         if (loft_u32(cx, s, r.rec, r.pos) == 0xFFFFFFFFu) { loft_set_u32(cx, s, r.rec, r.pos, 0); return; }
     }
-    if (!borrowed && !d->owns_heap) return;
+    if (!borrowed && !d->owns_heap) {
+        if (d->kind == LOFT_T_ENUM && d->size && !LOFT_WRITE_REFUSED(s)) memset(loft_at(cx, s, r.rec, r.pos), 0, d->size);
+        return;
+    }
     switch (d->kind) {
     case LOFT_T_STRUCT:
         for (uint16_t i = 0; i < d->n; i++) {
@@ -5944,7 +5947,8 @@ static void loft_remove_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp
     }
     case LOFT_T_ENUM: {
         int e = (int) *loft_at(cx, s, r.rec, r.pos) - 1;
-        if (e >= 0 && e < d->n && d->variants[e] != 0xFFFF) loft_remove_claims(cx, T, d->variants[e], r);
+        if (e >= 0 && e < d->n && d->variants[e] != 0xFFFF) loft_remove_claims_mode(cx, T, d->variants[e], r, borrowed);
+        if (!borrowed && d->size && !LOFT_WRITE_REFUSED(s)) memset(loft_at(cx, s, r.rec, r.pos), 0, d->size);
         return;
     }
     case LOFT_T_HASH:

@@ -799,6 +799,9 @@ pub struct State {
   // loft#2889 — record locals a callee that writes their fn field again may have released.
   pub stale_records: vector<integer>,
   pub flags: vector<FlagEntry>,
+  // The hand-off flags (`__hoff_<v>`) whose `v` was emptied since the flag was last written, on
+  // every path here: a hook run on `v` again walks nothing (loft#2983).
+  pub emptied: vector<integer>,
   // Per holder, the stores a reference written into its fields names but does not own
   // (`@FR-H-RefHome`).
   pub points: vector<VarPts>,
@@ -823,6 +826,16 @@ pub struct State {
   // record nobody built, so its bare free skips no hook.  `LOFT_RECORDS_NO_PLACEHOLDER=1` reads
   // every such store as built.
   pub placeholders: vector<integer>,
+  // `@FR-H-Drop`: the ways the function's own return buffer may stand empty here
+  // (`store_records_unbuilt`); none where a value was built in it on every path.
+  pub entry_buffer: vector<integer>,
+  // `@FR-H-Drop`: the buffers a call delivered a vector of droppables in, on some path here,
+  // whose elements no hook has released since (`store_records_unbuilt`).
+  pub owed: vector<integer>,
+  // `@FR-H-Drop`: the function's own vector buffer, where it holds droppables this frame put in it,
+  // on some path here, that no hook has released and no copy has taken; -1 where it holds none
+  // (`store_records_unbuilt`).
+  pub held: integer,
   // The stores whose lease a code-generator copy took, with the copy's variable: a hook run on
   // either later is the second drop of one value (`@FR-H-Lease`).
   pub lease_copied: vector<LeaseEntry>,
@@ -970,6 +983,12 @@ pub struct Run {
   pub end_lines: vector<EndLine>,
   pub reminted: vector<integer>,
   pub distinct_guards: vector<integer>,
+  // The function's return buffer, where its type runs a hook (`store_records_unbuilt`); -1: none.
+  pub buffer: integer,
+  // The function's return buffer, where it is a vector whose elements run a hook; -1 for none.
+  pub vector_buffer: integer,
+  // The statement just read is a guarded drop hook: a clear right after it is the scope end's.
+  pub after_hook: boolean,
   pub answer: Summary,
   pub answer_holds: boolean,
   pub imprecise: boolean,

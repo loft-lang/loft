@@ -252,6 +252,14 @@ then `gh` and `cargo` as the originals call them.
 
 ### Strand 5 — Tranches by caller class (M–L, repeating)
 
+0. **The scripts tied to Rust, ahead of every class below** (owner, @PLN254 R6).  A script
+   that calls `cargo` or `rustc`, or reads `.rs` files, loses its subject when the Rust leaves
+   this repository: 164 of the work list's 512, listed with their order in
+   [rust-tied-scripts.tsv](../254-rust-out/rust-tied-scripts.tsv) (order 1 is a gate, a CI
+   caller or a hook).  Each is first given its verdict there — retarget or leaves — and a
+   retargeted original is changed to read the port and call the loft binary BEFORE its port is
+   written, so the twin still compares two programs over one input.  T4's typed `cargo` is not
+   built: a T4 script calls the loft binary or leaves.
 1. **Makefile-only reports** — a divergence costs nothing, so they go first and in bulk.
 2. **CI gates** — in SHADOW: the workflow runs both, `script_twin` compares, a divergence
    fails the leg; after N green runs on unrelated PRs the Python side is removed.

@@ -193,7 +193,12 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
         if lexeme && !e.lexeme_fields.contains("{d}:{fname}") {
           e.lexeme_fields += ["{d}:{fname}"];
         }
+        prev_fa = e.in_field_attr;
+        if e.first_pass {
+          e.in_field_attr = len(e.b.data.definitions[d].attributes);
+        }
         t = el_types::parse_type(e, tn!);
+        e.in_field_attr = prev_fa;
         if t == null {
           continue;
         }
@@ -319,7 +324,7 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
         a.nullable = nullable;
         // A `pub` field is readable and writable wherever its type is visible (`@FR-F-Visible`).
         a.pub_field = public;
-        // `Parser::mark_const_field` (src/parser/definitions.rs ~7615): a `const` field that is not
+        // `Parser::mark_const_field`: a `const` field that is not
         // computed is write-once at construction (@PLN40), and the image says so
         // (`Attribute::const_field`) for the passes and backends that read it.  A computed (virtual) field is refused above.
         a.const_field = fixed;

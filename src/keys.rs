@@ -1824,6 +1824,123 @@ pub fn arm_scope_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ARM_SCOPE"))
 }
 
+/// `@FR-H-Drop`'s scope-end clause, **DEFAULT ON**, both backends: a local confined to one arm of
+/// an `if` is that arm's own though the arm may also `return` it — the `return` moves it out on
+/// its own path, and every other path releases it at the arm's end.
+/// `LOFT_NO_RETURNED_ARM_LOCAL=1` releases it at the end of the scope around the `if` (loft#2979).
+pub fn returned_arm_local() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_RETURNED_ARM_LOCAL"))
+}
+
+/// `@FR-H-Drop`'s scope-end clause with `@FR-O-Buffer`, **DEFAULT ON**, both backends: a local of
+/// an inner block that can end without returning it is not renamed onto the return buffer when its
+/// type runs a hook.  `LOFT_NO_BLOCK_LOCAL_UNRENAME=1` keeps the rename: its hook runs at the
+/// function's end (loft#2979).
+pub fn block_local_unrename() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_BLOCK_LOCAL_UNRENAME"))
+}
+
+/// `@FR-B-Scope` with `@FR-H-Drop`'s reassignment clause, **DEFAULT ON**, both backends: a
+/// statement binding a name whose earlier binding has ended displaces nothing, so the name is
+/// split before the scope pass asks what the bind displaces.  `LOFT_NO_SPLIT_BEFORE_REBIND=1`
+/// asks the ended binding: a second loop's local loses its hooks and frees a store twice
+/// (loft#2977).
+pub fn split_before_rebind() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_SPLIT_BEFORE_REBIND"))
+}
+
+/// `@FR-H-Drop`, **DEFAULT ON**, both backends: a `return` that copies its answer into the buffer a
+/// local is still in releases that local's elements first.  `LOFT_NO_DELIVERY_RELEASE=1` empties
+/// the buffer over them: their hooks never run (loft#2978).
+pub fn delivery_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_DELIVERY_RELEASE"))
+}
+
+/// `@FR-F-Ret`, `@FR-H-DropOnce`, **DEFAULT ON**, both backends: an early `return` that builds its
+/// vector builds it before the return buffer is emptied.  `LOFT_NO_BUILT_RETURN_FIRST=1` empties
+/// the buffer first: a literal reading a local that is the buffer reads nothing, and its elements'
+/// hooks run twice (loft#2978).
+pub fn built_return_first() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_BUILT_RETURN_FIRST"))
+}
+
+/// `@FR-O-Buffer`, **off by default**, both backends: a rebind of a vector local empties the call
+/// buffers it leaves and keeps their stores.  `LOFT_REBIND_FREES_BUFFERS=1` frees them to the null
+/// sentinel instead, and a callee that fills its buffer in place answers an empty vector on the
+/// next pass of a loop.
+pub fn rebind_frees_buffers() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_REBIND_FREES_BUFFERS"))
+}
+
+/// `@FR-H-Drop`, `@FR-O-Owner`, **DEFAULT ON**, both backends: a droppable vector in a tuple has a
+/// local of its own, released as any other local is.  `LOFT_NO_TUPLE_BINDS=1` leaves the member
+/// to the producer it was made in, and its hooks run late, twice or never (loft#2992).
+pub fn tuple_binds() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_TUPLE_BINDS"))
+}
+
+/// `@FR-H-Drop`, **DEFAULT ON**, both backends: a store a declared local holds is released in that
+/// local's turn, also where a literal in an arm of its rebind is built in a temporary.
+/// `LOFT_NO_NAMED_TURN=1` gives the store the temporary's turn, ahead of locals declared later.
+pub fn no_named_turn() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_NAMED_TURN"))
+}
+
+/// `@FR-H-Move`, **DEFAULT ON**, both backends: a rebind of a vector local whose elements moved
+/// to another owner (`u = q; q = f(2)`) empties the call buffer they were copied out of and runs
+/// no hook for them.  `LOFT_NO_MOVED_BUFFER=1` releases them as the local's own, and each hook
+/// runs twice.
+pub fn no_moved_buffer() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_MOVED_BUFFER"))
+}
+
+/// `@FR-O-Owner`, `@FR-H-DropOnce`, **DEFAULT ON**, both backends: a vector of droppables bound to
+/// a branch of fresh values is bound in the arms, each naming the producer it filled, and what a
+/// call through a function value answers has an owner of its own.  `LOFT_NO_BINDS_IN_ARMS=1` binds
+/// the branch as one value, and the hooks run once per producer or never (loft#2982); a function
+/// value's droppables run none, and an operand's store stays to the end (loft#2984).
+pub fn binds_in_arms() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_BINDS_IN_ARMS"))
+}
+
+/// `@FR-H-Drop`'s scope-end clause, **DEFAULT ON**, both backends: where the paths that reach a
+/// vector's scope end bound it through different backings, each backing released there is emptied by its
+/// own name (loft#2982).  `LOFT_NO_EMPTIED_BY_NAME=1` empties the one the local names: the elements of
+/// another path's literal run no hook.
+pub fn emptied_by_name() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_EMPTIED_BY_NAME"))
+}
+
+/// `@FR-O-Owner`, `@FR-L-CapOwn`, **DEFAULT ON**, both backends: what a droppable vector is bound to
+/// ahead of the closure that captures it is a local of its own, moved in where the closure is built,
+/// so one producer stands behind the store the closure takes (loft#2983).
+/// `LOFT_NO_CAPTURE_BINDS=1` binds the captured local itself: a displaced value's hooks never run,
+/// and a branch's run once per arm.
+pub fn capture_binds() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_BINDS"))
+}
+
+/// `@FR-H-Drop`'s scope-end clause for a vector a CALL delivered, **DEFAULT ON**, both backends:
+/// the release at the local's scope end names the call buffer its latest bind filled.
+/// `LOFT_NO_CALL_BIND_BACKING=1` reads the one the local's type names, which for a name bound in
+/// two scopes is the other binding's (loft#2977).
+pub fn call_bind_backing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CALL_BIND_BACKING"))
+}
+
 /// `@FR-H-Drop`'s scope-end clause, **DEFAULT ON**, both backends: a local is
 /// declared in an `if` arm ([`arm_scope_enabled`]) only when that arm opens a scope of its own
 /// — a block, or an `else if` whose own `if` gives it one.  `LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE=1`
@@ -3848,6 +3965,14 @@ pub fn record_tests_decided() -> bool {
 #[must_use]
 pub fn loop_fn_names() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_LOOP_FN_NAMES").is_some())
+}
+
+/// `@FR-B-Scope` with `@FR-H-Drop`'s scope-end clause — a local whose type runs a hook, bound in one
+/// block and again after it, is a variable apart for each, released at its own block's end.
+/// `LOFT_NO_BLOCK_HOOK_NAMES=1` keeps the name one variable.
+#[must_use]
+pub fn block_hook_names() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_HOOK_NAMES").is_some())
 }
 
 /// `LOFT_NO_CAPTURED_CLOSURE_COPY=1` — a closure built in a loop shares the record of a closure it

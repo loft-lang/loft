@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Expression elaboration, part: loop and list-link variable attributes (`#last`, `#remove`, and
-// `@C192` list-unlink refusal — `src/parser/collections.rs` `loop_last_expr`, `iter_op` `#remove`,
-// and `src/parser/list_unlink.rs`).
+// `@C192` list-unlink refusal — `loop_last_expr`, `iter_op` `#remove`, and the list unlink).
 // Part of the parser (`@I58`).
 use el_ex_base::*;
 use ir;
@@ -242,7 +241,7 @@ fn find_call_args(n: ir::Node, target_def: integer) -> vector<ir::Node>? {
   null
 }
 
-// Evaluate `var#last` at a read site (`src/parser/collections.rs:3415-3444`).
+// Evaluate `var#last` at a read site.
 pub fn eval_last(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: integer = -1) -> Ex {
   // `@FR-I-Peek` — `c#last` on a CURSOR: nothing follows the items taken so far.
   nc = named_cursor(e, vars, var);
@@ -282,7 +281,7 @@ pub fn eval_last(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: int
   ex(ir::NdBoolean { b: false }, ir::TyBoolean)
 }
 
-// `Parser::is_source_place` (`src/parser/objects.rs:5882`).
+// `Parser::is_source_place`.
 pub fn is_source_place(e: el::El, v: ir::Node) -> boolean {
   match el_ir::unspan(v) {
     NdVar { n: _ } => true,
@@ -306,7 +305,7 @@ fn find_loop_coll(vars: el_vars::Vars, lv: integer) -> el_vars::LoopColl? {
   null
 }
 
-// `Data::nullable_payload_struct` (`src/data.rs:11961`).
+// `Data::nullable_payload_struct`.
 pub fn nullable_payload_struct(e: el::El, syn: integer) -> integer {
   if syn < 0 || !starts_with(el::def(e, syn).name, "__nullable<") {
     return syn;
@@ -326,7 +325,7 @@ pub fn nullable_payload_struct(e: el::El, syn: integer) -> integer {
   syn
 }
 
-// `Data::out_of_line_def` peeling `&` and `?` (`src/data.rs:9286`), unwrapped to payload struct.
+// `Data::out_of_line_def` peeling `&` and `?`, unwrapped to payload struct.
 pub fn out_of_line_struct(e: el::El, tp: ir::TypeT) -> integer {
   p = el_types::base(el_types::peel_link(tp));
   d0 = match p {
@@ -345,7 +344,7 @@ pub fn out_of_line_struct(e: el::El, tp: ir::TypeT) -> integer {
   }
 }
 
-// `Data::list_link_field` (`src/data.rs:9260`): the sole self-typed out-of-line field of struct `d`, or -1.
+// `Data::list_link_field`: the sole self-typed out-of-line field of struct `d`, or -1.
 pub fn list_link_field(e: el::El, d: integer) -> integer {
   if d < 0 || el::def(e, d).def_type != el::DT_STRUCT {
     return -1;
@@ -381,7 +380,7 @@ fn is_link_var(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
     || (el_types::base(el_vars::tp(vars, v)) is TyRefVar)
 }
 
-// `@C192`, `@FR-I-Remove`: `name#remove` on a `&` link `v` (`src/parser/list_unlink.rs:169`).
+// `@C192`, `@FR-I-Remove`: `name#remove` on a `&` link `v`.
 pub fn remove_through_link(e: el::El, vars: el_vars::Vars, name: text, v: integer, at: integer) -> Ex? {
   if !is_link_var(e, vars, v) {
     return null;
@@ -434,7 +433,7 @@ pub fn remove_through_link(e: el::El, vars: el_vars::Vars, name: text, v: intege
   ex(ir::NdNull, ir::TyVoid)
 }
 
-// `@C192`, `@FR-B-Ref-Write`: refuse `slot = slot.next` through a link `v` to a list node (`src/parser/list_unlink.rs:116`).
+// `@C192`, `@FR-B-Ref-Write`: refuse `slot = slot.next` through a link `v` to a list node.
 pub fn refuse_list_unlink(e: el::El, vars: el_vars::Vars, op: text, v: integer, amp_rhs: boolean, rhs: integer?, at: integer) -> boolean {
   // Only on the second pass: on the first, a field of a type declared below has no layout yet
   // (`@FR-F-Order`).
@@ -543,7 +542,7 @@ fn emit_cursor_remove_op(e: el::El, vars: el_vars::Vars, var: text, cursor: inte
   }
 }
 
-// General `var#remove` (`src/parser/collections.rs:3456-3640`).
+// General `var#remove`.
 #long "inherited"
 pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: integer) -> Ex {
   k = len(vars.active_loops) - 1;
@@ -669,7 +668,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   }
   // Vector walk (forward or `rev(...)`, including `&vector<T>` parameter, `s.items` field,
   // slice walk, call-backed `_vector_N`, linked-group unlinks, and generator-holding elements —
-  // `src/parser/collections.rs:1341-1381, 3593-3640`).
+  // ).
   vcu = el_ir::unspan(coll);
   if lc != null && lc!.coll_var >= 0 && (el_ex_into::any_user_call(e, [vcu]) || !el_ex_name::repeatable_place(e, vcu)) {
     vcu = ir::NdVar { n: lc!.coll_var };

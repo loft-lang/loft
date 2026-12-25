@@ -297,16 +297,7 @@ fn record_uses(b: ir::Bundle, v: ir::Node, r: integer, u: Uses) {
 }
 
 fn reads_var(n: ir::Node, v: integer) -> boolean {
-  match n {
-    NdVar { n: x } => if x == v { return true; },
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    if reads_var(c, v) {
-      return true;
-    }
-  }
-  false
+  scope_fn::reads_var(n, v)
 }
 
 // `variables`: every variable's name and type, the records read in place and the unused

@@ -1,0 +1,8 @@
+struct P { x: integer, t: text }
+fn main() {
+  q: P? = null;
+  v = [1, 2, 3];
+  q.x = 3;
+  v[9] = 4;
+  println("v={v} q={q == null}");
+}

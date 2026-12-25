@@ -122,15 +122,24 @@ pub fn def_name(b: ir::Bundle, d: integer) -> text {
 // `Value::any_node` for a block of `name` (spans seen through).
 pub fn has_block(n: ir::Node, name: text) -> boolean {
   match n {
-    NdBlock { block } => if block[0]!.name == name { return true; },
-    _ => {}
+    NdSpan { inner } => has_block(inner, name),
+    NdBlock { block } => {
+      if block[0]!.name == name { return true; }
+      for c in block[0]!.operators { if has_block(c, name) { return true; } }
+      false
+    },
+    NdSet { inner } => has_block(inner, name), NdReturn { inner } => has_block(inner, name),
+    NdDrop { inner } => has_block(inner, name), NdYield { inner } => has_block(inner, name), NdTuplePut { inner } => has_block(inner, name),
+    NdIf { cond, t, f } => has_block(cond, name) || has_block(t, name) || has_block(f, name),
+    NdIter { create, next, init } => has_block(create, name) || has_block(next, name) || has_block(init, name),
+    NdCall { args } => { for c in args { if has_block(c, name) { return true; } } false },
+    NdCallRef { args } => { for c in args { if has_block(c, name) { return true; } } false },
+    NdInsert { items } => { for c in items { if has_block(c, name) { return true; } } false },
+    NdTuple { items } => { for c in items { if has_block(c, name) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if has_block(c, name) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if has_block(c, name) { return true; } } false },
+    _ => false
   }
-  for c in scope_fn::children(n) {
-    if has_block(c, name) {
-      return true;
-    }
-  }
-  false
 }
 
 // `Value::map_nodes` replacing every `Var(from)` with `Var(to)`.
@@ -319,6 +328,69 @@ pub fn renumber(n: ir::Node, from: integer, to: integer) -> ir::Node {
     NdTupleGet { var, idx } => ir::NdTupleGet { var: if var == from { to } else { var }, idx: idx },
     NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: if var == from { to } else { var }, idx: idx, inner: renumber(inner, from, to) },
     NdFnRef { def_nr, var, t } => ir::NdFnRef { def_nr: def_nr, var: if var == from { to } else { var }, t: [for x in t { renumber_type(x, from, to) }] },
+    _ => n
+  }
+}
+
+fn mapped_v(v: integer, map: vector<integer>) -> integer {
+  if v >= 0 && v < len(map) { map[v]! } else { v }
+}
+
+fn moved_deps_map(dep: vector<integer>, map: vector<integer>) -> vector<integer> {
+  [for d in dep { mapped_v(d, map) }]
+}
+
+pub fn renumber_type_map(t: ir::TypeT, map: vector<integer>) -> ir::TypeT {
+  match t {
+    TyText { dep } => ir::TyText { dep: moved_deps_map(dep, map) },
+    TyReference { n, dep } => ir::TyReference { n: n, dep: moved_deps_map(dep, map) },
+    TyEnum { n, is_ref, dep } => ir::TyEnum { n: n, is_ref: is_ref, dep: moved_deps_map(dep, map) },
+    TySorted { n, keys, dep } => ir::TySorted { n: n, keys: keys, dep: moved_deps_map(dep, map) },
+    TyIndex { n, keys, dep } => ir::TyIndex { n: n, keys: keys, dep: moved_deps_map(dep, map) },
+    TyRadix { n, names, dep } => ir::TyRadix { n: n, names: names, dep: moved_deps_map(dep, map) },
+    TyTrie { n, key, dep } => ir::TyTrie { n: n, key: key, dep: moved_deps_map(dep, map) },
+    TyHash { n, names, dep } => ir::TyHash { n: n, names: names, dep: moved_deps_map(dep, map) },
+    TyVector { inner, dep } => ir::TyVector { inner: renumber_type_map(inner, map), dep: moved_deps_map(dep, map) },
+    TyFunction { args, result, dep, consts } => ir::TyFunction { args: args, result: result, dep: moved_deps_map(dep, map), consts: consts },
+    TyRefVar { inner } => ir::TyRefVar { inner: renumber_type_map(inner, map) },
+    TyRewritten { inner } => ir::TyRewritten { inner: renumber_type_map(inner, map) },
+    TyOptional { inner } => ir::TyOptional { inner: renumber_type_map(inner, map) },
+    TyIterator { step, inner } => ir::TyIterator { step: renumber_type_map(step, map), inner: renumber_type_map(inner, map) },
+    TyTuple { elems } => ir::TyTuple { elems: [for x in elems { renumber_type_map(x, map) }] },
+    _ => t
+  }
+}
+
+pub fn renumber_map(n: ir::Node, map: vector<integer>) -> ir::Node {
+  match n {
+    NdVar { n: v } => ir::NdVar { n: mapped_v(v, map) },
+    NdSet { var, inner } => ir::NdSet { var: mapped_v(var, map), inner: renumber_map(inner, map) },
+    NdCallRef { var, args } => ir::NdCallRef { var: mapped_v(var, map), args: [for x in args { renumber_map(x, map) }] },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { renumber_map(x, map) }] },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { renumber_map(x, map) }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { renumber_map(x, map) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { renumber_map(x, map) }] },
+    NdBlock { block } => {
+      b = block[0];
+      b.result = [for t in b.result { renumber_type_map(t, map) }];
+      b.operators = [for x in b.operators { renumber_map(x, map) }];
+      ir::NdBlock { block: [b] }
+    },
+    NdLoop { block } => {
+      b = block[0];
+      b.result = [for t in b.result { renumber_type_map(t, map) }];
+      b.operators = [for x in b.operators { renumber_map(x, map) }];
+      ir::NdLoop { block: [b] }
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: renumber_map(cond, map), t: renumber_map(t, map), f: renumber_map(f, map) },
+    NdReturn { inner } => ir::NdReturn { inner: renumber_map(inner, map) },
+    NdDrop { inner } => ir::NdDrop { inner: renumber_map(inner, map) },
+    NdYield { inner } => ir::NdYield { inner: renumber_map(inner, map) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: renumber_map(inner, map) },
+    NdIter { var, create, next, init } => ir::NdIter { var: mapped_v(var, map), create: renumber_map(create, map), next: renumber_map(next, map), init: renumber_map(init, map) },
+    NdTupleGet { var, idx } => ir::NdTupleGet { var: mapped_v(var, map), idx: idx },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: mapped_v(var, map), idx: idx, inner: renumber_map(inner, map) },
+    NdFnRef { def_nr, var, t } => ir::NdFnRef { def_nr: def_nr, var: mapped_v(var, map), t: [for x in t { renumber_type_map(x, map) }] },
     _ => n
   }
 }

@@ -97,6 +97,57 @@ pub fn identifier_counts(body: text) -> hash<Count[name]> {
   counts
 }
 
+// Does `body` name identifier `want` anywhere outside literals, comments, and numbers?
+fn mentions_ident(body: text, want: text) -> boolean {
+  n = body.size();
+  wn = want.size();
+  if wn == 0 || n < wn {
+    return false;
+  }
+  i = 0;
+  #decreases n - i
+  while i < n {
+    c = body.byte_at(i);
+    if c == 34 || c == 39 {
+      i += 1;
+      #decreases n - i
+      while i < n && body.byte_at(i) != c {
+        if body.byte_at(i) == 92 {
+          i += 1;
+        }
+        i += 1;
+      }
+      i += 1;
+    } else if c == 47 && body.byte_at(i + 1) == 42 {
+      i += 2;
+      #decreases n - (i + 1)
+      while i + 1 < n && !(body.byte_at(i) == 42 && body.byte_at(i + 1) == 47) {
+        i += 1;
+      }
+      i += 2;
+    } else if c == 47 && body.byte_at(i + 1) == 47 {
+      while i < n && body.byte_at(i) != 10 {
+        i += 1;
+      }
+    } else if alpha(c) || c == 95 {
+      s = i;
+      while i < n && word(body.byte_at(i)) {
+        i += 1;
+      }
+      if i - s == wn && body[s..i] == want {
+        return true;
+      }
+    } else if digit(c) {
+      while i < n && (word(body.byte_at(i)) || body.byte_at(i) == 46) {
+        i += 1;
+      }
+    } else {
+      i += 1;
+    }
+  }
+  false
+}
+
 fn is_ident(s: text) -> boolean {
   n = s.size();
   if n == 0 || !(alpha(s.byte_at(0)) || s.byte_at(0) == 95) {
@@ -285,8 +336,11 @@ fn literal_end(line: text, at: integer) -> integer {
 // Every assignment statement on `line` — at its start, or after a `{` or `;`.  The statement
 // ends at the first `;` outside brackets and literals.
 fn assignment_spans(line: text) -> vector<Assignment> {
-  n = line.size();
   out: vector<Assignment> = [];
+  if !line.contains(" = ") {
+    return out;
+  }
+  n = line.size();
   at = 0;
   depth = 0;
   stmt_start = true;
@@ -305,11 +359,15 @@ fn assignment_spans(line: text) -> vector<Assignment> {
     if stmt_start && depth == 0 && (alpha(ch) || ch == 95) {
       s0 = at;
       end = at;
+      has_dot = false;
       while end < n && (word(line.byte_at(end)) || line.byte_at(end) == 46) {
+        if line.byte_at(end) == 46 {
+          has_dot = true;
+        }
         end += 1;
       }
-      target = line[s0..end];
-      if line[end..n].starts_with(" = ") {
+      if end + 3 <= n && line.byte_at(end) == 32 && line.byte_at(end + 1) == 61 && line.byte_at(end + 2) == 32 {
+        target = line[s0..end];
         r0 = end + 3;
         pos = r0;
         nest = 0;
@@ -327,12 +385,15 @@ fn assignment_spans(line: text) -> vector<Assignment> {
           }
           pos += 1;
         }
-        parts = target.split('.');
-        name = parts[0];
+        name = target;
         fields = true;
-        for p in parts {
-          if p#index > 0 && !is_ident(p) {
-            fields = false;
+        if has_dot {
+          parts = target.split('.');
+          name = parts[0];
+          for p in parts {
+            if p#index > 0 && !is_ident(p) {
+              fields = false;
+            }
           }
         }
         if pos < n && is_ident(name) && fields && !line[r0..pos].contains(" = ") {
@@ -391,7 +452,7 @@ fn tidy_once(params: vector<text>, body: text) -> text {
   assigned: hash<Count[name]> = [];
   for l in lines {
     for a in assignment_spans(l) {
-      if count_of(identifier_counts(a.rhs), a.name) == 0 {
+      if !mentions_ident(a.rhs, a.name) {
         bump(assigned, a.name);
       }
     }
@@ -436,7 +497,7 @@ fn tidy_once(params: vector<text>, body: text) -> text {
     if !keep {
       continue;
     }
-    spans = [for a in assignment_spans(l) if set_only.contains(a.name) { a }];
+    spans = if len(set_only) == 0 { [] } else { [for a in assignment_spans(l) if set_only.contains(a.name) { a }] };
     if len(spans) > 0 {
       // Nothing reads the local: the value is not kept, its computation still runs.
       line = "";
@@ -601,6 +662,7 @@ pub fn drop_unnamed(program: text, runtime_end: text) -> text {
   drop_unnamed_keeping(program, runtime_end, [])
 }
 
+// @PLN249 keeps each function named in `keep`: files this per-file build does not see call the unit
 pub fn drop_unnamed_keeping(program: text, runtime_end: text, keep: vector<text>) -> text {
   found = program.find(runtime_end) ?? return program;
   at = found + runtime_end.size();

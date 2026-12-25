@@ -111,33 +111,48 @@ fn var_named_here(n: ir::Node) -> integer {
 
 // `Value::reads_var`: does any node of `n` name `v`?
 pub fn reads_var(n: ir::Node, v: integer) -> boolean {
-  if var_named_here(n) == v {
-    return true;
-  }
-  for k in scope_fn::children(n) {
-    if reads_var(k, v) {
-      return true;
-    }
-  }
-  false
+  binds::reads_var(n, v)
 }
 
 // How many `Var(w)` nodes `n` holds.
 fn var_count(n: ir::Node, w: integer) -> integer {
-  c = match n { NdVar { n: x } => if x == w { 1 } else { 0 }, _ => 0 };
-  for k in scope_fn::children(n) {
-    c += var_count(k, w);
+  match n {
+    NdSpan { inner } => var_count(inner, w),
+    NdVar { n: x } => if x == w { 1 } else { 0 },
+    NdSet { inner } => var_count(inner, w), NdReturn { inner } => var_count(inner, w),
+    NdDrop { inner } => var_count(inner, w), NdYield { inner } => var_count(inner, w), NdTuplePut { inner } => var_count(inner, w),
+    NdIf { cond, t, f } => var_count(cond, w) + var_count(t, w) + var_count(f, w),
+    NdIter { create, next, init } => var_count(create, w) + var_count(next, w) + var_count(init, w),
+    NdCall { args } => { c = 0; for k in args { c += var_count(k, w); } c },
+    NdCallRef { args } => { c = 0; for k in args { c += var_count(k, w); } c },
+    NdInsert { items } => { c = 0; for k in items { c += var_count(k, w); } c },
+    NdTuple { items } => { c = 0; for k in items { c += var_count(k, w); } c },
+    NdParallel { arms } => { c = 0; for k in arms { c += var_count(k, w); } c },
+    NdBlock { block } => { c = 0; for k in block[0]!.operators { c += var_count(k, w); } c },
+    NdLoop { block } => { c = 0; for k in block[0]!.operators { c += var_count(k, w); } c },
+    _ => 0
   }
-  c
 }
 
 // `var_mentions`: every `Var(w)` or `Set(w, _)` in `n`.
 fn var_mentions(n: ir::Node, w: integer) -> integer {
-  c = match n { NdVar { n: x } => if x == w { 1 } else { 0 }, NdSet { var } => if var == w { 1 } else { 0 }, _ => 0 };
-  for k in scope_fn::children(n) {
-    c += var_mentions(k, w);
+  match n {
+    NdSpan { inner } => var_mentions(inner, w),
+    NdVar { n: x } => if x == w { 1 } else { 0 },
+    NdSet { var, inner } => (if var == w { 1 } else { 0 }) + var_mentions(inner, w),
+    NdReturn { inner } => var_mentions(inner, w),
+    NdDrop { inner } => var_mentions(inner, w), NdYield { inner } => var_mentions(inner, w), NdTuplePut { inner } => var_mentions(inner, w),
+    NdIf { cond, t, f } => var_mentions(cond, w) + var_mentions(t, w) + var_mentions(f, w),
+    NdIter { create, next, init } => var_mentions(create, w) + var_mentions(next, w) + var_mentions(init, w),
+    NdCall { args } => { c = 0; for k in args { c += var_mentions(k, w); } c },
+    NdCallRef { args } => { c = 0; for k in args { c += var_mentions(k, w); } c },
+    NdInsert { items } => { c = 0; for k in items { c += var_mentions(k, w); } c },
+    NdTuple { items } => { c = 0; for k in items { c += var_mentions(k, w); } c },
+    NdParallel { arms } => { c = 0; for k in arms { c += var_mentions(k, w); } c },
+    NdBlock { block } => { c = 0; for k in block[0]!.operators { c += var_mentions(k, w); } c },
+    NdLoop { block } => { c = 0; for k in block[0]!.operators { c += var_mentions(k, w); } c },
+    _ => 0
   }
-  c
 }
 
 fn has_loop(n: ir::Node) -> boolean {

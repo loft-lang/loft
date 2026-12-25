@@ -631,7 +631,7 @@ fn field_position(b: ir::Bundle, tp: integer, fld: integer) -> integer {
 }
 
 fn type_def_nr(t: ir::TypeT) -> integer {
-  match cgen_types::base(t) {
+  match cgen_types::base(opt_vr_layout::peel_link(t)) {
     TyReference { n, dep: _ } => n,
     TyEnum { n, is_ref: _, dep: _ } => n,
     TySorted { n, keys: _, dep: _ } => n,

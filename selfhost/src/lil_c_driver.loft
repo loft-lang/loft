@@ -269,7 +269,75 @@ pub fn find_package_c_shims(prog_path: text, lib_dirs: vector<text>) -> vector<t
   shims
 }
 
+fn resolve_c_library_facts(b: ir::Bundle) {
+  if len(b.c_libraries) == 0 {
+    return;
+  }
+  export_dyn = if path_sep() == '\\' {
+    ""
+  } else {
+    u = make_cmd("uname", ["-s"]).run(timeout: 5000);
+    if u.stdout.trim() == "Darwin" { "-Wl,-export_dynamic" } else { "-Wl,-export-dynamic" }
+  };
+  for ci in 0..len(b.c_libraries) {
+    if b.c_libraries[ci]!.export_dynamic == "" {
+      b.c_libraries[ci].export_dynamic = export_dyn;
+    }
+    pkg_dir = b.c_libraries[ci]!.pkg_dir;
+    pkg_nm = b.c_libraries[ci]!.package;
+    shim = b.c_libraries[ci]!.shim;
+    opt = b.c_libraries[ci]!.optional;
+    if shim != "" && b.c_libraries[ci]!.archive == "" {
+      na_dir = "{pkg_dir}/native-auto";
+      entries: vector<text> = [];
+      if path_sep() != '\\' {
+        ls_r = make_cmd("ls", ["-1t", na_dir]).run(timeout: 5000);
+        if ls_r.code == 0 {
+          for ln in ls_r.stdout.split('\n') {
+            s = ln.trim();
+            if s != "" {
+              entries += [s];
+            }
+          }
+        }
+      }
+      if len(entries) == 0 {
+        for f in file(na_dir).files() {
+          entries += [lil_test_run::base_name(f.path)];
+        }
+      }
+      pref = "lib{pkg_nm}_shim_";
+      picked_so = "";
+      picked_a = "";
+      for ent in entries {
+        if picked_so == "" && ent.starts_with(pref) && (ent.ends_with(".so") || ent.ends_with(".dylib")) {
+          dot = ent.rfind(".") ?? -1;
+          a_cand = "{ent[0..dot]}.a";
+          if exists("{na_dir}/{a_cand}") {
+            picked_so = "{na_dir}/{ent}";
+            picked_a = "{na_dir}/{a_cand}";
+          }
+        }
+      }
+      if picked_so != "" {
+        b.c_libraries[ci].name = picked_so;
+        b.c_libraries[ci].shipped = picked_so;
+        b.c_libraries[ci].archive = picked_a;
+        lazy = len([for o in b.c_libraries if o.optional && o.pkg_dir == pkg_dir { 1 }]) > 0;
+        b.c_libraries[ci].links = if lazy { "-Wl,--whole-archive\n{picked_a}\n-Wl,--no-whole-archive" } else { picked_a };
+      }
+    } else if !opt && shim == "" && b.c_libraries[ci]!.links == "" {
+      nm = b.c_libraries[ci]!.name;
+      b.c_libraries[ci].links = if nm.starts_with("-l") { nm } else { "-l{nm}" };
+    } else if opt && b.c_libraries[ci]!.variants == "" {
+      nm = b.c_libraries[ci]!.name;
+      b.c_libraries[ci].variants = "lib{nm}.so";
+    }
+  }
+}
+
 pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text) -> integer {
+  resolve_c_library_facts(b);
   missing = "";
   rt = cgen::runtime(runtime_dir, missing);
   if rt == null {

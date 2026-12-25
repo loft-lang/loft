@@ -1,0 +1,5 @@
+use libq;
+fn main() {
+  k = 0; for j in 0..1 { k += j + 7; }
+  print("{libq::local_use(k)}");
+}

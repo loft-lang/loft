@@ -6666,6 +6666,42 @@ impl Function {
         v
     }
 
+    /// Did the compiler already make a variable called `name`?
+    #[must_use]
+    pub fn has_made(&self, name: &str) -> bool {
+        self.find(VarName::made(name)).is_some()
+    }
+
+    /// A `__ref_p2_N` of its own for a call through a function value, minted by the scope pass:
+    /// the parser's sequence is done, so the next free name is this site's (loft#2984).
+    pub fn value_call_buffer(&mut self, tp: &Type) -> u16 {
+        let name = loop {
+            self.work_ref_p2 += 1;
+            let n = format!("__ref_p2_{}", self.work_ref_p2);
+            if self.find(VarName::made(&n)).is_none() {
+                break n;
+            }
+        };
+        let v = self.add_temp_var(&name, tp);
+        self.mark_inline_ref(v);
+        v
+    }
+
+    /// A vector backing (`__vdb_N`) of type `tp` the scope pass makes (loft#2983).  The number is the
+    /// next free one: the parser's sequence is done.
+    pub fn vector_backing(&mut self, tp: &Type) -> u16 {
+        let name = loop {
+            self.work_vdb += 1;
+            let n = format!("__vdb_{}", self.work_vdb);
+            if self.find(VarName::made(&n)).is_none() {
+                break n;
+            }
+        };
+        let v = self.add_temp_var(&name, tp);
+        self.mark_inline_ref(v);
+        v
+    }
+
     /// Would handing `v` to a mint asking for `tp` CHANGE the type of an argument?
     ///
     /// An argument's type is frozen at the signature: the caller allocates by it and

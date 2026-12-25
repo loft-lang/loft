@@ -1,0 +1,165 @@
+order	verdict	uses	script	lines	callers	evidence	by
+1	retarget	retarget+twin+binary	bench/stats.py	943	script	"src" · rustc · cargo build	read
+1	retarget	retarget	scripts/bug-review.py	474	make,script	rglob("*.rs	read
+1	retarget	retarget	scripts/c_lint_census.py	165	make	rglob("*.rs	read
+1	retarget	retarget	scripts/check-release-published.py	173	ci,script	src/self_update.rs	read
+1	retarget	retarget+tests	scripts/check_contract_goldens.sh	93	make,script	src/manifest.rs · tests/layout_golden.rs	read
+1	retarget	retarget	scripts/diagnostic_spelling.py	177	—	rglob("*.rs	read
+1	retarget	retarget+leaves+binary	scripts/doc_review.py	399	script	glob("src/*.rs · rustup · CARGO_RUN_LOFT	read
+1	retarget	retarget	scripts/gen-toolchain-entry.py	288	ci,script	"src"	read
+1	retarget	retarget	scripts/ir_walker_audit.py	1586	make,script	glob(os.path.join(SRC, "**", "*.rs	read
+1	retarget	retarget	scripts/lint_comments.sh	197	ci,script	*.rs	read
+1	retarget	retarget	scripts/o_proxy_check.py	563	make,script	glob(os.path.join(ROOT, "src", "**", "*.	read
+1	retarget	retarget+binary	scripts/op_census.py	340	make	rglob("*.rs · cargo build	read
+1	retarget	retarget	scripts/reason_census.py	366	make	"src"	read
+1	retarget	retarget+tests+leaves+binary	scripts/release-checklist.py	2188	make,script	loft-ffi · tests/self_update_swap.rs · cargo install · cargo run	read
+1	retarget	retarget	scripts/rule_phases.py	243	script	"src/	read
+1	retarget	retarget	scripts/rule_predicate_audit.py	88	script	glob(ROOT + "/**/*.rs	read
+1	retarget	retarget	scripts/runtime_lifetime.py	381	—	src/fill.rs	read
+1	retarget	retarget	scripts/slot_matrix.py	1676	make,ci,script	src/lexer.rs	read
+1	retarget	retarget	scripts/stability_read.py	567	make,script	"src"	read
+1	retarget	retarget+tests	scripts/suite_curate.py	1312	script	"src" · "tests") and not name.endswith(".rs	read
+1	retarget	retarget+leaves+binary	scripts/thirdparty.py	1435	make,ci,script	"src/ · cargo metadata · target/release/	read
+1	drop-rust-half	retarget	bench/portal/hand_forms.py	145	—	bench.rs	read
+1	drop-rust-half	retarget	scripts/feature_coverage.sh	106	ci,script	src/lib.rs	read
+1	drop-rust-half	retarget	scripts/feature_hygiene.sh	87	ci	--include='*.rs	read
+1	drop-rust-half	retarget	scripts/port_citations.py	568	—	src/selftest_planted.rs	read
+1	drop-rust-half	retarget	scripts/rule_tags.py	1826	make,ci,script	glob(os.path.join(src, "**", "*.rs	read
+1	drop-rust-half	retarget+tests	scripts/scripts_named.py	137	make,script	"src" · tests/*.rs	read
+1	drop-rust-half	retarget	scripts/try_gate.sh	84	—	*.rs	read
+1	drop-rust-half	retarget+tests	selfhost/bench/holdout_worklist.py	340	—	"src" · tests/doc_hygiene.rs	read
+1	tests	retarget+leaves+runner	scripts/ci-run.sh	311	make,script	--include='*.rs · cargo fmt · cargo nextest	read
+1	tests	retarget+tests+leaves+binary	scripts/ci_failure_digest.py	650	make,ci,script	src/store.rs · "tests": ["loft_suite_01"], "locations": · rustup · CARGO_FAIL	read
+1	tests	retarget+binary	scripts/ci_shards.py	283	make,ci,script	glob("*.rs · CARGO_TOML	read
+1	tests	tests	scripts/gate_ledger.py	225	make,script	doc_hygiene	pattern
+1	tests	tests+leaves+runner	scripts/gate_preflight.sh	92	script	doc_hygiene · cargo fmt · cargo nextest	pattern
+1	tests	tests+binary	scripts/nullable_road.py	416	make	tests/doc_hygiene.rs · target/debug/	pattern
+1	tests	tests	scripts/release-liveness.py	358	make	"tests", "*.rs	pattern
+1	tests	retarget+tests	scripts/test_speed.py	536	make,script	rglob("*.rs · "tests").rglob("*.rs	read
+1	tests	tests	scripts/windows_parity.py	138	make	"tests"], (".rs	pattern
+1	leaves	retarget	bench/portal/analysis/l7/price_slope_l7.py	192	—	emitted.rs	read
+1	leaves	leaves+runner+binary	scripts/after.py	498	make,script	rustfmt · cargo nextest · cargo check	pattern
+1	leaves	leaves+binary	scripts/asan.sh	54	—	rustup · CARGO_TARGET_DIR	pattern
+1	leaves	retarget+leaves+binary	scripts/clippy-review.py	566	make	src/lib.rs · rustup · CARGO_TARGET_DIR	read
+1	leaves	retarget	scripts/crate_layers.py	713	—	rglob("*.rs	read
+1	leaves	leaves+runner+binary	scripts/find_problems.sh	913	make,script	cargo fmt · cargo nextest · target/release/	pattern
+1	leaves	retarget	scripts/inline_audit.py	103	—	rglob("*.rs	read
+1	leaves	leaves+binary	scripts/par_gates.sh	102	make,ci	rustup · target/release/	pattern
+1	leaves	retarget	scripts/parser_state.py	198	—	src/parser/mod.rs	read
+1	leaves	leaves+binary	scripts/repro-verify.sh	324	ci,script	rustup · CARGO_HOME	pattern
+1	leaves	retarget	selfhost/bench/cgen_natives_gen.py	75	—	"src"	read
+1	twin	twin+binary	bench/frontend/frontend.py	243	script	rustc · cargo build	pattern
+1	binary	binary	scripts/diag_position_audit.py	130	—	target/release/	pattern
+1	binary	binary	scripts/falsify.sh	863	make,ci,script	cargo build	pattern
+1	binary	binary	scripts/gen_target_surface.py	244	make,ci	target/release/	pattern
+1	binary	binary	scripts/golden_images.sh	33	—	target/release/	pattern
+1	binary	binary	scripts/install_main_ci.sh	71	make,ci,script	rustc	pattern
+1	binary	binary	scripts/interp_gap.py	645	make	cargo build	pattern
+1	binary	binary	scripts/join.py	1090	ci	cargo check	pattern
+1	binary	binary	scripts/leakcheck	137	—	target/release/	pattern
+1	binary	binary	scripts/lean_build.sh	46	make,ci,script	cargo build	pattern
+1	binary	binary	scripts/lib_audit.sh	302	ci,script	target/release/	pattern
+1	binary	binary	scripts/licence_census.py	237	make	target/debug/	pattern
+1	binary	binary	scripts/make-release.sh	286	ci,script	CARGO_INCREMENTAL	pattern
+1	binary	binary	scripts/perf_check.py	206	make,script	cargo build	pattern
+1	binary	binary	scripts/profile.sh	383	make,script	cargo build	pattern
+1	binary	binary	scripts/profile_corpus.sh	178	make	cargo build	pattern
+1	binary	retarget+binary	scripts/registry-heartbeat.sh	208	ci,script	src/registry_keys.rs · target/release/	read
+1	binary	retarget+binary	scripts/registry-sign.sh	881	script	src/registry_keys.rs · target/release/	read
+1	binary	binary	scripts/registry_maintain.sh	957	ci,script	target/release/	pattern
+1	binary	binary	scripts/registry_validate.sh	154	ci,script	rustc	pattern
+1	binary	binary	scripts/repro-flags.sh	70	ci,script	CARGO_HOME	pattern
+1	binary	binary	scripts/repro-roundtrip.sh	102	ci	CARGO_TARGET_DIR	pattern
+1	binary	binary	scripts/rewrite_census.py	348	make,ci,script	cargo build	pattern
+1	binary	binary	scripts/switch_ab.sh	218	ci,script	target/release/	pattern
+1	binary	binary	scripts/vet-lib.sh	185	—	cargo run	pattern
+1	binary	retarget+tests	selfhost/bench/lil_check.py	1890	ci,script	"src" · tests/doc_hygiene.rs	read
+1	binary	binary	selfhost/compare/compare.py	457	ci,script	cargo build	pattern
+1	binary	binary	selfhost/front/elab_gate.py	1410	ci,script	target/release/	pattern
+1	binary	binary	selfhost/front/tokens_gate.py	213	—	target/release/	pattern
+1	binary	binary	tools/audience-demo/run-demo.sh	161	—	target/release/	pattern
+1	text	text	bench/portal/analysis/invert/price_invert.py	116	—	comments only	pattern
+1	text	text	bench/portal/analysis/over-9x/pluginabi_check_request/price_decode_view.py	137	—	comments only	pattern
+1	text	text	bench/portal/analysis/x2/price_cbor_encode.py	54	—	comments only	pattern
+1	text	text	bench/portal/analysis/x8/price_binary_read.py	45	—	comments only	pattern
+1	text	text	scripts/asan_leak_scan.sh	98	ci,script	comments only	pattern
+1	text	text	scripts/c_alloc_diff.py	355	script	comments only	pattern
+1	text	text	scripts/check_doc_drift.sh	1794	make,ci,hook,script	comments only	pattern
+1	text	text	scripts/decline_census.py	348	make	comments only	pattern
+1	text	text	scripts/doc_lint.py	500	make,ci,script	comments only	pattern
+1	text	text	scripts/emission_audit.py	369	—	comments only	pattern
+1	text	text	scripts/fetch-library-guards.py	119	make,ci	comments only	pattern
+1	text	text	scripts/file-sizes.py	415	make,script	comments only	pattern
+1	text	text	scripts/gallery_render_check.sh	165	make	comments only	pattern
+1	text	text	scripts/gen-library-catalogue.py	459	make	comments only	pattern
+1	text	text	scripts/opl_points.py	71	script	comments only	pattern
+1	text	text	scripts/own_sweep.py	394	script	comments only	pattern
+1	text	text	scripts/pr_push.py	296	script	comments only	pattern
+1	text	text	scripts/receipts_after_split.py	163	—	comments only	pattern
+1	text	text	scripts/receipts_ci.py	262	ci,script	comments only	pattern
+1	text	text	scripts/registry_deprecate.py	211	script	comments only	pattern
+1	text	text	scripts/registry_matrix_versions.py	211	make,ci	comments only	pattern
+1	text	text	scripts/rule_depth.py	324	make,script	comments only	pattern
+1	text	text	scripts/store_diff.py	421	script	comments only	pattern
+1	text	text	scripts/sweep_target.py	569	make,script	comments only	pattern
+1	text	retarget+tests	scripts/sync-fixtures.sh	485	ci,script	src/android_gl.rs · tests/gold.rs	read
+1	text	text	scripts/test-timing-runner.sh	47	—	comments only	pattern
+1	text	text	scripts/test-timing.py	109	script	comments only	pattern
+1	text	text	scripts/test_speed_gate.py	212	make,ci,script	comments only	pattern
+1	text	text	scripts/timing_compare.py	164	ci	comments only	pattern
+1	text	text	scripts/user_docs_check.py	153	ci	comments only	pattern
+1	text	text	selfhost/bench/lil_diff.py	415	make	comments only	pattern
+1	text	text	selfhost/bench/scratch.py	829	script	comments only	pattern
+1	text	text	selfhost/front/state_diff.py	77	script	comments only	pattern
+1	text	retarget	tools/indexer/fix_broken_links.py	343	make,script	src/native.rs	read
+1	text	text	tools/indexer/rewrite_links.py	248	make	comments only	pattern
+1	record	record	doc/claude/plans/154-stack-shadow/shadow-control.sh	94	script	a plan's probe	pattern
+1	record	record	doc/claude/plans/211-rule-phases/probes/run.py	130	script	a plan's probe	pattern
+1	record	record	doc/claude/plans/236-feature-crossings/probes/c23-named-hooks/langs/run.sh	14	make,ci,script	a plan's probe	pattern
+1	record	record	doc/claude/plans/236-feature-crossings/probes/c27-format-width/langs/run.sh	8	make,ci,script	a plan's probe	pattern
+1	record	record	doc/claude/plans/236-feature-crossings/probes/services/langs/run.sh	8	make,ci,script	a plan's probe	pattern
+1	record	record	doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	275	script	a plan's probe	pattern
+1	record	record	doc/claude/plans/97-layout-contract/harness/run.sh	39	make,ci,script	a plan's probe	pattern
+1	record	record	doc/claude/plans/finished/53-sanitizer-ci-lever/probes/run_guard.sh	75	—	a plan's probe	pattern
+1	record	record	doc/claude/plans/h3-narrow-vector/probes/run.sh	67	make,ci,script	a plan's probe	pattern
+1	record	record	doc/claude/plans/nested-narrow-width/run.sh	90	make,ci,script	a plan's probe	pattern
+2	retarget	retarget	scripts/check_native_abi.py	108	—	rglob("src/lib.rs	pattern
+2	retarget	retarget	scripts/rewrite-org.sh	82	—	*.rs	pattern
+2	retarget	retarget	scripts/sweep_scratch.sh	184	make,script	/loft_native_*.rs	pattern
+2	retarget	retarget+tests+binary	scripts/test_subjects.sh	343	make,script	loft-ffi · doc_hygiene · rustc	pattern
+2	retarget	retarget	scripts/wasm_bundle_stamp.sh	27	make,script	src/engine_host.rs	pattern
+2	leaves	leaves+twin+binary	bench/run_bench.sh	236	make,script	cargo install · rustc · target/release/	pattern
+2	leaves	leaves+binary	scripts/doctor.sh	152	make,script	cargo install · rustc	pattern
+2	runner	runner+binary	scripts/probe-local.sh	79	—	cargo nextest · cargo build	pattern
+2	binary	binary	scripts/tmp_headroom.sh	54	—	rustc	pattern
+2	text	text	bench/portal/analysis/apart/price_mat4_mul.py	93	—	comments only	pattern
+2	text	text	bench/portal/analysis/apart/price_rig_world_frame3.py	69	—	comments only	pattern
+2	text	text	bench/portal/analysis/over-9x/cbor_decode/price_levers.py	67	script	comments only	pattern
+2	text	text	bench/portal/analysis/over-9x/cbor_decode/price_levers2.py	69	—	comments only	pattern
+2	text	text	bench/portal/analysis/over-9x/graphics_draw_bezier/price_apart_vec.py	43	—	comments only	pattern
+2	text	text	bench/portal/analysis/over-9x/graphics_draw_bezier/price_held_stacks.py	52	—	comments only	pattern
+2	text	text	bench/portal/analysis/over-9x/server_header/price_levers.py	70	script	comments only	pattern
+2	text	text	bench/portal/analysis/over-9x/zttext_flow_layout_full/price_keep.py	40	—	comments only	pattern
+2	text	text	bench/portal/analysis/over-9x/zttext_flow_layout_full/price_lib.py	9	—	comments only	pattern
+2	text	text	scripts/eq_census.sh	38	script	comments only	pattern
+2	text	text	scripts/free_licence_audit.py	371	make	comments only	pattern
+2	text	text	scripts/migrate_plan_refs_code.py	106	—	comments only	pattern
+2	text	text	scripts/pub_census.sh	43	script	comments only	pattern
+2	text	text	tests/dump_ignored_tests.py	68	—	comments only	pattern
+2	text	text	tools/diag_inventory.py	118	—	comments only	pattern
+2	record	record	doc/claude/plans/118-store-lifetime-uaf-mutated-vector/oracle/leak-oracle.sh	101	script	a plan's probe	pattern
+2	record	record	doc/claude/plans/154-stack-shadow/census-run.sh	34	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/154-stack-shadow/verify-run.sh	40	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/164-activation-arena/bytecode-comparisons/A0-lazy-mint-hand-patch.py	65	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/164-activation-arena/bytecode-comparisons/C6-nested-literal-hand-patch.py	50	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/236-feature-crossings/probes/quiet-answers/q29_census_agg.py	80	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/236-feature-crossings/probes/services/hole_census.sh	23	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/236-feature-crossings/probes/services/langs/conv_run.sh	7	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/236-feature-crossings/probes/services/langs/fallback_run.sh	7	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/236-feature-crossings/probes/services/langs/hole_run.sh	7	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/236-feature-crossings/probes/value-or-place/census_run.sh	16	script	a plan's probe	pattern
+2	record	record	doc/claude/plans/246-port-rule-citations/probes/port_cites.py	225	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/254-rust-out/probes/rust_tied_scripts.py	54	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/85-store-lifetime-retirement/fuzz/classify_vs_runtime.py	125	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/97-layout-contract/harness/run_browser.sh	39	—	a plan's probe	pattern
+2	record	record	doc/claude/plans/h2-append-elision/probes/run-callee.sh	71	script	a plan's probe	pattern

@@ -76,6 +76,7 @@ use std::collections::BTreeMap;
 
 pub(crate) mod alias_partition;
 pub(crate) mod args;
+mod arm_binds;
 mod arm_lift;
 mod backings;
 mod branches;
@@ -88,6 +89,7 @@ pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
 };
 mod capture_adoption;
+mod capture_binds;
 mod capture_copy;
 mod capture_home;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
@@ -96,6 +98,7 @@ mod closure_keep;
 mod confinement;
 mod construct_elide;
 mod convert;
+mod delivery;
 mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
 pub(crate) use displaced_closure::{answer_is_the_callers, answers_own_closure, released_here};
@@ -144,6 +147,7 @@ mod store_flow;
 mod stored_refs;
 mod text_replace;
 mod text_return_check;
+mod tuple_binds;
 mod tuple_fn_mirror;
 mod tuple_members;
 mod value_names;
@@ -924,9 +928,21 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     crate::variants::fill_value_bodies(data);
     fresh.extend(crate::variants::rewrite_program(data, database, &fresh));
-    // `@FR-B-Scope` — one fn local per loop that binds its name, before anything reads closures.
+    // `@FR-H-Spent` — the reads of a moved name, found while every body is still the parser's:
+    // the passes below bind the author's names apart, and add reads of their own (releases,
+    // hooks, snapshots) that are not the author's.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/spent");
+    crate::spent::record_all(data);
+    // `@FR-O-Owner` — a droppable vector in a tuple has a local of its own.
+    tuple_binds::bind_members(data, &fresh);
+    // `@FR-B-Scope` — one fn local per loop that binds its name, and one droppable per block, before
+    // anything reads closures or places a release.
     crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
-    loop_names::one_local_per_loop(data, &fresh);
+    loop_names::one_local_per_scope(data, &fresh);
+    // `@FR-L-CapOwn` — a droppable vector a closure captures, with one producer behind it.
+    capture_binds::bind_apart(data, &fresh);
+    // `@FR-O-Owner` — a droppable vector's branch, bound where each arm makes its value.
+    arm_binds::bind_in_arms(data, &fresh);
     // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.
     held_answer::answer_in_place(data, &fresh);
     // `@FR-L-CapOwn` — a call's closure called without a name, released where it is the caller's.
@@ -942,10 +958,6 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes/param-writes");
     let _param_writes = crate::parser::param_writes_summary(data);
     let _written_params = crate::use_analysis::written_params_summary(data);
-    // `@FR-H-Spent` — the reads of a moved name, found while every body is still the parser's:
-    // the scan below adds reads of its own (releases, hooks, snapshots) that are not the author's.
-    crate::timeout::checkpoint_phase("scopes/pre-passes/spent");
-    crate::spent::record_all(data);
     // @PLN94 — the CFG/dataflow completeness oracle, an OBSERVER reached only via
     // LOFT_OWN_ORACLE (SI-1: shipped codegen byte-identical; a no-op when unset).
     crate::timeout::checkpoint_phase("scopes/pre-passes/observers");
@@ -1032,6 +1044,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
         called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);
         tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars);
+        delivery::release_displaced(d_nr, &mut orig_code, &orig_vars, data);
         crate::data::checkpoint_def("scopes/scan", data, d_nr);
         // Phase 1: the normal scan → apply → set-scope pass.
         let (written_out, mut late) = run_scan_phase(

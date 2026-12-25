@@ -1,0 +1,212 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @F33 — `@FR-H-Drop`'s reassignment clause at a `return`: a vector local that IS the return
+// buffer still holds its elements when the function answers another vector, and the delivery
+// empties the buffer before it copies the answer in.  Emptying runs no hook (`@FR-H-Drop-Not`),
+// so the delivery releases them first, by name.
+//
+// The answer is complete at that point and stands in another store.  A delivery whose answer may
+// be the buffer itself, or a view into it, is left alone.  Part of the scope and lifetime tracker
+// (`@I60`).
+
+use ir;
+use binds;
+use ir_pass_tree;
+use ir_vr_shape;
+use opt_names;
+use scope_fn;
+use scope_scan;
+use scope_drops;
+
+struct Delivery {
+  buffer: integer,
+  // The cascade over the buffer's elements.
+  cascade: integer,
+  conv_bool: integer,
+  // The locals bound, somewhere in the body, to a value that may be the buffer.
+  may_be_buffer: vector<integer>
+}
+
+// `code` with what each delivery displaces from the promoted return buffer released ahead of it.
+pub fn release_displaced(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_DELIVERY_RELEASE") != null {
+    return code;
+  }
+  for v in 0..scope_fn::count(f) {
+    cascade = match scope_fn::base(scope_fn::tp(f, v)) {
+      TyVector { inner } => if scope_fn::is_argument(f, v) && scope_drops::promoted_ret_buffer(b, d_nr, f, v) { scope_drops::vector_cascade_of(b, ops.vec_cascades, inner) } else { opt_names::NONE },
+      _ => opt_names::NONE
+    };
+    if cascade == opt_names::NONE {
+      continue;
+    }
+    bound: vector<integer> = [];
+    bound_to_buffer(b, code, v, bound);
+    dl = Delivery { buffer: v, cascade: cascade, conv_bool: ops.conv_bool_from_ref, may_be_buffer: bound };
+    return visit(dl, b, f, code, true);
+  }
+  code
+}
+
+fn bound_to_buffer(b: ir::Bundle, n: ir::Node, buffer: integer, out: &vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdSet { var, inner } => if var != buffer && scope_fn::names_var(inner, buffer) && !answers_another_buffer(b, inner, buffer) { out += [var]; },
+    _ => {}
+  }
+  for c in scope_fn::children(scope_fn::unspan(n)) {
+    bound_to_buffer(b, c, buffer, out);
+  }
+}
+
+// A call that only reads the buffer and answers a store it was handed for its result.
+fn answers_another_buffer(b: ir::Bundle, rhs: ir::Node, buffer: integer) -> boolean {
+  match scope_fn::unspan(rhs) {
+    NdCall { def_nr, args } => {
+      def = b.data.definitions[def_nr]!;
+      at = ir_vr_shape::hidden_return_buffer_attr(def);
+      if at < 0 || (at < len(args) && is_var(args[at]!, buffer)) {
+        return false;
+      }
+      for a in scope_fn::depend(def.returned[0] ?? ir::TyVoid) {
+        if a < 0 || a >= len(def.attributes) || !def.attributes[a]!.hidden {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+fn is_var(n: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(n) { NdVar { n: x } => x == v, _ => false }
+}
+
+// `answers`: the value of `n` is the function's answer.
+fn visit(dl: Delivery, b: ir::Bundle, f: ir::Function, n: ir::Node, answers: boolean) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: visit(dl, b, f, inner, answers) }; },
+    _ => {}
+  }
+  // Null leaves the elements behind in a buffer the caller is told is absent.
+  if (answers && is_null(b, n)) || match n { NdReturn { inner } => is_null(b, inner), _ => false } {
+    return ir::NdInsert { items: [release(dl), n] };
+  }
+  match n {
+    NdReturn { inner } => ir::NdReturn { inner: visit(dl, b, f, inner, true) },
+    NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, visit_list(dl, b, f, block[0]!.operators, answers))] },
+    NdInsert { items } => ir::NdInsert { items: visit_list(dl, b, f, items, answers) },
+    NdIf { cond, t, f: other } => ir::NdIf { cond: visit(dl, b, f, cond, false), t: visit(dl, b, f, t, answers), f: visit(dl, b, f, other, answers) },
+    _ => {
+      kids = scope_fn::children(n);
+      if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { visit(dl, b, f, c, false) }]) }
+    }
+  }
+}
+
+fn visit_list(dl: Delivery, b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, answers: boolean) -> vector<ir::Node> {
+  n = len(ops);
+  if n == 0 {
+    return ops;
+  }
+  out: vector<ir::Node> = [for op in ops { visit(dl, b, f, op, answers && op#index == n - 1) }];
+  delivered = match scope_fn::unspan(out[n - 1]!) {
+    NdReturn { inner } => is_var(inner, dl.buffer),
+    NdVar { n: x } => answers && x == dl.buffer,
+    _ => false
+  };
+  if !delivered {
+    return out;
+  }
+  end = n - 1;
+  for i in rev(0..n - 1) {
+    if !is_call_of(b, out[i]!, "OpFreeRef") {
+      break;
+    }
+    end = i;
+  }
+  start = delivery_start(dl, b, f, out, end);
+  if start < 0 {
+    return out;
+  }
+  // One statement: the clear inside is no refill whose elements are still owed.
+  group: vector<ir::Node> = [release(dl)] + out[start..end];
+  out[..start] + [ir::NdInsert { items: group }] + out[end..n]
+}
+
+// Where the statements that empty the buffer and copy another store's elements into it start,
+// when `ops[..end]` ends in them; else -1.
+fn delivery_start(dl: Delivery, b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, end: integer) -> integer {
+  copy = end - 1;
+  if copy < 0 {
+    return -1;
+  }
+  start = copy;
+  if !is_call_of(b, ops[copy]!, "OpReplaceVector") {
+    if !is_call_of(b, ops[copy]!, "OpAppendVector") && !is_call_of(b, ops[copy]!, "OpAdoptVector") {
+      return -1;
+    }
+    start = copy - 1;
+    // The author's `d.clear()` runs no hook (`@FR-H-Drop-Not`); it carries its place in the source,
+    // and the one a delivery makes carries none.
+    if start < 0 || (ops[start]! is NdSpan) || !is_call_of(b, ops[start]!, "OpClearVector") {
+      return -1;
+    }
+    cleared = ir_pass_tree::args_of(ops[start]!);
+    if len(cleared) == 0 || !is_var(cleared[0]!, dl.buffer) {
+      return -1;
+    }
+  }
+  args = ir_pass_tree::args_of(ops[copy]!);
+  if len(args) < 2 || !is_var(args[0]!, dl.buffer) || may_view_buffer(dl, f, args[1]!) {
+    return -1;
+  }
+  start
+}
+
+fn is_call_of(b: ir::Bundle, n: ir::Node, name: text) -> boolean {
+  match scope_fn::unspan(n) { NdCall { def_nr } => ir_pass_tree::def_name(b, def_nr) == name, _ => false }
+}
+
+fn is_null(b: ir::Bundle, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) { NdNull => true, _ => is_call_of(b, n, "OpNullRefSentinel") }
+}
+
+fn release(dl: Delivery) -> ir::Node {
+  ir::NdIf { cond: ir::NdCall { def_nr: dl.conv_bool, args: [ir::NdVar { n: dl.buffer }] }, t: ir::NdCall { def_nr: dl.cascade, args: [ir::NdVar { n: dl.buffer }] }, f: ir::NdNull }
+}
+
+// May `value` be the buffer, or stand inside it?
+fn may_view_buffer(dl: Delivery, f: ir::Function, value: ir::Node) -> boolean {
+  work = named_vars(value);
+  next = 0;
+  for _ in 0..scope_fn::count(f) + len(work) {
+    if next >= len(work) {
+      break;
+    }
+    v = work[next]!;
+    next += 1;
+    if v == dl.buffer || scope_fn::has(dl.may_be_buffer, v) {
+      return true;
+    }
+    for d in scope_fn::deps(f, v) {
+      if d < scope_fn::count(f) && !scope_fn::has(work, d) {
+        work += [d];
+      }
+    }
+  }
+  false
+}
+
+fn named_vars(n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  x = binds::var_named_here(n);
+  if x != null {
+    out += [x!];
+  }
+  for c in binds::children(n) {
+    out += named_vars(c);
+  }
+  out
+}

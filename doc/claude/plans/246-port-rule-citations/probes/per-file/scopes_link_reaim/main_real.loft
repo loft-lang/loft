@@ -1,0 +1,12 @@
+use libr;
+// expected: REFUSED at compile, as Rust and the whole build do
+//   ("cannot call `rm` while `f` references a place inside `v` — `rm` would remove from `v`").
+// If accepted with the link kept at old position 1 after one remove(0)+append: [2,30,4] (wrong element; 2 was linked).
+fn main(args: vector<text>) {
+  v = [1, 2, 3];
+  k = len(args) + 1;
+  f = &v[1];
+  libr::rm(v, k);
+  f = 30;
+  print("{v}");
+}

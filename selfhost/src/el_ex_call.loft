@@ -104,6 +104,8 @@ fn collect_declared_defs(t: ir::TypeT, out: &vector<integer>) {
 
 // loft#2435 / @C101 (`@FR-G-Key`): report two different declared types that `want_tp` and
 // `have_tp` hold at the same position under one display name.
+// loft#2435: the pair may sit inside a former (`vector<Fill>`); the message names both declarations.
+// loft#1094: two definitions that render one name are told apart by where each is declared.
 pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT, ctx_s: text, sn_tok: integer) -> boolean {
   if display_type_name(e, want_tp) != display_type_name(e, have_tp) {
     return false;
@@ -114,6 +116,7 @@ pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT,
   }
   if !e.first_pass {
     want_nr = snp[0]!;
+    // `@C101`: where one of the pair is the standard library's, the error adds the cure, write `std::X`.
     have_nr = snp[1]!;
     want_s = display_type_name(e, want_tp);
     named_s = if want_nr == el_ex_substitute::type_def_nr(e, want_tp) { want_s } else { el::def(e, want_nr).name };
@@ -210,7 +213,7 @@ fn subst_default_params(n: ir::Node, given: vector<ir::Node>) -> ir::Node {
 // `Parser::call_nr` through `process_call_args`, for a definition whose parameters each take
 // their argument as it is (`convert`'s equal case) and whose result is a scalar: the call and
 // its declared result.  Defaults, hidden buffers, conversions and heap results are refused.
-// port: data.rs Type::is_amp_rebindable_heap — a `&` to a heap kind the write-back re-points:
+// A `&` to a heap kind the write-back re-points:
 // a record, a struct enum, a vector or a keyed collection.
 pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
   match t {
@@ -229,7 +232,6 @@ pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: parser/mod.rs callee_param_rebinds_owned with closures.rs collect_param_rebinds_owned —
 // which of function `f`'s parameters its body rebinds with a store it owns (`p = <owned>`), or
 // hands to a callee that does.  The caller needs the answer at the call site: the write-back
 // lands in its binding, and the callee cannot see which store it owns (loft#1287).  Over a
@@ -271,7 +273,7 @@ fn rebinds_owned_here(e: el::El, f: integer, w: &param_walk::ParamWalk) -> vecto
   out
 }
 
-// `param_attr` (src/parser/closures.rs): the VISIBLE parameter — its attribute index — that
+// `param_attr`: the VISIBLE parameter — its attribute index — that
 // variable `v` of `f` is, or -1 for a local or a hidden parameter (a renamed return buffer, a
 // text work buffer).  A parameter's variable is numbered by its attribute index
 // only while every attribute exists before the body's first local: a hidden one added later (a
@@ -380,6 +382,19 @@ pub fn materialize_collection(e: el::El, vars: el_vars::Vars, code: ir::Node, t:
   param = el_types::without_deps(el_types::base(t));
   tmp = el_vars::create_unique(vars, "__blk_val", param);
   el_vars::set_defined(vars, tmp);
+  if keyed_kind(param) && !(param is TyVector) {
+    if e.first_pass {
+      return ex(code, el_vars::tp(vars, tmp));
+    }
+    kt = el_schema::keyed_type(e, param);
+    if kt < 0 {
+      return ex(code, el_vars::tp(vars, tmp));
+    }
+    for kd in el_types::deps(el_vars::tp(vars, tmp)) {
+      el_vars::make_independent(vars, tmp, kd);
+    }
+    return ex(ir::NdInsert { items: [el_ir::v_set(tmp, ir::NdNull), el::cl(e, "OpReplaceKeyed", [code, ir::NdVar { n: tmp }, ir::NdInt { n: kt }]), ir::NdVar { n: tmp }] }, el_vars::tp(vars, tmp));
+  }
   b = el_ex_bind::vec_copy_bind(e, vars, tmp, ex(code, param), owned_field: true);
   match b.code {
     NdInsert { items } => ex(ir::NdInsert { items: items + [ir::NdVar { n: tmp }] }, el_vars::tp(vars, tmp)),
@@ -805,7 +820,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if pt is TyRefVar && !(a.hidden) {
       // @PLN236 value-or-place census: a binder handed to a `&` parameter.
       el_vp_census::link_argument(e, vars, el_ir::unspan(arg), a.name);
-      // port: call_args.rs (`@FR-B-RefType-Return`, `@FR-Const-Value`): a `-> const &T` place
+      // `@FR-B-RefType-Return`, `@FR-Const-Value`: a `-> const &T` place
       // cannot be handed to a mutable `&T` parameter.
       if !e.first_pass && !a.value_const && match el_ir::unspan(arg) { NdCall { def_nr: cd } => cd >= 0 && cd < len(e.b.data.definitions) && el::def(e, cd).returned_ref && el::def(e, cd).returned_const, _ => false } {
         el::diag_error(e, -1, "Cannot pass a `const &` return place to mutable `&` parameter '{a.name}' — declare the parameter `const &` or pass a local copy");
@@ -899,22 +914,30 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [arg];
       continue;
     }
-    // loft#1071: a nullable struct-enum FIELD handed to an `E?` parameter is an inline slot —
+    // loft#1071: a struct-enum FIELD handed to an `E` or `E?` parameter is an inline slot —
     // a record pointer that cannot hold the handle's null — so absence (pointer word 0)
     // arrives as the reference null.
-    if !e.first_pass && at is TyOptional && pt is TyOptional && el_types::struct_enum_def(at) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(at) == el_types::struct_enum_def(pt) && calls(e, el_ir::unspan(arg), "OpGetField") {
+    if !e.first_pass && !(pt is TyRefVar) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && calls(e, el_ir::unspan(arg), "OpGetField") {
       fa = match el_ir::unspan(arg) { NdCall { args: ga } => ga, _ => [] };
       if len(fa) == 3 {
+        if !(at is TyOptional) && !(pt is TyOptional) {
+          _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
+        } else if at is TyOptional && !(pt is TyOptional) {
+          _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
+        }
         word = el::cl(e, "OpGetInt4", [fa[0]!, fa[1]!]);
         conv += [el_ir::v_if(el::cl(e, "OpEqInt", [word, ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), arg)];
         continue;
       }
     }
-    // (…and so is a variable viewing a `vector<E?>` element slot, a `for e in v` loop
+    // (…and so is a variable viewing a `vector<E>` / `vector<E?>` element slot, a `for e in v` loop
     // variable: `enum_slot_view`'s variable branch, the slot's null test then the pointer.)
-    if !e.first_pass && at is TyOptional && pt is TyOptional && el_types::struct_enum_def(at) >= 0 && el_types::struct_enum_def(at) == el_types::struct_enum_def(pt) && (el_ir::unspan(arg) is NdVar || el_ex_link::call_returns_enum_slot(e, vars, arg)) {
+    if !e.first_pass && !(pt is TyRefVar) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && (el_ir::unspan(arg) is NdVar || el_ex_link::call_returns_enum_slot(e, vars, arg)) {
       sr = el_ex_into::enum_slot_read(e, arg, at, vars);
       if sr != arg {
+        if at is TyOptional && !(pt is TyOptional) {
+          _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
+        }
         conv += [sr];
         continue;
       }
@@ -947,8 +970,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [wa!];
       continue;
     }
-    // port: convert.rs unboxes_stored_tuple -> unbox_tuple_from_dbref
-    ubtd = match el_types::peel_link(at) { TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 }, _ => -1 };
+    ubtd = match el_types::base(el_types::peel_link(at)) { TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 }, _ => -1 };
     if ubtd >= 0 && pt is TyTuple {
       dste = match pt { TyTuple { elems: dte } => dte, _ => [] };
       if el_types::tuple_def_of(e, [for m in dste { el_types::without_deps(m) }]) == ubtd {
@@ -958,6 +980,14 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           types[a#index] = ub!.tp;
           continue;
         }
+      }
+    }
+    if el_types::base(at) is TyTuple && el_types::base(pt) is TyTuple {
+      ube = el_ex_tuple::unbox_tuple_element(e, vars, ex(arg, at));
+      if ube != null {
+        arg = ube!.code;
+        at = ube!.tp;
+        types[a#index] = at;
       }
     }
     // `@FR-Op-EnumNum` — the standard library orders and compares two values of one plain enum
@@ -979,7 +1009,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
     } else if !e.first_pass && !(display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(pt))) {
-      // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
+      // `validate_convert`: a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
       // fields is a record, never its variant number (`@FR-C-Num` lists no such conversion).
@@ -1038,7 +1068,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         conv += [arg];
       }
     } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || (el_convert::plain_enum(el_types::peel_link(at)) && el_types::base(pt) is TyInteger) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || ((el_types::base(at) is TyTuple) && (el_types::base(pt) is TyTuple)) || (record_enum(e, at) && plain_kind(pt))) {
-      // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
+      // `validate_convert`: a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
       // fields is a record, never its variant number (`@FR-C-Num` lists no such conversion).
@@ -1097,6 +1127,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     list = copied;
   }
+  // loft#757: `store_persist_copy` of a collection reached through a field gets `persist-through-field`.
   if !e.first_pass && !callback && def.name == "n_store_persist_copy" && len(list) > 0 && !(el_ir::unspan(list[0]!) is NdVar) {
     arg0_at = if len(vars.arg_syntax) > 0 { el_ex_null::node_start(e, vars.arg_syntax[0]!) } else { call_site_tok };
     el::diag_advice(e, "persist-through-field", if arg0_at > 0 { arg0_at } else { call_site_tok }, "store_persist_copy writes the whole store this collection lives in, and a collection reached through a field shares its container's store — so the file is written for the container (with every sibling collection in it) and will not load back into a bare collection of this type");
@@ -1375,7 +1406,7 @@ fn fn_type_source(e: el::El, t: ir::TypeT) -> text {
 }
 
 // `convert`'s cases that need no conversion op: the same type, or a vector of any element into
-// a parameter declared as a bare `vector` (an unknown element, convert.rs's vector arm).
+// a parameter declared as a bare `vector` (an unknown element, the conversion's vector arm).
 // `Parser::one_plain_enum`: two operands, each a value of the same plain enum (a `&E` included);
 // a `never` operand is a value of the other's enum (`@FR-C-Never`).
 pub fn one_plain_enum(types: vector<ir::TypeT>) -> boolean {
