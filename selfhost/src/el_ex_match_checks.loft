@@ -3,6 +3,7 @@
 //
 // Expression elaboration, part: what a `match` is held to once the whole program is read: a guard
 // writes nothing its subject is read from, and a sub-rule consumes before it calls itself.
+// Part of pattern matching (`@F29`) and sequence patterns (`@F99`).
 use el_ex_base::*;
 use ir;
 use syntax::*;
