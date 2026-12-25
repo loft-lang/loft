@@ -433,6 +433,7 @@ pub fn join_state(r: Run, a: State, b: State) -> State {
     flags: flags,
     emptied: iset_inter(a.emptied, b.emptied),
     set_aside: iset_union(a.set_aside, b.set_aside),
+    installed: iset_inter(a.installed, b.installed),
     points: points,
     linked: linked,
     nonnull: iset_inter(a.nonnull, b.nonnull),
@@ -605,7 +606,7 @@ pub fn state_eq(a: State, b: State) -> boolean {
       return false;
     }
   }
-  if !iset_eq(a.emptied, b.emptied) || !iset_eq(a.set_aside, b.set_aside) || !iset_eq(a.nonnull, b.nonnull) || !iset_eq(a.copies, b.copies)
+  if !iset_eq(a.emptied, b.emptied) || !iset_eq(a.set_aside, b.set_aside) || !iset_eq(a.installed, b.installed) || !iset_eq(a.nonnull, b.nonnull) || !iset_eq(a.copies, b.copies)
       || !iset_eq(a.records, b.records) || !iset_eq(a.placed, b.placed)
       || !iset_eq(a.dropped, b.dropped) || !unless_eq(a.dropped_unless, b.dropped_unless)
       || !iset_eq(a.dropped_must, b.dropped_must) || !iset_eq(a.tagged, b.tagged)

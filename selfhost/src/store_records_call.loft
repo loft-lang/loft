@@ -1544,6 +1544,7 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
                 s.flags = joined.flags;
                 s.emptied = joined.emptied;
                 s.set_aside = joined.set_aside;
+                s.installed = joined.installed;
                 s.points = joined.points;
                 s.nonnull = joined.nonnull;
                 s.mints = joined.mints;

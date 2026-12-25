@@ -436,7 +436,9 @@ pub fn written_over(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   }
   aside = iset_has(st.set_aside, q);
   st.set_aside = iset_rem(st.set_aside, q);
-  if aside || from == q || env_on("LOFT_RECORDS_NO_WRITTEN_OVER") {
+  nothing_there = iset_has(st.installed, q);
+  st.installed = iset_rem(st.installed, q);
+  if aside || nothing_there || from == q || env_on("LOFT_RECORDS_NO_WRITTEN_OVER") {
     return;
   }
   match binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[q]!.type_def[0] ?? ir::TyVoid) {
