@@ -964,7 +964,9 @@ class Packed(Case):
     def test_a_tool_that_lost_its_library_is_not_offered(self):
         exe = self.run_(LOFT_LIL_TOOLS="local")[0]["lil_elab"]
         os.unlink(os.path.join(os.path.dirname(exe), "libcrt_shim_1.so"))
-        self.assertEqual(self.pack(exe), "it does not start from an empty directory")
+        why = self.pack(exe)
+        self.assertEqual(why, "it does not start from an empty directory: exit 1, it said: "
+                              "loft: cannot find the native library")
 
 
 class Ready(Case):
