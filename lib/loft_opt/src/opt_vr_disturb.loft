@@ -832,24 +832,30 @@ fn visible(def: ir::Definition, v: integer) -> boolean {
   true
 }
 
-// Marks in `live` the functions the calls under `n` name, each new one also in `todo`.
+// Marks in `live` the functions `n` calls or names as a value, each new one also in `todo`.  A
+// function value can be spelled as the bare definition number, so every integer that is one counts.
 fn mark_called(b: ir::Bundle, n: ir::Node, live: vector<boolean>, todo: vector<integer>) {
-  match n {
-    NdCall { def_nr, args: _ } => {
-      if def_nr >= 0 && def_nr < len(live) && !live[def_nr]! && binds::is_loft_defined(b.data.definitions[def_nr]!) {
-        live[def_nr] = true;
-        todo += [def_nr];
-      }
-    },
-    _ => {},
+  named = match n {
+    NdCall { def_nr, args: _ } => def_nr,
+    NdFnRef { def_nr, var: _, t: _ } => def_nr,
+    NdFnRefDnr { n: x } => x,
+    NdInt { n: x } => x,
+    _ => -1,
+  };
+  if named >= 0 && named < len(live) && !live[named]! && binds::is_loft_defined(b.data.definitions[named]!) {
+    live[named] = true;
+    todo += [named];
   }
   for k in el_kids(n) {
     mark_called(b, k, live, todo);
   }
 }
 
-// The functions from definition `from` on and every function their calls reach.  All of them
-// where one of these holds a function value: what that value names is asked of the whole program.
+// The functions from definition `from` on and every function they reach, by a call or as a value.
+// No function before `from` names one after it, so each caller of a function from there on is in
+// the answer, and with it every function a call hands to one of their parameters.  A reached
+// function before `from` can have a caller that is not reached: where it takes a function value
+// that is asked of its callers, the answer is all of them.
 fn reached_from(b: ir::Bundle, from: integer) -> vector<boolean> {
   nd = len(b.data.definitions);
   live: vector<boolean> = [for d in 0..nd { d >= from }];
@@ -864,7 +870,7 @@ fn reached_from(b: ir::Bundle, from: integer) -> vector<boolean> {
     d = todo[len(todo) - 1]!;
     todo.remove(len(todo) - 1);
     def = b.data.definitions[d]!;
-    if has_fn_var(def.variables) || (def.closure_record >= 0 && def.closure_record < opt_vr_fnvalue::NONE) {
+    if d < from && !opt_vr_fnvalue::any_caller(def) && has_fn_param(def.variables) {
       return [for _ in 0..nd { true }];
     }
     for c in def.code {
@@ -879,7 +885,8 @@ fn reached_from(b: ir::Bundle, from: integer) -> vector<boolean> {
 // leaves out the functions no such call reaches.
 pub fn params_map(b: ir::Bundle, from: integer = 0) -> vector<DPlace> {
   nd = len(b.data.definitions);
-  live = if from > 0 && env_variable("LOFT_TRACE_DISTURB") == null { reached_from(b, from) } else { [for _ in 0..nd { true }] };
+  part = from > 0 && env_variable("LOFT_TRACE_DISTURB") == null && env_variable("LOFT_TRACE_FN_PARAM_TARGETS") == null;
+  live = if part { reached_from(b, from) } else { [for _ in 0..nd { true }] };
   out = Found { all: [], head: [for _ in 0..nd { -1 }], next: [] };
   work: vector<integer> = [];
   // The forward edges `[callee, slot, caller, base_v, base_f, base_depth, …]`.
@@ -914,7 +921,7 @@ pub fn params_map(b: ir::Bundle, from: integer = 0) -> vector<DPlace> {
       }
       if has_fn_var(def.variables) {
         if !have_targets {
-          targets = opt_vr_fnvalue::targets_of(b);
+          targets = opt_vr_fnvalue::targets_of(b, live);
           ops = own::ops_of(b);
           have_targets = true;
         }
@@ -1078,6 +1085,15 @@ fn released_slots(b: ir::Bundle, n: ir::Node, value_write: boolean, raw: vector<
 fn has_fn_var(f: ir::Function) -> boolean {
   for x in f.variables {
     if opt_vr_fnvalue::is_fn_type(x.type_def[0] ?? ir::TyVoid) {
+      return true;
+    }
+  }
+  false
+}
+
+fn has_fn_param(f: ir::Function) -> boolean {
+  for x in f.variables {
+    if x.argument && opt_vr_fnvalue::is_fn_type(x.type_def[0] ?? ir::TyVoid) {
       return true;
     }
   }
