@@ -530,12 +530,18 @@ fn any_unguarded(b: ir::Bundle, ops: vector<ir::Node>, local: integer, buffer: i
   false
 }
 
+// A buffer's null-init or mint (`null`), or the sentinel it is set to where a closure takes its
+// store.
+fn names_no_store(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) { NdNull => true, NdCall { args } => len(args) == 0, _ => false }
+}
+
 fn names_outside_free(v: ir::Node, av: integer, frees: vector<integer>) -> boolean {
   u = scope_fn::unspan(v);
   match u {
     NdVar { n: x } => { return x == av; },
     NdCall { def_nr } => if scope_fn::has(frees, def_nr) { return false; },
-    NdSet { var, inner } => if var == av && scope_fn::unspan(inner) is NdNull { return false; },
+    NdSet { var, inner } => if var == av && names_no_store(inner) { return false; },
     _ => {}
   }
   for c in scope_fn::children(u) {
@@ -739,7 +745,8 @@ fn suspends_or_forks(n: ir::Node) -> boolean {
 
 // The `Set(av, _)` nodes in `n` (`Value::walk`, which steps through a span).
 fn sets_of(n: ir::Node, av: integer) -> integer {
-  k = match n { NdSet { var } => if var == av { 1 } else { 0 }, _ => 0 };
+  // (Where a closure takes the store the buffer lets go of it, and the guard mints the next one.)
+  k = match n { NdSet { var, inner } => if var == av && (scope_fn::unspan(inner) is NdNull || !names_no_store(inner)) { 1 } else { 0 }, _ => 0 };
   for c in scope_fn::children(n) {
     k += sets_of(c, av);
   }

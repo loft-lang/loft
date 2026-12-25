@@ -1,0 +1,28 @@
+diff --git a/src/closure_copy.rs b/src/closure_copy.rs
+--- a/src/closure_copy.rs
++++ b/src/closure_copy.rs
+@@ -255,7 +255,7 @@
+ fn copied_unseen(data: &Data, lambda: u32) -> bool {
+     let returned = data.def(lambda).returned();
+     (scalar(returned) || matches!(returned.base(), Type::Void))
+-        && crate::use_analysis::only_reads_captures(data, lambda)
++        && (true || crate::use_analysis::only_reads_captures(data, lambda))
+ }
+ 
+ fn scalar(tp: &Type) -> bool {
+@@ -270,7 +270,6 @@
+         Type::Reference(n, _) => {
+             let d = data.def(*n);
+             !d.attributes().is_empty()
+-                && data.drop_cascade_nr(*n) == u32::MAX
+                 && crate::lease::copy_cascade_nr(data, *n) == u32::MAX
+                 && (!seen.insert(*n)
+                     || d.attributes().iter().all(|a| {
+@@ -321,7 +320,6 @@
+     // @FR-O-Proxy asks copy: a borrow found here keeps the closure shared; nothing is freed.
+     let own = |v: u16| {
+         !f.is_argument(v)
+-            && f.tp(v).depend().is_empty()
+             && plain(data, f.tp(v), &mut HashSet::default())
+     };
+     match f.tp(*x).base() {

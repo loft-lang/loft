@@ -34,6 +34,7 @@ mod call;
 mod decide;
 mod ends;
 mod eval;
+mod hosted;
 mod pairs;
 mod shapes;
 mod terms;

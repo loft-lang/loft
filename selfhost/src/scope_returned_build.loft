@@ -1,0 +1,260 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#2961, `@FR-L-CapOwn` — a closure returned from inside a loop takes what it captured along.
+// `g = if c { made(i) } else { fn() { x } }; return g` leaves the frame with the closure's record on
+// one path and without it on the other, so the frame's release of `x` at that `return` may not name
+// the local `x` is made under.  It names `__out_own_N` instead: the store as it is made, and nothing
+// once an arm built the closure that takes it.  This holds where every closure that captures the
+// store is built as the value of a bind of the local the `return` answers.
+// Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_pass_handover;
+use ir_pass_tree;
+
+// A record a bind of function local `local` builds.
+struct Bound { local: integer, record: integer }
+
+struct Capture { local: integer, record: integer }
+
+// The innermost loop around a fill of `backing` (0: none).
+struct Fill { backing: integer, in_loop: integer }
+
+struct Found {
+  binds: vector<Bound>,
+  captures: vector<Capture>,
+  backings: vector<scope_pass_handover::Backed>,
+  fills: vector<Fill>,
+  loops: integer,
+  // The locals a `return` inside a loop answers.
+  returned: vector<integer>
+}
+
+// A store a returned closure may take: the local a `return` answers, the builds that take it, and
+// the loop whose passes make it.
+struct Taken { owner: scope_pass_handover::Owner, returned: integer, builds: vector<Capture>, at: integer }
+
+struct Out { taken: vector<Taken>, names: scope_pass_handover::Names, set_ref: integer, get_field: integer, loops: integer }
+
+fn walk(w: Found, b: ir::Bundle, f: ir::Function, set_ref: integer, get_field: integer, n0: ir::Node, in_loop: integer) {
+  n = scope_fn::unspan(n0);
+  inside = in_loop;
+  match n {
+    NdSet { var: v, inner } => if !(scope_fn::unspan(inner) is NdNull) {
+      if scope_fn::base(scope_fn::tp(f, v)) is TyFunction {
+        records: vector<integer> = [];
+        built_as_value(inner, records);
+        for r in records {
+          w.binds += [Bound { local: v, record: r }];
+        }
+      }
+      bk = scope_pass_handover::backing_of(b, f, v, inner, get_field);
+      if bk >= 0 {
+        w.fills += [Fill { backing: bk, in_loop: in_loop }];
+      }
+      scope_pass_handover::note_backing(w.backings, v, bk);
+    },
+    NdCall { def_nr, args } => if def_nr == set_ref && len(args) == 3 {
+      r = scope_pass_handover::var_of(args[0]);
+      x = scope_pass_handover::var_of(args[2]);
+      if r >= 0 && x >= 0 {
+        w.captures += [Capture { local: x, record: r }];
+      }
+    },
+    NdReturn { inner } => if in_loop > 0 {
+      g = scope_pass_handover::var_of(inner);
+      if g >= 0 && !scope_fn::has(w.returned, g) {
+        w.returned += [g];
+      }
+    },
+    NdLoop { block: _ } => {
+      w.loops += 1;
+      inside = w.loops;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    walk(w, b, f, set_ref, get_field, c, inside);
+  }
+}
+
+// The closure records that are the value of `n` on some path through its arms.
+fn built_as_value(n: ir::Node, records: &vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdIf { t, f: e } => {
+      built_as_value(t, records);
+      built_as_value(e, records);
+    },
+    NdBlock { block } => if len(block[0]!.operators) > 0 { built_as_value(block[0]!.operators[len(block[0]!.operators) - 1]!, records); },
+    NdInsert { items } => if len(items) > 0 { built_as_value(items[len(items) - 1]!, records); },
+    NdFnRef { var } => { records += [var]; },
+    _ => {}
+  }
+}
+
+fn meet(x: vector<integer>, y: vector<integer>) -> boolean {
+  len([for v in x if scope_fn::has(y, v) { 1 }]) > 0
+}
+
+// `code` where a `return` inside a loop releases only what the closure it answers did not take.
+pub fn keep_what_goes_out(b: ir::Bundle, code: ir::Node, f: ir::Function, returned: ir::TypeT) -> ir::Node {
+  if scope_pass_handover::off() || !(scope_fn::base(returned) is TyFunction) || !scope_pass_handover::builds_records(f) {
+    return code;
+  }
+  set_ref = scope_fn::def_nr(b, "OpSetDbRef");
+  get_field = scope_fn::def_nr(b, "OpGetField");
+  w = Found { binds: [], captures: [], backings: [], fills: [], loops: 0, returned: [] };
+  walk(w, b, f, set_ref, get_field, code, 0);
+  out = Out { taken: [], names: scope_pass_handover::names(b), set_ref: set_ref, get_field: get_field, loops: 0 };
+  for g in 0..scope_fn::count(f) {
+    if scope_fn::has(w.returned, g) {
+      note_taken(out, w, g);
+    }
+  }
+  taken = [for t in out.taken if released_at_return(code, t, out.names.free) { t }];
+  if len(taken) == 0 {
+    return code;
+  }
+  for t in taken {
+    scope_pass_handover::declare(t.owner, out.names, f, "out", t#index + 1);
+  }
+  out.taken = taken;
+  first = [for n in out.names.first { n }];
+  scope_pass_handover::begin_with(first, place(out, b, f, code))
+}
+
+// The stores the closures bound to `g` capture, each where all its builds are such binds.
+fn note_taken(out: Out, w: Found, g: integer) {
+  records = [for x in w.binds if x.local == g { x.record }];
+  for r in records {
+    for c in w.captures {
+      if c.record != r {
+        continue;
+      }
+      made = scope_pass_handover::backings_of(w.backings, c.local);
+      if len(made) == 0 || len([for t in out.taken if meet(t.owner.made, made) { 1 }]) > 0 {
+        continue;
+      }
+      builds = [for y in w.captures if meet(scope_pass_handover::backings_of(w.backings, y.local), made) { Capture { local: y.local, record: y.record } }];
+      at = -1;
+      for x in w.fills {
+        if at < 0 && x.backing == made[0]! {
+          at = x.in_loop;
+        }
+      }
+      // Several literals are one local's, each filled once a pass.
+      one_name = len(made) == 1;
+      if !one_name && at > 0 {
+        one_name = len([for k in w.backings if !k.other && meet(k.made, made) { 1 }]) == 1;
+        for m in made {
+          fills = [for x in w.fills if x.backing == m { x.in_loop }];
+          one_name = one_name && len(fills) == 1 && fills[0]! == at;
+        }
+      }
+      if one_name && len([for y in builds if !scope_fn::has(records, y.record) { 1 }]) == 0 {
+        out.taken += [Taken { owner: scope_pass_handover::owner_of(made), returned: g, builds: builds, at: at }];
+      }
+    }
+  }
+}
+
+// Does statement list `ops` end by answering the closure that may hold `t`'s store?
+fn answers(ops: vector<ir::Node>, t: Taken) -> boolean {
+  len(ops) > 0 && match scope_fn::unspan(ops[len(ops) - 1]!) { NdReturn { inner } => scope_pass_handover::var_of(inner) == t.returned, _ => false }
+}
+
+fn list_of(n: ir::Node) -> vector<ir::Node> {
+  match n {
+    NdBlock { block } => block[0]!.operators,
+    NdLoop { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    _ => []
+  }
+}
+
+// The position in `made` of the local statement `op` releases, -1 for none.
+fn released(op: ir::Node, t: Taken, free: integer) -> integer {
+  v = scope_pass_handover::called_with(op, free, 0);
+  if v < 0 { -1 } else { scope_pass_handover::made_at(t.owner, v) }
+}
+
+fn released_at_return(n0: ir::Node, t: Taken, free: integer) -> boolean {
+  n = scope_fn::unspan(n0);
+  ops = list_of(n);
+  if answers(ops, t) && len([for op in ops if released(op, t, free) >= 0 { 1 }]) > 0 {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if released_at_return(c, t, free) {
+      return true;
+    }
+  }
+  false
+}
+
+fn place(o: Out, b: ir::Bundle, f: ir::Function, n0: ir::Node) -> ir::Node {
+  match n0 {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: place(o, b, f, inner) },
+    _ => {}
+  }
+  list: vector<ir::Node> = [];
+  if n0 is NdLoop {
+    o.loops += 1;
+    for t in o.taken {
+      if t.at == o.loops && len(t.owner.made) > 1 {
+        list += scope_pass_handover::begin_afresh(t.owner, o.names);
+      }
+    }
+  }
+  kids = [for c in scope_fn::children(n0) { place(o, b, f, c) }];
+  if n0 is NdLoop || n0 is NdBlock || n0 is NdInsert {
+    for t in o.taken {
+      if answers(kids, t) {
+        kids = [for op in kids { freed_by_name(op, t, o.names.free) }];
+      }
+    }
+    for op in kids {
+      list += [op];
+      list += after(o, b, f, op);
+    }
+    kids = list;
+  }
+  if len(kids) == 0 { n0 } else { ir_pass_tree::with_children(n0, kids) }
+}
+
+fn freed_by_name(op: ir::Node, t: Taken, free: integer) -> ir::Node {
+  k = released(op, t, free);
+  if k < 0 { op } else { ir::NdCall { def_nr: free, args: [ir::NdVar { n: scope_pass_handover::owns(t.owner, k) }] } }
+}
+
+// The moves that follow statement `op`: a store made is the frame's, and one captured goes to the
+// closure.
+fn after(o: Out, b: ir::Bundle, f: ir::Function, op: ir::Node) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  match scope_fn::unspan(op) {
+    NdSet { var, inner } => {
+      at_start = scope_fn::unspan(inner) is NdNull;
+      bk = if at_start { var } else { scope_pass_handover::backing_of(b, f, var, inner, o.get_field) };
+      if bk >= 0 {
+        for t in o.taken {
+          out += scope_pass_handover::follow(t.owner, bk, at_start, o.names);
+        }
+      }
+      return out;
+    },
+    _ => {}
+  }
+  r = scope_pass_handover::called_with(op, o.set_ref, 0);
+  x = scope_pass_handover::called_with(op, o.set_ref, 2);
+  if r >= 0 && x >= 0 {
+    for t in o.taken {
+      if len([for y in t.builds if y.local == x && y.record == r { 1 }]) > 0 {
+        out += [scope_pass_handover::no_store(o.names, t.owner.own)];
+      }
+    }
+  }
+  out
+}

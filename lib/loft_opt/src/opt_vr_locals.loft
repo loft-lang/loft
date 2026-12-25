@@ -73,9 +73,8 @@ pub fn view_offs(vr: opt_vr_layout::ValueRecords, key: integer) -> vector<intege
 // store-identity test whose other operand is a value local or a converted build's work-ref
 // releases nothing on either path, so it is moot (loft#2014) — never for a record owning a drop
 // hook, whose release is observable (`@FR-H-Drop`).
-pub fn local_uses_ok(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body: ir::Node, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, phantom_objects: vector<boolean>, value_objects: vector<boolean>) -> boolean {
-  b = c.b;
-  def = b.data.definitions[c.d]!;
+pub fn local_uses_ok(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body: ir::Node, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, phantom_objects: vector<boolean>, value_objects: vector<boolean>) -> boolean {
+  def = &b.data.definitions[c.d]!;
   nv = len(def.variables.variables);
   built = opt_vr_leaves::converted_build_refs(body, sz, value_objects, nv);
   moot: vector<boolean> = [];
@@ -86,14 +85,13 @@ pub fn local_uses_ok(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body
   no_inside: vector<boolean> = if phantom { [] } else { [for _ in sz { false }] };
   edges: vector<integer> = [];
   edges_done = false;
-  local_uses_ok_in(c, vr, body, sz, v, served, offs, phantom, phantom_objects, no_inside, moot, edges, edges_done)
+  local_uses_ok_in(b, c, vr, body, sz, v, served, offs, phantom, phantom_objects, no_inside, moot, edges, edges_done)
 }
 
-fn local_uses_ok_in(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body: ir::Node, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, phantom_objects: vector<boolean>, no_inside: vector<boolean>, moot: vector<boolean>, edges: &vector<integer>, edges_done: &boolean) -> boolean {
-  b = c.b;
+fn local_uses_ok_in(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body: ir::Node, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, phantom_objects: vector<boolean>, no_inside: vector<boolean>, moot: vector<boolean>, edges: &vector<integer>, edges_done: &boolean) -> boolean {
   key = opt_vr_shape::at(c.locals, v);
   nullable = opt_vr_layout::is_nullable_layout(key);
-  def = b.data.definitions[c.d]!;
+  def = &b.data.definitions[c.d]!;
   temp_unserved = !nullable && binds::is_compiler_generated(def.variables, v) && opt_vr_shape::own_retbuf(b, c.own) != v;
   present_state = 0;
   view_reads: vector<boolean> = if len(offs) == 0 { [] } else { opt_vr_leaves::view_field_reads(b, body, sz, v, offs) };
@@ -113,12 +111,11 @@ fn local_uses_ok_in(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body:
   };
   mentions = 0;
   accounted = 0;
-  lu_walk(c, vr, body, 0, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+  lu_walk(b, c, vr, body, 0, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
   mentions == accounted
 }
 
-fn lu_call(c: opt_vr_shape::Ctx, def_nr: integer, args: vector<ir::Node>, num: integer, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, moot: vector<boolean>, view_reads: vector<boolean>, key: integer, nullable: boolean, temp_unserved: boolean, present_state: &integer, edges: &vector<integer>, edges_done: &boolean, body: ir::Node, accounted: &integer) {
-  b = c.b;
+fn lu_call(b: ir::Bundle, c: opt_vr_shape::Ctx, def_nr: integer, args: vector<ir::Node>, num: integer, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, moot: vector<boolean>, view_reads: vector<boolean>, key: integer, nullable: boolean, temp_unserved: boolean, present_state: &integer, edges: &vector<integer>, edges_done: &boolean, body: ir::Node, accounted: &integer) {
   if def_nr < 0 || def_nr >= len(b.data.definitions) || !opt_vr_leaves::args_touch_var(args, v) {
     return;
   }
@@ -131,7 +128,7 @@ fn lu_call(c: opt_vr_shape::Ctx, def_nr: integer, args: vector<ir::Node>, num: i
     }
   }
   if !(temp_unserved && opt_vr_leaves::is_presence_test(name, args, v)) {
-    accounted += opt_vr_leaves::handoffs_and_presence(b, c.params, def_nr, name, args, v, key, present(c, v, present_state));
+    accounted += opt_vr_leaves::handoffs_and_presence(b, c.params, def_nr, name, args, v, key, present(b, c, v, present_state));
   }
   if opt_vr_leaves::GETTERS.contains(name) && opt_vr_leaves::field_on(b, args, v) != null {
     accounted += 1;
@@ -145,7 +142,7 @@ fn lu_call(c: opt_vr_shape::Ctx, def_nr: integer, args: vector<ir::Node>, num: i
   if len(offs) > 0 && name == "OpGetField" && arg_is(args, 0, v) && view_reads[num]! {
     accounted += 1;
   }
-  copies = name == "OpCopyRecord" && (len(offs) > 0 || (!nullable && arg_is(args, 0, v) && !present(c, v, present_state)));
+  copies = name == "OpCopyRecord" && (len(offs) > 0 || (!nullable && arg_is(args, 0, v) && !present(b, c, v, present_state)));
   src_served = name == "OpCopyRecord" && len(args) > 0 && served[num + 1]!;
   if (name == "OpFreeRefIfDistinct" || name == "OpDistinctStore") && !edges_done {
     edges = opt_vr_leaves::hold_graph(body);
@@ -163,10 +160,10 @@ fn lu_call(c: opt_vr_shape::Ctx, def_nr: integer, args: vector<ir::Node>, num: i
   }
 }
 
-fn lu_walk(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, n: ir::Node, num: integer, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, inside_obj: vector<boolean>, moot: vector<boolean>, view_reads: vector<boolean>, key: integer, nullable: boolean, temp_unserved: boolean, present_state: &integer, edges: &vector<integer>, edges_done: &boolean, body: ir::Node, mentions: &integer, accounted: &integer) {
+fn lu_walk(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, n: ir::Node, num: integer, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, inside_obj: vector<boolean>, moot: vector<boolean>, view_reads: vector<boolean>, key: integer, nullable: boolean, temp_unserved: boolean, present_state: &integer, edges: &vector<integer>, edges_done: &boolean, body: ir::Node, mentions: &integer, accounted: &integer) {
   match n {
     NdSpan { pos: _, inner } => {
-      lu_walk(c, vr, inner, num, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, inner, num, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
       return;
     },
     _ => {},
@@ -189,57 +186,57 @@ fn lu_walk(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, n: ir::Node, n
     },
     NdCall { def_nr, args } => {
       if !inside {
-        lu_call(c, def_nr, args, num, v, served, offs, phantom, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, accounted);
+        lu_call(b, c, def_nr, args, num, v, served, offs, phantom, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, accounted);
       }
     },
     _ => {},
   }
   cn = num + 1;
   match n {
-    NdCall { def_nr: _, args } => for k in args { lu_walk(c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdCallRef { var: _, args } => for k in args { lu_walk(c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdBlock { block } => for k in block[0]!.operators { lu_walk(c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdLoop { block } => for k in block[0]!.operators { lu_walk(c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdInsert { items } => for k in items { lu_walk(c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdTuple { items } => for k in items { lu_walk(c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdParallel { arms } => for k in arms { lu_walk(c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdSet { var: _, inner } => lu_walk(c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
-    NdReturn { inner } => lu_walk(c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
-    NdDrop { inner } => lu_walk(c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
-    NdYield { inner } => lu_walk(c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
-    NdTuplePut { var: _, idx: _, inner } => lu_walk(c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
+    NdCall { def_nr: _, args } => for k in args { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
+    NdCallRef { var: _, args } => for k in args { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
+    NdBlock { block } => for k in block[0]!.operators { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
+    NdLoop { block } => for k in block[0]!.operators { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
+    NdInsert { items } => for k in items { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
+    NdTuple { items } => for k in items { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
+    NdParallel { arms } => for k in arms { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
+    NdSet { var: _, inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
+    NdReturn { inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
+    NdDrop { inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
+    NdYield { inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
+    NdTuplePut { var: _, idx: _, inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
     NdIf { cond, t, f } => {
-      lu_walk(c, vr, cond, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, cond, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
       cn += sz[cn]!;
-      lu_walk(c, vr, t, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, t, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
       cn += sz[cn]!;
-      lu_walk(c, vr, f, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, f, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
     },
     NdIter { create, next, init } => {
-      lu_walk(c, vr, create, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, create, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
       cn += sz[cn]!;
-      lu_walk(c, vr, next, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, next, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
       cn += sz[cn]!;
-      lu_walk(c, vr, init, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, init, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
     },
     _ => {},
   }
 }
 
 // `local_surely_present`, asked once per walk (0 unasked, 1 no, 2 yes).
-fn present(c: opt_vr_shape::Ctx, v: integer, state: &integer) -> boolean {
+fn present(b: ir::Bundle, c: opt_vr_shape::Ctx, v: integer, state: &integer) -> boolean {
   if state == 0 {
-    state = if opt_vr_shape::local_surely_present(c, v, []) { 2 } else { 1 };
+    state = if opt_vr_shape::local_surely_present(b, c, v, []) { 2 } else { 1 };
   }
   state == 2
 }
 
-fn ctx_binds(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layout::ValueRecords, admitted: vector<integer>, sp: vector<boolean>, locals: vector<integer>, own_d: integer, binds: opt_vr_shape::Binds) -> opt_vr_shape::Ctx {
-  opt_vr_shape::Ctx { b: b, ops: ops, d: d, admitted: admitted, params: vr.params, locals: locals, own: own_d, sites: vr.sites, sp: sp, binds: binds }
+fn ctx_binds(ops: own::Ops, d: integer, vr: opt_vr_layout::ValueRecords, admitted: vector<integer>, sp: vector<boolean>, locals: vector<integer>, own_d: integer, binds: opt_vr_shape::Binds) -> opt_vr_shape::Ctx {
+  opt_vr_shape::Ctx { ops: ops, d: d, admitted: admitted, params: vr.params, locals: locals, own: own_d, sites: vr.sites, sp: sp, binds: binds }
 }
 
 fn ctx(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layout::ValueRecords, admitted: vector<integer>, sp: vector<boolean>, locals: vector<integer>, own_d: integer) -> opt_vr_shape::Ctx {
-  ctx_binds(b, ops, d, vr, admitted, sp, locals, own_d, opt_vr_shape::binds_of_body(b, d))
+  ctx_binds(ops, d, vr, admitted, sp, locals, own_d, opt_vr_shape::binds_of_body(b, d))
 }
 
 // `value_locals_in`: which locals of `d` hold a value-returned record, per variable its layout
@@ -270,7 +267,7 @@ pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layo
     count = 0;
     for _ in 0..nv + 1 {
       with = joined(locals, cands);
-      shapes = opt_vr_shape::bind_shapes(ctx_binds(b, ops, d, vr, admitted, sp, with, own_d, binds0));
+      shapes = opt_vr_shape::bind_shapes(b, ctx_binds(ops, d, vr, admitted, sp, with, own_d, binds0));
       grown = [for x in cands { x }];
       gcount = 0;
       for s in shapes {
@@ -293,8 +290,8 @@ pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layo
     // PRUNE.
     for _ in 0..nv + 1 {
       with = joined(locals, cands);
-      cx = ctx_binds(b, ops, d, vr, admitted, sp, with, own_d, binds0);
-      shapes = opt_vr_shape::bind_shapes(cx);
+      cx = ctx_binds(ops, d, vr, admitted, sp, with, own_d, binds0);
+      shapes = opt_vr_shape::bind_shapes(b, cx);
       leaves = opt_vr_leaves::collect_leaves(b, body, sz, with, own_d >= 0);
       served = [for r in leaves.reads { r || dropped[r#index]! }];
       built = opt_vr_leaves::converted_build_refs(body, sz, leaves.objects, nv);
@@ -312,7 +309,7 @@ pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layo
         if dk < 0 {
           continue;
         }
-        if local_uses_ok_in(cx, vr, body, sz, vi, served, view_offs(vr, dk), vi == rb, leaves.objects, no_inside, moot, edges, edges_done) {
+        if local_uses_ok_in(b, cx, vr, body, sz, vi, served, view_offs(vr, dk), vi == rb, leaves.objects, no_inside, moot, edges, edges_done) {
           kept[vi] = dk;
           kcount += 1;
         }
@@ -348,15 +345,15 @@ pub fn value_body(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layout::V
   c = ctx(b, ops, d, vr, admitted, sp, locals, d);
   body = def.code[0]!;
   key = opt_vr_shape::at(admitted, d);
-  if !(key >= 0 && (opt_vr_shape::frame_loop_tail(body) || opt_vr_shape::fits(c, body, key))) {
+  if !(key >= 0 && (opt_vr_shape::frame_loop_tail(body) || opt_vr_shape::fits(b, c, body, key))) {
     return "the tail is not a value leaf";
   }
   sz = opt_vr_shape::sizes(body);
   own_returns: vector<boolean> = [for _ in sz { false }];
-  if !vb_objects(c, loop_shape::unspan(body), 0, sz, key, own_returns) {
+  if !vb_objects(b, c, loop_shape::unspan(body), 0, sz, key, own_returns) {
     return "an object's return is not a value leaf";
   }
-  if !vb_returns(c, loop_shape::unspan(body), 0, sz, key, own_returns) {
+  if !vb_returns(b, c, loop_shape::unspan(body), 0, sz, key, own_returns) {
     return "a return is not a value leaf";
   }
   rb = opt_vr_shape::own_retbuf(b, d);
@@ -364,19 +361,19 @@ pub fn value_body(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layout::V
     return "";
   }
   leaves = opt_vr_leaves::collect_leaves(b, body, sz, locals, true);
-  if !retbuf_uses_ok(c, loop_shape::unspan(body), 0, sz, rb, leaves.objects) {
+  if !retbuf_uses_ok(b, c, loop_shape::unspan(body), 0, sz, rb, leaves.objects) {
     return "the return buffer is used";
   }
   ""
 }
 
-fn vb_objects(c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vector<integer>, key: integer, own_returns: vector<boolean>) -> boolean {
+fn vb_objects(b: ir::Bundle, c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vector<integer>, key: integer, own_returns: vector<boolean>) -> boolean {
   match n {
-    NdSpan { pos: _, inner } => return vb_objects(c, inner, num, sz, key, own_returns),
+    NdSpan { pos: _, inner } => return vb_objects(b, c, inner, num, sz, key, own_returns),
     NdBlock { block } => {
       bl = block[0]!;
-      if opt_vr_shape::object_own_return(bl) >= 0 || opt_vr_shape::has_mv(c.b, bl) {
-        if opt_vr_shape::value_shape(c, n) != key {
+      if opt_vr_shape::object_own_return(bl) >= 0 || opt_vr_shape::has_mv(b, bl) {
+        if opt_vr_shape::value_shape(b, c, n) != key {
           return false;
         }
         if len(bl.operators) > 0 {
@@ -388,42 +385,42 @@ fn vb_objects(c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vector<intege
   }
   cn = num + 1;
   match n {
-    NdCall { def_nr: _, args } => for k in args { if !vb_objects(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdCallRef { var: _, args } => for k in args { if !vb_objects(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdBlock { block } => for k in block[0]!.operators { if !vb_objects(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdLoop { block } => for k in block[0]!.operators { if !vb_objects(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdInsert { items } => for k in items { if !vb_objects(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdTuple { items } => for k in items { if !vb_objects(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdParallel { arms } => for k in arms { if !vb_objects(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdSet { var: _, inner } => return vb_objects(c, inner, cn, sz, key, own_returns),
-    NdReturn { inner } => return vb_objects(c, inner, cn, sz, key, own_returns),
-    NdDrop { inner } => return vb_objects(c, inner, cn, sz, key, own_returns),
-    NdYield { inner } => return vb_objects(c, inner, cn, sz, key, own_returns),
-    NdTuplePut { var: _, idx: _, inner } => return vb_objects(c, inner, cn, sz, key, own_returns),
+    NdCall { def_nr: _, args } => for k in args { if !vb_objects(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdCallRef { var: _, args } => for k in args { if !vb_objects(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdBlock { block } => for k in block[0]!.operators { if !vb_objects(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdLoop { block } => for k in block[0]!.operators { if !vb_objects(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdInsert { items } => for k in items { if !vb_objects(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdTuple { items } => for k in items { if !vb_objects(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdParallel { arms } => for k in arms { if !vb_objects(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdSet { var: _, inner } => return vb_objects(b, c, inner, cn, sz, key, own_returns),
+    NdReturn { inner } => return vb_objects(b, c, inner, cn, sz, key, own_returns),
+    NdDrop { inner } => return vb_objects(b, c, inner, cn, sz, key, own_returns),
+    NdYield { inner } => return vb_objects(b, c, inner, cn, sz, key, own_returns),
+    NdTuplePut { var: _, idx: _, inner } => return vb_objects(b, c, inner, cn, sz, key, own_returns),
     NdIf { cond, t, f } => {
-      if !vb_objects(c, cond, cn, sz, key, own_returns) { return false; }
+      if !vb_objects(b, c, cond, cn, sz, key, own_returns) { return false; }
       cn += sz[cn]!;
-      if !vb_objects(c, t, cn, sz, key, own_returns) { return false; }
+      if !vb_objects(b, c, t, cn, sz, key, own_returns) { return false; }
       cn += sz[cn]!;
-      return vb_objects(c, f, cn, sz, key, own_returns);
+      return vb_objects(b, c, f, cn, sz, key, own_returns);
     },
     NdIter { create, next, init } => {
-      if !vb_objects(c, create, cn, sz, key, own_returns) { return false; }
+      if !vb_objects(b, c, create, cn, sz, key, own_returns) { return false; }
       cn += sz[cn]!;
-      if !vb_objects(c, next, cn, sz, key, own_returns) { return false; }
+      if !vb_objects(b, c, next, cn, sz, key, own_returns) { return false; }
       cn += sz[cn]!;
-      return vb_objects(c, init, cn, sz, key, own_returns);
+      return vb_objects(b, c, init, cn, sz, key, own_returns);
     },
     _ => {},
   }
   true
 }
 
-fn vb_returns(c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vector<integer>, key: integer, own_returns: vector<boolean>) -> boolean {
+fn vb_returns(b: ir::Bundle, c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vector<integer>, key: integer, own_returns: vector<boolean>) -> boolean {
   match n {
-    NdSpan { pos: _, inner } => return vb_returns(c, inner, num, sz, key, own_returns),
+    NdSpan { pos: _, inner } => return vb_returns(b, c, inner, num, sz, key, own_returns),
     NdReturn { inner } => {
-      if !own_returns[num]! && !opt_vr_shape::fits(c, inner, key) {
+      if !own_returns[num]! && !opt_vr_shape::fits(b, c, inner, key) {
         return false;
       }
     },
@@ -431,31 +428,31 @@ fn vb_returns(c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vector<intege
   }
   cn = num + 1;
   match n {
-    NdCall { def_nr: _, args } => for k in args { if !vb_returns(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdCallRef { var: _, args } => for k in args { if !vb_returns(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdBlock { block } => for k in block[0]!.operators { if !vb_returns(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdLoop { block } => for k in block[0]!.operators { if !vb_returns(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdInsert { items } => for k in items { if !vb_returns(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdTuple { items } => for k in items { if !vb_returns(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdParallel { arms } => for k in arms { if !vb_returns(c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
-    NdSet { var: _, inner } => return vb_returns(c, inner, cn, sz, key, own_returns),
-    NdReturn { inner } => return vb_returns(c, inner, cn, sz, key, own_returns),
-    NdDrop { inner } => return vb_returns(c, inner, cn, sz, key, own_returns),
-    NdYield { inner } => return vb_returns(c, inner, cn, sz, key, own_returns),
-    NdTuplePut { var: _, idx: _, inner } => return vb_returns(c, inner, cn, sz, key, own_returns),
+    NdCall { def_nr: _, args } => for k in args { if !vb_returns(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdCallRef { var: _, args } => for k in args { if !vb_returns(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdBlock { block } => for k in block[0]!.operators { if !vb_returns(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdLoop { block } => for k in block[0]!.operators { if !vb_returns(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdInsert { items } => for k in items { if !vb_returns(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdTuple { items } => for k in items { if !vb_returns(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdParallel { arms } => for k in arms { if !vb_returns(b, c, k, cn, sz, key, own_returns) { return false; } cn += sz[cn]!; },
+    NdSet { var: _, inner } => return vb_returns(b, c, inner, cn, sz, key, own_returns),
+    NdReturn { inner } => return vb_returns(b, c, inner, cn, sz, key, own_returns),
+    NdDrop { inner } => return vb_returns(b, c, inner, cn, sz, key, own_returns),
+    NdYield { inner } => return vb_returns(b, c, inner, cn, sz, key, own_returns),
+    NdTuplePut { var: _, idx: _, inner } => return vb_returns(b, c, inner, cn, sz, key, own_returns),
     NdIf { cond, t, f } => {
-      if !vb_returns(c, cond, cn, sz, key, own_returns) { return false; }
+      if !vb_returns(b, c, cond, cn, sz, key, own_returns) { return false; }
       cn += sz[cn]!;
-      if !vb_returns(c, t, cn, sz, key, own_returns) { return false; }
+      if !vb_returns(b, c, t, cn, sz, key, own_returns) { return false; }
       cn += sz[cn]!;
-      return vb_returns(c, f, cn, sz, key, own_returns);
+      return vb_returns(b, c, f, cn, sz, key, own_returns);
     },
     NdIter { create, next, init } => {
-      if !vb_returns(c, create, cn, sz, key, own_returns) { return false; }
+      if !vb_returns(b, c, create, cn, sz, key, own_returns) { return false; }
       cn += sz[cn]!;
-      if !vb_returns(c, next, cn, sz, key, own_returns) { return false; }
+      if !vb_returns(b, c, next, cn, sz, key, own_returns) { return false; }
       cn += sz[cn]!;
-      return vb_returns(c, init, cn, sz, key, own_returns);
+      return vb_returns(b, c, init, cn, sz, key, own_returns);
     },
     _ => {},
   }
@@ -464,8 +461,7 @@ fn vb_returns(c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vector<intege
 
 // `retbuf_uses_ok`: every mention of the return buffer `rb` under node `n` (number `num`) is one
 // the value form drops.
-pub fn retbuf_uses_ok(c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vector<integer>, rb: integer, objects: vector<boolean>) -> boolean {
-  b = c.b;
+pub fn retbuf_uses_ok(b: ir::Bundle, c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vector<integer>, rb: integer, objects: vector<boolean>) -> boolean {
   match n {
     NdVar { n: w } => return w != rb,
     NdSet { var, inner: _ } => if var == rb { return false; },
@@ -482,16 +478,16 @@ pub fn retbuf_uses_ok(c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vecto
             NdCall { def_nr, args } => {
               nm = opt_vr_shape::def_name(b, def_nr);
               if nm == "OpCopyRecord" {
-                retbuf_uses_ok(c, loop_shape::unspan(args[0]!), cn + 1, sz, rb, objects)
+                retbuf_uses_ok(b, c, loop_shape::unspan(args[0]!), cn + 1, sz, rb, objects)
               } else if nm == "OpDatabase" && arg_is(args, 0, rb) {
                 true
               } else {
-                retbuf_uses_ok(c, u, cn, sz, rb, objects)
+                retbuf_uses_ok(b, c, u, cn, sz, rb, objects)
               }
             },
-            NdReturn { inner } => is_v(inner, rb) || retbuf_uses_ok(c, u, cn, sz, rb, objects),
-            NdVar { n: w } => w == rb || retbuf_uses_ok(c, u, cn, sz, rb, objects),
-            _ => retbuf_uses_ok(c, u, cn, sz, rb, objects),
+            NdReturn { inner } => is_v(inner, rb) || retbuf_uses_ok(b, c, u, cn, sz, rb, objects),
+            NdVar { n: w } => w == rb || retbuf_uses_ok(b, c, u, cn, sz, rb, objects),
+            _ => retbuf_uses_ok(b, c, u, cn, sz, rb, objects),
           };
           if !ok {
             return false;
@@ -515,7 +511,7 @@ pub fn retbuf_uses_ok(c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vecto
           if !((is_free && i == 0) || (witnessed && i == 1) || (snapshot && i == 0) || dropped == i) {
             return false;
           }
-        } else if !retbuf_uses_ok(c, loop_shape::unspan(a), cn, sz, rb, objects) {
+        } else if !retbuf_uses_ok(b, c, loop_shape::unspan(a), cn, sz, rb, objects) {
           return false;
         }
         cn += sz[cn]!;
@@ -526,32 +522,32 @@ pub fn retbuf_uses_ok(c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vecto
   }
   cn2 = num + 1;
   match n {
-    NdSpan { pos: _, inner } => return retbuf_uses_ok(c, inner, num, sz, rb, objects),
-    NdCall { def_nr: _, args } => for k in args { if !retbuf_uses_ok(c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
-    NdCallRef { var: _, args } => for k in args { if !retbuf_uses_ok(c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
-    NdBlock { block } => for k in block[0]!.operators { if !retbuf_uses_ok(c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
-    NdLoop { block } => for k in block[0]!.operators { if !retbuf_uses_ok(c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
-    NdInsert { items } => for k in items { if !retbuf_uses_ok(c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
-    NdTuple { items } => for k in items { if !retbuf_uses_ok(c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
-    NdParallel { arms } => for k in arms { if !retbuf_uses_ok(c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
-    NdSet { var: _, inner } => return retbuf_uses_ok(c, inner, cn2, sz, rb, objects),
-    NdReturn { inner } => return retbuf_uses_ok(c, inner, cn2, sz, rb, objects),
-    NdDrop { inner } => return retbuf_uses_ok(c, inner, cn2, sz, rb, objects),
-    NdYield { inner } => return retbuf_uses_ok(c, inner, cn2, sz, rb, objects),
-    NdTuplePut { var: _, idx: _, inner } => return retbuf_uses_ok(c, inner, cn2, sz, rb, objects),
+    NdSpan { pos: _, inner } => return retbuf_uses_ok(b, c, inner, num, sz, rb, objects),
+    NdCall { def_nr: _, args } => for k in args { if !retbuf_uses_ok(b, c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
+    NdCallRef { var: _, args } => for k in args { if !retbuf_uses_ok(b, c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
+    NdBlock { block } => for k in block[0]!.operators { if !retbuf_uses_ok(b, c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
+    NdLoop { block } => for k in block[0]!.operators { if !retbuf_uses_ok(b, c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
+    NdInsert { items } => for k in items { if !retbuf_uses_ok(b, c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
+    NdTuple { items } => for k in items { if !retbuf_uses_ok(b, c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
+    NdParallel { arms } => for k in arms { if !retbuf_uses_ok(b, c, k, cn2, sz, rb, objects) { return false; } cn2 += sz[cn2]!; },
+    NdSet { var: _, inner } => return retbuf_uses_ok(b, c, inner, cn2, sz, rb, objects),
+    NdReturn { inner } => return retbuf_uses_ok(b, c, inner, cn2, sz, rb, objects),
+    NdDrop { inner } => return retbuf_uses_ok(b, c, inner, cn2, sz, rb, objects),
+    NdYield { inner } => return retbuf_uses_ok(b, c, inner, cn2, sz, rb, objects),
+    NdTuplePut { var: _, idx: _, inner } => return retbuf_uses_ok(b, c, inner, cn2, sz, rb, objects),
     NdIf { cond, t, f } => {
-      if !retbuf_uses_ok(c, cond, cn2, sz, rb, objects) { return false; }
+      if !retbuf_uses_ok(b, c, cond, cn2, sz, rb, objects) { return false; }
       cn2 += sz[cn2]!;
-      if !retbuf_uses_ok(c, t, cn2, sz, rb, objects) { return false; }
+      if !retbuf_uses_ok(b, c, t, cn2, sz, rb, objects) { return false; }
       cn2 += sz[cn2]!;
-      return retbuf_uses_ok(c, f, cn2, sz, rb, objects);
+      return retbuf_uses_ok(b, c, f, cn2, sz, rb, objects);
     },
     NdIter { create, next, init } => {
-      if !retbuf_uses_ok(c, create, cn2, sz, rb, objects) { return false; }
+      if !retbuf_uses_ok(b, c, create, cn2, sz, rb, objects) { return false; }
       cn2 += sz[cn2]!;
-      if !retbuf_uses_ok(c, next, cn2, sz, rb, objects) { return false; }
+      if !retbuf_uses_ok(b, c, next, cn2, sz, rb, objects) { return false; }
       cn2 += sz[cn2]!;
-      return retbuf_uses_ok(c, init, cn2, sz, rb, objects);
+      return retbuf_uses_ok(b, c, init, cn2, sz, rb, objects);
     },
     _ => {},
   }

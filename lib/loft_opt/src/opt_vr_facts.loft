@@ -105,7 +105,7 @@ fn var_named(f: ir::Function, nm: text) -> integer {
 }
 
 fn ctx(b: ir::Bundle, ops: own::Ops, vr: opt_vr_layout::ValueRecords, d: integer, locals: vector<integer>) -> opt_vr_shape::Ctx {
-  opt_vr_shape::Ctx { b: b, ops: ops, d: d, admitted: vr.fns, params: vr.params, locals: locals, own: if opt_vr_shape::at(vr.fns, d) >= 0 { d } else { -1 }, sites: vr.sites, sp: vr.sp, binds: opt_vr_shape::binds_of_body(b, d) }
+  opt_vr_shape::Ctx { ops: ops, d: d, admitted: vr.fns, params: vr.params, locals: locals, own: if opt_vr_shape::at(vr.fns, d) >= 0 { d } else { -1 }, sites: vr.sites, sp: vr.sp, binds: opt_vr_shape::binds_of_body(b, d) }
 }
 
 // `forward_sites`: per node number, the buffer a forward call writes (-1 none).
@@ -265,7 +265,7 @@ fn add_mark(m: Marks, num: integer, kind: integer, payload: integer) {
 // `widen_marks`: the widened leaves under `node` (number `num`), which stands where nullable
 // layout `key` is expected (`@FR-R-ValueRecord`'s nullable clause, `@FR-N-Road`): every leaf
 // whose own tuple is the dense one, through both arms of a branch.
-fn widen_marks(c: opt_vr_shape::Ctx, node: ir::Node, num: integer, sz: vector<integer>, key: integer, m: Marks) {
+fn widen_marks(b: ir::Bundle, c: opt_vr_shape::Ctx, node: ir::Node, num: integer, sz: vector<integer>, key: integer, m: Marks) {
   u = loop_shape::unspan(node);
   match u {
     NdBlock { block } => {
@@ -276,48 +276,48 @@ fn widen_marks(c: opt_vr_shape::Ctx, node: ir::Node, num: integer, sz: vector<in
       if bl.name == "Object" {
         return;
       }
-      ca = opt_vr_shape::mv_copy_at(c.b, bl);
+      ca = opt_vr_shape::mv_copy_at(b, bl);
       if ca >= 0 {
         copy_num = opt_vr_shape::child_num(sz, num, ca);
         src = match loop_shape::unspan(bl.operators[ca]!) { NdCall { def_nr: _, args } => args[0]!, _ => ir::NdNull };
-        widen_marks(c, src, opt_vr_shape::child_num(sz, copy_num, 0), sz, key, m);
+        widen_marks(b, c, src, opt_vr_shape::child_num(sz, copy_num, 0), sz, key, m);
         return;
       }
       if !opt_vr_shape::result_void(bl) && len(bl.operators) > 0 {
         k2 = len(bl.operators) - 1;
-        widen_marks(c, bl.operators[k2]!, opt_vr_shape::child_num(sz, num, k2), sz, key, m);
+        widen_marks(b, c, bl.operators[k2]!, opt_vr_shape::child_num(sz, num, k2), sz, key, m);
       }
     },
     NdInsert { items } => {
       if len(items) > 0 {
         k3 = len(items) - 1;
-        widen_marks(c, items[k3]!, opt_vr_shape::child_num(sz, num, k3), sz, key, m);
+        widen_marks(b, c, items[k3]!, opt_vr_shape::child_num(sz, num, k3), sz, key, m);
       }
     },
-    NdReturn { inner } => widen_marks(c, inner, num + 1, sz, key, m),
+    NdReturn { inner } => widen_marks(b, c, inner, num + 1, sz, key, m),
     NdIf { cond: _, t, f } => {
-      widen_marks(c, t, opt_vr_shape::child_num(sz, num, 1), sz, key, m);
-      widen_marks(c, f, opt_vr_shape::child_num(sz, num, 2), sz, key, m);
+      widen_marks(b, c, t, opt_vr_shape::child_num(sz, num, 1), sz, key, m);
+      widen_marks(b, c, f, opt_vr_shape::child_num(sz, num, 2), sz, key, m);
     },
     NdVar { n: v } => {
       lk = opt_vr_shape::at(c.locals, v);
-      if (lk < 0 || !opt_vr_layout::is_nullable_layout(lk)) && opt_vr_shape::fits(c, u, key) {
+      if (lk < 0 || !opt_vr_layout::is_nullable_layout(lk)) && opt_vr_shape::fits(b, c, u, key) {
         add_mark(m, num, MK_WIDEN, key);
       }
     },
-    NdCall { def_nr: _, args: _ } => if opt_vr_shape::value_shape(c, u) == opt_vr_layout::layout_record(key) { add_mark(m, num, MK_WIDEN, key); },
-    NdCallRef { var: _, args: _ } => if opt_vr_shape::value_shape(c, u) == opt_vr_layout::layout_record(key) { add_mark(m, num, MK_WIDEN, key); },
+    NdCall { def_nr: _, args: _ } => if opt_vr_shape::value_shape(b, c, u) == opt_vr_layout::layout_record(key) { add_mark(m, num, MK_WIDEN, key); },
+    NdCallRef { var: _, args: _ } => if opt_vr_shape::value_shape(b, c, u) == opt_vr_layout::layout_record(key) { add_mark(m, num, MK_WIDEN, key); },
     _ => {},
   }
 }
 
-fn wl_walk(c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vector<integer>, key: integer, m: Marks, skip: vector<boolean>) {
+fn wl_walk(b: ir::Bundle, c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vector<integer>, key: integer, m: Marks, skip: vector<boolean>) {
   match n {
     NdBlock { block } => {
       bl = block[0]!;
-      if c.own >= 0 && (opt_vr_shape::object_own_return(bl) >= 0 || opt_vr_shape::has_mv(c.b, bl)) {
+      if c.own >= 0 && (opt_vr_shape::object_own_return(bl) >= 0 || opt_vr_shape::has_mv(b, bl)) {
         if key >= 0 {
-          widen_marks(c, n, num, sz, key, m);
+          widen_marks(b, c, n, num, sz, key, m);
         }
         if len(bl.operators) > 0 {
           skip[opt_vr_shape::child_num(sz, num, len(bl.operators) - 1)] = true;
@@ -326,20 +326,20 @@ fn wl_walk(c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: vector<integer>,
     },
     NdReturn { inner } => {
       if !skip[num]! && key >= 0 {
-        widen_marks(c, inner, num + 1, sz, key, m);
+        widen_marks(b, c, inner, num + 1, sz, key, m);
       }
     },
     NdSet { var, inner } => {
       lk = opt_vr_shape::at(c.locals, var);
       if opt_vr_layout::is_nullable_layout(lk) {
-        widen_marks(c, inner, num + 1, sz, lk, m);
+        widen_marks(b, c, inner, num + 1, sz, lk, m);
       }
     },
     _ => {},
   }
   cn = num + 1;
   for k in kids(n) {
-    wl_walk(c, k, cn, sz, key, m, skip);
+    wl_walk(b, c, k, cn, sz, key, m, skip);
     cn += sz[cn]!;
   }
 }
@@ -369,9 +369,9 @@ pub fn marked_code(b: ir::Bundle, ops: own::Ops, vr: opt_vr_layout::ValueRecords
   c = ctx(b, ops, vr, d, f.locals);
   key = if opt_vr_layout::is_nullable_layout(f.key) { f.key } else { -1 };
   skip: vector<boolean> = [for _ in sz { false }];
-  wl_walk(c, loop_shape::unspan(body), 0, sz, key, m, skip);
+  wl_walk(b, c, loop_shape::unspan(body), 0, sz, key, m, skip);
   if key >= 0 {
-    widen_marks(c, body, 0, sz, key, m);
+    widen_marks(b, c, body, 0, sz, key, m);
   }
   fw = forward_sites(b, vr, d, f.locals, body, sz);
   for x in fw {

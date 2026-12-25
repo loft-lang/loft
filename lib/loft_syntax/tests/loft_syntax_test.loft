@@ -39,3 +39,37 @@ fn test_a_loop_marker_stays_with_its_loop() {
   out = script::script_desugar(src);
   assert(out.contains("fn main() {{\n#ends \"f() says so\"\nwhile"), "inside main: {out}");
 }
+
+#test
+fn test_void_match_arms_do_not_consume_next_unary_minus() {
+  src = [
+    KwFn, Ident { name: "f" }, LParen, Ident { name: "x" }, Colon, Ident { name: "integer" }, Comma,
+    Ident { name: "c" }, Colon, Ident { name: "boolean" }, RParen, Arrow, Ident { name: "integer" }, LBrace,
+    KwMatch, Ident { name: "x" }, LBrace,
+    Int { v: 1, zero: false }, FatArrow, KwIf, Ident { name: "c" }, LBrace, KwReturn, Int { v: 0, zero: true }, Semi, RBrace, Comma,
+    Int { v: 2, zero: false }, FatArrow, LBrace, KwIf, Ident { name: "c" }, LBrace, KwReturn, Int { v: 0, zero: true }, Semi, RBrace, RBrace, Comma,
+    Ident { name: "_" }, FatArrow, LBrace, RBrace,
+    RBrace,
+    Minus, Int { v: 1, zero: false },
+    RBrace,
+    KwFn, Ident { name: "g" }, LParen, Ident { name: "x" }, Colon, Ident { name: "integer" }, RParen,
+    Arrow, Ident { name: "integer" }, LBrace,
+    KwMatch, Ident { name: "x" }, LBrace,
+    Int { v: 1, zero: false }, FatArrow, Int { v: 2, zero: false }, Comma,
+    Ident { name: "_" }, FatArrow, Int { v: 3, zero: false },
+    RBrace, Minus, Int { v: 1, zero: false },
+    RBrace, End
+  ];
+  pos = [for i in 0..src.len() { i + 1 }];
+  p = syntax::prepare(Toks { src: src, line: pos, col: pos, eline: pos, ecol: pos });
+  root = syntax::parse_file(p);
+  assert(root != null, "parses cleanly");
+  items = match p.nodes[root!]! { syntax::SFile { items: it } => it, _ => [] };
+  assert(items.len() == 2, "two fns: {items.len()}");
+  f_body = match p.nodes[items[0]!]! { syntax::SFn { body } => body!, _ => -1 };
+  f_stmts = match p.nodes[f_body]! { syntax::SBlock { stmts } => stmts, _ => [] };
+  assert(f_stmts.len() == 2, "void match + -1 are 2 statements, got {f_stmts.len()}");
+  g_body = match p.nodes[items[1]!]! { syntax::SFn { body } => body!, _ => -1 };
+  g_stmts = match p.nodes[g_body]! { syntax::SBlock { stmts } => stmts, _ => [] };
+  assert(g_stmts.len() == 1, "value match - 1 is 1 statement, got {g_stmts.len()}");
+}

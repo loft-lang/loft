@@ -319,7 +319,7 @@ pub(super) fn outer_collection_backing(
 
 /// Is `b` a hidden backing a vector local's elements live in — its `__vdb_N`, or the `__ref_N`
 /// buffer a call delivered it through?  Both are minted at the function's head.
-fn is_backing_name(function: &Function, b: u16) -> bool {
+pub(super) fn is_backing_name(function: &Function, b: u16) -> bool {
     let n = function.label(b);
     n.starts_with("__vdb_") || n.starts_with("__ref_")
 }
