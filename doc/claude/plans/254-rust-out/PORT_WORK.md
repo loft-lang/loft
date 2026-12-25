@@ -144,6 +144,44 @@ source, none run.
 **Done when** each row has a test that needs no Rust and goes red on the fault, and the row of
 that test in `src-ledger-judged.tsv` reads `made` with its name.
 
+## Part 6 — Refusals the port does not give: the sandbox and the lexer
+
+From the ledger of the tests inside `src/` ([README § The compiler
+front](README.md#the-compiler-front)).  Each program is in `probes/src-ledger/`; the Rust
+refuses it, the port runs it.  Run on the builds of this tree, not on `main`.
+
+| Order | Program | The Rust says | The port |
+|---|---|---|---|
+| 1 | `sandbox_totality.loft`, with the `loft.toml` beside it | `sandboxed code rejected — 2 admission violation(s)` | the loop warning, then `ran 3 0` |
+| 2 | `lex_big_integer.loft` | `Problem parsing number` | prints `0` |
+| 3 | `lex_suffix.loft` | `` `ea` is not a numeric suffix `` | prints `1.12` |
+| 4 | `lex_escape.loft` | `Unknown escape sequence` | prints `1?2` |
+
+Read beside row 1 and not run: the profile's limits are parsed in `selfhost/src/sandbox.loft`
+and never used; a sandbox may allow-list its own library; no refusal of a symbol of an
+external native package; `index/stdlib_ungated.txt` has no reader outside `src/`.  Rows 2 to 4
+are in `src/c/loft_lex.h`, which puts no `Bad` token for them.
+
+**Done when** each program is refused with the Rust's words and is a cell that needs no Rust.
+
+## Part 7 — What only the Rust produces, and one path the port reads otherwise
+
+From the ledger of the tests inside `src/` ([README § The C writer, JSON, file access and the
+IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
+
+| Order | What | State |
+|---|---|---|
+| 1 | A source path with a backslash on a host where it is a name: `probes/src-ledger/backslash/` holds `weird\name.loft` and `weird/name.loft`; the Rust runs the first, the port the second | run on the builds of this tree |
+| 2 | The TLS sources: the port is handed ready `tls_lines` that `src/c/mod.rs` fills; nothing else lists the BearSSL files or builds the archive | read |
+| 3 | The wide ledger: `scripts/wide_ledger.py` and its Makefile targets read `LOFT_WIDE_LEDGER` output of the Rust binary | read |
+| 4 | The `.loft` tests in `selfhost/tests/` are run by `tests/selfhost.rs` alone | the callers searched |
+| 5 | Splitting into units leaves the two heading comments of the link directives behind, where the Rust takes them along (`cgen_units.loft`) | read |
+| 6 | The steer away from a `#superseded` function goes by bare name over the entry file and one fixed name; one declared in a library is not steered (`post_scope_lints.loft`) | read |
+| 7 | A JSON number of more than 399 bytes is cut before it is read (`loft_jp_scan_number`) | read |
+
+**Done when** row 1 has a ruling (what a backslash is in a path the compiler is given) and a
+cell, rows 2 to 4 have a producer or a runner that needs no Rust, and rows 5 to 7 are probed.
+
 ## What others have in hand
 
 Do not take these up: the type numbers and a file compiled alone (@PLN253) — with it the nine

@@ -143,7 +143,7 @@ ledger says so, not at a date".  For the goal above it lacks:
 | **P1 — loft builds itself** | [toolchain-seed.md](../91-self-host/toolchain-seed.md) P0–P6, unchanged.  Its P0 probe decides the size of the rest: what the front end and the generator refuse on their own five sources, and how long they take. | The fixpoint: C(S2) = C(S1) per unit.  A build over the 2-minute bar of PERFORMANCE.md is a red of this phase, not a later one — after the cut it is the edit loop. |In-flight — the porter: the toolchain's own sources through the loft front end and generator |
 | **P2 — one executable** | [cli-driver.md](../91-self-host/cli-driver.md) steps 1–14, each subcommand diffed against the Rust tool on the same input; the seed's `loft` is `selfhost/front/loft.loft`. | Per subcommand, the output and the exit code equal the Rust tool's over its test inputs; `lil_loft.py` and `lil_front_driver.py` are deleted and the loft-in-loft gate still reads 0. | Open |
 | **P3 — the Rust tests and the scripts tied to Rust** | **The equivalence pass (R9).**  A ledger, one row per `tests/*.rs` file and per test in it, naming its `.loft` equivalent: a suite cell or a `.loft` test that fails on the defect the Rust test catches.  Where there is none, one is created — as a suite cell under its `@FR-` rule, passing `lil_check.py` — and only then is the row closed.  A test of a Rust type or function has no equivalent to make: its row reads `leaves`, with the formal rule it stood for or `none`.  A test that reads the compiler's output (emitted C, a census, a dump) has its equivalent in the same output of the loft toolchain over the same program.  The scripts that call `cargo` or `rustc` or read `.rs` files (164 of @PLN179's 512, 124 of them a gate, a CI caller or a hook: [rust-tied-scripts.tsv](rust-tied-scripts.tsv)) get the same ledger — **retarget** (reads the port, calls the loft binary), or **leaves** (its subject is Rust alone: clippy, the crate layers) — and the retargeted ones are @PLN179's first tranche (R6). | An equivalent is accepted when it goes red where the Rust test does: under the `LOFT_NO_*` switch or the planted defect that turns the Rust test red (`make falsify`).  A pair that is not shown red together stays `unverified`; the counts of `unverified` and `undecided` rows are pinned and only fall. | Ledger built, no row closed.  [test-ledger.tsv](test-ledger.tsv) (480 files) and [test-ledger-tests.tsv](test-ledger-tests.tsv) (4,071 tests), written by `probes/test_ledger.py`: a FIRST classing from each file's text, with the `.loft` tests naming the same rule or issue as candidates (5,164 read: this tree and the suite at its pin).  By file: 26 wrappers (67 tests), 96 with a candidate (1,952), 110 owed (681), 187 output (913), 9 script (102), 30 host tools (300), 22 leaving (56).  Per test inside the files holding loft source: 481 name a rule or issue a `.loft` test names, 2,152 name none — a file's header cites the rule, its tests mostly do not, so the pass reads a file at a time.  The classing is by pattern and a sample of 14 files showed about 3 doubtful (a pin on emitted output read as a candidate, and the reverse): the class is where a row is looked at first, and the verdict goes into `test-ledger-closed.tsv` by hand, which the probe reads back.  Next: the 26 wrappers through `make falsify`, on a local checkout.  **Scripts:** [script-verdicts.tsv](script-verdicts.tsv) gives all 164 a verdict by pattern, and the 44 gate-level ones that read Rust sources a verdict by READING them ([script-verdicts-ruled.tsv](script-verdicts-ruled.tsv), which the probe never overwrites): 21 retarget (5 a path change, 13 the extraction rewritten, 3 the check redesigned), 8 only lose their Rust branch, 6 leave, 4 follow the test runner, 3 need only the binary, 2 only name Rust.  What the reading found is listed under [What the scripts need first](#what-the-scripts-need-first). |
-| **P3b — the tests inside `src/`** | A ledger with a row for each of the 1,480 tests P3's ledger does not read, and for the 245 it classes `leaves`: **covered** by a named `.loft` test or suite cell; **made**, where the property still has to hold in the port or the C runtime and nothing asserts it, so a test is written; or **leaves**, where the subject is Rust alone, with the reason.  The property is written down before the verdict: such a test has no counterpart to look up.  Stores and data first (180 of the 1,048 that call Rust functions only: `src/database`, `store.rs`, `data.rs`), since a fault missed there is silent; then the registry and installing; the lexer, parser and variables; the rest. | A `covered` or `made` row is accepted when that test goes red on the defect the Rust test catches.  A row without a verdict is counted, and the count only falls. | 446 of 1,480 judged (stores and data; the registry and installing): 60 covered, 329 made, 57 leave; none shown on a defect.  The ledger is reading and may start now (R13); the tests follow in small lots |
+| **P3b — the tests inside `src/`** | A ledger with a row for each of the 1,480 tests P3's ledger does not read, and for the 245 it classes `leaves`: **covered** by a named `.loft` test or suite cell; **made**, where the property still has to hold in the port or the C runtime and nothing asserts it, so a test is written; or **leaves**, where the subject is Rust alone, with the reason.  The property is written down before the verdict: such a test has no counterpart to look up.  Stores and data first (180 of the 1,048 that call Rust functions only: `src/database`, `store.rs`, `data.rs`), since a fault missed there is silent; then the registry and installing; the lexer, parser and variables; the rest. | A `covered` or `made` row is accepted when that test goes red on the defect the Rust test catches.  A row without a verdict is counted, and the count only falls. | 839 of 1,480 judged: 164 covered, 497 made, 178 leave; none shown on a defect.  The ledger is reading and may start now (R13); the tests follow in small lots |
 | **P4 — the host tools** | The language server and debug adapter as loft programs over `lil_intel` and the `--rpc` engine; `gendoc` in loft; the playground from the loft interpreter's C through clang's wasm target, as `--html` pages are built; `loft-keygen` and the registry's signature check; Android through the NDK's clang (@PLN203 C6).  `loft-ffi`, `plugin-api` and the cdylib loader are not ported: they leave. | Each tool diffed against the Rust tool's output on recorded sessions; the playground runs `tests/docs/*.loft` with the answers the page shows today. | Open |
 | **P5 — the reference in C** | `bench.c` beside each of the 23 `bench.rs` here: the same op, the same row format, the same hash, written as a C programmer would write it (an open-addressing table where `HashMap` stood, `pthread` where `std::thread` did) and built with the compiler and flags of the loft lane (R5).  `run_bench.sh`, `stats.py` and the portal read the `cref` lane.  While both twins exist every routine's ratio is recorded against both, and @C136's bar is restated from that table in one commit with the baselines. | `stats.py` fails a row whose hash differs from the Rust twin's while both exist; the table of both ratios per routine names every routine that changes side of the bar. | Built, table owed.  `bench/cref.h` and 23 `bench.c` (6,474 lines): each prints its Rust twin's hash on every row and the same sink at two repetition counts, compiles without warnings under gcc and clang, and is clean under ASan+UBSan.  `stats.py --lanes rust,cref,c,cship` prints `cship/cref` and `cref/rust` per routine; the verdict stays on the Rust twin.  Owed: the table, taken on the owner's machine, and from it the number (open question 2).  To review with the table: where a C programmer does less work than the Rust twin did — one reused buffer for a text per item (`char_roundtrip`, `par_text`, `panel_build`), a fixed table for a hash map (`lru_mixed`) — the C twin runs at 0.15 to 0.4 of the Rust one, and the row is that much harder on loft. |
 | **P5L — the library sweep** | A sweep of its own over the eight `loft-libs-*` repositories, after P5 has set the form of a C twin (R10): the 39 library `bench.rs` (22,420 lines, `std` only) each become a `bench.c`, in the order the portal weighs them, and the Rust twin is deleted in the same change; `loft-libs-net/plugin_runtime`'s two crates are removed, their failure cases (`security_gate.rs`, `limits.rs`) first written into its DESIGN.md as the cases a loader must refuse. | Per package: the `bench.c` prints the hash its `bench.rs` printed, checked before the Rust twin is deleted; G9's command per repository. | Open |
@@ -322,13 +322,13 @@ The second tranche: the 221 tests of `registry*.rs`, `install.rs`, `self_update.
 
 | Where the property lives | Tests | Verdict |
 |---|---|---|
-| Not ported: the tool must still do it, and the port has no counterpart | 134 | made |
+| Not ported: the tool must still do it, and the port has no counterpart | 128 | made |
 | The port has a counterpart | 81 | made; for 57 of them it visibly does something else |
 | The C runtime | 4 | made |
-| The Rust alone | 2 | leaves |
+| The Rust alone | 8 | leaves |
 
 - **Nothing is covered.**  No test that needs no Rust asserts a property of the registry,
-  the installer, a manifest or a lock file; 146 of the 219 guard against a silent fault.
+  the installer, a manifest or a lock file; 141 of the 213 that owe a test guard against a silent fault.
 - **The port's command-line tool has the verbs and not the safeguards**: 770 lines of
   `lil_registry.loft` stand where about 10,000 of Rust do.  It checks no signature, resolves
   no version range, reads no advisory, and `self-update` and `audit` answer success without
@@ -337,11 +337,71 @@ The second tranche: the 221 tests of `registry*.rs`, `install.rs`, `self_update.
   faults that are the port's own and what was checked in its source.
 - **The one rule the port carries as the Rust does** is the range match of a lock pin
   (`satisfies`, `semver_cmp` in `el_def_package.loft`), private and untested.
-- **The flat `registry.txt` format is not ported** (owner): it goes from the Rust as well, and
-  `loft registry list` and `check` read the signed index on both sides.  Its rows are `leaves`,
-  except the property that nothing unsigned is installed.
+- **The flat `registry.txt` format goes (R16)**: its six tests leave.
 
-Next by the plan's order: the lexer, parser and variables, then the rest.
+### The compiler front
+
+The third tranche: the 197 tests of `src/parser/`, `lexer.rs`, `const_eval.rs`,
+`use_analysis.rs`, `src/variables/` and `src/scopes/`.
+
+| Where the property lives | Covered | Made | Leaves |
+|---|---|---|---|
+| A loft program can see it | 68 | 31 | — |
+| The port | 5 | 55 | — |
+| The C runtime (its lexer and JSON reader) | — | 9 | — |
+| The Rust alone | — | — | 29 |
+
+66 of the 95 `made` guard against a silent fault.  Four programs were run on the fresh
+builds of both compilers, in `probes/src-ledger/`; [PORT_WORK.md](PORT_WORK.md) Part 6 has
+them.  The rest is read.
+
+- **The port's sandbox admits what the Rust refuses.**  A sandboxed function with a `while`
+  that has no bound, and one that calls itself, run; the Rust rejects both at load.  The port
+  has no totality check, and reads a profile's `data_budget`, `max_input_n` and
+  `max_string_len` without using them.  31 of the 52 admission tests owe a test.
+- **The C lexer takes three literals the Rust refuses**, and gives another value: `1.12ea`
+  is 1.12, a 21-digit integer is 0, an unknown escape is `?`.
+- **Two self-checks of the Rust compiler have no port counterpart**: the slot validator and
+  the walk that finds a text freed on the way to its own return.  Their 12 tests that must
+  fire are `made`, by hand, where the reading said `leaves`: what they hold is a property of
+  every compiled program.  The other 15 leave.
+- **Three ownership checks of `use_analysis.rs` are not ported** (15 rows, `made`).  For the
+  owner: they are `leaves` if the port's store-records checker is ruled to stand for them.
+- **Covered rows lean on few files**: 47 of the 52 closure-cell tests on two.
+
+### The C writer, JSON, file access and the IR readers
+
+The fourth tranche: the 196 tests of `src/c/`, `json.rs`, `src/file_access/` and
+`ir_schema.rs`, `ir_read.rs`, `ir_store.rs`.  Read; one program run.
+
+| Where the property lives | Covered | Made | Leaves |
+|---|---|---|---|
+| The C runtime | 10 | 30 | — |
+| The port | 14 | 44 | — |
+| A loft program can see it | 7 | 5 | — |
+| The Rust alone | — | — | 86 |
+
+39 of the 79 `made` guard against a silent fault.
+
+- **The IR readers leave, 62 of 78**: they translate between the Rust's own graph and store
+  records, and in the port the IR is declared once and lives in the store.  What is owed is
+  one thing no test does without the Rust: save the compiler's IR as an image, load it, and
+  find the annotations there; and refuse an image of another format.
+- **The 14 covered rows of the C writer have a runner that leaves.**  Their `.loft` twins in
+  `selfhost/tests/` are run by `tests/selfhost.rs` alone.  This is runner work, as in
+  [runner-handoff.md](runner-handoff.md).  Splitting a function and splitting into units, 23
+  tests, have a faithful port and no test.
+- **JSON in C mirrors the Rust function for function and its words are unguarded**: no test
+  asserts a message, a byte offset, a column or the caret (12 rows); a bare enum value in
+  the lenient dialect, the int64 edges and `\r\n` input are asserted nowhere.
+- **A source file named with a backslash is another file to the port** — run on both fresh
+  builds: with `weird\name.loft` beside `weird/name.loft` the Rust runs the first and the
+  port the second, and says nothing.  The port has no model of a path: containment is a text
+  prefix, and what counts as the standard library is decided by two different text rules.
+- **Two things leave whose use does not**: the list of TLS sources and their archive, and
+  the wide ledger behind `scripts/wide_ledger.py`.  [PORT_WORK.md](PORT_WORK.md) Part 7.
+
+Next: the 641 tests in about 75 smaller files.
 
 ## What the scripts need first
 
@@ -453,6 +513,10 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
 - **R15 — a larger program proves the switch (owner, 2026-12-25).**  At least one larger program
   is equal in its development, production and ship builds.  The `--ship` tier of loft in loft is
   therefore part of the switch, not of the cut.
+- **R16 — the flat `registry.txt` format goes (owner, 2026-12-25).**  It is not ported, and
+  it leaves the Rust tool too, before the cut.  Taking it out of the Rust and the tools is the
+  owner's side; this plan only stops counting it.  Its six tests leave; choosing a version and
+  classing an installed package stay properties of the tool, on the JSON index.
 
 ## Open design questions
 
