@@ -419,8 +419,8 @@ with the closure's environment in scope.
   an arm of a choice a lambda of the pass captures (`a = if c { fwd } else { oth = made(i); oth }`),
   leaked.  In a loop pass (loft#3002), a value two closures of the pass capture, kept in two structs <!-- doc-lint: ok -->
   that outlive it, where a closure writes the value or answers it whole (`h = H { f: fn(q) { x[0] = q; x[1]! } };
-  if i == 2 { j = H { f: fn(q) { q + x[0]! } } }`): the structs share the value, and one store leaks.
-  Where the closures only read it each struct has a copy of its own.
+  if i == 2 { j = H { f: fn(q) { q + x[0]! } } }`): the structs share the value, and a store leaks.
+  Where the closures only read it and answer a scalar or a text, each struct has a copy of its own.
   A local that a branch gives either a call's closure or a lambda over a
   local, outside a loop: the call's closure is never released (`g = if c { made(k) } else { fn() {
   x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the

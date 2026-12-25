@@ -129,10 +129,11 @@ struct Given { at: integer, owner: Owner, is_struct: boolean, takers: vector<Tak
 // The closure field of struct `host`, which may hold a closure of the pass when it ends.
 struct Holder { host: integer, field: ir::Node }
 
-// The closures of a pass that borrow one store until the pass ends: the structs that may hold one,
+// The closures of a pass that borrow one store until the pass ends: whether one writes the value or
+// answers it whole (`shares`: then all of them keep the one store), the structs that may hold one,
 // the slots the closure reads the store from and owns it by, what the read slot holds of a store
 // (`view`, over local `view_of`), and the local a copy is made under.
-struct Settle { holders: vector<Holder>, read: integer, owner: integer, view_of: integer, view: ir::Node, copy: integer }
+struct Settle { shares: boolean, holders: vector<Holder>, read: integer, owner: integer, view_of: integer, view: ir::Node, copy: integer }
 
 struct Moves { given: vector<Given>, names: Names, loops: integer }
 
@@ -611,21 +612,6 @@ fn settle_of(w: Found, b: ir::Bundle, f: ir::Function, at: integer, made: vector
     if c.local != first.local || c.slot != first.slot || c.slot < 0 || record_type(f, c.record) != record_type(f, first.record) {
       return [];
     }
-    // What one closure writes, or a caller writes through its answer, the others see: a copy would
-    // end that.
-    lambda = -1;
-    for x in w.lambdas {
-      if x.record == c.record {
-        lambda = x.lambda;
-      }
-    }
-    if lambda < 0 {
-      return [];
-    }
-    answer = b.data.definitions[lambda]!.returned[0] ?? ir::TyVoid;
-    if !(ir_tail_frame::is_scalar(answer) || scope_fn::base(answer) is TyText) || !scope_call_writes::only_reads_captures(b, lambda) {
-      return [];
-    }
   }
   if opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, first.local)) {
     return [];
@@ -664,8 +650,22 @@ fn settle_of(w: Found, b: ir::Bundle, f: ir::Function, at: integer, made: vector
   }
   // One that is only named inside the loop ends with its pass, and one named only outside it holds
   // no closure yet.
+  // What one closure writes the others see: a copy would end that.  One that answers the value whole
+  // counts as a writer here.
+  shares = len([for c in takers if !only_reads(w, b, c.record) { 1 }]) > 0;
   holders = [for h in all if named_in(w, h.host, at, true) && named_in(w, h.host, at, false) { h }];
-  [Settle { holders: holders, read: first.slot, owner: owner, view_of: scope_capture_adoption::base_var(view), view: view, copy: -1 }]
+  [Settle { shares: shares, holders: holders, read: first.slot, owner: owner, view_of: scope_capture_adoption::base_var(view), view: view, copy: -1 }]
+}
+
+// Does the closure in `record` only read what it captured, and answer a scalar or a text?
+fn only_reads(w: Found, b: ir::Bundle, record: integer) -> boolean {
+  for x in w.lambdas {
+    if x.record == record {
+      answer = b.data.definitions[x.lambda]!.returned[0] ?? ir::TyVoid;
+      return (ir_tail_frame::is_scalar(answer) || scope_fn::base(answer) is TyText) && scope_call_writes::only_reads_captures(b, x.lambda);
+    }
+  }
+  false
 }
 
 fn add_holder(all: vector<Holder>, next: Holder) {
@@ -730,8 +730,11 @@ fn give(m: Moves, w: Found, b: ir::Bundle, f: ir::Function, made: vector<integer
   }
   is_struct = local == made[0]!;
   settle = settle_of(w, b, f, at, made, takers);
-  if len(settle) > 0 {
-    m.given += [Given { at: at, owner: owner_of(made), is_struct: is_struct, takers: [for c in takers { Taker { record: c.record, local: c.local, slot: -1 } }], hand_of: -1, hand: ir::NdNull, kept: -1, host: -1, settle: settle }];
+  // Where a closure writes a struct or answers it whole, all of them share the pass's: the build takes it
+  // from the frame, which would release it under them.  No name releases it (D-clo-54).
+  shares = len(settle) > 0 && settle[0]!.shares;
+  if len(settle) > 0 && (is_struct || !shares) {
+    m.given += [Given { at: at, owner: owner_of(made), is_struct: is_struct, takers: [for c in takers { Taker { record: c.record, local: c.local, slot: -1 } }], hand_of: -1, hand: ir::NdNull, kept: -1, host: -1, settle: if shares { [] } else { settle } }];
     return;
   }
   first = hosted_of(w, takers[0]!.record)!;

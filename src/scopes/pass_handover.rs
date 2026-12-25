@@ -433,6 +433,8 @@ struct Given {
 
 /// The closures of a pass that borrow one store until the pass ends.
 struct Settle {
+    /// Does a closure write the value, or answer it whole?  Then all of them keep the one store.
+    shares: bool,
     /// The closure field of each struct that may hold one, with the struct.
     holders: Vec<(u16, Value)>,
     /// The slots the closure reads the store from and owns it by.
@@ -571,15 +573,6 @@ impl Found {
                     || c.slot != first.slot
                     || vars.tp(c.record).base() != vars.tp(first.record).base()
             })
-            // What one closure writes, or a caller writes through its answer, the others see:
-            // a copy would end that.
-            || !takers.iter().all(|c| {
-                self.lambdas.get(&c.record).is_some_and(|&l| {
-                    let answer = data.def(l).returned().base();
-                    (crate::data::is_scalar(answer) || matches!(answer, Type::Text(_)))
-                        && crate::use_analysis::only_reads_captures(data, l)
-                })
-            })
             || data.type_owns_droppable_anywhere(vars.tp(first.local))
         {
             return None;
@@ -630,7 +623,17 @@ impl Found {
             };
             named(true) && named(false)
         });
+        // What one closure writes the others see: a copy would end that.  One that answers the value
+        // whole counts as a writer here.
+        let shares = !takers.iter().all(|c| {
+            self.lambdas.get(&c.record).is_some_and(|&l| {
+                let answer = data.def(l).returned().base();
+                (crate::data::is_scalar(answer) || matches!(answer, Type::Text(_)))
+                    && crate::use_analysis::only_reads_captures(data, l)
+            })
+        });
         Some(Settle {
+            shares,
             holders,
             read: first.slot,
             owner,
@@ -678,7 +681,11 @@ impl Found {
             return None;
         }
         let is_struct = takers[0].local == made[0];
-        if let Some(settle) = self.settle(at, made, takers, data, stores, vars) {
+        // Where a closure writes a struct or answers it whole, all of them share the pass's: the build
+        // takes it from the frame, which would release it under them.  No name releases it (D-clo-54).
+        if let Some(settle) = self.settle(at, made, takers, data, stores, vars)
+            && (is_struct || !settle.shares)
+        {
             return Some(Given {
                 at,
                 owner: Owner::new(made),
@@ -687,7 +694,7 @@ impl Found {
                 hand: None,
                 kept: None,
                 host: None,
-                settle: Some(settle),
+                settle: (!settle.shares).then_some(settle),
             });
         }
         let mut host = None;
