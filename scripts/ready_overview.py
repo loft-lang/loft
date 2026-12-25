@@ -116,7 +116,7 @@ def measures(text):
     """`{subject: (count, of, parts seen, parts)}` of the `ready.tsv` rows of one round."""
     sums = {}
     for row in csv.DictReader(io.StringIO(text), delimiter="\t"):
-        nr, parts = (int(x) for x in (row["part"] or "0/1").split("/"))
+        nr, parts = (int(x) for x in (row["part"] or "0/1").split("/", 1))
         got = sums.setdefault(row["subject"], [0.0, 0.0, set(), parts])
         if nr not in got[2]:
             got[0], got[1] = got[0] + float(row["count"]), got[1] + float(row["of"] or 0)

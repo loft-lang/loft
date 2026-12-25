@@ -287,7 +287,7 @@ def closures(root, loft, env):
             _hash_path(h, full)
         return h.hexdigest()[:24]
 
-    source = lambda name: os.path.join(*scratch.tools()[name]["source"].split("/"))
+    source = lambda name: os.path.normpath(scratch.tools()[name]["source"])
     elab_rel, mid_rel, vm_rel = map(source, scratch.STAGES)
     res = {
         "oracle": oracle_d,

@@ -3,6 +3,9 @@
 usage: build.py <dir> <main.loft> <lib.loft>...   (run from anywhere)
 prints: WHOLE <output> / PLACED <output>"""
 import os,subprocess,sys,re
+if "--help" in sys.argv:
+    print(__doc__)
+    sys.exit()
 d=os.path.abspath(sys.argv[1]); main=sys.argv[2]; libs=sys.argv[3:]
 C=os.environ.get('LOFT_PORT_CLI','loft')  # the port's `loft` (selfhost/bench/lil_loft.py wrapped, or the unified executable)
 def run(cmd,env=None,t=600):
@@ -10,7 +13,7 @@ def run(cmd,env=None,t=600):
     p=subprocess.run(cmd,cwd=d,env=e,capture_output=True,text=True,timeout=t); return p.returncode,(p.stdout+p.stderr)
 def units(path):
     out={}; cur=None
-    for l in open(path,errors='replace'):
+    for l in open(path,errors='replace', encoding="utf-8"):
         m=re.match(r'/\*@LOFT_UNIT (.*)\*/',l)
         if m: cur=m.group(1).strip(); cur='file '+os.path.basename(cur[5:]) if cur.startswith('file ') else cur; out[cur]=[]; continue
         if cur: out[cur].append(l)
@@ -23,7 +26,7 @@ if rc or not os.path.exists(os.path.join(d,'placed.c')): print('PLACED emit fail
 u=units(os.path.join(d,'placed.c'))
 srcs=[]
 def put(name,parts):
-    p=os.path.join(d,name); open(p,'w').write(''.join(parts)); srcs.append(name)
+    p=os.path.join(d,name); open(p,'w', encoding="utf-8").write(''.join(parts)); srcs.append(name)
 put('u_main.c',u['file '+os.path.basename(main)])
 put('u_rt.c',u['runtime']); put('u_shared.c',u['shared'])
 rc,o=run([C,'--native-emit','units.c',main],{'LOFT_PER_FILE':'0','LOFT_C_UNITS':'1','LOFT_NO_CACHE':'1'})
@@ -35,7 +38,7 @@ for lb in libs:
     put('u_'+lb+'.c',wu[key[0]])
 names=sorted(set(re.findall(r'\b((?:n|t)_\w+?)_m[0-9a-f]{8}\b',''.join(u['file '+os.path.basename(main)]))))
 allm=sorted(set(re.findall(r'\b(?:n|t)_\w+?_m[0-9a-f]{8}\b',''.join(u['file '+os.path.basename(main)]))))
-libtxt=''.join(open(os.path.join(d,x)).read() for x in srcs if x.startswith('u_') and x not in('u_main.c','u_rt.c','u_shared.c'))
+libtxt=''.join(open(os.path.join(d,x), encoding="utf-8").read() for x in srcs if x.startswith('u_') and x not in('u_main.c','u_rt.c','u_shared.c'))
 defs=[]; missing=[]
 for m in allm:
     base=m[:-10]

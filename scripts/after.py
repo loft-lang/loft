@@ -267,6 +267,16 @@ def reds_step():
                 ", ".join(t for _b, t in reds[:2]) + (f" +{len(reds) - 2}" if len(reds) > 2 else ""), "B")
 
 
+def tests_pick(base):
+    """(the nextest expression for the subjects a diff touches, why), or (None, why) where the
+    whole curated set runs."""
+    r = subprocess.run(["bash", "-c", f"source scripts/test_subjects.sh; changed_filter {base}"],
+                       cwd=ROOT, capture_output=True, text=True)
+    why = re.sub(r"^changed: | — running the curated set$", "", r.stderr.strip().splitlines()[-1]) if r.stderr.strip() else ""
+    expr = r.stdout.strip()
+    return (expr, why or "the test files of the change") if r.returncode == 0 and expr else (None, why)
+
+
 def plan(mode, paths, base, want_tests, pr=False, fresh=False):
     steps = []
     rs = first_match(paths, r"\.rs$|^Cargo\.(toml|lock)$")
@@ -311,7 +321,7 @@ def plan(mode, paths, base, want_tests, pr=False, fresh=False):
         # Advisory on the PR (never failing a test leg), so a miss shows only as a red there.
         # The dev profile reads the `linux-debug` row, which the runner pins beside the
         # release one; no release build here.
-        steps.append(Step("allocation pins", "cargo test -q --test frontend_counts -- --ignored",
+        steps.append(Step("allocation pins", pr_checks.command("allocation-pins"),
                           src or stdlib, "B"))
     census = first_match(paths, r"\.(py|sh)$|^scripts/windows_smoke\.tsv$|^\.github/")
     # With the tests running, the census rides in their one nextest run (a step of its own
@@ -337,13 +347,10 @@ def plan(mode, paths, base, want_tests, pr=False, fresh=False):
             first = reds_step()
             if first:
                 steps.append(first)
-        ok, filt, _ = sh(f"bash -c 'source scripts/test_subjects.sh; changed_filter {base}'")
-        # The expression is the first line; `changed_filter` reports the subjects it chose
-        # on a second line, which nextest would read as unparsed input.
-        filt = filt.strip().splitlines()[0] if filt.strip() else ""
-        if ok and filt.strip():
-            steps.append(Step("tests", f"LOFT_NATIVE_BACKEND=${{LOFT_NATIVE_BACKEND-c}} cargo nextest run --no-fail-fast --status-level fail -E \"{tests_expr(filt.strip())}\"",
-                              f"the subjects the diff touches ({filt.strip()[:60]}…)", "B"))
+        filt, _ = tests_pick(base)
+        if filt:
+            steps.append(Step("tests", f"LOFT_NATIVE_BACKEND=${{LOFT_NATIVE_BACKEND-c}} cargo nextest run --no-fail-fast --status-level fail -E \"{tests_expr(filt)}\"",
+                              f"the subjects the diff touches ({filt[:60]}…)", "B"))
         else:
             expr = tests_expr("$(bash -c 'source scripts/test_subjects.sh; curated_filter')")
             steps.append(Step("tests", "LOFT_NATIVE_BACKEND=${LOFT_NATIVE_BACKEND-c} cargo nextest run --no-fail-fast --status-level fail "

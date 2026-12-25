@@ -217,7 +217,7 @@ def ran(name, cmd, env):
 def rules_changed(d, old, new):
     """The rules whose cells differ between two suite commits, as `loft-suite run` selects them."""
     names = git("diff", "--name-only", "--diff-filter=AMR", old, new, "--", "rules", cwd=d).splitlines()
-    return sorted({"@FR-" + n.split("/")[-2] for n in names if n.endswith(".loft") and n.count("/") >= 3})
+    return sorted({"@FR-" + n.rsplit("/", 2)[-2] for n in names if n.endswith(".loft") and n.count("/") >= 3})
 
 
 def at_head():
@@ -325,7 +325,7 @@ def offers(_o):
         if loft is None or commit_of(loft[1]) is None:
             print(f"{name}: not an offer of this script")
             continue
-        has = [b.split("/")[1] for b in (READY, INTEGRATION) if commit_of(b) and holds(loft[1], b)]
+        has = [b.split("/", 1)[1] for b in (READY, INTEGRATION) if commit_of(b) and holds(loft[1], b)]
         if has:
             print(f"{name}: {loft[1][:10]}, {has[0]} has it")
             continue

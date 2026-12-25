@@ -1,0 +1,21 @@
+# What a machine that runs loft's Rust tests has installed (Linux): mold, ALSA, headless GL,
+# sqlite and binaryen, and the C backend's wasm toolchain.  `ci.yml`'s `test` job and the pass on
+# `integration` (`tools-build.yml`) both use it, so a test finds the same machine in each.  Why
+# each package is needed stands at the step in `ci.yml`.
+name: Install the packages the Rust tests need
+description: apt packages for loft's test legs on Linux
+runs:
+  using: composite
+  steps:
+    - name: Install mold + ALSA + headless GL + sqlite + binaryen
+      shell: bash
+      run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold libasound2-dev xvfb libgl1-mesa-dri libxkbcommon-x11-0 libsqlite3-0 binaryen
+    # The C backend's wasm toolchain: `--native-c --html` and `--native-wasm` build with clang for
+    # wasm32-wasi.  Without it every C page test skips, and a skip reads green; a missing package
+    # is a warning, not a failed job.
+    - name: Install the C backend's wasm toolchain
+      shell: bash
+      run: >
+        timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y
+        clang lld wasi-libc libclang-rt-dev-wasm32
+        || echo "::warning::the wasm C toolchain did not install — the C page tests will skip"

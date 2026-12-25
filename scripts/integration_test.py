@@ -17,12 +17,12 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUB = """import os, sys
-with open(os.environ["LOG"], "a") as fh:
+with open(os.environ["LOG"], "a", encoding="utf-8") as fh:
     fh.write(" ".join([os.path.basename(sys.argv[0]), *sys.argv[1:]]) + "\\n")
 name = os.path.basename(sys.argv[0]).split(".")[0].replace("-", "_").upper()
 print(os.environ.get("SAY_" + name, ""))
 if os.environ.get("TOUCH_" + name):
-    open(os.environ["TOUCH_" + name], "a").write("edited")
+    open(os.environ["TOUCH_" + name], "a", encoding="utf-8").write("edited")
 sys.exit(int(os.environ.get("EXIT_" + name, "0")))
 """
 

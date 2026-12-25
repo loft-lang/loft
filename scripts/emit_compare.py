@@ -437,7 +437,7 @@ def main():
         return 0
     programs = [os.path.realpath(p) for p in o.programs]
     if o.sample or o.largest:
-        k, n = (int(x) for x in o.shard.split("/"))
+        k, n = (int(x) for x in o.shard.split("/", 1))
         programs += pick(corpus(), o.sample, o.largest)[k::n]
     if not programs:
         ap.error("name a program, or --sample N or --largest N")

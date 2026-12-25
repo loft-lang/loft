@@ -1337,7 +1337,7 @@ def tool_spec(root, name, env):
     env = {**{k: v for k, v in env.items() if k not in ("LOFT_NO_TEXT_BORROW", "LOFT_NO_CACHE")},
            "LOFT_NO_WARNINGS": "1"}
     tier = os.environ.get(t["tier_switch"]) or (t["tier"] if os.environ.get("CI") else "semantics")
-    return os.path.join(root, *t["source"].split("/")), env, {
+    return os.path.join(root, os.path.normpath(t["source"])), env, {
         "ship": tier == "ship", "split_ship": tier == "ship", "libs": selfhost_lib_dirs(root)}
 
 
