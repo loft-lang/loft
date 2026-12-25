@@ -149,7 +149,7 @@ ledger says so, not at a date".  For the goal above it lacks:
 | **P5 — the reference in C** | `bench.c` beside each of the 23 `bench.rs` here: the same op, the same row format, the same hash, written as a C programmer would write it (an open-addressing table where `HashMap` stood, `pthread` where `std::thread` did) and built with the compiler and flags of the loft lane (R5).  `run_bench.sh`, `stats.py` and the portal read the `cref` lane.  While both twins exist every routine's ratio is recorded against both, and @C136's bar is restated from that table in one commit with the baselines. | `stats.py` fails a row whose hash differs from the Rust twin's while both exist; the table of both ratios per routine names every routine that changes side of the bar. | Built, table owed.  `bench/cref.h` and 23 `bench.c` (6,474 lines): each prints its Rust twin's hash on every row and the same sink at two repetition counts, compiles without warnings under gcc and clang, and is clean under ASan+UBSan.  `stats.py --lanes rust,cref,c,cship` prints `cship/cref` and `cref/rust` per routine; the verdict stays on the Rust twin.  Owed: the table, taken on the owner's machine, and from it the number (open question 2).  To review with the table: where a C programmer does less work than the Rust twin did — one reused buffer for a text per item (`char_roundtrip`, `par_text`, `panel_build`), a fixed table for a hash map (`lru_mixed`) — the C twin runs at 0.15 to 0.4 of the Rust one, and the row is that much harder on loft. |
 | **P5L — the library sweep** | A sweep of its own over the eight `loft-libs-*` repositories, after P5 has set the form of a C twin (R10): the 39 library `bench.rs` (22,420 lines, `std` only) each become a `bench.c`, in the order the portal weighs them, and the Rust twin is deleted in the same change; `loft-libs-net/plugin_runtime`'s two crates are removed, their failure cases (`security_gate.rs`, `limits.rs`) first written into its DESIGN.md as the cases a loader must refuse. | Per package: the `bench.c` prints the hash its `bench.rs` printed, checked before the Rust twin is deleted; G9's command per repository. | Open |
 | **P6 — the build without cargo** | The PR gate, the nightlies and the release build from the seed; `library-ci-reusable.yml`, which every library repository calls at `@main`, and `loft-libs-graphics`'s `browser.yml` and `sanitize.yml`, which build loft with cargo themselves, switched before the cut (R7); `make` targets and scripts call the loft binary; the 388 `#rust` bodies and their parser line go. | One full release cycle in which no job installed a Rust toolchain. | Open |
-| **P7 — the cut** | The Rust project is this repository mirrored whole at the cut tag, history included, nothing filtered (R4).  Then one commit here deletes the Rust paths (`src/**/*.rs`, `tests/**/*.rs`, the crates, `fuzz`, the Cargo files) and moves `src/c/` to a path that no longer says `src`. | G1 and G6 together: every path the deleting commit removes exists in the mirror at the tag, and both builds are green at their tags. | Open |
+| **P7 — the cut** | The Rust project is this repository mirrored whole at the cut tag, history included, nothing filtered (R4), as R22 orders it.  Then one commit here deletes the Rust paths (`src/**/*.rs`, `tests/**/*.rs`, the crates, `fuzz`, the Cargo files) and moves `src/c/` to a path that no longer says `src`. | G1 and G6 together: every path the deleting commit removes exists in the mirror at the tag, and both builds are green at their tags. | Open |
 
 ## What the wrapper tests need first
 
@@ -621,10 +621,17 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   kinds under `LOFT_STRICT_STORES` and `LOFT_POISON`.  Measured the same day: the first holds
   (Part 9 of [PORT_WORK.md](PORT_WORK.md)); of the second, the double free is reported, the use
   after free is not.
+- **R22 — the Rust project is `loft-lang/loft-rust`, read-only (owner, 2026-12-25).**  It is the
+  whole tree with its history at the cut tag (R4).  In this order: the owner makes the repository
+  with Actions off, since 30 workflows start on a push or a clock, `release.yml` on a `v*` tag;
+  the mirror is pushed; one commit on top names the Rust version in `rust-toolchain.toml`, which
+  asks for the newest stable today, and points the README at loft; the build and the suite pass
+  there once (G6); then GitHub's archive setting goes on.  The crates are not stored with it:
+  `Cargo.lock` holds the 189 to their versions, and a copy of them is 310 MB.
 
 ## Open design questions
 
-1. **Its name and home** (`loft-lang/loft-rust` is the working name).
+1. ~~Its name and home.~~  Ruled: R22, `loft-lang/loft-rust`, read-only.
 2. **@C136's number against the C reference:** keep 3x, which is stricter by R5's factors, or
    the number that leaves today's list of defects as it is.  Ruled once P5's table exists.
 
