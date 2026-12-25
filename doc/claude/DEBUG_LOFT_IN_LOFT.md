@@ -188,3 +188,8 @@ as the twins are written.  The conventions a ported trace follows are
 - `selfhost/front/elab_trace.py` — the elaborator's own trace, statement by statement, when the
   first difference is in the `front` layer:
   [plans/91-self-host/debugging-the-port.md](plans/91-self-host/debugging-the-port.md).
+- `scripts/emit_compare.py PROG.loft…` writes the C of each program with both compilers and
+  reports whether the texts are the same, which functions differ, and the processor time and peak
+  memory of each step.  Every push to `integration` runs it over a sample of the corpus and its
+  largest programs: the report is on the page of that `tools-build.yml` run, and its `emitted-c`
+  artifact holds each difference.  It fails nothing; it is the measure of what @PLN254 has left.

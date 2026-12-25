@@ -204,6 +204,80 @@ jobs:
       - name: Every cell of the pinned suite sits under a rule it cites
         run: python3 loft-suite/loft-suite check
 
+  emitted-c:
+    # @windows-exempt: the loft-written toolchain's own figures; the tools offered are Linux builds
+    name: C from Rust and from loft in loft (${{ matrix.part }}/4)
+    needs: [loft, tools]
+    runs-on: ubuntu-latest
+    # The offered tools need the C library of the Ubuntu they were built on.
+    container: ubuntu:26.10
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    env:
+      # Empty: this job runs the tools as an agent's checkout does, taken from the pre-release,
+      # where a CI run builds its own.
+      CI: ''
+    steps:
+      - name: Install what the check needs
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
+            ca-certificates gcc git libc6-dev python3
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: Get the tools
+        # Exit 3 means one would be built here: then this job would not test what is offered.
+        run: |
+          for attempt in 1 2 3; do
+            python3 scripts/lil_tools_fetch.py --loft "$PWD/target/release/loft" && exit 0
+            [ "$attempt" = 3 ] || sleep 70
+          done
+          exit 1
+      - name: Compare the C of the same programs, and what writing it costs
+        run: >-
+          python3 scripts/emit_compare.py --sample 60 --largest 8
+          --shard ${{ matrix.part }}/4 --out emitted-c
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emitted-c-${{ matrix.part }}
+          path: emitted-c
+
+  emitted-c-report:
+    # @windows-exempt: joins the tables of the Linux job above
+    name: C from Rust and from loft in loft, the report
+    needs: [emitted-c]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: emitted-c-*
+          path: parts
+      - name: One report, on the page of this run
+        run: |
+          python3 scripts/emit_compare.py --merge parts --out emitted-c
+          cat emitted-c/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emitted-c
+          path: |
+            emitted-c
+            parts/**/*.diff
+
   documents:
     # @windows-exempt: reads the tree's text, the same on every platform
     name: documents and catalogues
