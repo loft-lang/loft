@@ -169,7 +169,7 @@ impl Scopes<'_> {
                 if !self.var_scope.contains_key(&b) {
                     continue;
                 }
-                out.extend(release_and_empty(b, nr, data));
+                out.extend(self.release_and_empty(b, nr, data));
             }
         }
         for &b in candidates {
@@ -260,6 +260,7 @@ impl Scopes<'_> {
                 tmp,
                 Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(v)]),
             )];
+            take.extend(self.moved_out(b, tmp, data));
             if Some(b) == incoming {
                 // Detached, then given a store of its own: a callee that fills the buffer it
                 // was handed (a returned local built in place) owes the caller nothing for a
@@ -300,6 +301,61 @@ impl Scopes<'_> {
         post.push(call("OpFreeRef", tmp, data));
         post.push(v_set(tmp, sentinel()));
         Some((pre, post))
+    }
+
+    /// `op` on the paths that did not move the elements of `b` to another owner.
+    fn unless_moved(&self, b: u16, op: Value) -> Value {
+        match self.moved_flag(b) {
+            Some(flag) => v_if(Value::Var(flag), Value::Null, op),
+            None => op,
+        }
+    }
+
+    /// The hand-off flag of buffer `b`, set where a whole-value copy moved its elements out.
+    fn moved_flag(&self, b: u16) -> Option<u16> {
+        if crate::keys::no_moved_buffer() {
+            return None;
+        }
+        self.handed_off.get(&b).copied()
+    }
+
+    /// Buffer `b`, taken aside into `tmp` ahead of a rebind: where its elements moved to another
+    /// owner, `tmp` is emptied, so releasing it runs no hook for them (`@FR-H-Move`).
+    fn moved_out(&self, b: u16, tmp: u16, data: &Data) -> Option<Value> {
+        let flag = self.moved_flag(b)?;
+        let live = Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(tmp)]);
+        Some(v_if(
+            Value::Var(flag),
+            v_if(live, call("OpClearVector", tmp, data), Value::Null),
+            Value::Null,
+        ))
+    }
+
+    /// `@FR-H-Drop` with `@FR-O-Buffer`: the elements of call buffer `b` released through
+    /// `cascade` and the buffer emptied, its store kept.  The next pass of a loop hands that
+    /// store to a callee again; freed and set to the sentinel, a callee that fills its buffer in
+    /// place answered an empty vector there.  Emptying runs no hook, so a buffer already empty
+    /// releases nothing.  Elements a whole-value copy moved out are the new owner's to release
+    /// (`@FR-H-Move`): the buffer is emptied and runs no hook for them.
+    fn release_and_empty(&self, b: u16, cascade: u32, data: &Data) -> Vec<Value> {
+        let live = Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(b)]);
+        let run = Value::Call(cascade, vec![Value::Var(b)]);
+        if crate::keys::rebind_frees_buffers() {
+            let sentinel = Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
+            return vec![
+                v_if(live, run, Value::Null),
+                call("OpFreeRef", b, data),
+                v_set(b, sentinel),
+            ];
+        }
+        vec![v_if(
+            live,
+            Value::Insert(vec![
+                self.unless_moved(b, run),
+                call("OpClearVector", b, data),
+            ]),
+            Value::Null,
+        )]
     }
 
     /// `@FR-H-Drop`, the reassignment clause, for a local whose producers own its values
@@ -349,12 +405,9 @@ impl Scopes<'_> {
         let tmp = function.add_temp_var(&format!("__vdisp_{}", self.lift_counter), &tp);
         self.var_scope.insert(tmp, self.scope);
         self.var_order.push(tmp);
-        let pre = vec![
-            v_set(tmp, sentinel()),
-            put(tmp, b),
-            v_set(b, sentinel()),
-            v_set(b, Value::Null),
-        ];
+        let mut pre = vec![v_set(tmp, sentinel()), put(tmp, b)];
+        pre.extend(self.moved_out(b, tmp, data));
+        pre.extend([v_set(b, sentinel()), v_set(b, Value::Null)]);
         let mut post = vec![put(b, v)];
         post.extend([
             v_if(
@@ -368,7 +421,7 @@ impl Scopes<'_> {
         for &o in bufs {
             let o = *self.var_mapping.get(&o).unwrap_or(&o);
             if o != b && self.var_scope.contains_key(&o) {
-                post.extend(release_and_empty(o, nr, data));
+                post.extend(self.release_and_empty(o, nr, data));
             }
         }
         Some((pre, post))
@@ -1028,26 +1081,4 @@ fn closure_cascade_has_hooks(data: &Data, d: u32) -> bool {
         }
     });
     hooks
-}
-
-/// `@FR-H-Drop` with `@FR-O-Buffer`: the elements of call buffer `b` released through `cascade`
-/// and the buffer emptied, its store kept.  The next pass of a loop hands that store to a callee
-/// again; freed and set to the sentinel, a callee that fills its buffer in place answered an
-/// empty vector there.  Emptying runs no hook, so a buffer already empty releases nothing.
-pub(super) fn release_and_empty(b: u16, cascade: u32, data: &Data) -> Vec<Value> {
-    let live = Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(b)]);
-    let run = Value::Call(cascade, vec![Value::Var(b)]);
-    if crate::keys::rebind_frees_buffers() {
-        let sentinel = Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
-        return vec![
-            v_if(live, run, Value::Null),
-            call("OpFreeRef", b, data),
-            v_set(b, sentinel),
-        ];
-    }
-    vec![v_if(
-        live,
-        Value::Insert(vec![run, call("OpClearVector", b, data)]),
-        Value::Null,
-    )]
 }

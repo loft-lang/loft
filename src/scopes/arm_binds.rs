@@ -62,6 +62,48 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
     }
 }
 
+/// One value bound to a local in the arms that make it: the statement, the producers it fills and
+/// the ones made here for calls through a function value.
+pub(super) struct Bound {
+    pub(super) stmt: Value,
+    pub(super) producers: Vec<u16>,
+    pub(super) minted: Vec<u16>,
+}
+
+/// `value` bound to `q` where it is made; `None` where an arm hands on what is not fresh.
+pub(super) fn bind_value(value: &Value, q: u16, vars: &mut Function, data: &Data) -> Option<Bound> {
+    let mut stmt = value.clone();
+    let mut sink = Sink {
+        q,
+        vars,
+        data,
+        producers: Vec::new(),
+        minted: Vec::new(),
+        calls: false,
+    };
+    sink.arm(&mut stmt).then_some(())?;
+    let (producers, minted) = (sink.producers, sink.minted);
+    Some(Bound {
+        stmt,
+        producers,
+        minted,
+    })
+}
+
+/// `q`'s type names the producers its binds fill, not the holder a `??` had.
+pub(super) fn views(vars: &mut Function, q: u16, producers: Vec<u16>) {
+    let mut deps = vars.tp(q).depend();
+    let kept = |d: &u16| !vars.is_compiler_generated(*d) || is_producer(vars, *d);
+    deps.retain(kept);
+    for b in producers {
+        if !deps.contains(&b) {
+            deps.push(b);
+        }
+    }
+    let tp = vars.tp(q).with_deps(&Deps::frame(deps));
+    vars.set_type(q, tp);
+}
+
 struct Arms<'a> {
     vars: Function,
     data: &'a Data,
@@ -82,7 +124,7 @@ impl Arms<'_> {
         {
             let q = *q;
             let declares = !self.named.contains(&q);
-            self.views(q, producers);
+            views(&mut self.vars, q, producers);
             let mut ops = vec![branch];
             if declares {
                 ops.insert(0, Value::Set(q, Box::new(Value::Null)));
@@ -95,7 +137,7 @@ impl Arms<'_> {
         {
             let w = owned_value_call(&mut self.vars, *q, value);
             self.minted.push(w);
-            self.views(*q, vec![w]);
+            views(&mut self.vars, *q, vec![w]);
         }
         if let Value::Var(v) | Value::Set(v, _) = n {
             self.named.insert(*v);
@@ -106,20 +148,6 @@ impl Arms<'_> {
     /// A producer minted here is past the end of `asked`, and is never asked itself.
     fn asks(&self, q: u16) -> bool {
         self.asked.get(q as usize).is_some_and(|a| *a)
-    }
-
-    /// `q`'s type names the producers its binds fill, not the holder a `??` had.
-    fn views(&mut self, q: u16, producers: Vec<u16>) {
-        let mut deps = self.vars.tp(q).depend();
-        let kept = |d: &u16| !self.vars.is_compiler_generated(*d) || is_producer(&self.vars, *d);
-        deps.retain(kept);
-        for b in producers {
-            if !deps.contains(&b) {
-                deps.push(b);
-            }
-        }
-        let tp = self.vars.tp(q).with_deps(&Deps::frame(deps));
-        self.vars.set_type(q, tp);
     }
 
     /// `value` with each arm binding `q` itself, and the producers the arms fill; `None` where

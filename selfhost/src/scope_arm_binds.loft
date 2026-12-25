@@ -78,8 +78,21 @@ pub fn declared(body: ir::Node, owners: vector<integer>) -> ir::Node {
   }
 }
 
+// One value bound to `q` in the arms that make it: the statement, the producers it fills and the ones
+// made here for calls through a function value.  Null where an arm hands on what is not fresh.
+pub struct Bound { stmt: ir::Node, producers: vector<integer>, minted: vector<integer> }
+
+pub fn bind_value(value: ir::Node, q: integer, f: ir::Function, get_field: integer) -> Bound? {
+  sink = Sink { q: q, producers: [], minted: [], calls: false, declined: false, get_field: get_field };
+  stmt = arm(value, f, sink);
+  if sink.declined {
+    return null;
+  }
+  Bound { stmt: stmt, producers: sink.producers, minted: sink.minted }
+}
+
 // `q`'s type names the producers its binds fill, not the holder a `??` had.
-fn views(f: ir::Function, q: integer, producers: vector<integer>) {
+pub fn views(f: ir::Function, q: integer, producers: vector<integer>) {
   deps = [for d in scope_fn::deps(f, q) if !scope_fn::is_compiler_generated(f, d) || is_producer(f, d) { d }];
   for p in producers {
     if !scope_fn::has(deps, p) {

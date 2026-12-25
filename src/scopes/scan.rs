@@ -1303,6 +1303,17 @@ impl Scopes<'_> {
         self.var_scope.insert(v, scope);
     }
 
+    /// Is `v` a temporary, and `store` the backing of a local the program declared before it?
+    /// The store releases in that local's turn (`@FR-H-Drop`): the temporary a literal is built
+    /// in, in an arm of the local's rebind, does not take it.
+    fn held_by_a_name(&self, v: u16, store: u16, function: &Function) -> bool {
+        function.is_compiler_generated(v)
+            && !crate::keys::no_named_turn()
+            && self.var_order.iter().any(|&x| {
+                !function.is_compiler_generated(x) && function.tp(x).depend().contains(&store)
+            })
+    }
+
     /// Register `v` at the current scope, in its declaration turn.
     pub(super) fn register_binding(&mut self, v: u16, function: &Function) {
         self.put_scope(v);
@@ -1337,6 +1348,7 @@ impl Scopes<'_> {
                 records.push(d);
             } else if (name.starts_with("__vdb_") || (collection && name.starts_with("__ref_")))
                 && let Some(pos) = self.var_order.iter().position(|&x| x == d)
+                && !self.held_by_a_name(v, d, function)
             {
                 self.var_order.remove(pos);
                 self.var_order.push(d);
