@@ -745,7 +745,8 @@ fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
         }
       } else if d == cx.op_append && len(args) >= 2 && !member_of_whole_tuple(cx, args[1]!) {
         dv = ir_pass_tree::var_of(args[0]!);
-        if dv != null && copy_observed(b, scope_fn::base(scope_fn::tp(cx.fr.f, dv!))) {
+        // `__vsnap_N` sets aside what a `&vector` write displaces: no copy of the author's (loft#3004).
+        if dv != null && !scope_fn::fn_label(cx.fr.f, dv!).starts_with("__vsnap_") && copy_observed(b, scope_fn::base(scope_fn::tp(cx.fr.f, dv!))) {
           from_vars: vector<integer> = [];
           copy_source_roots(b, args[1]!, cx.fr.f, from_vars);
           if !scope_fn::has(from_vars, dv!) {

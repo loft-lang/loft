@@ -205,6 +205,7 @@ pub(super) fn run_scan_phase(
         vector_call_buffers: vector_call_buffers(orig_code, orig_vars),
         producer_owned: HashMap::default(),
         promoted_filled: HashSet::default(),
+        link_snapshot: None,
         scan_depth: 0,
         lift_counter: 0,
         lift_vars: Vec::new(),

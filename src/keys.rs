@@ -1842,6 +1842,16 @@ pub fn block_local_unrename() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_BLOCK_LOCAL_UNRENAME"))
 }
 
+/// `@FR-B-Ref-Write` with `@FR-H-Drop`'s reassignment clause, **DEFAULT ON**, both backends: a
+/// whole value written through a `&` variable releases the one it displaces, and the new value's
+/// lease moves with it.  `LOFT_NO_LINK_DISPLACE=1` lets the old value go with no hook, and the new
+/// one runs its hook in the callee too (loft#3004).
+#[must_use]
+pub fn link_displace() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LINK_DISPLACE"))
+}
+
 /// `@FR-B-Scope` with `@FR-H-Drop`'s reassignment clause, **DEFAULT ON**, both backends: a
 /// statement binding a name whose earlier binding has ended displaces nothing, so the name is
 /// split before the scope pass asks what the bind displaces.  `LOFT_NO_SPLIT_BEFORE_REBIND=1`

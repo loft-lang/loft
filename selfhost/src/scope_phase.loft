@@ -166,6 +166,8 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     self_dropping_buffers: [],
     bind_backing: [],
     promoted_filled: [],
+    link_snapshot: -1,
+    link_release: [],
     tuple_call_mint: [],
     tuple_member_now: [],
     tuple_moved: [],

@@ -502,6 +502,12 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A whole value written through a `&` variable releases the one it replaces.**  With
+`fn swap(q: &Res) { q = Res { id: 2 }; }` and an `operator drop` on `Res`, the old value's hook
+never ran and the new value's ran twice, once inside `swap`.  Now the old value is released at the
+end of the write, and the new one once, by the variable that holds it.  The same holds for an
+enum, a value that may be null and a vector.
+
 **Two records made in one function, each captured by a closure, compile.**  Where their elements
 had a drop hook and each record was handed to a function with its closure, the compiler never
 finished.

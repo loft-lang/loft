@@ -197,3 +197,4 @@ registered	@PLN253	the port owes it: it builds a call cycle's files together, no
 registered	loft#2992	the port reads the switch where the members are bound, not in a switch table	selfhost/src/scope_tuple_binds.loft
 registered	loft#2993	the port reads the switch where the snapshot is named, not in a switch table	selfhost/src/scope_backings.loft
 registered	loft#3008	the loft lint reads the source syntax, where a `!` and a call are seen through by one walk, so it has no switch	selfhost/src/post_scope_lints.loft
+registered	loft#3004	the port writes the release where the statement is converted, not behind a switch table	selfhost/src/scope_drops.loft

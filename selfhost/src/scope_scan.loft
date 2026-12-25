@@ -365,6 +365,10 @@ pub struct Scopes {
   // Per path, so an arm that bound an earlier backing releases its own (loft#1607).
   pub bind_backing: vector<integer>,
   pub promoted_filled: vector<integer>,
+  // the `&` variable whose displaced record was set aside at the install before its whole write
+  // (-1 for none), with the release that write owes (`scope_drops::link_install_snapshot`)
+  pub link_snapshot: integer,
+  pub link_release: vector<ir::Node>,
   // The tuple facts: per tuple local, the members its latest assignment
   // minted and their claimant (`tuple_call_mint`, a claim -1 for a sole owner, loft#1511: the
   // fact `@FR-H-Drop`'s cascade before the member's free needs) and the backing each vector
