@@ -193,7 +193,6 @@ src/parser/plan86_admission_tests.rs	host
 src/parser/plan86_nesting_guard_tests.rs	host
 src/parser/plan86_reachable_set_tests.rs	host
 src/parser/plan86_sandbox_designation_tests.rs	host
-src/parser/ship_assertions.rs	host
 src/parser/suggest.rs	not ported
 src/parser/type_intrinsics.rs	not ported
 src/parser/visibility.rs	not ported

@@ -226,13 +226,22 @@ fn main() {
     return;
   }
   if cmd == "--close" {
-    legacy = len(rest) > 0 && (rest[0] ?? "") == "--legacy";
-    off = if legacy { 1 } else { 0 };
-    if len(rest) < off + 3 {
-      eprintln("usage: lil_middle --close [--legacy] <in_raw.store> <out_closed.store> <std.store>");
+    legacy = false;
+    pos: vector<text> = [];
+    for tok in rest {
+      if tok == "--legacy" {
+        legacy = true;
+      } else if tok == "--ship" {
+        // Accepted for stage-flag symmetry (`emit_compare.py`).
+      } else {
+        pos += [tok];
+      }
+    }
+    if len(pos) < 3 {
+      eprintln("usage: lil_middle --close [--legacy] [--ship] <in_raw.store> <out_closed.store> <std.store>");
       exit(2);
     }
-    run_close_single(rest[off] ?? "", rest[off + 1] ?? "", rest[off + 2] ?? "", legacy);
+    run_close_single(pos[0] ?? "", pos[1] ?? "", pos[2] ?? "", legacy);
     return;
   }
   if cmd == "--batch-close" {
