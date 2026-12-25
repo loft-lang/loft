@@ -37,9 +37,13 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
                                                 loft_in_loft.fails.tsv to what still fails
   lil_check.py --build-tool {runner,cgen,cli} [--out DIR]
                                                 build one self-host tool (or full CLI dir) into DIR and exit
+  lil_check.py --tools [--loft BIN]             say per tool whether the build this checkout needs is
+                                                ready, being built, or what differs from the nearest
 
-Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_NO_TOOL_CACHE=1`
-rebuilds); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
+Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_TOOL_CACHE=<dir>`
+names another place, `LOFT_NO_TOOL_CACHE=1` rebuilds).  One that is missing is taken from GitHub
+where the loft-in-loft workflow built it from the same inputs, else built here
+(`--local-tools` or `LOFT_LIL_TOOLS=local`: always built here); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
 `LOFT_LIL_STAGES=<dir>` hands the three stage binaries `--build-tool runner` writes under its
 `stages/` (`lil_elab/lil_elab`, `lil_middle/lil_middle`, `lil_vm/lil_vm`): each program is then
 elaborated once for both halves, where the `run_front` shim elaborates it once per half.  Either
@@ -88,19 +92,22 @@ def build_runner(loft, out, env):
 
 
 def build_cgen(loft, out, env):
-    ship = os.environ.get("LOFT_CGEN_TOOL_BUILD") == "ship" or bool(os.environ.get("CI"))
-    return scratch.cached_tool(
-        ROOT, loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), env,
-        ship=ship, split_ship=ship,
-        libs=scratch.selfhost_lib_dirs(ROOT),
-        timeout=3600, out=out)
+    src, tenv, opts = scratch.tool_spec(ROOT, "cgen", env)
+    return scratch.cached_tool(ROOT, loft, src, tenv, timeout=3600, out=out, **opts)
+
+
+def report_tools(loft, env):
+    """`--tools`: per tool, is the build this checkout needs ready, and what differs if not."""
+    for name in scratch.tools():
+        src, tenv, opts = scratch.tool_spec(ROOT, name, env)
+        print("\n".join(scratch.tool_report(ROOT, loft, src, tenv, **opts)))
 
 
 def build_cli(loft, out, env):
     os.makedirs(out, exist_ok=True)
     pre_runner = os.environ.get("LOFT_LIL_RUNNER")
     pre_cgen = os.environ.get("LOFT_LIL_CGEN")
-    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+    with scratch.tools_in_use(), cf.ThreadPoolExecutor(max_workers=2) as ex:
         fr = None if pre_runner else ex.submit(build_runner, loft, None, env)
         fc = None if pre_cgen else ex.submit(build_cgen, loft, None, env)
         runner = pre_runner or fr.result()
@@ -1659,6 +1666,9 @@ def main():
     ap.add_argument("--build-tool", choices=("runner", "cgen", "cli"), default=None,
                     help="build only one self-host tool (or full CLI dir) into --out and exit")
     ap.add_argument("--out", default=None, help="output directory for --build-tool")
+    scratch.add_tools_flag(ap)
+    ap.add_argument("--tools", action="store_true",
+                    help="print per self-host tool whether the build this checkout needs is ready, and exit")
     ap.add_argument("--discover", action="store_true",
                     help="check the whole defined corpus (default when no files or --shard are given)")
     ap.add_argument("--both-halves", action="store_true",
@@ -1710,6 +1720,9 @@ def main():
     if o.discover and cand_args:
         sys.exit("--discover cannot be combined with candidate files")
     shard = parse_shard(o.shard) if o.shard else None
+    if o.tools:
+        report_tools(o.loft, {**os.environ, "LOFT_NO_WARNINGS": "1"})
+        return 0
     suite = os.path.realpath(run_image_survey.pinned_suite(ROOT))
     stale = scratch.loft_not_of_tree(ROOT, o.loft)
     if stale:
@@ -1768,7 +1781,7 @@ def main():
             missing = [g for g in given if not os.access(g, os.X_OK)]
             if missing:
                 sys.exit(f"LOFT_LIL_STAGES: no executable {missing[0]}")
-        with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "2"))) as ex:
+        with scratch.tools_in_use(), cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "2"))) as ex:
             fs = None if (pre_runner or given) else ex.submit(scratch.stage_tools, ROOT, o.loft, env, timeout=3600)
             fc = None if pre_cgen else ex.submit(build_cgen, o.loft, None, env)
             stages = None if pre_runner else (given or fs.result())

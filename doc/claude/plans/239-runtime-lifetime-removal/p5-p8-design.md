@@ -312,7 +312,11 @@ build names the captured local, whose type tells them apart: no new stored fact.
 
 *Build order.*  (a) built: an argument that is a closure nobody else names goes to the moved variant
 (no copy: `copy-g*`), where a call or every arm of a branch makes it; a lambda written in the
-argument still takes the shared body; (b) the caller's copy of a named closure from a factory (`copy-a1`, `copy-a2`);
+argument still takes the shared body; (b) built: the caller's copy of a named closure from a factory
+(`copy-a1`, `copy-a2`; `src/closure_copy.rs`), where the call's answer has no name.  The copy is a
+function made from the factory (`<key>@cc`).  It declines a lambda that writes a capture, answers a
+store or builds a closure, and a capture that is a view, holds a hook, a key order, a reference or a
+closure: a copy of those would be told from the original, so they wait for S9;
 (c) the chooser, for a lambda known by number; (d) the lambda's answer and the link.
 
 *Owed across files.*  A per-file build has no moved variant of another file's function
@@ -321,10 +325,18 @@ leaks its answer under `--native` and nowhere else.  A callee that only calls it
 its header says so (`ONLY_CALLED`).  The unit of the callee has to emit the variant, or its header
 say that the caller's unit must.
 
-*Owed by the checker.*  With `LOFT_NO_CALLED_ARGUMENT_ANSWER=1`, `f = made(4); a = either(false,
-copy(f)); g = fn() { f() }` releases one closure twice, and the store records report nothing: they
-follow what `copy` answers, not that `either` may hand its argument back.  The leaks of the same
-cure they do report.
+*The loft checker reports fewer findings than Rust's.*  With the cures on both report nothing for the
+`L-CapOwn/2961*` cells.  With each cell's own cure off, the loft port misses the findings Rust gives in
+`n_s_cond_build` (2961k) and `n_struct_written_twice` (2961i), and it reports two more in each of the
+2886 and 2889 cells.  One cause is known: the port
+does not follow a factory's captures (`factory_shared`) at all.  Open: port parity with a cure off.
+
+*The copy at the escape has no step yet (loft#3002).*  Two closures of a loop pass capture one value
+and both may outlive the pass: one takes the store, the other needs a copy.  Where the copy is taken is
+the design question: at the build it is wrong while the pass can still write the value (`copy-t1`,
+`copy-t3`), so it belongs at the end of the pass or at the move to the outer name.  Settle it on
+`probes/p5/3002-*.loft`, two of which write the value after the build.  Where both closures go to one
+struct name that never moves, no copy is needed: the frame keeps the store (`L-CapOwn/2961m`).
 
 *A write through a link waits for the third placement.*  The callee can release what `f = v`
 displaces only if every caller's local is that closure's one owner; after `h = f` it is not.

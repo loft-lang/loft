@@ -9,12 +9,21 @@ full disk, a lost session) never reaches that exit, so each new run first remove
 directories with its own prefix that nothing has written to for `STALE_SECONDS`.  A run in
 progress keeps its directory fresh, since it creates entries in it as it goes, so a sweep
 from another checkout never touches it.
+
+The tools a run builds (`cached_tool`) are kept in `tool_cache_base`: `<tool>-<digest>/` holds the program, the libraries it loads and
+`MANIFEST`, the inputs the digest was taken over.  Equal inputs give an equal digest wherever
+the checkout lies, so two checkouts on the same sources and compiler build a tool once.
 """
+import argparse
 import atexit
 import concurrent.futures as cf
+import contextlib
+import ctypes
 import hashlib
 import os
+import json
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -29,24 +38,38 @@ except ImportError:
     fcntl = None
 
 STALE_SECONDS = 12 * 3600
-CACHE_KEEP_PER_TOOL = 4
+WRAPPERS_KEEP = 4
 DOT_LOFT_BINARY_KEEP = 8
 CACHE_MIN_AGE_SECONDS = 600
+TOOL_CACHE_MB = 20480
+TOOL_IDLE_SECONDS = 24 * 3600
+MANIFEST = "manifest.json"
 SOURCE_EXTS = (".loft", ".c", ".h", ".toml")
+# The `LOFT_*` variables that cannot change what a built tool is, so they stay out of its digest:
+# those `src/cache.rs` `INERT_ENV` names inert for a parse, and this directory's own, with every
+# `LOFT_LIL_*` (the compiler reads none).  Any other `LOFT_*` counts: an unlisted one costs a build, never a wrong tool.
 INERT_CACHE_VARS = {
-    "LOFT_NO_VERDICT_CACHE",
-    "LOFT_NO_TOOL_CACHE",
-    "LOFT_NO_CACHE",
-    "LOFT_NO_WARNINGS",
-    "LOFT_NATIVE_CACHE_DIR",
-    "LOFT_STDLIB_UNIT_DIR",
+    "LOFT_NO_VERDICT_CACHE", "LOFT_NO_TOOL_CACHE", "LOFT_TOOL_CACHE", "LOFT_TOOL_CACHE_MB",
+    "LOFT_NO_CACHE", "LOFT_NO_WARNINGS", "LOFT_KEEP_TMP", "LOFT_C_UNITS_JOBS",
+    "LOFT_CGEN_TOOL_BUILD", "LOFT_SUITE_DIR", "LOFT_BUILD_TIMES",
+    "LOFT_PER_FILE", "LOFT_TIMING", "LOFT_TIMING_LEDGER", "LOFT_TIMING_TEST", "LOFT_TIMEOUT",
+    "LOFT_TIMEOUT_GRACE", "LOFT_MEMORY_LIMIT", "LOFT_PROGRAM_CACHE", "LOFT_STDLIB_CACHE",
+    "LOFT_STDLIB_UNIT_DIR", "LOFT_NATIVE_CACHE_DIR", "LOFT_CACHE_MAX_MB", "LOFT_CACHE_TTL_HOURS",
+    "LOFT_HOST_BIN", "LOFT_RUNNER_BIN", "LOFT_PASSES_BIN", "LOFT_SCOPE_BIN", "LOFT_SCOPE_DEFS",
+    "LOFT_ELAB_TOOL_BUILD", "LOFT_UNIFIED_TOOL",
+    "LOFT_ERRORS", "LOFT_TMPDIR", "LOFT_TMPFS_MIN_FREE_MB", "LOFT_SOURCE_DIR", "LOFT_TRACE_WARM",
 }
+# What the C compiler and the shim's archiver read from the environment.
+CC_VARS = ("CC", "AR", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX")
 _BUILD_LOCKS_GUARD = threading.Lock()
 _BUILD_LOCKS = {}
 _LOFT_ID_GUARD = threading.Lock()
 _LOFT_ID_MEMO = {}
 _CC_ID_MEMO = {}
 _RUNTIME_DIGEST_MEMO = {}
+_FILE_MEMO = {}
+# The entry locks this process holds until it ends: the tools it may still run.
+_HELD = {}
 
 
 def sweep(base, prefix):
@@ -111,28 +134,108 @@ COMPILER_LIB_PKGS = (
 )
 
 
-def loft_not_of_tree(root, loft):
-    """Why `loft` may not be the compiler of the tree at `root`, or None.  A binary in this tree's
-    `target/` is checked by time: a compiler source (`src/`, `default/`) newer than it means it was
-    built before that edit.  A binary anywhere else — a copy, another checkout's — cannot be
-    checked that way (a copy takes the time it was copied), so it is named as unverified.  Every
-    loft-in-loft comparison reads the Rust side through this binary; a stale one makes the whole
-    tree look broken (DEBUG_LOFT_IN_LOFT.md § First, the binary)."""
+# What a compiler's stamp hashes (`build.rs` `source_stamp`).
+STAMP_INPUTS = ("src", "default", "loft-ffi/src", "Cargo.toml", "Cargo.lock")
+
+
+FNV_C = """#include <stddef.h>
+unsigned long long fnv(const unsigned char *p, size_t n, unsigned long long h) {
+  while (n--) { h ^= *p++; h *= 0x100000001b3ULL; }
+  return h;
+}
+"""
+
+
+def _fnv(root):
+    """`f(bytes, h) -> h`, FNV-1a: through the C compiler, or in Python (hundreds of times slower)
+    where there is none."""
+    lib = os.path.join(own_cache_base(root), f"fnv-{hashlib.sha256(FNV_C.encode()).hexdigest()[:12]}.so")
+    try:
+        if not os.path.isfile(lib):
+            os.makedirs(os.path.dirname(lib), exist_ok=True)
+            tmp = f"{lib}.{os.getpid()}.tmp"
+            subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-x", "c", "-", "-o", tmp], input=FNV_C.encode(),
+                           check=True, capture_output=True, timeout=60)
+            os.replace(tmp, lib)
+        f = ctypes.CDLL(lib).fnv
+        f.argtypes, f.restype = (ctypes.c_char_p, ctypes.c_size_t, ctypes.c_ulonglong), ctypes.c_ulonglong
+        return lambda data, h: f(data, len(data), h)
+    except (OSError, subprocess.SubprocessError, AttributeError):
+        def slow(data, h):
+            for b in data:
+                h = (h ^ b) * 0x100_0000_01B3 & 0xFFFF_FFFF_FFFF_FFFF
+            return h
+        return slow
+
+
+def stamp_files(root):
+    """The files a compiler's stamp is taken over, relative to `root`, in its order."""
+    paths = []
+    for top in STAMP_INPUTS:
+        full = os.path.join(root, top)
+        if os.path.isfile(full):
+            paths.append(top)
+        for dp, _, names in os.walk(full):
+            paths += [os.path.relpath(os.path.join(dp, n), root) for n in names]
+    return sorted(paths, key=lambda f: f.split(os.sep))  # the order of Rust's `Path`
+
+
+def source_stamp(root):
+    """The stamp a compiler built from the sources at `root` carries: `source_stamp` of
+    `build.rs`.  It reads every source, so the answer is kept beside the sizes and times of the
+    files it was taken over, and taken again when one moves."""
     root = os.path.abspath(root)
+    paths = stamp_files(root)
+    seen = hashlib.sha256()
+    for path in paths:
+        try:
+            st = os.stat(os.path.join(root, path))
+            seen.update(f"{path}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
+        except OSError:
+            seen.update(f"{path}\0gone\n".encode())
+    memo = os.path.join(own_cache_base(root), "source-stamp")
+    try:
+        with open(memo, encoding="utf-8") as fh:
+            key, _, stamp = fh.read().strip().partition(" ")
+        if key == seen.hexdigest() and stamp:
+            return stamp
+    except OSError:
+        pass
+    fnv, h = _fnv(root), 0xCBF2_9CE4_8422_2325
+    for path in paths:
+        try:
+            with open(os.path.join(root, path), "rb") as fh:
+                body = fh.read()
+            body = len(body).to_bytes(8, "little") + body
+        except OSError:
+            body = b""
+        h = fnv(path.replace(os.sep, "/").encode() + body, h)
+    stamp = f"{h:016x}"
+    try:
+        os.makedirs(os.path.dirname(memo), exist_ok=True)
+        tmp = f"{memo}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(f"{seen.hexdigest()} {stamp}\n")
+        os.replace(tmp, memo)
+    except OSError:
+        pass
+    return stamp
+
+
+def loft_not_of_tree(root, loft):
+    """Why `loft` is not the compiler of the tree at `root`, or None.  A binary carries a hash of
+    the sources it was built from, so a copy, or a build of another checkout, is the tree's own
+    exactly when that hash is the tree's (`source_stamp`).  Every loft-in-loft comparison reads
+    the Rust side through this binary; a stale one makes the whole tree look broken
+    (DEBUG_LOFT_IN_LOFT.md § First, the binary)."""
     loft = os.path.realpath(loft)
     if not os.path.isfile(loft):
         return f"no loft binary at {loft}"
-    if not loft.startswith(os.path.join(root, "target") + os.sep):
-        return f"{loft} is not a build in this tree's target/, so its sources cannot be checked"
-    built = os.path.getmtime(loft)
-    for top in ("src", "default"):
-        for dp, dns, fns in os.walk(os.path.join(root, top)):
-            dns.sort()
-            for fn in sorted(fns):
-                if fn.endswith((".rs", ".loft", ".h", ".c")):
-                    full = os.path.join(dp, fn)
-                    if os.path.getmtime(full) > built:
-                        return f"{os.path.relpath(full, root)} is newer than {os.path.relpath(loft, root)}: rebuild it"
+    ident = loft_compiler_identity(root, loft)
+    if not ident.startswith("stamp:"):
+        return f"{loft} does not say which sources it was built from"
+    if f"|{source_stamp(root)}/" not in ident:
+        return f"{loft} was built from other sources than this tree's ({', '.join(STAMP_INPUTS)}): rebuild it"
     return None
 
 
@@ -163,11 +266,10 @@ def transitive_loft_sources(root, src, libs=()):
     while queue:
         cur = queue.pop()
         try:
-            with open(cur, encoding="utf-8", errors="replace") as fh:
-                text = fh.read()
+            uses = _file_facts(cur)[1]
         except OSError:
             continue
-        for mod in USE_RE.findall(text):
+        for mod in uses:
             for d in search_dirs:
                 cand = os.path.join(d, mod + ".loft")
                 if cand not in seen and os.path.isfile(cand):
@@ -192,7 +294,7 @@ def loft_compiler_identity(root, loft):
     bh = hashlib.sha256()
     _hash_file(bh, loft_abs)
     bin_sha = bh.hexdigest()
-    cache_base = os.environ.get("LOFT_TOOL_CACHE") or os.path.join(os.path.abspath(root), "target", "selfhost-tools")
+    cache_base = tool_cache_base(root)
     id_file = os.path.join(cache_base, f".loft-id-{bin_sha[:16]}")
     try:
         if os.path.isfile(id_file):
@@ -250,58 +352,133 @@ def loft_compiler_identity(root, loft):
     return ident
 
 
-_TOOL_DIGEST_MEMO = {}
+def own_cache_base(root):
+    """This checkout's own cache: what is keyed by its paths or pruned by its runs (the native
+    cache, the verdicts, the `run_front` wrappers)."""
+    return os.path.join(os.path.abspath(root), "target", "selfhost-tools")
+
+
+def tool_cache_base(root):
+    """Where built tools are kept: `LOFT_TOOL_CACHE`, else the checkout's own cache."""
+    explicit = os.environ.get("LOFT_TOOL_CACHE")
+    return os.path.abspath(explicit) if explicit else own_cache_base(root)
+
+
+def _file_facts(path):
+    """`(content sha256, names it uses, (mtime, size))` of a source, read again when either moves."""
+    st = os.stat(path)
+    sig = (st.st_mtime_ns, st.st_size)
+    hit = _FILE_MEMO.get(path)
+    if hit is None or hit[2] != sig:
+        with open(path, "rb") as fh:
+            data = fh.read()
+        uses = USE_RE.findall(data.decode("utf-8", errors="replace")) if path.endswith(".loft") else []
+        hit = (hashlib.sha256(data).hexdigest(), uses, sig)
+        _FILE_MEMO[path] = hit
+    return hit
+
+
+def _tree_files(top):
+    """The sources under `top` that a program using it can read: no build output (`native-auto`,
+    which each checkout fills by what it ran, and dot directories) and no tests."""
+    for dirpath, dirnames, filenames in os.walk(top):
+        dirnames[:] = sorted(d for d in dirnames
+                             if not d.startswith(".") and d not in ("__pycache__", "native-auto", "tests"))
+        for fn in sorted(filenames):
+            if fn.endswith(SOURCE_EXTS):
+                yield os.path.join(dirpath, fn)
+
+
+def stdlib_dir_of(loft):
+    """The `default/` the binary `loft` reads: found from where the binary lies, whatever
+    checkout runs it (`src/native_utils.rs` `project_root_for`).  `None` where it finds none."""
+    d = os.path.dirname(os.path.realpath(loft))
+    up = os.path.dirname(d)
+    if os.path.basename(up) == "target" and os.path.basename(d) in ("release", "debug"):
+        roots = [os.path.dirname(up)]
+    elif os.path.basename(d) == "bin":
+        share = os.path.join(up, "share", "loft")
+        roots = [share if os.path.isdir(share) else up]
+    else:
+        roots = [d]
+        while len(roots) < 6 and os.path.dirname(roots[-1]) != roots[-1]:
+            roots.append(os.path.dirname(roots[-1]))
+    for r in roots:
+        if os.path.isdir(os.path.join(r, "default")):
+            return os.path.join(r, "default")
+    return None
+
+
+def tool_inputs(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
+    """`(inputs, times)`: everything the build of `src` reads, by group, and the modification
+    time of each file of it.  The C runtime is not a group: a compiler carries it, and its
+    identity covers it.  A C compiler counts when one is named (`LOFT_CC`, `CC`); the system's
+    own is recorded in `MANIFEST`, not counted: every version compiles the same program, and
+    counting it would part this machine's tools from those built elsewhere.  No path of the checkout is in `inputs`, so equal sources answer
+    alike wherever they lie; `times` tells whether a file was written while a build ran."""
+    root = os.path.abspath(root)
+    rel = lambda p: os.path.relpath(os.path.abspath(p), root).replace(os.sep, "/")
+    times = {}
+
+    def digest_of(files, base):
+        out = {}
+        for full in files:
+            sha, _, times[full] = _file_facts(full)
+            out[os.path.relpath(full, base).replace(os.sep, "/")] = sha
+        return out
+
+    options = {
+        "source": rel(src), "ship": bool(ship), "split_ship": bool(split_ship),
+        "libs": [rel(d) for d in libs],
+        **{k: v for k, v in env.items()
+           if (k.startswith("LOFT_") and not k.startswith("LOFT_LIL_") and k not in INERT_CACHE_VARS)
+           or k in CC_VARS},
+    }
+    options.setdefault("LOFT_C_UNITS", "" if ship else "1")
+    sources = transitive_loft_sources(root, src, libs)
+    have = {os.path.splitext(os.path.basename(p))[0] for p in sources}
+    packages, lost = {}, []
+    for name in sorted({u for p in sources for u in _file_facts(p)[1]} - have):
+        pkg = os.path.join(root, "lib", name)
+        if os.path.isfile(os.path.join(pkg, "loft.toml")):
+            packages.update(digest_of(_tree_files(pkg), root))
+        else:
+            lost.append(name)
+    if lost:
+        # A library found outside the sources read here: its content is not known, so the
+        # tool is this checkout's alone.
+        options["elsewhere"] = [root, *lost]
+    std = stdlib_dir_of(loft) or os.path.join(root, "default")
+    manifests = [m for m in (os.path.join(root, "selfhost", "loft.toml"),
+                             *(os.path.join(root, "lib", p, "loft.toml") for p in COMPILER_LIB_PKGS))
+                 if os.path.isfile(m)]
+    inputs = {
+        "loft binary": {"identity": loft_compiler_identity(root, loft)},
+        "options": options,
+        "default/": digest_of(_tree_files(std), std),
+        "selfhost/crt": digest_of(_tree_files(os.path.join(root, "selfhost", "crt")), root),
+        "selfhost and lib sources": {**digest_of([*manifests, *sources], root), **packages},
+    }
+    try:
+        st = os.stat(loft)
+        times[os.path.abspath(loft)] = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        pass
+    return inputs, times
+
+
+def _cc_of(env):
+    cc = env.get("LOFT_CC") or env.get("CC") or "cc"
+    return _cc_identity(shutil.which(cc, path=env.get("PATH") or os.environ.get("PATH")) or cc)
+
+
+def _digest_of(inputs):
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
 
 def tool_digest(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
-    """Content digest of `loft`, `default/`, `src/c/`, `selfhost/crt/`, and `src`'s `use` closure."""
-    root = os.path.abspath(root)
-    rel_src = os.path.relpath(os.path.abspath(src), root)
-    rel_libs = tuple(os.path.relpath(os.path.abspath(d), root) for d in libs)
-    build_switches = tuple(sorted((k, v) for k, v in env.items()
-                                  if (k.startswith("LOFT_NO_") and k not in INERT_CACHE_VARS) or k == "LOFT_C_SPLIT_SHIP"))
-    try:
-        st_l = os.stat(os.path.abspath(loft))
-        loft_sig = (os.path.abspath(loft), st_l.st_size, st_l.st_mtime_ns)
-    except OSError:
-        loft_sig = (os.path.abspath(loft), 0, 0)
-    memo_key = (root, loft_sig, rel_src, bool(ship), bool(split_ship), rel_libs, build_switches)
-    with _LOFT_ID_GUARD:
-        hit = _TOOL_DIGEST_MEMO.get(memo_key)
-    if hit is not None:
-        return hit
-    h = hashlib.sha256()
-    h.update(repr((rel_src, bool(ship), bool(split_ship), list(rel_libs), list(build_switches))).encode())
-    h.update(loft_compiler_identity(root, loft).encode())
-    h.update(b"\0")
-    for rel_manifest in (
-        os.path.join("selfhost", "loft.toml"),
-        *(os.path.join("lib", pkg, "loft.toml") for pkg in COMPILER_LIB_PKGS),
-    ):
-        manifest = os.path.join(root, rel_manifest)
-        if os.path.isfile(manifest):
-            h.update(rel_manifest.encode() + b"\0")
-            _hash_file(h, manifest)
-    for sub in ("default", os.path.join("src", "c"), os.path.join("selfhost", "crt")):
-        top = os.path.join(root, sub)
-        if not os.path.isdir(top):
-            continue
-        for dirpath, dirnames, filenames in os.walk(top):
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d != "__pycache__")
-            for fn in sorted(filenames):
-                if fn.endswith(SOURCE_EXTS):
-                    full = os.path.join(dirpath, fn)
-                    h.update(os.path.relpath(full, root).encode())
-                    h.update(b"\0")
-                    _hash_file(h, full)
-    for full in transitive_loft_sources(root, src, libs):
-        h.update(os.path.relpath(full, root).encode())
-        h.update(b"\0")
-        _hash_file(h, full)
-    dig = h.hexdigest()
-    with _LOFT_ID_GUARD:
-        _TOOL_DIGEST_MEMO[memo_key] = dig
-    return dig
+    """The content digest of `tool_inputs`: what names a built tool."""
+    return _digest_of(tool_inputs(root, loft, src, env, ship=ship, libs=libs, split_ship=split_ship)[0])
 
 
 def _prune_dot_loft_cache(src_dir):
@@ -329,32 +506,337 @@ def _prune_dot_loft_cache(src_dir):
                 pass
 
 
-def _prune_tool_cache(cache_base, name, src_dir=None):
+GITHUB_BUILD = {"built by": {"GitHub": "loft-lang/loft"}}
+
+
+def tools():
+    """The check tools, by name (`tools.json`): source, tiers, and where the workflow keeps each."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools.json"), encoding="utf-8") as fh:
+        return json.load(fh)["tools"]
+
+
+def _check_tool(root, src):
+    """The `tools.json` row of `src`, or `None` for any other program."""
+    name = os.path.splitext(os.path.basename(src))[0]
+    row = tools().get(name)
+    here = os.path.relpath(os.path.abspath(src), os.path.abspath(root)).replace(os.sep, "/")
+    return row if row and row["source"] == here else None
+
+
+def github_off():
+    """Why no tool built on GitHub is taken, or None: `LOFT_LIL_TOOLS=local`, and CI, whose own
+    builds are what GitHub keeps."""
+    asked = os.environ.get("LOFT_LIL_TOOLS") or "github"
+    if asked not in ("github", "local"):
+        sys.exit(f"LOFT_LIL_TOOLS={asked}: it is `github` (the default) or `local`")
+    if asked == "local":
+        return "LOFT_LIL_TOOLS=local"
+    return "CI builds its own" if os.environ.get("CI") else None
+
+
+def add_tools_flag(ap):
+    """`--local-tools` for a script that runs the check tools: `LOFT_LIL_TOOLS=local`."""
+    class Local(argparse.Action):
+        def __call__(self, parser, ns, values, option=None):
+            os.environ["LOFT_LIL_TOOLS"] = "local"
+    ap.add_argument("--local-tools", action=Local, nargs=0,
+                    help="build the check tools here, never take GitHub's (LOFT_LIL_TOOLS=local)")
+
+
+class _Variant:
+    """One build that serves as the tool asked for: its inputs and where it is kept."""
+
+    def __init__(self, root, loft, src, env, ship, split_ship, libs, timeout, fetched=False):
+        self.name = os.path.splitext(os.path.basename(src))[0]
+        self.env = _build_env(root, loft, env, ship=ship, split_ship=split_ship, timeout=timeout)
+        self.look = lambda: tool_inputs(root, loft, src, self.env, ship=ship, libs=libs, split_ship=split_ship)
+        self.base, self.ship, self.fetched = tool_cache_base(root), ship, fetched
+        self.again()
+
+    def again(self):
+        self.inputs, self.times = self.look()
+        if self.fetched:
+            self.inputs = {**self.inputs, **GITHUB_BUILD}
+        self.entry = f"{self.name}-{_digest_of(self.inputs)[:16]}"
+        self.dir = os.path.join(self.base, self.entry)
+        self.exe = os.path.join(self.dir, self.name + (".exe" if os.name == "nt" else ""))
+        self.lock = os.path.join(self.base, f".lock-{self.entry}")
+
+
+def _variants(root, loft, src, env, ship, split_ship, libs, timeout=1800):
+    """The builds that serve as the tool `src`, the one a build here makes first.  Where the
+    tier's switch asks for nothing, a check tool of the shipped tier serves too: it answers the
+    same, faster.  GitHub's builds are kept under keys of their own, never as a local one."""
+    tiers = [(ship, split_ship)]
+    row = _check_tool(root, src)
+    if row is not None and not ship and not os.environ.get(row["tier_switch"]):
+        tiers.append((True, True))
+    make = lambda fetched: [_Variant(root, loft, src, env, *tier, libs, timeout, fetched) for tier in tiers]
+    return make(False) + (make(True) if row is not None and not github_off() else [])
+
+
+def local_builds(root, loft, name):
+    """`(entry, program)` of the check tool `name` built here, for each tier: whether it is there
+    or not.  The entry `<tool>-<key>` is also the name GitHub's `tools` pre-release offers it by."""
+    src, env, opts = tool_spec(root, name, {})
+    both = [_Variant(root, loft, src, env, ship, ship, opts["libs"], 1800) for ship in (False, True)]
+    return [(v.entry, v.exe) for v in both]
+
+
+_USED_GUARD = threading.RLock()
+_USED = {}
+_USERS = [0]
+_GITHUB = {}
+_GITHUB_GUARD = threading.Lock()
+# Set by a script whose standard error is a program's own (`lil_loft.py`).
+QUIET = False
+_TOLD = set()
+
+
+def _say(line):
+    if not QUIET:
+        print(line, file=sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def tools_in_use():
+    """Around the calls that take a run's check tools: when the last ends, one line says where
+    each came from."""
+    with _USED_GUARD:
+        _USERS[0] += 1
+    try:
+        yield
+    finally:
+        with _USED_GUARD:
+            _USERS[0] -= 1
+            if not _USERS[0] and _USED:
+                by = {}
+                for name, how in sorted(_USED.items()):
+                    by.setdefault(how, []).append(name)
+                _say("check tools: " + "; ".join(f"{', '.join(n)} {how}" for how, n in by.items()))
+                _USED.clear()
+
+
+def _used(name, how):
+    with _USED_GUARD:
+        if (name, how) not in _TOLD:
+            _TOLD.add((name, how))
+            _USED[name] = how
+
+
+def _fetcher(root):
+    """`scripts/lil_tools_fetch.py` of the checkout, or `None` where it has none."""
+    d = os.path.join(root, "scripts")
+    sys.path.insert(0, d)
+    try:
+        import lil_tools_fetch
+        return lil_tools_fetch
+    except ImportError:
+        return None
+    finally:
+        sys.path.remove(d)
+
+
+def from_github(root, loft, src, env, libs, ready):
+    """The check tool `src` as GitHub has it, put in the tool cache: `(its directory, where it
+    came from)`, or `(None, why not)`.  `ready` are the builds that serve (`_variants`).  First
+    the `tools` pre-release, which offers a build by its key, then what the loft-in-loft workflow
+    kept.  The workflow's builds are looked up once per process, and a GitHub that does not
+    answer is not asked again; neither holds a run up for long (`lil_tools_fetch.LOOKUP_SECONDS`)."""
+    name, gh = os.path.splitext(os.path.basename(src))[0], _fetcher(root)
+    if gh is None:
+        return None, "the checkout has no scripts/lil_tools_fetch.py"
+    kept = {v.ship: v for v in ready if v.fetched}
+    ci_ship = _check_tool(root, src)["ci_tier"] == "ship"
+    why = ""
+    try:
+        if "unreachable" in _GITHUB:
+            raise gh.Refused(_GITHUB["unreachable"])
+        for v in ready:
+            if v.fetched:
+                continue
+            with tempfile.TemporaryDirectory(prefix="loft-tool-get-") as tmp:
+                try:
+                    if gh.offered(v.entry, os.path.join(tmp, name)):
+                        _place(kept[v.ship], tmp, f"GitHub's tools pre-release, {v.entry}", "")
+                        return kept[v.ship].dir, "fetched from GitHub's tools pre-release"
+                except gh.Unreachable as e:
+                    _GITHUB["unreachable"] = str(e)
+                    raise
+                except gh.Refused as e:
+                    why = f"{e}; "
+        want = kept.get(ci_ship)
+        if want is None:
+            raise gh.Refused("GitHub has no build of the tier asked for")
+        extra = [k for k in sorted(want.inputs["options"]) if k.startswith("LOFT_") or k in CC_VARS]
+        extra = [k for k in extra if k not in ("LOFT_C_UNITS", "LOFT_C_SPLIT_SHIP")]
+        if extra:
+            raise gh.Refused(f"{', '.join(extra)} is set, and GitHub builds without")
+        with _GITHUB_GUARD:
+            if "found" not in _GITHUB:
+                try:
+                    _GITHUB["found"] = gh.look(root, loft)
+                except gh.Refused as e:
+                    _GITHUB["found"] = str(e)
+            found = _GITHUB["found"]
+            if isinstance(found, str) or found[name].why:
+                raise gh.Refused(found if isinstance(found, str) else found[name].why)
+            _place(want, gh.fetch(root, name, found[name], want.inputs), f"GitHub run {found[name].run}",
+                   found[name].sha[:10])
+        return want.dir, f"fetched, built on GitHub from {found[name].sha[:10]}"
+    except (gh.Refused, OSError, subprocess.SubprocessError) as e:
+        return None, why + str(e)
+
+
+def wanted(root, loft, name, env):
+    """The entries that serve as the check tool `name`, the one a check builds first."""
+    src, env, opts = tool_spec(root, name, env)
+    return [v.entry for v in _variants(root, loft, src, env, **opts) if not v.fetched]
+
+
+def fetch_tool(root, loft, name, env):
+    """`from_github` for the check tool `name`."""
+    src, env, opts = tool_spec(root, name, env)
+    return from_github(root, loft, src, env, opts["libs"], _variants(root, loft, src, env, **opts))
+
+
+def _runnable(exe):
+    return os.path.isfile(exe) and os.access(exe, os.X_OK)
+
+
+def _open_lock(path, shared, wait=True):
+    """The lock file `path`, locked shared or alone; `None` when it is taken and `wait` is false.
+    A lock file its pruner removed meanwhile is left for the one that took its place."""
+    while True:
+        fh = open(path, "a+", encoding="utf-8")
+        if fcntl is None:
+            return fh
+        try:
+            fcntl.flock(fh.fileno(), (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (0 if wait else fcntl.LOCK_NB))
+            if os.fstat(fh.fileno()).st_ino == os.stat(path).st_ino:
+                return fh
+        except BlockingIOError:
+            fh.close()
+            return None
+        except FileNotFoundError:
+            pass
+        fh.close()
+
+
+def _hold_tool(lock_path, entry_dir, exe, wait=True):
+    """Is the entry's tool built?  Then hold it until this process ends, so that no checkout's
+    pruning removes it under a run.  With `wait`, waits for the build in progress, naming it."""
+    if lock_path in _HELD and _runnable(exe):
+        return True
+    if not wait and not _runnable(exe):
+        return False
+    fh = _open_lock(lock_path, shared=True, wait=False)
+    if fh is None:
+        with open(lock_path, encoding="utf-8") as who:
+            _say(f"waiting for {os.path.basename(entry_dir)}, being built by {who.read().strip() or 'another run'}")
+        fh = _open_lock(lock_path, shared=True)
+    if not _runnable(exe):
+        fh.close()
+        return False
+    try:
+        os.utime(entry_dir, None)
+    except OSError:
+        pass
+    _HELD[lock_path] = fh
+    return True
+
+
+def _running_under(base):
+    """The entries of `base` a program runs from now (Linux), for the runs that hold no lock."""
+    out = set()
+    prefix = os.path.realpath(base) + os.sep
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return out
+    for pid in pids:
+        try:
+            exe = os.readlink(f"/proc/{pid}/exe")
+        except OSError:
+            continue
+        if exe.startswith(prefix):
+            out.add(exe[len(prefix):].split(os.sep)[0])
+    return out
+
+
+def _prune_tool_cache(base, keep_mb=None):
+    """Bring the tools under `base` to `keep_mb` (`LOFT_TOOL_CACHE_MB`), the longest unused
+    first.  A tool used within `TOOL_IDLE_SECONDS`, held by a run or running stays, whatever the
+    total; so does everything not a tool."""
+    if keep_mb is None:
+        keep_mb = int(os.environ.get("LOFT_TOOL_CACHE_MB") or TOOL_CACHE_MB)
     now = time.time()
-    prefix = name + "-"
     entries = []
     try:
-        for entry in os.listdir(cache_base):
-            full = os.path.join(cache_base, entry)
-            if entry.startswith(prefix) and os.path.isdir(full) and not os.path.islink(full):
-                entries.append((os.stat(full).st_mtime, full))
-            elif entry.startswith(f".build-{name}-") and os.path.isdir(full) \
-                    and now - os.stat(full).st_mtime > STALE_SECONDS:
-                shutil.rmtree(full, ignore_errors=True)
-            elif entry.startswith((".lock-", ".loft-id-")) and os.path.isfile(full) \
-                    and now - os.stat(full).st_mtime > STALE_SECONDS:
-                try:
-                    os.unlink(full)
-                except OSError:
-                    pass
+        names = os.listdir(base)
     except OSError:
         return
+    for entry in names:
+        full = os.path.join(base, entry)
+        try:
+            age = now - os.stat(full).st_mtime
+            if entry.startswith((".build-", ".gone-")):
+                if age > STALE_SECONDS:
+                    shutil.rmtree(full, ignore_errors=True)
+            elif entry.startswith(".loft-id-"):
+                if age > STALE_SECONDS:
+                    os.unlink(full)
+            elif re.fullmatch(r"\.lock-.+-[0-9a-f]{16}", entry):
+                if age > STALE_SECONDS and not os.path.isdir(os.path.join(base, entry[len(".lock-"):])):
+                    fh = _open_lock(full, shared=False, wait=False)
+                    if fh is not None:
+                        os.unlink(full)
+                        fh.close()
+            elif re.fullmatch(r".+-[0-9a-f]{16}", entry) and not entry.startswith("run_front-") \
+                    and os.path.isdir(full) and not os.path.islink(full):
+                size = sum(os.lstat(os.path.join(dp, f)).st_size for dp, _, fs in os.walk(full) for f in fs)
+                entries.append((age, size, entry))
+        except OSError:
+            pass
+    total = sum(size for _, size, _ in entries)
     entries.sort(reverse=True)
-    for mtime, full in entries[CACHE_KEEP_PER_TOOL:]:
-        if now - mtime > CACHE_MIN_AGE_SECONDS:
-            shutil.rmtree(full, ignore_errors=True)
-    if src_dir is not None:
-        _prune_dot_loft_cache(src_dir)
+    running = None
+    for age, size, entry in entries:
+        if total <= keep_mb << 20 or age <= TOOL_IDLE_SECONDS:
+            return
+        running = _running_under(base) if running is None else running
+        if entry in running:
+            continue
+        lock_path = os.path.join(base, f".lock-{entry}")
+        full = os.path.join(base, entry)
+        fh = _open_lock(lock_path, shared=False, wait=False)
+        if fh is None:
+            continue
+        try:
+            # Read again under the lock: a run may have taken the tool and ended since.
+            if time.time() - os.stat(full).st_mtime > TOOL_IDLE_SECONDS:
+                gone = os.path.join(base, f".gone-{entry}-{os.getpid()}")
+                os.rename(full, gone)
+                os.unlink(lock_path)
+                shutil.rmtree(gone, ignore_errors=True)
+                total -= size
+        except OSError:
+            pass
+        finally:
+            fh.close()
+
+
+def _prune_wrappers(base):
+    """Keep the newest `WRAPPERS_KEEP` `run_front` wrappers."""
+    now = time.time()
+    try:
+        dirs = [os.path.join(base, e) for e in os.listdir(base) if e.startswith("run_front-")]
+        aged = sorted(((now - os.stat(d).st_mtime, d) for d in dirs if os.path.isdir(d)))
+    except OSError:
+        return
+    for age, d in aged[WRAPPERS_KEEP:]:
+        if age > CACHE_MIN_AGE_SECONDS:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 def _entry_lock(lock_path):
@@ -382,15 +864,14 @@ def _format_build_err(stderr):
 
 
 def shared_native_cache_dir(root, env=None):
-    """Shared C-build cache directory (`LOFT_NATIVE_CACHE_DIR`, `c_driver::shared_cache`),
-    bounded by use (`scripts/native_cache_prune.py`) rather than per-directory count."""
+    """This checkout's C-build cache directory (`LOFT_NATIVE_CACHE_DIR`,
+    `c_driver::shared_cache`), bounded by use (`scripts/native_cache_prune.py`): a complete run
+    removes what it did not use, so no other checkout's builds may lie in it."""
     src_env = os.environ if env is None else env
     explicit = src_env.get("LOFT_NATIVE_CACHE_DIR") or os.environ.get("LOFT_NATIVE_CACHE_DIR")
     if explicit:
         return os.path.abspath(explicit)
-    cache_base = src_env.get("LOFT_TOOL_CACHE") or os.environ.get("LOFT_TOOL_CACHE") \
-        or os.path.join(os.path.abspath(root), "target", "selfhost-tools")
-    return os.path.join(os.path.abspath(cache_base), "native-cache")
+    return os.path.join(own_cache_base(root), "native-cache")
 
 
 def shared_stdlib_unit_dir(root, loft, env=None):
@@ -402,9 +883,7 @@ def shared_stdlib_unit_dir(root, loft, env=None):
     loft_dir = os.path.dirname(os.path.abspath(loft))
     if os.path.basename(os.path.dirname(loft_dir)) == "target":
         return os.path.join(loft_dir, "stdlib-units")
-    cache_base = src_env.get("LOFT_TOOL_CACHE") or os.environ.get("LOFT_TOOL_CACHE") \
-        or os.path.join(os.path.abspath(root), "target", "selfhost-tools")
-    return os.path.join(os.path.abspath(cache_base), "stdlib-units")
+    return os.path.join(own_cache_base(root), "stdlib-units")
 
 
 def shared_native_env(root, loft, env):
@@ -592,72 +1071,88 @@ def prune_shared_native_cache(root, env=None):
         subprocess.run([sys.executable, prune_script, cdir], check=False)
 
 
-def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, timeout=1800, out=None):
-    """Build `src` with `loft --native-c` or return a content-addressed cached executable."""
-    root = os.path.abspath(root)
-    src_dir = os.path.dirname(os.path.abspath(src))
-    name = os.path.splitext(os.path.basename(src))[0]
-    exe_suffix = ".exe" if os.name == "nt" else ""
-    bin_name = name + exe_suffix
-    cmd = [loft, "--native-c", *(["--ship"] if ship else []), "--out"]
-    lib_args = [a for d in libs for a in ("--lib", d)]
+def _build_env(root, loft, env, *, ship=False, split_ship=False, timeout=1800):
+    """The environment a tool is built in, the one its digest is taken over."""
     benv = shared_native_env(root, loft, dict(env, LOFT_TIMEOUT=str(timeout)))
     if "PATH" not in benv and "PATH" in os.environ:
         benv["PATH"] = os.environ["PATH"]
-    benv.pop("LOFT_NO_CACHE", None)
+    for k in ("LOFT_NO_CACHE", "LOFT_TOOL_CACHE", "LOFT_TOOL_CACHE_MB"):
+        benv.pop(k, None)
     if split_ship:
         benv["LOFT_C_SPLIT_SHIP"] = "1"
-    digest_env = dict(benv)
     if not ship:
         benv.setdefault("LOFT_C_UNITS", "1")
         benv.setdefault("LOFT_C_UNITS_JOBS", str(min(os.cpu_count() or 4, 12)))
+    return benv
+
+
+def _write_manifest(entry_dir, name, inputs, commit, origin, cc, seconds):
+    with open(os.path.join(entry_dir, MANIFEST), "w", encoding="utf-8") as fh:
+        json.dump({"tool": name, "digest": _digest_of(inputs), "origin": origin, "commit": commit,
+                   "built": time.strftime("%Y-%m-%d %H:%M"), "seconds": seconds, "C compiler": cc,
+                   "inputs": inputs}, fh, indent=1)
+
+
+def _git_commit(root):
+    try:
+        p = subprocess.run(["git", "-C", root, "rev-parse", "--short=10", "HEAD"], capture_output=True,
+                           text=True, timeout=15)
+        return p.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _place(want, from_dir, origin, commit):
+    """Put the tool in `from_dir` where `want` is looked for, held for this process."""
+    os.makedirs(want.base, exist_ok=True)
+    with _entry_lock(want.lock):
+        if _hold_tool(want.lock, want.dir, want.exe):
+            return
+        lock_fh = _open_lock(want.lock, shared=False)
+        stage = tempfile.mkdtemp(prefix=f".build-{want.name}-", dir=want.base)
+        try:
+            if not _runnable(want.exe):
+                shutil.copytree(from_dir, stage, dirs_exist_ok=True)
+                _write_manifest(stage, want.name, want.inputs, commit, origin, "", 0)
+                shutil.rmtree(want.dir, ignore_errors=True)
+                os.replace(stage, want.dir)
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+            lock_fh.close()
+        _hold_tool(want.lock, want.dir, want.exe)
+    _prune_tool_cache(want.base)
+
+
+def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, timeout=1800, out=None):
+    """The program `src` built with `loft --native-c`: taken from `tool_cache_base` where one
+    was built from the same inputs; for a check tool (`tools.json`) then from GitHub, where that has
+    a build from the same inputs (`from_github`); else built here.  Two runs that want
+    the same tool at once build it once, the second waiting for the first."""
+    root = os.path.abspath(root)
+    name = os.path.splitext(os.path.basename(src))[0]
+    bin_name = name + (".exe" if os.name == "nt" else "")
     if os.environ.get("LOFT_NO_TOOL_CACHE"):
         dest = out or run_dir(f"loft-tool-{name}-")
         os.makedirs(dest, exist_ok=True)
-        p = subprocess.run([*cmd, dest, *lib_args, src], capture_output=True, text=True,
-                           env=benv, timeout=timeout + 60)
-        exe = os.path.join(dest, bin_name)
-        if not os.path.exists(exe):
-            sys.exit(f"{os.path.basename(src)} did not build:\n{_format_build_err(p.stderr)}")
-        return exe
-    cache_base = os.environ.get("LOFT_TOOL_CACHE") or os.path.join(root, "target", "selfhost-tools")
-    os.makedirs(cache_base, exist_ok=True)
-    digest = tool_digest(root, loft, src, digest_env, ship=ship, libs=libs, split_ship=split_ship)
-    entry_dir = os.path.join(cache_base, f"{name}-{digest[:16]}")
-    exe = os.path.join(entry_dir, bin_name)
-    lock_path = os.path.join(cache_base, f".lock-{name}-{digest[:16]}")
-    with _entry_lock(lock_path):
-        lock_fh = open(lock_path, "wb")
-        try:
-            if fcntl is not None:
-                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
-            if os.path.isfile(exe) and os.access(exe, os.X_OK):
-                try:
-                    os.utime(entry_dir, None)
-                except OSError:
-                    pass
-                _prune_dot_loft_cache(src_dir)
-            else:
-                stage = tempfile.mkdtemp(prefix=f".build-{name}-", dir=cache_base)
-                try:
-                    p = subprocess.run([*cmd, stage, *lib_args, src], capture_output=True, text=True,
-                                       env=benv, timeout=timeout + 60)
-                    stage_exe = os.path.join(stage, bin_name)
-                    if not os.path.exists(stage_exe):
-                        shutil.rmtree(stage, ignore_errors=True)
-                        sys.exit(f"{os.path.basename(src)} did not build:\n{_format_build_err(p.stderr)}")
-                    try:
-                        os.replace(stage, entry_dir)
-                    except OSError:
-                        shutil.rmtree(stage, ignore_errors=True)
-                        if not os.path.isfile(exe):
-                            raise
-                except BaseException:
-                    shutil.rmtree(stage, ignore_errors=True)
-                    raise
-                _prune_tool_cache(cache_base, name, src_dir=src_dir)
-        finally:
-            lock_fh.close()
+        benv = _build_env(root, loft, env, ship=ship, split_ship=split_ship, timeout=timeout)
+        return _build_tool(loft, src, benv, dest, ship, libs, timeout)
+    checks = _check_tool(root, src) is not None
+    with tools_in_use() if checks else contextlib.nullcontext():
+        ready = _variants(root, loft, src, env, ship, split_ship, libs, timeout)
+        entry_dir = next((v.dir for v in ready if _hold_tool(v.lock, v.dir, v.exe, wait=False)), None)
+        how = "ready here"
+        if entry_dir is None and any(v.fetched for v in ready):
+            entry_dir, how = from_github(root, loft, src, env, libs, ready)
+            if entry_dir is None:
+                with _USED_GUARD:
+                    if how not in _TOLD:
+                        _TOLD.add(how)
+                        _say(f"check tools: {name} is built here: {how}")
+        if entry_dir is None:
+            entry_dir, how = _build_here(root, loft, src, ready[0], libs, timeout)
+        _prune_dot_loft_cache(os.path.dirname(os.path.abspath(src)))
+        if checks:
+            _used(name, how)
     if out is not None:
         os.makedirs(out, exist_ok=True)
         for fn in os.listdir(entry_dir):
@@ -666,30 +1161,148 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
             if os.path.isfile(src_f) and os.path.abspath(dst_f) != os.path.abspath(src_f):
                 shutil.copy2(src_f, dst_f)
         return os.path.join(out, bin_name)
+    return os.path.join(entry_dir, bin_name)
+
+
+def _build_tool(loft, src, benv, dest, ship, libs, timeout):
+    cmd = [loft, "--native-c", *(["--ship"] if ship else []), "--out", dest,
+           *(a for d in libs for a in ("--lib", d)), src]
+    p = subprocess.run(cmd, capture_output=True, text=True, env=benv, timeout=timeout + 60)
+    exe = os.path.join(dest, os.path.splitext(os.path.basename(src))[0] + (".exe" if os.name == "nt" else ""))
+    if not os.path.exists(exe):
+        shutil.rmtree(dest, ignore_errors=True)
+        sys.exit(f"{os.path.basename(src)} did not build:\n{_format_build_err(p.stderr)}")
+    if benv.get("LOFT_BUILD_TIMES"):
+        _say(p.stderr.rstrip())
     return exe
+
+
+def _build_here(root, loft, src, want, libs, timeout):
+    """Build `want`, or wait for the run that builds it: `(its directory, how it was come by)`."""
+    own = own_cache_base(root)
+    os.makedirs(want.base, exist_ok=True)
+    while True:
+        with _entry_lock(want.lock):
+            if _hold_tool(want.lock, want.dir, want.exe):
+                return want.dir, "ready here"
+            lock_fh = _open_lock(want.lock, shared=False)
+            try:
+                # Built, or the sources edited, while this run waited for the lock: look again.
+                if _runnable(want.exe):
+                    continue
+                if want.look()[1] != want.times:
+                    want.again()
+                    continue
+                lock_fh.truncate(0)
+                lock_fh.write(f"process {os.getpid()} of {root} since {time.strftime('%H:%M')}")
+                lock_fh.flush()
+                started = time.time()
+                stage = tempfile.mkdtemp(prefix=f".build-{want.name}-", dir=want.base)
+                try:
+                    _build_tool(loft, src, want.env, stage, want.ship, libs, timeout)
+                    if want.look()[1] != want.times:
+                        # Which text the compiler read is unknown, so no digest names this tool:
+                        # it serves this run, and the verdicts it gives are not kept.
+                        os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
+                        lone = os.path.join(own, f"{want.name}-{secrets.token_hex(8)}")
+                        os.makedirs(own, exist_ok=True)
+                        shutil.move(stage, lone)
+                        return lone, "built here from sources written meanwhile, for this run alone"
+                    _write_manifest(stage, want.name, want.inputs, _git_commit(root), root, _cc_of(want.env),
+                                    round(time.time() - started))
+                    shutil.rmtree(want.dir, ignore_errors=True)
+                    os.replace(stage, want.dir)
+                finally:
+                    shutil.rmtree(stage, ignore_errors=True)
+                _prune_tool_cache(want.base)
+                if own != want.base:
+                    _prune_tool_cache(own, 0)
+            finally:
+                lock_fh.close()
+            # The tool just built is this run's, whatever was edited since.
+            if _hold_tool(want.lock, want.dir, want.exe):
+                return want.dir, "built here"
 
 
 def is_tool_cached(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
     """Return the cached binary path for `src` when already built, else `None`."""
     if os.environ.get("LOFT_NO_TOOL_CACHE"):
         return None
-    root = os.path.abspath(root)
-    name = os.path.splitext(os.path.basename(src))[0]
-    exe_suffix = ".exe" if os.name == "nt" else ""
-    benv = shared_native_env(root, loft, dict(env))
-    benv.pop("LOFT_NO_CACHE", None)
-    if split_ship:
-        benv["LOFT_C_SPLIT_SHIP"] = "1"
-    cache_base = os.environ.get("LOFT_TOOL_CACHE") or os.path.join(root, "target", "selfhost-tools")
-    digest = tool_digest(root, loft, src, benv, ship=ship, libs=libs, split_ship=split_ship)
-    exe = os.path.join(cache_base, f"{name}-{digest[:16]}", name + exe_suffix)
-    return exe if (os.path.isfile(exe) and os.access(exe, os.X_OK)) else None
+    return next((v.exe for v in _variants(root, loft, src, env, ship, split_ship, libs) if _runnable(v.exe)), None)
 
 
-def _stage_ship():
-    """`LOFT_LIL_STAGE_TOOL_BUILD=ship` builds the stage tools at the shipped tier (`-O3`, lean
-    frames) instead of the semantics tier: a longer build, a faster run."""
-    return os.environ.get("LOFT_LIL_STAGE_TOOL_BUILD") == "ship"
+def tool_spec(root, name, env):
+    """`(source, environment, build options)` of the check tool `name`, as `cached_tool`,
+    `is_tool_cached` and `tool_report` take them, at the tier its switch asks for, else the one
+    a check builds."""
+    t = tools()[name]
+    env = {**{k: v for k, v in env.items() if k not in ("LOFT_NO_TEXT_BORROW", "LOFT_NO_CACHE")},
+           "LOFT_NO_WARNINGS": "1"}
+    tier = os.environ.get(t["tier_switch"]) or t["ci_tier" if os.environ.get("CI") else "tier"]
+    return os.path.join(root, *t["source"].split("/")), env, {
+        "ship": tier == "ship", "split_ship": tier == "ship", "libs": selfhost_lib_dirs(root)}
+
+
+def _compiler_moves(root, commit):
+    """What of the compiler's sources differs between `commit` and the tree, as far as git knows."""
+    if not commit:
+        return ""
+    p = subprocess.run(["git", "-C", root, "diff", "--name-only", commit, "--", *STAMP_INPUTS],
+                       capture_output=True, text=True)
+    names = p.stdout.split()
+    return _some(names) if names else ""
+
+
+def _some(names):
+    return f" ({len(names)}): " + ", ".join(names[:5]) + (", …" if len(names) > 5 else "")
+
+
+def tool_report(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
+    """The lines that say whether the tool `src` needs is ready, being built or to be built, and
+    then what differs from the ready one built from the nearest inputs.  Changes no tool."""
+    choices = _variants(root, loft, src, env, ship, split_ship, libs)
+    name, base, inputs, entry = choices[0].name, choices[0].base, choices[0].inputs, choices[0].entry
+    ready = {}
+    try:
+        names = [e for e in os.listdir(base) if re.fullmatch(re.escape(name) + r"-[0-9a-f]{16}", e)]
+    except OSError:
+        names = []
+    for e in names:
+        try:
+            with open(os.path.join(base, e, MANIFEST), encoding="utf-8") as fh:
+                ready[e] = json.load(fh)
+        except (OSError, ValueError):
+            pass
+    said = lambda m: f"{m['built']}, commit {m['commit'] or '?'}, from {m['origin']}"
+    for v in choices:
+        if v.entry in ready:
+            return [f"{name}: ready here: {v.dir} ({said(ready[v.entry])})"]
+    lock_path = choices[0].lock
+    if os.path.isfile(lock_path):
+        fh = _open_lock(lock_path, shared=True, wait=False)
+        if fh is None:
+            with open(lock_path, encoding="utf-8") as who:
+                return [f"{name}: {entry} is being built by {who.read().strip()}"]
+        fh.close()
+    if not ready:
+        return [f"{name}: must be built here ({entry}); no other build is ready in {base}"]
+
+    def moved(m):
+        out = {}
+        for group in sorted({*inputs, *m["inputs"]}):
+            a, b = inputs.get(group, {}), m["inputs"].get(group, {})
+            keys = sorted(k for k in {*a, *b} if a.get(k) != b.get(k))
+            if keys:
+                out[group] = keys
+        return out
+
+    # Another compiler builds every file again, so a build of the same one is always nearer.
+    diffs = {e: moved(m) for e, m in ready.items()}
+    near = min(ready, key=lambda e: ("loft binary" in diffs[e], sum(map(len, diffs[e].values()))))
+    lines = [f"{name}: must be built here ({entry}); nearest is {near} ({said(ready[near])}), which differs in"]
+    for group, keys in diffs[near].items():
+        lines.append(f"    {group}" + (_compiler_moves(root, ready[near]["commit"]) if group == "loft binary" else _some(keys)))
+    return lines
 
 
 def stage_tools(root, loft, env, *, timeout=3600):
@@ -697,21 +1310,14 @@ def stage_tools(root, loft, env, *, timeout=3600):
     in parallel, scaling `LOFT_C_UNITS_JOBS` inversely to how many stages actually miss cache.
     `LOFT_LIL_BUILD_JOBS` bounds how many build at once: one takes about 3 GB."""
     root = os.path.abspath(root)
-    libs = selfhost_lib_dirs(root)
-    tool_env = {k: v for k, v in env.items() if k not in ("LOFT_NO_TEXT_BORROW", "LOFT_NO_CACHE")}
-    tool_env["LOFT_NO_WARNINGS"] = "1"
-    elab_src = os.path.join(root, "selfhost", "bench", "lil_elab.loft")
-    mid_src = os.path.join(root, "selfhost", "bench", "lil_middle.loft")
-    vm_src = os.path.join(root, "selfhost", "bench", "lil_vm.loft")
-    misses = sum(1 for s in (elab_src, mid_src, vm_src) if not is_tool_cached(root, loft, s, tool_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs))
-    par_env = dict(tool_env)
+    specs = [tool_spec(root, n, env) for n in ("lil_elab", "lil_middle", "lil_vm")]
+    misses = sum(1 for src, tenv, opts in specs if not is_tool_cached(root, loft, src, tenv, **opts))
     cpus = os.cpu_count() or 4
-    par_env.setdefault("LOFT_C_UNITS_JOBS", str(max(2, min(cpus // max(1, misses), 16))))
-    with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "3"))) as ex:
-        f_el = ex.submit(cached_tool, root, loft, elab_src, par_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
-        f_mid = ex.submit(cached_tool, root, loft, mid_src, par_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
-        f_vm = ex.submit(cached_tool, root, loft, vm_src, par_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
-        return f_el.result(), f_mid.result(), f_vm.result()
+    jobs = {"LOFT_C_UNITS_JOBS": str(max(2, min(cpus // max(1, misses), 16)))}
+    with tools_in_use(), cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "3"))) as ex:
+        built = [ex.submit(cached_tool, root, loft, src, {**jobs, **tenv}, timeout=timeout, **opts)
+                 for src, tenv, opts in specs]
+        return tuple(f.result() for f in built)
 
 
 def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
@@ -719,12 +1325,6 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
     `lil_vm`) in parallel and return an executable shim for `role` (`'run_front'`, `'elab'`,
     `'defs'`, `'scoped'`, or `'passed'`)."""
     root = os.path.abspath(root)
-    libs = selfhost_lib_dirs(root)
-    tool_env = {k: v for k, v in env.items() if k not in ("LOFT_NO_TEXT_BORROW", "LOFT_NO_CACHE")}
-    tool_env["LOFT_NO_WARNINGS"] = "1"
-    elab_src = os.path.join(root, "selfhost", "bench", "lil_elab.loft")
-    mid_src = os.path.join(root, "selfhost", "bench", "lil_middle.loft")
-
     def _copy_out(src_dir, exe_name):
         if out is None:
             return os.path.join(src_dir, exe_name)
@@ -752,20 +1352,22 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
         return _copy_out(entry_dir, shim_name)
 
     if role == "elab":
-        el_exe = cached_tool(root, loft, elab_src, tool_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
+        src, tenv, opts = tool_spec(root, "lil_elab", env)
+        el_exe = cached_tool(root, loft, src, tenv, timeout=timeout, **opts)
         return _write_role_shim(os.path.dirname(el_exe), el_exe, "--elab")
     if role in ("defs", "scoped", "passed"):
-        mid_exe = cached_tool(root, loft, mid_src, tool_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
+        src, tenv, opts = tool_spec(root, "lil_middle", env)
+        mid_exe = cached_tool(root, loft, src, tenv, timeout=timeout, **opts)
         return _write_role_shim(os.path.dirname(mid_exe), mid_exe, f"--{role}")
 
     el_exe, mid_exe, vm_exe = stage_tools(root, loft, env, timeout=timeout)
 
     driver_py = os.path.join(root, "selfhost", "bench", "lil_front_driver.py")
     h = hashlib.sha256()
-    h.update(f"{el_exe}|{mid_exe}|{vm_exe}|".encode("utf-8"))
+    h.update(f"{el_exe}|{mid_exe}|{vm_exe}|{driver_py}|".encode("utf-8"))
     _hash_file(h, driver_py)
     wrap_key = h.hexdigest()[:16]
-    cache_base = os.environ.get("LOFT_TOOL_CACHE") or os.path.join(root, "target", "selfhost-tools")
+    cache_base = own_cache_base(root)
     wrap_dir = os.path.join(cache_base, f"run_front-{wrap_key}")
     os.makedirs(wrap_dir, exist_ok=True)
     wrap_name = "run_front" + (".cmd" if os.name == "nt" else "")
@@ -792,7 +1394,7 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
         if os.name != "nt":
             os.chmod(tmp_w, 0o755)
         os.replace(tmp_w, wrap_path)
-    _prune_tool_cache(cache_base, "run_front")
+    _prune_wrappers(cache_base)
     if out is None:
         return wrap_path
     # An `--out` directory is shipped on its own (CI uploads it as an artifact), so the wrapper

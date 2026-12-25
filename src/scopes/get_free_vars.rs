@@ -1703,6 +1703,10 @@ impl Scopes<'_> {
         rebound_params.extend((0..function.count()).filter(|&p| {
             crate::bind_lowering::is_promoted_return_buffer(data, self.d_nr, function, p)
         }));
+        // The buffers whose free this walk has placed.  A placed free is guarded by its adopter,
+        // so it reads as a pair again where it went behind `i`: two of them, each moved past the
+        // other, never end the walk.
+        let mut placed: HashSet<u16> = HashSet::default();
         let mut i = 0;
         while i < ls.len() {
             // The buffer's free may already be guarded against its adopter — a renamed return
@@ -1719,7 +1723,7 @@ impl Scopes<'_> {
                         Some(Value::Var(b)) if *d == free || guarded_by_adopter(args, *b) => self
                             .literal_buffer
                             .get(b)
-                            .filter(|&&w| w != *b)
+                            .filter(|&&w| w != *b && !placed.contains(b))
                             .map(|&w| (*b, w)),
                         _ => None,
                     }
@@ -1791,6 +1795,7 @@ impl Scopes<'_> {
                 continue;
             }
             ls.remove(i);
+            placed.insert(b);
             let mentions = |op: &Value| {
                 let mut hit = false;
                 op.walk(&mut |n| {

@@ -1,0 +1,123 @@
+name: Tools (loft and its check tools, for Linux)
+
+# Builds `loft` and the loft-in-loft check tools for Linux x86_64 on each push to `integration`
+# that changes one of them (DEVELOPMENT.md § The `integration` branch), and offers them in the `tools` pre-release, each under the key
+# of what it was built from (`scripts/lil_tools_publish.py`), so another machine downloads them
+# instead of building them.  What is offered already is not built again: a push that leaves the
+# compiler alone builds no Rust.  It is no gate: `integration` moves
+# after the checks passed, and this only builds what was pushed.
+
+on:
+  push:
+    branches: [integration]
+    paths:
+      - 'src/**'
+      - 'default/**'
+      - 'loft-ffi/src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'selfhost/**'
+      - 'lib/**'
+      - 'scripts/lil_tools_publish.py'
+      - '.github/workflows/tools-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  loft:
+    # @windows-exempt: the pre-release holds Linux builds only; `daily-build.yml` covers the platforms
+    name: loft (linux x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Is this loft offered already
+        id: have
+        run: |
+          if python3 scripts/lil_tools_publish.py --offered loft; then
+            echo "loft=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore cargo registry (read-only)
+        if: steps.have.outputs.loft != 'yes'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build loft
+        if: steps.have.outputs.loft != 'yes'
+        run: |
+          rustup update --no-self-update stable && rustup default stable
+          cargo build --release --locked --bin loft
+      - name: Run a program with it
+        if: steps.have.outputs.loft != 'yes'
+        run: |
+          printf 'fn main() { println("built {6 * 7}"); }\n' > /tmp/built.loft
+          cp target/release/loft /tmp/loft
+          for mode in --interpret --native; do
+            test "$(cd /tmp && ./loft $mode built.loft)" = "built 42"
+          done
+      - name: Offer it
+        if: steps.have.outputs.loft != 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/lil_tools_publish.py --only loft
+
+  tools:
+    # @windows-exempt: the pre-release holds Linux builds only; `loft-in-loft.yml` runs these tools
+    name: ${{ matrix.tool }} (linux x86_64)
+    needs: loft
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [lil_elab, lil_middle, lil_vm, cgen]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: Build ${{ matrix.tool }}
+        run: |
+          # The C compiler peaks near 9 GB on the generator; the cap leaves the 15 GB runner room.
+          ulimit -v 13000000
+          python3 scripts/lil_tools_publish.py --build ${{ matrix.tool }}
+      - name: Keep the state of the build per file
+        # The headers, C units and objects of each source file: with them an edit builds one file.
+        run: |
+          mkdir -p target/state
+          find selfhost -path '*/.loft/per-file' -o -path '*/.loft/cache/units' > target/state-dirs
+          if [ -s target/state-dirs ]; then
+            tar -c --zstd -f "target/state/${{ matrix.tool }}.tar.zst" -T target/state-dirs
+            ls -l target/state
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: state-${{ matrix.tool }}
+          path: target/state
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Offer it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/lil_tools_publish.py --only ${{ matrix.tool }}

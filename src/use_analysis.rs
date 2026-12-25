@@ -11333,6 +11333,50 @@ fn closure_build<'a>(n: &'a Value, data: &Data) -> Option<(u32, Vec<(i32, &'a Va
     Some((*d_nr as u32, fills))
 }
 
+/// Does lambda `d_nr` only read what it captured: no write through a capture or into its record,
+/// no view of one written, none handed on in a closure of its own?  A copy of its closure then
+/// answers what the closure does, whoever calls either (loft#2929).
+pub(crate) fn only_reads_captures(data: &Data, d_nr: u32) -> bool {
+    let def = data.def(d_nr);
+    let vars = &def.variables;
+    let Some(cp) = (0..vars.count()).find(|v| vars.label(*v) == "__closure") else {
+        return false;
+    };
+    if !lambda_written_fields(data, d_nr, &mut HashMap::default(), &mut Vec::new()).is_empty() {
+        return false;
+    }
+    let written = written_through_locals(def.code(), data);
+    !written
+        .iter()
+        .any(|&v| v != cp && vars.tp(v).depend().contains(&cp))
+        && reads_only(data, def.code(), cp, &written)
+}
+
+fn reads_only(data: &Data, n: &Value, cp: u16, written: &HashSet<u16>) -> bool {
+    let all = |items: &[Value]| items.iter().all(|c| reads_only(data, c, cp, written));
+    match n.unspan() {
+        Value::Var(v) => *v != cp,
+        Value::FnRef(_, var, _) => *var == u16::MAX,
+        Value::Call(op, args)
+            if matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == cp)
+                && data.def(*op).name().starts_with("OpGet") =>
+        {
+            all(&args[1..])
+        }
+        u => {
+            if let Value::Set(v, inner) = u
+                && written.contains(v)
+                && field_root(data, inner, cp).is_some()
+            {
+                return false;
+            }
+            let mut ok = true;
+            u.for_each_child(&mut |c| ok = ok && reads_only(data, c, cp, written));
+            ok
+        }
+    }
+}
+
 /// The capture fields (record offsets) lambda `d_nr`'s body WRITES THROUGH — the closure-field
 /// form of [`written_through_locals`], by the same rules: a field or element write rooted at
 /// the capture, the capture handed to a callee that writes that parameter, to a `&` parameter,

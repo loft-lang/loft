@@ -230,11 +230,12 @@ pub fn hands_to_a_value_call(b: ir::Bundle, callee: integer, param: integer, vis
   if len(def.code) == 0 || (def.code[0]! is NdNull) || scope_fn::has(visiting, key) {
     return false;
   }
+  code = def.code[0]!;
   // `visiting` keeps every pair this query has walked: one walked to the end without a value
   // call answers no on every other path to it too, and a yes ends the query.
   visiting += [key];
   onward: vector<integer> = [];
-  if value_call_takes(b, def.code[0]!, param, onward) {
+  if value_call_takes(b, code, param, onward) {
     return true;
   }
   k = 0;
@@ -668,4 +669,57 @@ pub fn closure_written_captures(b: ir::Bundle, n: ir::Node, cw_done: vector<bool
     NdIter { create, next, init } => { closure_written_captures(b, create, cw_done, cw_mask, written); closure_written_captures(b, next, cw_done, cw_mask, written); closure_written_captures(b, init, cw_done, cw_mask, written); },
     _ => {}
   }
+}
+
+// Does lambda `d_nr` only read what it captured: no write through a capture or into its record, no
+// view of one written, none handed on in a closure of its own?  A copy of its closure then answers
+// what the closure does, whoever calls either (loft#2929).
+pub fn only_reads_captures(b: ir::Bundle, d_nr: integer) -> boolean {
+  def = b.data.definitions[d_nr]!;
+  if len(def.code) == 0 {
+    return false;
+  }
+  cp = -1;
+  for x in def.variables.variables {
+    if own::label_of(x) == "__closure" {
+      cp = x#index;
+      break;
+    }
+  }
+  n = len(b.data.definitions);
+  cw_done = [for _ in 0..n { false }];
+  cw_mask = [for _ in 0..n { 0 }];
+  if cp < 0 || len(lambda_written_fields(b, d_nr, cw_done, cw_mask, [])) > 0 {
+    return false;
+  }
+  written = written_through_locals(b, def.code[0]!, cw_done, cw_mask);
+  for v in written {
+    if v != cp && scope_fn::has(scope_fn::deps(def.variables, v), cp) {
+      return false;
+    }
+  }
+  reads_only(b, def.code[0]!, cp, written)
+}
+
+fn reads_only(b: ir::Bundle, n: ir::Node, cp: integer, written: vector<integer>) -> boolean {
+  u = scope_fn::unspan(n);
+  skip = false;
+  match u {
+    NdVar { n: v } => { return v != cp; },
+    NdFnRef { var } => if var != scope_fn::NONE { return false; },
+    NdSet { var, inner } => if field_root(b, inner, cp) >= 0 && scope_fn::has(written, var) { return false; },
+    NdCall { def_nr, args } => if len(args) > 0 {
+      match scope_fn::unspan(args[0]!) {
+        NdVar { n: v } => { skip = v == cp && scope_args::def_name(b, def_nr).starts_with("OpGet"); },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if !(skip && c#index == 0) && !reads_only(b, c, cp, written) {
+      return false;
+    }
+  }
+  true
 }

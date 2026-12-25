@@ -1,0 +1,605 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+"""The check tools' cache and GitHub's builds of them (`scratch.cached_tool`,
+`scripts/lil_tools_fetch.py`), over small checkouts made here.
+
+    selfhost/bench/tool_cache_test.py [-k NAME]      one to three minutes; no compiler, no network
+
+`loft`, `gh` and the pre-release are stand-ins: the compiler writes a script that prints the
+sources it read, `gh` answers from files and a server here offers what a test puts there, so a test sees which build served, how often each was asked, and what a
+run says.  Every test runs `cached_tool` in processes of its own, as the scripts do.
+"""
+import gzip
+import hashlib
+import http.server
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+TOOLS = ("lil_elab", "lil_middle", "lil_vm", "cgen")
+STAGES = ",".join(TOOLS[:3])
+
+LOFT = r'''#!/usr/bin/env python3
+# stamp @STAMP@
+import os, sys, time
+a = sys.argv[1:]
+if a[0] == "--interpret":
+    d = os.path.join(os.environ["XDG_CACHE_HOME"], "loft")
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, "program-1.manifest"), "w").write("sig v1|1.0|head|linux|none|@STAMP@//false\n")
+    sys.exit(0)
+out, src, libs, ship = "", a[-1], [], "--ship" in a
+for k, v in zip(a, a[1:]):
+    if k == "--out": out = v
+    if k == "--lib": libs.append(v)
+name = os.path.basename(src)[:-5]
+with open(os.environ["LOG"], "a") as fh:
+    fh.write(f"build {name} {'ship' if ship else 'semantics'}\n")
+text = open(src).read()
+for d in libs:
+    p = os.path.join(d, "shared.loft")
+    if os.path.isfile(p): text += open(p).read()
+std = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "default", "a.loft")
+text += open(std).read()
+time.sleep(float(os.environ.get("BUILD_SECONDS", "0")))
+exe = os.path.join(out, name)
+open(exe, "w").write("#!/bin/sh\ncat <<'EOF'\n" + text + "\nEOF\n")
+os.chmod(exe, 0o755)
+'''
+
+GH = r'''#!/usr/bin/env python3
+import json, os, shutil, sys, time
+d = os.environ["GH_DIR"]
+with open(os.environ["LOG"], "a") as fh:
+    fh.write("gh " + " ".join(sys.argv[1:3]) + "\n")
+say = json.load(open(os.path.join(d, "say.json")))
+time.sleep(say.get("sleep", 0))
+if say.get("fail"):
+    sys.exit(say["fail"])
+if sys.argv[1] == "api":
+    path = sys.argv[2]
+    if "/runs?" in path:
+        print(json.dumps({"workflow_runs": say["runs"] if "event=push" in path else []}))
+    else:
+        name = path.split("name=")[1]
+        print(json.dumps({"artifacts": [a for a in say["artifacts"] if a["name"] == name]}))
+else:
+    run, name, dest = sys.argv[3], sys.argv[7], sys.argv[9]
+    shutil.copytree(os.path.join(d, run, name), dest, dirs_exist_ok=True)
+'''
+
+RUN = r'''
+import concurrent.futures as cf, json, os, sys
+root = sys.argv[1]
+sys.path.insert(0, os.path.join(root, "selfhost", "bench"))
+import scratch
+f = scratch._fetcher(root)
+f.OFFERS = os.environ["OFFERS"] + "/tools"
+f.OFFER_LIST = os.environ["OFFERS"] + "/list"
+if os.environ.get("MACHINE"):
+    f.platform.machine = lambda: os.environ["MACHINE"]
+if os.environ.get("LOOKUP"):
+    look = f.look
+    f.LOOKUP_SECONDS = float(os.environ["LOOKUP"])
+    f.look = lambda r, l: look(r, l, f.LOOKUP_SECONDS)
+loft = os.path.join(root, "target", "release", "loft")
+def one(n):
+    src, env, opts = scratch.tool_spec(root, n, dict(os.environ))
+    return n, scratch.cached_tool(root, loft, src, env, **opts)
+names = sys.argv[2].split(",")
+with scratch.tools_in_use(), cf.ThreadPoolExecutor(len(names)) as ex:
+    got = dict(ex.map(one, names))
+print(json.dumps(got), flush=True)
+if os.environ.get("HOLD"):
+    sys.stdin.read()
+'''
+
+
+def write(path, text, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(path, mode)
+
+
+def read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+class Offers(http.server.ThreadingHTTPServer):
+    """The pre-release: `files` by name, `listed` the sha256 GitHub tells, `asked` every request."""
+
+    def __init__(self):
+        self.files, self.listed, self.asked, self.wait = {}, None, [], 0
+        super().__init__(("127.0.0.1", 0), self.Answer)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def handle_error(self, request, client_address):
+        pass
+
+    class Answer(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            srv, name = self.server, self.path.rsplit("/", 1)[1]
+            srv.asked.append(name)
+            time.sleep(srv.wait)
+            body = srv.files.get(name)
+            if name == "list" and srv.listed is not None:
+                body = json.dumps({"assets": [{"name": n, "digest": d} for n, d in srv.listed.items()]}).encode()
+            self.send_response(200 if body is not None else 404)
+            self.end_headers()
+            self.wfile.write(body or b"")
+
+        def log_message(self, *args):
+            pass
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.offers = Offers()
+        self.addCleanup(self.offers.server_close)
+        self.addCleanup(self.offers.shutdown)
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="tool-cache-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.log = os.path.join(self.tmp, "log")
+        self.gh = os.path.join(self.tmp, "gh")
+        write(os.path.join(self.tmp, "bin", "gh"), GH, 0o755)
+        write(self.log, "")
+        self.env = {"PATH": os.path.join(self.tmp, "bin") + ":" + os.environ["PATH"], "HOME": self.tmp,
+                    "XDG_CACHE_HOME": os.path.join(self.tmp, "cache"), "LOG": self.log, "GH_DIR": self.gh,
+                    "TMPDIR": self.tmp, "OFFERS": f"http://127.0.0.1:{self.offers.server_port}", "GIT_CONFIG_GLOBAL": "/dev/null"}
+        self.keep = os.path.join(self.tmp, "cache", "loft-tools")
+        self.a = self.checkout("a")
+        self.say()
+
+    def git(self, root, *args):
+        return subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              check=True, capture_output=True, text=True, env=self.env).stdout.strip()
+
+    def checkout(self, name):
+        r = os.path.join(self.tmp, name)
+        for f in ("selfhost/bench/scratch.py", "selfhost/bench/tools.json", "scripts/lil_tools_fetch.py"):
+            write(os.path.join(r, f), read(os.path.join(ROOT, f)))
+        for f, text in (("default/a.loft", "// std\n"), ("src/x.rs", "// rust\n"), ("src/c/rt.h", "// c\n"),
+                        ("loft-ffi/src/lib.rs", ""), ("Cargo.toml", ""), ("Cargo.lock", ""),
+                        ("selfhost/loft.toml", ""), ("selfhost/crt/loft.toml", ""),
+                        ("selfhost/crt/src/crt.loft", "// crt\n"), ("selfhost/crt/tests/t.loft", "// test\n"),
+                        ("selfhost/src/shared.loft", "// shared\n"),
+                        (".gitignore", "target\n__pycache__\nnative-auto\n")):
+            write(os.path.join(r, f), text)
+        for t in TOOLS:
+            d = "front" if t == "cgen" else "bench"
+            write(os.path.join(r, "selfhost", d, f"{t}.loft"), f"use shared;\n// {t}\n")
+        self.git(self.tmp, "init", "-q", r)
+        self.compiler(r)
+        self.commit(r)
+        return r
+
+    def commit(self, root):
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "x", "--allow-empty")
+        return self.git(root, "rev-parse", "HEAD")
+
+    def compiler(self, root):
+        """The stand-in compiler, built from the sources of `root` as they are."""
+        sys.path.insert(0, HERE)
+        import scratch
+        write(os.path.join(root, "target", "release", "loft"),
+              LOFT.replace("@STAMP@", scratch.source_stamp(root)), 0o755)
+
+    def say(self, runs=(), **more):
+        """What `gh` answers.  A run: `(id, sha, event, repository, status, artifacts)`."""
+        rows, arts = [], []
+        for i, (rid, sha, event, repo, status, names) in enumerate(runs):
+            rows.append({"id": rid, "head_sha": sha, "event": event, "status": status,
+                         "head_repository": {"full_name": repo}, "created_at": f"2026-01-{28 - i}"})
+            for n in names:
+                arts.append({"name": n, "expired": False, "workflow_run": {"id": rid}})
+                for t in TOOLS[:3] if n == "lil-bin-runner" else ("cgen",):
+                    at = os.path.join(self.gh, str(rid), n, *(["stages", t] if n == "lil-bin-runner" else []))
+                    os.makedirs(at, exist_ok=True)
+                    shutil.copy(shutil.which("true"), os.path.join(at, t))
+        write(os.path.join(self.gh, "say.json"), json.dumps({"runs": rows, "artifacts": arts, **more}))
+
+    def fits(self, event="push", repo="loft-lang/loft", status="completed", names=("lil-bin-runner", "lil-bin-cgen")):
+        """GitHub holds a build of the checkout's commit."""
+        self.say([(7, self.git(self.a, "rev-parse", "HEAD"), event, repo, status, names)])
+
+    def start(self, root=None, names="lil_elab", **env):
+        return subprocess.Popen([sys.executable, "-c", RUN, root or self.a, names], env={**self.env, **env},
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def run_(self, root=None, names="lil_elab", **env):
+        p = self.start(root, names, **env)
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, err)
+        return json.loads(out), err
+
+    def logged(self, what):
+        return [l for l in read(self.log).splitlines() if l.startswith(what)]
+
+    def wait_for_build(self):
+        ends = time.monotonic() + 30
+        while not self.logged("build") and time.monotonic() < ends:
+            time.sleep(0.05)
+        self.assertTrue(self.logged("build"), "no build began")
+
+    def built_here(self, said, **env):
+        """The run falls back to one local build, and says why."""
+        _, err = self.run_(**env)
+        self.assertEqual(len(self.logged("build")), 1, err)
+        self.assertIn(said, err)
+        self.assertIn("lil_elab built here", err)
+
+
+class GitHub(Case):
+    def test_a_fitting_build_is_fetched_once_and_then_ready(self):
+        self.fits()
+        got, err = self.run_(names=STAGES + ",cgen")
+        self.assertEqual(self.logged("build"), [], err)
+        sha = self.git(self.a, "rev-parse", "HEAD")[:10]
+        self.assertIn(f"check tools: cgen, lil_elab, lil_middle, lil_vm fetched, built on GitHub from {sha}", err)
+        self.assertEqual(len(self.logged("gh run")), 2)
+        self.assertEqual(len(self.logged("gh api")), 4, "one lookup serves the four tools")
+        again, err = self.run_(names=STAGES + ",cgen")
+        self.assertEqual(again, got)
+        self.assertIn("cgen, lil_elab, lil_middle, lil_vm ready here", err)
+        self.assertEqual(len(self.logged("gh api")), 4, "nothing is asked for a tool in the cache")
+
+    def test_a_pull_requests_build_is_never_taken(self):
+        self.fits(event="pull_request")
+        self.built_here("GitHub keeps no build of it")
+
+    def test_another_repositorys_build_is_never_taken(self):
+        self.fits(repo="someone/loft")
+        self.built_here("GitHub keeps no build of it")
+
+    def test_a_source_that_differs_refuses(self):
+        for path in ("selfhost/src/shared.loft", "selfhost/crt/src/crt.loft", "selfhost/loft.toml"):
+            with self.subTest(path):
+                self.fits()
+                write(self.log, "")
+                write(os.path.join(self.a, path), f"// edited {path}\n")
+                self.built_here(path)
+                self.commit(self.a)
+
+    def test_a_compiler_built_from_other_sources_refuses(self):
+        self.fits()
+        write(os.path.join(self.a, "src", "x.rs"), "// edited\n")
+        self.compiler(self.a)
+        self.built_here("src/x.rs")
+
+    def test_a_compiler_that_is_not_the_checkouts_refuses(self):
+        self.fits()
+        path = os.path.join(self.a, "target", "release", "loft")
+        write(path, read(path).replace("|none|", "|none|0"), 0o755)
+        self.built_here("was built from other sources")
+
+    def test_a_file_only_the_commit_has_refuses(self):
+        other = os.path.join(self.a, "selfhost", "crt", "src", "more.h")
+        write(other, "// more\n")
+        self.commit(self.a)
+        self.fits()
+        os.unlink(other)
+        self.built_here("selfhost/crt/src/more.h")
+
+    def test_a_switch_that_changes_the_build_refuses(self):
+        self.fits()
+        self.built_here("LOFT_NO_PARK is set", LOFT_NO_PARK="1")
+
+    def test_a_manifest_that_names_other_inputs_refuses(self):
+        self.fits()
+        write(os.path.join(self.gh, "7", "lil-bin-runner", "stages", "lil_elab", "manifest.json"),
+              json.dumps({"tool": "lil_elab", "inputs": {"options": {}}}))
+        self.built_here("names other inputs than its commit")
+
+    def test_a_build_that_does_not_load_refuses(self):
+        self.fits()
+        write(os.path.join(self.gh, "7", "lil-bin-runner", "stages", "lil_elab", "lil_elab"), "no program", 0o755)
+        self.built_here("does not start on this system")
+
+    def test_a_build_still_running_is_named_and_not_waited_for(self):
+        self.fits(status="in_progress", names=())
+        self.built_here("GitHub is still building")
+
+    def test_without_gh(self):
+        bare = os.path.join(self.tmp, "bare")
+        os.makedirs(bare)
+        for tool in ("git", "python3", "cc", "sh", "cat", "ldd"):
+            if shutil.which(tool):
+                os.symlink(shutil.which(tool), os.path.join(bare, tool))
+        self.built_here("gh is not installed", PATH=bare)
+
+    def test_gh_that_refuses_is_quoted(self):
+        self.say(fail="To get started with GitHub CLI, please run:  gh auth login")
+        self.built_here("gh: To get started with GitHub CLI")
+
+    def test_a_slow_github_is_left_after_the_bound(self):
+        self.say(sleep=40)
+        t = time.monotonic()
+        self.built_here("did not answer", LOOKUP="1")
+        self.assertLess(time.monotonic() - t, 25)
+
+    def test_the_override_asks_nothing_and_takes_nothing_fetched(self):
+        self.fits()
+        fetched, _ = self.run_()
+        write(self.log, "")
+        got, err = self.run_(LOFT_LIL_TOOLS="local")
+        self.assertEqual(self.logged("gh"), [])
+        self.assertEqual(len(self.logged("build")), 1)
+        self.assertNotEqual(got, fetched)
+        self.assertIn("lil_elab built here", err)
+
+    def test_a_misspelt_override_is_refused(self):
+        p = self.start(LOFT_LIL_TOOLS="locla")
+        self.assertIn("`github` (the default) or `local`", p.communicate(timeout=60)[1])
+        self.assertNotEqual(p.returncode, 0)
+
+    def test_ci_builds_its_own(self):
+        self.fits()
+        got, _ = self.run_(CI="true")
+        self.assertEqual(self.logged("gh"), [])
+        self.assertEqual(len(self.logged("build")), 1)
+        self.assertTrue(got["lil_elab"].startswith(os.path.join(self.a, "target")), got)
+
+    def test_the_shipped_generator_serves_a_run_that_asks_no_tier(self):
+        self.fits()
+        got, _ = self.run_(names="cgen")
+        self.assertEqual(self.logged("build"), [])
+        manifest = json.loads(read(os.path.join(os.path.dirname(got["cgen"]), "manifest.json")))
+        self.assertIs(manifest["inputs"]["options"]["ship"], True)
+        self.assertIn("built by", manifest["inputs"])
+        own, _ = self.run_(names="cgen", LOFT_CGEN_TOOL_BUILD="semantics")
+        self.assertEqual(self.logged("build"), ["build cgen semantics"])
+        self.assertNotEqual(own, got)
+
+
+class PreRelease(Case):
+    def offer(self, name="lil_elab", ship=False, body=None, whole=None):
+        """The pre-release offers the tool `name` as this checkout asks for it."""
+        p = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1] + '/selfhost/bench')\n"
+                            "import scratch\nfor e, _ in scratch.local_builds(sys.argv[1], sys.argv[1] + "
+                            "'/target/release/loft', sys.argv[2]): print(e)", self.a, name],
+                           env=self.env, check=True, capture_output=True, text=True)
+        entry = p.stdout.split()[ship]
+        if body is None:
+            with open(shutil.which("true"), "rb") as fh:
+                body = fh.read()
+        packed = gzip.compress(body)[:whole]
+        self.offers.files[f"{entry}-linux-x86_64.gz"] = packed
+        self.offers.listed = {f"{entry}-linux-x86_64.gz": "sha256:" + hashlib.sha256(packed).hexdigest()}
+        return entry
+
+    def test_an_offered_build_is_taken_without_gh(self):
+        self.offer()
+        got, err = self.run_()
+        self.assertEqual(self.logged(""), [], err)
+        self.assertIn("lil_elab fetched from GitHub's tools pre-release", err)
+        self.offers.asked.clear()
+        again, err = self.run_()
+        self.assertEqual(again, got)
+        self.assertIn("lil_elab ready here", err)
+        self.assertEqual(self.offers.asked, [])
+
+    def test_what_is_not_offered_comes_from_the_workflow(self):
+        self.fits()
+        self.offer()
+        _, err = self.run_(names="lil_elab,lil_vm")
+        self.assertEqual(self.logged("build"), [], err)
+        self.assertIn("lil_elab fetched from GitHub's tools pre-release", err)
+        self.assertIn("lil_vm fetched, built on GitHub from", err)
+
+    def test_the_tier_asked_for_first_and_then_the_other(self):
+        self.offer("cgen", ship=True)
+        ship, _ = self.run_(names="cgen")
+        self.assertEqual(self.logged("build"), [])
+        self.assertIs(self.manifest(ship)["inputs"]["options"]["ship"], True)
+        shutil.rmtree(os.path.dirname(ship["cgen"]))
+        self.offer("cgen")
+        got, _ = self.run_(names="cgen")
+        self.assertIs(self.manifest(got)["inputs"]["options"]["ship"], False)
+
+    def manifest(self, got):
+        return json.loads(read(os.path.join(os.path.dirname(got["cgen"]), "manifest.json")))
+
+    def test_an_edited_source_asks_for_another_build(self):
+        self.offer()
+        write(os.path.join(self.a, "selfhost", "src", "shared.loft"), "// edited\n")
+        self.built_here("GitHub keeps no build of it")
+
+    def test_a_file_that_is_cut_short_refuses(self):
+        self.offer(whole=2000)
+        self.built_here("did not arrive whole")
+
+    def test_a_file_github_lists_otherwise_refuses(self):
+        self.offer()
+        self.offers.listed = dict.fromkeys(self.offers.listed, "sha256:00")
+        self.built_here("is not the file GitHub lists")
+
+    def test_without_the_list_the_file_still_serves(self):
+        self.offer()
+        self.offers.listed = None
+        self.run_()
+        self.assertEqual(self.logged("build"), [])
+
+    def test_a_file_that_does_not_start_refuses(self):
+        self.offer(body=b"no program")
+        self.built_here("does not start on this system")
+
+    def test_another_machine_does_not_ask(self):
+        self.offer()
+        self.built_here("GitHub keeps no build of it", MACHINE="aarch64")
+        self.assertEqual(self.offers.asked, [])
+
+    def test_offline_asks_nothing_more(self):
+        self.fits()
+        self.built_here("GitHub is not reached", OFFERS="http://127.0.0.1:9")
+        self.assertEqual(self.logged("gh"), [])
+
+    def test_no_answer_is_left_after_the_bound(self):
+        self.offers.wait = 20
+        t = time.monotonic()
+        self.built_here("GitHub did not answer within", LOOKUP="1")
+        self.assertLess(time.monotonic() - t, 15)
+        self.assertEqual(self.logged("gh"), [])
+
+    def test_the_override_and_ci_do_not_ask(self):
+        self.offer()
+        for k, v in (("LOFT_LIL_TOOLS", "local"), ("CI", "true")):
+            write(self.log, "")
+            self.run_(**{k: v})
+            self.assertEqual(self.logged("build"), ["build lil_elab semantics"])
+            shutil.rmtree(os.path.join(self.a, "target", "selfhost-tools"))
+        self.assertEqual(self.offers.asked, [])
+
+
+class Cache(Case):
+    def setUp(self):
+        super().setUp()
+        self.env["LOFT_LIL_TOOLS"] = "local"
+        self.env["LOFT_TOOL_CACHE"] = self.keep
+
+    def test_two_checkouts_on_equal_sources_share_a_build(self):
+        b = self.checkout("deeper/b")
+        first, _ = self.run_()
+        second, _ = self.run_(b)
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.logged("build")), 1)
+        self.assertTrue(first["lil_elab"].startswith(self.keep), first)
+
+    def test_two_that_want_one_tool_at_once_build_it_once(self):
+        b = self.checkout("b")
+        runs = [self.start(r, BUILD_SECONDS="4") for r in (self.a, b)]
+        out = [p.communicate(timeout=60) for p in runs]
+        self.assertEqual(out[0][0], out[1][0])
+        self.assertEqual(len(self.logged("build")), 1)
+        self.assertIn("being built by process", out[0][1] + out[1][1])
+
+    def test_the_next_builds_when_a_builder_is_killed(self):
+        first = self.start(BUILD_SECONDS="5")
+        self.wait_for_build()
+        first.send_signal(signal.SIGKILL)
+        first.communicate()
+        self.run_()
+        self.assertEqual(len(self.logged("build")), 2)
+
+    def rebuilds(self, change, **env):
+        self.run_()
+        write(self.log, "")
+        change()
+        self.run_(**env)
+        return len(self.logged("build")) == 1
+
+    def edit(self, path, compiler=False):
+        def go():
+            write(os.path.join(self.a, path), f"// edited {time.time_ns()}\n")
+            if compiler:
+                self.compiler(self.a)
+        return go
+
+    def test_every_input_moves_the_digest(self):
+        for path, compiler in (("selfhost/src/shared.loft", 0), ("selfhost/bench/lil_elab.loft", 0),
+                               ("selfhost/loft.toml", 0), ("selfhost/crt/src/crt.loft", 0),
+                               ("default/a.loft", 0), ("src/x.rs", 1)):
+            with self.subTest(path):
+                self.assertTrue(self.rebuilds(self.edit(path, compiler)))
+        for k, v in (("LOFT_NO_PARK", "1"), ("LOFT_C_UNITS", "0"), ("LOFT_INLINE_COUNT_BRACES", "1"),
+                     ("LOFT_CC", "gcc"), ("CPATH", "/x"), ("LOFT_LIL_STAGE_TOOL_BUILD", "ship")):
+            with self.subTest(k):
+                self.assertTrue(self.rebuilds(lambda: None, **{k: v}))
+                shutil.rmtree(self.keep)
+
+    def test_what_cannot_change_a_tool_moves_nothing(self):
+        for path in ("selfhost/crt/tests/t.loft", "selfhost/crt/native-auto/made.c", "src/c/rt.h",
+                     "selfhost/src/unused.loft"):
+            with self.subTest(path):
+                self.assertFalse(self.rebuilds(self.edit(path)))
+        for k in ("LOFT_SUITE_DIR", "LOFT_C_UNITS_JOBS", "LOFT_LIL_CGEN", "LOFT_TIMING"):
+            with self.subTest(k):
+                self.assertFalse(self.rebuilds(lambda: None, **{k: "3"}))
+
+    def test_the_stdlib_counted_is_the_one_the_compiler_reads(self):
+        # `a`'s compiler, run for `b`: it reads `a`'s default/.
+        b = self.checkout("b")
+        theirs = os.path.join(b, "target", "release", "loft")
+        os.unlink(theirs)
+        os.symlink(os.path.join(self.a, "target", "release", "loft"), theirs)
+        self.run_(b)
+        write(os.path.join(self.a, "default", "a.loft"), "// other std\n")
+        got, _ = self.run_(b)
+        self.assertEqual(len(self.logged("build")), 2)
+        self.assertIn("other std", subprocess.run([got["lil_elab"]], capture_output=True, text=True).stdout)
+
+    def test_a_source_written_during_the_build_keeps_nothing(self):
+        p = self.start(BUILD_SECONDS="3")
+        self.wait_for_build()
+        shared = os.path.join(self.a, "selfhost", "src", "shared.loft")
+        text = read(shared)
+        write(shared, "// a probe\n")
+        write(shared, text)
+        out, err = p.communicate(timeout=60)
+        self.assertTrue(os.access(json.loads(out)["lil_elab"], os.X_OK), err)
+        self.assertIn("for this run alone", err)
+        self.run_()
+        self.assertEqual(len(self.logged("build")), 2)
+
+    def entries(self, tool=""):
+        return sorted(e for e in os.listdir(self.keep) if e.startswith(tool) and not e.startswith("."))
+
+    def age(self, entry, days=3):
+        old = time.time() - days * 86400
+        os.utime(os.path.join(self.keep, entry), (old, old))
+
+    def test_the_longest_unused_goes_first_and_only_over_the_limit(self):
+        self.run_(names=STAGES)
+        kept = self.entries()
+        for i, e in enumerate(kept):
+            self.age(e, 5 - i)
+        self.run_(names="cgen")
+        self.assertEqual(len(self.entries()), 4, "under the limit nothing goes")
+        for i, e in enumerate(kept):
+            write(os.path.join(self.keep, e, "pad"), "x" * (600 << 10))
+            self.age(e, 5 - i)
+        self.run_(names="cgen", LOFT_CGEN_TOOL_BUILD="ship", LOFT_TOOL_CACHE_MB="1")
+        self.assertEqual([e in self.entries() for e in kept], [False, False, True])
+
+    def test_a_tool_used_lately_stays(self):
+        self.run_()
+        self.run_(names="cgen", LOFT_TOOL_CACHE_MB="0")
+        self.assertEqual(len(self.entries()), 2)
+
+    def test_a_tool_a_run_holds_stays(self):
+        p = self.start(HOLD="1")
+        p.stdout.readline()
+        self.age(self.entries()[0])
+        self.run_(names="cgen", LOFT_TOOL_CACHE_MB="0")
+        self.assertEqual(len(self.entries("lil_elab")), 1)
+        p.communicate("")
+        self.run_(names="lil_vm", LOFT_TOOL_CACHE_MB="0")
+        self.assertEqual(self.entries("lil_elab"), [], "no longer held, it goes")
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "reads /proc")
+    def test_a_tool_that_runs_stays(self):
+        got, _ = self.run_()
+        shutil.copy(shutil.which("bash"), got["lil_elab"])
+        p = subprocess.Popen([got["lil_elab"], "-c", "read x"], stdin=subprocess.PIPE)
+        try:
+            self.age(self.entries()[0])
+            self.run_(names="cgen", LOFT_TOOL_CACHE_MB="0")
+            self.assertEqual(len(self.entries("lil_elab")), 1)
+        finally:
+            p.communicate()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -109,6 +109,9 @@ pub(super) struct Node {
     /// caller's, but not the parameter's own record, so a guard that asks the parameter's
     /// store does not vouch for it.
     slot_of: bool,
+    /// The type of the closure record a struct's fn field holds (`hosted.rs`), 0 for any other
+    /// node.
+    hosted: i32,
 }
 
 /// One heap graph: a local missing from `names` is unknown.  Two graphs are the same graph
@@ -335,6 +338,10 @@ impl Allowed {
             return t;
         };
         let node = &g.nodes[n as usize];
+        // The records name the struct's store where a field's closure record is read.
+        if node.hosted != 0 {
+            return t;
+        }
         if (node.site != u32::MAX && !sites.contains(&node.site))
             || (node.param != u16::MAX && !self.params.contains(&node.param))
         {
@@ -409,6 +416,7 @@ impl Graph {
             slots: BTreeMap::new(),
             param: u16::MAX,
             slot_of: false,
+            hosted: 0,
         });
         Tgt::Node(u16::try_from(self.nodes.len() - 1).unwrap_or(u16::MAX))
     }
@@ -431,9 +439,21 @@ impl Graph {
             slots: BTreeMap::new(),
             param,
             slot_of: true,
+            hosted: 0,
         });
         let made = Tgt::Node(u16::try_from(self.nodes.len() - 1).unwrap_or(u16::MAX));
         self.nodes[n as usize].slots.insert(off, made);
+    }
+
+    /// The closure records the fields of struct `t` hold.
+    fn hosted_by(&self, t: Tgt) -> Vec<Tgt> {
+        let Tgt::Node(n) = t else { return Vec::new() };
+        self.nodes[n as usize]
+            .slots
+            .iter()
+            .filter(|(off, _)| super::hosted::is_hosted_slot(**off))
+            .map(|(_, t)| *t)
+            .collect()
     }
 
     fn slot(&self, t: Tgt, off: i32) -> Tgt {
@@ -445,6 +465,26 @@ impl Graph {
                 .unwrap_or(Tgt::Null),
             _ => Tgt::Unknown,
         }
+    }
+
+    /// Slot `off` of `t` where a write here set it.
+    pub(super) fn written_slot(&self, t: Tgt, off: i32) -> Option<Tgt> {
+        match t {
+            Tgt::Node(n) => self.nodes[n as usize].slots.get(&off).copied(),
+            _ => None,
+        }
+    }
+
+    /// A new closure record of type `tp`, held by struct `host` in field slot `off`.
+    pub(super) fn host(&mut self, host: Tgt, off: i32, tp: i32) -> Tgt {
+        let made = self.add(u32::MAX);
+        if let Some(n) = self.node(made) {
+            n.hosted = tp;
+        }
+        if let Some(n) = self.node(host) {
+            n.slots.insert(off, made);
+        }
+        made
     }
 
     fn node(&mut self, t: Tgt) -> Option<&mut Node> {
@@ -573,6 +613,7 @@ impl Graph {
                         freed: old.freed,
                         param: old.param,
                         slot_of: old.slot_of,
+                        hosted: old.hosted,
                         slots: old.slots.iter().map(|(o, t)| (*o, tr(*t))).collect(),
                     }
                 })
@@ -808,6 +849,7 @@ impl Run<'_> {
                         _ => Tgt::Unknown,
                     }
                 }
+                "OpRefFromChildRec" => self.hosted_record(g, v),
                 _ => Tgt::Unknown,
             },
             _ => Tgt::Unknown,
@@ -1000,6 +1042,7 @@ impl Run<'_> {
                     continue;
                 };
                 let t = allowed.reduce(&g, t);
+                let t = run.host_record(&mut g, val, t);
                 let old = g.get(x);
                 // A parameter's store is released by the stashed free only where the records said
                 // the local named it alone before the bind, as they judge it.
@@ -1546,7 +1589,11 @@ impl Run<'_> {
             Value::Call(d, _)
                 if matches!(
                     self.op_name(*d),
-                    "OpNullRefSentinel" | "OpRefAlias" | "OpFnRefClosure" | "OpGetDbRef"
+                    "OpNullRefSentinel"
+                        | "OpRefAlias"
+                        | "OpFnRefClosure"
+                        | "OpGetDbRef"
+                        | "OpRefFromChildRec"
                 ) =>
             {
                 self.operand(g, v)
@@ -1661,6 +1708,24 @@ impl Run<'_> {
                         Tgt::Unknown => both(g.clone(), g),
                         _ => no(g),
                     },
+                    // Two closure records in fields, told apart by the record.
+                    "OpEqRef" if a.len() == 2 => {
+                        let hosted = |t: Tgt| match t {
+                            Tgt::Null => true,
+                            Tgt::Node(n) => g.nodes[n as usize].hosted != 0,
+                            Tgt::Unknown => false,
+                        };
+                        match (arg(0), arg(1)) {
+                            (x, y) if hosted(x) && hosted(y) => {
+                                if x == y {
+                                    yes(g)
+                                } else {
+                                    no(g)
+                                }
+                            }
+                            _ => both(g.clone(), g),
+                        }
+                    }
                     "OpDistinctStore" if a.len() == 2 => {
                         let (x, y) = (arg(0), arg(1));
                         match self.same_ops(&g, &a[0], &a[1]) {
@@ -1854,10 +1919,14 @@ impl Run<'_> {
             return;
         };
         let site = g.nodes[n as usize].site;
-        if site == u32::MAX {
+        let tp = g.nodes[n as usize].hosted;
+        let offs = if tp != 0 {
+            self.record_type_frees(tp)
+        } else if site == u32::MAX {
             return;
-        }
-        let Some(offs) = self.cascade_frees(SKey { site, older: false }) else {
+        } else if let Some(offs) = self.cascade_frees(SKey { site, older: false }) {
+            offs.into_iter().collect()
+        } else {
             return;
         };
         let cause = format!("with({})", self.store_name(g, t));
@@ -1890,6 +1959,19 @@ impl Run<'_> {
         }
     }
 
+    /// The store `t` a local `v` hands on, to a record's slot or another name: a read of `v`.
+    /// A parameter's store is not judged: the caller's records say who else names it.
+    fn shape_captured(&mut self, g: &Graph, v: &Value, t: Tgt, how: &str) {
+        let foreign = matches!(t, Tgt::Node(n) if g.nodes[n as usize].param != u16::MAX);
+        if foreign || !matches!(v.unspan(), Value::Var(_)) {
+            return;
+        }
+        let of = self.render(v);
+        let under = self.shape.subject.replace(of.clone());
+        self.shape_use(g, t, &format!("{how} `{of}`"));
+        self.shape.subject = under;
+    }
+
     /// A call, after the records ran it: its effect on each graph (`shapes_call_effect`), with
     /// the local its first operand names as the subject of the frees and reads it makes.
     pub(super) fn shapes_call(&mut self, st: &mut State, node: &Value, d: u32, args: &[Value]) {
@@ -1903,7 +1985,46 @@ impl Run<'_> {
         self.shapes_walk_reads(st, args);
         self.shapes_write_backs(st, d, args);
         self.shapes_call_effect(st, node, d, args);
+        self.shapes_hosted_handed(st, d, args);
         self.shape.subject = None;
+    }
+
+    /// `@FR-L-CapOwn` — a struct handed to a call (`set(h, 3)`): the callee may write a fn field
+    /// of it, whose old record then releases what it captured.  So each store a record of the
+    /// struct holds is freed on some path from here, and a name of it at this line is no
+    /// evidence.  Its own cascade (`OpDropAll`) is followed release by release instead.
+    fn shapes_hosted_handed(&mut self, st: &mut State, d: u32, args: &[Value]) {
+        if !self.summaries.contains_key(&d) || self.op_name(d).ends_with("_OpDropAll") {
+            return;
+        }
+        let handed: Vec<u16> = args
+            .iter()
+            .filter_map(|a| match a.unspan() {
+                Value::Var(x) => Some(*x),
+                _ => None,
+            })
+            .collect();
+        self.shapes_map(st, |run, mut g| {
+            let records: Vec<Tgt> = handed.iter().flat_map(|h| g.hosted_by(g.get(*h))).collect();
+            for rec in records {
+                let Tgt::Node(r) = rec else { continue };
+                let held: Vec<Tgt> = g.nodes[r as usize].slots.values().copied().collect();
+                for t in held {
+                    let Some(n) = g.node(t).filter(|n| n.param == u16::MAX) else {
+                        continue;
+                    };
+                    if n.freed == LIVE {
+                        n.freed = MAYBE;
+                    }
+                    for (x, named) in &g.names {
+                        if *named == t && *x != RESULT {
+                            run.shape.events.insert((run.line, run.var_name(*x)), false);
+                        }
+                    }
+                }
+            }
+            vec![g]
+        });
     }
 
     /// A call that may write back through a `&` argument (`f(OpCreateStack(w))`, @FR-F-ParamRef)
@@ -2294,6 +2415,34 @@ impl Run<'_> {
                     vec![g]
                 });
             }
+            // A capture written into the record of a struct's field, read in place: the frame's
+            // hand-over at an exit.  A field whose build is not known gets a record of its own.
+            "OpSetDbRef"
+                if args
+                    .first()
+                    .is_some_and(|p| self.hosted_place(p, "OpRefFromChildRec").is_some()) =>
+            {
+                let (Some((h, slot, tp)), Some(off), Some(v)) = (
+                    self.hosted_place(&args[0], "OpRefFromChildRec"),
+                    Self::const_offset(args.get(1)),
+                    args.get(2),
+                ) else {
+                    return;
+                };
+                self.shapes_map(st, |run, mut g| {
+                    let t = run.operand(&g, v);
+                    let host = g.get(h);
+                    if g.written_slot(host, slot).is_none() && matches!(host, Tgt::Node(_)) {
+                        g.host(host, slot, tp);
+                    }
+                    run.shape_captured(&g, v, t, "the capture of");
+                    let rec = g.written_slot(host, slot).unwrap_or(Tgt::Unknown);
+                    if let Some(n) = g.node(rec) {
+                        n.slots.insert(off, t);
+                    }
+                    vec![g]
+                });
+            }
             "OpSetDbRef" => {
                 let (Some(r), Some(off), Some(v)) =
                     (var0, Self::const_offset(args.get(1)), args.get(2))
@@ -2305,6 +2454,7 @@ impl Run<'_> {
                     let t = run.operand(&g, v);
                     let rec = g.get(r);
                     run.shape_use(&g, rec, &format!("a write into `{rn}`"));
+                    run.shape_captured(&g, v, t, "the capture of");
                     if facts_on() && matches!(rec, Tgt::Node(_)) && matches!(t, Tgt::Node(_)) {
                         // By the store's name: the source locals that name it are its own facts.
                         let (holder, held) = (run.store_name(&g, rec), run.store_name(&g, t));
@@ -2487,12 +2637,28 @@ impl Run<'_> {
                     }
                 });
             }
+            "OpRefAlias" => {
+                let Some(a) = args.first() else { return };
+                self.shapes_map(st, |run, g| {
+                    let t = run.operand(&g, a);
+                    run.shape_captured(&g, a, t, "a second name of");
+                    vec![g]
+                });
+            }
             n if n.ends_with("_OpDropAll") => {
                 let Some(r) = var0 else { return };
+                let of_record = n.contains("__closure_");
                 let rn = self.var_name(r);
                 self.shapes_map(st, |run, mut g| {
                     let t = g.get(r);
-                    run.shape_cascade(&mut g, t, &rn);
+                    if of_record {
+                        run.shape_cascade(&mut g, t, &rn);
+                        return vec![g];
+                    }
+                    // A struct's cascade runs that of the closure record in each fn field.
+                    for held in g.hosted_by(t) {
+                        run.shape_cascade(&mut g, held, &rn);
+                    }
                     vec![g]
                 });
             }

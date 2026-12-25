@@ -454,8 +454,18 @@ pub(crate) fn free_ops(data: &Data) -> Vec<u32> {
     .collect()
 }
 
+/// Is `val` a buffer's null-init or mint (`null`), or the sentinel it is set to where a closure
+/// takes its store (`closure_keep`)?
+fn names_no_store(val: &Value) -> bool {
+    match val.unspan() {
+        Value::Null => true,
+        Value::Call(_, args) => args.is_empty(),
+        _ => false,
+    }
+}
+
 /// Does `v` name `av` anywhere but inside a free (`free_ops`)?  A `Set(av, Null)` — the
-/// buffer's own null-init or an already inserted mint — is not a use either.  Every other
+/// buffer's own null-init or an already inserted mint — is not a use either, nor is letting go.  Every other
 /// shape is walked, so a buffer reached through an expression the walker does not name is
 /// still found: the fallback over-reports, and an extra mint on a path that runs the call
 /// anyway is only the eager behaviour.
@@ -463,7 +473,7 @@ fn names_outside_free(v: &Value, av: u16, frees: &[u32]) -> bool {
     match v.unspan() {
         Value::Var(x) => *x == av,
         Value::Call(d, _) if frees.contains(d) => false,
-        Value::Set(x, val) if *x == av && matches!(val.unspan(), Value::Null) => false,
+        Value::Set(x, val) if *x == av && names_no_store(val) => false,
         other => {
             let mut hit = false;
             other.for_each_child(&mut |c| {
@@ -630,8 +640,11 @@ pub(super) fn lazy_buffer_mints(code: &mut Value, function: &mut Function, data:
         let mut sets = 0;
         for op in &bl.operators {
             op.walk(&mut |v| {
-                if let Value::Set(x, _) = v
+                // (Where a closure takes the store the buffer lets go of it, and the guard mints
+                // the next one.)
+                if let Value::Set(x, val) = v
                     && *x == av
+                    && (matches!(val.unspan(), Value::Null) || !names_no_store(val))
                 {
                     sets += 1;
                 }

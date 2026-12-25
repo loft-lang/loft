@@ -80,6 +80,16 @@ most of them — an unknown local draws no finding, so this too only drops findi
   node of the caller's made on that read (`param_slot`), not null: a guarded free of it IS judged,
   since the guard asks the parameter's store and the slot's record is in another one
   (`@FR-O-Move` V-g; `LOFT_RECORDS_NO_PARAM_SLOT=1` reads the slot as null);
+- a closure record built in a struct's fn field (`OpChildRec(OpGetField(h, pos, tp))`) is a node
+  the struct's node names in a slot of its own (`src/store_records/hosted.rs`): what it captured is
+  reached from `h`, leaves with `h` and ends with the cascade of `h`, a read of the field's place
+  names that node, and `OpEqRef` tells two such records apart.  A field no build here wrote stays
+  unknown (`@FR-L-CapOwn`; `LOFT_RECORDS_NO_HOSTED_RECORD=1` keeps none);
+- a local handed to a record's slot (`OpSetDbRef(r, off, x)`) or to another name
+  (`OpRefAlias(x)`) is a read of `x`, as the records count it (a parameter's store is not
+  judged there);
+- a struct handed to a call may have a fn field written there, so what its closure records hold is
+  maybe freed after the call (`shapes_hosted_handed`; its own `OpDropAll` is followed exactly);
 - a bind never takes a node of a site the records say the local cannot name: there it is
   unknown (`LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips the check);
 - a node the graphs do not follow (a call through a fn-ref, a tuple, a loop) leaves the value

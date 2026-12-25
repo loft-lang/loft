@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Shared cross-tool oracle and stage-verdict cache for self-host gates and surveys (@PLN91).
 
-Caches two content-addressed layers under `target/selfhost-tools/verdict-cache-v1/`:
+Caches two content-addressed layers under `target/selfhost-tools/verdict-cache-v2/`:
 
   1. Oracle layer (`oracle/<oracle_key>/`):
      Rust front-end / interpreter / C-emitter outputs (`std.store`, `LOFT_EMIT_PARSED` + `defs`,
@@ -150,8 +150,9 @@ def written_this_run(kind, key):
 
 
 def cache_root(root=ROOT):
-    base = os.environ.get("LOFT_TOOL_CACHE") or os.path.join(root, "target", "selfhost-tools")
-    return os.path.join(base, f"verdict-cache-{CACHE_VERSION}")
+    """The checkout's own, never the tools' shared cache: a record's key names the program by its
+    path and leaves out the C compiler and the checking scripts, and only the newest epochs stay."""
+    return os.path.join(scratch.own_cache_base(root), f"verdict-cache-{CACHE_VERSION}")
 
 
 def _lock_for(key):

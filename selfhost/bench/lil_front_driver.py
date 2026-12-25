@@ -52,6 +52,12 @@ def main(argv=None):
     if not (elab and middle and vm):
         print("stopped: LOFT_LIL_ELAB / LOFT_LIL_MIDDLE / LOFT_LIL_VM must be set", file=sys.stderr)
         return 2
+    # A stage taken from the tools' shared cache counts as used now (`scratch._prune_tool_cache`).
+    for exe in (elab, middle, vm):
+        try:
+            os.utime(os.path.dirname(exe))
+        except OSError:
+            pass
     if not args:
         print("usage: run_front (--elab | --defs | --scoped | --passed | --emit-image | --pure | --dump | introspect | test | --tests) ...", file=sys.stderr)
         return 2

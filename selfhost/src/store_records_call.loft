@@ -1931,9 +1931,9 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   store_records_unbuilt::buffer_handed(r, sum, args, s);
   ret_tp = def.returned[0] ?? ir::TyVoid;
   // A callee handing its fn-typed parameter back answers the closure record its caller built
-  // (loft#2512).
+  // (loft#2512), and so may one that builds its answer on another path (loft#2929).
   fn_answer = (binds::base(ret_tp) is TyFunction)
-    && has_sum && (sum.kind == SUM_ARG || sum.kind == SUM_ARGS)
+    && has_sum && (sum.kind == SUM_ARG || sum.kind == SUM_ARGS || sum.kind == SUM_JOIN)
     && !env_on("LOFT_RECORDS_NO_FN_RETURN");
 
   if nm == "n_parallel_queue_ref" {

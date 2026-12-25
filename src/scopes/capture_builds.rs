@@ -910,13 +910,30 @@ fn pick_exit_hands(data: &Data, function: &Function, code: &Value, out: &mut Cap
         let Some(caps) = out.adopted.get(&b.record_local) else {
             continue;
         };
-        if !b.handed && !shares_a_store(function, code, out, &builds, b, record) {
+        // A struct a loop rebuilds shares it with itself: each pass's record captures the store
+        // the pass before captured.
+        let again = !crate::keys::pass_handover_off()
+            && b.repeated
+            && builds.iter().any(|o| {
+                o.rebuilt
+                    && matches!(function.tp(o.record_local).base(),
+                        Type::Reference(r, _) if *r == record)
+            });
+        if !b.handed && !again && !shares_a_store(function, code, out, &builds, b, record) {
             continue;
         }
+        // Where every build of the type is in such a loop, a pass hands over what it captured
+        // (`pass_handover`).
+        let by_pass = again
+            && builds.iter().all(|o| {
+                o.repeated
+                    || !matches!(function.tp(o.record_local).base(),
+                        Type::Reference(r, _) if *r == record)
+            });
         let mut heap = Vec::new();
         let plain = b.leaves
             && caps.iter().all(|&(c, _)| {
-                match exit_hand_capture(data, function, out, b.record_local, record, c) {
+                match exit_hand_capture(data, function, out, b.record_local, record, c, by_pass) {
                     Some(true) => {
                         heap.push(c);
                         true
@@ -983,6 +1000,7 @@ fn exit_hand_capture(
     w: u16,
     record: u32,
     c: u16,
+    by_pass: bool,
 ) -> Option<bool> {
     let heap = match function.tp(c).base() {
         Type::Vector(..) => true,
@@ -1010,8 +1028,9 @@ fn exit_hand_capture(
         && !data.type_owns_droppable_anywhere(function.tp(c))
         && !out.reassigned_after_build.contains(&c)
         // (A capture assigned in the loop that builds it gives each pass's record another store;
-        // one assigned outside it gives every pass the same one, which the exit can hand on.)
-        && !out.rebound_in_loop.contains(&c)
+        // one assigned outside it gives every pass the same one, which the exit can hand on.
+        // Handed on pass by pass, either is given once.)
+        && (by_pass || !out.rebound_in_loop.contains(&c))
         && !out.join_bound_builds.contains(&(w, c))
         && !out
             .buffer_adopted

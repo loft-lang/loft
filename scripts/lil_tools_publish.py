@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Offer checked Linux builds of loft and the loft-in-loft check tools to every machine.
+
+    scripts/lil_tools_publish.py              upload what this checkout has built, by its key
+    scripts/lil_tools_publish.py --dry-run    say what would be uploaded
+    scripts/lil_tools_publish.py --prune 14   also remove files uploaded more than 14 days ago
+
+What `.github/workflows/tools-build.yml` runs, one machine per tool (NAME: loft, lil_elab,
+lil_middle, lil_vm or cgen):
+
+    scripts/lil_tools_publish.py --offered loft     exit 0 when loft for these sources is offered
+    scripts/lil_tools_publish.py --get-loft FILE    download that loft
+    scripts/lil_tools_publish.py --build NAME       build one tool, unless it is offered already
+    scripts/lil_tools_publish.py --only NAME        upload one
+
+The files go to the `tools` pre-release of the loft repository, which is no release of loft: its
+files are replaced as the integration branch moves.  Each is named for what it was built from,
+`<tool>-<key>-linux-x86_64.gz`: a tool's key is `scratch.tool_digest`, loft's is the stamp of its
+sources (`build.rs`, `scratch.source_stamp`).  One name is one content, so a file that is there already is
+never replaced.  Run it after the checks of the joined tree passed: being listed says checked.
+
+Beside a tool built file by file lies `<tool>-<key>-linux-x86_64.times.tsv`: what each file cost,
+as `scripts/unit_times.py` reads it.
+
+Refused: a checkout with uncommitted changes, a commit that is not pushed, a compiler built from
+other sources, and a file that names the home directory it was built in.
+"""
+import argparse
+import contextlib
+import datetime
+import glob
+import gzip
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from lil_tools_fetch import ROOT, REPO, Refused, _out, scratch  # noqa: E402
+
+TAG = "tools"
+ENV = {"LOFT_NO_WARNINGS": "1"}
+
+
+def asset_of(key):
+    return f"{key}-linux-x86_64.gz"
+
+
+def url_of(key):
+    return f"https://github.com/{REPO}/releases/download/{TAG}/{asset_of(key)}"
+
+
+def is_offered(key):
+    """Asked of the public address, so a build needs no token."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url_of(key), method="HEAD"), timeout=30):
+            return True
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise
+
+
+def get_loft(dest):
+    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+    with urllib.request.urlopen(url_of(f"loft-{scratch.source_stamp(ROOT)}"), timeout=60) as src:
+        with gzip.GzipFile(fileobj=src) as body, open(dest, "wb") as dst:
+            shutil.copyfileobj(body, dst)
+    os.chmod(dest, 0o755)
+
+
+def check_loft(loft):
+    stale = scratch.loft_not_of_tree(ROOT, loft)
+    if stale:
+        sys.exit(stale)
+
+
+def build(name, loft):
+    check_loft(loft)
+    src, env, opts = scratch.tool_spec(ROOT, name, ENV)
+    keys = [key for key, _ in scratch.local_builds(ROOT, loft, name)]
+    key = keys[1 if opts["ship"] else 0]
+    if is_offered(key):
+        print(f"{key}: offered already, not built")
+        return
+    begin = time.monotonic()
+    exe = scratch.cached_tool(ROOT, loft, src, {**env, "LOFT_BUILD_TIMES": "1"}, timeout=3600, **opts)
+    seconds = time.monotonic() - begin
+    if os.path.basename(os.path.dirname(exe)) != key:
+        sys.exit(f"{exe} was built under another key than {key}")
+    print(f"{key}: built")
+    if os.environ.get("CI"):
+        keep_times(name, key, seconds)
+
+
+def times_file(key):
+    return os.path.join(ROOT, "target", "tool-times", f"{key}-linux-x86_64.times.tsv")
+
+
+def times_rows(tops):
+    """The rows of every `times.tsv` a build left below `tops`, one per file, named from the root.
+    The memory cells stay empty: what the build records there is not the process's own."""
+    rows = {}
+    for path in sorted(p for top in tops for p in glob.glob(f"{top}/**/times.tsv", recursive=True, include_hidden=True)):
+        with open(path, encoding="utf-8") as fh:
+            next(fh, None)
+            for line in fh:
+                cells = line.rstrip("\n").split("\t")
+                if len(cells) != 7:
+                    continue
+                file = cells[0].removeprefix(ROOT + os.sep)
+                row = rows.setdefault(file, ["", "", "", "", ""])
+                for i in (0, 2, 4):  # front_ms, cc_ms, unit_bytes
+                    row[i] = cells[1 + i] or row[i]
+    return rows
+
+
+def keep_times(name, key, seconds):
+    """What each file of this build cost: a table to upload beside the tool, and the costliest files
+    on the run's page.  On a runner alone: elsewhere the tables hold rows of other builds too."""
+    rows = times_rows([os.path.join(ROOT, "selfhost")])
+    text = [f"### {key}: built in {seconds:.0f} s"]
+    if rows:
+        os.makedirs(os.path.dirname(times_file(key)), exist_ok=True)
+        with open(times_file(key), "w", encoding="utf-8") as fh:
+            fh.write("file\tfront_ms\tfront_kib\tcc_ms\tcc_kib\tunit_bytes\tprogram\n")
+            for file, row in sorted(rows.items()):
+                fh.write("\t".join([file, *row, name]) + "\n")
+        cost = sorted(((int(r[2] or 0), int(r[4] or 0), f) for f, r in rows.items()), reverse=True)
+        text += ["", f"{len(rows)} files, {sum(c[0] for c in cost) / 1000:.0f} s of C compiles in all.", "",
+                 "| file | C compile | size of its C |", "|---|---|---|"]
+        text += [f"| `{f}` | {ms / 1000:.1f} s | {size >> 10} KB |" for ms, size, f in cost[:15]]
+    else:
+        text += ["", "Built as one program: no figures per file."]
+    page = os.environ.get("GITHUB_STEP_SUMMARY")
+    with open(page, "a", encoding="utf-8") if page else contextlib.nullcontext(sys.stdout) as out:
+        print("\n".join(text), file=out)
+
+
+def out_of(cmd):
+    return _out(cmd, ROOT, 600)
+
+
+def private(path):
+    """What in the file names this machine's user, or None: the file is public once uploaded."""
+    if os.environ.get("CI"):  # a runner's home is nobody's
+        return None
+    home = os.path.expanduser("~").encode()
+    with open(path, "rb") as fh:
+        body = fh.read()
+    for word in (home, os.path.basename(home)):
+        if word in body:
+            return f"{body.count(word)} times {word.decode()}"
+    return None
+
+
+def candidates(loft, only):
+    """`(key, file)` of each build this checkout holds."""
+    check_loft(loft)
+    if only in (None, "loft"):
+        yield f"loft-{scratch.source_stamp(ROOT)}", loft
+    for name in scratch.tools():
+        if only in (None, name):
+            yield from ((key, exe) for key, exe in scratch.local_builds(ROOT, loft, name) if os.path.isfile(exe))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--prune", type=int, metavar="DAYS")
+    ap.add_argument("--offered", choices=("loft",))
+    ap.add_argument("--get-loft", metavar="FILE")
+    ap.add_argument("--build", choices=tuple(scratch.tools()))
+    ap.add_argument("--only", choices=("loft", *scratch.tools()))
+    o = ap.parse_args()
+    if o.offered:
+        return 0 if is_offered(f"loft-{scratch.source_stamp(ROOT)}") else 1
+    if o.get_loft:
+        return get_loft(o.get_loft)
+    if o.build:
+        return build(o.build, os.path.abspath(o.loft))
+    if out_of(["git", "status", "--porcelain", "--untracked-files=no"]).strip():
+        sys.exit("uncommitted changes: a build is offered for a pushed commit only")
+    head = out_of(["git", "rev-parse", "HEAD"]).strip()
+    if not out_of(["git", "branch", "-r", "--contains", head]).strip():
+        sys.exit(f"{head[:10]} is not pushed")
+    there = json.loads(out_of(["gh", "release", "view", TAG, "-R", REPO, "--json", "assets"]))["assets"]
+    names = {a["name"] for a in there}
+    refused = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for key, exe in candidates(os.path.abspath(o.loft), o.only):
+            asset = asset_of(key)
+            if asset in names:
+                print(f"{key}: offered already")
+                continue
+            why = private(exe)
+            if why:
+                print(f"{key}: refused, it holds {why}")
+                refused = 1
+                continue
+            if o.dry_run:
+                print(f"{key}: would be uploaded")
+                continue
+            packed = os.path.join(tmp, asset)
+            with open(exe, "rb") as src, gzip.GzipFile(packed, "wb", 9, mtime=0) as dst:
+                shutil.copyfileobj(src, dst)
+            try:
+                out_of(["gh", "release", "upload", TAG, packed, "-R", REPO])
+            except Refused:
+                if not is_offered(key):  # else another run offered the same content first
+                    raise
+            print(f"{key}: uploaded, {os.path.getsize(packed) >> 20} MB, for {head[:10]}")
+            table = times_file(key)
+            if os.path.isfile(table) and os.path.basename(table) not in names:
+                try:
+                    out_of(["gh", "release", "upload", TAG, table, "-R", REPO])
+                    print(f"{key}: its times uploaded")
+                except Refused as e:  # a figure lost is no failed build
+                    print(f"{key}: its times were not uploaded: {e}")
+    if o.prune:
+        limit = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=o.prune)
+        for a in there:
+            if datetime.datetime.fromisoformat(a["createdAt"].replace("Z", "+00:00")) < limit:
+                print(f"{a['name']}: {'would be ' if o.dry_run else ''}removed, older than {o.prune} days")
+                if not o.dry_run:
+                    out_of(["gh", "release", "delete-asset", TAG, a["name"], "-R", REPO, "--yes"])
+    return refused
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (Refused, OSError) as e:
+        sys.exit(f"lil_tools_publish: {e}")

@@ -1,0 +1,25 @@
+{
+  "about": "The self-hosted check tools: what each is built from, at which tier, and where the loft-in-loft workflow keeps it.  `tier` is the tier a check builds; `tier_switch` names the variable that sets another (`ship` or `semantics`); `ci_tier` is the tier the workflow builds; `artifact` and `in_artifact` name the workflow's artifact and the tool's directory in it.  Read by scratch.tools().",
+  "tools": {
+    "lil_elab": {
+      "source": "selfhost/bench/lil_elab.loft", "does": "elaborates a program and reports its diagnostics",
+      "tier": "semantics", "ci_tier": "semantics", "tier_switch": "LOFT_LIL_STAGE_TOOL_BUILD",
+      "artifact": "lil-bin-runner", "in_artifact": "stages/lil_elab"
+    },
+    "lil_middle": {
+      "source": "selfhost/bench/lil_middle.loft", "does": "runs the scope pass and the rewrites, and closes the image",
+      "tier": "semantics", "ci_tier": "semantics", "tier_switch": "LOFT_LIL_STAGE_TOOL_BUILD",
+      "artifact": "lil-bin-runner", "in_artifact": "stages/lil_middle"
+    },
+    "lil_vm": {
+      "source": "selfhost/bench/lil_vm.loft", "does": "writes and runs the bytecode",
+      "tier": "semantics", "ci_tier": "semantics", "tier_switch": "LOFT_LIL_STAGE_TOOL_BUILD",
+      "artifact": "lil-bin-runner", "in_artifact": "stages/lil_vm"
+    },
+    "cgen": {
+      "source": "selfhost/front/cgen.loft", "does": "writes the C of a closed image",
+      "tier": "semantics", "ci_tier": "ship", "tier_switch": "LOFT_CGEN_TOOL_BUILD",
+      "artifact": "lil-bin-cgen", "in_artifact": "."
+    }
+  }
+}

@@ -96,7 +96,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   synth_nullable_struct_fields(e);
   // A unit variant of a struct enum is a record too: its one field, `enum`, holds its ordinal.
   for d in e.b.data.definitions {
-    if d.def_type == el::DT_ENUM_VALUE && len(d.attributes) == 0 && d.parent >= 0 && el::def(e, d.parent).returned[0] == ir::TyEnum { n: d.parent, is_ref: true, dep: [] } {
+    if d.def_type == el::DT_ENUM_VALUE && len(d.attributes) == 0 && d.parent >= 0 && e.b.data.definitions[d.parent]!.returned[0] == ir::TyEnum { n: d.parent, is_ref: true, dep: [] } {
       ord = 0;
       for a in el::def(e, d.parent).attributes {
         if a.name == d.name {
@@ -274,13 +274,13 @@ fn copy_unknown_fields(e: el::El, d: integer) {
     return;
   }
   for a in 0..len(el::def(e, d).attributes) {
-    r = resolved_stub(e, el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid);
+    r = resolved_stub(e, e.b.data.definitions[d]!.attributes[a]!.typedef[0] ?? ir::TyVoid);
     if r != null {
       e.b.data.definitions[d].attributes[a].typedef = [r!];
     }
   }
   if el::def(e, d).def_type == el::DT_FUNCTION || el::def(e, d).def_type == el::DT_TYPE {
-    match el::def(e, d).returned[0] ?? ir::TyVoid {
+    match e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid {
       TyUnknown { n } => {
         if n != 0 && n != d && el::def(e, n).def_type != el::DT_TYPE_TEMPLATE && el::def(e, n).def_type != el::DT_UNKNOWN {
           nt0 = named_type(e, n);
@@ -289,7 +289,7 @@ fn copy_unknown_fields(e: el::El, d: integer) {
       },
       // (…and under a `?` or as a vector's element, as an attribute's: `-> X?`, `-> vector<X>`.)
       _ => {
-        rr = resolved_stub(e, el::def(e, d).returned[0] ?? ir::TyVoid);
+        rr = resolved_stub(e, e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid);
         if rr != null {
           el::set_returned(e, d, rr!);
         }
@@ -305,7 +305,7 @@ fn copy_unknown_fields(e: el::El, d: integer) {
 // written — its `returned`, except a record variant, whose name is its own record while its
 // `returned` is its enum.
 pub fn named_type(e: el::El, d: integer) -> ir::TypeT {
-  ret = el::def(e, d).returned[0] ?? ir::TyUnknown { n: d };
+  ret = e.b.data.definitions[d]!.returned[0] ?? ir::TyUnknown { n: d };
   if el::def(e, d).def_type == el::DT_ENUM_VALUE && match ret { TyEnum { is_ref } => is_ref, _ => false } {
     return ir::TyReference { n: d, dep: [] };
   }
@@ -868,7 +868,7 @@ pub fn lay_out_late_enum(e: el::El, d: integer) {
   }
   before = len(e.b.types);
   register_enum(e, d);
-  is_ref_en = el::def(e, d).returned[0] == ir::TyEnum { n: d, is_ref: true, dep: [] };
+  is_ref_en = e.b.data.definitions[d]!.returned[0] == ir::TyEnum { n: d, is_ref: true, dep: [] };
   for v in 0..len(e.b.data.definitions) {
     vdef = el::def(e, v);
     if vdef.def_type == el::DT_ENUM_VALUE && vdef.parent == d {
@@ -1166,24 +1166,23 @@ fn has_value_cycle(e: el::El, d: integer, visiting: vector<integer>) -> boolean 
     return true;
   }
   next_vis = visiting + [d];
-  df = el::def(e, d);
-  if df.def_type == el::DT_ENUM {
+  if e.b.data.definitions[d]!.def_type == el::DT_ENUM {
     for c in 0..len(e.b.data.definitions) {
-      cd = el::def(e, c);
-      if cd.parent == d && cd.def_type == el::DT_ENUM_VALUE && has_value_cycle(e, c, next_vis) {
+      if e.b.data.definitions[c]!.parent == d && e.b.data.definitions[c]!.def_type == el::DT_ENUM_VALUE && has_value_cycle(e, c, next_vis) {
         return true;
       }
     }
     return false;
   }
-  for a in df.attributes {
-    if a.constant || out_of_line(e, d, a#index) {
+  nat = len(e.b.data.definitions[d]!.attributes);
+  for ai in 0..nat {
+    if e.b.data.definitions[d]!.attributes[ai]!.constant || out_of_line(e, d, ai) {
       continue;
     }
     children: vector<integer> = [];
-    inline_field_defs(a.typedef[0] ?? ir::TyVoid, children);
+    inline_field_defs(e.b.data.definitions[d]!.attributes[ai]!.typedef[0] ?? ir::TyVoid, children);
     for ch in children {
-      ct = el::def(e, ch).def_type;
+      ct = e.b.data.definitions[ch]!.def_type;
       if (ct == el::DT_STRUCT || ct == el::DT_ENUM || ct == el::DT_ENUM_VALUE) && has_value_cycle(e, ch, next_vis) {
         return true;
       }
@@ -1195,17 +1194,18 @@ fn has_value_cycle(e: el::El, d: integer, visiting: vector<integer>) -> boolean 
 fn value_cycles(e: el::El, start_def: integer) -> boolean {
   found = false;
   for d in start_def..len(e.b.data.definitions) {
-    df = el::def(e, d);
-    if (df.def_type != el::DT_STRUCT && df.def_type != el::DT_ENUM) || el_types::is_open_instance(e, d) {
+    dt = e.b.data.definitions[d]!.def_type;
+    if (dt != el::DT_STRUCT && dt != el::DT_ENUM) || el_types::is_open_instance(e, d) {
       continue;
     }
     if has_value_cycle(e, d, []) {
       found = true;
-      if starts_with(df.name, "__") || starts_with(df.name, "Self") {
+      dname = e.b.data.definitions[d]!.name;
+      if starts_with(dname, "__") || starts_with(dname, "Self") {
         continue;
       }
-      noun = if df.def_type == el::DT_ENUM { "Enum" } else { "Struct" };
-      el::diag_error(e, -1, "{noun} '{df.name}' contains itself (directly or indirectly) — use reference<{df.name}> to break the cycle");
+      noun = if dt == el::DT_ENUM { "Enum" } else { "Struct" };
+      el::diag_error(e, -1, "{noun} '{dname}' contains itself (directly or indirectly) — use reference<{dname}> to break the cycle");
     }
   }
   found
@@ -1217,14 +1217,18 @@ fn value_cycles(e: el::El, start_def: integer) -> boolean {
 // so only a struct host is asked.)
 fn recursive_structs(e: el::El, start_def: integer) -> boolean {
   found = false;
-  for d in 0..len(e.b.data.definitions) {
-    df = el::def(e, d);
-    if d < start_def || df.def_type != el::DT_STRUCT || starts_with(df.name, "__") || starts_with(df.name, "Self") || df.name.contains("<") {
+  for d in start_def..len(e.b.data.definitions) {
+    if e.b.data.definitions[d]!.def_type != el::DT_STRUCT {
       continue;
     }
-    for a in df.attributes {
-      ft = a.typedef[0] ?? ir::TyVoid;
-      if ft is TyOptional || !out_of_line(e, d, a#index) {
+    dname = e.b.data.definitions[d]!.name;
+    if starts_with(dname, "__") || starts_with(dname, "Self") || dname.contains("<") {
+      continue;
+    }
+    nat = len(e.b.data.definitions[d]!.attributes);
+    for ai in 0..nat {
+      ft = e.b.data.definitions[d]!.attributes[ai]!.typedef[0] ?? ir::TyVoid;
+      if ft is TyOptional || !out_of_line(e, d, ai) {
         continue;
       }
       target = match el_types::base(ft) { TyReference { n: t } => t, _ => -1 };
@@ -1232,8 +1236,9 @@ fn recursive_structs(e: el::El, start_def: integer) -> boolean {
         continue;
       }
       found = true;
-      tn = el::def(e, target).name;
-      el::diag_error(e, -1, "`{df.name}.{a.name}: {tn}` makes every {df.name} contain another {df.name} — make it `{tn}?`");
+      tn = e.b.data.definitions[target]!.name;
+      an = e.b.data.definitions[d]!.attributes[ai]!.name;
+      el::diag_error(e, -1, "`{dname}.{an}: {tn}` makes every {dname} contain another {dname} — make it `{tn}?`");
     }
   }
   found
@@ -1274,7 +1279,7 @@ fn reaches_present(e: el::El, from: integer, goal: integer) -> boolean {
 // a struct enum — `S` or `S?`, no pointer — whose fields reach `d` again inline, so it cannot
 // lie inside its host.
 pub fn out_of_line(e: el::El, d: integer, a: integer) -> boolean {
-  at = el::def(e, d).attributes[a];
+  at = e.b.data.definitions[d]!.attributes[a];
   if at == null || at!.constant {
     return false;
   }

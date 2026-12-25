@@ -220,6 +220,7 @@ def main():
     ap.add_argument("--defs", default=os.environ.get("LOFT_ELAB_DEFS", ""))
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--max", type=int, default=40, help="`fam`: programs read; `one`: diff lines")
+    scratch.add_tools_flag(ap)
     o = ap.parse_args()
     if o.tools:
         o.defs = o.defs or os.path.join(o.tools, "defs", "defs")

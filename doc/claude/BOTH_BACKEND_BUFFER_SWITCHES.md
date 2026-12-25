@@ -117,6 +117,11 @@ its slot first (a `??` on one of its fields, `t = if c { h.node } else { h.alt }
 d`): the bind is written out per arm, each projection arm binds a view, and a write into the
 chosen place after the bind is read back through `t` (`binding/B-Copy/2910-…`).
 
+**`LOFT_RESERVED_LIFT_EVERY_ARM=1`** (`@FR-H-FreeTwice`, scope pass, BOTH backends) keeps such a
+bind in its value form where no arm is a view too (`one = if c { S {…} } else { mk() }` in a loop,
+with `out = first(out, one)` after it): `one` takes the literal arm's work store, the next pass
+releases it as the displaced record and the exit releases it again (`heap/H-FreeTwice/a-local-bound-…`).
+
 **`LOFT_NO_HANDLE_RETAIN=1`** (`(G-Hold)`, default-ON, scope pass, BOTH backends) takes no
 hold for a generator handle a second holder takes while its source keeps one
 (`scopes::handles::retain_shared_handles`, `OpCoroutineRetain`): the second holder's free

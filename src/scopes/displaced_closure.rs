@@ -114,6 +114,9 @@ pub(crate) fn answers_own_closure(call: &Value, vars: &Function, data: &Data) ->
     let Value::Call(f, args) = call.unspan() else {
         return false;
     };
+    if crate::closure_copy::is_copier(data, *f) {
+        return true;
+    }
     let def = data.def(*f);
     matches!(def.def_type, DefType::Function)
         && !def.is_operator()
@@ -134,6 +137,9 @@ pub(crate) fn answer_is_the_callers(call: &Value, vars: &Function, data: &Data) 
     let Value::Call(f, args) = call.unspan() else {
         return false;
     };
+    if crate::closure_copy::is_copier(data, *f) {
+        return true;
+    }
     let def = data.def(*f);
     matches!(def.def_type, DefType::Function)
         && !def.is_operator()
