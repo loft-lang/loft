@@ -1146,8 +1146,12 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
       rebound_params += [p];
     }
   }
+  // The buffers whose free this walk has placed.  A placed free is guarded by its adopter, so it
+  // reads as a pair again where it went behind `i`: two of them, each moved past the other,
+  // never end the walk.
+  placed: vector<integer> = [];
   i = 0;
-  #ends "each round steps i or removes ls[i]; a free it moves goes to the first statement naming pw, so meeting it again moves it no later than i, and i steps on"
+  #ends "each round steps i, removes ls[i], or places the free of a buffer once: placed remembers it, and there are finitely many buffers"
   while i < len(ls) {
     pb = -1;
     pw = -1;
@@ -1158,7 +1162,7 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
             guarded = def_nr == s.ops.free_if_distinct && len(args) > 1 && match scope_fn::unspan(args[1]!) { NdVar { n: x } => scope_scan::get(s.literal_buffer, bv) == x, _ => false };
             if def_nr == s.ops.free_ref || guarded {
               w = scope_scan::get(s.literal_buffer, bv);
-              if w >= 0 && w != bv {
+              if w >= 0 && w != bv && !placed.contains(bv) {
                 pb = bv;
                 pw = w;
               }
@@ -1202,6 +1206,7 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
       continue;
     }
     scope_scan::remove_node(ls, i);
+    placed += [pb];
     at = len(ls);
     for op in ls {
       if at == len(ls) && mentions(op, pw) {

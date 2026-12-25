@@ -496,6 +496,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**Two records made in one function, each captured by a closure, compile.**  Where their elements
+had a drop hook and each record was handed to a function with its closure, the compiler never
+finished.
+
 **A function that ends by calling an unnamed closure answers what that closure answers.**
 `n = made(1); pick(c, n, made(2))()` as a function's last expression answered a number out of
 nothing, or stopped the program where the answer was a struct or a vector; the native build
