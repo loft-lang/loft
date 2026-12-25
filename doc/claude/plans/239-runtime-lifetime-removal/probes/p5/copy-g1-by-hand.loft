@@ -1,0 +1,7 @@
+// @PLN239 P5 S8, @FR-L-CapHeap — the copy written out at the call: the closure `either` makes itself leaked before the moved variant took it.
+// Prints `4 9 4`.
+struct P { a: integer }
+fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
+fn copy(f: fn() -> integer) -> fn() -> integer { q = P { a: f() }; fn() -> integer { q.a } }
+fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { f } }
+fn main() { f = made(4); println("{either(false, copy(f))()} {either(true, copy(f))()} {f()}"); }

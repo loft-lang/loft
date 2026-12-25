@@ -101,7 +101,7 @@ mod convert;
 mod delivery;
 mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
-pub(crate) use displaced_closure::{answer_is_the_callers, answers_own_closure};
+pub(crate) use displaced_closure::{answer_is_the_callers, answers_own_closure, released_here};
 pub(crate) use held_answer::{any_exit, fold_held_answer, hands_back};
 mod disturbance;
 mod drops;

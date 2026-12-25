@@ -57,8 +57,12 @@ link's owner still holds it.  The bisect step for a read after free of a closure
 backends) takes the closure a call answers for one it was lent whenever an argument carries a
 closure.  With it off (`displaced_closure::answer_is_the_callers`), the callee's body is read: a
 parameter it only calls is not its answer, so the caller releases what `either(c, f)()` answers,
-and what an assignment displaces.  The bisect step for a leaked closure of a call that takes one.
-Guard: `L-CapOwn/2929s-an-answer-is-the-callers-where-the-callee-only-calls-what-it-was-lent.loft`.
+and what an assignment displaces.  The same reading picks the callee's moved variant for a closure
+nothing names (`either(c, copy(f))`, `variants::unnamed`), a branch with one in every arm included,
+and lets that variant hand its parameter on at an exit.  The bisect step for a leaked closure of a
+call that takes one.  Guards, in `L-CapOwn/`:
+`2929s-an-answer-is-the-callers-where-the-callee-only-calls-what-it-was-lent.loft`,
+`2929u-a-closure-nothing-names-is-its-callees-to-answer-or-release.loft`.
 
 **`LOFT_NO_DISPLACED_CLOSURE_RELEASE=1`** (`@FR-L-CapOwn`, after the scope pass, BOTH backends)
 leaves the closure `f = made(1); f = made(2)` displaces to the scan, which declines where `f` is
