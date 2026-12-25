@@ -658,8 +658,12 @@ match v {
 }
 ```
 
-**`..` skips the middle.** Put it between the elements you care about. The vector may be any
-length that leaves room for them:
+An element takes what an arm takes: `[1 | 2, x]` asks for 1 or 2 first, and `[7..9]` is one
+element from 7 up to, not including, 9. The same holds in a tuple pattern: `(1 | 2, "x" | "y")`,
+`(10..20, s)`.
+
+**`..` skips the middle.** Put it between the elements you care about, with a comma on each
+side that has an element. The vector may be any length that leaves room for them:
 
 ```
 match v {

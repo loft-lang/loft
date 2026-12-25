@@ -1,0 +1,73 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-P-Position — a pattern is read the same in an arm, a field, a tuple element and a slice
+// element.  A tuple element and a slice element each had a reader of their own, which handed
+// a literal's text to the expression parser: `[7 | 8]` asked for 15 (the bitwise or) and
+// `((7 | 8), _)` did too, `[7..9]` was read as `[7, .., 9]`, and a bare `7 | 8` or a range in
+// a tuple element was refused.
+// @FR-P-Alt: `7 | 8` lists two alternatives at every position, over numbers and texts.
+// @FR-P-Range: `7..9` is one value in that range; a slice's rest is `..` after a comma.
+// @FR-P-Cap: `n: 1 | 2` in a tuple element binds the element and tests it.
+//
+// @falsified-at: f5688e67f — interpret exit 3 -> 0, native exit 3 -> 0
+//   CHANNEL: exit on both backends — the control refuses the file at its first tail alternation.
+//   ARMED: LOFT_LEAK_CHECK=1.
+
+fn in_slice(v: vector<integer>) -> text {
+  match v {
+    [.., 7 | 8, 9] => "tail",
+    [a, 3..=5, b] => "mid{a}{b}",
+    [-7 | 7, ..rest] => "neg{len(rest)}",
+    [1, .., 9] => "gap",
+    [x, ..] if x > 100 => "big",
+    _ => "-"
+  }
+}
+
+fn one(v: vector<integer>) -> text { match v { [7..9] => "in", [1 | 2] => "low", _ => "-" } }
+
+fn floats(v: vector<float>) -> text { match v { [1.5 | 2.5, ..] => "f", [0.0..1.0] => "unit", _ => "-" } }
+
+fn texts(v: vector<text>) -> text { match v { ["a" | "b", second] => "ab{second}", [.., "z" | "y"] => "zy", _ => "-" } }
+
+fn in_tuple(p: (integer, text)) -> text {
+  match p {
+    (n: 1 | 2, "x" | "y") => "A{n}",
+    (10..20, s) => "B{s}",
+    ((30 | 31), _) => "C",
+    (-5..=-1, _) => "D",
+    (4 | 40..=42, _) => "E",
+    _ => "-"
+  }
+}
+
+#test
+fn test_an_alternation_and_a_range_in_a_slice_element() {
+  a = "{in_slice([1, 7, 9])} {in_slice([1, 8, 9])} {in_slice([6, 4, 2])} {in_slice([-7, 1, 1, 1])} {in_slice([7])}";
+  assert(a == "tail tail mid62 neg3 neg0", "before and after the rest: {a}");
+  b = "{in_slice([1, 5, 5, 9])} {in_slice([200, 1])} {in_slice([15])} {in_slice([])}";
+  assert(b == "gap big - -", "a rest, a guard and no match are what they were: {b}");
+}
+
+#test
+fn test_a_range_is_one_element_not_two_around_a_rest() {
+  c = "{one([7])} {one([8])} {one([9])} {one([7, 9])} {one([7, 5, 9])} {one([1])} {one([2])} {one([3])}";
+  assert(c == "in in - - - low low -", "`[7..9]` and `[1 | 2]` over one element: {c}");
+}
+
+#test
+fn test_floats_and_texts() {
+  f = "{floats([1.5, 9.0])} {floats([2.5])} {floats([0.5])} {floats([1.0])} {floats([3.0])}";
+  assert(f == "f f unit - -", "floats: {f}");
+  t = "{texts(["a", "q"])} {texts(["b", "r"])} {texts(["c", "y"])} {texts(["c", "d", "z"])} {texts(["c"])}";
+  assert(t == "abq abr zy zy -", "texts: {t}");
+}
+
+#test
+fn test_a_tuple_element() {
+  d = "{in_tuple((1, "x"))} {in_tuple((2, "y"))} {in_tuple((3, "x"))} {in_tuple((15, "k"))} {in_tuple((20, "k"))}";
+  assert(d == "A1 A2 - Bk -", "a capture of an alternation, and a range: {d}");
+  g = "{in_tuple((31, "k"))} {in_tuple((15, "k"))} {in_tuple((-3, "k"))} {in_tuple((41, "k"))} {in_tuple((4, "k"))} {in_tuple((0, "k"))}";
+  assert(g == "C Bk D E E -", "a group, a negative range, a literal beside a range: {g}");
+}

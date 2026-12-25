@@ -6,6 +6,18 @@
 > what it cost, and what closed it.  The rules doc carries the CURRENT state (how many are open,
 > and which); everything below is the record behind it.
 
+## Deviations carried by matching.md until 2026-12-25
+
+* **`(P-Alt)` and `(P-Range)` at a tuple and a slice element** *(2026-12-25, loft#3028, loft#3029; a part of `D-match-29`)*.
+  An alternation of literals was computed as a bitwise or in a slice element (`[7 | 8]` asked
+  for 15) and in a parenthesised tuple element, and refused bare in a tuple element; a range
+  was refused in a tuple and a slice element, and `[7..9]` was read as `[7, .., 9]`.  A tuple
+  element and a slice element had each their own literal reader, which handed the text to the
+  expression parser.  Both now call the reader a field uses (`parse_field_sub_pattern`), which
+  is `(P-Position)`; the matrix went from 98 to 121 of 176 cells right, 8 wrong to 3.  Guard:
+  `tests/scripts/3030-a-pattern-is-read-the-same-at-every-position.loft`.  `D-match-29` itself is open in
+  matching.md, for the forms still refused.
+
 ## Deviations carried by matching.md until 2026-12-22
 
 * **D-match-27** *(opened 2026-12-22, CLOSED 2026-12-22)* — (P-Cap-View).  A capture of a whole
