@@ -28,6 +28,7 @@ use scope_backings;
 use scope_handles;
 use scope_view_walk;
 use scope_closure_keep;
+use scope_pass_handover;
 use binds;
 
 pub fn capture_attr_is_cascade_relevant(b: ir::Bundle, record: integer, a: integer) -> boolean {
@@ -786,7 +787,9 @@ struct ReleaseOps {
   unsettled: vector<integer>,
   blocked: boolean,
   // loft#2889 — the record locals built in a fn field of a struct the frame hands to a call.
-  handed: vector<integer>
+  handed: vector<integer>,
+  // loft#2961 — what each record local took from the frame.
+  took: vector<scope_pass_handover::Took>
 }
 
 // `@FR-L-CapOwn`: every release of a
@@ -808,7 +811,7 @@ pub fn cascade_before_record_frees(b: ir::Bundle, ops: scope_scan::Ops, settled:
     // liveness test (@PLN239 P1c S3).
     plain: vector<integer> = if env_variable("LOFT_NO_CLASSED_CASCADE") != null { [] } else { scope_closure_keep::one_holder_records(b, d.variables, d.code[0]!) };
     handed: vector<integer> = if env_variable("LOFT_NO_HANDED_BUILD_IDENTITY") != null { [] } else { handed_record_locals(b, d.variables, d.code[0]!) };
-    rx = ReleaseOps { ops: ops, live: live, eq_ref: scope_fn::def_nr(b, "OpEqRef"), plain: plain, settled: settled, unsettled: unsettled, blocked: false, handed: handed };
+    rx = ReleaseOps { ops: ops, live: live, eq_ref: scope_fn::def_nr(b, "OpEqRef"), plain: plain, settled: settled, unsettled: unsettled, blocked: false, handed: handed, took: scope_pass_handover::taken_by(b, d.code[0]!, d.variables) };
     code = patch_statement_lists(b, rx, d.code[0]!, d.variables);
     if rx.blocked {
       refuse += [i];
@@ -877,7 +880,7 @@ fn patch(b: ir::Bundle, rx: ReleaseOps, list: vector<ir::Node>, f: ir::Function)
       note_cascade(rx, c);
       out += [op];
       cascade = ir::NdIf { cond: ir::NdCall { def_nr: rx.ops.conv_bool_from_ref, args: [ir::NdVar { n: t }] }, t: ir::NdCall { def_nr: c, args: [ir::NdVar { n: t }] }, f: ir::NdNull };
-      placed = unless_own_build(rx, t, cascade, f);
+      placed = unless_own_build(b, rx, t, cascade, f);
       if at + 1 >= len(list) || "{list[at + 1]!}" != "{placed}" {
         out += [placed];
       }
@@ -1040,7 +1043,7 @@ fn handed_locals_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, child_rec: in
 // loft#2284: a displaced fn-field
 // record this frame itself built (a `___clos_N` of its type, by identity) is left behind: that
 // local is emptied and no cascade runs.
-fn unless_own_build(rx: ReleaseOps, t: integer, cascade: ir::Node, f: ir::Function) -> ir::Node {
+fn unless_own_build(b: ir::Bundle, rx: ReleaseOps, t: integer, cascade: ir::Node, f: ir::Function) -> ir::Node {
   if rx.eq_ref == opt_names::NONE || rx.ops.null_ref_sentinel == opt_names::NONE {
     return cascade;
   }
@@ -1058,7 +1061,7 @@ fn unless_own_build(rx: ReleaseOps, t: integer, cascade: ir::Node, f: ir::Functi
     if scope_capture_builds::is_record_local(f, w) && !scope_fn::has(rx.handed, w) {
       match scope_fn::base(scope_fn::tp(f, w)) {
         TyReference { n: x } => if x == r {
-          rest = ir::NdIf { cond: ir::NdCall { def_nr: rx.eq_ref, args: [ir::NdVar { n: t }, ir::NdVar { n: w }] }, t: scope_fn::v_set(w, ir::NdCall { def_nr: rx.ops.null_ref_sentinel, args: [] }), f: rest };
+          rest = ir::NdIf { cond: ir::NdCall { def_nr: rx.eq_ref, args: [ir::NdVar { n: t }, ir::NdVar { n: w }] }, t: scope_pass_handover::give_back(b, scope_fn::v_set(w, ir::NdCall { def_nr: rx.ops.null_ref_sentinel, args: [] }), w, rx.took), f: rest };
         },
         _ => {}
       }
@@ -1848,6 +1851,10 @@ pub struct HandedBuild {
   pub leaves: boolean,
   // Does the frame name what the record captured for as long as the host lives (`outlive`)?
   pub outlived: boolean,
+  // Does a loop inside the host's life build the record?
+  pub repeated: boolean,
+  // …and the host with it, its old value going as a whole?
+  pub rebuilt: boolean,
   // Is the record built in a loop, in a host that is stored nowhere else?
   pub each_pass: boolean
 }
@@ -1919,6 +1926,25 @@ fn first_fill(l: Lifetimes, v: integer) -> vector<integer>? {
     }
   }
   null
+}
+
+// Is `record` built in a loop inside the life of its struct `host`, so that a pass builds it over
+// what the pass before captured?
+fn rebuilt_in_a_loop(l: Lifetimes, record: integer, host: integer) -> boolean {
+  made = first_fill(l, host);
+  if made == null {
+    return false;
+  }
+  for m in l.moments {
+    if m.record == record && shared_blocks(made!, m.path) == len(made!) {
+      for i in len(made!)..len(m.path) {
+        if m.path[i]! % 2 == 1 {
+          return true;
+        }
+      }
+    }
+  }
+  false
 }
 
 fn built_in_a_loop(l: Lifetimes, record: integer) -> boolean {
@@ -2107,7 +2133,7 @@ pub fn handed_host_builds(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, co
   // `(from, to)` in pairs: what `from` holds is reached through `to` as well.
   reached: vector<integer> = [];
   sources: vector<integer> = [];
-  handed_walk(o, b, f, code, HostOps { child_rec: scope_fn::def_nr(b, "OpChildRec"), get_field: scope_fn::def_nr(b, "OpGetField"), copy_record: scope_fn::def_nr(b, "OpCopyRecord"), set_ref: scope_fn::def_nr(b, "OpSetDbRef") }, hosts, handed, copies, reached, sources);
+  handed_walk(o, b, f, code, HostOps { child_rec: scope_fn::def_nr(b, "OpChildRec"), get_field: scope_fn::def_nr(b, "OpGetField"), copy_record: scope_fn::def_nr(b, "OpCopyRecord"), set_ref: scope_fn::def_nr(b, "OpSetDbRef"), create_stack: scope_fn::def_nr(b, "OpCreateStack") }, hosts, handed, copies, reached, sources);
   out: vector<HandedBuild> = [];
   if len(hosts) == 0 {
     return out;
@@ -2128,13 +2154,17 @@ pub fn handed_host_builds(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, co
   drop_returned_copies(code, scope_fn::def_nr(b, "OpCopyRecord"), false, kept_in);
   lives = Lifetimes { at: 0, moments: [] };
   read_lifetimes(o, b, code, scope_fn::def_nr(b, "OpDatabase"), scope_fn::def_nr(b, "OpSetDbRef"), [], lives);
+  // The records a struct literal builds, the struct's old value going as a whole.
+  whole: vector<integer> = [];
+  literal_records(code, whole);
   for hb in hosts {
-    out += [HandedBuild { record_local: hb.record_local, host: hb.host, handed: scope_fn::has(handed, hb.host), field: hb.field, tp: hb.tp, leaves: scope_fn::is_argument(f, hb.host) || scope_fn::has(sources, hb.host), outlived: outlive(lives, hb.record_local, follow_on(copies + reached, hb.host)), each_pass: built_in_a_loop(lives, hb.record_local) && len(follow_on(kept_in, hb.host)) == 1 }];
+    again = rebuilt_in_a_loop(lives, hb.record_local, hb.host);
+    out += [HandedBuild { record_local: hb.record_local, host: hb.host, handed: scope_fn::has(handed, hb.host), field: hb.field, tp: hb.tp, leaves: scope_fn::is_argument(f, hb.host) || scope_fn::has(sources, hb.host), outlived: outlive(lives, hb.record_local, follow_on(copies + reached, hb.host)), repeated: again, rebuilt: again && scope_fn::has(whole, hb.record_local), each_pass: built_in_a_loop(lives, hb.record_local) && len(follow_on(kept_in, hb.host)) == 1 }];
   }
   out
 }
 
-struct HostOps { child_rec: integer, get_field: integer, copy_record: integer, set_ref: integer }
+struct HostOps { child_rec: integer, get_field: integer, copy_record: integer, set_ref: integer, create_stack: integer }
 
 // Add to `found` every local whose value moves on, over the pairs `(from, to)`, into one that is in
 // it.
@@ -2204,16 +2234,52 @@ fn reaches(o: scope_scan::Ops, b: ir::Bundle, v: ir::Node, to: integer, reached:
   }
 }
 
+// A view of a struct is that struct: what is written through local `to` is in there.
+fn views_a_struct(f: ir::Function, rhs: ir::Node, to: integer, ho: HostOps, reached: &vector<integer>) {
+  t = scope_fn::base(scope_fn::tp(f, to));
+  if !(t is TyReference || t is TyRefVar) {
+    return;
+  }
+  match scope_fn::unspan(rhs) {
+    NdCall { def_nr: d, args } => if (d == ho.get_field || d == ho.create_stack) && len(args) > 0 {
+      of = base_var(args[0]!);
+      if of >= 0 {
+        reached += [to, of];
+      }
+    },
+    _ => {}
+  }
+}
+
+fn literal_records(n: ir::Node, out: &vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdBlock { block } => if block[0]!.name == "fn_ref_field_set" {
+      for op in block[0]!.operators {
+        match scope_fn::unspan(op) { NdSet { var } => { out += [var]; }, _ => {} }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    literal_records(ch, out);
+  }
+}
+
 fn handed_walk(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, n: ir::Node, ho: HostOps, hosts: vector<HandedBuild>, handed: vector<integer>, copies: vector<integer>, reached: &vector<integer>, sources: &vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
-    NdTuplePut { var: to, inner } => if holds_a_store(scope_fn::tp(f, to)) {
-      reaches(o, b, inner, to, reached);
+    NdTuplePut { var: to, inner } => {
+      if holds_a_store(scope_fn::tp(f, to)) {
+        reaches(o, b, inner, to, reached);
+      }
+      views_a_struct(f, inner, to, ho, reached);
     },
     NdSet { var: w, inner } => if !scope_fn::name(f, w).starts_with("___clos_") {
       if holds_a_store(scope_fn::tp(f, w)) {
         reaches(o, b, inner, w, reached);
       }
+      views_a_struct(f, inner, w, ho, reached);
     } else {
       match scope_fn::unspan(inner) {
         NdCall { def_nr: op, args } => if op == ho.child_rec && len(args) > 1 {
@@ -2225,7 +2291,7 @@ fn handed_walk(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, n: ir::Node, 
             NdCall { def_nr: g, args: gargs } => if g == ho.get_field && len(gargs) > 0 && ftp >= 0 {
               h = base_var(gargs[0]!);
               if h >= 0 {
-                hosts += [HandedBuild { record_local: w, host: h, handed: false, field: args[0]!, tp: ftp, leaves: false, outlived: false, each_pass: false }];
+                hosts += [HandedBuild { record_local: w, host: h, handed: false, field: args[0]!, tp: ftp, leaves: false, outlived: false, repeated: false, rebuilt: false, each_pass: false }];
                 reached += [w, h];
               }
             },
@@ -2274,7 +2340,7 @@ fn is_drop_def(d: ir::Definition) -> boolean {
 }
 
 // The variable an accessor chain is rooted at, -1 for none.
-fn base_var(n: ir::Node) -> integer {
+pub fn base_var(n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdVar { n: v } => v,
     NdCall { args } => if len(args) > 0 { base_var(args[0]!) } else { -1 },

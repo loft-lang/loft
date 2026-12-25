@@ -366,7 +366,7 @@ fn backings_walk(n: ir::Node, f: ir::Function, get_field: integer, literal: bool
 }
 
 // A vector local's `__vdb_N` or a call's `__ref_N`.
-fn is_backing_name(f: ir::Function, bv: integer) -> boolean {
+pub fn is_backing_name(f: ir::Function, bv: integer) -> boolean {
   nm = scope_fn::fn_label(f, bv);
   nm.starts_with("__vdb_") || nm.starts_with("__ref_")
 }

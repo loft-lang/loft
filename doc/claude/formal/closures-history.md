@@ -1259,6 +1259,13 @@ permanent refusal as distance from the spec overstates the register by one.
 Opened and closed in the same change, by the `(T-Chk-Lam)` walk; the chapter's `OPEN:` line
 never carried it.
 
+* **D-clo-54, narrowed** *(2026-12-25; loft#2961)* — `(L-CapOwn)`: the frame's name for a store a
+  loop pass makes lived on after a closure took the store, so the next pass filled or freed what a
+  kept closure read.  Closed: a struct holding a closure given a second name, its closure written
+  through a view or written twice under a condition, a lambda or a call's answer returned from the
+  pass (`probes/p5/2961-*.loft` of @PLN239), and a call's vector captured in a pass.  The store has
+  one owning name at a time (`src/scopes/pass_handover.rs`, `returned_build.rs`).  Guards
+  `2961i-*` to `2961k-*` (`L-CapOwn`), `2961l-*` (`L-CapKeep`).
 * **D-clo-53** *(opened 2026-12, CLOSED 2026-12-24; loft#2929)* — `(L-CapOne)` named no owner where a
   function answers EITHER of two lambdas and the closure they may share has no name that holds it on
   every run: an arm that is a call's answer, or a local bound again under a condition.  The parser

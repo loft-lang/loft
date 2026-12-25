@@ -1,0 +1,5 @@
+// @FR-L-CapOwn, D-clo-54 (loft#3002).  Wanted: `103` three times, nothing leaked.  Today: `303`, nothing reported.
+struct H { f: fn(integer) -> integer }
+fn zero() -> H { H { f: fn(q: integer) -> integer { q } } }
+fn mk(n: integer) -> integer { g = zero(); h = zero(); for i in 0..n { x = [i, 30 + i]; h = H { f: fn(q: integer) -> integer { q + x[1]! } }; h = H { f: fn(q: integer) -> integer { q + x[0]! } }; if i == 1 { g = h; h = H { f: fn(q: integer) -> integer { q + 9 } }; } } g.f(0) * 100 + h.f(0) }
+fn main() { for z in 0..3 { noise = [z, z, z]; assert_eq(len(noise), 3, "n"); println("{mk(4)}"); } }

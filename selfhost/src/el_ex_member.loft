@@ -227,9 +227,15 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // The same through a CALL's result (`mk(1).f(21)`) or an indexed element (`vs[0].f(3)`, `es["a"].f(3)`):
   // the record held in a ref first (`fn_ref_field_base`), the field read from it.  The method of
   // that name wins, as a field call is only what is left when no method answers.
-  if call && (e.p.nodes[re!] is SCall || e.p.nodes[re!] is SIndex) {
+  // (…or a member of a call's result, `mk().h.f(1)`: what makes that record runs once, ahead of both
+  // halves of the field, `host_statements`.)
+  of_call = call && field_path_of_call(e, re!);
+  if call && (of_call || e.p.nodes[re!] is SCall || e.p.nodes[re!] is SIndex) {
     is_idx_recv = e.p.nodes[re!] is SIndex;
-    hx = el_ex_assign::expression(e, vars, re!);
+    hx = match e.p.nodes[re!] {
+      SMember { at: ma, e: mre, name: mn } => if of_call { member(e, vars, ma, mre, mn, [], false, true) } else { el_ex_assign::expression(e, vars, re!) },
+      _ => el_ex_assign::expression(e, vars, re!)
+    };
     if is_idx_recv && is_nullable_wrapper(e, hx.tp) {
       rth = el_ex_into::read_through_tag(e, vars, hx);
       if rth != null {
@@ -239,7 +245,10 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     hd = if (hx.tp is TyOptional) && !is_idx_recv { -1 } else { struct_ref(e, el_types::base(hx.tp)) };
     ha = if hd >= 0 && el_ex_object::literal_def(e, hd) { attr_nr(el::def(e, hd), name) } else { -1 };
     hft = if ha >= 0 { el::def(e, hd).attributes[ha]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
-    if ha >= 0 && el_types::base(hft) is TyFunction && (is_idx_recv || match el_ir::unspan(hx.code) { NdCall { def_nr: hc } => starts_with(el::def(e, hc).name, "n_"), _ => false }) {
+    if ha >= 0 && el_types::base(hft) is TyFunction && (is_idx_recv || of_call || match el_ir::unspan(hx.code) { NdCall { def_nr: hc } => starts_with(el::def(e, hc).name, "n_"), _ => false }) {
+      if of_call {
+        return field_of_call_member(e, vars, hx, hd, hft, name, args);
+      }
       host = ir::TyReference { n: hd, dep: if is_idx_recv { el_types::deps(hx.tp) } else { [] } };
       hw = if is_idx_recv { el_vars::create_unique(vars, "__fn_host", host) } else { el_vars::work_ref(vars, host) };
       if is_idx_recv {
@@ -846,7 +855,8 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
   if e.first_pass {
     return null;
   }
-  droppable = el_types::owns_droppable(e, d, []);
+  // (…or that holds a closure: a copy of it would share what the closure owns, `@FR-L-CapOwn`.)
+  droppable = el_types::owns_droppable(e, d, []) || el_types::type_carries_closure(e, ir::TyReference { n: d, dep: [] });
   match el_ir::unspan(proj) {
     NdCall { def_nr: pd, args: pargs } => {
       pn = el::def(e, pd).name;
@@ -2118,6 +2128,55 @@ fn field_path_of_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   match e.p.nodes[n] {
     SMember { e: me, call: mc } => !mc && me != null && match e.p.nodes[me!] { SName { name: mn, member: mm } => mm == "" && (el_vars::var(vars, mn) >= 0 || len([for c in e.captures if c.name == mn { 1 }]) > 0), SMember { at: _ } => field_path_of_local(e, vars, me!), _ => false },
     _ => false
+  }
+}
+
+// Is syntax node `n` a field path off a call, `mk().h` or `mk().h.g`?
+fn field_path_of_call(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SMember { e: me, call: mc } => !mc && me != null && (e.p.nodes[me!] is SCall || field_path_of_call(e, me!)),
+    _ => false
+  }
+}
+
+// The call through fn field `name` (type `hft`) of `hx`, a struct `hd` that is a member of a call's
+// result.
+fn field_of_call_member(e: el::El, vars: el_vars::Vars, hx: Ex, hd: integer, hft: ir::TypeT, name: text, args: vector<integer>) -> Ex {
+  ft = el_types::with_deps(hft, []);
+  first: vector<ir::Node> = [];
+  at = host_statements(hx.code, first);
+  fpos = if e.first_pass { 0 } else { field_position(e, hd, name) };
+  half = if !e.first_pass && el_ex_object::fn_field_split(e, hd, name) { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [at, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
+  read = el_ir::v_block([el::cl(e, "OpGetInt4", [at, ir::NdInt { n: fpos }]), half], ft, "fn_ref_field_read");
+  fw = el_vars::create_unique(vars, "__fn_ref_tmp", ft);
+  el_vars::set_defined(vars, fw);
+  cr = el_ex_member::call_ref(e, vars, fw, args);
+  if e.first_pass || el_types::is_unknown(cr.tp) {
+    return cr;
+  }
+  el_vars::set_skip_free(vars, fw, "parse_part_inner");
+  bound = if len(first) == 0 { read } else { el_ir::v_block(first + [read], ft, "fn_ref_field_base") };
+  ex(el_ir::v_block([el_ir::v_set(fw, bound), cr.code], cr.tp, "fn_call_tmp"), cr.tp)
+}
+
+// `host`, a record read through projections, without the statements that make the record at its base
+// (`{ w = mk(); w.h }.g`), which go to `first`: a read that needs the host twice runs them once.
+fn host_statements(host: ir::Node, first: &vector<ir::Node>) -> ir::Node {
+  match host {
+    NdSpan { inner } => host_statements(inner, first),
+    NdCall { def_nr, args } => if len(args) == 0 { host } else {
+      base = host_statements(args[0]!, first);
+      ir::NdCall { def_nr: def_nr, args: [base] + args[1..] }
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) < 2 {
+        return host;
+      }
+      first += ops[0..len(ops) - 1];
+      host_statements(ops[len(ops) - 1]!, first)
+    },
+    _ => host
   }
 }
 

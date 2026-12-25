@@ -13,6 +13,8 @@
 
 use ir;
 use scope_displaced_closure;
+use scope_pass_handover;
+use scope_returned_build;
 use scope_fn;
 use ir_pass_tree;
 use scope_scan;
@@ -302,6 +304,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // other name for it: on the scan's output, before anything reads its frees.
       if why == "" {
         ph.code = scope_displaced_closure::release_displaced(b, ops, ph.code, ph.function);
+        ph.code = scope_pass_handover::hand_over_each_pass(b, ops, ph.code, ph.function);
+        ph.code = scope_pass_handover::release_rebuilt_once(b, ph.code, ph.function);
+        ph.code = scope_returned_build::keep_what_goes_out(b, ph.code, ph.function, b.data.definitions[d_nr]!.returned[0] ?? ir::TyUnknown { n: 0 });
       }
       // Plan-57 last-use freeing — null-init relocation and early free.
       if why == "" {

@@ -410,7 +410,7 @@ with the closure's environment in scope.
 
 **OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-54** *(loft#2929, loft#2961)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
+- **D-clo-54** *(loft#2929, loft#3002)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
   stands for a closure the frame owns and one it does not:
   the answer, called without a name, of a call that hands back the closure it was given or makes one
   (`either(c, n)()`: leaked), where `n` is a parameter, is captured, or writes what it captured (a
@@ -418,11 +418,14 @@ with the closure's environment in scope.
   closure the caller links (`f: &fn() -> integer`, `f = g`: read after free); a local bound again in
   a loop pass that still calls a lambda built over it (`g = fn() { f() }; f = made(i); g()`), or in
   an arm of a choice a lambda of the pass captures (`a = if c { fwd } else { oth = made(i); oth }`),
-  leaked.  In a loop pass (loft#2961, <!-- doc-lint: ok -->
-  `probes/p5/2961-*.loft` of @PLN239): a struct holding a closure given a second name that is kept
-  (freed twice), or its closure written through a view of it (read after free), or written twice, once
-  under a condition (leaked); a lambda on one path and a call's answer on the other, returned from the
-  pass (read after free).  The workaround: a name of its own, bound once, for each closure, and for the
+  leaked.  In a loop pass (loft#3002), a value two closures of the pass capture where both may <!-- doc-lint: ok -->
+  outlive it: a struct moved on between the builds (`h = H { f: fn() { x[1]! } }; if i == 2 { h = H {
+  f: fn() { x[0]! } }; } if i == 1 { g = h; h = H { … } }`: `g` reads the `x` of a later pass), or two
+  struct names, one built under a condition (leaked).  Which struct reads it last is the run's to say:
+  these wait for a copy at the escape, not for the caller's copy of a closure handed to a call.
+  A local that a branch gives either a call's closure or a lambda over a
+  local, outside a loop: the call's closure is never released (`g = if c { made(k) } else { fn() {
+  x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the
   answer of such a call; in a loop, build the closure in a function of its own.
   Closes with closures as values (@PLN239 P5), whose copy owns its state.
 

@@ -3983,6 +3983,14 @@ pub fn captured_closure_copy() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_CLOSURE_COPY"))
 }
 
+/// `LOFT_NO_PASS_HANDOVER=1` — the frame keeps its names for the vector and the record a pass of
+/// a loop gave to a struct's closure (`pass_handover`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn pass_handover_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_PASS_HANDOVER"))
+}
+
 /// `LOFT_NO_ONE_CAPTURED_BACKING=1` — a vector local captured in a loop keeps a backing per
 /// literal it is bound to (`capture_home`, `@FR-L-CapOwn`).
 #[must_use]
