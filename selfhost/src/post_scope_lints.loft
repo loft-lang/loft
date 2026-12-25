@@ -2024,8 +2024,7 @@ pub fn c_binding_call_unsupported(e: el::El, b: ir::Bundle) {
 fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
   dmap = scope_view_walk::disturbed_params(b);
   nd = len(b.data.definitions);
-  cw_done: vector<boolean> = [for _ in 0..nd { false }];
-  cw_mask: vector<integer> = [for _ in 0..nd { 0 }];
+  walker = scope_view_walk::new_walker(b, dmap);
   for d_nr in std_end..nd {
     def = &b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
@@ -2034,7 +2033,7 @@ fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
     seen: vector<text> = [];
-    for wb in scope_view_walk::written_backs(b, body, def.variables, dmap, cw_done: cw_done, cw_mask: cw_mask) {
+    for wb in scope_view_walk::written_backs_on(walker, b, d_nr, body, def.variables) {
       name = vp_census::author_spelling(scope_fn::name(def.variables, wb.view));
       line = if wb.line == 0 { def.position.line } else { wb.line };
       key = "{name}|{scope_fn::name(def.variables, wb.container)}|{line}";

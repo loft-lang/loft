@@ -62,8 +62,87 @@ fn disabled() -> boolean {
   env_variable("LOFT_NO_LITERAL_HOST") != null
 }
 
+fn scan_set_ref_node(b: ir::Bundle, n: ir::Node, caller: integer, set_ref_op: integer, reach: vector<boolean>, callees: vector<integer>) {
+  match n {
+    NdSpan { inner } => scan_set_ref_node(b, inner, caller, set_ref_op, reach, callees),
+    NdCall { def_nr, args } => {
+      if def_nr == set_ref_op {
+        reach[caller] = true;
+      } else if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.def_type == 1 {
+        if !scope_fn::has(callees, def_nr) {
+          callees += [def_nr];
+        }
+      }
+      for a in args { scan_set_ref_node(b, a, caller, set_ref_op, reach, callees); }
+    },
+    NdCallRef { args } => { for a in args { scan_set_ref_node(b, a, caller, set_ref_op, reach, callees); } },
+    NdBlock { block } => { for o in block[0]!.operators { scan_set_ref_node(b, o, caller, set_ref_op, reach, callees); } },
+    NdLoop { block } => { for o in block[0]!.operators { scan_set_ref_node(b, o, caller, set_ref_op, reach, callees); } },
+    NdInsert { items } => { for o in items { scan_set_ref_node(b, o, caller, set_ref_op, reach, callees); } },
+    NdTuple { items } => { for o in items { scan_set_ref_node(b, o, caller, set_ref_op, reach, callees); } },
+    NdParallel { arms } => { for o in arms { scan_set_ref_node(b, o, caller, set_ref_op, reach, callees); } },
+    NdIf { cond, t, f } => {
+      scan_set_ref_node(b, cond, caller, set_ref_op, reach, callees);
+      scan_set_ref_node(b, t, caller, set_ref_op, reach, callees);
+      scan_set_ref_node(b, f, caller, set_ref_op, reach, callees);
+    },
+    NdIter { create, next, init } => {
+      scan_set_ref_node(b, create, caller, set_ref_op, reach, callees);
+      scan_set_ref_node(b, next, caller, set_ref_op, reach, callees);
+      scan_set_ref_node(b, init, caller, set_ref_op, reach, callees);
+    },
+    NdSet { inner } => scan_set_ref_node(b, inner, caller, set_ref_op, reach, callees),
+    NdReturn { inner } => scan_set_ref_node(b, inner, caller, set_ref_op, reach, callees),
+    NdDrop { inner } => scan_set_ref_node(b, inner, caller, set_ref_op, reach, callees),
+    NdYield { inner } => scan_set_ref_node(b, inner, caller, set_ref_op, reach, callees),
+    NdTuplePut { inner } => scan_set_ref_node(b, inner, caller, set_ref_op, reach, callees),
+    _ => {}
+  }
+}
+
+pub fn set_ref_reach(b: ir::Bundle) -> vector<boolean> {
+  if !has_reference_fields(b) {
+    return [];
+  }
+  nd = len(b.data.definitions);
+  set_ref_op = scope_fn::def_nr(b, "OpSetDbRef");
+  reach: vector<boolean> = [for _ in 0..nd { false }];
+  if set_ref_op < 0 {
+    return reach;
+  }
+  edge_from: vector<integer> = [];
+  edge_to: vector<integer> = [];
+  for d_nr in 0..nd {
+    def = &b.data.definitions[d_nr]!;
+    if def.def_type != 1 || len(def.code) == 0 {
+      continue;
+    }
+    callees: vector<integer> = [];
+    scan_set_ref_node(b, def.code[0]!, d_nr, set_ref_op, reach, callees);
+    for c in callees {
+      edge_from += [d_nr];
+      edge_to += [c];
+    }
+  }
+  for _ in 0..10 {
+    changed = false;
+    for k in 0..len(edge_from) {
+      u = edge_from[k]!;
+      v = edge_to[k]!;
+      if reach[v]! && !reach[u]! {
+        reach[u] = true;
+        changed = true;
+      }
+    }
+    if !changed {
+      break;
+    }
+  }
+  reach
+}
+
 // Every admitted literal of `d`.
-pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function, orig_code: ir::Node, orig_vars: ir::Function) -> ir::Node {
+pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function, orig_code: ir::Node, orig_vars: ir::Function, d_nr: integer = -1, reach_set_ref: vector<boolean> = []) -> ir::Node {
   if disabled() || !binds::is_loft_defined(d) {
     return code;
   }
@@ -71,7 +150,13 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function
   if o == null {
     return code;
   }
-  named = if has_reference_fields(b) { ref_named_locals(b, orig_code, orig_vars) } else { [] };
+  named: vector<integer> = if d_nr >= 0 {
+    if d_nr < len(reach_set_ref) && reach_set_ref[d_nr]! { ref_named_locals(b, orig_code, orig_vars, reach_set_ref) } else { [] }
+  } else if has_reference_fields(b) {
+    ref_named_locals(b, orig_code, orig_vars, reach_set_ref)
+  } else {
+    []
+  };
   plans = admitted(b, code, f, o!, named);
   out = code;
   for p in plans {
@@ -615,20 +700,44 @@ fn distinct_frees(n: ir::Node, p: Plan, o: Ops) -> ir::Node {
 
 // The locals `Function::is_ref_named` answers for (`Walk::carry`): the non-argument locals whose
 // pre-scope dependency chain backs a record written into a user `reference<T>` field.
-fn ref_named_locals(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+fn ref_named_locals(b: ir::Bundle, code: ir::Node, f: ir::Function, reach_set_ref: vector<boolean>) -> vector<integer> {
   out: vector<integer> = [];
-  ref_named_walk(b, code, f, out);
+  ref_named_walk(b, code, f, out, reach_set_ref);
   out
 }
 
-fn ref_named_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  for c in scope_fn::children(u) {
-    ref_named_walk(b, c, f, out);
-  }
-  match u {
+fn ref_named_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>, reach_set_ref: vector<boolean>) {
+  match n {
+    NdSpan { inner } => { ref_named_walk(b, inner, f, out, reach_set_ref); return; },
+    NdBlock { block } => { for c in block[0]!.operators { ref_named_walk(b, c, f, out, reach_set_ref); } return; },
+    NdLoop { block } => { for c in block[0]!.operators { ref_named_walk(b, c, f, out, reach_set_ref); } return; },
+    NdInsert { items } => { for c in items { ref_named_walk(b, c, f, out, reach_set_ref); } return; },
+    NdTuple { items } => { for c in items { ref_named_walk(b, c, f, out, reach_set_ref); } return; },
+    NdParallel { arms } => { for c in arms { ref_named_walk(b, c, f, out, reach_set_ref); } return; },
+    NdCallRef { args } => { for c in args { ref_named_walk(b, c, f, out, reach_set_ref); } return; },
+    NdIf { cond, t, f: fb } => {
+      ref_named_walk(b, cond, f, out, reach_set_ref);
+      ref_named_walk(b, t, f, out, reach_set_ref);
+      ref_named_walk(b, fb, f, out, reach_set_ref);
+      return;
+    },
+    NdIter { create, next, init } => {
+      ref_named_walk(b, create, f, out, reach_set_ref);
+      ref_named_walk(b, next, f, out, reach_set_ref);
+      ref_named_walk(b, init, f, out, reach_set_ref);
+      return;
+    },
+    NdSet { inner } => { ref_named_walk(b, inner, f, out, reach_set_ref); return; },
+    NdReturn { inner } => { ref_named_walk(b, inner, f, out, reach_set_ref); return; },
+    NdDrop { inner } => { ref_named_walk(b, inner, f, out, reach_set_ref); return; },
+    NdYield { inner } => { ref_named_walk(b, inner, f, out, reach_set_ref); return; },
+    NdTuplePut { inner } => { ref_named_walk(b, inner, f, out, reach_set_ref); return; },
     NdCall { def_nr, args } => {
-      nm = b.data.definitions[def_nr]!.name;
+      for c in args {
+        ref_named_walk(b, c, f, out, reach_set_ref);
+      }
+      cdef = &b.data.definitions[def_nr]!;
+      nm = cdef.name;
       if nm == "OpSetDbRef" && len(args) == 3 {
         pos = ir_pass_tree::int_of(args[1]!);
         if pos != null && is_user_ref_field(b, f, args[0]!, pos!) && ref_walk_root(b, args[0]!) >= 0 {
@@ -640,12 +749,14 @@ fn ref_named_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integ
             add_home_chain(f, ref_value_home(b, f, args[2]!), out);
           }
         }
-      } else if !nm.starts_with("Op") && b.data.definitions[def_nr]!.def_type == 1 && len(args) >= 2 {
-        buf = ir_pass_tree::var_of(args[-1]!);
-        if buf != null && buf! < scope_fn::count(f) && scope_fn::fn_label(f, buf!).starts_with("__ref_") {
-          for i in 0..len(args) - 1 {
-            if ref_links_param(b, def_nr, i, 0) {
-              add_home_chain(f, ref_value_home(b, f, args[i]!), out);
+      } else if !nm.starts_with("Op") && cdef.def_type == 1 && len(args) >= 2 {
+        if len(reach_set_ref) == 0 || (def_nr >= 0 && def_nr < len(reach_set_ref) && reach_set_ref[def_nr]!) {
+          buf = ir_pass_tree::var_of(args[-1]!);
+          if buf != null && buf! < scope_fn::count(f) && scope_fn::fn_label(f, buf!).starts_with("__ref_") {
+            for i in 0..len(args) - 1 {
+              if ref_links_param(b, def_nr, i, 0, reach_set_ref) {
+                add_home_chain(f, ref_value_home(b, f, args[i]!), out);
+              }
             }
           }
         }
@@ -806,16 +917,19 @@ fn is_user_ref_field(b: ir::Bundle, f: ir::Function, holder: ir::Node, pos: inte
   false
 }
 
-fn ref_links_param(b: ir::Bundle, d_nr: integer, p: integer, depth: integer) -> boolean {
+fn ref_links_param(b: ir::Bundle, d_nr: integer, p: integer, depth: integer, reach_set_ref: vector<boolean>) -> boolean {
+  if len(reach_set_ref) > 0 && (d_nr < 0 || d_nr >= len(reach_set_ref) || !reach_set_ref[d_nr]!) {
+    return false;
+  }
   seen: vector<integer> = [];
-  ref_links_param_seen(b, d_nr, p, depth, seen)
+  ref_links_param_seen(b, d_nr, p, depth, seen, reach_set_ref)
 }
 
 // `seen` holds each `(d_nr, p)` already searched with its depth (`key * 16 + depth`): one
 // searched at the same depth or shallower reached at least as far under the bound, so a repeat
 // adds nothing.  Without it a function handing `p` to N self-calls is walked N^8 times.
-fn ref_links_param_seen(b: ir::Bundle, d_nr: integer, p: integer, depth: integer, seen: vector<integer>) -> boolean {
-  if depth > 8 || d_nr < 0 || d_nr >= len(b.data.definitions) || len(b.data.definitions[d_nr]!.code) == 0 {
+fn ref_links_param_seen(b: ir::Bundle, d_nr: integer, p: integer, depth: integer, seen: vector<integer>, reach_set_ref: vector<boolean>) -> boolean {
+  if depth > 8 || d_nr < 0 || d_nr >= len(b.data.definitions) || (len(reach_set_ref) > 0 && !reach_set_ref[d_nr]!) || len(b.data.definitions[d_nr]!.code) == 0 {
     return false;
   }
   key = d_nr * 4096 + p;
@@ -825,31 +939,41 @@ fn ref_links_param_seen(b: ir::Bundle, d_nr: integer, p: integer, depth: integer
     }
   }
   seen += [key * 16 + depth];
-  ref_stores_param(b, b.data.definitions[d_nr]!.code[0]!, p, depth, seen)
+  ref_stores_param(b, b.data.definitions[d_nr]!.code[0]!, p, depth, seen, reach_set_ref)
 }
 
-fn ref_stores_param(b: ir::Bundle, n: ir::Node, p: integer, depth: integer, seen: vector<integer>) -> boolean {
-  u = scope_fn::unspan(n);
-  match u {
+fn ref_stores_param(b: ir::Bundle, n: ir::Node, p: integer, depth: integer, seen: vector<integer>, reach_set_ref: vector<boolean>) -> boolean {
+  match n { NdSpan { inner } => return ref_stores_param(b, inner, p, depth, seen, reach_set_ref), _ => {} }
+  match n {
     NdCall { def_nr, args } => {
-      nm = b.data.definitions[def_nr]!.name;
+      cdef = &b.data.definitions[def_nr]!;
+      nm = cdef.name;
       if nm == "OpSetDbRef" && len(args) == 3 && ref_walk_root(b, args[2]!) == p {
         return true;
       }
-      if b.data.definitions[def_nr]!.def_type == 1 {
+      if cdef.def_type == 1 && (len(reach_set_ref) == 0 || (def_nr >= 0 && def_nr < len(reach_set_ref) && reach_set_ref[def_nr]!)) {
         for i in 0..len(args) {
-          if is_var(args[i]!, p) && ref_links_param_seen(b, def_nr, i, depth + 1, seen) {
+          if is_var(args[i]!, p) && ref_links_param_seen(b, def_nr, i, depth + 1, seen, reach_set_ref) {
             return true;
           }
         }
       }
+      for c in args { if ref_stores_param(b, c, p, depth, seen, reach_set_ref) { return true; } }
+      false
     },
-    _ => {}
+    NdSet { inner } => ref_stores_param(b, inner, p, depth, seen, reach_set_ref),
+    NdReturn { inner } => ref_stores_param(b, inner, p, depth, seen, reach_set_ref),
+    NdDrop { inner } => ref_stores_param(b, inner, p, depth, seen, reach_set_ref),
+    NdYield { inner } => ref_stores_param(b, inner, p, depth, seen, reach_set_ref),
+    NdTuplePut { inner } => ref_stores_param(b, inner, p, depth, seen, reach_set_ref),
+    NdIf { cond, t, f } => ref_stores_param(b, cond, p, depth, seen, reach_set_ref) || ref_stores_param(b, t, p, depth, seen, reach_set_ref) || ref_stores_param(b, f, p, depth, seen, reach_set_ref),
+    NdIter { create, next, init } => ref_stores_param(b, create, p, depth, seen, reach_set_ref) || ref_stores_param(b, next, p, depth, seen, reach_set_ref) || ref_stores_param(b, init, p, depth, seen, reach_set_ref),
+    NdCallRef { args } => { for c in args { if ref_stores_param(b, c, p, depth, seen, reach_set_ref) { return true; } } false },
+    NdInsert { items } => { for c in items { if ref_stores_param(b, c, p, depth, seen, reach_set_ref) { return true; } } false },
+    NdTuple { items } => { for c in items { if ref_stores_param(b, c, p, depth, seen, reach_set_ref) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if ref_stores_param(b, c, p, depth, seen, reach_set_ref) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if ref_stores_param(b, c, p, depth, seen, reach_set_ref) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if ref_stores_param(b, c, p, depth, seen, reach_set_ref) { return true; } } false },
+    _ => false
   }
-  for c in scope_fn::children(u) {
-    if ref_stores_param(b, c, p, depth, seen) {
-      return true;
-    }
-  }
-  false
 }

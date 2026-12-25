@@ -1955,8 +1955,7 @@ pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: in
   apart: vector<MemoApart> = [];
   wm: vector<WrittenParamsMemo> = [];
   nd = len(b.data.definitions);
-  cw_done: vector<boolean> = [for _ in 0..nd { false }];
-  cw_mask: vector<integer> = [for _ in 0..nd { 0 }];
+  walker = scope_view_walk::new_walker(b, dmap);
   for d_nr in std_end..nd {
     def = &b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
@@ -1966,7 +1965,7 @@ pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: in
     def_file = if def.position.file == "" { e.file } else { def.position.file };
     f = &def.variables;
     n = scope_fn::count(f);
-    mat = scope_view_walk::collect_views_to_materialise(b, body, f, dmap, cw_done: cw_done, cw_mask: cw_mask);
+    mat = scope_view_walk::collect_views_on(walker, b, d_nr, body, f);
     vs_copies = compute_vs_copies(b, f);
     raw = dead_store_accesses(b, body, f, mat, vs_copies);
     acc = with_view_groups(b, body, f, mat, raw);
