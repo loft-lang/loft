@@ -67,7 +67,7 @@ of `tests/docs`; `--lean` gave the text of `--emit-c` in all four.
 |---|---|---|
 | `--emit-c`, a closed program | — | The list of causes.  The first: `calls_undeclared` (`selfhost/src/el_def_fields.loft`) takes a method called in a default (`end: integer = len(t)`) for undeclared and writes a function for it |
 | A run (`--native`): open, since it can be reloaded while it runs | The rewrites over the whole program are off: small functions stay calls, records go by reference | A way to ask the check tools for it; the scope passes and the C writer read `open_world` already |
-| `--ship`: closed, plus five things | Assertions without an effect and the calls that only assert are removed (`src/parser/ship_assertions.rs`); so are the checks of `#bound` and `#decreases`; no marks against a second drop; no bound on call depth; functions stay whole | The removal of the assertions is the one large piece; the other four are switches.  `lil_cli.loft` takes `--ship` and passes no tier to the elaborator, so its program keeps its assertions |
+| `--ship`: closed, plus five things | Assertions without an effect and the calls that only assert are removed (`src/parser/ship_assertions.rs`); so are the checks of `#bound` and `#decreases`; no marks against a second drop; no bound on call depth; functions stay whole | Nothing known: `selfhost/src/el_ship_assertions.loft` removes the assertions, and `LOFT_SHIP` sets the rest.  `scripts/emit_compare.py --form ship` compares it, on `integration-ready` over a sample and the programs in `selfhost/compare/ship` |
 
 The state per line is the readiness table of `scripts/ready_overview.py`; a line nobody measured
 reads "not measured".  Making loft in loft a required check of `main` is the owner's own step and

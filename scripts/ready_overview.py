@@ -49,6 +49,8 @@ SUBJECTS = [
     ("diagnostics", "programs with the same errors and warnings", ""),
     ("functions", "functions with the same C", "scripts/emit_compare.py"),
     ("same-c", "programs with the same C", "scripts/emit_compare.py"),
+    ("ship-functions", "functions with the same C, as shipped", "scripts/emit_compare.py --form ship"),
+    ("ship-same-c", "programs with the same C, as shipped", "scripts/emit_compare.py --form ship"),
     ("layer-elab", "elaborator: programs of one tree", "selfhost/front/elab_gate.py"),
     ("layer-scope", "scope pass: programs that agree", "selfhost/bench/scope_survey.py"),
     ("layer-passes", "later passes: programs that agree", "selfhost/bench/passes_survey.py"),

@@ -34,8 +34,6 @@ A cell named by its rule is in the language suite (`rules/` or `attic/`).
    `n_test_a_removal_through_a_field_is_a_disturbance`.
 6. **`d += e + [len(d)]` on a return buffer**: one nested "Append Vector" block, where Rust has a
    `___trail_tmp` and two appends.
-7. **The `--ship` tier**: loft in loft does not have it.  Rust's is
-   `src/parser/ship_assertions.rs` with its four switches.  The switch needs it (S2b).
 
 ## The table of type names
 
