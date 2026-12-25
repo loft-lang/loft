@@ -366,6 +366,7 @@ after; every phase is judged by an exact comparison with what the Rust tool give
 ## See also
 
 - [@PLN254](https://github.com/loft-lang/plans/issues/254) — the tracker issue.
+- [C_DIFFERENCES.md](C_DIFFERENCES.md) — where the two compilers write other C, by cause.
 - [@PLN91](../91-self-host/README.md) — the self-hosting epic;
   [toolchain-seed.md](../91-self-host/toolchain-seed.md),
   [cli-driver.md](../91-self-host/cli-driver.md),
