@@ -1,34 +1,24 @@
 name: Tools (loft and its check tools, for Linux)
 
 # Builds `loft` and the loft-in-loft check tools for Linux x86_64 on each push to `integration`
-# that changes one of them (DEVELOPMENT.md § The `integration` branch), and offers them in the `tools` pre-release, each under the key
-# of what it was built from (`scripts/lil_tools_publish.py`), so another machine downloads them
-# instead of building them.  What is offered already is not built again: a push that leaves the
-# compiler alone builds no Rust.  It is no gate: `integration` moves
-# after the checks passed, and this only builds what was pushed.
+# (DEVELOPMENT.md § The `integration` branch), and offers them in the `tools` pre-release, each
+# under the key of what it was built from (`scripts/lil_tools_publish.py`), so another machine
+# downloads them instead of building them.  What is offered already is not built again: a push that
+# changes no tool builds nothing.  Beside the builds run the language suite, clippy and the
+# registers' checks, and after them loft-in-loft programs with the tools as they are offered.
+# One pass at a time: `integration` is pushed again once the pass before is finished.
 
 on:
   push:
     branches: [integration]
-    paths:
-      - 'src/**'
-      - 'default/**'
-      - 'loft-ffi/src/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'build.rs'
-      - 'selfhost/**'
-      - 'lib/**'
-      - 'tools/*/loft.toml'
-      - 'scripts/lil_tools_publish.py'
-      - '.github/workflows/tools-build.yml'
 
 permissions:
   contents: read
 
 concurrency:
   group: tools-build-${{ github.ref }}
-  cancel-in-progress: true
+  # A run is finished, not cancelled: what it offers, the next one does not build.
+  cancel-in-progress: false
 
 jobs:
   loft:
@@ -141,3 +131,116 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/lil_tools_publish.py --only ${{ matrix.tool }}
+
+  suite:
+    # @windows-exempt: one platform's reading of the rules, as the PR gate's language suite is
+    name: language suite (${{ matrix.shard }}/4)
+    needs: loft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: The rules on the interpreter and the C backend
+        run: >
+          python3 loft-suite/loft-suite run --loft target/release/loft --mode both-c
+          --jobs 4 --timeout 300 --shard ${{ matrix.shard }}/4
+
+  clippy:
+    # @windows-exempt: the PR gate's clippy job lints the Windows target too
+    name: clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Install mold
+        run: timeout 300 sudo apt-get -o Acquire::Retries=3 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 install -y mold
+      # Read-only, from the PR gate's clippy job: the path list must stay that job's.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ubuntu-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ubuntu-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}-
+            ubuntu-cargo-clippy-
+      - name: Clippy (deny warnings)
+        run: cargo clippy --bin loft --lib -- -D warnings
+
+  registers:
+    # @windows-exempt: reads the tree's text, the same on every platform
+    name: rules, decisions, suite pin
+    needs: loft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: No conflict marker is left
+        run: "! git grep -nE '^(<<<<<<<|>>>>>>>) '"
+      - name: Every cited rule exists
+        run: python3 scripts/rule_tags.py check
+      - name: Every decision has its sites
+        run: make index && python3 scripts/decisions.py check
+      - name: Every cell of the pinned suite sits under a rule it cites
+        run: python3 loft-suite/loft-suite check
+
+  programs:
+    # @windows-exempt: the loft-written toolchain's own check; the tools offered are Linux builds
+    name: loft-in-loft programs with the offered tools
+    needs: [loft, tools]
+    runs-on: ubuntu-latest
+    # The offered tools need the C library of the Ubuntu they were built on.
+    container: ubuntu:26.10
+    timeout-minutes: 40
+    env:
+      # Empty: this job runs the tools as an agent's checkout does, taken from the pre-release,
+      # where a CI run builds its own.
+      CI: ''
+      LOFT_SUITE_DIR: loft-suite
+    steps:
+      - name: Install what the check needs
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
+            ca-certificates gcc git libc6-dev python3
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: Get the tools
+        # Exit 3 means one would be built here: then this job would not test what is offered.
+        run: |
+          for attempt in 1 2 3; do
+            python3 scripts/lil_tools_fetch.py --loft "$PWD/target/release/loft" && exit 0
+            [ "$attempt" = 3 ] || sleep 70
+          done
+          exit 1
+      - name: The programs changed since integration-ready
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=$(git rev-parse --verify -q origin/integration-ready || echo "$BEFORE")
+          pin=$(git show "$(git merge-base "$base" HEAD):tests/loft-suite.pin")
+          git -C loft-suite fetch -q --depth 1 origin "$pin"
+          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --changed "$base"
+      - name: A fixed sample of the corpus
+        run: python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --shard 0/40

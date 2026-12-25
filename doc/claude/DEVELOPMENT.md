@@ -92,6 +92,15 @@ what the shared tools are built from.
 
 - **Only the agent that does the joins moves it**, to a joined commit whose checks passed (the
   suite on both backends, clippy, the loft-in-loft sample).  Nobody commits on it or works on it.
+- **An agent is asked to merge or rebase onto it only once its builds can be downloaded**: `loft`,
+  the check tools, and the state of each tool built file by file.  A push to it starts those
+  builds, and that they succeed on a clean machine is the proof that the commit itself builds; a
+  red one is fixed before anyone is asked to move.  So the branch can be ahead of the commit
+  agents were last asked to move to; until the next ask they go on from their own tip.
+- **One pass at a time.**  A push starts a pass on GitHub: the builds, the language suite, clippy,
+  the registers and loft-in-loft programs.  `integration` is not pushed again until that pass has
+  finished; work that becomes ready meanwhile is gathered into the next one.  After a red pass the
+  next push carries its fix.
 - **It only moves forward**, never by a forced push, so a branch based on it stays based on it.
   Where the stacked branch was rebased after a PR landed, it moves by a merge commit that holds
   the rebased branch's tree.
