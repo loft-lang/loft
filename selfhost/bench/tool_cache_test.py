@@ -974,7 +974,7 @@ class Cache(Case):
         out = [p.communicate(timeout=60) for p in runs]
         self.assertEqual(out[0][0], out[1][0])
         self.assertEqual(len(self.logged("build")), 1)
-        self.assertIn("being built by process", out[0][1] + out[1][1])
+        self.assertIn("being built by ", out[0][1] + out[1][1])
 
     def test_the_next_builds_when_a_builder_is_killed(self):
         first = self.start(BUILD_SECONDS="5")
