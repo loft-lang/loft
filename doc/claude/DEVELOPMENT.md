@@ -133,8 +133,9 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
   one has a branch of its own with a fixed name, **`daily-pr`**, cut from an `integration-ready`
   commit.  Passes on `integration` go on while that PR finishes.  A small fix the PR needs is
   pushed to `daily-pr` by the agent that does the joins, without a pass, once the PR's run in
-  flight has finished, and is merged into the next pass as well.  GitHub deletes the branch when
-  the PR merges; the next pass merges `main`, and `daily-pr` is cut again.  Another PR is opened
+  flight has finished, and is merged into the next pass as well: `scripts/integration.py push`
+  refuses a commit that lacks one of `daily-pr` or of `main`.  GitHub deletes the branch when the
+  PR merges; the next pass merges `main`, and `daily-pr` is cut again.  Another PR is opened
   only for a solid reason, an important fix.
 - **It is the one source of the tool builds.**  A push to it that changes loft or a check tool
   starts `.github/workflows/tools-build.yml`, which offers `loft`, `lil_elab`, `lil_middle`,
