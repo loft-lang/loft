@@ -15,7 +15,7 @@
   element and a slice element had each their own literal reader, which handed the text to the
   expression parser.  Both now call the reader a field uses (`parse_field_sub_pattern`), which
   is `(P-Position)`; the matrix went from 98 to 121 of 176 cells right, 8 wrong to 3.  Guard:
-  `tests/scripts/3030-a-pattern-is-read-the-same-at-every-position.loft`.  `D-match-29` itself is open in
+  the suite's `rules/matching/P-Position/a-pattern-is-read-the-same-at-every-position.loft`.  `D-match-29` itself is open in
   matching.md, for the forms still refused.
 
 ## Deviations carried by matching.md until 2026-12-22
