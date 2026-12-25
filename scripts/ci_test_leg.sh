@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
 #
-# Run the tests of one CI leg, as `ci.yml` and the pass on `integration` (`tools-build.yml`) do.
+# Run the tests of one CI leg, as `ci.yml` and the checks on `integration-ready` (`ready-checks.yml`) do.
 #
 #   scripts/ci_test_leg.sh <event> "<cargo target flags>"
 #

@@ -246,7 +246,7 @@ jobs:
       - name: What starts a round, and what stands in a pull request's way
         if: always()
         run: python3 scripts/ready_round_test.py
-      - name: Which tests a pass runs, and that no check of a push is left out
+      - name: Which tests a change needs, and that no check of a push is left out
         if: always()
         run: python3 scripts/pass_tests_test.py
       - name: What counts as the same C, and to which cause a difference is put

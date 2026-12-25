@@ -8,7 +8,7 @@
     scripts/pr_checks.py format o_proxy         # these checks
     scripts/pr_checks.py --list                 # the names, and the command behind each
 
-`ci.yml` runs them on a pull request, `tools-build.yml` on each push to `integration`, and
+`ci.yml` runs them on a pull request, `ready-checks.yml` on `integration-ready`, and
 `after.py` before a push, so what one of them finds the others find too.  Every check runs, also
 after a red one, and the last lines name the red ones.  Exit 1 when one is red, 2 when a name
 does not exist.

@@ -636,13 +636,17 @@ reports as `CANCELLED`, with passed / failed / not-run counts.  Before this it f
 
 ## The rule that decides placement
 
-A check belongs to one of three groups.  What decides is **who has to stop when it is red**.
+A check belongs to one of these groups.  What decides is **who has to stop when it is red**.
 
 | group | where it runs | when it is red | what it holds |
 |---|---|---|---|
-| **1. Always green** | every pass on `integration` (`tools-build.yml`) | `integration-ready` stays where it is, and only fixes join the next pass | loft and the loft-in-loft tools build, and a fresh checkout builds from them; the language suite; the changed and a fixed sample of the loft-in-loft programs; the checks of every push (`after.py fix --pr`): format, clippy, rules, documents, counts, allocation pins, and the Rust tests of what changed since the last ready commit |
-| **2. For the PR** | the run of `daily-pr`, about once a day, cut from a ready commit | a red **required** check blocks the merge, and its small fix goes straight onto `daily-pr` once the run has finished; a red in the rest is a fix for the next pass | all Rust tests, the store lifetime scan, the C backend sweep, ASan, `stack_align_guard`, the browser, the viewer, wasm, compatibility with the libraries |
+| **1a. Always green: the base** | every pass on `integration` (`tools-build.yml`) | `integration-ready` stays where it is, and only fixes join the next pass | what another agent needs to build on the commit, and nothing else: loft and the loft-in-loft tools build, and a fresh checkout builds from them; the language suite; the changed and a fixed sample of the loft-in-loft programs |
+| **1b. Always green: the checks of every push** | `integration-ready`, each time it moves (`ready-checks.yml`) | no PR is cut from that commit; the branch stays, and the fix goes into the next pass or onto `daily-pr` | `after.py fix --pr`: format, clippy, rules, documents, counts, censuses, allocation pins, and the Rust tests of what changed since the last commit on which these checks were green |
+| **2. For the PR** | the run of `daily-pr`, about once a day, cut from a ready commit whose checks are green | a red **required** check blocks the merge, and its small fix goes straight onto `daily-pr` once the run has finished; a red in the rest is a fix for the next pass | all Rust tests, the store lifetime scan, the C backend sweep, ASan, `stack_align_guard`, the browser, the viewer, wasm, compatibility with the libraries |
 | **3. Daily** | `main`, at night | nobody stops: the fix goes into a next pass | the real macOS and Windows machines, the slow sanitizers and toolchains, all libraries and consumer projects, the registry, `switch-ab` |
+
+An important fix may stop 1b and the round to get their machines (`scripts/integration.py push
+--urgent 'why'`); a commit whose checks were stopped is not checked.
 
 **The same-day rule: every daily red gets an agent the same day.**  The agent that does the joins
 assigns it; the list is the issue `[ci] Red steps`
@@ -652,7 +656,7 @@ The required checks are `Test` on the three platform names, `Clippy`, `Format`,
 `Language suite (ubuntu-latest)` and `store lifetime scan (ubuntu)`.  On a PR the macOS and Windows
 ones answer without a machine: the real ones run on each push to `main` and at night.
 
-Outside the three groups: the round on `integration-ready` and the comparison of the emitted C
+Outside the groups: the round on `integration-ready` and the comparison of the emitted C
 report and hold nothing back, and a few checks run once a week.
 
 Group 2 tests what THIS DIFF can break, group 3 what THE WORLD can break.  Toolchain drift,
@@ -695,7 +699,8 @@ them, down to the weekly ones.
 
 | cadence | jobs | trigger |
 |---|---|---|
-| **1 — each pass: a push to `integration`** (`tools-build.yml`) | `loft` for Linux, then `lil_elab`, `lil_middle`, `lil_vm` and `cgen` side by side, offered in the `tools` pre-release under the key of what each was built from, for machines that would build them themselves.  One that is offered already is not built.  Beside them the language suite, the censuses, the quick checks of a push (`scripts/pr_checks.py`), clippy, and the Rust tests of what changed since `integration-ready` on zero to five machines (`scripts/pass_tests.py`).  When all are green `integration-ready` moves | `push: integration` |
+| **1a — each pass: a push to `integration`** (`tools-build.yml`) | `loft` for Linux, then `lil_elab`, `lil_middle`, `lil_vm` and `cgen` side by side, offered in the `tools` pre-release under the key of what each was built from, for machines that would build them themselves.  One that is offered already is not built.  Beside them the language suite, after them a build from a fresh checkout and loft-in-loft programs.  When all are green `integration-ready` moves | `push: integration` |
+| **1b — each time `integration-ready` moves** (`ready-checks.yml`) | the quick checks of a push (`scripts/pr_checks.py`), clippy, the documents, registers, censuses and hygiene, and the Rust tests of what changed on zero to five machines (`scripts/pass_tests.py`); the comparison of the emitted C beside them only reports | started by `tools-build.yml` |
 | **reports only — each time `integration-ready` moves** (`ready-round.yml`) | moros, crawler and routing, the libraries they use, and the loft-in-loft corpus whole, at most 4 machines at once, none while a PR's run is waiting or going.  Reports, holds nothing back | started by `tools-build.yml` |
 | **2 — per PR** (`ci.yml`) | full suite on ubuntu (macOS and Windows answer with a placeholder), ASan UAF/OOB (ubuntu), `stack_align_guard`, browser build+probe, Clippy, Format, Doc hygiene, CodeQL (`codeql.yml`, scoped by `.github/codeql/codeql-config.yml`), feature catalogue, contract-goldens drift, API compat, the store lifetime scan (`leak-scan`, required), several advisory doc jobs, the advisory `loft fmt --check` over `selfhost/` and `lib/` (`loft-format`, pull requests only, red until the formatter is final: FORMATTER.md § The CI check), **the language suite** (`language-suite`: loft-lang/loft-suite at the commit `tests/loft-suite.pin` names, every rule cell on the interpreter and the C backend through `loft --tests` against the release binary the diff builds — required, on every diff, @PLN193), **the C backend sweep** (`c-sweep`: every corpus program through the C backend in its three macro modes against the interpreter, six shards of about fifteen minutes; advisory, @PLN203 C8); where the diff touches their paths also Miri, ASan, the poison, stack-shadow and ThreadSanitizer gates and the debug assertions (`miri.yml`, macOS legs among them), `browser-threads`, `repro-build` and `revalidate-libs`, all advisory | `pull_request` |
 | **per PR touching `src/`, `default/`, `selfhost/`, `tests/scripts/` + push to main** (`loft-in-loft.yml`) | `loft in loft` — two parallel tool-build legs (`runner`, `cgen`) feeding four shards over `selfhost/bench/loft_in_loft.list`, each program checked through both halves of the loft-written toolchain: the whole loft interpreter path runs it as `loft --interpret` does, and the C generator in loft writes the Rust writer's unit for it, which runs alike (`selfhost/bench/lil_check.py`, @PLN91).  The list only grows; `lil_check.py --discover --write` re-pins it in the commit that moves it.  **Advisory, never a required check** | `pull_request` (paths), `push: main`, `workflow_dispatch` |

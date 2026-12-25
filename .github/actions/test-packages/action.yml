@@ -1,6 +1,6 @@
 # What a machine that runs loft's Rust tests has installed (Linux): mold, ALSA, headless GL,
-# sqlite and binaryen, and the C backend's wasm toolchain.  `ci.yml`'s `test` job and the pass on
-# `integration` (`tools-build.yml`) both use it, so a test finds the same machine in each.  Why
+# sqlite and binaryen, and the C backend's wasm toolchain.  `ci.yml`'s `test` job and the checks on
+# `integration-ready` (`ready-checks.yml`) both use it, so a test finds the same machine in each.  Why
 # each package is needed stands at the step in `ci.yml`.
 name: Install the packages the Rust tests need
 description: apt packages for loft's test legs on Linux
