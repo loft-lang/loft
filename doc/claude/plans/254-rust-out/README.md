@@ -35,7 +35,7 @@ A goal is met when its check reads as stated, never when it is declared.
 | G2 | **loft builds itself.** | The seed-built toolchain compiles its own sources and the C it writes equals the C it was built from, per unit ([toolchain-seed.md](../91-self-host/toolchain-seed.md) P5). |
 | G3 | **One executable.** | `loft` is the binary built from `selfhost/front/loft.loft`; the seed holds no Python and no shell wrapper between the command line and the stages. |
 | G4 | **The oracle stays in the tree.** | The interpreter written in loft is what the C backend's answers are compared with, on every program of the corpus and the suite. |
-| G5 | **Every check that guards the tree still runs.** | The ledger of P3 has a row for each of the 480 `tests/*.rs` files and for each script of [rust-tied-scripts.tsv](rust-tied-scripts.tsv), and none reads `undecided`. |
+| G5 | **Every check that guards the tree still runs.** | The ledger of P3 has a row for each of the 484 `tests/*.rs` files and for each script of [rust-tied-scripts.tsv](rust-tied-scripts.tsv), and none reads `undecided`. |
 | G6 | **The Rust project stands on its own.** | The new repository is this one whole at the cut tag (R4): `cargo build --release` and its test suite are green there, and every path the cut deletes here exists there. |
 | G7 | **The performance reference is C, built by the loft lane's compiler.** | Each `bench/*/bench.c` prints the hash its `bench.rs` printed; `bench/stats.py` has a `cref` lane built with the compiler and flags of the `cship` lane, and no `rust` lane (R5). |
 | G9 | **No Rust in the libraries.** | In each of the eight `loft-libs-*` repositories `git ls-files '*.rs' 'Cargo.toml'` prints nothing (R10). |
@@ -67,7 +67,7 @@ of `tests/docs`; `--lean` gave the text of `--emit-c` in all four.
 |---|---|---|
 | `--emit-c`, a closed program | — | The list of causes.  The first: `calls_undeclared` (`selfhost/src/el_def_fields.loft`) takes a method called in a default (`end: integer = len(t)`) for undeclared and writes a function for it |
 | A run (`--native`): open, since it can be reloaded while it runs | The rewrites over the whole program are off: small functions stay calls, records go by reference | A way to ask the check tools for it; the scope passes and the C writer read `open_world` already |
-| `--ship`: closed, plus five things | Assertions without an effect and the calls that only assert are removed (`src/parser/ship_assertions.rs`); so are the checks of `#bound` and `#decreases`; no marks against a second drop; no bound on call depth; functions stay whole | The removal of the assertions is the one large piece; the other four are switches.  `lil_cli.loft` takes `--ship` and passes no tier to the elaborator, so its program keeps its assertions |
+| `--ship`: closed, plus five things | Assertions without an effect and the calls that only assert are removed (`src/parser/ship_assertions.rs`); so are the checks of `#bound` and `#decreases`; no marks against a second drop; no bound on call depth; functions stay whole | Nothing known: `selfhost/src/el_ship_assertions.loft` removes the assertions, and `LOFT_SHIP` sets the rest.  `scripts/emit_compare.py --form ship` compares it, on `integration-ready` over a sample and the programs in `selfhost/compare/ship` |
 
 The state per line is the readiness table of `scripts/ready_overview.py`; a line nobody measured
 reads "not measured".  Making loft in loft a required check of `main` is the owner's own step and
@@ -81,14 +81,15 @@ no part of this work.
 
 ## Measured
 
-On `cloud-no-rust`, cut from `tuxedo-porter` @ `d087a69`, 2026-12-24.  The Rust counts are
-those of `main` @ `f136ab1`: the porter branch changes the loft side only, so the Rust that
-loft-lang/loft#2980 adds is not in them.
+The Rust counts and the cargo row are `rust-left.pin` on `tuxedo-merger` @ `61df71c2`; the other
+rows are as first measured on `tuxedo-porter` @ `d087a69`.  The Rust still grows: since the first
+count 31 files, 14,236 lines of `src/`, four test files, two workflows and five scripts that call
+a Rust tool, each of them a check or a tool of the work towards the switch.
 
 | What | Count |
 |---|---|
-| Rust in `src/` | 700,916 lines — the parser 176 k, the scope pass 60 k, the C writer 46 k, the stores 40 k, the decisions 37 k |
-| Rust in `tests/` | 225,073 lines in 480 files; 4,947 `#[test]` there and 1,475 in `src/` |
+| Rust in `src/` | 715,152 lines — the parser 176 k, the scope pass 60 k, the C writer 46 k, the stores 40 k, the decisions 37 k |
+| Rust in `tests/` | 227,324 lines in 484 files; 4,947 `#[test]` there and 1,475 in `src/` |
 | Other Rust | `loft-ffi`, `loft-ffi-build`, `loft-ffi-macros`, `plugin-api`, `fuzz`, `wasm-sync` (3,293 lines); 23 `bench/*/bench.rs` (5,436 lines, `std` only) |
 | loft | `selfhost/` 294,504 lines, `lib/` 125,046, `tools/` 18,488 |
 | The C runtime | `src/c/` 95,318 lines of `.h` and `.c`: C already, it stays |
@@ -98,8 +99,8 @@ loft-lang/loft#2980 adds is not in them.
 | The gate's `cli` tool | a shell script over `selfhost/bench/lil_loft.py` and four stage binaries |
 | The driver in loft | twelve `lil_*.loft` modules, 8,175 lines, against `src/main.rs` (12.8 k), the REPL (5.8 k) and the registry (about 10 k) |
 | `#rust` bodies | 388 in `default/*.loft`, 4 in `lib/` |
-| cargo in the build | 25 of 37 workflows; 130 Makefile lines; 111 scripts under `scripts`, `tools`, `selfhost` and `bench` name `cargo` or `target/release` |
-| @PLN246 | 514 port comment lines name a `.rs` file; 231 register lines read "the port owes it"; 15 citations left to judge |
+| cargo in the build | 27 of 39 workflows; 151 Makefile lines; 93 Python and shell scripts call a Rust tool, 111 scripts under `scripts`, `tools`, `selfhost` and `bench` name `cargo` or `target/release` |
+| @PLN246 | 0 port comment lines name a `.rs` file (514 at the start); 147 register lines read "the port owes it" (231), 11 of them @PLN253's own work in flight; 0 citations left to judge |
 
 The counts above are a reading on that day; [POSITIONS.md](POSITIONS.md) is the live one.
 What it shows that the table does not: the holdout list compares answers, and the surveys
@@ -142,7 +143,7 @@ ledger says so, not at a date".  For the goal above it lacks:
 | **P1 — loft builds itself** | [toolchain-seed.md](../91-self-host/toolchain-seed.md) P0–P6, unchanged.  Its P0 probe decides the size of the rest: what the front end and the generator refuse on their own five sources, and how long they take. | The fixpoint: C(S2) = C(S1) per unit.  A build over the 2-minute bar of PERFORMANCE.md is a red of this phase, not a later one — after the cut it is the edit loop. |In-flight — the porter: the toolchain's own sources through the loft front end and generator |
 | **P2 — one executable** | [cli-driver.md](../91-self-host/cli-driver.md) steps 1–14, each subcommand diffed against the Rust tool on the same input; the seed's `loft` is `selfhost/front/loft.loft`. | Per subcommand, the output and the exit code equal the Rust tool's over its test inputs; `lil_loft.py` and `lil_front_driver.py` are deleted and the loft-in-loft gate still reads 0. | Open |
 | **P3 — the Rust tests and the scripts tied to Rust** | **The equivalence pass (R9).**  A ledger, one row per `tests/*.rs` file and per test in it, naming its `.loft` equivalent: a suite cell or a `.loft` test that fails on the defect the Rust test catches.  Where there is none, one is created — as a suite cell under its `@FR-` rule, passing `lil_check.py` — and only then is the row closed.  A test of a Rust type or function has no equivalent to make: its row reads `leaves`, with the formal rule it stood for or `none`.  A test that reads the compiler's output (emitted C, a census, a dump) has its equivalent in the same output of the loft toolchain over the same program.  The scripts that call `cargo` or `rustc` or read `.rs` files (164 of @PLN179's 512, 124 of them a gate, a CI caller or a hook: [rust-tied-scripts.tsv](rust-tied-scripts.tsv)) get the same ledger — **retarget** (reads the port, calls the loft binary), or **leaves** (its subject is Rust alone: clippy, the crate layers) — and the retargeted ones are @PLN179's first tranche (R6). | An equivalent is accepted when it goes red where the Rust test does: under the `LOFT_NO_*` switch or the planted defect that turns the Rust test red (`make falsify`).  A pair that is not shown red together stays `unverified`; the counts of `unverified` and `undecided` rows are pinned and only fall. | Ledger built, no row closed.  [test-ledger.tsv](test-ledger.tsv) (480 files) and [test-ledger-tests.tsv](test-ledger-tests.tsv) (4,071 tests), written by `probes/test_ledger.py`: a FIRST classing from each file's text, with the `.loft` tests naming the same rule or issue as candidates (5,164 read: this tree and the suite at its pin).  By file: 26 wrappers (67 tests), 96 with a candidate (1,952), 110 owed (681), 187 output (913), 9 script (102), 30 host tools (300), 22 leaving (56).  Per test inside the files holding loft source: 481 name a rule or issue a `.loft` test names, 2,152 name none — a file's header cites the rule, its tests mostly do not, so the pass reads a file at a time.  The classing is by pattern and a sample of 14 files showed about 3 doubtful (a pin on emitted output read as a candidate, and the reverse): the class is where a row is looked at first, and the verdict goes into `test-ledger-closed.tsv` by hand, which the probe reads back.  Next: the 26 wrappers through `make falsify`, on a local checkout.  **Scripts:** [script-verdicts.tsv](script-verdicts.tsv) gives all 164 a verdict by pattern, and the 44 gate-level ones that read Rust sources a verdict by READING them ([script-verdicts-ruled.tsv](script-verdicts-ruled.tsv), which the probe never overwrites): 21 retarget (5 a path change, 13 the extraction rewritten, 3 the check redesigned), 8 only lose their Rust branch, 6 leave, 4 follow the test runner, 3 need only the binary, 2 only name Rust.  What the reading found is listed under [What the scripts need first](#what-the-scripts-need-first). |
-| **P3b — the tests inside `src/`** | A ledger with a row for each of the 1,480 tests P3's ledger does not read, and for the 245 it classes `leaves`: **covered** by a named `.loft` test or suite cell; **made**, where the property still has to hold in the port or the C runtime and nothing asserts it, so a test is written; or **leaves**, where the subject is Rust alone, with the reason.  The property is written down before the verdict: such a test has no counterpart to look up.  Stores and data first (180 of the 1,048 that call Rust functions only: `src/database`, `store.rs`, `data.rs`), since a fault missed there is silent; then the registry and installing; the lexer, parser and variables; the rest. | A `covered` or `made` row is accepted when that test goes red on the defect the Rust test catches.  A row without a verdict is counted, and the count only falls. | Counted, no row judged.  The ledger is reading and may start now (R13); the tests follow in small lots |
+| **P3b — the tests inside `src/`** | A ledger with a row for each of the 1,480 tests P3's ledger does not read, and for the 245 it classes `leaves`: **covered** by a named `.loft` test or suite cell; **made**, where the property still has to hold in the port or the C runtime and nothing asserts it, so a test is written; or **leaves**, where the subject is Rust alone, with the reason.  The property is written down before the verdict: such a test has no counterpart to look up.  Stores and data first (180 of the 1,048 that call Rust functions only: `src/database`, `store.rs`, `data.rs`), since a fault missed there is silent; then the registry and installing; the lexer, parser and variables; the rest. | A `covered` or `made` row is accepted when that test goes red on the defect the Rust test catches.  A row without a verdict is counted, and the count only falls. | 225 of 1,480 judged (stores and data): 60 covered, 110 made, 55 leave; none shown on a defect.  The ledger is reading and may start now (R13); the tests follow in small lots |
 | **P4 — the host tools** | The language server and debug adapter as loft programs over `lil_intel` and the `--rpc` engine; `gendoc` in loft; the playground from the loft interpreter's C through clang's wasm target, as `--html` pages are built; `loft-keygen` and the registry's signature check; Android through the NDK's clang (@PLN203 C6).  `loft-ffi`, `plugin-api` and the cdylib loader are not ported: they leave. | Each tool diffed against the Rust tool's output on recorded sessions; the playground runs `tests/docs/*.loft` with the answers the page shows today. | Open |
 | **P5 — the reference in C** | `bench.c` beside each of the 23 `bench.rs` here: the same op, the same row format, the same hash, written as a C programmer would write it (an open-addressing table where `HashMap` stood, `pthread` where `std::thread` did) and built with the compiler and flags of the loft lane (R5).  `run_bench.sh`, `stats.py` and the portal read the `cref` lane.  While both twins exist every routine's ratio is recorded against both, and @C136's bar is restated from that table in one commit with the baselines. | `stats.py` fails a row whose hash differs from the Rust twin's while both exist; the table of both ratios per routine names every routine that changes side of the bar. | Built, table owed.  `bench/cref.h` and 23 `bench.c` (6,474 lines): each prints its Rust twin's hash on every row and the same sink at two repetition counts, compiles without warnings under gcc and clang, and is clean under ASan+UBSan.  `stats.py --lanes rust,cref,c,cship` prints `cship/cref` and `cref/rust` per routine; the verdict stays on the Rust twin.  Owed: the table, taken on the owner's machine, and from it the number (open question 2).  To review with the table: where a C programmer does less work than the Rust twin did — one reused buffer for a text per item (`char_roundtrip`, `par_text`, `panel_build`), a fixed table for a hash map (`lru_mixed`) — the C twin runs at 0.15 to 0.4 of the Rust one, and the row is that much harder on loft. |
 | **P5L — the library sweep** | A sweep of its own over the eight `loft-libs-*` repositories, after P5 has set the form of a C twin (R10): the 39 library `bench.rs` (22,420 lines, `std` only) each become a `bench.c`, in the order the portal weighs them, and the Rust twin is deleted in the same change; `loft-libs-net/plugin_runtime`'s two crates are removed, their failure cases (`security_gate.rs`, `limits.rs`) first written into its DESIGN.md as the cases a loader must refuse. | Per package: the `bench.c` prints the hash its `bench.rs` printed, checked before the Rust twin is deleted; G9's command per repository. | Open |
@@ -221,16 +222,16 @@ body and the helpers of the file it calls, and `test-ledger-tests.tsv` carries t
 
 | A test's class | Tests | What closes it |
 |---|---|---|
-| language — a loft program and the answer or refusal it must give | 1,763 | A suite cell: found, extended by a case, or written |
+| language — a loft program and the answer or refusal it must give | 1,772 | A suite cell: found, extended by a case, or written |
 | wrapper — runs a `.loft` file that exists | 477 | The file, once the runner can arm it as the wrapper does |
-| output — reads what the compiler prints | 715 | The same output of the loft toolchain (waits on P2) |
-| host — a host tool, the command line, the harness | 788 | Moves with that tool's port (P4) |
+| output — reads what the compiler prints | 738 | The same output of the loft toolchain (waits on P2) |
+| host — a host tool, the command line, the harness | 786 | Moves with that tool's port (P4) |
 | script — runs a script or reads the tree | 83 | The ledger of scripts (R6) |
 | leaves — a Rust type or function | 245 | Nothing to make |
 
-So 2,240 of the 4,071 tests want a `.loft` equivalent, where the classes of the files said
-2,700; 296 of the language tests have a `.loft` test naming their rule or issue.  The
-language tests sit in every class of file: 1,180 in the candidate files, 325 in the owed
+So 2,249 of the 4,101 tests want a `.loft` equivalent, where the classes of the files said
+2,727; 303 of the language tests have a `.loft` test naming their rule or issue.  The
+language tests sit in every class of file: 1,189 in the candidate files, 325 in the owed
 ones, 253 in files that mostly read output.
 
 Against the 106 tests judged by hand the per-test class agrees for 77, and for 84 on the
@@ -241,7 +242,8 @@ row in `test-ledger-closed.tsv`.
 
 ## What the output tests read
 
-The 715 tests the ledger classes output, by the output each names:
+The tests the ledger classes output, by the output each names (715 when this was counted,
+738 on the tree since):
 
 | Output | Tests | The port's source names it |
 |---|---|---|
@@ -275,6 +277,45 @@ A sample of 36, drawn across the five rows and read one by one
 All of it is read from the sources; no test was run against the port.  So this class does not
 wait on a design: it waits on the one executable (P2) for the flags, and on a list of
 switches and trace lines that the sample puts at roughly a third of its tests.
+
+## The tests inside `src/` — stores and data first
+
+`probes/src_tests.py --ledger` writes [src-ledger.tsv](src-ledger.tsv) from the verdicts in
+[src-ledger-judged.tsv](src-ledger-judged.tsv).  The first tranche is judged: the 225 tests of
+`src/store.rs`, `src/data.rs` and `src/database/`, each with the property it guards written
+down first.  Every verdict is a reading of the Rust, the C and the tests; nothing was run.
+
+| Where the property lives once the Rust is gone | Covered | Made | Leaves |
+|---|---|---|---|
+| The C runtime | 7 | 68 | — |
+| The port | 1 | 30 | — |
+| A loft program can see it | 52 | 12 | — |
+| The Rust alone | — | — | 55 |
+| **225** | **60** | **110** | **55** |
+
+- **Half the tranche owes a test, and 71 of those 110 guard against a silent fault**: 48 in
+  the C runtime, 17 in the port, 6 a program would show.
+- **The C store has one test file that needs no Rust**, `selfhost/crt/tests/store.loft`,
+  which claims, writes, reads and frees.  What the allocator does with its free blocks —
+  confirming a footer, parking, the carve in place, the indexed scan, growing the tail,
+  shrinking — is asserted by the Rust tests alone, and a loft program cannot see where a block
+  lies.  About 30 rows wait on one decision: a C harness for `src/c`, or more calls in the
+  `crt` shim that test file uses.
+- **The C reads and writes a record without a bound.**  `loft_at` and `loft_st_i32` add the
+  record number to the buffer and go; the Rust refuses a record number past the store, a
+  read one word past the end and both block copies out of bounds.  Five rows are `made` and
+  cannot pass before the C has the check, or the plan says it does not want it.
+- **The store verifier is only ever asked to accept.**  No test independent of the Rust hands
+  it a graph it must reject.
+- **20 of the 60 covered rows rest on the suite's attic**, not on a cell under a rule.
+- **What leaves is whole mechanisms**: the debugger's journal (11 tests), the layout
+  self-check (12), the reverse call index and two definition indexes of `data.rs` (8).
+
+Read in the port and not yet run: no refusal of a function key whose spelling starts with a
+digit, which would decode to another name; `#package` reach that folds `..` as text where the
+Rust follows a link; a function type always spelled with `-> result` and never with `const`.
+
+Next by the plan's order: the registry and installing, then the lexer, parser and variables.
 
 ## What the scripts need first
 
