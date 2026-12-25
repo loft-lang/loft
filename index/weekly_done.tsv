@@ -1,4 +1,4 @@
 # The weekly work that nothing measures, one line per time it was done, and each red run that
 # was accepted.  Written by `scripts/weekly.py done|accept`; never by hand.
 row	kind	date	commit	note
-security-scan	done	2026-12-03	-	recorded
+code-scan	done	2026-12-03	-	recorded

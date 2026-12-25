@@ -126,13 +126,13 @@ class Sources(unittest.TestCase):
             w.stability_row()
 
     def test_the_newest_record_of_any_branch_counts(self):
-        a, b = (w.HEAD + f"security-scan\tdone\t{d}\t-\trecorded\n" for d in ("2026-12-03", "2026-12-24"))
+        a, b = (w.HEAD + f"code-scan\tdone\t{d}\t-\trecorded\n" for d in ("2026-12-03", "2026-12-24"))
         with mock.patch.object(w, "texts", lambda path: [a, b, a]):
-            self.assertEqual(w.recorded("security-scan")[0], w.moment("2026-12-24"))
+            self.assertEqual(w.recorded("code-scan")[0], w.moment("2026-12-24"))
         with mock.patch.object(w, "texts", lambda path: [w.HEAD]), self.assertRaises(w.Unreadable):
-            w.recorded("security-scan")
+            w.recorded("code-scan")
         with self.assertRaises(w.Unreadable):
-            w.records("security-scan\tdone\tyesterday\t-\trecorded\n")
+            w.records("code-scan\tdone\tyesterday\t-\trecorded\n")
 
     def test_a_file_on_no_branch_cannot_be_read(self):
         with self.assertRaises(w.Unreadable):
@@ -203,12 +203,12 @@ class Record(unittest.TestCase):
             self.assertIn("measured", w.record("done", "codeql", None, "ran it", NOW))
             self.assertIn("cannot be accepted", w.record("accept", "registry-signature", None, "later", NOW))
             self.assertIn("--note", w.record("accept", "release-gate", None, " ", NOW))
-            self.assertIn("date only", w.record("done", "security-scan", None, "found something", NOW))
-            self.assertIn("date only", w.record("done", "security-scan", "abc", None, NOW))
-            self.assertIsNone(w.record("done", "security-scan", None, None, NOW))
+            self.assertIn("date only", w.record("done", "code-scan", None, "found something", NOW))
+            self.assertIn("date only", w.record("done", "code-scan", "abc", None, NOW))
+            self.assertIsNone(w.record("done", "code-scan", None, None, NOW))
             self.assertIsNone(w.record("accept", "release-gate", "abc", "waits\tfor a fix", NOW))
             with open(os.path.join(d, w.DONE), encoding="utf-8") as f:
-                self.assertEqual([r[0] for r in w.records(f.read())], ["security-scan", "release-gate"])
+                self.assertEqual([r[0] for r in w.records(f.read())], ["code-scan", "release-gate"])
 
 
 if __name__ == "__main__":
