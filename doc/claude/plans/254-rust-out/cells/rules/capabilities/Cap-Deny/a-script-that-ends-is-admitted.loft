@@ -1,0 +1,63 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Cap-Deny`: a sandboxed script is admitted when the compiler proves that it ends: a `for`, a
+// `while` whose counter goes by a constant to a bound that stays, up or down, also beside a guard,
+// and calls that never come back.  Memory within the profile's budget is admitted too, and a text
+// whose length the profile caps.
+//
+// CHANNEL: the assertions; the policy in the `loft.toml` beside this file is applied at load.
+fn counts_up(n: integer, go: boolean) -> integer {
+  i = 0;
+  while i < n && go { i = i + 1; }
+  i
+}
+
+fn counts_down(n: integer) -> integer {
+  i = n;
+  while i > 0 { i -= 2; }
+  i
+}
+
+fn walks(n: integer) -> integer {
+  s = 0;
+  for i in 0..n { for j in 0..i { s += j; } }
+  s
+}
+
+fn leaf(n: integer) -> integer { n / 2 }
+
+fn down_chain(n: integer) -> integer { leaf(n) + leaf(n + 1) }
+
+fn small_total(n: integer) -> integer {
+  s = 0;
+  for i in 0..n {
+    part: vector<integer> = [];
+    part += [i];
+    s += len(part);
+  }
+  s
+}
+
+fn adds_one(n: integer) -> integer {
+  v: vector<integer> = [];
+  v += [n];
+  len(v)
+}
+
+fn joins_capped(n: integer) -> integer {
+  t = "";
+  for i in 0..n { t += "{i}"; }
+  size(t)
+}
+
+#test
+fn test_admitted_and_run() {
+  assert(counts_up(4, true) == 4, "up");
+  assert(counts_down(5) == -1, "down");
+  assert(walks(4) == 4, "nested");
+  assert(down_chain(5) == 5, "calls");
+  assert(small_total(3) == 3, "a buffer of one round");
+  assert(adds_one(3) == 1, "outside a loop");
+  assert(joins_capped(3) == 3, "capped");
+}

@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-E-Concat`: a text joined to itself holds every byte, however long it grows: 12 MB, and
+// exactly 10 MB, read back at their full length and with their last characters in place.
+//
+// CHANNEL: the assertions.
+fn grown(bytes: integer) -> text {
+  t = "0123456789abcdef";
+  while size(t) < bytes { t += t; }
+  t[0..bytes]
+}
+
+#test
+fn test_a_large_text_is_whole() {
+  ten = grown(10485760);
+  assert(size(ten) == 10485760, "exactly 10 MB: {size(ten)}");
+  twelve = grown(12000000);
+  assert(size(twelve) == 12000000, "12 MB: {size(twelve)}");
+  // 12000000 is a multiple of 16, so it ends as the pattern does.
+  assert(twelve[11999998..] == "ef", "its end: {twelve[11999998..]}");
+}

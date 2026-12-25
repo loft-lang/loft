@@ -84,13 +84,13 @@ fn test_the_shims_stores_are_apart_from_the_programs() {
 }
 
 // P3 rows: type 100 is a 24-byte struct — integers at 0 and 8, a text (type 5) at 16 — and type 5
-// is a text.  `owns_heap` is the value under test: 1 is the right answer for a struct holding a
-// text, 0 the wrong one.  Each row is `tp, kind, size, elem, n_fields, owns_heap, linked,
-// n_variants, n_keys`, its fields, its variants, its key parts.
+// is a text, which owns its bytes.  `owns_heap` is the value under test: 1 is the right answer for
+// a struct holding a text, 0 the wrong one.  Each row is `tp, kind, size, elem, n_fields, owns_heap, linked,
+// n_variants, n_keys, enum_top`, its fields, its variants, its key parts.
 fn rows(owns_heap: integer) -> vector<integer> {
   [
-    5, 1, 4, 0, 0, 0, 0, 0, 0,
-    100, 2, 24, 0, 3, owns_heap, 0, 0, 0,
+    5, 1, 4, 0, 0, 1, 0, 0, 0, 0,
+    100, 2, 24, 0, 3, owns_heap, 0, 0, 0, 0,
       0, 0, 0, 0, 0,
       8, 0, 0, 0, 0,
       16, 5, 0, 0, 0
@@ -142,18 +142,18 @@ fn test_a_wrong_row_loses_the_text() {
 #test
 fn test_malformed_rows_are_refused() {
   assert(crt::load_types([100, 2, 24, 0, 3, 1, 0, 0, 0, 0], 101) == -1, "a field list cut short");
-  assert(crt::load_types([100, 4, 24, 0, 0, 1, 0, 2, 0, 101], 102) == -1, "a variant list cut short");
-  assert(crt::load_types([100, 6, 4, 101, 0, 1, 0, 0, 1, 6, 8], 102) == -1, "a key list cut short");
-  assert(crt::load_types([200, 2, 24, 0, 0, 0, 0, 0, 0], 101) == -1, "a type number past the table");
+  assert(crt::load_types([100, 4, 24, 0, 0, 1, 0, 2, 0, 0, 101], 102) == -1, "a variant list cut short");
+  assert(crt::load_types([100, 6, 4, 101, 0, 1, 0, 0, 1, 0, 6, 8], 102) == -1, "a key list cut short");
+  assert(crt::load_types([200, 2, 24, 0, 0, 0, 0, 0, 0, 0], 101) == -1, "a type number past the table");
 }
 
 // A struct enum's rows: type 100 is the enum (24 bytes, its variants listed), type 101 its one
 // variant, the tag byte at 0 and a text at 8.  `variants` is the value under test: the
 // runtime finds a variant's claims through it (`loft_copy_claims`, LOFT_T_ENUM).
 fn enum_rows(variants: vector<integer>) -> vector<integer> {
-  out = [5, 1, 4, 0, 0, 0, 0, 0, 0, 100, 4, 24, 0, 0, 1, 0, len(variants), 0];
+  out = [5, 1, 4, 0, 0, 1, 0, 0, 0, 0, 100, 4, 24, 0, 0, 1, 0, len(variants), 0, 0];
   out += variants;
-  out += [101, 2, 24, 0, 1, 1, 0, 0, 0, 8, 5, 0, 0, 0];
+  out += [101, 2, 24, 0, 1, 1, 0, 0, 0, 0, 8, 5, 0, 0, 0];
   out
 }
 
@@ -305,9 +305,9 @@ fn test_every_field_width_round_trips() {
 // 8).  The store's root is the hash's 4-byte table field.
 fn hash_rows() -> vector<integer> {
   [
-    5, 1, 4, 0, 0, 0, 0, 0, 0,
-    100, 6, 4, 101, 0, 1, 0, 0, 1, 6, 8, 0,
-    101, 2, 16, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 5, 0, 0, 0
+    5, 1, 4, 0, 0, 1, 0, 0, 0, 0,
+    100, 6, 4, 101, 0, 1, 0, 0, 1, 0, 6, 8, 0,
+    101, 2, 16, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 5, 0, 0, 0
   ]
 }
 
@@ -392,4 +392,45 @@ fn test_a_hash_is_walked_through_its_snapshot() {
   assert(crt::hash_len(h[0] ?? 0, h[1] ?? 0, h[2] ?? 0) == 3, "the hash is whole after its walks");
   crt::free_ref(h[0] ?? 0, h[1] ?? 0, h[2] ?? 0);
   assert(crt::live_stores() == 0, "the store freed");
+}
+
+// The strict check of `LOFT_STRICT_STORES` on the program's stores: a use after free is kept with
+// the positions the store was made, freed and used at, a freed slot is not made again, and
+// without the check the same use says nothing.
+#test
+fn test_a_use_after_free_is_told_with_its_places() {
+  crt::watch(true, false);
+  io: vector<integer> = [65535, 0, 0];
+  crt::set_pc(11);
+  crt::database(io, 24, 100);
+  store = io[0] ?? 65535;
+  crt::set_int(store, io[1] ?? 0, io[2] ?? 0, 0, 7);
+  assert(crt::strict_count() == 0, "a live store is no use after free");
+  crt::set_pc(22);
+  crt::free_ref(store, io[1] ?? 0, io[2] ?? 0);
+  crt::set_pc(33);
+  crt::get_int(store, io[1] ?? 0, io[2] ?? 0, 0);
+  assert(crt::strict_count() == 1, "one use after free, got {crt::strict_count()}");
+  parts: vector<integer> = [for _ in 0..crt::STRICT_PARTS { 0 }];
+  assert(crt::strict_take(parts), "the use is kept to be told");
+  assert(parts[0] == store && parts[4] == 11 && parts[5] == 22 && parts[6] == 33, "its places: {parts}");
+  assert(!crt::strict_take(parts), "it is told once");
+  crt::watch(false, false);
+  crt::get_int(store, io[1] ?? 0, io[2] ?? 0, 0);
+  assert(crt::strict_count() == 0, "without the check nothing is counted");
+}
+
+// `LOFT_POISON`: a freed store's bytes read 0xDEADBEEF, the next claim aside.
+#test
+fn test_a_freed_store_reads_poison() {
+  crt::watch(false, true);
+  io: vector<integer> = [65535, 0, 0];
+  crt::database(io, 24, 100);
+  store = io[0] ?? 65535;
+  crt::set_int(store, io[1] ?? 0, io[2] ?? 0, 0, 7);
+  crt::free_ref(store, io[1] ?? 0, io[2] ?? 0);
+  // 0xDEADBEEFDEADBEEF as a signed 64-bit integer.
+  seen = crt::get_int(store, io[1] ?? 0, io[2] ?? 0, 0);
+  crt::watch(false, false);
+  assert(seen == -2401053088876216593, "the freed bytes read {seen}");
 }

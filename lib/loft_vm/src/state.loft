@@ -137,6 +137,9 @@ pub struct State {
   // Optional function-entry coverage bitmap (`ebase` held bytes, `elen` definitions; 0 when off).
   pub ebase: integer,
   pub elen: integer,
+  // `LOFT_STRICT_STORES`: the run goes an operator at a time, each one's position told to the
+  // runtime first, so a use of a freed store names where it was made, freed and used.
+  pub watch: boolean,
   // Per `fnrefs` entry: native index in `img.natives` (`>= 0` plain, `<= -2` `-2 - idx` for `_dest`, `-1` none).
   pub fnref_nat: vector<integer>,
   // Pending `[store_nr, rec, pos]` of a `_dest` native called via `fn_call_ref` whose `Str` view is pushed on return.
@@ -378,8 +381,9 @@ pub fn plain_returns(self: State) -> integer {
 // at 0.
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
+  crt::watch(env_variable("LOFT_STRICT_STORES") != null, env_variable("LOFT_POISON") != null);
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [] };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: env_variable("LOFT_STRICT_STORES") != null, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [] };
   ptab = natives::par_natives(img);
   for i in 0..len(img.natives) {
     name = img.natives[i] ?? "";

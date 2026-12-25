@@ -167,6 +167,18 @@ fn c_stack_free(store: integer);
 fn c_set_pc(pc: integer);
 #c "loft_crt_set_pc" "void(int64_t)"
 
+fn c_watch(strict: boolean, poison: boolean);
+#c "loft_crt_watch" "void(int64_t, int64_t)"
+
+fn c_watch_step(pc: integer) -> integer;
+#c "loft_crt_watch_step" "int64_t(int64_t)"
+
+fn c_strict_count() -> integer;
+#c "loft_crt_strict_count" "int64_t()"
+
+fn c_strict_take(out: vector<integer>) -> integer;
+#c "loft_crt_strict_take" "int64_t(int64_t*, int64_t)"
+
 fn c_lock_constant(store: integer);
 #c "loft_crt_lock_constant" "void(int64_t)"
 
@@ -416,6 +428,31 @@ pub fn stack_free(store: integer) {
 
 pub fn set_pc(pc: integer) {
   c_set_pc(pc);
+}
+
+// A run begins: are the checks of `LOFT_STRICT_STORES` and `LOFT_POISON` on for the program's
+// stores?  Under the first each operator tells its position before it runs (`watch_step`).
+pub fn watch(strict: boolean, poison: boolean) {
+  c_watch(strict, poison);
+}
+
+// The next operator starts at `pc`: how many uses of a freed store wait to be told.
+pub fn watch_step(pc: integer) -> integer {
+  c_watch_step(pc)
+}
+
+// How many uses of a freed store the run made.
+pub fn strict_count() -> integer {
+  c_strict_count()
+}
+
+// The parts `strict_take` writes: the reference's three, the store's type, and the positions
+// where the store was made, freed and used (0: not known).
+pub STRICT_PARTS = 7;
+
+// The oldest use of a freed store not told yet, into `out`; false when there is none.
+pub fn strict_take(out: vector<integer>) -> boolean {
+  c_strict_take(out) != 0
 }
 
 // A constant's store (`consts.loft`) pinned and read-only, as `Store::lock_constant` leaves it.

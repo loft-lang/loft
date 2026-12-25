@@ -1,0 +1,52 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Col-Trie`: a trie that grows from nothing to 211 keys walks them in key order, and after
+// each removal, in an order that has nothing to do with the keys, it holds exactly the rest.  The
+// expected walk is counted, not read from another collection: keys are the numbers 0..211 with
+// leading zeros, so key order is number order.
+//
+// CHANNEL: the assertions and the leak gate.
+struct W { w: text, v: integer }
+
+SIZE = 211;
+
+// 211 is prime, so `n * 97 % 211` visits every number once.
+fn scattered(n: integer) -> integer {
+  n * 97 % SIZE
+}
+
+// Does `t` hold exactly the numbers `held` marks, in rising order?
+fn same(t: trie<W[w]>, held: vector<boolean>) -> boolean {
+  at = 0;
+  for e in t {
+    while at < SIZE && !held[at] { at += 1; }
+    if e.v != at { return false; }
+    at += 1;
+  }
+  while at < SIZE && !held[at] { at += 1; }
+  at == SIZE
+}
+
+#test
+fn test_growth_then_removal() {
+  t: trie<W[w]> = [];
+  held: vector<boolean> = [for _ in 0..SIZE { false }];
+  for n in 0..SIZE {
+    k = scattered(n);
+    t += [W { w: "{k:04}", v: k }];
+    held[k] = true;
+    assert(len(t) == n + 1, "after {n + 1} inserts: {len(t)}");
+  }
+  assert(same(t, held), "the full walk");
+  for n in 0..SIZE {
+    k = scattered(n * 3);
+    t["{k:04}"] = null;
+    held[k] = false;
+    assert(len(t) == SIZE - n - 1, "after {n + 1} removals: {len(t)}");
+    if n % 10 == 0 { assert(same(t, held), "the walk after {n + 1} removals"); }
+  }
+  assert(len(t) == 0 && same(t, held), "emptied");
+  t += [W { w: "again", v: 1 }];
+  assert(t["again"]?.v == 1, "and it fills again");
+}

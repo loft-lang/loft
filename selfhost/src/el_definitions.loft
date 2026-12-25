@@ -1748,6 +1748,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     too_deep_at = if !made && body != null { check_fn_body_depth(e.p, body!, lim_d) } else { -1 };
     if too_deep_at >= 0 && e.first_pass {
       el::diag_error(e, too_deep_at, "expression nesting too deep: more than {lim_d} levels — split it with locals or a function (each bracket, call argument, block, branch, element, chained operator and postfix step is one level)");
+      cut_end = match e.p.nodes[body!]! { SBlock { end } => end, _ => el::past_node(e, body!) - 1 };
+      e.p.nodes[body!] = SBlock { at: e.p.nodes[body!]!.at, stmts: [], end: cut_end };
+      e.cut_bodies += [body!];
     }
     code = if too_deep_at >= 0 { ir::NdNull } else { el_cell::seed_cells(el_expressions::parse_code(e, vars, body ?? 0), seeds) };
     if own_v >= 0 && el_ir::reads_var(code, own_v) {

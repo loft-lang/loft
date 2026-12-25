@@ -1,0 +1,44 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-C-Det`: a worker that calls itself, a pair that call each other, and a worker that starts a
+// parallel loop of its own write nothing of their starter's, so each is taken, and answers what
+// the plain loop answers for any number of threads.
+//
+// CHANNEL: the assertions and the leak gate.
+fn fact(n: integer) -> integer {
+  if n <= 1 { 1 } else { n * fact(n - 1) }
+}
+
+fn even(n: integer) -> boolean { if n == 0 { true } else { odd(n - 1) } }
+fn odd(n: integer) -> boolean { if n == 0 { false } else { even(n - 1) } }
+
+fn square(n: integer) -> integer { n * n }
+
+fn squares_below(n: integer) -> integer {
+  s = 0;
+  for i in 0..n par(r = square(i), 2) { s += r; }
+  s
+}
+
+#test
+fn test_a_worker_that_calls_itself() {
+  s = "";
+  for i in 1..7 par(r = fact(i), 3) { s += "{r},"; }
+  assert(s == "1,2,6,24,120,720,", "{s}");
+}
+
+#test
+fn test_workers_that_call_each_other() {
+  s = "";
+  for i in 0..5 par(r = even(i), 2) { s += "{r},"; }
+  assert(s == "true,false,true,false,true,", "{s}");
+}
+
+#test
+fn test_a_worker_with_a_parallel_loop_of_its_own() {
+  s = "";
+  for i in 1..5 par(r = squares_below(i), 2) { s += "{r},"; }
+  // 0, 0+1, 0+1+4, 0+1+4+9
+  assert(s == "0,1,5,14,", "{s}");
+}

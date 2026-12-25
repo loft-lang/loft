@@ -8,6 +8,7 @@ use ir;
 use el_vp_census;
 use lex::*;
 use syntax::*;
+use lex_syntax_diag;
 use el;
 use el_vars;
 use el_types;
@@ -322,7 +323,11 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
   src = file(f).content() ?? "";
   p = syntax::prepare(lex(src));
   tree = syntax::parse_file(p);
+  bad = lex_syntax_diag::emit_lex_errors(p, f, e.diags);
   if tree == null {
+    if bad {
+      return;
+    }
     el::refuse(e, "a library that does not parse");
     return;
   }

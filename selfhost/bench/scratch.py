@@ -1005,6 +1005,23 @@ def _runtime_headers_digest(runtime_dir):
     return dig
 
 
+# The runtime checks a run asks for, each a build of the C with it (`c_driver.rs::cc_flags`): on
+# for `1` or `true`, or for any value.
+C_CHECKS = (
+    ("LOFT_POISON", False), ("LOFT_POISON_CLAIM", False), ("LOFT_STRICT_STORES", False),
+    ("LOFT_DOUBLE_FREE", True), ("LOFT_KEYED_VERIFY", False), ("LOFT_COPY_CHECK", False),
+    ("LOFT_LEAK_SITES", True),
+)
+
+
+def emitted_c_flags(env):
+    """The C compiler's flags for a program run under `env`: a checked build names its frames too,
+    so a report says which function it is about."""
+    asked = [f"-D{name}" for name, any_value in C_CHECKS
+             if name in env and (any_value or env[name].lower() in ("1", "true"))]
+    return ("-O1", "-std=c11", *asked, *(["-DLOFT_CALL_CHAIN"] if asked else []))
+
+
 def emitted_c_key(c_bytes, runtime_dir, cc="cc", flags=("-O1", "-std=c11"), libs=("-lm", "-lpthread", "-ldl")):
     """16-hex-char build key over emitted C bytes, C runtime headers, compiler identity, and flags
     (mirroring `src/c_driver.rs::build_key`)."""
@@ -1025,13 +1042,14 @@ def emitted_c_key(c_bytes, runtime_dir, cc="cc", flags=("-O1", "-std=c11"), libs
 
 
 def compile_emitted_c(root, c_path, runtime_dir, env, timeout, *,
-                      cc=None, flags=("-O1", "-std=c11"), libs=("-lm", "-lpthread", "-ldl"), cwd=None):
+                      cc=None, flags=None, libs=("-lm", "-lpthread", "-ldl"), cwd=None):
     """Compile `c_path` or serve a cached binary from `LOFT_NATIVE_CACHE_DIR` keyed by emitted-C hash.
 
     Returns `(returncode, binary_path, stderr, c_key)`, recording `native-c-<c_key>` in
     `<cache_dir>/used-keys` so `scripts/native_cache_prune.py` retains what the run used.
     """
     cc_prog = cc or env.get("LOFT_CC") or env.get("CC") or "cc"
+    flags = flags or emitted_c_flags(env)
     with open(c_path, "rb") as fh:
         c_bytes = fh.read()
     c_key = emitted_c_key(c_bytes, runtime_dir, cc_prog, flags, libs)

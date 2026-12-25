@@ -1,0 +1,100 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Block`: a statement that another one follows ends in `;` unless it is a block-like one
+// that answers nothing.  An assignment, a call, an assertion and a branch or a match that answers
+// a value are refused without it; where they stand on their own line the place is the end of that
+// line, not the line below.
+//
+// CHANNEL: the refusals; each expectation is met by its own function only.
+
+fn say(a: integer) {
+  assert(a >= 0, "negative");
+}
+
+fn same(a: integer) -> integer {
+  a
+}
+
+fn no_semicolon_is_wanted(a: integer) -> integer {
+  if a == 1 {
+    say(1);
+  }
+  for i in 0..a {
+    say(i);
+  }
+  match a {
+    1 => { say(1) },
+    _ => {}
+  }
+  {
+    say(2);
+  }
+  a
+}
+
+// @EXPECT_ERROR: Expect token ;
+fn an_assignment() {
+  a = 1
+  say(a);
+}
+
+// @EXPECT_ERROR: Expect token ;
+fn a_step() {
+  a = 1;
+  a += 1
+  say(a);
+}
+
+// @EXPECT_ERROR: Expect token ;
+fn a_typed_local() {
+  a: integer = 1
+  say(a);
+}
+
+// @EXPECT_ERROR: Expect token ;
+fn two_names() {
+  (a, b) = (1, 2)
+  say(a + b);
+}
+
+// @EXPECT_ERROR: Expect token ;
+fn a_call() {
+  say(1)
+  say(2);
+}
+
+// @EXPECT_ERROR: Expect token ;
+fn two_calls_on_one_line() {
+  say(1) say(2);
+}
+
+// @EXPECT_ERROR: Expect token ;
+fn an_assertion() {
+  assert(same(1) == 1, "one")
+  say(1);
+}
+
+// @EXPECT_ERROR: Expect token ;
+fn a_local_from_a_branch() {
+  a = if same(1) == 1 { 1 } else { 2 }
+  say(a);
+}
+
+// @EXPECT_ERROR: Expect token ;
+fn a_local_from_a_block() {
+  a = { 5 }
+  say(a);
+}
+
+// @EXPECT_ERROR: Expect token ;
+fn a_branch_that_answers() {
+  if same(1) == 1 { 3 } else { 4 }
+  say(2);
+}
+
+// @EXPECT_ERROR: Expect token ;
+fn a_match_that_answers() {
+  match same(1) { 1 => 5, _ => 6 }
+  say(3);
+}

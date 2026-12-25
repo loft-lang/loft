@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Render`: a tuple has no rendering, and that holds wherever a value reaches one: as an
+// element of a vector, of a vector in a vector, and as a field of a record.  The data form, `:j`,
+// writes it as an object of its members.
+//
+// CHANNEL: the refusals; each expectation is met by its own function only.
+
+struct P { t: (integer, text), n: integer }
+
+fn members() -> text {
+  v = [(1, "a"), (2, "b")];
+  "{v[0].0}{v[1].1}{v:j}"
+}
+
+// @EXPECT_ERROR: it reaches the tuple (integer, text), and a tuple has no rendering
+fn a_vector_of_tuples() {
+  v = [(1, "a"), (2, "b")];
+  x = "{v}";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: it reaches the tuple (integer, integer), and a tuple has no rendering
+fn a_vector_in_a_vector() {
+  v = [[(1, 2)], [(3, 4)]];
+  x = "{v}";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: it reaches the tuple (integer, text), and a tuple has no rendering
+fn a_field_of_a_record() {
+  p = P { t: (1, "a"), n: 2 };
+  x = "{p}";
+  assert(x != "", x);
+}

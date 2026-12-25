@@ -2370,8 +2370,12 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   // one: it says what ends it, and a proved one says nothing.
   if el_loop_walk::while_counted(e, c.code, b.code) {
     el_loop_walk::stale_while(e, at, marked);
-  } else if !marked {
-    el_ex_assign::check_loop_end(e, "while", at);
+  } else {
+    wp = el::start_pos_at(e, at + 1);
+    e.unproved_whiles += [el::UnprovedWhile { def_nr: e.context, place: "{wp.file}:{wp.line}:{wp.pos}" }];
+    if !marked {
+      el_ex_assign::check_loop_end(e, "while", at);
+    }
   }
   brk = el_ir::v_if(el::cl(e, "OpNot", [c.code]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull);
   ex(el_ir::v_loop([brk, b.code], "while"), ir::TyVoid)

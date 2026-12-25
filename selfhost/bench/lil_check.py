@@ -12,7 +12,7 @@ Every defined `.loft` test program across the pinned language suite (`loft-suite
                diagnostics (`@EXPECT_ERROR`, `@EXPECT_WARNING`, `--deny-warnings`, function peeling,
                `[sandbox]` admission), scope pass, IR passes, bytecode writer and multi-function test
                runner (`run_front --tests` / `--pure`) — agrees with `loft --tests` / `--interpret`
-               under `LOFT_LEAK_CHECK=1`, `@ARMED`, `@STORE_LIMIT`, `@EXPECT_FAIL`, `@IGNORE`, `@ARGS`;
+               under `LOFT_LEAK_CHECK=1`, `@ARMED`, `@ALSO-ARMED`, `@STORE_LIMIT`, `@EXPECT_FAIL`, `@IGNORE`, `@ARGS`;
   compiler     the loft front end writes the closed `ir::Bundle` (`run_front --emit-image`) and the
                C generator in loft (`selfhost/front/cgen.loft`) emits the C program or `--tests`
                unit, which compiles and passes every native-eligible test function.
@@ -80,6 +80,10 @@ COMPILE_LIMITS = (
     (re.compile(r"^\s*//\s*@FRAME_LIMIT:\s*(\d+)", re.M), "LOFT_FRAME_LIMIT"),
 )
 ARMED_LINE_RE = re.compile(r"^\s*//\s*@ARMED:(.*)$", re.M)
+# `@ALSO-ARMED: A=1 B=1`, a line a run: the whole program is checked again under these switches, on top
+# of its `@ARMED` ones, and must give the answers it gives without them.
+ALSO_LINE_RE = re.compile(r"^\s*//\s*@ALSO-ARMED:(.*)$", re.M)
+ALSO_ROUND = "LOFT_LIL_CHECK_ALSO"
 ARMED_SWITCH_RE = re.compile(r"\b(LOFT_[A-Z0-9_]+)=([^\s`.,;)]+)")
 DOUBLE_FREE_RE = re.compile(r"\[double-free\] ([1-9][0-9]*) re-free|\[double-free\] store #[0-9]+ freed again")
 CWD_DIRECTIVE_RE = re.compile(r"^\s*#cwd\b", re.M)
@@ -154,14 +158,15 @@ def is_diagnostic_file(path):
 
 
 def defined_corpus(suite):
-    """Sorted machine-free names of every defined `.loft` test across all 6 corpora."""
+    """Sorted machine-free names of every defined `.loft` test of the directories swept."""
     files = []
     if suite and os.path.isdir(os.path.join(suite, "rules")):
         for dp, _, fns in os.walk(os.path.join(suite, "rules")):
             for fn in fns:
                 if fn.endswith(".loft"):
                     files.append(os.path.join(dp, fn))
-    for rel_dir in (("tests", "scripts"), ("tests", "docs"), ("tests", "reference"), ("tests", "comparisons")):
+    for rel_dir in (("tests", "scripts"), ("tests", "docs"), ("tests", "reference"), ("tests", "comparisons"),
+                    ("tests", "c_tail"), ("selfhost", "tests"), ("selfhost", "crt", "tests")):
         top = os.path.join(ROOT, *rel_dir)
         if os.path.isdir(top):
             for fn in os.listdir(top):
@@ -436,6 +441,9 @@ def _cell_env_for(src, base_env):
             cenv[var] = lm.group(1)
     for line in ARMED_LINE_RE.findall(src):
         cenv.update(ARMED_SWITCH_RE.findall(line))
+    nr = int(cenv.pop(ALSO_ROUND, "0") or 0)
+    if nr:
+        cenv.update(ARMED_SWITCH_RE.findall(ALSO_LINE_RE.findall(src)[nr - 1]))
     return cenv
 
 
@@ -486,7 +494,7 @@ def _exec_env_sig(cenv, check_df):
     """Execution-relevant switches for emitted-C and VM verdict caching (pure lists so JSON round-trips equal)."""
     keys = (
         "LOFT_STORE_LIMIT", "LOFT_LIMIT", "LOFT_FRAME_LIMIT", "LOFT_MEMORY_LIMIT",
-        "LOFT_POISON", "LOFT_STRICT_STORES", "LOFT_DOUBLE_FREE",
+        *(name for name, _ in scratch.C_CHECKS),
         "LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK",
     )
     return [bool(check_df), [[k, cenv.get(k, "")] for k in keys if cenv.get(k)]]
@@ -540,7 +548,7 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
     cc_prog = cenv.get("LOFT_CC") or cenv.get("CC") or "cc"
     shims = _pkg_shim_sos(f, libs)
     cc_libs = ("-lm", "-lpthread", "-ldl", *(x for s in shims for x in (s, f"-Wl,-rpath,{os.path.dirname(s)}")))
-    c_key = scratch.emitted_c_key(c_bytes, RUNTIME_DIR, cc_prog, libs=cc_libs)
+    c_key = scratch.emitted_c_key(c_bytes, RUNTIME_DIR, cc_prog, scratch.emitted_c_flags(cenv), cc_libs)
     exe_suffix = ".exe" if os.name == "nt" else ""
     rel_name = f"native-c-{c_key}{exe_suffix}"
     cache_dir = scratch.shared_native_cache_dir(ROOT, cenv)
@@ -1647,6 +1655,28 @@ def _report_cache(o, audit, suite, oracle_phase):
             print(f"AUDIT\t{n}\tcached: {cached[0]} / {cached[1]}\tfresh: {fresh[0]} / {fresh[1]}")
 
 
+def also_rounds(o, paths):
+    """Check the programs that name further runs (`@ALSO-ARMED`) once more per line; the number of
+    failing rounds.  A round is a run of this script of its own that reads and keeps no verdicts:
+    they are keyed on the program, and this is the same program under other switches."""
+    lines = {}
+    for path in paths:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            lines[path] = ALSO_LINE_RE.findall(fh.read())
+    bad = 0
+    for nr in range(1, max(map(len, lines.values()), default=0) + 1):
+        again = sorted(p for p, found in lines.items() if len(found) >= nr)
+        for p in again:
+            if not ARMED_SWITCH_RE.search(lines[p][nr - 1]):
+                sys.exit(f"{os.path.relpath(p, ROOT)}: `@ALSO-ARMED` names no switch: {lines[p][nr - 1].strip()}")
+        print(f"again under the switches of `@ALSO-ARMED` line {nr}: {len(again)} program(s)", flush=True)
+        env = {**os.environ, ALSO_ROUND: str(nr), "LOFT_NO_VERDICT_CACHE": "1"}
+        cmd = [sys.executable, os.path.abspath(__file__), "--loft", o.loft, "--jobs", str(o.jobs),
+               "--timeout", str(o.timeout), *again]
+        bad += subprocess.run(cmd, env=env, cwd=ROOT, check=False).returncode != 0
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("files", nargs="*", help="candidate or corpus programs to check")
@@ -1902,7 +1932,8 @@ def main():
     if audit and audit[1]:
         print(f"{len(audit[1])} cached verdict(s) differ from a fresh check: the cache is not to be trusted")
         return 1
-    return 1 if unexpected else 0
+    again = 0 if os.environ.get(ALSO_ROUND) else also_rounds(o, target_paths.values())
+    return 1 if unexpected or again else 0
 
 
 if __name__ == "__main__":

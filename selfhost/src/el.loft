@@ -13,6 +13,7 @@ use per_file;
 use lex::*;
 use syntax::*;
 use diagnostics;
+use lex_syntax_diag;
 use el_walk_rec;
 use own;
 
@@ -69,6 +70,12 @@ pub struct SelfTarget {
   pub name: text,
   pub context: integer,
   pub bound: boolean
+}
+
+// `sandbox_unbounded_loops`: a `while` the compiler could not prove to end; `place` is file:line:col.
+pub struct UnprovedWhile {
+  pub def_nr: integer,
+  pub place: text
 }
 
 pub struct CaptureRead {
@@ -639,6 +646,10 @@ pub struct El {
   pub guard_checks: vector<GuardCheck> = [],
   pub fn_link_edges: vector<FnLinkEdge> = [],
   pub subrule_edges: vector<SubruleEdge> = [],
+  // Each `while` no proof ends, with the function it stands in: a sandbox refuses them.
+  pub unproved_whiles: vector<UnprovedWhile> = [],
+  // Bodies refused as nested too deep and emptied, so that no later walk descends them.
+  pub cut_bodies: vector<integer> = [],
   pub in_return_type: boolean = false,
   pub in_param_attr: integer = -1,
   pub in_field_attr: integer = -1,
@@ -911,6 +922,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
   if !default && file != "" {
     diagnostics::set_lint_scope_for(dg, file);
   }
+  _ = lex_syntax_diag::emit_lex_errors(p, file, dg);
   El {
     b: ir::Bundle { data: ir::Data { definitions: [], source: 0 }, types: [], cwd: false },
     p: p,
@@ -1158,6 +1170,13 @@ pub fn pos_at(el: El, i: integer) -> ir::Position {
 // made has no text of its own and answers the token after its anchor.
 pub fn past_node(el: El, n: integer) -> integer {
   el.p.ends[n] ?? el.p.nodes[n].at + 1
+}
+
+// Where a complaint raised once node `n` is read stands, for `diag_past`: after the next token when
+// that is on the line the node ends on, else after the node.
+pub fn after_node(el: El, n: integer) -> integer {
+  past = past_node(el, n);
+  if (el.p.line[past] ?? 0) == (el.p.eline[past - 1] ?? 0) { past } else { past - 1 }
 }
 
 pub fn start_pos_at(el: El, i: integer) -> ir::Position {

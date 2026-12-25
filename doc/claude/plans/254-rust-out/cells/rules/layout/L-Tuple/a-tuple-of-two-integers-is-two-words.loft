@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-Tuple`: a tuple is a record of its members, so two integers take 16 bytes, and three
+// booleans take one byte each.
+//
+// CHANNEL: the assertions.
+#test
+fn test_the_sizes() {
+  assert(sizeof((integer, integer)) == 16, "two integers: {sizeof((integer, integer))}");
+  assert(sizeof((boolean, boolean, boolean)) == 3, "three booleans: {sizeof((boolean, boolean, boolean))}");
+}

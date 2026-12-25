@@ -204,6 +204,9 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
 // Execute a single already-fetched opcode `op` (after `s.code_pos` has moved past the 1- or 2-byte
 // opcode header) and run any triggered native / `par` dispatch.
 pub fn exec_fetched_op(img: ir::RunImage, s: state::State, op: integer, ctx: StepCtx) -> boolean {
+  if s.watch && crt::watch_step(s.code_pos) > 0 {
+    s.tell_strict();
+  }
   if !fill::execute(s, op) {
     s.unknown = op;
     s.stop("not carried");
@@ -220,6 +223,16 @@ fn run_to(img: ir::RunImage, s: state::State, end: integer) {
   ctx = new_step_ctx(img);
   #ends "the interpreted code reaches end when its entry frame returns, or a stop sets s.stopped"
   while s.code_pos != end && !s.stopped {
+    if s.watch {
+      op = s.code_u8();
+      if op == 255 {
+        op = 255 + s.code_u8();
+      }
+      if exec_fetched_op(img, s, op, ctx) {
+        return;
+      }
+      continue;
+    }
     if trace {
       first = crt::get_u8(s.code, s.code_pos);
       slot = if first == 255 { 255 + crt::get_u8(s.code, s.code_pos + 1) } else { first };
@@ -348,8 +361,10 @@ fn par_block(img: ir::RunImage, s: state::State) {
 pub fn run_main(img: ir::RunImage, s: state::State) -> boolean {
   end = len(img.code);
   s.code_pos = end;
+  before = crt::live_stores();
   s.fn_call(img.main, 0, img.starts[img.main] ?? 0);
   run_to(img, s, end);
+  s.strict_end(crt::live_stores() - before);
   s.fault == ""
 }
 
@@ -708,11 +723,16 @@ pub fn finish_def(b: ir::Bundle, s: state::State, d: integer, ef: DefEntryFrame)
 // entry points, `fn(vector<text>)` entry points (from `crt::arguments_into`), and hidden text or
 // heap return buffers, releasing those entry buffers on a clean return.
 pub fn run_def(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer) -> boolean {
+  before = crt::live_stores();
   ef = prepare_def(b, img, s, d);
   if !ef.ok {
     return false;
   }
   run_to(img, s, ef.end_pc);
   finish_def(b, s, d, ef);
+  // What the function returned is its caller's to release, and here nobody takes it.
+  def = b.data.definitions[d];
+  returns_void = def == null || (def!.returned[0] ?? ir::TyVoid) is TyVoid;
+  s.strict_end(if returns_void { crt::live_stores() - before } else { 0 });
   s.fault == ""
 }

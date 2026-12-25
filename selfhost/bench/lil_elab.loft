@@ -335,7 +335,7 @@ fn elaborate_one_spec(
           continue;
         }
       }
-      if !wants_diag {
+      if !wants_diag && len(round_errors) == 0 {
         row.stop_code = 2;
         row.stop_reason = "stopped: {f} does not parse";
         return row;

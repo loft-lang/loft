@@ -34,6 +34,26 @@
 #ifndef LOFT_CRT_NO_BODIES
 #define LOFT_PATH_FOLD 1
 #endif
+/* `LOFT_STRICT_STORES` and `LOFT_POISON` on the interpreted program's stores (loft_rt.h): the shim
+ * carries both checks and the run says which are on (`loft_crt_watch`).  A use after free is
+ * kept for the interpreter to tell (`loft_crt_strict_take`): a position in the bytecode is all
+ * this side has. */
+#include "loft_os.h"
+#include "loft_width.h"
+struct loft_cx;
+static int loft_crt_strict_on = 0, loft_crt_poison_on = 0;
+static uint32_t loft_crt_cur_pc = 0;
+#define LOFT_STRICT_AT (loft_crt_cur_pc)
+#ifndef LOFT_STRICT_STORES
+#define LOFT_STRICT_STORES 1
+#endif
+#define LOFT_STRICT_ON (loft_crt_strict_on)
+#define LOFT_STRICT_TELL(cx, r) loft_crt_strict_tell((cx), (r).store_nr, (r).rec, (r).pos)
+#ifndef LOFT_POISON
+#define LOFT_POISON 1
+#endif
+#define LOFT_POISON_ON (loft_crt_poison_on)
+static void loft_crt_strict_tell(struct loft_cx *cx, uint32_t store, uint32_t rec, uint32_t pos);
 #include "loft_crt.h"
 /* The file routines (@PLN91 S6's files): a File record of the interpreted program is read and
  * written by the runtime's own `loft_get_file`, `loft_write_file`, `loft_read_file`, …, and a
@@ -224,7 +244,6 @@ static loft_ref loft_crt_get_ref(loft_cx *cx, const int64_t *io, int64_t n) {
 }
 
 static int64_t loft_crt_dummy_const = -1;
-static uint32_t loft_crt_cur_pc = 0;
 static uint32_t *loft_crt_alloc_pc = NULL;
 static uint32_t loft_crt_alloc_pc_cap = 0;
 
@@ -243,6 +262,54 @@ static void loft_crt_note_pc(uint32_t nr, uint32_t pc) {
 
 void loft_crt_set_pc(int64_t pc) {
     loft_crt_cur_pc = pc > 0 ? (uint32_t) pc : 0;
+}
+
+/* The uses after free not told yet: the reference, the store's type, and where the program was
+ * when the store was made, freed and used. */
+#define LOFT_CRT_TELLS 20
+#define LOFT_CRT_TELL_PARTS 7
+static int64_t loft_crt_tells[LOFT_CRT_TELLS][LOFT_CRT_TELL_PARTS];
+static int64_t loft_crt_ntells = 0;
+
+static void loft_crt_strict_tell(struct loft_cx *cx, uint32_t store, uint32_t rec, uint32_t pos) {
+    if (loft_crt_ntells >= LOFT_CRT_TELLS) return;
+    int64_t *t = loft_crt_tells[loft_crt_ntells++];
+    const loft_free_site *freed = loft_freed_site(cx, store);
+    t[0] = store;
+    t[1] = rec;
+    t[2] = pos;
+    t[3] = LOFT_KNOWN(cx->stores[store]);
+    t[4] = store < loft_crt_alloc_pc_cap ? loft_crt_alloc_pc[store] : 0;
+    t[5] = freed ? freed->line : 0;
+    t[6] = loft_crt_cur_pc;
+}
+
+/* A run begins: which checks it asks for. */
+void loft_crt_watch(int64_t strict, int64_t poison) {
+    loft_crt_strict_on = strict != 0;
+    loft_crt_poison_on = poison != 0;
+    loft_strict_violations = 0;
+    loft_crt_ntells = 0;
+}
+
+/* The next operator starts at `pc`: how many uses after free wait to be told. */
+int64_t loft_crt_watch_step(int64_t pc) {
+    loft_crt_set_pc(pc);
+    return loft_crt_ntells;
+}
+
+/* How many uses after free the run made so far. */
+int64_t loft_crt_strict_count(void) {
+    return (int64_t) loft_strict_violations;
+}
+
+/* The oldest use after free not told yet, its parts in `out`; answers 0 when there is none. */
+int64_t loft_crt_strict_take(int64_t *out, int64_t n) {
+    if (loft_crt_ntells == 0 || n < LOFT_CRT_TELL_PARTS) return 0;
+    memcpy(out, loft_crt_tells[0], sizeof loft_crt_tells[0]);
+    loft_crt_ntells--;
+    memmove(loft_crt_tells[0], loft_crt_tells[1], (size_t) loft_crt_ntells * sizeof loft_crt_tells[0]);
+    return 1;
 }
 
 /* OpDatabase of a record type, on the variable in `io`: a store it already names is cleared and
@@ -3893,7 +3960,8 @@ int64_t loft_crt_walk_remove(int64_t state, int64_t store, int64_t rec, int64_t 
  *   Float                zero u8 · len u8 · the value as `%.17g` (exact: it reads back as itself)
  *   Double, Single       len u8 · the value as `%.17g` (a single's value is exact as a double)
  *   every other kind     nothing
- * The last record is `End` (kind 88), so a reader needs no count. */
+ * After the `End` (kind 88) stands one record per error of the scan:
+ *   89 · line u32 · col u32 · level u8 · len u32 · its code, a line end, its message */
 #define LOFT_LEX 1
 #include "loft_lex.h"
 
@@ -3938,6 +4006,15 @@ int64_t loft_crt_lex(char *out, int64_t cap, const char *src, int64_t bytes) {
         case LOFT_LX_DOUBLE: case LOFT_LX_SINGLE: loft_crt_lex_float(cx, &e, t->f); break;
         default: break;
         }
+    }
+    for (size_t i = 0; i < toks.ne; i++) {
+        const loft_lx_err *r = &toks.e[i];
+        loft_lx_buf_byte(cx, &e, 89);
+        loft_crt_lex_u32(cx, &e, r->line, 4);
+        loft_crt_lex_u32(cx, &e, r->col, 4);
+        loft_lx_buf_byte(cx, &e, r->level);
+        loft_crt_lex_u32(cx, &e, r->s_len, 4);
+        loft_lx_buf_put(cx, &e, toks.txt.p + r->s_at, r->s_len);
     }
     loft_lx_toks_free(cx, &toks);
     int64_t n = (int64_t) e.len;

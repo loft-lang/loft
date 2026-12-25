@@ -65,7 +65,15 @@ fn has_unclosed_brace(p: syntax::Syntax, upto: integer) -> boolean {
   braces > 0
 }
 
+// What the lexer refused, in its own words; a token it could not read and said nothing of is
+// an `Invalid token`.  True when it reported any.
 pub fn emit_lex_errors(p: syntax::Syntax, target_file: text, d: diagnostics::Diagnostics) -> boolean {
+  for x in p.errs {
+    diagnostics::add_at_coded(d, x.level, x.code, x.message, target_file, x.line, x.col);
+  }
+  if len(p.errs) > 0 {
+    return true;
+  }
   hit = false;
   for i in 0..len(p.src) {
     if p.src[i]! is Bad {
@@ -94,6 +102,16 @@ fn is_binary_or_postfix_only(t: Tok) -> boolean {
     || t is Caret || t is Shl || t is Shr
 }
 
+fn ends_operand(t: Tok) -> boolean {
+  match t {
+    Ident { name: _ } => true,
+    Int { v: _ } => true,
+    Long { v: _ } => true,
+    Str { s: _ } => true,
+    _ => t is RParen || t is RBracket
+  }
+}
+
 fn is_missing_rhs_closer(t: Tok) -> boolean {
   t is Semi || t is RParen || t is RBrace || t is RBracket || t is Comma
 }
@@ -116,6 +134,18 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
   cur = tok_at(p, f);
   prev = tok_at(p, f - 1);
   prev2 = tok_at(p, f - 2);
+
+  if syntax::nested_too_deep(p) >= 0 {
+    diagnostics::add_at(d, diagnostics::DG_ERROR, "expression nesting too deep: more than 300 levels — split it with locals or a function (each bracket, call argument, block, branch, element, chained operator and postfix step is one level)", target_file, ln, cl);
+    return;
+  }
+
+  // `b = a !;`: a `!` set apart from its operand begins an expression, where the statement ends.
+  bang = if cur is Bang { f } else if prev is Bang { f - 1 } else { -1 };
+  if bang > 0 && ends_operand(tok_at(p, bang - 1)) && (p.line[bang] ?? 0) == (p.eline[bang - 1] ?? 0) && (p.col[bang] ?? 0) > (p.ecol[bang - 1] ?? 0) {
+    diagnostics::add_at(d, diagnostics::DG_ERROR, "Expect token ;", target_file, p.eline[bang] ?? ln, p.ecol[bang] ?? cl);
+    return;
+  }
 
   // `&T` in a cast (`x as &T`), collection type argument (`vector<&T>`), tuple type (`(&T, U)`),
   // struct field (`f: &T`), or type alias (`type A = &T`): `&` is valid only on a variable,

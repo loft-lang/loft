@@ -508,6 +508,11 @@ pub struct Vars {
   // `match_cursor`: the cursor a cursor match's patterns advance — [cursor variable, its
   // struct, the `pos` attribute, the entry position's variable]; empty outside one.
   pub cursor: vector<integer> = [],
+  // `cursor_consumed`: the cursors an enclosing arm's pattern took a token of, while its body is
+  // read.
+  pub cursor_taken: vector<integer> = [],
+  // The value of the `x ?? return value` being read, -1 outside one: a void call may stand there.
+  pub exit_value: integer = -1,
   // The place a comprehension pushes into where it fills a FIELD (one node), else empty.
   pub comp_place: vector<ir::Node> = [],
   // A keyed write's collection root while its value is read (-1 outside one), and the field

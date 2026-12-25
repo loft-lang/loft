@@ -87,6 +87,5 @@ registered	loft#941	The port copies a boxed tuple's record member out of the cal
 registered	loft#1557	The port builds a destructured record member into a work ref of its own in `destructure_assign`.	selfhost/src/el_ex_object.loft
 registered	loft#959	The port refuses a destructure whose arity does not match before lowering it, in `destructure_assign`.	selfhost/src/el_ex_object.loft
 registered	loft#773	the port owes it: the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	loft#1961	the port owes it: no depth limit while it parses — a `+` chain of 310 terms runs and prints where the rule refuses past 300 levels, and one of 400 terms ends the port with exit 245 and no output (probes/owed-probes/b2_8d_310.loft); the half-tree-depth backstop behind that limit reads as absent too — loft-in-loft parity, @PLN91
 registered	@PLN249	the port neither writes nor reads the `buffer_exits` header fact: `callee_buffer_exits` answers null for a callee whose body is no block, so a callee placed from a header is not placed into (read)
 registered	loft#1837	the port owes it: a missing warning (`dead-assignment` / `never-read`, with its `&text` shadow exemption); the program's answer is the same — loft-in-loft parity, @PLN91

@@ -3,6 +3,7 @@
 #ifdef LOFT_LEX
 #ifndef LOFT_LEX_H
 #define LOFT_LEX_H
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,10 +83,19 @@ typedef struct {
     size_t len, cap;
 } loft_lx_buf;
 
+/* One error of the scan: where, how bad, and `code` (may be empty), a line end, the message. */
+typedef struct {
+    uint32_t line, col;
+    uint8_t level;
+    size_t s_at, s_len; /* in `loft_lx_toks.txt` */
+} loft_lx_err;
+
 typedef struct {
     loft_lx_tok *t;
     size_t n, cap;
     loft_lx_buf txt;
+    loft_lx_err *e;
+    size_t ne, ecap;
 } loft_lx_toks;
 
 static void loft_lx_buf_put(loft_cx *cx, loft_lx_buf *b, const void *p, size_t n) {
@@ -119,6 +129,7 @@ static void loft_lx_buf_cp(loft_cx *cx, loft_lx_buf *b, uint32_t cp) {
 
 static void loft_lx_toks_free(loft_cx *cx, loft_lx_toks *o) {
     free(o->t);
+    free(o->e);
     free(o->txt.p);
     memset(o, 0, sizeof *o);
 }
@@ -306,6 +317,62 @@ static void loft_lx_put_none(loft_cx *cx, loft_lx *x, uint32_t line, uint32_t co
     loft_lx_put(cx, x, LOFT_LX_BAD, line, col);
 }
 
+/* ── Errors ─────────────────────────────────────────────────────────────────────────────── */
+
+/* The levels of `lib/loft_syntax/src/diagnostics.loft`. */
+#define LOFT_LX_ERROR 3
+#define LOFT_LX_FATAL 4
+
+/* An error of the scan `back` columns before the cursor; the scan goes on.  The reader of the
+ * tokens reports it.  Three that a parsed file shows in its text are the front end's own
+ * (`el_diag.loft`, `el_ex_format.loft`): the separators of a number, a suffix on an integer
+ * and an empty `{}`. */
+static void loft_lx_error(loft_cx *cx, loft_lx *x, int level, uint32_t back, const char *code, const char *fmt, ...) {
+    loft_lx_toks *o = x->out;
+    if (o->ne == o->ecap) {
+        o->ecap = o->ecap ? o->ecap * 2 : 8;
+        o->e = (loft_lx_err *) realloc(o->e, o->ecap * sizeof *o->e);
+        if (!o->e) { fputs("loft: out of memory\n", stderr); abort(); }
+    }
+    loft_lx_err *e = &o->e[o->ne++];
+    e->line = x->line;
+    e->col = x->pos > back ? x->pos - back : 1;
+    e->level = (uint8_t) level;
+    e->s_at = o->txt.len;
+    loft_lx_buf_put(cx, &o->txt, code, strlen(code));
+    loft_lx_buf_byte(cx, &o->txt, '\n');
+    va_list a, b;
+    va_start(a, fmt);
+    va_copy(b, a);
+    int n = vsnprintf(NULL, 0, fmt, a);
+    va_end(a);
+    if (n > 0) {
+        char *m = (char *) malloc((size_t) n + 1);
+        if (!m) { fputs("loft: out of memory\n", stderr); abort(); }
+        vsnprintf(m, (size_t) n + 1, fmt, b);
+        loft_lx_buf_put(cx, &o->txt, m, (size_t) n);
+        free(m);
+    }
+    va_end(b);
+    e->s_len = o->txt.len - e->s_at;
+}
+
+/* `unescaped_brace`, `unclosed_hole`: a lone brace in a string (`@FR-F-Escape`).  The cursor is
+ * past it. */
+static void loft_lx_lone_close(loft_cx *cx, loft_lx *x) {
+    loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "format-unescaped-brace",
+                  "a literal `}` in a format string \xe2\x80\x94 `}` closes an interpolation hole, and none is open");
+}
+
+static void loft_lx_lone_open(loft_cx *cx, loft_lx *x) {
+    loft_lx_error(cx, x, LOFT_LX_ERROR, 1, "format-unclosed-hole",
+                  "a literal `{` in a format string \xe2\x80\x94 `{` opens an interpolation hole, and nothing closes it");
+}
+
+static void loft_lx_too_big(loft_cx *cx, loft_lx *x) {
+    loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "Integer literal out of range (exceeds i64::MAX)");
+}
+
 /* A string opened a hole: `open_strings.push(kind)`, and the parser's reading of it starts. */
 static void loft_lx_open_hole(loft_cx *cx, loft_lx *x, int kind, int flag) {
     x->mode = LOFT_LX_FMT;
@@ -357,15 +424,23 @@ static int loft_lx_escape_seq(loft_cx *cx, loft_lx *x, loft_lx_buf *res) {
         }
         if (h1 >= 0 && h2 >= 0 && loft_lx_hexval(cx, h1) >= 0 && loft_lx_hexval(cx, h2) >= 0) {
             int byte = (loft_lx_hexval(cx, h1) << 4) | loft_lx_hexval(cx, h2);
+            if (byte >= 0x80) {
+                loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "\\xNN escape only supports ASCII (00-7F); use \\u{NN} for higher codepoints");
+            }
             loft_lx_buf_byte(cx, res, byte < 0x80 ? (uint8_t) byte : '?');
         } else {
+            loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "\\xNN escape requires two hex digits");
             loft_lx_buf_byte(cx, res, '?');
         }
         break;
     }
     case 'u': {
         loft_lx_next(cx, x);
-        if (loft_lx_peek(cx, x) != '{') { loft_lx_buf_byte(cx, res, '?'); return 1; }
+        if (loft_lx_peek(cx, x) != '{') {
+            loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "\\u escape requires \\u{NNNN} form");
+            loft_lx_buf_byte(cx, res, '?');
+            return 1;
+        }
         loft_lx_next(cx, x);
         uint32_t cp = 0;
         size_t digits = 0;
@@ -375,12 +450,24 @@ static int loft_lx_escape_seq(loft_cx *cx, loft_lx *x, loft_lx_buf *res) {
             digits++;
             loft_lx_next(cx, x);
         }
-        if (loft_lx_peek(cx, x) != '}' || digits == 0 || digits > 6) { loft_lx_buf_byte(cx, res, '?'); return 1; }
-        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) loft_lx_buf_byte(cx, res, '?');
-        else loft_lx_buf_cp(cx, res, cp);
+        int closed = loft_lx_peek(cx, x) == '}';
+        if (!closed || digits == 0 || digits > 6) {
+            loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "",
+                          closed ? "\\u{NNNN} escape requires 1-6 hex digits" : "\\u{NNNN} escape requires closing brace");
+            loft_lx_buf_byte(cx, res, '?');
+            return 1;
+        }
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "\\u{NNNN} escape is not a valid Unicode codepoint");
+            loft_lx_buf_byte(cx, res, '?');
+        } else {
+            loft_lx_buf_cp(cx, res, cp);
+        }
         break;
     }
-    default: loft_lx_buf_byte(cx, res, '?');
+    default:
+        loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "Unknown escape sequence");
+        loft_lx_buf_byte(cx, res, '?');
     }
     return 1;
 }
@@ -400,6 +487,9 @@ static void loft_lx_char(loft_cx *cx, loft_lx *x) {
                 tmp.b = res.p;
                 tmp.cur_end = res.len;
                 code = loft_lx_cp_at(cx, &tmp, 0, &n);
+                if (n < res.len) loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "Expected only one character in constant");
+            } else {
+                loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "Expected a character in constant");
             }
             free(res.p);
             loft_lx_tok *t = loft_lx_put(cx, x, LOFT_LX_CHAR, line, col);
@@ -415,6 +505,7 @@ static void loft_lx_char(loft_cx *cx, loft_lx *x) {
         loft_lx_next(cx, x);
     }
     free(res.p);
+    loft_lx_error(cx, x, LOFT_LX_FATAL, 0, "", "Character not correctly terminated");
     loft_lx_put_none(cx, x, line, col);
 }
 
@@ -493,6 +584,7 @@ static void loft_lx_string(loft_cx *cx, loft_lx *x, uint32_t line, uint32_t col)
             if (loft_lx_peek(cx, x) == '{') {
                 loft_lx_buf_byte(cx, &res, '{');
             } else if (!loft_lx_hole_closes(cx, x)) {
+                loft_lx_lone_open(cx, x);
                 loft_lx_buf_byte(cx, &res, '{');
                 continue;
             } else {
@@ -503,12 +595,14 @@ static void loft_lx_string(loft_cx *cx, loft_lx *x, uint32_t line, uint32_t col)
         } else if (c == '}') {
             loft_lx_next(cx, x);
             if (loft_lx_peek(cx, x) == '}') loft_lx_buf_byte(cx, &res, '}');
+            else loft_lx_lone_close(cx, x);
         } else {
             loft_lx_take(cx, x, &res);
         }
         loft_lx_next(cx, x);
     }
     free(res.p);
+    loft_lx_error(cx, x, LOFT_LX_FATAL, 0, "", "String not correctly terminated");
     loft_lx_put_none(cx, x, line, col);
 }
 
@@ -554,6 +648,7 @@ static void loft_lx_string_nested(loft_cx *cx, loft_lx *x, int escaped_delim, in
             if (loft_lx_peek(cx, x) == '{') {
                 loft_lx_buf_byte(cx, &res, '{');
             } else if (!loft_lx_hole_closes(cx, x)) {
+                loft_lx_lone_open(cx, x);
                 loft_lx_buf_byte(cx, &res, '{');
                 continue;
             } else {
@@ -564,12 +659,14 @@ static void loft_lx_string_nested(loft_cx *cx, loft_lx *x, int escaped_delim, in
         } else if (c == '}') {
             loft_lx_next(cx, x);
             if (loft_lx_peek(cx, x) == '}') loft_lx_buf_byte(cx, &res, '}');
+            else loft_lx_lone_close(cx, x);
         } else {
             loft_lx_take(cx, x, &res);
         }
         loft_lx_next(cx, x);
     }
     free(res.p);
+    loft_lx_error(cx, x, LOFT_LX_FATAL, 0, "", "Nested string literal not correctly terminated");
     loft_lx_put_none(cx, x, line, col);
 }
 
@@ -650,6 +747,7 @@ static void loft_lx_backtick_string(loft_cx *cx, loft_lx *x, int nested) {
             if (loft_lx_peek(cx, x) == '{') {
                 loft_lx_buf_byte(cx, &cur, '{');
             } else if (!loft_lx_hole_closes(cx, x)) {
+                loft_lx_lone_open(cx, x);
                 loft_lx_buf_byte(cx, &cur, '{');
                 continue;
             } else {
@@ -664,10 +762,12 @@ static void loft_lx_backtick_string(loft_cx *cx, loft_lx *x, int nested) {
         } else if (c == '}') {
             loft_lx_next(cx, x);
             if (loft_lx_peek(cx, x) == '}') loft_lx_buf_byte(cx, &cur, '}');
+            else loft_lx_lone_close(cx, x);
         } else if (c == '\\') {
             loft_lx_next(cx, x);
             if (!loft_lx_escape_seq(cx, x, &cur)) {
                 loft_lx_strip_pop(cx, x);
+                loft_lx_error(cx, x, LOFT_LX_FATAL, 0, "", "Backtick string not correctly terminated");
                 free(cur.p);
                 loft_lx_lines_free(cx, &lines);
                 loft_lx_put_none(cx, x, line, col);
@@ -679,6 +779,7 @@ static void loft_lx_backtick_string(loft_cx *cx, loft_lx *x, int nested) {
             loft_lx_lines_push(cx, &lines, &cur);
             if (!loft_lx_advance_line(cx, x)) {
                 loft_lx_strip_pop(cx, x);
+                loft_lx_error(cx, x, LOFT_LX_FATAL, 0, "", "Backtick string not correctly terminated");
                 loft_lx_lines_free(cx, &lines);
                 loft_lx_put_none(cx, x, line, col);
                 return;
@@ -722,6 +823,7 @@ static void loft_lx_backtick_resume(loft_cx *cx, loft_lx *x, int nested) {
             if (loft_lx_peek(cx, x) == '{') {
                 loft_lx_buf_byte(cx, &cur, '{');
             } else if (!loft_lx_hole_closes(cx, x)) {
+                loft_lx_lone_open(cx, x);
                 loft_lx_buf_byte(cx, &cur, '{');
                 continue;
             } else {
@@ -732,10 +834,12 @@ static void loft_lx_backtick_resume(loft_cx *cx, loft_lx *x, int nested) {
         } else if (c == '}') {
             loft_lx_next(cx, x);
             if (loft_lx_peek(cx, x) == '}') loft_lx_buf_byte(cx, &cur, '}');
+            else loft_lx_lone_close(cx, x);
         } else if (c == '\\') {
             loft_lx_next(cx, x);
             if (!loft_lx_escape_seq(cx, x, &cur)) {
                 loft_lx_strip_pop(cx, x);
+                loft_lx_error(cx, x, LOFT_LX_FATAL, 0, "", "Backtick string not correctly terminated");
                 free(cur.p);
                 loft_lx_put_none(cx, x, line, col);
                 return;
@@ -746,6 +850,7 @@ static void loft_lx_backtick_resume(loft_cx *cx, loft_lx *x, int nested) {
             loft_lx_buf_byte(cx, &cur, '\n');
             if (!loft_lx_advance_line(cx, x)) {
                 loft_lx_strip_pop(cx, x);
+                loft_lx_error(cx, x, LOFT_LX_FATAL, 0, "", "Backtick string not correctly terminated");
                 free(cur.p);
                 loft_lx_put_none(cx, x, line, col);
                 return;
@@ -777,6 +882,7 @@ static void loft_lx_resume_string(loft_cx *cx, loft_lx *x) {
 static void loft_lx_ret_number(loft_cx *cx, loft_lx *x, uint64_t r, uint32_t line, uint32_t col, int start_zero) {
     loft_lx_tok *t;
     if (r > (uint64_t) INT64_MAX) {
+        loft_lx_too_big(cx, x);
         t = loft_lx_put(cx, x, LOFT_LX_INT, line, col);
         t->zero = (uint8_t) start_zero;
     } else if (r > (uint64_t) INT32_MAX) {
@@ -809,6 +915,7 @@ static int loft_lx_wide_suffix(loft_cx *cx, loft_lx *x, uint64_t r, uint32_t lin
     int32_t n = loft_lx_peek2(cx, x);
     if (loft_lx_ascii_alnum(cx, n) || n == '_') return 0;
     loft_lx_next(cx, x);
+    if (r > (uint64_t) INT64_MAX) loft_lx_too_big(cx, x);
     loft_lx_tok *t = loft_lx_put(cx, x, LOFT_LX_WIDE, line, col);
     t->i = r > (uint64_t) INT64_MAX ? 0 : (int64_t) r;
     return 1;
@@ -932,7 +1039,10 @@ static void loft_lx_number(loft_cx *cx, loft_lx *x) {
             loft_lx_next(cx, x);
             uint64_t r;
             if (loft_lx_parse_u64(cx, val.p, &r)) loft_lx_ret_number(cx, x, r, line, col, val.p[0] == '0');
-            else loft_lx_ret_number(cx, x, 0, line, col, 0);
+            else {
+                loft_lx_too_big(cx, x);
+                loft_lx_ret_number(cx, x, 0, line, col, 0);
+            }
             loft_lx_put(cx, x, 3 /* .. */, line, col);
             free(val.p);
             return;
@@ -943,7 +1053,10 @@ static void loft_lx_number(loft_cx *cx, loft_lx *x) {
             uint32_t dl = x->line, dc = x->pos;
             uint64_t r;
             if (loft_lx_parse_u64(cx, val.p, &r)) loft_lx_ret_number(cx, x, r, line, col, val.p[0] == '0');
-            else loft_lx_ret_number(cx, x, 0, line, col, 0);
+            else {
+                loft_lx_too_big(cx, x);
+                loft_lx_ret_number(cx, x, 0, line, col, 0);
+            }
             loft_lx_put(cx, x, LOFT_LX_DOT, dl, dc);
             free(val.p);
             return;
@@ -955,6 +1068,7 @@ static void loft_lx_number(loft_cx *cx, loft_lx *x) {
         if (!part.len) {
             free(part.p);
             free(val.p);
+            loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "Problem parsing float");
             loft_lx_put_none(cx, x, line, col);
             return;
         }
@@ -980,6 +1094,7 @@ static void loft_lx_number(loft_cx *cx, loft_lx *x) {
         if (!ex.len) {
             free(ex.p);
             free(val.p);
+            loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "Problem parsing float");
             loft_lx_put_none(cx, x, line, col);
             return;
         }
@@ -990,25 +1105,39 @@ static void loft_lx_number(loft_cx *cx, loft_lx *x) {
         int32_t c = loft_lx_peek(cx, x);
         if (loft_lx_ascii_alpha(cx, c) && c != 'f' && c != 'd') {
             int32_t n;
+            size_t from = x->at;
             while ((n = loft_lx_peek(cx, x)) >= 0 && (loft_lx_ascii_alnum(cx, n) || n == '_')) loft_lx_next(cx, x);
+            loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "",
+                          "`%.*s` is not a numeric suffix; write `f` for a `single` literal (`1.5f`) or `d` for a `float` "
+                          "(`1.5d`) \xe2\x80\x94 a bare decimal literal is a `float`, and a `single` in a `#width 32` file",
+                          (int) (x->at - from), (const char *) x->b + from);
         }
         int ok = loft_lx_float_text(cx, val.p);
         char *end = NULL;
         if (loft_lx_peek(cx, x) == 'f') {
             loft_lx_next(cx, x);
             float r = ok ? strtof(val.p, &end) : 0.0f;
-            if (!ok || *end) r = 0.0f;
+            if (!ok || *end) {
+                r = 0.0f;
+                loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "Problem parsing single float");
+            }
             loft_lx_tok *t = loft_lx_put(cx, x, LOFT_LX_SINGLE, line, col);
             t->f = (double) r;
         } else if (loft_lx_peek(cx, x) == 'd') {
             loft_lx_next(cx, x);
             double r = ok ? strtod(val.p, &end) : 0.0;
-            if (!ok || *end) r = 0.0;
+            if (!ok || *end) {
+                r = 0.0;
+                loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "Problem parsing float");
+            }
             loft_lx_tok *t = loft_lx_put(cx, x, LOFT_LX_DOUBLE, line, col);
             t->f = r;
         } else {
             double r = ok ? strtod(val.p, &end) : 0.0;
-            if (!ok || *end) r = 0.0;
+            if (!ok || *end) {
+                r = 0.0;
+                loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "Problem parsing float");
+            }
             loft_lx_tok *t = loft_lx_put(cx, x, LOFT_LX_FLOAT, line, col);
             t->f = r;
             t->zero = val.p[0] == '0';
@@ -1019,7 +1148,11 @@ static void loft_lx_number(loft_cx *cx, loft_lx *x) {
     if (val.len >= 2 && val.p[0] == '0' && (val.p[1] == 'x' || val.p[1] == 'b' || val.p[1] == 'o')) {
         uint64_t r = 0;
         unsigned radix = val.p[1] == 'x' ? 16 : val.p[1] == 'b' ? 2 : 8;
-        if (!loft_lx_radix_parse(cx, val.p + 2, radix, &r)) r = 0;
+        if (!loft_lx_radix_parse(cx, val.p + 2, radix, &r)) {
+            r = 0;
+            loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "Problem parsing %s number",
+                          radix == 16 ? "hex" : radix == 2 ? "binary" : "octal");
+        }
         if (!loft_lx_wide_suffix(cx, x, r, line, col)) loft_lx_ret_number(cx, x, r, line, col, 0);
         free(val.p);
         return;
@@ -1036,6 +1169,7 @@ static void loft_lx_number(loft_cx *cx, loft_lx *x) {
         }
         loft_lx_ret_number(cx, x, r, line, col, val.p[0] == '0');
     } else {
+        loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "Problem parsing number");
         loft_lx_ret_number(cx, x, 0, line, col, 0);
     }
     free(val.p);
@@ -1145,6 +1279,12 @@ static int loft_lx_scan_once(loft_cx *cx, loft_lx *x) {
                 loft_lx_next(cx, x);
                 loft_lx_string_nested(cx, x, 1, 0);
             } else {
+                size_t n = 0;
+                if (loft_lx_cp_at(cx, x, x->at, &n) < 0) loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", "Unexpected end of input after '\\'");
+                else loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "",
+                                   "Escape '\\%.*s' is not allowed inside a {...} format expression \xe2\x80\x94 use {{ to get "
+                                   "a literal '{' that won't start an expression",
+                                   (int) n, (const char *) x->b + x->at);
                 loft_lx_put_none(cx, x, line, col);
             }
         } else {
@@ -1152,6 +1292,10 @@ static int loft_lx_scan_once(loft_cx *cx, loft_lx *x) {
             while (i < x->cur_end && (loft_lx_ascii_alnum(cx, x->b[i]) || x->b[i] == '_')) i++;
             size_t len = i - x->at;
             if (!len) {
+                size_t n = 0;
+                loft_lx_cp_at(cx, x, x->at, &n);
+                loft_lx_error(cx, x, LOFT_LX_ERROR, 0, "", c == '\\' ? "Unexpected character '\\%.*s'" : "Unexpected character '%.*s'",
+                              (int) n, (const char *) x->b + x->at);
                 loft_lx_next(cx, x);
                 loft_lx_put_none(cx, x, line, col);
             } else {

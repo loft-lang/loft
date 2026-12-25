@@ -14,6 +14,7 @@ use el;
 use el_ir;
 use el_types;
 use diagnostics;
+use sandbox_total;
 
 pub struct SandboxProfile {
   pub name: text,
@@ -277,26 +278,62 @@ fn find_profile(cfg: SandboxConfig, name: text) -> integer {
   -1
 }
 
-// Match path selector like `"src/oplog.loft"` or `"mods/**/*.loft"` against `target_file`.
+// Does the path selector `pat` name the source file `target_file`?  `*` and `?` stay within one path
+// segment, `**` spans them; the selector is written from the project down, so it may match from any
+// `/` of the file's path on.
 pub fn path_selector_matches(pat: text, target_file: text) -> boolean {
-  if pat == "" || target_file == "" {
-    return false;
+  if glob_matches(pat, 0, target_file, 0) {
+    return true;
   }
-  norm_f = target_file.replace("\\", "/");
-  norm_p = pat.replace("\\", "/");
-  if norm_p.find("*") == null {
-    return norm_f == norm_p || norm_f.ends_with("/{norm_p}");
-  }
-  if norm_p.ends_with("/**/*.loft") {
-    pfx = norm_p[0..norm_p.size() - 10];
-    return norm_f.ends_with(".loft") && (norm_f.starts_with("{pfx}/") || norm_f.find("/{pfx}/") != null);
-  }
-  if norm_p.ends_with("/*.loft") {
-    pfx = norm_p[0..norm_p.size() - 7];
-    d = sb_parent_dir(norm_f);
-    return norm_f.ends_with(".loft") && (d == pfx || d.ends_with("/{pfx}"));
+  for i in 0..size(target_file) {
+    if target_file.byte_at(i) == 47 && glob_matches(pat, 0, target_file, i + 1) {
+      return true;
+    }
   }
   false
+}
+
+// `glob_matches`, on bytes: `pat` from `p` on against `t` from `at` on.
+#recursive "each call reads at least one byte of the pattern"
+fn glob_matches(pat: text, p: integer, t: text, at: integer) -> boolean {
+  if p >= size(pat) {
+    return at == size(t);
+  }
+  c = pat.byte_at(p);
+  if c == 42 && p + 1 < size(pat) && pat.byte_at(p + 1) == 42 {
+    for i in at..size(t) + 1 {
+      if glob_matches(pat, p + 2, t, i) {
+        return true;
+      }
+    }
+    // A `**` with its `/` also stands for no segment at all.
+    return p + 2 < size(pat) && pat.byte_at(p + 2) == 47 && glob_matches(pat, p + 3, t, at);
+  }
+  if c == 42 {
+    for i in at..size(t) + 1 {
+      if glob_matches(pat, p + 1, t, i) {
+        return true;
+      }
+      if i < size(t) && t.byte_at(i) == 47 {
+        break;
+      }
+    }
+    return false;
+  }
+  if at >= size(t) {
+    return false;
+  }
+  if c == 63 {
+    return t.byte_at(at) != 47 && glob_matches(pat, p + 1, t, at + 1);
+  }
+  t.byte_at(at) == c && glob_matches(pat, p + 1, t, at + 1)
+}
+
+// `suggested_path_selector`: the last two parts of the path, as a policy would write it.
+fn suggested_selector(f: text) -> text {
+  parts = f.split('/');
+  n = len(parts);
+  if n >= 2 && parts[n - 2]! != "" { "{parts[n - 2]}/{parts[n - 1]}" } else { parts[n - 1] ?? f }
 }
 
 pub fn designation_for(cfg: SandboxConfig, fn_name: text, target_file: text) -> text {
@@ -766,7 +803,7 @@ fn check_sandboxed_syn_body(
         if rmemb == "" {
           for cand in b.data.definitions {
             if cand.def_type == 1 && cand.name == "n_{rname}" && !desig_names.contains(rname) {
-              check_reached_symbol(e, b, cfg, cap_info, dfn, cand#index, has_prof, prof, pos_str, errors);
+              check_reached_symbol(e, b, cfg, cap_info, dfn, cand#index, has_prof, prof, pos_str, dfn.def_nr, errors);
             }
           }
         }
@@ -1162,6 +1199,33 @@ fn syn_children(p: syntax::Syntax, idx: integer) -> vector<integer> {
   out
 }
 
+// `self_allow_list_violations`: a profile that allows the library its own judged code stands in
+// would trust every helper there unread.  First in the report: the other checks rest on it.
+fn own_library_allowed(e: el::El, b: ir::Bundle, cfg: SandboxConfig, designated: vector<DesigFn>) -> vector<text> {
+  out: vector<text> = [];
+  seen: vector<text> = [];
+  for d in designated {
+    lib = def_lib_name(e, b, d.def_nr);
+    pi = find_profile(cfg, d.profile);
+    if pi < 0 || !profile_allows_lib(cfg.profiles[pi]!, lib) || seen.contains("{d.profile} {lib}") {
+      continue;
+    }
+    seen += ["{d.profile} {lib}"];
+    pos = b.data.definitions[d.def_nr]!.position;
+    out += ["{pos.file}:{pos.line}:{pos.pos}: profile `{d.profile}` allow-lists `{lib}`, the library its own sandboxed `{d.fn_name}` lives in — a library holding sandboxed code cannot vet itself.\n  This would mark every function in `{lib}` a trusted leaf, silently disabling the raw-write guard for them and dropping their loops from the data envelope.\n  fix: remove `{lib}` from `allow_libs`, and designate the helpers it was covering (add each `\"fn:<name>\"`, or a path selector for the whole file) to the `[sandbox]` list.  Keep `allow_libs` for host libraries only."];
+  }
+  out
+}
+
+// What the profile grants, for the end of a refusal; or that it is nowhere defined (loft#1042).
+fn grants(has_prof: boolean, prof: SandboxProfile, with_libs: boolean) -> text {
+  if !has_prof {
+    return "profile `{prof.name}` is designated but never DEFINED — the grant lists are empty because the section is missing, not because it grants nothing.\n  fix: add a `[profile.{prof.name}]` section and put `allow_libs` / `allow` there — under `[sandbox]` they are ignored, since it reads every key as `<profile> = [selectors]`.";
+  }
+  caps = "allowed capabilities: [{prof.allow.join(", ")}]";
+  if with_libs { "allowed libraries: [{prof.allow_libs.join(", ")}]; {caps}" } else { caps }
+}
+
 fn check_reached_symbol(
   e: el::El,
   b: ir::Bundle,
@@ -1171,7 +1235,8 @@ fn check_reached_symbol(
   sym_nr: integer,
   has_prof: boolean,
   prof: SandboxProfile,
-  pos_str: text,
+  def_pos: text,
+  from_nr: integer,
   errors: &vector<text>
 ) {
   _ = cfg;
@@ -1182,6 +1247,8 @@ fn check_reached_symbol(
     return;
   }
   sym_name = display_def_name(sym.name);
+  at = sandbox_total::place_of(b, from_nr, sym_nr);
+  pos_str = if at == "" { def_pos } else { at };
   lib = def_lib_name(e, b, sym_nr);
   from_lib = def_lib_name(e, b, dfn.def_nr);
   if has_prof && profile_allows_lib(prof, lib) && lib != from_lib {
@@ -1195,7 +1262,7 @@ fn check_reached_symbol(
     if has_prof && prof.native_ffi {
       return;
     }
-    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a `#c` binding to the C symbol `{sym.c_symbol}` — native code is not permitted (`native_ffi = false`).";
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a `#c` binding to the C symbol `{sym.c_symbol}` — native code is not permitted (`native_ffi = false`).\n  fix: add its library `{lib}` to `allow_libs` (you vet the C library it binds), or set `native_ffi = true` for this profile.\n  note: a `#cap` grant cannot admit this — a capability says what data the script may touch, and a C call runs machine code loft cannot inspect.";
     if !errors.contains(msg) {
       errors += [msg];
     }
@@ -1206,7 +1273,7 @@ fn check_reached_symbol(
     if has_prof && profile_allows(prof, cap) {
       return;
     }
-    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, which needs capability `{cap}` — not granted.";
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, which needs capability `{cap}` — not granted.\n  {if lib == from_lib { "fix: add `{cap}` to `allow` (its library `{lib}` holds the sandboxed code and cannot be allow-listed)." } else { "fix: add `{cap}` to `allow`, or add its library `{lib}` to `allow_libs`." }}\n  {grants(has_prof, prof, false)}";
     if !errors.contains(msg) {
       errors += [msg];
     }
@@ -1218,12 +1285,12 @@ fn check_reached_symbol(
     return;
   }
   if lib == from_lib {
-    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a helper in its OWN library `{lib}`, which is not designated sandboxed.";
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a helper in its OWN library `{lib}`, which is not designated sandboxed.\n  fix: designate it too — add `\"fn:{sym_name}\"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`\"{suggested_selector(sym.position.file)}\"`).\n  note: do NOT add `{lib}` to `allow_libs` — a library holding sandboxed code cannot vet itself, and allow-listing it would disable the raw-write guard and under-report the data envelope for every helper in it.";
     if !errors.contains(msg) {
       errors += [msg];
     }
   } else {
-    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}` (library `{lib}`), which is neither an allowed library nor a granted capability.";
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}` (library `{lib}`), which is neither an allowed library nor a granted capability.\n  fix: add `{lib}` to `allow_libs` to include the whole library, or tag `{sym_name}` with a `#cap` group and grant it.\n  {grants(has_prof, prof, true)}";
     if !errors.contains(msg) {
       errors += [msg];
     }
@@ -1256,7 +1323,15 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
     return SandboxCheckResult { policy_seen: true, checked_file: false, errors: [] };
   }
 
-  raw_errs: vector<text> = [];
+  // A lambda written in a designated body is judged with it.
+  judged = sandbox_total::with_lambdas(b, [for d in designated { sandbox_total::Judged { nr: d.def_nr, profile: d.profile } }]);
+  for j in judged[len(designated)..] {
+    designated += [DesigFn { def_nr: j.nr, fn_name: display_def_name(b.data.definitions[j.nr]!.name), profile: j.profile }];
+    desig_nrs += [j.nr];
+    desig_names += [display_def_name(b.data.definitions[j.nr]!.name)];
+  }
+
+  raw_errs: vector<text> = own_library_allowed(e, b, cfg, designated);
   // 1. Check reachable call graph from each designated function (`@FR-Cap-Call`, `@FR-Cap-Trusted`).
   for dfn in designated {
     pidx = find_profile(cfg, dfn.profile);
@@ -1289,11 +1364,13 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
             queue += [sym_nr];
           }
         } else {
-          check_reached_symbol(e, b, cfg, cap_info, dfn, sym_nr, has_prof, prof, pos_str, raw_errs);
+          check_reached_symbol(e, b, cfg, cap_info, dfn, sym_nr, has_prof, prof, pos_str, cur_d, raw_errs);
         }
       }
     }
   }
+
+  raw_errs += sandbox_total::totality(e, b, judged);
 
   // 2. Check syntax-level field reads/updates/appends, raw writes, `par`, fn-refs, and locked params.
   if tree >= 0 && tree < len(e.p.nodes) {
@@ -1327,6 +1404,8 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
   for g in undeclared {
     raw_errs += ["undeclared capability `{g}` — a `group#right` link references it but no matching `capability` is declared."];
   }
+
+  raw_errs += sandbox_total::envelope(b, judged, [for p in cfg.profiles { sandbox_total::Envelope { name: p.name, budget: p.data_budget, max_n: p.max_input_n, max_string: p.max_string_len } }]);
 
   formatted: vector<text> = [for err in raw_errs { "Sandbox admission: {err}" }];
   SandboxCheckResult { policy_seen: true, checked_file: true, errors: formatted }

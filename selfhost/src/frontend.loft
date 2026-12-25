@@ -11,6 +11,7 @@ use ir_gen_inline;
 use el_loop_walk;
 use lex;
 use syntax;
+use lex_syntax_diag;
 use diagnostics;
 use el;
 use el_rows;
@@ -45,7 +46,11 @@ fn elab_source(e: el::El, f: text) -> boolean {
   }
   p = syntax::prepare(lex::lex(src!));
   tree = syntax::parse_file(p);
+  bad = lex_syntax_diag::emit_lex_errors(p, f, e.diags);
   if tree == null {
+    if bad {
+      return false;
+    }
     el::refuse(e, "a source file that does not parse: {f}");
     return false;
   }

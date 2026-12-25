@@ -417,6 +417,51 @@ pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, re
   r
 }
 
+// `@FR-F-Block`: does the statement `se`, which another one follows, have to end in `;`?  One
+// that ends in a block and answers nothing does not; every other one does.
+fn wants_semi(e: el::El, se: integer, x: Ex, result: ir::TypeT) -> boolean {
+  block_like = match e.p.nodes[se]! {
+    SIf { cond: _ } => true,
+    SMatch { subject: _ } => true,
+    SBlock { stmts: _ } => true,
+    SFor { source: _ } => true,
+    SWhile { cond: _ } => true,
+    SParallel { items: _ } => true,
+    SAssign { op: _ } => return true,
+    SLet { name: _ } => return true,
+    SDestructure { places: _ } => return true,
+    SCall { args: _ } => return true,
+    SIntrinsic { kind: _ } => return true,
+    _ => false
+  };
+  if !block_like {
+    return match x.code { NdIf { cond: _ } => false, NdLoop { block: _ } => false, NdBlock { block: _ } => false, NdParallel { arms: _ } => false, _ => true };
+  }
+  // A branch or a block that answers a value is dropped where the block it stands in answers
+  // nothing, and a dropped value is a value statement.
+  if !(result is TyVoid) {
+    return false;
+  }
+  match x.tp {
+    TyVoid => false,
+    TyNever => false,
+    TyRewritten { inner: _ } => false,
+    TyUnknown { n: _ } => !e.first_pass,
+    _ => true
+  }
+}
+
+// The statement after the first one from `from` on that a `;` ends: where reading goes on once a
+// missing `;` is reported, so that one mistake is one report.
+fn after_next_semi(e: el::El, stmts: vector<integer>, from: integer) -> integer {
+  for i in from..len(stmts) {
+    if match e.p.nodes[stmts[i]!]! { SStmt { semi } => semi, _ => false } {
+      return i + 1;
+    }
+  }
+  len(stmts)
+}
+
 #long "inherited"
 fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result: ir::TypeT) -> Ex {
   stmts: vector<integer> = [];
@@ -544,6 +589,10 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           fit_at = -1;
           fit_next = -1;
           fit_bounds = [];
+        }
+        if s#index < len(stmts) - 1 && !semi && orelse == null && at > 0 && wants_semi(e, se!, x, result) {
+          el::diag_past(e, diagnostics::DG_ERROR, "", el::after_node(e, se!), "Expect token ;");
+          skip_to = after_next_semi(e, stmts, s#index + 1);
         }
         if unreachable_rest {
           continue;

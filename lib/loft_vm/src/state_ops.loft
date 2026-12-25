@@ -313,6 +313,56 @@ pub fn call_line(self: state::State, call_pos: integer) -> integer {
   if lo == 0 { 0 } else { self.lines[2 * lo - 1] ?? 0 }
 }
 
+// `store_trace::site`: the function, file and line of the bytecode position `pc`.
+fn place_of(self: state::State, pc: integer) -> text {
+  if pc <= 0 {
+    return "at a place the run did not tell";
+  }
+  d = -1;
+  best = -1;
+  for st in self.starts {
+    if st > 0 && st <= pc && st > best {
+      best = st;
+      d = st#index;
+    }
+  }
+  if d < 0 {
+    return "pc={pc}";
+  }
+  file = self.files[self.def_files[d] ?? 0] ?? "";
+  "`{self.names[d] ?? "?"}` {file.split('/')[-1] ?? file} line {self.call_line(pc)} (pc={pc})"
+}
+
+// The uses of a freed store since the last telling (`keys::strict_store_violation`).  The
+// runtime does not say whether an access read or wrote, nor which variable's end freed the store.
+pub fn tell_strict(self: state::State) {
+  parts: vector<integer> = [for _ in 0..crt::STRICT_PARTS { 0 }];
+  #ends "the runtime keeps a bounded list and each step takes one off it"
+  while crt::strict_take(parts) {
+    eprintln("[strict-store] USE AFTER FREE (access) store #{parts[0] ?? 0} type={self.types[parts[3] ?? -1]?.name ?? "?"} rec={parts[1] ?? 0} pos={parts[2] ?? 0}");
+    eprintln("  created {self.place_of(parts[4] ?? 0)}");
+    eprintln("  freed   {self.place_of(parts[5] ?? 0)}");
+    eprintln("  access  {self.place_of(parts[6] ?? 0)}");
+  }
+}
+
+// A strict run's end, `left` stores more live than at its start: a use after free or a store
+// never freed fails it.
+pub fn strict_end(self: state::State, left: integer) {
+  if !self.watch {
+    return;
+  }
+  self.tell_strict();
+  self.watch = false;
+  uses = crt::strict_count();
+  if self.fault == "" && uses + left > 0 {
+    if left > 0 {
+      eprintln("[strict-store] NEVER FREED: {left} stores not freed at program exit");
+    }
+    self.stop("[strict-store] FAILED: {uses + left} store-lifetime violation(s)");
+  }
+}
+
 // The byte position of field `name` in the record type `tp`, -1 for none; and whether that
 // field is an 8-byte integer (else a 4-byte one, the `LOFT_STD_INT4` regime).
 fn field_at(self: state::State, tp: integer, name: text) -> integer {

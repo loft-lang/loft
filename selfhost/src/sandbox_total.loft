@@ -1,0 +1,421 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN86 — what a sandboxed script must hold besides its grants: it ends (no unproved `while`, no
+// recursion, nothing that aborts: `admit_totality`) and its memory fits the profile's budget
+// (`data_envelope_violations`).  A construct no rule of `capabilities.md` admits is refused at load
+// (`@FR-Cap-Deny`).
+// Part of the sandbox policy and its enforcement (`@I82`).
+
+use ir;
+use el;
+use el_ir;
+use el_types;
+use ir_vr_shape;
+
+// One function under a sandbox: its number and the profile it is judged by.
+pub struct Judged {
+  pub nr: integer,
+  pub profile: text,
+}
+
+// The part of a profile the memory rule reads.
+pub struct Envelope {
+  pub name: text,
+  pub budget: integer,
+  pub max_n: integer,
+  pub max_string: integer,
+}
+
+// What one function's body, with the functions it calls, may build: `size * n ** degree` bytes.
+struct Footprint {
+  degree: integer,
+  size: integer,
+}
+
+struct Call {
+  nesting: integer,
+  callee: integer,
+}
+
+struct Space {
+  // The variables a loop around this point sets anew each round.
+  fresh: vector<integer>,
+  deepest: integer,
+  size: integer,
+  text_grows: boolean,
+  calls: vector<Call>,
+}
+
+struct Known {
+  nr: integer,
+  foot: Footprint,
+}
+
+struct Cycles {
+  path: vector<integer>,
+  done: vector<integer>,
+  found: vector<text>,
+  keys: vector<text>,
+}
+
+// `ABORT_OPS`: what ends the program and with it the host.
+fn aborts(name: text) -> boolean {
+  match name {
+    "n_assert" | "n___loop_check" | "n_panic" | "n_log_fatal" | "n_exit" => true,
+    _ => false
+  }
+}
+
+pub fn shown_name(b: ir::Bundle, nr: integer) -> text {
+  n = b.data.definitions[nr]!.name;
+  if n.starts_with("n_") { n[2..] } else { n }
+}
+
+fn judged_at(all: vector<Judged>, nr: integer) -> boolean {
+  for j in all {
+    if j.nr == nr {
+      return true;
+    }
+  }
+  false
+}
+
+fn body_of(b: ir::Bundle, nr: integer) -> ir::Node {
+  b.data.definitions[nr]!.code[0] ?? ir::NdNull
+}
+
+fn note(out: &vector<integer>, nr: integer) {
+  if nr >= 0 && !out.contains(nr) {
+    out += [nr];
+  }
+}
+
+// `fnref_target`: the function a value names where a function is wanted, or -1.
+fn named_fn(n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdInt { n: v } => v,
+    NdLong { n: v } => v ?? -1,
+    NdFnRef { def_nr } => def_nr,
+    _ => -1
+  }
+}
+
+fn is_fn_type(v: ir::Variable) -> boolean {
+  match el_types::base(v.type_def[0] ?? ir::TyVoid) {
+    TyFunction { args: _ } => true,
+    _ => false
+  }
+}
+
+// `referenced_defs`: every function `n`, a part of the body of `nr`, calls or names as a value.
+fn referenced(b: ir::Bundle, nr: integer, n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => {
+      note(out, def_nr);
+      i = 0;
+      for p in b.data.definitions[def_nr]!.variables.variables {
+        if !p.argument {
+          continue;
+        }
+        if i < len(args) && is_fn_type(p) {
+          note(out, named_fn(args[i]!));
+        }
+        i += 1;
+      }
+    },
+    NdSet { var, inner } => {
+      v = b.data.definitions[nr]!.variables.variables[var];
+      if v != null && is_fn_type(v!) {
+        note(out, named_fn(inner));
+      }
+    },
+    NdFnRef { def_nr } => note(out, def_nr),
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    referenced(b, nr, c, out);
+  }
+}
+
+fn refs_of(b: ir::Bundle, nr: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  referenced(b, nr, body_of(b, nr), out);
+  sort(out);
+  out
+}
+
+// A function value written in a judged body is that body's code, so it is judged with it.
+pub fn with_lambdas(b: ir::Bundle, all: vector<Judged>) -> vector<Judged> {
+  out = all;
+  i = 0;
+  #ends "i advances one per round, and a function enters `out` at most once"
+  while i < len(out) {
+    from = out[i]!;
+    i += 1;
+    for r in refs_of(b, from.nr) {
+      if ir::def_label(b.data.definitions[r]!).starts_with("n___lambda_") && !judged_at(out, r) {
+        out += [Judged { nr: r, profile: from.profile }];
+      }
+    }
+  }
+  out
+}
+
+// `reference_position`: the place of the first call or naming of `target` in `n`; `at` is the
+// place of the nearest expression around it.  "" when there is none.
+fn first_place(n: ir::Node, target: integer, at: text) -> text {
+  here = match n { NdSpan { pos } => "{pos.file}:{pos.line}:{pos.pos}", _ => at };
+  match n {
+    NdCall { def_nr } => {
+      if def_nr == target {
+        return at;
+      }
+    },
+    NdFnRef { def_nr } => {
+      if def_nr == target {
+        return at;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    p = first_place(c, target, here);
+    if p != "" {
+      return p;
+    }
+  }
+  ""
+}
+
+pub fn place_of(b: ir::Bundle, from: integer, target: integer) -> text {
+  first_place(body_of(b, from), target, "")
+}
+
+#recursive "a function enters `done` before its calls are followed, so each is followed once"
+fn find_cycles(b: ir::Bundle, all: vector<Judged>, nr: integer, c: Cycles) {
+  if c.path.contains(nr) {
+    start = 0;
+    #decreases len(c.path) - start
+    while c.path[start]! != nr {
+      start += 1;
+    }
+    ring = c.path[start..];
+    key: vector<integer> = [for r in ring { r }];
+    sort(key);
+    if !c.keys.contains("{key}") {
+      c.keys += ["{key}"];
+      chain = "";
+      for r in ring {
+        chain += "{shown_name(b, r)} → ";
+      }
+      c.found += ["{chain}{shown_name(b, nr)}"];
+    }
+    return;
+  }
+  if c.done.contains(nr) {
+    return;
+  }
+  c.done += [nr];
+  c.path += [nr];
+  for r in refs_of(b, nr) {
+    if judged_at(all, r) {
+      find_cycles(b, all, r, c);
+    }
+  }
+  c.path = c.path[0..len(c.path) - 1];
+}
+
+// `admit_totality`, in its order: loops, recursion, then what aborts.
+pub fn totality(e: el::El, b: ir::Bundle, all: vector<Judged>) -> vector<text> {
+  out: vector<text> = [];
+  nrs: vector<integer> = [for j in all { j.nr }];
+  sort(nrs);
+  for nr in nrs {
+    for w in e.unproved_whiles {
+      if w.def_nr == nr {
+        out += ["{w.place}: sandboxed `{shown_name(b, nr)}` contains a `while` loop with no provable bound — a sandboxed script must be provably total.\n  fix: use a bounded `for x in <collection>` / `for i in 0..N` loop; or give the `while` a decreasing integer variant — an `int` counter compared against a constant or unchanging bound and stepped by a constant every iteration, e.g. `i = 0; while i < n {{ … i = i + 1 }}` (a guard `&& i < N` works too)."];
+        break;
+      }
+    }
+  }
+  c = Cycles { path: [], done: [], found: [], keys: [] };
+  for nr in nrs {
+    find_cycles(b, all, nr, c);
+  }
+  for ring in c.found {
+    out += ["sandboxed recursion is not permitted (the script must be provably total): the call cycle `{ring}` is unbounded.\n  fix: replace the recursion with a bounded `for` loop over the work to do.  Walking a tree? Use the stdlib's recursion-free traversal: satisfy `Walkable` (`fn children(self: Self) -> vector<Self>`) and iterate `for n in tree_walk(root, cap) {{ … }}` — level order, total by construction."];
+  }
+  for nr in nrs {
+    for r in refs_of(b, nr) {
+      if !judged_at(all, r) && aborts(b.data.definitions[r]!.name) {
+        op = shown_name(b, r);
+        at = place_of(b, nr, r);
+        out += ["{if at == "" { "" } else { "{at}: " }}sandboxed `{shown_name(b, nr)}` calls `{op}`, which faults the script — a sandboxed script may never abort the host.\n  fix: handle the condition without `{op}` (e.g. `if !ok {{ return <default> }}`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null)."];
+      }
+    }
+  }
+  out
+}
+
+// `collect_set_targets`: the variables `n` gives a value that does not read them.
+fn set_anew(n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdSet { var, inner } => {
+      if !ir_vr_shape::mentions(inner, var) {
+        note(out, var);
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    set_anew(c, out);
+  }
+}
+
+// `appended_record_size`: the bytes one more element takes in the collection's own block.
+fn element_bytes(tp: ir::TypeT) -> integer {
+  match tp {
+    TyVector { inner } => el_types::element_stack_size(inner),
+    TySorted { n: _ } | TyIndex { n: _ } | TyHash { n: _ } | TyRadix { n: _ } | TyTrie { n: _ } => 12,
+    _ => 0
+  }
+}
+
+fn is_text(tp: ir::TypeT) -> boolean {
+  match tp {
+    TyText { dep: _ } => true,
+    TyRefVar { inner } => match inner { TyText { dep: _ } => true, _ => false },
+    _ => false
+  }
+}
+
+// `intrinsic_space`: what the loops of one body add to a value that outlives a round.
+fn grows(b: ir::Bundle, nr: integer, spanned: ir::Node, nesting: integer, st: Space) {
+  n = el_ir::unspan(spanned);
+  inside = match n { NdLoop { block: _ } => true, NdIter { var: _ } => true, _ => false };
+  if inside {
+    own: vector<integer> = [];
+    set_anew(n, own);
+    before = len(st.fresh);
+    for v in own {
+      if !st.fresh.contains(v) {
+        st.fresh += [v];
+      }
+    }
+    for c in el_ir::children(n) {
+      grows(b, nr, c, nesting + 1, st);
+    }
+    st.fresh = st.fresh[0..before];
+    return;
+  }
+  match n {
+    NdCall { def_nr, args } => {
+      name = b.data.definitions[def_nr]!.name;
+      if name.starts_with("OpAppend") || name.starts_with("OpPreAlloc") {
+        to = if len(args) > 0 { match el_ir::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 } } else { -1 };
+        if nesting > 0 && to >= 0 && !st.fresh.contains(to) {
+          tp = b.data.definitions[nr]!.variables.variables[to]!.type_def[0] ?? ir::TyVoid;
+          st.deepest = max(st.deepest, nesting);
+          st.size += element_bytes(tp);
+          if is_text(tp) {
+            st.text_grows = true;
+          }
+        }
+      } else {
+        st.calls += [Call { nesting: nesting, callee: def_nr }];
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    grows(b, nr, c, nesting, st);
+  }
+}
+
+fn space_of(b: ir::Bundle, nr: integer) -> Space {
+  st = Space { fresh: [], deepest: 0, size: 0, text_grows: false, calls: [] };
+  grows(b, nr, body_of(b, nr), 0, st);
+  st
+}
+
+// `space_degree`: a call adds what the callee grows, under the loops around the call.
+#recursive "a function on `path` is not entered again"
+fn footprint(b: ir::Bundle, all: vector<Judged>, nr: integer, known: &vector<Known>, path: vector<integer>) -> Footprint {
+  for k in known {
+    if k.nr == nr {
+      return k.foot;
+    }
+  }
+  if path.contains(nr) {
+    return Footprint { degree: 0, size: 0 };
+  }
+  st = space_of(b, nr);
+  out = Footprint { degree: st.deepest, size: st.size };
+  for c in st.calls {
+    if !judged_at(all, c.callee) {
+      continue;
+    }
+    f = footprint(b, all, c.callee, known, path + [nr]);
+    if f.degree > 0 {
+      out.degree = max(out.degree, c.nesting + f.degree);
+      out.size += f.size;
+    }
+  }
+  known += [Known { nr: nr, foot: out }];
+  out
+}
+
+// `size * n ** degree`; past the largest integer the budget is passed whatever it is.
+fn bytes_for(size: integer, n: integer, degree: integer) -> integer {
+  v = size;
+  for _ in 0..degree {
+    v = v * n ?? 9223372036854775807;
+  }
+  v
+}
+
+// `data_envelope_violations`: for each profile in use that sets a budget, the memory the
+// judged code may take in the worst case, against it.
+pub fn envelope(b: ir::Bundle, all: vector<Judged>, limits: vector<Envelope>) -> vector<text> {
+  out: vector<text> = [];
+  known: vector<Known> = [];
+  degree = 0;
+  size = 0;
+  text_grows = false;
+  for j in all {
+    f = footprint(b, all, j.nr, known, []);
+    degree = max(degree, f.degree);
+    size += f.size;
+    if space_of(b, j.nr).text_grows {
+      text_grows = true;
+    }
+  }
+  names: vector<text> = [];
+  for j in all {
+    if !names.contains(j.profile) {
+      names += [j.profile];
+    }
+  }
+  sort(names);
+  for name in names {
+    for p in limits {
+      if p.name != name || p.budget == 0 {
+        continue;
+      }
+      if text_grows && p.max_string == 0 {
+        out += ["profile `{name}`: a dynamic string grows unboundedly in a loop, so its heap size cannot be bounded.\n  fix: set max_string_len in the profile to cap it, or build the string outside the loop."];
+      }
+      if degree > 0 && p.max_n == 0 {
+        out += ["profile `{name}`: peak heap grows as O(n^{degree}) but max_input_n is unset, so the footprint cannot be bounded.\n  fix: set max_input_n in the profile, or remove the input-growing allocation."];
+        continue;
+      }
+      figure = bytes_for(size, p.max_n, degree);
+      if figure > p.budget {
+        out += ["profile `{name}`: sandboxed worst-case peak heap ~{figure} bytes ({size} · {p.max_n}^{degree}) exceeds data_budget {p.budget}.\n  fix: raise data_budget, lower max_input_n, or build less per input."];
+      }
+    }
+  }
+  out
+}

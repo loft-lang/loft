@@ -1,0 +1,29 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-T-Proj`: a tuple of narrow members passed as an argument is read member by member as the
+// caller built it.  Three booleans, and narrow integers beside a boolean, would answer each
+// other's values if caller and callee placed them differently.
+//
+// CHANNEL: the assertions.
+fn bits(t: (boolean, boolean, boolean)) -> integer {
+  (if t.0 { 4 } else { 0 }) + (if t.1 { 2 } else { 0 }) + (if t.2 { 1 } else { 0 })
+}
+
+fn mixed(t: (boolean, u8, boolean, i32)) -> text {
+  "{t.0} {t.1} {t.2} {t.3}"
+}
+
+#test
+fn test_three_booleans() {
+  assert(bits((true, false, true)) == 5, "{bits((true, false, true))}");
+  assert(bits((false, true, false)) == 2, "{bits((false, true, false))}");
+  assert(bits((true, true, false)) == 6, "{bits((true, true, false))}");
+  assert(bits((false, false, true)) == 1, "{bits((false, false, true))}");
+}
+
+#test
+fn test_narrow_integers_beside_booleans() {
+  t: (boolean, u8, boolean, i32) = (true, 200, false, -70000);
+  assert(mixed(t) == "true 200 false -70000", "{mixed(t)}");
+}

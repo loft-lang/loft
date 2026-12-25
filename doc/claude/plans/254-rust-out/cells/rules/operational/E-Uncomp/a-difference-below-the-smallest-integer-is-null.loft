@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-E-Uncomp`: a sum, difference or product whose exact answer has no 64-bit integer is null,
+// never a value wrapped round to the other sign.  The case that is easy to miss is a difference
+// just BELOW the null's own bit pattern.
+//
+// CHANNEL: the assertions.
+#test
+fn test_past_either_end_is_null() {
+  low = -9223372036854775807;
+  high = 9223372036854775807;
+  assert((low - 2 ?? null) == null, "two below the smallest");
+  assert((high + 1 ?? null) == null, "one above the largest");
+  assert((high * 2 ?? null) == null, "twice the largest");
+  assert((low - high ?? null) == null, "the whole width");
+}
+
+#test
+fn test_the_ends_themselves_are_numbers() {
+  low = -9223372036854775806;
+  assert(low - 1 == -9223372036854775807, "the smallest");
+  high = 9223372036854775806;
+  assert(high + 1 == 9223372036854775807, "the largest");
+}

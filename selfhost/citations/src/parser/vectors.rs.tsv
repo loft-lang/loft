@@ -55,4 +55,3 @@ registered	tests/ownership_drop_gate.baseline	The port refuses a copy of a dropp
 registered	loft#923	the port owes it: it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
 registered	@C114	the port owes it: it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
 registered	@FR-L-Narrow-Enc	the port owes it: the element write asking the one encoding home (`narrow.loft`'s `slot_of`) rather than its own width test; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	loft#1962	the port owes it: a vector literal nested past the parse-depth limit is refused (the port parses no depth limit)

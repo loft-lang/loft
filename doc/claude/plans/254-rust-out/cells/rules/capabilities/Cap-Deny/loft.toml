@@ -1,0 +1,33 @@
+# The policy of the cells beside it: what a script must hold besides its grants.
+[sandbox]
+ends = ["fn:counts_up", "fn:counts_down", "fn:walks", "fn:flag_loop", "fn:never_steps", "fn:steps_sometimes", "fn:moving_bound", "fn:step_of_a_local", "fn:down_chain", "fn:leaf", "fn:itself", "fn:one", "fn:other", "fn:checks", "fn:gives_up"]
+small = ["fn:adds_one", "fn:small_total", "fn:keeps_all"]
+open = ["fn:keeps_some"]
+short = ["fn:joins"]
+named = ["fn:joins_capped"]
+
+[profile.ends]
+allow_libs = ["code"]
+allow = []
+
+[profile.small]
+allow_libs = ["code"]
+max_input_n = 1_000
+data_budget = "8_000"
+max_string_len = 100
+
+[profile.open]
+allow_libs = ["code"]
+max_string_len = 100
+data_budget = 8_000
+
+[profile.short]
+allow_libs = ["code"]
+max_input_n = 10
+data_budget = 8_000
+
+[profile.named]
+allow_libs = ["code"]
+max_input_n = 10
+max_string_len = 100
+data_budget = 8_000

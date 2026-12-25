@@ -467,7 +467,11 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
       },
       _ => {}
     }
-    return coalesce_jump(e, vars, x, el_ex_assign::expression(e, vars, r));
+    outer_exit = vars.exit_value;
+    vars.exit_value = match e.p.nodes[r] { SJump { e: ev } => ev ?? -1, _ => -1 };
+    left = el_ex_assign::expression(e, vars, r);
+    vars.exit_value = outer_exit;
+    return coalesce_jump(e, vars, x, left);
   }
   // A field's view as the subject: its literal default is built against the subject's type,
   // which names the record it borrows — no store of its own (`build_null_coalesce_default`).

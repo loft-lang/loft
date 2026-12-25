@@ -90,6 +90,12 @@ pub fn native_toolchain() -> text {
   cc
 }
 
+// Port of `c_driver::env_on`: a switch is on for `1` and for `true`.
+fn env_on(name: text) -> boolean {
+  v = env_variable(name) ?? "";
+  v == "1" || v.to_lowercase() == "true"
+}
+
 pub fn cc_flags(tier: integer) -> vector<text> {
   flags: vector<text> = ["-std=c11"];
   lint = env_variable("LOFT_C_LINT") ?? "";
@@ -107,14 +113,16 @@ pub fn cc_flags(tier: integer) -> vector<text> {
   } else {
     flags += ["-O1"];
   }
-  if (env_variable("LOFT_POISON") ?? "") == "1" {
-    flags += ["-DLOFT_POISON=1"];
+  for name in ["LOFT_POISON", "LOFT_POISON_CLAIM", "LOFT_STRICT_STORES", "LOFT_KEYED_VERIFY", "LOFT_COPY_CHECK"] {
+    if env_on(name) {
+      flags += ["-D{name}"];
+    }
   }
-  if (env_variable("LOFT_STRICT_STORES") ?? "") == "1" {
-    flags += ["-DLOFT_STRICT_STORES=1"];
-  }
-  if (env_variable("LOFT_DOUBLE_FREE") ?? "") == "1" {
-    flags += ["-DLOFT_DOUBLE_FREE=1"];
+  // These two are on for any value, as the interpreter reads them.
+  for name in ["LOFT_DOUBLE_FREE", "LOFT_LEAK_SITES"] {
+    if env_variable(name) != null {
+      flags += ["-D{name}"];
+    }
   }
   flags
 }

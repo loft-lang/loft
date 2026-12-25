@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-N-Present`: `e!` is written against its operand.  A `!` after a space, or on the next line,
+// begins an expression of its own, so the statement before it lacks its `;`.
+//
+// CHANNEL: the refusals; each expectation is met by its own function only.
+
+fn against_its_operand(a: integer?) -> integer {
+  b = a!;
+  b
+}
+
+fn a_negation_after_a_space(a: boolean) -> boolean {
+  !a && ! a
+}
+
+// @EXPECT_ERROR: Expect token ;
+fn after_a_space(a: integer?) -> integer {
+  b = a !;
+  b
+}

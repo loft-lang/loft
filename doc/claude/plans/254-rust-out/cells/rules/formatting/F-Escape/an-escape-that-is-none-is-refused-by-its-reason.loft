@@ -1,0 +1,66 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Escape`: an escape in a text or a character is one of the listed ones, and a character
+// constant holds exactly one character.  Each other form is refused by its reason; none reads as a
+// `?`.
+//
+// CHANNEL: the refusals; each expectation is met by its own function only.
+
+fn the_escapes() -> text {
+  "\t\r\n\0\x41\u{1F600}\\\"{'\''}"
+}
+
+// @EXPECT_ERROR: Unknown escape sequence
+fn a_letter_that_is_none() {
+  x = "1\a2";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: \xNN escape requires two hex digits
+fn a_byte_of_no_digits() {
+  x = "\xg0";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: \xNN escape only supports ASCII (00-7F)
+fn a_byte_past_ascii() {
+  x = "\x90";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: \u escape requires \u{NNNN} form
+fn a_code_point_without_braces() {
+  x = "\u1234";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: \u{NNNN} escape requires closing brace
+fn a_code_point_not_closed() {
+  x = "\u{12 ";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: \u{NNNN} escape requires 1-6 hex digits
+fn a_code_point_of_seven_digits() {
+  x = "\u{1234567}";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: \u{NNNN} escape is not a valid Unicode codepoint
+fn half_a_pair() {
+  x = "\u{D800}";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: Expected only one character in constant
+fn two_characters() {
+  x = 'ab';
+  assert(x != ' ', "two");
+}
+
+// @EXPECT_ERROR: Expected a character in constant
+fn no_character() {
+  x = '';
+  assert(x != ' ', "none");
+}

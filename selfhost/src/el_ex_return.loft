@@ -7,6 +7,7 @@
 use el_ex_base::*;
 use el_ex_format;
 use ir;
+use diagnostics;
 use syntax::*;
 use lex;
 use el;
@@ -800,11 +801,11 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     // (A void function returning a void call — `x ?? return note(0)` — runs the call and leaves:
     // `return n_note(0)`.)
-    if result is TyVoid && v.tp is TyVoid {
+    if result is TyVoid && v.tp is TyVoid && (e.first_pass || vars.exit_value == x) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if result is TyVoid && !(e.first_pass && el_types::is_unknown(v.tp)) {
-      el::diag_error(e, jump_at, "Expect no expression after return");
+      el::diag_past(e, diagnostics::DG_ERROR, "", el::after_node(e, x!), "Expect no expression after return");
       return ex(ir::NdReturn { inner: ir::NdNull }, ir::TyNever);
     }
     if v.tp is TyNull && keyed_kind(el_types::base(result)) && !(el_types::base(result) is TyVector) {

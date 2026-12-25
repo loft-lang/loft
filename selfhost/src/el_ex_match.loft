@@ -2847,8 +2847,13 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           // its own.)
           aarm_cursor = vars.cursor;
           vars.cursor = [];
+          ataken = [for tv in vars.cursor_taken { tv }];
+          if len(aarm_cursor) > 0 && len([for apn2 in pats if !pattern_takes(e, apn2) { 1 }]) == 0 {
+            vars.cursor_taken += [aarm_cursor[0]!];
+          }
           ab = el_ex_pattern::empty_vector_arm(e, vars, body, aexpected) ?? el_ex_pattern::arm_body(e, vars, body, aexpected);
           vars.cursor = aarm_cursor;
+          vars.cursor_taken = ataken;
           if !e.first_pass && match el_ir::unspan(ab.code) { NdBlock { block: aobk } => aobk[0].name == "Object", _ => false } && el_types::base(ab.tp) is TyReference {
             ab = ex(ab.code, el_types::without_deps(ab.tp));
           }
@@ -2977,8 +2982,13 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         expected = if unsettled(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
         arm_cursor = vars.cursor;
         vars.cursor = [];
+        taken = [for tv in vars.cursor_taken { tv }];
+        if len(arm_cursor) > 0 && pattern_takes(e, pn) {
+          vars.cursor_taken += [arm_cursor[0]!];
+        }
         b = el_ex_pattern::empty_vector_arm(e, vars, body, expected) ?? el_ex_pattern::arm_body(e, vars, body, expected);
         vars.cursor = arm_cursor;
+        vars.cursor_taken = taken;
         // (A record literal's arm is typed as the record: the literal's work ref is its block's
         // own, not the arm's — `slice_binding: ref(P)` around `Object: ref(P)["__ref_p2_1"]`.)
         if !e.first_pass && match el_ir::unspan(b.code) { NdBlock { block: obk } => obk[0].name == "Object", _ => false } && el_types::base(b.tp) is TyReference {
@@ -3694,7 +3704,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
     }
     // `parse_subrule_slice_element`.  A rule answering `S?` stores its record as `S` does, so
     // the answer's type is read through the `?` (`@FR-N-Shape`).
-    record_subrule_edge(e, if grp >= 0 { grp } else { el0 }, rule, k > 0 || ruled);
+    record_subrule_edge(e, if grp >= 0 { grp } else { el0 }, rule, total > 0 || vars.cursor_taken.contains(cur[0]!));
     rt = el_types::without_deps(el_types::base(el::def(e, rule).returned[0] ?? ir::TyVoid));
     // (A record is absent as the null sentinel, a plain integer as its own null.)
     int_rule = match rt { TyInteger { spec } => el_types::narrow_width(spec) == 0 && spec.forced_size == 0, _ => false };
@@ -4542,6 +4552,26 @@ fn record_guard(e: el::El, guard_node: integer, guard_code: ir::Node) {
   }
 }
 
+// `slice_consumes`: does the slice pattern `pn` read a fixed element, so that an arm it heads
+// takes at least one token?  A sub-rule may answer without taking one.
+fn pattern_takes(e: el::El, pn: integer) -> boolean {
+  elems: vector<integer> = match e.p.nodes[pn]! { PSlice { elems: se } => se, _ => [] };
+  for x in elems {
+    if subrule_of(e, x) != -1 || subrule_group(e, x) >= 0 {
+      continue;
+    }
+    fixed = match e.p.nodes[x]! {
+      PRest { name: _ } => false,
+      PGroup { quant } => quant == "" || quant == "+",
+      _ => true
+    };
+    if fixed {
+      return true;
+    }
+  }
+  false
+}
+
 fn record_subrule_edge(e: el::El, pat_node: integer, callee: integer, consuming: boolean) {
   if !e.first_pass && e.context >= 0 && callee >= 0 {
     e.subrule_edges += [el::SubruleEdge { from_def: e.context, callee: callee, at: e.p.nodes[pat_node].at, consuming: consuming }];
@@ -4911,7 +4941,63 @@ fn rule_display_name(e: el::El, d_nr: integer) -> text {
   nm
 }
 
-// `@FR-WF-Pure`: a sub-rule a cursor `match` invokes must be pure; each impure one is refused once.
+// A cycle of sub-rules: where the call that closes it stands, and the rules from the one it
+// returns to back to itself.
+struct RuleCycle { at: integer, rules: vector<integer> }
+
+struct RuleWalk {
+  edges: vector<el::SubruleEdge>,
+  path: vector<integer>,
+  done: vector<integer>,
+  cycles: vector<RuleCycle>
+}
+
+fn walk_rule_cycles(w: RuleWalk, rule: integer) {
+  w.path += [rule];
+  for i in 0..len(w.edges) {
+    if w.edges[i]!.from_def != rule || w.edges[i]!.consuming {
+      continue;
+    }
+    to = w.edges[i]!.callee;
+    first = -1;
+    for r in w.path {
+      if r == to && first < 0 {
+        first = r#index;
+      }
+    }
+    if first >= 0 {
+      if len([for j in 0..i if !w.edges[j]!.consuming && w.edges[j]!.from_def == rule && w.edges[j]!.callee == to { 1 }]) == 0 {
+        w.cycles += [RuleCycle { at: w.edges[i]!.at, rules: [for k in first..len(w.path) { w.path[k]! }] + [to] }];
+      }
+    } else if !w.done.contains(to) {
+      walk_rule_cycles(w, to);
+    }
+  }
+  w.path = [for k in 0..len(w.path) - 1 { w.path[k]! }];
+  w.done += [rule];
+}
+
+// `@FR-P-Rule`: only a call that can run before any token is read recurses without progress, so
+// a cycle of those is refused; a call after a token ends its danger.
+fn subrule_cycles(edges: vector<el::SubruleEdge>) -> vector<RuleCycle> {
+  w = RuleWalk { edges: edges, path: [], done: [], cycles: [] };
+  starts: vector<integer> = [];
+  for x in edges {
+    if !x.consuming && !starts.contains(x.from_def) {
+      starts += [x.from_def];
+    }
+  }
+  sort(starts);
+  for s in starts {
+    if !w.done.contains(s) {
+      walk_rule_cycles(w, s);
+    }
+  }
+  w.cycles
+}
+
+// `@FR-P-Rule`, `@FR-WF-Pure`: a sub-rule a cursor `match` invokes must not call itself before
+// it reads a token, and must be pure; each impure one outside a refused cycle is refused once.
 fn check_subrule_wellformedness(e: el::El) {
   edges = e.subrule_edges;
   e.subrule_edges = [];
@@ -4919,6 +5005,14 @@ fn check_subrule_wellformedness(e: el::El) {
     return;
   }
   checked: vector<integer> = [];
+  for cy in subrule_cycles(edges) {
+    way = "";
+    for r in cy.rules {
+      way += if way == "" { rule_display_name(e, r) } else { " -> {rule_display_name(e, r)}" };
+      checked += [r];
+    }
+    el::diag_error(e, cy.at, "sub-rule `{rule_display_name(e, cy.rules[0]!)}` is left-recursive ({way}): a cursor `match` invokes a sub-rule before consuming any input, so this cycle would recurse forever");
+  }
   pure_memo: vector<integer> = [];
   for edge in edges {
     if checked.contains(edge.callee) {

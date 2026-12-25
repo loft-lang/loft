@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-N-Index`: an index past the end answers null and the run goes on, on a vector that never
+// held an element too; a default takes the null's place.
+//
+// CHANNEL: the assertions.
+#test
+fn test_past_the_end_of_an_empty_vector() {
+  v: vector<integer> = [];
+  far = 5;
+  assert(v[far] == null && v[far - 5] == null, "null, not a stop");
+  assert((v[far] ?? 7) == 7, "a default stands in");
+  v += [3];
+  assert(v[far - 5] == 3 && v[far - 4] == null, "after one element");
+}

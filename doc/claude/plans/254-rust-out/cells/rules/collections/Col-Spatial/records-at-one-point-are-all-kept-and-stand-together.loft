@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Col-Spatial`: records at one point are all held, next to each other in the walk, between
+// the neighbours on either side.  On one axis the walk is the axis order.
+//
+// CHANNEL: the assertions and the leak gate.
+struct P { const x: integer, tag: text }
+
+#test
+fn test_three_at_one_point_between_two_neighbours() {
+  s: spatial<P[x]> = [
+    P { x: 5, tag: "a" }, P { x: 9, tag: "above" }, P { x: 5, tag: "b" },
+    P { x: 1, tag: "below" }, P { x: 5, tag: "c" }
+  ];
+  assert(len(s) == 5, "all are held: {len(s)}");
+  xs = "";
+  seen = "";
+  for p in s {
+    xs += "{p.x},";
+    if p.x == 5 { seen += p.tag; }
+  }
+  assert(xs == "1,5,5,5,9,", "the walk: {xs}");
+  assert(len(seen) == 3 && seen.contains("a") && seen.contains("b") && seen.contains("c"), "each one once: {seen}");
+}

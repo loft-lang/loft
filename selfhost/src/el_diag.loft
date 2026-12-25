@@ -1779,7 +1779,7 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
           }
           is_gen = is_iterator_syn_type(e.p, ret);
           // Warn on empty body `fn f() -> T {}` returning implicit default on a non-void function:
-          if ret != null && !is_gen {
+          if ret != null && !is_gen && !e.cut_bodies.contains(body!) {
             if e.p.nodes[body!]! is SBlock { stmts } {
               if len(stmts) == 0 {
                 rnm = match e.p.nodes[ret!]! { STy { name: tn } => tn, _ => "default" };
