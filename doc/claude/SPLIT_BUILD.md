@@ -42,7 +42,7 @@ unit, whatever the switch says.
   the object cache; a unit served from the cache keeps its last row.
   `scripts/unit_times.py <dir> --by cc_ms` lists the costliest files (`src/unit_times.rs`),
   and `--against <table>` what moved since another build.  The builds of the check tools made on
-  GitHub keep their tables in the `tools` pre-release, without the memory columns: on Linux the
+  GitHub keep their tables in the `tools` pre-release (`scripts/unit_times.py github:lil_vm`), without the memory columns: on Linux the
   recorded peak includes that of the loft process that started the compiler.
 - **What one build cost:** `LOFT_BUILD_TIMES=1` prints, when a split or per-file build ends, a
   line per phase: the library front ends, the program's front end, the headers it writes,
