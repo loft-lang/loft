@@ -1524,6 +1524,7 @@ mod decode_tests {
         let files = decode_corpus_chunk(chunk);
         let filter = std::env::var("LOFT_DECODE_FILTER").unwrap_or_default();
         let mut diverged = Vec::new();
+        let mut unread: Vec<String> = Vec::new();
         let mut compared = 0usize;
         // The standard library is parsed ONCE per chunk, from source (the codec under test must
         // not be its own oracle), and each program starts from a copy — as the corpus runners'
@@ -1554,7 +1555,11 @@ mod decode_tests {
                 eprintln!("decode: {name}");
             }
             p.parse(&name, false);
-            if p.diagnostics.level() >= crate::diagnostics::Level::Error {
+            let error = crate::diagnostics::Level::Error;
+            if let Some(e) = p.diagnostics.entries().iter().find(|e| e.level >= error) {
+                if !src.contains("@EXPECT_ERROR") && !src.contains("@ORACLE_STATIC_REJECT") {
+                    unread.push(format!("{name}: {}", e.message));
+                }
                 continue;
             }
             crate::scopes::check(&mut p.data, &mut p.database);
@@ -1611,6 +1616,12 @@ mod decode_tests {
                 diverged.push(format!("{name}: first in {first}"));
             }
         }
+        assert!(
+            unread.is_empty(),
+            "{} programs do not parse and do not declare it, so they are not compared:\n{}",
+            unread.len(),
+            unread.join("\n")
+        );
         assert!(compared > 0, "no program compared");
         assert!(
             diverged.is_empty(),
