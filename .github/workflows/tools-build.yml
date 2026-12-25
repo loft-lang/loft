@@ -8,6 +8,7 @@ name: Tools (loft and its check tools, for Linux)
 # registers, the documents' checks and the censuses, and after them loft-in-loft programs with
 # the tools as they are offered.  When all of them pass and all is offered, the last job moves
 # `integration-ready`, the branch agents bring their work up to date with.
+# The last job keeps what the pass cost (`scripts/chain_times.py`), a red pass too.
 # One pass at a time: `integration` is pushed again once the pass before is finished.
 
 on:
@@ -119,10 +120,18 @@ jobs:
           # The C compiler peaks near 9 GB on the generator; the cap leaves the 15 GB runner room.
           ulimit -v 13000000
           python3 scripts/lil_tools_publish.py --build ${{ matrix.tool }}
+          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
+          cp target/tool-times/*.times.tsv times/ 2>/dev/null || true
       - name: Offer it
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/lil_tools_publish.py --only ${{ matrix.tool }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: times-units-${{ matrix.tool }}
+          path: times
+          if-no-files-found: ignore
 
   state:
     # @windows-exempt: the per-file state is offered for Linux x86_64 alone
@@ -178,9 +187,16 @@ jobs:
       - name: Get loft
         run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
       - name: The rules on the interpreter and the C backend
-        run: >
-          python3 loft-suite/loft-suite run --loft target/release/loft --mode both-c
-          --jobs 4 --timeout 300 --shard ${{ matrix.shard }}/4
+        run: |
+          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
+          python3 loft-suite/loft-suite run --loft target/release/loft --mode both-c \
+            --jobs 4 --timeout 300 --shard ${{ matrix.shard }}/4 --junit times/suite.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: times-suite-${{ matrix.shard }}
+          path: times
+          if-no-files-found: ignore
 
   clippy:
     # @windows-exempt: the PR gate's clippy job lints the Windows target too
@@ -270,6 +286,7 @@ jobs:
         run: >-
           python3 scripts/emit_compare.py --sample 60 --largest 8
           --shard ${{ matrix.part }}/4 --out emitted-c
+          && grep -m1 'model name' /proc/cpuinfo > emitted-c/machine.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -320,6 +337,9 @@ jobs:
       - name: The script that updates and offers a branch
         if: always()
         run: python3 scripts/integration_test.py
+      - name: The tables a pass keeps of its own cost
+        if: always()
+        run: python3 scripts/chain_times_test.py
       - name: Links and references resolve
         run: make index && scripts/check_doc_drift.sh
       - name: The programs of the user documentation work
@@ -446,9 +466,19 @@ jobs:
           base=$(git rev-parse --verify -q origin/integration-ready || echo "$BEFORE")
           pin=$(git show "$(git merge-base "$base" HEAD):tests/loft-suite.pin")
           git -C loft-suite fetch -q --depth 1 origin "$pin"
-          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --changed "$base"
+          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --changed "$base" \
+            --timings-tsv times/changed.tsv
       - name: A fixed sample of the corpus
-        run: python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --shard 0/40
+        run: |
+          mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
+          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --shard 0/40 \
+            --timings-tsv times/sample.tsv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: times-programs
+          path: times
+          if-no-files-found: ignore
 
   ready:
     # @windows-exempt: moves a branch; what it stands for are the Linux builds above
@@ -478,3 +508,36 @@ jobs:
             "(its reason is above).  This job's token may not add a changed workflow file to a branch;" \
             "then the agent that does the joins moves it: git push origin $GITHUB_SHA:refs/heads/integration-ready"
           exit 1
+
+  timings:
+    # @windows-exempt: keeps the figures of the Linux jobs above
+    name: keep what this pass cost
+    needs: [loft, tools, state, suite, clippy, registers, programs, documents, census, hygiene, emitted-c-report, ready]
+    # A red pass is measured too.  This job reports: nothing depends on it, and it makes nothing red.
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: times-*
+          path: tables
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: emitted-c-*
+          path: tables
+      - name: Keep the tables (scripts/chain_times.py says where)
+        run: >-
+          python3 scripts/chain_times.py keep --run ${{ github.run_id }}
+          --attempt ${{ github.run_attempt }} --tables tables

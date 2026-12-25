@@ -9,10 +9,13 @@ the order they ran, with the seconds, the exit code and whether the step hit its
 a program that times out names the one command that took the time.
 
 The timing is taken at the two places every step passes through: `subprocess.run`, wrapped for
-the run while `--timings` is on, and `lil_check._proc`, which calls `record` itself.
+the run while `--timings` is on, and `lil_check._proc`, which calls `record` itself.  Processor
+time and peak memory are the system's own account of the finished process and those it waited
+for (`os.wait4`); where it gives none, those cells are empty.
 """
 import contextlib
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -20,7 +23,8 @@ import time
 
 _ON = False
 _LOCK = threading.Lock()
-_ROWS = []  # (program, phase, label, seconds, rc, timed_out, start)
+_ROWS = []  # (program, phase, label, seconds, rc, timed_out, start, cpu_ms, peak_kib)
+COLS = ["program", "phase", "step", "wall_ms", "cpu_ms", "peak_kib", "rc", "timed_out", "start_ms"]
 _TLS = threading.local()
 _T0 = time.monotonic()
 
@@ -36,6 +40,8 @@ def enable():
         return
     _ON = True
     plain_run = subprocess.run
+    if hasattr(os, "wait4") and hasattr(subprocess.Popen, "_try_wait"):
+        subprocess.Popen = _Accounted
 
     def timed_run(cmd, *a, **kw):
         start = time.monotonic()
@@ -61,6 +67,19 @@ def program(name, phase):
         _TLS.name, _TLS.phase = was
 
 
+class _Accounted(subprocess.Popen):
+    """A process whose use of the machine is kept for the `record` that follows on this thread."""
+
+    def _try_wait(self, wait_flags):
+        try:
+            pid, status, use = os.wait4(self.pid, wait_flags)
+        except ChildProcessError:  # reaped elsewhere: what `Popen` answers too
+            return self.pid, 0
+        if pid == self.pid:
+            _TLS.use = (round((use.ru_utime + use.ru_stime) * 1000), use.ru_maxrss)
+        return pid, status
+
+
 def label(cmd):
     """A command as the report names it: the tool and its mode flags, no paths."""
     if isinstance(cmd, str):
@@ -73,10 +92,25 @@ def label(cmd):
 def record(cmd, seconds, rc, *, timed_out=False, start=None):
     if not _ON:
         return
+    cpu, peak = getattr(_TLS, "use", None) or ("", "")
+    _TLS.use = None
     name = getattr(_TLS, "name", None) or "(setup)"
     phase = getattr(_TLS, "phase", None) or ""
     with _LOCK:
-        _ROWS.append((name, phase, label(cmd), seconds, rc, timed_out, (start or time.monotonic()) - _T0))
+        _ROWS.append((name, phase, label(cmd), seconds, rc, timed_out, (start or time.monotonic()) - _T0,
+                      cpu, peak))
+
+
+def write(path):
+    """Every step of the run as one line of a table, in the order they were started."""
+    with _LOCK:
+        rows = sorted(_ROWS, key=lambda r: r[6])
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\t".join(COLS) + "\n")
+        for name, phase, lab, secs, rc, timed_out, start, cpu, peak in rows:
+            cells = [name, phase, lab, round(secs * 1000), cpu, peak, rc, int(timed_out), round(start * 1000)]
+            f.write("\t".join(re.sub(r"\s+", " ", str(c)) for c in cells) + "\n")
 
 
 def report(verdicts=None, out=sys.stdout, bound=None):
@@ -102,7 +136,7 @@ def report(verdicts=None, out=sys.stdout, bound=None):
         if v:
             head += f"  interpreter: {v[0]}  compiler: {v[1]}"
         print(head, file=out)
-        for _, phase, lab, secs, rc, timed_out, start in sorted(steps, key=lambda s: s[6]):
+        for _, phase, lab, secs, rc, timed_out, start, *_ in sorted(steps, key=lambda s: s[6]):
             mark = "  TIMEOUT" if timed_out or rc == -9 else (
                 "  near the bound" if bound and secs > 0.8 * bound else "")
             print(f"    {secs:8.1f}s  at {start:7.1f}s  rc {rc:>4}  {phase:8} {lab}{mark}", file=out)
