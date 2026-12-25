@@ -131,6 +131,9 @@ port, built once:
 | A leak guard that counts text buffers | 5 | The store leak guard does not; the port does not read `LOFT_TEXT_TIMELINE` |
 | The same file run several ways | 5 | As built, with a rewrite off, under a verifier |
 
+The 31 tests, file by file under the feature each waits on, are in
+[runner-handoff.md](runner-handoff.md), written for the port's builder.
+
 Two corpora the wrappers run sit under `doc/claude/plans/`, where no runner looks, and
 `tests/c_tail/exits.loft` is refused by the port probed here.
 
