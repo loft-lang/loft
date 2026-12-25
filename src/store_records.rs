@@ -164,6 +164,9 @@ struct State {
     /// The hand-off flags (`__hoff_<v>`) whose `v` was emptied since the flag was last written,
     /// on every path here: a hook run on `v` again walks nothing (loft#2983).
     emptied: BTreeSet<u16>,
+    /// The `&` variables whose record was copied out, or released by its hook, on some path here
+    /// since a whole value was last written over it (loft#3004).
+    set_aside: BTreeSet<u16>,
     /// Per holder: the stores a reference written into its fields names but does not own
     /// (`@FR-H-RefHome`).  The holder handed to a call reads them.
     points: BTreeMap<u16, Pts>,
@@ -891,6 +894,7 @@ fn join_state(a: &State, b: &State) -> State {
         stale_records: a.stale_records.union(&b.stale_records).copied().collect(),
         flags,
         emptied: a.emptied.intersection(&b.emptied).copied().collect(),
+        set_aside: a.set_aside.union(&b.set_aside).copied().collect(),
         points,
         nonnull: a.nonnull.intersection(&b.nonnull).copied().collect(),
         copies: join_copies(a, b),
