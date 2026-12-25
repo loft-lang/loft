@@ -682,7 +682,7 @@ fn synth_nullable_struct_fields(e: el::El) {
 pub fn nullable_record_of(e: el::El, t: ir::TypeT) -> integer { el_types::nullable_record_of(e, t) }
 
 pub fn nullable_enum_for(e: el::El, sd: integer) -> integer {
-  el_types::nullable_enum_for(e, sd, el::pos_at(e, len(e.p.src) - 1))
+  el_types::nullable_enum_for(e, sd)
 }
 
 // `vector_def` for a TUPLE element (`vector_wrapper_name` of a tuple, `ensure_tuple_defs`): the
