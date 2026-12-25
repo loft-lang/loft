@@ -689,13 +689,9 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0
     SIndex { e: recv, range: is_rng } => {
       if !is_rng {
         if recv == null { return false; }
-        rname = syn_root_var(p, recv!);
-        if rname != "" {
-          rtp = el_types::base(find_var_type(def.variables, rname));
-          if rtp is TyVector { inner } {
-            return type_refuses_copy(b, inner);
-          }
-        }
+        // An element releases what its collection does (loft#3008), whether a name, a member, a call or a
+        // literal answers that collection.
+        return slice_copies(b, p, def, recv!);
       }
     }
     SStructLit { name: sname, base } => {
@@ -1705,7 +1701,17 @@ fn slice_copies(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, recv: int
         _ => false
       }
     } else { false },
+    SVecLit { items } => len([for it in items if literal_item_refuses(b, p, def, it) { 1 }]) > 0,
+    SParen { e } => if e != null { slice_copies(b, p, def, e!) } else { false },
     _ => false
+  }
+}
+
+// Does an item of a vector literal make a value that releases something?
+fn literal_item_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, item: integer) -> boolean {
+  match p.nodes[checked_value(p, item)]! {
+    SStructLit { name } => len([for sd in b.data.definitions if (sd.def_type == el::DT_STRUCT || sd.def_type == el::DT_ENUM) && sd.name == name && type_refuses_copy(b, ir::TyReference { n: sd#index, dep: [] }) { 1 }]) > 0,
+    _ => slice_copies(b, p, def, item)
   }
 }
 

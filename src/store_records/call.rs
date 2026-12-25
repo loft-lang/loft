@@ -236,6 +236,25 @@ impl Run<'_> {
         }
     }
 
+    /// Is `src` a variable of a record type naming an element in `k`, a store a variable of a vector
+    /// type names too?  `LOFT_RECORDS_NO_ELEMENT_LEASE=1` answers no.
+    fn element_of_a_vector(&self, st: &State, src: &Value, k: SKey) -> bool {
+        let Value::Var(x) = src.unspan() else {
+            return false;
+        };
+        let vars = &self.data.def(self.d_nr).variables;
+        let is_vector = |v: u16| matches!(vars.tp(v).base(), crate::data::Type::Vector(..));
+        *x < vars.count()
+            && !is_vector(*x)
+            && !self.is_vector_backing(*x)
+            && super::lease_on()
+            && self.data.any_drop_hook()
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ELEMENT_LEASE").is_some())
+            && self.copy_shares_a_lease(*x)
+            && (0..vars.count())
+                .any(|v| is_vector(v) && Self::stores_of(&Self::pts(st, v)).contains(&k))
+    }
+
     /// The literal's backing `b` of `OpGetField(b, 0, …)`, the vector in its one field.
     fn backing_of_field(&self, x: &Value) -> Option<u16> {
         let Value::Call(d, args) = x.unspan() else {
@@ -941,9 +960,14 @@ impl Run<'_> {
             // fill (`OpCopyRecord(t.0, __ref_p2_N)`, the source freed bare) both run the hook
             // on the copy alone.
             let from = Self::stores_of(&Self::copy_source_pts(&st, src));
-            for k in &from {
-                st.dropped.insert(*k);
-            }
+            // An ELEMENT copied out of a vector takes that element's lease alone: the vector still
+            // owes the hooks of the others (`[two()[1]!]`, loft#3008).
+            let whole: Vec<SKey> = from
+                .iter()
+                .copied()
+                .filter(|k| !self.element_of_a_vector(&st, src, *k))
+                .collect();
+            st.dropped.extend(whole);
             // The destination holds new content, with a lease of its own — or the lease a
             // code-generator copy already took, carried on (a displacement of that copy's
             // source still names it).
@@ -1689,7 +1713,7 @@ impl Run<'_> {
         // made).  Read once the arguments ran: a `!`-unwrapped call binds `w` inside the source.
         if d == ops.copy_record
             && let Some(src) = args.first()
-            && let Some(dst) = Self::first_var(args, 1)
+            && let Some(dst) = args.get(1).and_then(Value::base_var)
             && let Some(w) = self.member_copy_source(src)
             && self.copy_shares_a_lease(dst)
         {

@@ -486,7 +486,12 @@ impl<'a> Frame<'a> {
             // A vector literal's value is a projection of its `__vdb_N` backing, and that store
             // is the literal's own storage, not a container something else owns: the value is
             // fresh (`member_container` says the same of a vector LOCAL's backing).
-            Leaf::Member(root) if self.is_vector_backing(self.resolve_view(root).0) => {
+            // An ELEMENT of the literal is read through the vector and is the literal's (loft#3008).
+            Leaf::Member(root)
+                if self.is_vector_backing(root)
+                    || !crate::keys::checked_member_copy()
+                        && self.is_vector_backing(self.resolve_view(root).0) =>
+            {
                 return Lease::Move;
             }
             Leaf::Member(root) => {
@@ -756,7 +761,7 @@ fn leaves(data: &Data, ops: &Ops, src: &Value) -> Vec<Leaf> {
     raw.into_iter()
         .map(|leaf| {
             if let Some(root) =
-                projection_root(leaf, data).or_else(|| literal_member_root(leaf, data))
+                projection_root(leaf, data).or_else(|| block_member_root(leaf, data))
             {
                 return Leaf::Member(root);
             }
@@ -774,27 +779,32 @@ fn leaves(data: &Data, ops: &Ops, src: &Value) -> Vec<Leaf> {
         .collect()
 }
 
-/// The work-ref a projection out of a STRUCT-LITERAL temp reads through
-/// (`OpGetField({#Object … w }, …)`, `O { h: H { … } }.h`): the literal's block delivers its
-/// record into `w`, which owns it and releases it — cascade included — so the member is a member
-/// of that container, and a copy of it a second structure the cascade still releases
-/// (`@FR-H-Copy-Refuse`, loft#2751).  `None` for anything else: `projection_root` answers every
-/// projection whose base is a place, and a block that is not a literal names no container.
-fn literal_member_root(leaf: &Value, data: &Data) -> Option<u16> {
+/// The variable a projection reads its member through when its base is no place but a BLOCK that
+/// delivers one: a struct literal's work-ref (`O { h: H { … } }.h`, loft#2751), the element a `!`
+/// checked (`b[0]!.r`), the holder of a call's vector (`two()[1]`) or a vector literal (loft#3008).
+/// The member is a member of what that variable holds or views, so a copy of it is a second
+/// structure its owner still releases (`@FR-H-Copy-Refuse`).  `projection_root` answers every
+/// projection whose base is a place.
+fn block_member_root(leaf: &Value, data: &Data) -> Option<u16> {
     let Value::Call(d, args) = leaf.unspan() else {
         return None;
     };
-    if !crate::keys::literal_member_view() || !data.def(*d).name().starts_with("OpGet") {
+    let name = data.def(*d).name();
+    if !crate::keys::literal_member_view()
+        || !(name.starts_with("OpGet") || matches!(name, "OpVectorRef" | "OpVectorRefNullable"))
+    {
         return None;
     }
-    let Value::Block(bl) = args.first()?.unspan() else {
-        return None;
-    };
-    if bl.name != "Object" {
-        return None;
-    }
-    match bl.operators.last()?.unspan() {
-        Value::Var(w) => Some(*w),
+    match args.first()?.unspan() {
+        Value::Block(bl) if bl.name == "Object" || crate::keys::checked_member_copy() => {
+            match bl.operators.last()?.unspan() {
+                Value::Var(w) => Some(*w),
+                _ => None,
+            }
+        }
+        inner @ Value::Call(..) if crate::keys::checked_member_copy() => {
+            block_member_root(inner, data)
+        }
         _ => None,
     }
 }

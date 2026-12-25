@@ -10,6 +10,7 @@
 use ir;
 use own;
 use binds;
+use el_types;
 use held;
 use opt_names;
 use opt_lease;
@@ -328,6 +329,42 @@ fn element_shares_a_lease(r: Run, x: integer) -> boolean {
   tp = f.variables[x]!.type_def[0] ?? ir::TyVoid;
   cr = opt_lease::copy_reach(r.b, tp);
   cr.refused && !cr.leases && store_records_unbuilt::release_cascade_nr(r.b, tp) != opt_names::NONE
+}
+
+// The record variable `w` a member copy's source projects out of: `OpGetField(w, …)`, or out of a
+// block whose value is `w` (a `!`-unwrapped read).
+fn member_copy_source(r: Run, src: ir::Node) -> integer? {
+  match binds::unspan_node(src) {
+    NdCall { def_nr, args } => if r.b.data.definitions[def_nr]!.name == "OpGetField" && len(args) > 0 {
+      match binds::unspan_node(args[0]!) {
+        NdVar { n } => n,
+        NdBlock => tail_var(args[0]!),
+        _ => null
+      }
+    } else { null },
+    _ => null
+  }
+}
+
+// Is `src` a variable of a record type naming an element in `k`, a store a variable of a vector type
+// names too?  Then a copy of it leaves the vector owing the hooks of its other elements.
+fn element_of_a_vector(r: Run, st: State, src: ir::Node, k: integer) -> boolean {
+  x = match binds::unspan_node(src) { NdVar { n } => n, _ => -1 };
+  fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  if x < 0 || x >= len(fvars) || names_a_vector(r, x) || is_vector_backing(r, x) || !lease_on() || !any_drop_hook_of(r.b) || env_on("LOFT_RECORDS_NO_ELEMENT_LEASE") || !element_shares_a_lease(r, x) {
+    return false;
+  }
+  for v in 0..len(fvars) {
+    if names_a_vector(r, v) && iset_has(stores_of(state_pts(st, v)), k) {
+      return true;
+    }
+  }
+  false
+}
+
+fn names_a_vector(r: Run, x: integer) -> boolean {
+  tp = r.b.data.definitions[r.d_nr]!.variables.variables[x]!.type_def[0] ?? ir::TyVoid;
+  match el_types::base(tp) { TyVector => true, _ => false }
 }
 
 // Does this op put no element in a vector it is given: it reads the header or the length, writes
@@ -649,7 +686,10 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
     from_ks = stores_of(copy_source_pts(st, args[0]!));
     carried: integer? = null;
     for sk in from_ks {
-      st.dropped = iset_add(st.dropped, sk);
+      // An ELEMENT copied out of a vector takes that element's lease alone (loft#3008).
+      if !element_of_a_vector(r, st, args[0]!, sk) {
+        st.dropped = iset_add(st.dropped, sk);
+      }
       if carried == null {
         carried = lease_get(st.lease_copied, sk);
       }
@@ -1680,6 +1720,17 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       into = if len(args) > 1 { holder_root(r, args[1]!) } else { null };
       if built_in != null && into != null {
         r.placed_in += [PlacedIn { host: into!, built: built_in! }];
+      }
+    }
+  }
+  // A member read out of a record variable leaves the record whole: its cascade still releases the
+  // member, so the copy shares its lease (`@FR-H-Lease`).
+  if d == r.ops.copy_record && len(args) > 1 && lease_on() && any_drop_hook_of(r.b) {
+    ms = member_copy_source(r, args[0]!);
+    md = holder_root(r, args[1]!);
+    if ms != null && md != null && element_shares_a_lease(r, md!) {
+      for mk in stores_of(state_pts(s, ms!)) {
+        s.lease_copied = lease_put(s.lease_copied, mk, md!);
       }
     }
   }

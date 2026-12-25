@@ -4602,6 +4602,15 @@ pub fn literal_member_view() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_MEMBER_VIEW"))
 }
 
+/// `LOFT_NO_CHECKED_MEMBER_COPY=1` — a droppable member read behind a `!` (`[b[0]!.r]`), or an
+/// element of a call's vector or a vector literal (`[two()[1]!]`), is copied without the refusal
+/// again, and its hook runs twice or never (loft#3008, `lease::block_member_root`).
+#[must_use]
+pub fn checked_member_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CHECKED_MEMBER_COPY"))
+}
+
 /// `LOFT_NO_NCC_WITNESS_HANDOVER=1` — a witnessed local rebound in a loop from a `??` keeps viewing
 /// the subject temp's store, as before loft#2699: the temp releases it at its re-entry, before the
 /// next pass's value reads the local (`for … { x = alt(x) ?? x }`).

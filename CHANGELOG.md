@@ -78,6 +78,12 @@ absent record.  It takes a `null` arm, else `_`; where neither is written the ma
 null and says so where that null is stored.  Write a `null` arm, or `match v ?? [] { … }` where
 absent means empty.  No program in the libraries or games we checked relied on the old reading.
 
+**A copy of a value with an `operator drop` out of its container is refused in more spellings.**
+`p = [b[0].r]` was refused already, because `b` still releases that value and the copy would
+release it again.  Now `[b[0]!.r]`, `[make()[1]!]` and `q = [q[1]!]` are refused too; they
+compiled, and in most places the drop ran twice or not at all.  Read the value where it lives, or build
+a new one.
+
 **A length kept in a local no longer proves an index.**  `n = len(v); … v[n - 1]` now reads as
 `τ?`, as any other variable index does, so storing it into a non-null slot warns.  Whether `n`
 still equals `len(v)` at the read depended on every function the calls in between reach, so the
