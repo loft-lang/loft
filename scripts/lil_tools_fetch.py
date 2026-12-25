@@ -38,6 +38,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -139,14 +140,38 @@ def objects_asset(name):
     return f"objects-{name}-linux-x86_64.tar.gz"
 
 
+def asset_of(key):
+    """The file that offers the build `key`: loft is a program alone, a tool an archive of its
+    program and the libraries it opens beside itself when it starts."""
+    return f"{key}-linux-x86_64{'.gz' if key.startswith('loft-') else '.tar.gz'}"
+
+
+def _linux():
+    return (platform.system(), platform.machine()) == ("Linux", "x86_64")
+
+
 def offered(entry, exe):
-    """Download the tool the pre-release offers as `entry` (`<tool>-<key>`) to the file `exe`:
-    whether there is one.  A file that is not whole or does not start here is refused."""
-    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
+    """Download the tool the pre-release offers as `entry` (`<tool>-<key>`) to the file `exe`, its
+    libraries beside it: whether there is one.  One that is not whole or does not start is refused."""
+    asset, packed = asset_of(entry), exe + ".packed"
+    if not _linux() or not download(asset, packed):
         return False
-    asset = f"{entry}-linux-x86_64.gz"
-    packed = exe + ".gz"
-    if not download(asset, packed):
+    try:
+        with tarfile.open(packed) as tar:
+            tar.extractall(os.path.dirname(exe), filter="data")
+        os.unlink(packed)
+        os.chmod(exe, 0o755)
+    except (OSError, EOFError, tarfile.TarError, zlib.error) as e:
+        raise Refused(f"{asset} did not arrive whole: {e}")
+    if not _starts(exe):
+        raise Refused(f"{asset} does not start on this system")
+    return True
+
+
+def _offered_loft(exe):
+    """Download the loft offered for this checkout's sources to `exe`: whether there is one."""
+    asset, packed = asset_of(f"loft-{scratch.source_stamp(ROOT)}"), exe + ".gz"
+    if not _linux() or not download(asset, packed):
         return False
     try:
         with gzip.open(packed) as src, open(exe, "wb") as dst:
@@ -155,7 +180,7 @@ def offered(entry, exe):
         raise Refused(f"{asset} did not arrive whole: {e}")
     os.unlink(packed)
     os.chmod(exe, 0o755)
-    if not _starts(exe):
+    if not _loads(exe):
         raise Refused(f"{asset} does not start on this system")
     return True
 
@@ -339,6 +364,19 @@ def _download(root, run, artifact):
 
 
 def _starts(exe):
+    """Whether the tool `exe` runs here from its own directory: told nothing to do, a tool answers
+    with its usage (exit 2) or nothing (0).  It is run in an empty directory with an empty home, so
+    a library that only this machine's user has does not hide that one is missing beside it."""
+    with tempfile.TemporaryDirectory(prefix="loft-tool-start-") as empty:
+        try:
+            p = subprocess.run([os.path.abspath(exe)], cwd=empty, env={"PATH": os.defpath, "HOME": empty},
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    return p.returncode in (0, 2)
+
+
+def _loads(exe):
     """Whether the system can load `exe`: a build for a newer C library is refused here, not later."""
     try:
         p = subprocess.run(["ldd", exe], capture_output=True, text=True, timeout=30)
@@ -378,7 +416,7 @@ def get_loft(dest):
     os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
     new = f"{dest}.new-{os.getpid()}"
     try:
-        if not offered(f"loft-{scratch.source_stamp(ROOT)}", new):
+        if not _offered_loft(new):
             return False
         # Asked where it will lie, since a loft finds its standard library from there; and after
         # the download, since the sources may have been edited meanwhile.
@@ -442,7 +480,7 @@ def main():
                 continue
         else:
             entry = next((e for e in scratch.wanted(ROOT, loft, n, os.environ)
-                          if _open(f"{OFFERS}/{e}-linux-x86_64.gz")), None)
+                          if _open(f"{OFFERS}/{asset_of(e)}")), None)
             if entry:
                 print(f"{n}: GitHub's tools pre-release offers {entry}")
                 continue

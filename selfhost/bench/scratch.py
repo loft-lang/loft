@@ -514,7 +514,8 @@ def _prune_dot_loft_cache(src_dir):
                 pass
 
 
-GITHUB_BUILD = {"built by": {"GitHub": "loft-lang/loft"}}
+# `holds` parts them from fetched tools kept without the libraries they open.
+GITHUB_BUILD = {"built by": {"GitHub": "loft-lang/loft", "holds": "program and libraries"}}
 
 
 # The three stages a program passes on the loft side, in order; together they are the `runner`.
