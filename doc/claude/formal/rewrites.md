@@ -7590,6 +7590,10 @@ fused and kept.
                  the loop that walks it; here the same statements run in the same order, in
                  one frame.  The arguments are bound to fresh locals where `G` was made, in
                  their order.
+                 SCOPE.  The loop's body at the `yield` stands in a block of the LOOP's own
+                 scope: its locals were declared in that scope and end with that block, once
+                 for each item, as they ended with each turn of the loop (`(B-Scope)`).  The
+                 generator's own blocks and locals take the scope the loop stood in.
                  The CALLEE is admitted when what it holds needs no release: it is a loft
                  function (the chain may name one twice, `filter(filter(c, f), g)`); its
                  parameters are numbers, functions and cursors; it yields a number, at ONE

@@ -1388,6 +1388,14 @@ fn strip_frees_in(ops: &Ops, v: &mut Value, g: u16) {
     }
 }
 
+/// The two scopes of an inlined site: the one the consuming loop stood in, which the
+/// generator's own blocks and locals take, and the loop's own, which its body keeps.
+#[derive(Clone, Copy)]
+struct Site {
+    around: u16,
+    body: u16,
+}
+
 fn once_loop(operators: Vec<Value>, scope: u16) -> Value {
     Value::Loop(Box::new(Block {
         name: "Inline generator",
@@ -1518,15 +1526,21 @@ fn yield_in_place(data: &Data, stmts: &mut Vec<Value>, v: u16) {
 /// The statement that replaces the consuming loop: the generator `pl` as code, with `body`
 /// (the loop's statements after its header) at the yield and `x` bound to the yielded value.
 /// The arguments' bindings go to `prologue`.
+///
+/// `@FR-B-Scope` — `at.body` is the consumed loop's own scope.  The body's locals were
+/// declared in it, so the block that holds the body once for each item carries it: that block
+/// is where they end, as the loop's round was.  Given the scope AROUND the loop, a local of
+/// the body that holds a store was used in a block its scope does not enclose.
 fn expand(
     pass: &Pass,
     vars: &mut Function,
-    scope: u16,
+    at: Site,
     pl: &Plan,
     x: u16,
     mut body: Vec<Value>,
     prologue: &mut Vec<Value>,
 ) -> Value {
+    let scope = at.around;
     let def = pass.data.def(pl.f);
     let callee = &def.variables;
     let params = callee.arguments();
@@ -1586,13 +1600,13 @@ fn expand(
                 ops.extend(b);
                 *v = if once == 1 {
                     ops.push(Value::Break(0));
-                    once_loop(ops, scope)
+                    once_loop(ops, at.body)
                 } else {
                     Value::Block(Box::new(Block {
                         name: "Inline yield",
                         operators: ops,
                         result: Type::Void,
-                        scope,
+                        scope: at.body,
                         var_size: 0,
                     }))
                 };
@@ -1643,7 +1657,11 @@ fn inline_walk(
             Value::Loop(b) => {
                 if let Some((x, from)) = header(&pass.ops, b, g) {
                     let body = b.operators.split_off(from);
-                    *s = expand(pass, vars, scope, pl, x, body, prologue);
+                    let at = Site {
+                        around: scope,
+                        body: b.scope,
+                    };
+                    *s = expand(pass, vars, at, pl, x, body, prologue);
                     return true;
                 }
             }
@@ -1760,9 +1778,13 @@ fn rewrite_list(
                     };
                     let (elem, from) = header(&pass.ops, lp, cursor).expect("matched above");
                     let mut body = lp.operators.split_off(from);
+                    let site = Site {
+                        around: scope,
+                        body: lp.scope,
+                    };
                     strip_frees(&pass.ops, &mut body, cursor);
                     let mut prologue = Vec::new();
-                    *slot = expand(pass, vars, scope, &pl, elem, body, &mut prologue);
+                    *slot = expand(pass, vars, site, &pl, elem, body, &mut prologue);
                     let added = prologue.len();
                     list.splice(at..=at, prologue);
                     strip_frees(&pass.ops, list, cursor);
