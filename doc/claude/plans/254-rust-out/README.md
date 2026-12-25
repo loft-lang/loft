@@ -337,8 +337,9 @@ The second tranche: the 221 tests of `registry*.rs`, `install.rs`, `self_update.
   faults that are the port's own and what was checked in its source.
 - **The one rule the port carries as the Rust does** is the range match of a lock pin
   (`satisfies`, `semver_cmp` in `el_def_package.loft`), private and untested.
-- **For the owner**: the flat `registry.txt` format has no counterpart in the port.  Its rows
-  are `made`; they are `leaves` if the format goes with the Rust.
+- **The flat `registry.txt` format is not ported** (owner): it goes from the Rust as well, and
+  `loft registry list` and `check` read the signed index on both sides.  Its rows are `leaves`,
+  except the property that nothing unsigned is installed.
 
 Next by the plan's order: the lexer, parser and variables, then the rest.
 
