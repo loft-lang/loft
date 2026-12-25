@@ -131,6 +131,11 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
 - **One pass at a time.**  A push starts a pass on GitHub.  `integration` is
   not pushed again until that pass has finished; work that becomes ready meanwhile is gathered
   into the next one.  After a red pass the next push carries its fix.
+- **A regression on `main` and a high-priority security finding go first, and the pipeline keeps what
+  it holds** (owner): the cure gets its PR directly, by the same steps.  Nothing already on
+  `integration` is taken out; from then on it takes only cures, and newer work waits for the pass
+  after it.  A cure is therefore based on `origin/integration` and pushed to a ref of its own
+  (`refs/keep/<name>`), so nothing newer rides along.
 - **An important fix does not wait for the checks**: `scripts/integration.py push --urgent 'why'` stops
   the checks and the round on `integration-ready` first, so the pass has their machines.  A commit
   whose checks were stopped is not checked, neither green nor red.
