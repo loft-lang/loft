@@ -168,7 +168,8 @@ impl Run<'_> {
     }
 
     /// `@FR-H-Drop` — the clear a scope end puts behind a vector's hooks finds nothing owed: a
-    /// hook run on another buffer than the one the elements are in is lost here (loft#2977).  A
+    /// hook run on another buffer than the one the elements are in is lost here (loft#2977), and so
+    /// is a literal's, emptied behind the hook of another literal's backing (loft#2982).  A
     /// clear the program wrote runs no hook by rule (`@FR-H-Drop-Not`), and stands behind none.
     pub(super) fn emptied_at_scope_end(&mut self, d: u32, args: &[Value], st: &State) {
         if !std::mem::take(&mut self.after_hook)
@@ -182,7 +183,7 @@ impl Run<'_> {
         };
         if Self::stores_of(&Self::pts(st, v))
             .iter()
-            .any(|k| st.owed.contains(k))
+            .any(|k| st.owed.contains(k) || Self::holds_unhooked(st, *k))
         {
             let name = self.var_name(v);
             self.find(
@@ -232,6 +233,14 @@ impl Run<'_> {
         }
     }
 
+    /// Is store `k` live with a value no hook has run on and nothing took?
+    fn holds_unhooked(st: &State, k: super::SKey) -> bool {
+        st.stores.get(&k).is_some_and(|i| i.has(LIVE))
+            && !st.dropped.contains(&k)
+            && !st.placeholders.contains(&k)
+            && !st.dropped_unless.iter().any(|(h, _)| *h == k)
+    }
+
     /// `@FR-H-Drop` — `x`'s record store is emptied or minted anew for its next value while it
     /// holds one no hook has run on and nothing took: that value's hook never runs (loft#2985).  A
     /// record placed inside a host's store is the host's to release.
@@ -256,12 +265,9 @@ impl Run<'_> {
         {
             return;
         }
-        let owed = Self::stores_of(&Self::pts(st, x)).into_iter().any(|k| {
-            st.stores.get(&k).is_some_and(|i| i.has(LIVE))
-                && !st.dropped.contains(&k)
-                && !st.placeholders.contains(&k)
-                && !st.dropped_unless.iter().any(|(h, _)| *h == k)
-        });
+        let owed = Self::stores_of(&Self::pts(st, x))
+            .into_iter()
+            .any(|k| Self::holds_unhooked(st, k));
         if owed {
             let name = self.var_name(x);
             self.find(

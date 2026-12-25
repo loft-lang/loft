@@ -185,6 +185,26 @@ fn copy_source_pts(st: State, src: ir::Node) -> vector<Pt> {
   }
 }
 
+// The literal's backing `b` of `OpGetField(b, 0, …)`, the vector in its one field.
+fn backing_of_field(r: Run, x: ir::Node) -> integer? {
+  match binds::unspan_node(x) {
+    NdCall { def_nr, args } => {
+      if r.b.data.definitions[def_nr]!.name != "OpGetField" {
+        return null;
+      }
+      k = first_var(args, 0);
+      if k == null || k! >= MEMBER_BASE {
+        return null;
+      }
+      match binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[k!]!.type_def[0] ?? ir::TyVoid) {
+        TyReference { n, dep: _ } => if r.b.data.definitions[n]!.name.starts_with("main_vector<") { k } else { null },
+        _ => null
+      }
+    },
+    _ => null
+  }
+}
+
 fn free_not_emitted(r: Run, x: integer) -> boolean {
   if x >= MEMBER_BASE {
     return false;
@@ -594,7 +614,9 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
     }
   }
   if nm == "OpClearVector" && len(args) > 0 {
-    cleared = stores_of(copy_source_pts(st, args[0]!));
+    // A literal's backing is emptied through its one field (`emptied_backing`).
+    held = backing_of_field(r, args[0]!);
+    cleared = stores_of(if held == null { copy_source_pts(st, args[0]!) } else { state_pts(st, held!) });
     for sk in cleared {
       st.owed = iset_rem(st.owed, sk);
     }
@@ -1872,6 +1894,14 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     reader = holder_root(r, args[0]!);
     if reader != null {
       store_records_eval::frame_reads(r, s, reader!, args[2]!);
+    }
+  }
+  // The lease of what an appended CALL answers moves with its elements too (`q += f(2)`): only the
+  // evaluated argument says which store that is.
+  if nm == "OpAppendVector" && len(args) > 1 && len(vals) > 1 && binds::unspan_node(args[1]!) is NdCall {
+    for sk in stores_of(vals[1]!.pts) {
+      s.dropped = iset_add(s.dropped, sk);
+      s.owed = iset_rem(s.owed, sk);
     }
   }
   // `OpReplaceKeyed` wipes `dst`'s records in place (`@FR-I-Replace`), as a re-mint does.

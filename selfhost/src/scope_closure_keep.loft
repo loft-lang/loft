@@ -17,6 +17,7 @@ use scope_tuple_fn_mirror;
 use scope_backings;
 use scope_scan;
 use binds;
+use scope_capture_binds;
 use scope_capture_builds;
 use scope_capture_adoption;
 use scope_drops;
@@ -36,7 +37,7 @@ struct Flow {
 }
 
 // The one walk the confinement facts are read from.
-struct CWalk {
+pub struct CWalk {
   release_ops: vector<integer>,
   fn_closure: integer,
   keep_temps: vector<integer>,
@@ -60,7 +61,7 @@ struct CWalk {
   writes: vector<integer>
 }
 
-fn make_cwalk(b: ir::Bundle, f: ir::Function) -> CWalk {
+pub fn make_cwalk(b: ir::Bundle, f: ir::Function) -> CWalk {
   release: vector<integer> = [];
   for nm in ["OpFreeRef", "OpFreeRefIfDistinct", "OpConvBoolFromRef", "OpRefIsNull", "OpDistinctStore", "OpFnRefDetachShared", "OpDropFnRef"] {
     d = scope_fn::def_nr(b, nm);
@@ -124,7 +125,8 @@ fn settle_cwalk(b: ir::Bundle, w: CWalk, f: ir::Function) -> vector<integer> {
 
 // The closure record TYPES built in a loop
 // body into a fn-ref local that lives only in that pass of the loop, or handed to a callee that
-// only calls (or returns to a pass-confined holder) the closure.
+// only calls (or returns to a pass-confined holder) the closure; and a closure that captures a
+// view lent to it by a vector that outlives its block (`scope_capture_binds`, loft#2994).
 pub fn pass_confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
   any = false;
   for v in 0..scope_fn::count(f) {
@@ -137,7 +139,13 @@ pub fn pass_confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> 
   }
   w = make_cwalk(b, f);
   cwalk(b, w, code, -1);
-  settle_cwalk(b, w, f)
+  out = settle_cwalk(b, w, f);
+  for r in scope_capture_binds::lending_records(b, f) {
+    if !scope_fn::has(out, r) {
+      out += [r];
+    }
+  }
+  out
 }
 
 // The variable a value ends in, through the tails of its blocks; -1 for none.
@@ -607,6 +615,17 @@ fn capture_set_in(b: ir::Bundle, w: CWalk, f: ir::Function, record: integer, lp:
 fn only_called(b: ir::Bundle, w: CWalk, callee: integer, arg: integer) -> boolean {
   asked: vector<integer> = [];
   only_called_in(b, w, callee, arg, asked)
+}
+
+// Does `n` name `held` only to call it, or to hand it to a function that only calls it?
+pub fn local_only_called(b: ir::Bundle, w: CWalk, n: ir::Node, held: integer) -> boolean {
+  asked: vector<integer> = [];
+  !escapes_in(b, w, n, held, asked, false, false)
+}
+
+// Does loft function `callee` only call its parameter `arg`?
+pub fn argument_only_called(b: ir::Bundle, w: CWalk, callee: integer, arg: integer) -> boolean {
+  is_loft_fn(w, callee) && only_called(b, w, callee, arg)
 }
 
 // Does parameter `p` escape in `node`?  With `strip`, over the body `returns_or_calls` strips:

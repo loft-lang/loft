@@ -827,6 +827,21 @@ pub fn put_scope(s: Scopes, v: integer) {
   set_scope_of(s, v, if c >= 0 { c } else { s.scope });
 }
 
+// Is `v` a temporary, and `store` the backing of a local the program declared before it?  The
+// store releases in that local's turn (`@FR-H-Drop`): the temporary a literal is built in, in an
+// arm of the local's rebind, does not take it.
+fn held_by_a_name(s: Scopes, v: integer, store: integer, f: ir::Function) -> boolean {
+  if !scope_fn::is_compiler_generated(f, v) || env_variable("LOFT_NO_NAMED_TURN") != null {
+    return false;
+  }
+  for x in s.var_order {
+    if !scope_fn::is_compiler_generated(f, x) && scope_fn::has(scope_fn::deps(f, x), store) {
+      return true;
+    }
+  }
+  false
+}
+
 // Register `v` at the current scope, in its declaration turn.
 pub fn register_binding(s: Scopes, v: integer, f: ir::Function) {
   put_scope(s, v);
@@ -853,7 +868,7 @@ pub fn register_binding(s: Scopes, v: integer, f: ir::Function) {
     if fn_ref && nm.starts_with("___clos_") && at >= 0 {
       remove_at(s.var_order, at);
       records += [d];
-    } else if (nm.starts_with("__vdb_") || (collection && nm.starts_with("__ref_"))) && at >= 0 {
+    } else if (nm.starts_with("__vdb_") || (collection && nm.starts_with("__ref_"))) && at >= 0 && !held_by_a_name(s, v, d, f) {
       remove_at(s.var_order, at);
       s.var_order += [d];
     }

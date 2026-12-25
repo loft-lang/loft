@@ -565,7 +565,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             rrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
             rdef = el::def(e, e.context);
             merged_param = len([for ra in vars.start_ret_deps if ra >= 0 && ra < len(rdef.attributes) && !rdef.attributes[ra]!.hidden { ra }]) > 0;
-            if rbuf >= 0 && rrow >= 0 && (el_vars::label(vars, rbuf) != "__retbuf" || merged_param) {
+            // (A lambda's buffer is made late and never renamed: every literal is copied into it.)
+            in_lambda = rdef.name.starts_with("n___lambda");
+            if rbuf >= 0 && rrow >= 0 && (el_vars::label(vars, rbuf) != "__retbuf" || merged_param || in_lambda) {
               if built_return_first() {
                 return ex(ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, v.code, rbuf, rrow) }, ir::TyNever);
               }

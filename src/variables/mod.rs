@@ -6666,6 +6666,12 @@ impl Function {
         v
     }
 
+    /// Did the compiler already make a variable called `name`?
+    #[must_use]
+    pub fn has_made(&self, name: &str) -> bool {
+        self.find(VarName::made(name)).is_some()
+    }
+
     /// A `__ref_p2_N` of its own for a call through a function value, minted by the scope pass:
     /// the parser's sequence is done, so the next free name is this site's (loft#2984).
     pub fn value_call_buffer(&mut self, tp: &Type) -> u16 {

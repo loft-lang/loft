@@ -83,6 +83,10 @@ and a repeat-run corruption harness caps the process too (`ulimit -v`).  Under d
 `LOFT_MAX_OPS` names the loop a hang spins in — absent from the ordinary debug build
 ([RUN_BOUNDS.md](doc/claude/RUN_BOUNDS.md) § Store-memory ceiling, § Hang guard).
 
+**One heavy job at a time, under a memory cap** (owner): a tool build, a gate and a matrix that each
+fit have together taken the laptop down.  Read `free -g` and `uptime` first, never add to a loaded
+machine, and cap the job: [RUN_BOUNDS.md § One heavy job at a time](doc/claude/RUN_BOUNDS.md#one-heavy-job-at-a-time).
+
 For any multi-failure refactor, start `find_problems.sh --bg` before editing (detached
 curated run of every test but the slow few; the summary lands in `/tmp/loft_problems.txt`).
 

@@ -13,14 +13,22 @@
 // release already answers for it.
 //
 // A rebind behind the closure leaves the closure's store alone (`@FR-L-CapHeap`): from there on the
-// name is another local again.  Part of the scope and lifetime tracker (`@I60`).
+// name is another local again.
+//
+// A closure built in a block the vector outlives, and only called there, never owns (loft#2994):
+// `if … { q = f(2); c = fn() { len(q) }; c() } len(q)` captures a view, and the vector is a local
+// no closure captures.  So does one of two arms that each capture a `q` of their own.  Part of the scope and lifetime tracker (`@I60`).
 
+use el_walk_places;
 use ir;
+use ir_pass_tree;
 use own;
 use opt_vr_leaves;
 use scope_args;
 use scope_arm_binds;
 use scope_backings;
+use scope_capture_builds;
+use scope_closure_keep;
 use scope_fn;
 use scope_loop_names;
 use scope_move_elide;
@@ -49,7 +57,17 @@ pub fn bind_apart(b: ir::Bundle, from: integer) {
       }
       c = Cut { get_field: scope_fn::def_nr(b, "OpGetField"), set_ref: scope_fn::def_nr(b, "OpSetDbRef"), minted: [] };
       code = d.code[0]!;
+      shared = shared_names(b, code, asked, d.variables, c);
+      // The last one first: each is declared ahead of those before it, and the scope releases its
+      // locals in the reverse of that order.
+      for q in rev(shared) {
+        lent = viewed([code], q, d.variables, c);
+        code = declared_ahead(lent.ops[0]!, lent.local, true).node;
+      }
       for q in asked {
+        if scope_fn::has(shared, q) {
+          continue;
+        }
         code = at_home(b, code, q, d.variables, c);
       }
       d.code = [scope_arm_binds::declared(code, c.minted)];
@@ -61,13 +79,23 @@ fn is_asked(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   scope_fn::is_captured(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyVector && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v))
 }
 
-// `n` with `q`'s life cut in the innermost statement list every mention of `q` is in.
+// `n` with `q`'s life cut in the innermost statement list every mention of `q` is in: an arm's,
+// where one arm alone names it.
 fn at_home(b: ir::Bundle, n: ir::Node, q: integer, f: ir::Function, c: Cut) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: at_home(b, inner, q, f, c) },
     NdBlock { block } => ir::NdBlock { block: [with_ops(block[0], list_at_home(b, block[0].operators, q, f, c))] },
     NdLoop { block } => ir::NdLoop { block: [with_ops(block[0], list_at_home(b, block[0].operators, q, f, c))] },
     NdInsert { items } => ir::NdInsert { items: list_at_home(b, items, q, f, c) },
+    NdIf { cond, t: yes, f: no } => {
+      if !has_list(n, q) {
+        return n;
+      }
+      if names(yes, q) {
+        return ir::NdIf { cond: cond, t: at_home(b, yes, q, f, c), f: no };
+      }
+      ir::NdIf { cond: cond, t: yes, f: at_home(b, no, q, f, c) }
+    },
     _ => n
   }
 }
@@ -87,13 +115,81 @@ fn list_at_home(b: ir::Bundle, ops: vector<ir::Node>, q: integer, f: ir::Functio
   cut(b, ops, q, f, c)
 }
 
-// Is `n` a statement list that names `q`?
+// Is a statement list of `n` the one place that names `q`: its own, or one arm's alone?
 fn has_list(n: ir::Node, q: integer) -> boolean {
   match scope_fn::unspan(n) {
     NdBlock { block } => any_names(block[0].operators, q),
     NdLoop { block } => any_names(block[0].operators, q),
     NdInsert { items } => any_names(items, q),
+    NdIf { cond, t, f } => !names(cond, q) && names(t, q) != names(f, q) && (has_list(t, q) || has_list(f, q)),
     _ => false
+  }
+}
+
+// The captured locals of `asked` that share their written name with another captured one: the `q`
+// of two arms.  A record finds its capture by that name, so it cannot tell which of them it holds,
+// and where every closure over any of them `stays`, none of the records owns.
+fn shared_names(b: ir::Bundle, code: ir::Node, asked: vector<integer>, f: ir::Function, c: Cut) -> vector<integer> {
+  out: vector<integer> = [];
+  for q in asked {
+    same = [for x in f.variables if scope_fn::is_captured(f, x#index) && el_walk_places::fn_written_name(f, x#index) == el_walk_places::fn_written_name(f, q) { x#index }];
+    if len(same) < 2 {
+      continue;
+    }
+    only = scope_closure_keep::make_cwalk(b, f);
+    lends = true;
+    for x in same {
+      if !scope_fn::has(asked, x) || !stays(b, [code], x, c, only) {
+        lends = false;
+        break;
+      }
+    }
+    if lends {
+      out += [q];
+    }
+  }
+  out
+}
+
+struct Ahead { node: ir::Node, done: boolean }
+
+// `n` with `p` declared ahead of all else in the innermost loop body that names it, or in the
+// function's: where a closure's record is released, which held the vector.  Not `done` where `n`
+// has neither.
+fn declared_ahead(n: ir::Node, p: integer, function: boolean) -> Ahead {
+  if !names(n, p) {
+    return Ahead { node: n, done: false };
+  }
+  match n {
+    NdSpan { pos, inner } => {
+      a = declared_ahead(inner, p, function);
+      return Ahead { node: ir::NdSpan { pos: pos, inner: a.node }, done: a.done };
+    },
+    _ => {}
+  }
+  kids: vector<ir::Node> = [];
+  done = false;
+  for k in scope_fn::children(n) {
+    if done {
+      kids += [k];
+      continue;
+    }
+    a = declared_ahead(k, p, false);
+    done = a.done;
+    kids += [a.node];
+  }
+  if done {
+    return Ahead { node: ir_pass_tree::with_children(n, kids), done: true };
+  }
+  decl = ir::NdSet { var: p, inner: ir::NdNull };
+  match n {
+    NdLoop { block } => Ahead { node: ir::NdLoop { block: [with_ops(block[0], [decl] + block[0].operators)] }, done: true },
+    NdBlock { block } => if function {
+      Ahead { node: ir::NdBlock { block: [with_ops(block[0], [decl] + block[0].operators)] }, done: true }
+    } else {
+      Ahead { node: n, done: false }
+    },
+    _ => Ahead { node: n, done: false }
   }
 }
 
@@ -104,9 +200,14 @@ fn cut(b: ir::Bundle, ops: vector<ir::Node>, q: integer, f: ir::Function, c: Cut
   if k < 0 {
     return ops;
   }
+  if binds_in(ops[k]!, q) {
+    // Named by one statement alone, the vector does not outlive it.
+    outlives = len([for op in ops if names(op, q) { 1 }]) > 1;
+    return if outlives && stays(b, ops, q, c, scope_closure_keep::make_cwalk(b, f)) { viewed(ops, q, f, c).ops } else { ops };
+  }
   out = ops;
   // The move stands behind the last bind: a view taken from there on names the captured local's.
-  if !binds_in(out[k]!, q) && !bound_once(out[..k], q) {
+  if !bound_once(out[..k], q) {
     at = behind_last_bind(out[..k], q, f, c);
     elem = match scope_fn::base(scope_fn::tp(f, q)) { TyVector { inner } => inner, _ => ir::TyVoid };
     wv = scope_args::wrapper_of(b, elem);
@@ -142,6 +243,144 @@ fn cut(b: ir::Bundle, ops: vector<ir::Node>, q: integer, f: ir::Function, c: Cut
     first += 1;
   }
   all[..first] + [ir::NdSet { var: tail.local, inner: ir::NdNull }] + all[first..]
+}
+
+// Does every closure over `q` in `ops` end no later than the statement list it is built in, with
+// no bind of `q` while it lives?  It is held by a local of that list which is only called, or
+// written as an argument of a function that only calls it.
+fn stays(b: ir::Bundle, ops: vector<ir::Node>, q: integer, c: Cut, only: scope_closure_keep::CWalk) -> boolean {
+  for op in ops {
+    held = match scope_fn::unspan(op) {
+      NdSet { var: v, inner } => if is_closure(inner) && captures(inner, q, c.set_ref) { v } else { -1 },
+      _ => -1
+    };
+    if held < 0 {
+      if !placed(b, op, q, c, only) {
+        return false;
+      }
+      continue;
+    }
+    for o in ops[op#index + 1..] {
+      if binds_in(o, q) || !scope_closure_keep::local_only_called(b, only, o, held) {
+        return false;
+      }
+    }
+  }
+  true
+}
+
+// `stays` of the closures anywhere in `n`, a statement or a value.
+fn placed(b: ir::Bundle, n: ir::Node, q: integer, c: Cut, only: scope_closure_keep::CWalk) -> boolean {
+  if !captures(n, q, c.set_ref) {
+    return true;
+  }
+  if is_closure(n) {
+    return false;
+  }
+  u = scope_fn::unspan(n);
+  match u {
+    // A value of `q` its own closure reads: the vector is displaced while the closure lives.
+    NdSet { var: v } => if v == q { return false; },
+    NdBlock { block } => return stays(b, block[0].operators, q, c, only),
+    NdLoop { block } => return stays(b, block[0].operators, q, c, only),
+    NdInsert { items } => return stays(b, items, q, c, only),
+    NdCall { def_nr: d, args } => {
+      for a in args {
+        kept = if is_closure(a) && captures(a, q, c.set_ref) {
+          scope_closure_keep::argument_only_called(b, only, d, a#index)
+        } else {
+          placed(b, a, q, c, only)
+        };
+        if !kept {
+          return false;
+        }
+      }
+      return true;
+    },
+    NdReturn { inner } => return false,
+    NdYield { inner } => return false,
+    _ => {}
+  }
+  for k in scope_fn::children(u) {
+    if !placed(b, k, q, c, only) {
+      return false;
+    }
+  }
+  true
+}
+
+fn is_closure(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) { NdBlock { block } => block[0].name == "fn_ref_with_closure", _ => false }
+}
+
+// The closure records that capture a view `viewed` made: they end no later than the vector, so
+// they borrow, and the frame's own release stands.
+pub fn lending_records(b: ir::Bundle, f: ir::Function) -> vector<integer> {
+  lent = [for x in f.variables if is_lent(f, x#index) { x#index }];
+  out: vector<integer> = [];
+  if len(lent) == 0 {
+    return out;
+  }
+  for w in 0..scope_fn::count(f) {
+    if !scope_capture_builds::is_record_local(f, w) {
+      continue;
+    }
+    record = match scope_fn::base(scope_fn::tp(f, w)) { TyReference { n } => n, _ => -1 };
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
+      continue;
+    }
+    for q in lent {
+      if scope_capture_builds::capture_slot(b, f, record, el_walk_places::fn_written_name(f, q)) >= 0 {
+        out += [record];
+        break;
+      }
+    }
+  }
+  out
+}
+
+// Is `q` a view `viewed` made: captured, and depending on nothing but the vector's own local,
+// which has the same name and which no closure captures?
+fn is_lent(f: ir::Function, q: integer) -> boolean {
+  if !scope_fn::is_captured(f, q) {
+    return false;
+  }
+  deps = own::depend_of(scope_fn::tp(f, q));
+  if len(deps) != 1 {
+    return false;
+  }
+  p = deps[0]!;
+  p != q && !scope_fn::is_captured(f, p) && scope_fn::name(f, p) == scope_fn::name(f, q)
+}
+
+// `ops` with a local of its own for the vector, which no closure captures, and `q` a view of it
+// taken where each closure is built.
+fn viewed(ops: vector<ir::Node>, q: integer, f: ir::Function, c: Cut) -> Part {
+  part = apart(ops, q, f, c);
+  p = part.local;
+  f.variables[p].captured = false;
+  f.variables[q].type_def = [scope_move_elide::with_deps(scope_fn::tp(f, q), [p])];
+  Part { ops: [for op in part.ops { views_at(op, p, q, c.set_ref) }], local: p }
+}
+
+// `n` where each closure's record takes the view `q` of `p`, bound just ahead of it.
+fn views_at(n: ir::Node, p: integer, q: integer, set_ref: integer) -> ir::Node {
+  match n {
+    NdCall { def_nr: d, args } => {
+      if d == set_ref && captures(n, p, set_ref) {
+        return ir::NdInsert { items: [
+          ir::NdSet { var: q, inner: ir::NdVar { n: p } },
+          ir::NdCall { def_nr: d, args: [for a in args { if a#index == 2 { ir::NdVar { n: q } } else { a } }] }
+        ] };
+      }
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for k in kids { views_at(k, p, q, set_ref) }])
 }
 
 fn first_capture(ops: vector<ir::Node>, q: integer, c: Cut) -> integer {

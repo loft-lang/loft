@@ -2611,6 +2611,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           put_vc = ir::NdTuplePut { var: tvar, idx: tix, inner: vc!.code };
           return ex(if len(pre_ops) == 0 { put_vc } else { ir::NdInsert { items: pre_ops + [put_vc] } }, ir::TyVoid);
         }
+        // `t.0 += f(2)`: the member grows in place.
+        if op == "+=" && mt is TyVector && tx.tp is TyVector && !(e.p.nodes[rhs!] is SVecLit) && !(e.p.nodes[rhs!] is SComprehension) && !el_ir::reads_var(tx.code, tvar) {
+          grown = match mt { TyVector { inner } => el_ex_vector::append_row(e, inner), _ => -1 };
+          if grown >= 0 {
+            return ex(el::cl(e, "OpAppendVector", [ir::NdTupleGet { var: tvar, idx: tix }, tx.code, ir::NdInt { n: grown }]), ir::TyVoid);
+          }
+        }
         // (A `τ?` scalar member is written as its `τ` is: `u.0 = 5`; a `fn(…)` member tops up any bare `d_nr` to the 20-byte closure pair.)
         if op == "=" && (el_convert::plain_scalar(el_types::base(mt)) || el_types::base(mt) is TyText || el_types::base(mt) is TyFunction) {
           // (`stored` makes a `null` the member type's own null, as a field write does, so the

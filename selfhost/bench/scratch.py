@@ -694,7 +694,8 @@ def _stage_ship():
 
 def stage_tools(root, loft, env, *, timeout=3600):
     """Build or fetch the three decoupled self-host stage binaries `(lil_elab, lil_middle, lil_vm)`
-    in parallel, scaling `LOFT_C_UNITS_JOBS` inversely to how many stages actually miss cache."""
+    in parallel, scaling `LOFT_C_UNITS_JOBS` inversely to how many stages actually miss cache.
+    `LOFT_LIL_BUILD_JOBS` bounds how many build at once: one takes about 3 GB."""
     root = os.path.abspath(root)
     libs = selfhost_lib_dirs(root)
     tool_env = {k: v for k, v in env.items() if k not in ("LOFT_NO_TEXT_BORROW", "LOFT_NO_CACHE")}
@@ -706,7 +707,7 @@ def stage_tools(root, loft, env, *, timeout=3600):
     par_env = dict(tool_env)
     cpus = os.cpu_count() or 4
     par_env.setdefault("LOFT_C_UNITS_JOBS", str(max(2, min(cpus // max(1, misses), 16))))
-    with cf.ThreadPoolExecutor(max_workers=3) as ex:
+    with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "3"))) as ex:
         f_el = ex.submit(cached_tool, root, loft, elab_src, par_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
         f_mid = ex.submit(cached_tool, root, loft, mid_src, par_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
         f_vm = ex.submit(cached_tool, root, loft, vm_src, par_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)

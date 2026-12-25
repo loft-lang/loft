@@ -316,6 +316,12 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       tps += [ux_tp];
       continue;
     }
+    // What a function value answers has no buffer of this frame's: the tuple owns the vector.
+    if el_types::base(ux_tp) is TyVector && !(ux_tp is TyOptional) && el_ir::unspan(x.code) is NdCallRef {
+      items += [x.code];
+      tps += [el_types::without_deps(ux_tp)];
+      continue;
+    }
     // A record, vector or keyed PARAMETER member is the parameter itself, a view of it (`ref(P)["p"]`).
     if param_member && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)) {
       pmn = match el_ir::unspan(x.code) { NdVar { n: pmv2 } => pmv2, _ => -1 };

@@ -16,6 +16,7 @@ use super::capture_builds::{
     free_unless_record_built, join_capture_witness, reassigned_join_capture_slot,
     rebound_capture_slots, record_lets_go,
 };
+use super::drops::emptied_backing;
 use super::free_vars::Delivered;
 use super::tuple_members::{MemberFacts, tuple_owned_elem_frees};
 use super::witness::release_witness;
@@ -373,13 +374,20 @@ impl Scopes<'_> {
             // `capture_adoption_owns_free`), at every scope's end as at the function's: released
             // here as well, its hooks ran twice.
             if !capture_adoption_owns_free(data, function, &self.capture_build_backing, v) {
-                let hooks: Vec<Value> = self
-                    .collection_backings_at_end(function, v, &exited)
-                    .into_iter()
-                    .filter_map(|b| self.scope_end_drop(function, b, data))
-                    .collect();
-                if !hooks.is_empty() {
-                    ls.extend(hooks);
+                // The paths bound it through different backings: the local names one of them here,
+                // so each is emptied by its own name.
+                let by_name = !self.bind_backing.contains_key(&v) && crate::keys::emptied_by_name();
+                let mut released = false;
+                for b in self.collection_backings_at_end(function, v, &exited) {
+                    if let Some(hook) = self.scope_end_drop(function, b, data) {
+                        ls.push(hook);
+                        released = true;
+                        if by_name {
+                            ls.push(emptied_backing(function, v, b, data));
+                        }
+                    }
+                }
+                if released && !by_name {
                     ls.push(call("OpClearVector", v, data));
                 }
             }

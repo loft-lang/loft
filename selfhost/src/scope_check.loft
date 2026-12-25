@@ -75,6 +75,7 @@ use scope_value_names;
 use scope_loop_names;
 use scope_arm_binds;
 use scope_capture_binds;
+use scope_tuple_binds;
 use scope_held_answer;
 use store_records;
 use call_groups;
@@ -100,6 +101,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // @PLN239 P4 S7 — a function value's body answers in its return buffer.
   scope_variants::fill_value_bodies(b, from);
   scope_variants::rewrite_program(b, from);
+  // `@FR-O-Owner` — a droppable vector in a tuple has a local of its own.
+  scope_tuple_binds::bind_members(b, from);
   // `@FR-B-Scope` — one fn local per loop that binds its name, and one droppable per block,
   // before anything reads closures or places a release.
   scope_loop_names::one_local_per_scope(b, from);
