@@ -1413,7 +1413,8 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if record {
     // Any record subject — a local, a slot, a call's answer, a field or an element — is tested
     // where it stands or held in an `_ncr_N` first (below), as `handle_present`'s record arm does.
-  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !el_convert::struct_enum(b) {
+  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !el_convert::struct_enum(b) {
+    // (A function value is tested by its definition's number.)
     // (A text is tested by its own truth, `OpConvBoolFromText`, its read made nullable as a
     // scalar's is.)
     el::refuse(e, "a `!` on this type: {type_kind(b)}");
