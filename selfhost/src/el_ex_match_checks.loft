@@ -1,0 +1,411 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Expression elaboration, part: what a `match` is held to once the whole program is read: a guard
+// writes nothing its subject is read from, and a sub-rule consumes before it calls itself.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_types;
+use scope_par_writes;
+
+fn guard_op_writes_first(nm: text) -> boolean {
+  nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm.starts_with("OpAppend") || nm.starts_with("OpClear")
+    || nm == "OpNewRecord" || nm == "OpFinishRecord" || nm == "OpHashRemove" || nm == "OpHashAdd"
+    || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector" || nm == "OpKeepVectorRange"
+    || nm == "OpPrependVector" || nm == "OpChildRecInPlace" || nm == "OpMoveChildRec" || nm == "OpSortVector"
+    || nm == "OpReverseVector"
+}
+
+fn guard_op_writes_second(nm: text) -> boolean {
+  nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpMoveField"
+}
+
+fn guard_collect_vars(n: ir::Node, out: &vector<integer>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdVar { n: v } => if !out.contains(v) { out += [v]; },
+    NdTupleGet { var: v } => if !out.contains(v) { out += [v]; },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    guard_collect_vars(c, out);
+  }
+}
+
+fn guard_find_written(e: el::El, code: ir::Node, visiting: vector<integer>, written: &vector<integer>) {
+  u = el_ir::unspan(code);
+  match u {
+    NdSet { var: v, inner: rhs } => {
+      if !written.contains(v) {
+        written += [v];
+      }
+      guard_find_written(e, rhs, visiting, written);
+      return;
+    },
+    NdTuplePut { var: v, inner: rhs } => {
+      if !written.contains(v) {
+        written += [v];
+      }
+      guard_find_written(e, rhs, visiting, written);
+      return;
+    },
+    NdCall { def_nr: fn_nr, args } => {
+      if fn_nr >= 0 && fn_nr < len(e.b.data.definitions) {
+        cdef = el::def(e, fn_nr);
+        nm = cdef.name;
+        first_w = guard_op_writes_first(nm);
+        second_w = guard_op_writes_second(nm);
+        for a in args {
+          i = a#index;
+          if i < len(cdef.attributes) && ((cdef.attributes[i]!.typedef[0] ?? ir::TyVoid) is TyRefVar) {
+            guard_collect_vars(a, written);
+          }
+          if i == 0 && first_w {
+            guard_collect_vars(a, written);
+          }
+          if i == 1 && second_w {
+            guard_collect_vars(a, written);
+          }
+          guard_find_written(e, a, visiting, written);
+        }
+        cbody = cdef.code[0] ?? ir::NdNull;
+        if !(el_ir::unspan(cbody) is NdNull) && !visiting.contains(fn_nr) {
+          cwritten: vector<integer> = [];
+          guard_find_written(e, cbody, visiting + [fn_nr], cwritten);
+          // Propagate links inside callee back to parameter roots
+          cf = cdef.variables;
+          cmore = true;
+          #ends "bounded by variable count in callee"
+          while cmore {
+            cmore = false;
+            cadded: vector<integer> = [];
+            for cw in cwritten {
+              if cw >= 0 && cw < len(cf.variables) {
+                for cd in el_types::deps(cf.variables[cw]!.type_def[0] ?? ir::TyVoid) {
+                  if !cwritten.contains(cd) && !cadded.contains(cd) {
+                    cadded += [cd];
+                    cmore = true;
+                  }
+                }
+              }
+            }
+            cwritten += cadded;
+          }
+          pidx = 0;
+          for cv in cf.variables {
+            if cv.argument {
+              if cwritten.contains(cv#index) && pidx < len(args) {
+                guard_collect_vars(args[pidx]!, written);
+              }
+              pidx += 1;
+            }
+          }
+        }
+        return;
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    guard_find_written(e, ch, visiting, written);
+  }
+}
+
+fn guard_written_name(f: ir::Function, v: integer) -> text {
+  raw = if v >= 0 && v < len(f.variables) { f.variables[v]!.name } else { "" };
+  h = raw.find("#");
+  if h != null { raw[0..h!] } else { raw }
+}
+
+fn fn_values_called(n: ir::Node, out: &vector<integer>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdCallRef { var } => if !out.contains(var) { out += [var]; },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    fn_values_called(c, out);
+  }
+}
+
+fn collect_fnref_defs(n: ir::Node, out: &vector<integer>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdFnRef { def_nr } => if def_nr > 0 && !out.contains(def_nr) { out += [def_nr]; },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_fnref_defs(c, out);
+  }
+}
+
+fn assigned_fnref_defs(code: ir::Node, v: integer, out: &vector<integer>) {
+  u = el_ir::unspan(code);
+  match u {
+    NdSet { var, inner } => if var == v {
+      collect_fnref_defs(inner, out);
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    assigned_fnref_defs(c, v, out);
+  }
+}
+
+fn guard_place_key(t: ir::TypeT) -> text {
+  b = el_types::base(t);
+  match b {
+    TyReference { n } => "R{n}",
+    TyEnum { n } => "E{n}",
+    _ => el_ex_base::type_kind(b)
+  }
+}
+
+// `@FR-M-Fixed` — the other variable slots that may name the same place as `cur`: `&` link edges,
+// heap link dependencies, and co-typed `&` parameters.
+fn guard_same_place_names(e: el::El, def_nr: integer, f: ir::Function, cur: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if cur < 0 || cur >= len(f.variables) {
+    return out;
+  }
+  for ed in e.fn_link_edges {
+    if ed.def_nr == def_nr {
+      other = if ed.link == cur { ed.target } else if ed.target == cur { ed.link } else { -1 };
+      if other >= 0 && !out.contains(other) {
+        out += [other];
+      }
+    }
+  }
+  for x in f.variables {
+    l = x#index;
+    if x.amp_link || x.amp_container_link {
+      for t in el_types::deps(x.type_def[0] ?? ir::TyVoid) {
+        if l == cur && t >= 0 && !out.contains(t) {
+          out += [t];
+        } else if t == cur && l != cur && !out.contains(l) {
+          out += [l];
+        }
+      }
+    }
+  }
+  if f.variables[cur]!.argument {
+    match el_types::base(f.variables[cur]!.type_def[0] ?? ir::TyVoid) {
+      TyRefVar { inner } => {
+        mine = guard_place_key(inner);
+        for p in f.variables {
+          pn = p#index;
+          if pn != cur && p.argument && !out.contains(pn) {
+            match el_types::base(p.type_def[0] ?? ir::TyVoid) {
+              TyRefVar { inner: pi } => if guard_place_key(pi) == mine { out += [pn]; },
+              _ => {}
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
+fn check_match_guards(e: el::El) {
+  checks = e.guard_checks;
+  e.guard_checks = [];
+  for g in checks {
+    if g.def_nr < 0 || g.def_nr >= len(e.b.data.definitions) {
+      continue;
+    }
+    f = el::def(e, g.def_nr).variables;
+    written: vector<integer> = [];
+    guard_find_written(e, g.guard, [g.def_nr], written);
+    // `@FR-M-Fixed` (`@FR-L-CapWrite`): a closure called through a fn-value in the guard writes
+    // the captures its body writes through.
+    body = el::def(e, g.def_nr).code[0] ?? ir::NdNull;
+    called_fvs: vector<integer> = [];
+    fn_values_called(g.guard, called_fvs);
+    for fv in called_fvs {
+      lam_defs: vector<integer> = [];
+      assigned_fnref_defs(body, fv, lam_defs);
+      for ld in lam_defs {
+        for cname in scope_par_writes::closure_written_captures(e.b, ld) {
+          for vr in f.variables {
+            vi = vr#index;
+            if (vr.name == cname || guard_written_name(f, vi) == cname) && !written.contains(vi) {
+              written += [vi];
+            }
+          }
+        }
+      }
+    }
+    hit = false;
+    for w in written {
+      seen: vector<integer> = [w];
+      at_i = 0;
+      #ends "bounded by variable count in f.variables"
+      while at_i < len(seen) {
+        cur = seen[at_i]!;
+        if cur == g.root {
+          hit = true;
+          break;
+        }
+        if cur >= 0 && cur < len(f.variables) {
+          for d in el_types::deps(f.variables[cur]!.type_def[0] ?? ir::TyVoid) {
+            if !seen.contains(d) {
+              seen += [d];
+            }
+          }
+          for d in guard_same_place_names(e, g.def_nr, f, cur) {
+            if !seen.contains(d) {
+              seen += [d];
+            }
+          }
+        }
+        at_i += 1;
+      }
+      if hit {
+        break;
+      }
+    }
+    if hit {
+      nm = guard_written_name(f, g.root);
+      el::diag_error(e, g.at, "a match guard cannot change '{nm}', the value being matched: the arms after it would test something else.  Change '{nm}' in the arm's body, after the tests, or match on a copy");
+    }
+  }
+}
+
+fn nodes_sub_rule_pure(e: el::El, n: ir::Node, visited: &vector<integer>, pure_memo: &vector<integer>) -> boolean {
+  match n {
+    NdSpan { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
+    NdCallRef => false,
+    NdCall { def_nr: c, args } => {
+      if !walk_sub_rule_pure(e, c, visited, pure_memo) {
+        return false;
+      }
+      for a in args {
+        if !nodes_sub_rule_pure(e, a, visited, pure_memo) {
+          return false;
+        }
+      }
+      true
+    },
+    NdBlock { block } => {
+      for op in block[0].operators {
+        if !nodes_sub_rule_pure(e, op, visited, pure_memo) {
+          return false;
+        }
+      }
+      true
+    },
+    NdLoop { block } => {
+      for op in block[0].operators {
+        if !nodes_sub_rule_pure(e, op, visited, pure_memo) {
+          return false;
+        }
+      }
+      true
+    },
+    NdInsert { items } => {
+      for it in items {
+        if !nodes_sub_rule_pure(e, it, visited, pure_memo) {
+          return false;
+        }
+      }
+      true
+    },
+    NdTuple { items } => {
+      for it in items {
+        if !nodes_sub_rule_pure(e, it, visited, pure_memo) {
+          return false;
+        }
+      }
+      true
+    },
+    NdParallel { arms } => {
+      for a in arms {
+        if !nodes_sub_rule_pure(e, a, visited, pure_memo) {
+          return false;
+        }
+      }
+      true
+    },
+    NdIf { cond, t, f } => nodes_sub_rule_pure(e, cond, visited, pure_memo) && nodes_sub_rule_pure(e, t, visited, pure_memo) && nodes_sub_rule_pure(e, f, visited, pure_memo),
+    NdIter { create, next, init } => nodes_sub_rule_pure(e, create, visited, pure_memo) && nodes_sub_rule_pure(e, next, visited, pure_memo) && nodes_sub_rule_pure(e, init, visited, pure_memo),
+    NdSet { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
+    NdTuplePut { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
+    NdReturn { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
+    NdDrop { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
+    NdYield { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
+    _ => true
+  }
+}
+
+fn walk_sub_rule_pure(e: el::El, d_nr: integer, visited: &vector<integer>, pure_memo: &vector<integer>) -> boolean {
+  if pure_memo.contains(d_nr) || visited.contains(d_nr) {
+    return true;
+  }
+  visited += [d_nr];
+  if d_nr < 0 || d_nr >= len(e.b.data.definitions) {
+    return false;
+  }
+  df = el::def(e, d_nr);
+  if df.def_type != el::DT_FUNCTION {
+    return false;
+  }
+  if df.purity == 1 || df.purity == 5 {
+    return true;
+  }
+  if df.purity == 2 || df.purity == 3 || df.purity == 4 || df.purity == 6 {
+    return false;
+  }
+  if len(df.code) == 0 {
+    return true;
+  }
+  nodes_sub_rule_pure(e, df.code[0]!, visited, pure_memo)
+}
+
+fn rule_display_name(e: el::El, d_nr: integer) -> text {
+  nm = el::def(e, d_nr).name;
+  if nm.starts_with("n_") {
+    return nm[2..];
+  }
+  nm
+}
+
+// `@FR-WF-Pure`: a sub-rule a cursor `match` invokes must be pure; each impure one is refused once.
+fn check_subrule_wellformedness(e: el::El) {
+  edges = e.subrule_edges;
+  e.subrule_edges = [];
+  if len(edges) == 0 {
+    return;
+  }
+  checked: vector<integer> = [];
+  pure_memo: vector<integer> = [];
+  for edge in edges {
+    if checked.contains(edge.callee) {
+      continue;
+    }
+    checked += [edge.callee];
+    if pure_memo.contains(edge.callee) {
+      continue;
+    }
+    visited: vector<integer> = [];
+    if !walk_sub_rule_pure(e, edge.callee, visited, pure_memo) {
+      rname = rule_display_name(e, edge.callee);
+      el::diag_error(e, edge.at, "sub-rule `{rname}` is not pure — a cursor `match` may invoke it speculatively (even when its arm is not taken) and backtrack over it, so its side effects would be observable; a sub-rule must only advance the cursor and return (no I/O, host mutation, or randomness)");
+    } else {
+      for v in visited {
+        if !pure_memo.contains(v) {
+          pure_memo += [v];
+        }
+      }
+    }
+  }
+}
+
+pub fn check_match_post_pass2(e: el::El) {
+  check_match_guards(e);
+  check_subrule_wellformedness(e);
+}
