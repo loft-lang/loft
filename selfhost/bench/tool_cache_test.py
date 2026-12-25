@@ -1290,7 +1290,7 @@ class List(Case):
     def test_a_wrong_key_or_tier_is_named(self):
         for toml, said in (('entry = "x.loft"\nteir = "ship"\n', "no key teir"),
                            ('entry = "../../selfhost/bench/fifth.loft"\ntier = "fast"\n', "tier is 'fast'"),
-                           ('entry = "../../selfhost/bench/sixth.loft"\n', "share one name")):
+                           ('entry = "../../selfhost/bench/sixth.loft"\n', "names no file")):
             with self.subTest(said):
                 self.fifth(toml)
                 p = self.start()
