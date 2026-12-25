@@ -28,7 +28,10 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "selfhost", "bench"))
+import scratch  # noqa: E402
 STEPS = ("rust", "elab", "middle", "cgen")
+# The tool behind each of loft in loft's steps.
+TOOL_OF = {s: t for s in STEPS for t in scratch.tools() if t.split("_")[-1] == s}
 COLS = ["program", "lines", "tier", "answer", "functions", "differ", "only_rust", "only_loft", "lines_rust", "lines_loft", "lines_moved"]
 COLS += [f"{s}_{k}" for s in STEPS for k in ("ms", "kib")] + ["why"]
 # A function's first line in the emitted C: at the margin, a name and its parameters, no `;`.
@@ -156,7 +159,7 @@ def report(rows):
         out.append(line("**Rust**, one process", *got["rust"]))
         loft = [[f(int(r[f"{s}_{k}"]) for s in STEPS[1:]) for r in both] for k, f in (("ms", sum), ("kib", max))]
         out.append(line("**loft in loft**, three steps", *loft))
-        out += [line(f"&nbsp;&nbsp;`{t}`", *got[s]) for s, t in (("elab", "lil_elab"), ("middle", "lil_middle"), ("cgen", "cgen"))]
+        out += [line(f"&nbsp;&nbsp;`{t}`", *got[s]) for s, t in TOOL_OF.items()]
         out += ["", f"Loft in loft takes {sum(loft[0]) / max(1, sum(got['rust'][0])):.1f} times Rust's processor time on these programs.  "
                 + (f"Its tools here are the `{both[0]['tier']}` build; Rust's is optimised in full."
                    if both[0]["tier"] != "ship" else "Both are optimised in full.")]
@@ -237,7 +240,6 @@ def main():
         programs += picked[k::n]
     if not programs:
         ap.error("name a program, or --sample N or --largest N")
-    import scratch
     import verdict_cache
     loft = os.path.abspath(o.loft)
     # Where a program finds its libraries is no part of what a tool is built from, so the tools
@@ -245,7 +247,7 @@ def main():
     here = {k: v for k, v in os.environ.items() if k != "LOFT_LIB_PATH"}
     env = {**scratch.shared_native_env(ROOT, loft, here), "LOFT_NO_WARNINGS": "1"}
     tools = {"loft": loft, "std": os.path.join(ROOT, "target", "selfhost-tools", "std.store")}
-    for t in ("lil_elab", "lil_middle", "cgen"):
+    for t in TOOL_OF.values():
         src, tenv, opts = scratch.tool_spec(ROOT, t, env)
         tools["tier"] = "ship" if opts["ship"] else "semantics (-O1)"
         tools[t] = scratch.cached_tool(ROOT, loft, src, tenv, **opts)
