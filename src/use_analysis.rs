@@ -3050,10 +3050,14 @@ impl<'a> Ownership<'a> {
                     arg
                 };
                 match self.classify(peeled, func, defs) {
-                    Own::Borrowed { base } | Own::Join { base } => base,
+                    Own::Borrowed { base } => base,
+                    // An argument that may view `base` or be a store of its own: the callee can
+                    // hand back either, and the caller still holds the other one (a temporary,
+                    // a buffer), so `base` alone witnesses nothing.
+                    Own::Join { base } if !join_argument_unwitnessed() => base,
                     // `u16::MAX` is this function's "no caller variable holds it", which is what
                     // both an owned argument and an underivable one mean here (@PLN155 phase 2).
-                    Own::Owned | Own::Unknown => u16::MAX,
+                    Own::Join { .. } | Own::Owned | Own::Unknown => u16::MAX,
                 }
             }
         }
@@ -7030,6 +7034,13 @@ pub(crate) fn ownership_of_with(data: &Data, d_nr: u32, value: &Value, defs: &De
         }
         own => own,
     }
+}
+
+/// `LOFT_NO_JOIN_ARG_COPY=1` — a call whose argument is a choice that may view one variable or be
+/// a store of its own is witnessed by that one variable: the answer is adopted on the runs that
+/// hand the other store back, and it is released twice.
+fn join_argument_unwitnessed() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_JOIN_ARG_COPY").is_some())
 }
 
 /// `LOFT_NO_TUPLE_JOIN_WITNESS=1` — the writers compare a join's answer against a tuple base's
