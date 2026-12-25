@@ -217,6 +217,7 @@ pub fn declares_break(t: ir::TypeT) -> boolean {
   }
 }
 
+// `@FR-I-Break`: two function types are equal only where each parameter agrees on its `#break` flag.
 fn fn_args_equal(e: el::El, a: vector<ir::TypeT>, b: vector<ir::TypeT>) -> boolean {
   for x in a {
     y = b[x#index] ?? ir::TyVoid;
@@ -331,6 +332,7 @@ pub fn type_carries_closure(e: el::El, tp: ir::TypeT) -> boolean {
   type_carries_closure_in(e, tp, seen)
 }
 
+// @C116, `@FR-L-Escape`: a collection whose element holds a capturing closure, at any depth, is refused.
 pub fn refuse_closure_carrying_collection(e: el::El, elem_tp: ir::TypeT, at: integer) {
   if !e.first_pass && type_carries_closure(e, elem_tp) {
     el::diag_error(e, at, "collection of a struct type that holds a capturing closure is not supported — element copies would dangle into the constructing function's frame; keep closure holders in local variables and pass them down as arguments");
@@ -675,6 +677,7 @@ pub fn without_deps(t: ir::TypeT) -> ir::TypeT {
 // `Type::depend`: the variables a type borrows — through a `&` and a `τ?`, a tuple's the union of
 // its elements', without the share marker.  Which index space an entry lives in, frame variables
 // or a callee's attributes, and what the markers mean: DEPS_INVENTORY.md.
+// loft#2369: a type's borrowed variables exclude the marker, so a temporary's reference field borrows none.
 pub fn deps(t: ir::TypeT) -> vector<integer> {
   r: vector<integer> = match t {
     TyText { dep } => dep,
@@ -873,6 +876,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       }
       member = if csep >= 0 { raw_member[0..csep] } else { raw_member };
       variant = if csep >= 0 { raw_member[csep + 2..len(raw_member)] } else { "" };
+      // `@FR-L-Narrow-Alias`: `size(n)` is written in a `type` alias only; anywhere else it is refused.
       if inline_size != null && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_TYPE) {
         sz_tok = match e.p.nodes[inline_size!] { SInt { at: sat } => sat, _ => at };
         sz_pos = el::pos_at(e, sz_tok);
@@ -1325,6 +1329,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         u = ir::TyUnknown { n: d };
         return if nullable { ir::TyOptional { inner: u } } else { u };
       }
+      // `@C175`: an interface only bounds a type variable; named as a type it is refused, on both passes.
+      // `@FR-G-Scope`: the refusal names the bound to write instead, and `Never` keeps the site quiet after.
       if el::def(e, d).def_type == el::DT_INTERFACE {
         inm = el::def(e, d).name;
         el::diag_error(e, at, "`{inm}` is an interface, not a type — a value always has a concrete type, and an interface only constrains one.  Take a type variable bounded by it, `fn f<T: {inm}>(x: T)`, or name the concrete type");
@@ -2482,6 +2488,7 @@ fn named_defs(e: el::El, t: ir::TypeT) -> vector<integer> {
 
 // The open instances template `g`'s own types name — its parameters, result and variables, and
 // what those instances name in turn (their arguments, fields and variants' fields).
+// loft#1868: an open tuple counts as a named instance and closes to the tuple of its bound members.
 fn open_instances_named_by(e: el::El, g: integer) -> vector<integer> {
   out: vector<integer> = [];
   if g < 0 || g >= len(e.b.data.definitions) {

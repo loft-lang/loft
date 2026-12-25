@@ -774,7 +774,7 @@ pub fn dump_var_tables(data: &Data, from: u32) {
     let want = want.to_string_lossy().to_string();
     for d_nr in from..data.definitions() {
         let def = data.def(d_nr);
-        if !def.name().contains(&want) || *def.code() == Value::Null {
+        if !want.split(',').any(|w| def.name().contains(w)) || *def.code() == Value::Null {
             continue;
         }
         let vars = def.variables();
@@ -819,6 +819,13 @@ pub fn dump_var_tables(data: &Data, from: u32) {
                     format!("deps=[{}]", deps.join(", "))
                 },
             );
+        }
+        if std::env::var_os("LOFT_VAR_TABLE_IR").is_some() {
+            let mut buf = Vec::new();
+            let _ = data.show_code(&mut buf, &mut vars.clone(), def.code(), 0, true);
+            for l in String::from_utf8_lossy(&buf).lines() {
+                eprintln!("[ir] {} {l}", def.name());
+            }
         }
     }
 }

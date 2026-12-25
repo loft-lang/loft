@@ -1,0 +1,7 @@
+struct Pay { a: integer }
+enum Subj { Holder { inner: Pay }, Empty { z: integer } }
+fn main() {
+  sh: Subj = Holder{inner: Pay{a: 1}};
+  g = match sh { Holder{inner} => { sh = Empty{z: 0}; inner.a = 7; inner.a }, _ => -1 };
+  println("{g}");
+}

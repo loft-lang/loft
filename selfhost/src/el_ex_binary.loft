@@ -122,6 +122,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   // (…and a bare variant there is the left enum's: `level == Fatal`, `Fatal` a used library's.)
   keep_hint = vars.enum_hint;
   keep_bin_wlo = vars.wide_lit_ok;
+  // `@FR-W-Lit`: under the 32-bit regime a right literal checks at a wide left operand's width.
   if el_types::regime32(e) && el_types::is_wide_operand(a.tp) {
     vars.wide_lit_ok = true;
   }
@@ -386,6 +387,9 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
   if b is TyText {
     return el::cl(e, "OpConvBoolFromText", [subject]);
   }
+  if b is TyFunction {
+    return el::cl(e, "OpConvBoolFromInt", [subject]);
+  }
   el_convert::convert_admitting(e, vars, subject, b, ir::TyBoolean)
 }
 
@@ -413,11 +417,15 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     _ = el_ex_assign::expression(e, vars, r);
     return ex(x.code, x.tp);
   }
+  // loft#2754: a `??` whose left side is an unparenthesised comparison, `&&` or `||` is a test, never null.
   if !e.first_pass && (el_types::base(x.tp) is TyBoolean) && match e.p.nodes[l] { SBin { op: clop } => is_comparison(clop) || clop == "&&" || clop == "and" || clop == "||" || clop == "or", _ => false } {
+    // loft#2754: the coalesce of a whole test is warned, since its default never runs.
     el::diag_warn(e, "coalesce-of-a-test", e.p.nodes[r].at, "the left side of this `??` is a whole test — a comparison, `&&` or `||` — which is never null, so its default never runs; `??` binds looser than all three, so parenthesise the coalesce where its default belongs: `a && (b ?? d) > c`");
   } else if !e.first_pass && !(e.p.nodes[l] is SAs) && !(x.tp is TyOptional) && !(x.tp is TyNull) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyFunction) && !(el_types::base(x.tp) is TyTuple) {
+    // loft#2302: only this `??`'s own left operand, a not-null field read, makes the coalesce redundant.
     nn_fld = el_ex_null::not_null_field_name(e, l, x.tp);
     if nn_fld != "" {
+      // loft#1003 — a `??` after a not-null field read is warned as `redundant-coalesce`.
       el::diag_warn(e, "redundant-coalesce", e.p.nodes[l].at, "Redundant null coalescing — '{nn_fld}' is 'not null', default is never used");
     }
   }
@@ -563,8 +571,11 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
 // one — so the record it answers is fresh, and the holder owns it.  A `-> &T` or `-> const &T`
 // callee answers a place in a store the caller holds, so its holder owns nothing
 // (`LOFT_NO_NCC_PLACE_SUBJECT=1` reads it as owned).
+// `@FR-G-Own`: an advance's result belongs to the consumer, so a `??` over it holds an owned subject.
 fn every_tail_is_an_owned_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
+    // loft#2738: an `OpCoroutineNext` subject is held as owned, so no inline lift releases its default.
+    // loft#2739: the advance's `__ncc` holder owns its result, so the frame frees no default it never owned.
     NdCall { def_nr } => (el::def(e, def_nr).name == "OpCoroutineNext" && env_variable("LOFT_NO_NCC_ADVANCE_SUBJECT") == null) || (binds::is_loft_defined(el::def(e, def_nr)) && (!el::def(e, def_nr).returned_ref || env_variable("LOFT_NO_NCC_PLACE_SUBJECT") != null)),
     NdCallRef { var: _ } => true,
     NdIf { cond: _, t, f } => every_tail_is_an_owned_call(e, t) && every_tail_is_an_owned_call(e, f),

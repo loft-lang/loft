@@ -1,0 +1,7 @@
+warning[dead-assignment]: Dead assignment — 'l' is overwritten before being read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/uncrossed/e06_enum_direct_write_both_ways.loft:10:26
+   |
+10 | fn main() { l: Sh = None; l = Circle { r: 9 }; a = "{l}"; l = None; h = Hold { s: None, n: 7 }; h.s = Circle { r: 9 }; b = "{h.s}"; h.s = None; println("{a} {l} | {b} {h.s} {h.n}"); }
+   |                          ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

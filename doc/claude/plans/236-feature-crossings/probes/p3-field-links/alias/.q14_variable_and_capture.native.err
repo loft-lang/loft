@@ -1,0 +1,7 @@
+error: cannot pass `head` to the `&` parameter `slot` of `f` — a closure captures `head`, and `f` may give `slot` a new record: the closure goes on sharing the record `head` held when it was built, and nothing releases the new one once. Build the closure after the call, or keep the value in a field of a struct the closure captures
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/alias/q14_variable_and_capture.loft:12:1
+   |
+12 | fn main() { head: L? = L { v: 1 }; inside = f(head, fn() -> text { show(head) }); println("{inside} {show(head)}"); }
+   | ^
+
+error: aborting due to 1 previous error

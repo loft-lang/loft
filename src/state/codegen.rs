@@ -4639,6 +4639,12 @@ impl State {
             stack.add_op("OpVarRef", self);
             self.code_add(var_pos - 8);
             stack.add_op("OpFreeRef", self);
+            // Reset as any other local is (below): a generator stopped in a later pass, before
+            // it binds the local again, would release the pass before's closure once more.
+            if !crate::keys::free_reset_off() {
+                stack.add_op("OpInitRefSentinel", self);
+                self.code_add(var_pos - 8);
+            }
             return Type::Void;
         }
         // loft#1609 — `OpDropFnRef(f)` names the fn-ref VARIABLE; the op reads the slot in
@@ -4650,6 +4656,17 @@ impl State {
             stack.add_op("OpDropFnRef", self);
             self.code_add(var_pos);
             return Type::Void;
+        }
+        // `@FR-G-Call` — `OpCoroutineAdopt(gen, f)` names the fn-ref VARIABLE: the handle is
+        // pushed, and the op nulls the slot's closure half in place.
+        if stack.data.def(op).name() == "OpCoroutineAdopt"
+            && let [handle, Value::Var(v)] = parameters
+        {
+            self.generate(handle, stack, false);
+            let var_pos = stack.var_pos(*v);
+            stack.add_op("OpCoroutineAdopt", self);
+            self.code_add(var_pos);
+            return stack.data.def(op).returned().clone();
         }
         // loft#1636 — `OpFnRefClosure(f)` names the fn-ref VARIABLE; the op pushes its
         // closure half, read in place.

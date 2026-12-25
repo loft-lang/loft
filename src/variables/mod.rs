@@ -4184,6 +4184,18 @@ impl Function {
         v
     }
 
+    /// A temporary of type `tp` with the name `v` has in `of`, whoever spelled it: a capture is
+    /// looked up by that name.
+    pub fn add_named_as(&mut self, of: &Function, v: u16, tp: &Type) -> u16 {
+        let nr = self.add_temp_var(&format!("copied {v}"), tp);
+        self.made_names.remove(&format!("copied {v}"));
+        let named = &of.variables[v as usize];
+        self.variables[nr as usize].name.clone_from(&named.name);
+        self.variables[nr as usize].kind = named.kind;
+        self.bind(of.var_name(v), nr);
+        nr
+    }
+
     /// Create an exact copy of a variable, used to duplicate them when reused in later scopes.
     pub fn copy_variable(&mut self, var: u16) -> u16 {
         let v = self.variables.len() as u16;
@@ -6557,6 +6569,10 @@ impl Function {
     #[track_caller]
     pub fn work_refs(&mut self, tp: &Type, lexer: &mut Lexer) -> u16 {
         let v = loop {
+            if let Some(nr) = self.promoted_at_this_site(tp, lexer) {
+                self.set_type(nr, tp.clone());
+                break nr;
+            }
             let n = format!("__ref_{}", self.work_ref + 1);
             self.work_ref += 1;
             let Some(nr) = self.find(VarName::made(&n)) else {
@@ -6662,6 +6678,42 @@ impl Function {
         v
     }
 
+    /// Did the compiler already make a variable called `name`?
+    #[must_use]
+    pub fn has_made(&self, name: &str) -> bool {
+        self.find(VarName::made(name)).is_some()
+    }
+
+    /// A `__ref_p2_N` of its own for a call through a function value, minted by the scope pass:
+    /// the parser's sequence is done, so the next free name is this site's (loft#2984).
+    pub fn value_call_buffer(&mut self, tp: &Type) -> u16 {
+        let name = loop {
+            self.work_ref_p2 += 1;
+            let n = format!("__ref_p2_{}", self.work_ref_p2);
+            if self.find(VarName::made(&n)).is_none() {
+                break n;
+            }
+        };
+        let v = self.add_temp_var(&name, tp);
+        self.mark_inline_ref(v);
+        v
+    }
+
+    /// A vector backing (`__vdb_N`) of type `tp` the scope pass makes (loft#2983).  The number is the
+    /// next free one: the parser's sequence is done.
+    pub fn vector_backing(&mut self, tp: &Type) -> u16 {
+        let name = loop {
+            self.work_vdb += 1;
+            let n = format!("__vdb_{}", self.work_vdb);
+            if self.find(VarName::made(&n)).is_none() {
+                break n;
+            }
+        };
+        let v = self.add_temp_var(&name, tp);
+        self.mark_inline_ref(v);
+        v
+    }
+
     /// Would handing `v` to a mint asking for `tp` CHANGE the type of an argument?
     ///
     /// An argument's type is frozen at the signature: the caller allocates by it and
@@ -6683,6 +6735,28 @@ impl Function {
         crate::keys::work_ref_stepover_enabled()
             && self.is_argument(v)
             && self.tp(v).without_deps() != tp.without_deps()
+    }
+
+    /// Under `LOFT_RENUMBER_VARS`, the argument pass 1 promoted from the work ref THIS site
+    /// minted: the same source position, the same storage, not claimed yet on this pass.
+    /// Pass 2 finds it by its name only where both passes minted as many refs before the
+    /// site, and a callee declared below mints none on pass 1.  A build that knows the callee
+    /// from its header mints it on both, so the site read as the buffer in one build and as a
+    /// local bound to it in the other (@PLN253, `el_ex_cast`).
+    fn promoted_at_this_site(&self, tp: &Type, lexer: &Lexer) -> Option<u16> {
+        if !crate::keys::renumber_vars_enabled() || !crate::keys::work_ref_stepover_enabled() {
+            return None;
+        }
+        let at = lexer.at();
+        (0..self.variables.len() as u16).find(|&u| {
+            let var = &self.variables[u as usize];
+            self.is_argument(u)
+                && var.source == at
+                && at != (0, 0)
+                && var.name.starts_with("__ref_")
+                && !self.work_claims.contains(&u)
+                && self.tp(u).without_deps() == tp.without_deps()
+        })
     }
 
     /// Was argument `v` promoted from a work-ref that ANOTHER site minted on pass 1?
@@ -7869,11 +7943,12 @@ impl Function {
             return;
         }
         let v = &self.variables[var_nr as usize];
-        if v.name != target {
+        if !target.split(',').any(|t| t == v.name) {
             return;
         }
         eprintln!(
-            "[type_timeline] {name} (v_nr={v_nr}) {old:?} -> {new:?}  origin={origin} at {site}",
+            "[type_timeline] fn={func} {name} (v_nr={v_nr}) {old:?} -> {new:?}  origin={origin} at {site}",
+            func = self.name,
             name = v.name,
             v_nr = var_nr,
             old = v.type_def,

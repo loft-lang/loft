@@ -91,7 +91,6 @@ registered	loft#680	The per-target builtin surface `loft` prints, which the port
 registered	loft#681	The host a consumer supplies for an emitted wasm page; the port builds no page.
 registered	loft#684	`--` ending the command line's own options, which the port's driver does not replace.
 registered	loft#709	What an `--html` page does with a call its target cannot serve; the port builds no page.
-registered	loft#815	The advice a blocked native reader is sent, which the port's driver does not replace.
 registered	loft#830	The dependencies `loft install` resolves, which the port does not replace.
 registered	loft#831	A native build that succeeds but cannot run here, which the port's driver does not replace.
 registered	loft#851	The filesystem of an `--html` page; the port builds no page.

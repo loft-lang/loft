@@ -1,0 +1,7 @@
+warning[tail-call-not-jumped]: `sw` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: parameter `a` (a `text`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth/c04_two_texts_swapped.loft:5:78
+  |
+5 | fn sw(n: integer, a: text, b: text) -> text { if n == 0 { a + b } else { sw(n - 1, b, a) } }
+  |                                                                              ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

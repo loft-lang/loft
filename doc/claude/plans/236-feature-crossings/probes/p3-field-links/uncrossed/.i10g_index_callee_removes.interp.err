@@ -1,0 +1,13 @@
+warning: a nullable `Rec?` is stored into parameter 1 of `drop_one` of the non-null type `Rec` — it becomes null there; a lookup by key can miss: handle the miss with `match` or a guard (`if x == null { … }`), or give a value for it with `?? <value>`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/uncrossed/i10g_index_callee_removes.loft:11:37
+   |
+11 | fn main() { b = bk(); drop_one(b.by["two"], b); println(hn(b)); }
+   |                                     ^
+
+error: cannot pass both `b` and a reference into it to `drop_one` — `drop_one` removes from `b`, which renumbers the remaining elements while `e` still references one, so a write through `e` would be lost. Pass the INDEX instead and read the element again after the removal
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/uncrossed/i10g_index_callee_removes.loft:11:1
+   |
+11 | fn main() { b = bk(); drop_one(b.by["two"], b); println(hn(b)); }
+   | ^
+
+error: aborting due to 1 previous error

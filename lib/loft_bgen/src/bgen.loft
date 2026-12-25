@@ -1075,7 +1075,7 @@ fn fused_vec(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
 // The operators and natives `generate_call` writes in a way of their own, which this writer
 // does not write yet.
 fn special_call(name: text) -> boolean {
-  name == "OpDropFnRef" || name == "OpFnRefClosure" || name == "OpFnRefDetachShared" || name == "OpCreateStack"
+  name == "OpDropFnRef" || name == "OpFnRefClosure" || name == "OpFnRefDetachShared" || name == "OpCoroutineAdopt" || name == "OpCreateStack"
 }
 
 // Is `n` in the list a `NoPrefill` fact keeps under `tag` (`l` locals, `m` mints;
@@ -1246,6 +1246,10 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
       add_op(g, "OpVarRef");
       put_u16(g.o, at - 8);
       add_op(g, "OpFreeRef");
+      // Reset as any other local is (below): a generator stopped in a later pass, before it
+      // binds the local again, would release the pass before's closure once more.
+      add_op(g, "OpInitRefSentinel");
+      put_u16(g.o, at - 8);
       return true;
     }
     // A free resets the variable to the sentinel, as the C backend does after every free
@@ -1261,6 +1265,14 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
   // loft#1636).
   if (name == "OpDropFnRef" || name == "OpFnRefClosure") && first >= 0 {
     at = var_pos(g, first);
+    add_op(g, name);
+    put_u16(g.o, at);
+    return true;
+  }
+  // `@FR-G-Call` — the handle is pushed, and the fn-ref VARIABLE's closure half nulled in place.
+  if name == "OpCoroutineAdopt" && len(args) == 2 && plain_var(args[1]!) >= 0 {
+    _ = generate(g, args[0]!, false);
+    at = var_pos(g, plain_var(args[1]!));
     add_op(g, name);
     put_u16(g.o, at);
     return true;
@@ -1303,6 +1315,7 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
   }
   // `value_size` packs the yielded value's byte size in its low byte and the native channel
   // tag above it; only the size moves the position (@P327).
+  // `@FR-I-Peek` — `OpCursorPeek` takes the handle and pushes the item as `OpCoroutineNext` does.
   if (name == "OpCoroutineNext" || name == "OpCursorPeek") && len(args) >= 2 {
     _ = generate(g, args[0]!, false);
     size = match args[1]! {

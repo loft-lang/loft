@@ -2,5 +2,3 @@ uncarried	0
 port	selfhost/src/scope_scan.loft
 port	selfhost/src/scope_scan_set.loft
 registered	STORE_RECORDS.md	names the home doc of a `LOFT_*` switch whose helper the port does not keep: it reads the switch inline
-registered	@FR-B-RefType-Return	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-RefType-Return/2709-out-of-line-slot-place-return.loft shows it
-registered	@FR-F-ParamRef	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-ParamRef/a-whole-write-through-a-ref-parameter-lands-in-the-place-when-the-callee-makes-it.loft shows it

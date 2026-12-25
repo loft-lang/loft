@@ -1,0 +1,7 @@
+warning[never-read]: Variable r is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/linkremove/l10_bind_and_removal_in_loop.loft:9:38
+  |
+9 | fn main() { v = mk(); for r in 0..2 { p = &v[0]; v.remove(1); p.n += 10; } println(names(v)); }
+  |                                      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

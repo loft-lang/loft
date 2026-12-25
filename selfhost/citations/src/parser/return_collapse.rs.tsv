@@ -2,3 +2,4 @@ uncarried	0
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_ex_deliver.loft
 port	selfhost/src/scope_place_result.loft
+registered	loft#2991	The port asks whether a local is rebound by a call that reads it in `rebound_by_a_call`.	selfhost/src/el_retpromo.loft

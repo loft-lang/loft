@@ -1,0 +1,16 @@
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct H { a: integer, b: integer, p: (integer, Tree?), z: integer }
+fn mk() -> (integer, Tree?) { (5, Tree { key: 8 }) }
+fn main() {
+  h = H { a: 11, b: 22, p: (3, null), z: 44 };
+  h.p.1 = Tree { key: 9, left: Tree { key: 7 } };
+  assert(h.a == 11 && h.b == 22 && h.z == 44, "neighbours after member write: {h.a} {h.b} {h.z}");
+  assert(h.p.0 == 3, "first member {h.p.0}");
+  assert(h.p.1!.key == 9 && h.p.1!.left!.key == 7, "member written");
+  h.p = mk();
+  assert(h.a == 11 && h.b == 22 && h.z == 44, "neighbours after whole write: {h.a} {h.b} {h.z}");
+  assert(h.p.0 == 5 && h.p.1!.key == 8, "whole written");
+  h.p.1 = null;
+  assert(h.p.1 == null && h.p.0 == 5 && h.z == 44, "emptied");
+  print("c182 ok");
+}

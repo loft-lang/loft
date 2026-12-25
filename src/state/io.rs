@@ -807,6 +807,9 @@ impl State {
             self.release_cursor_stash(&db);
             self.release_native_text_yield(db);
             crate::coroutine_host::free_native_coroutine(db, &mut self.database);
+            if crate::coroutine_host::coroutine_is_exhausted(db, &self.database) {
+                self.release_gen_closures(&db);
+            }
             return;
         }
         // A `File` the store holds releases its handle inside the free (`@FR-H-Handle`).

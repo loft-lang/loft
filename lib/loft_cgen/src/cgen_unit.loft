@@ -142,6 +142,19 @@ fn hot_helpers(x: Cx, candidates: vector<integer>) -> vector<boolean> {
       work += [c];
     }
   }
+  // `@PLN249` B10: in a per-file build a function another file can call may be called from
+  // that file's loops, which a unit built apart cannot see: it is taken as reached from one.
+  if x.per_file {
+    for c in 0..count {
+      def = x.b.data.definitions[c]!;
+      if per_file::callable_elsewhere(x.b, x.placed, c) || opt_names::is_stdlib(def) || def.instance_of >= 0 {
+        if cand[c]! {
+          hot[c] = true;
+        }
+        work += [c];
+      }
+    }
+  }
   seen: vector<boolean> = [for _ in 0..count { false }];
   #ends "each definition is walked once (seen): a round pops one entry and a walk pushes only candidate definitions below count"
   while len(work) > 0 {
@@ -802,7 +815,7 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
   }
   // The closure release only where something calls it.
   drops = "";
-  if x.seed.drops || fr_bodies.find("loft_drop_closure(") != null || bodies.find("loft_drop_closure(") != null || dispatch.code.find("loft_drop_closure(") != null || x.tr.bodies.find("loft_drop_closure(") != null {
+  if x.seed.drops || fr_bodies.find("loft_drop_closure") != null || bodies.find("loft_drop_closure") != null || dispatch.code.find("loft_drop_closure") != null || x.tr.bodies.find("loft_drop_closure") != null {
     drops = cgen_fnval::drop_code(x, wfns);
   }
   // The dispatchers name their signatures' shapes: a tuple among them is numbered there.

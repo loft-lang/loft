@@ -4536,8 +4536,8 @@ fn check_lil_fails_tsv(rel_tsv: &str, max_fails: usize, prune_cmd: &str, noun: &
 /// 766-row baseline passes.
 #[test]
 fn loft_in_loft_fails_tsv_only_shrinks() {
-    // The programs loft-in-loft does not yet answer as Rust loft does.  A change ports its Rust
-    // side to selfhost/ with it, so the list only shrinks (plans/91 § After parity).
+    // The programs loft-in-loft does not yet answer as Rust loft does.  A change is made in
+    // selfhost/ first and in Rust with it, so the list only shrinks (plans/91 § Which compiler leads).
     const MAX_LIL_FAILS: usize = 0;
     check_lil_fails_tsv(
         "selfhost/bench/loft_in_loft.fails.tsv",

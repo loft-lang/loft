@@ -50,7 +50,10 @@ impl Parser {
         if self.first_pass {
             return None;
         }
-        let droppable = self.data.owns_droppable(d_nr);
+        // A member that holds a closure is one such: a copy of it would share what the closure
+        // owns, and both releases would free it (`@FR-L-CapOwn`).
+        let droppable = self.data.owns_droppable(d_nr)
+            || self.type_carries_closure(&Type::Reference(d_nr, crate::data::Deps::none()));
         let Value::Call(pd, pargs) = proj.unspan() else {
             return None;
         };
@@ -110,19 +113,34 @@ impl Parser {
                 tp,
             ));
         }
-        let Some(Value::Call(fd, _)) = pargs.first().map(Value::unspan) else {
-            return None;
-        };
         // A NULLABLE record (`-> S?`) read without `!` keeps the copy: that lowering tests for
         // absence before it reads the member, and a view would project out of a record that may
         // not exist.
-        if matches!(self.data.def(*fd).returned(), Type::Optional(_)) {
-            return None;
-        }
-        // A FRESH record (`fresh_call_record`): a returned local, delivered through the
-        // callee's hidden return buffer, is as fresh as a literal tail's.  Copying its member
-        // out instead released the member twice.
-        let rec = self.fresh_call_record(*fd)?;
+        let rec = match pargs.first().map(Value::unspan) {
+            // A FRESH record (`fresh_call_record`): a returned local, delivered through the
+            // callee's hidden return buffer, is as fresh as a literal tail's.  Copying its member
+            // out instead released the member twice.
+            Some(Value::Call(fd, _))
+                if !matches!(self.data.def(*fd).returned(), Type::Optional(_)) =>
+            {
+                self.fresh_call_record(*fd)?
+            }
+            // A function value answers a record of its own (loft#2984).
+            Some(call) if crate::keys::binds_in_arms() => {
+                match self.vars.tp(call.value_call()?).base() {
+                    Type::Function(_, ret, _, consts)
+                        if !consts.ret_ref() && !matches!(ret.as_ref(), Type::Optional(_)) =>
+                    {
+                        match ret.base() {
+                            Type::Reference(rec, _) => *rec,
+                            _ => return None,
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
         let pd = *pd;
         let mut pargs = pargs.clone();
         // The holder owns the fresh record, so it carries no deps; a pass-2-only site, so the
@@ -3971,12 +3989,14 @@ impl Parser {
                     // Parse arguments (both passes).
                     let mut list: Vec<Value> = Vec::new();
                     let mut types: Vec<Type> = Vec::new();
+                    let mut arg_pos: Vec<Position> = Vec::new();
                     let mut first = true;
                     while !self.lexer.peek_token(")") && !self.lexer.peek_token("") {
                         if !first {
                             self.lexer.token(",");
                         }
                         first = false;
+                        arg_pos.push(*self.lexer.peek_pos());
                         let mut arg_val = Value::Null;
                         let arg_tp = self.expression(&mut arg_val);
                         list.push(arg_val);
@@ -3987,6 +4007,17 @@ impl Parser {
                         self.note_fn_value_hand_ons(&param_types, &list);
                     }
                     if !self.first_pass {
+                        if list.len() != param_types.len() {
+                            diagnostic!(
+                                self.lexer,
+                                Level::Error,
+                                "a function value of type {} expects {} argument(s), got {}",
+                                fn_type.source_name(&self.data),
+                                param_types.len(),
+                                list.len()
+                            );
+                            return *ret_type;
+                        }
                         for (i, expected) in param_types.iter().enumerate() {
                             if let Some(arg) = list.get(i) {
                                 self.report_const_argument(
@@ -4004,9 +4035,13 @@ impl Parser {
                         self.pending_arg_pres.clear();
                         self.pending_arg_posts.clear();
                         for (i, expected) in param_types.iter().enumerate() {
-                            if i < converted.len() {
-                                self.convert(&mut converted[i], &types[i], expected);
-                            }
+                            self.convert_fn_value_arg(
+                                &mut converted[i],
+                                &types[i],
+                                expected,
+                                (i, "a function value"),
+                                arg_pos.get(i),
+                            );
                         }
                         self.push_fnref_text_buffers(&mut converted, &work_vars);
                         let pres = std::mem::take(&mut self.pending_arg_pres);

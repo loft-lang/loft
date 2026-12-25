@@ -1,0 +1,15 @@
+use libk2;
+// expected: REFUSED at compile: a capturing closure cannot be passed to 'keep' as 'f': 'keep' keeps it
+fn fill(h: libk2::Holder, k: integer) {
+  v = [k * 7, k * 11];
+  libk2::keep(h, fn() -> integer { v[0]! + v[1]! }, 2);
+}
+fn noise(k: integer) -> integer { w = [k, k, k, k]; w += [9]; len(w) }
+fn main() {
+  h = libk2::Holder { fs: [] };
+  fill(h, 3);
+  x = noise(4);
+  t = 0;
+  for f in h.fs { t += f(); }
+  print("{t} {x}");
+}

@@ -1,0 +1,7 @@
+error: cannot call `cut` while `n` references a place inside `t` — `cut` would overwrite the part of `t` that holds `n`, and the write releases what the old value owned, so a write through `n` would no longer reach `t`. Move the call after the last use of `n`, or bind without `&` to work on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/f11_by_name_nulls_ancestor_field_write.loft:8:1
+  |
+8 | fn main() { t = T { v: 1, left: T { v: 2, left: T { v: 3 } } }; n = &t.left.left; cut(t); n.v = 9; println("{t.left.v ?? -1}"); }
+  | ^
+
+error: aborting due to 1 previous error

@@ -36,26 +36,11 @@ use ir_fill_loop;
 #long "inherited"
 pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir::Node, f: ir::Function) -> ir::Node {
   value = value_in;
-  // Did THIS bind start a new binding of a name whose earlier one has ended (`@FR-B-Scope`)?
-  // Read by the written-out join below (loft#2687).
-  split_here = false;
-  sc = scope_scan::get(s.var_scope, ov);
-  if sc >= 0 && s.scope != sc && !scope_fn::has(s.stack, sc) {
-    existing = scope_scan::get(s.var_mapping, ov);
-    if existing >= 0 {
-      cs = scope_scan::get(s.var_scope, existing);
-      if cs >= 0 && cs != s.scope && !scope_fn::has(s.stack, cs) {
-        nv = scope_branches::split_variable(s, f, ov, [value]);
-        scope_scan::put(s.var_mapping, ov, nv);
-        split_here = true;
-      }
-    } else {
-      nv = scope_branches::split_variable(s, f, ov, [value]);
-      scope_scan::put(s.var_mapping, ov, nv);
-      split_here = true;
-    }
-  }
+  scope_branches::split_ended_name(s, f, ov, value);
   v = scope_scan::mapped(s, ov);
+  // Did THIS bind start a new binding of a name whose earlier one has ended (`@FR-B-Scope`)?  Its
+  // split is registered by this bind.  Read by the written-out join below (loft#2687).
+  split_here = v != ov && !scope_scan::in_scope(s, v);
   // `v`'s own FIRST bind, though a dependent's bind registered it already (`dep_reserved`).
   reserved_first = scope_fn::has(s.dep_reserved, v);
   if reserved_first {
@@ -139,8 +124,14 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // reserves `t` from its temp's head null-init) is at its FIRST bind, not a reassignment: written
   // out, each projection arm bound a view where `@FR-B-Copy` owes a copy.
   // `LOFT_NO_RESERVED_FIRST_LIFT=1` writes it out again.
+  // Where no arm is a view the bind is written out: in a loop it runs again, and bound as one value
+  // the binding took a literal arm's work store, which the next pass released as the displaced
+  // record and the exit released again (`@FR-H-FreeTwice`).
+  // `LOFT_RESERVED_LIFT_EVERY_ARM=1` keeps the value form whatever the arms are.
   rebind = scope_scan::in_scope(s, v)
-      && !(reserved_first && env_variable("LOFT_NO_RESERVED_FIRST_LIFT") == null);
+      && !(reserved_first
+        && env_variable("LOFT_NO_RESERVED_FIRST_LIFT") == null
+        && (some_arm_views(b, value) || env_variable("LOFT_RESERVED_LIFT_EVERY_ARM") != null));
   writes_out = (rebind
       || (scope_fn::has(s.multi_assigned, ov) && every_arm_tail_is_var(value))
       || (opt_vr_leaves::owns_droppable(b, t) && !scope_args::arm_source_outlives_loop(s, value, f)))
@@ -1095,6 +1086,12 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   if !stops_target && !inherits && !scope_fn::has(s.handle_views, v) && hv >= 0 {
     witness_update += [scope_fn::v_set(hv, ir::NdBoolean { b: false })];
   }
+  // The buffer a call fills is assigned by it, with no `Set` of its own (loft#2983).
+  refilled = scope_backings::call_buffer_of(value, f);
+  rflag = if refilled >= 0 && refilled != v { scope_scan::get(s.handed_off, refilled) } else { -1 };
+  if rflag >= 0 {
+    witness_update += [scope_fn::v_set(rflag, ir::NdBoolean { b: false })];
+  }
   // loft#1336 / @FR-O-Witness — keep the OWNER WITNESS naming exactly the store the local
   // minted and still holds, by store identity.
   witness_ops: vector<ir::Node> = [];
@@ -1766,6 +1763,7 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
           TyEnum { is_ref: rver } => rver,
           _ => false
         };
+        // `@FR-F-ParamRef` — a whole write through a `&` hands the literal's store over: its buffer is reset.
         if rv_rec && !scope_fn::link_set_repoints(b, f, v, rhs) {
           av0 = scope_backings::construction_work_ref(scope_fn::unspan(rhs), f);
           if av0 >= 0 && av0 != v {
@@ -2172,6 +2170,20 @@ fn projection_root_var(b: ir::Bundle, n: ir::Node) -> integer {
   }
 }
 
+// Does some arm of the value branch `value` end in a view of a place (`h.node`, a declared view)?
+// A whole variable, a literal and a call's own answer are not one.
+fn some_arm_views(b: ir::Bundle, value: ir::Node) -> boolean {
+  match scope_fn::unspan(value) {
+    NdIf { t, f } => some_arm_views(b, t) || some_arm_views(b, f),
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      k > 0 && some_arm_views(b, block[0].operators[k - 1]!)
+    },
+    NdInsert { items } => len(items) > 0 && some_arm_views(b, items[len(items) - 1]!),
+    _ => lifted_view_root(b, value) >= 0
+  }
+}
+
 // The variable a value views: the root of a projection, or through a call whose declaration says it
 // views a parameter, the root of that argument, to any depth.
 fn lifted_view_root(b: ir::Bundle, value: ir::Node) -> integer {
@@ -2180,6 +2192,7 @@ fn lifted_view_root(b: ir::Bundle, value: ir::Node) -> integer {
 }
 
 // The argument a DECLARED view answers into.
+// `@FR-B-RefType-Return` — a loft function's `-> &T` answer views its argument; any other loft call's does not.
 fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
   match scope_fn::unspan(value) {
     NdCall { def_nr, args } => {

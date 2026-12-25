@@ -1,0 +1,7 @@
+// @PLN239 P5 S8, @FR-L-CapHeap — the same where the copy is not what is answered.
+// Prints `9 4`.
+struct P { a: integer }
+fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
+fn copy(f: fn() -> integer) -> fn() -> integer { q = P { a: f() }; fn() -> integer { q.a } }
+fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { f } }
+fn main() { f = made(4); println("{either(true, copy(f))()} {f()}"); }

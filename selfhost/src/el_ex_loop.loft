@@ -3,7 +3,7 @@
 //
 // Expression elaboration, part: loops: `for` over every source (ranges, vectors, texts, keyed collections, key
 // ranges, generators), `par` loops, comprehensions, `yield`, and `map` / `filter` / `reduce`
-// (collections.rs `parse_for`, vectors.rs `parse_vector_for`, control.rs `parse_reduce`).  The
+//.  The
 // for-in loop is feature @F28; `map` / `filter` / `reduce` are the higher-order functions of @F24.
 use el_ex_base::*;
 use ir;
@@ -348,7 +348,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if nd >= 0 && !(el_types::unlink(x.tp) is TyOptional) {
         if !el::def(e, nd).operator_form {
           // `@FR-Op-Mark`: `for` reaches only an `operator next`; a plain `fn next` is an
-          // ordinary method, and the loop is the program's error naming it (collections.rs).
+          // ordinary method, and the loop is the program's error naming it.
           if !e.first_pass {
             el::diag_error(e, -1, "`{nm}` has a method `next`, but `for` reaches only one written with `operator`: declare it `operator next(self: {nm}) -> …`");
           }
@@ -1170,7 +1170,7 @@ pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::Typ
 pub fn yield_from(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   sub = el_ex_assign::expression(e, vars, n);
   if !(sub.tp is TyIterator) {
-    if !e.first_pass {
+    if !e.first_pass && !cursor_vector_mismatch(e, sub, ir::TyIterator { step: match el_types::base(sub.tp) { TyVector { inner: yfi } => yfi, _ => ir::TyVoid }, inner: ir::TyNull }) {
       el::refuse(e, "a `yield from` of something other than a generator");
     }
     return ex(ir::NdNull, ir::TyVoid);
@@ -1678,7 +1678,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   id = if src_id == "_" { "_" } else { el_vars::loop_binding(vars, src_id) };
   // `rev(src)` walks the hoisted vector from its end, as the `for` statement's reversed walk does
   // (the index starts at the length, the "rev step", both exits); `unordered(src)` skips the key
-  // sort on a hash snapshot (`@FR-Col-Unordered`, `collections.rs::keyed_snapshot`).
+  // sort on a hash snapshot (`@FR-Col-Unordered`, `keyed_snapshot`).
   rev = false;
   unordered = false;
   match e.p.nodes[source] {
@@ -1750,7 +1750,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   sliced = !keyed && x.code is NdIter;
   snap_ct = el_types::base(x.tp);
-  // port: collections.rs keyed_snapshot (`@FR-Col-Order`, `@FR-Col-Unordered`) — a hash, spatial
+  // `@FR-Col-Order`, `@FR-Col-Unordered`: a hash, spatial
   // or trie is walked through an ordered scratch copy, released after the comprehension's loop.
   snap = !ranged && !keyed && !sliced && !(x.tp is TyOptional) && (snap_ct is TyHash || snap_ct is TyRadix || snap_ct is TyTrie);
   if unordered && !snap {
@@ -2919,7 +2919,7 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
     vars.loop_vars += [elm_v];
   }
   vars.ord_stack = vars.ord_stack[..-1];
-  // The callback's call (`collections.rs::callback_call`): `add_defaults` + `Call(d, args)`, with
+  // The callback's call: `add_defaults` + `Call(d, args)`, with
   // no store conversion or range guard on the walked element itself.
   if !e.first_pass {
     el_types::refuse_closure_carrying_collection(e, out, at);
@@ -4538,7 +4538,7 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   ex(el_ir::v_block(stmts, rt, name), rt)
 }
 
-// `@FR-G-Own` (`src/parser/generics.rs:2293-2314`): rebuild parametric `yield_copy` blocks against
+// `@FR-G-Own`: rebuild parametric `yield_copy` blocks against
 // the monomorph's concrete yielded type.
 fn rewrite_yield_copy_nodes(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::Node {
   match n {

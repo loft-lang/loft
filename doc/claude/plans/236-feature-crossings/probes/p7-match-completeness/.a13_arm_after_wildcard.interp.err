@@ -1,0 +1,7 @@
+error: a `_` arm matches everything, so this arm can never be selected — move `_` to the end
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/a13_arm_after_wildcard.loft:6:61
+  |
+6 | fn n(c: Color) -> integer { match c { Red => 1, _ => 0, Blue => 3 } }
+  |                                                             ^
+
+error: aborting due to 1 previous error

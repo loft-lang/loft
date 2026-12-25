@@ -393,6 +393,12 @@ no longer told to drop its `&`.
 
 ### New
 
+**An interpreted program starts at once, whatever libraries it uses.**  `loft --interpret` used
+to compile each library to C before the program ran: 48 seconds for a guide over seven map
+libraries that itself takes four.  It now runs a library's compiled form when there is one, and
+interprets the library otherwise.  To have a library compiled, run `loft build-native <library>`,
+or set `LOFT_REQUIRE_NATIVE=1` for one run.
+
 **A function can be defined inside a function, and may call itself.**  `fn go(n: integer) ->
 integer { … go(n - 1) … }` inside a body is a local function.  It uses the variables around it as
 a lambda does, and can be passed on or returned.  Before, a helper that calls itself had to move
@@ -490,22 +496,66 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**Two records made in one function, each captured by a closure, compile.**  Where their elements
+had a drop hook and each record was handed to a function with its closure, the compiler never
+finished.
+
+**A closure called straight from a call that may hand back its argument is released.**  In
+`f = made(4); either(c, f)()`, where `either` answers `f` or a closure of its own, the one it made
+was never freed, and handed on (`run(either(c, f))`) a closure could be freed twice.  Answers do
+not change.  Where `f` counts or otherwise writes what it captured, name the answer first:
+`g = either(c, f); g()`.
+
+**A function that ends by calling an unnamed closure answers what that closure answers.**
+`n = made(1); pick(c, n, made(2))()` as a function's last expression answered a number out of
+nothing, or stopped the program where the answer was a struct or a vector; the native build
+refused it.  It now answers the call.
+
+**A closure called through a `&` stays with its owner.**  With `f: &fn() -> integer`, or
+`l = &f`, the first call released the closure: `l() + l()` stopped the program, and
+`h = f` followed by `f = made(f() + 1)` through the link changed what `h()` answers.
+
+**A closure made by a call that was given another closure is released.**  `either(c, f)()`,
+where `either` calls `f` and answers a closure of its own, left that closure and what it captured
+behind on every call.  A function that sometimes hands `f` itself back still does.
+
+**A closure made for another call is released by the function it is given to.**  In
+`either(c, copy(f))()`, where `copy` only calls `f` and `either` may hand its closure back, the
+answer and what it captured were left behind on every call; `a = either(c, copy(f))` in a loop
+stopped the program.  The same holds where the argument is a branch that makes one in every arm.  So is the
+answer of a function in another file that only calls its argument.
+
+**A closure name given another closure after a lambda captured it.**  `f = made(1); g = fn() { f() };
+f = made(2); h = fn() { f() }` followed by returning `g` or `h` stopped the program: one of the two
+closures was released twice.  In a loop, `g = fn() { f() }; g(); f = made(i)` leaked one closure per
+pass.  Both now release each closure once.
+
+**A generator made by calling a closure keeps that closure.**  `f = mk(1); h = f(5); f = mk(9)`
+followed by a step of `h` read what the first closure captured after it was released, and gave a
+wrong number or stopped the program.  The closure now lives as long as the generator it answered,
+also when the generator is returned or stored in a struct.  One case is still wrong: returning such
+a generator from a function that goes on using the closure, or a value it captured, after the call.
+Make the closure in the call itself there (`mk(5)(1)`).  A generator that is dropped before its end
+releases the closures its own variables hold.
+
 **A value written into a tuple member is the tuple's own.**  `t.0 = x`, where `x` is a parameter,
 a field of one, or what a call answers of its argument, stored the caller's value itself: a later
 write through `t.0` changed `x`, and the program could stop when both were released.  The value is
 copied in, as a write to a struct's field copies it.  Where it owns a resource, such as a file or
 a GPU device, a second copy is refused at the write, as it already was in `(x, 5)`.
 
-**A closure a function hands back keeps living in the variable that takes it.**  `f = made(1);
-r = same(f); r`, where `same` returns the function it is given, freed the closure as the function
-ended, and calling the result crashed.
+**A function may return a closure through another call.**  `f = made(1); same(f)`, where `same`
+returns the function it is given, freed the closure as the function ended, and calling the result
+crashed.  So did `r = same(f); r`, a call in an arm of an `if`, and a call given one closure with a
+name and one without (`larger(f, made(2))`).
 
 **A closure a call answers is released once, wherever it goes.**  Handed straight to another call
 (`same(made(6))()`), chosen by a branch (`a = if c { f } else { made(2) }`) or replaced under a
 condition (`if c { f = made(2); }`) and then captured by a closure you return, it was freed twice,
 read after it was freed, or never freed.  Some shapes still are: a variable that a closure
-captured, given another closure and captured again; and a call handed a named closure beside an
-unnamed one that may answer either.  Give each closure a name of its own there.
+captured, given another closure and captured again; and the answer of a call that hands back the
+closure it was given or makes one, called without a name (`either(c, f)()`).  Give each closure,
+and such an answer, a name of its own there.
 
 **A call handed an element is no longer refused for a growth that cannot move it.**  In
 `f(h, x)` with `x = &h.items[0]`, a callee that appends to another field of `h` — one that holds

@@ -1,0 +1,13 @@
+warning[variant-field-unchecked]: only `Cons` of `Ls`'s 2 variants declare `next`, and this access does not check which variant `slot` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if slot is Cons { next } { … }`, or `match`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/uncrossed/v03_enum_list_param_remove.loft:14:18
+   |
+14 |   drop(slot.next, x);
+   |                  ^
+
+warning[tail-call-not-jumped]: `drop` calls itself in tail position, but this call stays an ordinary call, which stops at 10 000 frames: parameter `slot` (a `&Ls`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/uncrossed/v03_enum_list_param_remove.loft:14:12
+   |
+14 |   drop(slot.next, x);
+   |            ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`

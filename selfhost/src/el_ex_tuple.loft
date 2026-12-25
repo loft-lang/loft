@@ -316,6 +316,12 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       tps += [ux_tp];
       continue;
     }
+    // What a function value answers has no buffer of this frame's: the tuple owns the vector.
+    if el_types::base(ux_tp) is TyVector && !(ux_tp is TyOptional) && el_ir::unspan(x.code) is NdCallRef {
+      items += [x.code];
+      tps += [el_types::without_deps(ux_tp)];
+      continue;
+    }
     // A record, vector or keyed PARAMETER member is the parameter itself, a view of it (`ref(P)["p"]`).
     if param_member && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)) {
       pmn = match el_ir::unspan(x.code) { NdVar { n: pmv2 } => pmv2, _ => -1 };
@@ -343,7 +349,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       tps += [(fl ?? wx).tp];
       continue;
     }
-    // port: vectors.rs tuple_member_owned_copy (Type::Text leg)
+    // Type::Text leg.
     if (x.tp is TyText || nullable_text) && !in_boxed_tail {
       tc = text_member_owned_copy(e, vars, x);
       items += [tc.code];
@@ -816,7 +822,7 @@ pub fn note_late_call_join(e: el::El, vars: el_vars::Vars, op: text, v: integer,
   e.last_forward_call = "";
 }
 
-// port: fields.rs unbox_tuple_from_dbref + unboxed_member_types
+// `unboxed_member_types`
 pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: integer, elems: vector<ir::TypeT>, force_p1: boolean = false, keep_elem_deps: boolean = false) -> Ex? {
   if td >= 0 && el_types::is_open_instance(e, td) {
     return ex(el_ir::v_block([dbref], ir::TyTuple { elems: elems }, "tvtupleread"), ir::TyTuple { elems: elems });
@@ -1494,6 +1500,8 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, a
 // with its `?` on — `v[i]` by a variable index, `h[k]` by a key (`@FR-Col-Lookup`) — still
 // answers its members.
 #long "inherited"
+// `@FR-T-Paren`: `.<n>` on a scalar is refused with the cure that `(e)` is grouping, not a 1-tuple.
+// loft#1461: `.<n>` on a non-tuple is refused by the receiver's type, with its kind's cure (`[n]`).
 fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at: integer) -> Ex {
   if te == null {
     el::refuse(e, "a tuple member with no subject");
@@ -1780,6 +1788,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
       mt = ee[index] ?? ir::TyVoid;
       match el_ir::unspan(x.code) {
         NdBlock { block: tvrb } => {
+          // loft#1868: a member of an element of a tuple of a type variable reads its record's field.
           if tvrb[0].name == "tvtupleread" && len(tvrb[0].operators) == 1 && td >= 0 && el_types::is_open_instance(e, td) && index >= 0 && index < len(ee) {
             tvro = el_ir::unspan(tvrb[0].operators[0]!);
             if calls(e, tvro, "OpGetVector") {
@@ -1795,7 +1804,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
         },
         _ => {}
       }
-      // Direct tuple literal (`(a, b).1`, `operators.rs:3064`): short-circuit to its built item.
+      // Direct tuple literal (`(a, b).1`): short-circuit to its built item.
       match el_ir::unspan(x.code) {
         NdTuple { items: elems_v } => {
           return ex(elems_v[index] ?? ir::NdNull, mt);
@@ -1969,7 +1978,7 @@ fn tuple_arg_size(elems: vector<ir::TypeT>) -> integer {
   total
 }
 
-// port: data.rs has_lifetime_concern — does a value of this type own or borrow a store: text, a
+// Does a value of this type own or borrow a store: text, a
 // record, a collection, a struct enum, a `&`, through `?` and a nested tuple.  A fn value is not
 // one: a tuple of fns and scalars keeps the bare tuple ABI.
 pub fn has_lifetime_concern(t: ir::TypeT) -> boolean {

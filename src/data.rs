@@ -755,6 +755,22 @@ impl Value {
         }
     }
 
+    /// The variable a call through a FUNCTION VALUE goes through, where this node is one: `a(1)`, or
+    /// the same call of a value read off a field or an element (`h.go(1)`, `v[0]!(1)`), which is
+    /// held in a temporary of its own ahead of the call (`fn_call_tmp`).  The one question every
+    /// reader of such a call asks, so that neither spelling is missed (loft#2984).
+    #[must_use]
+    pub fn value_call(&self) -> Option<u16> {
+        match self.unspan() {
+            Value::CallRef(f, _) => Some(*f),
+            Value::Block(bl) if bl.name == "fn_call_tmp" => match bl.operators.last()?.unspan() {
+                Value::CallRef(f, _) => Some(*f),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Mutable counterpart of `unspan()` — returns `&mut` to the inner
     /// non-Span node, for sites that need to rewrite the wrapped value
     /// in place (e.g. compound-assignment LHS rewrites).
@@ -6665,6 +6681,11 @@ pub struct Data {
     /// @PLN249 B10 — the `Parse` facts (`scopes::placed_facts::Phase`) of this program's own
     /// functions, taken before the scope pass, and whether they were.
     pub parse_facts: HashMap<(u32, &'static str), String>,
+    /// @PLN253 B12 — under `LOFT_PIN_RETURN_CLASS`: each function's return class off its body
+    /// as parsed, taken when the scope pass starts, and whether the pass is still answering
+    /// every ask about a function from it (`use_analysis::pin_return_classes`).
+    pub pinned_classes: HashMap<u32, (u8, u16)>,
+    pub class_pinned: bool,
     pub parse_facts_taken: bool,
     /// @PLN249 B10 — what each function reorders, moves and grows through its parameters,
     /// for a header (`parser::walk_position`, `scopes::placed_facts::FACT_WALK_EFFECTS`):
@@ -7842,6 +7863,8 @@ impl Data {
             final_templates: HashSet::new(),
             tail_self_admitted: HashSet::new(),
             parse_facts: HashMap::new(),
+            pinned_classes: HashMap::new(),
+            class_pinned: false,
             parse_facts_taken: false,
             walk_effects: HashMap::new(),
             parse_bodies: HashMap::new(),

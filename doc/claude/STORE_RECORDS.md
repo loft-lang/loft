@@ -58,18 +58,19 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   a frame live at an exit is not, as a holder's cascade may release it.  A step (`g#next`)
   answers a record or vector the consumer owns; a look (`peek(g)`) answers a view of the
   cursor's store.  `LOFT_RECORDS_NO_GENERATOR_FRAME=1`, `…_NO_ADVANCE_MINT=1`, `…_NO_PEEK_VIEW=1`.
+  A step after the end of a closure the frame reads is one too (`@FR-G-Call`, `…_NO_FRAME_CLOSURE=1`).
 - **Call, factory** — a call to a function answering a closure that captures some of its
   parameters with an owner slot (@C180): the answer names those arguments' stores, so a call
   through the closure after the owner's release is a read after the end.  The fn-ref's own
   release frees its closure record, never those stores, and the graphs do not veto a finding
   about them.  The caller's take-over (`capture_takeover`) reads as the owner's store handed on.
   `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` and `LOFT_RECORDS_NO_TAKEOVER=1` read them as the ops.
-  A captured FN-REF parameter's argument is the closure record the caller's fn-ref owns, so
-  one store can be one fn-ref's own record and another's borrow: which fn-refs borrow it is
-  kept per holder (`fn_borrowed`, set where a fn-ref is bound to a factory's answer), and a
-  borrowing fn-ref's release ends none of it, holds none of it for a drop, and is never the
-  record an identity test (`OpDistinctStore`, `OpFnRefDetachShared`) compares — two records,
-  one borrowing the other's store, are distinct.
+  A captured FN-REF parameter's argument is the closure record the caller's fn-ref owns, so one
+  store can be one fn-ref's own record and another's borrow: who borrows it is kept per holder
+  (`fn_borrowed`, set where a fn-ref is bound to a factory's answer; a record its own build made is
+  no borrow, `LOFT_RECORDS_NO_OWN_BUILD=1`), and a borrowing fn-ref's release ends none of it, holds
+  none of it for a drop, and is never the record an identity test (`OpDistinctStore`,
+  `OpFnRefDetachShared`) compares — two records, one borrowing the other's store, are distinct.
 - **Call through a value, keyed** — a call through a function value whose answer is a keyed
   collection answers a store of its own or one of its arguments' stores (@PLN239 P4 S7): a
   caller that copies the answer and frees nothing leaves that store live at its exit, a leak.
@@ -128,16 +129,15 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   `fn_yield_stores`), so a fn value whose record the frame keeps and releases is ended twice
   (`LOFT_NO_YIELD_FN_REFUSE=1` lifts the refusal that prevents it).  A generator that yields
   its fn PARAMETER, or a local copied from it, hands the consumer the closure record its caller
-  built: the generator's summary names those argument positions (`Carries::yields`), its call
-  site records what the arguments named, and each advance answers it, so the consumer's release
-  of it is the second end of a record the caller still releases (`LOFT_RECORDS_NO_PARAM_YIELD=1`,
-  `LOFT_RECORDS_NO_FN_PARAM_COPY=1` turn each part off).  Any other yield still makes
-  the function imprecise (`LOFT_RECORDS_NO_SCALAR_YIELD=1`, `LOFT_RECORDS_NO_FN_YIELD=1`,
-  `LOFT_RECORDS_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
-  handed is held by it (`(G-Hold)`): its free there is the release of that hold, never a
-  wrong end of the caller's store, and the stop leaves it to that cascade.  The stop runs each
-  local's drop routine before its free (`gen_facts::stopped_cascade`), and what it leaves live
-  is a leak at the yield, judged as any exit is (`LOFT_RECORDS_NO_STOP_LEAK=1` skips that).
+  built: the generator's summary names those positions (`Carries::yields`), its call site records
+  what the arguments named, and each advance answers it, so the consumer's release is the second
+  end of a record the caller still releases (`LOFT_RECORDS_NO_PARAM_YIELD=1`, `…_NO_FN_PARAM_COPY=1`
+  turn each off).  Any other yield still makes the function imprecise (`…_NO_SCALAR_YIELD=1`,
+  `…_NO_FN_YIELD=1`, `…_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
+  handed is held by it (`(G-Hold)`): its free there releases that hold, never the caller's store,
+  and the stop leaves it to that cascade.  The stop runs each local's drop routine before its free
+  (`gen_facts::stopped_cascade`), a fn local's closure with it (`stopped_fn_locals`); what it leaves
+  live is a leak at the yield, judged as any exit is (`LOFT_RECORDS_NO_STOP_LEAK=1` skips that).
 
 **Return summary.**  A function's records answer what its result is to a caller: a fresh
 store, a view of parameter *i*, or a join of the two.  The summaries are the least fixpoint
@@ -278,7 +278,7 @@ that summary, so the holder and the record's own local are two names for one sto
 A closure a callee builds and answers (`fn mkf(…) -> fn(…) { …; fn(…) { … } }`, summary
 `Fresh`) is a store of its own, as a fn-ref copied out of a field is: the fn-ref bound to it
 releases it or hands it on (`LOFT_RECORDS_NO_FN_FRESH=1` reads it as holding nothing, and
-leaves every factory-shared store unowned by any fn-ref).  A call handed no function value is
+leaves every factory-shared store unowned by any fn-ref).  A call handed no function value, or one it only calls, is
 followed wherever it stands, called through or handed on too (`LOFT_RECORDS_NO_DISPLACED_FN=1`).
 A callee's answer may hold a store the callee made: a closure in a field or a payload of the
 record it answers captured it (`fn mk() -> E { v = […]; F { f: fn() -> integer { len(v) } } }`).
@@ -295,7 +295,7 @@ closure record with its slots, so the copy's store holds what its source's holds
 (`Run::share_closure_captures`): the two cascades end one store, a double end the heap graphs
 do not veto (`Run::copy_shared`) — the copy the copy rule refuses (`LOFT_NO_SETTLED_REFUSAL=1`,
 cell `H-View-Drop/2879-a-copy-of-a-struct-whose-closure-captured-a-store-is-refused`;
-`LOFT_RECORDS_NO_COPY_SHARES_CAPTURES=1` reads the copy as owning its own store only).  An
+`LOFT_RECORDS_NO_COPY_SHARES_CAPTURES=1` reads the copy as owning its own store only).  A copy of a call's answer whose source is freed takes over what the answer held (`Run::move_held`; `LOFT_RECORDS_NO_COPY_MOVES_HELD=1` leaves it).  An
 ended store a named record's slot holds stays in the state, a record or not, so the second end
 is seen (`LOFT_RECORDS_NO_SLOT_STORE_KEPT=1` keeps only the record ones).
 A plain bind of a tuple local's member (`h2 = t.0`) is a projection of the tuple, copied where
@@ -341,7 +341,7 @@ ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live 
 already ran on every path since the current loop pass began, through any name of the store
 (`hooked_this_pass`, cleared where a pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off,
 `LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks the hook's own name only) — the same question across a
-loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  And as `copied-lease`: an `OpFreeRef` of
+loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuilt` (`store_records/unbuilt.rs`): a hook on the function's own return buffer on a path where no value was built in it (`LOFT_RECORDS_NO_UNBUILT_HOOK=1`); as `hook-lost`: a value emptied with no hook run on it — a call's vector, by the next call or at its scope's end; the return buffer, for another answer; a record, by its next value (`LOFT_RECORDS_NO_OWED_HOOK=1`); as `null-buffer`: a call handed a null buffer for its vector (`LOFT_RECORDS_NO_NULL_BUFFER=1`).  And as `copied-lease`: an `OpFreeRef` of
 such a store, a record's or a collection's (`Data::release_cascade_nr`;
 `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records only), no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
 caller's call buffer, and answered by no call on any path here (the callee answered a store of
@@ -444,7 +444,7 @@ fn-ref releases nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alon
 Where the other name holds exactly one store the standing-down fn-ref MAY hold among others (a
 branch's binding, `pick = if c { fwd } else { fwd2 }`), the fn-ref names that store on no path
 after it and keeps the rest (`LOFT_RECORDS_NO_DETACH_PART=1` reads it as keeping every store).
-Where the other name holds that one store or null (`inner` capturing nothing) while the fn-ref
+Where the other name holds that one store or one the fn-ref does not (null, a caller's) while it
 holds it on every path, the two are its alternative holders: a release of the fn-ref ends it only
 where the fn-ref still names it (`LOFT_RECORDS_NO_DETACH_MAYBE=1` keeps the fn-ref a certain
 holder).  A guarded free whose witness is a fn-ref's closure record (`OpFnRefClosure(c)`, a join
@@ -719,13 +719,13 @@ those null there.
 The closure records' releases, each switch bringing back one second free (doc strings in
 `keys.rs`):
 
-- `LOFT_NO_HELD_FN_SKIP_FREE` — a captured fn-ref's record released by the cascade and the frame.
-- `LOFT_NO_FIELD_WRITE_RELEASE` — a fn field written again leaves the record it replaces unreleased (a leak).
+- `LOFT_NO_HELD_FN_SKIP_FREE`, `LOFT_NO_VALUE_NAMES` — a captured fn-ref's record released by the cascade and the frame; by two records that each captured one value of a local.
+- `LOFT_NO_FIELD_WRITE_RELEASE`, `LOFT_NO_CALLED_ARGUMENT_ANSWER`, `LOFT_NO_LENT_CLOSURE_COPY` — a fn field written again leaves the record it replaces unreleased, and an unnamed answer of a call that was lent a closure is released by nobody (leaks).
 - `LOFT_NO_BORROWED_DISPLACED_STRIP` — a borrowing record keeps its parse-time displaced release.
 - `LOFT_NO_NULL_SLOT_GENERATION` — two builds over one null local never group; both own it.
 - `LOFT_NO_EVERY_BUILD_BACKING` — only the last build's backing is handed to a record.
 - `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS` — a staying record owns a join-bound capture rebound later.
-- `LOFT_NO_PASS_END_BACKING_DETACH` — a pass-end record release leaves the frame backing in place.
+- `LOFT_NO_PASS_END_BACKING_DETACH` — a pass-end record release leaves the frame backing in place.  `LOFT_NO_PASS_HANDOVER` — a pass fills, or frees, what a kept or returned closure took.
 - `LOFT_NO_PASS_END_CAPTURE_LET_GO`, `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES`, `LOFT_NO_ONE_CAPTURED_BACKING`, `LOFT_NO_CAPTURED_CLOSURE_COPY`, `LOFT_NO_LOOP_FN_NAMES`, `LOFT_NO_FRAME_HOST_BORROW`, `LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE`, `LOFT_NO_DISPLACED_CLOSURE_RELEASE` — a dropped pass's record frees what the frame holds; a `return` in a loop frees what its closure captured; a captured vector bound again on some passes keeps two backings, and the exit frees the captured one; a closure kept from a loop shares the plain closure it captures, and both release it; a closure name bound in two loops is one local, and each loop's closures release what they captured; a closure in a struct that stays in the frame releases its captures with the struct, and the frame releases them again (seen where the struct's cascade runs, `LOFT_RECORDS_NO_HOST_CASCADE_END=1` reads that cascade as ending nothing); a closure captured by one that is built on some paths only is released nowhere on the others (seen where the frame built it, not where a call answered it); a closure an assignment displaces is released by nobody (a leak, seen where the call's closure is followed, `LOFT_RECORDS_NO_DISPLACED_FN`).
 - `LOFT_NO_ARM_WRITTEN_JOIN` — a written-out branch is not read as a join of its arms' stores.
 - `LOFT_NO_RECORD_SNAPSHOT_RELEASES` — a build releases a displaced slot the snapshot also releases.

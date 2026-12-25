@@ -18,6 +18,7 @@ use scope_backings;
 use opt_names;
 use scope_args;
 use scope_handles;
+use scope_closure_keep;
 
 // The scope-end hook `v`'s type declares, as a guarded call on
 // `v`, or null.  The hook is the type's drop CASCADE (@PLN139): its own hook, then what it owns.
@@ -36,7 +37,10 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       if cnr == opt_names::NONE {
         return null;
       }
-      subject = if scope_fn::has(s.self_dropping_buffers, v) { v } else { delivered_binding(f, v) };
+      // The holder a function value's answer is lifted into, for an element read out of it: no
+      // buffer names that store, so the holder is its owner (loft#2984).
+      lifted = env_variable("LOFT_NO_BINDS_IN_ARMS") == null && scope_fn::fn_label(f, v).starts_with("__lift_") && scope_fn::proxy_says_owned(f, v);
+      subject = if lifted || scope_fn::has(s.self_dropping_buffers, v) { v } else { delivered_binding(f, v) };
       if subject < 0 {
         return null;
       }
@@ -128,7 +132,7 @@ pub fn keyed_holds_generator(b: ir::Bundle, t: ir::TypeT) -> boolean {
 
 // Does a value of type `t` hold a generator, itself or in a member?  `path` holds the
 // definitions already walked.
-fn type_holds_generator(b: ir::Bundle, t: ir::TypeT, path: vector<integer>) -> boolean {
+pub fn type_holds_generator(b: ir::Bundle, t: ir::TypeT, path: vector<integer>) -> boolean {
   d = match t {
     TyIterator => { return true; },
     TyReference { n } => n,
@@ -138,6 +142,16 @@ fn type_holds_generator(b: ir::Bundle, t: ir::TypeT, path: vector<integer>) -> b
     TyHash { n } => n,
     TyRadix { n } => n,
     TyTrie { n } => n,
+    TyVector { inner } => { return type_holds_generator(b, inner, path); },
+    TyOptional { inner } => { return type_holds_generator(b, inner, path); },
+    TyRefVar { inner } => { return type_holds_generator(b, inner, path); },
+    TyRewritten { inner } => { return type_holds_generator(b, inner, path); },
+    TyTuple { elems } => {
+      for e in elems {
+        if type_holds_generator(b, e, path) { return true; }
+      }
+      return false;
+    },
     _ => -1
   };
   if d < 0 || scope_fn::has(path, d) {
@@ -178,11 +192,27 @@ pub fn witness_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: in
   ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: hook! }
 }
 
+// `@FR-H-Drop`, `@FR-O-Buffer` (loft#2976) — is `v` a call's buffer the compiler made and
+// promoted onto this function's own?  Its one value is the call's answer, which the return hands
+// up; at an exit that hands up another store it holds what the caller put there, a cleared store
+// and no value, so this frame has no hook to run on it.  `LOFT_NO_UNBUILT_BUFFER_HOOK=1` runs it.
+fn is_unbuilt_call_buffer(s: scope_scan::Scopes, f: ir::Function, v: integer) -> boolean {
+  if s.entry_buf != v || !scope_fn::fn_label(f, v).starts_with("__ref_") {
+    return false;
+  }
+  record = match scope_fn::base(scope_fn::tp(f, v)) {
+    TyReference { n } => n >= 0,
+    TyEnum { n, is_ref } => n >= 0 && is_ref,
+    _ => false
+  };
+  record && env_variable("LOFT_NO_UNBUILT_BUFFER_HOOK") == null
+}
+
 // The hook unless a move-copy took it; guarded on the
 // per-path hand-off flag, so the release runs on exactly the paths the copy did not move it
 // (`@FR-H-Spent`).
 pub fn scope_end_drop(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> ir::Node? {
-  if scope_fn::has(s.drop_transferred, v) {
+  if scope_fn::has(s.drop_transferred, v) || is_unbuilt_call_buffer(s, f, v) {
     return null;
   }
   // The hook local is only ever copied (`witness_hook` says why).
@@ -239,11 +269,15 @@ pub fn no_pre_post() -> PrePost {
 // Is `v` a local
 // renamed onto the function's hidden return buffer?
 pub fn is_promoted_ret_buffer(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
+  promoted_ret_buffer(b, s.d_nr, f, v)
+}
+
+pub fn promoted_ret_buffer(b: ir::Bundle, d_nr: integer, f: ir::Function, v: integer) -> boolean {
   nm = scope_fn::name(f, v);
   if scope_fn::fn_label(f, v) == "__retbuf" {
     return false;
   }
-  d = b.data.definitions[s.d_nr]!;
+  d = b.data.definitions[d_nr]!;
   for a in d.attributes {
     if a.name == nm {
       return a.hidden;
@@ -383,6 +417,10 @@ pub fn in_place_rebuild(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f:
   if !scope_scan::in_scope(s, v) || scope_fn::has(s.prefix_released, v) {
     return no_pre_post();
   }
+  // The record of the last run moved to its fn-ref (`@FR-L-CapKeep`): this build displaces nothing.
+  if scope_closure_keep::record_moved(s.closure_keep, v) {
+    return no_pre_post();
+  }
   // A construction OWNS what it builds, on every iteration.
   ops = displaced_drop(s, b, v, true, f);
   if scope_scan::get(s.var_scope, v) == s.scope {
@@ -403,8 +441,12 @@ pub fn in_place_rebuild(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f:
 // definition of element type `elem` — matched by the element type the definition was minted for
 // (`vector_def` keys it by that type's name) among the vector definitions with a cascade.
 pub fn collection_cascade_nr(s: scope_scan::Scopes, b: ir::Bundle, elem: ir::TypeT) -> integer {
+  vector_cascade_of(b, s.ops.vec_cascades, elem)
+}
+
+pub fn vector_cascade_of(b: ir::Bundle, cascades: vector<integer>, elem: ir::TypeT) -> integer {
   want = scope_fn::without_deps(elem);
-  for d in s.ops.vec_cascades {
+  for d in cascades {
     match b.data.definitions[d]!.returned[0] ?? ir::TyVoid {
       TyVector { inner } => if scope_fn::without_deps(inner) == want {
         return opt_names::drop_cascade_nr(b, d);
@@ -473,11 +515,7 @@ pub fn vector_rebind_release(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Nod
       if !scope_scan::in_scope(s, mb) {
         continue;
       }
-      out += [
-        ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: mb }] }, t: ir::NdCall { def_nr: nr_p, args: [ir::NdVar { n: mb }] }, f: ir::NdNull },
-        free_ref(s, mb),
-        scope_fn::v_set(mb, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
-      ];
+      out += release_and_empty(s, nr_p, mb);
     }
   }
   for c in scope_scan::list_of(s.vector_backings, ov) {
@@ -534,7 +572,7 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
     return no_pre_post();
   }
   rhs = match scope_fn::unspan(stmt) { NdSet { inner } => inner, _ => ir::NdNull };
-  incoming = scope_backings::call_buffer_of(rhs, f);
+  incoming = scope_backings::producer_of(rhs, f);
   tp = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, v)));
   s.lift_counter += 1;
   tmp = scope_fn::add_temp_var(f, "__vdisp_{s.lift_counter}", tp);
@@ -542,7 +580,7 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
   s.var_order += [tmp];
   pre: vector<ir::Node> = [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
   for bf in buffers {
-    take: vector<ir::Node> = [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: v }] })];
+    take: vector<ir::Node> = [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: v }] })] + moved_out(s, bf, tmp);
     if bf == incoming {
       // Detached, then given a store of its own: a callee that fills the buffer it was handed
       // owes the caller nothing for a sentinel (`@FR-O-Buffer`, loft#2919).
@@ -558,7 +596,13 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
   }
   post += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: tmp }] }, t: ir::NdCall { def_nr: nr, args: [ir::NdVar { n: tmp }] }, f: ir::NdNull }];
   for bf in buffers {
-    post += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: bf }, ir::NdVar { n: tmp }] }, t: ir::NdNull, f: scope_fn::v_set(bf, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }) }];
+    // Detached and given a store of its own, for the callee the next pass hands it to
+    // (`@FR-O-Buffer`), as the incoming buffer is above.
+    detach: vector<ir::Node> = [scope_fn::v_set(bf, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+    if env_variable("LOFT_REBIND_FREES_BUFFERS") == null {
+      detach += [scope_fn::v_set(bf, ir::NdNull)];
+    }
+    post += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: bf }, ir::NdVar { n: tmp }] }, t: ir::NdNull, f: ir::NdInsert { items: detach } }];
   }
   post += [free_ref(s, tmp)];
   post += [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
@@ -573,8 +617,102 @@ fn producer_release_ops(s: scope_scan::Scopes, nr: integer, x: integer) -> vecto
   ]
 }
 
+// `op` on the paths that did not move the elements of `x` to another owner.
+fn unless_moved(s: scope_scan::Scopes, x: integer, op: ir::Node) -> ir::Node {
+  flag = scope_scan::get(s.handed_off, x);
+  if flag < 0 || env_variable("LOFT_NO_MOVED_BUFFER") != null { op } else { ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: op } }
+}
+
+// Buffer `x`, taken aside into `tmp` ahead of a rebind: where its elements moved to another owner,
+// `tmp` is emptied, so releasing it runs no hook for them (`@FR-H-Move`).
+fn moved_out(s: scope_scan::Scopes, x: integer, tmp: integer) -> vector<ir::Node> {
+  flag = scope_scan::get(s.handed_off, x);
+  if flag < 0 || env_variable("LOFT_NO_MOVED_BUFFER") != null {
+    return [];
+  }
+  live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: tmp }] };
+  empty = ir::NdCall { def_nr: s.ops.clear_vector, args: [ir::NdVar { n: tmp }] };
+  [ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdIf { cond: live, t: empty, f: ir::NdNull }, f: ir::NdNull }]
+}
+
+// `@FR-H-Drop` with `@FR-O-Buffer`: the elements of call buffer `x` released through its cascade
+// and the buffer emptied, its store kept.  The next pass of a loop hands that store to a callee
+// again; freed and set to the sentinel, a callee that fills its buffer in place answered an empty
+// vector there.  Emptying runs no hook, so a buffer already empty releases nothing.
+// Elements a whole-value copy moved out (`x`'s `__hoff_` flag) are the new owner's to release
+// (`@FR-H-Move`): the buffer is emptied and runs no hook for them.
+fn release_and_empty(s: scope_scan::Scopes, nr: integer, x: integer) -> vector<ir::Node> {
+  if env_variable("LOFT_REBIND_FREES_BUFFERS") != null {
+    return producer_release_ops(s, nr, x);
+  }
+  [ir::NdIf {
+    cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: x }] },
+    t: ir::NdInsert { items: [
+      unless_moved(s, x, ir::NdCall { def_nr: nr, args: [ir::NdVar { n: x }] }),
+      ir::NdCall { def_nr: s.ops.clear_vector, args: [ir::NdVar { n: x }] }
+    ] },
+    f: ir::NdNull
+  }]
+}
+
+// `@FR-H-Drop` — backing `k` of vector local `v` emptied by its own name, where it has a store: a
+// call buffer is the vector, a literal's backing holds it in its one field.
+pub fn emptied_backing(b: ir::Bundle, f: ir::Function, v: integer, k: integer) -> ir::Node {
+  place = ir::NdVar { n: k };
+  if !(scope_fn::base(scope_fn::tp(f, k)) is TyVector) {
+    match scope_fn::base(scope_fn::tp(f, v)) {
+      TyVector { inner: elem } => {
+        wv = scope_args::wrapper_of(b, elem);
+        if wv != null {
+          place = scope_fn::op(b, "OpGetField", [ir::NdVar { n: k }, ir::NdInt { n: 0 }, ir::NdInt { n: wv!.vec_row }]);
+        }
+      },
+      _ => {}
+    }
+  }
+  ir::NdIf {
+    cond: scope_fn::op(b, "OpConvBoolFromRef", [ir::NdVar { n: k }]),
+    t: scope_fn::op(b, "OpClearVector", [place]),
+    f: ir::NdNull
+  }
+}
+
+// The outer backings to release where vector local `v`'s own scope ends
+// (`outer_collection_backing`): the one its latest bind on this path filled.  Where the paths
+// reaching here bound it through different ones, every literal backing, and every call buffer of
+// a local whose producers own its values: a rebind releases the ones it leaves, so one of them
+// holds the elements and each is released by name (`@FR-O-Owner`).
+pub fn collection_backings_at_end(s: scope_scan::Scopes, f: ir::Function, v: integer, exited: vector<integer>) -> vector<integer> {
+  latest = scope_scan::get(s.bind_backing, v);
+  out: vector<integer> = [];
+  if latest < 0 && env_variable("LOFT_NO_CALL_BIND_BACKING") == null {
+    ov = v;
+    for m in s.var_mapping {
+      if m == v {
+        ov = m#index;
+      }
+    }
+    for cand in scope_scan::list_of(s.producer_owned, ov) + scope_scan::list_of(s.vector_backings, ov) {
+      mb = scope_scan::mapped(s, cand);
+      if scope_scan::in_scope(s, mb) {
+        ob = scope_backings::outer_collection_backing(f, v, exited, mb);
+        if ob >= 0 {
+          out += [ob];
+        }
+      }
+    }
+  }
+  if len(out) == 0 {
+    one = scope_backings::outer_collection_backing(f, v, exited, latest);
+    if one >= 0 {
+      out += [one];
+    }
+  }
+  out
+}
+
 fn producer_owned_rebind(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs: ir::Node, bufs: vector<integer>, f: ir::Function) -> PrePost {
-  cb0 = scope_backings::call_buffer_of(rhs, f);
+  cb0 = scope_backings::producer_of(rhs, f);
   if cb0 < 0 {
     return no_pre_post();
   }
@@ -595,7 +733,8 @@ fn producer_owned_rebind(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs: 
   sentinel = ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] };
   pre: vector<ir::Node> = [
     scope_fn::v_set(tmp, sentinel),
-    ir::NdCall { def_nr: put_ref, args: [ir::NdVar { n: tmp }, ir::NdVar { n: cb }] },
+    ir::NdCall { def_nr: put_ref, args: [ir::NdVar { n: tmp }, ir::NdVar { n: cb }] }
+  ] + moved_out(s, cb, tmp) + [
     scope_fn::v_set(cb, sentinel),
     // Given a store of its own: a callee that fills the buffer it was handed answers an empty
     // vector for a sentinel (`@FR-O-Buffer`, loft#2919).
@@ -605,7 +744,7 @@ fn producer_owned_rebind(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs: 
   for o in bufs {
     mo = scope_scan::mapped(s, o);
     if mo != cb && scope_scan::in_scope(s, mo) {
-      post += producer_release_ops(s, nr, mo);
+      post += release_and_empty(s, nr, mo);
     }
   }
   PrePost { some: true, pre: pre, post: post, waits: false }
@@ -616,7 +755,8 @@ fn producer_owned_walk(s: scope_scan::Scopes, n: ir::Node, f: ir::Function, v: i
   match u {
     NdSet { var, inner } => if var == v {
       ui = scope_fn::unspan(inner);
-      if !(ui is NdNull) && scope_backings::literal_backing_of(inner, f, s.ops.get_field) < 0 {
+      held = scope_backings::value_call_owner(inner);
+      if !(ui is NdNull) && scope_backings::literal_backing_of(inner, f, s.ops.get_field) < 0 && !(held >= 0 && scope_fn::has(bufs, held)) {
         cb = scope_backings::call_buffer_of(inner, f);
         if cb >= 0 && scope_fn::has(bufs, cb) {
           counts[0] += 1;
@@ -644,6 +784,8 @@ fn producer_owned_walk(s: scope_scan::Scopes, n: ir::Node, f: ir::Function, v: i
   }
 }
 
+// `@FR-O-Owner` — the droppable vector locals whose every value comes from a producer of their own,
+// so one producer names the value at a time and a rebind releases the producers by name.
 pub fn producer_owned_vectors(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function, call_buffers: vector<scope_scan::VarList>, backings: vector<scope_scan::VarList>) -> vector<scope_scan::VarList> {
   out: vector<scope_scan::VarList> = [];
   if env_variable("LOFT_NO_PRODUCER_OWNED") != null {

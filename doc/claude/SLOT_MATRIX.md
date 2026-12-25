@@ -46,10 +46,10 @@ The matrix is generated; the tables are what is kept and reviewed, never the cel
 
 | File under `scripts/` | Rows | What it holds |
 |---|---|---|
-| `syntax_slots.tsv` | 197 slots in 7 families | id, family, the rule that states the count, count class, expected runs, operand type, the statement, an optional declaration |
-| `syntax_fillers.tsv` | 100 fillers over 14 types | id, type, the expression; 18 are wrappers, 4 write what the statement works on and go only into `first` slots |
+| `syntax_slots.tsv` | 211 slots in 7 families | id, family, the rule that states the count, count class, expected runs, operand type, the statement, an optional declaration |
+| `syntax_fillers.tsv` | 106 fillers over 14 types | id, type, the expression; 18 are wrappers, 4 write what the statement works on and go only into `first` slots |
 | `syntax_contexts.tsv` | 4 contexts | id, how often the statement runs, the template around it |
-| `syntax_expect.tsv` | all 191 slots, a row a kind where the kind changes the answer | the anchor: slot, kind, the fields the plain statement must leave changed |
+| `syntax_expect.tsv` | all 211 slots, a row a kind where the kind changes the answer | the anchor: slot, kind, the fields the plain statement must leave changed |
 | `syntax_outside.tsv` | 38 lexemes | every lexeme in no slot, with why: it takes no operand, it is a declaration, or the matrix cannot reach it yet (12) |
 | `syntax_slots_prelude.loft` | 3 frames | the world a cell runs in, and the functions a filler calls; its `sm` is a record of scalars only, bound by a call, so the value-record rewrites (`R-ValueRecord`, `R-ValueLocal`) carry it as a tuple |
 | `slot_matrix.baseline` | 379 lines | the cells that do not pass today; the gate lets it only shrink |

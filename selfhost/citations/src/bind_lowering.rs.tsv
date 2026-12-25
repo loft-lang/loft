@@ -10,5 +10,4 @@ registered	loft#2669	the port asks whether a first bind holds its own store in t
 registered	loft#1106	the nullable join arms (F7) fire only under `LOFT_NO_NULLABLE_RETBUF`, which the port reads at its default, so it has no F7 arm
 registered	tests/bind_census.rs	the test toggles `LOFT_DISCHARGE_BLOCK_JOIN`, which the port reads at its default, so it has one `join_base` and no C writer's twin
 registered	STORE_RECORDS.md	the port writes no lowering census rows; its bind table is the one `lib/loft_vm/src/run.loft` writes for the layer compare
-registered	loft#2627	the port answers as Rust on one spelling bound under two `match`es over different subjects (measured); no single function carries the rule
 registered	loft#2919	the port has no interpreter code generator; the mint the predicate answers is read by the store records, whose port keeps the citation	selfhost/src/store_records_eval.loft

@@ -1,0 +1,7 @@
+error: cannot pass both `c` and a reference into it to `add` — `add` grows `c`, and a container that outgrows its allocation moves every element while `e` still references one, so a write through `e` would be lost. Pass the INDEX instead and read the element again after the growth
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/c11c_nested_callee_appends_both.loft:13:1
+   |
+13 | fn main() { c = club(); add(c.teams[1].parts[1], c); println("{names(c.teams[1].parts)} {len(c.teams)}"); }
+   | ^
+
+error: aborting due to 1 previous error

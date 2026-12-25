@@ -564,37 +564,51 @@ impl Parser {
         // wrote.  Counting ALL assignments (not just call-assignments) is what
         // separates the safe merge shape from this hazard — a `cv = view`
         // re-define is a `Set(cv, Var)`, invisible to a call-only count.
+        // …or assigned SEVERAL times, every one of them a top-level buffer call
+        // (`x = mk(32); x = mk(34); if c { x } else { p }`): each call fills the buffer in
+        // turn, as the bare tail's chain hands each one the local.  Left with their own work
+        // buffers, each bind pointed the renamed local at another store, and the last of
+        // them was answered where the caller's buffer was expected and freed by nobody
+        // (loft#2991).
         let mut assigns = 0usize;
-        let mut top_level_idx: Option<usize> = None;
+        let mut top_level: Vec<usize> = Vec::new();
         for (idx, op) in l.iter().enumerate() {
             assigns += Self::count_cv_assignments(op, cv);
-            if top_level_idx.is_none() && self.buffer_call_workref(op, cv).is_some() {
-                top_level_idx = Some(idx);
+            if self.buffer_call_workref(op, cv).is_some() {
+                top_level.push(idx);
             }
         }
-        if assigns != 1 {
+        // A nested assignment, a bare view bind or a literal among them: unsafe, or nothing
+        // to redirect.
+        if assigns == 0 || assigns != top_level.len() {
             return Vec::new();
         }
-        let Some(idx) = top_level_idx else {
-            // The sole assignment is not a top-level buffer call (a bare view
-            // bind, or nested in a branch) — unsafe / nothing to redirect.
-            return Vec::new();
-        };
-        // Re-resolve the work-ref against the (mutable) node, then substitute.
-        let Some(work_ref) = self.buffer_call_workref(&l[idx], cv) else {
-            return Vec::new();
-        };
-        if let Value::Set(_, rhs) = l[idx].unspan_mut()
-            && let Some(call) = Self::defining_call_mut(rhs)
-            && let Value::Call(_, args) = call.unspan_mut()
+        // A call that READS the local is not handed it as its buffer: the callee may clear
+        // the buffer before it reads the argument living there (`x = w(x)`).
+        if top_level.len() > 1
+            && top_level
+                .iter()
+                .any(|&idx| matches!(l[idx].unspan(), Value::Set(_, rhs) if rhs.reads_var(cv)))
         {
-            for a in args.iter_mut() {
-                Self::substitute_work_ref(a, work_ref, cv);
-            }
-            vec![work_ref]
-        } else {
-            Vec::new()
+            return Vec::new();
         }
+        let mut collapsed = Vec::new();
+        for idx in top_level {
+            // Re-resolve the work-ref against the (mutable) node, then substitute.
+            let Some(work_ref) = self.buffer_call_workref(&l[idx], cv) else {
+                continue;
+            };
+            if let Value::Set(_, rhs) = l[idx].unspan_mut()
+                && let Some(call) = Self::defining_call_mut(rhs)
+                && let Value::Call(_, args) = call.unspan_mut()
+            {
+                for a in args.iter_mut() {
+                    Self::substitute_work_ref(a, work_ref, cv);
+                }
+                collapsed.push(work_ref);
+            }
+        }
+        collapsed
     }
 
     /// The call a bind's value IS: the value itself, or the call a `?? return` block binds

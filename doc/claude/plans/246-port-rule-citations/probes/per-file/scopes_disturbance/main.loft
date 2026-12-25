@@ -1,0 +1,13 @@
+use libd6;
+// expected: 3 3 30 2   (views taken before the call keep the element as it stood: 1+2, 1+2, 30, len("e0"))
+fn mk() -> libd6::Sc {
+  libd6::Sc { els: [libd6::El { nm: "e0", a: 1, b: 2 }, libd6::El { nm: "e1", a: 3, b: 4 },
+             libd6::El { nm: "e2", a: 30, b: 0 }, libd6::El { nm: "e3", a: 40, b: 0 }], tag: "t" }
+}
+fn k_grow(n: integer) -> integer { sc = mk(); match sc.els { [e, ..] => { libd6::grow_field(sc, n); e.a + e.b }, _ => -1 } }
+fn k_vec(n: integer) -> integer { sc = mk(); match sc.els { [e, ..] => { libd6::grow_vec(sc.els, n); e.a + e.b }, _ => -1 } }
+fn k_rm(n: integer) -> integer { sc = mk(); match sc.els { [_, _, e, ..] => { libd6::remove_first(sc, n); e.a }, _ => -1 } }
+fn k_text(n: integer) -> integer { sc = mk(); match sc.els { [e, ..] => { libd6::grow_field(sc, n); len(e.nm) }, _ => -1 } }
+fn main() {
+  print("{k_grow(200)} {k_vec(200)} {k_rm(1)} {k_text(200)}");
+}

@@ -1,0 +1,7 @@
+error: cannot pass both `v` and a reference into it to `drop0` — `drop0` removes from `all`, which renumbers the remaining elements while `e` still references one, so a write through `e` would be lost. Pass the INDEX instead and read the element again after the removal
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/c2j_callee_plain_param_removes.loft:10:1
+   |
+10 | fn main() { v = mk(); drop0(v[1], v); println(names(v)); }
+   | ^
+
+error: aborting due to 1 previous error

@@ -1479,7 +1479,8 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if record {
     // Any record subject — a local, a slot, a call's answer, a field or an element — is tested
     // where it stands or held in an `_ncr_N` first (below), as `handle_present`'s record arm does.
-  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !el_convert::struct_enum(b) {
+  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !el_convert::struct_enum(b) {
+    // (A function value is tested by its definition's number.)
     // (A text is tested by its own truth, `OpConvBoolFromText`, its read made nullable as a
     // scalar's is.)
     el::refuse(e, "a `!` on this type: {type_kind(b)}");
@@ -1789,6 +1790,8 @@ fn keyed_field_read(e: el::El, n: ir::Node) -> boolean {
 }
 
 // Can a non-nullable slot of `spec` ever read back as null (@C127)?
+// `@C85`: reads only the range, never `not_null`, so an overflowing wide field still reads null.
+// `@PLN152`: answers whether `!x` on a non-nullable slot of this spec is a real null test.
 pub fn int_spec_reads_null(spec: ir::IntegerSpec) -> boolean {
   spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295)
 }
@@ -1836,6 +1839,8 @@ fn owned_value_call(vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
+// @C138 — the bytes a sizeless `f#read as S` takes: the wire width, fields one after another.
+// `@FR-L-Align` — a record read from a file counts no store padding: the wire width has none.
 fn wire_binary_size(e: el::El, kt: integer) -> integer {
   if kt == 2 || kt == 6 { return 4; }
   if kt == 0 || kt == 1 || kt == 3 { return 8; }

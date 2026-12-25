@@ -1,0 +1,13 @@
+warning[never-read]: Variable x is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/b04_null_after_complete_slice.loft:5:77
+  |
+5 | fn say(v: vector<integer>?) -> text { match v { [] => "zero", [x, ..rest] => "other", null => "absent" } }
+  |                                                                             ^
+
+warning[never-read]: Variable rest is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/b04_null_after_complete_slice.loft:5:77
+  |
+5 | fn say(v: vector<integer>?) -> text { match v { [] => "zero", [x, ..rest] => "other", null => "absent" } }
+  |                                                                             ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`

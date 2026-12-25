@@ -662,6 +662,7 @@ pub fn drop_unnamed(program: text, runtime_end: text) -> text {
   drop_unnamed_keeping(program, runtime_end, [])
 }
 
+// @PLN249 keeps each function named in `keep`: files this per-file build does not see call the unit
 pub fn drop_unnamed_keeping(program: text, runtime_end: text, keep: vector<text>) -> text {
   found = program.find(runtime_end) ?? return program;
   at = found + runtime_end.size();

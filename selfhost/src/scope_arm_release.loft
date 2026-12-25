@@ -265,6 +265,9 @@ fn add_tails(h: Holding, n: ir::Node, from: integer) {
       add_tails(h, t, from);
       add_tails(h, e, from);
     },
+    // `r = same(f)`: a callee may hand back a closure it was handed.
+    NdCall { args } => if env_variable("LOFT_NO_HAND_BACK_NAME") == null { for a in args { add_tails(h, a, from); } },
+    NdCallRef { args } => if env_variable("LOFT_NO_HAND_BACK_NAME") == null { for a in args { add_tails(h, a, from); } },
     _ => {}
   }
 }

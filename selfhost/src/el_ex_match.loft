@@ -673,6 +673,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           // has its arms read — each variant pattern's field binds its `_mv_<name>_N` at
           // `Unknown` (`mark_blind_capture`), so the body that names it is read too, and pass 2
           // types it by its field (loft#2326).)
+          // loft#2522: over a subject not typed yet no pattern is tested, of any kind; the body is still read.
           for bpn in pats {
             match e.p.nodes[bpn] {
               PName { fields: bfs } => {
@@ -1032,15 +1033,11 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     note_absent_subject_match(e, match_at);
   }
   p1_res = if (null_arm || absent_unmatched) && (enum_subject || sd >= 0) && match_null_widens(e, result) { ir::TyOptional { inner: result } } else { result };
-  // A record join keeps its arms on the first pass (as an `if` does): the parameters they hand
-  // back are what the result borrows.
-  // (So does a vector match at a function's tail: its leaves are what `ref_return` classifies on
-  // this pass, `Bind` or `Rename`.)
-  vec_tail = node >= 0 && el_types::base(p1_res) is TyVector && el_ex_deliver::tail_syntax(e, vars.body) == node;
-  // (So does a match whose arms build closures: which of them can both be built on one run is
-  // read off this pass's code, `@FR-L-CapOne`.  And one that chooses between fn locals: a lambda
-  // over the choice captures the locals its arms name, `el_fn_sources`.)
-  if e.first_pass && len(out) > 0 && (heap_def(el_types::base(p1_res)) >= 0 || vec_tail || el_types::base(p1_res) is TyFunction || len([for ca in out if builds_closure(ca.code) { 1 }]) > 0) {
+  // The first pass builds the match too, as Rust does (a text's, below, with its null arms typed).
+  // Its code is read before the second: what a result borrows, which arms can both build a closure
+  // (`@FR-L-CapOne`), which locals a lambda captures through a chosen fn (`el_fn_sources`), and which
+  // block binds a local that a `return` hands out (`el_ex_base::dies_in_an_inner_block`).
+  if e.first_pass && len(out) > 0 && !(el_types::base(p1_res) is TyText) {
     // A wildcard arm is the chain's last value, not an `if` beside a `null`.
     fc = ir::NdNull;
     for a in rev(out) {
@@ -1951,6 +1948,7 @@ pub fn sibling_variants(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
 // The struct-enum whose variants a pattern names when it is written against a slot of type `t`
 // (`@FR-M-Unit`, `@FR-M-Variant` asked of a slot type): a value typed as one variant names its
 // enum.
+// loft#1410: a nullable element's pattern names the element's own enum (`[Id { x }]` on `vector<Tok?>`).
 pub fn struct_enum_of(e: el::El, t: ir::TypeT) -> integer {
   match t {
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
@@ -2130,6 +2128,7 @@ fn cursor_defect(e: el::El, d_nr: integer) -> text {
   "it has no integer `pos` field, so nothing says where the pattern starts"
 }
 
+// `@FR-L-Null-Tag`: a `__nullable<S>` element is named `S?`, never an enum a pattern asks a variant of.
 fn slice_element_name(e: el::El, elm: ir::TypeT) -> text {
   if is_nullable_wrapper(e, elm) {
     sd = el_ex_into::nullable_payload(e, el_types::struct_enum_def(elm));
@@ -2306,7 +2305,12 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
       vars.p1_match_at += [match_at];
       vars.p1_match_chain += [rc];
     }
-    return ex(ir::NdNull, result);
+    // (Which block binds a local that a `return` hands out: `el_ex_base::dies_in_an_inner_block`.)
+    fc = ir::NdNull;
+    for a in rev(out) {
+      fc = if a.guard == null { a.code } else { el_ir::v_if(a.guard!, a.code, fc) };
+    }
+    return ex(if len(out) > 0 { el_ir::v_block(hoisted + [fc], result, "match") } else { ir::NdNull }, result);
   }
   chain = ir::NdNull;
   rbase = el_types::base(result);
@@ -2650,6 +2654,7 @@ pub fn cursor_shape(e: el::El, t: ir::TypeT) -> vector<integer> {
 // vector whose patterns are PREFIXES read from that position; an arm that wins advances the
 // cursor past what it read.  A rest, a repetition, an alternation and a sub-rule are not
 // carried in a cursor pattern.
+// @PLN35 PC1: a cursor match reads prefixes from the cursor's `pos` and advances it past the winning arm.
 pub fn cursor_match(e: el::El, vars: el_vars::Vars, x: Ex, cs: vector<integer>, arms: vector<integer>) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_cursor_match");
@@ -4906,6 +4911,7 @@ fn rule_display_name(e: el::El, d_nr: integer) -> text {
   nm
 }
 
+// `@FR-WF-Pure`: a sub-rule a cursor `match` invokes must be pure; each impure one is refused once.
 fn check_subrule_wellformedness(e: el::El) {
   edges = e.subrule_edges;
   e.subrule_edges = [];

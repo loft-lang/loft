@@ -4,7 +4,8 @@
 //
 // The port of `gen_facts::owned_store_locals` and `stopped_cascade`: what a generator stopped
 // before its end releases (`@FR-G-Hold`) and the drop routine each of those locals runs first
-// (`@FR-H-Drop`).  One answer, read by the bytecode writer's image (`bgen_image::gen_shape`),
+// (`@FR-H-Drop`), and the fn locals whose closure it releases (`stopped_fn_locals`,
+// `@FR-G-Call`).  One answer, read by the bytecode writer's image (`bgen_image::gen_shape`),
 // the loft VM's stopped-frame release (`fill_run::install_gen_drops`) and the C writer's
 // (`cgen_gen::abandoned_stores`), as Rust's three readers share one answer.
 // Part of the coroutine runtime (`@I84`).
@@ -81,6 +82,64 @@ pub fn owned_store_locals(data: ir::Data, d: integer) -> vector<integer> {
     }
   }
   out
+}
+
+// `stopped_fn_locals` (`@FR-G-Call`): the fn locals whose closure an abandoned suspended frame
+// releases — those the body's own end releases plainly (`OpDropFnRef(f); OpFreeRef(f)`), by the
+// same reading as `owned_store_locals`.  One the body releases only after asking whether another
+// name holds its closure is left out: a stopped frame cannot ask, and the closure stays
+// allocated.  `LOFT_NO_STOP_FN_LOCALS=1` answers none.
+pub fn stopped_fn_locals(data: ir::Data, d: integer) -> vector<integer> {
+  def = data.definitions[d]!;
+  out: vector<integer> = [];
+  fns = [for v in def.variables.variables if !v.argument && peel(v.type_def[0] ?? ir::TyVoid) is TyFunction { v#index }];
+  if len(fns) == 0 || (env_variable("LOFT_NO_STOP_FN_LOCALS") ?? "") != "" {
+    return out;
+  }
+  code = def.code[0] ?? ir::NdNull;
+  // 1 a plain release, 2 a question about its store, 3 both.
+  seen: vector<integer> = [for _ in def.variables.variables { 0 }];
+  fn_releases(data, code, seen);
+  stops: vector<integer> = [];
+  _ = yields_by_scope(code, stops);
+  for v in fns {
+    if seen[v]! == 1 && (stops[def.variables.variables[v]!.scope] ?? 0) != 1 {
+      out += [v];
+    }
+  }
+  out
+}
+
+fn fn_releases(data: ir::Data, n: ir::Node, seen: vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => {
+      name = data.definitions[def_nr]?.name ?? "";
+      if name == "OpFreeRef" && len(args) > 0 {
+        v = loop_shape::var_of(loop_shape::unspan(args[0]!));
+        if v >= 0 && v < len(seen) && seen[v]! % 2 == 0 {
+          seen[v] += 1;
+        }
+      } else if name == "OpDistinctStore" || name == "OpFnRefDetachShared" {
+        for a in args {
+          asked_of(a, seen);
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in binds::children(n) {
+    fn_releases(data, c, seen);
+  }
+}
+
+fn asked_of(n: ir::Node, seen: vector<integer>) {
+  match n {
+    NdVar { n: v } => if v >= 0 && v < len(seen) && seen[v]! < 2 { seen[v] += 2; },
+    _ => {}
+  }
+  for c in binds::children(n) {
+    asked_of(c, seen);
+  }
 }
 
 // `yields_by_scope`: does a `yield` lie under `n0`, each block's answer kept in `out` under its

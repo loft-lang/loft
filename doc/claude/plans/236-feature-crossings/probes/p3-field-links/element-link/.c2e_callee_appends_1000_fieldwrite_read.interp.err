@@ -1,0 +1,15 @@
+advice[slow-reference-parameter]: `&` on parameter `e` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/c2e_callee_appends_1000_fieldwrite_read.loft:9:46
+  |
+9 | fn spawn(e: &Rec, all: vector<Rec>) -> text { for i in 0..1000 { all += [Rec { n: i, t: "x" }]; } e.n = 20; "{e.t}:{e.n}" }
+  |                                              ^
+
+error: cannot pass both `v` and a reference into it to `spawn` — `spawn` grows `all`, and a container that outgrows its allocation moves every element while `e` still references one, so a write through `e` would be lost. Pass the INDEX instead and read the element again after the growth
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/c2e_callee_appends_1000_fieldwrite_read.loft:10:1
+   |
+10 | fn main() { v = mk(); r = spawn(v[1], v); println("{r} {v[1].t}:{v[1].n} {len(v)}"); }
+   | ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error

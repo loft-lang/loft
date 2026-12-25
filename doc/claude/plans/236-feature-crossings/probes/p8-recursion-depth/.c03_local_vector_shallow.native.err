@@ -1,0 +1,7 @@
+warning[tail-call-not-jumped]: `grow` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: the call's argument for parameter `v` (a `vector<integer>`) makes a value this frame would have to own — a fresh value, or a local the jump releases — where a call only shares; pass the parameter itself or a part of it (`v`, `v.field`, `v[i]`, a `match` binding of one).  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth/c03_local_vector_shallow.loft:5:105
+  |
+5 | fn grow(n: integer, v: vector<integer>) -> integer { w = v; w += [n]; if n == 0 { len(w) } else { grow(n - 1, w) } }
+  |                                                                                                         ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

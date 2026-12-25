@@ -328,7 +328,7 @@ fn exit_answers(
 
 /// Is `n` the null-guarded mint into `buf` — `if if OpRefIsNull(buf) false else
 /// OpConvBoolFromRef(buf) null else OpDatabase(buf, …)` — which over a live store does nothing?
-fn buffer_mint_if_absent(n: &Value, buf: u16, mint: u32) -> bool {
+pub(crate) fn buffer_mint_if_absent(n: &Value, buf: u16, mint: u32) -> bool {
     let Value::If(cond, then, other) = n else {
         return false;
     };

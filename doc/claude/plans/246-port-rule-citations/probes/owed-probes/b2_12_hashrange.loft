@@ -1,0 +1,8 @@
+struct Rec { k: integer, name: text }
+struct Db { h: hash<Rec[k]> }
+fn main() {
+  d = Db { h: [Rec { k: 1, name: "a" }, Rec { k: 2, name: "b" }] };
+  n = 0;
+  for r in d.h[1..2] { n += r.k; }
+  println("{n}");
+}

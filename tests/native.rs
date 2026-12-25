@@ -3590,7 +3590,13 @@ fn a_loft_wrapper_over_a_c_binding_compiles() -> std::io::Result<()> {
     let want = "102 <shim-7> 2\n";
     let (interp, _) = run(&["--interpret"], &[("LOFT_NO_NATIVE_LIBS", "1")])?;
     assert_eq!(interp, want, "interpreted");
-    let (mixed, trace) = run(&["--interpret"], &[("LOFT_TRACE_NATIVE_GATE", "1")])?;
+    let (mixed, trace) = run(
+        &["--interpret"],
+        &[
+            ("LOFT_TRACE_NATIVE_GATE", "1"),
+            ("LOFT_REQUIRE_NATIVE", "1"),
+        ],
+    )?;
     assert_eq!(mixed, want, "mixed:\n{trace}");
     assert!(
         trace.contains("lcshim: 2 of 2 callable functions compiled"),

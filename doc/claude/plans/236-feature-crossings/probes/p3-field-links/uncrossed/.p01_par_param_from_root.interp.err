@@ -1,0 +1,7 @@
+warning[tail-call-not-jumped]: `insert` calls itself in tail position, but this call stays an ordinary call, which stops at 10 000 frames: parameter `slot` (a `&Tree?`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/uncrossed/p01_par_param_from_root.loft:9:32
+  |
+9 |   if k < slot.key { insert(slot.left, k); } else { insert(slot.right, k); }
+  |                                ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

@@ -1,0 +1,11 @@
+warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; `s` is `integer?`: test it first (`if s == null { … }` makes it `integer` after), or write `s!` when it cannot be null here, or declare the return value `integer?`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/t3_state_test_at_use.loft:7:134
+  |
+7 | fn plain(v: vector<Rec>, i: integer, rounds: integer) -> integer { s = 0; for k in 0..rounds { v[i].m += 1; s += v[i].n + (k & 1); } s }
+  |                                                                                                                                      ^
+
+warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; `s` is `integer?`: test it first (`if s == null { … }` makes it `integer` after), or write `s!` when it cannot be null here, or declare the return value `integer?`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/t3_state_test_at_use.loft:9:128
+  |
+9 |   s = 0; for k in 0..rounds { if inside { v[i].m += 1; s += v[i].n + (k & 1); } else { keep.m += 1; s += keep.n + (k & 1); } } s }
+  |                                                                                                                                ^

@@ -1,0 +1,7 @@
+warning[never-read]: Variable k is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/t1_walk_step_integers.loft:11:20
+   |
+11 |   for k in 0..100 { for x in v { s += x; } }
+   |                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

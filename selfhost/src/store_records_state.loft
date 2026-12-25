@@ -1297,7 +1297,7 @@ pub fn clone_graph(g: Graph) -> Graph {
   nodes: vector<GraphNode> = [];
   for nd in g.nodes {
     slots: vector<SlotTgt> = if len(nd.slots) == 0 { [] } else { [for s in nd.slots { SlotTgt { off: s.off, tgt: s.tgt } }] };
-    nodes += [GraphNode { site: nd.site, freed: nd.freed, slots: slots, param: nd.param, slot_of: nd.slot_of }];
+    nodes += [GraphNode { site: nd.site, freed: nd.freed, slots: slots, param: nd.param, slot_of: nd.slot_of, hosted: nd.hosted }];
   }
   holds: vector<WalkHold> = if len(g.holds) == 0 { [] } else { [for h in g.holds { WalkHold { k: h.k, c: h.c, tgt: h.tgt, replaced: h.replaced } }] };
   born: vector<BornMeta> = if len(g.born) == 0 { [] } else { [for b in g.born { BornMeta { node: b.node, serial: b.serial, line: b.line } }] };
@@ -1376,6 +1376,7 @@ pub fn clone_state(s: State) -> State {
     field_captures: fc,
     stale_records: [for x in s.stale_records { x }],
     flags: flags,
+    emptied: [for x in s.emptied { x }],
     points: points,
     linked: linked,
     nonnull: [for x in s.nonnull { x }],
@@ -1387,6 +1388,9 @@ pub fn clone_state(s: State) -> State {
     dropped_unless: unless_copy(s.dropped_unless),
     dropped_must: [for x in s.dropped_must { x }],
     placeholders: [for x in s.placeholders { x }],
+    entry_buffer: [for x in s.entry_buffer { x }],
+    owed: [for x in s.owed { x }],
+    held: s.held,
     lease_copied: lc,
     tagged: [for x in s.tagged { x }],
     rel: rel,
@@ -1403,6 +1407,7 @@ pub fn empty_state(shapes: Shapes) -> State {
     field_captures: [],
     stale_records: [],
     flags: [],
+    emptied: [],
     points: [],
     nonnull: [],
     mints: [],
@@ -1413,6 +1418,9 @@ pub fn empty_state(shapes: Shapes) -> State {
     dropped_unless: [],
     dropped_must: [],
     placeholders: [],
+    entry_buffer: [],
+    owed: [],
+    held: -1,
     lease_copied: [],
     tagged: [],
     rel: [],
@@ -1632,7 +1640,7 @@ pub fn sr_re_bind(r: Run, v: integer, value: ir::Node) -> SrReBind {
   f = r.b.data.definitions[r.d_nr]!.variables;
   vr = f.variables[v]!;
   nullable_local = binds::nullable_local(f, v);
-  reads_view = binds::rhs_reads_a_view_of(f, value, v);
+  reads_view = binds::rhs_reads_a_view_of(r.b, r.d_nr, f, value, v);
   stash_for_null_only = rb0.owned_ref && nullable_local && !rb0.reads_v && !rb0.new_record && !reads_view;
   frees_displaced = rb0.owned_ref && (!vr.argument || rb0.entry_w != null);
   pre_cand = binds::projection_container_var(r.b, value) ?? (rb0.buffer_w ?? -1);

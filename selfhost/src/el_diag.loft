@@ -173,6 +173,7 @@ fn syn_type_spelling(p: syntax::Syntax, tp_idx: integer?) -> text {
   }
 }
 
+// @C119: a `?` after a tuple type is refused by name — a tuple has no sentinel or discriminant.
 fn check_syn_type(e: el::El, tp_idx: integer?) {
   if tp_idx == null {
     return;
@@ -611,6 +612,7 @@ fn loop_word_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, idx: int
   }
 }
 
+// `@FR-I-LoopWord`: `x#first = e` has no local to write; it is refused once, with the loop-word wording.
 fn emit_loop_word_err(cx: el::El, at: integer, word: text) {
   el::diag_error(cx, at, "`{word}` is the loop's own state, read and never written: it takes no `=`, no `&` argument and no `&` link — copy it into a local of your own (`i = {word}`); to jump through a vector, walk it with `while` and an index you keep");
 }
@@ -1000,6 +1002,7 @@ fn walk_fn_syn_diags(
     }
     SLet { at, fixed, name: lname, amp, tp, e: rhs } => {
       check_syn_type(cx, tp);
+      // loft#921 — an UPPER_CASE bind advises unless the name is a file-scope constant, wherever that is declared.
       if !fixed && !st.live_vars.contains(lname) && !st.known_globals.contains(lname) && is_all_upper_ident(lname) {
         el::diag_advice(cx, "upper-case-local", at, "Variable '{lname}' is UPPER_CASE — that style is reserved for constants");
       }
@@ -1007,6 +1010,7 @@ fn walk_fn_syn_diags(
       if existing_ci >= 0 {
         emit_const_modify_err(cx, at, st.consts[existing_ci]!, in_closure: st.lambda_live_floor > 0 && !is_live_in_current_fn(st, st.consts[existing_ci]!.name));
       }
+      // `@FR-B-Scope`: a binding starts when its statement completes, so a read of it in its own first bind is refused.
       if rhs != null && !st.live_vars.contains(lname) && !st.ended_vars.contains(lname) {
         self_at = expr_reads_var_at(cx.p, rhs!, lname, st.known_globals);
         if self_at >= 0 {
@@ -1601,6 +1605,7 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
                   _ => {}
                 }
               }
+              // `@FR-Const-VirtualReject`: `const`, before the name or the type, on a virtual field is refused.
               if has_const_mod && has_virtual_mod {
                 el::diag_error(e, fat, "`const virtual(…)` is redundant — a virtual field is already computed and read-only");
               }
@@ -1669,6 +1674,7 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
         if !is_op && (fnm == "OpEq" || fnm == "OpNe") {
           el::diag_warn(e, "op-eq-ordinary", at, "`fn {fnm}` is an ordinary function and is not called by `==` or `!=`");
         }
+        // `@FR-G-NoRefParam`: a function answering an `iterator` takes no `&` parameter; the first is refused.
         if is_iterator_syn_type(e.p, ret) {
           for pi in params {
             match e.p.nodes[pi]! {
@@ -2301,6 +2307,7 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
     if v.argument && (is_hidden_attr(e, d, v.name) || param_read_by_default(e, params, v.name)) {
       continue;
     }
+    // loft#661 — a local the body never names is a leftover of the first pass, not an unread local.
     // (A refused statement leaves no code, and the local it wrote is still the program's.)
     if !v.argument && !el_ir::reads_var(body_node, nr) && (body_clean || len([for w in vars.writes if w.nr == nr { 1 }]) == 0) {
       continue;
@@ -2312,6 +2319,7 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
     if v.argument && (el_ir::reads_var(body_node, nr) || fn_body_writes_var(e, body_node, nr)) {
       continue;
     }
+    // `@PLN125` — a local held only for its type's scope-end hook is used by being bound: no `never-read`.
     if !v.argument && ref_type_has_drop_hook(e, vtp) {
       continue;
     }
@@ -2758,6 +2766,8 @@ pub fn warn_fn_tail_not_jumped(e: el::El, f: ir::Function, d: integer) {
   diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "tail-call-not-jumped", msg, rej.pos.file, rej.pos.line, rej.pos.pos);
 }
 
+// `@FR-R-TailSelf`: each instance is asked whether its tail self-call can jump; one that cannot warns.
+// @C155: the warning names the instance's type arguments and why the call stays an ordinary call.
 pub fn warn_monomorph_tail_not_jumped(e: el::El, inst: integer, g: integer, bindings: vector<ir::TypeT>) {
   if ir_tail_frame::off() || ir_tail_frame::warn_off() {
     return;
@@ -3232,6 +3242,8 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
 }
 
 // Reject duplicate index declarations (`@FR-Col-Group`, `@FR-L-Null`, loft#1428).
+// @C113: a second `index` over one element type and one key in a structure is refused.
+// An index keeps its tree links in a field of the record, so two cannot share it (DESIGN_DECISIONS.md).
 pub fn reject_duplicate_index(e: el::El, d_nr: integer, a_name: text, a_type: ir::TypeT, at: integer) {
   match el_types::base(a_type) {
     TyIndex { n: elem, keys } => {

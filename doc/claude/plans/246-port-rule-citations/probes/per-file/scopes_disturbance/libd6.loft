@@ -1,0 +1,5 @@
+pub struct El { pub nm: text = "", pub a: integer = 0, pub b: integer = 0 }
+pub struct Sc { pub els: vector<El>, pub tag: text = "" }
+pub fn grow_field(sc: Sc, n: integer) { for _i in 0..n { sc.els += [El { nm: "g", a: 999, b: 999 }]; } }
+pub fn grow_vec(v: &vector<El>, n: integer) { for _i in 0..n { v += [El { nm: "g", a: 999, b: 999 }]; } }
+pub fn remove_first(sc: Sc, n: integer) { for _i in 0..n { sc.els.remove(0); } }

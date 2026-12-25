@@ -824,7 +824,7 @@ pub fn place_param(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
 
 // The table test of `Parser::work_buffer_candidate` with the definition declines a body can
 // meet (`work_buffer_def_decline`): a plain local `v: vector<scalar>` viewing one `__vdb_N`, in
-// a function a caller hands arguments.  The promotion itself (src/parser/work_buffer.rs, after
+// a function a caller hands arguments.  The promotion itself (after
 // pass 2) is not ported, so a body it may rewrite is refused rather than answered unpromoted.
 pub fn work_buffer_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
   d = el::def(e, e.context);

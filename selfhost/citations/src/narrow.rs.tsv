@@ -1,19 +1,15 @@
 uncarried	0
 port	selfhost/src/report.loft
+port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_def_types.loft
 registered	@F4	The port's narrow encoding is its own small library, the one its field reads and linked locals share.	lib/loft_ir/src/narrow.loft
 registered	@C83	The port's width of a narrow integer is chosen in its narrow-encoding library.	lib/loft_ir/src/narrow.loft
 registered	@FR-L-Narrow-Linked	The port gives a linked narrow local its slot in its narrow-encoding library.	lib/loft_ir/src/narrow.loft
-registered	@FR-B-Ref-Uniform	The port gives a linked narrow local a field's slot in its narrow-encoding library.	lib/loft_ir/src/narrow.loft
 registered	@PLN167	The port gives a linked narrow local its slot in its narrow-encoding library.	lib/loft_ir/src/narrow.loft
 registered	@FR-L-Ref	The port takes an element's width from its range where it names a vector's element.	selfhost/src/el_types.loft
 registered	@FR-L-Total	The port takes an element's width from its range where it names a vector's element.	selfhost/src/el_types.loft
 registered	formal/layout.md	The port takes an element's width from its range where it names a vector's element.	selfhost/src/el_types.loft
 registered	formal/types.md	The port tells the full integer apart where it asks whether a store narrows.	selfhost/src/el_convert.loft
 registered	@FR-E-Uncomp-NN	The port computes a declared range's default and its guard in its conversions.	selfhost/src/el_convert.loft
-registered	@C85	the port owes it: the loft-in-loft holdout loft-suite/rules/types/N-Reserve/152-the-fallback-and-failure-spellings-that-already-work.loft shows it
-registered	@PLN152	the port owes it: the loft-in-loft holdout loft-suite/rules/types/N-Reserve/152-the-fallback-and-failure-spellings-that-already-work.loft shows it
 registered	loft#1630	The port's `ir::IntegerSpec` holds `max` as a 64-bit `integer`, so a range wholly below zero has a bound with no unsigned field to misread it.
-registered	@FR-L-Narrow	the port owes it: the loft-in-loft holdout loft-suite/rules/tuples/T-Proj/102b-pass1-expected-errors.loft shows it
-registered	loft#1501	the port owes it: the loft-in-loft holdout loft-suite/rules/tuples/T-Proj/102b-pass1-expected-errors.loft shows it
 registered	@FR-L-Narrow-Spare	The port picks a narrow slot's kind, and the codes it spares, in its narrow-encoding library (`slot_of`).	lib/loft_ir/src/narrow.loft
-registered	@FR-L-Narrow-Enc	A `size(4)` whose range runs both below zero and past `i32` has no encoding and is refused by the port's `check_declared_size` (the plan 246 cell w64 passes both halves).	selfhost/src/el_definitions.loft

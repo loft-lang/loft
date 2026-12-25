@@ -48,6 +48,11 @@
 //!   writes `b` anywhere makes it unknown), the mint-if-absent `else null` form read as live,
 //!   and the call anywhere in the statement that runs it on every run ([`binding_call`]).
 //!
+//! - **The buffer's own guard, whatever the buffer holds.**  `OpFreeRefIfDistinct(b, v)` asks
+//!   nothing of `b`'s state: over a null `b` it frees nothing, and over a store the callee
+//!   answers that store.  A promoted buffer's guard stands under its entry witness, and goes
+//!   with it ([`guard_pair`]).
+//!
 //! `LOFT_BUFFER_GUARDS=report` lists each decided guard without changing it; `LOFT_NO_BUFFER_GUARDS=1`
 //! keeps every guard, `LOFT_NO_LIVE_BUFFER_GUARDS=1` the live-buffer ones, `LOFT_NO_BUFFER_AT_CALL=1`
 //! the ones only S3 reads; `LOFT_BUFFER_GUARDS=trace`
@@ -305,6 +310,8 @@ struct Walk<'d> {
     data: &'d Data,
     d: u32,
     guarded: u32,
+    /// `OpDistinctStore`, the entry witness's test around a guard.
+    distinct: u32,
     mode: Live,
     /// @PLN239 P4 S3: the buffer's state read through the enclosing lists, and the call
     /// anywhere in the statement that runs it.
@@ -347,6 +354,7 @@ fn drop_live_buffer(code: &mut Value, guarded: u32, data: &Data, d: u32, mode: L
         data,
         d,
         guarded,
+        distinct: super::alias_guards::identity_test(data),
         mode,
         wide,
         buffers,
@@ -728,19 +736,9 @@ fn decide_list(
     // Each statement's writes, gathered once for the list on its first guard.
     let mut stmt_writes: Option<Vec<Writes>> = None;
     for gi in 0..ops.len() {
-        let Value::Call(op, args) = ops[gi].unspan() else {
+        let Some((x, y)) = guard_pair(&ops[gi], walk) else {
             continue;
         };
-        let [first, second] = args.as_slice() else {
-            continue;
-        };
-        let (Value::Var(x), Value::Var(y)) = (first.unspan(), second.unspan()) else {
-            continue;
-        };
-        if *op != walk.guarded || x == y {
-            continue;
-        }
-        let (x, y) = (*x, *y);
         let sw = stmt_writes
             .get_or_insert_with(|| ops.iter().map(|st| Writes::of(st, data, false)).collect());
         if walk.answer_slots.contains(&(x, y)) {
@@ -771,7 +769,14 @@ fn decide_list(
         let Some((v, b, at, callee)) = found else {
             continue;
         };
-        let decided = match state_at(ops, at, loop_writes, up, b, data, walk.wide) {
+        // The buffer's own guard (`x` is `b`) asks nothing of its state: null, it has nothing to
+        // release, and naming a store, the callee answers that store.
+        let state = if x == b && buffer_guard_any_state() {
+            BufState::Live
+        } else {
+            state_at(ops, at, loop_writes, up, b, data, walk.wide)
+        };
+        let decided = match state {
             // The answer's own guard reads null as nothing freed; the buffer's does not.
             BufState::Live => match live_buffer_verdict(
                 data,
@@ -818,6 +823,42 @@ fn decide_list(
     }
     remove_statements(ops, &gone);
     total
+}
+
+/// The two locals `(x, y)` of the guard `OpFreeRefIfDistinct(x, y)`, bare or under the promoted
+/// buffer's entry witness (`if OpDistinctStore(x, w) <guard>`): one that never frees goes whole,
+/// its witness test with it.  `LOFT_NO_WITNESSED_BUFFER_GUARDS=1` reads only the bare form.
+fn guard_pair(op: &Value, walk: &Walk<'_>) -> Option<(u16, u16)> {
+    let pair = |args: &[Value]| match args {
+        [x, y] => var_of(x).zip(var_of(y)).filter(|(x, y)| x != y),
+        _ => None,
+    };
+    match op.unspan() {
+        Value::Call(g, args) if *g == walk.guarded => pair(args),
+        Value::If(c, then, other)
+            if matches!(other.unspan(), Value::Null)
+                && !crate::env_once!(
+                    std::env::var_os("LOFT_NO_WITNESSED_BUFFER_GUARDS").is_some()
+                ) =>
+        {
+            let (Value::Call(test, tested), Value::Call(free, args)) = (c.unspan(), then.unspan())
+            else {
+                return None;
+            };
+            if *test != walk.distinct || *free != walk.guarded {
+                return None;
+            }
+            let (named, _) = pair(tested)?;
+            pair(args).filter(|(freed, _)| *freed == named)
+        }
+        _ => None,
+    }
+}
+
+/// The buffer's own guard decided whatever the buffer holds at the call;
+/// `LOFT_NO_BUFFER_ANY_STATE=1` asks for a live buffer there too.
+fn buffer_guard_any_state() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_BUFFER_ANY_STATE").is_some())
 }
 
 /// What [`drop_live_buffer`] does with a guard it decides: remove it, list it, both

@@ -110,7 +110,7 @@ fn collect_loop_body_sets(node: &Value, mapping: &HashMap<u16, u16>, out: &mut V
 }
 
 /// Every variable assigned at any depth inside `node`.
-fn collect_sets_in(node: &Value, mapping: &HashMap<u16, u16>, out: &mut Vec<u16>) {
+pub(super) fn collect_sets_in(node: &Value, mapping: &HashMap<u16, u16>, out: &mut Vec<u16>) {
     if let Value::Set(v, _) = node.unspan() {
         let resolved = *mapping.get(v).unwrap_or(v);
         if !out.contains(&resolved) {
@@ -308,6 +308,11 @@ impl Scopes<'_> {
             // existing store, not to a `Set`: a REBUILD, and the record it overwrites is
             // released through its hook exactly as a reassigned one is.  The first
             // construction of a local (outside a loop) displaces nothing.
+            if let Value::Set(ov, value) = v.unspan()
+                && crate::keys::split_before_rebind()
+            {
+                self.split_ended_name(*ov, value, function);
+            }
             let rebuilt = self.in_place_rebuild(v, function, data);
             let rebind_release = self.vector_rebind_release(v, function, data);
             let mut keep_detach = Vec::new();
@@ -324,6 +329,7 @@ impl Scopes<'_> {
                     keep_detach = wrapped;
                 }
             }
+            let moved_build = self.closure_keep_moved_build(v, data);
             let call_rebind = self
                 .vector_call_rebind(v, function, data)
                 .or_else(|| self.closure_keep_rebind(v, function, data))
@@ -533,6 +539,7 @@ impl Scopes<'_> {
                 ls.extend(rebind_release);
                 ls.extend(call_release);
             }
+            ls.extend(moved_build);
             ls.extend(adopted_detach);
             // loft#1331 — DETACH an accumulator this statement repointed at a destination the
             // frame does not own, so the scope-exit sweep frees nothing instead of freeing the

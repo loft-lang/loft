@@ -185,6 +185,38 @@ the record on the passes that did not keep it, null on the one that did.  *Cells
 probes c1–c3, e1–e3.  *Red if wrong:* any of them under strict stores; a change in a plain
 function.  `(L-CapKeep)`'s "decided by store identity" sentence is restated here.
 
+*Record (2026-12-24) — S5 increment 1 built: a bind nothing reads after is a move.*  In a frame
+that builds no closure record itself and has no `&fn(…)` parameter, whose fn locals are only bound,
+called and returned, each `f = g` with `g` dead after it leaves no two names for one closure
+(`closure_keep::binds_all_move`; `scope_closure_keep.loft`).  The frame then needs no store test:
+the rebind releases what `f` held, and `g` is nulled by the bind.  One bind that fails the test
+leaves the whole frame as it was.  `LOFT_NO_KEEP_MOVE=1` moves none.  Guards:
+`tests/closure_bind_move.rs` (the emission) and the cell `L-CapKeep/239-a-closure-kept-by-a-bind-…`.
+
+*Increment 2 built: a build is a move into the local it is bound to.*  In such a frame a build
+`g = fn() {…}` hands its record to `g`: the statement after it empties the record local, and the
+backing of each vector literal the record captured (`builds_all_move`, `closure_keep_moved_build`).
+The hypothesis holds: the keep in an arm needs no run-time fact, and a pass that does not reach the
+build leaves the literal with the frame.  Declined, each because the store then has a second name:
+a capture, or a view of it (`y = x[0]`), read after the build; a capture that is no literal of the
+frame's own; a closure that answers a generator, whose frame reads the captures after `g` moves on;
+and a frame that yields, because a generator stopped early does not release what its fn locals
+hold.  Gate: 23 functions change, their store tests go from 405 to 5, none of the 557 protected
+ones.  Guards: `tests/closure_bind_move.rs` and `L-CapKeep/239b-a-closure-built-in-a-pass-…`.
+A capture that outlives the loop, kept on one pass (`probes/p5/kept-capture-of-the-frame.loft`),
+runs right and stays as it was, but the static checker reports three faults in it that no run has:
+the copy replaces that lowering, and the probe is to read clean then.
+*Increment 3 built: a frame that yields, a struct, a name bound again.*  A stopped generator
+releases what its fn locals hold (P6 S0), so a frame that yields takes the static move too.  A
+struct built in its local (`d = D { n: k }`) moves as a literal does, and a source bound again
+without being read counts as dead, on each path: `dead_after_each` walks the statements, arms and
+passes from the move (`closure_keep::Moved`).  A closure that answers a generator moves with its
+captures, because P6 S0 keeps it until the handle ends, and a call that only calls the closure is
+lent it.  Over the 251 coroutine and closure cells the emitted deciders fall: M2 by 198, M4 by 16,
+M3 by 9, M5 by 2.  Two functions ask more than before, both a wrong answer until S0: a closure with
+a second name, and one bound again in a loop that may run no pass.  Both want the copy.
+Next: (4) a keep whose source or capture is read again, which needs the copy (S8).
+
 **S6 — rebinds and rebuilds (M).**  A whole rebind of a captured local (`(L-CapRebind)`) and a
 rebuild of a closure that displaces its captures decide from P3's per-local ownership fact:
 a rebind after a build in the same path mints fresh and leaves the record its store; a second
@@ -219,6 +251,108 @@ member), x1 (a callee replaces the field the caller copied), s7 (a copy kept by 
 each is a shipped defect today (corruption, use after free, leak) and sound after.  *Red if
 wrong:* those cells, or any 2273 value moving (S3 kept them shared).  `(L-CapKeep)`'s
 share-count paragraph restated as V2.
+
+*S8, what is known before it is built.*  Its failing programs are `probes/p5/copy-*.loft`, each
+with the answer it is to print: a call's answer that is the argument on one arm, a lambda that
+answers a closure it captured, `link = param`, a local displaced while its pass still calls a
+lambda over it.  D-cor-6's two shapes are in `formal/coroutines.md`.  The copy is one compiled
+function per closure record, the mirror of the record's `OpDropAll`: a new record, the bytes
+copied, then a copy of the store behind each slot the drop cascade frees, the other slots shared.
+It is derived AFTER `capture_adoption` has settled which captures a record owns, since that pass
+edits and retires cascades.  A value whose lambda the text does not name reaches it through an
+operator that dispatches by the lambda's number, as `OpDropFnRef` does.  `_OpCopyAll` is another
+thing: it runs `operator copy` hooks on members a copy already made.
+
+*The copy's shape: generated functions, no operator.*  `scopes/capture_copy.rs` already copies a
+closure of plain captures inline, with operations every backend has: `OpDatabase`, `OpCopyRecord`,
+and a test of the lambda's number (`FnRefDnr`) that picks the record type.  Both bytecode writers
+and both C writers also build a fn value from a number and a reference known only at run time (the
+`fn_ref_field_read` block).  So an operator beside `OpDropFnRef` is not needed:
+1. **`<record>_OpCopyClosure(self) -> reference`**, one per closure record that is copied: a new
+   record, the bytes copied, and per captured store, under the guard the drop cascade has
+   (`OpConvBoolFromRef(OpGetDbRef(self, off))`), a copy of that store written into the slot.
+   `mark_borrowed_captures` strips a borrowed slot's walk from the cascade by that guard
+   (`scrub_slot`, `guard_on_owner`); it strips the copy by the same call, so the copy and the
+   release cannot disagree about what a record owns.
+2. **A chooser per fn type**, `if FnRefDnr(f) == L1 { … } else …` over the program's lambdas of that
+   type, for a value whose lambda the text does not name; a value without a closure is answered as
+   it is.  In a per-file build it belongs to the unit that sees the whole program, as the dispatch
+   of `loft_drop_closure` does.  Not probed yet.
+   Both are made only for a program that places a copy: made for every closure, they would change
+   what a program without one compiles to, which P5's identity gate forbids.
+3. **Placement**, in the scope pass, always in a function that sees what the closure captured: the
+   CALLER of a function that may hand its argument back; a lambda that answers a closure it
+   captured; a local whose closure another name holds (`h = f`, a capture) before a `&fn` link to
+   it is written through.
+Every copy is placed where the compiler knows two owners are needed: nothing is counted or compared
+at run time.
+
+*Where a copy may not go (measured on both backends, prototypes on the Rust side).*  A copy has its
+own stores, so a later write to the original does not reach it, and (L-CapHeap) says a closure sees
+the writes of a frame that is alive.  Two placements answer wrong where the program is right today:
+- **where the outer closure is built** (`copy-t1`, `copy-t3`): nothing has escaped yet;
+- **in the callee's arm** (`copy-e6`, `copy-f2`, `copy-f3`): `either` cannot know whether the frame
+  behind the closure it was lent is alive.  A lambda's record type says who releases a store, not
+  whose variable it is, so "copy what the record owns" is not enough there.
+
+*The placement that holds: the caller hands over a copy, the callee owns it.*  A moved variant
+(`src/variants.rs`) already owns a closure parameter and releases it on the exits that do not answer
+it, and `takes_closure` already makes its answer the caller's.  With the copy written by hand at the
+call every answer is right and nothing is freed twice; `copy-g1`, `copy-g3` and `copy-g4` leak only
+the closure `either` made, because the shared body is called.  The caller copies only a closure that
+captured no variable of a living frame; any other keeps today's route until its case is designed.
+
+*A loop's kept closure is not a first use.*  `copy-a-kept-closure-*.loft` are refused today.  Their
+copy belongs at the keep and must own what the original borrows, and release follows the lambda's
+number, so the copy needs a lambda of its own.  Written by hand as a factory it is right.
+
+*What a slot holds.*  A captured `P` and a captured `vector<P>` have the same slot type, but the
+build names the captured local, whose type tells them apart: no new stored fact.  An owner slot
+`p__own` beside `p` is the same store, copied once and written to both.
+
+*Build order.*  (a) built: an argument that is a closure nobody else names goes to the moved variant
+(no copy: `copy-g*`), where a call or every arm of a branch makes it; a lambda written in the
+argument still takes the shared body; (b) built: the caller's copy of a named closure from a factory
+(`copy-a1`, `copy-a2`; `src/closure_copy.rs`), where the call's answer has no name.  The copy is a
+function made from the factory (`<key>@cc`).  It declines a lambda that writes a capture, answers a
+store or builds a closure, and a capture that is a view, holds a hook, a key order, a reference or a
+closure: a copy of those would be told from the original, so they wait for S9;
+(c) the chooser, for a lambda known by number; (d) the lambda's answer and the link.
+
+*Owed across files.*  A per-file build has no moved variant of another file's function
+(`variants::in_reach`), so `lib::lend(true, lib::made(4))()`, where `lend` may hand its argument back,
+leaks its answer under `--native` and nowhere else.  A callee that only calls its argument is right:
+its header says so (`ONLY_CALLED`).  The unit of the callee has to emit the variant, or its header
+say that the caller's unit must.
+
+*The loft checker reports fewer findings than Rust's.*  With the cures on both report nothing for the
+`L-CapOwn/2961*` cells.  With each cell's own cure off, the loft port misses the findings Rust gives in
+`n_s_cond_build` (2961k) and `n_struct_written_twice` (2961i), and it reports two more in each of the
+2886 and 2889 cells.  One cause is known: the port
+does not follow a factory's captures (`factory_shared`) at all.  Open: port parity with a cure off.
+
+*The copy at the escape has no step yet (loft#3002).*  Two closures of a loop pass capture one value
+and both may outlive the pass: one takes the store, the other needs a copy.  Where the copy is taken is
+the design question: at the build it is wrong while the pass can still write the value (`copy-t1`,
+`copy-t3`), so it belongs at the end of the pass or at the move to the outer name.  Settle it on
+`probes/p5/3002-*.loft`, two of which write the value after the build.  Where both closures go to one
+struct name that never moves, no copy is needed: the frame keeps the store (`L-CapOwn/2961m`).
+
+*A write through a link waits for the third placement.*  The callee can release what `f = v`
+displaces only if every caller's local is that closure's one owner; after `h = f` it is not.
+A lent parameter cannot be the local: linking one is refused.  Failing until then: `f = made(j)`
+through a `&fn` parameter, once, in a loop, twice, under a condition, and through a local link.
+
+*The copy alone does not cure loft#2929.*  With the copy written out by hand in each program, no
+store is freed twice and every answer is right, and five still leak.  Three releases are missing
+beside it.  (1) The answer of a call that was lent a closure: built, `answer_is_the_callers`,
+the callee's body saying the parameter is only called.  (2) `f = v` through a `&fn` parameter
+releases nothing it displaces.  (A call through the link used to release the closure it called;
+it borrows it now, `L-CapOwn/2929t-…`.)  (3) The answer of a call through a function value (`h()()`): it may
+be a closure `h` captured, so it is the caller's only once a lambda answers a copy of what it
+captured.  A callee that hands back a parameter in one arm and a closure of its own in another
+(`if c { made(9) } else { f }`) copies the parameter in that arm; its answer is then the caller's
+on every path.
 
 **S9 — the meaning change: a write after the keep is not seen (S).**  An escape whose source is
 used after it COPIES at the escape (V3); the rest of `capture_takeover.rs` goes with its call at
@@ -264,6 +398,17 @@ caller's scope are done with it"), `(G-Hold)` (:229, "the frame is released with
 Cells: `rules/coroutines/G-Hold/*` (6), `G-Arg-Rebind/*` (3), `G-Arg-Share/*`; probes `d3/g1–g6`.
 
 ### Steps
+
+**S0 — the closure a generator reads has an owner that lasts (built 2026-12-24).**  `(G-Call)`
+says a capture lives as long as the handle, and nothing kept it: `f = mk(1); h = f(5); f = mk(9);
+h#next` read a released store.  D3's rule applied to the closure a frame reads, before the scan
+places any release (`src/scopes/called_closures.rs`): the name, where it lasts as long as the
+handle; a waiting local of the handle's block (`__fwait_N`), where the name is bound again; the
+frame (`OpCoroutineAdopt`), where the handle leaves and nothing reads the name after the call.
+Declined, D-cor-6: the name or a capture is read again while the handle leaves — P5 S8's copy.
+With it, a generator stopped early releases the closures its fn locals hold
+(`gen_facts::stopped_fn_locals`), but for one asked about by store identity.  Cells:
+`G-Call/a-closure-a-generator-reads-…`, `G-Hold/a-generator-stopped-before-its-end-releases-the-closure-…`.
 
 **S1 — the probes become cells (XS).**  g1–g6 move into `G-Hold`, `G-Arg-Rebind` and
 `G-Arg-Share` with today's values (`6`; `6 1`; `33`; `1 20 3 40`; `a1 b2`; `8`), both backends,

@@ -1,0 +1,6 @@
+struct E { k: text, v: integer }
+struct Holder { hs: vector<hash<E[k]>> }
+fn main() {
+  l: vector<hash<E[k]>> = [];
+  println("{len(l)}");
+}

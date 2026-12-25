@@ -227,8 +227,8 @@ agree.  The comparison instrument is `selfhost/compare/` ([1b-compare.md](1b-com
    manager, the debugger, the REPL, the language server, `gendoc` and the exports, then the
    selfhost harness and the comparison as loft programs; each part diffed against the Rust
    tool's output on the same input before the Rust part is removed.
-6. **Rust out of the project — when [§ The double implementation](#the-double-implementation--why-the-rust-side-stays-live)
-   says so, not at a date.**  The library leftovers (strand 10: `plugin_runtime`'s crates,
+6. **Rust out of the project — when the goals' checks of [@PLN254](../254-rust-out/README.md)
+   are green.**  The library leftovers (strand 10: `plugin_runtime`'s crates,
    the library CI's cargo build and rustc leg, the `bench.rs` twins) removed; the Rust
    implementation — every `src/*.rs`, the rustc backend (`src/generation/`), Cargo — moved to
    a repository of its own, kept as the REFERENCE implementation the answers are compared
@@ -262,16 +262,11 @@ find defects in the implementation it copies.
   Before the port's side changes, the rule under the disagreement is read
   (`doc/claude/formal/`, the chapter the cell is filed under) and the cell is hand-computed.
   When the rule sides with the port, the reference has the defect.
-- **A defect in the reference is fixed in the reference, never matched.**  The Rust
-  implementation is the single source of truth for the language until stage 6 retires it.
-  Its fix lands there, under the CLAUDE.md matrix-first protocol, with its cell in the
-  language suite under the rule; only then does the port follow the corrected result
-  exactly.  The port never closes a mismatch on its own side by matching a behaviour the
-  rule rejects, and never carries a behaviour the reference does not have.  So the port has
-  no authority over the language: its whole job is to make the diff empty, and the one
-  thing it may not do is make it empty by itself.  This is
-  [1b-interpreter.md § The dogfood rule](1b-interpreter.md#the-dogfood-rule-governs-every-step)
-  applied to the reference as well as to the language.
+- **A defect is fixed on both sides, the loft side first, and never matched.**  The formal
+  rule decides, not either implementation.  Its hand-computed cell goes in the language
+  suite under the rule, the loft side is made to answer it, and the Rust follows in the same
+  work ([§ Which compiler leads](#which-compiler-leads-owner)).  A mismatch is never closed
+  by copying a behaviour the rule rejects, whichever side has it.
 - **The reference's output is kept as a frozen corpus.**  The comparison reads the
   reference's layers from a stored run over the corpus and the language suite, regenerated
   whenever a reference fix lands, so the gate outlives the reference: after stage 6 the
@@ -295,11 +290,11 @@ exact sense: each is a disagreement between two independent implementations of a
 rule, caught by a byte diff, with a cell that pins it — never a decision buried in a writer
 nobody can rebuild.
 
-### The double implementation — why the Rust side stays live
+### The double implementation — while the Rust is here
 
-The Rust implementation is not frozen at the flip and not retired at a date (owner,
-2026-11-15): it is kept live, every language change landing on both sides, for as long as the
-ledger below says it earns its keep.  Stage 6 is taken when the ledger says so, never before.
+The Rust implementation is kept equal, every language change landing on both sides, until it
+leaves this repository: the cut is taken when the goals' checks of
+[@PLN254](../254-rust-out/README.md) are green.
 
 **What two live implementations buy.**  Every change is proved twice: the hand-computed cell
 says what is right, and the byte-equal comparison says both implementations agree with it.  A
@@ -319,8 +314,8 @@ cell, one IR.
 
 **The rules of a change while both sides live.**
 
-- **The cell first**, hand-computed against the formal rule; then whichever side is cheaper to
-  change; then the other to match under the byte-equal gate.
+- **The cell first**, hand-computed against the formal rule; then the loft side; then the
+  Rust to match under the byte-equal gate.
 - **A change is done when the survey reads equal again**, not when its own tests pass.  A
   join that lands with a non-zero differ count is the mirror lagging, and nothing else
   reports it.
@@ -331,49 +326,25 @@ cell, one IR.
 - **The loft side may be made clean at any time** under the refactor gate: a module redesigned
   is admitted when its outputs stay byte-identical over the corpus before and after.
 
-**The ledger, read with the weekly series.**  Two columns, both from what the tree already
-records:
+## Which compiler leads (owner)
 
-| column | what it counts | reads as |
-|---|---|---|
-| yield | friction-register rows and design → code notes the mirror produced that week | the second implementation reading the language |
-| burden | the lag from a change landing on one side to the survey reading equal again, and the commits that only carry the other side with no register row | transcription that taught nothing |
+**Loft-in-loft leads; the Rust follows, and is equal until it is gone.**
 
-The day to reconsider the Rust side is when the yield column stops growing while the burden
-column still does: the mirror then only repeats what the language already knows.  Until then a
-week with many design calls is the double implementation earning its keep, not a reason to
-stop.
+- **The order of a change:** the suite cell, then `selfhost/` and the `lib/loft_*` libraries it
+  consumes, then `src/`.  The design is taken on the loft side: a shape natural in Rust and
+  awkward in loft is a finding for the friction register, not a reason to design in Rust.
+- **Done means both.**  A change is complete when both sides give the hand-computed answer and
+  `lil_check.py` agrees on the programs it touches.  A difference the change brings in is a
+  red the change itself fixes, never a new holdout row: the holdout lists only shrink.
+- **Where they disagree,** the formal rule and the cell decide.  The Rust is no longer the
+  source of truth, and neither is the port.
+- **What is Rust alone** — the language server, the debug adapter, the registry client, the
+  test tooling — is changed where it is until @PLN254 ports it (its P3 and P4); a new tool is
+  written in loft.
+- **The end:** [@PLN254](../254-rust-out/README.md) takes the Rust out of this repository.
+  Nothing Rust is removed before loft builds itself (its P1).
 
-## After parity — which compiler leads (owner)
-
-Three stages, in order:
-
-1. **Until parity** — a change lands in the Rust compiler first and loft-in-loft follows (the
-   porter's backlog: `selfhost/bench/loft_in_loft.fails.tsv` and the `loft-in-loft.yml` shard
-   reports).  Those legs are advisory; no change or release is held to them.  After a `main`
-   merge, the porter catches up top-down from `git diff <last-synced>..origin/main -- src/` into
-   the matching `selfhost/src/` modules and reads CI's `loft-in-loft-<sha>-*` shard artefacts
-   rather than debugging affected corpus programs one by one
-   ([scope-pass-port.md § The loft-in-loft gate](scope-pass-port.md#the-loft-in-loft-gate)).
-   The porter ports against a base; a difference a language change brings in while the port
-   is under way is that change's, not the porter's.  The PR that joins the change records each
-   such program in the holdout list and raises `MAX_LIL_FAILS` by exactly those rows, in a
-   commit that names the change (the list itself is rewritten by `lil_check.py --write`, so it
-   carries no comments), so the list stays complete and attributed.
-2. **In force now** (owner) — the port is no longer under way, and nothing new lands on the
-   Rust side without the matching loft-in-loft code: a change is complete only when
-   `selfhost/` (and the `lib/loft_*` libraries it consumes) answers it too, checked with
-   `lil_check.py` on the programs the change touches.  A difference the change brings in is a
-   red the change itself fixes, never a new holdout row: the holdout list only shrinks, so the
-   port resumes from where it stood, never behind.  Its legs are to become a required check and
-   a release-gate leg.
-3. **Once the tooling is ported too** — about a month after parity, because the Rust compiler
-   carries much more than the compiler: the checkers, censuses, the test runner and the rest
-   of loft-main's tooling are ported to loft-in-loft in that month.  Then a change is made in
-   loft-in-loft FIRST and the Rust compiler catches up: the Rust writer's differences become
-   the reds.
-
-Stage 2's rule is in CLAUDE.md § Dogfood loop; the required check and the gate leg are still owed.
+Owed: the loft-in-loft legs as a required check and as a leg of the release gate.
 
 ## Honest floors + costs (do not design these away)
 

@@ -2157,7 +2157,7 @@ fn a_released_library_artifact_runs_compiled_without_rustc() {
         "interpreted, tri(10) = 46:\n{out}\n{err}"
     );
     assert!(
-        err.contains("install a C compiler") && err.contains("no compiled unit for this loft"),
+        err.contains("no compiled unit for this loft"),
         "CONTROL FAILED: without the artifacts the run did not report interpreting:\n{err}"
     );
 
@@ -2171,7 +2171,7 @@ fn a_released_library_artifact_runs_compiled_without_rustc() {
         "tri(10) = 46 with no rustc:\n{out}\n{err}"
     );
     assert!(
-        !err.contains("install a C compiler"),
+        !err.contains("no compiled unit for this loft"),
         "the run fell back for want of a compiler instead of adopting the fetched units:\n{err}"
     );
 
@@ -2218,7 +2218,7 @@ fn a_released_library_artifact_runs_compiled_without_rustc() {
     assert!(
         out.status.success()
             && String::from_utf8_lossy(&out.stdout).trim() == "46"
-            && !err.contains("install a C compiler"),
+            && !err.contains("no compiled unit for this loft"),
         "a fresh install did not run compiled:\n{err}"
     );
     let _ = fa::remove_dir_all(&fresh_home);

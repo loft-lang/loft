@@ -5519,8 +5519,11 @@ impl Parser {
                 // A PROJECTION is no fresh store, deps or not: `held(c, h).v[1..3]`
                 // reads a field of the call's result, whose `inline_container` keeps the
                 // release, and owning it freed that store a second time (`@FR-H-FreeTwice`).
+                // Nor is the read of a handle a record holds: in a closure body a captured
+                // vector is `OpGetDbRef(__closure, …)`, and the record keeps its release.
                 let fresh = matches!(data.unspan(), Value::Call(d, _)
-                        if !crate::use_analysis::is_projection_op(&self.data, *d))
+                        if !crate::use_analysis::is_projection_op(&self.data, *d)
+                            && self.data.def(*d).name() != "OpGetDbRef")
                     && subject_tp.deps_ref().is_none_or(|d| d.is_empty())
                     && !matches!(subject_tp.base(), Type::Text(_));
                 if !fresh {
@@ -7390,6 +7393,7 @@ impl Parser {
                 if let Some(vt) = self.iterator_as_vector(&mut value, &t, &td) {
                     t = vt;
                 }
+                self.slice_as_cursor(&mut value, &t, &td);
                 // A name READ must resolve — the check `expression()` makes of its operand,
                 // which a value parsed straight through `parse_operators` never met: a bare
                 // unknown name reported "Cannot assign unknown(0)" for a scalar field and
@@ -7935,6 +7939,7 @@ impl Parser {
                 if let Some(vt) = self.iterator_as_vector(&mut value, &tp, &declared) {
                     tp = vt;
                 }
+                self.slice_as_cursor(&mut value, &tp, &declared);
             }
             fields.push(v_block(
                 vec![Value::Text(field), value],
@@ -8259,6 +8264,7 @@ impl Parser {
         // Keep the opening brace's position to point the caret at the literal it names
         // (DIAGNOSTICS.md § Adding a code, step 4).
         let literal_pos = *self.lexer.pos();
+        let lambdas_named = self.lambdas_named;
         let declined_place = std::mem::take(&mut self.inplace_place_declined);
         let fresh_enum_field = std::mem::take(&mut self.fresh_enum_field);
         let mut place_hint: Option<Value> = None;
@@ -8678,6 +8684,7 @@ impl Parser {
             self.demote_declined.insert(demote_key);
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
+            self.reread_literal(demote_key, lambdas_named);
             return self.parse_object(td_nr, code);
         }
         // Was the destination hint the right call?  Only now can it be asked: the hint is valid
@@ -8717,6 +8724,7 @@ impl Parser {
             }
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
+            self.reread_literal(demote_key, lambdas_named);
             *code = Value::Var(v_nr);
             let outer = std::mem::replace(&mut self.inplace_hint_declined, true);
             let tp = self.parse_object(td_nr, code);
@@ -8738,6 +8746,7 @@ impl Parser {
             }
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
+            self.reread_literal(demote_key, lambdas_named);
             *code = hint;
             self.inplace_place_declined = true;
             return self.parse_object(td_nr, code);

@@ -518,6 +518,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         // parameter's handle, so the write lands in the caller's store, where a rebind of a
         // parameter is local (`@FR-F-ParamNoAssign`).  A `&` parameter (`L-CapRef`), a scalar or
         // a text (boxed in a cell), and every change in place are allowed.
+        // `@FR-F-ParamGrow` — only a whole `=` is refused: `p += [x]` and `p[i] = v` reach the caller.
         if !e.first_pass && cv >= 0 && vars.vars[cv].argument && rebinds_a_name(e, body!, c) {
           pbt = el_types::base(el_vars::tp(vars, cv));
           // (A struct-enum is shared as a struct is, so it is asked too — P17-D3.)
@@ -1503,6 +1504,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
         },
         _ => {}
       }
+      // loft#1391 — the value is built in a temp before the captured vector is cleared, so it may read it.
       vtmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: velm, dep: [] });
       vproj = len(el_types::deps(x.tp)) > 0 || len(el_types::deps(el_types::base(x.tp))) > 0;
       vfill: vector<ir::Node> = [];
@@ -1567,7 +1569,7 @@ fn forward_capture(e: el::El, vars: el_vars::Vars, c: text) -> boolean {
   false
 }
 
-// port: closures.rs fn add_field_exit_slots — `@FR-L-CapOwn` (loft#2889): every heap capture of
+// `@FR-L-CapOwn` (loft#2889): every heap capture of
 // a fn field's closure record gets an EXIT slot beside it, `<slot>__exit`, hidden and owning.
 // A frame that hands the struct holding the field to a call keeps what the record captured and,
 // at the store's release, writes it into this slot of whatever record the field holds then
@@ -1624,7 +1626,7 @@ pub fn add_field_exit_slots(e: el::El) {
   }
 }
 
-// port: closures.rs fn capture_attr — the attribute name of closure record `rd` that holds
+// The attribute name of closure record `rd` that holds
 // lambda `lambda`'s capture `name` (`<name>__<lambda>` when aliased in the union closure record
 // every lambda written into one fn field shares, loft#1874).
 pub fn capture_slot(e: el::El, lambda: integer, rd: integer, name: text) -> text {
@@ -3005,7 +3007,7 @@ fn collect_fn_param_forwards(n: ir::Node, v_nr: integer, callees: &vector<intege
   }
 }
 
-// `@FR-L-Escape` (`src/parser/closure_flow.rs`): refuse passing a capturing closure to a callee
+// `@FR-L-Escape`: refuse passing a capturing closure to a callee
 // parameter that keeps it in a collection or a struct field (directly or through a forwarder).
 pub fn check_closure_keeps(e: el::El) {
   if len(e.closure_args) == 0 {

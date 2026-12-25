@@ -390,7 +390,11 @@ fn call_pair_covers(
 /// mint of the buffer heads a covering literal ([`complete_writes`]'s `db_vars`), and every
 /// `return` of the buffer follows such a mint in its own block.  A recursive chain answers no
 /// past two levels.
-fn buffer_complete(data: &Data, stores: &Stores, f: u32) -> bool {
+pub(crate) fn buffer_complete(data: &Data, stores: &Stores, f: u32) -> bool {
+    // A callee placed from its header answers what its body answered where it was read.
+    if let Some(answer) = crate::scopes::placed_fact(data, f, crate::scopes::FACT_BUFFER_COMPLETE) {
+        return answer.is_some();
+    }
     let def = data.def(f);
     let Some(rb) = def
         .hidden_return_buffer_attr()

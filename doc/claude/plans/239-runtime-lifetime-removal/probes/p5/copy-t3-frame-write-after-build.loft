@@ -1,0 +1,5 @@
+// @PLN239 P5 S8, @FR-L-CapHeap — the same over a struct of the frame around the loop; right today.
+// Prints `70 7` and `80 8`.
+struct P { a: integer }
+fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
+fn main() { p = P { a: 1 }; x = fn() -> integer { p.a }; for i in 0..2 { g = fn() -> integer { x() * 10 }; p.a = 7 + i; println("{g()} {x()}"); } }

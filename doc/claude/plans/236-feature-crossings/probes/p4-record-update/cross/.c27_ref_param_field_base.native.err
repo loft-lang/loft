@@ -1,0 +1,7 @@
+advice[slow-reference-parameter]: `&` on parameter `w` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cross/c27_ref_param_field_base.loft:8:17
+  |
+8 | fn zero(w: &W) { w.boss = Unit { hp: 0, ..w.boss }; }
+  |                 ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

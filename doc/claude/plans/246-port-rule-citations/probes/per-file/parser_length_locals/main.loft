@@ -1,0 +1,25 @@
+use libl4;
+// expected: -1967 -1989
+// before(): v = [11,22] after the trim, so v[2], v[3] are null: 11 + 22 - 1000 - 1000 (a stale length local reads 843)
+// inside(): 5, then trimmed to [5,6]: 5 + 6 - 1000 - 1000 (stale: 26)
+fn before() -> integer {
+  v = [11, 22, 33, 777];
+  n = len(v);
+  libl4::trim(v, n - 2);
+  t = 0;
+  for i in 0..n { t += v[i] ?? -1000; }
+  t
+}
+fn inside() -> integer {
+  v = [5, 6, 7, 8];
+  n = len(v);
+  t = 0;
+  for i in 0..n {
+    t += v[i] ?? -1000;
+    if i == 0 { libl4::trim(v, n - 2); }
+  }
+  t
+}
+fn main() {
+  print("{before()} {inside()}");
+}

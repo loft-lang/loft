@@ -236,6 +236,18 @@ impl Run<'_> {
         }
     }
 
+    /// The literal's backing `b` of `OpGetField(b, 0, …)`, the vector in its one field.
+    fn backing_of_field(&self, x: &Value) -> Option<u16> {
+        let Value::Call(d, args) = x.unspan() else {
+            return None;
+        };
+        let b = Self::first_var(args, 0)?;
+        (self.data.def(*d).name() == "OpGetField"
+            && matches!(self.data.def(self.d_nr).variables.tp(b).base(), crate::data::Type::Reference(r, _)
+                if self.data.def(*r).name().starts_with("main_vector<")))
+        .then_some(b)
+    }
+
     /// The code generator emits no `OpFreeRef` of a never-free variable
     /// (`Codegen::generate_call`, S34), including one a move made never-free.
     pub(super) fn free_not_emitted(&self, x: u16) -> bool {
@@ -569,6 +581,28 @@ impl Run<'_> {
         spared
     }
 
+    /// `cleared` hold nothing from here on: a variable handed on, and emptied since, has no value
+    /// left for a second hook (`@FR-H-DropOnce`).
+    fn hand_offs_emptied(&self, cleared: &[SKey], st: &mut State) {
+        let function = &self.data.def(self.d_nr).variables;
+        let emptied: Vec<u16> = st
+            .flags
+            .iter()
+            .filter(|(_, on)| **on)
+            .filter_map(|(&flag, _)| {
+                let v = function.var(crate::variables::VarName::made(
+                    function.name(flag).strip_prefix("__hoff_")?,
+                ));
+                let named = v != u16::MAX
+                    && Self::stores_of(&Self::pts(st, v))
+                        .iter()
+                        .any(|k| cleared.contains(k));
+                named.then_some(flag)
+            })
+            .collect();
+        st.emptied.extend(emptied);
+    }
+
     /// `@FR-H-Lease`, `@FR-H-DropOnce`: a drop hook run on a variable whose value this path has
     /// handed on (its hand-off flag `__hoff_<v>` written true: the value moved into another
     /// structure, which drops it) runs the hook a second time for one value (a `return`
@@ -582,6 +616,7 @@ impl Run<'_> {
             return;
         };
         let unless = self.spared_by_guards(v);
+        self.hook_on_buffer(d, v, &unless, st);
         // A hook on a store whose lease a code-generator copy took runs it a second time for
         // one value: the copy's own release runs it too (`@FR-H-Lease`).
         let twice = Self::stores_of(&Self::pts(st, v))
@@ -662,6 +697,7 @@ impl Run<'_> {
                 std::env::var_os("LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP").is_some()
             );
         for k in Self::stores_of(&Self::pts(st, v)) {
+            st.owed.remove(&k);
             if unless.is_empty() {
                 st.dropped.insert(k);
                 if !displaced {
@@ -677,7 +713,7 @@ impl Run<'_> {
             "__hoff_{}",
             function.name(v)
         )));
-        if flag == u16::MAX || st.flags.get(&flag) != Some(&true) {
+        if flag == u16::MAX || st.flags.get(&flag) != Some(&true) || st.emptied.contains(&flag) {
             return;
         }
         let name = self.var_name(v);
@@ -825,15 +861,32 @@ impl Run<'_> {
     ) -> Option<(State, Val)> {
         let ops = self.ops;
         let mut st = st;
+        // `@FR-G-Call` — the closure moves into the generator's frame, whose end releases it and
+        // what it captured: this frame is done with it, and the name holds nothing.
+        if self.data.def(d).name() == "OpCoroutineAdopt"
+            && let [handle, Value::Var(f)] = args
+        {
+            let (mut s, val) = self.eval(handle, st)?;
+            let closure = Self::read(&s, *f);
+            Self::hand_on(&mut s, &closure);
+            self.bind(&mut s, *f, &Val::null());
+            return Some((s, val));
+        }
         self.handed_off_drop(d, args, &mut st);
+        self.buffer_written(d, args, &mut st);
+        self.emptied_at_scope_end(d, args, &st);
+        self.record_emptied(d, args, &st);
+        self.buffer_held(d, args, &mut st);
         // An append moves the source's elements, and their lease with them, into the
         // destination (a tuple member's move, `OpAppendVector(_tupcopy_N, t.0)`): the source's
-        // wrapper is freed bare after it.
-        if self.data.def(d).name() == "OpAppendVector"
+        // wrapper is freed bare after it.  An adoption is the same move, of a returned answer into
+        // the caller's buffer (`OpAdoptVector(__retbuf, __fwd)`, loft#2984).
+        if matches!(self.data.def(d).name(), "OpAppendVector" | "OpAdoptVector")
             && let Some(src) = args.get(1)
         {
             for k in Self::stores_of(&Self::copy_source_pts(&st, src)) {
                 st.dropped.insert(k);
+                st.owed.remove(&k);
             }
         }
         // A cleared collection holds nothing a hook releases: a hook after the clear finds it
@@ -842,9 +895,16 @@ impl Run<'_> {
         if self.data.def(d).name() == "OpClearVector"
             && let Some(x) = args.first()
         {
-            for k in Self::stores_of(&Self::copy_source_pts(&st, x)) {
-                st.hooked_this_pass.retain(|(h, _)| *h != k);
+            // A literal's backing is emptied through its one field (`emptied_backing`).
+            let cleared = match self.backing_of_field(x) {
+                Some(b) => Self::stores_of(&Self::pts(&st, b)),
+                None => Self::stores_of(&Self::copy_source_pts(&st, x)),
+            };
+            for k in &cleared {
+                st.hooked_this_pass.retain(|(h, _)| h != k);
+                st.owed.remove(k);
             }
+            self.hand_offs_emptied(&cleared, &mut st);
         }
         if d == ops.copy_record
             && let Some(src) = args.first()
@@ -958,8 +1018,8 @@ impl Run<'_> {
         // the release of `old` that follows finds nothing.  Followed where the share is
         // certain: `old` names exactly the one store `new` names; and where `new` names exactly
         // one store `old` may hold among others, `old` lets go of that one; where `new` names
-        // that one store or null, the two are its alternative holders.  Elsewhere `old` keeps
-        // its stores, which can only keep a finding, never invent one.
+        // that one store or something `old` never holds (null, a caller's store, another one),
+        // the two are its alternative holders.  Elsewhere `old` keeps its stores.
         // `LOFT_RECORDS_NO_DETACH_PART=1` reads the partial case as keeping every store, and
         // `LOFT_RECORDS_NO_DETACH_MAYBE=1` the alternative one.
         if self.data.def(d).name() == "OpFnRefDetachShared"
@@ -1040,15 +1100,19 @@ impl Run<'_> {
                 if let Some(info) = s.stores.get_mut(&k) {
                     forget_holder(info, old);
                 }
-            } else if let [k] = Self::stores_of(&named)[..]
-                && named.iter().all(|p| *p == Pt::Store(k) || *p == Pt::Null)
+            } else if let [k] = Self::stores_of(&named)
+                .into_iter()
+                .filter(|k| held.contains(&Pt::Store(*k)))
+                .collect::<Vec<_>>()[..]
+                && !named.contains(&Pt::Unknown)
                 && s.stores
                     .get(&k)
                     .is_some_and(|i| i.live.contains(&old) && i.alts.is_empty())
                 && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_MAYBE").is_some())
             {
-                // …or `new` names that one store or null (`pick = if c { fwd } else { inner }`,
-                // `inner` capturing nothing, loft#2925) while `old` holds it on every path: on
+                // …or `new` names that one store or one `old` does not hold (`pick = if c { fwd }
+                // else { inner }`, `inner` capturing nothing, loft#2925; `r = larger(p, f)`, `p` a
+                // parameter) while `old` holds it on every path: on
                 // each path exactly one of the two names it after the detach, so `old` keeps it
                 // as one alternative and `new` is the other, and a release of `old` ends it only
                 // where `old` still names it.
@@ -1703,6 +1767,17 @@ impl Run<'_> {
         {
             Self::carry_points(&mut s, src, dst);
         }
+        // The lease of what an appended CALL answers moves with its elements too (`q += f(2)`):
+        // only the evaluated argument says which store that is.
+        if def.name() == "OpAppendVector"
+            && let (Some(Value::Call(..)), Some(answer)) =
+                (args.get(1).map(Value::unspan), vals.get(1))
+        {
+            for k in Self::stores_of(&answer.pts) {
+                s.dropped.insert(k);
+                s.owed.remove(&k);
+            }
+        }
         // …and a whole collection's: the copied elements point where the source's did
         // (`out.items = v`, `out.items += v`, a keyed `out.m = m`; loft#2907).
         let coll = match def.name() {
@@ -1993,6 +2068,13 @@ impl Run<'_> {
                 }
             }
         }
+        // `@FR-G-Call` — a handle written into a holder: the holder reads what its frame reads.
+        if self.data.def(d).name() == "OpSetDbRef"
+            && let Some(h) = self.holder_root(args.first())
+            && let Some(value) = args.get(2)
+        {
+            self.frame_reads(&mut s, h, value);
+        }
         // `OpReplaceKeyed(src, dst, tp)` wipes `dst`'s records and any co-located iteration
         // scratch in place (`@FR-I-Replace`), just as `OpDatabase` re-initialises a host store.
         if def.name() == "OpReplaceKeyed"
@@ -2017,14 +2099,15 @@ impl Run<'_> {
         // A fn-ref answer carries its closure record's store (`FnRef(_, w)` reads `w`), which
         // its type does not say: a callee handing its fn-typed parameter back (`fn pass(f) ->
         // fn(…) { f }`, summary `Arg`) answers the record its CALLER built, and the caller's
-        // holder then names it beside the record's own local (loft#2512).  A closure the callee
-        // builds and answers (`Fresh`) still reads as holding nothing: following it through a
+        // holder then names it beside the record's own local (loft#2512).  So does one that builds
+        // its answer on another path (`Join`, loft#2929).  A closure the callee
+        // always builds (`Fresh`) still reads as holding nothing: following it through a
         // rebind and a branch join is a step the records do not take yet.
         // `LOFT_RECORDS_NO_FN_RETURN=1` reads every fn-ref answer as holding nothing.
         let fn_answer = matches!(def.returned().base(), crate::data::Type::Function(..))
             && matches!(
                 self.summaries.get(&d),
-                Some(Summary::Arg(_) | Summary::Args(_))
+                Some(Summary::Arg(_) | Summary::Args(_) | Summary::Join(_))
             )
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_RETURN").is_some());
         // A `par` loop's queue names the vector it iterates and its worker; the rows the body
@@ -2328,6 +2411,7 @@ impl Run<'_> {
             }
         }
         let summary = self.summaries.get(&d).copied().unwrap_or(Summary::Unknown);
+        self.buffer_handed(summary, args, &mut s);
         let val = match summary {
             Summary::Bottom => Val::null(),
             Summary::Unknown => Val::unknown(),
@@ -2574,6 +2658,8 @@ impl Run<'_> {
                 s.placeholders.remove(k);
             }
         }
+        self.handed_no_buffer(d, args, &s);
+        self.buffer_refilled(d, args, &val.pts, &mut s);
         for k in Self::stores_of(&val.pts) {
             if buffers.contains(&k) {
                 s.dropped.remove(&k);

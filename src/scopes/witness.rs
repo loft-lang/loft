@@ -1145,6 +1145,56 @@ pub(super) fn mints_a_store_the_target_does_not_hold(
     args.iter().all(|a| !a.reads_var(v) && !a.reads_var(ov))
 }
 
+/// Is there a path on which `buf`, a local renamed onto the return buffer, is not built yet where
+/// this body leaves with another answer or builds it (loft#2976)?  No only where the first of the
+/// body's own statements to do either is a build of `buf`: every later point then has it built.
+/// A build in an arm or a loop is one some path skips; the null-guarded mint is a build, since
+/// `buf` holds a store past it either way.
+pub(super) fn may_be_unbuilt(code: &Value, buf: u16, data: &Data) -> bool {
+    let mint = data.def_nr("OpDatabase");
+    let builds = |n: &Value| match n {
+        Value::Set(v, val) => *v == buf && !matches!(val.unspan(), Value::Null),
+        Value::Call(d, args) => {
+            *d == mint
+                && matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == buf)
+        }
+        n => crate::live_buffer::buffer_mint_if_absent(n, buf, mint),
+    };
+    let answers = |e: &Value| matches!(e.tail().unspan(), Value::Var(v) if *v == buf);
+    first_unbuilt(code, &builds, &answers).unwrap_or(!answers(code))
+}
+
+/// [`may_be_unbuilt`] over the statements of `node` in order: `Some(false)` at the build every
+/// later statement passes, `Some(true)` at an exit or a build ahead of it, `None` past the end.
+fn first_unbuilt(
+    node: &Value,
+    builds: &dyn Fn(&Value) -> bool,
+    answers: &dyn Fn(&Value) -> bool,
+) -> Option<bool> {
+    match node.unspan() {
+        Value::Block(bl) => bl
+            .operators
+            .iter()
+            .find_map(|op| first_unbuilt(op, builds, answers)),
+        Value::Insert(ops) => ops.iter().find_map(|op| first_unbuilt(op, builds, answers)),
+        op if matches!(op, Value::If(..)) && builds(op) => Some(false),
+        // The value of the build is evaluated before it.
+        op => {
+            let mut inner = false;
+            op.for_each_child(&mut |c| {
+                inner |=
+                    c.any_node(&mut |n| builds(n) || matches!(n, Value::Return(e) if !answers(e)));
+            });
+            let leaves = matches!(op, Value::Return(e) if !answers(e));
+            if inner || leaves {
+                Some(true)
+            } else {
+                builds(op).then_some(false)
+            }
+        }
+    }
+}
+
 /// Does this body ever displace a store held by the return-buffer parameter `v`?
 ///
 /// The pre-scan answer to *"is a runtime ownership witness worth a slot here?"* — asked once

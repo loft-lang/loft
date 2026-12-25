@@ -2127,6 +2127,7 @@ fn followed_removal_node(
 }
 
 // `@FR-Col-Group`, `@FR-I-Position` — `OpHashRemove(v, rec, tp)` of the walked vector.
+// loft#2851 — finds where the record lay from the walk's own element, so `x#index` stays x's position.
 fn followed_hash_removal_node(
   e: el::El,
   f: &ir::Function,

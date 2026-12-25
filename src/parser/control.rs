@@ -2143,6 +2143,8 @@ pub(super) fn discards_a_fresh_value(v: &Value, data: &crate::data::Data) -> boo
 fn fresh_on_every_path(v: &Value, data: &crate::data::Data, set_fresh: &mut Vec<u16>) -> bool {
     match v.unspan() {
         Value::Call(d, _) => !crate::use_analysis::is_projection_op(data, *d),
+        // A function value answers a store of its own (loft#2984).
+        Value::CallRef(..) => crate::keys::binds_in_arms(),
         Value::Var(x) => set_fresh.contains(x),
         Value::Block(bl) if bl.name == "Object" => true,
         Value::Block(_) | Value::Insert(_) => {

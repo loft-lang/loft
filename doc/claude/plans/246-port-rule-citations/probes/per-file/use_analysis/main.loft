@@ -1,0 +1,13 @@
+use libo;
+// expected: 3 3 60 30   (no double free / leak report)
+// names hands its caller's return buffer on to the placed libo::keys; how the value comes back
+// (in the buffer handed in / a fresh store) is a fact of keys' body the header does not carry.
+fn names(v: vector<integer>, d: integer) -> vector<integer> { libo::keys(v, d) }
+fn count(v: vector<integer>, d: integer) -> integer { len(names(v, d)) }
+fn addup(v: vector<integer>, d: integer) -> integer { t = 0; for x in names(v, d) { t += x; } t }
+fn main() {
+  v: vector<integer> = [];
+  for j in 0..3 { v += [10 * j + 10]; }
+  z = len(v) - 2;
+  print("{count(v, z)} {count(v, z + 1)} {addup(v, z)} {addup(v, z + 1)}");
+}

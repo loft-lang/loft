@@ -9,7 +9,7 @@ A child of [README.md](README.md) § The path.  **"Main switched" means one thin
 `loft` binary CI gates and a release ships is built from the loft sources through the C seed
 (rust-free-build.md (`rust-free-build.md`)), with no Rust in its path, while the Rust
 implementation stays live beside it as the comparison under
-[README.md § The double implementation](README.md#the-double-implementation--why-the-rust-side-stays-live).
+[README.md § The double implementation](README.md#the-double-implementation--while-the-rust-is-here).
 The phases below are read off the two streams' own position tables; each ends at a gate the
 tree can measure, and the measured numbers are the streams' at the date of this page's last
 edit — the live ones are in rust-free-build.md § Where it stands (`rust-free-build.md`),
@@ -21,6 +21,10 @@ edit — the live ones are in rust-free-build.md § Where it stands (`rust-free-
 > [rust-dependencies.md](rust-dependencies.md) (what the runner still takes from Rust).
 
 ## Where each part stands (2026-11-15)
+
+> **The positions are generated:** [../254-rust-out/POSITIONS.md](../254-rust-out/POSITIONS.md) (`make rust-left`) lists the surveys'
+> baselines with the suite commit each was written against, and the Rust this tree still
+> holds.  A count on this page is a report of the day it was typed.
 
 | part | measured | remaining |
 |---|---|---|

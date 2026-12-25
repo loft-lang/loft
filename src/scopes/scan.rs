@@ -7,6 +7,7 @@
 
 use super::Scopes;
 use super::backings::member_backing;
+use super::convert::collect_sets_in;
 use super::disturbance::{disturbance_site, disturbance_via, report_materialised_view};
 use super::free_vars::Delivered;
 use super::handoff::{collect_drop_transferred, drop_bearing_source};
@@ -516,6 +517,17 @@ impl Scopes<'_> {
                 // the body touches is unreliable afterwards.  Keep only the
                 // entries the body left unchanged.
                 let owned_before = self.owned_refs.clone();
+                // The backing a vector's latest bind filled is unknown in a body that binds it
+                // (a later pass arrives with that bind's own) and after it (it may run no
+                // pass): `collection_backings_at_end` then asks every one.
+                if crate::keys::call_bind_backing() {
+                    let mut bound = Vec::new();
+                    for op in &lp.operators {
+                        collect_sets_in(op, &self.var_mapping, &mut bound);
+                    }
+                    self.bind_backing.retain(|k, _| !bound.contains(k));
+                }
+                let binds_before = self.bind_backing.clone();
                 let views_before = self.view_backing.clone();
                 let backing_before = self.construction_backing.clone();
                 let mints_before = self.tuple_call_mint.clone();
@@ -546,6 +558,10 @@ impl Scopes<'_> {
                 let owned_after_body = std::mem::replace(&mut self.owned_refs, owned_before);
                 self.owned_refs
                     .retain(|k, _| owned_after_body.contains_key(k));
+                if crate::keys::call_bind_backing() {
+                    self.bind_backing
+                        .retain(|k, b| binds_before.get(k) == Some(b));
+                }
                 self.view_backing
                     .retain(|k, b| views_before.get(k) == Some(b));
                 self.construction_backing
@@ -1118,7 +1134,8 @@ impl Scopes<'_> {
                 Value::Insert(ops.iter().map(|v| self.scan(v, function, data)).collect())
             }
             Value::Drop(inner) => {
-                let scanned = self.scan(inner, function, data);
+                let opened = super::args::opened_value_call(inner);
+                let scanned = self.scan(opened.as_ref().unwrap_or(inner), function, data);
                 // loft#2677 — the scanned value may carry its source position: a `Span` around
                 // the `Insert` a lifted argument made (`visit(t, []);`, the vector literal hoisted)
                 // hid the shape below, so the discarded call's owned result was never lifted
@@ -1286,6 +1303,17 @@ impl Scopes<'_> {
         self.var_scope.insert(v, scope);
     }
 
+    /// Is `v` a temporary, and `store` the backing of a local the program declared before it?
+    /// The store releases in that local's turn (`@FR-H-Drop`): the temporary a literal is built
+    /// in, in an arm of the local's rebind, does not take it.
+    fn held_by_a_name(&self, v: u16, store: u16, function: &Function) -> bool {
+        function.is_compiler_generated(v)
+            && !crate::keys::no_named_turn()
+            && self.var_order.iter().any(|&x| {
+                !function.is_compiler_generated(x) && function.tp(x).depend().contains(&store)
+            })
+    }
+
     /// Register `v` at the current scope, in its declaration turn.
     pub(super) fn register_binding(&mut self, v: u16, function: &Function) {
         self.put_scope(v);
@@ -1320,6 +1348,7 @@ impl Scopes<'_> {
                 records.push(d);
             } else if (name.starts_with("__vdb_") || (collection && name.starts_with("__ref_")))
                 && let Some(pos) = self.var_order.iter().position(|&x| x == d)
+                && !self.held_by_a_name(v, d, function)
             {
                 self.var_order.remove(pos);
                 self.var_order.push(d);

@@ -103,7 +103,7 @@ Open, in order:
    A member in a cross-file call cycle built alone, its peers placed, is
    [@PLN253](../253-cycle-member-alone/README.md).
 5. **The header image** — mapped, a sidecar in the image, decoded lazily.
-6. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
+6. **B14** (loft#2903): done — an interpreted run builds no library unit before it starts, the
    store guard leaves a unit's key alone, and a unit build names its phase.  It stands on
    nothing above and keeps `loft-libs-world`'s `hex_ground` guide inside its CI bound.
 7. **A6** (the type table in one unit), **A8** (the hot runtime compiled once), a `sqlite:`
@@ -304,7 +304,7 @@ whole-program build, on the interpreter's image and in the C.
 | **P5** — the link step | the shared unit written from headers alone | the linked program's output equals the one-unit build's over the suite's multi-file programs | Built (B9) |
 | **P6** — the driver, and the default | one file in, one object and one header out; a program build walks its files and compiles those whose source or headers moved (`Q6`) | a compiler wrapper counts: one body edited → one front-end run and one C compile; a field added → the file and its readers; nothing edited → none | Driver built (B10a–d); the default is open |
 | **P7** — the crossing pass | the command crossed with packages, dependencies, `loft test`, the lints, the caches, a moved tree | [probes/](probes/) | Open (B11) |
-| **P8** — an interpreted run starts at once (loft#2903) | a run builds no library unit before it starts; it adopts a fresh one or interprets; the store guard does not key a unit apart; a unit build names its phase | design.md B14: a cold `--interpret` run writes no `native-auto/` and answers as `--native`; the `hex_ground` guide cold | Open (B14) |
+| **P8** — an interpreted run starts at once (loft#2903) | a run builds no library unit before it starts; it adopts a fresh one or interprets; the store guard does not key a unit apart; a unit build names its phase | design.md B14: a cold `--interpret` run writes no `native-auto/` and answers as `--native`; the `hex_ground` guide cold | Done (B14) |
 
 ## Phase ordering
 

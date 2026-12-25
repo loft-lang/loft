@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-H-RefHome`, `@FR-H-Removed` (src/scopes/stored_refs.rs `stored_reference_homes`,
+// `@FR-H-RefHome`, `@FR-H-Removed` (`stored_reference_homes`,
 // loft#2612, loft#2621, loft#2859): a record a stored reference names lives as long as its
 // holder — hoisting deeper-block homes to the holder's enclosing block, checking re-minted holder
 // copies and loop/outliving escapes, and clearing or refusing home-local nulls.
 //
-// `own_fresh_binds` (src/parser/expressions.rs): a vector local that borrows at one bind and is
+// `own_fresh_binds`: a vector local that borrows at one bind and is
 // bound to a call's fresh vector result at another takes an owner for that result.  It reads the
 // callee's declared result as the pass meets it, so a loft callee declared further down — whose
 // result borrow its own body has not declared yet — is wrapped while one declared above is not.
@@ -481,7 +481,7 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node, opt_cache: o
     }
   }
   if len(w.hoists) > 0 {
-    // Sort by `block` ascending so outermost holder wins per owner (`match_fields.rs:1987`).
+    // Sort by `block` ascending so outermost holder wins per owner.
     ordered: vector<RefHoist> = [];
     for h in w.hoists {
       pos = len(ordered);
@@ -2844,7 +2844,7 @@ fn store_binds(e: el::El, vars: ir::Function, n: ir::Node, v: integer) -> intege
   c
 }
 
-// H7, `Parser::rotate_loop_retbufs` (src/parser/expressions.rs; its doc comment is the spec): a
+// H7, `Parser::rotate_loop_retbufs`: a
 // function returning a heap value clears the caller's return buffer on entry, and a loop runs
 // one call site again — after one round the target IS the site's `__ref_N`, so the next call
 // would clear its own argument.  Such a site takes a second buffer and the two are rotated after

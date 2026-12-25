@@ -664,7 +664,6 @@ pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fi
   el_ex_into::update_writes(e, vars, r, d, fields)
 }
 
-// port: objects.rs literal_instance
 // A literal of a generic struct, or of a generic enum's variant (`Grid { cells: [m], w: 1 }`),
 // names the instance its field values bind: each type variable, in header order, takes the
 // first field whose declared type mentions it and whose value resolves it (`resolve_type_var`),
@@ -1004,7 +1003,7 @@ pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<i
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   ops = list!;
-  // port: objects.rs parse_object_inner (`@FR-O-Detach`, loft#2667) — deferred detach when a
+  // `@FR-O-Detach`, loft#2667: deferred detach when a
   // literal rebinding `rebind_dest` inside a loop reads what `rebind_dest` (or a view of it) holds.
   if rebind_dest >= 0 && (len(vars.active_loops) > 0 || vars.whiles > 0) && !el_vars::created_in_current_loop(vars, rebind_dest) {
     rviewers = el_ex_copy::store_viewers(vars, rebind_dest) + [rebind_dest];
@@ -1116,7 +1115,7 @@ pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Nod
   el_ir::v_block([el_ir::v_set(tmp, val), el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: tmp }])], ir::TyVoid, "fn_number_write")
 }
 
-// port: vectors.rs refuse_capturing_closure_in_collection (@C116, `@FR-L-Escape`).
+// (@C116, `@FR-L-Escape`).
 pub const CAPTURING_IN_COLLECTION = "a capturing closure cannot be stored in a collection: a collection has one element layout and each capture set is its own record shape — hold it in a struct field, or store a non-capturing fn that reads the state from a struct field";
 
 // port: refuse_closure_in_stored_tuple (`@FR-L-Escape`, `@FR-L-Ref`): a stored tuple keeps a
@@ -1170,7 +1169,7 @@ pub fn tuple_captures(e: el::El, vars: el_vars::Vars, p: ir::Node) -> boolean {
   }
 }
 
-// port: vectors.rs fn_ref_source_captures — may this fn value bring a closure (@C116)?  A fn-ref
+// May this fn value bring a closure (@C116)?  A fn-ref
 // naming its record, a call whose returned fn carries one, and a fn read out of a struct field
 // whose closure half is a record read rather than the null sentinel (a field that can hold a
 // capture), and a fn local that ever held a closure (`fn_local_captures`).
@@ -1231,7 +1230,7 @@ fn closure_record_in(n: ir::Node) -> integer {
   -1
 }
 
-// port: vectors.rs is_shared_capture — a scalar or a text is copied into each record.
+// A scalar or a text is copied into each record.
 fn is_shared_capture(vars: el_vars::Vars, v: integer) -> boolean {
   if v < 0 || v >= len(vars.vars) {
     return false;
@@ -1248,7 +1247,7 @@ fn is_shared_capture(vars: el_vars::Vars, v: integer) -> boolean {
   }
 }
 
-// port: vectors.rs refuse_shared_capture_in_fields (`@FR-L-CapFields`) — false after refusing
+// `@FR-L-CapFields`: false after refusing
 // a closure written into field `fname` of host local `r` when another closure field of that
 // host captured one of the same shared values.
 fn refuse_shared_capture_in_fields(e: el::El, vars: el_vars::Vars, r: ir::Node, fname: text, val: ir::Node) -> boolean {
@@ -1287,10 +1286,10 @@ fn refuse_shared_capture_in_fields(e: el::El, vars: el_vars::Vars, r: ir::Node, 
   false
 }
 
-// port: closures.rs FN_FIELD_CURE (`@FR-L-Escape`)
+// `@FR-L-Escape`.
 pub const FN_FIELD_CURE = "write the lambda inline in the struct literal or the field assignment, or keep the state it needs in a field beside a plain fn";
 
-// port: vectors.rs fn_local_captures (`@FR-L-Escape`, @C116) — did fn local `v` ever hold a
+// `@FR-L-Escape`, @C116: did fn local `v` ever hold a
 // closure record: one this frame built (`clos_fn`), one a call minted (the callee-frame note,
 // a dep with the 32768 bit), or one read out of a tuple local its type depends on.  A dep on a
 // parameter is the caller's, checked at the call; a fn read out of a struct is plain or
@@ -2391,6 +2390,7 @@ pub fn keyed_field_site(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> Field
 // `Parser::holder_type`: the schema type a field-access base evaluates to — a record local's
 // type, the type a nested field read names as its third operand, or a vector ELEMENT's type —
 // a record of the vector's element type, its key owner; -1 for any other base.
+// loft#1367: a `vector<S?>` element read is matched through its present arm to find the holder.
 pub fn holder_type(e: el::El, vars: el_vars::Vars, base: ir::Node) -> integer {
   match el_walk_places::through_null_arm(e, base) {
     NdVar { n } => {

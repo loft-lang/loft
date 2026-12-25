@@ -27,9 +27,9 @@ use ir;
 use own;
 use walk_view;
 
-// ── `Type` questions (src/data.rs) ──
+// ── `Type` questions ──
 
-// src/data.rs:1814 fn base — one `Optional` peeled (`peel_optional`, :1779).
+// One `Optional` peeled (`peel_optional`, :1779).
 pub fn base(t: ir::TypeT) -> ir::TypeT {
   match t {
     TyOptional { inner } => inner,
@@ -42,7 +42,7 @@ fn is_optional(t: ir::TypeT) -> boolean {
   t is TyOptional
 }
 
-// src/data.rs:2575 fn has_no_deps — `depend().is_empty()` without building the list.
+// `depend().is_empty()` without building the list.
 pub fn has_no_deps(t: ir::TypeT) -> boolean {
   match t {
     TyText { dep } => len(dep) == 0,
@@ -69,7 +69,7 @@ pub fn has_no_deps(t: ir::TypeT) -> boolean {
   }
 }
 
-// src/data.rs:1661 fn is_keyed — a keyed collection by its base type.
+// A keyed collection by its base type.
 pub fn is_keyed(t: ir::TypeT) -> boolean {
   match base(t) {
     TyHash { n: _, names: _, dep: _ } => true,
@@ -81,12 +81,12 @@ pub fn is_keyed(t: ir::TypeT) -> boolean {
   }
 }
 
-// src/parser/vectors.rs:8788 fn owns_keyed_store — B0's test.
+// B0's test.
 pub fn owns_keyed_store(t: ir::TypeT) -> boolean {
   is_keyed(t) && !(base(t) is TyRefVar)
 }
 
-// src/data.rs:1903 fn buffered_payload, `.is_some()` — `LOFT_NO_NULLABLE_RETBUF` unset
+// `.is_some()` — `LOFT_NO_NULLABLE_RETBUF` unset
 // (`keys::nullable_ret_buffer`, default ON).  Read as `ret_promo_peels` (:1968).
 pub fn ret_promo_peels(t: ir::TypeT) -> boolean {
   match t {
@@ -102,7 +102,7 @@ pub fn ret_promo_peels(t: ir::TypeT) -> boolean {
   }
 }
 
-// src/use_analysis.rs:3870 fn first_bind_shape — the shape a FIRST bind of a call's answer is
+// The shape a FIRST bind of a call's answer is
 // lowered by: a `τ?` as its `τ` twin (`LOFT_NO_NULLABLE_RETBUF` unset, default ON), since a
 // record callee delivers through the same buffer in either spelling (`@FR-N-Road`).
 pub fn first_bind_shape(t: ir::TypeT) -> ir::TypeT {
@@ -112,13 +112,13 @@ pub fn first_bind_shape(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// ── the variable table (src/variables/mod.rs `Function`) ──
+// ── the variable table (`Function`) ──
 
 fn in_range(f: ir::Function, v: integer) -> boolean {
   v >= 0 && v < len(f.variables)
 }
 
-// src/variables/mod.rs:1934 fn tp — `Type::Null` out of range.
+// `Type::Null` out of range.
 fn tp(f: ir::Function, v: integer) -> ir::TypeT {
   if !in_range(f, v) {
     return ir::TypeT.TyNull;
@@ -126,7 +126,7 @@ fn tp(f: ir::Function, v: integer) -> ir::TypeT {
   f.variables[v]!.type_def[0]!
 }
 
-// src/variables/mod.rs:2612 fn var — the variable `names` binds `nm` to, `u16::MAX` for none.
+// The variable `names` binds `nm` to, `u16::MAX` for none.
 // (Not spelled `var`: that is the field every `NdSet` pattern binds.)
 pub fn var_named(f: ir::Function, nm: text) -> integer {
   for e in f.names {
@@ -137,44 +137,40 @@ pub fn var_named(f: ir::Function, nm: text) -> integer {
   own::MAX
 }
 
-// src/variables/mod.rs:2341 fn uses — indexes unguarded, as the Rust does.
+// Indexes unguarded, as the Rust does.
 pub fn uses(f: ir::Function, v: integer) -> integer {
   f.variables[v]!.uses
 }
 
-// src/variables/mod.rs:4401 fn is_captured.
 pub fn is_captured(f: ir::Function, v: integer) -> boolean {
   in_range(f, v) && f.variables[v]!.captured
 }
 
-// src/variables/mod.rs:5175 fn copies_captured_projection.
 pub fn copies_captured_projection(f: ir::Function, v: integer) -> boolean {
   in_range(f, v) && f.variables[v]!.captured && f.variables[v]!.materialised && env_variable("LOFT_NO_CAPTURED_ELEMENT_COPY") == null
 }
 
-// src/variables/mod.rs:4296 fn is_view_elided.
 fn is_view_elided(f: ir::Function, v: integer) -> boolean {
   in_range(f, v) && f.variables[v]!.view_elided
 }
 
-// src/variables/mod.rs:4549 fn is_caller_hidden_buf.
 pub fn is_caller_hidden_buf(f: ir::Function, v: integer) -> boolean {
   in_range(f, v) && f.variables[v]!.caller_hidden_buf
 }
 
-// src/variables/mod.rs:5341 fn is_buffer_witnessed — the set is stored as the flag.
+// The set is stored as the flag.
 fn is_buffer_witnessed(f: ir::Function, v: integer) -> boolean {
   in_range(f, v) && f.variables[v]!.buffer_witnessed
 }
 
-// src/variables/mod.rs:5449 fn is_inline_ref — `inline_ref_vars`, stored as `inline_refs`.
+// `inline_ref_vars`, stored as `inline_refs`.
 pub fn is_inline_ref(f: ir::Function, v: integer) -> boolean {
   own::has(f.inline_refs, v)
 }
 
-// ── out-of-line fields (src/data.rs, `@FR-L-OutOfLine`) ──
+// ── out-of-line fields (`@FR-L-OutOfLine`) ──
 
-// src/data.rs fn inline_field_defs — the definitions a field of type `t` holds in its host's
+// The definitions a field of type `t` holds in its host's
 // own bytes: an embedded struct or struct enum (a `reference<T>` carries the pointer marker
 // and is none), through a `Rewritten` wrapper and a tuple's members.
 fn inline_field_defs(t: ir::TypeT, out: vector<integer>) {
@@ -199,7 +195,7 @@ fn inline_field_defs(t: ir::TypeT, out: vector<integer>) {
   }
 }
 
-// src/data.rs fn reaches_inline — does definition `from` hold `goal` in its own bytes, through
+// Does definition `from` hold `goal` in its own bytes, through
 // embedded fields, tuple members and enum variants?
 fn reaches_inline(b: ir::Bundle, from: integer, goal: integer, seen: vector<integer>) -> boolean {
   if from == goal {
@@ -236,7 +232,7 @@ fn reaches_inline(b: ir::Bundle, from: integer, goal: integer, seen: vector<inte
   false
 }
 
-// src/data.rs fn field_is_out_of_line — is field `a` of `d` a record that inline layout
+// Is field `a` of `d` a record that inline layout
 // could not hold, because it reaches `d` again?
 fn field_is_out_of_line(b: ir::Bundle, d: integer, a: ir::Attribute) -> boolean {
   if a.constant {
@@ -258,7 +254,7 @@ fn field_is_out_of_line(b: ir::Bundle, d: integer, a: ir::Attribute) -> boolean 
   reaches_inline(b, target, d, seen)
 }
 
-// src/data.rs fn held_out_of_line — does a record of definition `d` (or a variant of the enum
+// Does a record of definition `d` (or a variant of the enum
 // `d`) hold a field out of line?
 pub fn held_out_of_line(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d];
@@ -288,7 +284,7 @@ pub fn held_out_of_line(b: ir::Bundle, d: integer) -> boolean {
   false
 }
 
-// src/data.rs fn slot_link_def — the record a link names where that record is held out of
+// The record a link names where that record is held out of
 // line, so the link points at a slot cell; null for any other link.
 pub fn slot_link_def(b: ir::Bundle, t: ir::TypeT) -> integer? {
   match base(t) {
@@ -306,7 +302,7 @@ pub fn out_of_line_def(b: ir::Bundle, t: ir::TypeT) -> integer? {
   if d >= 0 && held_out_of_line(b, d) { d } else { null }
 }
 
-// src/variables/mod.rs fn link_targets — every local a link `v` may name, through links to
+// Every local a link `v` may name, through links to
 // links; `v` itself is never one.
 pub fn link_targets(f: ir::Function, v: integer) -> vector<integer> {
   out: vector<integer> = [];
@@ -354,7 +350,7 @@ fn link_target_owns(f: ir::Function, v: integer) -> boolean {
   }
 }
 
-// src/data.rs fn slot_self_step — the field a whole write through slot parameter `v`
+// The field a whole write through slot parameter `v`
 // MOVES from: `X` for the value `OpRefFromChildRec(X)` with `X = OpGetField(v, pos, kt)`, a
 // child of the node the parameter names (`slot = slot.right`); null for any other value.
 pub fn slot_self_step(b: ir::Bundle, value: ir::Node, v: integer) -> ir::Node? {
@@ -386,14 +382,14 @@ pub fn slot_self_step(b: ir::Bundle, value: ir::Node, v: integer) -> ir::Node? {
   }
 }
 
-// src/variables/mod.rs fn link_write_releases — `@FR-B-Ref-Write`: does a write through link
+// `@FR-B-Ref-Write`: does a write through link
 // `v` release what it displaces?  Where the place the link names owns its store; a link never
 // reaches a by-value parameter whole (`@FR-B-Ref-Source`).
 pub fn link_write_releases(f: ir::Function, v: integer) -> boolean {
   link_target_owns(f, v)
 }
 
-// src/variables/mod.rs:4495 fn rebind_orig — the map is stored per variable (`u16::MAX` none);
+// The map is stored per variable (`u16::MAX` none);
 // null for `None`.
 pub fn rebind_orig(f: ir::Function, v: integer) -> integer? {
   if !in_range(f, v) {
@@ -403,7 +399,7 @@ pub fn rebind_orig(f: ir::Function, v: integer) -> integer? {
   if w == own::MAX { null } else { w }
 }
 
-// src/variables/mod.rs:4516 fn owner_witness — stored per variable (`u16::MAX` none); null for
+// Stored per variable (`u16::MAX` none); null for
 // `None`.
 pub fn owner_witness(f: ir::Function, v: integer) -> integer? {
   if !in_range(f, v) {
@@ -413,12 +409,11 @@ pub fn owner_witness(f: ir::Function, v: integer) -> integer? {
   if w == own::MAX { null } else { w }
 }
 
-// src/variables/mod.rs:4524 fn entry_witness_name.
 fn entry_witness_name(buf: text) -> text {
   "__rbw_{buf}"
 }
 
-// src/variables/mod.rs:4541 fn entry_witness — the variable holding the store the CALLER handed
+// The variable holding the store the CALLER handed
 // as `v`'s return buffer; null for `None`.
 pub fn entry_witness(f: ir::Function, v: integer) -> integer? {
   if !in_range(f, v) {
@@ -428,12 +423,12 @@ pub fn entry_witness(f: ir::Function, v: integer) -> integer? {
   if w != own::MAX { w } else { null }
 }
 
-// src/variables/mod.rs:5720 fn is_compiler_generated — indexes unguarded, as the Rust does.
+// Indexes unguarded, as the Rust does.
 pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
   own::label_of(f.variables[v]!).starts_with("_") && !is_value_param_shadow(f, v)
 }
 
-// src/variables/mod.rs fn is_value_param_shadow — `@FR-F-ParamValue` (@C198): a value-struct
+// `@FR-F-ParamValue` (@C198): a value-struct
 // parameter's shadow, `__tp_<name>` of a record type beside the argument `<name>`: the
 // parameter's value under another name, no compiler temporary.  (The image carries no
 // `promoted_from`: the argument is read off the label, as `scope_fn::promoted_from` does.)
@@ -450,12 +445,11 @@ pub fn is_value_param_shadow(f: ir::Function, v: integer) -> boolean {
   false
 }
 
-// src/variables/mod.rs:6312 fn owns_literal_backing_store.
 pub fn owns_literal_backing_store(nm: text) -> boolean {
   nm.starts_with("__vdb") || nm.starts_with("__kvb")
 }
 
-// src/variables/mod.rs:5647 fn deps_are_guarded_backings — every dep of `v` names a GUARDED
+// Every dep of `v` names a GUARDED
 // BACKING (`skip_free`, `inline_ref` and a `__vdb` name), and `v` is no rebound parameter.
 fn deps_are_guarded_backings(f: ir::Function, v: integer) -> boolean {
   if rebind_orig(f, v) != null {
@@ -477,12 +471,12 @@ fn deps_are_guarded_backings(f: ir::Function, v: integer) -> boolean {
   true
 }
 
-// src/variables/mod.rs:5559 fn proxy_says_owned — @FR-O-Proxy with its @FR-O-Override veto.
+// @FR-O-Proxy with its @FR-O-Override veto.
 pub fn proxy_says_owned(f: ir::Function, v: integer) -> boolean {
   (has_no_deps(tp(f, v)) || deps_are_guarded_backings(f, v)) && !own::is_skip_free(f, v)
 }
 
-// src/variables/mod.rs:5414 fn rebind_keeps_displaced — `LOFT_NO_BUFFER_VETO` unset
+// `LOFT_NO_BUFFER_VETO` unset
 // (`keys::buffer_veto_enabled`, default ON).
 pub fn rebind_keeps_displaced(f: ir::Function, v: integer) -> boolean {
   is_buffer_witnessed(f, v)
@@ -496,7 +490,7 @@ pub fn owns_displaced_store(b: ir::Bundle, f: ir::Function, v: integer, value: i
   !(unspan_node(value) is NdNull) && owns_its_binding(b, f, v, value) && !rebind_keeps_displaced(f, v)
 }
 
-// src/variables/mod.rs fn owns_its_binding — is `v` an OWNER at `v = value`:
+// Is `v` an OWNER at `v = value`:
 // `owns_displaced_store` without loft#1522's veto, which decides only who releases the displaced
 // store (`@FR-B-Copy` does not depend on who frees).  A view is no owner: its deps name what it
 // views.
@@ -514,7 +508,7 @@ pub fn owns_its_binding(b: ir::Bundle, f: ir::Function, v: integer, value: ir::N
     && !is_null_sentinel_detach(b, f, v, value)
 }
 
-// src/variables/mod.rs:5429 fn displaced_buffer_witness — the compiler-built buffer the CALL in
+// The compiler-built buffer the CALL in
 // `value` is handed for its result; null for `None`.
 pub fn displaced_buffer_witness(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> integer? {
   buffer_witness_of_call(b, f, v, delivering_node(value))
@@ -569,7 +563,7 @@ fn buffer_witness_of_call(b: ir::Bundle, f: ir::Function, v: integer, call: ir::
   }
 }
 
-// ── definitions (src/data.rs `Definition`, `Data`) ──
+// ── definitions (`Definition`, `Data`) ──
 
 fn def(b: ir::Bundle, d: integer) -> &ir::Definition {
   b.data.definitions[d]!
@@ -583,13 +577,12 @@ pub fn has_code(d: ir::Definition) -> boolean {
   !(d.code[0]! is NdNull)
 }
 
-// src/data.rs:4790 fn returned.
 fn returned(d: ir::Definition) -> ir::TypeT {
   d.returned[0]!
 }
 
 // The attribute index `attr_names` maps `nm` to, null for none.  A warm load derives the map
-// from the attribute list (`src/ir_read.rs:697`), so a repeated name maps to its LAST attribute.
+// from the attribute list, so a repeated name maps to its LAST attribute.
 fn attr_index(d: ir::Definition, nm: text) -> integer? {
   at: integer? = null;
   for a in d.attributes {
@@ -606,7 +599,7 @@ fn names_hidden_attr(d: ir::Definition, nm: text) -> boolean {
   a != null && d.attributes[a!]!.hidden
 }
 
-// src/data.rs:4812 fn hidden_return_buffer_attr — the index of the hidden RETURN BUFFER
+// The index of the hidden RETURN BUFFER
 // attribute, its type read BARE; null for `None`.  Bare because a nullable heap return is
 // loft#896's `__nullable<S>`, delivered on its own: a `τ?` attribute is no buffer.
 pub fn hidden_return_buffer_attr(d: ir::Definition) -> integer? {
@@ -627,7 +620,7 @@ pub fn hidden_return_buffer_attr(d: ir::Definition) -> integer? {
   null
 }
 
-// src/data.rs:5387 fn return_adopts_fresh_store — an empty return dep, or the lone `["??"]`
+// An empty return dep, or the lone `["??"]`
 // one-buffer marker (`u16::MAX`).
 pub fn return_adopts_fresh_store(d: ir::Definition) -> boolean {
   if d.returned_ref {
@@ -640,13 +633,13 @@ pub fn return_adopts_fresh_store(d: ir::Definition) -> boolean {
   len(deps) == 1 && deps[0] == own::MAX
 }
 
-// src/data.rs:4339 enum KeyKind, as `split_key` answers it: 0 for `None`.
+// As `split_key` answers it: 0 for `None`.
 pub const KEY_NONE = 0;
 pub const KEY_METHOD = 1;
 pub const KEY_FREE_OVERLOAD = 2;
 pub const KEY_INSTANCE = 3;
 
-// src/data.rs:8894 fn split_key, its `kind` only: `t_`/`i_`/`f_`, a length in ASCII digits, that
+// Its `kind` only: `t_`/`i_`/`f_`, a length in ASCII digits, that
 // many bytes of spelling, then `_`.
 pub fn split_key_kind(nm: text) -> integer {
   kind = KEY_NONE;
@@ -744,14 +737,14 @@ pub fn split_key_rest(nm: text) -> text {
   body[digits + n + 1..]
 }
 
-// src/data.rs:5309 fn is_loft_defined — `n_`/`t_`, an instance or a free overload, with a body.
+// `n_`/`t_`, an instance or a free overload, with a body.
 pub fn is_loft_defined(d: ir::Definition) -> boolean {
   k = split_key_kind(d.name);
   (d.name.starts_with("n_") || d.name.starts_with("t_") || k == KEY_INSTANCE || k == KEY_FREE_OVERLOAD)
     && has_code(d)
 }
 
-// src/data.rs:10986 fn nullable_struct_payload, `.is_some()`: `Optional(Reference(S))`, or the
+// `.is_some()`: `Optional(Reference(S))`, or the
 // synthetic `__nullable<S>` enum whose `S` the definition index binds in the enum's own source.
 //
 // ⚠ `def_names.get(S, source)` also answers a name an import BINDS into that source (the warm
@@ -779,7 +772,7 @@ fn has_nullable_struct_payload(b: ir::Bundle, t: ir::TypeT) -> boolean {
   }
 }
 
-// ── node questions, read through any `Span` (`Value::unspan`, src/data.rs:654) ──
+// ── node questions, read through any `Span` ──
 
 // `Value::Call(d, _)` → d, else null.
 fn call_of(n: ir::Node) -> integer? {
@@ -799,7 +792,7 @@ fn callref_var(n: ir::Node) -> integer? {
   }
 }
 
-// src/data.rs:857 fn var_named_here — the variable THIS node names: `Var`, `Set`, `TupleGet`,
+// The variable THIS node names: `Var`, `Set`, `TupleGet`,
 // `TuplePut`, `FnRefDnr`, `CallRef`, `Iter` and `FnRef`; null for none.
 pub fn var_named_here(n: ir::Node) -> integer? {
   match n {
@@ -815,7 +808,7 @@ pub fn var_named_here(n: ir::Node) -> integer? {
   }
 }
 
-// src/data.rs:837 fn reads_var — does `n` read (or name) variable `v` anywhere?  `any_node`
+// Does `n` read (or name) variable `v` anywhere?  `any_node`
 // (:727) asking `names_var_here` (:850) of every node, `Span` transparent, over the children
 // `for_each_child` (:679) enumerates.  Each arm asks the node itself first, then its children.
 pub fn reads_var(n: ir::Node, v: integer) -> boolean {
@@ -848,7 +841,7 @@ fn any_reads_var(ns: vector<ir::Node>, v: integer) -> boolean {
   false
 }
 
-// src/data.rs fn is_null_sentinel_detach — the null-sentinel DETACH `Scopes::convert`
+// The null-sentinel DETACH `Scopes::convert`
 // emits: a literal-backing accumulator, a work-ref, a `??` temp or a closure record assigned
 // the bare `OpNullRefSentinel()` — and a local whose one bind adopts its callee's record
 // (`deferred_first_bind`), let go once a field adopted it (`@FR-R-HostStore`'s result clause,
@@ -865,9 +858,9 @@ fn is_null_sentinel_detach(b: ir::Bundle, f: ir::Function, v: integer, value: ir
     && own::is_null_sentinel(b, value)
 }
 
-// ── the bytecode writer's own facts (src/state/codegen.rs, `generate_set_inner`) ──
+// ── the bytecode writer's own facts (`generate_set_inner`) ──
 
-// src/state/codegen.rs:2573 `s1_substituted` — the right-hand CALL is handed `v` itself at a
+// The right-hand CALL is handed `v` itself at a
 // HIDDEN parameter position, the buffer `nrvo_collapse_tail_set` substitutes.  A VISIBLE `v`
 // argument (`s = grow(s)`, `s` passed as plain data) is not that buffer: read as one, the bind
 // skipped both the pre-set free and the copy and adopted the call-site buffer (loft#290).
@@ -890,7 +883,7 @@ pub fn s1_substituted(b: ir::Bundle, v: integer, value: ir::Node) -> boolean {
   }
 }
 
-// src/state/codegen.rs:2598 `is_hidden_buf_arg` — `v` is the function's own hidden-buffer
+// `v` is the function's own hidden-buffer
 // PARAMETER and the call is S1-substituted.  `d` is the function being lowered, `f` its variable
 // table.
 fn is_hidden_buf_arg(b: ir::Bundle, d: integer, f: ir::Function, v: integer, s1: boolean) -> boolean {
@@ -905,7 +898,7 @@ fn is_hidden_buf_arg(b: ir::Bundle, d: integer, f: ir::Function, v: integer, s1:
   false
 }
 
-// src/state/codegen.rs:2651 `rhs_may_alias_v` — may the value name `v`'s OWN store?  The
+// May the value name `v`'s OWN store?  The
 // oracle's borrow base (`ownership_of` = `Borrowed`/`Join { base }`, `rhs_base` at :2643); a
 // base of `u16::MAX` names no variable (a borrow of one of several arguments, loft#1550), so it
 // may be `v` exactly when the value reads `v`.  The answer orders the displaced store's release
@@ -922,14 +915,14 @@ fn rhs_may_alias_v(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, v:
   }
 }
 
-// src/state/codegen.rs:2756 `rhs_is_new_record` — an `OpNewRecord` right-hand side, an INTERIOR
+// An `OpNewRecord` right-hand side, an INTERIOR
 // ref into an existing container's store.
 pub fn rhs_is_new_record(b: ir::Bundle, value: ir::Node) -> boolean {
   c = call_of(value);
   c != null && own::def_name(b, c!) == "OpNewRecord"
 }
 
-// src/state/codegen.rs:2770 `nullable_local` — `v`'s own type is the nullability marker (no
+// `v`'s own type is the nullability marker (no
 // peel: the marker IS the question).  Such a slot may hold the null sentinel or a stack record
 // instead of a store of its own, so its displaced free is the guarded one, which `@FR-H-Free`'s
 // `store(r) ≠ 0` side condition separates from the plain free.
@@ -937,14 +930,14 @@ pub fn nullable_local(f: ir::Function, v: integer) -> boolean {
   is_optional(tp(f, v))
 }
 
-// src/state/codegen.rs:7428 fn is_promoted_return_buffer — `v` is the function's return buffer
+// `v` is the function's return buffer
 // under a local's name (`RetPromotion::Rename`).  `d` is the function being lowered.
 fn is_promoted_return_buffer(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> boolean {
   nm = own::var_name(f, v);
   own::var_label(f, v) != "__retbuf" && names_hidden_attr(def(b, d), nm)
 }
 
-// src/bind_lowering.rs:640 fn is_return_temp_owning_its_arms — a `__ret_N` temp whose deps name
+// A `__ret_N` temp whose deps name
 // no store of this frame: a hidden return buffer, or a parameter an arm borrows from, which the
 // caller's bind copies (loft#2021, `@FR-F-Ret`).
 fn is_return_temp_owning_its_arms(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> boolean {
@@ -968,12 +961,12 @@ fn is_return_temp_owning_its_arms(b: ir::Bundle, d: integer, f: ir::Function, v:
   true
 }
 
-// src/state/codegen.rs:2741 `owned_ref` — the displaced store is this frame's to free:
+// The displaced store is this frame's to free:
 // `owns_displaced_store` or a return temp owning its arms, and not the hidden buffer argument
 // unless an entry witness (:2730) guards it.
 // A keyed local whose null init minted nothing and that is only ever bound to a null or a borrow
-// never holds a store of its own, so a reassignment displaces nothing (src/bind_lowering.rs
-// `re_bind`'s `keyed_view`).
+// never holds a store of its own, so a reassignment displaces nothing (the keyed-view
+// arm of a rebind).
 pub fn owned_ref(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
   s1 = s1_substituted(b, v, value);
   keyed_view = owns_keyed_store(tp(f, v)) && !keyed_null_mints(f, v) && only_null_or_borrowed(b, ops, d, v);
@@ -982,9 +975,9 @@ pub fn owned_ref(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, v: i
     && !keyed_view
 }
 
-// ── projections (src/use_analysis.rs) ──
+// ── projections ──
 
-// src/use_analysis.rs:3498 fn projection_container_var — the container VARIABLE a projection
+// The container VARIABLE a projection
 // chain reads out of; null for `None`.  The walk is `projection_walk` (:3634) with
 // `nullable_reads` false; its offset, depth and index bookkeeping never changes where it stops
 // or what variable it answers, so only the variable is carried.
@@ -992,7 +985,7 @@ pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
   projection_container_walk(b, value, [], [])
 }
 
-// src/use_analysis.rs fn is_copyable_projection — a projection a record COPY can be read from:
+// A projection a record COPY can be read from:
 // one rooted at a variable (`projection_container_var`), or one rooted at a top-level constant
 // (`projection_of_constant`).  Both are places a plain bind views (`@FR-B-View-Base`), and the
 // arms that take the copy ask here, so the two roots cannot drift apart.  A part of a constant
@@ -1001,7 +994,7 @@ pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
   projection_container_var(b, value) != null || projection_of_constant(b, value)
 }
 
-// src/use_analysis.rs fn projection_of_constant — a projection read out of a top-level constant
+// A projection read out of a top-level constant
 // (`PTS[0]`): its root is the `OpConstRef` call, which names no variable.  False for the whole
 // constant (no projection) and for every other root.
 pub fn projection_of_constant(b: ir::Bundle, value: ir::Node) -> boolean {
@@ -1147,7 +1140,7 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
   }
 }
 
-// src/use_analysis.rs fn tag_read_payload — `if tag(slot) != 0 { slot.payload } else
+// `if tag(slot) != 0 { slot.payload } else
 // { OpNullRefSentinel() }`, recognised by what the builder builds: the absent arm the sentinel,
 // the present arm a field read of a slot, the condition the discriminant test of that SAME slot
 // (`OpNot(OpEqInt(OpConvIntFromEnum(OpGetEnum(slot, 0)), 0))`).  True when `cond`, `t` and `f`
@@ -1224,7 +1217,7 @@ fn is_zero(n: ir::Node) -> boolean {
   }
 }
 
-// ── the call bracket (src/use_analysis.rs) ──
+// ── the call bracket ──
 
 // The answer of `protectable_ref_args`: the slots to bracket, sorted and deduplicated, and
 // whether they cover every ref-typed argument.
@@ -1247,7 +1240,7 @@ fn insert_sorted_unique(out: vector<integer>, x: integer) {
   out.insert(at, x);
 }
 
-// src/data.rs fn is_type_var_placeholder — a generic's type variable: a struct of no fields
+// A generic's type variable: a struct of no fields
 // that answers itself.
 pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
   x = b.data.definitions[d]!;
@@ -1257,7 +1250,7 @@ pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
   }
 }
 
-// src/use_analysis.rs:3225 fn protectable_ref_args — which ref-typed arguments of this call the
+// Which ref-typed arguments of this call the
 // store-lock bracket can protect, and do they cover every one?  `defs` is the calling function's
 // `own::function_defs`.  Both call spellings are read: a fn-ref site read as no call would get
 // an empty, incomplete witness set (loft#1245).  The copy's COVERAGE question (loft#981,
@@ -1425,7 +1418,7 @@ fn protectable_args_of(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Nod
   }
 }
 
-// src/bind_lowering.rs fn join_base — the base a rebind joins on (R1): a choice's
+// The base a rebind joins on (R1): a choice's
 // whole-variable arm (`choice_var_arm`), else the oracle's `Join` base, but for a block that
 // hands over a local of its own (`block_hands_over_its_own`; `LOFT_DISCHARGE_BLOCK_JOIN=1`
 // joins it again).
@@ -1562,7 +1555,7 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
     && join_record(shape) != null && choice_var_arm(b, ops, d, f, value, v) != null
 }
 
-// src/bind_lowering.rs fn choice_var_arm (`@FR-B-Copy`) — the variable a CHOICE hands over whole
+// `@FR-B-Copy`: the variable a CHOICE hands over whole
 // on one of its arms (`class = bound ?? Owned`) while every other arm answers a store of its own
 // or null: the rebind joins on it.  Null for anything else — a second such variable, or an arm
 // that may be a view.
@@ -1657,12 +1650,12 @@ fn is_free_call(b: ir::Bundle, op: ir::Node) -> boolean {
   }
 }
 
-// src/keys.rs fn ncc_choice_join_off — `LOFT_NO_NCC_CHOICE_JOIN`.
+// `LOFT_NO_NCC_CHOICE_JOIN`.
 fn ncc_choice_join_off() -> boolean {
   env_variable("LOFT_NO_NCC_CHOICE_JOIN") != null
 }
 
-// src/use_analysis.rs fn tuple_member_roots — the slots naming every heap member of a tuple
+// The slots naming every heap member of a tuple
 // LITERAL argument of type `t`; null when one cannot be named (a tuple variable, a member built
 // inline that was not hoisted).
 fn tuple_member_roots(b: ir::Bundle, arg: ir::Node, t: ir::TypeT) -> vector<integer>? {
@@ -1696,7 +1689,7 @@ fn tuple_member_roots(b: ir::Bundle, arg: ir::Node, t: ir::TypeT) -> vector<inte
   roots
 }
 
-// src/data.rs fn tuple_heap_leaves — how many records a type holds, a nested tuple's summed.
+// How many records a type holds, a nested tuple's summed.
 pub fn heap_leaves(t: ir::TypeT) -> integer {
   match base(t) {
     TyTuple { elems } => {
@@ -1721,9 +1714,9 @@ fn view_roots_into(b: ir::Bundle, arg: ir::Node, r: ProtectableArgs) {
   }
 }
 
-// ── fn-ref calls (src/use_analysis.rs) ──
+// ── fn-ref calls ──
 
-// src/use_analysis.rs:4873 fn fnref_return_borrows_closure — a return dep past the visible
+// A return dep past the visible
 // parameters that is not the hidden return buffer, or the `["??"]` marker.
 fn fnref_return_borrows_closure(d: ir::Definition) -> boolean {
   visible = 0;
@@ -1741,7 +1734,7 @@ fn fnref_return_borrows_closure(d: ir::Definition) -> boolean {
   false
 }
 
-// src/use_analysis.rs:4821 fn callee_of — the definition this call reaches, in EITHER spelling;
+// The definition this call reaches, in EITHER spelling;
 // null for `None` (not a call, or a fn-ref whose target is unresolved, ambiguous, or a nullable
 // struct return borrowing its closure).  `defs` is the calling function's `own::function_defs`:
 // a `CallRef` resolves through `fnref_target_of(defs.rhs[v])`.  A nullable struct return, read
@@ -1783,7 +1776,7 @@ fn closure_attr(d: ir::Definition) -> integer {
   own::MAX
 }
 
-// src/use_analysis.rs:4790 fn callref_captures — a fn-ref call whose closure HOLDS A STORE: a
+// A fn-ref call whose closure HOLDS A STORE: a
 // dep of the fn-ref's type that is no resolvable record, or a record with a store-typed field.
 // `d` is the calling function.
 pub fn callref_captures(b: ir::Bundle, d: integer, call: ir::Node) -> boolean {
@@ -1814,8 +1807,8 @@ pub fn callref_captures(b: ir::Bundle, d: integer, call: ir::Node) -> boolean {
   false
 }
 
-// src/use_analysis.rs:4742 fn capture_can_be_returned — can what this fn-ref call returns be one
-// of the closure's captures?  The target is `collect_fnref_targets` (src/scopes/phase.rs:45),
+// Can what this fn-ref call returns be one
+// of the closure's captures?  The target is `collect_fnref_targets`,
 // which `own::function_defs` carries; an unresolved target keeps the conservative yes.
 fn capture_can_be_returned(b: ir::Bundle, defs: own::Defs, call: ir::Node) -> boolean {
   v = callref_var(call);
@@ -1833,7 +1826,7 @@ fn capture_can_be_returned(b: ir::Bundle, defs: own::Defs, call: ir::Node) -> bo
   own::has(own::depend_of(returned(cd)), closure_attr(cd))
 }
 
-// src/use_analysis.rs:3837 fn may_hand_back_a_caller_store — the oracle says `fn_nr` may hand
+// The oracle says `fn_nr` may hand
 // back a store its CALLER holds: a borrow of a visible parameter, or of a base it cannot name.
 fn may_hand_back_a_caller_store(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
   base = own::base_of(own::return_ownership_of(b, ops, fn_nr));
@@ -1844,13 +1837,13 @@ fn may_hand_back_a_caller_store(b: ir::Bundle, ops: own::Ops, fn_nr: integer) ->
   base! == own::MAX || (base! < len(attrs) && !attrs[base!]!.hidden)
 }
 
-// src/use_analysis.rs:3826 fn may_return_a_borrow — the return dep (the proxy) or the oracle
+// The return dep (the proxy) or the oracle
 // says borrow.
 pub fn may_return_a_borrow(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
   own::returns_borrowed_view(def(b, fn_nr)) || may_hand_back_a_caller_store(b, ops, fn_nr)
 }
 
-// `@FR-O-Move`, @PLN239 P4 S6a — `src/use_analysis.rs::never_mints`: does `fn_nr` answer, on
+// `@FR-O-Move`, @PLN239 P4 S6a — `never_mints`: does `fn_nr` answer, on
 // every path, a store its caller holds — never one it made (`Own::Borrowed` of a visible
 // parameter)?
 fn writes_slot_in_tree(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
@@ -2055,7 +2048,7 @@ pub fn worker_answers_its_own(b: ir::Bundle, d: integer) -> boolean {
   true
 }
 
-// src/use_analysis.rs fn answers_its_buffer — does `fn_nr` answer its hidden return buffer on
+// Does `fn_nr` answer its hidden return buffer on
 // every exit?  A caller handing a local as that buffer (S1) then gets back the store the local
 // held, or one minted into its null.  The reuse summary `answers_live_buffer` is the one home.
 pub fn answers_its_buffer(b: ir::Bundle, fn_nr: integer) -> boolean {
@@ -2440,7 +2433,7 @@ pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>) -
   true
 }
 
-// src/use_analysis.rs:3764 fn call_return_frees_source — may this call site set
+// May this call site set
 // `OpCopyRecord`'s `0x8000` source-free bit on the store the call returned?  `d` is the calling
 // function, `defs` its `own::function_defs`.  A capturing fn-ref whose capture can be returned
 // never does: the store may be a live variable's (loft#1114).
@@ -2461,7 +2454,7 @@ pub fn call_return_frees_source(b: ir::Bundle, ops: own::Ops, d: integer, defs: 
   !may_return_a_borrow(b, ops, fn_nr!) || protectable_ref_args(b, d, defs, call).covers_all
 }
 
-// @PLN239 P4 S6a — `src/use_analysis.rs::bracketed_ref_args`: the reference arguments whose stores
+// @PLN239 P4 S6a — `bracketed_ref_args`: the reference arguments whose stores
 // a copied call answer's source-free must spare.
 pub fn bracketed_ref_args(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::Defs, call: ir::Node) -> vector<integer> {
   sw = env_variable("LOFT_NO_STATIC_SOURCE_FREE") ?? "";
@@ -2477,9 +2470,9 @@ pub fn bracketed_ref_args(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::D
   protectable_ref_args(b, d, defs, call).slots
 }
 
-// ── the first bind's adopt (src/use_analysis.rs) ──
+// ── the first bind's adopt ──
 
-// src/use_analysis.rs:4367 fn adopts_minted_at_bind — does `v = value` ADOPT the record the
+// Does `v = value` ADOPT the record the
 // callee minted?  `LOFT_NO_ADOPT_FIRST_BIND` unset (`keys::adopt_first_bind_enabled`, default
 // ON), so it is the shape half alone (@PLN164 B1).  The answer holds whichever way the bind is lowered: the
 // adopt takes the callee's store, and the `@FR-R-Switch` off form copies it into one `v` owns.
@@ -2488,7 +2481,7 @@ pub fn adopts_minted_at_bind(b: ir::Bundle, ops: own::Ops, f: ir::Function, v: i
   binds_the_callees_minted_store(b, ops, f, v, value)
 }
 
-// src/use_analysis.rs:4386 fn binds_the_callees_minted_store — a direct call to a loft-defined
+// A direct call to a loft-defined
 // callee returning exactly its promoted buffer, bound to a plain local that is not that buffer.
 // A `-> S?` return is read by its nullability marker, never by a missing arm (`@FR-N-Shape`).
 fn binds_the_callees_minted_store(b: ir::Bundle, ops: own::Ops, f: ir::Function, v: integer, value: ir::Node) -> boolean {
@@ -2547,9 +2540,9 @@ fn binds_the_minted_store_of_call(b: ir::Bundle, ops: own::Ops, f: ir::Function,
   own::var_of(args[buf]!) != v
 }
 
-// ── a reassignment's facts and arm (src/bind_lowering.rs `re_bind`, `re_arm`) ──
+// ── a reassignment's facts and arm (`re_bind`, `re_arm`) ──
 
-// src/bind_lowering.rs fn is_null_value — `null`, or the sentinel a reference reset writes.
+// `null`, or the sentinel a reference reset writes.
 fn is_null_value(b: ir::Bundle, value: ir::Node) -> boolean {
   match value {
     NdSpan { pos: _, inner } => is_null_value(b, inner),
@@ -2565,12 +2558,30 @@ fn is_null_value(b: ir::Bundle, value: ir::Node) -> boolean {
   }
 }
 
-// src/bind_lowering.rs fn rhs_reads_a_view_of (`@FR-H-FreeTwice`): does `value` read a local
+// `@FR-H-FreeTwice`: does `value` read a local
 // that VIEWS the store `v` displaces — whose deps name `v`, or name a view of `v` in turn?  A
 // view of a view counts: `bl = block[0]` out of a match capture of `b` names the capture, whose
 // deps name `b`, so `b = …[bl]…` reads out of the store a pre-free would release.  The views are
 // closed over their dep chains (`LOFT_NO_TRANSITIVE_VIEW_READ` is the Rust side's A/B only).
-pub fn rhs_reads_a_view_of(f: ir::Function, value: ir::Node, v: integer) -> boolean {
+pub fn rhs_reads_a_view_of(b: ir::Bundle, d: integer, f: ir::Function, value: ir::Node, v: integer) -> boolean {
+  none: vector<integer> = [];
+  if reads_a_view_over(f, value, v, none, none) {
+    return true;
+  }
+  // A local's deps name its last-parsed bind only, and a join's type names no owning temporary:
+  // a local is also a view of `v` where ANY bind of it is a projection rooted in a view of `v`
+  // (loft#2627), or a join one of whose arms answers one (`join_tail_locals`, loft#2989).
+  ws: vector<integer> = [];
+  roots: vector<integer> = [];
+  if d >= 0 && d < len(b.data.definitions) {
+    for c in b.data.definitions[d]!.code {
+      view_binds(b, c, ws, roots);
+    }
+  }
+  len(ws) > 0 && reads_a_view_over(f, value, v, ws, roots)
+}
+
+fn reads_a_view_over(f: ir::Function, value: ir::Node, v: integer, ws: vector<integer>, roots: vector<integer>) -> boolean {
   n = len(f.variables);
   views: vector<boolean> = [for _ in 0..n { false }];
   if v >= 0 && v < n {
@@ -2591,6 +2602,13 @@ pub fn rhs_reads_a_view_of(f: ir::Function, value: ir::Node, v: integer) -> bool
         }
       }
     }
+    for bw in ws {
+      root = roots[bw#index]!;
+      if bw >= 0 && bw < n && !(views[bw] ?? false) && root >= 0 && (views[root] ?? false) {
+        views[bw] = true;
+        grew = true;
+      }
+    }
   }
   for w in 0..n {
     if w != v && (views[w] ?? false) && reads_var(value, w) {
@@ -2600,7 +2618,53 @@ pub fn rhs_reads_a_view_of(f: ir::Function, value: ir::Node, v: integer) -> bool
   false
 }
 
-// src/bind_lowering.rs fn keyed_null_mints — does keyed local `v`'s null init mint a store?  Not
+// Each bind `w = <projection of root>` and `w = <join answering root>` under `n`, as the pair
+// (`ws[i]`, `roots[i]`).
+fn view_binds(b: ir::Bundle, n: ir::Node, ws: &vector<integer>, roots: &vector<integer>) {
+  match n {
+    NdSet { var, inner } => {
+      root = projection_container_var(b, inner) ?? -1;
+      if root >= 0 && root != var {
+        ws += [var];
+        roots += [root];
+      }
+      tails: vector<integer> = [];
+      join_tail_locals(inner, false, tails);
+      for t in tails {
+        if t != var {
+          ws += [var];
+          roots += [t];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in children(n) {
+    view_binds(b, c, ws, roots);
+  }
+}
+
+// `join_tail_locals` — the locals a JOIN answers: each arm's tail variable
+// of `w = if c { …; t } else { u }`, through the blocks the arms are.  The bind takes that arm's
+// store by pointer and the join's type names no owning temporary.  A bare `w = t` is a copy.
+fn join_tail_locals(val: ir::Node, in_join: boolean, out: &vector<integer>) {
+  match val {
+    NdSpan { inner } => join_tail_locals(inner, in_join, out),
+    NdIf { t, f } => {
+      join_tail_locals(t, true, out);
+      join_tail_locals(f, true, out);
+    },
+    NdBlock { block } => if len(block[0]!.operators) > 0 {
+      join_tail_locals(block[0]!.operators[-1]!, in_join, out);
+    },
+    NdVar { n } => if in_join {
+      out += [n];
+    },
+    _ => {}
+  }
+}
+
+// Does keyed local `v`'s null init mint a store?  Not
 // for an inline reference or an overwritten view (`_mv_` / `__ncc_`, skip-free).
 pub fn keyed_null_mints(f: ir::Function, v: integer) -> boolean {
   !(is_inline_ref(f, v) || is_overwritten_view(f, v))
@@ -2613,7 +2677,7 @@ pub fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
   x.skip_free && (own::label_of(x).starts_with("_mv_") || own::label_of(x).starts_with("__ncc_"))
 }
 
-// src/bind_lowering.rs fn only_null_or_borrowed — is every value function `d` binds to `v` a
+// Is every value function `d` binds to `v` a
 // null or a borrow of another binding (`Own::Borrowed`)?  Then `v` never holds a store of its own.
 fn only_null_or_borrowed(b: ir::Bundle, ops: own::Ops, d: integer, v: integer) -> boolean {
   !binds_an_owner(b, ops, d, v, b.data.definitions[d]!.code[0] ?? ir::NdNull)
@@ -2637,7 +2701,7 @@ fn binds_an_owner(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, n: ir::N
   false
 }
 
-// src/data.rs Value::for_each_child — the direct child nodes of `n`, in order.
+// The direct child nodes of `n`, in order.
 pub fn children(n: ir::Node) -> vector<ir::Node> {
   match n {
     NdSpan { inner } => [inner],
@@ -2659,7 +2723,7 @@ pub fn children(n: ir::Node) -> vector<ir::Node> {
   }
 }
 
-// src/bind_lowering.rs fn row_line — the source line a bind row names for `v = value`: the
+// The source line a bind row names for `v = value`: the
 // value's own position where the parser spanned it, else the line the writer last passed.
 pub fn row_line(value: ir::Node, fallback: integer) -> integer {
   match value {
@@ -2668,7 +2732,7 @@ pub fn row_line(value: ir::Node, fallback: integer) -> integer {
   }
 }
 
-// src/bind_lowering.rs fn reads_var_unless_exiting — `reads_var` with the arms that leave by
+// `reads_var` with the arms that leave by
 // `return`, `break` or `continue` skipped: the frees such an exit carries name every owned local.
 fn reads_var_unless_exiting(n: ir::Node, v: integer) -> boolean {
   match n {
@@ -2727,7 +2791,7 @@ fn any_exits(ns: vector<ir::Node>) -> boolean {
   false
 }
 
-// src/state/codegen.rs fn value_can_exit — may evaluating `n` leave it by `return`, `break` or
+// May evaluating `n` leave it by `return`, `break` or
 // `continue`, anywhere inside it?
 pub fn value_can_exit(n: ir::Node) -> boolean {
   match n {
@@ -2761,7 +2825,7 @@ fn any_can_exit(ns: vector<ir::Node>) -> boolean {
   false
 }
 
-// src/bind_lowering.rs fn delivered_tail — the node a value delivers: the last operator through
+// The node a value delivers: the last operator through
 // spans, inserts and blocks.
 fn delivered_tail(n: ir::Node) -> ir::Node {
   match n {
@@ -2775,7 +2839,7 @@ fn delivered_tail(n: ir::Node) -> ir::Node {
   }
 }
 
-// src/bind_lowering.rs fn answers_a_view_to_copy (`@FR-B-Copy`): a value that answers a VIEW on
+// `@FR-B-Copy`: a value that answers a VIEW on
 // some path and is not a call's answer or a bare variable — nor an owned-join `??` a bind moved
 // (`binds_a_moved_join`).  `LOFT_NO_READING_VIEW_COPY` unset.
 pub fn answers_a_view_to_copy(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, value: ir::Node) -> boolean {
@@ -2790,7 +2854,7 @@ pub fn answers_a_view_to_copy(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::F
   own::is_borrowed(o) || own::is_join(o)
 }
 
-// src/bind_lowering.rs fn binds_a_moved_join (`@FR-H-Move`): `value` is an owned-join `??` a bind
+// `@FR-H-Move`: `value` is an owned-join `??` a bind
 // moved into its local — an "ncc" block one of whose `Set`s writes a temp marked `join_moved`.  Its
 // subject temp holds a store of its own and every default is a mint, so the join answers a fresh
 // store on every path.  Any other value answers no.
@@ -2812,7 +2876,7 @@ pub fn binds_a_moved_join(f: ir::Function, value: ir::Node) -> boolean {
   }
 }
 
-// src/bind_lowering.rs fn join_record — the record a runtime JOIN bind copies into: a heap
+// The record a runtime JOIN bind copies into: a heap
 // record, or a heap enum (`LOFT_NO_ENUM_JOIN` unset).
 pub fn join_record(t: ir::TypeT) -> integer? {
   match t {
@@ -2822,7 +2886,7 @@ pub fn join_record(t: ir::TypeT) -> integer? {
   }
 }
 
-// src/use_analysis.rs fn opaque_callref_bind — a record `CallRef` whose target cannot be
+// A record `CallRef` whose target cannot be
 // resolved, into a binding with no deps: the copy-or-adopt bind's record (`R2a`, `F8`).
 pub fn opaque_callref_bind(b: ir::Bundle, defs: own::Defs, t: ir::TypeT, value: ir::Node) -> integer? {
   if !has_no_deps(t) {
@@ -2966,7 +3030,7 @@ pub fn moved_params(d: ir::Definition) -> integer {
   if at < 0 { 0 } else { nm[at + 3..nm.size()] as integer ?? 0 }
 }
 
-// port: bind_lowering.rs fn moves_in — `@PLN239` P4 S4: does `value` call a moved variant that
+// `@PLN239` P4 S4: does `value` call a moved variant that
 // is handed `v` at a moved parameter?  The callee then owns the store `v` held.
 pub fn moves_in(b: ir::Bundle, value: ir::Node, v: integer) -> boolean {
   match unspan_node(value) {
@@ -3010,7 +3074,7 @@ fn is_null_or_sentinel(b: ir::Bundle, n: ir::Node) -> boolean {
   }
 }
 
-// src/use_analysis.rs fn writes_slot_here — may evaluating this one node (not its children) write
+// May evaluating this one node (not its children) write
 // `slot`?  A `Set` (unless `fresh`: then only one of a non-null value); an operator taking the slot
 // as its first argument and destination (an init, a clear, an append, a create, a put, and unless
 // `fresh` a mint or a free); a user call handing it to a `&` parameter; an iterator, tuple or
@@ -3068,7 +3132,7 @@ pub fn writes_slot_here(b: ir::Bundle, n: ir::Node, slot: integer, fresh: boolea
   }
 }
 
-// src/bind_lowering.rs fn bound_once_locals — does slot `v` of function `d` receive exactly one
+// Does slot `v` of function `d` receive exactly one
 // store in the whole body: one non-null `Set` outside every loop, and no other write but a
 // reference's null bind or a free?  Then the body runs that `Set` at most once per frame (a tail
 // self-call is a loop by now) and the slot holds its declaration's null before it.  An argument
@@ -3186,7 +3250,7 @@ fn stores_to(b: ir::Bundle, f: ir::Function, v: integer, n: ir::Node, in_loop: b
   c
 }
 
-// src/bind_lowering.rs fn witness_is_this_statements — can the store the compiler temporary
+// Can the store the compiler temporary
 // `w` holds reach `v` only through the bind `v = value`, and has that bind not run before in
 // this frame?  `w`'s store leaves its slot in one place only, that place is this bind, and no
 // loop encloses it (`sole_uses`).
@@ -3214,7 +3278,7 @@ fn unspan_eq(a: ir::Node, b: ir::Node) -> boolean {
   }
 }
 
-// src/bind_lowering.rs fn sole_uses, for one local: each place under `n` where `w`'s store
+// For one local: each place under `n` where `w`'s store
 // leaves its slot (any appearance but as the slot an operator works on) counts 1 when it is the
 // bind `v = value` outside every loop and 2 otherwise; stops counting at 2.
 fn witness_uses(b: ir::Bundle, n: ir::Node, w: integer, v: integer, bind_var: integer, bind_val: ir::Node, value: ir::Node, in_loop: boolean, slot: boolean) -> integer {
@@ -3325,7 +3389,7 @@ fn witness_uses(b: ir::Bundle, n: ir::Node, w: integer, v: integer, bind_var: in
   }
 }
 
-// src/bind_lowering.rs fn released_at — does `v` hold no live store at every bind `v = value` of
+// Does `v` hold no live store at every bind `v = value` of
 // function `d`?  On every path to such a bind the last write of the slot was a reference's null
 // bind or a plain `OpFreeRef` of it (`rel_walk`).  A bind not found answers no.
 pub fn released_at(b: ir::Bundle, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
@@ -3425,7 +3489,7 @@ fn rel_live_write(b: ir::Bundle, f: ir::Function, n: ir::Node, x: integer) -> bo
   }
 }
 
-// src/bind_lowering.rs fn released_binds, for the one asked bind: a forward walk over the
+// For the one asked bind: a forward walk over the
 // structured body; an `if` keeps what both arms keep, a loop starts without every slot its body
 // writes a store into, and a conditional free changes nothing.
 fn rel_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, v: integer, value: ir::Node, facts: RelFacts) {
@@ -3545,7 +3609,7 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   f = &def_d.variables;
   var = &f.variables[v]!;
   rb = re_bind_arm_of(b, own_ops, defs, d, v, value);
-  reads_view = rhs_reads_a_view_of(f, value, v);
+  reads_view = rhs_reads_a_view_of(b, d, f, value, v);
   stash_for_null_only = rb.owned_ref && nullable_local(f, v) && !rb.reads_v && !rb.new_record && !reads_view;
   frees_displaced = rb.owned_ref && (!var.argument || rb.entry_w != null);
   has_pre = frees_displaced && !rb.s1;
@@ -3605,7 +3669,7 @@ fn s1_buffer_call(b: ir::Bundle, v: integer, value: ir::Node) -> boolean {
   }
 }
 
-// src/bind_lowering.rs `ReBind::stash_distinct` — a plain bind's stash whose store the value can
+// A plain bind's stash whose store the value can
 // never name: it reads neither `v` nor a view of it, or it is a store the value mints (`Owned`,
 // not written into `v`'s own: no `s1`); it may not alias `v`, `v` has no owner or entry
 // witness and is not captured, and a buffer witness, if any, cannot hold the stash (the bind runs
@@ -3613,7 +3677,7 @@ fn s1_buffer_call(b: ir::Bundle, v: integer, value: ir::Node) -> boolean {
 pub fn stash_distinct(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, value: ir::Node, rb: ReBind) -> boolean {
   def_d = &b.data.definitions[d]!;
   f = &def_d.variables;
-  reads_nothing_of_v = !rb.reads_v && !rhs_reads_a_view_of(f, value, v);
+  reads_nothing_of_v = !rb.reads_v && !rhs_reads_a_view_of(b, d, f, value, v);
   mints_its_store = !rb.s1 && env_variable("LOFT_NO_STASH_DISTINCT_MINT") == null
     && (own::ownership_of(b, ops, d, value) is Owned);
   rb.free == "stash" && rb.arm == "R3" && !rb.exchange && (reads_nothing_of_v || mints_its_store) && !rb.alias_v
@@ -3622,7 +3686,7 @@ pub fn stash_distinct(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, valu
     && stash_carrier_clear(b, d, f, v, value, rb.buffer_w)
 }
 
-// src/bind_lowering.rs fn stash_carrier — the compiler temporary whose store the bind hands `v`:
+// The compiler temporary whose store the bind hands `v`:
 // the call's return buffer, else the local the value delivers as its tail (a record literal's
 // own build buffer).  The frame re-uses it, so it clears the stash only as the bind's sole
 // witness.  `LOFT_NO_STASH_DISTINCT_TAIL` reads only the call's buffer.
@@ -3665,7 +3729,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   buffer_kept = !reads_v && rebind_keeps_displaced(f, v) && owns_its_binding(b, f, v, value);
   buffer_w = displaced_buffer_witness(b, f, v, value);
   temp_null_reset = is_compiler_generated(f, v) && is_null_value(b, value);
-  reads_view = rhs_reads_a_view_of(f, value, v);
+  reads_view = rhs_reads_a_view_of(b, d, f, value, v);
   stash_for_null_only = owned_r && nullable_loc && !reads_v && !new_record && !reads_view;
   moved_in = moves_in(b, value, v);
   null_stash_of_arg = stash_for_null_only && !frees_displaced;

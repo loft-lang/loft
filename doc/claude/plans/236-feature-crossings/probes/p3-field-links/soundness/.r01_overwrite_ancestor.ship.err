@@ -1,0 +1,7 @@
+error: cannot overwrite the part of `t` that holds `cur` while `cur` references a place inside it — the write releases what the old value owned, so a write through `cur` would no longer reach `t`. Move it after the last use of `cur`, or bind without `&` to work on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r01_overwrite_ancestor.loft:8:1
+  |
+8 | fn main() { t = mk(); cur = &t.left.left; t.left = Tree { key: 9 }; println("{cur.key ?? -1}"); }
+  | ^
+
+error: aborting due to 1 previous error

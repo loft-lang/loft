@@ -1,0 +1,7 @@
+error: 'cur' links the variable 'head' here and a field at another `&` bind, and 'head' cannot be held as a field because it is copied whole or captured — keep the list in a record's field (`h = Head { first: head }; cur = &h.first`), or link only fields
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/kind/i5_link_from_captured_variable.loft:10:75
+   |
+10 | fn main() { head: L? = mk(); g = fn() -> text { show(head) }; cur = &head; cur = &cur.next; cur.v = 7; println("{g()} {show(head)}"); }
+   |                                                                           ^
+
+error: aborting due to 1 previous error

@@ -1,0 +1,7 @@
+warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth/n08_call_inside_generator_deep.loft:8:20
+  |
+8 | fn main() { s = 0; for x in g() { s += x; } println("{s}"); }
+  |                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

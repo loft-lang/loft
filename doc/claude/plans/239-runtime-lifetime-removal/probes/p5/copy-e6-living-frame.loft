@@ -1,0 +1,6 @@
+// @PLN239 P5 S8, @FR-L-CapHeap — a copy taken inside `either` misses the write of a living frame; right today.
+// Prints `6 6`.
+struct P { a: integer }
+fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
+fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { f } }
+fn main() { p = P { a: 4 }; f = fn() -> integer { p.a }; a = either(false, f); p.a = 6; println("{a()} {f()}"); }

@@ -121,7 +121,7 @@ fn vector_of_vectors(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 #long "inherited"
-pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replacing: boolean = false) -> Ex {
+pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces: boolean = false) -> Ex {
   vars.keyed_stage_len = 0;
   // (An anonymous `{ f: … }` item is a literal of the field's element struct, `parse_object`'s
   // expected record.)
@@ -404,7 +404,9 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replacing
   // arm).  @FR-E-Asgn-Compound @FR-I-Comp
   push0 = el_ex_literal::push_op(inner);
   by_other = !e.first_pass && other_name_reads(e, vars, place, rec, inner, items);
-  writes_fld = !e.first_pass && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_wf in items if el_ex_closure::mentions_name(e, it_wf, el_vars::name_of(vars, rec)) && el_ex_bind::runs_a_call(e, it_wf) && !(e.p.nodes[it_wf] is SStructLit) { 1 }]) > 0;
+  // (Where the literal REPLACES the field, `=`, its items are staged ahead of the clear instead:
+  // built inside the append they would read the emptied field.  @FR-E-Asgn)
+  writes_fld = !e.first_pass && !replaces && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_wf in items if el_ex_closure::mentions_name(e, it_wf, el_vars::name_of(vars, rec)) && el_ex_bind::runs_a_call(e, it_wf) && !(e.p.nodes[it_wf] is SStructLit) { 1 }]) > 0;
   if (by_other && push0 == "" && !keyed_kind(el_types::base(p.tp))) || writes_fld {
     built = el_ex_literal::vector_value(e, vars, n, elem: inner).x;
     arow = el_ex_vector::append_row(e, inner);
@@ -412,7 +414,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replacing
       el::refuse(e, "a field append of this element type: {type_kind(inner)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if !replacing && writes_fld && el_ex_literal::hands_place_to_writer(e, built.code, p.code) {
+    if writes_fld && el_ex_literal::hands_place_to_writer(e, built.code, p.code) {
       return ex(el::cl(e, "OpAppendVector", [p.code, built.code, ir::NdInt { n: arow }]), ir::TyVoid);
     }
     btmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
@@ -860,15 +862,18 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replacing
     // An item handing the record's own local to a function is evaluated before the append
     // (`parse_append_vector`'s staging into a `__ref_N`, a second-pass work ref): a scalar's or a
     // text's value held there, the append pushing the hold.  Any other item is not carried.
-    if el_ex_object::hands_to_call(e, x.code, rec) {
+    // (So is one a closure answers that may read the record it captured.)
+    by_closure = !e.first_pass && el_ex_literal::calls_function_value(x.code) && value_reaches(vars, rec, param: true);
+    if by_closure || el_ex_object::hands_to_call(e, x.code, rec) {
       // (A record item is held in a `__ref_p2_N` of its record, copied into the element from there.)
       hsr = if x.tp is TyOptional { -1 } else { struct_ref(e, el_types::base(x.tp)) };
       hsen = if x.tp is TyOptional { -1 } else { el_types::struct_enum_def(el_types::base(x.tp)) };
-      if !(el_ex_call::scalar(el_types::base(x.tp)) || el_types::base(x.tp) is TyText || hsr >= 0 || hsen >= 0) {
+      held = el_ex_call::scalar(el_types::base(x.tp)) || el_types::base(x.tp) is TyText || hsr >= 0 || hsen >= 0;
+      if !held && !by_closure {
         el::refuse(e, "a field append whose item hands its record to a call");
         return ex(ir::NdNull, ir::TyVoid);
       }
-      if !e.first_pass {
+      if !e.first_pass && held {
         htp = if hsr >= 0 { ir::TyReference { n: hsr, dep: [] } } else if hsen >= 0 { ir::TyEnum { n: hsen, is_ref: true, dep: [] } } else { el_types::without_deps(x.tp) };
         htmp = if hsr >= 0 || hsen >= 0 { el_vars::work_ref_p2(vars, htp) } else { el_vars::work_ref(vars, htp) };
         snap_lead += [el_ir::v_set(htmp, x.code)];
@@ -1222,6 +1227,7 @@ fn classify_append_source(e: el::El, vars: el_vars::Vars, dest_in: ir::TypeT, x:
     _ => x.tp
   };
   is_whole = el_types::is_equal(e, s_tp, dest);
+  // loft#2563 — a whole keyed collection appended to another is refused, a call's result too.
   if is_whole && keyed_kind(dest) && !(dest is TyVector) && source_names_a_collection(e, x.code) {
     dest_nm = el_convert::source_type_name(e, el_types::without_deps(dest));
     content_nm = el_convert::source_type_name(e, el_types::without_deps(content));
@@ -1781,4 +1787,239 @@ pub fn keyed_subscript_write(e: el::El, vars: el_vars::Vars, gs: ir::Node, x_in:
     return ex(ir::NdInsert { items: [kguard, kset] }, ir::TyVoid);
   }
   ex(kset, ir::TyVoid)
+}
+
+// `closure_may_reach`: may a function value called here reach what the local `root` holds?  A
+// closure of this function that captured it does, or one that captured what `root` views; the
+// caller of a parameter may have captured its argument (`param`).  Asked for a WRITE, `param` is
+// false: keeping the old value there copies the whole vector on every `items += [f(x)]`.
+fn value_reaches(vars: el_vars::Vars, root: integer, param: boolean) -> boolean {
+  if root < 0 {
+    return false;
+  }
+  if vars.captured.contains(root) || (param && vars.vars[root].argument) {
+    return true;
+  }
+  for d in el_types::deps(el_vars::tp(vars, root)) {
+    if d >= 0 && d < len(vars.vars) && !starts_with(el_vars::label(vars, d), "__") {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `f` what a call through a function value calls: a local, or an expression?
+fn is_value_callee(e: el::El, vars: el_vars::Vars, f: integer?) -> boolean {
+  if f == null {
+    return true;
+  }
+  match e.p.nodes[f!] {
+    SName { name, member } => member == "" && el_vars::var(vars, name) >= 0,
+    _ => true
+  }
+}
+
+// Does the syntax under `n` call a function value?
+pub fn calls_value(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SCall { f } => if is_value_callee(e, vars, f) { return true; },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if calls_value(e, vars, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `chain_gives_to_a_call`: is there under `n` a call given something, a method call or a call
+// through a function value?  It may read, through what it is given or captured, the place the
+// chain is assigned to.
+fn gives_to_a_call(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SCall { f, args } => if len(args) > 0 || is_value_callee(e, vars, f) { return true; },
+    SMember { call } => if call { return true; },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if gives_to_a_call(e, vars, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// May the loft function `d` write what its parameter `nr` is given: it is not `#pure` and the
+// parameter is not `const`?
+fn may_write_param(d: ir::Definition, nr: integer) -> boolean {
+  d.purity != 1 && (nr >= len(d.attributes) || !d.attributes[nr]!.value_const)
+}
+
+// Does the syntax under `n` give the local `name` to a function of the program that may write
+// it?  A method is any the program declares under that name: the receiver's type is not known
+// here, and the answer yes costs a buffer, never a value.
+fn gives_to_a_writer(e: el::El, n: integer, name: text) -> boolean {
+  match e.p.nodes[n] {
+    SCall { f, args } => {
+      callee = if f == null { -1 } else { match e.p.nodes[f!] { SName { name: fname, member } => if member == "" { el::def_nr(e, "n_{fname}") } else { -1 }, _ => -1 } };
+      for a in args {
+        if el_ex_into::syntax_names(e, a, name) && (callee < 0 || (el::def(e, callee).rust == "" && may_write_param(el::def(e, callee), a#index))) {
+          return true;
+        }
+      }
+    },
+    SMember { e: recv, name: mname, args, call } => if call {
+      given = recv != null && el_ex_into::syntax_names(e, recv!, name);
+      for a in args {
+        if el_ex_into::syntax_names(e, a, name) {
+          given = true;
+        }
+      }
+      if given {
+        for d in e.b.data.definitions {
+          if d.source != el::STD_SOURCE && starts_with(d.name, "t_") && ends_with(d.name, "_{mname}") && d.purity != 1 {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if gives_to_a_writer(e, c, name) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-E-Asgn`, `@FR-E-Asgn-Compound`, `@FR-I-Comp`: is the literal, chain or comprehension
+// `rhs` written to the vector field `p` made in a buffer of its own?  A call in it reaches the
+// field through the record it is given or a closure captured, and no read of the field stands
+// in the statement to be kept (loft#2996).  Single items of a literal are held one by one
+// (`field_append`), so a literal is made apart only where a callee may write the field.
+pub fn built_apart(e: el::El, vars: el_vars::Vars, op: text, p: Ex, rhs: integer) -> boolean {
+  if e.first_pass || !(p.tp is TyVector) || !calls(e, el_ir::unspan(p.code), "OpGetField") {
+    return false;
+  }
+  root = place_root(e, el_ir::unspan(p.code));
+  if root < 0 {
+    return false;
+  }
+  if op == "+=" && e.p.nodes[rhs] is SVecLit {
+    return gives_to_a_writer(e, rhs, el_vars::name_of(vars, root)) || (value_reaches(vars, root, param: false) && calls_value(e, vars, rhs));
+  }
+  if op != "=" {
+    return false;
+  }
+  match e.p.nodes[rhs] {
+    SBin { op: cop } => cop == "+" && paren_value(e, rhs, inside: true) >= 0 && gives_to_a_call(e, vars, rhs),
+    SComprehension => value_reaches(vars, root, param: true) && calls_value(e, vars, rhs),
+    _ => false
+  }
+}
+
+pub fn field_vec_lit_assign(e: el::El, vars: el_vars::Vars, p: Ex, rhs: integer) -> Ex? {
+  fplace = el_ir::unspan(p.code);
+  fholder = match fplace { NdCall { def_nr: fd, args: fa } => if el::def(e, fd).name == "OpGetField" && len(fa) == 3 { el_ir::unspan(fa[0]!) } else { ir::NdNull }, _ => ir::NdNull };
+  froot = place_root(e, fholder);
+  frd = el_ex_place::record_place_def(e, vars, fholder);
+  finner = match el_types::base(p.tp) { TyVector { inner: pvi } => pvi, _ => ir::TyVoid };
+  fpush = el_ex_literal::push_op(finner) != "";
+  fitems: vector<integer> = match e.p.nodes[rhs] { SVecLit { items: fits } => fits, _ => [] };
+  if !(froot >= 0 && frd >= 0 && (el::def(e, frd).def_type == el::DT_STRUCT || el::def(e, frd).def_type == el::DT_ENUM_VALUE) && (fpush || all_call_items(e, fitems) || !el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, froot)) || (!e.first_pass && other_name_reads(e, vars, fplace, froot, finner, fitems)))) {
+    return null;
+  }
+  fa2 = field_append(e, vars, p, rhs, replaces: true);
+  if e.first_pass {
+    return fa2;
+  }
+  fa_items: vector<ir::Node> = match fa2.code { NdInsert { items: fais } => fais, _ => if fa2.code is NdNull { [] } else { [fa2.code] } };
+  lead = 0;
+  if len(fa_items) >= 4 && calls(e, el_ir::unspan(fa_items[0]!), "OpDatabase") && match el_ir::unspan(fa_items[1]!) { NdSet { var: fbsv } => starts_with(el_vars::label(vars, fbsv), "_build_src_"), _ => false } {
+    lead = 4;
+  }
+  #ends "lead advances at most once per fa_items element"
+  while lead < len(fa_items) && match el_ir::unspan(fa_items[lead]!) { NdSet { var: sv } => starts_with(el_vars::label(vars, sv), "__p154_rhs_") || starts_with(el_vars::label(vars, sv), "__ref_"), _ => false } {
+    lead += 1;
+  }
+  fa_snap = fa_items[0..lead];
+  fa_pushes = fa_items[lead..];
+  vclears = el_ex_into::clear_vector_at(e, vars, fplace, p.tp);
+  ex(ir::NdInsert { items: fa_snap + vclears + fa_pushes }, ir::TyVoid)
+}
+
+// `@FR-E-Asgn-Compound`, `@FR-I-Comp`, `@FR-O-Detach` (loft#2402): a `+` chain assigned to a
+// vector field whose leftmost operand is a literal builds that literal straight into the field
+// and snapshots the field ahead of the clear when any operand reads it.
+pub fn field_vec_chain_assign(e: el::El, vars: el_vars::Vars, op: text, p: Ex, rhs: integer) -> Ex? {
+  cparts_syn: vector<integer> = [];
+  cfirst = rhs;
+  cmore = true;
+  #ends "cfirst descends to the left operand of a `+` each round; the syntax tree is finite"
+  while cmore {
+    cmore = false;
+    match e.p.nodes[cfirst] {
+      SBin { op: cop, l: cl, r: cr } => if cop == "+" {
+        cparts_syn = [cr] + cparts_syn;
+        cfirst = cl;
+        cmore = true;
+      },
+      _ => {}
+    }
+  }
+  if !(op == "=" && p.tp is TyVector && len(cparts_syn) > 0 && el_ex_place::vec_lit_len(e, cfirst) >= 0) {
+    return null;
+  }
+  fplace2 = el_ir::unspan(p.code);
+  fholder2 = match fplace2 { NdCall { def_nr: fd2, args: fa2_args } => if el::def(e, fd2).name == "OpGetField" && len(fa2_args) == 3 { el_ir::unspan(fa2_args[0]!) } else { ir::NdNull }, _ => ir::NdNull };
+  froot2 = place_root(e, fholder2);
+  frd2 = el_ex_place::record_place_def(e, vars, fholder2);
+  if !(froot2 >= 0 && frd2 >= 0 && (el::def(e, frd2).def_type == el::DT_STRUCT || el::def(e, frd2).def_type == el::DT_ENUM_VALUE)) {
+    return null;
+  }
+  celm = match el_types::base(p.tp) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
+  narrow_celm = match celm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false };
+  fa_first = if el_ex_place::vec_lit_len(e, cfirst) > 0 { field_append(e, vars, p, cfirst, replaces: true) } else { ex(ir::NdInsert { items: [] }, ir::TyVoid) };
+  cparts: vector<Ex> = [];
+  for crn in cparts_syn {
+    cp = if narrow_celm && e.p.nodes[crn] is SVecLit { el_ex_literal::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };
+    if !el_types::is_unknown(cp.tp) && !el_types::is_equal(e, el_types::base(cp.tp), el_types::without_deps(el_types::base(p.tp))) {
+      el::refuse(e, "a concatenation of vectors of different element types");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    cparts += [cp];
+  }
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  crow = el_ex_vector::append_row(e, celm);
+  if crow < 0 {
+    el::refuse(e, "a vector concatenation of this element type: {type_kind(celm)}");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  chain_snap: vector<ir::Node> = [];
+  if len([for cp2 in cparts if el_ex_place::contains_place_node(e, cp2.code, fplace2) { 1 }]) > 0 {
+    crows = vector_rows(e, celm, 0, true);
+    if crows == null {
+      el::refuse(e, "a vector concatenation of this element type: {type_kind(celm)}");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    csrc = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: celm, dep: [] });
+    el_vars::set_defined(vars, csrc);
+    csst = el_ex_literal::literal_store(e, vars, csrc, crows!);
+    chain_snap = csst + [el::cl(e, "OpAppendVector", [ir::NdVar { n: csrc }, fplace2, ir::NdInt { n: crow }])];
+    cparts = [for cp3 in cparts { ex(el_ex_place::replace_place_node(e, cp3.code, fplace2, csrc), cp3.tp) }];
+  }
+  f_items: vector<ir::Node> = match fa_first.code { NdInsert { items: fis } => fis, _ => if fa_first.code is NdNull { [] } else { [fa_first.code] } };
+  first_snap: vector<ir::Node> = [];
+  first_pushes: vector<ir::Node> = f_items;
+  if len(f_items) >= 4 && calls(e, el_ir::unspan(f_items[0]!), "OpDatabase") && match el_ir::unspan(f_items[1]!) { NdSet { var: bsv } => starts_with(el_vars::label(vars, bsv), "_build_src_"), _ => false } {
+    first_snap = f_items[0..4];
+    first_pushes = f_items[4..];
+  }
+  vclears2 = el_ex_into::clear_vector_at(e, vars, fplace2, p.tp);
+  appends2: vector<ir::Node> = [for cp4 in cparts { el::cl(e, "OpAppendVector", [fplace2, cp4.code, ir::NdInt { n: crow }]) }];
+  ex(ir::NdInsert { items: chain_snap + first_snap + vclears2 + first_pushes + appends2 }, ir::TyVoid)
 }

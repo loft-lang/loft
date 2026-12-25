@@ -3,7 +3,7 @@
 // @F5 — type conversions: the explicit `as`.
 //
 // Expression elaboration, part: `as` casts — scalar conversions and a struct-enum value cast to one of its variants
-// (operators.rs `parse_cast`).
+// (`parse_cast`).
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -138,6 +138,7 @@ fn unfilled_cast(e: el::El, rt: ir::TypeT, coalesced: boolean) {
 }
 
 #long "inherited"
+// `@FR-Op-Mark`: an `as` cast finding only an unmarked `fn to_<t>` names it and the `operator` form.
 pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> Ex {
   if ae == null || tn == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -147,7 +148,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   bind_read = vars.cast_bind_read;
   vars.cast_bind_read = false;
   cast_at = match e.p.nodes[tn!] { STy { at: tat } => if tat > 0 && (e.p.src[tat - 1] is lex::KwAs) { tat - 1 } else { tat }, _ => e.at };
-  // `@FR-E-Record` (`operators.rs:6482-6500`): bare variant of a generic enum template is no cast target.
+  // `@FR-E-Record`: bare variant of a generic enum template is no cast target.
   // It has no type of its own (LOFT_DATA.md § Structs and record initialization): the cure is a `match`.
   match e.p.nodes[tn!] {
     STy { name: tps, member: tpm, args: tpa } => {
@@ -171,7 +172,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   to = t!;
-  // `@FR-I-Cursor` (`convert.rs:426-995`): `x as iterator<T>` (including `rev(...)`, slices, ranges, keyed, text, vector).
+  // `@FR-I-Cursor`: `x as iterator<T>` (including `rev(...)`, slices, ranges, keyed, text, vector).
   match el_types::base(to) {
     TyIterator { step: want_it, keeps: want_keeps } => {
       cc = cursor_cast_expr(e, vars, ae!, to, want_it, want_keeps, cast_at);
@@ -229,7 +230,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
       }
     }
   }
-  // port: operators.rs parse_cast (`convert` identity arm + source dep graft)
+  // `convert` identity arm + source dep graft.
   if !(x.tp is TyOptional && !(to is TyOptional)) && el_types::is_equal(e, el_types::without_deps(el_types::base(x.tp)), el_types::without_deps(el_types::base(to))) && (to is TyReference || (to is TyOptional && el_types::base(to) is TyReference)) {
     return ex(x.code, el_types::with_deps(to, el_types::deps(x.tp)));
   }
@@ -241,13 +242,13 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     }
     return ex(ir::NdNull, to);
   }
-  // `@FR-Op-Conv` (`operators.rs:6437-6455`): identity `text as text` / `text as text?` skips `format_as_text`.
+  // `@FR-Op-Conv`: identity `text as text` / `text as text?` skips `format_as_text`.
   if !(x.tp is TyOptional && !(to is TyOptional)) && (el_types::base(el_types::peel_link(x.tp)) is TyText) && (el_types::base(to) is TyText) {
     ux_id = el_ex_format::un_ref(e, vars, x);
     ut_id = el_types::peel_link(ux_id.tp);
     return ex(ux_id.code, if to is TyOptional { ir::TyOptional { inner: el_types::base(ut_id) } } else { el_types::base(ut_id) });
   }
-  // `@FR-N-Guard` (`operators.rs:6248-6275`): unguarded nullable scalar cast to non-null scalar target.
+  // `@FR-N-Guard`: unguarded nullable scalar cast to non-null scalar target.
   if (x.tp is TyOptional || x.tp is TyNull) && !(to is TyOptional) && !(el_types::base(to) is TyText && !(el_types::base(x.tp) is TyText)) && el_convert::plain_scalar(to) {
     if !e.first_pass {
       if x.tp is TyNull {
@@ -442,7 +443,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     return ex(el_ir::v_block([el_ir::v_set(tmp, x.code), el::cl(e, "OpCastEnumFromInt", [named])], to, "enum of an integer"), to);
   }
   // A text parse directly left of `??` (`s as integer ?? -1`): the parse, typed as the target,
-  // whose null the `??` tests — a bare one is Rust's `text-parse-may-fail` error (`operators.rs:6598-6664`).
+  // whose null the `??` tests — a bare one is Rust's `text-parse-may-fail` error.
   // A parse cannot be asserted (`@FR-N-Parse`): a bare `text as τ` is refused, and the checked
   // forms answer the parse's null.
   xb = el_types::base(x.tp);
@@ -612,7 +613,7 @@ pub fn dn4_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex {
   ex(el_convert::dn4_cast(e, vars, x.code, x.tp, to), ir::TyOptional { inner: to })
 }
 
-// `@FR-Op-Conv` — `x as text` IS `"{x}"` (@PLN236 C6, `src/parser/objects.rs:4160-4171`).
+// `@FR-Op-Conv` — `x as text` IS `"{x}"` (@PLN236 C6).
 pub fn format_as_text(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   ux = el_ex_format::un_ref(e, vars, x);
   utp = el_types::peel_link(ux.tp);
@@ -940,7 +941,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
       p_from = widen_cursor_int(fx.tp, cnt_tp);
       p_till = if open_end { ir::TyVoid } else { widen_cursor_int(tx.tp, cnt_tp) };
       pfb = el_types::base(p_from);
-      // port: objects.rs (`@FR-I-RangeFrom`, `@FR-I-Enum`) — a plain enum's reversed open cursor
+      // `@FR-I-RangeFrom`, `@FR-I-Enum`: a plain enum's reversed open cursor
       // walks down from its last variant; over integers or characters there is no last value.
       if rev_pending && open_end && !(pfb is TyEnum) && !el_types::is_unknown(pfb) {
         if !e.first_pass {
@@ -987,7 +988,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
             item = want;
           } else {
             if !e.first_pass {
-              // port: convert.rs cursor cast (`@FR-I-Range`, `@FR-I-Enum`) — the loop's answer
+              // Cast (`@FR-I-Range`, `@FR-I-Enum`) — the loop's answer
               // for the same start.
               why = el_ex_for::range_start_refusal(e, fx.tp) ?? "Cannot form a range cursor over `{el_dispatch::source_type_name(e, fx.tp)}`";
               el::diag_error(e, cast_at, why);

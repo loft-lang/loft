@@ -3210,6 +3210,8 @@ fn unlinks_from_a_vector(e: el::El, args: vector<ir::Node>) -> boolean {
   tp >= 0 && tp < len(e.b.types) && len(e.b.types[tp]!.parts) > 0 && (e.b.types[tp]!.parts[0]! is PtVector || e.b.types[tp]!.parts[0]! is PtArray)
 }
 
+// `@FR-Col-Group` — a linked group's unlink is followed when it names the walked vector outside a slice,
+// or a keyed sibling at the walked vector's own place; any other keeps the table.
 fn group_unlink_followed(
   e: el::El,
   f: ir::Function,

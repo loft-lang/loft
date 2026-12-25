@@ -2246,11 +2246,7 @@ impl ReplSession {
         // runs interpreted (`Debugger::wants`).
         if loaded.is_ok() {
             let entry = crate::file_access::plain_canonical(std::path::Path::new(path));
-            crate::native_artifact::adopt_for_session(
-                &mut self.parser,
-                &entry.to_string_lossy(),
-                &self.stdlib_dir,
-            );
+            crate::native_artifact::adopt_for_session(&mut self.parser, &entry.to_string_lossy());
             if self.native_program
                 && let Err(e) = crate::native_artifact::adopt_program_for_session(
                     &mut self.parser,

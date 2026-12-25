@@ -1,0 +1,7 @@
+error: cannot write a value that may be null into a field of `t` while `n` references a place inside it — writing null releases the record `n` names, so a write through `n` would no longer reach `t`. Move it after the last use of `n`, or bind without `&` to work on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/nested/b13_frame_lifted_then_written.loft:9:1
+  |
+9 | fn main() { t = mk(); n = &t.left.left; t.left = t.left.left; n.key = 50; println(sh(t)); }
+  | ^
+
+error: aborting due to 1 previous error

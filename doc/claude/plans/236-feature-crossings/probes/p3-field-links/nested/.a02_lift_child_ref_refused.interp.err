@@ -1,0 +1,13 @@
+error: Parameter 'child' has & but is never modified; remove the &
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/nested/a02_lift_child_ref_refused.loft:9:30
+  |
+9 | fn lift(slot: &Tree?, child: &Tree?) { slot = child; }
+  |                              ^
+
+error: cannot pass `lift` a place inside `t` and a place inside that one — `lift` writes `slot` whole, which ends the place `child` names, so a write through `child` after it would be lost. Pass the inner place in a call of its own
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/nested/a02_lift_child_ref_refused.loft:10:1
+   |
+10 | fn main() { t = mk(); lift(t.left, t.left.left); println(sh(t)); }
+   | ^
+
+error: aborting due to 2 previous errors

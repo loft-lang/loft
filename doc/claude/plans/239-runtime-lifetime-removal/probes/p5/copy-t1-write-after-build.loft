@@ -1,0 +1,5 @@
+// @PLN239 P5 S8, @FR-L-CapHeap — a copy taken where `g` is built misses the later write; right today.
+// Prints `70 7` twice.
+struct P { a: integer }
+fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
+fn main() { for i in 0..2 { p = P { a: i }; x = fn() -> integer { p.a }; g = fn() -> integer { x() * 10 }; p.a = 7; println("{g()} {x()}"); } }

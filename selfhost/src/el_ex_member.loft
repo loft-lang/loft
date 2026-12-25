@@ -227,9 +227,15 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // The same through a CALL's result (`mk(1).f(21)`) or an indexed element (`vs[0].f(3)`, `es["a"].f(3)`):
   // the record held in a ref first (`fn_ref_field_base`), the field read from it.  The method of
   // that name wins, as a field call is only what is left when no method answers.
-  if call && (e.p.nodes[re!] is SCall || e.p.nodes[re!] is SIndex) {
+  // (…or a member of a call's result, `mk().h.f(1)`: what makes that record runs once, ahead of both
+  // halves of the field, `host_statements`.)
+  of_call = call && field_path_of_call(e, re!);
+  if call && (of_call || e.p.nodes[re!] is SCall || e.p.nodes[re!] is SIndex) {
     is_idx_recv = e.p.nodes[re!] is SIndex;
-    hx = el_ex_assign::expression(e, vars, re!);
+    hx = match e.p.nodes[re!] {
+      SMember { at: ma, e: mre, name: mn } => if of_call { member(e, vars, ma, mre, mn, [], false, true) } else { el_ex_assign::expression(e, vars, re!) },
+      _ => el_ex_assign::expression(e, vars, re!)
+    };
     if is_idx_recv && is_nullable_wrapper(e, hx.tp) {
       rth = el_ex_into::read_through_tag(e, vars, hx);
       if rth != null {
@@ -239,7 +245,10 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     hd = if (hx.tp is TyOptional) && !is_idx_recv { -1 } else { struct_ref(e, el_types::base(hx.tp)) };
     ha = if hd >= 0 && el_ex_object::literal_def(e, hd) { attr_nr(el::def(e, hd), name) } else { -1 };
     hft = if ha >= 0 { el::def(e, hd).attributes[ha]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
-    if ha >= 0 && el_types::base(hft) is TyFunction && (is_idx_recv || match el_ir::unspan(hx.code) { NdCall { def_nr: hc } => starts_with(el::def(e, hc).name, "n_"), _ => false }) {
+    if ha >= 0 && el_types::base(hft) is TyFunction && (is_idx_recv || of_call || match el_ir::unspan(hx.code) { NdCall { def_nr: hc } => starts_with(el::def(e, hc).name, "n_"), _ => false }) {
+      if of_call {
+        return field_of_call_member(e, vars, hx, hd, hft, name, args);
+      }
       host = ir::TyReference { n: hd, dep: if is_idx_recv { el_types::deps(hx.tp) } else { [] } };
       hw = if is_idx_recv { el_vars::create_unique(vars, "__fn_host", host) } else { el_vars::work_ref(vars, host) };
       if is_idx_recv {
@@ -846,12 +855,29 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
   if e.first_pass {
     return null;
   }
-  droppable = el_types::owns_droppable(e, d, []);
+  // (…or that holds a closure: a copy of it would share what the closure owns, `@FR-L-CapOwn`.)
+  droppable = el_types::owns_droppable(e, d, []) || el_types::type_carries_closure(e, ir::TyReference { n: d, dep: [] });
   match el_ir::unspan(proj) {
     NdCall { def_nr: pd, args: pargs } => {
       pn = el::def(e, pd).name;
       if !(pn == "OpGetField" || pn == "OpGetVector" || pn == "OpVectorRef") || len(pargs) == 0 {
         return null;
+      }
+      // A function value answers a record of its own (loft#2984).
+      fv = scope_fn::value_call(pargs[0]);
+      if fv >= 0 {
+        rec = match el_types::base(el_vars::tp(vars, fv)) {
+          TyFunction { result: fr, consts: fc } => if (fc & (1 << 32)) == 0 { match fr { TyReference { n } => n, _ => -1 } } else { -1 },
+          _ => -1
+        };
+        if !droppable || rec < 0 || env_variable("LOFT_NO_BINDS_IN_ARMS") != null {
+          return null;
+        }
+        holder = el_vars::work_ref_p2(vars, ir::TyReference { n: rec, dep: [] });
+        el_vars::mark_inline(vars, holder, "call_member_view");
+        tp = ir::TyReference { n: d, dep: [holder] };
+        na = [ir::NdVar { n: holder }] + pargs[1..];
+        return ex(el_ir::v_block([el_ir::v_set(holder, pargs[0]), ir::NdCall { def_nr: pd, args: na }], tp, "inline ref view"), tp);
       }
       match el_ir::unspan(pargs[0]) {
         NdBlock { block: pbl } => {
@@ -863,6 +889,7 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
           }
           lit_view_ok = if droppable { env_variable("LOFT_NO_LITERAL_MEMBER_VIEW") == null } else { env_variable("LOFT_NO_LITERAL_MEMBER_COPY") == null };
           pdeps = match el_types::base(pbl[0].result[0] ?? ir::TyVoid) { TyReference { dep } => dep, _ => [] };
+          // `@FR-H-Lease`: a struct-literal temp's member is read through the literal's work-ref, released once.
           if pbl[0].name == "Object" && lit_view_ok && len(pdeps) > 0 {
             ltp = ir::TyReference { n: d, dep: pdeps };
             return ex(ir::NdCall { def_nr: pd, args: pargs }, ltp);
@@ -933,6 +960,28 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
   ftp = el_types::without_deps(el::def(e, cr).attributes[ca]!.typedef[0] ?? ir::TyVoid);
   load = el_ir::v_block([el::cl(e, "OpGetInt4", [cl, ir::NdInt { n: field_position(e, cr, cslot) }]), el::cl(e, "OpGetDbRef", [cl, ir::NdInt { n: field_position(e, cr, "{cslot}__clos") }])], ftp, "fn_ref_field_read");
   ex(el_ir::v_block([el_ir::v_set(v, load), r.code], r.tp, "captured_fn_ref_call"), r.tp)
+}
+
+// (`Parser::convert_fn_value_arg`.)
+// `@FR-L-Apply` — argument `nr` of a call of the function value `v`, whose type its parameter
+// does not take, is the program's error, as a named function's is.  A value called where it was
+// made (`s.f(5)`) has no name of the program's.  Answers whether it reported.
+fn fn_value_arg_refused(e: el::El, vars: el_vars::Vars, x: Ex, pt: ir::TypeT, nr: integer, v: integer) -> boolean {
+  if e.first_pass || el_types::is_unknown(el_types::base(x.tp)) || el_types::is_unknown(el_types::base(pt)) {
+    return false;
+  }
+  if cursor_vector_mismatch(e, x, pt) {
+    return true;
+  }
+  callee = fn_value_name(vars, v);
+  shown = if callee == "" { "a function value" } else { callee };
+  el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, x.tp)} on argument {nr + 1} of call to {shown}{el_convert::enum_number_cure(e, x.tp, pt)}");
+  true
+}
+
+// The name the program gave the function value in slot `v`; "" for one the compiler holds.
+fn fn_value_name(vars: el_vars::Vars, v: integer) -> text {
+  if starts_with(el_vars::name_of(vars, v), "___fn_ref_tmp") { "" } else { el_vp_census::author_spelling(el_vars::written_name_of(vars, v)) }
 }
 
 #long "inherited"
@@ -1017,8 +1066,9 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     }
     pt = pts[len(list)] ?? ir::TyVoid;
     if len(list) >= len(pts) {
-      el::refuse(e, "a call through a function value with too many arguments");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      // (One too many: the count is reported below, once every argument is read.)
+      list += [x.code];
+      continue;
     }
     // A `&T` argument of the function type takes `convert`'s `RefVar` arm, as a direct call's
     // `&` parameter does: a local is linked, a link is forwarded as it is.  (A place's work ref
@@ -1033,6 +1083,10 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     }
     x = el_ex_into::dense_read(e, vars, x, pt);
     c = stored(e, vars, x, pt);
+    if c == null && fn_value_arg_refused(e, vars, x, pt, len(list), v) {
+      list += [x.code];
+      continue;
+    }
     if c == null {
       refuse_known(e, x.tp, "an argument to a function value of another type: {type_kind(x.tp)} for {type_kind(pt)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1082,12 +1136,18 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
   // hands in (`fnref_text_buffer_vars`), minted on both passes so the numbering holds.
   work_vars = fnref_text_buffer_vars(e, vars, len(pts), rt);
   if !e.first_pass && len(list) != len(pts) {
-    el::refuse(e, "a call through a function value with too few arguments");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    counted = fn_value_name(vars, v);
+    if counted == "" {
+      el::diag_error(e, -1, "a function value of type {el_convert::source_type_name(e, ft)} expects {len(pts)} argument(s), got {len(list)}");
+    } else {
+      el::diag_error(e, -1, "Function reference '{counted}' expects {len(pts)} argument(s), got {len(list)}");
+    }
+    vars.arg_pres = saved_pres;
+    vars.arg_posts = saved_posts;
+    return ex(ir::NdNull, rt);
   }
   // `@FR-B-Ref-Source` & `@C124` — a binder or `const` value handed to a function value's parameter.
-  raw_callee = el_vars::written_name_of(vars, v);
-  fnref_callee = if starts_with(el_vars::name_of(vars, v), "__fn_ref_tmp") { "" } else { el_vp_census::author_spelling(raw_callee) };
+  fnref_callee = fn_value_name(vars, v);
   for g in given {
     gpt = pts[g#index] ?? ir::TyVoid;
     gconst = ((fconsts >> g#index) & 1) != 0;
@@ -1194,7 +1254,6 @@ pub fn fnref_text_buffer_vars(e: el::El, vars: el_vars::Vars, params: integer, r
   [for _i in 0..fnref_text_buffers(e, params, ret) { el_vars::work_text(vars) }]
 }
 
-// port: data.rs fnref_text_buffers
 // For a text result: the most hidden text buffers any text function of `params` visible
 // parameters takes, at least one.  None for any other result.
 pub fn fnref_text_buffers(e: el::El, params: integer, ret: ir::TypeT) -> integer {
@@ -1220,7 +1279,6 @@ pub fn fnref_text_buffers(e: el::El, params: integer, ret: ir::TypeT) -> integer
   most
 }
 
-// port: control.rs push_fnref_text_buffers
 // One cleared `OpCreateStack` argument per buffer, after the visible arguments (the callee's
 // order: visible parameters, then work buffers, then the closure the call reads from the value).
 pub fn push_fnref_text_buffers(e: el::El, work_vars: vector<integer>) -> vector<ir::Node> {
@@ -1360,6 +1418,11 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     }
     lw = el_vars::create_unique(vars, "__fnlink", lft);
     el_vars::set_defined(vars, lw);
+    // `@FR-L-CapOwn` — the pair read out of the link is the closure the link's owner holds: the temp
+    // borrows it for the call and releases nothing.  `LOFT_NO_FN_LINK_BORROW=1` releases it after.
+    if env_variable("LOFT_NO_FN_LINK_BORROW") == null {
+      el_vars::set_skip_free(vars, lw, "call_through_fn_link");
+    }
     lcr = call_ref(e, vars, lw, args);
     if el_types::is_unknown(lcr.tp) {
       return lcr;
@@ -1380,7 +1443,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   // A call through an expression answering a function value (`fs[1](4)`, `pass(fn(x) { … })(2)`,
   // `(fn(x) { … })(5)`): held in a `__fn_ref_tmp` and called through it (`fn_call_tmp`).
-  if name == "" && f != null && (e.p.nodes[f!] is SIndex || e.p.nodes[f!] is SCall || e.p.nodes[f!] is STupleGet || e.p.nodes[f!] is SParen || e.p.nodes[f!] is SLambda || e.p.nodes[f!] is SIf || e.p.nodes[f!] is SMatch || e.p.nodes[f!] is SBlock) {
+  if name == "" && f != null && (e.p.nodes[f!] is SIndex || e.p.nodes[f!] is SPostfix || e.p.nodes[f!] is SCall || e.p.nodes[f!] is STupleGet || e.p.nodes[f!] is SParen || e.p.nodes[f!] is SLambda || e.p.nodes[f!] is SIf || e.p.nodes[f!] is SMatch || e.p.nodes[f!] is SBlock) {
     ix = el_ex_assign::expression(e, vars, f!);
     if el_types::base(ix.tp) is TyFunction {
       ideps = el_types::deps(ix.tp);
@@ -1640,7 +1703,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return sz!;
     }
   }
-  // `deliver` / `expose` / `release(tag, value)` (control.rs, @PLN105): builtins by name, void
+  // `deliver` / `expose` / `release(tag, value)` (@PLN105): builtins by name, void
   // on both passes; the second lowers each to its op with the value by VALUE and its type's
   // store row (`get_type`): a record's, or a keyed collection's.
   if d < 0 && source < 0 && len(list) == 2 && (name == "deliver" || name == "expose" || name == "release") {
@@ -1719,6 +1782,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     el_diag::unknown_function(e, at, name, el_vars::var(vars, name) >= 0);
     return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
   }
+  // `@FR-F-Surface`: a qualified call that reaches a non-`pub` method of another library is refused.
+  // loft#2115: `lib::m(x)` reaching a method by its receiver key is checked for `pub` here too.
   _ = el_diag::refuse_unpublished_method(e, d, source >= 0, qual_lib, at);
   if (set >= 0 || has_dflt) {
     def_sc = el_dispatch::defer_set_call(e, source, name, list, types, d);
@@ -2066,6 +2131,55 @@ fn field_path_of_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   }
 }
 
+// Is syntax node `n` a field path off a call, `mk().h` or `mk().h.g`?
+fn field_path_of_call(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SMember { e: me, call: mc } => !mc && me != null && (e.p.nodes[me!] is SCall || field_path_of_call(e, me!)),
+    _ => false
+  }
+}
+
+// The call through fn field `name` (type `hft`) of `hx`, a struct `hd` that is a member of a call's
+// result.
+fn field_of_call_member(e: el::El, vars: el_vars::Vars, hx: Ex, hd: integer, hft: ir::TypeT, name: text, args: vector<integer>) -> Ex {
+  ft = el_types::with_deps(hft, []);
+  first: vector<ir::Node> = [];
+  at = host_statements(hx.code, first);
+  fpos = if e.first_pass { 0 } else { field_position(e, hd, name) };
+  half = if !e.first_pass && el_ex_object::fn_field_split(e, hd, name) { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [at, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
+  read = el_ir::v_block([el::cl(e, "OpGetInt4", [at, ir::NdInt { n: fpos }]), half], ft, "fn_ref_field_read");
+  fw = el_vars::create_unique(vars, "__fn_ref_tmp", ft);
+  el_vars::set_defined(vars, fw);
+  cr = el_ex_member::call_ref(e, vars, fw, args);
+  if e.first_pass || el_types::is_unknown(cr.tp) {
+    return cr;
+  }
+  el_vars::set_skip_free(vars, fw, "parse_part_inner");
+  bound = if len(first) == 0 { read } else { el_ir::v_block(first + [read], ft, "fn_ref_field_base") };
+  ex(el_ir::v_block([el_ir::v_set(fw, bound), cr.code], cr.tp, "fn_call_tmp"), cr.tp)
+}
+
+// `host`, a record read through projections, without the statements that make the record at its base
+// (`{ w = mk(); w.h }.g`), which go to `first`: a read that needs the host twice runs them once.
+fn host_statements(host: ir::Node, first: &vector<ir::Node>) -> ir::Node {
+  match host {
+    NdSpan { inner } => host_statements(inner, first),
+    NdCall { def_nr, args } => if len(args) == 0 { host } else {
+      base = host_statements(args[0]!, first);
+      ir::NdCall { def_nr: def_nr, args: [base] + args[1..] }
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) < 2 {
+        return host;
+      }
+      first += ops[0..len(ops) - 1];
+      host_statements(ops[len(ops) - 1]!, first)
+    },
+    _ => host
+  }
+}
+
 #long "inherited"
 pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: integer, name: text, args: vector<integer>) -> Ex {
   // (A tagged `__nullable<S>` slot receiver — a `vector<S?>` element, an `S?` field — is read as
@@ -2276,6 +2390,14 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // standard library only).
   if d < 0 && mset < 0 {
     d = slot_routine(e, routed_receiver(x.tp, types), name);
+  }
+  // `@FR-I-Cursor` — a slice is no cursor, so a cursor's method does not take one.
+  if d < 0 && el_types::base(x.tp) is TyVector && (e.first_pass || slice_value(x.code)) {
+    cur_tp = ir::TyIterator { step: match el_types::base(x.tp) { TyVector { inner: cin } => cin, _ => ir::TyVoid }, inner: ir::TyNull };
+    cur_m = look(e, -1, "t_8iterator_{name}");
+    if cur_m >= 0 && (e.first_pass || cursor_vector_mismatch(e, x, cur_tp)) {
+      return ex(ir::NdNull, el::def(e, cur_m).returned[0] ?? ir::TyVoid);
+    }
   }
   if d < 0 && (mset >= 0 || len(e.diags.entries) > diag_before) {
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
@@ -2497,7 +2619,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
     return free;
   }
   td = el::def(e, tn);
-  // port: data.rs candidates — a variant dispatches on its enum, unless it declares the method
+  // A variant dispatches on its enum, unless it declares the method
   // under its own name; then the lookup below stays on the variant.
   declares_own = false;
   if td.def_type == el::DT_ENUM_VALUE {

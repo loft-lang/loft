@@ -1358,7 +1358,8 @@ pub fn literal_returns(ops: vector<ir::Node>) -> integer {
     match el_ir::unspan(op) {
       NdReturn { inner } => {
         match el_ir::unspan(inner) {
-          NdBlock { block } => { if literal_backing_store(block[0]) >= 0 { r += 1; } },
+          // (One its own `return` delivered answers the buffer, `built_return_first`.)
+          NdBlock { block } => { if literal_backing_store(block[0]) >= 0 && !literal_delivered(block[0]) { r += 1; } },
           _ => {}
         }
       },
@@ -1367,6 +1368,11 @@ pub fn literal_returns(ops: vector<ir::Node>) -> integer {
     r += literal_returns(el_ir::children(op));
   }
   r
+}
+
+// The literal block ends copying itself into a buffer: it answers the buffer, not its accumulator.
+pub fn literal_delivered(bl: ir::Block) -> boolean {
+  len(bl.operators) > 0 && el_ir::unspan(bl.operators[-1]!) is NdInsert
 }
 
 // The `return`s among `ops`, at any depth.
