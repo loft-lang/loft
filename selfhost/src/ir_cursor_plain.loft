@@ -41,7 +41,21 @@ fn plain_twin(b: ir::Bundle, d: integer) -> integer {
   if !(nm.ends_with("n___cursor_vector") || nm.ends_with("n___cursor_vector_rev") || nm == "n___cursor_text") {
     return -1;
   }
-  lower::find(b, "{nm}_plain") ?? -1
+  // (The twin of an instance is made beside it, in the instance's own source: the image's
+  // current source is not the program's while its bodies are still being read.)
+  want = "{nm}_plain";
+  std = -1;
+  for c in b.data.definitions {
+    if c.name == want {
+      if c.source == def!.source {
+        return c#index;
+      }
+      if std < 0 {
+        std = c#index;
+      }
+    }
+  }
+  std
 }
 
 // The type's data shape: one `τ?` and every `&` link peeled.

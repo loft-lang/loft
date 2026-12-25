@@ -378,6 +378,14 @@ pub struct MidRename {
   pub placeholder_skip_free: boolean
 }
 
+// `Parser::chain_callbacks`' entry: where the callback was handed over (token `at`), the
+// built-in that took it and the callback's value.
+pub struct ChainCallback {
+  pub at: integer,
+  pub taker: text,
+  pub callback: ir::Node,
+}
+
 pub struct ClosureArgSite {
   pub callee: integer,
   pub arg: integer,
@@ -818,6 +826,23 @@ pub struct El {
   pub coalesce_defaults: vector<CoalesceDefault> = [],
   pub cursor_snippet: vector<ir::TypeT> = [],
   pub cursor_lambda_sites: vector<integer> = [],
+  // `Parser::collected_chain` (`@FR-I-Map`, `@FR-I-Filter`, @C212): the vector the last `map`
+  // or `filter` over a collection built (`chain_made`), with the cursor of the stage it
+  // collects and that cursor's type — each empty or one entry.  The stage, the `for`, the
+  // comprehension or the `reduce` handed exactly that vector takes the cursor in its place.
+  pub chain_made: vector<ir::Node> = [],
+  pub chain_cursor: vector<ir::Node> = [],
+  pub chain_tp: vector<ir::TypeT> = [],
+  // `Parser::chain_snippet`: the stage the collecting comprehension walks, standing where its
+  // syntax names `__chain_stage` — each empty or one entry.
+  pub chain_stage: vector<ir::Node> = [],
+  pub chain_stage_tp: vector<ir::TypeT> = [],
+  // A `map` or `filter` is collecting its stage: a vector type first made there is positioned
+  // where the collecting comprehension's own text ends, not at the call.
+  pub chain_collecting: boolean = false,
+  // `Parser::chain_callbacks`: the callback each `map` / `filter` was handed, read once every
+  // body is elaborated (`el_ex_chain::report_callback_writes`).
+  pub chain_callbacks: vector<ChainCallback> = [],
   pub refused_type_templates: vector<integer> = [],
   // The type instances `el_types::instance_def` is still filling: `Data::instance_def`
   // answers one of them, named again by its own field, as it stands and lays nothing out.

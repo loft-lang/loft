@@ -2015,6 +2015,9 @@ pub fn carried_step(t: ir::TypeT) -> boolean {
     TyCharacter => true,
     // A fn value rides channel 2: its definition and its closure handle (`@FR-G-Own`).
     TyFunction { args: _ } => true,
+    // (`@FR-N-Shape`: a nullable text, handle or scalar rides the default channel as its base
+    // does — an instance's item, `iterator<T>` at `T = i8?`; a declared one is refused.)
+    TyOptional { inner } => !(inner is TyTuple) && !(inner is TyFunction) && !(inner is TyOptional) && carried_step(inner),
     _ => false
   }
 }

@@ -750,8 +750,19 @@ fn inject_keyed_stage_before_yield(n: ir::Node, op_stage: integer, c_var: intege
 }
 
 fn build_cursor_lambda(e: el::El, vars: el_vars::Vars, snippet: text, snip_tps: vector<ir::TypeT>) -> integer {
-  wrapped = "fn __cursor_wrap() {{ __cl = fn{snippet}; }}";
+  lead = "fn __cursor_wrap() {{ __cl = fn";
+  wrapped = "{lead}{snippet}; }}";
   p = prepare(lex::lex(wrapped));
+  // The wrapper's own text stands before the snippet on its line.  A cursor's definition and
+  // its variables are named by their positions (`e#at0@1:63`), and those are the snippet's
+  // own: every column is counted from where the snippet starts.
+  shift = len(lead);
+  for ci in 0..len(p.col) {
+    p.col[ci] = p.col[ci] - shift;
+  }
+  for ce in 0..len(p.ecol) {
+    p.ecol[ce] = p.ecol[ce] - shift;
+  }
   tree = parse_file(p);
   if tree == null {
     return -1;
@@ -1133,6 +1144,16 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
     SVecLit { items: vli } => if len(vli) > 0 { el_ex_literal::vector_value(e, vars, ae_src, hinted: false).x } else { el_ex_assign::expression(e, vars, ae_src) },
     _ => el_ex_assign::expression(e, vars, ae_src)
   };
+  cursor_cast_value(e, vars, x, rev_pending, to0, want, want_keeps, cast_at)
+}
+
+// `Parser::cursor_cast` over a VALUE already built (`x`): a keyed collection, a cursor, a
+// vector, a text or a `Steps` record made the cursor `to0`.  The cast's own operand arrives
+// here after its syntax forms (a range, a slice, a whole enum) are read above; a `map` or
+// `filter` stage hands its source straight in (`el_ex_chain::stage_cursor`).  `cast_at` keys
+// the keyed cursor's lambda and places the diagnostics.
+#long "inherited"
+pub fn cursor_cast_value(e: el::El, vars: el_vars::Vars, x: Ex, rev_pending: boolean, to0: ir::TypeT, want: ir::TypeT, want_keeps: integer, cast_at: integer) -> Ex? {
   fb = el_types::base(el_types::peel_link(x.tp));
   // Keyed cursor (`s as iterator<Rec>`, `rev(s) as iterator<Rec>`): the `for` over the collection,
   // resuming by key (`@FR-I-Resume`), taken on the first pass too where the source's type is
@@ -1264,6 +1285,11 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
     return ex(ir::NdNull, ir::TyNever);
   }
   can_vrem = (helper == "__cursor_vector" || helper == "__cursor_vector_rev") && cursor_can_remove(e, vars, x.code);
+  // `@FR-R-CursorPlain` — the twin that notes nothing is instantiated beside it, for the pass
+  // that picks it where the receiver's type keeps no position.
+  if helper == "__cursor_vector" || helper == "__cursor_vector_rev" || helper == "__cursor_text" {
+    _ = call_stdlib_cursor(e, vars, "{helper}_plain", [x.code], [el_types::unrewritten(x.tp)]);
+  }
   vcr = call_stdlib_cursor(e, vars, helper, [x.code], [el_types::unrewritten(x.tp)]);
   if vcr == null {
     return ex(ir::NdNull, to0);

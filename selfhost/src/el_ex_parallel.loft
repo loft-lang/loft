@@ -40,7 +40,7 @@ fn base_var(e: el::El, n: ir::Node) -> integer {
   -1
 }
 
-fn callee_writes_param(e: el::El, fn_nr: integer, slot: integer, seen: &vector<integer>) -> boolean {
+pub fn callee_writes_param(e: el::El, fn_nr: integer, slot: integer, seen: &vector<integer>) -> boolean {
   if fn_nr < 0 || fn_nr >= len(e.b.data.definitions) {
     return false;
   }

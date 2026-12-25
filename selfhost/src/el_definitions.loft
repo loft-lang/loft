@@ -1286,6 +1286,10 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     for upa in arguments {
       if upa#index < len(el::def(e, e.context).attributes) && el_types::any_unresolved([el::def(e, e.context).attributes[upa#index]!.typedef[0] ?? ir::TyVoid]) && !el_types::any_unresolved([upa.typedef]) {
         e.b.data.definitions[e.context].attributes[upa#index].typedef = [upa.typedef];
+      } else if upa#index < len(short_names) && upa#index < len(el::def(e, e.context).attributes) && !el_types::is_unknown(upa.typedef) {
+        // (`parse_lambda_short`: a `|x|` parameter is its hint's, and the second pass's hint is
+        // the one that names what the element borrows — the first pass's is written over.)
+        e.b.data.definitions[e.context].attributes[upa#index].typedef = [upa.typedef];
       }
     }
   }

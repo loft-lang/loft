@@ -309,6 +309,36 @@ impl Parser {
         ))
     }
 
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — `x.map(f)` and `x.filter(f)` over a CURSOR reach
+    /// the standard library's generators as any method does, without the lowering's dispatch
+    /// that notes a callback over a collection.  The callback is noted here, so a combinator
+    /// never changes its source whichever spelling hands the callback over
+    /// (`report_chain_callback_writes`).
+    fn note_cursor_chain_callback(
+        &mut self,
+        selected: u32,
+        list: &[Value],
+        types: &[Type],
+        arg_pos: &[Position],
+    ) {
+        if self.first_pass
+            || selected == u32::MAX
+            || list.len() != 2
+            || types.len() != 2
+            || !matches!(types[1].peel_link().base(), Type::Function(..))
+            || !self.data.def(selected).is_stdlib()
+        {
+            return;
+        }
+        let taker = match self.data.def(selected).name() {
+            "t_8iterator_map" => "map",
+            "t_8iterator_filter" => "filter",
+            _ => return,
+        };
+        let at = arg_pos.get(1).copied().unwrap_or(*self.lexer.pos());
+        self.chain_callbacks.push((at, taker, list[1].clone()));
+    }
+
     /// The method a `t_<LEN><type>_<method>` key names — the spelling a call wrote.  A key of
     /// any other shape is answered whole.
     pub(crate) fn method_spelling(key: &str) -> String {
@@ -541,6 +571,7 @@ impl Parser {
         {
             return tp;
         }
+        self.note_cursor_chain_callback(selected, &list, &types, &arg_pos);
         let md_nr = match self.generic_method_call(val, selected, &list, &types) {
             Ok(predicted) => return predicted,
             Err(md_nr) => md_nr,

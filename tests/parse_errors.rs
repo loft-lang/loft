@@ -5477,6 +5477,20 @@ fn a_map_callback_over_a_cursor_that_writes_its_parameter_is_refused() {
         .error("map: the callback writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_map_callback_over_a_cursor_that_writes_its_parameter_is_refused:2:75");
 }
 
+/// And in the method spelling over a cursor, which reaches the library's generator as any
+/// method does: a function over a cast cursor, a lambda over a generator.
+#[test]
+fn a_cursor_methods_callback_that_writes_its_parameter_is_refused() {
+    code!("struct R { n: integer }\nfn bump(r: R) -> integer { r.n += 1; r.n }\nfn test() { rows = [R { n: 1 }]; t = 0; for x in (rows as iterator<R>).map(bump) { t += x; } assert(t == 2, \"\"); }")
+        .error("map: `bump` writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_cursor_methods_callback_that_writes_its_parameter_is_refused:3:76");
+}
+
+#[test]
+fn a_generator_methods_lambda_that_writes_its_parameter_is_refused() {
+    code!("struct R { n: integer }\nfn rows() -> iterator<R> { yield R { n: 1 }; }\nfn test() { t = 0; for x in rows().filter(|r| { r.n = 0; true }) { t += x.n; } assert(t == 0, \"\"); }")
+        .error("filter: the callback writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_generator_methods_lambda_that_writes_its_parameter_is_refused:3:43");
+}
+
 /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — a `for` over a chain walks its cursor, which has no
 /// positions: `#index` is refused there as over any generator, naming `#count`.
 #[test]

@@ -955,7 +955,7 @@ fn assigns(e: el::El, n: integer, name: text, ops: vector<text>) -> integer {
 // pass's syntax: `name`'s one bind is `name = p`, the whole copy of a by-value parameter of its own
 // record type, no statement after it names `p`, and the body has no `return`.  Such a local may be
 // the return buffer, the bind a copy into it.  Asked on the first pass, which decides the rename.
-fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: integer, name: text) -> boolean {
+pub fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: integer, name: text) -> boolean {
   if env_variable("LOFT_NO_PARAM_COPY_BUFFER") != null || !e.first_pass || body < 0 || v < 0 || vars.vars[v].argument {
     return false;
   }
