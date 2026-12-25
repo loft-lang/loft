@@ -87,9 +87,34 @@ them.  Feature 1 is mostly Part 2.  Then 4 (an expected output), 3 (one file run
 **Done when** the equivalent of a row fails on a build with its defect.  Mark the row in
 [test-ledger-closed.tsv](test-ledger-closed.tsv).
 
+## Part 4 — Programs the port accepts or answers wrong
+
+Found while reading what the port owes ([@PLN246](../246-port-rule-citations/README.md)), and run
+again on a build of `tuxedo-merger` @ `61df71c2`: Rust refuses each of these, the port does not.
+The probes are under `../246-port-rule-citations/probes/`.
+
+| Order | Program | Rust | The port |
+|---|---|---|---|
+| 1 | `owed-probes/b0_19_brace.loft` — `println("a } b")` | `format-unescaped-brace` | prints `a b`, exit 0: the brace and a space are gone |
+| 2 | `owed-probes/b1_9_tuple_vec.loft` — `"{v}"` of a vector of tuples | `Cannot format type … it reaches the tuple` (`@FR-F-Render`) | prints `[{_0:1,_1:"a"},…]`, exit 0 |
+| 3 | `owed7/lrec_int.loft` — a cursor sub-rule that calls itself first | `sub-rule … is left-recursive` (`@FR-P-Rule`) | accepted; the program runs |
+| 4 | `owed-probes/b0_18_bang.loft` — `b = a !;` | `Expect token ;` | accepted, prints `5` |
+| 5 | `owed-probes/b2_8b_deep.loft` — a chain of 3,000 `+` | `expression nesting too deep: more than 300 levels` | exit 245, nothing printed.  At 310 terms the port now refuses as Rust does |
+| 6 | `owed-probes/b3_12_depth.loft` — 1,200 nested `[` | the same refusal | `call stack overflow` inside its own parser (`vector_lit`) |
+
+Rows 5 and 6 are one cause: the depth is counted on the operator chain and not where the parser
+descends.  Two findings of the same reading are cured since: the write to an out-of-line tuple
+member that cleared its neighbour (`owed7/c182.loft`) and the cursor walk over one
+(`owed-probes/b0_7_walk.loft`) answer as Rust does.
+
+**Done when** each program is refused with Rust's text on both of the port's backends, and its
+register line under `selfhost/citations/` is a carry.
+
 ## What others have in hand
 
-Do not take these up: the type numbers and a file compiled alone (@PLN253), the time of
+Do not take these up: the type numbers and a file compiled alone (@PLN253) — with it the nine
+programs of [per-file-handoff.md](../246-port-rule-citations/per-file-handoff.md), where a callee
+placed from a header is trusted as a native: all nine still go wrong on `61df71c2` — the time of
 `lil_elab` and `lil_middle`, the constant vectors and `inline`, the `--ship` form of
 `emit_compare.py`, and the store that
 `rules/ownership/O-Complete/a-place-answer-discharged-with-a-default-owns-nothing.loft` leaks on
