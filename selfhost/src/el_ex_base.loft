@@ -2043,9 +2043,9 @@ pub fn pm_bounds(e: el::El, n: ir::Node) -> Bounds {
 }
 
 // A local's definition: what it is set from.
-pub struct VarSet { pub v: integer, pub rhs: ir::Node }
+pub struct BoundSet { pub v: integer, pub rhs: ir::Node }
 
-pub struct ViewCtx { pub sets: vector<VarSet>, pub xs: vector<integer>, pub selfs: vector<integer>, pub assumed: vector<integer> = [], pub whole_bind_views: boolean = false }
+pub struct ViewCtx { pub sets: vector<BoundSet>, pub xs: vector<integer>, pub selfs: vector<integer>, pub assumed: vector<integer> = [], pub whole_bind_views: boolean = false }
 
 pub struct Leaves { pub found: boolean, pub all: boolean }
 

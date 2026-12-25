@@ -1006,9 +1006,9 @@ fn view_lifetime_param(t: ir::TypeT) -> boolean {
   }
 }
 
-fn collect_view_sets(n: ir::Node, out: vector<VarSet>) {
+fn collect_view_sets(n: ir::Node, out: vector<BoundSet>) {
   match n {
-    NdSet { var, inner } => { out += [VarSet { v: var, rhs: inner }]; },
+    NdSet { var, inner } => { out += [BoundSet { v: var, rhs: inner }]; },
     _ => {}
   }
   for c in el_ir::children(n) {
@@ -1049,7 +1049,7 @@ fn template_call_views(e: el::El, w: ViewCtx, d: integer, args: vector<ir::Node>
   if !(cbody is NdBlock) {
     return false;
   }
-  sets2: vector<VarSet> = [];
+  sets2: vector<BoundSet> = [];
   collect_view_sets(cbody, sets2);
   inner = ViewCtx { sets: sets2, xs: params, selfs: [d], assumed: copy_of(w.assumed) + w.selfs, whole_bind_views: w.whole_bind_views };
   acc = Leaves { found: false, all: true };
