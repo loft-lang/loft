@@ -5,8 +5,8 @@
     scripts/lil_tools_publish.py --dry-run    say what would be uploaded
     scripts/lil_tools_publish.py --prune 14   also remove files uploaded more than 14 days ago
 
-What `.github/workflows/tools-build.yml` runs, one machine per tool (NAME: loft, lil_elab,
-lil_middle, lil_vm or cgen):
+What `.github/workflows/tools-build.yml` runs, one machine per tool (NAME: loft, or a tool with a
+`tools/<name>/loft.toml`):
 
     scripts/lil_tools_publish.py --offered loft     exit 0 when loft for these sources is offered
     scripts/lil_tools_publish.py --get-loft FILE    download that loft

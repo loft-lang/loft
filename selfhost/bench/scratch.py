@@ -19,6 +19,7 @@ import atexit
 import concurrent.futures as cf
 import contextlib
 import ctypes
+import glob
 import hashlib
 import os
 import json
@@ -31,6 +32,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 
 try:
     import fcntl
@@ -512,14 +514,58 @@ def _prune_dot_loft_cache(src_dir):
 GITHUB_BUILD = {"built by": {"GitHub": "loft-lang/loft"}}
 
 
+# The three stages a program passes on the loft side, in order; together they are the `runner`.
+STAGES = ("lil_elab", "lil_middle", "lil_vm")
+
+
 def tools():
-    """The check tools, by name (`tools.json`): source, tiers, and where the workflow keeps each."""
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools.json"), encoding="utf-8") as fh:
-        return json.load(fh)["tools"]
+    """The check tools by name, read from the `[program]` table of each `tools/<name>/loft.toml`:
+    `source`, the program to build; `tier`, `semantics` or `ship`, what GitHub offers (a build
+    here is the semantics one, ready sooner, unless the variable `tier_switch` names a tier);
+    `artifact` and `in_artifact`, where the loft-in-loft workflow keeps it."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if root in _TOOLS:
+        return _TOOLS[root]
+    out = {}
+    for path in sorted(glob.glob(os.path.join(root, "tools", "*", "loft.toml"))):
+        with open(path, "rb") as fh:
+            about = tomllib.load(fh)
+        row = about.get("program")
+        if row is None:
+            continue
+        name, home = os.path.basename(os.path.dirname(path)), os.path.dirname(path)
+        wrong = sorted(set(row) - {"entry", "tier"})
+        tier = row.get("tier", "semantics")
+        src = os.path.normpath(os.path.join(home, row.get("entry", "")))
+        if wrong:
+            sys.exit(f"{path}: [program] has no key {wrong[0]}: it takes entry and tier")
+        if tier not in ("semantics", "ship"):
+            sys.exit(f"{path}: tier is {tier!r}: it is semantics or ship")
+        if about["package"]["name"] != name or os.path.basename(src) != f"{name}.loft":
+            sys.exit(f"{path}: the directory, the package and the entry program share one name")
+        stage = name in STAGES
+        out[name] = {
+            "source": os.path.relpath(src, root).replace(os.sep, "/"), "tier": tier,
+            "tier_switch": "LOFT_LIL_STAGE_TOOL_BUILD" if stage else f"LOFT_{name.upper()}_TOOL_BUILD",
+            "artifact": "lil-bin-runner" if stage else f"lil-bin-{name}",
+            "in_artifact": f"stages/{name}" if stage else "."}
+    _TOOLS[root] = out
+    return out
+
+
+def workflow_builds():
+    """What the loft-in-loft workflow builds, each on a machine of its own."""
+    return ["runner", *(n for n in tools() if n not in STAGES)]
+
+
+def build_tool(root, loft, name, env, *, out=None, timeout=3600):
+    """The check tool `name`, as `cached_tool` gives it."""
+    src, tenv, opts = tool_spec(root, name, env)
+    return cached_tool(root, loft, src, tenv, timeout=timeout, out=out, **opts)
 
 
 def _check_tool(root, src):
-    """The `tools.json` row of `src`, or `None` for any other program."""
+    """The row of `src` in `tools`, or `None` for any other program."""
     name = os.path.splitext(os.path.basename(src))[0]
     row = tools().get(name)
     here = os.path.relpath(os.path.abspath(src), os.path.abspath(root)).replace(os.sep, "/")
@@ -587,6 +633,7 @@ def local_builds(root, loft, name):
 
 
 _USED_GUARD = threading.RLock()
+_TOOLS = {}
 _USED = {}
 _USERS = [0]
 _GITHUB = {}
@@ -650,7 +697,7 @@ def from_github(root, loft, src, env, libs, ready):
     if gh is None:
         return None, "the checkout has no scripts/lil_tools_fetch.py"
     kept = {v.ship: v for v in ready if v.fetched}
-    ci_ship = _check_tool(root, src)["ci_tier"] == "ship"
+    ci_ship = _check_tool(root, src)["tier"] == "ship"
     why = ""
     try:
         if "unreachable" in _GITHUB:
@@ -1128,7 +1175,7 @@ def _place(want, from_dir, origin, commit):
 
 def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, timeout=1800, out=None):
     """The program `src` built with `loft --native-c`: taken from `tool_cache_base` where one
-    was built from the same inputs; for a check tool (`tools.json`) then from GitHub, where that has
+    was built from the same inputs; for a check tool (`tools`) then from GitHub, where that has
     a build from the same inputs (`from_github`); else built here.  Two runs that want
     the same tool at once build it once, the second waiting for the first."""
     root = os.path.abspath(root)
@@ -1243,7 +1290,7 @@ def tool_spec(root, name, env):
     t = tools()[name]
     env = {**{k: v for k, v in env.items() if k not in ("LOFT_NO_TEXT_BORROW", "LOFT_NO_CACHE")},
            "LOFT_NO_WARNINGS": "1"}
-    tier = os.environ.get(t["tier_switch"]) or t["ci_tier" if os.environ.get("CI") else "tier"]
+    tier = os.environ.get(t["tier_switch"]) or (t["tier"] if os.environ.get("CI") else "semantics")
     return os.path.join(root, *t["source"].split("/")), env, {
         "ship": tier == "ship", "split_ship": tier == "ship", "libs": selfhost_lib_dirs(root)}
 
@@ -1315,7 +1362,7 @@ def stage_tools(root, loft, env, *, timeout=3600):
     in parallel, scaling `LOFT_C_UNITS_JOBS` inversely to how many stages actually miss cache.
     `LOFT_LIL_BUILD_JOBS` bounds how many build at once: one takes about 3 GB."""
     root = os.path.abspath(root)
-    specs = [tool_spec(root, n, env) for n in ("lil_elab", "lil_middle", "lil_vm")]
+    specs = [tool_spec(root, n, env) for n in STAGES]
     misses = sum(1 for src, tenv, opts in specs if not is_tool_cached(root, loft, src, tenv, **opts))
     cpus = os.cpu_count() or 4
     jobs = {"LOFT_C_UNITS_JOBS": str(max(2, min(cpus // max(1, misses), 16)))}
@@ -1357,12 +1404,10 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
         return _copy_out(entry_dir, shim_name)
 
     if role == "elab":
-        src, tenv, opts = tool_spec(root, "lil_elab", env)
-        el_exe = cached_tool(root, loft, src, tenv, timeout=timeout, **opts)
+        el_exe = build_tool(root, loft, STAGES[0], env, timeout=timeout)
         return _write_role_shim(os.path.dirname(el_exe), el_exe, "--elab")
     if role in ("defs", "scoped", "passed"):
-        src, tenv, opts = tool_spec(root, "lil_middle", env)
-        mid_exe = cached_tool(root, loft, src, tenv, timeout=timeout, **opts)
+        mid_exe = build_tool(root, loft, STAGES[1], env, timeout=timeout)
         return _write_role_shim(os.path.dirname(mid_exe), mid_exe, f"--{role}")
 
     el_exe, mid_exe, vm_exe = stage_tools(root, loft, env, timeout=timeout)
@@ -1435,3 +1480,16 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
     if os.name != "nt":
         os.chmod(out_path, 0o755)
     return out_path
+
+
+if __name__ == "__main__":
+    # For the shell and the workflows: `loft-in-loft.yml` builds the stages on one machine
+    # (`workflow-builds`), `tools-build.yml` each tool on its own (`tools`).
+    if sys.argv[1:2] == ["entry"] and len(sys.argv) == 3 and sys.argv[2] in tools():
+        print(tools()[sys.argv[2]]["source"])
+    elif sys.argv[1:] == ["workflow-builds"]:
+        print(json.dumps(workflow_builds()))
+    elif sys.argv[1:] == ["tools"]:
+        print(json.dumps(list(tools())))
+    else:
+        sys.exit("scratch.py entry TOOL | scratch.py tools | scratch.py workflow-builds")

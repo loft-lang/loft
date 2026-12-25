@@ -441,7 +441,7 @@ def main():
     ports = {found[n].port for n in left} if o.same_port and not o.list else ()
     if ports and None not in ports and "cgen" not in left:
         run, sha = found[left[0]].port
-        got = [fetch(ROOT, n, Found(run, sha)) for n in ("lil_elab", "lil_middle", "lil_vm")]
+        got = [fetch(ROOT, n, Found(run, sha)) for n in scratch.STAGES]
         print(f"# same loft sources as {sha[:10]}, another Rust compiler: verdicts are not cached")
         print(f"export LOFT_LIL_STAGES={os.path.dirname(got[0])}")
         left = []

@@ -65,6 +65,12 @@ check tools: cgen ready here; lil_elab, lil_middle fetched from GitHub's tools p
 | fetch ahead of the first check | `scripts/lil_tools_fetch.py` |
 | offer this checkout's builds to every machine | `scripts/lil_tools_publish.py` |
 
+Each tool's name, program and tier are stated in `tools/<name>/loft.toml`, table `[program]`,
+and read from there by the scripts and the workflow (`scratch.tools`).  Adding a tool is adding
+its directory.  `tier = "ship"` says GitHub offers the optimised build; a build here is the
+semantics one, ready sooner, unless `LOFT_CGEN_TOOL_BUILD` (`LOFT_<NAME>_TOOL_BUILD`; for the
+three stages `LOFT_LIL_STAGE_TOOL_BUILD`) names a tier.
+
 `cgen` has two tiers.  A run that sets no `LOFT_CGEN_TOOL_BUILD` accepts either: they write the
 same C, the shipped one faster.  CI builds its own tools and takes none.
 `selfhost/bench/cgen_cycle.sh` and `cgen_build_survey.sh` build `cgen` themselves: they measure

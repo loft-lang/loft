@@ -10,11 +10,13 @@
 sources it read, `gh` answers from files and a server here offers what a test puts there, so a test sees which build served, how often each was asked, and what a
 run says.  Every test runs `cached_tool` in processes of its own, as the scripts do.
 """
+import ast
 import gzip
 import hashlib
 import http.server
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -168,7 +170,8 @@ class Case(unittest.TestCase):
 
     def checkout(self, name):
         r = os.path.join(self.tmp, name)
-        for f in ("selfhost/bench/scratch.py", "selfhost/bench/tools.json", "scripts/lil_tools_fetch.py"):
+        for f in ("selfhost/bench/scratch.py", "scripts/lil_tools_fetch.py",
+                  *(f"tools/{t}/loft.toml" for t in TOOLS)):
             write(os.path.join(r, f), read(os.path.join(ROOT, f)))
         for f, text in (("default/a.loft", "// std\n"), ("src/x.rs", "// rust\n"), ("src/c/rt.h", "// c\n"),
                         ("loft-ffi/src/lib.rs", ""), ("Cargo.toml", ""), ("Cargo.lock", ""),
@@ -205,7 +208,7 @@ class Case(unittest.TestCase):
                          "head_repository": {"full_name": repo}, "created_at": f"2026-01-{28 - i}"})
             for n in names:
                 arts.append({"name": n, "expired": False, "workflow_run": {"id": rid}})
-                for t in TOOLS[:3] if n == "lil-bin-runner" else ("cgen",):
+                for t in TOOLS[:3] if n == "lil-bin-runner" else (n.removeprefix("lil-bin-"),):
                     at = os.path.join(self.gh, str(rid), n, *(["stages", t] if n == "lil-bin-runner" else []))
                     os.makedirs(at, exist_ok=True)
                     shutil.copy(shutil.which("true"), os.path.join(at, t))
@@ -240,6 +243,21 @@ class Case(unittest.TestCase):
         self.assertEqual(len(self.logged("build")), 1, err)
         self.assertIn(said, err)
         self.assertIn("lil_elab built here", err)
+
+    def offer(self, name="lil_elab", ship=False, body=None, whole=None):
+        """The pre-release offers the tool `name` as this checkout asks for it."""
+        p = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1] + '/selfhost/bench')\n"
+                            "import scratch\nfor e, _ in scratch.local_builds(sys.argv[1], sys.argv[1] + "
+                            "'/target/release/loft', sys.argv[2]): print(e)", self.a, name],
+                           env=self.env, check=True, capture_output=True, text=True)
+        entry = p.stdout.split()[ship]
+        if body is None:
+            with open(shutil.which("true"), "rb") as fh:
+                body = fh.read()
+        packed = gzip.compress(body)[:whole]
+        self.offers.files[f"{entry}-linux-x86_64.gz"] = packed
+        self.offers.listed = {f"{entry}-linux-x86_64.gz": "sha256:" + hashlib.sha256(packed).hexdigest()}
+        return entry
 
 
 class GitHub(Case):
@@ -365,21 +383,6 @@ class GitHub(Case):
 
 
 class PreRelease(Case):
-    def offer(self, name="lil_elab", ship=False, body=None, whole=None):
-        """The pre-release offers the tool `name` as this checkout asks for it."""
-        p = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1] + '/selfhost/bench')\n"
-                            "import scratch\nfor e, _ in scratch.local_builds(sys.argv[1], sys.argv[1] + "
-                            "'/target/release/loft', sys.argv[2]): print(e)", self.a, name],
-                           env=self.env, check=True, capture_output=True, text=True)
-        entry = p.stdout.split()[ship]
-        if body is None:
-            with open(shutil.which("true"), "rb") as fh:
-                body = fh.read()
-        packed = gzip.compress(body)[:whole]
-        self.offers.files[f"{entry}-linux-x86_64.gz"] = packed
-        self.offers.listed = {f"{entry}-linux-x86_64.gz": "sha256:" + hashlib.sha256(packed).hexdigest()}
-        return entry
-
     def test_an_offered_build_is_taken_without_gh(self):
         self.offer()
         got, err = self.run_()
@@ -672,6 +675,90 @@ class Cache(Case):
             self.assertEqual(len(self.entries("lil_elab")), 1)
         finally:
             p.communicate()
+
+
+def names_a_tool(path, text, tools):
+    """The lines of a script that state what a tool's `loft.toml` is the home of: its program, or
+    a list of tools.  Comments and documentation may; calling one tool by its name is no list."""
+    program = re.compile(r"\b(" + "|".join(tools) + r")\.loft\b")
+    out = []
+    if path.endswith(".py"):
+        tree = ast.parse(text)
+        docs = {id(n.body[0].value) for n in ast.walk(tree)
+                if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and n.body
+                and isinstance(n.body[0], ast.Expr)}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs \
+                    and program.search(n.value):
+                out.append(n.lineno)
+            if isinstance(n, (ast.Tuple, ast.List, ast.Set)) \
+                    and sum(isinstance(e, ast.Constant) and e.value in tools for e in n.elts) > 1:
+                out.append(n.lineno)
+        return sorted(set(out))
+    listed = re.compile(r"[\[(][^\])]*\b(?:runner|" + "|".join(tools) + r")\b[ ,]+(?:" + "|".join(tools) + r")\b")
+    for i, line in enumerate(text.splitlines(), 1):
+        if not line.lstrip().startswith("#") and (program.search(line) or listed.search(line)):
+            out.append(i)
+    return out
+
+
+class List(Case):
+    def fifth(self, toml='entry = "../../selfhost/bench/fifth.loft"\n'):
+        write(os.path.join(self.a, "tools", "fifth", "loft.toml"),
+              '[package]\nname = "fifth"\nversion = "0.1.0"\nloft = ">=2026.12"\n\n[program]\n' + toml)
+        write(os.path.join(self.a, "selfhost", "bench", "fifth.loft"), "use shared;\n// fifth\n")
+        self.commit(self.a)
+
+    def test_a_directory_alone_adds_a_tool(self):
+        self.fifth()
+        got, _ = self.run_(names="fifth")
+        self.assertEqual(self.logged("build"), ["build fifth semantics"])
+        self.assertIn("// fifth", subprocess.run([got["fifth"]], capture_output=True, text=True).stdout)
+        shutil.rmtree(os.path.join(self.a, "target", "selfhost-tools"))
+        write(self.log, "")
+        # The workflow's build of it, then the pre-release's.
+        self.fits(names=("lil-bin-fifth",))
+        _, err = self.run_(names="fifth")
+        self.assertIn("fifth fetched, built on GitHub", err)
+        shutil.rmtree(os.path.join(self.a, "target", "selfhost-tools"))
+        self.offer("fifth")
+        _, err = self.run_(names="fifth")
+        self.assertIn("fifth fetched from GitHub's tools pre-release", err)
+        self.assertEqual(self.logged("build"), [])
+        for ask, want in (("workflow-builds", ["runner", "cgen", "fifth"]), ("tools", sorted([*TOOLS, "fifth"]))):
+            said = subprocess.run([sys.executable, os.path.join(self.a, "selfhost", "bench", "scratch.py"), ask],
+                                  capture_output=True, text=True, env=self.env).stdout
+            self.assertEqual(sorted(json.loads(said)), sorted(want))
+
+    def test_a_wrong_key_or_tier_is_named(self):
+        for toml, said in (('entry = "x.loft"\nteir = "ship"\n', "no key teir"),
+                           ('entry = "../../selfhost/bench/fifth.loft"\ntier = "fast"\n', "tier is 'fast'"),
+                           ('entry = "../../selfhost/bench/sixth.loft"\n', "share one name")):
+            with self.subTest(said):
+                self.fifth(toml)
+                p = self.start()
+                self.assertIn(said, p.communicate(timeout=60)[1])
+                self.assertNotEqual(p.returncode, 0)
+
+    def test_no_script_states_a_tools_facts(self):
+        listed = subprocess.run(["git", "-C", ROOT, "ls-files", "scripts", "selfhost", ".github", "Makefile"],
+                                check=True, capture_output=True, text=True).stdout.split("\n")
+        found = []
+        for f in listed:
+            if not f.endswith((".py", ".sh", ".yml")) and f != "Makefile" or f.endswith("tool_cache_test.py"):
+                continue
+            for line in names_a_tool(f, read(os.path.join(ROOT, f)), TOOLS):
+                found.append(f"{f}:{line}")
+        home = [f for f in found if f.startswith("selfhost/bench/scratch.py:")]
+        self.assertEqual([f for f in found if f not in home], [], "read it from scratch.tools()")
+        self.assertEqual(len(home), 1, "scratch.STAGES alone lists the stages")
+
+    def test_that_guard_fires(self):
+        for path, text in (("a.py", 'x = ["lil_elab", "cgen"]'), ("a.py", 'x = f"{root}/front/cgen.loft"'),
+                           ("a.sh", "loft --ship selfhost/front/cgen.loft"), ("a.yml", "tool: [runner, cgen]")):
+            self.assertEqual(names_a_tool(path, text, TOOLS), [1], text)
+        for path, text in (("a.py", '"""Builds cgen.loft."""\nx = tool("cgen")'), ("a.sh", "# cgen.loft\n$out/cgen")):
+            self.assertEqual(names_a_tool(path, text, TOOLS), [], text)
 
 
 if __name__ == "__main__":

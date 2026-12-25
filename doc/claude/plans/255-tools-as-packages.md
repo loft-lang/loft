@@ -8,11 +8,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 ## Status
 
 Open (`@PLN255`, [loft-lang/plans#255](https://github.com/loft-lang/plans/issues/255)).
-`.github/workflows/tools-build.yml` builds loft and the four check tools for Linux from the
-`integration` branch and offers them in the `tools` pre-release;
-`scripts/lil_tools_fetch.py` takes a fitting build of the four from the workflow that runs
-them.  An offered build has not run tests of its own yet (`P2`, `P3`).  The tools' names, sources and tiers are still written out in the scripts and the workflow.  No tool is a
-package yet.
+The four check tools are listed in `tools/*/loft.toml`, and the scripts, the workflow and the
+fetch script read their names, programs and tiers from there.
+`.github/workflows/tools-build.yml` builds them and loft for Linux from the `integration` branch
+and offers them in the `tools` pre-release, which every check asks first.  None has a README or
+tests of its own yet (`P2`, `P3`).
 
 ## Goal
 
@@ -84,7 +84,7 @@ means) and `tests/`.  The programs stay where they are until their package needs
 
 | Item | Verify — what goes red | Status |
 |---|---|---|
-| **P1** — one list: the scripts, the workflow and the fetch script read the tools from `tools/*/loft.toml` | the cache keys of the four tools are the same before and after; a small fifth tool is built, fetched and used by adding its directory alone; a script that still names a tool is found by a grep guard, seeded once to prove it fires | Open |
+| **P1** — one list: the scripts, the workflow and the fetch script read the tools from `tools/*/loft.toml` | the cache keys of the four tools are the same before and after; a small fifth tool is built, fetched and used by adding its directory alone; a script that still names a tool is found by a grep guard, seeded once to prove it fires | Done; the workflow's part is unproven until it runs |
 | **P2** — `cgen`: README, tests, and the workflow offers a build only when its tests pass | a `cgen` with a seeded defect fails its own tests and is not offered; the C it writes for a fixed set of programs is unchanged | Open, after P1 |
 | **P3a** — `lil_vm` · **P3b** — `lil_elab` · **P3c** — `lil_middle`: README and tests | per tool: a seeded defect in its layer turns its own tests red without the corpus run; `lil_check` gives the verdicts it gave | Open, after P2, and when no other stream edits these programs |
 | **P4** — loft reads `[program]`: in the loft implementation first, then its Rust twin | a wrong key or tier in it is refused by name on both; every published manifest reads as before | Blocked on Q1 |

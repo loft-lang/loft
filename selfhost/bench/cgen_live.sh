@@ -23,7 +23,7 @@ esac
 live() {
   env LOFT_NO_WARNINGS=1 LOFT_TIMEOUT="${LOFT_TIMEOUT:-600}" "$cgen_loft" --interpret \
     --lib "$cgen_root/selfhost/src" --lib "$cgen_root/selfhost/crt/src" \
-    "$cgen_root/selfhost/front/cgen.loft" "$@"
+    "$cgen_root/$cgen_src" "$@"
 }
 if [ "$1" != "--diff" ]; then
   live "$@"

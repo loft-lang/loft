@@ -35,7 +35,7 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
                                                 pins; what a change must hold on loft-in-loft
   lil_check.py --write [--jobs N]               sweep the defined corpus and re-pin
                                                 loft_in_loft.fails.tsv to what still fails
-  lil_check.py --build-tool {runner,cgen,cli} [--out DIR]
+  lil_check.py --build-tool {runner,<tool>,cli} [--out DIR]
                                                 build one self-host tool (or full CLI dir) into DIR and exit
   lil_check.py --tools [--loft BIN]             say per tool whether the build this checkout needs is
                                                 ready, being built, or what differs from the nearest
@@ -92,8 +92,7 @@ def build_runner(loft, out, env):
 
 
 def build_cgen(loft, out, env):
-    src, tenv, opts = scratch.tool_spec(ROOT, "cgen", env)
-    return scratch.cached_tool(ROOT, loft, src, tenv, timeout=3600, out=out, **opts)
+    return scratch.build_tool(ROOT, loft, "cgen", env, out=out)
 
 
 def report_tools(loft, env):
@@ -1663,7 +1662,7 @@ def main():
                     help="re-check only the holdouts currently listed in loft_in_loft[.attic].fails.tsv")
     ap.add_argument("--attic", action="store_true",
                     help="check the inherited attic corpus (loft-suite/attic/scripts) against loft_in_loft.attic.fails.tsv")
-    ap.add_argument("--build-tool", choices=("runner", "cgen", "cli"), default=None,
+    ap.add_argument("--build-tool", choices=("runner", *scratch.tools(), "cli"), default=None,
                     help="build only one self-host tool (or full CLI dir) into --out and exit")
     ap.add_argument("--out", default=None, help="output directory for --build-tool")
     scratch.add_tools_flag(ap)
@@ -1735,8 +1734,8 @@ def main():
         out = os.path.abspath(o.out or default_out)
         if o.build_tool == "runner":
             print(build_runner(o.loft, out, env))
-        elif o.build_tool == "cgen":
-            print(build_cgen(o.loft, out, env))
+        elif o.build_tool != "cli":
+            print(scratch.build_tool(ROOT, o.loft, o.build_tool, env, out=out))
         else:
             print(build_cli(o.loft, out, env))
         return 0
@@ -1779,7 +1778,7 @@ def main():
             os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
         given = None
         if pre_stages and not pre_runner:
-            given = tuple(os.path.join(pre_stages, n, n) for n in ("lil_elab", "lil_middle", "lil_vm"))
+            given = tuple(os.path.join(pre_stages, n, n) for n in scratch.STAGES)
             missing = [g for g in given if not os.access(g, os.X_OK)]
             if missing:
                 sys.exit(f"LOFT_LIL_STAGES: no executable {missing[0]}")
