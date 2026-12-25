@@ -63,6 +63,10 @@ Each is a fact of Rust's front end that the port repeats, with where it repeats 
   with the write (`el_walk_replace.loft`).
 - **A nullable item of an instance's generator rides the default channel as its base does**
   (`iterator<T>` at `T = i8?`): `el_types::carried_step`.
+- **A bind's literal receiver is marked an inline ref by the first pass alone**
+  (`d = [1, 2, 3].map(f)`): the second pass knows the receiver before it builds it and marks
+  nothing, and the name it gives it there is one a collected chain's own vector has shifted —
+  `el_ex_literal::vector_value`.
 - **The plain twin of an instance is found by its name among the definitions of the instance's
   own source** (`ir_cursor_plain::plain_twin`): while a program is elaborated the bundle names
   no source yet.
@@ -92,10 +96,13 @@ Each is a difference the gate shows on a small program; none is in the chain's o
   comprehension's vector before its loop variables, Rust after.
 - **A yield of an existing record that holds more than plain scalars and texts**: the port
   refuses it (`tests/coroutine_view.rs`'s program is the guard still to pass).
-- **The first pass's traced facts of a collected chain**, where the generated code agrees: in
-  Rust the element temporary borrows the local the statement binds, in the port nothing, and
-  the inline-reference fact differs (`tests/scripts/501-map-filter-literal-receiver.loft`,
-  `tests/scripts/85-short-lambda-capture.loft`, `tests/coroutine_capture.rs`'s program).
+- **The first pass's traced borrow of a collected chain's element temporary**, where the
+  generated code and the function state agree: in Rust it borrows the local the statement
+  binds, in the port nothing (`LOFT_STATE_TRACE`; the gate does not judge it).
+- **The borrow a `filter` callback's text parameter carries after a `map`**
+  (`ws.map(|w| { w }).filter(|s| { len(s) > 1 })`), where the generated code agrees: Rust's
+  parameter takes the borrow of the hint it is typed from, a variable of the calling
+  function; the port's borrows itself or nothing (`tests/coroutine_capture.rs`'s program).
 - **The refusals** (a callback that writes its parameter, `x#index` over a chain) are not
   compared by the gate, which skips a program Rust refuses.
 
