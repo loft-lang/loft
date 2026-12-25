@@ -63,6 +63,10 @@ Each is a fact of Rust's front end that the port repeats, with where it repeats 
   with the write (`el_walk_replace.loft`).
 - **A nullable item of an instance's generator rides the default channel as its base does**
   (`iterator<T>` at `T = i8?`): `el_types::carried_step`.
+- **A `|x|` parameter is re-typed from the second pass's hint**, so what it borrows is what
+  that hint names: after a stage that was collected, the `__chain_item` of the comprehension
+  that collected it — a variable of the calling function — and never what the first pass
+  predicted (`ws.map(|w| { w }).filter(|s| { len(s) > 1 })`): `el_definitions::parse_function`.
 - **A bind's literal receiver is marked an inline ref by the first pass alone**
   (`d = [1, 2, 3].map(f)`): the second pass knows the receiver before it builds it and marks
   nothing, and the name it gives it there is one a collected chain's own vector has shifted —
@@ -99,10 +103,6 @@ Each is a difference the gate shows on a small program; none is in the chain's o
 - **The first pass's traced borrow of a collected chain's element temporary**, where the
   generated code and the function state agree: in Rust it borrows the local the statement
   binds, in the port nothing (`LOFT_STATE_TRACE`; the gate does not judge it).
-- **The borrow a `filter` callback's text parameter carries after a `map`**
-  (`ws.map(|w| { w }).filter(|s| { len(s) > 1 })`), where the generated code agrees: Rust's
-  parameter takes the borrow of the hint it is typed from, a variable of the calling
-  function; the port's borrows itself or nothing (`tests/coroutine_capture.rs`'s program).
 - **The refusals** (a callback that writes its parameter, `x#index` over a chain) are not
   compared by the gate, which skips a program Rust refuses.
 

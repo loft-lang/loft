@@ -1463,6 +1463,12 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         if a#index < len(vars.vars) && el_types::type_has_unresolved(el_vars::tp(vars, a#index)) && !el_types::type_has_unresolved(a.typedef) {
           vars.vars[a#index].type_def = [a.typedef];
         }
+        // (`parse_lambda_short_body`: a `|x|` parameter is re-typed from the second pass's hint,
+        // so what it borrows is what that hint names — the element of the stage before it —
+        // and never what the first pass's prediction named.)
+        if a#index < len(short_names) && a#index < len(vars.vars) {
+          _ = el_vars::change_var_type(e, vars, a#index, a.typedef);
+        }
         if a.constant {
           el_vars::set_value_const(vars, a#index, lam_site);
         }
