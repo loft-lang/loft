@@ -85,7 +85,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "ws_handshake",
     ]),
     ("front", [
-        "bind_lowering", "capture_takeover", "const_fn", "const_literal", "copy_manifest",
+        "bind_lowering", "capture_takeover", "complete_writes", "const_fn", "const_literal", "copy_manifest",
         "copy_view", "ctor_shape", "cursor_plain", "discharge_into", "effect_confined", "empty_slot",
         "enum_place", "forward_walk", "gen_facts", "gen_inline", "headers", "host_result", "host_store",
         "in_range", "ir_node", "ir_read", "ir_store", "leaf_shape", "lease", "lifetime_check",

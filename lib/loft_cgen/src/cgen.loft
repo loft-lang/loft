@@ -623,6 +623,7 @@ fn test_run_call(b: ir::Bundle, dups: vector<boolean>, per_f: boolean, d: intege
     TyTrie { n: _, key: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
     TyEnum { n: _, is_ref, dep: _ } => if is_ref { "loft_free_ref(cx, {call}(cx));" } else { "{call}(cx);" },
     TyText { dep: _ } => "loft_text loft_r = {call}(cx); loft_text_free(cx, &loft_r);",
+    TyFunction { result: _ } => "loft_fn loft_r = {call}(cx); loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);",
     _ => "{call}(cx);",
   }
 }
