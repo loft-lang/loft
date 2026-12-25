@@ -50,11 +50,22 @@ runs on the same programs; where the two differ the rule decides, not the Rust.
 | # | What must hold first | The check | Now |
 |---|---|---|---|
 | S1 | **Each file compiles on its own**, in any order, a `use` cycle included, by default | @PLN253: a file alone gives the bytes of the whole build, for `lil_elab`, `lil_middle`, `lil_vm` and `cgen` | Rust built each of 79 elaborator files alone; with two switches on 71 are equal, 6 differ in a number in a comment, 2 in a body.  The loft twin equals Rust on a cycle of three files; its whole build of the elaborator is not measured to the end |
-| S2 | **The emitted C is equal, byte for byte** (R12): Rust and loft in loft, whole and per file | `scripts/emit_compare.py` over the corpus: 0 functions differ, nothing normalised away | The form `--emit-c` writes: 6 of 7 programs of `tests/docs` the same bytes on `7cac6b8cb6`, one differs in 4 functions; the corpus is not measured.  The form a run or `--ship` compiles (`--native-emit`): loft in loft writes none of its own yet, so nothing is compared |
+| S2 | **The emitted C is equal, byte for byte** (R12): Rust and loft in loft, whole and per file | `scripts/emit_compare.py` over the corpus: 0 functions differ, nothing normalised away | The form `--emit-c` writes: 6 of 7 programs of `tests/docs` the same bytes on `7cac6b8cb6`, one differs in 4 functions; the corpus is not measured.  The forms of a run and of `--ship`: [below](#the-three-forms-of-the-c) |
 | S3 | **Answers are compared in full**: printed text, stores left, diagnostics, for every program | `lil_check.py` over the corpus, with those three in its verdict | The exit is compared everywhere, the text not for 339 programs that print; a store left by a compiled program is a warning; diagnostics only where an annotation asks.  For 1,394 plain programs with a `main` the compiled half runs `cgen` on the image of the Rust front end, so its `pass` says nothing of `lil_elab` and `lil_middle` |
 | S4 | **A test's switch works in the port** | Per `LOFT_*` switch on an `@ARMED` line a program that must FAIL with it on, through both halves | 110 programs name one; 14 use a switch the port names nowhere; for the rest a name in the source is no proof |
 | S5 | **The rule against run-time deciders is guarded on the port** | `scripts/runtime_lifetime.py` counts `selfhost/src` and `lib/loft_*` too | It reads `src` and `default` |
 | S6 | **Loft in loft is fast enough** | Its time against Rust per step and program, the largest gap first | On those 8 programs 18.4 times Rust's processor time (tools at `-O1`, Rust in full), 54 times on 720 lines.  The bound is an open question below |
+
+### The three forms of the C
+
+Equal C (S2) holds for each form Rust writes.  Read from the sources and tried on four programs
+of `tests/docs`; `--lean` gave the text of `--emit-c` in all four.
+
+| Form | What sets it apart in Rust | What loft in loft lacks |
+|---|---|---|
+| `--emit-c`, a closed program | — | The list of causes.  The first: `calls_undeclared` (`selfhost/src/el_def_fields.loft`) takes a method called in a default (`end: integer = len(t)`) for undeclared and writes a function for it |
+| A run (`--native`): open, since it can be reloaded while it runs | The rewrites over the whole program are off: small functions stay calls, records go by reference | A way to ask the check tools for it; the scope passes and the C writer read `open_world` already |
+| `--ship`: closed, plus five things | Assertions without an effect and the calls that only assert are removed (`src/parser/ship_assertions.rs`); so are the checks of `#bound` and `#decreases`; no marks against a second drop; no bound on call depth; functions stay whole | The removal of the assertions is the one large piece; the other four are switches.  `lil_cli.loft` takes `--ship` and passes no tier to the elaborator, so its program keeps its assertions |
 
 The state per line is the readiness table of `scripts/ready_overview.py`; a line nobody measured
 reads "not measured".  Making loft in loft a required check of `main` is the owner's own step and
