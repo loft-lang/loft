@@ -941,6 +941,10 @@ now names `x: G<integer> = …`.  `b as P` read `Unknown cast from G<integer> to
 base, set off four more errors; it now says once that a generic enum's variant has no type of its
 own and names the `match`.
 
+**A closure can keep a struct whose field is a closure over an outer value.**  With
+`g = fn() -> integer { w = W { f: fn() -> integer { o.n } }; w.f() }`, a second write of the field
+inside `g`, or another function that writes it, stopped the program with "a store was freed twice".
+
 **A recursion that rebuilds every node frees what it builds.**  `fn dbl(x: Expr) -> Expr {
 match x { Num { v } => Num { v: v * 2 }, Add { l, r } => Add { l: dbl(l), r: dbl(r) }, … } }`,
 every arm a new variant over its own calls, answered right but left one store behind per child
