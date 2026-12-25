@@ -1706,3 +1706,58 @@ fn a_warm_load_whose_shim_is_gone_writes_the_same_c() {
     );
     let _ = fa::remove_dir_all(&tree);
 }
+
+/// The C `loft <flags> <out> script` writes, with the caches at `cache`, or without any.
+fn emitted_c(flags: &[&str], script: &std::path::Path, cache: Option<&std::path::Path>) -> String {
+    let c = fa::with_extension(script, "out.c");
+    let mut cmd = loft::platform::process::harness_command(loft_bin());
+    cmd.args(flags)
+        .arg(&c)
+        .arg(script)
+        .current_dir(workspace_root())
+        .env_remove("LOFT_STDLIB_CACHE");
+    if let Some(dir) = cache {
+        cmd.env_remove("LOFT_NO_CACHE").env("XDG_CACHE_HOME", dir);
+    } else {
+        cmd.env("LOFT_NO_CACHE", "1");
+    }
+    let ran = cmd.output().expect("run loft");
+    assert!(
+        ran.status.success(),
+        "{flags:?}: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    fa::read_to_string(&c).expect("read the C")
+}
+
+/// `@FR-E-Assert` (loft#3044) — a shipped build leaves out the assertions, so what it caches
+/// is no image of the checked program.
+// @falsified-at: c4e0f317d2 — `--emit-c` after `--ship` writes C without the assertion.
+#[test]
+fn a_checked_build_after_a_shipped_one_keeps_its_assertions() {
+    let tree = std::env::temp_dir().join(format!("loft_arce_shipped_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&tree);
+    fa::create_dir_all(&tree).expect("tree");
+    let script = tree.join("checked.loft");
+    fa::write(
+        &script,
+        "fn main() {\n  v = [1, 2, 3];\n  assert(len(v) == 3, \"the assertion is here\");\n}\n",
+    )
+    .expect("script");
+    let cache = tree.join("cache");
+    let has = |c: &str| c.contains("the assertion is here");
+    let ship = ["--native", "--ship", "--native-emit"];
+    assert!(
+        !has(&emitted_c(&ship, &script, Some(&cache))),
+        "a shipped build carries no assertion"
+    );
+    for checked in [&["--emit-c"][..], &["--native", "--lean", "--native-emit"]] {
+        // Each checked build meets the image a shipped one left.
+        let _ = emitted_c(&ship, &script, Some(&cache));
+        assert!(
+            has(&emitted_c(checked, &script, Some(&cache))),
+            "{checked:?} after --ship lost the program's assertion"
+        );
+    }
+    let _ = fa::remove_dir_all(&tree);
+}
