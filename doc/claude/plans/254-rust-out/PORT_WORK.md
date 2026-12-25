@@ -8,6 +8,17 @@ the commit that ends it.  The goal behind all of it is [README § The switch](RE
 never a rebase).  How to read the results of its checks:
 [LOFT_IN_LOFT_WORKFLOW.md](../../LOFT_IN_LOFT_WORKFLOW.md).
 
+## Part 0 — Programs that Rust runs and loft in loft does not
+
+Rust is right on both backends for each.  The first one answers wrong and says nothing, so it
+comes before everything else.  Each ends with a suite cell: the suite does not guard them yet.
+
+| Order | Program | Loft in loft |
+|---|---|---|
+| 1 | in a loop, `v = if i == 2 { if c { break; } else { null } } else { mk(2) }` with `v: Res?` | drops the `break`: null where Rust answers 2 |
+| 2 | `q = &v; q = if c { q } else { mk(3) }` | refuses an `if` arm that is itself a link |
+| 3 | `a[0]! = <value>` | refuses the target |
+
 ## Part 1 — The same C as Rust, byte for byte
 
 [C_DIFFERENCES.md](C_DIFFERENCES.md) has each cause with its smallest program.  In this order:

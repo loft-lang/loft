@@ -15151,6 +15151,12 @@ use a separate collection or add after the loop"
     /// collection keeps its own lowering.  The same answer on both passes: it reads the
     /// parameter's declared type only.  `LOFT_NO_PARAM_WRITE_INTO=1` answers no.
     pub(crate) fn param_written_into(&self, v: u16) -> bool {
+        self.vars.is_argument(v) && self.names_record_place(v)
+    }
+
+    /// Is `v` a `&` variable naming a place that holds a record or a struct-enum value, dense or
+    /// nullable, which a whole write can copy into?
+    pub(crate) fn names_record_place(&self, v: u16) -> bool {
         // A template's TYPE VARIABLE (`slot: &B.Item`) is no record yet: its instances take the
         // lowering the template chose, and an `integer` instance cannot take a record copy.
         let record = |tp: &Type| match tp.base() {
@@ -15162,16 +15168,14 @@ use a separate collection or add after the loop"
         };
         // A `&S?` of a struct held out of line is a SLOT link: its whole write is the slot's
         // own (`linked_tag_set`, @C182), which already lands in the place.
-        self.vars.is_argument(v)
-            && matches!(self.vars.tp(v), Type::RefVar(inner) if match &**inner {
-                Type::Optional(rec) => {
-                    record(rec)
-                        && self.data.slot_link_def(self.vars.tp(v)).is_none()
-                        && !crate::env_once!(std::env::var_os("LOFT_NO_ENUM_NULLABLE_WRITE_INTO").is_some())
-                }
-                rec => record(rec),
-            })
-            && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_WRITE_INTO").is_some())
+        matches!(self.vars.tp(v).base(), Type::RefVar(inner) if match &**inner {
+            Type::Optional(rec) => {
+                record(rec)
+                    && self.data.slot_link_def(self.vars.tp(v)).is_none()
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_ENUM_NULLABLE_WRITE_INTO").is_some())
+            }
+            rec => record(rec),
+        }) && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_WRITE_INTO").is_some())
     }
 
     /// Does `x = <a value of type src>` through parameter `v` write INTO its place?  As

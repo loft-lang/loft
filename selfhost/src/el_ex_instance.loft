@@ -28,6 +28,7 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
+use el_ex_assign_link;
 use el_ex_place;
 use el_ex_object;
 use el_closure_flow;
@@ -1871,31 +1872,11 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
             TyEnum { n: len_n, is_ref: len_r } => if len_r { len_n } else { -1 },
             _ => -1
           };
-          val_code = vbl!.operators[0]!;
-          val_tp = vbl!.result[0] ?? ir::TyVoid;
-          is_se = lbase is TyEnum;
-          opt_in = linner is TyOptional;
-          writes_in = lrd >= 0
-            && el_types::type_var(e, lbase) < 0
-            && env_variable("LOFT_NO_PARAM_WRITE_INTO") == null
-            && (!is_se || env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null)
-            && !(val_tp is TyNull)
-            && (!opt_in || (binds::slot_link_def(e.b, vtp) == null && env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null && !(val_tp is TyOptional)));
-          if writes_in {
-            rec_tp = if is_se { ir::TyEnum { n: lrd, is_ref: true, dep: [] } } else { ir::TyReference { n: lrd, dep: [] } };
-            kt = el::def(e, lrd).known_type;
-            bit = if (el_ir::unspan(val_code) is NdCall) && el_ex_link::gives_away_its_store(e, val_code) { 32768 } else { 0 };
-            src_c = el_ex_place::staged_place_source(e, vars, ir::NdVar { n: pv }, val_code, lrd, kt);
-            dst_p = el_ex_place::release_displaced_closures(e, vars, ir::NdVar { n: pv }, ir::NdVar { n: pv }, rec_tp);
-            copy_op = el::cl(e, "OpCopyRecord", [src_c, dst_p, ir::NdInt { n: kt + bit }]);
-            if !opt_in {
-              return copy_op;
+          if lrd >= 0 {
+            placed = el_ex_assign_link::write_through(e, vars, pv, linner, ex(vbl!.operators[0]!, vbl!.result[0] ?? ir::TyVoid));
+            if placed != null {
+              return placed!;
             }
-            iw = el_vars::work_ref_p2(vars, rec_tp);
-            el_vars::set_skip_free(vars, iw, "install_into_empty_param");
-            fresh = el_ir::v_block([el_ir::v_set(iw, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: iw }, ir::NdInt { n: kt }]), ir::NdVar { n: iw }], rec_tp, "param_install");
-            install = el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: pv }])]), el_ir::v_set(pv, fresh), ir::NdNull);
-            return ir::NdInsert { items: [install, copy_op] };
           }
         }
         return ops[1]!;

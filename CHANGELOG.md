@@ -573,6 +573,19 @@ never ran and the new value's ran twice, once inside `swap`.  Now the old value 
 end of the write, and the new one once, by the variable that holds it.  The same holds for an
 enum, a value that may be null and a vector.
 
+**A choice written through a link to a variable.**  After `q = &v`, `q = if c { Res { id: 2 } }
+else { mk() }` stopped the program with "a store was freed twice", as `match` and `??` did, and a
+drop hook of the new value ran twice.  The value is now copied into what the link names, once.
+Where that may be null, an arm of `null` empties it.  A native build that refused such a program
+with a C error compiles it.
+
+**A choice whose condition reads the record it replaces.**  With an `operator drop` on `Res`,
+`b.r = if b.r.id == 1 { mk() } else { Res { id: 3 } }` ran the hook of the literal twice, and left
+the record `mk` made behind.  Each is now released once.
+
+**An element replaced by a record from inside itself.**  `a[0] = a[0]!.left[0]!` stored a stale
+value without its children; `a[0] = a[0].left[0]!` was right.  Both now store the record read.
+
 **Two records made in one function, each captured by a closure, compile.**  Where their elements
 had a drop hook and each record was handed to a function with its closure, the compiler never
 finished.
