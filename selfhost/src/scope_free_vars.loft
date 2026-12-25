@@ -1769,7 +1769,7 @@ fn names_a_local(n: ir::Node, f: ir::Function) -> boolean {
   false
 }
 
-// port: parser/text_return.rs fn push_text_arms — a text tail delivered into the buffer `av`.
+// A text tail delivered into the buffer `av`.
 fn push_text_arms(b: ir::Bundle, n: ir::Node, av: integer) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: push_text_arms(b, inner, av) },

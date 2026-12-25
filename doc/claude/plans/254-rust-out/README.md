@@ -35,7 +35,7 @@ A goal is met when its check reads as stated, never when it is declared.
 | G2 | **loft builds itself.** | The seed-built toolchain compiles its own sources and the C it writes equals the C it was built from, per unit ([toolchain-seed.md](../91-self-host/toolchain-seed.md) P5). |
 | G3 | **One executable.** | `loft` is the binary built from `selfhost/front/loft.loft`; the seed holds no Python and no shell wrapper between the command line and the stages. |
 | G4 | **The oracle stays in the tree.** | The interpreter written in loft is what the C backend's answers are compared with, on every program of the corpus and the suite. |
-| G5 | **Every check that guards the tree still runs.** | The ledger of P3 has a row for each of the 480 `tests/*.rs` files and for each script of [rust-tied-scripts.tsv](rust-tied-scripts.tsv), and none reads `undecided`. |
+| G5 | **Every check that guards the tree still runs.** | The ledger of P3 has a row for each of the 484 `tests/*.rs` files and for each script of [rust-tied-scripts.tsv](rust-tied-scripts.tsv), and none reads `undecided`. |
 | G6 | **The Rust project stands on its own.** | The new repository is this one whole at the cut tag (R4): `cargo build --release` and its test suite are green there, and every path the cut deletes here exists there. |
 | G7 | **The performance reference is C, built by the loft lane's compiler.** | Each `bench/*/bench.c` prints the hash its `bench.rs` printed; `bench/stats.py` has a `cref` lane built with the compiler and flags of the `cship` lane, and no `rust` lane (R5). |
 | G9 | **No Rust in the libraries.** | In each of the eight `loft-libs-*` repositories `git ls-files '*.rs' 'Cargo.toml'` prints nothing (R10). |
@@ -81,14 +81,15 @@ no part of this work.
 
 ## Measured
 
-On `cloud-no-rust`, cut from `tuxedo-porter` @ `d087a69`, 2026-12-24.  The Rust counts are
-those of `main` @ `f136ab1`: the porter branch changes the loft side only, so the Rust that
-loft-lang/loft#2980 adds is not in them.
+The Rust counts and the cargo row are `rust-left.pin` on `tuxedo-merger` @ `61df71c2`; the other
+rows are as first measured on `tuxedo-porter` @ `d087a69`.  The Rust still grows: since the first
+count 31 files, 14,236 lines of `src/`, four test files, two workflows and five scripts that call
+a Rust tool, each of them a check or a tool of the work towards the switch.
 
 | What | Count |
 |---|---|
-| Rust in `src/` | 700,916 lines — the parser 176 k, the scope pass 60 k, the C writer 46 k, the stores 40 k, the decisions 37 k |
-| Rust in `tests/` | 225,073 lines in 480 files; 4,947 `#[test]` there and 1,475 in `src/` |
+| Rust in `src/` | 715,152 lines — the parser 176 k, the scope pass 60 k, the C writer 46 k, the stores 40 k, the decisions 37 k |
+| Rust in `tests/` | 227,324 lines in 484 files; 4,947 `#[test]` there and 1,475 in `src/` |
 | Other Rust | `loft-ffi`, `loft-ffi-build`, `loft-ffi-macros`, `plugin-api`, `fuzz`, `wasm-sync` (3,293 lines); 23 `bench/*/bench.rs` (5,436 lines, `std` only) |
 | loft | `selfhost/` 294,504 lines, `lib/` 125,046, `tools/` 18,488 |
 | The C runtime | `src/c/` 95,318 lines of `.h` and `.c`: C already, it stays |
@@ -98,8 +99,8 @@ loft-lang/loft#2980 adds is not in them.
 | The gate's `cli` tool | a shell script over `selfhost/bench/lil_loft.py` and four stage binaries |
 | The driver in loft | twelve `lil_*.loft` modules, 8,175 lines, against `src/main.rs` (12.8 k), the REPL (5.8 k) and the registry (about 10 k) |
 | `#rust` bodies | 388 in `default/*.loft`, 4 in `lib/` |
-| cargo in the build | 25 of 37 workflows; 130 Makefile lines; 111 scripts under `scripts`, `tools`, `selfhost` and `bench` name `cargo` or `target/release` |
-| @PLN246 | 514 port comment lines name a `.rs` file; 231 register lines read "the port owes it"; 15 citations left to judge |
+| cargo in the build | 27 of 39 workflows; 151 Makefile lines; 93 Python and shell scripts call a Rust tool, 111 scripts under `scripts`, `tools`, `selfhost` and `bench` name `cargo` or `target/release` |
+| @PLN246 | 0 port comment lines name a `.rs` file (514 at the start); 147 register lines read "the port owes it" (231), 11 of them @PLN253's own work in flight; 0 citations left to judge |
 
 The counts above are a reading on that day; [POSITIONS.md](POSITIONS.md) is the live one.
 What it shows that the table does not: the holdout list compares answers, and the surveys
@@ -221,16 +222,16 @@ body and the helpers of the file it calls, and `test-ledger-tests.tsv` carries t
 
 | A test's class | Tests | What closes it |
 |---|---|---|
-| language — a loft program and the answer or refusal it must give | 1,763 | A suite cell: found, extended by a case, or written |
+| language — a loft program and the answer or refusal it must give | 1,772 | A suite cell: found, extended by a case, or written |
 | wrapper — runs a `.loft` file that exists | 477 | The file, once the runner can arm it as the wrapper does |
-| output — reads what the compiler prints | 715 | The same output of the loft toolchain (waits on P2) |
-| host — a host tool, the command line, the harness | 788 | Moves with that tool's port (P4) |
+| output — reads what the compiler prints | 738 | The same output of the loft toolchain (waits on P2) |
+| host — a host tool, the command line, the harness | 786 | Moves with that tool's port (P4) |
 | script — runs a script or reads the tree | 83 | The ledger of scripts (R6) |
 | leaves — a Rust type or function | 245 | Nothing to make |
 
-So 2,240 of the 4,071 tests want a `.loft` equivalent, where the classes of the files said
-2,700; 296 of the language tests have a `.loft` test naming their rule or issue.  The
-language tests sit in every class of file: 1,180 in the candidate files, 325 in the owed
+So 2,249 of the 4,101 tests want a `.loft` equivalent, where the classes of the files said
+2,727; 303 of the language tests have a `.loft` test naming their rule or issue.  The
+language tests sit in every class of file: 1,189 in the candidate files, 325 in the owed
 ones, 253 in files that mostly read output.
 
 Against the 106 tests judged by hand the per-test class agrees for 77, and for 84 on the
@@ -241,7 +242,8 @@ row in `test-ledger-closed.tsv`.
 
 ## What the output tests read
 
-The 715 tests the ledger classes output, by the output each names:
+The tests the ledger classes output, by the output each names (715 when this was counted,
+738 on the tree since):
 
 | Output | Tests | The port's source names it |
 |---|---|---|

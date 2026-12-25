@@ -1313,4 +1313,4 @@ pub fn cursor_cast_value(e: el::El, vars: el_vars::Vars, x: Ex, rev_pending: boo
   ex(vcode, vto)
 }
 
-// ── match (src/parser/match_expr.rs `parse_match`, `parse_scalar_match`) ──────────────────────────
+// ── match (`parse_match`, `parse_scalar_match`) ───────────────────────────────────────────────────
