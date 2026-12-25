@@ -464,6 +464,9 @@ pub const INERT_ENV: &[(&str, EnvKey)] = &[
     // aside to be asked its layout, never what it was built from.  Counted, a run under it was
     // keyed apart from the unit it is meant to probe, so the probe it forces never ran.
     ("LOFT_FORCE_PROBE_RELOCATE_FAIL", EnvKey::Unit),
+    // Reports on what the scope pass decided and changes none of it: a unit's C is the same under
+    // it.  It counts for a cached parse, which would skip the checks it adds.
+    ("LOFT_STORE_GUARD", EnvKey::Unit),
     ("LOFT_DEBUG_TOKEN", EnvKey::Unit), // the debug channel's token
     ("LOFT_DEBUG_CONTROL", EnvKey::Unit), // the debug control channel
 ];
@@ -1127,30 +1130,6 @@ pub fn clear_stale_native_target(
         return true;
     }
     false
-}
-
-/// Path of a library's *last-run source-hash* sidecar.
-/// Dev-interpret-on-edit compares this run's source hash against the one recorded
-/// here to decide "still being edited (changed since last run → interpret)" vs
-/// "stable (unchanged → build the cdylib)".
-fn run_hash_sidecar(profile_dir: &std::path::Path) -> std::path::PathBuf {
-    profile_dir.join(".loft-run-hash")
-}
-
-/// Read the source hash recorded on the previous run (None if absent/unreadable).
-#[must_use]
-pub fn read_run_source_hash(profile_dir: &std::path::Path) -> Option<u64> {
-    crate::file_access::read_to_string(run_hash_sidecar(profile_dir))
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-}
-
-/// Record `hash` as this run's library source hash (creates `profile_dir` if
-/// needed, since a library that has only ever interpreted has no artifact dir yet).
-/// Best-effort.
-pub fn write_run_source_hash(profile_dir: &std::path::Path, hash: u64) {
-    let _ = crate::file_access::create_dir_all(profile_dir);
-    let _ = crate::file_access::write(run_hash_sidecar(profile_dir), hash.to_string());
 }
 
 /// The `(bundle, manifest)` paths for the whole-program cache of

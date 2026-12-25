@@ -133,6 +133,8 @@ fn recorded_artifacts(home: &Path) -> Vec<String> {
     out
 }
 
+/// c0 — a run over a library with no unit interprets it and warms; once the unit is built, the
+/// saved image is a named miss and the run adopts the unit (loft#2903).
 /// c1 — the second run of an unchanged program that uses a registry package is a warm HIT,
 /// and answers the same; the manifest records the library's auto-native cdylib.
 /// c2 — that cdylib removed: a named miss, the same answer, and the run after warms again.
@@ -145,8 +147,23 @@ fn recorded_artifacts(home: &Path) -> Vec<String> {
 fn a_program_whose_library_has_dependencies_or_builds_native_warms() {
     let home = home_with_package("warm");
 
+    // The build keeps no program image of its own, so the ones counted below are plain runs'.
+    const BUILD: &[(&str, &str)] = &[("LOFT_REQUIRE_NATIVE", "1"), ("LOFT_NO_CACHE", "1")];
+    let unbuilt = run(&home, &[]);
+    assert!(unbuilt.contains(ANSWER), "c0 answer:\n{unbuilt}");
+    let rewarmed = run(&home, &[]);
+    assert!(
+        rewarmed.contains(ANSWER) && rewarmed.contains("[warm] hit"),
+        "c0: a program whose library is interpreted warms too:\n{rewarmed}"
+    );
+    let built = run(&home, BUILD);
+    assert!(built.contains(ANSWER), "c0 build answer:\n{built}");
+
     let cold = run(&home, &[]);
-    assert!(cold.contains(ANSWER), "c1 cold answer:\n{cold}");
+    assert!(
+        cold.contains(ANSWER) && cold.contains("[warm] miss: a unit was built since"),
+        "c0: the image of an interpreted library must not outlive its missing unit:\n{cold}"
+    );
     let warm = run(&home, &[]);
     assert!(warm.contains(ANSWER), "c1 warm answer:\n{warm}");
     assert!(

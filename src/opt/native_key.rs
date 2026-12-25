@@ -238,65 +238,6 @@ pub fn generation_switches() -> u64 {
     h.finish()
 }
 
-/// Content hash of every `.loft` / `loft.toml` source under `pkg_dirs` (build/artifact dirs
-/// skipped, files visited in sorted order for a stable digest).  Detects source changes
-/// deterministically by content rather than mtime so a no-op touch does not trigger a
-/// rebuild.
-///
-/// Spans every package that CONTRIBUTES to the artifact, not just the one that owns
-/// it, for the reason given on `source_newer_than` (loft#777).
-pub(crate) fn source_content_hash(pkg_dirs: &[String]) -> u64 {
-    use sha2::{Digest, Sha256};
-    let mut files: Vec<std::path::PathBuf> = Vec::new();
-    let mut stack: Vec<std::path::PathBuf> =
-        pkg_dirs.iter().map(std::path::PathBuf::from).collect();
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = crate::file_access::read_dir(&dir) else {
-            continue;
-        };
-        for e in entries {
-            let name = e.file_name().unwrap_or_default();
-            if name == "native-auto" || name == "native" || name == "target" {
-                continue;
-            }
-            let Ok(ft) = crate::file_access::symlink_metadata(&e).map(|m| m.file_type()) else {
-                continue;
-            };
-            let p = e.os_spelling();
-            if ft.is_dir() {
-                stack.push(p);
-                continue;
-            }
-            // A `[c] shim`'s C sources are part of the library's code too: edited, the cdylib
-            // that statically linked the shim is as stale as after a `.loft` edit.
-            let is_src = crate::file_access::extension(&p).is_some_and(|x| {
-                x.eq_ignore_ascii_case("loft")
-                    || x.eq_ignore_ascii_case("c")
-                    || x.eq_ignore_ascii_case("h")
-            }) || name == "loft.toml";
-            if is_src {
-                files.push(p);
-            }
-        }
-    }
-    files.sort();
-    let mut h = Sha256::new();
-    for f in &files {
-        // The path relative to its OWN package keeps the digest stable across
-        // machines while still reacting to renames; content reacts to edits.
-        let rel = pkg_dirs
-            .iter()
-            .find_map(|d| f.strip_prefix(d).ok())
-            .unwrap_or(f);
-        h.update(rel.to_string_lossy().as_bytes());
-        if let Ok(bytes) = crate::file_access::read(f) {
-            h.update(&bytes);
-        }
-    }
-    let digest: [u8; 32] = h.finalize().into();
-    u64::from_le_bytes(digest[..8].try_into().unwrap_or([0; 8]))
-}
-
 /// Is any `.loft` / `loft.toml` source under `pkg_dirs` newer than the artifact at
 /// `artifact`?  (Build/artifact dirs are skipped.)  A missing/unreadable artifact
 /// mtime counts as stale.

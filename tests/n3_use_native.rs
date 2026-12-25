@@ -124,6 +124,7 @@ fn use_compile_native_library_dispatches_on_real_binary() {
     let native_auto = native_auto.as_path();
 
     let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .env("LOFT_REQUIRE_NATIVE", "1")
         .arg("--lib")
         .arg(&lib)
         .arg(&prog)
@@ -196,6 +197,7 @@ fn a_compiled_librarys_nullable_text_answer_reaches_the_script() {
     let lib = private_lib(&tmp, &["textopt"]);
     // `--interpret`: the script interprets and calls into the compiled library.
     let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .env("LOFT_REQUIRE_NATIVE", "1")
         .arg("--lib")
         .arg(&lib)
         .arg("--interpret")
@@ -259,6 +261,7 @@ fn source_dir_inside_a_compiled_library_is_the_programs() {
     // directory that is neither.
     for run in 0..2 {
         let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .arg("--lib")
             .arg(&lib)
             .arg("--interpret")
@@ -327,6 +330,7 @@ fn mixed_library_dispatches_native_and_interprets_rest() {
     let _ = fa::remove_dir_all(native_auto);
 
     let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .env("LOFT_REQUIRE_NATIVE", "1")
         .arg("--lib")
         .arg("tests/lib")
         .arg(&prog)
@@ -416,6 +420,7 @@ fn a_librarys_lambda_names_do_not_depend_on_what_was_parsed_before_it() {
     .unwrap();
     let lambdas = |prog: &std::path::Path, expect: &str| -> Vec<String> {
         let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .arg("--interpret")
             .arg("--lib")
             .arg(&lib)
@@ -486,6 +491,7 @@ fn the_same_library_at_two_places_generates_the_same_artifact() {
     .unwrap();
     let source = |lib: &std::path::Path, prog: &std::path::Path| -> (String, String) {
         let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .arg("--interpret")
             .arg("--lib")
             .arg(lib)
@@ -557,6 +563,7 @@ fn the_native_gate_trace_names_what_stays_interpreted_and_why() {
         .arg(&lib)
         .arg(&prog)
         .env("LOFT_NO_CACHE", "1")
+        .env("LOFT_REQUIRE_NATIVE", "1")
         .env("LOFT_TRACE_NATIVE_GATE", "1")
         .output()
         .expect("run the loft binary");
@@ -596,19 +603,13 @@ fn the_native_gate_trace_names_what_stays_interpreted_and_why() {
     );
 }
 
-/// A native build failure with a `rustc` toolchain present is a HARD ERROR — loft
-/// refuses to silently degrade to the interpreter — and `LOFT_REQUIRE_NATIVE` names
-/// itself as the reason.  This guards the **library** chokepoint:
-/// `LOFT_FORCE_NATIVE_BUILD_FAIL` deterministically drives the auto-native build to
-/// `Err` (a `rustc` toolchain IS present on the host), so both arms hard-fail from
-/// the SAME forced failure, with DIFFERENT reasons on stderr:
-///  * default (no env)  → exit ≠ 0, no output, "a real build failure" (rustc present);
+/// `LOFT_REQUIRE_NATIVE=1` builds each library's unit and turns a failure of that build into a
+/// hard error that names it; a run without it builds nothing, so the same broken build does not
+/// reach it (loft#2903).  `LOFT_FORCE_NATIVE_BUILD_FAIL` drives the build to `Err`:
+///  * default (no env)  → the program's own answer, from the interpreted library;
 ///  * `LOFT_REQUIRE_NATIVE=1` → exit ≠ 0, no output, the env var named as the reason.
-///
-/// The graceful no-toolchain fallback (the only remaining silent-interpret path) is
-/// covered by `require_native_errors_when_rustc_is_absent` below.
 #[test]
-fn native_build_failure_hard_fails_default_and_under_require() {
+fn a_library_build_failure_stops_only_the_run_that_asked_for_the_build() {
     let pid = std::process::id();
     let tmp = std::env::temp_dir().join(format!("loft_n3_require_{pid}"));
     let _ = fa::remove_dir_all(&tmp);
@@ -636,23 +637,13 @@ fn native_build_failure_hard_fails_default_and_under_require() {
         c.output().expect("run the loft binary")
     };
 
-    // Default (no env): with rustc present, the forced build failure is a REAL
-    // failure — loft refuses to silently interpret it, exits non-zero, and runs no
-    // program output.  The reason names the present toolchain, NOT LOFT_REQUIRE_NATIVE.
+    // Default: no build is attempted, so the program runs.
     let def = run(false);
     let def_stdout = String::from_utf8_lossy(&def.stdout);
     let def_stderr = String::from_utf8_lossy(&def.stderr);
     assert!(
-        !def.status.success(),
-        "a native build failure with rustc present must hard-fail by default.\nstdout:\n{def_stdout}\nstderr:\n{def_stderr}"
-    );
-    assert!(
-        !def_stdout.contains("42"),
-        "a hard-failed build must not run the interpreted fallback (saw program output)"
-    );
-    assert!(
-        def_stderr.contains("real build failure") && !def_stderr.contains("LOFT_REQUIRE_NATIVE"),
-        "the default hard-fail names the present toolchain, not LOFT_REQUIRE_NATIVE.\nstderr:\n{def_stderr}"
+        def.status.success() && def_stdout.contains("42"),
+        "a run that asked for no build must not fail on one.\nstdout:\n{def_stdout}\nstderr:\n{def_stderr}"
     );
 
     // Strict: the same forced failure is now a hard error — no program output, a
@@ -756,6 +747,7 @@ fn entry_package_is_never_auto_native_compiled() {
 
     let run = |entry: &str| {
         loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .arg("--lib")
             .arg("tests/lib")
             .arg(pkg.join(entry))
@@ -848,6 +840,7 @@ fn cdylib_type_indices_stay_valid_across_consumer_contexts() {
 
     let run = |entry: &str, out: &std::path::Path| {
         loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .arg("--interpret")
             .arg("--lib")
             .arg("tests/lib")
@@ -950,6 +943,7 @@ fn a_shared_bridge_mints_the_type_its_library_registered() {
     .unwrap();
     for mode in ["--interpret", "--native"] {
         let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .arg(mode)
             .arg("--lib")
             .arg(&lib)
@@ -1046,6 +1040,7 @@ fn a_foreign_context_artifact_is_rejected_not_adopted() {
 
     let run_with = |prog: &std::path::Path, literal: bool| {
         let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.env("LOFT_REQUIRE_NATIVE", "1");
         cmd.arg("--lib")
             .arg(&lib)
             .arg(prog)
@@ -1230,6 +1225,7 @@ fn an_artifact_built_by_another_loft_executable_is_not_adopted() {
     .unwrap();
     let run = |exe: &std::path::Path| {
         loft::platform::process::harness_command(exe)
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .arg("--lib")
             .arg(&lib)
             .arg(&prog)
@@ -1365,6 +1361,7 @@ fn keyed_collection_over_imported_struct_keeps_type_ids_aligned() {
     let mut outputs = Vec::new();
     for mode in ["--interpret", "--native"] {
         let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .arg(mode)
             .arg("--lib")
             .arg("tests/lib")
@@ -1459,6 +1456,7 @@ fn inserting_into_a_keyed_collection_over_an_imported_struct_works() {
     let mut outputs = Vec::new();
     for mode in ["--interpret", "--native"] {
         let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .arg(mode)
             .arg("--lib")
             .arg("tests/lib")
@@ -1573,6 +1571,7 @@ fn a_packages_artifact_directory_stays_bounded() {
     )
     .unwrap();
     let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .env("LOFT_REQUIRE_NATIVE", "1")
         .arg("--lib")
         .arg(&lib)
         .arg(&prog)
@@ -1750,7 +1749,7 @@ fn an_unwirable_cdylib_interprets_instead_of_panicking() {
     };
 
     // 1. A real run first — this builds the artifact whose place the decoy takes.
-    let first = run(&[]);
+    let first = run(&[("LOFT_REQUIRE_NATIVE", "1")]);
     assert!(
         first.status.success(),
         "the baseline native-dispatch run must pass.\nstderr:\n{}",
@@ -1841,25 +1840,26 @@ fn a_partially_exporting_cdylib_marks_only_what_resolves() {
     let lib = private_lib(&tmp, &["mathnative"]);
     let native_auto = lib.join("mathnative/native-auto");
 
-    let run = || {
+    let run = |build: &str| {
         loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
             .arg("--interpret")
             .arg("--lib")
             .arg(&lib)
             .arg(&prog)
             .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_REQUIRE_NATIVE", build)
             .output()
             .expect("run the loft binary")
     };
 
-    assert!(run().status.success(), "baseline run");
+    assert!(run("1").status.success(), "baseline run");
     let artifact = sole_artifact(&native_auto);
     assert!(
         write_decoy_cdylib(&artifact, &["loft_shared_mathnative__n_factorial"], &tmp),
         "cc could not build the decoy cdylib"
     );
 
-    let out = run();
+    let out = run("0");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -1954,6 +1954,7 @@ fn a_fn_ref_call_into_a_native_library_answers_the_record_it_built() {
     .unwrap();
     let run = || {
         loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .args(["--interpret", "--lib"])
             .arg(tmp.join("lib"))
             .arg(&prog)
@@ -2072,6 +2073,7 @@ fn a_dependency_version_is_part_of_its_users_native_artifact() {
     let newest = project("newest", &[("chainver", "0.1.0")]);
     let run = |dir: &std::path::Path| {
         let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_REQUIRE_NATIVE", "1")
             .arg("--interpret")
             .arg("src/s.loft")
             .current_dir(dir)
@@ -2163,6 +2165,7 @@ fn two_compiled_libraries_exporting_one_name_each_answer_their_own() {
     )
     .unwrap();
     let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .env("LOFT_REQUIRE_NATIVE", "1")
         .env("LOFT_REQUIRE_NATIVE", "1")
         .arg("--interpret")
         .arg("--lib")

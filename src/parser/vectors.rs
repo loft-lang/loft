@@ -7222,7 +7222,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// through it, and no read of the place stands in the caller to say so.  A call through a
     /// function value may too ([`Self::closure_may_reach`]).
     fn gives_holder_to_a_call(&self, n: &Value, place: &(u16, Vec<PlaceStep>)) -> bool {
-        match n {
+        match n.unspan() {
             Value::Call(d, args) => {
                 !self.data.def(*d).name().starts_with("Op")
                     && args.iter().any(|a| self.is_holder_of(a, place))

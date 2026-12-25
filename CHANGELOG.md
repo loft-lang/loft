@@ -393,6 +393,12 @@ no longer told to drop its `&`.
 
 ### New
 
+**An interpreted program starts at once, whatever libraries it uses.**  `loft --interpret` used
+to compile each library to C before the program ran: 48 seconds for a guide over seven map
+libraries that itself takes four.  It now runs a library's compiled form when there is one, and
+interprets the library otherwise.  To have a library compiled, run `loft build-native <library>`,
+or set `LOFT_REQUIRE_NATIVE=1` for one run.
+
 **A function can be defined inside a function, and may call itself.**  `fn go(n: integer) ->
 integer { … go(n - 1) … }` inside a body is a local function.  It uses the variables around it as
 a lambda does, and can be passed on or returned.  Before, a helper that calls itself had to move

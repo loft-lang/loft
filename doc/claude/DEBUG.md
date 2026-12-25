@@ -317,9 +317,8 @@ reading.
 
 ### An unexplained SIGSEGV in a package: suspect the auto-built cdylib
 
-`--interpret` does **not** mean no native code ran. A library package with
-`[library] compile = "native"` is auto-compiled to `<pkg>/native-auto/*.so` and
-dispatched into even when the script interprets, so `gdb bt` on the core belongs
+`--interpret` does **not** mean no native code ran. A library with a fresh unit in
+`<pkg>/native-auto/` is dispatched into even when the script interprets, so `gdb bt` on the core belongs
 before any interpreter theory.
 
 The generated cdylib hardcodes type-table **indices** and field **offsets**, so
@@ -330,7 +329,7 @@ defences keep it honest, and they fail differently:
   two contexts never name the same file.
 - The artifact also DECLARES the layout it was built for
   (`loft_type_layout_fp_v1`), and the adopter verifies it before use (loft#717).
-  A mismatch rebuilds rather than dispatching.
+  A mismatch is never dispatched into.
 
 The second exists because the first is an argument, not a check: it holds only
 while the fingerprint keeps covering every layout difference and while nothing

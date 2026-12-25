@@ -619,6 +619,8 @@ fn a_profile_says_when_a_used_library_is_invisible_to_it() {
             .env("LOFT_TIMEOUT", "180");
         if no_native {
             cmd.env("LOFT_NO_NATIVE_LIBS", "1");
+        } else {
+            cmd.env("LOFT_REQUIRE_NATIVE", "1");
         }
         let o = cmd.output().expect("spawn loft");
         format!(
