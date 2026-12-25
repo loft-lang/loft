@@ -2052,7 +2052,7 @@ or build a local and use that."
             if v_nr == u16::MAX || self.vars.is_argument(v_nr) {
                 continue;
             }
-            let Type::RefVar(inner) = self.vars.tp(v_nr).clone() else {
+            let Type::RefVar(inner) = self.vars.tp(v_nr).base().clone() else {
                 continue;
             };
             if cell_struct_name(&inner, &self.data).is_none() {
