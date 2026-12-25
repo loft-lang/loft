@@ -1046,8 +1046,8 @@ pub fn arg(x: Cx, w: W, a: ir::Node, key: integer, ind: integer) -> text {
     }
   }
   vr = plan(x);
-  sctx = opt_vr_shape::Ctx { b: x.b, ops: x.ops, d: w.index, admitted: vr.fns, params: vr.params, locals: w.vr.locals, own: if opt_vr_shape::at(vr.fns, w.index) >= 0 { w.index } else { -1 }, sites: vr.sites, sp: vr.sp };
-  form = opt_vr_sites::tuple_arg_form(sctx, a, key);
+  sctx = opt_vr_shape::Ctx { ops: x.ops, d: w.index, admitted: vr.fns, params: vr.params, locals: w.vr.locals, own: if opt_vr_shape::at(vr.fns, w.index) >= 0 { w.index } else { -1 }, sites: vr.sites, sp: vr.sp };
+  form = opt_vr_sites::tuple_arg_form(x.b, sctx, a, key);
   t2 = temp(w, c);
   if form == 0 {
     cgen_fn::assign(x, w, a, t2, c, ind);

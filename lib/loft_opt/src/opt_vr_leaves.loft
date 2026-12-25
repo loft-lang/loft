@@ -712,12 +712,12 @@ fn cbs_walk(n: ir::Node, num: integer, sz: vector<integer>, objects: vector<bool
 // The definition named `key` in `source`, else anywhere; -1 none.
 fn def_in(b: ir::Bundle, key: text, source: integer) -> integer {
   for d in b.data.definitions {
-    if d.name == key && d.source == source {
+    if d.def_type == 1 && d.source == source && d.name == key {
       return d#index;
     }
   }
   for d in b.data.definitions {
-    if d.name == key {
+    if d.def_type == 1 && d.name == key {
       return d#index;
     }
   }
@@ -725,22 +725,32 @@ fn def_in(b: ir::Bundle, key: text, source: integer) -> integer {
 }
 
 fn drop_hook_nr(b: ir::Bundle, d: integer) -> integer {
-  def = b.data.definitions[d]!;
+  def = &b.data.definitions[d]!;
   ir::kept_hook(b.data, def_in(b, "t_{def.name.size()}{def.name}_#drop", def.source), d, -1)
 }
 
 fn iterator_def(b: ir::Bundle) -> integer {
   for d in b.data.definitions {
-    if d.name == "iterator" && d.source == 0 {
+    if d.source == 0 && d.name == "iterator" {
       return d#index;
     }
   }
   -1
 }
 
+fn closure_holds_ref_attr(b: ir::Bundle, record: integer) -> boolean {
+  for c in b.data.definitions[record]!.attributes {
+    match cgen_types::base(c.typedef[0] ?? ir::TyVoid) {
+      TyReference { n: _, dep } => if len(dep) > 0 { return true; },
+      _ => {},
+    }
+  }
+  false
+}
+
 // `Data::fn_field_record`: the closure record a fn-typed field's assigned lambda carries, when it
 // holds a reference or owns a droppable; -1 none.
-fn fn_field_record(b: ir::Bundle, a: ir::Attribute) -> integer {
+fn fn_field_record_with(b: ir::Bundle, a: ir::Attribute, iter_d: integer) -> integer {
   if !(cgen_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction) || a.assigned_lambda_d_nr < 0 || a.assigned_lambda_d_nr >= len(b.data.definitions) {
     return -1;
   }
@@ -748,72 +758,102 @@ fn fn_field_record(b: ir::Bundle, a: ir::Attribute) -> integer {
   if record < 0 || record >= len(b.data.definitions) {
     return -1;
   }
-  holds = false;
-  for c in b.data.definitions[record]!.attributes {
-    match cgen_types::base(c.typedef[0] ?? ir::TyVoid) {
-      TyReference { n: _, dep } => if len(dep) > 0 { holds = true; },
-      _ => {},
-    }
+  if closure_holds_ref_attr(b, record) {
+    return record;
   }
-  if holds || droppable_walk(b, record, []) { record } else { -1 }
+  seen_rec: vector<integer> = [];
+  if droppable_walk_seen(b, record, true, iter_d, seen_rec) { record } else { -1 }
 }
 
 // The record `t` names holds, at any depth
 // of its record fields, a fn field whose closure record is known (`Data::fn_field_record`).
 pub fn holds_closure_field(b: ir::Bundle, t: ir::TypeT) -> boolean {
-  closure_field_walk(b, own::heap_def_nr(t) ?? -1, [])
+  d0 = own::heap_def_nr(t) ?? -1;
+  if d0 < 0 || d0 >= len(b.data.definitions) {
+    return false;
+  }
+  seen: vector<integer> = [];
+  closure_field_walk_seen(b, d0, iterator_def(b), seen)
 }
 
-fn closure_field_walk(b: ir::Bundle, d: integer, seen: vector<integer>) -> boolean {
+fn closure_field_walk_seen(b: ir::Bundle, d: integer, iter_d: integer, seen: &vector<integer>) -> boolean {
   if d < 0 || d >= len(b.data.definitions) || seen.contains(d) {
     return false;
   }
   seen += [d];
   for a in b.data.definitions[d]!.attributes {
-    if fn_field_record(b, a) >= 0 || closure_field_walk(b, own::heap_def_nr(a.typedef[0] ?? ir::TyVoid) ?? -1, seen) {
+    if fn_field_record_with(b, a, iter_d) >= 0 || closure_field_walk_seen(b, own::heap_def_nr(a.typedef[0] ?? ir::TyVoid) ?? -1, iter_d, seen) {
       return true;
     }
   }
   false
 }
 
-fn droppable_walk(b: ir::Bundle, d: integer, path: vector<integer>) -> boolean {
-  if d < 0 || d >= len(b.data.definitions) || path.contains(d) {
+fn droppable_walk_seen(b: ir::Bundle, d: integer, settled: boolean, iter_d: integer, seen: &vector<integer>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) || seen.contains(d) {
     return false;
   }
-  path += [d];
-  if drop_hook_nr(b, d) >= 0 || d == iterator_def(b) {
+  seen += [d];
+  if d == iter_d || drop_hook_nr(b, d) >= 0 {
     return true;
   }
   for a in b.data.definitions[d]!.attributes {
-    if type_droppable(b, a.typedef[0] ?? ir::TyVoid, path) || (!path.contains(UNSETTLED) && fn_field_record(b, a) >= 0) {
+    if type_droppable_seen(b, a.typedef[0] ?? ir::TyVoid, settled, iter_d, seen) || (settled && fn_field_record_with(b, a, iter_d) >= 0) {
       return true;
     }
   }
-  for c in b.data.definitions {
-    if c.parent == d && c.def_type == 4 && droppable_walk(b, c#index, path) {
-      return true;
+  if b.data.definitions[d]!.def_type == 3 {
+    for c in b.data.definitions {
+      if c.def_type == 4 && c.parent == d && droppable_walk_seen(b, c#index, settled, iter_d, seen) {
+        return true;
+      }
     }
   }
   false
 }
 
-fn type_droppable(b: ir::Bundle, t: ir::TypeT, path: vector<integer>) -> boolean {
+fn may_own_droppable_shape(t: ir::TypeT) -> boolean {
   match t {
-    TyReference { n, dep: _ } => droppable_walk(b, n, path),
-    TyEnum { n, is_ref, dep: _ } => is_ref && droppable_walk(b, n, path),
-    TySorted { n, keys: _, dep: _ } => droppable_walk(b, n, path),
-    TyIndex { n, keys: _, dep: _ } => droppable_walk(b, n, path),
-    TyRadix { n, names: _, dep: _ } => droppable_walk(b, n, path),
-    TyTrie { n, key: _, dep: _ } => droppable_walk(b, n, path),
-    TyHash { n, names: _, dep: _ } => droppable_walk(b, n, path),
-    TyVector { inner, dep: _ } => type_droppable(b, inner, path),
-    TyOptional { inner } => type_droppable(b, inner, path),
-    TyRefVar { inner } => type_droppable(b, inner, path),
-    TyRewritten { inner } => type_droppable(b, inner, path),
+    TyReference => true,
+    TyEnum { is_ref } => is_ref,
+    TySorted => true,
+    TyIndex => true,
+    TyRadix => true,
+    TyTrie => true,
+    TyHash => true,
+    TyVector { inner } => may_own_droppable_shape(inner),
+    TyOptional { inner } => may_own_droppable_shape(inner),
+    TyRefVar { inner } => may_own_droppable_shape(inner),
+    TyRewritten { inner } => may_own_droppable_shape(inner),
     TyTuple { elems } => {
       for e in elems {
-        if type_droppable(b, e, path) {
+        if may_own_droppable_shape(e) {
+          return true;
+        }
+      }
+      false
+    },
+    TyIterator => true,
+    _ => false,
+  }
+}
+
+fn type_droppable_seen(b: ir::Bundle, t: ir::TypeT, settled: boolean, iter_d: integer, seen: &vector<integer>) -> boolean {
+  match t {
+    TyReference { n, dep: _ } => droppable_walk_seen(b, n, settled, iter_d, seen),
+    TyEnum { n, is_ref, dep: _ } => is_ref && droppable_walk_seen(b, n, settled, iter_d, seen),
+    TySorted { n, keys: _, dep: _ } => droppable_walk_seen(b, n, settled, iter_d, seen),
+    TyIndex { n, keys: _, dep: _ } => droppable_walk_seen(b, n, settled, iter_d, seen),
+    TyRadix { n, names: _, dep: _ } => droppable_walk_seen(b, n, settled, iter_d, seen),
+    TyTrie { n, key: _, dep: _ } => droppable_walk_seen(b, n, settled, iter_d, seen),
+    TyHash { n, names: _, dep: _ } => droppable_walk_seen(b, n, settled, iter_d, seen),
+    TyVector { inner, dep: _ } => type_droppable_seen(b, inner, settled, iter_d, seen),
+    TyOptional { inner } => type_droppable_seen(b, inner, settled, iter_d, seen),
+    TyRefVar { inner } => type_droppable_seen(b, inner, settled, iter_d, seen),
+    TyRewritten { inner } => type_droppable_seen(b, inner, settled, iter_d, seen),
+    TyTuple { elems } => {
+      for e in elems {
+        if type_droppable_seen(b, e, settled, iter_d, seen) {
           return true;
         }
       }
@@ -824,17 +864,138 @@ fn type_droppable(b: ir::Bundle, t: ir::TypeT, path: vector<integer>) -> boolean
   }
 }
 
-// `Data::type_owns_droppable_anywhere`.
-pub fn owns_droppable(b: ir::Bundle, t: ir::TypeT) -> boolean {
-  type_droppable(b, t, [])
+// Whole-bundle O(1) lookup table for `owns_droppable` / `owns_droppable_unsettled`.
+pub fn owns_droppable_in(t: ir::TypeT, drop_defs: vector<boolean>) -> boolean {
+  match t {
+    TyReference { n, dep: _ } => n >= 0 && n < len(drop_defs) && drop_defs[n]!,
+    TyEnum { n, is_ref, dep: _ } => is_ref && n >= 0 && n < len(drop_defs) && drop_defs[n]!,
+    TySorted { n, keys: _, dep: _ } => n >= 0 && n < len(drop_defs) && drop_defs[n]!,
+    TyIndex { n, keys: _, dep: _ } => n >= 0 && n < len(drop_defs) && drop_defs[n]!,
+    TyRadix { n, names: _, dep: _ } => n >= 0 && n < len(drop_defs) && drop_defs[n]!,
+    TyTrie { n, key: _, dep: _ } => n >= 0 && n < len(drop_defs) && drop_defs[n]!,
+    TyHash { n, names: _, dep: _ } => n >= 0 && n < len(drop_defs) && drop_defs[n]!,
+    TyVector { inner, dep: _ } => owns_droppable_in(inner, drop_defs),
+    TyOptional { inner } => owns_droppable_in(inner, drop_defs),
+    TyRefVar { inner } => owns_droppable_in(inner, drop_defs),
+    TyRewritten { inner } => owns_droppable_in(inner, drop_defs),
+    TyTuple { elems } => {
+      for e in elems {
+        if owns_droppable_in(e, drop_defs) {
+          return true;
+        }
+      }
+      false
+    },
+    TyIterator { step: _, inner: _ } => true,
+    _ => false,
+  }
 }
 
-// A path entry no definition has: the walk counts no fn field's closure record.
-UNSETTLED = -2;
+pub fn droppable_defs(b: ir::Bundle, settled: boolean) -> vector<boolean> {
+  nd = len(b.data.definitions);
+  drop: vector<boolean> = [for _ in 0..nd { false }];
+  drop_fns: vector<integer> = [];
+  for d in 0..nd {
+    dt = b.data.definitions[d]!.def_type;
+    if dt == 1 && b.data.definitions[d]!.name.ends_with("_#drop") {
+      drop_fns += [d];
+    }
+    if b.data.definitions[d]!.source == 0 && b.data.definitions[d]!.name == "iterator" {
+      drop[d] = true;
+    }
+  }
+  if len(drop_fns) > 0 {
+    for d in 0..nd {
+      nm = b.data.definitions[d]!.name;
+      want = "t_{nm.size()}{nm}_#drop";
+      src = b.data.definitions[d]!.source;
+      fn_d = -1;
+      for df in drop_fns {
+        if b.data.definitions[df]!.source == src && b.data.definitions[df]!.name == want {
+          fn_d = df;
+          break;
+        }
+      }
+      if fn_d < 0 {
+        for df in drop_fns {
+          if b.data.definitions[df]!.name == want {
+            fn_d = df;
+            break;
+          }
+        }
+      }
+      if fn_d >= 0 && ir::kept_hook(b.data, fn_d, d, -1) >= 0 {
+        drop[d] = true;
+      }
+    }
+  }
+  clos_holds_ref: vector<boolean> = [for _ in 0..nd { false }];
+  if settled {
+    for d in 0..nd {
+      for a in b.data.definitions[d]!.attributes {
+        if a.assigned_lambda_d_nr >= 0 && a.assigned_lambda_d_nr < nd && (cgen_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction) {
+          rec = b.data.definitions[a.assigned_lambda_d_nr]!.closure_record;
+          if rec >= 0 && rec < nd && !clos_holds_ref[rec]! && closure_holds_ref_attr(b, rec) {
+            clos_holds_ref[rec] = true;
+          }
+        }
+      }
+    }
+  }
+  grew = true;
+  #ends "each round flips at least one `drop[d]` from false to true, bounded by `nd`"
+  while grew {
+    grew = false;
+    for d in 0..nd {
+      if !drop[d]! {
+        hit = false;
+        for a in b.data.definitions[d]!.attributes {
+          atp = a.typedef[0] ?? ir::TyVoid;
+          if owns_droppable_in(atp, drop) {
+            hit = true;
+            break;
+          }
+          if settled && a.assigned_lambda_d_nr >= 0 && a.assigned_lambda_d_nr < nd && (cgen_types::base(atp) is TyFunction) {
+            rec = b.data.definitions[a.assigned_lambda_d_nr]!.closure_record;
+            if rec >= 0 && rec < nd && (clos_holds_ref[rec]! || drop[rec]!) {
+              hit = true;
+              break;
+            }
+          }
+        }
+        if hit {
+          drop[d] = true;
+          grew = true;
+        }
+      }
+      if drop[d]! && b.data.definitions[d]!.def_type == 4 {
+        p = b.data.definitions[d]!.parent;
+        if p >= 0 && p < nd && !drop[p]! {
+          drop[p] = true;
+          grew = true;
+        }
+      }
+    }
+  }
+  drop
+}
+
+// `Data::type_owns_droppable_anywhere`.
+pub fn owns_droppable(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  if !may_own_droppable_shape(t) {
+    return false;
+  }
+  seen: vector<integer> = [];
+  type_droppable_seen(b, t, true, iterator_def(b), seen)
+}
 
 // `Data::type_owns_droppable_anywhere` asked before the parse unit settled the fn fields
 // (`Data::fn_fields_settled`): a struct whose closure captured a store reads as owning nothing.
 // Only the copy rule's refusal asks it, under `LOFT_NO_SETTLED_REFUSAL` (loft#2879).
 pub fn owns_droppable_unsettled(b: ir::Bundle, t: ir::TypeT) -> boolean {
-  type_droppable(b, t, [UNSETTLED])
+  if !may_own_droppable_shape(t) {
+    return false;
+  }
+  seen: vector<integer> = [];
+  type_droppable_seen(b, t, false, iterator_def(b), seen)
 }

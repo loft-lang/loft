@@ -24,7 +24,6 @@ use opt_vr_layout;
 // function's value-local key (-1 none), `own` the function itself when it is admitted (-1
 // otherwise), the fn-ref sites, and per definition whether its tuple is surely present.
 pub struct Ctx {
-  pub b: ir::Bundle,
   pub ops: own::Ops,
   pub d: integer,
   pub admitted: vector<integer>,
@@ -292,12 +291,12 @@ pub fn own_retbuf(b: ir::Bundle, own_d: integer) -> integer {
   var_named(def.variables, def.attributes[a]!.name)
 }
 
-fn var_type(c: Ctx, v: integer) -> ir::TypeT {
-  c.b.data.definitions[c.d]!.variables.variables[v]!.type_def[0] ?? ir::TyVoid
+fn var_type(b: ir::Bundle, c: Ctx, v: integer) -> ir::TypeT {
+  b.data.definitions[c.d]!.variables.variables[v]!.type_def[0] ?? ir::TyVoid
 }
 
-fn is_argument(c: Ctx, v: integer) -> boolean {
-  c.b.data.definitions[c.d]!.variables.variables[v]!.argument
+fn is_argument(b: ir::Bundle, c: Ctx, v: integer) -> boolean {
+  b.data.definitions[c.d]!.variables.variables[v]!.argument
 }
 
 fn returned(b: ir::Bundle, d: integer) -> ir::TypeT {
@@ -308,7 +307,7 @@ fn returned(b: ir::Bundle, d: integer) -> ir::TypeT {
 // --- Shapes ------------------------------------------------------------------------------------
 
 // `own_record`: the layout key an admitted body's own leaves must carry, -1 none.
-pub fn own_record(c: Ctx) -> integer {
+pub fn own_record(b: ir::Bundle, c: Ctx) -> integer {
   if c.own < 0 {
     return -1;
   }
@@ -316,10 +315,10 @@ pub fn own_record(c: Ctx) -> integer {
   if k >= 0 {
     return k;
   }
-  r = returned(c.b, c.own);
+  r = returned(b, c.own);
   nullable = r is TyOptional;
   inner = match r { TyOptional { inner } => inner, _ => r };
-  tp = opt_vr_layout::plain_record_type(c.b, inner);
+  tp = opt_vr_layout::plain_record_type(b, inner);
   if tp < 0 {
     return -1;
   }
@@ -342,15 +341,15 @@ pub fn join_layout(a: integer, b: integer) -> integer {
 
 // `value_shape`: the layout key `node`'s result positions carry, -1 when it is no value shape.
 #long "inherited"
-pub fn value_shape(c: Ctx, node: ir::Node) -> integer {
+pub fn value_shape(b: ir::Bundle, c: Ctx, node: ir::Node) -> integer {
   u = loop_shape::unspan(node);
   match u {
     NdCall { def_nr, args } => {
-      if len(args) == 0 && is_null_record(c.b, def_nr) {
+      if len(args) == 0 && is_null_record(b, def_nr) {
         if c.own < 0 {
           return -1;
         }
-        r = own_record(c);
+        r = own_record(b, c);
         return if opt_vr_layout::is_nullable_layout(r) { r } else { -1 };
       }
       at(c.admitted, def_nr)
@@ -362,36 +361,36 @@ pub fn value_shape(c: Ctx, node: ir::Node) -> integer {
         if c.own < 0 {
           return -1;
         }
-        rec = own_record(c);
+        rec = own_record(b, c);
         if rec < 0 {
           return -1;
         }
-        return if opt_vr_layout::plain_record_type(c.b, result_type(bl)) == opt_vr_layout::layout_record(rec) { rec } else { -1 };
+        return if opt_vr_layout::plain_record_type(b, result_type(bl)) == opt_vr_layout::layout_record(rec) { rec } else { -1 };
       }
-      if has_mv(c.b, bl) {
+      if has_mv(b, bl) {
         if c.own < 0 {
           return -1;
         }
-        src = mv_return_source(c.b, bl);
+        src = mv_return_source(b, bl);
         ret = false;
         rb = mv_block_buffer(bl, ret);
-        if !ret && own_retbuf(c.b, c.own) != rb {
+        if !ret && own_retbuf(b, c.own) != rb {
           return -1;
         }
-        rec = own_record(c);
+        rec = own_record(b, c);
         if rec < 0 {
           return -1;
         }
-        return if fits(c, src, rec) { rec } else { -1 };
+        return if fits(b, c, src, rec) { rec } else { -1 };
       }
       if result_void(bl) || len(bl.operators) == 0 {
         return -1;
       }
-      value_shape(c, last_op(bl.operators))
+      value_shape(b, c, last_op(bl.operators))
     },
     NdIf { cond: _, t, f } => {
-      a = value_shape(c, t);
-      bk = value_shape(c, f);
+      a = value_shape(b, c, t);
+      bk = value_shape(b, c, f);
       if a < 0 || bk < 0 {
         return -1;
       }
@@ -399,16 +398,16 @@ pub fn value_shape(c: Ctx, node: ir::Node) -> integer {
       if key < 0 {
         return -1;
       }
-      if a != key && !widens(c, t) {
+      if a != key && !widens(b, c, t) {
         return -1;
       }
-      if bk != key && !widens(c, f) {
+      if bk != key && !widens(b, c, f) {
         return -1;
       }
       key
     },
-    NdInsert { items } => if len(items) == 0 { -1 } else { value_shape(c, last_op(items)) },
-    NdReturn { inner } => value_shape(c, inner),
+    NdInsert { items } => if len(items) == 0 { -1 } else { value_shape(b, c, last_op(items)) },
+    NdReturn { inner } => value_shape(b, c, inner),
     NdVar { n } => {
       lk = at(c.locals, n);
       if lk >= 0 {
@@ -417,11 +416,11 @@ pub fn value_shape(c: Ctx, node: ir::Node) -> integer {
       if c.own < 0 {
         return -1;
       }
-      rec = own_record(c);
+      rec = own_record(b, c);
       if rec < 0 {
         return -1;
       }
-      v = c.b.data.definitions[c.d]!.variables.variables[n]!;
+      v = b.data.definitions[c.d]!.variables.variables[n]!;
       if own::label_of(v).starts_with("__lift_") {
         return -1;
       }
@@ -430,13 +429,13 @@ pub fn value_shape(c: Ctx, node: ir::Node) -> integer {
       // into (loft#974).  A parameter is exempt unless the body rebinds it, which only a hidden
       // buffer is (`@FR-O-Buffer`, `@FR-F-ParamNoAssign`): its store would then be handed to
       // nobody (loft#1871).
-      if (!v.argument && !own::is_skip_free(c.b.data.definitions[c.d]!.variables, n)) || rebind_orig(c, n) {
+      if (!v.argument && !own::is_skip_free(b.data.definitions[c.d]!.variables, n)) || rebind_orig(b, c, n) {
         return -1;
       }
       t = v.type_def[0] ?? ir::TyVoid;
       optional = t is TyOptional;
       inner = match t { TyOptional { inner } => inner, _ => t };
-      view = opt_vr_layout::plain_record_type(c.b, inner);
+      view = opt_vr_layout::plain_record_type(b, inner);
       if view != opt_vr_layout::layout_record(rec) {
         return -1;
       }
@@ -445,7 +444,7 @@ pub fn value_shape(c: Ctx, node: ir::Node) -> integer {
         return -1;
       }
       // A VIEW by the ownership oracle (`@FR-O-Oracle`).
-      match own::ownership_of(c.b, c.ops, c.d, node) {
+      match own::ownership_of(b, c.ops, c.d, node) {
         Borrowed { base: _ } => key,
         _ => -1,
       }
@@ -454,8 +453,8 @@ pub fn value_shape(c: Ctx, node: ir::Node) -> integer {
   }
 }
 
-fn rebind_orig(c: Ctx, v: integer) -> boolean {
-  binds::rebind_orig(c.b.data.definitions[c.d]!.variables, v) != null
+fn rebind_orig(b: ir::Bundle, c: Ctx, v: integer) -> boolean {
+  binds::rebind_orig(b.data.definitions[c.d]!.variables, v) != null
 }
 
 // The value-record answer `fnref_value` reads: the sites alone.
@@ -467,14 +466,14 @@ fn fnref_vr(c: Ctx) -> opt_vr_layout::ValueRecords {
 
 // `fits`: does `node` stand for layout `key` — carry it, or carry the dense layout of a nullable
 // `key`'s record and widen to it?
-pub fn fits(c: Ctx, node: ir::Node, key: integer) -> boolean {
-  k = value_shape(c, node);
-  k >= 0 && (k == key || (join_layout(k, key) == key && widens(c, node)))
+pub fn fits(b: ir::Bundle, c: Ctx, node: ir::Node, key: integer) -> boolean {
+  k = value_shape(b, c, node);
+  k >= 0 && (k == key || (join_layout(k, key) == key && widens(b, c, node)))
 }
 
 // `widens`: can every leaf under `node` that stands where a nullable tuple is expected deliver
 // one without inventing its presence?
-pub fn widens(c: Ctx, node: ir::Node) -> boolean {
+pub fn widens(b: ir::Bundle, c: Ctx, node: ir::Node) -> boolean {
   u = loop_shape::unspan(node);
   match u {
     NdBlock { block } => {
@@ -482,27 +481,27 @@ pub fn widens(c: Ctx, node: ir::Node) -> boolean {
       if bl.name == "Object" {
         return true;
       }
-      if has_mv(c.b, bl) {
-        return widens(c, mv_return_source(c.b, bl));
+      if has_mv(b, bl) {
+        return widens(b, c, mv_return_source(b, bl));
       }
       if !result_void(bl) {
-        return len(bl.operators) == 0 || widens(c, last_op(bl.operators));
+        return len(bl.operators) == 0 || widens(b, c, last_op(bl.operators));
       }
       true
     },
-    NdInsert { items } => len(items) == 0 || widens(c, last_op(items)),
-    NdReturn { inner } => widens(c, inner),
-    NdIf { cond: _, t, f } => widens(c, t) && widens(c, f),
+    NdInsert { items } => len(items) == 0 || widens(b, c, last_op(items)),
+    NdReturn { inner } => widens(b, c, inner),
+    NdIf { cond: _, t, f } => widens(b, c, t) && widens(b, c, f),
     NdVar { n } => {
       lk = at(c.locals, n);
-      lk < 0 || opt_vr_layout::is_nullable_layout(lk) || local_surely_present(c, n, [])
+      lk < 0 || opt_vr_layout::is_nullable_layout(lk) || local_surely_present(b, c, n, [])
     },
     NdCall { def_nr, args: _ } => {
       k = at(c.admitted, def_nr);
       k < 0 || opt_vr_layout::is_nullable_layout(k) || (c.sp[def_nr] ?? false)
     },
     NdCallRef { var: _, args: _ } => {
-      k = value_shape(c, node);
+      k = value_shape(b, c, node);
       k < 0 || opt_vr_layout::is_nullable_layout(k)
     },
     _ => true,
@@ -511,7 +510,7 @@ pub fn widens(c: Ctx, node: ir::Node) -> boolean {
 
 // `surely_present`: is the dense tuple `node` evaluates to built here, or answered by a function
 // whose every result is?
-pub fn surely_present(c: Ctx, node: ir::Node, seen: vector<integer>) -> boolean {
+pub fn surely_present(b: ir::Bundle, c: Ctx, node: ir::Node, seen: vector<integer>) -> boolean {
   u = loop_shape::unspan(node);
   match u {
     NdBlock { block } => {
@@ -519,31 +518,31 @@ pub fn surely_present(c: Ctx, node: ir::Node, seen: vector<integer>) -> boolean 
       if bl.name == "Object" {
         return true;
       }
-      if has_mv(c.b, bl) {
-        return surely_present(c, mv_return_source(c.b, bl), seen);
+      if has_mv(b, bl) {
+        return surely_present(b, c, mv_return_source(b, bl), seen);
       }
       if !result_void(bl) {
-        return len(bl.operators) > 0 && surely_present(c, last_op(bl.operators), seen);
+        return len(bl.operators) > 0 && surely_present(b, c, last_op(bl.operators), seen);
       }
       false
     },
-    NdInsert { items } => len(items) > 0 && surely_present(c, last_op(items), seen),
-    NdReturn { inner } => surely_present(c, inner, seen),
-    NdIf { cond: _, t, f } => surely_present(c, t, seen) && surely_present(c, f, seen),
+    NdInsert { items } => len(items) > 0 && surely_present(b, c, last_op(items), seen),
+    NdReturn { inner } => surely_present(b, c, inner, seen),
+    NdIf { cond: _, t, f } => surely_present(b, c, t, seen) && surely_present(b, c, f, seen),
     NdCall { def_nr, args: _ } => c.sp[def_nr] ?? false,
-    NdVar { n } => local_surely_present(c, n, seen),
+    NdVar { n } => local_surely_present(b, c, n, seen),
     _ => false,
   }
 }
 
 // `local_surely_present`: every bind of `v` is surely present (the declaration's `null` aside),
 // and it has one.  A local met again on its own path is taken as present.
-pub fn local_surely_present(c: Ctx, v: integer, seen: vector<integer>) -> boolean {
+pub fn local_surely_present(b: ir::Bundle, c: Ctx, v: integer, seen: vector<integer>) -> boolean {
   if seen.contains(v) {
     return true;
   }
   seen += [v];
-  if is_argument(c, v) && own_retbuf(c.b, c.own) != v {
+  if is_argument(b, c, v) && own_retbuf(b, c.own) != v {
     return false;
   }
   binds = 0;
@@ -551,7 +550,7 @@ pub fn local_surely_present(c: Ctx, v: integer, seen: vector<integer>) -> boolea
   for i in 0..len(c.binds.v) {
     if c.binds.v[i]! == v {
       binds += 1;
-      present = present && surely_present(c, c.binds.rhs[i]!, seen);
+      present = present && surely_present(b, c, c.binds.rhs[i]!, seen);
     }
   }
   binds > 0 && present
@@ -634,11 +633,11 @@ pub fn surely_present_fns(b: ir::Bundle, ops: own::Ops, admitted: vector<integer
         continue;
       }
       d = s#index;
-      c = Ctx { b: b, ops: ops, d: d, admitted: admitted, params: params, locals: no_locals, own: d, sites: sites, sp: sp, binds: binds_of_body(b, d) };
+      c = Ctx { ops: ops, d: d, admitted: admitted, params: params, locals: no_locals, own: d, sites: sites, sp: sp, binds: binds_of_body(b, d) };
       body = b.data.definitions[d]!.code[0]!;
-      present = frame_loop_tail(body) || surely_present(c, body, []);
+      present = frame_loop_tail(body) || surely_present(b, c, body, []);
       if present {
-        present = sp_returns(c, body);
+        present = sp_returns(b, c, body);
       }
       if !present {
         keep[d] = false;
@@ -655,24 +654,24 @@ pub fn surely_present_fns(b: ir::Bundle, ops: own::Ops, admitted: vector<integer
 
 // Every `Object`-own-return or discharged-view block is surely present, and every other
 // `return` (not such a block's own) is.
-fn sp_returns(c: Ctx, n: ir::Node) -> boolean {
+fn sp_returns(b: ir::Bundle, c: Ctx, n: ir::Node) -> boolean {
   u = loop_shape::unspan(n);
   match u {
     NdBlock { block } => {
       bl = block[0]!;
-      if object_own_return(bl) >= 0 || has_mv(c.b, bl) {
-        if !surely_present(c, u, []) {
+      if object_own_return(bl) >= 0 || has_mv(b, bl) {
+        if !surely_present(b, c, u, []) {
           return false;
         }
         // Its own last statement's `return` is not asked again.
         for op in bl.operators {
           if op#index == len(bl.operators) - 1 {
             for k in kids(op) {
-              if !sp_returns(c, k) {
+              if !sp_returns(b, c, k) {
                 return false;
               }
             }
-          } else if !sp_returns(c, op) {
+          } else if !sp_returns(b, c, op) {
             return false;
           }
         }
@@ -680,14 +679,14 @@ fn sp_returns(c: Ctx, n: ir::Node) -> boolean {
       }
     },
     NdReturn { inner } => {
-      if !surely_present(c, inner, []) {
+      if !surely_present(b, c, inner, []) {
         return false;
       }
     },
     _ => {},
   }
   for k in kids(u) {
-    if !sp_returns(c, k) {
+    if !sp_returns(b, c, k) {
       return false;
     }
   }
@@ -696,19 +695,19 @@ fn sp_returns(c: Ctx, n: ir::Node) -> boolean {
 
 // `bind_shapes`: per local, the layout key its binds carry under `c`'s value locals — -1 once
 // any bind is not a value shape or carries another record; -2 for a local with no bind.
-pub fn bind_shapes(c: Ctx) -> vector<integer> {
-  def = c.b.data.definitions[c.d]!;
+pub fn bind_shapes(b: ir::Bundle, c: Ctx) -> vector<integer> {
+  def = &b.data.definitions[c.d]!;
   nv = len(def.variables.variables);
   shapes: vector<integer> = [for _ in 0..nv { -2 }];
   null_bound: vector<boolean> = [for _ in 0..nv { false }];
   unwidened: vector<boolean> = [for _ in 0..nv { false }];
-  bs_walk(c, def.code[0]!, shapes, null_bound, unwidened);
+  bs_walk(b, c, def.code[0]!, shapes, null_bound, unwidened);
   for u in unwidened {
     if u && shapes[u#index]! >= 0 && opt_vr_layout::is_nullable_layout(shapes[u#index]!) {
       shapes[u#index] = -1;
     }
   }
-  own_null = own_record(c);
+  own_null = own_record(b, c);
   if !opt_vr_layout::is_nullable_layout(own_null) {
     own_null = -1;
   }
@@ -726,42 +725,42 @@ pub fn bind_shapes(c: Ctx) -> vector<integer> {
   shapes
 }
 
-fn bs_walk(c: Ctx, n: ir::Node, shapes: vector<integer>, null_bound: vector<boolean>, unwidened: vector<boolean>) {
+fn bs_walk(b: ir::Bundle, c: Ctx, n: ir::Node, shapes: vector<integer>, null_bound: vector<boolean>, unwidened: vector<boolean>) {
   match n {
-    NdSpan { pos: _, inner } => bs_walk(c, inner, shapes, null_bound, unwidened),
+    NdSpan { pos: _, inner } => bs_walk(b, c, inner, shapes, null_bound, unwidened),
     NdSet { var, inner } => {
-      if is_null_sentinel(c.b, inner) {
+      if is_null_sentinel(b, inner) {
         null_bound[var] = true;
       } else if !is_null_node(inner) {
-        s = value_shape(c, inner);
-        if s >= 0 && !opt_vr_layout::is_nullable_layout(s) && !widens(c, inner) {
+        s = value_shape(b, c, inner);
+        if s >= 0 && !opt_vr_layout::is_nullable_layout(s) && !widens(b, c, inner) {
           unwidened[var] = true;
         }
         e = shapes[var]!;
         shapes[var] = if e == -2 { s } else if e < 0 || s < 0 { -1 } else { join_layout(e, s) };
       }
-      bs_walk(c, inner, shapes, null_bound, unwidened);
+      bs_walk(b, c, inner, shapes, null_bound, unwidened);
     },
-    NdCall { def_nr: _, args } => for k in args { bs_walk(c, k, shapes, null_bound, unwidened); },
-    NdCallRef { var: _, args } => for k in args { bs_walk(c, k, shapes, null_bound, unwidened); },
-    NdBlock { block } => for k in block[0]!.operators { bs_walk(c, k, shapes, null_bound, unwidened); },
-    NdLoop { block } => for k in block[0]!.operators { bs_walk(c, k, shapes, null_bound, unwidened); },
-    NdInsert { items } => for k in items { bs_walk(c, k, shapes, null_bound, unwidened); },
-    NdTuple { items } => for k in items { bs_walk(c, k, shapes, null_bound, unwidened); },
-    NdParallel { arms } => for k in arms { bs_walk(c, k, shapes, null_bound, unwidened); },
-    NdReturn { inner } => bs_walk(c, inner, shapes, null_bound, unwidened),
-    NdDrop { inner } => bs_walk(c, inner, shapes, null_bound, unwidened),
-    NdYield { inner } => bs_walk(c, inner, shapes, null_bound, unwidened),
-    NdTuplePut { var: _, idx: _, inner } => bs_walk(c, inner, shapes, null_bound, unwidened),
+    NdCall { def_nr: _, args } => for k in args { bs_walk(b, c, k, shapes, null_bound, unwidened); },
+    NdCallRef { var: _, args } => for k in args { bs_walk(b, c, k, shapes, null_bound, unwidened); },
+    NdBlock { block } => for k in block[0]!.operators { bs_walk(b, c, k, shapes, null_bound, unwidened); },
+    NdLoop { block } => for k in block[0]!.operators { bs_walk(b, c, k, shapes, null_bound, unwidened); },
+    NdInsert { items } => for k in items { bs_walk(b, c, k, shapes, null_bound, unwidened); },
+    NdTuple { items } => for k in items { bs_walk(b, c, k, shapes, null_bound, unwidened); },
+    NdParallel { arms } => for k in arms { bs_walk(b, c, k, shapes, null_bound, unwidened); },
+    NdReturn { inner } => bs_walk(b, c, inner, shapes, null_bound, unwidened),
+    NdDrop { inner } => bs_walk(b, c, inner, shapes, null_bound, unwidened),
+    NdYield { inner } => bs_walk(b, c, inner, shapes, null_bound, unwidened),
+    NdTuplePut { var: _, idx: _, inner } => bs_walk(b, c, inner, shapes, null_bound, unwidened),
     NdIf { cond, t, f } => {
-      bs_walk(c, cond, shapes, null_bound, unwidened);
-      bs_walk(c, t, shapes, null_bound, unwidened);
-      bs_walk(c, f, shapes, null_bound, unwidened);
+      bs_walk(b, c, cond, shapes, null_bound, unwidened);
+      bs_walk(b, c, t, shapes, null_bound, unwidened);
+      bs_walk(b, c, f, shapes, null_bound, unwidened);
     },
     NdIter { create, next, init } => {
-      bs_walk(c, create, shapes, null_bound, unwidened);
-      bs_walk(c, next, shapes, null_bound, unwidened);
-      bs_walk(c, init, shapes, null_bound, unwidened);
+      bs_walk(b, c, create, shapes, null_bound, unwidened);
+      bs_walk(b, c, next, shapes, null_bound, unwidened);
+      bs_walk(b, c, init, shapes, null_bound, unwidened);
     },
     _ => {},
   }
