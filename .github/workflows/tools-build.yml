@@ -19,6 +19,7 @@ on:
       - 'build.rs'
       - 'selfhost/**'
       - 'lib/**'
+      - 'tools/*/loft.toml'
       - 'scripts/lil_tools_publish.py'
       - '.github/workflows/tools-build.yml'
 
@@ -37,10 +38,17 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+    outputs:
+      tools: ${{ steps.list.outputs.tools }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: List the tools (tools/*/loft.toml)
+        id: list
+        run: |
+          tools=$(python3 selfhost/bench/scratch.py tools)
+          echo "tools=$tools" >> "$GITHUB_OUTPUT"
       - name: Is this loft offered already
         id: have
         run: |
@@ -90,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tool: [lil_elab, lil_middle, lil_vm, cgen]
+        tool: ${{ fromJSON(needs.loft.outputs.tools) }}
     steps:
       - uses: actions/checkout@v5
         with:

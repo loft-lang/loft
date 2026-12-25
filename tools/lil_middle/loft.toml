@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+#
+# Runs the scope pass and the rewrites, and closes the image.
+
+[package]
+name = "lil_middle"
+version = "0.1.0"
+loft = ">=2026.12"
+
+[program]
+entry = "../../selfhost/bench/lil_middle.loft"
+tier = "semantics"
