@@ -134,6 +134,29 @@ class Sources(unittest.TestCase):
         with self.assertRaises(w.Unreadable):
             w.records("code-scan\tdone\tyesterday\t-\trecorded\n")
 
+    def test_three_passes_close_a_week_and_a_part_is_a_pass(self):
+        def passes(ledger, parts):
+            def texts(path):
+                if path == w.PARTS and parts is None:
+                    raise w.Unreadable("none")
+                return [ledger, ledger] if path == w.LEDGER else [parts]
+            return mock.patch.object(w, "texts", texts)
+        ledger = "# head\nA\th\tcurated\t1\t2027-01-05\tx\nB\th\tcurated\t1\t2027-01-10\tx\nC\th\ttodo\t\t\t\n"
+        with mock.patch("suite_curate.suite_dir", lambda: "/nowhere"):
+            with passes(ledger, None):
+                self.assertEqual(w.suite_overlap()[0], w.moment("2026-12-28"))
+            with passes(ledger, "Big\t2027-01-06\tMet\tx\ta\n"):
+                when, said = w.suite_overlap()
+                self.assertEqual(when, w.moment("2027-01-11"))
+                self.assertIn("no language suite", said)
+            with passes("A\th\tcurated\t1\tsoon\tx\n", None), self.assertRaises(w.Unreadable):
+                w.suite_overlap()
+
+    def test_no_grown_rule_leaves_nothing_due(self):
+        with mock.patch("suite_curate.suite_dir", lambda: w.ROOT), mock.patch.object(w.os.path, "isdir", lambda p: True), \
+                mock.patch("suite_curate.grown", lambda rows: []):
+            self.assertLess(dt.datetime.now(w.UTC) - w.suite_overlap()[0], dt.timedelta(minutes=5))
+
     def test_a_file_on_no_branch_cannot_be_read(self):
         with self.assertRaises(w.Unreadable):
             w.texts("index/no-such-file.tsv")

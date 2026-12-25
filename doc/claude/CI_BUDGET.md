@@ -679,6 +679,7 @@ as done.  `weekly-work.yml` rewrites it every day and closes it when nothing is 
 | release gate, contract scope of `registry-validation`, CodeQL, `repro-build` | the newest weekly run on `main` is green |
 | stability read, performance row | the last week has its row ([STABILITY_METHOD.md § The weekly read](STABILITY_METHOD.md#the-weekly-read--make-stability-read)) |
 | file split | the read counts fewer Rust files over 5000 lines than before, or none ([RELEASE.md § File split](RELEASE.md)) |
+| overlapping tests | the last week took three grown rules through a pass, or none has grown ([TESTING.md § Curating the suite](TESTING.md)) |
 
 The dates come from the data on `main` and on the branches where work is gathered, so a record
 counts once it is pushed there.  A source that cannot be read counts as overdue.  A red run, or a

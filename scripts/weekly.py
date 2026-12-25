@@ -48,6 +48,8 @@ REPO = os.environ.get("GH_REPO", "loft-lang/loft")
 REFS = ("main", "integration-ready", "integration", "tuxedo-merger")
 DONE = "index/weekly_done.tsv"
 SERIES = "index/stability_weekly.tsv"
+LEDGER, PARTS = "index/suite_curation.tsv", "index/suite_curation_parts.tsv"
+FIRST_OVERLAP_WEEK = "2026-12-28"   # the first week that owes a look at the tests for overlap
 PORTAL = "bench/portal/results/"
 LABEL = "weekly-work"
 TITLE = "Weekly work is overdue"
@@ -162,6 +164,47 @@ def file_split():
                                              f"down in the week of {fell[-1]:%Y-%m-%d}")
 
 
+def suite_passes():
+    """{Monday: {(rule, part)}}: the passes over a formal rule's tests, by the week they closed in.
+    One rule, or one part of a large rule, is one pass."""
+    weeks = {}
+    for path, date, part in ((LEDGER, 4, None), (PARTS, 1, 2)):
+        try:
+            found = texts(path)
+        except Unreadable:
+            if path == PARTS:      # no large rule was taken in parts yet
+                continue
+            raise
+        for line in (n for t in found for n in t.splitlines() if n and not n.startswith("#")):
+            field = line.split("\t")
+            try:
+                day = moment(field[date]) if field[date] else None
+            except (IndexError, ValueError):
+                raise Unreadable(f"{path} has a line without its date") from None
+            if day:
+                weeks.setdefault(day - dt.timedelta(days=day.weekday()), set()).add(
+                    (field[0], field[part] if part else ""))
+    return weeks
+
+
+def suite_overlap():
+    """The end of the last week with enough passes.  What is left to do is said, and where no rule
+    has grown since its pass, nothing is due."""
+    import suite_curate as curate
+    weeks = suite_passes()
+    enough = [w for w, passes in weeks.items() if len(passes) >= curate.WEEK_PASSES]
+    when = max([w + dt.timedelta(days=7) for w in enough] + [moment(FIRST_OVERLAP_WEEK)])
+    if not os.path.isdir(os.path.join(curate.suite_dir(), "rules")):
+        return when, "how much is left is not known: there is no language suite beside this checkout"
+    grown = curate.grown(curate.read_ledger())
+    if not grown:
+        return dt.datetime.now(UTC), "no rule has more tests than at its last pass"
+    inside, _ = curate.overlaps()
+    n = sum(why is None for _, _, _, why in inside)
+    return when, (f"{len(grown)} rules have more tests than at their last pass, and {n} test programs sit "
+                  "mostly inside another one")
+
+
 def performance_row():
     dates = []
     for ref in [f"origin/{r}" for r in REFS] + ["HEAD"]:
@@ -273,6 +316,11 @@ ROWS = [
     Row("file-split", "Split one Rust file of more than 5000 lines", 14, file_split,
         '`make file-sizes ARGS="--pick 1 --ceiling 5000"` names it; the `split-file` skill splits it',
         "the weekly read counts fewer files over the ceiling, or none", "RELEASE.md § File split", may_accept=True),
+    Row("suite-overlap", "Combine the tests of the rules that grew most", 8, suite_overlap,
+        "`scripts/suite_curate.py week` picks the rules and names the programs that overlap; read them, combine "
+        "them into more general ones, and close each with the `done` line it prints",
+        "three rules, or parts of a large rule, were taken through a pass in the last full week, or none has grown",
+        "TESTING.md § Curating the suite"),
 ]
 
 
@@ -281,8 +329,8 @@ def judge(row, now):
     try:
         when, said = row.source()
         if when > now + dt.timedelta(days=1):
-            # The stability row's week may still be running; any later date is a mistake.
-            if row.id not in ("stability-read", "file-split") or when > now + dt.timedelta(days=7):
+            # A row that counts by the week is good to the end of that week; a later date is a mistake.
+            if row.id not in ("stability-read", "file-split", "suite-overlap") or when > now + dt.timedelta(days=7):
                 raise Unreadable(f"its date {when:%Y-%m-%d} lies in the future")
         if now - when < dt.timedelta(days=row.limit):
             return True, when, said

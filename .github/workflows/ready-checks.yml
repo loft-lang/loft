@@ -249,6 +249,9 @@ jobs:
       - name: When weekly work is overdue, and that it opens one issue
         if: always()
         run: python3 scripts/weekly_test.py
+      - name: What a combined test must keep, and what counts as a duplicate
+        if: always()
+        run: python3 scripts/suite_curate_test.py
       - name: Which tests a change needs, and that no check of a push is left out
         if: always()
         run: python3 scripts/pass_tests_test.py

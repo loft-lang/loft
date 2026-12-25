@@ -8,6 +8,8 @@ still covers the rule totally — and record which rules are done.
                                               # rules that GREW since their pass (more citing files)
     scripts/suite_curate.py next [N]          # the next N rules: `todo` in the fixed order, then the
                                               # grown ones, most grown first (default 3)
+    scripts/suite_curate.py week [<rule>]     # the pick of the week: the most grown rules, a large one
+                                              # by part, each with its `dups` and its `plan`
     scripts/suite_curate.py plan <rule>       # one rule's evidence and the proposed core
     scripts/suite_curate.py related <rule> <regex>   # every test home's programs matching the rule's
                                               # construct, and the code sites that enforce it
@@ -17,9 +19,11 @@ still covers the rule totally — and record which rules are done.
     scripts/suite_curate.py vacuity <cell>…      # break one expectation per test: exactly it fails?
     scripts/suite_curate.py switches <cell>…     # which LOFT_NO_* cure switches move each cell
     scripts/suite_curate.py land <rule> <chapter/dir> <new> <msg-file|text> <old>…  # retire merged
-                                              # cells: checks (a lost feature named), repoints every
-                                              # reference, suite commit, gate E rows, pin
+                                              # cells: checks (a lost feature, assertion, receipt or
+                                              # switch is named), repoints every reference, suite
+                                              # commit, gate E rows, pin
     scripts/suite_curate.py done <rule> [note]   # record the rule as curated (after the commit)
+    scripts/suite_curate.py done <rule> --part <part> <note>   # one part of a large rule was read
     scripts/suite_curate.py done <rule> --structural <why>   # a rule no program can observe
     scripts/suite_curate.py init              # (re)write the ledger's rows for every defined rule
     scripts/suite_curate.py uncited [--list] [--check | --write-baseline]   # the test programs that
@@ -32,9 +36,10 @@ still covers the rule totally — and record which rules are done.
     scripts/suite_curate.py verdict <program> link <Rule>… | new-rule <Name> | attic  <why>
                                               # record what reading it found (index/attribution.tsv)
     scripts/suite_curate.py verdicts          # how far the evaluation is, per home and verdict
-    scripts/suite_curate.py dups [<rule>] [--min F]   # programs whose code is mostly inside ANOTHER
-                                              # test program (a duplicate to fold or retire), with
-                                              # whether that one passes gate E; <rule>: its cells only
+    scripts/suite_curate.py dups [<rule>] [--min F] [--all]   # programs whose code is mostly inside
+                                              # ANOTHER test program (a duplicate to fold or retire),
+                                              # with whether that one passes gate E; <rule>: its cells
+                                              # only; --all: also the pairs that are apart on purpose
 
 THE LEDGER is `index/suite_curation.tsv`: one row per defined rule (`rule_tags.py list`, all of
 them — not only the cited ones), with its state, the cell count when it was done, and a note.
@@ -72,6 +77,13 @@ CURATION IS CONTINUOUS, NOT ONE PASS.  A defect adds a cell, so a curated rule g
 whose citing files outnumber the count `done` recorded is back in the queue (`status` lists them,
 `next` takes them after the `todo` rules, most grown first), and `done` re-records it.
 
+EVERY WEEK at least WEEK_PASSES grown rules are taken through a pass (`week` picks them;
+`scripts/weekly.py`, row `suite-overlap`, says when a week went by without).  A rule with more than
+PART_CELLS cells to read goes in parts, each a week's pass of its own: a part is the cells in which
+the rule meets one other rule (`B-Copy with O-Witness`), as far as they were not read before.
+`index/suite_curation_parts.tsv` holds which cells each part read, so a cell is read once, and only
+what is new comes back.  `done <rule>` closes the rule when no part is left.
+
 NO TEST RUNS WITHOUT A LINK TO A RULE (owner).  `uncited` counts the test programs that cite no
 `@FR-` rule — `tests/scripts`, `tests/docs`, `selfhost/front/cells` — against a baseline that may
 only go down, to zero.  A program whose rule cannot be found moves to the suite's attic, which
@@ -84,10 +96,19 @@ or one no formal chapter states yet.  Each reading is recorded with `verdict` in
 program.  `attribute` gives the leads for the programs not yet read: the rules the rule-citing
 programs it most resembles test, and for a defect's regression (`<issue>-…`) the rules its fix
 commit cites.  `dups` is the evidence for a fold: a program whose code (5-token windows, comments off)
-sits mostly inside another one.
+sits mostly inside another one.  It leaves out what stands apart on purpose (`apart`): a file that
+others `use` and that tests nothing, a program run with other switches, limits or arguments, one
+that expects a refusal, and a pair whose subject is the order of its declarations.
+
+COMBINING PROGRAMS LOSES NOTHING, and `land` proves it before it commits: the new cell is run as the
+old ones were; it holds every assertion, expectation and receipt of them; and with each switch an
+old `@catches` names it still fails.  An assertion that a more general case replaces is named in the
+commit message, on a line `Replaced: <the assertion as land prints it> — <the case that covers it>`.
 """
 import collections
 import datetime
+import importlib.machinery
+import importlib.util
 import os
 import re
 import shutil
@@ -100,6 +121,10 @@ import matrix_axes  # noqa: E402
 import rule_depth  # noqa: E402
 import rule_tags  # noqa: E402
 
+PARTS = os.path.join(ROOT, "index", "suite_curation_parts.tsv")
+PARTS_HEAD = ("# The parts of large rules that were read (scripts/suite_curate.py done <rule> --part).\n"
+              "# rule\tdate\tpart\tnote\tcells\n")
+WEEK_PASSES, PART_CELLS = 3, 25
 LEDGER = os.path.join(ROOT, "index", "suite_curation.tsv")
 HEADER = "# rule\tchapter\tstate\tcells\tdate\tnote\n"
 ISSUE_STEM = re.compile(r"^(\d{3,4})-")
@@ -166,6 +191,40 @@ def grown(rows):
     return sorted(out, key=lambda g: (-g[0], g[1]))
 
 
+def read_parts():
+    """[(rule, date, part, note, {cell})] of `index/suite_curation_parts.tsv`."""
+    out = []
+    if os.path.exists(PARTS):
+        for line in rule_depth.read(PARTS).splitlines():
+            if not line.startswith("#") and line.strip():
+                rule, date, part, note, cells = line.rstrip("\n").split("\t")
+                out.append((rule, date, part, note, set(cells.split(" "))))
+    return out
+
+
+def parts_of(tag):
+    """{the rule it meets: [cell]} for the cells of `tag` that no part has read yet.  A cell under
+    another rule meets that one; a cell of the rule's own, or outside the suite, the one of the
+    rules it cites that most of the cells here cite too; one that cites no other stands `alone`."""
+    read = set().union(*(cells for rule, _, _, _, cells in read_parts() if rule == tag), set())
+    cells = [c for c in cells_of(tag) if rel(c) not in read]
+    cites = collections.defaultdict(set)
+    known = set(defined())
+    for rule, where in guard().items():
+        if rule in known and rule != tag:
+            for f, _ in where:
+                cites[f].add(rule)
+    common = collections.Counter(r for c in cells for r in cites[c])
+    out = collections.defaultdict(list)
+    for c in cells:
+        home = rel(c).split("/")
+        if home[0] == "suite:rules" and len(home) > 3 and home[2] != tag:
+            out[home[2]].append(c)
+        else:
+            out[min(cites[c], key=lambda r: (-common[r], r), default="alone")].append(c)
+    return dict(out)
+
+
 def features(path, axes):
     """What one cell contributes to its rule's coverage: axis values and defects named."""
     full = rule_depth.abs_path(path)
@@ -187,7 +246,8 @@ def features(path, axes):
 
 
 features_of = features  # land() names its own `features`
-def plan(tag):
+def plan(tag, only=None):
+    """`only`: say it of these cells alone, against the core of all of them."""
     chapters = defined()
     if tag not in chapters:
         print(f"no rule @FR-{tag}")
@@ -217,8 +277,9 @@ def plan(tag):
           f"defects, {sum(1 for f in want if not f.startswith('defect'))} axis values)")
     print(f"  core: {len(core)} of {len(cells)} cell(s) hold every feature")
     for c in core:
-        print(f"    core   {rel(c)}  (+{len(feats[c])})")
-    rest = [c for c in cells if c not in core]
+        if only is None or c in only:
+            print(f"    core   {rel(c)}  (+{len(feats[c])})")
+    rest = [c for c in cells if c not in core and (only is None or c in only)]
     for c in rest:
         m = PATCH.search(texts[c])
         if c.endswith(".rs"):
@@ -231,7 +292,7 @@ def plan(tag):
         else:
             route = "fold   (no patch receipt)"
         print(f"    {route:<46} {rel(c)}")
-    if rest:
+    if rest and only is None:
         print("\n  Retire a `patch` cell only after a core cell re-scores falsified against its patch;\n"
               "  fold a `fold` cell's test_* functions into a core cell.  Then run the rule's cells on\n"
               f"  both backends (make suite ARGS=\"@FR-{tag} --mode both-c\") and record it: done {tag} <note>.")
@@ -318,10 +379,7 @@ def merge(target, intro_file, cells):
         for c, v in verdicts.items():
             print(f"  {v:<8} {os.path.basename(c)}")
         return 1
-    # Programs the self-hosted elaborator agrees with are its measured progress: two of them made
-    # one lowers the agree count, which a merge never does (TESTING.md § Curating the suite, 4).
-    if len(cells) > 1 and set(verdicts.values()) == {"agree"}:
-        print("gate E agrees with every one of these — merging them lowers its agree count; not merged")
+    if not run_alike(cells):
         return 1
     intro = open(intro_file, encoding="utf-8").read().rstrip("\n").split("\n")
 
@@ -548,12 +606,68 @@ def run_cell(cell, mode, env=None):
     """`loft --tests <mode> <cell>` — (exit code, the result line).  The program cache is off
     (a cached image once answered for the wrong build), and the cell's `.loft/` cache beside it
     is removed afterwards so it never reads as a reference or reaches a commit."""
-    e = dict(os.environ, LOFT_NO_CACHE="1", **(env or {}))
+    e = dict(os.environ, LOFT_NO_CACHE="1", **{**dict(armed_with(rule_depth.read(cell))), **(env or {})})
     r = subprocess.run([loft_bin(), "--tests", mode, cell], env=e, capture_output=True, text=True,
                        timeout=int(os.environ.get("CURATE_TIMEOUT", "600")))
     shutil.rmtree(os.path.join(os.path.dirname(cell), ".loft"), ignore_errors=True)
     line = next((l for l in r.stdout.splitlines() + r.stderr.splitlines() if "test result" in l), "")
     return r.returncode, line.strip()
+
+
+def suite_dir():
+    """The language suite's checkout: `$LOFT_SUITE_DIR`, else the one beside this tree."""
+    return os.path.normpath(os.environ.get("LOFT_SUITE_DIR") or os.path.join(os.path.dirname(ROOT), "loft-suite"))
+
+
+def suite_runner():
+    """The language suite's own runner, as a module: its reading of a cell's annotations is the one
+    a cell is run by."""
+    global _RUNNER
+    if _RUNNER is None:
+        path = os.path.join(suite_dir(), "loft-suite")
+        loader = importlib.machinery.SourceFileLoader("loft_suite_runner", path)
+        _RUNNER = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        was, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        try:
+            loader.exec_module(_RUNNER)
+        finally:
+            sys.dont_write_bytecode = was
+    return _RUNNER
+
+
+_RUNNER = None
+
+
+def armed_with(text):
+    """The switches and limits a program's header sets for its run, as (variable, value)."""
+    r = suite_runner()
+    out = {}
+    if m := r.STORE_LIMIT.search(text):
+        out["LOFT_STORE_LIMIT"] = m[1]
+    for pattern, var in r.COMPILE_LIMITS:
+        if m := pattern.search(text):
+            out[var] = m[1]
+    for line in r.ARMED.findall(text):
+        out.update(r.ARMED_SWITCH.findall(line))
+    return sorted(out.items())
+
+
+def run_as(path):
+    """What a program is run with: its switches and limits, and its arguments (`@ARGS`)."""
+    text = rule_depth.read(path)
+    args = sorted(" ".join(a.split()) for a in re.findall(r"(?m)^\s*//\s*@ARGS:(.*)$", text))
+    return tuple([f"{k}={v}" for k, v in armed_with(text)] + args)
+
+
+def run_alike(cells):
+    """Are these run in one way?  Two that are not test two things, however equal their code."""
+    ways = {c: run_as(c) for c in cells}
+    if len(set(ways.values())) < 2:
+        return True
+    print("these are not run the same way, so one cell cannot stand for them:")
+    for c, w in ways.items():
+        print(f"  {os.path.basename(c)}: {' '.join(w) or 'nothing set'}")
+    return False
 
 
 ARMINGS = {"leak": {"LOFT_LEAK_CHECK": "1"}, "strict": {"LOFT_STRICT_STORES": "1", "LOFT_POISON": "1"}}
@@ -669,6 +783,123 @@ def switches(cells):
     return 0
 
 
+PREFIX = re.compile(r"\b(?:test_s\d+_|s\d+_|S\d+(?=[A-Z]))")
+CATCHES = re.compile(r"@catches:\s*(LOFT_[A-Z0-9_]+(?:\+LOFT_[A-Z0-9_]+)*)")
+RECEIPT = re.compile(r"@falsified-(?:at:\s*([0-9a-f]{7,40})\b|by:\s*(\S+))")
+
+
+def assertions(text):
+    """What a program claims: each `assert…(…)` and `check(…)` call, and each `@EXPECT_` line, with
+    the prefixes `merge` gives a name taken off."""
+    code = re.sub(r"(?m)^\s*//[^\n]*", "", text)
+    out = collections.Counter()
+    for m in re.finditer(r"\b(?:assert\w*|check|ok)\(", code):
+        if re.search(r"\bfn\s+$", code[:m.start()]):
+            continue
+        depth, i, quoted = 1, m.end(), False
+        while i < len(code) and depth:
+            ch = code[i]
+            if quoted:
+                i += ch == "\\"
+                quoted = ch != '"'
+            elif ch == '"':
+                quoted = True
+            else:
+                depth += {"(": 1, ")": -1}.get(ch, 0)
+            i += 1
+        out[PREFIX.sub("", " ".join(code[m.start():i].split()))] += 1
+    for line in re.findall(r"(?m)^\s*//\s*(@EXPECT_[^\n]*\S)", text):
+        out[PREFIX.sub("", " ".join(line.split()))] += 1
+    return out
+
+
+def replaced_by(message):
+    """What a land's message says a more general case covers: an assertion, or a test's name."""
+    return {" ".join(r.split()) for r in re.findall(r"(?m)^Replaced: (.*?) — \S", message)}
+
+
+def lost(olds, new, message):
+    """What the merged text `new` no longer holds of the texts `olds`, one line each: an assertion
+    or expectation (`message` may name what replaces it), a receipt, a switch."""
+    has, need, first, out = assertions(new), collections.Counter(), {}, []
+    for name, text in olds.items():
+        for a, n in assertions(text).items():
+            need[a] += n
+            first.setdefault(a, name)
+    # Counted, not only looked up: the same assertion in two old cells asks about two programs.
+    out += [f"{first[a]}: {a}" + (f" ({n} times, now {has[a]})" if has[a] else "")
+            for a, n in need.items() if has[a] < n and a not in replaced_by(message)]
+    for name, text in olds.items():
+        out += [f"{name}: the receipt {r}" for r in sorted({a or b for a, b in RECEIPT.findall(text)}
+                                                          - {a or b for a, b in RECEIPT.findall(new)})]
+        out += [f"{name}: @catches: {s}" for s in sorted(set(CATCHES.findall(text)) - set(CATCHES.findall(new)))]
+    return out
+
+
+def halves(cells):
+    """{cell: (interpreter agrees, compiler passes)}: loft in loft's two verdicts on each program,
+    or None where the check gave none."""
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "selfhost", "bench", "lil_check.py"), "--loft",
+                        os.path.abspath(loft_bin()), "--jobs", "4", *cells], capture_output=True, text=True)
+    if r.returncode not in (0, 1) or f" of {len(cells)} program(s) pass both halves" not in r.stdout:
+        print("loft in loft gave no verdict:\n" + "\n".join((r.stdout + r.stderr).splitlines()[-8:]))
+        return None
+    out = {c: (True, True) for c in cells}
+    for line in r.stdout.splitlines():
+        f = line.split("\t")
+        if f[0] in ("FAIL", "hold") and len(f) == 4:
+            cell = next(c for c in cells if c.endswith(f[1].removeprefix("loft-suite")))
+            out[cell] = (f[2] == "interpreter: agree", f[3] == "compiler: pass")
+    return out
+
+
+def proves_as_much(cell, olds, message):
+    """The merged cell agrees in each half in which an old one agreed, and passes at least as many
+    test functions as the old ones together, less those the message says are replaced."""
+    def passed(c):
+        code, line = run_cell(c, "--interpret", ARMINGS["leak"])
+        m = re.search(r"\b(\d+) passed", line)
+        return int(m.group(1)) if m and not code else 0
+    names = {n for o in olds for n in re.findall(r"(?m)^\s*fn (\w+)\(\s*\)", rule_depth.read(o))}
+    now, was = passed(cell), sum(map(passed, olds))
+    dropped = len(names & replaced_by(message))
+    if now < was - dropped:
+        print(f"the merged cell passes {now} test functions, the old ones {was}: keep each, or say in the "
+              "message what covers it: `Replaced: <test function> — <the case>`")
+        return False
+    verdict = halves([cell, *olds])
+    if verdict is None:
+        return False
+    for k, half in enumerate(("interpreter", "compiler")):
+        if not verdict[cell][k] and any(verdict[o][k] for o in olds):
+            print(f"loft in loft agreed with an old cell in the {half} half and does not with the merged one")
+            return False
+    print(f"  {now} test functions pass (the old cells: {was}), loft in loft agrees in the halves it did")
+    return True
+
+
+def still_caught(cell, texts):
+    """The merged cell passes as it is, and fails with each switch an `@catches` of `texts` names."""
+    if not os.access(loft_bin(), os.X_OK):
+        print(f"no loft to run the merged cell with: set LOFT, or build {loft_bin()}")
+        return False
+    modes = ("--interpret", "--native-c")
+    good = True
+    for mode in modes:
+        code, line = run_cell(cell, mode, ARMINGS["leak"])
+        if code:
+            print(f"the merged cell fails, {mode}: {line}")
+            good = False
+    if not good:
+        return False
+    for names in sorted({s for t in texts for s in CATCHES.findall(t)}):
+        off = {**ARMINGS["leak"], **{n: "1" for n in names.split("+")}}
+        hit = next((m for m in modes if run_cell(cell, m, off)[0]), None)
+        print(f"  {names}: {f'fails, {hit}' if hit else 'the merged cell passes with it, so it no longer catches this'}")
+        good = good and hit is not None
+    return good
+
+
 def _git(args, cwd, check=True):
     r = subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True)
     if check and r.returncode:
@@ -678,8 +909,10 @@ def _git(args, cwd, check=True):
 
 def land(rule, chapter_dir, new, olds, message):
     """Retire `olds` (cell stems under rules/<chapter_dir>/) for the merged cell `new`: refuse while
-    anything still names a retired cell; require the rule's feature count unchanged; commit and push
-    the suite; replace gate E's rows (one row for the merged cell, or none when gate E agreed);
+    anything still names a retired cell; require the rule's features unchanged, the same way of
+    running, every assertion and receipt kept, every switch still caught, no fewer test functions
+    and loft in loft's agreement in the halves it had; commit and push the suite; replace gate E's
+    rows (one row for the merged cell, or none when gate E agreed);
     re-pin loft's suite pin; commit loft.  Every step is the one the curation pass ran by hand."""
     suite = os.path.normpath(os.environ.get("LOFT_SUITE_DIR") or os.path.join(os.path.dirname(ROOT), "loft-suite"))
     d = os.path.join(suite, "rules", chapter_dir)
@@ -767,6 +1000,38 @@ def land(rule, chapter_dir, new, olds, message):
         print("the suite has staged changes that are not this land's — commit or unstage them first:")
         print("  " + "\n  ".join(others))
         return 1
+    old_paths = [os.path.join(d, o + ".loft") for o in olds]
+    if not run_alike([*old_paths, os.path.join(d, new + ".loft")]):
+        return 1
+    old_texts = {o: rule_depth.read(p) for o, p in zip(olds, old_paths)}
+    # A merged cell that keeps one input's name: what stood there is an old cell as well.
+    was = _git(["show", f"HEAD:rules/{chapter_dir}/{new}.loft"], suite, check=False)
+    if was:
+        old_texts[new] = was
+    gone = lost(old_texts, rule_depth.read(os.path.join(d, new + ".loft")), message)
+    if gone:
+        print("the merged cell does not hold all of the old ones:")
+        print("  " + "\n  ".join(gone))
+        print("  put it in, or say in the message what covers an assertion: "
+              "`Replaced: <the assertion as printed> — <the case>`")
+        return 1
+    if not still_caught(os.path.join(d, new + ".loft"), old_texts.values()):
+        return 1
+    listed = sum(l.endswith(tuple(f"/{chapter_dir}/{o}.loft" for o in olds))
+                 for l in rule_depth.read(GATE_E).splitlines())
+    if listed not in (0, len(olds)):
+        print(f"gate E lists {listed} of the {len(olds)} retired cells: the verdicts differ")
+        return 1
+    beside = os.path.join(d, new + "__was.loft")    # a cell that stood under the merged one's name
+    try:
+        if was:
+            with open(beside, "w", encoding="utf-8") as fh:
+                fh.write(was)
+        if not proves_as_much(os.path.join(d, new + ".loft"), old_paths + ([beside] if was else []), message):
+            return 1
+    finally:
+        if os.path.exists(beside):
+            os.remove(beside)
     before = features()
     _git(["rm", "-q"] + [o + ".loft" for o in olds], d)
     _git(["add", new + ".loft"], d)
@@ -790,8 +1055,6 @@ def land(rule, chapter_dir, new, olds, message):
     lines = open(rows_path, encoding="utf-8").read().split("\n")
     ends = tuple(f"/{chapter_dir}/{o}.loft" for o in olds)
     rows = [l for l in lines if l.endswith(ends)]
-    if rows and len(rows) != len(olds):
-        raise SystemExit(f"gate E lists {len(rows)} of {len(olds)} retired cells — the verdicts differed")
     lines = [l for l in lines if l not in rows]
     # The merged cell may keep one input's name (a patch receipt is tied to it): then it was a
     # program of the corpus already, its own row (if any) stays, and every retired cell leaves.
@@ -1180,33 +1443,52 @@ def gate_e_refused():
     return out
 
 
-def dups(args):
-    """A program whose code is mostly inside another — the share of its 5-token windows that
-    other program holds (`--min`, default 0.6) — is a fold or retire candidate: read the part it
-    does NOT share before deciding.  `other passes gate E` says the larger program is compiled
-    whole by the self-host gate, so a gate cell duplicating it adds nothing there either."""
-    minimum = 0.6
-    if "--min" in args:
-        minimum = float(args[args.index("--min") + 1])
-    rule = next((a.removeprefix("@FR-") for a in args if not a.startswith("--")
-                 and not re.fullmatch(r"[0-9.]+", a)), None)
-    programs = corpus_programs()
-    sh = {p: shingles(p) for p in programs}
-    index = collections.defaultdict(set)
-    for p, s in sh.items():
-        for x in s:
-            index[x].add(p)
-    subjects = programs
+EXPECTS = re.compile(r"@EXPECT_ERROR|@EXPECT_FAIL|@EXPECT_WARNING")
+CITES_ORDER = re.compile(r"@FR-F-Order(?![A-Za-z0-9-])")
+
+
+def declarations(code):
+    """The top-level items of a program, in their order, each with its white space evened out."""
+    code = re.sub(r"(?m)//[^\n]*", "", code)
+    return [" ".join(p.split()) for p in re.split(r"(?m)^(?=[A-Za-z#])", code) if p.strip()]
+
+
+def helper(text):
+    """A file that others `use`: it runs nothing and expects nothing by itself."""
+    return not re.search(r"(?m)^\s*(?:pub )?fn (?:main|test_\w*)\s*\(", text) and not EXPECTS.search(text)
+
+
+def apart(p, q):
+    """Why `p` stands beside `q` on purpose, however much code they share; None: a real candidate."""
+    a, b = (rule_depth.read(x) for x in (p, q))
+    if helper(a):
+        return "a file that others use, no test"
+    if bool(EXPECTS.search(a)) != bool(EXPECTS.search(b)):
+        return "one expects a refusal, a warning or a failure"
+    if run_as(p) != run_as(q):
+        return "run with other switches, limits or arguments"
+    if CITES_ORDER.search(a) and CITES_ORDER.search(b):
+        x, y = declarations(a), declarations(b)
+        if [d for d in x if d in y] != [d for d in y if d in x]:
+            return "the order of the declarations is what they test"
+    return None
+
+
+def overlaps(rule=None, minimum=0.6):
+    """[(share, program, the one that holds it, why they are apart or None)], most first; and the
+    number of programs weighed.  `rule`: its cells only, held against every program."""
+    global _SHINGLES
+    if _SHINGLES is None:
+        sh = {p: shingles(p) for p in corpus_programs()}
+        index = collections.defaultdict(set)
+        for p, s in sh.items():
+            for x in s:
+                index[x].add(p)
+        _SHINGLES = sh, index
+    sh, index = _SHINGLES
+    subjects = sh
     if rule:
         subjects = [os.path.normpath(rule_depth.abs_path(c)) for c in cells_of(rule) if c.endswith(".loft")]
-    refused = gate_e_refused()
-    expects = re.compile(r"@EXPECT_ERROR|@EXPECT_FAIL|@EXPECT_WARNING")
-
-    def expecting(path):
-        try:
-            return bool(expects.search(open(path, encoding="utf-8", errors="replace").read()))
-        except OSError:
-            return False
     rows = []
     for p in subjects:
         mine = sh.get(p) or shingles(p)
@@ -1214,25 +1496,110 @@ def dups(args):
             continue
         hits = collections.Counter()
         for x in mine:
-            for q in index.get(x, ()):
-                if q != p:
-                    hits[q] += 1
-        if not hits:
+            hits.update(index.get(x, ()))
+        hits.pop(p, None)
+        close = sorted(((q, n) for q, n in hits.items() if n / len(mine) >= minimum), key=lambda h: (-h[1], h[0]))
+        if not close:
             continue
-        q, n = hits.most_common(1)[0]
-        share = n / len(mine)
-        if share >= minimum:
-            passes = not any(r.endswith(rel(q).removeprefix("suite:")) or rel(q) == r for r in refused)
-            # A program that expects a refusal or a failure and one that runs cannot share a
-            # file: a twin, kept apart by construction, not a fold.
-            twin = expecting(p) != expecting(q)
-            rows.append((share, p, q, passes, twin))
-    rows.sort(key=lambda r: (-r[0], rel(r[1])))
-    scope = f"@FR-{rule}'s cells" if rule else f"{len(programs)} programs"
-    print(f"{len(rows)} of {scope} have >= {minimum:.0%} of their code inside another program")
-    for share, p, q, passes, twin in rows:
-        notes = ([] if passes else ["gate E refuses it"]) + (["a refusal twin: cannot share a file"] if twin else [])
+        # The closest one it could be folded into, before a closer one it stands apart from.
+        q, n = next(((q, n) for q, n in close if apart(p, q) is None), close[0])
+        rows.append((n / len(mine), p, q, apart(p, q)))
+    return sorted(rows, key=lambda r: (-r[0], rel(r[1]))), len(sh)
+
+
+_SHINGLES = None
+
+
+def show_overlaps(rows, everything=False):
+    refused = gate_e_refused()
+    for share, p, q, why in rows:
+        if why and not everything:
+            continue
+        passes = not any(r.endswith(rel(q).removeprefix("suite:")) or rel(q) == r for r in refused)
+        notes = ([] if passes else ["gate E refuses it"]) + ([f"apart: {why}"] if why else [])
         print(f"  {share:4.0%}  {rel(p)}\n          inside {rel(q)}" + (f"  ({'; '.join(notes)})" if notes else ""))
+
+
+def dups(args):
+    """A program whose code is mostly inside another — the share of its 5-token windows that
+    other program holds (`--min`, default 0.6) — is a fold or retire candidate: read the part it
+    does NOT share before deciding.  `gate E refuses it` marks a larger program the self-host gate
+    does not compile whole, so folding into it loses there."""
+    minimum = 0.6
+    if "--min" in args:
+        minimum = float(args[args.index("--min") + 1])
+    rule = next((a.removeprefix("@FR-") for a in args if not a.startswith("--")
+                 and not re.fullmatch(r"[0-9.]+", a)), None)
+    rows, total = overlaps(rule, minimum)
+    why = collections.Counter(r[3] for r in rows)
+    scope = f"@FR-{rule}'s cells" if rule else f"{total} programs"
+    print(f"{why.pop(None, 0)} of {scope} have >= {minimum:.0%} of their code inside another program"
+          + (f"; {sum(why.values())} more stand apart on purpose:" if why else ""))
+    for reason, n in why.most_common():
+        print(f"  {n:4}  {reason}")
+    show_overlaps(rows, "--all" in args)
+    return 0
+
+
+def week(only):
+    """The pick of the week, ready to work on."""
+    picks = [only] if only else [g[1] for g in grown(read_ledger())[:WEEK_PASSES]]
+    if not picks:
+        print("no rule has grown since its pass: nothing is left for this week")
+    for tag in picks:
+        if tag not in defined():
+            print(f"no rule @FR-{tag}")
+            return 1
+        parts = parts_of(tag)
+        left = sum(map(len, parts.values()))
+        cells, note = None, ""
+        rows = [r for r in overlaps(tag)[0] if r[3] is None]
+        if len(cells_of(tag)) > PART_CELLS and left:
+            # The part with most cells inside another program first, then the largest; small ones
+            # join it up to what one pass can read.
+            inside = {os.path.normpath(p) for _, p, _, _ in rows}
+            weight = {n: sum(os.path.normpath(rule_depth.abs_path(c)) in inside for c in cs) for n, cs in parts.items()}
+            names, cells = [], []
+            for name, more in sorted(parts.items(), key=lambda p: (-weight[p[0]], -len(p[1]), p[0])):
+                if not names or len(cells) + len(more) <= PART_CELLS:
+                    names, cells = names + [name], cells + more
+            if len(names) == 1:
+                cells = cells[:PART_CELLS]
+            note = f" --part {','.join(names)}"
+            print(f"── @FR-{tag}, the part with {', '.join(names)}: {len(cells)} of the {left} cells not read yet")
+            mine = {os.path.normpath(rule_depth.abs_path(c)) for c in cells}
+            rows = [r for r in rows if r[1] in mine]
+        else:
+            print(f"── @FR-{tag}, whole: {len(cells_of(tag))} cells")
+        print(f"  {len(rows)} of these sit mostly inside another program" + (":" if rows else ""))
+        show_overlaps(rows)
+        plan(tag, cells)
+        print(f"  when it is done:  scripts/suite_curate.py done {tag}{note} '<what was kept, combined, retired>'\n")
+    return 0
+
+
+def done_part(tag, part, note):
+    """Record a part as read: its cells as they stand after the work, a combined one included."""
+    if tag not in read_ledger():
+        print(f"no ledger row for {tag} (init first)")
+        return 1
+    parts = parts_of(tag)
+    names = part.split(",")
+    unknown = [n for n in names if n not in parts]
+    if unknown or not note.strip():
+        print(f"@FR-{tag} has no unread part {', '.join(unknown)}; it has: {', '.join(sorted(parts)) or 'none'}"
+              if unknown else "say what was kept, combined and retired")
+        return 1
+    cells = [c for n in names for c in parts[n]]
+    if len(names) == 1:
+        cells = cells[:PART_CELLS]
+    text = rule_depth.read(PARTS) if os.path.exists(PARTS) else PARTS_HEAD
+    with open(PARTS, "w", encoding="utf-8") as out:
+        out.write(text + "\t".join((tag, datetime.date.today().isoformat(), part, " ".join(note.split()),
+                                    " ".join(sorted(rel(c) for c in cells)))) + "\n")
+    left = sum(map(len, parts_of(tag).values()))
+    print(f"@FR-{tag} with {part}: {len(cells)} cells read, " +
+          (f"{left} left" if left else f"none left: close the rule with `done {tag} '<note>'`"))
     return 0
 
 
@@ -1284,6 +1651,8 @@ def main():
         return verdicts_status()
     if cmd == "next":
         return nxt(int(a[1]) if len(a) > 1 else 3)
+    if cmd == "week":
+        return week(tag)
     if cmd == "plan" and tag:
         return plan(tag)
     if cmd == "verify" and len(a) > 1:
@@ -1303,6 +1672,8 @@ def main():
     if cmd == "done" and tag:
         if len(a) > 2 and a[2] == "--structural":
             return done(tag, " ".join(a[3:]), structural=True)
+        if len(a) > 3 and a[2] == "--part":
+            return done_part(tag, a[3], " ".join(a[4:]))
         return done(tag, " ".join(a[2:]))
     print(__doc__)
     return 2

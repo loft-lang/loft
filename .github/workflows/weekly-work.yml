@@ -31,8 +31,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      LOFT_SUITE_DIR: loft-suite
     steps:
       - uses: actions/checkout@v5
+      - uses: ./.github/actions/checkout-suite
       - name: Every row, and the issue as it will read
         run: |
           python3 scripts/weekly.py --fetch
