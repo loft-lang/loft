@@ -371,7 +371,7 @@ fn a_moved_field_is_seen_by_the_comparison() {
     let p = parse(CORPUS);
     let roots = [known(&p, "Scalars")];
     let dump = p.database.layout_dump(&roots);
-    let edited = dump.replacen("i@", "i@9", 1);
+    let edited = dump.replacen("i@8:", "i@9:", 1);
     assert_ne!(edited, dump, "the edit applied");
     match loft::database::LayoutDesc::from_dump(&edited) {
         Ok(back) => assert_ne!(
