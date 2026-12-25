@@ -1440,8 +1440,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   record_elem = struct_ref(e, el_types::base(in_t)) >= 0 || el_convert::struct_enum(el_types::base(in_t)) || el_types::base(in_t) is TyVector;
   own_buf_append = append && !e.first_pass && v >= 0 && (vars.amp_vectors.contains(v) || vars.vec_links.contains(v) || (len(recs) == 0 && (el_types::base(el_vars::tp(vars, v)) is TyRefVar))) && may_read_vec_place(e, vars, v, xs, recs);
   // `literal_part_may_write_destination` (`@FR-E-Asgn-Compound`): a part that may WRITE the
-  // destination makes the literal a value of its own, appended after it is built, so the
-  // place's old value is read first (`scope_args::read_compound_place_first`).
+  // destination makes the literal a value of its own, appended after it is built.
   if append && !e.first_pass && v >= 0 && !own_buf_append {
     for x in xs {
       // (A closure that captured the local reads and writes it without being given it.)
