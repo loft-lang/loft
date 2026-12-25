@@ -3,7 +3,21 @@
 // Arithmetic at its limits, bits, comparisons and casts, printed: the text has to be that of the
 // Rust interpreter.
 
+// The same operators on values the compiler does not know: with constants it computes the
+// answer itself and the interpreter runs none of them.
+fn each_operator(a: integer, b: integer, x: float) {
+  println("{a + b} {a - b} {a * b} {a / b} {a % b} {a << 3} {a >> 1} {a & b} {a | b} {a ^ b} {-a}");
+  println("{a < b} {a <= b} {a == b} {a != b} {x + 0.5} {x - 0.5} {x * x} {x / 3.0} {x as integer} {a as float}");
+  // The same on a constant and on results still on the stack, which have operators of their own.
+  println("{a + 4} {a - 4} {a * 4} {a / 4} {a % 4} {(a + b) / (a - b)} {(a + b) % (a - b)} {(a + b) * (a - b)}");
+}
+
 fn main() {
+  for p in [[7, 3], [-7, 3], [7, -3], [-7, -3], [0, 5]] {
+    a = p[0]!;
+    b = p[1]!;
+    each_operator(a, b, a as float / 2.0);
+  }
   zero = [0][0]!;
   println("{7 / 2} {-7 / 2} {7 % 3} {-7 % 3} {1 << 10} {255 >> 3} {6 & 3} {6 | 3} {6 ^ 3}");
   println("{1.0 / 3.0} {2.5 as integer} {'a' as integer} {"12" as integer?} {"x" as integer?}");
