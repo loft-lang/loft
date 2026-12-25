@@ -12,7 +12,7 @@
 //! and what each kind keeps in a block must lie inside that block.  Every load pays for it
 //! once, so code reading a loaded store never tests a length (`@FR-R-Header`).
 
-use crate::database::{Parts, Stores};
+use crate::database::{Field, Parts, Stores};
 use crate::keys::DbRef;
 use crate::store::Store;
 
@@ -36,9 +36,27 @@ enum Seg<'a> {
     Deeper,
 }
 
-/// The places stored references name, each with the type the reference reads it as: walked
-/// after the value that holds them, once per place and type, so references that form a ring
-/// or a long chain end the walk instead of deepening it.
+/// Who holds a record of an image: `Private`, one slot (a text, a vector's body, a table, a
+/// tree), or the record is one value of type `tp`, held where `at` says.
+#[derive(Clone, Copy, PartialEq)]
+enum Held {
+    Private,
+    Value { tp: u16, at: Place },
+}
+
+/// The field a value is the whole of: field `field` (from 1) of struct value `value`, in the
+/// linked group `group` of that struct, whose collections share their elements.  All 0 for a
+/// value that is no field, or whose field is in no group.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Place {
+    value: u32,
+    group: u16,
+    field: u16,
+}
+
+/// What the walk found and what it left for later.  The places stored references name are
+/// kept each with the type the reference reads it as, once per place and type, so references
+/// that form a ring or a long chain end the walk instead of deepening it.
 #[derive(Default)]
 struct Targets {
     queue: Vec<(DbRef, u16)>,
@@ -46,7 +64,12 @@ struct Targets {
     /// The values [`MAX_DEPTH`] levels down, each with its type and the records entered on the
     /// way to it: walked from here, the last one first, so a list of any length is followed
     /// without a stack as deep as it.
-    deeper: Vec<(DbRef, u16, u32)>,
+    deeper: Vec<(DbRef, u16, Nest)>,
+    /// `@FR-S-Sound` — each record of an image and who holds it, at the record's first use.
+    /// `None` for a value in use, whose references may name a place inside a value.
+    held: Option<std::collections::HashMap<u32, Held>>,
+    /// The struct values walked so far, which number [`Place::value`].
+    values: u32,
     /// `(store, table)` of each inline hash table written with its entries at their buckets
     /// (`hash::DENSE` absent): sound as written, and converted by the loader that adopts it.
     older_inline: Vec<(u16, u32)>,
@@ -94,14 +117,25 @@ pub enum Own {
     /// (`rebase_stored_refs`).  `None` is an image that records no such slot, and any
     /// other store is not part of the file.
     Image(Option<u16>),
+    /// An image under another layout, walked before it is converted.  Its layout may predate
+    /// the record of which collections form a linked group, so collections of one struct value
+    /// may share elements of one type: the conversion files each collection's own copy.
+    OldImage(Option<u16>),
 }
 
 impl Own {
+    /// Whether what is walked is an image that is not adopted yet.
+    fn image(self) -> bool {
+        !matches!(self, Own::Live)
+    }
+
     /// Whether a stored reference with store number `sn`, read in store `walked`, names a
     /// place of that same store.
     fn here(self, sn: u32, walked: u16) -> bool {
         match self {
-            Own::Image(from) => from.is_some_and(|from| sn == u32::from(from)),
+            Own::Image(from) | Own::OldImage(from) => {
+                from.is_some_and(|from| sn == u32::from(from))
+            }
             Own::Live => sn == u32::from(walked),
         }
     }
@@ -118,6 +152,7 @@ const MAX_DEPTH: u32 = 4096;
 struct Nest {
     depth: u32,
     records: u32,
+    place: Place,
 }
 
 impl Nest {
@@ -126,6 +161,15 @@ impl Nest {
         Nest {
             depth: self.depth + 1,
             records: self.records.saturating_add(u32::from(enters)),
+            place: Place::default(),
+        }
+    }
+
+    /// One level down on this stack, over the same value: what holds it stays the same.
+    fn same_value(self) -> Nest {
+        Nest {
+            depth: self.depth + 1,
+            ..self
         }
     }
 }
@@ -134,6 +178,10 @@ impl Nest {
 /// record: past the store, inside a block, or a free block's.
 fn block(store: &Store, rec: u32) -> Option<u32> {
     store.claimed_words(rec)
+}
+
+fn held_twice(rec: u32) -> String {
+    format!("record {rec} is held by two values")
 }
 
 impl Stores {
@@ -158,12 +206,22 @@ impl Stores {
             up: None,
             at: Seg::Root(path),
         };
-        let targets = std::cell::RefCell::new(Targets::default());
+        let targets = std::cell::RefCell::new(Targets {
+            held: own.image().then(|| {
+                let root = Held::Value {
+                    tp,
+                    at: Place::default(),
+                };
+                std::collections::HashMap::from([(rec.rec, root)])
+            }),
+            ..Targets::default()
+        });
         self.claims_walk(rec, tp, &root, problems, Nest::default(), own, &targets);
         self.claims_walk_deeper(&root, problems, own, &targets);
-        // What a stored reference names is walked as the type the reference reads it as: the
-        // bytes there may also be another value's (a vector's numbers), and only this walk
-        // makes a read through the reference safe.
+        // What a stored reference names is read as the type the reference says.  In an image
+        // every record has its holder by now, so the reference must name a value held as that
+        // type, which the walk has seen.  A value in use may be referenced inside another one:
+        // that place is walked as the type.
         let target = Path {
             up: Some(&root),
             at: Seg::Target,
@@ -172,6 +230,20 @@ impl Stores {
             let Some((to, t)) = targets.borrow_mut().queue.pop() else {
                 break;
             };
+            if let Some(held) = &targets.borrow().held {
+                let whole = to.pos == crate::store::RECORD_PAYLOAD
+                    && matches!(held.get(&to.rec), Some(Held::Value { tp, .. }) if *tp == t);
+                if !whole {
+                    crate::loft_eprintln!(
+                        "[cr-check] {path}: stored reference names byte {} of record {}, where no \
+                         value of its type is kept",
+                        to.pos,
+                        to.rec
+                    );
+                    *problems += 1;
+                }
+                continue;
+            }
             self.claims_walk(&to, t, &target, problems, Nest::default(), own, &targets);
             self.claims_walk_deeper(&target, problems, own, &targets);
         }
@@ -195,10 +267,10 @@ impl Stores {
             at: Seg::Deeper,
         };
         while *problems <= 8 {
-            let Some((at, tp, records)) = targets.borrow_mut().deeper.pop() else {
+            let Some((at, tp, nest)) = targets.borrow_mut().deeper.pop() else {
                 break;
             };
-            let nest = Nest { depth: 0, records };
+            let nest = Nest { depth: 0, ..nest };
             self.claims_walk(&at, tp, &path, problems, nest, own, targets);
         }
     }
@@ -219,6 +291,46 @@ impl Stores {
                 | Parts::IntRaw(_, _),
             ) => false,
             _ => true,
+        }
+    }
+
+    /// `@FR-S-Sound` — record `rec` of an image is one slot's alone, and this is its first use.
+    fn hold(targets: &std::cell::RefCell<Targets>, rec: u32) -> Result<(), String> {
+        let mut t = targets.borrow_mut();
+        let Some(held) = &mut t.held else {
+            return Ok(());
+        };
+        if held.insert(rec, Held::Private).is_some() {
+            return Err(held_twice(rec));
+        }
+        Ok(())
+    }
+
+    /// `@FR-S-Sound` — record `rec` of an image is a value of type `tp`, held by the field
+    /// `at` names.  Answers whether this is its first use, so that it is walked once.  A
+    /// second one is sound only from a later collection of the same linked group of the same
+    /// struct value (`@FR-Col-Group`): those share their elements.
+    fn hold_value(
+        targets: &std::cell::RefCell<Targets>,
+        rec: u32,
+        tp: u16,
+        at: Place,
+    ) -> Result<bool, String> {
+        let mut t = targets.borrow_mut();
+        let Some(held) = &mut t.held else {
+            return Ok(true);
+        };
+        match held.insert(rec, Held::Value { tp, at }) {
+            None => Ok(true),
+            Some(Held::Value { tp: was, at: first })
+                if was == tp
+                    && at.group != 0
+                    && (first.value, first.group) == (at.value, at.group)
+                    && first.field < at.field =>
+            {
+                Ok(false)
+            }
+            Some(_) => Err(held_twice(rec)),
         }
     }
 
@@ -293,7 +405,7 @@ impl Stores {
             *problems += 1;
         };
         if nest.depth > MAX_DEPTH {
-            let later = (*rec, tp, nest.records);
+            let later = (*rec, tp, nest);
             targets.borrow_mut().deeper.push(later);
             return;
         }
@@ -353,6 +465,24 @@ impl Stores {
             let nest = nest.below(!matches!(seg, Seg::Field(_)));
             self.claims_walk(to, tp, &below, problems, nest, own, targets);
         };
+        // One slot's own record: false, and reported, where another holds it already.
+        let hold = |problems: &mut u32, rec: u32| match Self::hold(targets, rec) {
+            Ok(()) => true,
+            Err(why) => {
+                bad(problems, why);
+                false
+            }
+        };
+        // An element or a child in a record of its own: whether to walk it.
+        let hold_value = |problems: &mut u32, rec: u32, tp: u16, at: Place| match Self::hold_value(
+            targets, rec, tp, at,
+        ) {
+            Ok(first) => first,
+            Err(why) => {
+                bad(problems, why);
+                false
+            }
+        };
         match &self.types[tp as usize].parts {
             Parts::Base if tp == 5 => {
                 let cur = store.read::<u32>(rec.rec, rec.pos);
@@ -364,6 +494,9 @@ impl Stores {
                     bad(problems, format!("text record {cur} is not a record"));
                     return;
                 };
+                if !hold(problems, cur) {
+                    return;
+                }
                 let len = store.read::<u32>(cur, 4);
                 if 8 + u64::from(len) > u64::from(words) * 8 {
                     bad(
@@ -375,13 +508,35 @@ impl Stores {
                 }
             }
             Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
-                if matches!(own, Own::Image(_)) && self.types[tp as usize].name == "File" {
+                if own.image() && self.types[tp as usize].name == "File" {
                     targets.borrow_mut().files.push(*rec);
                 }
-                for f in fields {
+                let value = {
+                    let mut t = targets.borrow_mut();
+                    t.values += 1;
+                    t.values
+                };
+                for (i, f) in fields.iter().enumerate() {
                     if self.holds_numbers(f.content) {
                         let to = at(rec.rec, rec.pos + u32::from(f.position));
-                        step(Seg::Field(&f.name), &to, f.content, problems);
+                        let below = Path {
+                            up: Some(path),
+                            at: Seg::Field(&f.name),
+                        };
+                        let group = match own {
+                            Own::OldImage(_) => 1,
+                            _ => Field::group_owner(fields, i).map_or(0, |o| o as u16 + 1),
+                        };
+                        let place = Place {
+                            value,
+                            group,
+                            field: i as u16 + 1,
+                        };
+                        let nest = Nest {
+                            place,
+                            ..nest.below(false)
+                        };
+                        self.claims_walk(&to, f.content, &below, problems, nest, own, targets);
                         // A stored reference is a field (a vector cannot hold one), so its
                         // target type is known only here: the place it names must hold a
                         // whole value of it, and is walked as one (`targets`).
@@ -402,6 +557,9 @@ impl Stores {
                     bad(problems, format!("vector record {cur} is not a record"));
                     return;
                 };
+                if !hold(problems, cur) {
+                    return;
+                }
                 let len = store.read::<u32>(cur, 4);
                 let size = u32::from(self.size(*v));
                 if 8 + u64::from(len) * u64::from(size) > u64::from(words) * 8 {
@@ -439,7 +597,9 @@ impl Stores {
                     );
                     return;
                 }
-                step(Seg::Child, &at(r, 8), *ct, problems);
+                if hold_value(problems, r, *ct, Place::default()) {
+                    step(Seg::Child, &at(r, 8), *ct, problems);
+                }
             }
             Parts::Enum(values) => {
                 // Mirrors `copy_claims`' Enum arm (direct index, no -1 shift).  A byte names a
@@ -449,7 +609,7 @@ impl Stores {
                 if e_nr >= 0 && (e_nr as usize) < values.len() {
                     let etp = values[e_nr as usize].0;
                     if etp != u16::MAX {
-                        self.claims_walk(rec, etp, path, problems, nest.below(false), own, targets);
+                        self.claims_walk(rec, etp, path, problems, nest.same_value(), own, targets);
                     }
                 } else if byte != 0 && byte != 255 {
                     bad(
@@ -470,18 +630,35 @@ impl Stores {
                     bad(problems, format!("hash table record {cur} is not a record"));
                     return;
                 };
+                if !hold(problems, cur) {
+                    return;
+                }
                 match crate::hash::sound(store, cur, room, u32::from(self.size(*v))) {
                     Ok(entries) => {
                         if crate::hash::written_at_buckets(store, cur) {
                             targets.borrow_mut().older_inline.push((rec.store_nr, cur));
                         }
-                        for (entry, pos) in entries {
+                        for block in entries.blocks {
+                            if !hold(problems, block) {
+                                return;
+                            }
+                        }
+                        for (entry, pos) in entries.inside {
                             let seg = if entry == cur {
                                 Seg::Inline
                             } else {
                                 Seg::Entry(entry)
                             };
                             step(seg, &at(entry, pos), *v, problems);
+                            if *problems > 8 {
+                                return;
+                            }
+                        }
+                        for entry in entries.records {
+                            if hold_value(problems, entry, *v, nest.place) {
+                                let to = at(entry, crate::store::RECORD_PAYLOAD);
+                                step(Seg::Entry(entry), &to, *v, problems);
+                            }
                             if *problems > 8 {
                                 return;
                             }
@@ -500,6 +677,9 @@ impl Stores {
                     bad(problems, format!("array record {cur} is not a record"));
                     return;
                 };
+                if !hold(problems, cur) {
+                    return;
+                }
                 let len = store.read::<u32>(cur, 4);
                 if 8 + u64::from(len) * 4 > u64::from(words) * 8 {
                     bad(
@@ -524,7 +704,9 @@ impl Stores {
                         );
                         return;
                     }
-                    step(Seg::Index(i), &at(elm, 8), *v, problems);
+                    if hold_value(problems, elm, *v, nest.place) {
+                        step(Seg::Index(i), &at(elm, 8), *v, problems);
+                    }
                     if *problems > 8 {
                         return;
                     }
@@ -543,6 +725,9 @@ impl Stores {
                     bad(problems, format!("tree record {cur} is not a record"));
                     return;
                 };
+                if !hold(problems, cur) {
+                    return;
+                }
                 let mut rows = match crate::radix_tree::sound(store, cur, words) {
                     Ok(rows) => rows,
                     Err(why) => {
@@ -563,12 +748,10 @@ impl Stores {
                 for row in rows {
                     match block(store, row) {
                         Some(w) if need <= u64::from(w) * 8 => {
-                            step(
-                                Seg::Entry(row),
-                                &at(row, crate::store::RECORD_PAYLOAD),
-                                *v,
-                                problems,
-                            );
+                            if hold_value(problems, row, *v, nest.place) {
+                                let to = at(row, crate::store::RECORD_PAYLOAD);
+                                step(Seg::Entry(row), &to, *v, problems);
+                            }
                         }
                         Some(w) => bad(
                             problems,
@@ -615,7 +798,7 @@ impl Stores {
                         }
                         Some(_) => {}
                     }
-                } else if matches!(own, Own::Image(_)) {
+                } else if own.image() {
                     bad(
                         problems,
                         format!(
@@ -643,6 +826,9 @@ impl Stores {
                     bad(problems, format!("index arena {cur} is not a record"));
                     return;
                 };
+                if !hold(problems, cur) {
+                    return;
+                }
                 let rows =
                     match crate::btree::sound(store, cur, words, &self.types[tp as usize].keys) {
                         Ok(rows) => rows,
@@ -655,12 +841,10 @@ impl Stores {
                 for row in rows {
                     match block(store, row) {
                         Some(w) if need <= u64::from(w) * 8 => {
-                            step(
-                                Seg::Entry(row),
-                                &at(row, crate::store::RECORD_PAYLOAD),
-                                *v,
-                                problems,
-                            );
+                            if hold_value(problems, row, *v, nest.place) {
+                                let to = at(row, crate::store::RECORD_PAYLOAD);
+                                step(Seg::Entry(row), &to, *v, problems);
+                            }
                         }
                         Some(w) => bad(
                             problems,

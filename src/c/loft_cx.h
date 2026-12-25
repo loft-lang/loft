@@ -25,7 +25,11 @@
 typedef struct loft_cx loft_cx;
 /* `loft_vc_prepare`: one field of a struct that the load walk visits — its place in the record,
  * its type and what the walk does with it (`LOFT_VC_TEXT` or `LOFT_VC_WALK`). */
-typedef struct { uint32_t pos; uint16_t type; uint16_t target; uint8_t kind; } loft_vc_field;
+typedef struct { uint32_t pos; uint16_t type; uint16_t target; uint16_t group; uint8_t kind; } loft_vc_field;
+/* The field a value is the whole of: field `field` (from 1) of struct value `value`, in the
+ * linked group `group` of that struct, whose collections share their elements.  All 0 for a
+ * value that is no field, or whose field is in no group. */
+typedef struct { uint32_t value; uint16_t group, field; } loft_vc_place;
 
 typedef struct { const char *p; size_t len; } loft_str;
 typedef struct { char *p; size_t len; size_t cap; } loft_text;
@@ -332,6 +336,14 @@ struct loft_cx {
     /* How deep the walk is on its stack, the records it entered since its root, and the values
      * it left for later (`loft_vc_walk`). */
     uint32_t vc_depth, vc_records;
+    /* `(S-Sound)`: who holds each record of an image, by the record's number in block order
+     * (`loft_vc_index_of`); 0 for one not met yet, NULL for a walk over a value in use.
+     * `vc_values` numbers the struct values walked, and `vc_at` is the place of the value now
+     * walked. */
+    struct loft_vc_held_s *vc_held;
+    uint32_t *vc_rank;
+    uint32_t vc_values;
+    loft_vc_place vc_at;
     struct loft_vc_deeper_s *vc_deep;
     uint32_t vc_deep_n, vc_deep_cap;
     /* `(S-Sound)`: the places stored references name, each with the type the reference reads
