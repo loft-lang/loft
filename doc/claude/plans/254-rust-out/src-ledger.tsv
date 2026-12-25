@@ -153,16 +153,16 @@ src/cache_gc.rs	native_auto_keeps_the_window_and_spares_a_foreign_cdylib	rust	�
 src/cache_gc.rs	a_missing_root_surveys_as_empty	rust	—	open	—	—
 src/cache_gc.rs	sizes_read_at_the_scale_they_are	rust	—	open	—	—
 src/compile.rs	$name	rust	—	open	—	—
-src/const_eval.rs	fold_add_int	rust	—	open	—	—
-src/const_eval.rs	fold_mul_int	rust	—	open	—	—
-src/const_eval.rs	fold_div_by_zero	rust	—	open	—	—
-src/const_eval.rs	fold_min_div_minus_one	rust	—	open	—	—
-src/const_eval.rs	fold_wrapping_overflow	rust	—	open	—	—
-src/const_eval.rs	fold_float_nan	rust	—	open	—	—
-src/const_eval.rs	fold_cast_nonfinite_float_to_int	rust	—	open	—	—
-src/const_eval.rs	fold_negation	rust	—	open	—	—
-src/const_eval.rs	fold_unknown_op	rust	—	open	—	—
-src/const_eval.rs	fold_nullary_math_consts	rust	—	open	—	—
+src/const_eval.rs	fold_add_int	rust	port	made	silent	A compile-time fold of a 32-bit integer addition of two literals gives their sum (2+3 folds to 5).
+src/const_eval.rs	fold_mul_int	rust	port	made	silent	A compile-time fold of a 32-bit integer multiplication of two literals gives their product (6*7 folds to 42).
+src/const_eval.rs	fold_div_by_zero	rust	port	made	silent	An integer division by a literal zero is NOT folded at compile time; it is left to the run time (which answers null).
+src/const_eval.rs	fold_min_div_minus_one	rust	port	made	silent	The lowest 32-bit integer divided by -1 is NOT folded at compile time (the quotient does not exist); it is left to the run time.
+src/const_eval.rs	fold_wrapping_overflow	rust	port	made	silent	A folded 32-bit integer addition that overflows wraps around (MAX + 1 folds to MIN), exactly as the run-time 32-bit add does, so folding never changes the answer.
+src/const_eval.rs	fold_float_nan	rust	port	made	silent	A folded float division 0.0/0.0 yields the not-a-number value (it folds, and the result is NaN) rather than refusing to fold or giving a number.
+src/const_eval.rs	fold_cast_nonfinite_float_to_int	rust	port	made	silent	A float-to-integer cast of an infinite or not-a-number constant is NOT folded at compile time.
+src/const_eval.rs	fold_negation	rust	port	made	silent	A folded negation of an integer or float literal gives the negated value (-(5) is -5, -(3.125) is -3.125).
+src/const_eval.rs	fold_unknown_op	rust	port	made	—	An operator the folder does not know (e.g. a square root) is never folded: the folder answers "not a constant" rather than guessing.
+src/const_eval.rs	fold_nullary_math_consts	rust	port	made	silent	The math constants PI and E fold at compile time to exactly the values the run time gives for them.
 src/coroutine_layout.rs	channel_tag_distinguishes_float_kinds_from_same_size_scalars	rust	—	open	—	—
 src/crash_report.rs	writer_basic	rust	—	open	—	—
 src/crash_report.rs	writer_zero	rust	—	open	—	—
@@ -650,28 +650,28 @@ src/leaf_inline.rs	a_literal_fold_never_answers_an_overflow_or_the_sentinel	rust
 src/leaf_inline.rs	a_power_of_two_scale_folds_only_where_both_forms_round_alike	rust	—	open	—	—
 src/ledger.rs	a_merge_adds_runs_and_faults_per_site_and_renders_sorted	rust	—	open	—	—
 src/ledger.rs	a_file_that_is_not_a_ledger_is_refused	rust	—	open	—	—
-src/lexer.rs	one_parse_reads_a_file_once_and_the_next_parse_reads_it_again	program	—	open	—	—
-src/lexer.rs	a_read_resumed_at_a_function_reads_what_the_sequential_read_did	rust	—	open	—	—
-src/lexer.rs	a_comment_is_stepped_over_where_it_is_scanned	rust	—	open	—	—
-src/lexer.rs	a_token_reports_the_byte_it_was_read_at	rust	—	open	—	—
-src/lexer.rs	a_plainly_written_token_reports_its_source_length	rust	—	open	—	—
-src/lexer.rs	a_string_read_in_runs_is_the_string_read_by_character	rust	—	open	—	—
-src/lexer.rs	json_number_classification	rust	—	open	—	—
-src/lexer.rs	json_string_escapes	rust	—	open	—	—
-src/lexer.rs	loft_string_escapes_unchanged	rust	—	open	—	—
-src/lexer.rs	stray_unrecognized_char_errors_and_advances	rust	—	open	—	—
-src/lexer.rs	test_lexer	rust	—	open	—	—
-src/lexer.rs	p195_chained_tuple_index_does_not_glue_into_float	rust	—	open	—	—
-src/lexer.rs	p234_tuple_index_then_field_does_not_glue_into_float	rust	—	open	—	—
-src/lexer.rs	integer_then_member_does_not_glue_into_float	rust	—	open	—	—
-src/lexer.rs	lexer_errors	rust	—	open	—	—
-src/lexer.rs	test_links	rust	—	open	—	—
-src/lexer.rs	link_revert_replays_a_queued_number_split	rust	—	open	—	—
-src/lexer.rs	link_taken_on_a_number_before_a_range_replays_the_number	rust	—	open	—	—
-src/lexer.rs	a_queued_follow_up_sits_where_its_text_starts	rust	—	open	—	—
-src/lexer.rs	link_revert_repeatable_same_region	rust	—	open	—	—
-src/lexer.rs	link_revert_nested_links	rust	—	open	—	—
-src/lexer.rs	test_formats	rust	—	open	—	—
+src/lexer.rs	one_parse_reads_a_file_once_and_the_next_parse_reads_it_again	program	port	made	silent	Within one compilation both passes see the same bytes of a source file even if the file is rewritten on disk between them; the next compilation reads the disk afresh.
+src/lexer.rs	a_read_resumed_at_a_function_reads_what_the_sequential_read_did	rust	rust-only	leaves	—	Lexing restarted at the position of a top-level `fn` yields exactly the tokens and positions the sequential read gave from there on.
+src/lexer.rs	a_comment_is_stepped_over_where_it_is_scanned	rust	c-runtime	made	silent	A comment is not a token: after `x.` and a comment (even spanning lines) a following `0.5` still reads as member index 0, `.`, 5; tens of thousands of comment lines are skipped without failing; a line comment ends at the line end.
+src/lexer.rs	a_token_reports_the_byte_it_was_read_at	rust	c-runtime	made	silent	In JSON reading, each token reports the byte offset where it stands in the text (after multi-byte characters and on later lines), a string reporting its first content byte.
+src/lexer.rs	a_plainly_written_token_reports_its_source_length	rust	rust-only	leaves	—	The lexer says a token is "plainly written" (and gives its source length) only for an all-decimal integer that fits and for a string with no escape, control character or brace; any other spelling answers "not plain".
+src/lexer.rs	a_string_read_in_runs_is_the_string_read_by_character	rust	c-runtime	made	silent	A string literal decodes to the same text whether read in runs or by character (escapes, \u forms, doubled braces), and the column of the token after it counts characters, not bytes.
+src/lexer.rs	json_number_classification	rust	c-runtime	made	silent	A JSON integer of up to 19 digits is read exactly as an integer (2^53+1 stays 9007199254740993, not rounded through a float); a number with a fraction or an exponent (1e3, 1E5) is a float.
+src/lexer.rs	json_string_escapes	rust	c-runtime	made	silent	JSON string escapes decode: `\/` is `/`, `\uXXXX` is that character, a surrogate pair combines into one character above U+FFFF, and the ordinary escapes (\t) still work.
+src/lexer.rs	loft_string_escapes_unchanged	rust	c-runtime	made	silent	In loft source strings `\u{41}` and `\t` decode, while the JSON-only escapes `\/` and brace-less `\u0041` are NOT decoded (they are errors, never `/` or `A`).
+src/lexer.rs	stray_unrecognized_char_errors_and_advances	rust	c-runtime	made	—	A character that starts no token (a stray backslash in code) is refused with an "unexpected character" error and the lexer moves past it instead of looping forever.
+src/lexer.rs	test_lexer	rust	language	covered	silent	Basic tokens read as written: a decimal integer, a hex integer (0xaf = 175), an exponent float (1e2 = 100.0), `1..4` as integer, range, integer, and keywords apart from identifiers.
+src/lexer.rs	p195_chained_tuple_index_does_not_glue_into_float	rust	language	covered	silent	After a member dot, digits separated by dots are successive tuple indexes (n.v.0.0, t.1.2.3), never a float; a float literal elsewhere (0.0, 1.5) stays a float and `0..5` stays a range.
+src/lexer.rs	p234_tuple_index_then_field_does_not_glue_into_float	rust	language	covered	—	A tuple index followed by a field name (r.0.x, p.1.field) reads as index then field, not as a malformed float.
+src/lexer.rs	integer_then_member_does_not_glue_into_float	rust	language	covered	—	A letter or underscore right after an integer literal's dot starts a method or field (5.tri() calls tri on 5), never a float fraction.
+src/lexer.rs	lexer_errors	rust	c-runtime	made	silent	Malformed literals are refused with a specific error at the right column: `12.` with no fraction digits; letters after a float that are not the f/d suffix (`1.12ea`); an integer too large to hold; an unknown escape in a string; a string not closed by the end of its line (fatal).
+src/lexer.rs	test_links	rust	rust-only	leaves	—	The parser can mark a point in the token stream, read ahead, and return to the mark so the same tokens are read again; marks are counted and released on return.
+src/lexer.rs	link_revert_replays_a_queued_number_split	rust	language	covered	—	An expression read again after a look-ahead keeps its operand when a number is followed by `..`: `(s[i + 1..])` slices from i+1.
+src/lexer.rs	link_taken_on_a_number_before_a_range_replays_the_number	rust	language	covered	silent	A range pattern whose low bound is a number right after a field name in a match arm (`x: 2..=5`) parses as the whole range after a look-ahead on the number.
+src/lexer.rs	a_queued_follow_up_sits_where_its_text_starts	rust	c-runtime	made	silent	The `..` or `.` that follows a number is a token standing at its OWN first character: no two tokens share a position (0..n -> columns 1,2,4; 5.abs -> 1,2,3).
+src/lexer.rs	link_revert_repeatable_same_region	rust	rust-only	leaves	—	Two successive look-aheads starting at the same token leave the stream intact: no token is read twice afterwards.
+src/lexer.rs	link_revert_nested_links	rust	rust-only	leaves	—	Nested look-aheads (an inner mark taken while an outer one is open) returned inner-then-outer restore the stream fully.
+src/lexer.rs	test_formats	rust	language	covered	silent	In a string literal `{{` and `}}` are single braces of text, and `{expr:spec}` splits the literal into text, the expression tokens, the spec, and the rest of the text.
 src/libscan.rs	finds_top_level_type_declarations	rust	—	open	—	—
 src/libscan.rs	a_files_enum_variants_are_declared_names_and_their_field_types_are_not	program	—	open	—	—
 src/libscan.rs	finds_type_references_in_type_positions	rust	—	open	—	—
@@ -858,110 +858,110 @@ src/paged_reader.rs	a_batching_provider_is_still_prefetched	rust	—	open	—	�
 src/paged_reader.rs	the_default_is_uncapped_on_every_target	rust	—	open	—	—
 src/parallel.rs	enum_size_is_at_most_8_bytes	rust	—	open	—	—
 src/parallel.rs	variants_distinguishable_by_match	rust	—	open	—	—
-src/parser/expressions.rs	inline_ref_set_in_deep_nesting_is_safe	rust	—	open	—	—
-src/parser/h5_changed_source_tests.rs	a_file_written_after_the_parse_began_is_named	program	—	open	—	—
-src/parser/h5_changed_source_tests.rs	a_file_untouched_since_the_parse_began_is_not_named	program	—	open	—	—
-src/parser/h5_changed_source_tests.rs	a_file_that_cannot_be_stat_ed_is_not_evidence	program	—	open	—	—
-src/parser/h5_changed_source_tests.rs	without_a_recorded_start_nothing_is_claimed	program	—	open	—	—
-src/parser/header_sweep_tests.rs	the_header_sweep_declares_every_signature_the_parse_ends_with	program	—	open	—	—
-src/parser/header_sweep_tests.rs	the_header_sweep_declares_what_every_corpus_program_ends_with	rust	—	open	—	—
-src/parser/operators.rs	fault_warnings_are_all_retired	rust	—	open	—	—
-src/parser/plan86_admission_tests.rs	allow_listing_the_sandboxed_code_s_own_library_is_rejected	rust	—	open	—	—
-src/parser/plan86_admission_tests.rs	allow_listing_a_host_library_is_still_admitted	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	a_same_library_helper_cannot_launder_an_escaping_raw_write	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	complexity_counts_loops_in_a_designated_file_s_helpers	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	reaching_an_own_library_helper_suggests_designation_not_allow_libs	rust	—	open	—	—
-src/parser/plan86_admission_tests.rs	admission_grants_allowed_caps_and_rejects_ungranted_and_untagged	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	admission_rejects_indirect_fnref_call_l4	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	coverage_lint_lists_untagged_public_functions	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	stdlib_fs_env_caps_gate_real_functions	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	wholesale_allowed_library_admits_untagged_functions	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	admission_errors_name_symbol_rule_and_fix	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	admission_error_for_external_ffi_names_crate	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	totality_rejects_while_admits_for	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	totality_rejects_recursion_admits_acyclic	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	totality_excludes_abort_ops_admits_total_arithmetic	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	has_sandboxed_defs_on_any_designation	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	complexity_degree_counts_loop_nesting_inter_procedural	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	space_degree_counts_accumulating_appends_only	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	space_footprint_reports_degree_and_record_coefficient	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	data_budget_rejects_over_envelope_and_admits_under	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	unbounded_string_build_rejected_unless_capped	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	capability_totality_flags_abort_reaching_caps	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	admission_escape_suite_rejects_every_breakout	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	a_scalar_field_has_no_append_right	rust	—	open	—	—
-src/parser/plan86_admission_tests.rs	access_corpus_red_green	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	no_raw_write_rejects_field_index_admits_construction	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	no_raw_write_admits_script_owned_struct_mutation	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	field_read_gates_private_field_admits_unlinked	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	field_update_gates_writable_fields_unlinked_read_only	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	field_append_gates_collection_grow	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	param_default_lock_gates_override	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	undeclared_capability_link_is_a_load_error	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	l4_fn_ref_in_collection_cannot_escape_capability	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	bounded_while_is_admitted	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	unprovable_while_is_rejected	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	an_ungated_stdlib_function_is_admitted_with_no_library_allowed	program	—	open	—	—
-src/parser/plan86_admission_tests.rs	the_ungated_stdlib_surface_is_the_reviewed_list	program	—	open	—	—
-src/parser/plan86_nesting_guard_tests.rs	capability_declarations_register_and_resolve	program	—	open	—	—
-src/parser/plan86_nesting_guard_tests.rs	field_capability_links_are_recorded	program	—	open	—	—
-src/parser/plan86_nesting_guard_tests.rs	deep_nesting_in_sandboxed_def_is_a_clean_error_not_a_crash	program	—	open	—	—
-src/parser/plan86_nesting_guard_tests.rs	ordinary_nesting_in_sandboxed_def_parses_clean	program	—	open	—	—
-src/parser/plan86_reachable_set_tests.rs	closure_descends_sandboxed_defs_and_stops_at_trusted_leaves	program	—	open	—	—
-src/parser/plan86_reachable_set_tests.rs	fnref_passed_as_argument_is_reachable_l4	program	—	open	—	—
-src/parser/plan86_reachable_set_tests.rs	fnref_laundered_through_a_variable_is_reachable_l4	program	—	open	—	—
-src/parser/plan86_reachable_set_tests.rs	reachable_external_ffi_bridge_is_flagged_local_native_is_not	program	—	open	—	—
-src/parser/plan86_reachable_set_tests.rs	cap_annotation_is_parsed_and_readable	program	—	open	—	—
-src/parser/plan86_sandbox_designation_tests.rs	fn_designation_tags_only_the_designated_function	program	—	open	—	—
-src/parser/vectors.rs	read_only_capture_yields_empty_set	program	—	open	—	—
-src/parser/vectors.rs	whole_binding_reassign_detected	program	—	open	—	—
-src/parser/vectors.rs	struct_field_write_detected	program	—	open	—	—
-src/parser/vectors.rs	text_append_detected	program	—	open	—	—
-src/parser/vectors.rs	multiple_captures_only_mutated_one_flagged	program	—	open	—	—
-src/parser/vectors.rs	read_only_capture_yields_empty_box_set	program	—	open	—	—
-src/parser/vectors.rs	integer_mutated_capture_pushed	program	—	open	—	—
-src/parser/vectors.rs	text_mutated_capture_pushed	program	—	open	—	—
-src/parser/vectors.rs	struct_capture_not_pushed	program	—	open	—	—
-src/parser/vectors.rs	multiple_captures_only_mutated_scalars_pushed	program	—	open	—	—
-src/parser/vectors.rs	multi_scalar_capture_all_pushed	program	—	open	—	—
-src/parser/vectors.rs	dedup_when_two_lambdas_mutate_same_capture	program	—	open	—	—
-src/parser/vectors.rs	integer_capture_creates_cell_integer	program	—	open	—	—
-src/parser/vectors.rs	text_capture_creates_cell_text	program	—	open	—	—
-src/parser/vectors.rs	read_only_capture_creates_no_cell	program	—	open	—	—
-src/parser/vectors.rs	struct_capture_creates_no_cell	program	—	open	—	—
-src/parser/vectors.rs	dedup_two_integer_captures_share_one_cell	program	—	open	—	—
-src/parser/vectors.rs	distinct_types_create_distinct_cells	program	—	open	—	—
-src/parser/vectors.rs	cell_value_field_carries_canonical_type	program	—	open	—	—
-src/parser/vectors.rs	dedup_across_two_lambdas	program	—	open	—	—
-src/parser/vectors.rs	integer_mutated_capture_flipped_to_reference_cell_integer	program	—	open	—	—
-src/parser/vectors.rs	read_only_capture_keeps_integer_type	program	—	open	—	—
-src/parser/vectors.rs	struct_capture_keeps_struct_reference_type	program	—	open	—	—
-src/parser/vectors.rs	no_mutation_no_flip	program	—	open	—	—
-src/parser/vectors.rs	multi_scalar_capture_flips_each	program	—	open	—	—
-src/parser/vectors.rs	integer_cell_wraps_with_op_get_int	rust	—	open	—	—
-src/parser/vectors.rs	text_cell_wraps_with_op_get_text	rust	—	open	—	—
-src/parser/vectors.rs	boolean_cell_wraps_byte_then_eq	rust	—	open	—	—
-src/parser/vectors.rs	float_cell_wraps_with_op_get_float	rust	—	open	—	—
-src/parser/vectors.rs	character_cell_wraps_with_op_get_character	rust	—	open	—	—
-src/parser/vectors.rs	non_cell_reference_returns_unchanged	program	—	open	—	—
-src/parser/vectors.rs	non_reference_type_returns_unchanged	program	—	open	—	—
-src/parser/vectors.rs	parse_var_path_no_op_for_non_cell_locals	program	—	open	—	—
-src/parser/vectors.rs	first_set_integer_emits_alloc_and_fill	rust	—	open	—	—
-src/parser/vectors.rs	subsequent_set_integer_emits_field_write_only	rust	—	open	—	—
-src/parser/vectors.rs	text_first_set_uses_op_set_text	rust	—	open	—	—
-src/parser/vectors.rs	float_first_set_uses_op_set_float	rust	—	open	—	—
-src/parser/vectors.rs	non_boxed_var_returns_none	program	—	open	—	—
-src/parser/vectors.rs	non_cell_reference_returns_none	program	—	open	—	—
-src/parser/vectors.rs	compound_op_returns_none	rust	—	open	—	—
-src/parser/vectors.rs	boolean_first_set_uses_op_set_boolean	rust	—	open	—	—
-src/parser/vectors.rs	change_var_type_guard_preserves_flipped_type	rust	—	open	—	—
-src/parser/vectors.rs	first_set_wraps_with_alloc	rust	—	open	—	—
-src/parser/vectors.rs	subsequent_set_unchanged	rust	—	open	—	—
-src/parser/vectors.rs	closure_body_lhs_is_no_op	program	—	open	—	—
-src/parser/vectors.rs	non_boxed_lhs_is_no_op	program	—	open	—	—
-src/parser/vectors.rs	non_call_lhs_is_no_op	rust	—	open	—	—
-src/parser/vectors.rs	lhs_with_non_zero_offset_is_no_op	rust	—	open	—	—
-src/parser/vectors.rs	text_cell_first_set_uses_correct_kt	rust	—	open	—	—
+src/parser/expressions.rs	inline_ref_set_in_deep_nesting_is_safe	rust	rust-only	leaves	—	Searching a compiled expression tree for the first assignment of a temporary gives the right answer and does not overflow the stack when blocks are nested 1100 deep.
+src/parser/h5_changed_source_tests.rs	a_file_written_after_the_parse_began_is_named	program	rust-only	leaves	—	When the compiler's two passes disagree, a source file whose modification time is later than the start of the parse is named as changed during the parse.
+src/parser/h5_changed_source_tests.rs	a_file_untouched_since_the_parse_began_is_not_named	program	rust-only	leaves	—	A source file not written since the parse began is not named as changed.
+src/parser/h5_changed_source_tests.rs	a_file_that_cannot_be_stat_ed_is_not_evidence	program	rust-only	leaves	—	A source file whose modification time cannot be read (e.g. it does not exist) is not named as changed.
+src/parser/h5_changed_source_tests.rs	without_a_recorded_start_nothing_is_claimed	program	rust-only	leaves	—	With no recorded parse start time, no file is named as changed.
+src/parser/header_sweep_tests.rs	the_header_sweep_declares_every_signature_the_parse_ends_with	program	port	made	silent	For every kind of item used above its declaration (function with default, struct, enum, struct-enum variant, constant, fn-typed parameter, tuple-vector return), the signature the header pass declares (kind, visible parameter names and types, constness, return type) equals the one the finished compile holds.
+src/parser/header_sweep_tests.rs	the_header_sweep_declares_what_every_corpus_program_ends_with	rust	port	made	silent	Over every program of tests/scripts and the language suite that compiles cleanly, each definition the header pass declares has the same signature as the finished compile, and more than half the corpus compiles.
+src/parser/operators.rs	fault_warnings_are_all_retired	rust	rust-only	leaves	—	Every kind of 'undefended fault site' warning (division, remainder, vector index, text index) is retired, so skipping the warning walk loses no warning.
+src/parser/plan86_admission_tests.rs	allow_listing_the_sandboxed_code_s_own_library_is_rejected	rust	language	made	silent	A sandbox profile whose allow_libs names the library the designated (sandboxed) code itself lives in is refused at load ('cannot vet itself').
+src/parser/plan86_admission_tests.rs	allow_listing_a_host_library_is_still_admitted	program	language	made	—	A whole file designated by a path selector with only a host library ('code') allowed is admitted: a helper in the designated file calling another is not a reach into the host.
+src/parser/plan86_admission_tests.rs	a_same_library_helper_cannot_launder_an_escaping_raw_write	program	language	made	silent	With a whole file designated, an append to a parameter's vector field is refused as a raw write whether written inline in the entry point or moved into a one-line helper of the same file.
+src/parser/plan86_admission_tests.rs	complexity_counts_loops_in_a_designated_file_s_helpers	program	language	made	silent	The reported time complexity of sandboxed code counts loops in the helpers it calls: an entry point with no loop that calls a designated helper with one loop is O(n), not O(1).
+src/parser/plan86_admission_tests.rs	reaching_an_own_library_helper_suggests_designation_not_allow_libs	rust	language	made	—	When sandboxed code reaches an undesignated helper of its own library, the refusal names the fix that works (designate it: `"fn:<helper>"`) and warns not to allow-list the library.
+src/parser/plan86_admission_tests.rs	admission_grants_allowed_caps_and_rejects_ungranted_and_untagged	program	language	covered	silent	A designated function calling a function whose capability is granted is admitted; calling one whose capability is not granted is refused naming the capability; calling an ungated function outside any allowed library is refused.
+src/parser/plan86_admission_tests.rs	admission_rejects_indirect_fnref_call_l4	program	language	made	silent	A capability-gated function passed as an argument to a higher-order function is judged as reached by the designated caller and refused when its capability is not granted.
+src/parser/plan86_admission_tests.rs	coverage_lint_lists_untagged_public_functions	program	rust-only	leaves	—	A lint lists every public function that carries no capability tag and omits tagged ones.
+src/parser/plan86_admission_tests.rs	stdlib_fs_env_caps_gate_real_functions	program	language	made	silent	The standard library's file and environment functions are gated: `mtime` is refused naming `fs#read` when not granted, `env_variable` is admitted under `env#read`, and content/write/env_variable/mtime/file all carry a gate.
+src/parser/plan86_admission_tests.rs	wholesale_allowed_library_admits_untagged_functions	program	language	covered	silent	A library allowed wholesale in a profile admits calls to its functions with no capability token; without it the same call is refused.
+src/parser/plan86_admission_tests.rs	admission_errors_name_symbol_rule_and_fix	program	language	made	—	An admission refusal carries a source position, the reached symbol, the capability or library, and a 'fix:' line offering both remedies (add the capability to `allow`, or the library to allow_libs).
+src/parser/plan86_admission_tests.rs	admission_error_for_external_ffi_names_crate	program	language	made	silent	Sandboxed code reaching a function bound to external native code is refused, naming the function, the native package it belongs to, and the `native_ffi` setting.
+src/parser/plan86_admission_tests.rs	totality_rejects_while_admits_for	program	language	made	silent	Sandboxed code containing a `while` with no provable end is refused at load with a message pointing to a bounded `for`; a `for` over a fixed range is admitted.
+src/parser/plan86_admission_tests.rs	totality_rejects_recursion_admits_acyclic	program	language	made	silent	Sandboxed code that recurses — directly or mutually through designated functions — is refused at load naming the function; an acyclic call chain is admitted.
+src/parser/plan86_admission_tests.rs	totality_excludes_abort_ops_admits_total_arithmetic	program	language	made	—	Sandboxed code calling an aborting operation (`assert`) is refused at load with a fix; arithmetic including division by a possibly-zero value is admitted.
+src/parser/plan86_admission_tests.rs	has_sandboxed_defs_on_any_designation	program	port	made	—	A program is treated as carrying sandboxed code (and gets the admission walk) exactly when at least one definition is designated by the policy.
+src/parser/plan86_admission_tests.rs	complexity_degree_counts_loop_nesting_inter_procedural	program	language	made	silent	The reported worst-case time complexity of sandboxed code is the loop nesting depth, composed across calls: none O(1), one loop O(n), nested or loop-calling-a-looping-function O(n^2).
+src/parser/plan86_admission_tests.rs	space_degree_counts_accumulating_appends_only	program	language	made	silent	The reported space complexity counts only appends that accumulate across a loop: a pure-compute loop and a buffer reset each iteration are O(1), a vector grown in a loop O(n), in nested loops O(n^2).
+src/parser/plan86_admission_tests.rs	space_footprint_reports_degree_and_record_coefficient	program	language	made	silent	The space footprint reports the bytes one appended element costs: 8 for a vector of integers, 12 (one reference slot) for a vector of records.
+src/parser/plan86_admission_tests.rs	data_budget_rejects_over_envelope_and_admits_under	program	language	made	silent	With a data_budget in the profile, sandboxed code whose footprint (bytes per element × max_input_n^degree) exceeds it is refused naming the figure and the budget; under budget it is admitted; a growing footprint with max_input_n unset is refused as unboundable; with no budget nothing is refused.
+src/parser/plan86_admission_tests.rs	unbounded_string_build_rejected_unless_capped	program	language	made	silent	Under a data_budget, a text grown in a loop is refused ('string grows unboundedly') unless the profile sets max_string_len.
+src/parser/plan86_admission_tests.rs	capability_totality_flags_abort_reaching_caps	program	language	made	—	A capability-gated host function that can reach an aborting operation (directly or through an ungated helper) is reported as not total; one that returns cleanly, and ungated helpers, are not reported.
+src/parser/plan86_admission_tests.rs	admission_escape_suite_rejects_every_breakout	program	language	made	silent	Every known way to break out of a sandbox is refused at load — ungranted capability reached directly, via a function value (in a variable, a collection, a struct field, returned), via a sandboxed helper or a lambda; unbounded/unprovable `while`, recursion, assert/panic; writes to host data through a field, index, nested field, `&` alias, loop variable or element of a parameter's collection; append
+src/parser/plan86_admission_tests.rs	a_scalar_field_has_no_append_right	rust	language	covered	silent	An `#append` capability link on a scalar field is refused where it is declared, and `+=` on a scalar field is an update: it needs the field's `#update` grant and an `#append` grant does not stand in.
+src/parser/plan86_admission_tests.rs	access_corpus_red_green	program	language	covered	silent	Each access rule refuses without its grant and admits with it: call gate, private field read, field update, field append, parameter default lock, lambda body reaching a gate, undeclared capability link; an unlinked host field is read-only whatever is granted; `=` on an append-only field is refused; construction and reading an unlinked field are free.
+src/parser/plan86_admission_tests.rs	no_raw_write_rejects_field_index_admits_construction	program	language	covered	silent	Sandboxed code assigning to a field or an element of host data (a parameter) is refused as a raw write with a fix; building a record and writing locals is admitted.
+src/parser/plan86_admission_tests.rs	no_raw_write_admits_script_owned_struct_mutation	program	language	covered	silent	Sandboxed code may mutate a record it built itself; the same write to a parameter is refused.
+src/parser/plan86_admission_tests.rs	field_read_gates_private_field_admits_unlinked	program	language	covered	silent	Reading a host field linked `#read` needs that grant; an unlinked field reads freely.
+src/parser/plan86_admission_tests.rs	field_update_gates_writable_fields_unlinked_read_only	program	language	covered	silent	Writing a host field linked `#update` is admitted iff that capability is granted; a field with no update link stays read-only even when some capability is granted.
+src/parser/plan86_admission_tests.rs	field_append_gates_collection_grow	program	language	covered	silent	Appending to a host collection field linked `#append` is admitted iff that capability is granted.
+src/parser/plan86_admission_tests.rs	param_default_lock_gates_override	program	language	covered	silent	A parameter the host locked with `…#default` may be omitted freely, but passing another value needs the lock granted.
+src/parser/plan86_admission_tests.rs	undeclared_capability_link_is_a_load_error	program	language	covered	silent	A capability link naming a group no `capability` declares is a load error naming the group; a declared one is not flagged.
+src/parser/plan86_admission_tests.rs	l4_fn_ref_in_collection_cannot_escape_capability	program	language	made	silent	A capability-gated function stored as a value in a collection literal (never called) is judged as reached and refused when its capability is not granted.
+src/parser/plan86_admission_tests.rs	bounded_while_is_admitted	program	language	made	—	A `while` whose counter moves by a constant every iteration toward a stable bound (counting up, down, or guarded in a conjunction) is admitted in sandboxed code.
+src/parser/plan86_admission_tests.rs	unprovable_while_is_rejected	program	language	made	silent	A `while` whose end cannot be proven — a flag loop, a counter that never moves, a conditional step, cancelling steps, a non-constant step, a moving bound — is refused in sandboxed code.
+src/parser/plan86_admission_tests.rs	an_ungated_stdlib_function_is_admitted_with_no_library_allowed	program	language	covered	silent	An ungated standard-library function (sort, len, text and JSON helpers) is admitted under a profile that allows no library; host-touching ones are refused naming their gate (println io#append, exit process#update, now time#read), and granting the gate admits.
+src/parser/plan86_admission_tests.rs	the_ungated_stdlib_surface_is_the_reviewed_list	program	language	made	silent	The set of standard-library functions that carry no capability gate equals the reviewed list (index/stdlib_ungated.txt): a function added to the library without a gate fails until gated or reviewed.
+src/parser/plan86_nesting_guard_tests.rs	capability_declarations_register_and_resolve	program	language	made	—	A `capability` declaration registers its (possibly dotted) name; a link resolves only against a declared group; the right after `#` is one of read, update, append (and default for parameters) — `delete` is not a right.
+src/parser/plan86_nesting_guard_tests.rs	field_capability_links_are_recorded	program	port	made	silent	Capability links written after a struct field's type are recorded per field: an unlinked field has none, several links on one field all apply, and an append link sits on a collection field.
+src/parser/plan86_nesting_guard_tests.rs	deep_nesting_in_sandboxed_def_is_a_clean_error_not_a_crash	program	language	made	—	An expression nested far past the limit (2000 brackets) in sandboxed code gives a clean 'nesting too deep' compile error, never a crash.
+src/parser/plan86_nesting_guard_tests.rs	ordinary_nesting_in_sandboxed_def_parses_clean	program	language	made	—	Ordinary nesting well under the limit, repeated in 200 sibling statements, does not trip the nesting-depth refusal (depth does not accumulate across siblings).
+src/parser/plan86_reachable_set_tests.rs	closure_descends_sandboxed_defs_and_stops_at_trusted_leaves	program	language	covered	silent	The admission walk descends into designated functions (their callees are judged) but treats an undesignated/trusted function as a leaf: what only the leaf reaches is not judged.
+src/parser/plan86_reachable_set_tests.rs	fnref_passed_as_argument_is_reachable_l4	program	language	made	silent	A function passed as an argument to a higher-order function counts as reached by the sandboxed caller.
+src/parser/plan86_reachable_set_tests.rs	fnref_laundered_through_a_variable_is_reachable_l4	program	language	covered	silent	A function assigned to a local variable and then called or passed on counts as reached by the sandboxed caller.
+src/parser/plan86_reachable_set_tests.rs	reachable_external_ffi_bridge_is_flagged_local_native_is_not	program	port	made	silent	A sandboxed function that reaches a function bound to native code owned by an external native package is flagged as reaching an FFI bridge (and refused unless the profile sets native_ffi = true), while a natively-implemented built-in with no external owner is not flagged.
+src/parser/plan86_reachable_set_tests.rs	cap_annotation_is_parsed_and_readable	program	language	covered	—	A `group#right` link written after a function signature is attached to that function with group and right intact (read differs from update), and a function without a link carries none.
+src/parser/plan86_sandbox_designation_tests.rs	fn_designation_tags_only_the_designated_function	program	language	covered	silent	A host policy entry `fn:<name>` puts exactly that function under its sandbox profile; another function in the same file stays trusted (unrestricted), and the tag comes from the policy, not the source.
+src/parser/vectors.rs	read_only_capture_yields_empty_set	program	language	covered	silent	A closure that only reads a captured scalar is not treated as writing it: it keeps the value the scalar had when the closure was built, and later writes in the function do not reach it.
+src/parser/vectors.rs	whole_binding_reassign_detected	program	language	covered	silent	A closure that reassigns a captured scalar (`n = n + 1`) is recognised as writing it, so the enclosing function sees the write after the call.
+src/parser/vectors.rs	struct_field_write_detected	program	language	covered	silent	A closure that writes a field of a captured record (`s.x = 7`) is recognised as writing that capture, so the write lands in the variable the function holds.
+src/parser/vectors.rs	text_append_detected	program	language	covered	silent	A closure that appends to a captured text (`s += "x"`) is recognised as writing it, so the function reads the appended text after the call.
+src/parser/vectors.rs	multiple_captures_only_mutated_one_flagged	program	language	covered	silent	When a closure reads one capture and writes another, only the written one is treated as shared-and-written; the read-only one stays a by-value copy.
+src/parser/vectors.rs	read_only_capture_yields_empty_box_set	program	language	covered	silent	A scalar local that closures only read is not moved into a shared cell: the function keeps it as a plain value.
+src/parser/vectors.rs	integer_mutated_capture_pushed	program	language	covered	silent	An integer local that a closure writes is queued for boxing in the enclosing function, so function and closure share one storage and both see each write.
+src/parser/vectors.rs	text_mutated_capture_pushed	program	language	covered	silent	A text local that a closure writes is boxed like a scalar, so function and closure share the text.
+src/parser/vectors.rs	struct_capture_not_pushed	program	language	covered	silent	A record local whose field a closure writes is NOT boxed in a scalar cell: it is shared as the record it already is, and the write is seen through the variable.
+src/parser/vectors.rs	multiple_captures_only_mutated_scalars_pushed	program	language	covered	silent	Of two scalar captures, only the one the closure writes is boxed; the one it only reads stays a plain value.
+src/parser/vectors.rs	multi_scalar_capture_all_pushed	program	language	covered	silent	When one closure writes two scalar locals, both are boxed and both writes are seen by the function.
+src/parser/vectors.rs	dedup_when_two_lambdas_mutate_same_capture	program	language	covered	—	A scalar written by two closures of one function is queued for boxing once, not twice; as a program this shape is refused outright (two closures may not both write one scalar).
+src/parser/vectors.rs	integer_capture_creates_cell_integer	program	language	covered	silent	An integer local a closure writes gets a one-field cell record to live in, so the write is shared.
+src/parser/vectors.rs	text_capture_creates_cell_text	program	language	covered	silent	A text local a closure writes gets a text cell to live in, so the write is shared.
+src/parser/vectors.rs	read_only_capture_creates_no_cell	program	language	covered	silent	A program whose closures only read their captures creates no cell: the capture is a copy taken at build time.
+src/parser/vectors.rs	struct_capture_creates_no_cell	program	language	covered	silent	A record capture whose field a closure writes creates no scalar cell; the record itself is shared.
+src/parser/vectors.rs	dedup_two_integer_captures_share_one_cell	program	language	covered	silent	Two integer locals written by one closure use ONE cell type (the cell is per value type) but two separate cells: the writes do not alias.
+src/parser/vectors.rs	distinct_types_create_distinct_cells	program	language	covered	silent	An integer, a text and a boolean written by one closure each get a cell of their own type and each write lands in its own variable.
+src/parser/vectors.rs	cell_value_field_carries_canonical_type	program	language	covered	silent	The cell of an integer local holds a full-width integer value: a closure write of a large integer reads back unchanged, and a narrow integer keeps its own width rules.
+src/parser/vectors.rs	dedup_across_two_lambdas	program	language	covered	silent	Two closures each writing its OWN integer local share one cell type, and each write lands in its own variable.
+src/parser/vectors.rs	integer_mutated_capture_flipped_to_reference_cell_integer	program	language	covered	silent	On the second pass an integer local a closure writes becomes an owned reference to its cell (no borrow dependencies), so it is allocated by and released with the function.
+src/parser/vectors.rs	read_only_capture_keeps_integer_type	program	language	covered	silent	A scalar that closures only read keeps its plain scalar type in the function.
+src/parser/vectors.rs	struct_capture_keeps_struct_reference_type	program	language	covered	silent	A record local captured and written through by a closure keeps its own record type (it is not retyped to a cell).
+src/parser/vectors.rs	no_mutation_no_flip	program	language	covered	—	A local no closure captures is never boxed: it stays a plain scalar.
+src/parser/vectors.rs	multi_scalar_capture_flips_each	program	language	covered	silent	An integer and a text both written by one closure are each retyped to their own cell (integer cell, text cell), not to one shared cell type.
+src/parser/vectors.rs	integer_cell_wraps_with_op_get_int	rust	language	covered	silent	A read of a integer local that lives in a cell answers the cell's current value with the integer type (the read goes through the cell, offset 0).
+src/parser/vectors.rs	text_cell_wraps_with_op_get_text	rust	language	covered	silent	A read of a text local that lives in a cell answers the cell's current value with the text type (the read goes through the cell, offset 0).
+src/parser/vectors.rs	boolean_cell_wraps_byte_then_eq	rust	language	covered	silent	A read of a boolean local that lives in a cell answers the cell's current value with the boolean type (the read goes through the cell, offset 0).
+src/parser/vectors.rs	float_cell_wraps_with_op_get_float	rust	language	covered	silent	A read of a float local that lives in a cell answers the cell's current value with the float type (the read goes through the cell, offset 0).
+src/parser/vectors.rs	character_cell_wraps_with_op_get_character	rust	language	covered	silent	A read of a character local that lives in a cell answers the cell's current value with the character type (the read goes through the cell, offset 0).
+src/parser/vectors.rs	non_cell_reference_returns_unchanged	program	port	covered	—	A read of an ordinary record variable is left as it is: only a cell is read through.
+src/parser/vectors.rs	non_reference_type_returns_unchanged	program	port	covered	—	A plain scalar value is not read through a cell.
+src/parser/vectors.rs	parse_var_path_no_op_for_non_cell_locals	program	language	covered	—	A local that no closure writes keeps its scalar type through ordinary reads.
+src/parser/vectors.rs	first_set_integer_emits_alloc_and_fill	rust	language	covered	—	The first assignment to a boxed integer local allocates its cell and then stores the value in it, so the value is there for the first read.
+src/parser/vectors.rs	subsequent_set_integer_emits_field_write_only	rust	language	made	silent	A later assignment to a boxed integer local writes the existing cell and does not allocate a new one, so a closure built earlier still sees the new value.
+src/parser/vectors.rs	text_first_set_uses_op_set_text	rust	language	covered	—	The first assignment to a boxed text local allocates its cell and stores the text with the text setter.
+src/parser/vectors.rs	float_first_set_uses_op_set_float	rust	language	covered	silent	The first assignment to a boxed float local allocates its cell and stores the float with the float setter.
+src/parser/vectors.rs	non_boxed_var_returns_none	program	port	covered	—	An assignment to an ordinary scalar local is not rewritten into a cell write.
+src/parser/vectors.rs	non_cell_reference_returns_none	program	port	covered	—	An assignment to an ordinary record local is not rewritten into a cell write.
+src/parser/vectors.rs	compound_op_returns_none	rust	language	covered	silent	A compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) to a boxed integer local reads the cell, applies the operator and writes the cell; it is not treated as a plain store of the right-hand side.
+src/parser/vectors.rs	boolean_first_set_uses_op_set_boolean	rust	language	covered	silent	The first assignment to a boxed boolean local allocates its cell and stores the boolean with the three-argument boolean setter (the same shape as every other cell write).
+src/parser/vectors.rs	change_var_type_guard_preserves_flipped_type	rust	language	covered	silent	Assigning a plain integer to a boxed integer local does not turn the local back into a plain integer: it stays its cell, so closures keep seeing it.
+src/parser/vectors.rs	first_set_wraps_with_alloc	rust	language	covered	—	When the first write to a boxed local is a store into its cell, the cell is allocated first and the local is marked initialised.
+src/parser/vectors.rs	subsequent_set_unchanged	rust	language	made	silent	A second write to an already-initialised boxed local does not allocate again.
+src/parser/vectors.rs	closure_body_lhs_is_no_op	program	language	covered	silent	A write to a captured cell from INSIDE the closure never allocates: it writes the cell the enclosing function made.
+src/parser/vectors.rs	non_boxed_lhs_is_no_op	program	port	covered	—	A field write on an ordinary record local allocates no cell and stays a field write.
+src/parser/vectors.rs	non_call_lhs_is_no_op	rust	rust-only	leaves	—	The allocation prefix is added only when the assignment target has the shape of a cell read; a bare variable target is left alone.
+src/parser/vectors.rs	lhs_with_non_zero_offset_is_no_op	rust	rust-only	leaves	—	A store at a non-zero field offset is a record field write, not a cell write, so it gets no cell allocation.
+src/parser/vectors.rs	text_cell_first_set_uses_correct_kt	rust	language	covered	silent	The cell allocated for a boxed text local is allocated with the text cell's own record type, not another cell's.
 src/per_file_build.rs	a_member_without_code_never_empties_the_unit_another_job_stored	program	—	open	—	—
 src/platform.rs	the_scratch_dir_is_never_empty_or_relative	rust	—	open	—	—
 src/platform.rs	a_new_build_sweeps_only_the_old_entries_of_its_own_cache	rust	—	open	—	—
@@ -1207,27 +1207,27 @@ src/scope_check.rs	uses_the_rule_allows_are_not_reported	program	—	open	—	�
 src/scope_check.rs	a_tuple_read_out_of_scope_is_reported	program	—	open	—	—
 src/scope_check.rs	a_block_s_yielded_variable_outlives_the_block	program	—	open	—	—
 src/scope_check.rs	a_condition_binder_read_in_the_else_branch_is_reported	program	—	open	—	—
-src/scopes/get_free_vars.rs	a_distinct_free_runs_before_its_witness_is_released	rust	—	open	—	—
-src/scopes/get_free_vars.rs	a_guarded_free_runs_before_the_local_its_guard_reads	rust	—	open	—	—
-src/scopes/get_free_vars.rs	an_ordered_sweep_and_a_pair_that_read_each_other_keep_their_turn	rust	—	open	—	—
-src/scopes/get_free_vars.rs	a_reader_moves_across_a_release_with_its_reset	rust	—	open	—	—
-src/scopes/get_free_vars.rs	a_reader_moves_before_the_drop_hook_of_the_release_it_reads	rust	—	open	—	—
-src/scopes/get_free_vars.rs	a_reader_does_not_move_across_a_statement_that_is_no_release	rust	—	open	—	—
-src/scopes/par_writes.rs	deep_parent_write_is_found_through_a_return	rust	—	open	—	—
-src/scopes/par_writes.rs	deep_walks_through_user_helper	rust	—	open	—	—
-src/scopes/par_writes.rs	deep_skips_unannotated_native	rust	—	open	—	—
-src/scopes/par_writes.rs	deep_handles_recursive_user_fn	rust	—	open	—	—
-src/scopes/par_writes.rs	deep_par_call_callee_is_safe	rust	—	open	—	—
-src/scopes/par_writes.rs	deep_local_arg_to_parent_write_is_safe	rust	—	open	—	—
-src/scopes/par_writes.rs	deep_mutating_helper_is_safe_on_worker_local_and_refused_on_worker_param	rust	—	open	—	—
-src/scopes/text_return_check.rs	free_then_return_same_var	program	—	open	—	—
-src/scopes/text_return_check.rs	free_then_return_same_var_in_arm	program	—	open	—	—
-src/scopes/text_return_check.rs	free_in_arm_that_falls_through	program	—	open	—	—
-src/scopes/text_return_check.rs	free_in_arm_that_returns_another_var	rust	—	open	—	—
-src/scopes/text_return_check.rs	each_arm_frees_what_it_does_not_return	rust	—	open	—	—
-src/scopes/text_return_check.rs	free_in_a_break_arm_does_not_reach_the_bodys_return	rust	—	open	—	—
-src/scopes/text_return_check.rs	free_without_a_break_still_reaches_the_bodys_return	program	—	open	—	—
-src/scopes/text_return_check.rs	a_break_arms_free_still_reaches_after_the_loop	program	—	open	—	—
+src/scopes/get_free_vars.rs	a_distinct_free_runs_before_its_witness_is_released	rust	port	made	—	In a scope-exit release sweep, a conditional release that compares its store against another local (free-if-distinct-from W) is run before W's own release, so two locals sharing one store free it once.
+src/scopes/get_free_vars.rs	a_guarded_free_runs_before_the_local_its_guard_reads	rust	port	made	—	A release guarded by a 'these two locals hold distinct stores' test is run before the release of the other local that test reads.
+src/scopes/get_free_vars.rs	an_ordered_sweep_and_a_pair_that_read_each_other_keep_their_turn	rust	port	made	—	A sweep already in reader-before-witness order is left unchanged, and two releases that each read the other's local keep their original order (the reordering terminates and does not swap a cycle).
+src/scopes/get_free_vars.rs	a_reader_moves_across_a_release_with_its_reset	rust	port	made	—	A reader may be moved across an intervening release that is bundled with the reset of its local ({free x; x = null}); that bundle counts as a release, not as a barrier.
+src/scopes/get_free_vars.rs	a_reader_moves_before_the_drop_hook_of_the_release_it_reads	rust	port	made	silent	When a reader is moved before a release it reads, it lands before that release's drop hook too: a drop hook stays immediately in front of the release it belongs to (so the hook is never taken for another local's and run unguarded).
+src/scopes/get_free_vars.rs	a_reader_does_not_move_across_a_statement_that_is_no_release	rust	port	made	silent	A reader is NOT moved across a statement of the sweep that is not a release (e.g. a plain assignment): the reordering only crosses releases.
+src/scopes/par_writes.rs	deep_parent_write_is_found_through_a_return	rust	language	covered	—	A par worker whose only statement is `return helper(e)` where the helper writes the element is refused at compile time: a write reached only through a `return` is still found.
+src/scopes/par_writes.rs	deep_walks_through_user_helper	rust	language	covered	—	A par worker that writes parent state through a user helper is refused, and the diagnostic names the whole chain worker → helper → writer.
+src/scopes/par_writes.rs	deep_skips_unannotated_native	rust	language	covered	—	A par worker that only calls built-in operators with no purity annotation and no body (plain arithmetic) is accepted: an unannotated native is not treated as a parent write.
+src/scopes/par_writes.rs	deep_handles_recursive_user_fn	rust	language	made	—	The par-safety walk terminates on a worker that calls itself recursively, and a recursive worker that writes nothing of its parent's is accepted.
+src/scopes/par_writes.rs	deep_par_call_callee_is_safe	rust	language	made	—	A par worker that itself starts a parallel loop is not refused as a parent write: the parallel-dispatch primitive counts as safe for the par-write check.
+src/scopes/par_writes.rs	deep_local_arg_to_parent_write_is_safe	rust	language	covered	—	A par worker may call a parent-writing primitive (e.g. append) on its OWN local: a write whose target is worker-local, not an input, is accepted.
+src/scopes/par_writes.rs	deep_mutating_helper_is_safe_on_worker_local_and_refused_on_worker_param	rust	language	covered	—	A helper that mutates its `self` is accepted when a par worker calls it on a worker-local record and refused when called on the worker's input, with the message `<worker> → <helper> writes captured `self``.
+src/scopes/text_return_check.rs	free_then_return_same_var	program	port	made	silent	The compiler's self-check flags a text function whose body frees a text local and then returns that same local (straight-line use after free).
+src/scopes/text_return_check.rs	free_then_return_same_var_in_arm	program	port	made	silent	The self-check flags a free and a return of the same text local inside one branch arm, even though that arm always returns (a returning arm is still inspected).
+src/scopes/text_return_check.rs	free_in_arm_that_falls_through	program	port	made	silent	The self-check flags a text local freed in a branch arm that falls through to a later return of that local.
+src/scopes/text_return_check.rs	free_in_arm_that_returns_another_var	rust	rust-only	leaves	—	The self-check stays silent when an arm frees one text local and returns the OTHER: a free on a path that leaves the function does not count against a different path's return.
+src/scopes/text_return_check.rs	each_arm_frees_what_it_does_not_return	rust	rust-only	leaves	—	The self-check stays silent when both arms return, each freeing the text local it does not hand back.
+src/scopes/text_return_check.rs	free_in_a_break_arm_does_not_reach_the_bodys_return	rust	rust-only	leaves	—	The self-check stays silent for a loop whose break arm frees a text local while the rest of the loop body returns it: a free on an arm that breaks does not reach the statements the break jumps over.
+src/scopes/text_return_check.rs	free_without_a_break_still_reaches_the_bodys_return	program	port	made	silent	The self-check flags a text local freed in a fall-through arm inside a loop body and returned later in the same body.
+src/scopes/text_return_check.rs	a_break_arms_free_still_reaches_after_the_loop	program	port	made	silent	The self-check flags a text local freed on a loop's break arm and returned after the loop: a break arm's frees are carried to what follows the loop.
 src/script.rs	loose_statements_are_a_script	rust	—	open	—	—
 src/script.rs	a_struct_constant_is_one_item	program	—	open	—	—
 src/script.rs	all_defs_is_not_a_script	program	—	open	—	—
@@ -1406,46 +1406,46 @@ src/triggers.rs	empty_surface_is_empty	program	—	open	—	—
 src/twins.rs	canonical_assumptions_order_independent	rust	—	open	—	—
 src/twins.rs	registry_deduplicates_writer_and_chains_ir_origin	rust	—	open	—	—
 src/unit_times.rs	a_row_round_trips_and_a_merge_keeps_what_it_did_not_measure	program	—	open	—	—
-src/use_analysis.rs	flags_deref_after_free	rust	—	open	—	—
-src/use_analysis.rs	silent_on_bare_delivery_after_free	rust	—	open	—	—
-src/use_analysis.rs	silent_when_deref_precedes_free	rust	—	open	—	—
-src/use_analysis.rs	silent_after_realloc	rust	—	open	—	—
-src/use_analysis.rs	silent_when_free_on_one_branch_only	rust	—	open	—	—
-src/use_analysis.rs	check_reads_matches_walk	rust	—	open	—	—
-src/use_analysis.rs	flags_plain_free_of_return_source	rust	—	open	—	—
-src/use_analysis.rs	silent_on_free_if_distinct	rust	—	open	—	—
-src/use_analysis.rs	silent_when_other_path_returns_it	rust	—	open	—	—
-src/use_analysis.rs	silent_after_realloc_before_return	rust	—	open	—	—
-src/use_analysis.rs	flags_plain_free_after_ref_param_publish	rust	—	open	—	—
-src/use_analysis.rs	silent_on_free_if_distinct	rust	—	open	—	—
-src/use_analysis.rs	silent_when_target_is_a_local	rust	—	open	—	—
-src/use_analysis.rs	flags_free_after_conditional_publish	rust	—	open	—	—
-src/use_analysis.rs	silent_without_a_publish	rust	—	open	—	—
-src/variables/mod.rs	align_values_for_stack_layout	rust	—	open	—	—
-src/variables/mod.rs	aligned_stack_step_contract	rust	—	open	—	—
-src/variables/mod.rs	a_depless_pass1_binding_adopts_pass2s_dep	program	—	open	—	—
-src/variables/mod.rs	a_binding_that_has_a_dep_does_not_lose_it	program	—	open	—	—
-src/variables/mod.rs	a_binding_that_borrows_two_sources_records_both	program	—	open	—	—
-src/variables/mod.rs	an_empty_incoming_dep_list_does_not_clear_the_established_ones	program	—	open	—	—
-src/variables/validate.rs	i2_local_below_local_start_flagged	rust	—	open	—	—
-src/variables/validate.rs	i2_local_at_or_above_local_start_ok	rust	—	open	—	—
-src/variables/validate.rs	i4_missing_slot_flagged	rust	—	open	—	—
-src/variables/validate.rs	i4_placed_variable_passes	rust	—	open	—	—
-src/variables/validate.rs	i4_unused_variable_ok	rust	—	open	—	—
-src/variables/validate.rs	i5_same_slot_disjoint_lifetimes_matching_refslot_ok	rust	—	open	—	—
-src/variables/validate.rs	i5_kind_mismatch_on_shared_slot_flagged	rust	—	open	—	—
-src/variables/validate.rs	i5_refslot_size_mismatch_flagged	rust	—	open	—	—
-src/variables/validate.rs	i5_two_inline_sharing_slot_partial_overlap_ok	rust	—	open	—	—
-src/variables/validate.rs	i5_refslot_same_size_different_types_ok	rust	—	open	—	—
-src/variables/validate.rs	i7_slot_inside_scope_frame_ok	rust	—	open	—	—
-src/variables/validate.rs	i7_slot_above_frame_top_flagged	rust	—	open	—	—
-src/variables/validate.rs	i8_slot_exceeding_u16_claim_flagged	rust	—	open	—	—
-src/variables/validate.rs	i8_normal_slot_ok	rust	—	open	—	—
-src/variables/validate.rs	i7_slot_below_frame_base_flagged	rust	—	open	—	—
-src/variables/validate.rs	i7_arg_is_skipped	rust	—	open	—	—
-src/variables/validate.rs	i7_unscoped_var_is_skipped	rust	—	open	—	—
-src/variables/validate.rs	i7_zone_2_var_is_skipped	rust	—	open	—	—
-src/variables/validate.rs	i7_loop_scope_var_is_skipped	rust	—	open	—	—
+src/use_analysis.rs	flags_deref_after_free	rust	port	made	silent	The compiler's self-check reports a read of a view's contents that comes after the free of the store the view depends on.
+src/use_analysis.rs	silent_on_bare_delivery_after_free	rust	port	made	—	The self-check does NOT report merely handing a stale reference on (returning it) after the free: delivery is not a read of contents.
+src/use_analysis.rs	silent_when_deref_precedes_free	rust	port	made	—	The self-check does not report a read that comes before the free.
+src/use_analysis.rs	silent_after_realloc	rust	port	made	—	The self-check does not report a read after the store has been allocated again between the free and the read.
+src/use_analysis.rs	silent_when_free_on_one_branch_only	rust	port	made	—	A store freed on only one branch of a conditional is not reported when read after the branches join (only a free on every path counts as definite).
+src/use_analysis.rs	check_reads_matches_walk	rust	port	made	silent	The single-statement check agrees with the whole-body walk: a lone read of a view whose store is in the freed set is reported.
+src/use_analysis.rs	flags_plain_free_of_return_source	rust	port	made	silent	The self-check reports a record that the function's return value may alias being freed unconditionally before the return (the caller would receive a freed store).
+src/use_analysis.rs	silent_on_free_if_distinct	rust	port	made	—	The self-check does not report the guarded free of a buffer published through a by-reference parameter.
+src/use_analysis.rs	silent_when_other_path_returns_it	rust	port	made	—	The self-check is path-sensitive: an unconditional free on a path that returns null (not the record) is not reported.
+src/use_analysis.rs	silent_after_realloc_before_return	rust	port	made	—	The self-check does not report a return source that was allocated again between its free and the return.
+src/use_analysis.rs	flags_plain_free_after_ref_param_publish	rust	port	made	silent	The self-check reports a work buffer that was handed to the caller through a by-reference parameter and is then freed unconditionally at the callee's exit.
+src/use_analysis.rs	silent_on_free_if_distinct	rust	port	made	—	The self-check does not report the guarded free of a buffer published through a by-reference parameter.
+src/use_analysis.rs	silent_when_target_is_a_local	rust	port	made	—	The self-check does not report freeing the buffer when the call's result was assigned to a plain local (the local owns a copy).
+src/use_analysis.rs	flags_free_after_conditional_publish	rust	port	made	silent	A buffer published through a by-reference parameter on only ONE branch is still reported when freed after the join (may-alias: the free hits the caller's record on that branch).
+src/use_analysis.rs	silent_without_a_publish	rust	port	made	—	The self-check does not report a plain buffer free when nothing was published.
+src/variables/mod.rs	align_values_for_stack_layout	rust	port	made	—	Stack alignment per type: text 8, boolean 1, character 4, single 4, float 8, integer 8 - so a typed value in a frame slot always sits on its own boundary while small types pack tightly.
+src/variables/mod.rs	aligned_stack_step_contract	rust	port	made	silent	Every value pushed on the evaluation stack advances it by its size rounded up to a multiple of 8 (1->8, 4->8, 8->8, 12->16, 16->16, 0->0).
+src/variables/mod.rs	a_depless_pass1_binding_adopts_pass2s_dep	program	port	made	silent	A `for` binding met again on the second pass reuses its variable, and if the first pass typed it without any borrow while the second pass knows it views the collection, the binding takes the second pass's borrow (otherwise scope exit frees a store the binding only views).
+src/variables/mod.rs	a_binding_that_has_a_dep_does_not_lose_it	program	port	made	silent	A `for` binding that already records a borrow keeps it when the same binding is met again with a type that carries none.
+src/variables/mod.rs	a_binding_that_borrows_two_sources_records_both	program	port	made	silent	When a local's type is re-stated with a value that borrows two sources (an if/else join of two views), the local records BOTH borrows, not just the last one.
+src/variables/mod.rs	an_empty_incoming_dep_list_does_not_clear_the_established_ones	program	port	made	silent	Re-stating a local's type with a value that borrows nothing leaves the borrows the local already records untouched.
+src/variables/validate.rs	i2_local_below_local_start_flagged	rust	port	made	silent	The slot validator flags a local placed below the end of the argument region (arguments plus the 4-byte return address): no local may overlap the arguments.
+src/variables/validate.rs	i2_local_at_or_above_local_start_ok	rust	rust-only	leaves	—	The slot validator accepts a local placed exactly at the first byte after the argument region.
+src/variables/validate.rs	i4_missing_slot_flagged	rust	port	made	silent	The slot validator flags a variable that is defined and has non-zero size but was given no stack slot.
+src/variables/validate.rs	i4_placed_variable_passes	rust	rust-only	leaves	—	The slot validator accepts a defined variable that has a slot.
+src/variables/validate.rs	i4_unused_variable_ok	rust	rust-only	leaves	—	The slot validator accepts a variable that is declared but never defined/used and has no slot.
+src/variables/validate.rs	i5_same_slot_disjoint_lifetimes_matching_refslot_ok	rust	rust-only	leaves	—	The slot validator accepts two text locals at the same slot and size with disjoint lifetimes (owned-slot reuse).
+src/variables/validate.rs	i5_kind_mismatch_on_shared_slot_flagged	rust	port	made	silent	The slot validator flags an inline scalar reusing bytes of a dead text local's slot: an owned (freed-at-exit) slot and an inline value may not share bytes even with disjoint lifetimes.
+src/variables/validate.rs	i5_refslot_size_mismatch_flagged	rust	port	made	silent	The slot validator flags two owned slots of different sizes (24-byte text, 12-byte reference) starting at the same offset, even with disjoint lifetimes.
+src/variables/validate.rs	i5_two_inline_sharing_slot_partial_overlap_ok	rust	rust-only	leaves	—	The slot validator accepts two inline scalars of different sizes sharing a start offset when their lifetimes are disjoint.
+src/variables/validate.rs	i5_refslot_same_size_different_types_ok	rust	rust-only	leaves	—	The slot validator accepts a reference and a vector (both 12-byte owned handles) reusing one slot with disjoint lifetimes.
+src/variables/validate.rs	i7_slot_inside_scope_frame_ok	rust	rust-only	leaves	—	The slot validator accepts a small local whose slot lies inside the frame range of the block scope it is declared in.
+src/variables/validate.rs	i7_slot_above_frame_top_flagged	rust	port	made	silent	The slot validator flags a small local placed above the top of its declaring block's frame range.
+src/variables/validate.rs	i8_slot_exceeding_u16_claim_flagged	rust	port	made	silent	The slot validator flags a local whose byte range ends beyond the 16-bit addressable frame (offset + size > 65535).
+src/variables/validate.rs	i8_normal_slot_ok	rust	rust-only	leaves	—	The slot validator accepts a local at an ordinary offset (frame well within 16 bits).
+src/variables/validate.rs	i7_slot_below_frame_base_flagged	rust	port	made	silent	The slot validator flags a local of a nested block placed below that block's frame base (inside its parent's range).
+src/variables/validate.rs	i7_arg_is_skipped	rust	rust-only	leaves	—	The scope-frame check skips arguments (they live below the locals).
+src/variables/validate.rs	i7_unscoped_var_is_skipped	rust	rust-only	leaves	—	The scope-frame check skips a variable with no block scope, or with a scope number absent from the body.
+src/variables/validate.rs	i7_zone_2_var_is_skipped	rust	rust-only	leaves	—	The scope-frame check skips large (more than 8 bytes, e.g. text) locals, which live in the second zone outside the per-block range.
+src/variables/validate.rs	i7_loop_scope_var_is_skipped	rust	rust-only	leaves	—	The scope-frame check skips variables declared in a loop scope.
 src/vector.rs	front_end_and_nothing	rust	—	open	—	—
 src/vector.rs	limits	rust	—	open	—	—
 src/vector.rs	null_is_distinct_from_empty	rust	—	open	—	—

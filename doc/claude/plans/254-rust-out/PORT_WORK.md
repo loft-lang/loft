@@ -123,6 +123,26 @@ source, none run.
 **Done when** each row has a test that needs no Rust and goes red on the fault, and the row of
 that test in `src-ledger-judged.tsv` reads `made` with its name.
 
+## Part 6 — Refusals the port does not give: the sandbox and the lexer
+
+From the ledger of the tests inside `src/` ([README § The compiler
+front](README.md#the-compiler-front)).  Each program is in `probes/src-ledger/`; the Rust
+refuses it, the port runs it.  Run on the builds of this tree, not on `main`.
+
+| Order | Program | The Rust says | The port |
+|---|---|---|---|
+| 1 | `sandbox_totality.loft`, with the `loft.toml` beside it | `sandboxed code rejected — 2 admission violation(s)` | the loop warning, then `ran 3 0` |
+| 2 | `lex_big_integer.loft` | `Problem parsing number` | prints `0` |
+| 3 | `lex_suffix.loft` | `` `ea` is not a numeric suffix `` | prints `1.12` |
+| 4 | `lex_escape.loft` | `Unknown escape sequence` | prints `1?2` |
+
+Read beside row 1 and not run: the profile's limits are parsed in `selfhost/src/sandbox.loft`
+and never used; a sandbox may allow-list its own library; no refusal of a symbol of an
+external native package; `index/stdlib_ungated.txt` has no reader outside `src/`.  Rows 2 to 4
+are in `src/c/loft_lex.h`, which puts no `Bad` token for them.
+
+**Done when** each program is refused with the Rust's words and is a cell that needs no Rust.
+
 ## What others have in hand
 
 Do not take these up: the type numbers and a file compiled alone (@PLN253) — with it the nine
