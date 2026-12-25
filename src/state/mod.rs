@@ -1865,12 +1865,9 @@ impl State {
             f(&mut self.database, &mut stack);
         }
         self.stack_pos = stack.pos - 8;
-        // `@FR-R-DispatchStop` — the events only a native starts: a frame yield, a runtime
-        // error it raised, a `par` worker's fatal noticed after the join this native waited on.
-        if self.database.frame_yield
-            || self.database.runtime_error.is_some()
-            || crate::parallel::worker_fatal_pending()
-        {
+        // `@FR-R-DispatchStop` — the events only a native starts: a frame yield, and a runtime
+        // error it raised or took from a `par` worker at the join.
+        if self.database.frame_yield || self.database.runtime_error.is_some() {
             self.database
                 .dispatch_stop
                 .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -4192,24 +4189,15 @@ impl State {
             .call_stack
             .last()
             .map_or(4, |f| f.args_base + u32::from(f.args_size));
+        // An arm's halt is raised in this run's own stores at the join
+        // (`parallel::WorkerEnd::join`), where the dispatch loop finds it.
         crate::parallel::run_parallel_block(
-            &self.database,
+            &mut self.database,
             program,
             &positions,
             &parent_snapshot,
             ret_slot,
         );
-        // `@FR-R-DispatchStop` — a worker's fatal is noticed after the join.
-        if crate::parallel::worker_fatal_pending() {
-            self.database
-                .dispatch_stop
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        // The worker's halt is re-raised by the dispatch loop's own check (its cold path,
-        // which the flag above sends it to), which every par
-        // family passes through — this site had its own copy first, and keeping both would
-        // be two homes for one decision (and did hide, in the bite proof, that the block
-        // form was covered while the other three were not).
     }
 
     /// Borrow a frame variable IN PLACE, for the values [`State::get_var`] cannot copy out.
@@ -7304,9 +7292,9 @@ impl State {
         // `code_pos == u32::MAX` the loop condition reads.
         if self.worker_lean_ok() {
             if Self::no_hot() {
-                self.lean_register_loop::<false, true, false>(bytecode_len);
+                self.lean_register_loop::<false, false>(bytecode_len);
             } else {
-                self.lean_register_loop::<true, true, false>(bytecode_len);
+                self.lean_register_loop::<true, false>(bytecode_len);
             }
             return;
         }
@@ -7395,15 +7383,8 @@ impl State {
     /// `State` is brought up to the registers before anything else reads it — the stop path,
     /// and the loop's end.  Every other operator writes them into `State` itself on entry
     /// (`State::regs_in`).  Answers whether a frame yield hands control back to the host.
-    ///
-    /// `WORKER` is a `par` worker's frame (`run_to_return`): its stop path leaves the
-    /// published fault of a SIBLING worker to the parent that collects it, where the main
-    /// loop raises it.
     #[inline(never)]
-    fn lean_register_loop<const HOT: bool, const WORKER: bool, const PROF: bool>(
-        &mut self,
-        bytecode_len: u32,
-    ) -> bool {
+    fn lean_register_loop<const HOT: bool, const PROF: bool>(&mut self, bytecode_len: u32) -> bool {
         let reg_ops = crate::fill::OPERATORS_REG;
         let mut r = self.regs_out();
         // The profiler's per-op state lives in locals while the loop runs — a call through
@@ -7459,7 +7440,7 @@ impl State {
                 .load(std::sync::atomic::Ordering::Relaxed)
             {
                 self.regs_in(r);
-                match self.lean_stop(WORKER) {
+                match self.lean_stop() {
                     LeanStop::Continue => r = self.regs_out(),
                     LeanStop::Return => {
                         if PROF {
@@ -7584,7 +7565,7 @@ impl State {
     /// returns to, and an attached debugger keeps it while it is attached.
     #[cold]
     #[inline(never)]
-    fn lean_stop(&mut self, worker: bool) -> LeanStop {
+    fn lean_stop(&mut self) -> LeanStop {
         if Self::headroom_verify() {
             self.verify_frame_room();
         }
@@ -7597,15 +7578,6 @@ impl State {
         if self.database.frame_yield {
             // The host's resume clears `frame_yield`; the next op re-derives the flag.
             return LeanStop::Return;
-        }
-        // A worker's own halt reaches `runtime_error` directly; the published one is a
-        // sibling's, for the parent's loop to raise once the workers have joined.
-        if !worker
-            && crate::parallel::worker_fatal_pending()
-            && let Some(err) = crate::parallel::take_worker_fatal()
-        {
-            self.database.raise_runtime_error(err);
-            self.database.had_fatal = true;
         }
         self.note_runtime_error_halt();
         let full = self.needs_full_loop();
@@ -8105,11 +8077,6 @@ impl State {
                 def.position().line,
             )
         }));
-        // Same rule for a `par` worker's halt: this run starts owing nothing to the last
-        // one.  A halt recorded by a worker whose parent never reached the dispatch-loop
-        // check below (a panic unwound past it) would otherwise be raised here, against a
-        // program that did not produce it.
-        crate::parallel::clear_worker_fatal();
         // Give the memory-ceiling report its vocabulary before anything can trip it,
         // so a refused growth names `Layer` rather than `kt=112`.  Costs nothing when
         // no ceiling is set, which is every ordinary run.
@@ -8425,10 +8392,10 @@ impl State {
             );
             if self.fast_stack && !Self::no_register_table() {
                 let yielded = match (Self::no_hot(), prof) {
-                    (true, false) => self.lean_register_loop::<false, false, false>(bytecode_len),
-                    (false, false) => self.lean_register_loop::<true, false, false>(bytecode_len),
-                    (true, true) => self.lean_register_loop::<false, false, true>(bytecode_len),
-                    (false, true) => self.lean_register_loop::<true, false, true>(bytecode_len),
+                    (true, false) => self.lean_register_loop::<false, false>(bytecode_len),
+                    (false, false) => self.lean_register_loop::<true, false>(bytecode_len),
+                    (true, true) => self.lean_register_loop::<false, true>(bytecode_len),
+                    (false, true) => self.lean_register_loop::<true, true>(bytecode_len),
                 };
                 if yielded {
                     return Dispatch::Suspended;
@@ -8449,7 +8416,7 @@ impl State {
                         .dispatch_stop
                         .load(std::sync::atomic::Ordering::Relaxed)
                     {
-                        match self.lean_stop(false) {
+                        match self.lean_stop() {
                             LeanStop::Continue => {}
                             LeanStop::Return => return Dispatch::Suspended,
                             LeanStop::Leave => break,
@@ -8688,17 +8655,8 @@ impl State {
             // signal halt by short-circuiting `code_pos` here.  The
             // outer caller (main.rs) reads `database.runtime_error`
             // after `execute_argv` returns and renders it.
-            // A worker that halted raised against its own `Stores` clone, which is dropped
-            // at join; re-raise it here so the WHOLE program stops, which is the decided
-            // semantics for a failed assert.  Checked beside the parent's own halt because
-            // this is the one place every `par` family passes through — wiring it per
-            // call site left three of the four families silent (loft#1053).
-            if crate::parallel::worker_fatal_pending()
-                && let Some(err) = crate::parallel::take_worker_fatal()
-            {
-                self.database.raise_runtime_error(err);
-                self.database.had_fatal = true;
-            }
+            // A `par` worker's halt is among them: the join raised it in these stores
+            // (`parallel::WorkerEnd::join`), and it stops the WHOLE program (loft#1053).
             self.note_runtime_error_halt();
             if self.code_pos == u32::MAX {
                 break;

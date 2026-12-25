@@ -96,7 +96,7 @@ fn worker_id(r: const Num) -> integer { r.v }
     let fn_pos = data.def(d_nr).code_position;
 
     let program = worker_program(&state);
-    let results = run_parallel_int(&state.database, program, fn_pos, &input, 8, 1);
+    let results = run_parallel_int(&mut state.database, program, fn_pos, &input, 8, 1);
     let results_i32: Vec<i32> = results.iter().map(|&v| v as i32).collect();
 
     assert_eq!(results_i32, values, "single-thread results mismatch");
@@ -118,7 +118,7 @@ fn worker_id(r: const Num) -> integer { r.v }
 
     let program = worker_program(&state);
     // Use 4 threads for 20 elements.
-    let results = run_parallel_int(&state.database, program, fn_pos, &input, 8, 4);
+    let results = run_parallel_int(&mut state.database, program, fn_pos, &input, 8, 4);
     let results_i32: Vec<i32> = results.iter().map(|&v| v as i32).collect();
 
     assert_eq!(results_i32, values, "multi-thread results mismatch");
@@ -137,7 +137,7 @@ fn worker_id(r: const Num) -> integer { r.v }
     let fn_pos = data.def(d_nr).code_position;
 
     let program = worker_program(&state);
-    let results = run_parallel_int(&state.database, program, fn_pos, &input, 8, 2);
+    let results = run_parallel_int(&mut state.database, program, fn_pos, &input, 8, 2);
 
     assert!(results.is_empty(), "empty input should give empty output");
 }
@@ -183,7 +183,7 @@ fn worker_sum(r: const Pair) -> integer { r.a + r.b }
     let fn_pos = data.def(d_nr).code_position;
     let program = worker_program(&state);
 
-    let results = run_parallel_int(&state.database, program, fn_pos, &input, 16, 2);
+    let results = run_parallel_int(&mut state.database, program, fn_pos, &input, 16, 2);
 
     assert_eq!(results, vec![3, 7, 11, 15], "expression results mismatch");
 }
@@ -282,7 +282,7 @@ fn sum3(r: const Triple) -> integer { r.a + r.b + r.c }
     let fn_pos = data.def(d_nr).code_position;
     let program = worker_program(&state);
 
-    let results = run_parallel_int(&state.database, program, fn_pos, &input, 24, 2);
+    let results = run_parallel_int(&mut state.database, program, fn_pos, &input, 24, 2);
     assert_eq!(results, vec![6, 15, 24, 33], "three-field sum");
 }
 
@@ -326,7 +326,7 @@ fn apply_factor(r: const Scaled) -> integer { r.value * r.factor }
     let fn_pos = data.def(d_nr).code_position;
     let program = worker_program(&state);
 
-    let results = run_parallel_int(&state.database, program, fn_pos, &input, 16, 3);
+    let results = run_parallel_int(&mut state.database, program, fn_pos, &input, 16, 3);
     assert_eq!(results, vec![6, 15, 28, 20, 0], "value * factor");
 }
 
@@ -371,7 +371,7 @@ fn clamp_lo(r: const Thresh) -> integer {
     let fn_pos = data.def(d_nr).code_position;
     let program = worker_program(&state);
 
-    let results = run_parallel_int(&state.database, program, fn_pos, &input, 16, 2);
+    let results = run_parallel_int(&mut state.database, program, fn_pos, &input, 16, 2);
     assert_eq!(results, vec![10, 0, 5, 0, 100, 0], "threshold clamp");
 }
 
@@ -396,7 +396,7 @@ fn to_long(r: const Num) -> integer { r.v as integer * 1000000000 }
     let fn_pos = data.def(d_nr).code_position;
     let program = worker_program(&state);
 
-    let raw = run_parallel_raw(&state.database, program, fn_pos, &input, 8, 8, 2, &[]);
+    let raw = run_parallel_raw(&mut state.database, program, fn_pos, &input, 8, 8, 2, &[]);
     let longs: Vec<i64> = raw.iter().map(|&r| r as i64).collect();
     assert_eq!(
         longs,
@@ -420,7 +420,7 @@ fn is_even(r: const Num) -> boolean { r.v % 2 == 0 }
     let fn_pos = data.def(d_nr).code_position;
     let program = worker_program(&state);
 
-    let raw = run_parallel_raw(&state.database, program, fn_pos, &input, 8, 1, 1, &[]);
+    let raw = run_parallel_raw(&mut state.database, program, fn_pos, &input, 8, 1, 1, &[]);
     let bools: Vec<bool> = raw.iter().map(|&r| r != 0).collect();
     assert_eq!(
         bools,
@@ -463,7 +463,7 @@ fn label(r: const Num) -> text { "v{r.v}" }
     let n_rows = values.len();
     let program = worker_program(&state);
     let strings = run_parallel_text(
-        &state.database,
+        &mut state.database,
         program,
         fn_pos,
         &input,
@@ -533,7 +533,7 @@ fn count_frames(r: const Num) -> integer { frames = stack_trace(); len(frames) +
     let fn_pos = data.def(d_nr).code_position;
 
     let program = worker_program(&state);
-    let results = run_parallel_int(&state.database, program, fn_pos, &input, 8, 1);
+    let results = run_parallel_int(&mut state.database, program, fn_pos, &input, 8, 1);
 
     for (i, &n) in results.iter().enumerate() {
         assert!(
@@ -947,7 +947,7 @@ fn worker_id(r: const Num) -> integer { r.v }
     // that the worker runs N times and the result is dropped.  Worker's
     // return-size is 8 (i64); the runtime discards it.
     run_parallel_discard(
-        &state.database,
+        &mut state.database,
         program,
         fn_pos,
         &input,
@@ -977,7 +977,7 @@ fn worker_id(r: const Num) -> integer { r.v }
 
     let program = worker_program(&state);
     run_parallel_discard(
-        &state.database,
+        &mut state.database,
         program,
         fn_pos,
         &input,
@@ -1061,7 +1061,7 @@ fn worker_double(r: const Num) -> integer { r.v * 2 }
     // 8b': pass `0, None` for primitive_input_size + tuple_input_types
     // → DbRef-input dispatch (matches the existing test's worker shape).
     let results = run_parallel_queue(
-        &state.database,
+        &mut state.database,
         program,
         fn_pos,
         &input,
@@ -1097,7 +1097,7 @@ fn worker_id(r: const Num) -> integer { r.v }
 
     let program = worker_program(&state);
     let results = run_parallel_queue(
-        &state.database,
+        &mut state.database,
         program,
         fn_pos,
         &input,
@@ -1133,7 +1133,7 @@ fn worker_id(r: const Num) -> integer { r.v }
     let fn_pos = data.def(d_nr).code_position;
     let program = worker_program(&state);
     let _ = run_parallel_queue(
-        &state.database,
+        &mut state.database,
         program,
         fn_pos,
         &input,
@@ -1170,7 +1170,7 @@ fn worker_triple(r: const Num) -> integer { r.v * 3 }
 
     let prog1 = worker_program(&state);
     let r1 = run_parallel_queue(
-        &state.database,
+        &mut state.database,
         prog1,
         fn_pos,
         &input,
@@ -1183,7 +1183,7 @@ fn worker_triple(r: const Num) -> integer { r.v * 3 }
     );
     let prog4 = worker_program(&state);
     let r4 = run_parallel_queue(
-        &state.database,
+        &mut state.database,
         prog4,
         fn_pos,
         &input,
@@ -1228,7 +1228,7 @@ fn worker_id(r: const Num) -> integer { r.v }
     let fn_pos = data.def(d_nr).code_position;
     let program = worker_program(&state);
     run_parallel_discard(
-        &state.database,
+        &mut state.database,
         program,
         fn_pos,
         &input,
@@ -1846,7 +1846,7 @@ fn add_pair(acc: integer, row: integer) -> integer { acc + row }
     let program = worker_program(&state);
 
     let result = run_parallel_fold(
-        &state.database,
+        &mut state.database,
         program,
         fn_pos,
         &input,
@@ -1875,7 +1875,7 @@ fn add_pair(acc: integer, row: integer) -> integer { acc + row }
     let fn_pos = data.def(d_nr).code_position;
     let program = worker_program(&state);
 
-    let result = run_parallel_fold(&state.database, program, fn_pos, &input, 8, 42, 4, &[]);
+    let result = run_parallel_fold(&mut state.database, program, fn_pos, &input, 8, 42, 4, &[]);
     assert_eq!(
         result, 42,
         "par_fold empty: expected init (42), got {result}"
@@ -1903,7 +1903,7 @@ fn max_pair(acc: integer, row: integer) -> integer {
 
     // Use i32::MIN as init (well below any element value).
     let result = run_parallel_fold(
-        &state.database,
+        &mut state.database,
         program,
         fn_pos,
         &input,
@@ -1931,10 +1931,10 @@ fn add_pair(acc: integer, row: integer) -> integer { acc + row }
     let fn_pos = data.def(d_nr).code_position;
 
     let program_1 = worker_program(&state);
-    let result_1 = run_parallel_fold(&state.database, program_1, fn_pos, &input, 8, 0, 1, &[]);
+    let result_1 = run_parallel_fold(&mut state.database, program_1, fn_pos, &input, 8, 0, 1, &[]);
 
     let program_8 = worker_program(&state);
-    let result_8 = run_parallel_fold(&state.database, program_8, fn_pos, &input, 8, 0, 8, &[]);
+    let result_8 = run_parallel_fold(&mut state.database, program_8, fn_pos, &input, 8, 0, 8, &[]);
 
     assert_eq!(result_1, 1275, "1-thread sum 1..=50: expected 1275");
     assert_eq!(

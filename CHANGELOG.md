@@ -551,6 +551,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A failed check inside a `par` worker makes a production run exit 1 on the interpreter too.**  With
+`--production`, an `assert` that fails is logged and the program goes on, and the run exits 1 at its
+end.  When the check ran inside a `par` worker or an arm of `parallel`, the interpreter exited 0
+(loft#3046); `--native` exited 1.  A script that reads the exit status sees such a run as failed now.
+
 **A variant without fields that has a method of its own is no longer lost.**  With
 `enum Mix { Dot, Sq { side: integer }, Gap }` and a method on `Dot` and on `Gap`, `m: Mix = Mix.Gap`
 printed `null`, matched no arm, and `m.area()` answered `Dot`'s number (loft#3042).  It is now the
