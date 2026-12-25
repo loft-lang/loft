@@ -37,6 +37,9 @@ LOFT = r'''#!/usr/bin/env python3
 # stamp @STAMP@
 import os, sys, time
 a = sys.argv[1:]
+if os.environ.get("LOFT_EMIT_PARSED"):
+    open(os.environ["LOFT_EMIT_PARSED"], "w", encoding="utf-8").write("@IMAGE@")
+    sys.exit(0)
 if a[0] == "--interpret":
     d = os.path.join(os.environ["XDG_CACHE_HOME"], "loft")
     os.makedirs(d, exist_ok=True)
@@ -76,7 +79,9 @@ text = open(src, encoding="utf-8").read()
 for d in libs:
     p = os.path.join(d, "shared.loft")
     if os.path.isfile(p): text += open(p, encoding="utf-8").read()
-std = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "default", "a.loft")
+up = os.path.dirname(os.path.realpath(__file__))
+while not os.path.isdir(os.path.join(up, "default")): up = os.path.dirname(up)
+std = os.path.join(up, "default", "a.loft")
 text += open(std, encoding="utf-8").read()
 time.sleep(float(os.environ.get("BUILD_SECONDS", "0")))
 exe = os.path.join(out, name)
@@ -123,6 +128,9 @@ if os.environ.get("LOOKUP"):
     f.LOOKUP_SECONDS = float(os.environ["LOOKUP"])
     f.look = lambda r, l: look(r, l, f.LOOKUP_SECONDS)
 loft = os.path.join(root, "target", "release", "loft")
+if os.environ.get("ALLOW"):
+    f._loads = lambda exe: True
+    scratch.allow_offered_loft()
 def one(n):
     src, env, opts = scratch.tool_spec(root, n, dict(os.environ))
     return n, scratch.cached_tool(root, loft, src, env, **opts)
@@ -130,6 +138,7 @@ names = sys.argv[2].split(",")
 with scratch.tools_in_use(), cf.ThreadPoolExecutor(len(names)) as ex:
     got = dict(ex.map(one, names))
 print(json.dumps(got), flush=True)
+print("offered loft:", scratch.offered_loft_used(), file=sys.stderr)
 if os.environ.get("HOLD"):
     sys.stdin.read()
 '''
@@ -208,7 +217,7 @@ class Case(unittest.TestCase):
 
     def checkout(self, name):
         r = os.path.join(self.tmp, name)
-        for f in ("selfhost/bench/scratch.py", "selfhost/bench/tool_state.py",
+        for f in ("selfhost/bench/scratch.py", "selfhost/bench/tool_state.py", "selfhost/bench/offered_loft.py",
                   "selfhost/bench/tool_tests.py", "scripts/lil_tools_fetch.py",
                   "scripts/lil_tools_publish.py", *(f"tools/{t}/loft.toml" for t in TOOLS)):
             write(os.path.join(r, f), read(os.path.join(ROOT, f)))
@@ -232,12 +241,12 @@ class Case(unittest.TestCase):
         self.git(root, "commit", "-qm", "x", "--allow-empty")
         return self.git(root, "rev-parse", "HEAD")
 
-    def compiler(self, root):
+    def compiler(self, root, image="image"):
         """The stand-in compiler, built from the sources of `root` as they are."""
         sys.path.insert(0, HERE)
         import scratch
         write(os.path.join(root, "target", "release", "loft"),
-              LOFT.replace("@STAMP@", scratch.source_stamp(root)), 0o755)
+              LOFT.replace("@STAMP@", scratch.source_stamp(root)).replace("@IMAGE@", image), 0o755)
 
     def say(self, runs=(), **more):
         """What `gh` answers.  A run: `(id, sha, event, repository, status, artifacts)`."""
@@ -739,6 +748,118 @@ class State(Case):
                 "a, b = (scratch._build_env(sys.argv[1], 'loft', x) for x in ({}, e))\nprint(a == b)")
         p = subprocess.run([sys.executable, "-c", code, self.b], env=self.env, capture_output=True, text=True)
         self.assertEqual(p.stdout.strip(), "True", p.stderr)
+
+
+class OfferedLoft(Case):
+    """In a checkout whose compiler was edited, the loft offered for the `integration` commit it
+    holds builds the check tools (`offered_loft.py`)."""
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, HERE)
+        import scratch
+        self.base = self.git(self.a, "rev-parse", "HEAD")
+        self.git(self.a, "update-ref", "refs/remotes/origin/integration-ready", self.base)
+        with open(os.path.join(self.a, "target", "release", "loft"), "rb") as fh:
+            self.offers.files[f"loft-{scratch.source_stamp(self.a)}-linux-x86_64.gz"] = gzip.compress(fh.read())
+        self.offer()
+        self.edit("src/x.rs", "// edited\n")
+
+    def edit(self, path, text, **kw):
+        write(os.path.join(self.a, path), text)
+        self.compiler(self.a, **kw)
+
+    def refused(self, why, **env):
+        _, err = self.run_(ALLOW="1", **env)
+        self.assertIn("offered loft: None", err)
+        self.assertIn(why, err)
+        self.assertEqual(len(self.logged("build")), 1, err)
+        self.assertIn("lil_elab built here", err)
+        self.assertNotIn("by the loft of", err)
+
+    def test_an_edit_of_rust_alone_builds_nothing(self):
+        for _ in range(2):
+            _, err = self.run_(ALLOW="1")
+            self.assertEqual(self.logged("build"), [], err)
+            self.assertIn(f"by the loft of {self.base[:10]}", err)
+            self.assertRegex(err, rf"offered loft: \(\['lil_elab'\], '.*', '{self.base}'\)")
+
+    def test_the_rust_beside_the_c_runtime_is_no_part_of_it(self):
+        self.edit("src/c/body.rs", "// edited\n")
+        self.assertIn(self.base, self.run_(ALLOW="1")[1])
+        self.assertEqual(self.logged("build"), [])
+
+    def test_an_edited_tool_is_built_by_it_with_the_edit(self):
+        write(os.path.join(self.a, "selfhost", "src", "shared.loft"), "// mine\n")
+        got, err = self.run_(ALLOW="1")
+        self.assertEqual(len(self.logged("build")), 1, err)
+        self.assertIn("// mine", read(got["lil_elab"]))
+        self.assertIn(f"lil_elab built here, by the loft of {self.base[:10]}", err)
+
+    def test_a_tool_the_offered_loft_does_not_build_is_built_by_ones_own(self):
+        broken = read(os.path.join(self.a, "target", "release", "loft")).replace(
+            "out, src, libs", 'sys.exit("error: new syntax")\nout, src, libs')
+        for name, data in self.offers.files.items():
+            if name.startswith("loft-"):
+                stamp = name[5:21]
+                self.offers.files[name] = gzip.compress(re.sub(r"[0-9a-f]{16}", stamp, broken).encode())
+        write(os.path.join(self.a, "selfhost", "src", "shared.loft"), "// mine\n")
+        _, err = self.run_(ALLOW="1")
+        self.assertIn("does not build with the loft of", err)
+        self.assertIn("error: new syntax", err)
+        self.assertIn("offered loft: None", err)
+
+    def test_a_tool_of_ones_own_that_is_ready_is_used(self):
+        self.run_()
+        _, err = self.run_(ALLOW="1")
+        self.assertIn("offered loft: None", err)
+
+    def test_what_every_tool_is_made_of_refuses(self):
+        for path in ("default/a.loft", "src/c/rt.h", "Cargo.toml", "src/c/new.h"):
+            with self.subTest(path):
+                write(self.log, "")
+                shutil.rmtree(self.a + "/target/selfhost-tools", ignore_errors=True)
+                old = read(os.path.join(self.a, path)) if os.path.exists(os.path.join(self.a, path)) else None
+                self.edit(path, "// edited\n" if path != "Cargo.toml" else "# edited\n")
+                self.refused(f"differ in what every tool is made of (1): {path}")
+                if old is None:
+                    os.unlink(os.path.join(self.a, path))
+                else:
+                    write(os.path.join(self.a, path), old)
+
+    def test_another_image_of_the_standard_library_refuses(self):
+        self.edit("src/x.rs", "// image\n", image="another")
+        self.refused("your loft writes another image of the standard library")
+
+    def test_a_loft_that_is_not_the_checkouts_refuses(self):
+        write(os.path.join(self.a, "src", "x.rs"), "// edited again\n")
+        self.refused("was built from other sources than this tree's")
+
+    def test_a_branch_without_integration_refuses(self):
+        self.git(self.a, "update-ref", "-d", "refs/remotes/origin/integration-ready")
+        self.refused("the branch holds no commit of origin/integration-ready")
+
+    def test_a_loft_no_longer_offered_refuses(self):
+        self.offers.files = {n: f for n, f in self.offers.files.items() if not n.startswith("loft-")}
+        self.refused("GitHub does not offer the loft of")
+
+    def test_fetching_ahead_takes_them_too(self):
+        code = ("import os, sys; sys.path.insert(0, sys.argv[1] + '/scripts')\nimport lil_tools_fetch as f\n"
+                "f.OFFERS = os.environ['OFFERS'] + '/tools'; f.OFFER_LIST = os.environ['OFFERS'] + '/list'\n"
+                "f._loads = lambda exe: True\nsys.argv[1:] = sys.argv[2:]\nsys.exit(f.main())")
+        said = subprocess.run([sys.executable, "-c", code, self.a], env=self.env, capture_output=True, text=True).stdout
+        self.assertRegex(said, rf"lil_elab: fetched from GitHub's tools pre-release: ")
+        self.assertIn("lil_vm: must be built here", said)
+        self.assertEqual(self.logged("build"), [])
+
+    def test_a_script_that_does_not_ask_the_override_and_ci_never_take_it(self):
+        for env in ({}, {"ALLOW": "1", "LOFT_LIL_TOOLS": "local"}, {"ALLOW": "1", "CI": "true"}):
+            with self.subTest(env):
+                write(self.log, "")
+                shutil.rmtree(self.a + "/target/selfhost-tools", ignore_errors=True)
+                _, err = self.run_(**env)
+                self.assertEqual(len(self.logged("build")), 1, err)
+                self.assertIn("offered loft: None", err)
 
 
 class Objects(Case):

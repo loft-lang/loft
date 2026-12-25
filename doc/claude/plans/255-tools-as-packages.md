@@ -98,6 +98,24 @@ who changes the tool.
   161 s of one processor for `lil_vm` with nothing edited and every header reused, so it is the
   floor of a build from the state.
 
+## The builder
+
+A tool is a loft program, so any loft that compiles it right may build it.  After an edit of the
+compiler the offered loft of the `integration` commit the branch holds is that builder
+(`selfhost/bench/offered_loft.py`), and the edited loft is what the tools are compared with.
+
+- **It serves while both lofts hand the tools the same things:** the same `default/`, C runtime and
+  dependencies, and the same image of the standard library, byte for byte.  A tool reads nothing
+  else that the edited loft wrote.
+- **What building the tools used to test is tested apart:** the edited loft compiles and runs each
+  checked program, since no tool runs the C it writes.  The limit: its C writer is tested on the
+  programs that are checked, not on the tools' large sources.  `--local-tools` still builds the
+  tools with it, and so does each pass on `integration`.
+- **It is never silent:** each run names the commit whose loft built the tools, or says why the
+  edited one builds them, and the verdicts of the two are kept apart.
+- **It outlives the Rust compiler** (@PLN254): then the offered loft is the only builder there is,
+  and only the comparison with a second compiler goes.
+
 ## The package
 
 ```toml
@@ -126,7 +144,7 @@ means) and `tests/`.  The programs stay where they are until their package needs
 | **E5** — what each file costs, read from GitHub: time, then peak memory, then the front end apart | a child of a process that holds several hundred MiB reports its own peak; `scripts/unit_times.py github:<tool>` lists the files | Built |
 | **E6** — a tool's build on GitHub starts with the objects of the builds before it, of every tool | a second build of unchanged C compiles no file; an edit that changes one C file compiles that one, in each tool that has it; the tool answers as one built from nothing | Built |
 | **E7** — builds that run at the same time in one checkout compile a C file they share once (`src/c_driver.rs`, `split_build`) | three tools built together compile each distinct C file once; a build that is killed leaves no other build waiting; a failed compile fails every build that needs the file | Built |
-| **E8** — the check tools of a checkout with a Rust edit are built and run with the offered loft of the integration commit it holds; its own loft is the side they are compared with | per kind of edit (codegen, runtime headers, operator, image format, standard library) the verdicts equal those of tools the edited loft built; where they cannot, the script says so and builds with the edited loft | Open |
+| **E8** — the check tools of a checkout with a Rust edit are built and run with the offered loft of the integration commit it holds; its own loft is the side they are compared with | per kind of edit (codegen, runtime headers, operator, image format, standard library) the verdicts equal those of tools the edited loft built; where they cannot, the script says so and builds with the edited loft (`selfhost/bench/offered_loft_proof.py`) | Built |
 | **E9** — `scripts/integration.py`: `update` merges `integration-ready` and the suite commit it pins and fetches the builds; `check` checks what the branch changed since; `offer` records a pushed, checked cut where the joins find it | `scripts/integration_test.py`, on stand-in repositories: a pin conflict is resolved, any other stops the merge; an unpushed or unchecked cut is not offered | Done |
 | **E10** — one build of loft and the tools for every system from Ubuntu 24.04 up | each tool passes its own tests on 24.04 before it is offered, and nothing offered asks for a newer glibc than that system has (`tool_cache_test.py`); on 26.10 they write the same C and give the same `lil_check` verdicts as builds linked there | Built; offered from the next pass on |
 | **P2** — `cgen`: README, tests, and the workflow offers a build only when its tests pass | a `cgen` with a seeded defect fails its own tests and is not offered; the C it writes for a fixed set of programs is unchanged | Built: with a product written as a sum in the C, `tools/cgen/tests/records.loft` fails |
