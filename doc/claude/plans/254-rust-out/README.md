@@ -447,8 +447,9 @@ All 1,480 tests inside `src/` have a property and a verdict.
 - **Many rows share a test.**  The 300 unported rows are requirements on about twenty
   features of the tool, and fall to P2 and P4 as those are built.  The 216 of the C runtime
   wait on one decision, below.  The 381 of the port are the real count of tests to write.
-- **291 rows say the port visibly does something else.**  Eleven were run and are in
-  [PORT_WORK.md](PORT_WORK.md) Parts 6 to 8; the rest are read.
+- **291 rows say the port visibly does something else.**  Five were run and differ
+  ([PORT_WORK.md](PORT_WORK.md) Parts 6 and 7), three were run and are equal; the rest are
+  read, and Parts 5 and 8 list the gravest.
 - **41 of the 222 covered rows rest on the suite's attic**, and 14 on a `.loft` test only a
   Rust harness runs.
 - **Nothing here was shown on a defect.**  A covered row is a reading that a test asserts the
