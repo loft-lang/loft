@@ -167,7 +167,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     bind_backing: [],
     promoted_filled: [],
     link_snapshot: -1,
-    link_release: [],
+    link_taken: -1,
     tuple_call_mint: [],
     tuple_member_now: [],
     tuple_moved: [],

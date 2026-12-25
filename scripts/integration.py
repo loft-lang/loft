@@ -9,6 +9,7 @@
                                                integration-ready; a green run is kept for `offer`
     scripts/integration.py offer [--note T]    offer the checked, pushed commit to the joins
     scripts/integration.py offers              what is offered, and what integration has already
+    scripts/integration.py push [--urgent WHY] move `integration` to this commit (the joins alone)
 
 `update` merges and never rebases: the receipts of the tests name commits (`@falsified-at`), and a
 rebase gives those other names.  Both sides move `tests/loft-suite.pin`, so that conflict is solved
@@ -17,12 +18,18 @@ merge of the two in this branch's suite checkout (`LOFT_SUITE_DIR`, else `../lof
 other conflict it stops with the list; solve those, `git add` them and run `update` again, which
 finishes the merge.  A tool's per-file state is fetched by the first build of that tool.
 
-`check` runs `scripts/after.py join`, the suite's rules whose cells changed, and
+`check` runs `scripts/after.py join`, the suite's rules whose cells changed, the walk census of the
+selfhost programs that a changed file reaches, which compiles them, and
 `selfhost/bench/lil_check.py --changed`, all against the merge base with integration-ready.
 
 An offer is a commit under `refs/offers/<branch>` on GitHub, outside the branches: its message
 names the loft commit, the suite commit, the issues and what was run, and its parent is the loft
 commit.  Anyone with a git login writes and reads it.  A new offer of a branch replaces its last.
+
+`push` only moves the branch forward.  With `--urgent`, for an important fix, it first stops the
+checks and the round on integration-ready (STOPPED), so their machines are free for the pass, and
+waits until they have ended.  It stops nothing else, and without `--urgent` nothing at all.  A
+commit whose checks were stopped is not checked: the next move of integration-ready covers it.
 
 Exit 0 when done, 1 when stopped or red, 3 when integration-ready does not exist yet.
 """
@@ -37,6 +44,10 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 READY, INTEGRATION = "origin/integration-ready", "origin/integration"
 PIN = "tests/loft-suite.pin"
+REPO = "loft-lang/loft"
+# What `push --urgent` stops, and only on integration-ready.
+STOPPED = ("ready-checks.yml", "ready-round.yml")
+FORCE_AFTER, GIVE_UP_AFTER = 180, 600   # seconds
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import suite_pin  # noqa: E402
 
@@ -216,7 +227,7 @@ def ran(name, cmd, env):
 def rules_changed(d, old, new):
     """The rules whose cells differ between two suite commits, as `loft-suite run` selects them."""
     names = git("diff", "--name-only", "--diff-filter=AMR", old, new, "--", "rules", cwd=d).splitlines()
-    return sorted({"@FR-" + n.split("/")[-2] for n in names if n.endswith(".loft") and n.count("/") >= 3})
+    return sorted({"@FR-" + n.rsplit("/", 2)[-2] for n in names if n.endswith(".loft") and n.count("/") >= 3})
 
 
 def at_head():
@@ -249,6 +260,8 @@ def check(o):
     if rules:
         steps.append(ran("the changed suite rules", [sys.executable, os.path.join(d, "loft-suite"), "run", "--loft",
                                                      loft, "--mode", "both-c", "--exact", *rules], env))
+    steps.append(ran("the selfhost programs that a changed file reaches", script("scripts", "walk_census.py") + ["--changed", base],
+                     {**env, "LOFT_BIN": loft}))
     steps.append(ran("loft in loft", script("selfhost", "bench", "lil_check.py") + ["--loft", loft, "--changed", base], env))
     if at_head() != at or changed(ROOT):
         sys.exit("the tree was changed during the check: nothing is kept of it")
@@ -322,13 +335,70 @@ def offers(_o):
         if loft is None or commit_of(loft[1]) is None:
             print(f"{name}: not an offer of this script")
             continue
-        has = [b.split("/")[1] for b in (READY, INTEGRATION) if commit_of(b) and holds(loft[1], b)]
+        has = [b.split("/", 1)[1] for b in (READY, INTEGRATION) if commit_of(b) and holds(loft[1], b)]
         if has:
             print(f"{name}: {loft[1][:10]}, {has[0]} has it")
             continue
         more = git("rev-list", "--count", "--no-merges", loft[1], *([f"^{INTEGRATION}"] if commit_of(INTEGRATION) else []))
         print(f"{name}: {more} commits to join, offered {git('log', '-1', '--format=%cr', ref)}")
         print(listed(line for line in body.splitlines()[2:] if line))
+    return 0
+
+
+def gh(*args):
+    p = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
+    if p.returncode:
+        sys.exit(f"gh api {args[-1]}: {(p.stderr or p.stdout).strip()}\nintegration was not pushed")
+    return p.stdout
+
+
+def unfinished():
+    """The runs of STOPPED on integration-ready that wait or go: `[(run id, workflow, its page)]`."""
+    found = []
+    for w in STOPPED:
+        runs = json.loads(gh(f"repos/{REPO}/actions/workflows/{w}/runs?branch=integration-ready&per_page=50"))
+        found += [(r["id"], w, r["html_url"]) for r in runs["workflow_runs"]
+                  if r["status"] != "completed" and r["head_branch"] == "integration-ready"]
+    return found
+
+
+def stop_checks(why):
+    """Stop them and wait until they have ended.  One that starts meanwhile is stopped too."""
+    begin, asked, forced = time.monotonic(), set(), set()
+    print(f"urgent: {why}")
+    while going := unfinished():
+        waited = time.monotonic() - begin
+        if waited > GIVE_UP_AFTER:
+            sys.exit("these do not end; integration was not pushed:\n" + listed(page for _, _, page in going))
+        new = [r for r in going if r[0] not in asked]
+        for run, w, page in new:
+            gh("-X", "POST", f"repos/{REPO}/actions/runs/{run}/cancel")
+            asked.add(run)
+            print(f"stopped {w}  {page}", flush=True)
+        for run, _, _ in going:
+            if waited > FORCE_AFTER and run not in forced:
+                gh("-X", "POST", f"repos/{REPO}/actions/runs/{run}/force-cancel")
+                forced.add(run)
+        if not new:
+            time.sleep(10)
+    if not asked:
+        print("no checks and no round were waiting or going on integration-ready")
+
+
+def push(o):
+    if o.urgent is not None and not o.urgent.strip():
+        sys.exit("say why it is urgent: push --urgent 'the reason'")
+    clean_or_stop()
+    git("fetch", "-q", "--prune", "origin", "+refs/heads/integration*:refs/remotes/origin/integration*")
+    head = commit_of("HEAD")
+    if commit_of(INTEGRATION) == head:
+        sys.exit("integration is at this commit already")
+    if commit_of(INTEGRATION) and not holds(INTEGRATION, "HEAD"):
+        sys.exit("integration has commits this one lacks: it only moves forward, so merge it first")
+    if o.urgent is not None:
+        stop_checks(" ".join(o.urgent.split()))
+    git("push", "-q", "origin", f"{head}:refs/heads/integration")
+    print(f"integration is at {head[:10]}")
     return 0
 
 
@@ -343,6 +413,9 @@ def main():
     p.add_argument("--note", default="", help="what the joins should know")
     p.set_defaults(run=offer)
     sub.add_parser("offers").set_defaults(run=offers)
+    p = sub.add_parser("push")
+    p.add_argument("--urgent", metavar="WHY", help="stop the checks and the round on integration-ready first")
+    p.set_defaults(run=push)
     o = ap.parse_args()
     return o.run(o)
 

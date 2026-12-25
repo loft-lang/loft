@@ -1514,7 +1514,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     return el_cell::read(e, ir::NdVar { n: v }, bc);
   }
   if el_ex_vector::store_text_link(vars, v) {
-    return ex(el::cl(e, "OpGetText", [el::cl(e, "OpVarRef", [ir::NdVar { n: v }]), ir::NdInt { n: 0 }]), ir::TyText { dep: [v] });
+    return ex(el_ex_vector::store_link_read(e, v), ir::TyText { dep: [v] });
   }
   match t {
     TyRefVar { inner } => {
