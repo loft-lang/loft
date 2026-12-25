@@ -140,8 +140,14 @@ fn arg_roots(b: ir::Bundle, arg: ir::Node) -> vector<integer> {
 }
 
 pub fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, visiting: vector<integer>) -> integer {
-  if callee < 0 || callee >= len(b.data.definitions) {
+  nd = len(b.data.definitions);
+  if callee < 0 || callee >= nd {
     return 0;
+  }
+  if len(cw_done) < nd || len(cw_mask) < nd {
+    cd_pad: vector<boolean> = [for i in 0..nd { cw_done[i] ?? false }];
+    cm_pad: vector<integer> = [for i in 0..nd { cw_mask[i] ?? 0 }];
+    return callee_written_mask(b, callee, cd_pad, cm_pad, visiting);
   }
   if cw_done[callee]! {
     return cw_mask[callee]!;
@@ -296,14 +302,17 @@ pub fn call_written_roots(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, 
   match n {
     NdSpan { inner } => return call_written_roots(b, inner, cw_done, cw_mask),
     NdCall { def_nr: callee, args } => {
-      if callee < 0 || callee >= len(b.data.definitions) {
+      nd = len(b.data.definitions);
+      if callee < 0 || callee >= nd {
         return written;
       }
+      cd: vector<boolean> = if len(cw_done) >= nd { cw_done } else { [for i in 0..nd { cw_done[i] ?? false }] };
+      cm: vector<integer> = if len(cw_mask) >= nd { cw_mask } else { [for i in 0..nd { cw_mask[i] ?? 0 }] };
       def = &b.data.definitions[callee]!;
       if def.name.starts_with("Op") {
         return written;
       }
-      pmask = callee_written_mask(b, callee, cw_done, cw_mask, []);
+      pmask = callee_written_mask(b, callee, cd, cm, []);
       no_body = len(def.code) == 0 || (def.code[0]! is NdNull);
       safe_native = def.name == "n_hash_sorted" || def.name == "n_hash_unsorted";
       for arg in args {
@@ -380,9 +389,12 @@ fn bare_returns(n: ir::Node, written: vector<integer>) {
 }
 
 pub fn written_through_locals(b: ir::Bundle, body: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+  nd = len(b.data.definitions);
+  cd: vector<boolean> = if len(cw_done) >= nd { cw_done } else { [for i in 0..nd { cw_done[i] ?? false }] };
+  cm: vector<integer> = if len(cw_mask) >= nd { cw_mask } else { [for i in 0..nd { cw_mask[i] ?? 0 }] };
   written: vector<integer> = [];
   scope_value_struct::find_field_written_vars(b, body, written);
-  walk_written_calls(b, body, cw_done, cw_mask, written);
+  walk_written_calls(b, body, cd, cm, written);
   written
 }
 
@@ -627,8 +639,15 @@ fn lambda_written_fields(b: ir::Bundle, d_nr: integer, cw_done: vector<boolean>,
 }
 
 pub fn closure_written_captures(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>, written: vector<integer>) {
+  nd = len(b.data.definitions);
+  cd: vector<boolean> = if len(cw_done) >= nd { cw_done } else { [for i in 0..nd { cw_done[i] ?? false }] };
+  cm: vector<integer> = if len(cw_mask) >= nd { cw_mask } else { [for i in 0..nd { cw_mask[i] ?? 0 }] };
+  closure_written_captures_in(b, n, cd, cm, written);
+}
+
+fn closure_written_captures_in(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>, written: vector<integer>) {
   match n {
-    NdSpan { inner } => closure_written_captures(b, inner, cw_done, cw_mask, written),
+    NdSpan { inner } => closure_written_captures_in(b, inner, cw_done, cw_mask, written),
     NdBlock { block } => {
       d_nr = closure_build_lambda(n, len(b.data.definitions));
       if d_nr >= 0 {
@@ -653,21 +672,21 @@ pub fn closure_written_captures(b: ir::Bundle, n: ir::Node, cw_done: vector<bool
           }
         }
       }
-      if len(block) > 0 { for ch in block[0]!.operators { closure_written_captures(b, ch, cw_done, cw_mask, written); } }
+      if len(block) > 0 { for ch in block[0]!.operators { closure_written_captures_in(b, ch, cw_done, cw_mask, written); } }
     },
-    NdLoop { block } => if len(block) > 0 { for ch in block[0]!.operators { closure_written_captures(b, ch, cw_done, cw_mask, written); } },
-    NdInsert { items } => { for ch in items { closure_written_captures(b, ch, cw_done, cw_mask, written); } },
-    NdTuple { items } => { for ch in items { closure_written_captures(b, ch, cw_done, cw_mask, written); } },
-    NdParallel { arms } => { for ch in arms { closure_written_captures(b, ch, cw_done, cw_mask, written); } },
-    NdCall { args } => { for ch in args { closure_written_captures(b, ch, cw_done, cw_mask, written); } },
-    NdCallRef { args } => { for ch in args { closure_written_captures(b, ch, cw_done, cw_mask, written); } },
-    NdSet { inner } => closure_written_captures(b, inner, cw_done, cw_mask, written),
-    NdReturn { inner } => closure_written_captures(b, inner, cw_done, cw_mask, written),
-    NdDrop { inner } => closure_written_captures(b, inner, cw_done, cw_mask, written),
-    NdYield { inner } => closure_written_captures(b, inner, cw_done, cw_mask, written),
-    NdTuplePut { inner } => closure_written_captures(b, inner, cw_done, cw_mask, written),
-    NdIf { cond, t, f } => { closure_written_captures(b, cond, cw_done, cw_mask, written); closure_written_captures(b, t, cw_done, cw_mask, written); closure_written_captures(b, f, cw_done, cw_mask, written); },
-    NdIter { create, next, init } => { closure_written_captures(b, create, cw_done, cw_mask, written); closure_written_captures(b, next, cw_done, cw_mask, written); closure_written_captures(b, init, cw_done, cw_mask, written); },
+    NdLoop { block } => if len(block) > 0 { for ch in block[0]!.operators { closure_written_captures_in(b, ch, cw_done, cw_mask, written); } },
+    NdInsert { items } => { for ch in items { closure_written_captures_in(b, ch, cw_done, cw_mask, written); } },
+    NdTuple { items } => { for ch in items { closure_written_captures_in(b, ch, cw_done, cw_mask, written); } },
+    NdParallel { arms } => { for ch in arms { closure_written_captures_in(b, ch, cw_done, cw_mask, written); } },
+    NdCall { args } => { for ch in args { closure_written_captures_in(b, ch, cw_done, cw_mask, written); } },
+    NdCallRef { args } => { for ch in args { closure_written_captures_in(b, ch, cw_done, cw_mask, written); } },
+    NdSet { inner } => closure_written_captures_in(b, inner, cw_done, cw_mask, written),
+    NdReturn { inner } => closure_written_captures_in(b, inner, cw_done, cw_mask, written),
+    NdDrop { inner } => closure_written_captures_in(b, inner, cw_done, cw_mask, written),
+    NdYield { inner } => closure_written_captures_in(b, inner, cw_done, cw_mask, written),
+    NdTuplePut { inner } => closure_written_captures_in(b, inner, cw_done, cw_mask, written),
+    NdIf { cond, t, f } => { closure_written_captures_in(b, cond, cw_done, cw_mask, written); closure_written_captures_in(b, t, cw_done, cw_mask, written); closure_written_captures_in(b, f, cw_done, cw_mask, written); },
+    NdIter { create, next, init } => { closure_written_captures_in(b, create, cw_done, cw_mask, written); closure_written_captures_in(b, next, cw_done, cw_mask, written); closure_written_captures_in(b, init, cw_done, cw_mask, written); },
     _ => {}
   }
 }

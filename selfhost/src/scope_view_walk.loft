@@ -559,6 +559,10 @@ fn ensure_ss_memo(c: VWCache, b: ir::Bundle, eff_d: integer, f: ir::Function) {
 }
 
 fn reset_walk(w: VW, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, copy_on: boolean, load_defs: boolean) {
+  while len(w.cache.cw_done) < len(b.data.definitions) {
+    w.cache.cw_done += [false];
+    w.cache.cw_mask += [0];
+  }
   n = scope_fn::count(f);
   eff_d = if d_nr >= 0 { d_nr } else { scope_fn::fn_def_nr(b, f) };
   alias_p: vector<integer> = [];

@@ -8,7 +8,9 @@
 
 use super::Scopes;
 use super::arm_lift::is_discharge_hoist;
-use super::backings::{producer_owned_vectors, vector_call_buffers, vector_literal_backings};
+use super::backings::{
+    producer_owned_vectors, snapshot_backings, vector_call_buffers, vector_literal_backings,
+};
 use super::buffers::{body_block_mut, lazy_buffer_mints, reuse_record_buffers};
 use super::capture_builds::capture_build_backings;
 use super::closure_keep::closure_keep_set;
@@ -199,9 +201,11 @@ pub(super) fn run_scan_phase(
         loops: vec![],
         loop_refills: vec![],
         vector_backings: vector_literal_backings(orig_code, orig_vars, data),
+        snapshot_backings: snapshot_backings(orig_code, orig_vars, data),
         vector_call_buffers: vector_call_buffers(orig_code, orig_vars),
         producer_owned: HashMap::default(),
         promoted_filled: HashSet::default(),
+        link_snapshot: None,
         scan_depth: 0,
         lift_counter: 0,
         lift_vars: Vec::new(),

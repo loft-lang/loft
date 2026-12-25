@@ -178,7 +178,7 @@ impl Scopes<'_> {
     /// An unknown or ambiguous target answers `None`: the result is not lifted,
     /// which is the pre-existing behaviour (it leaks, and a leak is recoverable
     /// where a premature free is not).
-    fn callref_owned_return(
+    pub(super) fn callref_owned_return(
         &self,
         val: &Value,
         data: &Data,
@@ -889,11 +889,16 @@ impl Scopes<'_> {
         // `LOFT_NO_BLOCK_TAIL_LIFT=1` leaves it inline.
         if let Value::Block(bl) = val.unspan()
             && !matches!(bl.name, "ncc" | "ncr" | "Object")
-            && bl.result.depend().is_empty()
             && let Some(last) = bl.operators.last()
             && match last.unspan() {
-                Value::Call(..) => true,
-                Value::Block(inner) => !matches!(inner.name, "ncc" | "ncr" | "Object"),
+                Value::Call(..) => bl.result.depend().is_empty(),
+                // The type of a call through a function value names an argument whatever the
+                // function does with it, so it decides nothing here: `callref_owned_return` does.
+                Value::CallRef(..) => crate::keys::opaque_call_tail_lift(),
+                Value::Block(inner) => {
+                    !matches!(inner.name, "ncc" | "ncr" | "Object")
+                        && (bl.result.depend().is_empty() || crate::keys::opaque_call_tail_lift())
+                }
                 _ => false,
             }
             && !crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_TAIL_LIFT").is_some())

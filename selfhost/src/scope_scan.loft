@@ -355,6 +355,8 @@ pub struct Scopes {
   // backing the latest bind of a vector local filled (`bind_backing`, -1: none); the vector
   // locals promoted onto the return buffer a statement already filled (`promoted_filled`).
   pub vector_backings: vector<VarList>,
+  // Per literal backing, the backing of the snapshot it was built from (`snapshot_backings`).
+  pub snapshot_backings: vector<VarList>,
   // Confined `__vdb`/local → block scope on the rescan (-1: none).
   pub confined: vector<integer>,
   pub vector_call_buffers: vector<VarList>,
@@ -363,6 +365,10 @@ pub struct Scopes {
   // Per path, so an arm that bound an earlier backing releases its own (loft#1607).
   pub bind_backing: vector<integer>,
   pub promoted_filled: vector<integer>,
+  // the `&` variable whose displaced record was set aside at the install before its whole write
+  // (-1 for none), with the release that write owes (`scope_drops::link_install_snapshot`)
+  pub link_snapshot: integer,
+  pub link_release: vector<ir::Node>,
   // The tuple facts: per tuple local, the members its latest assignment
   // minted and their claimant (`tuple_call_mint`, a claim -1 for a sole owner, loft#1511: the
   // fact `@FR-H-Drop`'s cascade before the member's free needs) and the backing each vector
@@ -1492,7 +1498,14 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
     },
     NdInsert { items } => ir::NdInsert { items: [for x in items { scan(s, b, x, f) }] },
     NdDrop { inner } => {
-      scanned = drop_span_peel(scan(s, b, scope_args::opened_value_call(inner), f));
+      // `@FR-O-Complete` — a discarded branch: the arm that ran made the value, so each arm's
+      // answer gets its owner here, as a branch in an argument's place does.
+      opened = if own::opaque_call_tail_lift() && scope_args::is_value_branch(inner) && scope_args::arm_tails_need_binding(s, b, inner, scope_fn::NONE, f) {
+        scope_args::lift_join_arm_tails(s, b, inner, s.scope, scope_fn::NONE, f)
+      } else {
+        scope_args::opened_value_call(inner)
+      };
+      scanned = drop_span_peel(scan(s, b, opened, f));
       // loft#490 — a discarded result that owns a fresh store is bound to a `__lift_N`.
       match scanned {
         NdInsert { items } => {

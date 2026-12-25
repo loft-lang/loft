@@ -1842,6 +1842,16 @@ pub fn block_local_unrename() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_BLOCK_LOCAL_UNRENAME"))
 }
 
+/// `@FR-B-Ref-Write` with `@FR-H-Drop`'s reassignment clause, **DEFAULT ON**, both backends: a
+/// whole value written through a `&` variable releases the one it displaces, and the new value's
+/// lease moves with it.  `LOFT_NO_LINK_DISPLACE=1` lets the old value go with no hook, and the new
+/// one runs its hook in the callee too (loft#3004).
+#[must_use]
+pub fn link_displace() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LINK_DISPLACE"))
+}
+
 /// `@FR-B-Scope` with `@FR-H-Drop`'s reassignment clause, **DEFAULT ON**, both backends: a
 /// statement binding a name whose earlier binding has ended displaces nothing, so the name is
 /// split before the scope pass asks what the bind displaces.  `LOFT_NO_SPLIT_BEFORE_REBIND=1`
@@ -1911,6 +1921,14 @@ pub fn no_moved_buffer() -> bool {
 pub fn binds_in_arms() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_BINDS_IN_ARMS"))
+}
+
+/// `@FR-H-Drop`'s reassignment clause, **DEFAULT ON**, both backends: a vector literal that reads
+/// the vector it replaces releases the old elements at the statement's end, from the snapshot it
+/// took of them (loft#2993).  `LOFT_NO_SNAPSHOT_RELEASE=1` runs their hooks at the scope's end.
+pub fn snapshot_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_SNAPSHOT_RELEASE"))
 }
 
 /// `@FR-H-Drop`'s scope-end clause, **DEFAULT ON**, both backends: where the paths that reach a
@@ -4311,6 +4329,15 @@ pub fn other_bind_dep_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_OTHER_BIND_DEP"))
 }
 
+/// `@FR-O-Owner` (loft#3006) — `LOFT_NO_FN_VALUE_TAIL_LIFT=1` leaves the answer of a call
+/// through a function value without an owner where it ends a block used inline, an arm whose
+/// function value nothing resolves, or a branch whose value is dropped.
+#[must_use]
+pub fn opaque_call_tail_lift() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_FN_VALUE_TAIL_LIFT"))
+}
+
 /// `@FR-L-CapOne` — `LOFT_NO_ONE_CAPTURE_SLOT=1` lets every slot of one closure record release
 /// the store it names, so a struct captured beside a view into it is freed twice.
 #[must_use]
@@ -4609,6 +4636,15 @@ pub fn literal_member_copy() -> bool {
 pub fn literal_member_view() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_MEMBER_VIEW"))
+}
+
+/// `LOFT_NO_CHECKED_MEMBER_COPY=1` — a droppable member read behind a `!` (`[b[0]!.r]`), or an
+/// element of a call's vector or a vector literal (`[two()[1]!]`), is copied without the refusal
+/// again, and its hook runs twice or never (loft#3008, `lease::block_member_root`).
+#[must_use]
+pub fn checked_member_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CHECKED_MEMBER_COPY"))
 }
 
 /// `LOFT_NO_NCC_WITNESS_HANDOVER=1` — a witnessed local rebound in a loop from a `??` keeps viewing

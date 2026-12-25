@@ -9,6 +9,7 @@ use ir;
 use load;
 use lib_ids;
 use per_file;
+use opt_names;
 use call_groups;
 use scope_placed_facts;
 use opt_non_sentinel;
@@ -252,48 +253,49 @@ fn remap_type(t: ir::TypeT, dm: hash<DefMapEntry[old_d]>) -> ir::TypeT {
   }
 }
 
-fn remap_node(n: ir::Node, dm: hash<DefMapEntry[old_d]>) -> ir::Node {
+fn remap_node(n: ir::Node, dm: hash<DefMapEntry[old_d]>, names: per_file::FileNames) -> ir::Node {
   match n {
-    NdCall { def_nr, args } => ir::NdCall { def_nr: remap_def_nr(dm, def_nr), args: [for a in args { remap_node(a, dm) }] },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: remap_def_nr(dm, def_nr), args: [for a in args { remap_node(a, dm, names) }] },
     NdFnRef { def_nr, var, t } => ir::NdFnRef { def_nr: remap_def_nr(dm, def_nr), var: var, t: [for ft in t { remap_type(ft, dm) }] },
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: remap_node(inner, dm) },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: remap_node(inner, dm) },
-    NdIf { cond, t, f } => ir::NdIf { cond: remap_node(cond, dm), t: remap_node(t, dm), f: remap_node(f, dm) },
-    NdReturn { inner } => ir::NdReturn { inner: remap_node(inner, dm) },
-    NdDrop { inner } => ir::NdDrop { inner: remap_node(inner, dm) },
-    NdYield { inner } => ir::NdYield { inner: remap_node(inner, dm) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: remap_node(inner, dm) },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { remap_node(a, dm) }] },
-    NdInsert { items } => ir::NdInsert { items: [for it in items { remap_node(it, dm) }] },
-    NdTuple { items } => ir::NdTuple { items: [for it in items { remap_node(it, dm) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for ar in arms { remap_node(ar, dm) }] },
+    NdSpan { pos, inner } => ir::NdSpan { pos: per_file::position_as(names, pos), inner: remap_node(inner, dm, names) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: remap_node(inner, dm, names) },
+    NdIf { cond, t, f } => ir::NdIf { cond: remap_node(cond, dm, names), t: remap_node(t, dm, names), f: remap_node(f, dm, names) },
+    NdReturn { inner } => ir::NdReturn { inner: remap_node(inner, dm, names) },
+    NdDrop { inner } => ir::NdDrop { inner: remap_node(inner, dm, names) },
+    NdYield { inner } => ir::NdYield { inner: remap_node(inner, dm, names) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: remap_node(inner, dm, names) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { remap_node(a, dm, names) }] },
+    NdInsert { items } => ir::NdInsert { items: [for it in items { remap_node(it, dm, names) }] },
+    NdTuple { items } => ir::NdTuple { items: [for it in items { remap_node(it, dm, names) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for ar in arms { remap_node(ar, dm, names) }] },
     NdBlock { block } => {
       bl = block[0]!;
       bl.result = [for rt in bl.result { remap_type(rt, dm) }];
-      bl.operators = [for op in bl.operators { remap_node(op, dm) }];
+      bl.operators = [for op in bl.operators { remap_node(op, dm, names) }];
       ir::NdBlock { block: [bl] }
     },
     NdLoop { block } => {
       bl = block[0]!;
       bl.result = [for rt in bl.result { remap_type(rt, dm) }];
-      bl.operators = [for op in bl.operators { remap_node(op, dm) }];
+      bl.operators = [for op in bl.operators { remap_node(op, dm, names) }];
       ir::NdLoop { block: [bl] }
     },
     NdIter { var, create, next, init } => ir::NdIter {
       var: var,
-      create: remap_node(create, dm),
-      next: remap_node(next, dm),
-      init: remap_node(init, dm),
+      create: remap_node(create, dm, names),
+      next: remap_node(next, dm, names),
+      init: remap_node(init, dm, names),
     },
     _ => n,
   }
 }
 
-fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>) -> ir::Definition {
+fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>, names: per_file::FileNames) -> ir::Definition {
   orig = b.data.definitions[d_nr]!;
   keep_body = body_travels(b, d_nr);
   out = orig;
   out.source = HEADER_SOURCE;
+  out.position = per_file::position_as(names, orig.position);
   out.known_type = remap_tp_nr(tm, orig.known_type);
   if orig.parent >= 0 && orig.parent < len(b.data.definitions) {
     out.parent = remap_def_nr(dm, orig.parent);
@@ -314,12 +316,12 @@ fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, 
       na.name = "__ref_at_{a#index}";
     }
     na.typedef = [for at in a.typedef { remap_type(at, dm) }];
-    na.value = [for av in a.value { remap_node(av, dm) }];
+    na.value = [for av in a.value { remap_node(av, dm, names) }];
     attrs += [na];
   }
   out.attributes = attrs;
   if keep_body {
-    out.code = [for c in orig.code { remap_node(c, dm) }];
+    out.code = [for c in orig.code { remap_node(c, dm, names) }];
     fn_copy = orig.variables;
     fn_copy.variables = [for v in orig.variables.variables {
       nv = v;
@@ -346,6 +348,7 @@ fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, 
     fn_copy.inline_refs = [];
     out.variables = fn_copy;
   }
+  out.variables.file = per_file::file_as(names, orig.variables.file);
   out
 }
 
@@ -477,12 +480,17 @@ pub fn write_header_for_source(
     type_keys += [lib_ids::key(tn, b, otp)];
   }
 
+  home = per_file::dir_of(hdr_path);
+  names = per_file::storing_names(home, src_file);
   hdr_defs: vector<ir::Definition> = [];
   for d_nr in own_defs {
-    hdr_defs += [declaration_copy(b, d_nr, dm, tm)];
+    hdr_defs += [declaration_copy(b, d_nr, dm, tm, names)];
   }
   for sd in stub_defs {
-    hdr_defs += [make_stub(tn, b, sd, dm, tm)];
+    stub = make_stub(tn, b, sd, dm, tm);
+    stub.position = per_file::position_as(names, stub.position);
+    stub.variables.file = per_file::file_as(names, stub.variables.file);
+    hdr_defs += [stub];
   }
 
   hb = ir::empty_bundle();
@@ -494,9 +502,14 @@ pub fn write_header_for_source(
 
   // Build `.hdr.keys` lines.
   build_sig = env_variable("LOFT_BUILD_SIG") ?? "selfhost-v1";
+  roots = (env_variable("LOFT_SOURCE_ROOTS") ?? "").split('\n');
+  main_root = if len(roots) > 0 { roots[0]! } else { "" };
+  std_root = if len(roots) > 1 { roots[1]! } else { "" };
+  file_name = opt_names::name_from(src_file, main_root, std_root);
   klines: vector<text> = [
     "{own_count}",
-    "@source {src_len}",
+    "@source {src_len} {per_file::content_hash(src_content)}",
+    "@file {file_name}",
     "@build {build_sig}",
     "@components 0",
   ];
@@ -515,7 +528,7 @@ pub fn write_header_for_source(
   for ls in used_libs {
     lbl = per_file::get_source_label(st, b, ls);
     lp = per_file::get_source_path(st, ls);
-    klines += ["@use {lbl}\t{lp}"];
+    klines += ["@use {lbl}\t{per_file::stored_file(home, lp)}"];
   }
   for ai in st.applied_imports {
     if ai.into_source == source {

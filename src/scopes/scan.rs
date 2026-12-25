@@ -1134,7 +1134,18 @@ impl Scopes<'_> {
                 Value::Insert(ops.iter().map(|v| self.scan(v, function, data)).collect())
             }
             Value::Drop(inner) => {
-                let opened = super::args::opened_value_call(inner);
+                let mut opened = super::args::opened_value_call(inner);
+                // `@FR-O-Complete` — a discarded branch: the arm that ran made the value, so
+                // each arm's answer gets its owner here, as a branch in an argument's place does.
+                if opened.is_none()
+                    && crate::keys::opaque_call_tail_lift()
+                    && Self::is_value_branch(inner)
+                    && self.arm_tails_need_binding(inner, u16::MAX, data, function)
+                {
+                    let mut rw = (**inner).clone();
+                    self.lift_join_arm_tails(&mut rw, self.scope, u16::MAX, function, data);
+                    opened = Some(rw);
+                }
                 let scanned = self.scan(opened.as_ref().unwrap_or(inner), function, data);
                 // loft#2677 — the scanned value may carry its source position: a `Span` around
                 // the `Insert` a lifted argument made (`visit(t, []);`, the vector literal hoisted)

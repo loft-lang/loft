@@ -348,7 +348,7 @@ loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuil
 such a store, a record's or a collection's (`Data::release_cascade_nr`;
 `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records only), no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
 caller's call buffer, and answered by no call on any path here (the callee answered a store of
-its own), it holds a record nobody built (`LOFT_RECORDS_NO_PLACEHOLDER=1` reads it as built).
+its own), it holds a record nobody built, as does a vector literal's backing no element was put in (`LOFT_RECORDS_NO_PLACEHOLDER=1` reads both as built).  An element copied out of such a backing shares its lease (`LOFT_RECORDS_NO_ELEMENT_LEASE=1` lets it be).
 A stored reference's holder is rooted through field AND element reads (`b.hs[i].r = …`): an
 element of a parameter's collection is the caller's record, so a reference written there naming
 a record this frame releases is read by the caller after its end
@@ -724,7 +724,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 
 - `LOFT_NO_HELD_FN_SKIP_FREE`, `LOFT_NO_VALUE_NAMES`, `LOFT_NO_ONE_CAPTURE_SLOT` — a captured fn-ref's record released by the cascade and the frame; by two records that each captured one value of a local; a captured store released by each slot of one record that names it.
 - `LOFT_NO_FIELD_WRITE_RELEASE`, `LOFT_NO_CALLED_ARGUMENT_ANSWER`, `LOFT_NO_LENT_CLOSURE_COPY` — a fn field written again leaves the record it replaces unreleased, and an unnamed answer of a call that was lent a closure is released by nobody (leaks).
-- `LOFT_NO_BORROWED_DISPLACED_STRIP` — a borrowing record keeps its parse-time displaced release.
+- `LOFT_NO_BORROWED_DISPLACED_STRIP` — a borrowing record keeps its parse-time displaced release; `LOFT_NO_FN_VALUE_TAIL_LIFT` — no closure record, but the answer of a function value, released by nobody or twice.
 - `LOFT_NO_NULL_SLOT_GENERATION` — two builds over one null local never group; both own it.
 - `LOFT_NO_EVERY_BUILD_BACKING` — only the last build's backing is handed to a record.
 - `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS` — a staying record owns a join-bound capture rebound later.

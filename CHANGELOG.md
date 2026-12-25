@@ -78,6 +78,12 @@ absent record.  It takes a `null` arm, else `_`; where neither is written the ma
 null and says so where that null is stored.  Write a `null` arm, or `match v ?? [] { … }` where
 absent means empty.  No program in the libraries or games we checked relied on the old reading.
 
+**A copy of a value with an `operator drop` out of its container is refused in more spellings.**
+`p = [b[0].r]` was refused already, because `b` still releases that value and the copy would
+release it again.  Now `[b[0]!.r]`, `[make()[1]!]` and `q = [q[1]!]` are refused too; they
+compiled, and in most places the drop ran twice or not at all.  Read the value where it lives, or build
+a new one.
+
 **A length kept in a local no longer proves an index.**  `n = len(v); … v[n - 1]` now reads as
 `τ?`, as any other variable index does, so storing it into a non-null slot warns.  Whether `n`
 still equals `len(v)` at the read depended on every function the calls in between reach, so the
@@ -507,9 +513,12 @@ release refuses it and says so, rather than reading it wrong.
 interpreter could stop a correct program with "a store was freed twice" (loft#3020).  A compiled
 program was right already.
 
-**Two records made in one function, each captured by a closure, compile.**  Where their elements
-had a drop hook and each record was handed to a function with its closure, the compiler never
-finished.
+**A vector bound to a call or to itself keeps what it holds.**  After
+`w = if c { f() } else { w }`, where `f` is a function value, `w += [x]` answered `[x]` alone:
+everything `w` held was gone.  In a loop, `w = if c { grow(w) } else { w }` lost it as well, for a
+named function too.  Both now answer what they say.  In the same shapes, a call through a function
+value that ends a block (`total({ …; f() })`), or whose answer is dropped, no longer leaks, and
+`w = if c { f() } else { g() }` no longer frees a store twice.
 
 **A closure that captures a value and a part of it frees the value once.**  `q = o.i;
 fn() { q.a + o.k }`, with `o` a local of the function that answers the closure, freed `o` twice,
@@ -525,6 +534,16 @@ to a part of `o`.
 **A closure keeps its own copy of what a plain bind holds.**  `c = o.i; d = o.j` captured by two
 closure fields of one struct read freed memory once one of them was replaced, and a closure in a
 field that changed `c` changed `o.i` as well.
+
+**A whole value written through a `&` variable releases the one it replaces.**  With
+`fn swap(q: &Res) { q = Res { id: 2 }; }` and an `operator drop` on `Res`, the old value's hook
+never ran and the new value's ran twice, once inside `swap`.  Now the old value is released at the
+end of the write, and the new one once, by the variable that holds it.  The same holds for an
+enum, a value that may be null and a vector.
+
+**Two records made in one function, each captured by a closure, compile.**  Where their elements
+had a drop hook and each record was handed to a function with its closure, the compiler never
+finished.
 
 **A closure called straight from a call that may hand back its argument is released.**  In
 `f = made(4); either(c, f)()`, where `either` answers `f` or a closure of its own, the one it made
@@ -4767,7 +4786,6 @@ the health channel reporting fine.
 A store image begins with a four-byte marker, and binding now checks it. Any source that
 is reachable but is not an image raises a fault with a reason, the same way a missing
 file always did.
-
 
 One thing changed for a *damaged* image: a file whose first four bytes are gone is now
 refused rather than read. It used to answer correctly if the pages your keys needed

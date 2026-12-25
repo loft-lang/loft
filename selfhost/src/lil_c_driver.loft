@@ -207,6 +207,15 @@ fn copy_file_bytes(src: text, dst: text) -> boolean {
   write_bytes(dst, bs!)
 }
 
+// Keep `src` as `dst`: written under a private name and moved, so a concurrent build sees the
+// whole file or none.
+fn publish_file(src: text, dst: text, tag: text) {
+  staged = "{dst}.{tag}.tmp";
+  if !copy_file_bytes(src, staged) || !move(staged, dst).ok() {
+    _ = delete(staged);
+  }
+}
+
 fn native_cache_dir_for(prog_path: text) -> text {
   env_dir = env_variable("LOFT_NATIVE_CACHE_DIR") ?? "";
   if env_dir != "" {
@@ -479,28 +488,48 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       todo_uo += [uo];
       todo_cached += [cached_o];
     }
-    // Compile uncached C units up to `units_jobs()` in parallel.
+    // Compile uncached C units up to `units_jobs()` in parallel.  Builds that run at the same
+    // time share them: a unit another build is compiling is put off, and taken from the cache once
+    // that build has kept it.
     width = units_jobs();
+    to_start: vector<integer> = [for i in 0..len(todo_cmd) { i }];
+    act_claim: vector<integer> = [];
     act_i: vector<integer> = [];
     act_p: vector<process::Process> = [];
-    next_u = 0;
     done_u = 0;
     n_todo = len(todo_cmd);
-    #ends "each uncached unit is spawned once and harvested once, or aborts early on failure"
+    #ends "each uncached unit is compiled once or taken from the build that claims it; a claim ends with its process, and a failure aborts"
     while done_u < n_todo && !failed {
-      #ends "spawns up to `width` concurrent `cc -c` processes"
-      while len(act_i) < width && next_u < n_todo {
-        pr = todo_cmd[next_u]!.start();
+      at = 0;
+      #ends "asks each unit left to start once: it is started, taken from the cache, or put off"
+      while len(act_i) < width && at < len(to_start) {
+        k = to_start[at]!;
+        held = -2;
+        if !no_cache {
+          held = crt::claim("{todo_cached[k]!}.claim", if len(act_i) == 0 { 20 } else { 0 });
+          if held == crt::CLAIMED_ELSEWHERE {
+            at += 1;
+            continue;
+          }
+          if exists(todo_cached[k]!) && copy_file_bytes(todo_cached[k]!, todo_uo[k]!) {
+            crt::unclaim(held, "{todo_cached[k]!}.claim");
+            to_start.remove(at);
+            done_u += 1;
+            continue;
+          }
+        }
+        to_start.remove(at);
+        pr = todo_cmd[k]!.start();
+        act_i += [k];
+        act_p += [pr];
+        act_claim += [held];
         if pr.error != "" {
           run_res = process::Run { ok: false, code: 1, stdout: "", stderr: pr.error, timed_out: false };
           failed = true;
           break;
         }
-        act_i += [next_u];
-        act_p += [pr];
-        next_u += 1;
       }
-      if failed || len(act_i) == 0 {
+      if failed {
         break;
       }
       progressed = false;
@@ -511,8 +540,13 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
         if act_p[ai]!.wait(wms) {
           k = act_i[ai]!;
           cd = act_p[ai]!.code;
+          if cd == 0 && !no_cache {
+            publish_file(todo_uo[k]!, todo_cached[k]!, tmp_tag);
+          }
+          crt::unclaim(act_claim[ai]!, "{todo_cached[k]!}.claim");
           act_i.remove(ai);
           act_p.remove(ai);
+          act_claim.remove(ai);
           done_u += 1;
           progressed = true;
           if cd != 0 {
@@ -520,8 +554,6 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
             run_res = todo_cmd[k]!.run(timeout: timeout_ms);
             failed = true;
             break;
-          } else if !no_cache {
-            _ = copy_file_bytes(todo_uo[k]!, todo_cached[k]!);
           }
         } else {
           ai += 1;
@@ -530,6 +562,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     }
     for pr in act_p {
       pr.stop();
+      crt::unclaim(act_claim[pr#index]!, "{todo_cached[act_i[pr#index]!]!}.claim");
     }
     if !failed {
       for sh in shims {

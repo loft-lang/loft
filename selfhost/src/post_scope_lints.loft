@@ -75,7 +75,22 @@ fn remove_view_owner(view_owners: &vector<VarMove>, vname: text) {
   view_owners = kept;
 }
 
-fn proj_recv_idx(p: syntax::Syntax, idx: integer) -> integer {
+// The node a chain of `!` and `?` checks: each answers the value it is written on, so what is copied,
+// viewed or moved is that value (`@FR-H-Copy-Refuse`, `@FR-H-Move`).
+fn checked_value(p: syntax::Syntax, idx: integer) -> integer {
+  cur = idx;
+  #ends "cur descends to a child syntax node each round; the syntax tree is finite and any other node returns"
+  while cur >= 0 && cur < len(p.nodes) {
+    match p.nodes[cur]! {
+      SPostfix { e } => { if e == null { return cur; } cur = e!; },
+      _ => { return cur; }
+    }
+  }
+  cur
+}
+
+fn proj_recv_idx(p: syntax::Syntax, idx0: integer) -> integer {
+  idx = checked_value(p, idx0);
   if idx < 0 || idx >= len(p.nodes) {
     return -1;
   }
@@ -91,7 +106,7 @@ fn proj_recv_idx(p: syntax::Syntax, idx: integer) -> integer {
 // (`x = mk().r`)?  An element, a member that is a collection and a deeper read hold the whole
 // answer for as long as the name lives (`@FR-H-Drop`), so they copy nothing.
 fn copies_call_member(b: ir::Bundle, p: syntax::Syntax, idx: integer, tp: ir::TypeT) -> boolean {
-  if p.nodes[idx]! is SIndex || !(el_types::base(tp) is TyReference) || !type_refuses_copy(b, tp) {
+  if p.nodes[checked_value(p, idx)]! is SIndex || !(el_types::base(tp) is TyReference) || !type_refuses_copy(b, tp) {
     return false;
   }
   recv = proj_recv_idx(p, idx);
@@ -140,7 +155,7 @@ fn is_temp_call_proj(b: ir::Bundle, p: syntax::Syntax, idx: integer) -> boolean 
         }
         return false;
       }
-      SParen { e } => {
+      SParen { e } | SPostfix { e } => {
         if e != null {
           cur = e!;
           continue;
@@ -423,9 +438,10 @@ fn classify_syn_copy_source(
   view_owners: vector<VarMove>,
   loop_vars: vector<VarMove>,
   caller_records: vector<text>,
-  idx: integer,
+  idx0: integer,
   is_return: boolean
 ) -> SourceClass {
+  idx = checked_value(p, idx0);
   none = SourceClass { kind: "fresh", who: "", tp_name: "" };
   if idx < 0 || idx >= len(p.nodes) {
     return none;
@@ -576,6 +592,10 @@ fn syn_root_var(p: syntax::Syntax, idx: integer) -> text {
       if e != null { cur = e!; continue; }
       return "";
     }
+    if nd is SPostfix { e } {
+      if e != null { cur = e!; continue; }
+      return "";
+    }
     return "";
   }
   ""
@@ -608,7 +628,8 @@ fn syn_tuple_place_type(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, i
 }
 
 #long "inherited"
-fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx: integer) -> boolean {
+fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0: integer) -> boolean {
+  idx = checked_value(p, idx0);
   if idx < 0 || idx >= len(p.nodes) {
     return false;
   }
@@ -668,13 +689,9 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx:
     SIndex { e: recv, range: is_rng } => {
       if !is_rng {
         if recv == null { return false; }
-        rname = syn_root_var(p, recv!);
-        if rname != "" {
-          rtp = el_types::base(find_var_type(def.variables, rname));
-          if rtp is TyVector { inner } {
-            return type_refuses_copy(b, inner);
-          }
-        }
+        // An element releases what its collection does (loft#3008), whether a name, a member, a call or a
+        // literal answers that collection.
+        return slice_copies(b, p, def, recv!);
       }
     }
     SStructLit { name: sname, base } => {
@@ -799,10 +816,11 @@ fn check_placed_expr(
   loop_vars: vector<VarMove>,
   caller_records: vector<text>,
   at: integer,
-  expr_idx: integer,
+  expr_idx0: integer,
   is_return: boolean
 ) {
-  p = e.p;
+  p = &e.p;
+  expr_idx = checked_value(p, expr_idx0);
   if expr_idx < 0 || expr_idx >= len(p.nodes) {
     return;
   }
@@ -954,13 +972,14 @@ fn check_bind_slot(
   loop_defined: vector<text>,
   caller_records: vector<text>,
   at: integer,
-  expr_idx: integer,
+  expr_idx0: integer,
   in_loop: boolean,
   lname: text,
   lifted: boolean,
   moved_vars: &vector<VarMove>
 ) {
-  p = e.p;
+  p = &e.p;
+  expr_idx = checked_value(p, expr_idx0);
   if expr_idx < 0 || expr_idx >= len(p.nodes) {
     return;
   }
@@ -1042,7 +1061,8 @@ fn check_bind_slot(
 
 // The variable a projection `idx` reads a member of (`s` of `s.h`, `v[i]`, `t.0`), or `""` for
 // any other node and for a member of a call's result.
-fn bound_member_root(p: syntax::Syntax, idx: integer) -> text {
+fn bound_member_root(p: syntax::Syntax, idx0: integer) -> text {
+  idx = checked_value(p, idx0);
   is_member = match p.nodes[idx]! {
     SMember { call } => !call,
     SIndex { range } => !range,
@@ -1066,12 +1086,13 @@ fn check_structure_slot(
   loop_defined: vector<text>,
   caller_records: vector<text>,
   at: integer,
-  expr_idx: integer,
+  expr_idx0: integer,
   allow_local_move: boolean,
   in_loop: boolean,
   moved_vars: &vector<VarMove>
 ) {
-  p = e.p;
+  p = &e.p;
+  expr_idx = checked_value(p, expr_idx0);
   if expr_idx < 0 || expr_idx >= len(p.nodes) {
     return;
   }
@@ -1351,7 +1372,7 @@ fn walk_fn_lints(
     }
     SFor { binds: fbinds, source, filter, body } => {
       check_reads_of_spent(cx, source, moved_vars, spent_seen, "");
-      walk_expr_structures(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+      walk_loop_source(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
       saved_len = len(loop_vars);
       saved_def_len = len(loop_defined);
       raw_src = syn_root_var(cx.p, source);
@@ -1435,7 +1456,7 @@ fn walk_fn_lints(
       if rhs != null {
         check_reads_of_spent(cx, rhs!, moved_vars, spent_seen, "");
         if !amp {
-          rnd = cx.p.nodes[rhs!]!;
+          rnd = cx.p.nodes[checked_value(cx.p, rhs!)]!;
           is_proj_view = match rnd {
             SMember { call } => !call,
             SIndex { range } => !range,
@@ -1501,7 +1522,7 @@ fn walk_fn_lints(
         is_amp_rhs = match cx.p.nodes[rhs!]! { SUnary { op: uop } => uop == "&", _ => false };
         if !is_amp_rhs {
           if op == "=" && rebind_var != "" {
-            rnd = cx.p.nodes[rhs!]!;
+            rnd = cx.p.nodes[checked_value(cx.p, rhs!)]!;
             is_proj_view = match rnd {
               SMember { call } => !call,
               SIndex { range } => !range,
@@ -1664,6 +1685,79 @@ fn temp_copy_return_callee(p: syntax::Syntax, b: ir::Bundle, idx: integer) -> te
   cd.name
 }
 
+// Does a slice of the vector at `recv` copy elements that release something (`@FR-H-Copy-Refuse`)?
+fn slice_copies(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, recv: integer) -> boolean {
+  if expr_type_refuses(b, p, def, recv) {
+    return true;
+  }
+  cur = checked_value(p, recv);
+  if cur < 0 || cur >= len(p.nodes) {
+    return false;
+  }
+  match p.nodes[cur]! {
+    SCall { f } => if f != null {
+      match p.nodes[f!]! {
+        SName { name, member } => member == "" && len([for cd in b.data.definitions if cd.def_type == el::DT_FUNCTION && cd.name == "n_{name}" && type_refuses_copy(b, cd.returned[0] ?? ir::TyVoid) { 1 }]) > 0,
+        _ => false
+      }
+    } else { false },
+    SVecLit { items } => len([for it in items if literal_item_refuses(b, p, def, it) { 1 }]) > 0,
+    SParen { e } => if e != null { slice_copies(b, p, def, e!) } else { false },
+    _ => false
+  }
+}
+
+// Does an item of a vector literal make a value that releases something?
+fn literal_item_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, item: integer) -> boolean {
+  match p.nodes[checked_value(p, item)]! {
+    SStructLit { name } => len([for sd in b.data.definitions if (sd.def_type == el::DT_STRUCT || sd.def_type == el::DT_ENUM) && sd.name == name && type_refuses_copy(b, ir::TyReference { n: sd#index, dep: [] }) { 1 }]) > 0,
+    _ => slice_copies(b, p, def, item)
+  }
+}
+
+// The slice a loop walks (`for x in q[0..1]`, `rev(q[0..1])`), or -1: its elements are read in place.
+fn walked_slice(p: syntax::Syntax, source: integer) -> integer {
+  cur = source;
+  #ends "cur descends to a child syntax node each round; the syntax tree is finite and any other node returns"
+  while cur >= 0 && cur < len(p.nodes) {
+    match p.nodes[cur]! {
+      SParen { e } => { cur = e ?? -1; },
+      SArg { e } => { cur = e ?? -1; },
+      SCall { f, args } => {
+        is_rev = f != null && len(args) == 1 && match p.nodes[f!]! { SName { name, member } => name == "rev" && member == "", _ => false };
+        if !is_rev { return -1; }
+        cur = args[0]!;
+      },
+      SIndex { range } => { return if range { cur } else { -1 }; },
+      _ => { return -1; }
+    }
+  }
+  -1
+}
+
+// The structures inside a loop's source, whose own slice is walked and not copied.
+fn walk_loop_source(
+  cx: el::El,
+  b: ir::Bundle,
+  def: ir::Definition,
+  source: integer,
+  in_loop: boolean,
+  loop_vars: vector<VarMove>,
+  loop_defined: vector<text>,
+  caller_records: vector<text>,
+  view_owners: vector<VarMove>,
+  moved_vars: &vector<VarMove>,
+  superseded_fns: vector<VarMove>
+) {
+  ws = walked_slice(cx.p, source);
+  parts: vector<integer> = if ws < 0 { [source] } else {
+    match cx.p.nodes[ws]! { SIndex { e, keys, hi } => (if e != null { [e!] } else { [] }) + keys + hi, _ => [source] }
+  };
+  for part in parts {
+    walk_expr_structures(cx, b, def, part, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+  }
+}
+
 #long "exhaustive match over every expression syntax node"
 fn walk_expr_structures(
   cx: el::El,
@@ -1801,7 +1895,15 @@ fn walk_expr_structures(
     SPostfix { e: se } => {
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
     }
-    SIndex { e: se, keys, hi } => {
+    SIndex { at: slice_at, e: se, keys, hi, range } => {
+      if range && se != null && slice_copies(b, cx.p, def, se!) {
+        // A slice is a vector of its own, copied out of the one it is taken from, wherever it stands
+        // (a loop's own source walks the elements in place, `walk_loop_source`).
+        s_root = syn_root_var(cx.p, se!);
+        s_owner = if s_root == "" { "" } else { resolve_view_owner(view_owners, s_root) };
+        s_caller = s_owner != "" && (is_param_var(def, s_owner) || caller_records.contains(s_owner));
+        emit_copy_refusal(cx, slice_at, if s_caller { "caller" } else { "container" }, s_owner, "");
+      }
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
       for k in keys { walk_expr_structures(cx, b, def, k, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
       for h in hi { walk_expr_structures(cx, b, def, h, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
@@ -1840,7 +1942,7 @@ fn walk_expr_structures(
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
     }
     SComprehension { binds: fbinds, source, filter, body } => {
-      walk_expr_structures(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+      walk_loop_source(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
       raw_src = syn_root_var(cx.p, source);
       src_owner = if raw_src == "" { "" } else { resolve_view_owner(view_owners, raw_src) };
       inner_lv: vector<VarMove> = [for lv in loop_vars { lv }];

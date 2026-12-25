@@ -253,6 +253,15 @@ fn arm_callref_lift_type(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f:
   v_nr = match scope_fn::unspan(val) { NdCallRef { var } => var, _ => return no_bind() };
   callee = own::fnref_target(scope_scan::defs(s, b), v_nr);
   if callee == null || callee! == own::UMAX {
+    // `@FR-O-Owner` — a function value nothing resolves (a parameter, a local bound to two
+    // lambdas): the arm's answer is owned by the temp that takes it, as the same call written
+    // without the branch is.
+    if own::opaque_call_tail_lift() {
+      unresolved = scope_inline_returns::callref_owned_return(s, b, val, f, -1);
+      if unresolved != null {
+        return ArmBind { kind: 1, tp: unresolved!, elem: 0 };
+      }
+    }
     return no_bind();
   }
   def = b.data.definitions[callee!]!;

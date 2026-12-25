@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+"""Keep a branch up to date with `integration-ready`, check it, and offer it to the joins.
+
+    scripts/integration.py update              merge integration-ready, the suite commit it pins
+                                               included, and fetch its loft and check tools
+    scripts/integration.py check [--loft F]    check what this branch changed since it left
+                                               integration-ready; a green run is kept for `offer`
+    scripts/integration.py offer [--note T]    offer the checked, pushed commit to the joins
+    scripts/integration.py offers              what is offered, and what integration has already
+
+`update` merges and never rebases: the receipts of the tests name commits (`@falsified-at`), and a
+rebase gives those other names.  Both sides move `tests/loft-suite.pin`, so that conflict is solved
+here: the pin becomes the newer suite commit, and where both sides have cells of their own, the
+merge of the two in this branch's suite checkout (`LOFT_SUITE_DIR`, else `../loft-suite`).  At any
+other conflict it stops with the list; solve those, `git add` them and run `update` again, which
+finishes the merge.  A tool's per-file state is fetched by the first build of that tool.
+
+`check` runs `scripts/after.py join`, the suite's rules whose cells changed, and
+`selfhost/bench/lil_check.py --changed`, all against the merge base with integration-ready.
+
+An offer is a commit under `refs/offers/<branch>` on GitHub, outside the branches: its message
+names the loft commit, the suite commit, the issues and what was run, and its parent is the loft
+commit.  Anyone with a git login writes and reads it.  A new offer of a branch replaces its last.
+
+Exit 0 when done, 1 when stopped or red, 3 when integration-ready does not exist yet.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+READY, INTEGRATION = "origin/integration-ready", "origin/integration"
+PIN = "tests/loft-suite.pin"
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import suite_pin  # noqa: E402
+
+# How `lil_check.py` says that another loft than this tree's built the check tools.
+OTHER_LOFT = re.compile(r"built by the loft of (\w+), your loft has not compiled them")
+
+
+def git(*args, cwd=ROOT, ok=False):
+    """What git answers; `None` where it fails and `ok` allows that."""
+    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if p.returncode and not ok:
+        sys.exit(f"git {' '.join(args[:3])}: {(p.stderr or p.stdout).strip()}")
+    return None if p.returncode else p.stdout.strip()
+
+
+def commit_of(ref, cwd=ROOT):
+    return git("rev-parse", "-q", "--verify", f"{ref}^{{commit}}", cwd=cwd, ok=True)
+
+
+def holds(inner, outer, cwd=ROOT):
+    """Is the commit `inner` part of `outer`?"""
+    return git("merge-base", "--is-ancestor", inner, outer, cwd=cwd, ok=True) is not None
+
+
+def changed(cwd):
+    """The tracked files with uncommitted changes."""
+    return [line.split(maxsplit=1)[1] for line in
+            git("status", "--porcelain", "--untracked-files=no", cwd=cwd).splitlines()]
+
+
+def unmerged(cwd):
+    return git("diff", "--name-only", "--diff-filter=U", cwd=cwd).splitlines()
+
+
+def listed(names):
+    return "\n".join(f"  {n}" for n in names)
+
+
+def clean_or_stop(cwd=ROOT):
+    names = changed(cwd)
+    if names:
+        sys.exit(f"uncommitted changes in {cwd}, commit them first:\n{listed(names)}")
+
+
+def branch(cwd=ROOT):
+    return git("symbolic-ref", "--short", "-q", "HEAD", cwd=cwd, ok=True)
+
+
+def pin_of(ref):
+    return git("show", f"{ref}:{PIN}")
+
+
+def suite():
+    """This branch's checkout of the suite, or `None`."""
+    d = os.path.normpath(os.path.join(ROOT, os.environ.get("LOFT_SUITE_DIR") or os.path.join("..", "loft-suite")))
+    return d if os.path.exists(os.path.join(d, ".git")) else None
+
+
+def own_suite(d, pin):
+    """Does this branch work on its cells in `d`: on a branch, not `main`, that holds the pin?"""
+    return branch(d) not in (None, "main") and holds(pin, "HEAD", d)
+
+
+def fetch():
+    git("fetch", "-q", "--prune", "origin", "+refs/heads/integration*:refs/remotes/origin/integration*")
+    if commit_of(READY) is None:
+        print("integration-ready does not exist yet: no commit of integration has passed all its checks"
+              " with its tools offered.  Stay on your own tip until it does.")
+        sys.exit(3)
+
+
+def merge_suites(ours, theirs, base):
+    """The suite commit to pin for a merge of trees that pin `ours` and `theirs`, whose merge base
+    pins `base`.  This branch's suite checkout takes `theirs` in."""
+    d = suite()
+    if ours == theirs:
+        return ours
+    if d is None:
+        if base in (ours, theirs):
+            return theirs if base == ours else ours
+        sys.exit("both sides moved the suite, and there is no suite checkout beside this tree"
+                 " (../loft-suite, or LOFT_SUITE_DIR)")
+    if commit_of("MERGE_HEAD", d):
+        sys.exit(f"a merge is under way in the suite {d}: commit it there, then run update again")
+    git("fetch", "-q", "origin", cwd=d)
+    for c in (ours, theirs):
+        if commit_of(c, d) is None:
+            sys.exit(f"the suite commit {c[:10]} is not pushed: whoever pinned it has to")
+    newer = theirs if holds(ours, theirs, d) else ours if holds(theirs, ours, d) else None
+    mine = own_suite(d, ours)
+    if newer is None and not mine:
+        sys.exit(f"both sides have suite cells of their own, and {d} is not on a branch of yours that holds"
+                 f" your pin.  Make one: git -C {d} switch -c <branch> {ours[:10]}")
+    if mine and not holds(theirs, "HEAD", d):
+        names = changed(d)
+        if names and newer is None:
+            sys.exit(f"uncommitted changes in {d}, commit them first:\n{listed(names)}")
+        if names:
+            print(f"suite: {branch(d)} has uncommitted changes and stays where it is")
+        elif git("merge", "-q", "--no-edit", theirs, cwd=d, ok=True) is None:
+            sys.exit(f"the suites conflict; solve these in {d}, commit there, then run update again:\n"
+                     + listed(unmerged(d)))
+        else:
+            print(f"suite: {branch(d)} holds {theirs[:10]} now")
+    return newer or commit_of("HEAD", d)
+
+
+def update(_o):
+    going = commit_of("MERGE_HEAD")
+    if going is None:
+        clean_or_stop()
+        fetch()
+        ready = commit_of(READY)
+    elif commit_of(READY) is None or not holds(going, READY):
+        sys.exit("another merge than one of integration-ready is under way: finish it first")
+    else:
+        ready = going
+    if going is None and holds(ready, "HEAD"):
+        print(f"the branch holds integration-ready {ready[:10]} already")
+    else:
+        merge(ready, going is not None)
+    return builds()
+
+
+def merge(ready, going):
+    base = git("merge-base", "HEAD", ready)
+    theirs = pin_of(ready)
+    pin = merge_suites(pin_of("HEAD"), theirs, pin_of(base))
+    if not going:
+        if base == commit_of("HEAD") and pin == theirs:
+            git("merge", "-q", "--ff-only", ready)
+            print(f"moved to integration-ready {ready[:10]}")
+            return
+        p = subprocess.run(["git", "merge", "-q", "--no-ff", "--no-commit", ready], cwd=ROOT,
+                           capture_output=True, text=True)
+        if commit_of("MERGE_HEAD") is None:
+            sys.exit(f"git did not start the merge: {(p.stderr or p.stdout).strip()}")
+    # The pin alone is solved here; whatever else git could not merge is the author's to read.
+    left = [n for n in unmerged(ROOT) if n != PIN]
+    if left:
+        sys.exit("these conflict; solve them, `git add` them and run update again:\n" + listed(left))
+    with open(os.path.join(ROOT, PIN), "w", encoding="utf-8") as fh:
+        fh.write(pin + "\n")
+    git("add", PIN)
+    git("commit", "-q", "-m", f"Merge integration-ready {ready[:10]}")
+    print(f"merged integration-ready {ready[:10]}; the suite is pinned at {pin[:10]}")
+
+
+def fetch_tools(*what):
+    return subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "lil_tools_fetch.py"), *what],
+                          cwd=ROOT).returncode
+
+
+def builds():
+    """Fetch what is offered.  What is not is built by the first check that needs it."""
+    if fetch_tools("loft") == 0:
+        fetch_tools()
+    return 0
+
+
+def record():
+    return os.path.join(git("rev-parse", "--absolute-git-dir"), "loft-integration.json")
+
+
+def ran(name, cmd, env):
+    """Run one step in sight of the user: what `offer` tells of it, and what it printed."""
+    print(f"== {name}", flush=True)
+    begin, said = time.monotonic(), []
+    with subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          errors="replace") as p:
+        for line in p.stdout:
+            print(line, end="", flush=True)
+            said.append(line)
+    return {"name": name, "ok": p.returncode == 0, "seconds": round(time.monotonic() - begin)}, "".join(said)
+
+
+def rules_changed(d, old, new):
+    """The rules whose cells differ between two suite commits, as `loft-suite run` selects them."""
+    names = git("diff", "--name-only", "--diff-filter=AMR", old, new, "--", "rules", cwd=d).splitlines()
+    return sorted({"@FR-" + n.split("/")[-2] for n in names if n.endswith(".loft") and n.count("/") >= 3})
+
+
+def at_head():
+    """What a check stands for: the commit, and the suite it pins."""
+    return {"loft": commit_of("HEAD"), "suite": pin_of("HEAD")}
+
+
+def compiled_by(said):
+    """Which loft built the check tools of a `lil_check.py` run, by what it printed."""
+    if re.search(r"^0 corpus programs changed", said, re.M):
+        return "not used, no program changed"
+    other = OTHER_LOFT.search(said)
+    return f"built by the loft of {other[1]}, NOT by the loft of this commit" if other else "built by the loft of this commit"
+
+
+def check(o):
+    clean_or_stop()
+    fetch()
+    at, base = at_head(), git("merge-base", "HEAD", READY)
+    if not holds(READY, "HEAD"):
+        print("note: integration-ready has moved on since; `update` brings it in")
+    if not o.loft and fetch_tools("loft"):
+        sys.exit("the check needs the loft of this tree")
+    loft = os.path.abspath(o.loft or os.path.join(ROOT, "target", "release", "loft"))
+    d = suite_pin.ensure()
+    env = {**os.environ, "LOFT_SUITE_DIR": d}
+    script = lambda *path: [sys.executable, os.path.join(ROOT, *path)]
+    steps = [ran("the changed files", script("scripts", "after.py") + ["join", "--since", base], env)]
+    rules = rules_changed(d, pin_of(base), at["suite"])
+    if rules:
+        steps.append(ran("the changed suite rules", [sys.executable, os.path.join(d, "loft-suite"), "run", "--loft",
+                                                     loft, "--mode", "both-c", "--exact", *rules], env))
+    steps.append(ran("loft in loft", script("selfhost", "bench", "lil_check.py") + ["--loft", loft, "--changed", base], env))
+    if at_head() != at or changed(ROOT):
+        sys.exit("the tree was changed during the check: nothing is kept of it")
+    got = {**at, "base": base, "tools": compiled_by(steps[-1][1]), "steps": [s for s, _ in steps]}
+    with open(record(), "w", encoding="utf-8") as fh:
+        json.dump(got, fh, indent=1)
+    red = [s["name"] for s in got["steps"] if not s["ok"]]
+    print("red: " + ", ".join(red) if red else f"green on {at['loft'][:10]}; check tools: {got['tools']}")
+    return 1 if red else 0
+
+
+def checked(at):
+    """The green check of `at`, or stop."""
+    try:
+        with open(record(), encoding="utf-8") as fh:
+            got = json.load(fh)
+    except (OSError, ValueError):
+        sys.exit("nothing was checked here: run `scripts/integration.py check` first")
+    if any(got[k] != at[k] for k in at):
+        sys.exit(f"the last check was of {got['loft'][:10]}, not of {at['loft'][:10]}: run check again")
+    red = [s["name"] for s in got["steps"] if not s["ok"]]
+    if red:
+        sys.exit("the check of this commit was red: " + ", ".join(red))
+    return got
+
+
+def pushed_suite_or_stop(pin):
+    d = suite()
+    if d is None:
+        sys.exit("no suite checkout beside this tree (../loft-suite, or LOFT_SUITE_DIR)")
+    git("fetch", "-q", "--prune", "origin", cwd=d)
+    if commit_of(pin, d) is None or not git("branch", "-r", "--contains", pin, cwd=d):
+        sys.exit(f"the pinned suite commit {pin[:10]} is not pushed")
+    if own_suite(d, pin):
+        clean_or_stop(d)
+        more = git("rev-list", "--count", f"{pin}..HEAD", cwd=d)
+        if more != "0":
+            sys.exit(f"the suite branch {branch(d)} is {more} commits past the pin: pin its tip first")
+
+
+def offer(o):
+    clean_or_stop()
+    name = branch() or sys.exit("not on a branch")
+    at = at_head()
+    theirs = git("ls-remote", "origin", f"refs/heads/{name}").split("\t")[0]
+    if theirs != at["loft"]:
+        sys.exit(f"{name} is not pushed: origin has {theirs[:10] or 'no such branch'}, this is {at['loft'][:10]}")
+    pushed_suite_or_stop(at["suite"])
+    got = checked(at)
+    log = git("log", "--format=%B", f"{got['base']}..HEAD")
+    issues = {int(n) for line in re.findall(r"^(?:Fixes|Refs)\b.*$", log, re.M) for n in re.findall(r"#(\d+)", line)}
+    lines = [f"Offer {name} at {at['loft'][:10]}", "", *([o.note, ""] if o.note else []),
+             f"Loft: {at['loft']}", f"Suite: {at['suite']}", f"Base: {got['base']}",
+             f"Issues: {' '.join(f'#{n}' for n in sorted(issues)) or 'none named'}", f"Tools: {got['tools']}",
+             *(f"Ran: {s['name']}, green in {s['seconds']} s" for s in got["steps"])]
+    commit = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "\n".join(lines))
+    git("push", "-q", "origin", f"+{commit}:refs/offers/{name}")
+    print("\n".join(lines))
+    return 0
+
+
+def offers(_o):
+    git("fetch", "-q", "--prune", "origin", "+refs/offers/*:refs/offers/*",
+        "+refs/heads/integration*:refs/remotes/origin/integration*")
+    names = git("for-each-ref", "--sort=committerdate", "--format=%(refname)", "refs/offers").splitlines()
+    if not names:
+        print("nothing is offered")
+    for ref in names:
+        body = git("log", "-1", "--format=%B", ref)
+        loft, name = re.search(r"^Loft: (\w+)$", body, re.M), ref[len("refs/offers/"):]
+        if loft is None or commit_of(loft[1]) is None:
+            print(f"{name}: not an offer of this script")
+            continue
+        has = [b.split("/")[1] for b in (READY, INTEGRATION) if commit_of(b) and holds(loft[1], b)]
+        if has:
+            print(f"{name}: {loft[1][:10]}, {has[0]} has it")
+            continue
+        more = git("rev-list", "--count", "--no-merges", loft[1], *([f"^{INTEGRATION}"] if commit_of(INTEGRATION) else []))
+        print(f"{name}: {more} commits to join, offered {git('log', '-1', '--format=%cr', ref)}")
+        print(listed(line for line in body.splitlines()[2:] if line))
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="what", required=True)
+    sub.add_parser("update").set_defaults(run=update)
+    p = sub.add_parser("check")
+    p.add_argument("--loft", help="this tree's loft (target/release/loft, fetched where it is offered)")
+    p.set_defaults(run=check)
+    p = sub.add_parser("offer")
+    p.add_argument("--note", default="", help="what the joins should know")
+    p.set_defaults(run=offer)
+    sub.add_parser("offers").set_defaults(run=offers)
+    o = ap.parse_args()
+    return o.run(o)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

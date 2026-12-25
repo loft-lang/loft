@@ -810,6 +810,7 @@ def main():
                          "function whose image agrees: `pass1-agree` / `pass1-differ`, ranked by the "
                          "kind of the first differing line; with --write-baseline / --check the "
                          "`elab-pass1` block pins the functions that agree")
+    scratch.add_tools_flag(ap)
     o = ap.parse_args()
     if (o.check or o.write_baseline) and (o.files or o.part):
         sys.exit("--check and --write-baseline read the whole corpus: drop the files and --part")

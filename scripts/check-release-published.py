@@ -91,7 +91,12 @@ def main() -> None:
     )
     version = ap.parse_args().version or cargo_version()
 
-    releases = [r for r in gh_json(f"repos/{REPO}/releases?per_page=20") if not r["draft"]]
+    # A pre-release is no release of loft: `tools` holds builds of the integration branch.
+    releases = [
+        r
+        for r in gh_json(f"repos/{REPO}/releases?per_page=20")
+        if not r["draft"] and not r["prerelease"]
+    ]
     if not releases:
         print("No published release yet — nothing to gate.")
         return

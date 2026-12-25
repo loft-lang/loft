@@ -164,6 +164,20 @@ pub fn build_signature() -> String {
     )
 }
 
+/// [`build_signature`] for a library file's header and its stored unit (`headers`,
+/// `per_file_build`), without the commit the loft was built at: the content hash of its sources
+/// ([`build_identity_tag`]) says which compiler wrote them, so two lofts built from equal sources
+/// at different commits read each other's.
+#[must_use]
+pub fn header_signature() -> String {
+    format!(
+        "v{CACHE_FORMAT_VERSION}|{LOFT_VERSION}|{}|{}|{}",
+        target_triple(),
+        feature_signature(),
+        build_identity_tag(),
+    )
+}
+
 /// Which compiler BUILD this is, for the two startup caches (loft#1859): the content hash of
 /// the sources it was built from (`build.rs` `source_stamp`), the flags it was built with,
 /// and whether debug assertions are compiled in — the facts that decide what a parse
@@ -469,6 +483,31 @@ pub const INERT_ENV: &[(&str, EnvKey)] = &[
     ("LOFT_STORE_GUARD", EnvKey::Unit),
     ("LOFT_DEBUG_TOKEN", EnvKey::Unit), // the debug channel's token
     ("LOFT_DEBUG_CONTROL", EnvKey::Unit), // the debug control channel
+    // How a build is run and what it reports, never what it writes: another job count threw
+    // away every stored unit of a per-file build.
+    ("LOFT_C_UNITS_JOBS", EnvKey::Unit), // how many processes run at once
+    ("LOFT_BUILD_TIMES", EnvKey::Unit),  // the report of what a build cost
+    ("LOFT_TRACE_PER_FILE", EnvKey::Unit), // which front ends and compiles run
+    ("LOFT_TRACE_HEADERS", EnvKey::Unit), // which headers are placed
+    ("LOFT_TRACE_SCOPE_SLOW", EnvKey::Unit), // which functions the scope pass is slow on
+    // Read by the scripts that build and run the check tools (`selfhost/bench/`), by no
+    // compiler.
+    ("LOFT_LIL_BUILD_JOBS", EnvKey::Unit),
+    ("LOFT_LIL_CGEN", EnvKey::Unit),
+    ("LOFT_LIL_ELAB", EnvKey::Unit),
+    ("LOFT_LIL_KEEP_STAGES", EnvKey::Unit),
+    ("LOFT_LIL_MIDDLE", EnvKey::Unit),
+    ("LOFT_LIL_RUNNER", EnvKey::Unit),
+    ("LOFT_LIL_STAGES", EnvKey::Unit),
+    ("LOFT_LIL_STAGE_TOOL_BUILD", EnvKey::Unit),
+    ("LOFT_LIL_STD_STORE", EnvKey::Unit),
+    ("LOFT_LIL_TOOLS", EnvKey::Unit),
+    ("LOFT_LIL_VM", EnvKey::Unit),
+    ("LOFT_HOST_BIN", EnvKey::Unit),
+    ("LOFT_TOOL_CACHE", EnvKey::Unit),
+    ("LOFT_TOOL_CACHE_MB", EnvKey::Unit),
+    ("LOFT_NO_TOOL_CACHE", EnvKey::Unit),
+    ("LOFT_NO_VERDICT_CACHE", EnvKey::Unit),
 ];
 
 /// Whether `name` is an environment variable that is part of `key`: any `LOFT_*` not on
@@ -1870,6 +1909,19 @@ mod tests {
             0
         ));
         let _ = crate::file_access::remove_dir_all(&root);
+    }
+
+    /// `@FR-Art-Key` — a header is held against the sources of the loft that wrote it, not the
+    /// commit it was built at: two lofts of equal sources read each other's, and one source
+    /// changed refuses it.
+    /// @falsified-at f5beacaad9 — a header carried `build_signature`, which holds the commit
+    #[test]
+    fn a_header_is_held_against_the_sources_not_the_commit() {
+        let sig = header_signature();
+        assert!(sig.contains(env!("LOFT_BUILD_STAMP")), "{sig}");
+        if BUILD_ID.len() >= 7 {
+            assert!(!sig.contains(BUILD_ID), "{sig}");
+        }
     }
 
     #[test]

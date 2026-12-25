@@ -236,6 +236,25 @@ impl Run<'_> {
         }
     }
 
+    /// Is `src` a variable of a record type naming an element in `k`, a store a variable of a vector
+    /// type names too?  `LOFT_RECORDS_NO_ELEMENT_LEASE=1` answers no.
+    fn element_of_a_vector(&self, st: &State, src: &Value, k: SKey) -> bool {
+        let Value::Var(x) = src.unspan() else {
+            return false;
+        };
+        let vars = &self.data.def(self.d_nr).variables;
+        let is_vector = |v: u16| matches!(vars.tp(v).base(), crate::data::Type::Vector(..));
+        *x < vars.count()
+            && !is_vector(*x)
+            && !self.is_vector_backing(*x)
+            && super::lease_on()
+            && self.data.any_drop_hook()
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ELEMENT_LEASE").is_some())
+            && self.copy_shares_a_lease(*x)
+            && (0..vars.count())
+                .any(|v| is_vector(v) && Self::stores_of(&Self::pts(st, v)).contains(&k))
+    }
+
     /// The literal's backing `b` of `OpGetField(b, 0, …)`, the vector in its one field.
     fn backing_of_field(&self, x: &Value) -> Option<u16> {
         let Value::Call(d, args) = x.unspan() else {
@@ -764,6 +783,33 @@ impl Run<'_> {
             && crate::lease::copy_hook_nr(self.data, def) == u32::MAX
     }
 
+    /// Is `x` a local vector literal's backing store (`main_vector<T>`)?
+    fn is_vector_backing(&self, x: u16) -> bool {
+        !self.params.contains(&x)
+            && self
+                .data
+                .def(self.d_nr)
+                .variables
+                .tp(x)
+                .heap_def_nr()
+                .is_some_and(|n| self.data.def(n).name().starts_with("main_vector<"))
+    }
+
+    /// Does this op put no element in a vector it is given: it reads the header or the length,
+    /// writes the empty header, sets room aside, or releases it?
+    fn reads_no_element(name: &str, args: &[Value]) -> bool {
+        matches!(
+            name,
+            "OpGetField"
+                | "OpPreAllocVector"
+                | "OpLengthVector"
+                | "OpVectorIsNull"
+                | "OpConvBoolFromRef"
+                | "OpFreeRef"
+                | "t_6vector_len"
+        ) || name == "OpSetInt4" && matches!(args.last().map(Value::unspan), Some(Value::Int(0)))
+    }
+
     /// `@FR-H-Drop`: a record whose type owns a droppable is released with its hook — the hook
     /// (or its cascade) runs, then the store goes.  An `OpFreeRef` of such a variable on a store
     /// no path here ran the hook on releases the resource's record without running it
@@ -914,9 +960,14 @@ impl Run<'_> {
             // fill (`OpCopyRecord(t.0, __ref_p2_N)`, the source freed bare) both run the hook
             // on the copy alone.
             let from = Self::stores_of(&Self::copy_source_pts(&st, src));
-            for k in &from {
-                st.dropped.insert(*k);
-            }
+            // An ELEMENT copied out of a vector takes that element's lease alone: the vector still
+            // owes the hooks of the others (`[two()[1]!]`, loft#3008).
+            let whole: Vec<SKey> = from
+                .iter()
+                .copied()
+                .filter(|k| !self.element_of_a_vector(&st, src, *k))
+                .collect();
+            st.dropped.extend(whole);
             // The destination holds new content, with a lease of its own — or the lease a
             // code-generator copy already took, carried on (a displacement of that copy's
             // source still names it).
@@ -1348,7 +1399,9 @@ impl Run<'_> {
                     .filter(|k| info_of(&st, *k).live.contains(&x))
                     .collect();
                 let k = Self::fresh(&mut st, site);
-                if self.data.def(self.d_nr).variables.is_caller_hidden_buf(x)
+                let backing = self.is_vector_backing(x);
+                self.sites[site as usize].backing = backing;
+                if (backing || self.data.def(self.d_nr).variables.is_caller_hidden_buf(x))
                     && super::placeholder_on()
                 {
                     st.placeholders.insert(k);
@@ -1472,6 +1525,13 @@ impl Run<'_> {
         let evaluated = evaluate();
         self.releasing = outer_releasing;
         let (mut s, vals) = evaluated?;
+        if !Self::reads_no_element(self.data.def(d).name(), args) {
+            for k in vals.iter().flat_map(|v| Self::stores_of(&v.pts)) {
+                if self.sites[k.site as usize].backing {
+                    s.placeholders.remove(&k);
+                }
+            }
+        }
         // A copy that frees its source store (`COPY_FREE_SOURCE`, `OpSets::freed_source`):
         // the source's stores end here, except one the destination names, one a trailing
         // or one a trailing operand holds (the keyed replace's guarded arguments, compared
@@ -1653,12 +1713,29 @@ impl Run<'_> {
         // made).  Read once the arguments ran: a `!`-unwrapped call binds `w` inside the source.
         if d == ops.copy_record
             && let Some(src) = args.first()
-            && let Some(dst) = Self::first_var(args, 1)
+            && let Some(dst) = args.get(1).and_then(Value::base_var)
             && let Some(w) = self.member_copy_source(src)
             && self.copy_shares_a_lease(dst)
         {
             for k in Self::stores_of(&Self::pts(&s, w)) {
                 s.lease_copied.insert(k, dst);
+            }
+        }
+        // So does an ELEMENT copied out of a vector literal's own backing: the backing's cascade
+        // still releases it (`q = [q[1]!]`, read out of the snapshot of `q`, loft#2993).
+        // `LOFT_RECORDS_NO_ELEMENT_LEASE=1` turns it off.
+        if d == ops.copy_record
+            && let Some(Value::Var(src)) = args.first().map(Value::unspan)
+            && let Some(dst) = args.get(1).and_then(Value::base_var)
+            && !self.is_vector_backing(*src)
+            && self.copy_shares_a_lease(*src)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ELEMENT_LEASE").is_some())
+        {
+            let into = Self::stores_of(&Self::pts(&s, dst));
+            for k in Self::stores_of(&Self::pts(&s, *src)) {
+                if self.sites[k.site as usize].backing && !into.contains(&k) {
+                    s.lease_copied.insert(k, dst);
+                }
             }
         }
         // A copy's source computed by its argument (a literal built in a work reference and

@@ -8013,7 +8013,9 @@ impl Census<'_> {
                     && args.len() >= 2
                     && !self.member_of_whole_tuple(&args[1])
                     && matches!(args[0].unspan(), Value::Var(v)
-                        if crate::lease::copy_observed(self.data, self.func.tp(*v).base())) =>
+                        // `__vsnap_N` sets aside what a `&vector` write displaces (loft#3004).
+                        if !self.func.label(*v).starts_with("__vsnap_")
+                            && crate::lease::copy_observed(self.data, self.func.tp(*v).base())) =>
             {
                 let Some(Value::Var(dest)) = args.first().map(Value::unspan) else {
                     unreachable!("matched above")
