@@ -79,19 +79,19 @@ row whose skill was deleted.
 
 | skill | reviewed through | commit |
 |---|---|---|
-| `design-protocol` | 2026-12-02 | `ca3b1f4be7` |
-| `doc-quality` | 2026-12-02 | `ca3b1f4be7` |
+| `design-protocol` | 2026-12-25 | `262579ec0c` |
+| `doc-quality` | 2026-12-25 | `262579ec0c` |
 | `draw` | 2026-11-29 | `0e95172cdc` |
 | `engineering-rigor` | 2026-12-02 | `ca3b1f4be7` |
-| `formal-rules` | 2026-12-02 | `ca3b1f4be7` |
+| `formal-rules` | 2026-12-25 | `262579ec0c` |
 | `loft-codegen` | 2026-12-02 | `ca3b1f4be7` |
-| `loft-debug` | 2026-12-02 | `3cfae41487` |
+| `loft-debug` | 2026-12-25 | `262579ec0c` |
 | `loft-library` | 2026-12-02 | `91324c44ad` |
-| `loft-optimize` | 2026-11-30 | `9b4bfd893d` |
+| `loft-optimize` | 2026-12-25 | `91d69f6269` |
 | `loft-plan-workflow` | 2026-12-02 | `91324c44ad` |
 | `loft-test` | 2026-12-02 | `91324c44ad` |
 | `loft-write` | 2026-12-02 | `84532941c3` |
-| `split-file` | 2026-12-02 | `0526fcd0e2` |
+| `split-file` | 2026-12-25 | `f32be5d4c4` |
 
 ## Findings that outlive a single review
 
