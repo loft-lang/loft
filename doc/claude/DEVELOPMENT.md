@@ -97,6 +97,10 @@ what the shared tools are built from.
   builds, and that they succeed on a clean machine is the proof that the commit itself builds; a
   red one is fixed before anyone is asked to move.  So the branch can be ahead of the commit
   agents were last asked to move to; until the next ask they go on from their own tip.
+- **One pass at a time.**  A push starts a pass on GitHub: the builds, the language suite, clippy,
+  the registers and loft-in-loft programs.  `integration` is not pushed again until that pass has
+  finished; work that becomes ready meanwhile is gathered into the next one.  After a red pass the
+  next push carries its fix.
 - **It only moves forward**, never by a forced push, so a branch based on it stays based on it.
   Where the stacked branch was rebased after a PR landed, it moves by a merge commit that holds
   the rebased branch's tree.
