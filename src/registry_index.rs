@@ -577,7 +577,47 @@ pub fn find_best_version<'a>(
     constraint: &str,
     allow_prerelease: bool,
 ) -> Option<&'a Version> {
-    best_version(pkg, constraint, allow_prerelease, true)
+    best_version(pkg, constraint, allow_prerelease, true, &|_| true)
+}
+
+/// [`find_best_version`] for a package that joins a set already chosen: the newest release
+/// whose dependencies accept the versions the set keeps (`kept(dep)` names one).  A newer
+/// release passed over for that is in [`Resolution::dragging`].  Where none fits, `best` is the
+/// newest release and stands in `dragging` itself, with the dependency it moves.  An exact pin
+/// names its release and is not filtered.
+#[must_use]
+pub fn find_beside_kept<'a>(
+    pkg: &'a Package,
+    constraint: &str,
+    allow_prerelease: bool,
+    kept: &dyn Fn(&str) -> Option<String>,
+) -> Resolution<'a> {
+    let newest = find_best_version(pkg, constraint, allow_prerelease);
+    let mut dragging = Vec::new();
+    let mut best = newest;
+    if !is_exact_pin(constraint)
+        && let Some(n) = newest
+        && let Some((dep, range)) = dragged(n, kept)
+    {
+        dragging.push((n, dep, range));
+        best = best_version(pkg, constraint, allow_prerelease, true, &|v| {
+            dragged(v, kept).is_none()
+        })
+        .or(newest);
+    }
+    Resolution {
+        best,
+        withheld: Vec::new(),
+        dragging,
+    }
+}
+
+/// The first dependency of `ver` whose range excludes the version kept for it, with the range.
+fn dragged(ver: &Version, kept: &dyn Fn(&str) -> Option<String>) -> Option<(String, String)> {
+    ver.deps
+        .iter()
+        .find(|(dep, range)| kept(dep).is_some_and(|k| !satisfies(&k, range)))
+        .map(|(dep, range)| (dep.clone(), range.clone()))
 }
 
 /// The newest release of the TOOLCHAIN package, by the same yanked and prerelease rules as
@@ -590,7 +630,7 @@ pub fn find_newest_release<'a>(
     constraint: &str,
     allow_prerelease: bool,
 ) -> Option<&'a Version> {
-    best_version(pkg, constraint, allow_prerelease, false)
+    best_version(pkg, constraint, allow_prerelease, false, &|_| true)
 }
 
 fn best_version<'a>(
@@ -598,6 +638,7 @@ fn best_version<'a>(
     constraint: &str,
     allow_prerelease: bool,
     floors: bool,
+    fits: &dyn Fn(&Version) -> bool,
 ) -> Option<&'a Version> {
     let yanked: std::collections::HashSet<&str> = pkg.yanked.iter().map(String::as_str).collect();
     // An exact pin names one release and is what a lockfile records; anything else is the
@@ -618,7 +659,7 @@ fn best_version<'a>(
         // A release this loft cannot load is not a candidate — the newest one it CAN load is
         // (PACKAGES.md § The `loft` floor).  An exact pin still names its release: the load then
         // says why it refuses, as it does for a yanked pin's retention.
-        if floors && !exact_pin && !floor_admits(ver) {
+        if (floors && !exact_pin && !floor_admits(ver)) || !fits(ver) {
             continue;
         }
         if best
@@ -752,13 +793,9 @@ fn drop_in<'a>(
             }
             continue;
         }
-        let drag = ver
-            .deps
-            .iter()
-            .find(|(dep, range)| kept(dep).is_some_and(|k| !satisfies(&k, range)));
-        if let Some((dep, range)) = drag {
+        if let Some((dep, range)) = dragged(ver, kept) {
             if compare_semver(&ver.semver, held) == std::cmp::Ordering::Greater {
-                dragging.push((ver, dep.clone(), range.clone()));
+                dragging.push((ver, dep, range));
             }
             continue;
         }

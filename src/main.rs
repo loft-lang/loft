@@ -1390,6 +1390,7 @@ fn package_info(name: &str) {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     let loaded = match loft::install::load_index_reporting(&opts) {
         Ok(l) => l,
@@ -1597,6 +1598,7 @@ fn api_registry_catalog(refresh: bool) {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     match loft::install::load_index(&opts) {
         Ok(index) => print!("{}", loft::registry_index::render_catalog(&index)),
@@ -1657,6 +1659,7 @@ fn write_api_stubs(lock_path: &std::path::Path, project_dir: &std::path::Path) {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     if let Ok(index) = loft::install::load_index(&opts) {
         let _ = fa::write(
@@ -2221,6 +2224,7 @@ fn list_installed() {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     let index = loft::install::load_index(&opts).ok();
 
@@ -2375,6 +2379,7 @@ fn update_packages(opts: &UpdateOpts) -> i32 {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: Some(lock_path.clone()),
+        ..Default::default()
     };
     let index = match loft::install::load_index(&install_opts) {
         Ok(i) => i,
@@ -2583,6 +2588,7 @@ fn bundle_export(
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     let index = match loft::install::load_index(&opts) {
         Ok(i) => i,
@@ -3988,6 +3994,7 @@ fn pin_script(script: &str, allow_unsigned: bool) {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     let index = match loft::install::load_index(&opts_for_index) {
         Ok(i) => i,
@@ -4005,6 +4012,7 @@ fn pin_script(script: &str, allow_unsigned: bool) {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: Some(sidecar.clone()),
+        ..Default::default()
     };
 
     let mut pinned: Vec<(String, String)> = Vec::new();
@@ -4749,6 +4757,7 @@ fn registry_sync(allow_unsigned: bool) {
             allow_stale: false,
             skip_lockfile: false,
             lock_path: None,
+            ..Default::default()
         };
         match loft::install::load_index(&opts) {
             Ok(index) => {
@@ -8384,6 +8393,7 @@ fn main() {
                 allow_stale: false,
                 skip_lockfile: false,
                 lock_path: None,
+                ..Default::default()
             };
             let mut positional: Vec<String> = Vec::new();
             while i < argv.len() {

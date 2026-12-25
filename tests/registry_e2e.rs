@@ -365,6 +365,7 @@ fn end_to_end_install_against_fixture_server() {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     // `loft.lock` is written into cwd — temporarily move to a fresh
     // dir so we don't dirty the dev's working tree.
@@ -489,6 +490,7 @@ fn skip_lockfile_installs_without_writing_a_lockfile() {
         allow_stale: false,
         skip_lockfile: true,
         lock_path: None,
+        ..Default::default()
     };
     let prev_cwd = env::current_dir().expect("cwd");
     let install_cwd = tmpdir("skip_lockfile_install_cwd");
@@ -571,6 +573,7 @@ fn install_rejects_tarball_with_wrong_sha256() {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     let prev_cwd = env::current_dir().expect("cwd");
     let install_cwd = tmpdir("install_rejects_bad_sha_cwd");
@@ -614,6 +617,7 @@ fn install_rejects_missing_package_in_index() {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     let prev_cwd = env::current_dir().expect("cwd");
     let install_cwd = tmpdir("install_missing_pkg_cwd");
@@ -699,6 +703,7 @@ fn concurrent_installs_of_one_package_all_succeed() {
                         allow_stale: false,
                         skip_lockfile: false,
                         lock_path: Some(lock_path),
+                        ..Default::default()
                     };
                     barrier.wait();
                     loft::install::install_one("race", None, &opts)
@@ -865,6 +870,7 @@ fn end_to_end_install_with_transitive_dep() {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     let prev_cwd = env::current_dir().expect("cwd");
     let install_cwd = tmpdir("end_to_end_transitive_cwd");
@@ -957,6 +963,7 @@ fn a_librarys_range_stays_in_the_api_line_of_its_floor() {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     let prev_cwd = env::current_dir().expect("cwd");
     let locked_tb = |dir: &Path| {
@@ -1057,6 +1064,7 @@ fn a_security_critical_advisory_refuses_the_install() {
         allow_stale: false,
         skip_lockfile: true,
         lock_path: None,
+        ..Default::default()
     };
     let refused = loft::install::install_one("ax", Some("0.1.0"), &opts);
     let fixed = loft::install::install_one("ax", Some("0.1.1"), &opts);
@@ -1322,6 +1330,7 @@ fn load_index_reporting_falls_back_to_cache_when_registry_unreachable() {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
 
     // 1. Reachable registry → fresh fetch primes the cache; not a fallback.
