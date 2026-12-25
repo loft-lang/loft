@@ -1296,6 +1296,14 @@ pub fn leftmost(e: el::El, n: integer) -> integer {
   }
 }
 
+// `n` without the parentheses around it.
+pub fn unparen(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SParen { e: pe } => if pe == null { n } else { unparen(e, pe!) },
+    _ => n
+  }
+}
+
 // The vector literal or comprehension a right side in parentheses starts with (`([7])`,
 // `([7] + w)`): the value a place takes, so the place's type says what it holds.  -1 for a right
 // side without parentheses, and for a literal something else reads (`([1, 2].map(f))`).

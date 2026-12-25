@@ -862,15 +862,18 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     // An item handing the record's own local to a function is evaluated before the append
     // (`parse_append_vector`'s staging into a `__ref_N`, a second-pass work ref): a scalar's or a
     // text's value held there, the append pushing the hold.  Any other item is not carried.
-    if el_ex_object::hands_to_call(e, x.code, rec) {
+    // (So is one a closure answers that may read the record it captured.)
+    by_closure = !e.first_pass && el_ex_literal::calls_function_value(x.code) && value_reaches(vars, rec, param: true);
+    if by_closure || el_ex_object::hands_to_call(e, x.code, rec) {
       // (A record item is held in a `__ref_p2_N` of its record, copied into the element from there.)
       hsr = if x.tp is TyOptional { -1 } else { struct_ref(e, el_types::base(x.tp)) };
       hsen = if x.tp is TyOptional { -1 } else { el_types::struct_enum_def(el_types::base(x.tp)) };
-      if !(el_ex_call::scalar(el_types::base(x.tp)) || el_types::base(x.tp) is TyText || hsr >= 0 || hsen >= 0) {
+      held = el_ex_call::scalar(el_types::base(x.tp)) || el_types::base(x.tp) is TyText || hsr >= 0 || hsen >= 0;
+      if !held && !by_closure {
         el::refuse(e, "a field append whose item hands its record to a call");
         return ex(ir::NdNull, ir::TyVoid);
       }
-      if !e.first_pass {
+      if !e.first_pass && held {
         htp = if hsr >= 0 { ir::TyReference { n: hsr, dep: [] } } else if hsen >= 0 { ir::TyEnum { n: hsen, is_ref: true, dep: [] } } else { el_types::without_deps(x.tp) };
         htmp = if hsr >= 0 || hsen >= 0 { el_vars::work_ref_p2(vars, htp) } else { el_vars::work_ref(vars, htp) };
         snap_lead += [el_ir::v_set(htmp, x.code)];
@@ -1784,6 +1787,137 @@ pub fn keyed_subscript_write(e: el::El, vars: el_vars::Vars, gs: ir::Node, x_in:
     return ex(ir::NdInsert { items: [kguard, kset] }, ir::TyVoid);
   }
   ex(kset, ir::TyVoid)
+}
+
+// `closure_may_reach`: may a function value called here reach what the local `root` holds?  A
+// closure of this function that captured it does, or one that captured what `root` views; the
+// caller of a parameter may have captured its argument (`param`).  Asked for a WRITE, `param` is
+// false: keeping the old value there copies the whole vector on every `items += [f(x)]`.
+fn value_reaches(vars: el_vars::Vars, root: integer, param: boolean) -> boolean {
+  if root < 0 {
+    return false;
+  }
+  if vars.captured.contains(root) || (param && vars.vars[root].argument) {
+    return true;
+  }
+  for d in el_types::deps(el_vars::tp(vars, root)) {
+    if d >= 0 && d < len(vars.vars) && !starts_with(el_vars::label(vars, d), "__") {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `f` what a call through a function value calls: a local, or an expression?
+fn is_value_callee(e: el::El, vars: el_vars::Vars, f: integer?) -> boolean {
+  if f == null {
+    return true;
+  }
+  match e.p.nodes[f!] {
+    SName { name, member } => member == "" && el_vars::var(vars, name) >= 0,
+    _ => true
+  }
+}
+
+// Does the syntax under `n` call a function value?
+pub fn calls_value(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SCall { f } => if is_value_callee(e, vars, f) { return true; },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if calls_value(e, vars, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `chain_gives_to_a_call`: is there under `n` a call given something, a method call or a call
+// through a function value?  It may read, through what it is given or captured, the place the
+// chain is assigned to.
+fn gives_to_a_call(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SCall { f, args } => if len(args) > 0 || is_value_callee(e, vars, f) { return true; },
+    SMember { call } => if call { return true; },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if gives_to_a_call(e, vars, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// May the loft function `d` write what its parameter `nr` is given: it is not `#pure` and the
+// parameter is not `const`?
+fn may_write_param(d: ir::Definition, nr: integer) -> boolean {
+  d.purity != 1 && (nr >= len(d.attributes) || !d.attributes[nr]!.value_const)
+}
+
+// Does the syntax under `n` give the local `name` to a function of the program that may write
+// it?  A method is any the program declares under that name: the receiver's type is not known
+// here, and the answer yes costs a buffer, never a value.
+fn gives_to_a_writer(e: el::El, n: integer, name: text) -> boolean {
+  match e.p.nodes[n] {
+    SCall { f, args } => {
+      callee = if f == null { -1 } else { match e.p.nodes[f!] { SName { name: fname, member } => if member == "" { el::def_nr(e, "n_{fname}") } else { -1 }, _ => -1 } };
+      for a in args {
+        if el_ex_into::syntax_names(e, a, name) && (callee < 0 || (el::def(e, callee).rust == "" && may_write_param(el::def(e, callee), a#index))) {
+          return true;
+        }
+      }
+    },
+    SMember { e: recv, name: mname, args, call } => if call {
+      given = recv != null && el_ex_into::syntax_names(e, recv!, name);
+      for a in args {
+        if el_ex_into::syntax_names(e, a, name) {
+          given = true;
+        }
+      }
+      if given {
+        for d in e.b.data.definitions {
+          if d.source != el::STD_SOURCE && starts_with(d.name, "t_") && ends_with(d.name, "_{mname}") && d.purity != 1 {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if gives_to_a_writer(e, c, name) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-E-Asgn`, `@FR-E-Asgn-Compound`, `@FR-I-Comp`: is the literal, chain or comprehension
+// `rhs` written to the vector field `p` made in a buffer of its own?  A call in it reaches the
+// field through the record it is given or a closure captured, and no read of the field stands
+// in the statement to be kept (loft#2996).  Single items of a literal are held one by one
+// (`field_append`), so a literal is made apart only where a callee may write the field.
+pub fn built_apart(e: el::El, vars: el_vars::Vars, op: text, p: Ex, rhs: integer) -> boolean {
+  if e.first_pass || !(p.tp is TyVector) || !calls(e, el_ir::unspan(p.code), "OpGetField") {
+    return false;
+  }
+  root = place_root(e, el_ir::unspan(p.code));
+  if root < 0 {
+    return false;
+  }
+  if op == "+=" && e.p.nodes[rhs] is SVecLit {
+    return gives_to_a_writer(e, rhs, el_vars::name_of(vars, root)) || (value_reaches(vars, root, param: false) && calls_value(e, vars, rhs));
+  }
+  if op != "=" {
+    return false;
+  }
+  match e.p.nodes[rhs] {
+    SBin { op: cop } => cop == "+" && paren_value(e, rhs, inside: true) >= 0 && gives_to_a_call(e, vars, rhs),
+    SComprehension => value_reaches(vars, root, param: true) && calls_value(e, vars, rhs),
+    _ => false
+  }
 }
 
 pub fn field_vec_lit_assign(e: el::El, vars: el_vars::Vars, p: Ex, rhs: integer) -> Ex? {

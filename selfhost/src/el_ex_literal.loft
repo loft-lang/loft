@@ -1441,7 +1441,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // place's old value is read first (`scope_args::read_compound_place_first`).
   if append && !e.first_pass && v >= 0 && !own_buf_append {
     for x in xs {
-      if (el_ir::reads_var(x.code, v) && hands_to_writer(e, x.code, v)) || (!(dest is NdNull) && hands_place_to_writer(e, x.code, dest)) {
+      // (A closure that captured the local reads and writes it without being given it.)
+      if (vars.captured.contains(v) && calls_function_value(x.code)) || (el_ir::reads_var(x.code, v) && hands_to_writer(e, x.code, v)) || (!(dest is NdNull) && hands_place_to_writer(e, x.code, dest)) {
         own_buf_append = true;
       }
     }
@@ -2753,6 +2754,19 @@ pub fn hands_place_to_writer(e: el::El, n: ir::Node, place: ir::Node) -> boolean
       false
     }
   }
+}
+
+// Does `n` hold a call through a function value?
+pub fn calls_function_value(n: ir::Node) -> boolean {
+  if el_ir::unspan(n) is NdCallRef {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if calls_function_value(c) {
+      return true;
+    }
+  }
+  false
 }
 
 // Is `a` a strict prefix of the projection chain `place` (`b` or `b.h` for `b.h.v`)?

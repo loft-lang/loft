@@ -647,7 +647,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if op == "+=" && is_tvfield && e.p.nodes[rhs] is SVecLit && el_types::base(p.tp) is TyVector {
     return el_ex_literal::open_field_vector_append(e, vars, p, rhs);
   }
-  if op == "+=" && !is_tvfield && e.p.nodes[rhs] is SVecLit && el_types::is_collection(el_types::base(p.tp)) {
+  // (What a call may read or write through the place's holder is built apart from the place.)
+  apart = !is_tvfield && el_ex_append::built_apart(e, vars, op, p, rhs);
+  if op == "+=" && !is_tvfield && !apart && e.p.nodes[rhs] is SVecLit && el_types::is_collection(el_types::base(p.tp)) {
     return el_ex_append::field_append(e, vars, p, rhs);
   }
   // A comprehension appended to a vector FIELD (`b.ops += [for o in b.ops { … }]`): the first pass
@@ -678,7 +680,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // An empty literal into a vector place empties it where it lies (`clear_vector_field`, an
   // insert of `OpClearVector` the block splices, its end marked): the place's type is the
   // literal's, which on its own has none.
-  if op == "=" && p.tp is TyVector && vec_lit_len(e, rhs) == 0 {
+  if op == "=" && p.tp is TyVector && vec_lit_len(e, unparen(e, rhs)) == 0 {
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -695,7 +697,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       return fvl!;
     }
   }
-  fvl_chain = el_ex_append::field_vec_chain_assign(e, vars, op, p, rhs);
+  fvl_chain = if apart { null } else { el_ex_append::field_vec_chain_assign(e, vars, op, p, rhs) };
   if fvl_chain != null {
     return fvl_chain!;
   }
@@ -715,7 +717,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       vars.comp_place = [];
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if cfroot >= 0 && !(el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, cfroot)) || alias_reads(e, vars, cfroot, cfin, [rhs])) {
+    if cfroot >= 0 && !apart && !(el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, cfroot)) || alias_reads(e, vars, cfroot, cfin, [rhs])) {
       vars.comp_place = [cfplace];
       cfc = el_ex_loop::comprehension_into(e, vars, -1, rhs, declared: cfin, field_deps: [cfroot]);
       vars.comp_place = [];
@@ -1105,8 +1107,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   }
   outer_place_en = vars.expect_node;
   outer_place_et = ex(ir::NdNull, vars.expect);
-  if el_types::is_collection(el_types::base(p.tp)) && paren_value(e, rhs) >= 0 {
-    vars.expect_node = paren_value(e, rhs);
+  place_lit = paren_value(e, rhs, inside: apart);
+  if el_types::is_collection(el_types::base(p.tp)) && place_lit >= 0 {
+    vars.expect_node = place_lit;
     vars.expect = el_types::without_deps(p.tp);
   }
   prev_pa_wlo = vars.wide_lit_ok;
@@ -3255,7 +3258,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     return el_ex_literal::vector_append(e, vars, v, rhs);
   }
   // loft#1196 — a comprehension appended to the vector it reads is not built in place.
-  if (vt is TyVector || linked_vec) && bin == "+" && e.p.nodes[rhs] is SComprehension && !el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v)) && !(vars.vec_links.contains(v) && starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
+  if (vt is TyVector || linked_vec) && bin == "+" && e.p.nodes[rhs] is SComprehension && !(vars.captured.contains(v) && el_ex_append::calls_value(e, vars, rhs)) && !el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v)) && !(vars.vec_links.contains(v) && starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
     el_vars::drop_use(vars, v);
     cinner = match vt { TyVector { inner: ci } => ci, TyRefVar { inner: lvi } => match el_types::base(lvi) { TyVector { inner: ci } => ci, _ => ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
     return el_ex_loop::comprehension_into(e, vars, v, rhs, declared: cinner, append: true);
