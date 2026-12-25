@@ -427,7 +427,7 @@ with the closure's environment in scope.
   x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the
   answer of such a call; in a loop, build the closure in a function of its own.
   Closes with closures as values (@PLN239 P5), whose copy owns its state.
-- **D-clo-55** *(loft#3007)* — `(L-CapOne)` within one record: the slot that owns a captured store is the one that
+- **D-clo-55** *(loft#3007)* — `(L-CapOne)` within one record: the slot that owns a captured store is the one that <!-- doc-lint: ok -->
   holds the whole value, and a record that captured only places in it has none.  With drop hooks in
   the value, the hooks outside a captured view never run (`o = N { i: H, j: H }; q = &o.i;
   fn() { q.a }`: `o.j`'s), and two views each release the store (freed twice).  Nor has a view chosen
