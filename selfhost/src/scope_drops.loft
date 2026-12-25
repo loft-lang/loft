@@ -518,7 +518,9 @@ pub fn vector_rebind_release(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Nod
       out += release_and_empty(s, nr_p, mb);
     }
   }
-  for c in scope_scan::list_of(s.vector_backings, ov) {
+  // The old elements are in the snapshot a self-reading literal took of them (loft#2993).
+  taken: vector<integer> = if new_backing >= 0 { scope_scan::list_of(s.snapshot_backings, new_backing) } else { [] };
+  for c in scope_scan::list_of(s.vector_backings, ov) + taken {
     if c == new_backing || !scope_scan::in_scope(s, c) {
       continue;
     }

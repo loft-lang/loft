@@ -306,6 +306,40 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   }
 }
 
+// Is `x` a local vector literal's backing store (`main_vector<T>`)?
+fn is_vector_backing(r: Run, x: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  if x < 0 || x >= len(f.variables) || r.params.contains(x) {
+    return false;
+  }
+  match binds::base(f.variables[x]!.type_def[0] ?? ir::TyVoid) {
+    TyReference { n } => n >= 0 && n < len(r.b.data.definitions) && starts_with(r.b.data.definitions[n]!.name, "main_vector<"),
+    _ => false
+  }
+}
+
+// Does a copy of record `x` make a second structure whose release runs the hook again: its type owns
+// a droppable, has a release function, and declares no `OpCopy` to give the copy a lease of its own.
+fn element_shares_a_lease(r: Run, x: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  if x < 0 || x >= len(f.variables) {
+    return false;
+  }
+  tp = f.variables[x]!.type_def[0] ?? ir::TyVoid;
+  cr = opt_lease::copy_reach(r.b, tp);
+  cr.refused && !cr.leases && store_records_unbuilt::release_cascade_nr(r.b, tp) != opt_names::NONE
+}
+
+// Does this op put no element in a vector it is given: it reads the header or the length, writes
+// the empty header, sets room aside, or releases it?
+fn reads_no_element(name: text, args: vector<ir::Node>) -> boolean {
+  if name == "OpSetInt4" && len(args) > 0 {
+    return match binds::unspan_node(args[-1]!) { NdInt { n } => n == 0, _ => false };
+  }
+  name == "OpGetField" || name == "OpPreAllocVector" || name == "OpLengthVector" || name == "OpVectorIsNull"
+    || name == "OpConvBoolFromRef" || name == "OpFreeRef" || name == "t_6vector_len"
+}
+
 // An `OpFreeRef` of a record or a collection whose type owns a droppable, on a store no path
 // here ran the hook on, releases the resource without its hook (`@FR-H-Drop`; the lease of
 // `@PLN228` P9).
@@ -353,21 +387,10 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
       live_ks += [sk];
     }
   }
-  if len(live_ks) == 0 {
+  // A store that reaches this free live and undropped leaks on the path that brought it, whatever
+  // the other stores the variable may name.
+  if len([for sk in live_ks if !iset_has(st.dropped, sk) && !iset_has(st.placeholders, sk) && len([for du in st.dropped_unless if du.sk == sk { 1 }]) == 0 { 1 }]) == 0 {
     return;
-  }
-  for sk in live_ks {
-    if iset_has(st.dropped, sk) {
-      return;
-    }
-    for du in st.dropped_unless {
-      if du.sk == sk {
-        return;
-      }
-    }
-    if iset_has(st.placeholders, sk) {
-      return;
-    }
   }
   add_finding(r, "copied-lease", UMAX, "`{var_name(r, v)}` is released by OpFreeRef without its drop hook: the resource leaks");
 }
@@ -948,7 +971,13 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
         }
         nk = fresh_store(st, site);
         fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
-        if x >= 0 && x < len(fvars) && fvars[x]!.caller_hidden_buf && !env_on("LOFT_RECORDS_NO_PLACEHOLDER") {
+        backing = is_vector_backing(r, x);
+        if backing && site >= 0 && site < len(r.sites) {
+          br = r.sites[site]!;
+          br.backing = true;
+          r.sites[site] = br;
+        }
+        if x >= 0 && x < len(fvars) && (backing || fvars[x]!.caller_hidden_buf) && !env_on("LOFT_RECORDS_NO_PLACEHOLDER") {
           st.placeholders = iset_add(st.placeholders, nk);
         }
         corr = iset_add(corr, nk);
@@ -1506,6 +1535,16 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   s = clone_state(s_in);
   def = r.b.data.definitions[d]!;
   nm = def.name;
+  if !reads_no_element(nm, args) {
+    for gv in vals {
+      for gk in stores_of(gv.pts) {
+        gs = skey_site(gk);
+        if gs >= 0 && gs < len(r.sites) && r.sites[gs]!.backing {
+          s.placeholders = iset_rem(s.placeholders, gk);
+        }
+      }
+    }
+  }
 
   fs_pair = freed_source(r, d, args);
   if fs_pair != null {
@@ -1641,6 +1680,22 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       into = if len(args) > 1 { holder_root(r, args[1]!) } else { null };
       if built_in != null && into != null {
         r.placed_in += [PlacedIn { host: into!, built: built_in! }];
+      }
+    }
+  }
+  // An ELEMENT copied out of a vector literal's own backing leaves it whole: the backing's cascade
+  // still releases it, so the copy shares its lease (`@FR-H-Lease`; `q = [q[1]!]`, read out of the
+  // snapshot of `q`, loft#2993).
+  if d == r.ops.copy_record && len(args) > 1 && lease_on() && any_drop_hook_of(r.b) && !env_on("LOFT_RECORDS_NO_ELEMENT_LEASE") {
+    es = match binds::unspan_node(args[0]!) { NdVar { n } => n, _ => -1 };
+    ed = holder_root(r, args[1]!);
+    if es >= 0 && ed != null && !is_vector_backing(r, es) && element_shares_a_lease(r, es) {
+      into_ks = stores_of(state_pts(s, ed!));
+      for ek in stores_of(state_pts(s, es)) {
+        eg = skey_site(ek);
+        if eg >= 0 && eg < len(r.sites) && r.sites[eg]!.backing && !iset_has(into_ks, ek) {
+          s.lease_copied = lease_put(s.lease_copied, ek, ed!);
+        }
       }
     }
   }

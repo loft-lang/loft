@@ -262,6 +262,9 @@ struct Scopes<'s> {
     /// Every literal backing (`__vdb_N`) each vector local is bound to anywhere in the function
     /// ([`vector_literal_backings`]), keyed by the pre-scan id.
     vector_backings: HashMap<u16, Vec<u16>>,
+    /// Per literal backing, the backing of the snapshot it was built from
+    /// ([`snapshot_backings`]).
+    snapshot_backings: HashMap<u16, Vec<u16>>,
     /// Every call buffer (`__ref_N`) each vector local is bound through anywhere in the function
     /// ([`vector_call_buffers`]), keyed by the pre-scan id.
     vector_call_buffers: HashMap<u16, Vec<u16>>,

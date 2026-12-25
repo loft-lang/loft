@@ -204,7 +204,8 @@ struct State {
     /// (`OpDatabase(__ref_N)`, the record pool's `@FR-R-Reuse` mint) that no call has answered
     /// on any path reaching here where they are live.  Such a store holds a record nobody built
     /// — the callee answered a store of its own (`fn mk() -> S { s = S { … }; s }`) — so its bare
-    /// free skips no hook.  `LOFT_RECORDS_NO_PLACEHOLDER=1` reads every such store as built.
+    /// free skips no hook.  A vector's backing is one too until anything but `reads_no_element`
+    /// is given it: `v ?? []` frees an empty vector.  `LOFT_RECORDS_NO_PLACEHOLDER=1` reads every such store as built.
     placeholders: BTreeSet<SKey>,
     /// `@FR-H-Drop`: the ways the function's own return buffer may stand empty here
     /// (`unbuilt.rs`); none where a value was built in it on every path.
@@ -1221,6 +1222,8 @@ struct SiteRec {
     /// A generator call's frame: what the arguments its yields hand over named at the call
     /// (`Carries::yields`), which each advance of the cursor answers (loft#2909).
     yields: Pts,
+    /// A vector literal's backing: what it holds is what is put in it (`State::placeholders`).
+    backing: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]

@@ -40,6 +40,47 @@ pub(super) fn vector_literal_backings(
     out
 }
 
+/// The backing of the snapshot each literal backing was built from (`@FR-H-Drop`, loft#2993): a
+/// literal that reads the vector it replaces copies the old elements into `_build_src_N` first
+/// (`@FR-I-Comp`), and the rebind's end releases them there.  The next literal bound to the local
+/// a snapshot was filled from is the one built from it.
+pub(super) fn snapshot_backings(
+    code: &Value,
+    function: &Function,
+    data: &Data,
+) -> HashMap<u16, Vec<u16>> {
+    let mut out: HashMap<u16, Vec<u16>> = HashMap::default();
+    if !crate::keys::snapshot_release() {
+        return out;
+    }
+    let append = data.def_nr("OpAppendVector");
+    let mut sources: HashMap<u16, u16> = HashMap::default();
+    let mut waiting: HashMap<u16, Vec<u16>> = HashMap::default();
+    code.walk(&mut |n| match n.unspan() {
+        Value::Set(v, rhs) => {
+            let Some(b) = literal_backing_of(rhs, function, data) else {
+                return;
+            };
+            if function.label(*v).starts_with("_build_src_") {
+                sources.insert(*v, b);
+            } else if let Some(taken) = waiting.remove(v) {
+                out.entry(b).or_default().extend(taken);
+            }
+        }
+        Value::Call(d, args) if *d == append => {
+            if let (Some(Value::Var(src)), Some(Value::Var(from))) = (
+                args.first().map(Value::unspan),
+                args.get(1).map(Value::unspan),
+            ) && let Some(&b) = sources.get(src)
+            {
+                waiting.entry(*from).or_default().push(b);
+            }
+        }
+        _ => {}
+    });
+    out
+}
+
 /// The call buffers (`__ref_N`) each vector local is bound through, anywhere in `code`: the hidden
 /// return buffer a `Set(v, f(…, __ref_N))` hands the callee.  A rebind of `v` displaces the
 /// value the call delivered into whichever of them it held.
