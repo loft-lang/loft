@@ -7361,7 +7361,19 @@ impl Stores {
     /// scalar-vector are BOTH a single flat sub-record behind a `u32` pointer, so
     /// they relocate with identical code. A `vector<struct>` / `vector<text>` /
     /// nested struct / reference still needs the recursive copy (3b.4+).
+    ///
+    /// A type that holds itself (`struct L { next: vector<L> }`) is not copyable: the copy
+    /// follows a value's nest on its own stack, which such a type gives no bound.
     pub(crate) fn is_copyable_field(&self, tp: u16) -> bool {
+        self.copyable_below(tp, 0)
+    }
+
+    /// [`Self::is_copyable_field`], `depth` types down: a chain of types longer than there are
+    /// types has met one twice.
+    fn copyable_below(&self, tp: u16, depth: usize) -> bool {
+        if depth > self.types.len() {
+            return false;
+        }
         if self.is_inline_scalar(tp) || tp == 5 {
             return true;
         }
@@ -7374,13 +7386,13 @@ impl Stores {
                     || (matches!(
                         self.types[*e as usize].parts,
                         Parts::Struct(_) | Parts::EnumValue(_, _)
-                    ) && self.is_copyable_field(*e))
+                    ) && self.copyable_below(*e, depth + 1))
             }
             // An INLINE nested struct: copyable when every one of its own fields
             // is (its `text`/`vector` fields relocate at a nested offset, 3b.4).
-            Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
-                fields.iter().all(|f| self.is_copyable_field(f.content))
-            }
+            Parts::Struct(fields) | Parts::EnumValue(_, fields) => fields
+                .iter()
+                .all(|f| self.copyable_below(f.content, depth + 1)),
             // An enum's value is a TAG BYTE stored inline, and a struct-enum
             // variant's payload lives in the record beside it — `copy_claims`
             // recurses on the SAME position for both.  So an enum relocates
@@ -7388,7 +7400,7 @@ impl Stores {
             // (`u16::MAX`, no payload) always does.
             Parts::Enum(values) => values
                 .iter()
-                .all(|(vt, _)| *vt == u16::MAX || self.is_copyable_field(*vt)),
+                .all(|(vt, _)| *vt == u16::MAX || self.copyable_below(*vt, depth + 1)),
             _ => false,
         }
     }
@@ -8340,6 +8352,7 @@ impl Stores {
         kind: PagedKind,
     ) -> bool {
         let (src_rec, src_pos) = matched;
+        reader.begin_entry();
         // How many bytes the entry occupies, and where the local copy goes.  A trie
         // entry is a record: its header says how long it is, and the copy claims one
         // of its own.  A hash entry is an arena slot: its width is the element type's
@@ -8606,7 +8619,8 @@ impl Stores {
     ///
     /// 0 — the field reads as absent — for a source the image does not hold whole, or whose
     /// length runs past its own record: the copy never claims more than its source holds, and
-    /// the length it keeps never names bytes the copy did not take (`@FR-S-Paged`).  A `text`
+    /// the length it keeps never names bytes the copy did not take (`@FR-S-Paged`).  An entry's
+    /// copies together take no more than the image holds ([`PagedReader::take`]).  A `text`
     /// whose bytes are not UTF-8 reads as absent too (`@FR-S-Sound`, as the whole-image walk
     /// refuses it).
     #[cfg(paged_store)]
@@ -8627,6 +8641,14 @@ impl Stores {
             return 0;
         };
         if elem_size > 0 && 8 + u64::from(head_len) * u64::from(elem_size) > u64::from(ssz) * 8 {
+            return 0;
+        }
+        if !reader.take(
+            head_len
+                .saturating_mul(elem_size)
+                .div_ceil(8)
+                .saturating_add(1),
+        ) {
             return 0;
         }
         // loft#729 — claim what the LENGTH needs, not what the source's CAPACITY

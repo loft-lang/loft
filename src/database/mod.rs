@@ -160,6 +160,24 @@ pub struct Field {
 }
 
 impl Field {
+    /// The owner of field `i`'s linked group — the member that holds the records, the one
+    /// whose `other_indexes` does not start with the view marker — or `None` outside a group.
+    pub(crate) fn group_owner(fields: &[Field], i: usize) -> Option<usize> {
+        let others = fields[i].other_indexes();
+        if others.is_empty() {
+            return None;
+        }
+        if others.first() != Some(&u16::MAX) {
+            return Some(i);
+        }
+        others
+            .iter()
+            .copied()
+            .filter(|m| *m != u16::MAX)
+            .map(usize::from)
+            .find(|&m| fields[m].other_indexes().first() != Some(&u16::MAX))
+    }
+
     /// @PLN11 D2a read seam — `other_indexes` is module-private; expose it
     /// `pub(crate)` so the schema materializer (`crate::ir_store`) can cache it.
     #[must_use]

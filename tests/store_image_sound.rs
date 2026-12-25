@@ -859,10 +859,10 @@ fn main() {
 ///
 /// Expected, fixed in advance, on both backends: the sound image loads as
 /// `n 3 len 3 sum 24`; a reference moved onto `data`'s numbers (byte 8 of its record: the
-/// first number, 15728640, read as `S.v`) is refused with the target's vector named; one
+/// first number, 15728640, read as `S.v`) is refused, no `S` being kept there; one
 /// with no room for its 16-byte target is refused with that reason; and a ring of 6000
 /// references, longer than the walk's nesting limit, loads (`sum 17997000`, 0 + … + 5999):
-/// a target is walked once, after the value that names it.
+/// a target is judged once, after every value has its record.
 ///
 /// @falsified-at: a66fe8d98d — `--interpret onto_numbers` loaded the image and panicked at
 ///   src/store.rs:4678 on a store bound (`rec=15728640`) instead of refusing it; the same
@@ -882,8 +882,13 @@ fn a_stored_reference_is_walked_as_its_target_type() {
     let pick = u32_at(&image, 28) as usize;
     let pick_words = u32_at(&image, pick * 8);
     let cells: [(&str, u32, u32, &str); 3] = [
-        ("onto_numbers", data, 8, "is not a record"),
-        ("onto_numbers_later", data, 16, "is not a record"),
+        ("onto_numbers", data, 8, "no value of its type is kept"),
+        (
+            "onto_numbers_later",
+            data,
+            16,
+            "no value of its type is kept",
+        ),
         (
             "no_room",
             pick as u32,
@@ -1136,7 +1141,7 @@ fn main() {
 /// `sum 199990000` (0 + … + 19999) and the nest of 20000 vectors with `v 19999`; converted by
 /// a program with a new field each, the list sums `399980000` and every one of the 20000 nest
 /// records has the name made from its own number.  The list of 3 whose last node names the
-/// first one's `next` again is refused as `records that name each other`.
+/// first one's `next` again is refused, its record being held by two values.
 ///
 /// @falsified-at: 4f8ea80fb8 — `--interpret list20000.store` answered `loaded false`
 ///   (`nested more than 4096 deep`), as did the nest, on both backends.
@@ -1190,7 +1195,7 @@ fn a_value_is_loaded_however_deep_it_nests() {
             let (out, err) = loft(&dir, backend, program, image, mode);
             assert_eq!(out, want, "{backend} {program} {image}\n{err}");
             assert!(
-                image != "ring.store" || err.contains("records that name each other"),
+                image != "ring.store" || err.contains("is held by two values"),
                 "{backend} {program}: the ring is refused as one\n{err}"
             );
         }
@@ -1382,6 +1387,108 @@ fn a_layout_that_does_not_hold_together_refuses_the_conversion() {
             assert!(
                 err.contains(why),
                 "{backend} {tag}: and says why ({why})\n{err}"
+            );
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+const HELD_WRITER: &str = r#"struct R { k: integer, w: text }
+struct S { t: text }
+struct N { v: integer, next: N? }
+struct G { all: vector<R>, by: hash<R[k]> }
+struct W { a: text, b: text, nums: vector<integer>, more: vector<integer>, rows: vector<S>, c: N?, d: N?, g: G, h: G }
+
+fn main() {
+  w = W { a: "first", b: "other", nums: [0, 0], more: [3, 4], rows: [S { t: "row" }], g: G { }, h: G { } };
+  w.c = N { v: 5, next: N { v: 6, next: null } };
+  w.d = N { v: 7, next: N { v: 8, next: null } };
+  for i in 0..3 { w.g.all += [R { k: i, w: "g{i}" }]; w.h.all += [R { k: 10 + i, w: "h{i}" }]; }
+  println("wrote {store_persist_copy(w, "held.store")}");
+}
+"#;
+
+const HELD_READER: &str = r#"struct R { k: integer, w: text }
+struct S { t: text }
+struct N { v: integer, next: N? }
+struct G { all: vector<R>, by: hash<R[k]> }
+struct W { a: text, b: text, nums: vector<integer>, more: vector<integer>, rows: vector<S>, c: N?, d: N?, g: G, h: G }
+
+fn main() {
+  w = W { a: "", b: "", g: G { }, h: G { } };
+  if !store_load(w, env_variable("IMG") ?? "") { println("loaded false"); return; }
+  w.g.by[1]!.w = "changed";
+  println("loaded true {w.a} {w.b} {w.nums} {w.more} {w.rows[0]!.t} {w.c!.next!.v} {w.d!.next!.v} {w.g.all[1]!.w} {w.h.by[11]!.w}");
+}
+"#;
+
+/// `@FR-S-Sound` — a record of an image has one holder.
+///
+/// The walk asked of each number whether it names a record that is large enough, and not
+/// whether another value names that record too.  Two values of one record then loaded, and a
+/// write through the one changed the other: a text of `rows` read what was written to `nums`.
+///
+/// The root's payload is at byte 16, every slot four bytes: `a`, `b`, `nums`, `more`, `rows`,
+/// `c`, `d`, then `g` and `h`, each its array and its table.  An array record holds its
+/// elements' record numbers from byte 8.
+///
+/// Expected, fixed in advance, on both backends: the image as written loads, its elements
+/// shared by the array and the table of one `G` (the write through `by` is read through
+/// `all`); each copy with one number changed is refused, the line saying `is held by two
+/// values`.
+///
+/// @falsified-at: 0801bff7fe — on both backends seven of the eight copies loaded (`texts`
+///   answered `first first`, `children` `6 6`) and `tables` ended the program on a missing key.
+#[test]
+fn a_record_two_values_hold_refuses_the_load() {
+    let dir = std::env::temp_dir().join(format!("loft_image_held_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("write.loft"), HELD_WRITER).expect("writer");
+    fa::write(dir.join("read.loft"), HELD_READER).expect("reader");
+    let (wrote, err) = loft(&dir, "--interpret", "write.loft", "", "");
+    assert_eq!(wrote, "wrote true", "{err}");
+    let image = fa::read(dir.join("held.store")).expect("the image");
+    let sidecar = fa::read(dir.join("held.store.dschema")).expect("its sidecar");
+    let slot = |n: usize| 16 + 4 * n;
+    let [g_all, h_all] = [7, 9].map(|n| u32_at(&image, slot(n)) as usize * 8);
+    // Each cell: the slot that is changed, and the one whose record it names then.
+    let cells: [(&str, usize, usize); 8] = [
+        ("texts", slot(1), slot(0)),
+        ("vectors", slot(3), slot(2)),
+        ("vectors_of_two_types", slot(4), slot(2)),
+        ("children", slot(6), slot(5)),
+        ("arrays", slot(9), slot(7)),
+        ("tables", slot(10), slot(8)),
+        ("elements_of_two_structs", h_all + 8, g_all + 8),
+        ("an_element_twice", g_all + 12, g_all + 8),
+    ];
+    for (tag, at, from) in cells {
+        let mut changed = image.clone();
+        changed.copy_within(from..from + 4, at);
+        assert_ne!(changed, image, "{tag}: the cell changes the image");
+        fa::write(dir.join(format!("{tag}.store")), &changed).expect("an image");
+        fa::write(dir.join(format!("{tag}.store.dschema")), &sidecar).expect("a sidecar");
+    }
+    let mut backends = vec!["--interpret"];
+    if loft::platform::c_runtime_posix_host() {
+        backends.push("--native-c");
+    }
+    for backend in backends {
+        let (out, err) = loft(&dir, backend, "read.loft", "held.store", "");
+        assert_eq!(
+            out, "loaded true first other [0,0] [3,4] row 6 8 changed h1",
+            "{backend}: the image as written\n{err}"
+        );
+        for (tag, _, _) in cells {
+            let (out, err) = loft(&dir, backend, "read.loft", &format!("{tag}.store"), "");
+            assert_eq!(
+                out, "loaded false",
+                "{backend} {tag}: the image is refused\n{err}"
+            );
+            assert!(
+                err.contains("is held by two values"),
+                "{backend} {tag}: and the refusal says why\n{err}"
             );
         }
     }

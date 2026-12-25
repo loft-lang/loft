@@ -54,6 +54,8 @@ typedef struct {
     /* PagedReader::legacy_nul: the image predates sidecar version 3, so a text record holding
      * one NUL byte is the null text. */
     int legacy_nul;
+    /* The words the entry now copied has taken so far (PagedReader::take). */
+    uint64_t taken;
 } loft_pg;
 
 #if !defined(LOFT_BROWSER)

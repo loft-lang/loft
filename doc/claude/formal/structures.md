@@ -227,18 +227,26 @@ it may place blocks differently, but it must write each kind of block the same w
                   twice; each slot names an index below the cursor, once, or a record that
                   holds an element; the free list runs through indices below the cursor that
                   no slot names, each once.  The digests are not checked;
-                - a stored reference into its own store names a record of it and a byte
-                  inside that record from which a whole value of its target type lies inside
-                  the record, and the walk follows that place AS its target type — the bytes
-                  there may also be another value's (a vector's numbers), and only this walk
-                  makes a read through the reference safe.  Each place is walked once per
-                  type, after the value that names it, so references that form a ring or a
-                  long chain end the walk.  An image not yet adopted still carries the slot it
-                  was written from, which the walk reads as "this store"; a reference into any
+                - in an image, a record has ONE holder: a text, a vector's body, a table with
+                  its directory and chunks, a tree and a child record are each named by one
+                  slot.  An element that is a record of its own may be named once by each
+                  collection of one linked group (Col-Group) of one struct value, and is
+                  walked once; an image under another layout, which may predate the record
+                  of its groups, by each collection of one struct value over its type, since
+                  the conversion files each collection's own copy.  A ring of records and a
+                  record read as two types are both refused by this;
+                - in an image, a stored reference names the start of a record held as a value
+                  of its target type.  An image not yet adopted still carries the slot it was
+                  written from, which the walk reads as "this store"; a reference into any
                   other store is not part of the file;
-                - a path from the root enters no more records than the store has words: one that
-                  does enters a record twice, and is records that name each other.  No nest is
-                  refused for its depth.
+                - in a value in use, which store_verify asks about, a stored reference into its
+                  own store may also name a place inside a value: a byte of a record from
+                  which a whole value of the target type lies inside the record.  The walk
+                  follows it AS that type, each place once per type, after the value that
+                  names it, so references that form a ring end the walk;
+                - a path from the root of a value in use enters no more records than the store
+                  has words: one that does enters a record twice, and is records that name
+                  each other.  No nest is refused for its depth.
               It reads struct fields, enum values, texts, vectors, sorted vectors, child
               records, a hash's table and entries, an array's and an ordered's elements, an
               index's nodes and records, a spatial's and a trie's nodes and records, and a
@@ -447,7 +455,10 @@ image writer may lay them out again for locality without any reader noticing.
                  in the bytes it read.  It never walks the whole image, so each value it copies
                  out is held to S-Sound's checks for that value: a text or a vector whose length
                  runs past its record, a text whose bytes are not UTF-8, and an enum byte that
-                 names no variant, read as absent.  A trie's or a spatial's entry whose record
+                 names no variant, read as absent.  What one entry copies takes no more
+                 than the image holds — a record has one holder, so no sound entry is larger
+                 than its file — and what would pass that reads as absent.  A type that holds
+                 itself is not served by the entry: its nest has no bound.  A trie's or a spatial's entry whose record
                  has less room than its element takes is not an entry.
   (S-Paged-Same) a paged lookup answers, for every key, the record a whole-image load of the
                  same image answers for that key, with the same field values — the storage-
@@ -523,7 +534,8 @@ computes differently from the resident store becomes a lookup that silently answ
 - **`S-Sound`** — `tests/store_image_sound.rs`: one number changed per copy of an image (a
   vector's length and record, a text's length, record and bytes, the same inside a vector's
   element), each refused by `store_load` (and the empty value it leaves verifies), on the
-  interpreter and on the C build, beside the image and a plain copy.
+  interpreter and on the C build, beside the image and a plain copy;
+  `a_record_two_values_hold_refuses_the_load` for the one holder of a record.
 - **`S-Guard`** — `tests/store_image_guard.rs`: each backend writes (no guard), each reads
   with `store_load` — a value changed under a guard, and a guard naming another image or
   sidecar, are read with a warning; the changed image without its guard loads, as do a store with no guard and one whose guard

@@ -240,7 +240,7 @@ impl Stores {
                 old_ids[&old_root],
                 "store upgrade",
                 &mut problems,
-                super::image_sound::Own::Image(self_slot),
+                super::image_sound::Own::OldImage(self_slot),
             );
             if problems > 0 {
                 return Err(
