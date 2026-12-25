@@ -461,7 +461,7 @@ For the owner:
 2. **Does the port's store-records checker stand for the three checks of
    `use_analysis.rs`?**  15 rows leave if so; the checker lacks one of the Rust's own rules
    and has no test, so today it does not.
-3. **What is a backslash in a path the compiler is given?**
+3. ~~What is a backslash in a path the compiler is given?~~  Ruled: R18, an error.
 4. **Which of the unported features does the tool keep?**  Each one dropped, as R16 dropped
    `registry.txt`, turns its rows to `leaves`: the debugger, REPL completion, `api_diff`,
    the profiler, Android packaging, `--html` embeds and fonts, the ESP image gate, the
@@ -587,6 +587,14 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   one reaches its `static` functions.  Tried: twelve lines that claim three records, free the
   middle one and claim again build with `cc -I src/c` and find the block reused.  Behaviour at
   the runtime's edge stays a `.loft` test.
+- **R18 — a path is spelled with `/`, and `\` is an error (owner, 2026-12-25).**  On every host,
+  on the command line and in a program.  The Windows port turns `/` into the host's separator
+  where it calls the host; the Unix path is the one kept fast.  It replaces `@FR-Path-Sep`,
+  which takes both separators ([paths.md](../../formal/paths.md)).  Owed: that rule and
+  `(Path-Inside)`'s "both separators"; both compilers and `src/c/loft_io.h`; and
+  `test_a_backslash_separates` in
+  `tests/scripts/a-program-cannot-tell-which-platform-it-runs-on.loft`, which asserts the
+  opposite.
 
 ## Open design questions
 
