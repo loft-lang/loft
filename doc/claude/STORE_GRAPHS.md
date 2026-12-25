@@ -89,7 +89,7 @@ most of them — an unknown local draws no finding, so this too only drops findi
   (`OpRefAlias(x)`) is a read of `x`, as the records count it (a parameter's store is not
   judged there);
 - a struct handed to a call may have a fn field written there, so what its closure records hold is
-  maybe freed after the call (`shapes_hosted_handed`);
+  maybe freed after the call (`shapes_hosted_handed`; its own `OpDropAll` is followed exactly);
 - a bind never takes a node of a site the records say the local cannot name: there it is
   unknown (`LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips the check);
 - a node the graphs do not follow (a call through a fn-ref, a tuple, a loop) leaves the value

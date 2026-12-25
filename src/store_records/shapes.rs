@@ -1992,9 +1992,9 @@ impl Run<'_> {
     /// `@FR-L-CapOwn` — a struct handed to a call (`set(h, 3)`): the callee may write a fn field
     /// of it, whose old record then releases what it captured.  So each store a record of the
     /// struct holds is freed on some path from here, and a name of it at this line is no
-    /// evidence.
+    /// evidence.  Its own cascade (`OpDropAll`) is followed release by release instead.
     fn shapes_hosted_handed(&mut self, st: &mut State, d: u32, args: &[Value]) {
-        if !self.summaries.contains_key(&d) {
+        if !self.summaries.contains_key(&d) || self.op_name(d).ends_with("_OpDropAll") {
             return;
         }
         let handed: Vec<u16> = args

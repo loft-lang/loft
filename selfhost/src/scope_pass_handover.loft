@@ -11,6 +11,12 @@
 // the record only borrows what it captured (`scope_capture_builds::exit_handover`), the build moves
 // the store to `__pass_kept_N`, which goes to the record the field holds at the end of the pass or
 // of the frame.
+//
+// Where several builds of a pass replace one struct (`h = H { f: … }; if c { h = H { f: … } }`),
+// the struct a build displaces is of the same pass, and a store its closure owned would end ahead
+// of the build that reads it.  There every closure borrows, and the frame keeps the store under
+// `__pass_kept_N` for as long as the struct may read it: the first build of a pass to take the
+// store releases the one an earlier pass kept, and the struct's own release frees the last.
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
@@ -21,6 +27,7 @@ use scope_backings;
 use scope_closure_keep;
 use scope_capture_adoption;
 use scope_capture_builds;
+use opt_vr_leaves;
 use ir_pass_tree;
 
 // One capture a closure record's build writes, and the innermost loop around the build (0: none).
@@ -50,7 +57,9 @@ struct Found {
   fills: vector<Fill>,
   backings: vector<Backed>,
   // The locals bound after a closure captured them.
-  late: vector<integer>
+  late: vector<integer>,
+  // The structs of this frame it releases and never hands on whole.
+  stays: vector<integer>
 }
 
 // The operators this pass reads and writes.
@@ -79,8 +88,8 @@ struct Taker { record: integer, local: integer, slot: integer }
 
 // A store the passes of loop `at` give to the closures that capture it, the hand-over the frame
 // makes at its end with the local that reads (`hand_of`, -1 for none), and the owning name between
-// the build and that hand-over.
-struct Given { at: integer, owner: Owner, is_struct: boolean, takers: vector<Taker>, hand_of: integer, hand: ir::Node, kept: integer }
+// the build and that hand-over, or while struct `host` (-1 for none) may read the store.
+struct Given { at: integer, owner: Owner, is_struct: boolean, takers: vector<Taker>, hand_of: integer, hand: ir::Node, kept: integer, host: integer }
 
 struct Moves { given: vector<Given>, names: Names, loops: integer }
 
@@ -321,6 +330,57 @@ fn walk(w: Found, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node, in_l
   }
 }
 
+// The struct locals the frame releases and never hands on whole.  A move (`g = h`, `return h`) lets
+// another name read what the struct's closures captured; a field's read, a call that is lent the
+// struct and the copy set aside for a displaced one (`__disp_N`) do not.
+// `LOFT_NO_PASS_KEEPS_FOR_HOST=1` answers none.
+fn staying_structs(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  if env_variable("LOFT_NO_PASS_KEEPS_FOR_HOST") != null {
+    return [];
+  }
+  released: vector<integer> = [];
+  moved: vector<integer> = [];
+  note_struct_uses(b, f, code, released, moved);
+  [for h in released if !scope_fn::has(moved, h) && !scope_fn::is_argument(f, h) { h }]
+}
+
+fn note_struct_uses(b: ir::Bundle, f: ir::Function, n0: ir::Node, released: &vector<integer>, moved: &vector<integer>) {
+  n = scope_fn::unspan(n0);
+  match n {
+    NdCall { def_nr, args } => {
+      def = b.data.definitions[def_nr]!;
+      aside = len(args) > 1 && var_of(args[1]) >= 0 && scope_fn::fn_label(f, var_of(args[1])).starts_with("__disp_");
+      for a in args {
+        h = var_of(a);
+        if h < 0 {
+          note_struct_uses(b, f, a, released, moved);
+          continue;
+        }
+        if def.name == "OpFreeRef" && !scope_fn::has(released, h) {
+          released += [h];
+        }
+        // An operator reads its first operand in place; a copy hands it on.
+        read = if def.name == "OpCopyRecord" { a#index > 0 || aside } else { def.name != "OpRefAlias" && (a#index == 0 || !ir_pass_tree::is_operator(def)) };
+        if !read && !scope_fn::has(moved, h) {
+          moved += [h];
+        }
+      }
+      return;
+    },
+    NdVar { n: h } => {
+      // Any other place a whole local stands in is the value of something.
+      if !scope_fn::has(moved, h) {
+        moved += [h];
+      }
+      return;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    note_struct_uses(b, f, c, released, moved);
+  }
+}
+
 fn hosted_of(w: Found, r: integer) -> Hosted? {
   for h in w.hosted {
     if h.record == r {
@@ -365,7 +425,7 @@ pub fn hand_over_each_pass(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, 
     return code;
   }
   o = hand_ops(b);
-  w = Found { loops: 0, around: [], hosted: [], at_exit: [], captures: [], fills: [], backings: [], late: [] };
+  w = Found { loops: 0, around: [], hosted: [], at_exit: [], captures: [], fills: [], backings: [], late: [], stays: staying_structs(b, f, code) };
   walk(w, b, f, o, code, 0, false);
   if len(w.hosted) == 0 || w.loops == 0 {
     return code;
@@ -384,7 +444,7 @@ pub fn hand_over_each_pass(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, 
   for g in m.given {
     nr = g#index + 1;
     declare(g.owner, m.names, f, "pass", nr);
-    if g.hand_of >= 0 {
+    if g.hand_of >= 0 || g.host >= 0 {
       g.kept = declare_name(m.names, f, "__pass_kept_{nr}");
     }
   }
@@ -497,7 +557,7 @@ fn give(m: Moves, w: Found, b: ir::Bundle, f: ir::Function, made: vector<integer
     }
   }
   for c in takers {
-    if hosted_of(w, c.record) == null || !within(w, c.in_loop, at) || (hand_of < 0 && c.in_loop != at) {
+    if hosted_of(w, c.record) == null || !within(w, c.in_loop, at) {
       return;
     }
   }
@@ -505,6 +565,7 @@ fn give(m: Moves, w: Found, b: ir::Bundle, f: ir::Function, made: vector<integer
   first = hosted_of(w, takers[0]!.record)!;
   one = len([for c in takers if c.record != takers[0]!.record { 1 }]) == 0;
   given: vector<Taker> = [];
+  host = -1;
   if hand_of >= 0 || one {
     // One closure written in place each pass keeps its one backing, and a struct the closure's own
     // slot adopts has no release in the frame.
@@ -517,22 +578,36 @@ fn give(m: Moves, w: Found, b: ir::Bundle, f: ir::Function, made: vector<integer
   } else {
     // Two closures of one field are records of one type, whose read slot borrows: each owns by a
     // slot of its own.  One that is displaced with its struct would release the store ahead of the
-    // next build.
+    // next build: there the frame keeps the store for the struct.
+    in_place = true;
     for c in takers {
       h = hosted_of(w, c.record)!;
       slot = owner_slot(b, f, c.record, c.local);
-      if !h.replaces || "{h.field}" != "{first.field}" || slot < 0 {
+      if "{h.field}" != "{first.field}" || slot < 0 {
         return;
       }
+      in_place = in_place && h.replaces;
       given += [Taker { record: c.record, local: c.local, slot: slot }];
     }
+    if !in_place {
+      host = scope_capture_adoption::base_var(first.field);
+      if !scope_fn::has(w.stays, host) || opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, local)) {
+        return;
+      }
+      given = [for t in given { Taker { record: t.record, local: t.local, slot: -1 } }];
+    }
   }
-  m.given += [Given { at: at, owner: owner_of(made), is_struct: is_struct, takers: given, hand_of: hand_of, hand: hand, kept: -1 }];
+  // A build in a loop of its own inside the pass runs again: only a store the frame keeps, or hands
+  // over at its end, is given once.
+  if hand_of < 0 && host < 0 && len([for c in takers if c.in_loop != at { 1 }]) > 0 {
+    return;
+  }
+  m.given += [Given { at: at, owner: owner_of(made), is_struct: is_struct, takers: given, hand_of: hand_of, hand: hand, kept: -1, host: host }];
 }
 
 // What `g` keeps goes to the record the field holds now.
 fn hand_over(m: Moves, o: HandOps, g: Given) -> vector<ir::Node> {
-  if g.kept < 0 {
+  if g.kept < 0 || g.hand_of < 0 {
     return [];
   }
   hand = ir_pass_tree::rename_var(g.hand, g.hand_of, g.kept);
@@ -609,6 +684,15 @@ fn after(m: Moves, b: ir::Bundle, f: ir::Function, o: HandOps, op: ir::Node) -> 
       if t.slot >= 0 {
         out += [ir::NdCall { def_nr: o.set_ref, args: [ir::NdVar { n: r }, ir::NdInt { n: t.slot }, ir::NdVar { n: g.owner.store }] }];
       }
+      if g.host >= 0 {
+        take = [ir::NdCall { def_nr: m.names.free, args: [ir::NdVar { n: g.kept }] }] + name_as(m.names, g.kept, g.owner.store) + [no_store(m.names, g.owner.own)];
+        out += [ir::NdIf {
+          cond: ir::NdCall { def_nr: o.is_null, args: [ir::NdVar { n: g.owner.own }] },
+          t: ir::NdNull,
+          f: ir::NdInsert { items: take }
+        }];
+        break;
+      }
       if g.kept >= 0 {
         out += name_as(m.names, g.kept, g.owner.store);
       }
@@ -633,7 +717,7 @@ fn place(m: Moves, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node) -> 
   for g in m.given {
     k = if hb < 0 { -1 } else { made_at(g.owner, hb) };
     if k >= 0 {
-      if g.kept >= 0 {
+      if g.kept >= 0 && g.hand_of >= 0 {
         return ir::NdInsert { items: hand_over(m, o, g) + [ir::NdCall { def_nr: m.names.free, args: [ir::NdVar { n: owns(g.owner, k) }] }] };
       }
       break;
@@ -648,6 +732,12 @@ fn place(m: Moves, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node) -> 
         _ => {}
       }
     }
+  }
+  // The struct ends, and with it what the frame keeps for its closures.
+  ends = called_with(n0, o.free, 0);
+  if ends >= 0 {
+    kept = [for g in m.given if g.host == ends { ir::NdCall { def_nr: o.free, args: [ir::NdVar { n: g.kept }] } }];
+    return if len(kept) == 0 { n0 } else { ir::NdInsert { items: [n0] + kept } };
   }
   head: vector<ir::Node> = [];
   if n0 is NdLoop {

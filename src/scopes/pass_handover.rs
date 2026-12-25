@@ -18,6 +18,12 @@
 //! The record local starts each pass empty: the closure an assignment displaces is an earlier
 //! pass's, whose captures are its own to release.
 //!
+//! Where several builds of a pass replace one struct (`h = H { f: … }; if c { h = H { f: … } }`),
+//! the struct a build displaces is of the same pass, and a store its closure owned would end ahead
+//! of the build that reads it.  There every closure borrows, and the frame keeps the store under
+//! `__pass_kept_N` for as long as the struct may read it: the first build of a pass to take the
+//! store releases the one an earlier pass kept, and the struct's own release frees the last.
+//!
 //! Left alone: a closure field written once per pass in place (`h.f = fn() {…}`), whose one
 //! backing every pass fills again while the field's record is rebuilt around it.
 
@@ -64,6 +70,8 @@ struct Found {
     backings: HashMap<u16, Option<Vec<u16>>>,
     /// The locals bound after a closure captured them.
     late: HashSet<u16>,
+    /// The structs of this frame it releases and never hands on whole.
+    stays: HashSet<u16>,
 }
 
 /// The local under which the store of `v = rhs` is made: a vector's literal or call buffer, or
@@ -157,6 +165,63 @@ impl Found {
         }
         at == outer
     }
+}
+
+/// The struct locals the frame releases and never hands on whole.  A move (`g = h`, `return h`)
+/// lets another name read what the struct's closures captured; a field's read, a call that is lent
+/// the struct and the copy set aside for a displaced one (`__disp_N`) do not.
+/// `LOFT_NO_PASS_KEEPS_FOR_HOST=1` answers none.
+fn staying_structs(code: &Value, vars: &Function, data: &Data) -> HashSet<u16> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_PASS_KEEPS_FOR_HOST").is_some()) {
+        return HashSet::default();
+    }
+    let mut released = HashSet::default();
+    let mut moved = HashSet::default();
+    note_struct_uses(code, vars, data, &mut released, &mut moved);
+    released.retain(|h| !moved.contains(h) && !vars.is_argument(*h));
+    released
+}
+
+fn note_struct_uses(
+    n: &Value,
+    vars: &Function,
+    data: &Data,
+    released: &mut HashSet<u16>,
+    moved: &mut HashSet<u16>,
+) {
+    if let Value::Call(d, args) = n.unspan() {
+        let name = data.def(*d).name();
+        let aside = || {
+            args.get(1).is_some_and(
+                |to| matches!(to.unspan(), Value::Var(t) if vars.label(*t).starts_with("__disp_")),
+            )
+        };
+        for (i, a) in args.iter().enumerate() {
+            let Value::Var(h) = a.unspan() else {
+                note_struct_uses(a, vars, data, released, moved);
+                continue;
+            };
+            if name == "OpFreeRef" {
+                released.insert(*h);
+            }
+            // An operator reads its first operand in place; a copy hands it on.
+            let read = match name {
+                "OpCopyRecord" => i > 0 || aside(),
+                "OpRefAlias" => false,
+                _ => i == 0 || !data.def(*d).is_operator(),
+            };
+            if !read {
+                moved.insert(*h);
+            }
+        }
+        return;
+    }
+    // Any other place a whole local stands in is the value of something.
+    if let Value::Var(h) = n.unspan() {
+        moved.insert(*h);
+        return;
+    }
+    n.for_each_child(&mut |c| note_struct_uses(c, vars, data, released, moved));
 }
 
 /// The local whose store `n` hands to the record a field holds, where `n` is the hand-over
@@ -318,8 +383,10 @@ struct Given {
     takers: Vec<(u16, u16, Option<u16>)>,
     /// The hand-over the frame makes at its end, where the records borrow, with the local it reads.
     hand: Option<(u16, Value)>,
-    /// The owning name between the build and the hand-over.
+    /// The owning name between the build and the hand-over, or while `host` may read the store.
     kept: Option<u16>,
+    /// The struct whose closures borrow the store the frame keeps for it.
+    host: Option<u16>,
 }
 
 /// What the passes of one function's loops give away, and the operators that say so.
@@ -351,6 +418,7 @@ pub(super) fn hand_over_each_pass(data: &mut Data, stores: &Stores, d_nr: u32) {
     // no holder here.
     let mut borrowing = handed_host_records(data, vars, def.code());
     borrowing.extend(pass_confined_records(data, vars, def.code()));
+    found.stays = staying_structs(def.code(), vars, data);
     let borrows = |r: u16| match vars.tp(r).base() {
         Type::Reference(t, _) => borrowing.contains(t),
         _ => true,
@@ -383,7 +451,7 @@ pub(super) fn hand_over_each_pass(data: &mut Data, stores: &Stores, d_nr: u32) {
     let vars = &mut data.definitions[d_nr as usize].variables;
     for (i, g) in moves.given.iter_mut().enumerate() {
         g.owner.declare(&mut moves.names, vars, "pass", i + 1);
-        if g.hand.is_some() {
+        if g.hand.is_some() || g.host.is_some() {
             g.kept = Some(moves.names.declare(vars, &format!("__pass_kept_{}", i + 1)));
         }
     }
@@ -431,12 +499,12 @@ impl Found {
             || takers.iter().any(|c| {
                 !self.hosted.contains_key(&c.record)
                     || !self.within(c.in_loop, at)
-                    || (hand.is_none() && c.in_loop != at)
             })
         {
             return None;
         }
         let is_struct = takers[0].local == made[0];
+        let mut host = None;
         let first = &self.hosted[&takers[0].record];
         let one = takers.iter().all(|c| c.record == takers[0].record);
         let slots: Vec<Option<u16>> = if hand.is_some() || one {
@@ -451,17 +519,33 @@ impl Found {
             // Two closures of one field are records of one type, whose read slot borrows
             // (`capture_adoption::mark_borrowed_captures`): each owns by a slot of its own.  One
             // that is displaced with its struct would release the store ahead of the next build.
-            if takers.iter().any(|c| {
-                let h = &self.hosted[&c.record];
-                !h.replaces || h.field != first.field
-            }) {
+            // There the frame keeps the store for the struct.
+            if takers
+                .iter()
+                .any(|c| self.hosted[&c.record].field != first.field)
+            {
                 return None;
             }
-            takers
+            let slots = takers
                 .iter()
                 .map(|c| owner_slot(data, stores, vars, c.record, c.local).map(Some))
-                .collect::<Option<_>>()?
+                .collect::<Option<_>>()?;
+            if takers.iter().any(|c| !self.hosted[&c.record].replaces) {
+                host = first.field.base_var().filter(|h| {
+                    self.stays.contains(h)
+                        && !data.type_owns_droppable_anywhere(vars.tp(takers[0].local))
+                });
+                host?;
+                vec![None; takers.len()]
+            } else {
+                slots
+            }
         };
+        // A build in a loop of its own inside the pass runs again: only a store the frame keeps, or
+        // hands over at its end, is given once.
+        if hand.is_none() && host.is_none() && takers.iter().any(|c| c.in_loop != at) {
+            return None;
+        }
         Some(Given {
             at,
             owner: Owner::new(made),
@@ -473,6 +557,7 @@ impl Found {
                 .collect(),
             hand,
             kept: None,
+            host,
         })
     }
 }
@@ -556,6 +641,17 @@ impl Moves {
                         let owns = vec![Value::Var(*r), slot, Value::Var(g.owner.store)];
                         out.push(Value::Call(self.set_ref, owns));
                     }
+                    if let (Some(_), Some(kept)) = (g.host, g.kept) {
+                        let mut take = vec![Value::Call(self.names.free, vec![Value::Var(kept)])];
+                        take.extend(self.names.name(kept, g.owner.store));
+                        take.push(self.names.null(g.owner.own));
+                        out.push(v_if(
+                            Value::Call(self.is_null, vec![Value::Var(g.owner.own)]),
+                            Value::Null,
+                            Value::Insert(take),
+                        ));
+                        continue;
+                    }
                     out.extend(
                         g.kept
                             .into_iter()
@@ -591,6 +687,24 @@ impl Moves {
             && let Some((g, k)) = named(*b)
         {
             args[0] = Value::Var(g.owner.owns(k));
+            return;
+        }
+        // The struct ends, and with it what the frame keeps for its closures.
+        if let Value::Call(d, args) = n
+            && *d == self.names.free
+            && let Some(Value::Var(h)) = args.first().map(Value::unspan)
+        {
+            let kept: Vec<Value> = self
+                .given
+                .iter()
+                .filter(|g| g.host == Some(*h))
+                .filter_map(|g| Some(Value::Call(self.names.free, vec![Value::Var(g.kept?)])))
+                .collect();
+            if !kept.is_empty() {
+                let mut ops = vec![n.clone()];
+                ops.extend(kept);
+                *n = Value::Insert(ops);
+            }
             return;
         }
         let mut out = Vec::new();

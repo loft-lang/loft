@@ -326,6 +326,18 @@ copy(f)); g = fn() { f() }` releases one closure twice, and the store records re
 follow what `copy` answers, not that `either` may hand its argument back.  The leaks of the same
 cure they do report.
 
+*The loft checker reports fewer findings than Rust's.*  With the cures on both report nothing for the
+`L-CapOwn/2961*` cells.  With each cell's own cure off, the loft port misses the findings Rust gives in
+`n_s_cond_build` (2961k) and `n_struct_written_twice` (2961i), and it reports two more in each of the
+2886 and 2889 cells.  Open: port parity with a cure off.
+
+*The copy at the escape has no step yet (loft#3002).*  Two closures of a loop pass capture one value
+and both may outlive the pass: one takes the store, the other needs a copy.  Where the copy is taken is
+the design question: at the build it is wrong while the pass can still write the value (`copy-t1`,
+`copy-t3`), so it belongs at the end of the pass or at the move to the outer name.  Settle it on
+`probes/p5/3002-*.loft`, two of which write the value after the build.  Where both closures go to one
+struct name that never moves, no copy is needed: the frame keeps the store (`L-CapOwn/2961m`).
+
 *A write through a link waits for the third placement.*  The callee can release what `f = v`
 displaces only if every caller's local is that closure's one owner; after `h = f` it is not.
 A lent parameter cannot be the local: linking one is refused.  Failing until then: `f = made(j)`
