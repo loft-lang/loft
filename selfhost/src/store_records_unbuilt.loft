@@ -328,6 +328,7 @@ pub fn place_taken(r: Run, args: vector<ir::Node>, held: vector<Pt>) {
     if h >= 0 && h < len(vars) {
       tp = vars[h]!.type_def[0] ?? ir::TyVoid;
       d = record_type_of(tp);
+      // @FR-O-Proxy asks oracle — which holder is the value and not a place in it.
       if d >= 0 && len(own::depend_of(tp)) == 0 {
         made = iset_add(made, d);
       }

@@ -366,6 +366,7 @@ fn copy_rule_set(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector
   }
   scope_call_writes::links_reach_their_places(f, wt);
   identity_compared_locals(b, code, wt);
+  // `@FR-L-CapOwn` (loft#3007): a kept closure's captures hold copies.
   for v in scope_call_writes::kept_plain_captures(b, code, f) {
     if !scope_fn::has(wt, v) {
       wt += [v];
