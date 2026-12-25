@@ -1701,6 +1701,9 @@ fn variant_enum(e: el::El, t: ir::TypeT) -> integer {
 // `Function::append(other)`: this table takes over the one a definition kept from the pass
 // before — its variables with their uses reset, and its names.
 pub fn take_over(v: Vars, kept: ir::Function) {
+  if kept.name != "" {
+    v.name = kept.name;
+  }
   v.vars = [];
   v.target_mentions = [];
   v.place_reads = [];

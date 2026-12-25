@@ -1870,7 +1870,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
             && !(val_tp is TyNull)
             && (!opt_in || (binds::slot_link_def(e.b, vtp) == null && env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null && !(val_tp is TyOptional)));
           if writes_in {
-            rec_tp = if is_se { ir::TyEnum { n: lrd, is_ref: true, dep: [] } } else { ir::TyReference { n: lrd, dep: [] } };
+            rec_tp = if is_se { ir::TyEnum { n: lrd, is_ref: true, dep: [pv] } } else { ir::TyReference { n: lrd, dep: [pv] } };
             kt = el::def(e, lrd).known_type;
             bit = if (el_ir::unspan(val_code) is NdCall) && el_ex_link::gives_away_its_store(e, val_code) { 32768 } else { 0 };
             src_c = el_ex_place::staged_place_source(e, vars, ir::NdVar { n: pv }, val_code, lrd, kt);

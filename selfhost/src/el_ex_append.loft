@@ -650,7 +650,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       // `OpFillKeyed(<owner>, <vec>, <keyed tp>, <owner tp>, <field>)` for a keyed one.
       setters_plain = len([for op in fl! if op#index >= 2 && !(match el_ir::unspan(op) { NdCall { def_nr: od, args: oa } => starts_with(el::def(e, od).name, "OpSet") && plain_setter(e, od, len(oa)), NdInsert { items: oi } => len(oi) == 0, _ => false }) { 1 }]) == 0;
       in_place = len([for op in fl! if op#index >= 2 && builds_record(op) { 1 }]) > 0;
-      if !e.first_pass && rec >= 0 && len(items) == 1 && (reads_rec || reads_fld) && !staged_ok && setters_plain && in_place {
+      if !e.first_pass && rec >= 0 && len(items) == 1 && (reads_rec || reads_fld) && !staged_ok && (!keyed_field || (setters_plain && in_place)) {
         ob = own_buffer_item(e, vars, if keyed_field { el_types::with_deps(inner, [rec]) } else { inner }, elm, [for op in fl! if op#index >= 2 { op }], n, linked: keyed_field);
         if ob == null {
           return ex(ir::NdNull, ir::TyVoid);

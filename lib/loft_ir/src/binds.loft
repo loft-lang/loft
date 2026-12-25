@@ -2241,10 +2241,10 @@ fn is_null_ref(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
-// The exit walk of `answers_live_buffer`: does exit `v` answer `buf`?
-fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node) -> boolean {
+// The exit walk of `answers_live_buffer`: does exit `v` answer `buf` (or null when `nullable`)?
+fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node, nullable: boolean = false) -> boolean {
   if is_null_ref(b, v) {
-    return false;
+    return nullable;
   }
   match unspan_node(v) {
     NdVar { n: x } => {
@@ -2256,24 +2256,24 @@ fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: v
       }
       next_seen = seen + [x];
       for val in assigns_of(assigns, x) {
-        if is_null_ref(b, val) || !exit_answers(b, buf, assigns, next_seen, active, val) {
+        if is_null_ref(b, val) || !exit_answers(b, buf, assigns, next_seen, active, val, nullable) {
           return false;
         }
       }
       true
     },
-    NdReturn { inner: e } => exit_answers(b, buf, assigns, seen, active, e),
+    NdReturn { inner: e } => exit_answers(b, buf, assigns, seen, active, e, nullable),
     NdBlock { block } => {
       ops = block[0]!.operators;
-      len(ops) > 0 && exit_answers(b, buf, assigns, seen, active, ops[len(ops) - 1]!)
+      len(ops) > 0 && exit_answers(b, buf, assigns, seen, active, ops[len(ops) - 1]!, nullable)
     },
-    NdInsert { items } => len(items) > 0 && exit_answers(b, buf, assigns, seen, active, items[len(items) - 1]!),
-    NdIf { cond: _, t, f: other } => exit_answers(b, buf, assigns, seen, active, t) && exit_answers(b, buf, assigns, seen, active, other),
+    NdInsert { items } => len(items) > 0 && exit_answers(b, buf, assigns, seen, active, items[len(items) - 1]!, nullable),
+    NdIf { cond: _, t, f: other } => exit_answers(b, buf, assigns, seen, active, t, nullable) && exit_answers(b, buf, assigns, seen, active, other, nullable),
     NdCall { def_nr: f, args } => {
       nm = own::def_name(b, f);
       if nm == "OpGetField" {
         zero = match unspan_node(args[1] ?? ir::NdNull) { NdInt { n } => n == 0, _ => false };
-        len(args) >= 2 && zero && exit_answers(b, buf, assigns, seen, active, args[0]!)
+        len(args) >= 2 && zero && exit_answers(b, buf, assigns, seen, active, args[0]!, nullable)
       } else if nm.starts_with("n_") {
         if len(args) == 0 || !is_var_node(args[len(args) - 1]!, buf) {
           return false;
@@ -2283,7 +2283,7 @@ fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: v
             return false;
           }
         }
-        answers_live_buffer(b, f, active)
+        answers_live_buffer(b, f, active, nullable)
       } else {
         false
       }
@@ -2381,8 +2381,8 @@ fn hands_out(b: ir::Bundle, n: ir::Node, buf: integer, names: vector<integer>) -
 }
 
 // Does every exit of `d` answer the store its
-// caller handed it as its hidden buffer, whenever that store is live at the call?
-pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>) -> boolean {
+// caller handed it as its hidden buffer (or null when `nullable`), whenever that store is live at the call?
+pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>, nullable: boolean = false) -> boolean {
   if active.contains(d) || d < 0 || d >= len(b.data.definitions) {
     return false;
   }
@@ -2421,12 +2421,12 @@ pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>) -
   }
   next_active = active + [d];
   for rb in st.rebinds {
-    if !exit_answers(b, buf, st.assigns, [], next_active, rb) {
+    if !exit_answers(b, buf, st.assigns, [], next_active, rb, false) {
       return false;
     }
   }
   for ex in st.exits {
-    if !exit_answers(b, buf, st.assigns, [], next_active, ex) {
+    if !exit_answers(b, buf, st.assigns, [], next_active, ex, nullable) {
       return false;
     }
   }
