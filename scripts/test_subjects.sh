@@ -79,7 +79,7 @@ pattern_matches() {
   esac
 }
 
-SUBJECT_NAMES='parser scopes codegen runtime store wasm packages lsp sql docs host winrules c'
+SUBJECT_NAMES='parser scopes codegen runtime store wasm packages lsp sql docs host winrules c headers testrun'
 
 # Spelled as a case-function, not `declare -A`: macOS ships bash 3.2 as BOTH /bin/sh and
 # /bin/bash, which has no associative arrays — the array form made every `--subject` run on a
@@ -104,6 +104,12 @@ subject_patterns() {
     # @PLN203 C8 — the C backend's own guards.  Its corpus reading is `scripts/c_sweep.py`
     # (`make c-sweep`), which no test binary runs.
     (c)         echo '=c_emit =c_alloc_order =store_diff =hosted_unit =hosted_coverage =c_split =per_file_build =bind_census =c_tail =c_https =c_runtime_edges =web_natives =server_natives =ssh_natives =crt_bodies' ;;
+    # A used file placed from its header: the per-file build, and the image form a header is
+    # written in with the list of fields it renumbers.
+    (headers)   echo '=per_file_build =ir_schema_roundtrip' ;;
+    # The binaries that run a program's tests (`loft test`, `--tests`): discovery, the
+    # annotations, verdicts and exit codes, on both backends.
+    (testrun)   echo '=wrap =native =testing =c_emit =test_base_equivalence =test_command_targets =test_discovery_rule =expectation_credit =exit_codes =dep_test_walk =diagnostic_reach =function_coverage =post_scope_lints_under_tests =native_ext =native_loader =ffi_c_library =own_package_resolution =path_dependency_resolution =registry_e2e =leak =ledger =log_config =store_memory_limit =timeout_breadcrumb =suggestions =profiling =windows_rules =no_main_test_runner' ;;
     (*)        return 1 ;;
   esac
 }
@@ -116,7 +122,8 @@ subject_patterns() {
 # no row claims widens the whole run to the curated set rather than letting the diff's other
 # paths narrow it.  Measured 2026-09-12 over the last 400 commits — 264 touch `src/*.rs`, and
 # 84 of those (32%) are claimed end to end and get a targeted run; the other 68% take the
-# honest fallback.  That is the whole trade: the rows cover the hot core (parser, scopes,
+# honest fallback.  `src/main.rs` stays with everything: nearly every binary spawns the program
+# it builds.  That is the whole trade: the rows cover the hot core (parser, scopes,
 # codegen, runtime, store), and a file nobody has mapped costs breadth, never a false green.
 #
 # ⚠ An alternative naming a path that does not exist matches nothing and costs the subject
@@ -140,7 +147,9 @@ subject_paths() {
     (docs)     echo '^doc/|^default/.*\.loft$|\.md$' ;;
     (host)     echo '^src/engine_host\.rs|^src/host\.rs|^src/rpc\.rs|^src/serve\.rs|^src/c/components/|^src/c/loft_web\.h|^src/c/loft_server\.h' ;;
     (winrules) echo '^src/file_access/|^src/platform\.rs|^src/database/io\.rs|^src/database/loft_file\.rs|^src/state/io\.rs|^src/png_store\.rs' ;;
-    (c)        echo '^src/c/|^src/c_driver\.rs|^scripts/c_sweep\.py' ;;
+    (c)        echo '^src/c/|^src/c_driver\.rs|^scripts/c_sweep\.py|^src/headers\.rs' ;;
+    (headers)  echo '^src/headers\.rs' ;;
+    (testrun)  echo '^src/test_runner\.rs' ;;
     (*)        return 1 ;;
   esac
 }
