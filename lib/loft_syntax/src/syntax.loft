@@ -1312,173 +1312,297 @@ fn void_if(p: Syntax) -> integer? {
   }
 }
 
-// Zero-width: the `if` here has an `else`, and each of its arms — through `else if` — is a block
-// that closes nothing or whose last token before its `}` is a `;`.
-fn void_if_ahead(p: Syntax) -> integer? {
-  i = p.pos;
-  if !(p.src[i] is KwIf) {
-    return null;
-  }
-  #decreases len(p.src) - i
-  while i < len(p.src) && p.src[i] is KwIf {
-    // (The condition: up to the `{` at bracket depth 0, skipping any capture / literal `{ … }`
-    // followed by `{`, `|` or another condition operator.)
-    i += 1;
-    depth = 0;
-    #decreases len(p.src) - i
-    while i < len(p.src) {
-      if depth == 0 && p.src[i] is LBrace {
-        bd0 = 0;
-        k = i;
-        #decreases len(p.src) - k
-        while k < len(p.src) {
-          if p.src[k] is LBrace {
-            bd0 += 1;
-          } else if p.src[k] is RBrace {
-            bd0 -= 1;
-            if bd0 == 0 {
-              break;
-            }
-          }
-          k += 1;
-        }
-        if k + 1 < len(p.src) && (p.src[k + 1] is LBrace || p.src[k + 1] is Pipe || p.src[k + 1] is Dot) {
-          i = k + 1;
-          continue;
-        }
-        break;
-      }
-      if p.src[i] is LParen || p.src[i] is LBracket {
-        depth += 1;
-      } else if p.src[i] is RParen || p.src[i] is RBracket {
-        depth -= 1;
-      }
-      i += 1;
-    }
-    if i >= len(p.src) {
-      return null;
-    }
-    j = void_block_end(p, i);
-    if j < 0 {
-      return null;
-    }
-    i = j + 1;
-    if i >= len(p.src) || !(p.src[i] is KwElse) {
-      return null;
-    }
-    i += 1;
-    if i < len(p.src) && p.src[i] is LBrace {
-      return if void_block_end(p, i) >= 0 { p.pos } else { null };
-    }
-  }
-  null
+fn is_assign_tok(t: Tok?) -> boolean {
+  t is Assign || t is PlusEq || t is MinusEq || t is StarEq || t is SlashEq || t is PercentEq
 }
 
-// The `}` closing the void block opened at `i`, or -1 where it is no void block.
-fn void_block_end(p: Syntax, i: integer) -> integer {
-  bd = 0;
-  j = i;
-  #decreases len(p.src) - j
-  while j < len(p.src) {
-    if p.src[j] is LBrace {
-      bd += 1;
-    } else if p.src[j] is RBrace {
-      bd -= 1;
-      if bd == 0 {
-        return if j == i + 1 || p.src[j - 1] is Semi { j } else { -1 };
-      }
-    }
-    j += 1;
+fn is_parallel_kw(t: Tok?) -> boolean {
+  match t {
+    Ident { name } => name == "parallel",
+    _ => false
   }
-  -1
 }
 
-// Zero-width: the `match` here has arms, and at its own depth every `=>` is followed by a block
-// that closes nothing or whose last token before its `}` is a `;`.
-fn void_match_ahead(p: Syntax) -> integer? {
-  if !(p.src[p.pos] is KwMatch) {
-    return null;
-  }
-  i = p.pos + 1;
-  // (The subject: up to the `{` at depth 0 that opens the arms.)
-  depth = 0;
-  #decreases len(p.src) - i
-  while i < len(p.src) && !(depth == 0 && p.src[i] is LBrace) {
-    if p.src[i] is LParen || p.src[i] is LBracket {
-      depth += 1;
-    } else if p.src[i] is RParen || p.src[i] is RBracket {
-      depth -= 1;
-    }
-    i += 1;
-  }
-  if i >= len(p.src) {
-    return null;
-  }
-  i += 1;
-  arms = 0;
+// Advance from `from` to the `{` at bracket depth 0 that opens a control-flow body, skipping any
+// `is Variant { field }` capture braces inside the head expression.
+fn skip_head_to_lbrace(p: Syntax, from: integer) -> integer {
+  i = from;
   depth = 0;
   #decreases len(p.src) - i
   while i < len(p.src) {
     t = p.src[i];
-    if depth == 0 && t is RBrace {
-      return if arms > 0 { p.pos } else { null };
+    if depth == 0 && (t is Semi || t is RBrace) {
+      return -1;
     }
-    if depth == 0 && t is FatArrow {
-      if !(p.src[i + 1] is LBrace) {
-        return null;
-      }
-      // The arm's block: its matching `}`.
-      j = i + 1;
-      bd = 0;
-      #decreases len(p.src) - j
-      while j < len(p.src) {
-        if p.src[j] is LBrace {
-          bd += 1;
-        } else if p.src[j] is RBrace {
-          bd -= 1;
-          if bd == 0 {
-            break;
-          }
+    if depth == 0 && t is LBrace {
+      k = skip_braced_tokens(p, i);
+      if k + 1 < len(p.src) {
+        nx = p.src[k + 1];
+        if nx is LBrace || nx is Pipe || nx is Dot || nx is AndAnd || nx is OrOr || nx is KwAnd || nx is KwOr {
+          i = k + 1;
+          continue;
         }
-        j += 1;
       }
-      if j >= len(p.src) || !(j == i + 2 || p.src[j - 1] is Semi) {
-        return null;
-      }
-      arms += 1;
-      i = j + 1;
-      continue;
+      return i;
     }
-    if t is LBrace || t is LParen || t is LBracket {
+    if t is LParen || t is LBracket {
       depth += 1;
-    } else if t is RBrace || t is RParen || t is RBracket {
+    } else if t is RParen || t is RBracket {
       depth -= 1;
     }
     i += 1;
   }
-  null
+  -1
 }
 
-// Zero-width: the `{` here opens a block whose matching `}` closes nothing or follows a `;`.
-fn void_ahead(p: Syntax) -> integer? {
-  if !(p.src[p.pos] is LBrace) {
-    return null;
-  }
-  depth = 0;
-  i = p.pos;
-  #decreases len(p.src) - i
-  while i < len(p.src) {
-    if p.src[i] is LBrace {
-      depth += 1;
-    } else if p.src[i] is RBrace {
-      depth -= 1;
-      if depth == 0 {
-        return if i == p.pos + 1 || p.src[i - 1] is Semi { p.pos } else { null };
-      }
+fn void_loop_end(p: Syntax, start: integer) -> integer {
+  cur = start;
+  if cur < len(p.src) && p.src[cur] is Hash {
+    if cur + 1 >= len(p.src) || !(p.src[cur + 1] is Ident) {
+      return -1;
     }
-    i += 1;
+    cur += 2;
+    depth = 0;
+    #decreases len(p.src) - cur
+    while cur < len(p.src) {
+      tk = p.src[cur];
+      if depth == 0 && (tk is KwFor || tk is KwWhile) {
+        break;
+      }
+      if depth == 0 && (tk is Semi || tk is LBrace || tk is RBrace) {
+        return -1;
+      }
+      if tk is LParen || tk is LBracket {
+        depth += 1;
+      } else if tk is RParen || tk is RBracket {
+        depth -= 1;
+      }
+      cur += 1;
+    }
   }
-  null
+  if cur >= len(p.src) || !(p.src[cur] is KwFor || p.src[cur] is KwWhile || is_parallel_kw(p.src[cur])) {
+    return -1;
+  }
+  lb = skip_head_to_lbrace(p, cur + 1);
+  if lb < 0 {
+    return -1;
+  }
+  rb = skip_braced_tokens(p, lb);
+  if rb < len(p.src) { rb } else { -1 }
+}
+
+fn void_if_end(p: Syntax, start: integer, require_else: boolean) -> integer {
+  cur = start;
+  need_else = require_else;
+  #decreases len(p.src) - cur
+  while cur < len(p.src) && p.src[cur] is KwIf {
+    lb = skip_head_to_lbrace(p, cur + 1);
+    if lb < 0 {
+      return -1;
+    }
+    rb = skip_braced_tokens(p, lb);
+    if rb >= len(p.src) {
+      return -1;
+    }
+    if rb + 1 >= len(p.src) || !(p.src[rb + 1] is KwElse) {
+      return if need_else { -1 } else { rb };
+    }
+    if void_block_end(p, lb) != rb {
+      return -1;
+    }
+    after_else = rb + 2;
+    if after_else >= len(p.src) {
+      return -1;
+    }
+    if p.src[after_else] is KwIf {
+      cur = after_else;
+      need_else = false;
+      continue;
+    }
+    if p.src[after_else] is LBrace {
+      return void_block_end(p, after_else);
+    }
+    return -1;
+  }
+  -1
+}
+
+fn void_match_end(p: Syntax, start: integer) -> integer {
+  if start >= len(p.src) || !(p.src[start] is KwMatch) {
+    return -1;
+  }
+  lb = skip_head_to_lbrace(p, start + 1);
+  if lb < 0 {
+    return -1;
+  }
+  m_end = skip_braced_tokens(p, lb);
+  if m_end >= len(p.src) {
+    return -1;
+  }
+  i = lb + 1;
+  arms = 0;
+  #decreases m_end - i
+  while i < m_end {
+    fa = -1;
+    depth = 0;
+    k = i;
+    while k < m_end {
+      tk = p.src[k];
+      if depth == 0 && tk is FatArrow {
+        fa = k;
+        break;
+      }
+      if tk is LBrace || tk is LParen || tk is LBracket {
+        depth += 1;
+      } else if tk is RBrace || tk is RParen || tk is RBracket {
+        depth -= 1;
+      }
+      k += 1;
+    }
+    if fa < 0 {
+      return -1;
+    }
+    arm_start = fa + 1;
+    if arm_start >= m_end {
+      return -1;
+    }
+    at0 = p.src[arm_start];
+    if at0 is LBrace {
+      j = void_block_end(p, arm_start);
+      if j < 0 {
+        return -1;
+      }
+      i = j + 1;
+    } else if at0 is KwIf {
+      j = void_if_end(p, arm_start, false);
+      if j < 0 {
+        return -1;
+      }
+      i = j + 1;
+    } else if at0 is KwMatch {
+      j = void_match_end(p, arm_start);
+      if j < 0 {
+        return -1;
+      }
+      i = j + 1;
+    } else if at0 is KwFor || at0 is KwWhile || at0 is Hash || is_parallel_kw(at0) {
+      j = void_loop_end(p, arm_start);
+      if j < 0 {
+        return -1;
+      }
+      i = j + 1;
+    } else {
+      adepth = 0;
+      ak = arm_start;
+      has_assign = false;
+      while ak < m_end {
+        atk = p.src[ak];
+        if adepth == 0 && atk is Comma {
+          break;
+        }
+        if adepth == 0 && is_assign_tok(atk) {
+          has_assign = true;
+        }
+        if atk is LBrace || atk is LParen || atk is LBracket {
+          adepth += 1;
+        } else if atk is RBrace || atk is RParen || atk is RBracket {
+          adepth -= 1;
+        }
+        ak += 1;
+      }
+      is_jump = at0 is KwReturn || at0 is KwBreak || at0 is KwContinue;
+      if !is_jump && !has_assign {
+        return -1;
+      }
+      i = ak;
+    }
+    arms += 1;
+    if i < m_end && p.src[i] is Comma {
+      i += 1;
+    }
+  }
+  if arms > 0 { m_end } else { -1 }
+}
+
+// The `}` closing the void block opened at `i`, or -1 where it is no void block.
+fn void_block_end(p: Syntax, i: integer) -> integer {
+  if i >= len(p.src) || !(p.src[i] is LBrace) {
+    return -1;
+  }
+  end_brace = skip_braced_tokens(p, i);
+  if end_brace >= len(p.src) {
+    return -1;
+  }
+  if end_brace == i + 1 || p.src[end_brace - 1] is Semi {
+    return end_brace;
+  }
+  k = i + 1;
+  #decreases end_brace - k
+  while k < end_brace {
+    tk = p.src[k];
+    if tk is Semi {
+      k += 1;
+      continue;
+    }
+    se = if tk is LBrace {
+      void_block_end(p, k)
+    } else if tk is KwIf {
+      void_if_end(p, k, false)
+    } else if tk is KwMatch {
+      void_match_end(p, k)
+    } else if tk is KwFor || tk is KwWhile || tk is Hash || is_parallel_kw(tk) {
+      void_loop_end(p, k)
+    } else {
+      -1
+    };
+    if se >= k {
+      if se == end_brace - 1 {
+        return end_brace;
+      }
+      k = se + 1;
+      continue;
+    }
+    depth = 0;
+    m = k;
+    has_assign = false;
+    while m < end_brace {
+      mtk = p.src[m];
+      if depth == 0 && mtk is Semi {
+        break;
+      }
+      if depth == 0 && is_assign_tok(mtk) {
+        has_assign = true;
+      }
+      if mtk is LBrace || mtk is LParen || mtk is LBracket {
+        depth += 1;
+      } else if mtk is RBrace || mtk is RParen || mtk is RBracket {
+        depth -= 1;
+      }
+      m += 1;
+    }
+    if m < end_brace {
+      k = m + 1;
+      continue;
+    }
+    is_jump = tk is KwReturn || tk is KwBreak || tk is KwContinue;
+    return if is_jump || has_assign { end_brace } else { -1 };
+  }
+  end_brace
+}
+
+// Zero-width: the `if` here has an `else`, and each of its arms — through `else if` — is void.
+fn void_if_ahead(p: Syntax) -> integer? {
+  if p.pos < len(p.src) && p.src[p.pos] is KwIf && void_if_end(p, p.pos, true) >= 0 { p.pos } else { null }
+}
+
+// Zero-width: the `match` here has arms, and every arm is void.
+fn void_match_ahead(p: Syntax) -> integer? {
+  if p.pos < len(p.src) && p.src[p.pos] is KwMatch && void_match_end(p, p.pos) >= 0 { p.pos } else { null }
+}
+
+// Zero-width: the `{` here opens a void block.
+fn void_ahead(p: Syntax) -> integer? {
+  if p.pos < len(p.src) && p.src[p.pos] is LBrace && void_block_end(p, p.pos) >= 0 { p.pos } else { null }
 }
 
 // An `if` with no `else` at the start of a statement answers nothing either.

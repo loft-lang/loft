@@ -1327,7 +1327,7 @@ fn call_signature(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node) ->
   for a in def(b, fn_nr!).attributes {
     ps += [a.typedef[0]!];
   }
-  CallSignature { params: ps, ret: def(b, fn_nr!).returned[0] ?? ir::TyVoid }
+  CallSignature { params: ps, ret: b.data.definitions[fn_nr!]!.returned[0] ?? ir::TyVoid }
 }
 
 fn protectable_args_of(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node, args: vector<ir::Node>, r: ProtectableArgs) {
@@ -2616,7 +2616,7 @@ pub fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
 // src/bind_lowering.rs fn only_null_or_borrowed — is every value function `d` binds to `v` a
 // null or a borrow of another binding (`Own::Borrowed`)?  Then `v` never holds a store of its own.
 fn only_null_or_borrowed(b: ir::Bundle, ops: own::Ops, d: integer, v: integer) -> boolean {
-  !binds_an_owner(b, ops, d, v, def(b, d).code[0] ?? ir::NdNull)
+  !binds_an_owner(b, ops, d, v, b.data.definitions[d]!.code[0] ?? ir::NdNull)
 }
 
 // The walk of `only_null_or_borrowed`: a `Set(v, value)` whose value is neither null nor a borrow.
@@ -3077,7 +3077,7 @@ pub fn bound_once(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> boo
   if !in_range(f, v) || f.variables[v]!.argument || is_captured(f, v) {
     return false;
   }
-  stores_to(b, f, v, def(b, d).code[0] ?? ir::NdNull, false) == 1
+  stores_to(b, f, v, b.data.definitions[d]!.code[0] ?? ir::NdNull, false) == 1
 }
 
 // A reference's null bind writes the sentinel (`first_arm`'s `RefNull`).
@@ -3194,7 +3194,7 @@ pub fn sole_witness(b: ir::Bundle, d: integer, f: ir::Function, v: integer, valu
   if !in_range(f, w) || !is_compiler_generated(f, w) || f.variables[w]!.argument || is_captured(f, w) {
     return false;
   }
-  witness_uses(b, def(b, d).code[0] ?? ir::NdNull, w, v, -1, ir::NdNull, value, false, false) == 1
+  witness_uses(b, b.data.definitions[d]!.code[0] ?? ir::NdNull, w, v, -1, ir::NdNull, value, false, false) == 1
 }
 
 // An operator that takes the slot it works on as its first argument without handing the store on.
@@ -3333,7 +3333,7 @@ pub fn released_at(b: ir::Bundle, d: integer, f: ir::Function, v: integer, value
     return false;
   }
   facts = RelFacts { known: false, found: 0, bad: 0 };
-  rel_walk(b, f, def(b, d).code[0] ?? ir::NdNull, v, value, facts);
+  rel_walk(b, f, b.data.definitions[d]!.code[0] ?? ir::NdNull, v, value, facts);
   facts.found > 0 && facts.bad == 0
 }
 
