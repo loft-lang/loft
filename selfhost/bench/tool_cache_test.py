@@ -1176,5 +1176,24 @@ class List(Case):
             self.assertEqual(names_a_tool(path, text, TOOLS), [], text)
 
 
+class Starting(unittest.TestCase):
+    def test_a_tool_that_does_not_start_is_told_from_one_that_does(self):
+        sys.path.insert(0, HERE)
+        import scratch
+        with tempfile.TemporaryDirectory() as d:
+            def tool(body, mode=0o755):
+                path = os.path.join(d, "tool")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(body)
+                os.chmod(path, mode)
+                return scratch.not_started(path)
+            self.assertIsNone(tool("#!/bin/sh\necho 'usage: tool <image>' >&2\nexit 2\n"))
+            lost = "error while loading shared libraries: libcrt_shim_1.so: cannot open shared object file"
+            self.assertEqual(tool(f"#!/bin/sh\necho 'tool: {lost}' >&2\nexit 127\n"), "tool: " + lost)
+            self.assertIn("no message", tool("#!/bin/sh\nkill -9 $$\n"))
+            self.assertIn("ermission", tool("#!/bin/sh\n", 0o644))
+            self.assertIn("No such file", scratch.not_started(os.path.join(d, "none")))
+
+
 if __name__ == "__main__":
     unittest.main()
