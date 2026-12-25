@@ -1758,7 +1758,28 @@ mod tests {
             "0.5.0",
             "a pin the project's floor excludes is stale"
         );
-        // loft#3022 — a package the project does not hold joins the versions it does.
+        // The package named is what the `use` asked for, under the constraint it passed.
+        let mut graph = Vec::new();
+        resolve_declared(
+            &idx,
+            "w",
+            None,
+            &opts(),
+            &held("0.4.5"),
+            true,
+            &none,
+            None,
+            &mut graph,
+        )
+        .unwrap();
+        assert_eq!(graph[0].version.semver, "0.5.0");
+    }
+
+    /// loft#3022 — a package the project does not hold joins the versions it does: a
+    /// `use`-driven install takes the newest release that accepts the held pins.
+    #[test]
+    fn a_use_driven_install_joins_the_versions_the_project_holds() {
+        let none = BTreeMap::default();
         let gpus = |use_driven: bool, held: &str, declared: &BTreeMap<String, String>| {
             let mut g06 = ver("0.6.1", &[]);
             g06.api_compatible_with = Some("0.6.0".to_string());
@@ -1813,21 +1834,6 @@ mod tests {
             "gl 0.3.10, g 0.6.1",
             "a pin the declaration excludes binds nothing"
         );
-        // The package named is what the `use` asked for, under the constraint it passed.
-        let mut graph = Vec::new();
-        resolve_declared(
-            &idx,
-            "w",
-            None,
-            &opts(),
-            &held("0.4.5"),
-            true,
-            &none,
-            None,
-            &mut graph,
-        )
-        .unwrap();
-        assert_eq!(graph[0].version.semver, "0.5.0");
     }
 
     fn opts() -> InstallOptions {
