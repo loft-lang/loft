@@ -1,0 +1,9 @@
+error: `slot = slot.next` through a link to a list removes the node `slot` names, and differs from the step `slot = &slot.next` by one `&` only: to remove, write `slot#remove`; to step on, write `slot = &slot.next`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/step/s2_slip_guarded_walk.loft:9:88
+  |
+9 | fn insert(slot: &L?, v: integer) { while slot != null && slot.v < v { slot = slot.next; } slot = L { v: v, next: slot }; }
+  |                                                                                        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error

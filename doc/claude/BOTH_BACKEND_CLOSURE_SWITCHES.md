@@ -110,6 +110,21 @@ reads a call that may run a closure built in the function as writing none of its
 names no place for a record read through a closure's capture (`use_analysis::captured_place`), so
 a view of one inside the closure is not copied ahead of the write that changes it.  Guard
 `B-Disturb/2949-a-view-of-a-captured-collection-is-taken-before-its-element-is-written.loft`.
+**`LOFT_NO_PASS_HANDOVER=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) leaves the store a
+loop pass makes under the frame's name after a closure took it, so the next pass fills it again
+under a closure kept in a struct, or a `return` inside the loop releases what the returned closure
+reads (`src/scopes/pass_handover.rs`, `src/scopes/returned_build.rs`).  With the hand-over on, a
+store has one owning name at a time: `__pass_own_N` (`__out_own_N` for a returned closure) from the
+moment it is made, and null once the build gives the store to the record.  Guards
+`L-CapOwn/2961i-a-struct-kept-from-a-loop-owns-what-its-last-closure-captured.loft`,
+`L-CapOwn/2961j-a-closure-returned-from-a-pass-takes-what-it-captured.loft`,
+`L-CapOwn/2961k-a-vector-a-pass-binds-to-two-literals-goes-to-the-closure-once.loft`.
+**`LOFT_NO_PASS_KEEPS_FOR_HOST=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) leaves a store
+that two closures of a pass capture, each in a struct given to one name, to the slots of the closures,
+which release it with a displaced struct or never (`staying_structs` in `src/scopes/pass_handover.rs`).
+With the rule on, the frame keeps the store under `__pass_kept_N` until a later pass gives the struct
+another one, or the struct ends.  It applies only to a struct the frame releases and never moves.
+Guard `L-CapOwn/2961m-two-closures-a-pass-gives-one-struct-name-share-a-capture.loft`.
 **`LOFT_NO_CAPTURE_ARM_COPY=1`** (`@FR-B-Copy`, the parser, BOTH backends) copies a captured record
 at a bind only where it is the whole value (`x = d`), so `x = if c { d } else { … }`, a `match` arm
 and a `??` in a closure bind the captured record itself (`Parser::copy_captured_record`); and a

@@ -12,7 +12,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 > other code than the program asked for, with no report: a cure switch that does not reach the
 > library, a component a run cannot open, a type table read at the wrong width.  So the rule is
 > stated on the INPUTS, and every site that composes a unit's key cites it.  The key is composed
-> in one place, `native_adopt::adopt_shared_cdylib`, from the parts in `opt/native_key.rs`.
+> in one place, `native_adopt::unit_key`, from the parts in `opt/native_key.rs`.
 
 ## Rules
 
@@ -46,8 +46,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                different inputs never open each other's unit, and a file another key put at
                a name is built again, never adopted.
 
-  (Art-Stale)  a unit older than an edit to a source it carries is not adopted: the run builds
-               it again, or interprets while the source is still changing.
+  (Art-Stale)  a unit older than an edit to a source it carries is not adopted: the run
+               interprets the library, or builds the unit again where a build was asked for.
 ```
 
 ## Deviations
@@ -64,7 +64,7 @@ None.  The closed entries are in [artifacts-history.md](artifacts-history.md).
 | (Art-Key), (Art-Inert) — switches | `tests/ffi_c_library.rs::a_unit_is_keyed_on_the_switches_that_change_its_code` |
 | (Art-Inert) — the release | `tests/ffi_c_library.rs::the_release_builds_its_units_under_inert_switches_only` |
 | (Art-Name) | the content-addressed name and the probe that asks a unit its key, in `adopt_shared_cdylib` |
-| (Art-Stale) | `source_newer_than` in `adopt_shared_cdylib`, and the edit-loop branch beside it |
+| (Art-Stale) | `tests/n3_parity.rs::an_interpreted_run_adopts_a_fresh_unit_and_builds_none_2903`, `::a_dependency_edit_invalidates_its_dependents_cdylib` |
 
 The history of the key — what each part was added for — is in
 [artifacts-history.md](artifacts-history.md).

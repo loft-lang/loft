@@ -5890,6 +5890,7 @@ fn a_library_artifact_lists_only_its_own_packages_c_libraries() {
     .expect("write program");
     let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
         .env("LOFT_TIMEOUT", "600")
+        .env("LOFT_REQUIRE_NATIVE", "1")
         .arg("--interpret")
         .arg("--lib")
         .arg(&libdir)

@@ -334,7 +334,7 @@ fn pushed(t: ir::TypeT) -> integer {
   frame::stepped(frame::width(t, true))
 }
 
-fn def_of(g: Gen, d: integer) -> ir::Definition {
+fn def_of(g: Gen, d: integer) -> &ir::Definition {
   g.b.data.definitions[d]!
 }
 
@@ -1315,6 +1315,7 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
   }
   // `value_size` packs the yielded value's byte size in its low byte and the native channel
   // tag above it; only the size moves the position (@P327).
+  // `@FR-I-Peek` — `OpCursorPeek` takes the handle and pushes the item as `OpCoroutineNext` does.
   if (name == "OpCoroutineNext" || name == "OpCursorPeek") && len(args) >= 2 {
     _ = generate(g, args[0]!, false);
     size = match args[1]! {

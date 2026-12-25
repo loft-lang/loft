@@ -1,0 +1,7 @@
+advice[view-copied]: in `main`, `e` was copied out of `v` because `v` is modified inside the call to `clear` while `e` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `e` no longer reach `v`.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/loopvar/f09_clear_control.loft:9
+  |
+9 | fn main() { v = mk(); s = "clear:"; for e in v { if e.n == 1 { v.clear(); } e.n += 0; s += " {e.n}"; } s += " |"; println("{s}{names(v)}"); }
+  | ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

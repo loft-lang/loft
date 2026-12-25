@@ -65,12 +65,12 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   release frees its closure record, never those stores, and the graphs do not veto a finding
   about them.  The caller's take-over (`capture_takeover`) reads as the owner's store handed on.
   `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` and `LOFT_RECORDS_NO_TAKEOVER=1` read them as the ops.
-  A captured FN-REF parameter's argument is the closure record the caller's fn-ref owns, so
-  one store can be one fn-ref's own record and another's borrow: which fn-refs borrow it is
-  kept per holder (`fn_borrowed`, set where a fn-ref is bound to a factory's answer), and a
-  borrowing fn-ref's release ends none of it, holds none of it for a drop, and is never the
-  record an identity test (`OpDistinctStore`, `OpFnRefDetachShared`) compares — two records,
-  one borrowing the other's store, are distinct.
+  A captured FN-REF parameter's argument is the closure record the caller's fn-ref owns, so one
+  store can be one fn-ref's own record and another's borrow: who borrows it is kept per holder
+  (`fn_borrowed`, set where a fn-ref is bound to a factory's answer; a record its own build made is
+  no borrow, `LOFT_RECORDS_NO_OWN_BUILD=1`), and a borrowing fn-ref's release ends none of it, holds
+  none of it for a drop, and is never the record an identity test (`OpDistinctStore`,
+  `OpFnRefDetachShared`) compares — two records, one borrowing the other's store, are distinct.
 - **Call through a value, keyed** — a call through a function value whose answer is a keyed
   collection answers a store of its own or one of its arguments' stores (@PLN239 P4 S7): a
   caller that copies the answer and frees nothing leaves that store live at its exit, a leak.
@@ -295,7 +295,7 @@ closure record with its slots, so the copy's store holds what its source's holds
 (`Run::share_closure_captures`): the two cascades end one store, a double end the heap graphs
 do not veto (`Run::copy_shared`) — the copy the copy rule refuses (`LOFT_NO_SETTLED_REFUSAL=1`,
 cell `H-View-Drop/2879-a-copy-of-a-struct-whose-closure-captured-a-store-is-refused`;
-`LOFT_RECORDS_NO_COPY_SHARES_CAPTURES=1` reads the copy as owning its own store only).  An
+`LOFT_RECORDS_NO_COPY_SHARES_CAPTURES=1` reads the copy as owning its own store only).  A copy of a call's answer whose source is freed takes over what the answer held (`Run::move_held`; `LOFT_RECORDS_NO_COPY_MOVES_HELD=1` leaves it).  An
 ended store a named record's slot holds stays in the state, a record or not, so the second end
 is seen (`LOFT_RECORDS_NO_SLOT_STORE_KEPT=1` keeps only the record ones).
 A plain bind of a tuple local's member (`h2 = t.0`) is a projection of the tuple, copied where
@@ -341,7 +341,7 @@ ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live 
 already ran on every path since the current loop pass began, through any name of the store
 (`hooked_this_pass`, cleared where a pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off,
 `LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks the hook's own name only) — the same question across a
-loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  And as `copied-lease`: an `OpFreeRef` of
+loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuilt` (`store_records/unbuilt.rs`): a hook on the function's own return buffer on a path where no value was built in it (`LOFT_RECORDS_NO_UNBUILT_HOOK=1`); as `hook-lost`: a value emptied with no hook run on it — a call's vector, by the next call or at its scope's end; the return buffer, for another answer; a record, by its next value (`LOFT_RECORDS_NO_OWED_HOOK=1`); as `null-buffer`: a call handed a null buffer for its vector (`LOFT_RECORDS_NO_NULL_BUFFER=1`).  And as `copied-lease`: an `OpFreeRef` of
 such a store, a record's or a collection's (`Data::release_cascade_nr`;
 `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records only), no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
 caller's call buffer, and answered by no call on any path here (the callee answered a store of
@@ -725,7 +725,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_NULL_SLOT_GENERATION` — two builds over one null local never group; both own it.
 - `LOFT_NO_EVERY_BUILD_BACKING` — only the last build's backing is handed to a record.
 - `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS` — a staying record owns a join-bound capture rebound later.
-- `LOFT_NO_PASS_END_BACKING_DETACH` — a pass-end record release leaves the frame backing in place.
+- `LOFT_NO_PASS_END_BACKING_DETACH` — a pass-end record release leaves the frame backing in place.  `LOFT_NO_PASS_HANDOVER` — a pass fills, or frees, what a kept or returned closure took.
 - `LOFT_NO_PASS_END_CAPTURE_LET_GO`, `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES`, `LOFT_NO_ONE_CAPTURED_BACKING`, `LOFT_NO_CAPTURED_CLOSURE_COPY`, `LOFT_NO_LOOP_FN_NAMES`, `LOFT_NO_FRAME_HOST_BORROW`, `LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE`, `LOFT_NO_DISPLACED_CLOSURE_RELEASE` — a dropped pass's record frees what the frame holds; a `return` in a loop frees what its closure captured; a captured vector bound again on some passes keeps two backings, and the exit frees the captured one; a closure kept from a loop shares the plain closure it captures, and both release it; a closure name bound in two loops is one local, and each loop's closures release what they captured; a closure in a struct that stays in the frame releases its captures with the struct, and the frame releases them again (seen where the struct's cascade runs, `LOFT_RECORDS_NO_HOST_CASCADE_END=1` reads that cascade as ending nothing); a closure captured by one that is built on some paths only is released nowhere on the others (seen where the frame built it, not where a call answered it); a closure an assignment displaces is released by nobody (a leak, seen where the call's closure is followed, `LOFT_RECORDS_NO_DISPLACED_FN`).
 - `LOFT_NO_ARM_WRITTEN_JOIN` — a written-out branch is not read as a join of its arms' stores.
 - `LOFT_NO_RECORD_SNAPSHOT_RELEASES` — a build releases a displaced slot the snapshot also releases.

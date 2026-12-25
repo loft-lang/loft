@@ -19,6 +19,7 @@ use store_records_state::*;
 use store_records_pairs;
 use store_records_story;
 use store_records_shapes;
+use store_records_unbuilt;
 use store_records_ends::*;
 use store_records_decide;
 use store_records_join::*;
@@ -740,6 +741,7 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
             moved = find_var_idx(f, "__hoff_{f.variables[src]!.name}") >= 0;
             for sk in stores_of(state_pts(st, src)) {
               st.dropped = iset_add(st.dropped, sk);
+              st.owed = iset_rem(st.owed, sk);
               if !own_lease && !moved {
                 st.lease_copied = lease_put(st.lease_copied, sk, x);
               }
@@ -1430,11 +1432,13 @@ fn reassign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::
     in_place = (rb.free == "stash" && !rb_copies_into_fresh(rb)) || rb.exchange;
     old_now = vpts_get(s.vars, OLD_NAME) ?? old;
     old_ks_now = stores_of(old_now);
-    if in_place && len(old_ks_now) == 1 && len(old_now) == 1 {
+    cp = if in_place && len(old_ks_now) == 1 && len(old_now) == 1 {
       Val { pts: old_now, corr: old_ks_now }
     } else {
       copied_store(r, s, node, node_nid)
-    }
+    };
+    move_held(r, s, val, value, cp);
+    cp
   } else if rb.arm == "R2c" || rb.arm == "R2d" {
     copied_store(r, s, node, node_nid)
   } else {
@@ -1586,7 +1590,9 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
         consume_val(s, value);
         unprotected_source_free(r, s, val, value, pre_prot);
       }
-      copied_store(r, s, node, node_nid)
+      cp = copied_store(r, s, node, node_nid);
+      move_held(r, s, val, value, cp);
+      cp
     } else if arm.arm == "F6" || arm.arm == "F8" || arm.arm == "F9a" {
       join_bound(r, s, arm, x, node, node_nid, value)
     } else {
@@ -1966,6 +1972,9 @@ fn clone_run_for_shadow(r: Run) -> Run {
     end_lines: [for el in r.end_lines { el }],
     reminted: [for rm in r.reminted { rm }],
     distinct_guards: [for dg in r.distinct_guards { dg }],
+    buffer: r.buffer,
+    vector_buffer: r.vector_buffer,
+    after_hook: r.after_hook,
     answer: r.answer,
     answer_holds: r.answer_holds,
     imprecise: r.imprecise,
@@ -2186,6 +2195,7 @@ pub fn seq_ops(r: Run, ops: vector<ir::Node>, op_nids: vector<integer>, st: Stat
   for i in 0..len(ops) {
     op = ops[i]!;
     onid = op_nids[i]!;
+    store_records_unbuilt::delivered_over(r, op, if i + 1 < len(ops) { ops[i + 1]! } else { ir::NdNull }, cur_st);
     prev_val = cur_val;
     store_records_shapes::shapes_keep_value(r, cur_st, level);
     r.pending += [PendingEntry { pts: prev_val.pts }];
@@ -2389,6 +2399,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         null
       };
       val_u = binds::unspan_node(val);
+      st.emptied = iset_rem(st.emptied, x);
       match val_u {
         NdBoolean { b: bv } => {
           st.flags = flag_put(st.flags, x, bv);
@@ -2510,6 +2521,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         }
       }
       store_records_shapes::shapes_walk_bind(r, s, x, val);
+      store_records_unbuilt::buffer_answer_bound(s, x);
       StepOut { st: s, val: out_val }
     }
     NdIf { cond, t: then_v, f: else_v } => {
@@ -2560,11 +2572,15 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         r.distinct_guards = r.distinct_guards[0..len(r.distinct_guards) - 1];
       }
       else_out = if else_st != null { eval_expr(r, else_v, cnids[2]!, else_st!) } else { null };
+      r.after_hook = store_records_unbuilt::is_guarded_hook(r, cond, then_v, else_v);
       out = join_out(r, then_out, else_out);
       if out == null {
         return null;
       }
       joined_st = out!.st;
+      if r.buffer >= 0 && binds::buffer_mint_if_absent(v, r.buffer, r.ops.database) {
+        joined_st.entry_buffer = [];
+      }
       for si in shadows {
         ps = si.pre;
         ps.shapes = si.sh;
@@ -2872,6 +2888,37 @@ pub fn eval_expr(r: Run, v: ir::Node, nid: integer, st: State) -> StepOut? {
     store_records_shapes::shapes_set_const_result(r, s, TGT_UNKNOWN);
   }
   StepOut { st: s, val: val }
+}
+
+// `@FR-L-CapOwn` — the copy of a call's answer whose source is freed bare takes over what the
+// answer's store held for the callee (`held_by_answer`): the copy's cascade ends it.
+// `LOFT_RECORDS_NO_COPY_MOVES_HELD=1` leaves it with the source.
+fn move_held(r: Run, st: State, val: ir::Node, answer: Val, copy: Val) {
+  if env_on("LOFT_RECORDS_NO_COPY_MOVES_HELD") || !binds::call_return_frees_source(r.b, r.ops.own_ops, r.d_nr, r.defs, val) {
+    return;
+  }
+  into = stores_of(copy.pts);
+  held: vector<Pt> = [];
+  for k in stores_of(answer.pts) {
+    sm = slot_map_get(st.slots, k);
+    if sm == null || into.contains(k) {
+      continue;
+    }
+    v = slot_val_get(sm!, HELD_SLOT);
+    if v != null {
+      held = pts_union(held, v!.pts);
+      st.slots = store_slots_put(st.slots, k, [for x in sm! if x.off != HELD_SLOT { x }]);
+    }
+  }
+  if len(held) == 0 {
+    return;
+  }
+  for k in into {
+    sm = slot_map_get(st.slots, k) ?? [];
+    cur = slot_val_get(sm, HELD_SLOT);
+    cur_pts: vector<Pt> = if cur != null { cur!.pts } else { [] };
+    st.slots = store_slots_put(st.slots, k, slot_val_put(sm, HELD_SLOT, Val { pts: pts_union(cur_pts, held), corr: [] }));
+  }
 }
 
 // `@FR-L-CapOwn`, `@FR-H-View-Drop`: a record copy

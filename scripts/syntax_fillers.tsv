@@ -33,6 +33,7 @@ int-block-one	int	{ <C>.calls += 1; 1 }
 int-if	int	if yes(<C>, true) { 1 } else { 2 }
 int-match	int	match at(<C>, 2) { 2 => 1, _ => 0 }
 int-fnval	int	fnv(at(<C>, 0))
+int-literal-method	int	[at(<C>, 7)].len()
 bool-var	bool	b
 bool-call	bool	yes(<C>, true)
 bool-field	bool	box(<C>, h).ok
@@ -100,6 +101,9 @@ text-alias	text	own(<C>, r).t
 rec-alias	rec	own(<C>, r)
 rec-join-alias	rec	if yes(<C>, true) { same(r) } else { h.ws[0] }
 vint-alias	vint	ident(<C>, vi)
+vint-literal-method	vint	[at(<C>, 10), 20, 30, 40].map(|x| { x })
+vint-literal-paren	vint	([at(<C>, 10), 20, 30, 40])
+vint-comp-holder	vint	[for k in at(<C>, 1)..5 { ones_by(h, k * 5) }]
 coll-alias	coll	idc(<C>, xs)
 coll-alias-field	coll	own(<C>, r).items
 int-writes-elem	int	poke(<C>, vi)	first

@@ -1208,7 +1208,17 @@ impl Parser {
                 fn_aliases.insert(d_nr, aliases);
             }
         }
-        let Some(max_steps) = bound.or(max_walk_steps) else {
+        // A build that writes or reads headers cuts at the depth a header keeps: the deepest
+        // place this build walks follows which files it parsed, and a cut that follows it
+        // names a mover's type in the whole program and not in a file built alone (@PLN253).
+        let own = max_walk_steps.map(|m| {
+            if self.data.per_file {
+                FACT_STEPS.max(m)
+            } else {
+                m
+            }
+        });
+        let Some(max_steps) = bound.or(own) else {
             return (reorder_map, move_map, grow_map);
         };
         let empty_map = HashMap::default();
@@ -2346,6 +2356,33 @@ impl Parser {
                     env.shared_at_calls.contains_key(&key)
                 })
         });
+        if let Ok(f) = std::env::var("LOFT_TRACE_WALK_MOVE")
+            && env.def_name.contains(&f)
+        {
+            let show = |p: &ReplacePlace| {
+                format!(
+                    "{}:{}={:?}",
+                    self.vars.name(p.root),
+                    self.steps_text(&p.steps),
+                    self.place_types(p).map(|ts| ts
+                        .iter()
+                        .map(|t| t.source_name(&self.data))
+                        .collect::<Vec<_>>())
+                )
+            };
+            eprintln!(
+                "[walk-move] {} src=[{}] movers=[{}] walked={} moved={} seen_shared={seen_shared}",
+                env.def_name,
+                src_places.iter().map(show).collect::<Vec<_>>().join("; "),
+                movers
+                    .iter()
+                    .map(|m| show(m))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+                walked.is_some(),
+                moved.is_some()
+            );
+        }
         match (walked, moved) {
             (Some(walked), Some(moved))
                 if !moved
@@ -4176,8 +4213,8 @@ fn record_param_or_capture_effect(
     record_slot_effect(d_nr, slot, rest_steps, max_steps, out)
 }
 
-/// The depth a header's walk effects keep ([`Parser::take_walk_effects`]): deeper than any
-/// place a walk reads, so a reader's own cut is the one that bites.
+/// The depth a header's walk effects keep ([`Parser::take_walk_effects`]), and the cut of a
+/// build that writes or reads headers: deeper than any place a walk reads.
 const FACT_STEPS: usize = 16;
 
 /// Record that `d_nr` changes the place `rest_steps` under its parameter or capture `slot`,

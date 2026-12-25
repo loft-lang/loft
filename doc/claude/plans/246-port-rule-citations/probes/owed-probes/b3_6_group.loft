@@ -1,0 +1,3 @@
+struct E { k: integer }
+struct S { a: vector<E>, b: hash<E[k]> }
+fn main() { s = S { a: [E { k: 1 }], b: [E { k: 2 }] }; println("{len(s.a)} {len(s.b)}"); }

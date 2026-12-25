@@ -2456,6 +2456,11 @@ impl<'a> Ownership<'a> {
     /// definition it falls back to the flattened canonical fact.
     fn return_ownership(&mut self, d_nr: u32) -> Own {
         self.data.trace_row_read(d_nr, "code", "return_ownership");
+        if self.data.class_pinned
+            && let Some(c) = pinned_class(self.data, d_nr)
+        {
+            return c;
+        }
         if let Some(&(c, cut)) = self.ret_memo.get(&d_nr) {
             // A class derived under a cut to a frame of ANOTHER path: whatever reads it now
             // depends on who asked, so it is not shared either.
@@ -3050,10 +3055,14 @@ impl<'a> Ownership<'a> {
                     arg
                 };
                 match self.classify(peeled, func, defs) {
-                    Own::Borrowed { base } | Own::Join { base } => base,
+                    Own::Borrowed { base } => base,
+                    // An argument that may view `base` or be a store of its own: the callee can
+                    // hand back either, and the caller still holds the other one (a temporary,
+                    // a buffer), so `base` alone witnesses nothing.
+                    Own::Join { base } if !join_argument_unwitnessed() => base,
                     // `u16::MAX` is this function's "no caller variable holds it", which is what
                     // both an owned argument and an underivable one mean here (@PLN155 phase 2).
-                    Own::Owned | Own::Unknown => u16::MAX,
+                    Own::Join { .. } | Own::Owned | Own::Unknown => u16::MAX,
                 }
             }
         }
@@ -3424,6 +3433,45 @@ pub fn own_of_code(kind: u8, base: u16) -> Own {
         2 => Own::Join { base },
         _ => Own::Unknown,
     }
+}
+
+/// @PLN253 B12 — the class `d_nr` answers while the scope pass runs under
+/// `LOFT_PIN_RETURN_CLASS`: its body's as parsed, here or (a placed function) in its header.
+/// A body the pass has part rewritten answers by how far the pass got, which one file built
+/// alone cannot reproduce (`@FR-O-Oracle`: the answer is the value's, never the asker's).
+fn pinned_class(data: &Data, d_nr: u32) -> Option<Own> {
+    if data.bodied_elsewhere.contains(&d_nr) {
+        let name = crate::scopes::FACT_RETURN_CLASS;
+        let text = data.facts_elsewhere.get(&(d_nr, name))?;
+        let (k, b) = text.split_once(':')?;
+        return Some(own_of_code(k.parse().ok()?, b.parse().ok()?));
+    }
+    data.pinned_classes
+        .get(&d_nr)
+        .map(|&(k, b)| own_of_code(k, b))
+}
+
+/// Take [`pinned_class`]'s answers for `fresh`, the functions the scope pass is about to
+/// check, off their bodies as they stand; from here to [`unpin_return_classes`] every ask
+/// reads them.
+pub(crate) fn pin_return_classes(data: &mut Data, fresh: &[u32]) {
+    if !crate::keys::pin_return_class_enabled() {
+        return;
+    }
+    data.class_pinned = true;
+    let got: Vec<(u32, (u8, u16))> = {
+        let _span = ownership_memo_scope(data);
+        fresh
+            .iter()
+            .filter(|&&d| *data.def(d).code() != Value::Null)
+            .map(|&d| (d, own_code(Ownership::new(data).return_ownership(d))))
+            .collect()
+    };
+    data.pinned_classes.extend(got);
+}
+
+pub(crate) fn unpin_return_classes(data: &mut Data) {
+    data.class_pinned = false;
 }
 
 /// Public, test-facing entry: the ownership class of function `d_nr`'s return.
@@ -7032,6 +7080,13 @@ pub(crate) fn ownership_of_with(data: &Data, d_nr: u32, value: &Value, defs: &De
     }
 }
 
+/// `LOFT_NO_JOIN_ARG_COPY=1` — a call whose argument is a choice that may view one variable or be
+/// a store of its own is witnessed by that one variable: the answer is adopted on the runs that
+/// hand the other store back, and it is released twice.
+fn join_argument_unwitnessed() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_JOIN_ARG_COPY").is_some())
+}
+
 /// `LOFT_NO_TUPLE_JOIN_WITNESS=1` — the writers compare a join's answer against a tuple base's
 /// slot, as before loft#2471: the C and rustc writers do not compile it, and the interpreter
 /// reads the slot's first bytes as the record, adopting a member that is not first (the
@@ -8091,6 +8146,9 @@ impl Census<'_> {
                     whole = Some(root);
                 } else if let Some((rhs, v)) = self.rhs_of
                     && std::ptr::eq(rhs, node)
+                    // The snapshot a tuple rebuilt from its own members reads is no line of the
+                    // author's: a member it leaves in place is read there, not copied.
+                    && !self.func.label(v).starts_with("_tsnap_")
                 {
                     // An item that places an existing droppable in a tuple literal is written as a
                     // copy whether the compiler copies it or views it (`(p, 1)`, `(s.h, 1)`): the

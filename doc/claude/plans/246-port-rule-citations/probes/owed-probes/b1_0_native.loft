@@ -1,0 +1,5 @@
+use noimpl::*;
+fn main() {
+  println("started");
+  println(hash_b64("ab"));
+}

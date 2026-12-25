@@ -1,0 +1,7 @@
+error: par() worker work → setk writes captured `k` — a par worker's captured state is READ-ONLY: a write to shared parent state is a data race, which loft disallows rather than run.  Return the value from the worker and accumulate it in the fold body instead.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/uncrossed/p28_helper_ref_optional_integer.loft:10:144
+   |
+10 | fn main() { ws = [W { n: 1, r: Rec { n: 5, t: "a" }, k: 5 }, W { n: 2, r: Rec { n: 6, t: "b" }, k: 6 }]; out = ""; for a in ws par(r = work(a), 2) { out += "{r} "; } println("{out}| {ws[0].r.n ?? -1} {ws[0].k ?? -1} {ws[1].r.n ?? -1}"); }
+   |                                                                                                                                                ^
+
+error: aborting due to 1 previous error

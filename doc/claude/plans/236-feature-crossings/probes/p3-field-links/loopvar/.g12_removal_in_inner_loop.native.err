@@ -1,0 +1,13 @@
+advice[view-copied]: in `main`, `e` was copied out of `v` because `v` is modified while `e` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `e` no longer reach `v`.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/loopvar/g12_removal_in_inner_loop.loft:9
+  |
+9 | fn main() { v = mk(); w = [1, 2]; for e in v { for x in w { if e.n == 2 && x == 1 { v.remove(0); } } e.n += 10; } println(names(v)); }
+  | ^
+
+warning[lost-write]: 'e' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`e = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/loopvar/g12_removal_in_inner_loop.loft:9
+  |
+9 | fn main() { v = mk(); w = [1, 2]; for e in v { for x in w { if e.n == 2 && x == 1 { v.remove(0); } } e.n += 10; } println(names(v)); }
+  | ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`

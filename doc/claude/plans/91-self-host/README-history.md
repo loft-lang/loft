@@ -79,3 +79,76 @@ backend → `stage 2` = stage-1 emits C/native for itself → **C-bootstrappable
 host with a C compiler.** The Rust implementation is then retired, not kept as a second
 implementation: the end state has no Rust code and no rustc in the build (owner,
 2026-11-01).
+
+## The Rust compiler led, until 2026-12-24
+
+The text README.md carried while a change was made in the Rust compiler first.
+
+**§ The port method, the reference bullet:**
+
+- **A defect in the reference is fixed in the reference, never matched.**  The Rust
+  implementation is the single source of truth for the language until stage 6 retires it.
+  Its fix lands there, under the CLAUDE.md matrix-first protocol, with its cell in the
+  language suite under the rule; only then does the port follow the corrected result
+  exactly.  The port never closes a mismatch on its own side by matching a behaviour the
+  rule rejects, and never carries a behaviour the reference does not have.  So the port has
+  no authority over the language: its whole job is to make the diff empty, and the one
+  thing it may not do is make it empty by itself.  This is
+  [1b-interpreter.md § The dogfood rule](1b-interpreter.md#the-dogfood-rule-governs-every-step)
+  applied to the reference as well as to the language.
+
+**§ The double implementation, opening:**
+
+**The double implementation — why the Rust side stays live**
+
+The Rust implementation is not frozen at the flip and not retired at a date (owner,
+2026-11-15): it is kept live, every language change landing on both sides, for as long as the
+ledger below says it earns its keep.  Stage 6 is taken when the ledger says so, never before.
+
+**§ The double implementation, the ledger:**
+
+**The ledger, read with the weekly series.**  Two columns, both from what the tree already
+records:
+
+| column | what it counts | reads as |
+|---|---|---|
+| yield | friction-register rows and design → code notes the mirror produced that week | the second implementation reading the language |
+| burden | the lag from a change landing on one side to the survey reading equal again, and the commits that only carry the other side with no register row | transcription that taught nothing |
+
+The day to reconsider the Rust side is when the yield column stops growing while the burden
+column still does: the mirror then only repeats what the language already knows.  Until then a
+week with many design calls is the double implementation earning its keep, not a reason to
+stop.
+
+**§ After parity — which compiler leads:**
+
+**After parity — which compiler leads (owner)**
+
+Three stages, in order:
+
+1. **Until parity** — a change lands in the Rust compiler first and loft-in-loft follows (the
+   porter's backlog: `selfhost/bench/loft_in_loft.fails.tsv` and the `loft-in-loft.yml` shard
+   reports).  Those legs are advisory; no change or release is held to them.  After a `main`
+   merge, the porter catches up top-down from `git diff <last-synced>..origin/main -- src/` into
+   the matching `selfhost/src/` modules and reads CI's `loft-in-loft-<sha>-*` shard artefacts
+   rather than debugging affected corpus programs one by one
+   ([scope-pass-port.md § The loft-in-loft gate](scope-pass-port.md#the-loft-in-loft-gate)).
+   The porter ports against a base; a difference a language change brings in while the port
+   is under way is that change's, not the porter's.  The PR that joins the change records each
+   such program in the holdout list and raises `MAX_LIL_FAILS` by exactly those rows, in a
+   commit that names the change (the list itself is rewritten by `lil_check.py --write`, so it
+   carries no comments), so the list stays complete and attributed.
+2. **In force now** (owner) — the port is no longer under way, and nothing new lands on the
+   Rust side without the matching loft-in-loft code: a change is complete only when
+   `selfhost/` (and the `lib/loft_*` libraries it consumes) answers it too, checked with
+   `lil_check.py` on the programs the change touches.  A difference the change brings in is a
+   red the change itself fixes, never a new holdout row: the holdout list only shrinks, so the
+   port resumes from where it stood, never behind.  Its legs are to become a required check and
+   a release-gate leg.
+3. **Once the tooling is ported too** — about a month after parity, because the Rust compiler
+   carries much more than the compiler: the checkers, censuses, the test runner and the rest
+   of loft-main's tooling are ported to loft-in-loft in that month.  Then a change is made in
+   loft-in-loft FIRST and the Rust compiler catches up: the Rust writer's differences become
+   the reds.
+
+Stage 2's rule is in CLAUDE.md § Dogfood loop; the required check and the gate leg are still owed.

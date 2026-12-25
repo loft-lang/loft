@@ -1,0 +1,8 @@
+error: `Card` cannot be built outside `updlib`: its field `secret` is not `pub`.
+  fix: declare every field of `Card` `pub` in `updlib`, or build it with `updlib`'s functions
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/library/l03_private_field_named.loft:10:13
+   |
+10 |   d = Card { secret: 1, ..c };
+   |             ^
+
+error: aborting due to 1 previous error

@@ -237,8 +237,12 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
             } else {
                 HashSet::default()
             };
+            let own = OwnBuilds {
+                handed,
+                took: super::pass_handover::taken_by(&code, vars, data),
+            };
             patch_statement_lists(&mut code, &mut |list| {
-                ops.patch(list, data, vars, database, &plain, &handed);
+                ops.patch(list, data, vars, database, &plain, &own);
             });
         }
         data.definitions[d as usize].code = code;
@@ -258,6 +262,14 @@ struct ReleaseOps {
     null_ref: u32,
 }
 
+/// What the frame's own builds into a fn field say about the record a write displaces.
+struct OwnBuilds {
+    /// loft#2889 — the record locals built in a struct the frame hands to a call.
+    handed: HashSet<u16>,
+    /// loft#2961 — what each record local took from the frame (`pass_handover::taken_by`).
+    took: HashMap<u16, Vec<(u16, u16)>>,
+}
+
 impl ReleaseOps {
     /// Does function `vars` have a local of a closure-record type with a cascade — the only
     /// kind of local a release in it can owe a cascade for?
@@ -275,7 +287,7 @@ impl ReleaseOps {
         vars: &Function,
         database: &crate::database::Stores,
         plain: &HashSet<u16>,
-        handed: &HashSet<u16>,
+        own: &OwnBuilds,
     ) {
         let owes = list.iter().any(|op| {
             self.owed(data, vars, op).is_some() || Self::old_record(op, data, vars).is_some()
@@ -293,7 +305,7 @@ impl ReleaseOps {
                     Value::Call(c, vec![Value::Var(t)]),
                     Value::Null,
                 );
-                let placed = self.unless_own_build(t, cascade, vars, handed);
+                let placed = self.unless_own_build(t, cascade, data, vars, own);
                 // Placed once, as the free side's cascade is: a warm load restores the code
                 // this pass already patched and runs the pass over it again, and a second copy
                 // found its own build's record local emptied by the first, so it cascaded the
@@ -403,8 +415,9 @@ impl ReleaseOps {
         &self,
         t: u16,
         cascade: Value,
+        data: &Data,
         vars: &Function,
-        handed: &HashSet<u16>,
+        own: &OwnBuilds,
     ) -> Value {
         if self.eq_ref == u32::MAX || self.null_ref == u32::MAX {
             return cascade;
@@ -416,13 +429,17 @@ impl ReleaseOps {
         (0..vars.count())
             .filter(|&w| {
                 super::capture_builds::is_record_local(vars, w)
-                    && !handed.contains(&w)
+                    && !own.handed.contains(&w)
                     && matches!(vars.tp(w).base(), Type::Reference(x, _) if *x == r)
             })
             .fold(cascade, |rest, w| {
                 v_if(
                     Value::Call(self.eq_ref, vec![Value::Var(t), Value::Var(w)]),
-                    v_set(w, Value::Call(self.null_ref, Vec::new())),
+                    super::pass_handover::give_back(
+                        v_set(w, Value::Call(self.null_ref, Vec::new())),
+                        own.took.get(&w),
+                        data,
+                    ),
                     rest,
                 )
             })
@@ -2221,7 +2238,7 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
 /// One closure record built in a fn field of a local struct.
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "four independent facts of one build, each read by its own caller"
+    reason = "six independent facts of one build, each read by its own caller"
 )]
 pub(crate) struct HandedBuild {
     /// The `___clos_N` local the build fills.
@@ -2239,6 +2256,10 @@ pub(crate) struct HandedBuild {
     /// Does the frame name what the record captured for as long as the host lives
     /// ([`Lifetimes::outlive`])?
     pub(crate) outlived: bool,
+    /// Does a loop inside the host's life build the record?
+    pub(crate) repeated: bool,
+    /// …and the host with it, its old value going as a whole?
+    pub(crate) rebuilt: bool,
     /// Is the record built in a loop, in a host that is stored nowhere else?
     pub(crate) each_pass: bool,
 }
@@ -2303,6 +2324,20 @@ impl Lifetimes {
             .any(|(w, _, _, around)| *w == record && around.iter().any(|(_, looped)| *looped))
     }
 
+    /// Is `record` built in a loop inside the life of its struct `host`, so that a pass builds
+    /// it over what the pass before captured?
+    fn rebuilt_in_a_loop(&self, record: u16, host: u16) -> bool {
+        let Some((_, made)) = self.fills.get(&host).and_then(|f| f.first()) else {
+            return false;
+        };
+        self.captures
+            .iter()
+            .filter(|(w, ..)| *w == record)
+            .any(|(_, _, _, around)| {
+                around.starts_with(made) && around[made.len()..].iter().any(|(_, looped)| *looped)
+            })
+    }
+
     /// Does every local `record` captured keep its value while one of `holders` lives?  The
     /// blocks that made it enclose the holders', and nothing gives it another value from the
     /// capture on — or anywhere in a loop inside the holders' block that captures it again.
@@ -2343,6 +2378,10 @@ impl Lifetimes {
 /// loft#2885, loft#2889 — every closure record this frame builds IN a fn field of a struct,
 /// with whether the frame passes the struct to a function and whether it leaves the frame
 /// ([`handed_host_records`] keeps the handed hosts that stay).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk that gathers every fact, then one literal that reads them"
+)]
 pub(crate) fn field_host_builds(
     data: &Data,
     function: &Function,
@@ -2350,6 +2389,7 @@ pub(crate) fn field_host_builds(
 ) -> Vec<HandedBuild> {
     let child_rec = data.def_nr("OpChildRec");
     let get_field = data.def_nr("OpGetField");
+    let create_stack = data.def_nr("OpCreateStack");
     let copy_record = data.def_nr("OpCopyRecord");
     let mut host_of: Vec<(u16, u16, Value, u16)> = Vec::new();
     let mut handed: HashSet<u16> = HashSet::default();
@@ -2377,6 +2417,17 @@ pub(crate) fn field_host_builds(
         Value::Set(to, rhs) | Value::TuplePut(to, _, rhs) => {
             if holds_a_store(function.tp(*to)) {
                 carried_locals(rhs, data, &mut |from| reached.push((from, *to)));
+            }
+            // A view of a struct is that struct: what is written through it is in there.
+            if let Value::Call(d, args) = rhs.unspan()
+                && (*d == get_field || *d == create_stack)
+                && matches!(
+                    function.tp(*to).base(),
+                    Type::Reference(..) | Type::RefVar(_)
+                )
+                && let Some(of) = args.first().and_then(Value::base_var)
+            {
+                reached.push((*to, of));
             }
         }
         Value::Call(d, args) if *d == set_ref && args.len() > 2 => {
@@ -2421,6 +2472,18 @@ pub(crate) fn field_host_builds(
     }
     let mut lives = Lifetimes::default();
     lives.read(code, data, (data.def_nr("OpDatabase"), set_ref));
+    // The records a struct literal builds, the struct's old value going as a whole.
+    let mut whole: HashSet<u16> = HashSet::default();
+    code.walk(&mut |n| {
+        if let Value::Block(bl) = n.unspan()
+            && bl.name == "fn_ref_field_set"
+        {
+            whole.extend(bl.operators.iter().filter_map(|op| match op.unspan() {
+                Value::Set(w, _) => Some(*w),
+                _ => None,
+            }));
+        }
+    });
     let mut held_in = copied_into.clone();
     held_in.extend(&reached);
     follow_back(&copied_into, &mut handed);
@@ -2450,6 +2513,8 @@ pub(crate) fn field_host_builds(
             tp,
             leaves: function.is_argument(h) || leaving.contains(&h),
             outlived: lives.outlive(w, &follow_on(&held_in, h)),
+            repeated: lives.rebuilt_in_a_loop(w, h),
+            rebuilt: whole.contains(&w) && lives.rebuilt_in_a_loop(w, h),
             each_pass: lives.built_in_a_loop(w) && follow_on(&kept_in, h).len() == 1,
         })
         .collect()

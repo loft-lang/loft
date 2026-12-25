@@ -22,6 +22,11 @@ pub struct DefName {
   pub nr: integer
 }
 
+pub struct SourceKeys {
+  pub has_removed: boolean,
+  pub keys: vector<text>
+}
+
 // A header variable in scope: its spelling and its placeholder definition.  A struct of its
 // own: a second collection of `DefName` in `El` would share the name table's records.
 pub struct TypeVar {
@@ -627,6 +632,9 @@ pub struct El {
   pub subrule_edges: vector<SubruleEdge> = [],
   pub in_return_type: boolean = false,
   pub in_param_attr: integer = -1,
+  pub in_field_attr: integer = -1,
+  pub discovering: integer = 0,
+  pub discovery_skipped_lambda: boolean = false,
   pub pending_param_stubs: vector<ForwardGenericSite> = [],
   pub forward_generic_sites: vector<ForwardGenericSite> = [],
   pub bound_method_stubs: vector<integer> = [],
@@ -839,7 +847,8 @@ pub struct El {
   pub placed: per_file::PlacedState = per_file::empty_placed_state(),
   pub late_stub_keys: vector<text> = [],
   pub late_call_edges: vector<text> = [],
-  pub placing_files: vector<text> = []
+  pub placing_files: vector<text> = [],
+  pub source_keys: vector<SourceKeys> = []
 }
 
 pub struct DeferredPar {
@@ -1350,12 +1359,46 @@ pub fn source_nr(el: El, source: integer, name: text) -> integer {
   if e == null { -1 } else { e.nr }
 }
 
+fn note_source_key(el: El, source: integer, name: text) {
+  if source < 0 {
+    return;
+  }
+  for _ in len(el.source_keys)..source + 1 {
+    el.source_keys += [SourceKeys { has_removed: false, keys: [] }];
+  }
+  if el.source_keys[source]!.has_removed && el.source_keys[source]!.keys.contains(name) {
+    return;
+  }
+  el.source_keys[source].keys += [name];
+}
+
+fn note_source_key_removed(el: El, source: integer) {
+  if source >= 0 && source < len(el.source_keys) {
+    el.source_keys[source].has_removed = true;
+  }
+}
+
+fn sort_def_names(r: vector<DefName>) -> vector<DefName> {
+  for i in 1..len(r) {
+    cur = r[i]!;
+    j = i;
+    #decreases j
+    while j > 0 && r[j - 1]!.key > cur.key {
+      r[j] = r[j - 1]!;
+      j -= 1;
+    }
+    r[j] = cur;
+  }
+  r
+}
+
 // `def_names.insert_if_absent(name, source, nr)`: `nr` keyed as `name` of `source`, unless a
 // definition already is.
 pub fn name_in(el: El, source: integer, name: text, nr: integer) {
   k = key(source, name);
   if el.names[k] == null {
     el.names += [DefName { key: k, nr: nr }];
+    note_source_key(el, source, name);
   }
 }
 
@@ -1369,9 +1412,11 @@ pub fn make_global(el: El, d: integer) {
   if src != STD_SOURCE {
     if el.names[key(src, nm)] != null && el.names[key(src, nm)]!.nr == d {
       el.names[key(src, nm)] = null;
+      note_source_key_removed(el, src);
     }
     if el.names[key(STD_SOURCE, nm)] == null {
       el.names += [DefName { key: key(STD_SOURCE, nm), nr: d }];
+      note_source_key(el, STD_SOURCE, nm);
     }
   }
 }
@@ -1380,7 +1425,15 @@ pub fn make_global(el: El, d: integer) {
 pub fn rename_def(el: El, d: integer, name: text) {
   src = def(el, d).source;
   el.names[key(src, def(el, d).name)] = null;
+  note_source_key_removed(el, src);
+  was_absent = el.names[key(src, name)] == null;
+  if !was_absent {
+    el.names[key(src, name)] = null;
+  }
   el.names += [DefName { key: key(src, name), nr: d }];
+  if was_absent {
+    note_source_key(el, src, name);
+  }
   el.b.data.definitions[d].name = name;
 }
 
@@ -1406,10 +1459,18 @@ pub fn clone_base(base: El, p: syntax::Syntax, file: text) -> El {
   e.flag_lib_dirs = [for x in base.flag_lib_dirs { x }];
   e.b.data.definitions = [for d in base.b.data.definitions { d }];
   e.b.types = [for t in base.b.types { t }];
+  e.b.c_libraries = [for cl in base.b.c_libraries { cl }];
   e.b.cwd = base.b.cwd;
-  for dn in base.names {
-    if sf_not_main(dn.key) {
-      e.names += [DefName { key: dn.key, nr: dn.nr }];
+  for s in 0..len(base.source_keys) {
+    if s == MAIN_SOURCE {
+      continue;
+    }
+    for nm in base.source_keys[s]!.keys {
+      hit = base.names[key(s, nm)];
+      if hit != null {
+        e.names += [DefName { key: hit!.key, nr: hit!.nr }];
+        note_source_key(e, s, nm);
+      }
     }
   }
   e.fn_fields_settled = base.fn_fields_settled;
@@ -1745,19 +1806,29 @@ pub fn qualified_refusal(el: El, lib_source: integer, lib: text, name: text, use
   ""
 }
 
+// `Data::exported`: the definition `lib` passes on under `name`, or -1.
+pub fn exported(el: El, lib: integer, name: text) -> integer {
+  hit = el.names[key(lib, name)];
+  if hit != null && passes_on(el, hit!.nr) && !is_private_import(el, lib, name, hit!.nr) {
+    hit!.nr
+  } else {
+    -1
+  }
+}
+
 // `Data::exported_names`: every key of `lib` that passes on, with its definition.
 pub fn exported_names(el: El, lib: integer) -> vector<DefName> {
-  prefix = "{lib}\t";
   r: vector<DefName> = [];
-  for n in el.names {
-    if n.key.starts_with(prefix) {
-      name = n.key[size(prefix)..];
-      if passes_on(el, n.nr) && !is_private_import(el, lib, name, n.nr) {
-        r += [DefName { key: name, nr: n.nr }];
-      }
+  if lib < 0 || lib >= len(el.source_keys) {
+    return r;
+  }
+  for name in el.source_keys[lib]!.keys {
+    hit = el.names[key(lib, name)];
+    if hit != null && passes_on(el, hit!.nr) && !is_private_import(el, lib, name, hit!.nr) {
+      r += [DefName { key: name, nr: hit!.nr }];
     }
   }
-  r
+  sort_def_names(r)
 }
 
 // `Data::bind_import`: `d` under `name` in `into`, where that key is free (or, `over_stub`,
@@ -1767,6 +1838,9 @@ pub fn bind_import(el: El, name: text, into: integer, d: integer, public: boolea
   sitting = el.names[k];
   free = sitting == null || (over_stub && def(el, sitting!.nr).def_type == DT_UNKNOWN);
   if free {
+    if sitting == null {
+      note_source_key(el, into, name);
+    }
     el.names[k] = null;
     el.names += [DefName { key: k, nr: d }];
   } else if sitting!.nr != d {
@@ -1810,16 +1884,15 @@ pub fn ambiguous_with(el: El, name: text) -> vector<integer> {
 // `Data::importable_names`: everything `lib` passes on, plus `#package` items shared with `into`.
 pub fn importable_names(el: El, lib: integer, into: integer) -> vector<DefName> {
   r = exported_names(el, lib);
-  if len(el.package_files) > 0 {
-    prefix = "{lib}\t";
-    for n in el.names {
-      if n.key.starts_with(prefix) {
-        name = n.key[size(prefix)..];
-        if shared_with(el, lib, name, n.nr, into) {
-          r += [DefName { key: name, nr: n.nr }];
-        }
+  if len(el.package_files) > 0 && lib >= 0 && lib < len(el.source_keys) {
+    shared: vector<DefName> = [];
+    for name in el.source_keys[lib]!.keys {
+      hit = el.names[key(lib, name)];
+      if hit != null && shared_with(el, lib, name, hit!.nr, into) {
+        shared += [DefName { key: name, nr: hit!.nr }];
       }
     }
+    r += sort_def_names(shared);
   }
   r
 }
@@ -1920,16 +1993,16 @@ pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, 
   fnk = el.names[key(lib, "n_{name}")];
   found_fn = if fnk != null && !is_private_import(el, lib, "n_{name}", fnk!.nr) && (passes_on(el, fnk!.nr) || shared_with(el, lib, "n_{name}", fnk!.nr, into)) { fnk!.nr } else { -1 };
   methods: vector<DefName> = [];
-  if bind == name {
-    prefix = "{lib}\t";
-    for n in el.names {
-      if n.key.starts_with(prefix) {
-        k = n.key[size(prefix)..];
-        if method_name_of_key(k) == name && !is_private_import(el, lib, k, n.nr) && (def(el, n.nr).pub_visible || shared_with(el, lib, k, n.nr, into)) {
-          methods += [DefName { key: k, nr: n.nr }];
+  if bind == name && lib >= 0 && lib < len(el.source_keys) {
+    for k in el.source_keys[lib]!.keys {
+      if method_name_of_key(k) == name {
+        hit = el.names[key(lib, k)];
+        if hit != null && !is_private_import(el, lib, k, hit!.nr) && (def(el, hit!.nr).pub_visible || shared_with(el, lib, k, hit!.nr, into)) {
+          methods += [DefName { key: k, nr: hit!.nr }];
         }
       }
     }
+    methods = sort_def_names(methods);
   }
   if found_plain < 0 && found_fn < 0 && len(methods) == 0 {
     return false;
@@ -2083,7 +2156,7 @@ pub fn prelude_shadowed(el: El, name: text) -> boolean {
   p >= 0 && def(el, p).def_type != DT_UNKNOWN && !(def(el, p).def_type == DT_TYPE && def(el, p).source == STD_SOURCE)
 }
 
-pub fn def(el: El, d: integer) -> ir::Definition {
+pub fn def(el: El, d: integer) -> &ir::Definition {
   el.b.data.definitions[d]!
 }
 
@@ -2100,9 +2173,11 @@ pub fn add_def(el: El, name: text, position: ir::Position, def_type: integer) ->
     name_kind(el, "a compiler family minted as written", name);
   }
   rec = len(el.b.data.definitions);
-  k = key(el.source, made_key(name, el.minting_made));
+  mk = made_key(name, el.minting_made);
+  k = key(el.source, mk);
   if el.names[k] == null {
     el.names += [DefName { key: k, nr: rec }];
+    note_source_key(el, el.source, mk);
   }
   el.b.data.definitions += [ir::Definition {
     name: name,
@@ -2240,9 +2315,11 @@ pub fn load_base(el: El, base: ir::Bundle, upto: integer, types_upto: integer) {
     el.b.types += [t];
   }
   for d in el.b.data.definitions {
-    k = key(d.source, made_key(d.name, d.made));
+    mk = made_key(d.name, d.made);
+    k = key(d.source, mk);
     if el.names[k] == null {
       el.names += [DefName { key: k, nr: d#index }];
+      note_source_key(el, d.source, mk);
     }
   }
   el.base_def_count = len(el.b.data.definitions);
@@ -2250,9 +2327,11 @@ pub fn load_base(el: El, base: ir::Bundle, upto: integer, types_upto: integer) {
 
 pub fn register_placed_def(el: El, source: integer, name: text, nr: integer) {
   d = el.b.data.definitions[nr]!;
-  k = key(source, made_key(name, d.made));
+  mk = made_key(name, d.made);
+  k = key(source, mk);
   if el.names[k] == null {
     el.names += [DefName { key: k, nr: nr }];
+    note_source_key(el, source, mk);
   }
 }
 

@@ -373,13 +373,13 @@ fn elaborate_one_spec(
 
     sb_errs: vector<text> = [];
     cur_bundle: ir::Bundle? = null;
+    b_for_lint = front_bundle::graft(base, e.b);
+    if e.placed.per_file {
+      b_for_lint.open_world = true;
+    }
+    post_scope_lints::run_post_scope_lints(e, front_bundle::lint_snapshot(b_for_lint), tree ?? 0);
     if !diagnostics::has_errors(e.diags) {
-      b = front_bundle::graft(base, e.b);
-      if e.placed.per_file {
-        b.open_world = true;
-      }
-      b_lint = front_bundle::lint_snapshot(b);
-      post_scope_lints::run_post_scope_lints(e, b_lint, tree ?? 0);
+      b = b_for_lint;
       sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
       if sb_res.checked_file {
         row.sb_checked = true;
@@ -387,8 +387,7 @@ fn elaborate_one_spec(
       sb_errs = sb_res.errors;
       cur_bundle = b;
     } else if sb_cfg.active {
-      b_sb = front_bundle::graft(base, e.b);
-      sb_res = sandbox::run_admission(e, b_sb, tree ?? 0, sb_cfg, cap_info);
+      sb_res = sandbox::run_admission(e, b_for_lint, tree ?? 0, sb_cfg, cap_info);
       if sb_res.checked_file {
         row.sb_checked = true;
       }

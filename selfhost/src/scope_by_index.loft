@@ -595,6 +595,8 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) -> vector<Made> {
   }
   dmap = opt_vr_disturb::params_map(b);
   ops = own::ops_of(b);
+  drop_defs = scope_reshape_refusals::settled_droppable_defs(b);
+  walker = scope_view_walk::new_walker(b, dmap);
   built_key: vector<text> = [];
   built_form: vector<integer> = [];
   count_callee: vector<integer> = [];
@@ -606,7 +608,7 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) -> vector<Made> {
     caller = queue[at]!;
     at += 1;
     hazards: vector<scope_reshape_refusals::GrowthHazard> = [];
-    _ = scope_reshape_refusals::def_reshape_hazards(b, caller, dmap, ops, true, hazards);
+    _ = scope_reshape_refusals::def_reshape_hazards_on(walker, b, caller, ops, true, hazards, drop_defs: drop_defs);
     if len(hazards) == 0 {
       continue;
     }
@@ -660,6 +662,7 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) -> vector<Made> {
     kept: vector<KeptCall> = [];
     nc = retarget(b.data.definitions[caller]!.code[0]!, to, Counter { n: 0 }, kept);
     b.data.definitions[caller].code = [nc];
+    scope_view_walk::clear_pd_memo(walker);
     for mi in 0..len(made) {
       mf = made[mi]!.form;
       originals: vector<ir::Node> = [for k in kept if k.form == mf { k.node }];
@@ -725,6 +728,8 @@ pub fn withdraw_refused(b: ir::Bundle, made: vector<Made>) {
   while more {
     dmap = opt_vr_disturb::params_map(b);
     ops = own::ops_of(b);
+    drop_defs = scope_reshape_refusals::settled_droppable_defs(b);
+    walker_w = scope_view_walk::new_walker(b, dmap);
     refused: vector<integer> = [];
     for m in made {
       i = m#index;
@@ -732,7 +737,7 @@ pub fn withdraw_refused(b: ir::Bundle, made: vector<Made>) {
         continue;
       }
       none: vector<scope_reshape_refusals::GrowthHazard> = [];
-      if len(scope_reshape_refusals::def_reshape_hazards(b, m.form, dmap, ops, false, none)) > 0 {
+      if len(scope_reshape_refusals::def_reshape_hazards_on(walker_w, b, m.form, ops, false, none, drop_defs: drop_defs)) > 0 {
         refused += [i];
       }
     }
@@ -775,6 +780,7 @@ fn restore(n: ir::Node, form: integer, left: vector<ir::Node>, at: Counter) -> i
 
 // The by-index forms, the re-aim (@C191) and the withdrawal of a form the re-aim could not make
 // follow its link, in Rust's order (`Parser::check_reshape_under_reference`).
+// @C191: a `&` element link is bound again after each append it follows, before any refusal reads the body.
 pub fn rewrite_with_link_reaims(b: ir::Bundle, std_end: integer) {
   forms = rewrite_program(b, std_end);
   scope_view_walk::rewrite_link_reaims(b, std_end);

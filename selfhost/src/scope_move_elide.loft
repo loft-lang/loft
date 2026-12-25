@@ -164,7 +164,9 @@ pub struct MoveOps {
   op_free: integer,
   op_new_record: integer,
   op_get_field: integer,
-  op_get_vector: integer
+  op_get_vector: integer,
+  // A link to a local: `&r`, and a `&` argument.
+  op_create_stack: integer
 }
 
 pub fn move_ops(b: ir::Bundle) -> MoveOps {
@@ -174,7 +176,8 @@ pub fn move_ops(b: ir::Bundle) -> MoveOps {
     op_free: scope_fn::def_nr(b, "OpFreeRef"),
     op_new_record: scope_fn::def_nr(b, "OpNewRecord"),
     op_get_field: scope_fn::def_nr(b, "OpGetField"),
-    op_get_vector: scope_fn::def_nr(b, "OpGetVector")
+    op_get_vector: scope_fn::def_nr(b, "OpGetVector"),
+    op_create_stack: scope_fn::def_nr(b, "OpCreateStack")
   }
 }
 
@@ -237,7 +240,7 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
     collect_move_disturbed(code, mo, mo.op_copy_record, 0, dest, disturbed);
     ready: vector<integer> = [];
     for s in dest.src {
-      if !scope_fn::has(ambiguous, s) && !scope_fn::has(disturbed, s) {
+      if !scope_fn::has(ambiguous, s) && !scope_fn::has(disturbed, s) && !record_escapes(code, s, mo) {
         ready += [s];
       }
     }
@@ -264,7 +267,7 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
   if len(con_sources) > 0 {
     escaping: vector<integer> = [];
     for s in con_sources {
-      if scope_construct_elide::source_escapes(code, s, co) {
+      if scope_construct_elide::source_escapes([code], s, co) {
         escaping += [s];
       }
     }
@@ -624,6 +627,21 @@ pub fn respan(n: ir::Node, with: ir::Node) -> ir::Node {
 }
 
 // Is `s` the mint, the copy or the free of a ready move source?
+// Is `src` read where `move_rewrite` does not follow?  It re-points a call's FIRST argument; a bind
+// (`s = src`, a link, an arm of an `if`) and any other argument keep naming the local, which nothing
+// builds any more, and a link takes the address of the local's own slot.
+fn record_escapes(n: ir::Node, src: integer, mo: MoveOps) -> boolean {
+  u = scope_fn::unspan(n);
+  match u { NdVar { n: v } => if v == src { return true; }, _ => {} }
+  followed = match u { NdCall { def_nr: d, args } => d != mo.op_create_stack && len(args) > 0 && match scope_fn::unspan(args[0]!) { NdVar { n: v } => v == src, _ => false }, _ => false };
+  for c in scope_fn::children(u) {
+    if !(followed && c#index == 0) && record_escapes(c, src, mo) {
+      return true;
+    }
+  }
+  false
+}
+
 fn move_drop(s: ir::Node, ready: vector<integer>, mo: MoveOps) -> boolean {
   match scope_fn::unspan(s) {
     NdCall { def_nr: d, args } => (d == mo.op_database || d == mo.op_copy_record || d == mo.op_free) && first_var(args) >= 0 && scope_fn::has(ready, first_var(args)),

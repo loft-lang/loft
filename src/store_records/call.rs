@@ -236,6 +236,18 @@ impl Run<'_> {
         }
     }
 
+    /// The literal's backing `b` of `OpGetField(b, 0, …)`, the vector in its one field.
+    fn backing_of_field(&self, x: &Value) -> Option<u16> {
+        let Value::Call(d, args) = x.unspan() else {
+            return None;
+        };
+        let b = Self::first_var(args, 0)?;
+        (self.data.def(*d).name() == "OpGetField"
+            && matches!(self.data.def(self.d_nr).variables.tp(b).base(), crate::data::Type::Reference(r, _)
+                if self.data.def(*r).name().starts_with("main_vector<")))
+        .then_some(b)
+    }
+
     /// The code generator emits no `OpFreeRef` of a never-free variable
     /// (`Codegen::generate_call`, S34), including one a move made never-free.
     pub(super) fn free_not_emitted(&self, x: u16) -> bool {
@@ -569,6 +581,28 @@ impl Run<'_> {
         spared
     }
 
+    /// `cleared` hold nothing from here on: a variable handed on, and emptied since, has no value
+    /// left for a second hook (`@FR-H-DropOnce`).
+    fn hand_offs_emptied(&self, cleared: &[SKey], st: &mut State) {
+        let function = &self.data.def(self.d_nr).variables;
+        let emptied: Vec<u16> = st
+            .flags
+            .iter()
+            .filter(|(_, on)| **on)
+            .filter_map(|(&flag, _)| {
+                let v = function.var(crate::variables::VarName::made(
+                    function.name(flag).strip_prefix("__hoff_")?,
+                ));
+                let named = v != u16::MAX
+                    && Self::stores_of(&Self::pts(st, v))
+                        .iter()
+                        .any(|k| cleared.contains(k));
+                named.then_some(flag)
+            })
+            .collect();
+        st.emptied.extend(emptied);
+    }
+
     /// `@FR-H-Lease`, `@FR-H-DropOnce`: a drop hook run on a variable whose value this path has
     /// handed on (its hand-off flag `__hoff_<v>` written true: the value moved into another
     /// structure, which drops it) runs the hook a second time for one value (a `return`
@@ -582,6 +616,7 @@ impl Run<'_> {
             return;
         };
         let unless = self.spared_by_guards(v);
+        self.hook_on_buffer(d, v, &unless, st);
         // A hook on a store whose lease a code-generator copy took runs it a second time for
         // one value: the copy's own release runs it too (`@FR-H-Lease`).
         let twice = Self::stores_of(&Self::pts(st, v))
@@ -662,6 +697,7 @@ impl Run<'_> {
                 std::env::var_os("LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP").is_some()
             );
         for k in Self::stores_of(&Self::pts(st, v)) {
+            st.owed.remove(&k);
             if unless.is_empty() {
                 st.dropped.insert(k);
                 if !displaced {
@@ -677,7 +713,7 @@ impl Run<'_> {
             "__hoff_{}",
             function.name(v)
         )));
-        if flag == u16::MAX || st.flags.get(&flag) != Some(&true) {
+        if flag == u16::MAX || st.flags.get(&flag) != Some(&true) || st.emptied.contains(&flag) {
             return;
         }
         let name = self.var_name(v);
@@ -837,14 +873,20 @@ impl Run<'_> {
             return Some((s, val));
         }
         self.handed_off_drop(d, args, &mut st);
+        self.buffer_written(d, args, &mut st);
+        self.emptied_at_scope_end(d, args, &st);
+        self.record_emptied(d, args, &st);
+        self.buffer_held(d, args, &mut st);
         // An append moves the source's elements, and their lease with them, into the
         // destination (a tuple member's move, `OpAppendVector(_tupcopy_N, t.0)`): the source's
-        // wrapper is freed bare after it.
-        if self.data.def(d).name() == "OpAppendVector"
+        // wrapper is freed bare after it.  An adoption is the same move, of a returned answer into
+        // the caller's buffer (`OpAdoptVector(__retbuf, __fwd)`, loft#2984).
+        if matches!(self.data.def(d).name(), "OpAppendVector" | "OpAdoptVector")
             && let Some(src) = args.get(1)
         {
             for k in Self::stores_of(&Self::copy_source_pts(&st, src)) {
                 st.dropped.insert(k);
+                st.owed.remove(&k);
             }
         }
         // A cleared collection holds nothing a hook releases: a hook after the clear finds it
@@ -853,9 +895,16 @@ impl Run<'_> {
         if self.data.def(d).name() == "OpClearVector"
             && let Some(x) = args.first()
         {
-            for k in Self::stores_of(&Self::copy_source_pts(&st, x)) {
-                st.hooked_this_pass.retain(|(h, _)| *h != k);
+            // A literal's backing is emptied through its one field (`emptied_backing`).
+            let cleared = match self.backing_of_field(x) {
+                Some(b) => Self::stores_of(&Self::pts(&st, b)),
+                None => Self::stores_of(&Self::copy_source_pts(&st, x)),
+            };
+            for k in &cleared {
+                st.hooked_this_pass.retain(|(h, _)| h != k);
+                st.owed.remove(k);
             }
+            self.hand_offs_emptied(&cleared, &mut st);
         }
         if d == ops.copy_record
             && let Some(src) = args.first()
@@ -1718,6 +1767,17 @@ impl Run<'_> {
         {
             Self::carry_points(&mut s, src, dst);
         }
+        // The lease of what an appended CALL answers moves with its elements too (`q += f(2)`):
+        // only the evaluated argument says which store that is.
+        if def.name() == "OpAppendVector"
+            && let (Some(Value::Call(..)), Some(answer)) =
+                (args.get(1).map(Value::unspan), vals.get(1))
+        {
+            for k in Self::stores_of(&answer.pts) {
+                s.dropped.insert(k);
+                s.owed.remove(&k);
+            }
+        }
         // …and a whole collection's: the copied elements point where the source's did
         // (`out.items = v`, `out.items += v`, a keyed `out.m = m`; loft#2907).
         let coll = match def.name() {
@@ -2351,6 +2411,7 @@ impl Run<'_> {
             }
         }
         let summary = self.summaries.get(&d).copied().unwrap_or(Summary::Unknown);
+        self.buffer_handed(summary, args, &mut s);
         let val = match summary {
             Summary::Bottom => Val::null(),
             Summary::Unknown => Val::unknown(),
@@ -2597,6 +2658,8 @@ impl Run<'_> {
                 s.placeholders.remove(k);
             }
         }
+        self.handed_no_buffer(d, args, &s);
+        self.buffer_refilled(d, args, &val.pts, &mut s);
         for k in Self::stores_of(&val.pts) {
             if buffers.contains(&k) {
                 s.dropped.remove(&k);

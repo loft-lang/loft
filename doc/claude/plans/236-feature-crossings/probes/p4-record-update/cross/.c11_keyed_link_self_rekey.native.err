@@ -1,0 +1,19 @@
+error: Cannot write to key field E.key create a record instead
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cross/c11_keyed_link_self_rekey.loft:14:20
+   |
+14 |   l = E { key: "z", value: 7, ..l };
+   |                    ^
+
+error: the base after `..` may be absent (E?) — discharge it first, `..(base ?? …)` or `..base?`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cross/c11_keyed_link_self_rekey.loft:14:33
+   |
+14 |   l = E { key: "z", value: 7, ..l };
+   |                                 ^
+
+warning: `null` is stored into the assignment target of the non-null type `E` — the slot takes `E`'s default, as `?` gives it; declare it `E?` to make that explicit
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cross/c11_keyed_link_self_rekey.loft:14:37
+   |
+14 |   l = E { key: "z", value: 7, ..l };
+   |                                     ^
+
+error: aborting due to 2 previous errors

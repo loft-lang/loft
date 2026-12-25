@@ -120,7 +120,11 @@ fn assert_three_mode_parity(prog: &Path) -> String {
         &[("LOFT_NO_NATIVE_LIBS", "1"), guard],
         prog,
     );
-    let mixed = run(&["--interpret"], &[guard], prog);
+    let mixed = run(
+        &["--interpret"],
+        &[("LOFT_REQUIRE_NATIVE", "1"), guard],
+        prog,
+    );
     let native = run(&["--native"], &[guard], prog);
 
     for (name, r) in [("interp", &interp), ("mixed", &mixed), ("native", &native)] {
@@ -348,7 +352,14 @@ fn build_failure_with_rustc_present_hard_fails() {
     )
     .unwrap();
 
-    let forced = run_against(&libdir, &prog, &[("LOFT_FORCE_NATIVE_BUILD_FAIL", "1")]);
+    let forced = run_against(
+        &libdir,
+        &prog,
+        &[
+            ("LOFT_FORCE_NATIVE_BUILD_FAIL", "1"),
+            ("LOFT_REQUIRE_NATIVE", "1"),
+        ],
+    );
 
     assert!(
         !forced.success,
@@ -356,8 +367,7 @@ fn build_failure_with_rustc_present_hard_fails() {
         forced.stderr
     );
     assert!(
-        forced.stderr.contains("real build failure")
-            || forced.stderr.contains("refusing to silently interpret"),
+        forced.stderr.contains("refusing to silently interpret"),
         "the hard-fail must explain itself (real build failure, not a missing-toolchain fallback).\nstderr:\n{}",
         forced.stderr
     );
@@ -423,9 +433,9 @@ fn default_native_dispatches_unopted_library() {
         "LOFT_NO_NATIVE_LIBS must build no cdylib"
     );
 
-    // DEFAULT: plainlib never opted in, yet default-native auto-builds + dispatches.
+    // ASKED FOR: plainlib never opted in, yet its unit builds and dispatches.
     let _ = fa::remove_dir_all(native_auto);
-    let dflt = run(&["--interpret"], &[], &prog);
+    let dflt = run(&["--interpret"], &[("LOFT_REQUIRE_NATIVE", "1")], &prog);
     assert!(
         dflt.success,
         "default-native run failed:\nstdout:\n{}\nstderr:\n{}",
@@ -507,9 +517,8 @@ fn a_library_bridge_name_does_not_depend_on_its_first_builder_2180() {
         for i in [first, second] {
             fa::write(path(i), progs[i].1).unwrap();
         }
-        // Three runs: the first after the library's source appears may interpret it.
-        for pass in 0..3 {
-            let r = run_against(&libdir, &path(first), &[]);
+        for pass in 0..2 {
+            let r = run_against(&libdir, &path(first), &[("LOFT_REQUIRE_NATIVE", "1")]);
             assert_eq!(
                 r.stdout, progs[first].2,
                 "{} pass {pass}:\n{}",
@@ -540,22 +549,17 @@ fn a_library_bridge_name_does_not_depend_on_its_first_builder_2180() {
     }
 }
 
-/// @PLN11 N3 Step 4 — **dev-interpret-on-edit**.
+/// `@FR-Art-Stale`, loft#2903 — an interpreted run builds no unit before it starts, and adopts
+/// one only while it is fresh.
 ///
-/// *Invariant:* a library's first use builds eagerly (native), but **editing** it
-/// makes the next run **interpret** the new code with **no `rustc`** (instant loop);
-/// once editing settles, a run rebuilds and it is native again.
-///
-/// Proven on a writable copy of a library across three runs:
-/// 1. first run eager-builds the cdylib and dispatches native (`v1`);
-/// 2. after an edit, the next run prints the NEW code (`v2`) — so it interpreted,
-///    not dispatched the stale cdylib — and the cdylib file is **untouched** (no
-///    rebuild, no `rustc`);
-/// 3. with the source now unchanged since run 2, the next run **rebuilds** (the
-///    cdylib mtime changes) and is native again.
+/// 1. a cold run over a library with no unit answers from its source and writes no
+///    `native-auto/` (`v1`);
+/// 2. a run that asks for the unit builds it, and a plain run then adopts it;
+/// 3. after an edit a plain run prints the NEW code (`v2`), and the stale unit is untouched;
+/// 4. a run that asks for the unit builds it again at once.
 // @speed 2.8
 #[test]
-fn editing_a_library_interprets_then_rebuilds_when_stable() {
+fn an_interpreted_run_adopts_a_fresh_unit_and_builds_none_2903() {
     if loft::platform::process::harness_command("cc")
         .arg("--version")
         .output()
@@ -588,56 +592,47 @@ fn editing_a_library_interprets_then_rebuilds_when_stable() {
     fa::write(&prog, "use edlib::*;\nfn main() { println(greet()); }\n").unwrap();
     let native_auto = pkg.join("native-auto");
 
-    // Run the binary against this editable lib dir (no `tests/lib`).
-    let run_edit = || -> Run {
-        let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
-            .arg("--lib")
-            .arg(&libdir)
-            .arg(&prog)
-            .env("LOFT_NO_CACHE", "1")
-            .output()
-            .expect("spawn loft binary");
-        Run {
-            success: out.status.success(),
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-        }
+    let plain = || run_against(&libdir, &prog, &[("LOFT_TRACE_NATIVE_GATE", "1")]);
+    let asked = || run_against(&libdir, &prog, &[("LOFT_REQUIRE_NATIVE", "1")]);
+    let interpreted = |r: &Run| r.stderr.contains("no compiled unit for this loft");
+    let answers = |r: &Run, want: &str, at: &str| {
+        assert!(r.success, "{at} failed:\n{}", r.stderr);
+        assert_eq!(r.stdout.trim(), want, "{at}:\n{}", r.stderr);
     };
+    let mtime = |so: &Path| fa::metadata(so).unwrap().modified().unwrap();
 
-    // 1. First use → eager build → native.
-    let r1 = run_edit();
-    assert!(r1.success, "run 1 failed:\n{}", r1.stderr);
-    assert_eq!(r1.stdout.trim(), "v1");
-    let so = single_cdylib(&native_auto).expect("run 1 must eager-build the cdylib");
-    let mtime1 = fa::metadata(&so).unwrap().modified().unwrap();
+    let cold = plain();
+    answers(&cold, "v1", "the cold run");
+    assert!(interpreted(&cold), "the cold run:\n{}", cold.stderr);
+    assert!(
+        !fa::exists(&native_auto),
+        "an interpreted run wrote into the library's package"
+    );
 
-    // Edit the library (sleep first so the new source mtime is unambiguously newer
-    // than the just-built cdylib, even on a coarse-granularity filesystem).
+    answers(&asked(), "v1", "the run that asks for the unit");
+    let so = single_cdylib(&native_auto).expect("LOFT_REQUIRE_NATIVE=1 builds the unit");
+    let built = mtime(&so);
+    let adopting = plain();
+    answers(&adopting, "v1", "the run after the build");
+    assert!(
+        !interpreted(&adopting),
+        "a fresh unit is adopted:\n{}",
+        adopting.stderr
+    );
+
+    // The new source must be unambiguously newer than the unit, on a coarse clock too.
     std::thread::sleep(std::time::Duration::from_millis(1100));
     fa::write(&src, "pub fn greet() -> text { n = 2; return \"v{n}\"; }\n").unwrap();
+    let edited = plain();
+    answers(&edited, "v2", "the run after the edit");
+    assert!(interpreted(&edited), "the edited run:\n{}", edited.stderr);
+    assert_eq!(built, mtime(&so), "an interpreted run built the unit again");
 
-    // 2. Edit run → interpret the NEW code, NO rebuild.
-    let r2 = run_edit();
-    assert!(r2.success, "run 2 failed:\n{}", r2.stderr);
-    assert_eq!(
-        r2.stdout.trim(),
-        "v2",
-        "an edit must take effect immediately — interpreted, not the stale cdylib"
-    );
-    let mtime2 = fa::metadata(&so).unwrap().modified().unwrap();
-    assert_eq!(
-        mtime1, mtime2,
-        "the edit run must NOT rebuild the cdylib (no `rustc` per save)"
-    );
-
-    // 3. Source unchanged since run 2 → rebuild → native again.
-    let r3 = run_edit();
-    assert!(r3.success, "run 3 failed:\n{}", r3.stderr);
-    assert_eq!(r3.stdout.trim(), "v2");
-    let mtime3 = fa::metadata(&so).unwrap().modified().unwrap();
+    answers(&asked(), "v2", "the run that asks again");
     assert_ne!(
-        mtime2, mtime3,
-        "once editing settles, the next run rebuilds the cdylib → native"
+        built,
+        mtime(&so),
+        "the unit asked for is the edited source's"
     );
 
     let _ = fa::remove_dir_all(&root);
@@ -701,7 +696,7 @@ fn interdependent_libraries_are_fully_native() {
     .unwrap();
 
     let interp = run_against(&libdir, &prog, &[("LOFT_NO_NATIVE_LIBS", "1")]);
-    let native = run_against(&libdir, &prog, &[]);
+    let native = run_against(&libdir, &prog, &[("LOFT_REQUIRE_NATIVE", "1")]);
 
     assert!(
         native.success,
@@ -1032,6 +1027,7 @@ fn dependency_edit_reaches_a_dependent(tag: &str, extra_env: &[(&str, &str)]) {
 
     let run = || -> String {
         let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.env("LOFT_REQUIRE_NATIVE", "1");
         cmd.arg("--interpret")
             .arg("--lib")
             .arg(&libdir)
@@ -1057,10 +1053,8 @@ fn dependency_edit_reaches_a_dependent(tag: &str, extra_env: &[(&str, &str)]) {
     std::thread::sleep(std::time::Duration::from_millis(1100));
     write_pkg("base", &base_src(9));
 
-    // Every run from here must report the edited rule: the first interprets
-    // (dev-interpret-on-edit), a later one rebuilds and dispatches native again.
-    // Run it three times so a fix that only worked while the artifact was missing,
-    // or only for one run, still fails.
+    // Every run from here must report the edited rule: the first builds the unit again, the
+    // later ones adopt it.
     for round in 1..=3 {
         assert_eq!(
             run(),
@@ -1120,6 +1114,7 @@ fn an_unrelocatable_layout_probe_rebuilds_instead_of_adopting() {
 
     let run = |env: &[(&str, &str)]| -> (String, String) {
         let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.env("LOFT_REQUIRE_NATIVE", "1");
         cmd.arg("--interpret")
             .arg("--lib")
             .arg(root.join("lib"))
@@ -1238,8 +1233,9 @@ fn a_single_crosses_the_library_bridge_as_a_single_2165() {
         "interpreted library:\n{}",
         interp.stderr
     );
-    for env in [&[][..], &[("LOFT_PROFILE", "1")][..]] {
-        // Twice: the first run after the library's source appears may interpret it.
+    let build = ("LOFT_REQUIRE_NATIVE", "1");
+    for env in [&[build][..], &[build, ("LOFT_PROFILE", "1")][..]] {
+        // Twice: the run that builds the unit, and one that adopts it.
         for pass in 0..2 {
             let r = run_against(&libdir, &prog, env);
             assert!(r.success, "{env:?} pass {pass} failed:\n{}", r.stderr);

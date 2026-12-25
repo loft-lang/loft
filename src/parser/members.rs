@@ -11,6 +11,24 @@ use super::{
     find_capturing_fn_ref, v_block, v_if, v_set,
 };
 
+/// Take out of `host`, a record read through projections, the statements that make the record at
+/// its base (`{ w = mk(); w.h }.g`), leaving the projections of what they made.  A read that
+/// needs the host twice runs them once, ahead of both.
+fn host_statements(host: &mut Value) -> Vec<Value> {
+    match host {
+        Value::Span(_) => host_statements(host.unspan_mut()),
+        Value::Call(_, args) if !args.is_empty() => host_statements(&mut args[0]),
+        Value::Block(bl) if bl.operators.len() > 1 => {
+            let mut first = std::mem::take(&mut bl.operators);
+            let mut place = first.pop().unwrap_or(Value::Null);
+            first.extend(host_statements(&mut place));
+            *host = place;
+            first
+        }
+        _ => Vec::new(),
+    }
+}
+
 impl Parser {
     /// The stored offset of `field` within `d_nr`'s layout.
     ///
@@ -211,7 +229,7 @@ impl Parser {
             // and both halves read the binding: spliced into each read, `mk().f(21)` ran `mk`
             // twice on `--native`, and the call lifted out of the pair broke the pair's own
             // shape there (a `DbRef` where `(u32, DbRef)` belongs).
-            let (code, bind) = if matches!(code.unspan(), Value::Call(c, _)
+            let (code, mut bind) = if matches!(code.unspan(), Value::Call(c, _)
                 if !self.data.def(*c).name().starts_with("Op"))
             {
                 let host = Type::Reference(d_nr, crate::data::Deps::none());
@@ -219,9 +237,11 @@ impl Parser {
                 if !self.first_pass {
                     self.change_var_type(w, &host);
                 }
-                (Value::Var(w), Some(v_set(w, code)))
+                (Value::Var(w), vec![v_set(w, code)])
             } else {
-                (code, None)
+                let mut code = code;
+                let first = host_statements(&mut code);
+                (code, first)
             };
             // @PLN114 — the layout decides the reader, and BOTH answers are now
             // explicit: a split field reads its closure_rec child, a legacy one
@@ -248,10 +268,11 @@ impl Parser {
                 let read_dnr = self.cl("OpGetInt4", &[code, Value::Int(i32::from(pos))]);
                 crate::data::v_block(vec![read_dnr, read_clos], tp.clone(), "fn_ref_field_read")
             };
-            return match bind {
-                Some(bind) => v_block(vec![bind, read], tp, "fn_ref_field_base"),
-                None => read,
-            };
+            if bind.is_empty() {
+                return read;
+            }
+            bind.push(read);
+            return v_block(bind, tp, "fn_ref_field_base");
         }
         if self.data.field_is_out_of_line(d_nr, f_nr) {
             // An absent child reads null, whatever the declaration says (`@FR-L-OutOfLine`).

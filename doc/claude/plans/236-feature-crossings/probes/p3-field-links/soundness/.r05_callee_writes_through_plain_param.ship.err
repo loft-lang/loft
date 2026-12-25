@@ -1,0 +1,7 @@
+error: cannot call `chop` while `cur` references a place inside `t` — `chop` would overwrite the part of `t` that holds `cur`, and the write releases what the old value owned, so a write through `cur` would no longer reach `t`. Move the call after the last use of `cur`, or bind without `&` to work on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r05_callee_writes_through_plain_param.loft:9:1
+  |
+9 | fn main() { t = mk(); cur = &t.left.left; chop(t); println("{cur.key ?? -1}"); }
+  | ^
+
+error: aborting due to 1 previous error

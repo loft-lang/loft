@@ -176,8 +176,9 @@ fn keep_entry_on_null(w: W, f: ir::Function, var: integer, src: text, name: text
 // `link_rebind`: a write through a `&` record or collection parameter — the caller's variable
 // takes the value, and the store it displaces is released where the link owns the write-back.
 pub fn link_rebind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
-  b = x.b;
-  f = b.data.definitions[w.index]!.variables;
+  b = &x.b;
+  def = &b.data.definitions[w.index]!;
+  f = &def.variables;
   tp = f.variables[var]!.type_def[0] ?? ir::TyVoid;
   inner = match binds::base(tp) {
     TyRefVar { inner: target } => binds::base(target),
@@ -313,11 +314,14 @@ fn slot_self_step(b: ir::Bundle, value: ir::Node, var: integer) -> ir::Node? {
 // `v = value` for a record or vector variable (`set_stmt_arms` from the first bind on).
 #long "inherited"
 pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: integer) {
-  b = x.b;
+  b = &x.b;
   d = w.index;
-  f = b.data.definitions[d]!.variables;
-  v = f.variables[var]!;
-  tp = v.type_def[0] ?? ir::TyVoid;
+  def = &b.data.definitions[d]!;
+  f = &def.variables;
+  tp = f.variables[var]!.type_def[0] ?? ir::TyVoid;
+  v_lazy = f.variables[var]!.lazy_buffer;
+  v_elided = f.variables[var]!.view_elided;
+  v_arg = f.variables[var]!.argument;
   base = binds::base(tp);
   name = w.names[var]!;
   bare_value = loop_shape::unspan(value);
@@ -329,7 +333,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       line(w, ind, "{name} = loft_ref_null(cx);");
     }
     if !(binds::is_inline_ref(f, var) || binds::is_overwritten_view(f, var)) {
-      keyed = lower::hash_type_of(b, v.type_def);
+      keyed = lower::hash_type_of(b, f.variables[var]!.type_def);
       if keyed == null {
         line(w, ind, "loft_database(cx, &{name}, 8);");
       } else {
@@ -351,8 +355,8 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
         TyVector { inner: _, dep: _ } => true,
         _ => false,
       };
-      !(own::is_skip_free(f, var) || binds::is_inline_ref(f, var) || v.lazy_buffer) && plain_vector
-    } else if v.lazy_buffer {
+      !(own::is_skip_free(f, var) || binds::is_inline_ref(f, var) || v_lazy) && plain_vector
+    } else if v_lazy {
       // A lazy buffer's later bind to null is its mint (`@FR-O-LazyBuffer`).
       true
     } else {
@@ -404,7 +408,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
   callee = binds::callee_of(b, w.defs, value);
   // `join_bind`.
   join_base = -1;
-  if record >= 0 && !v.view_elided {
+  if record >= 0 && !v_elided {
     if callee == null {
       choice = if first {
         if len(own::tp_depend(f, var)) == 0 && binds::owner_witness(f, var) == null { binds::choice_var_arm(b, x.ops, d, f, value, var) } else { null }
@@ -496,7 +500,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     // A parameter's displaced store is the caller's (a promoted return buffer the caller
     // pools, `@FR-R-Reuse`): the bind only rebinds it.
     entry = binds::entry_witness(f, var);
-    if !witnessed && !v.argument {
+    if !witnessed && !v_arg {
       line(w, ind + 1, "if ({dst}.store_nr != 0xFFFF && {dst}.store_nr != {src_held}.store_nr) loft_free_ref(cx, {dst});");
     } else if !witnessed && entry != null {
       line(w, ind + 1, "if ({dst}.store_nr != 0xFFFF && {dst}.store_nr != {src_held}.store_nr && {dst}.store_nr != {w.names[entry!]!}.store_nr) loft_free_ref(cx, {dst});");
@@ -520,14 +524,14 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
         call_copy_frees = false;
       }
     } else if callee != null && (binds::is_loft_defined(b.data.definitions[callee!]!) || x.placed.bodied_elsewhere.contains(callee!)) {
-      cdef = b.data.definitions[callee!]!;
+      cdef = &b.data.definitions[callee!]!;
       if cdef.returned_ref {
         elem_copy_first = first && len(own::tp_depend(f, var)) == 0 && binds::owner_witness(f, var) == null && !own::is_skip_free(f, var) && binds::is_copyable_projection(b, value);
         if !(own::is_skip_free(f, var) || (first && (len(own::tp_depend(f, var)) > 0 || elem_copy_first))) {
           call_copy_ok = true;
           call_copy_frees = false;
         }
-      } else if !(binds::return_adopts_fresh_store(cdef) || v.view_elided || binds::adopts_minted_at_bind(b, x.ops, f, var, value)) {
+      } else if !(binds::return_adopts_fresh_store(cdef) || v_elided || binds::adopts_minted_at_bind(b, x.ops, f, var, value)) {
         call_copy_ok = true;
         call_copy_frees = binds::call_return_frees_source(b, x.ops, d, w.defs, value);
       }
@@ -656,12 +660,12 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       NdIf { cond: _, t: _, f: _ } => true,
       _ => false,
     };
-    if !(v.argument && entry == null) && compound && binds::owns_displaced_store(b, f, var, value) && rb_free != "none" {
+    if !(v_arg && entry == null) && compound && binds::owns_displaced_store(b, f, var, value) && rb_free != "none" {
       old = temp(w, "ref");
       line(w, ind, "{old} = {name};");
       cgen_fn::assign(x, w, value, name, "ref", ind);
       keep = "{old}.store_nr != {name}.store_nr";
-      if v.argument && entry != null {
+      if v_arg && entry != null {
         keep += " && {old}.store_nr != {w.names[entry!]!}.store_nr";
       }
       buf = binds::displaced_buffer_witness(b, f, var, value);

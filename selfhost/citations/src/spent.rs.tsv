@@ -1,4 +1,4 @@
 uncarried	0
 port	selfhost/src/post_scope_lints.loft
 port	selfhost/src/scope_variants.loft
-registered	loft#1585	the port owes it: it refuses a generator stored in a struct field first (refused: a pointer field set to this value: TyIterator)
+port	selfhost/src/scope_handoff.loft

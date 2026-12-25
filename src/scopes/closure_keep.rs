@@ -6,7 +6,7 @@
 //! the binding that built it, and the statements that keep or release it at a build, a rebind and
 //! the end of a loop pass.
 
-use super::backings::literal_backing_of;
+use super::backings::{call_buffer_of, is_backing_name, literal_backing_of};
 use super::drops::drop_hook;
 use super::phase::var_mentions_in;
 use super::{Scopes, call};
@@ -156,7 +156,7 @@ impl Scopes<'_> {
             .iter()
             .filter_map(|(rec, off, x)| {
                 let b = *self.capture_build_backing.backing.get(x)?;
-                (function.label(b).starts_with("__vdb_")).then(|| (*rec, off.clone(), b))
+                is_backing_name(function, b).then(|| (*rec, off.clone(), b))
             })
             .collect();
         let except: Vec<u16> = target.into_iter().collect();
@@ -345,7 +345,7 @@ impl Scopes<'_> {
                     let Some(&b) = self.capture_build_backing.backing.get(x) else {
                         continue;
                     };
-                    if !function.label(b).starts_with("__vdb_") {
+                    if !is_backing_name(function, b) {
                         continue;
                     }
                     let captured =
@@ -555,7 +555,7 @@ impl Scopes<'_> {
         out
     }
 
-    /// `@FR-L-CapKeep` at the re-mint of a literal BACKING a record captures: the
+    /// `@FR-L-CapKeep` at the re-mint of a BACKING a record captures, a literal's or a call's: the
     /// statements that let the frame's backing go where the record reading it was kept.
     ///
     /// The literal runs ahead of the build in the pass, so by the build the backing would
@@ -574,23 +574,25 @@ impl Scopes<'_> {
         if !k.gated || k.one_name || self.loops.is_empty() {
             return Vec::new();
         }
-        let Value::Call(d, args) = stmt.unspan() else {
+        // A literal mints its backing again, and a call fills its buffer again.
+        let minted = match stmt.unspan() {
+            Value::Call(d, args) if *d == data.def_nr("OpDatabase") => {
+                match args.first().map(Value::unspan) {
+                    Some(Value::Var(b)) if function.label(*b).starts_with("__vdb_") => Some(*b),
+                    _ => None,
+                }
+            }
+            Value::Set(_, rhs) => call_buffer_of(rhs, function),
+            _ => None,
+        };
+        let Some(b) = minted else {
             return Vec::new();
         };
-        if *d != data.def_nr("OpDatabase") {
-            return Vec::new();
-        }
-        let Some(Value::Var(b)) = args.first().map(Value::unspan) else {
-            return Vec::new();
-        };
-        if !function.label(*b).starts_with("__vdb_") {
-            return Vec::new();
-        }
         let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
         let distinct = data.def_nr("OpDistinctStore");
         let mut out = Vec::new();
         for (r, off, x) in &k.captures {
-            if self.capture_build_backing.backing.get(x) != Some(b) {
+            if self.capture_build_backing.backing.get(x) != Some(&b) {
                 continue;
             }
             let except = k.targets.get(r).cloned().unwrap_or_default();
@@ -606,13 +608,13 @@ impl Scopes<'_> {
                 &holders,
                 &[],
                 Value::Null,
-                &v_set(*b, sentinel()),
+                &v_set(b, sentinel()),
                 data,
             );
             out.push(v_if(
                 Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(*r)]),
                 v_if(
-                    Value::Call(distinct, vec![Value::Var(*b), captured]),
+                    Value::Call(distinct, vec![Value::Var(b), captured]),
                     Value::Null,
                     kept,
                 ),
@@ -2014,7 +2016,8 @@ impl Moved<'_> {
 /// `___clos_N`), where every `Set` of `f` lies in that loop and `f` is never read as a VALUE
 /// anywhere; and a closure built as an ARGUMENT of a call inside a loop to a loft function
 /// that only calls it, which no local holds (`LOFT_NO_ARGUMENT_CLOSURE_CONFINED=1` leaves
-/// that one out).  A call through it is `CallRef(f, …)`, whose callee is an index and not a `Var`.
+/// that one out); and a closure that captures a view lent to it by a vector that outlives its
+/// block (`capture_binds::lending_records`, loft#2994).  A call through it is `CallRef(f, …)`, whose callee is an index and not a `Var`.
 /// The operands of a release (`OpFreeRef`, `OpConvBoolFromRef`, `OpRefIsNull`, …) are not
 /// escapes: this is asked of the body before the scope pass and after it, and the two readings
 /// must agree.
@@ -2033,7 +2036,9 @@ pub(crate) fn pass_confined_records(
     }
     let mut walk = confinement_walk(data, function);
     walk.walk(code, usize::MAX);
-    walk.settle(data, function)
+    let mut out = walk.settle(data, function);
+    out.extend(super::capture_binds::lending_records(data, function));
+    out
 }
 
 /// `@PLN239` P1c — what releasing one closure build has to decide (`RUNTIME_LIFETIME.md` M2).
@@ -2672,6 +2677,36 @@ fn only_called_in(
     }
     let def = data.def(callee);
     def.variables.is_argument(p) && !escapes_in(&def.code, p, data, release, loft_fns, asked)
+}
+
+/// What decides that a function value is only called: asked by `capture_binds` of a closure's
+/// holder and of the call it is written into.
+pub(super) struct OnlyCalled {
+    release_ops: HashSet<u32>,
+    loft_fns: HashSet<u32>,
+}
+
+impl OnlyCalled {
+    pub(super) fn new(data: &Data, function: &Function) -> Self {
+        let walk = confinement_walk(data, function);
+        OnlyCalled {
+            release_ops: walk.release_ops,
+            loft_fns: walk.loft_fns,
+        }
+    }
+
+    /// Does `n` name `held` only to call it, or to hand it to a function that only calls it?
+    pub(super) fn local(&self, data: &Data, n: &Value, held: u16) -> bool {
+        let mut asked = HashSet::default();
+        !escapes_in(n, held, data, &self.release_ops, &self.loft_fns, &mut asked)
+    }
+
+    /// Does loft function `callee` only call its parameter `arg`?
+    pub(super) fn argument(&self, data: &Data, callee: u32, arg: usize) -> bool {
+        let (release, loft) = (&self.release_ops, &self.loft_fns);
+        loft.contains(&callee)
+            && only_called_in(data, callee, arg, release, loft, &mut HashSet::default())
+    }
 }
 
 /// Bits of [`closure_param_facts`]: the body only calls the parameter ([`only_called_in`]).

@@ -4,8 +4,8 @@
 //
 // `@FR-F-Ends` (@C199) — a `for` that ends of its own, and a `for` whose end depends on what its
 // body adds: `Parser::classify_ending_for`, `check_collection_walk`, `grown_walk` and
-// `decide_loop_walks` (`src/parser/advice.rs`), with `body_grows`, `body_hands_place` and
-// `calls_grow` (`src/scopes/disturbance.rs`).  A marker over a loop that ends of its own is warned
+// `decide_loop_walks`, with `body_grows`, `body_hands_place` and
+// `calls_grow`.  A marker over a loop that ends of its own is warned
 // `stale-loop-mark`; a walk over a collection its body adds to, directly or through a call, is
 // warned `loop-without-end` unless a marker says what ends it: the walk gives an element added
 // ahead of it in its turn (`@FR-I-Position`, `@FR-I-Resume`).  Every walk is decided after the

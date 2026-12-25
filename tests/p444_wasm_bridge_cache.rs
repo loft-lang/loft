@@ -94,6 +94,7 @@ fn wasm_bridge_state_survives_warm_program_cache() {
         &loft::startup_cache::AutoNative {
             ctx: &loft::startup_cache::native_lib_context(false, false),
             libs: &[],
+            missing: &[],
         },
     );
 

@@ -1,40 +1,16 @@
 uncarried	0
 port	selfhost/src/el_refhome.loft
+port	selfhost/src/el_ex_match.loft
+port	selfhost/src/scope_by_index.loft
 registered	@C162	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
-registered	@FR-G-Pat-Group	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	@FR-P-Alt	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
-registered	@FR-P-Alt-Diff	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	@FR-P-Alt-Same	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	@FR-P-Opt	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
-registered	@FR-P-Point	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
-registered	@FR-M-Total	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
-registered	@C210	the port reads a scalar `null` arm in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
-registered	@FR-M-Absent	the port reads a scalar `null` arm in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	@FR-W-Lit	the port types a decimal literal pattern under the active width regime in the elaborator's pattern file (`pattern_literal`)	selfhost/src/el_ex_pattern.loft
-registered	@FR-M-Bool	the port checks boolean match completeness in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
 registered	loft#2463	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	loft#2323	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
-registered	@FR-L-Null	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	@FR-L-Null-Which	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	@FR-M-Exhaust	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	@FR-N-Join	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	@FR-P-Cap	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	@FR-P-Multi	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	@FR-P-Rule	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	loft#1019	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	loft#1343	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	loft#1682	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	@PLN35	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	@FR-N-Shape	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	@FR-P-Rep	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	@FR-O-Move	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
-registered	loft#978	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
 registered	loft#1160	the port records the field a payload binding projects in its variable table	selfhost/src/el_vars.loft
 registered	@FR-H-View-Drop	the port runs the reshape refusal in its own pass, which keeps it	selfhost/src/scope_reshape_refusals.loft
 registered	loft#2879	the port runs the reshape refusal in its own pass, which keeps it	selfhost/src/scope_reshape_refusals.loft
-registered	@FR-B-Ref-Reshape	the port runs the reshape refusal in its own pass, which keeps it	selfhost/src/scope_reshape_refusals.loft
 registered	@FR-P-Cursor	the port parses a match into its syntax tree (lib/loft_syntax) before it knows the subject is a cursor, so it has no cursor mode for a guard or a nested match to leave
 registered	loft#2322	the port parses a match into its syntax tree (lib/loft_syntax) before it knows the subject is a cursor, so it has no cursor mode for a nested match to clear
-registered	@FR-WF-Pure	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/WF-Pure/a-sub-rule-that-prints-or-reads-the-clock-is-refused.loft shows it
-registered	@C191	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft shows it
-registered	loft#1410	the port owes it: a missing error wording (the near-cursor struct refusal names the field that disqualified it); the program's answer is the same — loft-in-loft parity, @PLN91

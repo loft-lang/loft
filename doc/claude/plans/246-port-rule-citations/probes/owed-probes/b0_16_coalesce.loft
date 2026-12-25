@@ -1,0 +1,6 @@
+struct S { f: vector<integer> }
+fn main() {
+  s = S { f: [7] };
+  x = s.f ?? [1, 2];
+  println("{x}");
+}

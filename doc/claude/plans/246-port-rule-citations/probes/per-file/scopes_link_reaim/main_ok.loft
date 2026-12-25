@@ -1,0 +1,8 @@
+use libr;
+fn main(args: vector<text>) {
+  v = [1, 2, 3];
+  k = len(args) + 1;
+  libr::gr(v, k);
+  libr::rm(v, k);
+  print("{v}");
+}

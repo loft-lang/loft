@@ -1,0 +1,5 @@
+fn main() {
+  s = 0;
+  for x in [1, 2, 3] { s += x; } else { s = -1; };
+  println("{s}");
+}

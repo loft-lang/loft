@@ -1,0 +1,21 @@
+warning[never-read]: Variable x is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/f05_guard_shrinks_vector_by_link.loft:7:64
+  |
+7 | fn main() { v = [1, 2, 3]; l = &v; r = match v { [x, ..rest] if drop(l) => "guarded", [x, ..rest] => "{x} {len(rest)}", [] => "none" }; println(r); }
+  |                                                                ^
+
+warning[never-read]: Variable rest is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/f05_guard_shrinks_vector_by_link.loft:7:64
+  |
+7 | fn main() { v = [1, 2, 3]; l = &v; r = match v { [x, ..rest] if drop(l) => "guarded", [x, ..rest] => "{x} {len(rest)}", [] => "none" }; println(r); }
+  |                                                                ^
+
+error: a match guard cannot change 'v', the value being matched: the arms after it would test something else.  Change 'v' in the arm's body, after the tests, or match on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/f05_guard_shrinks_vector_by_link.loft:7:69
+  |
+7 | fn main() { v = [1, 2, 3]; l = &v; r = match v { [x, ..rest] if drop(l) => "guarded", [x, ..rest] => "{x} {len(rest)}", [] => "none" }; println(r); }
+  |                                                                     ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error

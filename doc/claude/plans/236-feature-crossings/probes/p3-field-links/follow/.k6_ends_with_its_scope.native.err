@@ -1,0 +1,7 @@
+advice[view-copied]: in `main`, `e` was copied out of `v` because `v` is modified while `e` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `e` no longer reach `v`.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/k6_ends_with_its_scope.loft:10
+   |
+10 |   sum = 0; for e in v { e#remove; e.n += 0; e.t += "!"; sum += e.n; } println("{len(v)} {sum}"); }
+   |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

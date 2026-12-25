@@ -1,0 +1,7 @@
+advice[slow-reference-parameter]: `&` on parameter `p` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/inplace/s06_swap_fields.loft:8:20
+  |
+8 | fn flip_ip(p: &P) { ox = p.x; oy = p.y; p.x = oy; p.y = ox; }
+  |                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

@@ -1,0 +1,7 @@
+warning[lost-write]: 'e' is mutated but its value is never read — the write is LOST. A whole-value bind (`e = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/c7a_plain_view_across_append.loft:11:26
+   |
+11 | fn main() { v = mk(); e = v[1]; v += [Rec { n: 4, t: "four" }]; e.n = 20; println(names(v)); }
+   |                          ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

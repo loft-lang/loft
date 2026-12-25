@@ -1,0 +1,5 @@
+warning: the element handed to parameter 1 of `inc` may not exist, and the parameter is the non-null `&integer` — a link to an absent element reads null; guard the index (`if i < len(v)`) or declare the parameter `&integer?`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/link-root/k32_scalar_below_child.loft:7:68
+  |
+7 | fn main() { t = Tree { key: 1, left: Tree { key: 2 } }; inc(t.left.key); e = &t.left.key; e += 10; println("{t.left.key ?? -1}"); }
+  |                                                                    ^

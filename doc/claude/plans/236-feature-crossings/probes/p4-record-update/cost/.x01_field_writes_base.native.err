@@ -1,0 +1,7 @@
+advice[slow-reference-parameter]: `&` on parameter `u` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/x01_field_writes_base.loft:7:31
+  |
+7 | fn bump(u: &Unit) -> integer { u.name = "changed"; u.items += [9]; 1 }
+  |                               ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

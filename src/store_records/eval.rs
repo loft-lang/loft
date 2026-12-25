@@ -340,6 +340,7 @@ impl Run<'_> {
                 } else {
                     None
                 };
+                st.emptied.remove(x);
                 if let Value::Boolean(c) = val.unspan() {
                     st.flags.insert(*x, *c);
                     return Some((st, Val::null()));
@@ -491,6 +492,7 @@ impl Run<'_> {
                     self.shapes_link_write(&mut st, link, t, releases);
                 }
                 self.shapes_walk_bind(&mut st, *x, val);
+                Self::buffer_answer_bound(&mut st, *x);
                 Some((st, out))
             }
             Value::If(cond, then_v, else_v) => {
@@ -523,7 +525,13 @@ impl Run<'_> {
                     self.distinct_guards.pop();
                 }
                 let else_out = else_st.and_then(|s| self.eval(else_v, s));
+                self.after_hook = self.is_guarded_hook(v);
                 let mut out = join_out(then_out, else_out)?;
+                if let Some(b) = self.buffer
+                    && crate::live_buffer::buffer_mint_if_absent(v.unspan(), b, self.ops.database)
+                {
+                    out.0.entry_buffer.clear();
+                }
                 for (body, sh, mut pre) in shadow {
                     pre.shapes = sh;
                     let more = self.shapes_shadow(body, pre);
@@ -825,6 +833,42 @@ impl Run<'_> {
         copy
     }
 
+    /// `@FR-L-CapOwn` — the copy of a call's answer whose source is freed bare takes over what
+    /// the answer's store held for the callee (`held_by_answer`): the copy's cascade ends it.
+    /// `LOFT_RECORDS_NO_COPY_MOVES_HELD=1` leaves it with the source.
+    fn move_held(&self, st: &mut State, val: &Value, answer: &Val, copy: &Val) {
+        if !crate::use_analysis::call_return_frees_source(self.data, self.d_nr, val)
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COPY_MOVES_HELD").is_some())
+        {
+            return;
+        }
+        let into = Self::stores_of(&copy.pts);
+        let mut held = Pts::new();
+        for k in Self::stores_of(&answer.pts) {
+            if !into.contains(&k)
+                && let Some(v) = st
+                    .slots
+                    .get_mut(&k)
+                    .and_then(|m| m.remove(&super::HELD_SLOT))
+            {
+                held.extend(v.pts);
+            }
+        }
+        if held.is_empty() {
+            return;
+        }
+        for k in into {
+            let slot = st
+                .slots
+                .entry(k)
+                .or_default()
+                .entry(super::HELD_SLOT)
+                .or_default();
+            slot.pts.extend(held.iter().copied());
+            slot.corr.clear();
+        }
+    }
+
     pub(super) fn share_closure_captures(
         &mut self,
         st: &mut State,
@@ -957,6 +1001,7 @@ impl Run<'_> {
             ))) != u16::MAX;
             for k in Self::stores_of(&Self::pts(st, *src)) {
                 st.dropped.insert(k);
+                st.owed.remove(&k);
                 if !own_lease && !moved {
                     st.lease_copied.insert(k, *x);
                 }
@@ -1259,7 +1304,9 @@ impl Run<'_> {
                         Self::consume(&mut s, &value);
                         self.unprotected_source_free(&mut s, val, &value);
                     }
-                    self.copied(&mut s, node)
+                    let copy = self.copied(&mut s, node);
+                    self.move_held(&mut s, val, &value, &copy);
+                    copy
                 }
                 FirstArm::CallRefJoin { .. }
                 | FirstArm::NullableCallJoin { .. }
@@ -1909,7 +1956,11 @@ impl Run<'_> {
                 Self::consume(&mut s, &value);
                 self.copied(&mut s, node)
             }
-            ReArm::CallCopy { .. } => self.call_copy_bound(&mut s, node, x, val, &value, &old, rb),
+            ReArm::CallCopy { .. } => {
+                let copy = self.call_copy_bound(&mut s, node, x, val, &value, &old, rb);
+                self.move_held(&mut s, val, &value, &copy);
+                copy
+            }
             // `@FR-O-Witness` — a witnessed local owns nothing its slot names (its witness does),
             // so both writers reset the slot before the copy (`OpInitRef`, the C writer's
             // `fresh_unless_owned`): the copy is a store of its own, never the one the witness
@@ -2149,7 +2200,8 @@ impl Run<'_> {
     pub(super) fn seq(&mut self, ops: &[Value], st: State) -> Option<(State, Val)> {
         let mut cur = (st, Val::null());
         let level = self.shapes_level_enter();
-        for op in ops {
+        for (i, op) in ops.iter().enumerate() {
+            self.delivered_over(op, ops.get(i + 1), &cur.0);
             let value = cur.1;
             self.shapes_keep_value(&mut cur.0, level);
             self.pending.push(value.pts.clone());

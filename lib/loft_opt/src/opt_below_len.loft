@@ -36,8 +36,7 @@ struct Live {
 }
 
 struct Ctx {
-  b: ir::Bundle,
-  d: ir::Definition,
+  vd: integer,
   own_len: vector<integer>,
   marked: integer,
 }
@@ -63,11 +62,10 @@ pub fn guarded(idx: ir::Node) -> boolean {
 
 // The code of function `vd` with each guarded index slot marked, and how many in `count`.
 pub fn mark(b: ir::Bundle, vd: integer, count: &integer) -> ir::Node {
-  def = b.data.definitions[vd]!;
-  code = def.code[0] ?? ir::NdNull;
-  cx = Ctx { b: b, d: def, own_len: opt_length::own_length_locals(b, vd), marked: 0 };
+  code = b.data.definitions[vd]!.code[0] ?? ir::NdNull;
+  cx = Ctx { vd: vd, own_len: opt_length::own_length_locals(b, vd), marked: 0 };
   live = Live { facts: [] };
-  out = visit(cx, code, live);
+  out = visit(b, cx, code, live);
   count = cx.marked;
   out
 }
@@ -98,7 +96,7 @@ fn same(a: ir::Node, b: ir::Node) -> boolean {
 
 // An index expression a fact can carry — variables and constants under `+`, `-`, `*` — with
 // its variables gathered into `vars`.
-fn pure(cx: Ctx, e: ir::Node, vars: vector<integer>) -> boolean {
+fn pure(b: ir::Bundle, cx: Ctx, e: ir::Node, vars: vector<integer>) -> boolean {
   match loop_shape::unspan(e) {
     NdVar { n } => {
       seen = false;
@@ -115,12 +113,12 @@ fn pure(cx: Ctx, e: ir::Node, vars: vector<integer>) -> boolean {
     NdInt { n: _ } => true,
     NdLong { n: _ } => true,
     NdCall { def_nr, args } => {
-      name = def_name(cx.b, def_nr);
+      name = def_name(b, def_nr);
       if name != "OpAddInt" && name != "OpSubInt" && name != "OpMulInt" {
         return false;
       }
       for a in args {
-        if !pure(cx, a, vars) {
+        if !pure(b, cx, a, vars) {
           return false;
         }
       }
@@ -131,14 +129,14 @@ fn pure(cx: Ctx, e: ir::Node, vars: vector<integer>) -> boolean {
 }
 
 // The vectors `l` is the length of: `len(v)` of the frame's own vector, or a local holding it.
-fn length_of(cx: Ctx, l: ir::Node) -> vector<integer> {
+fn length_of(b: ir::Bundle, cx: Ctx, l: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   match loop_shape::unspan(l) {
     NdCall { def_nr, args } => {
-      name = def_name(cx.b, def_nr);
+      name = def_name(b, def_nr);
       if len(args) == 1 && (name == "OpLengthVector" || name == "t_6vector_len") {
         v = match loop_shape::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
-        if v >= 0 && opt_length::own_vector(cx.d, v) {
+        if v >= 0 && opt_length::own_vector(b.data.definitions[cx.vd]!, v) {
           out += [v];
         }
       }
@@ -156,24 +154,24 @@ fn length_of(cx: Ctx, l: ir::Node) -> vector<integer> {
 }
 
 // The facts a passed test `test` establishes, added to `into`.
-fn facts(cx: Ctx, test: ir::Node, into: Live) {
+fn facts(b: ir::Bundle, cx: Ctx, test: ir::Node, into: Live) {
   match loop_shape::unspan(test) {
     NdIf { cond, t, f } => {
       if match loop_shape::unspan(f) { NdBoolean { b: on } => !on, _ => false } {
-        facts(cx, cond, into);
-        facts(cx, t, into);
+        facts(b, cx, cond, into);
+        facts(b, cx, t, into);
       }
     },
     NdCall { def_nr, args } => {
       if len(args) != 2 {
         return;
       }
-      name = def_name(cx.b, def_nr);
+      name = def_name(b, def_nr);
       index = if name == "OpLtInt" { args[0]! } else if name == "OpGtInt" { args[1]! } else { return };
       bound = if name == "OpLtInt" { args[1]! } else { args[0]! };
       vars: vector<integer> = [];
-      if pure(cx, index, vars) {
-        for v in length_of(cx, bound) {
+      if pure(b, cx, index, vars) {
+        for v in length_of(b, cx, bound) {
           into.facts += [Fact { v: v, e: index, vars: vars }];
         }
       }
@@ -184,22 +182,23 @@ fn facts(cx: Ctx, test: ir::Node, into: Live) {
 
 // `forward_walk::check_body` for a walk over vector `v` with index variable `idx` (-1 for
 // none): may `node` resize `v` or assign `v` or `idx`?  True where it cannot.
-fn check_body(cx: Ctx, v: integer, idx: integer, node: ir::Node) -> boolean {
-  src_param = v >= 0 && v < len(cx.d.variables.variables) && cx.d.variables.variables[v]!.argument;
+fn check_body(b: ir::Bundle, cx: Ctx, v: integer, idx: integer, node: ir::Node) -> boolean {
+  def = &b.data.definitions[cx.vd]!;
+  src_param = v >= 0 && v < len(def.variables.variables) && def.variables.variables[v]!.argument;
   match node {
-    NdSpan { pos: _, inner } => check_body(cx, v, idx, inner),
+    NdSpan { pos: _, inner } => check_body(b, cx, v, idx, inner),
     NdVar { n } => n != v,
     NdSet { var, inner } => {
       if var == v || var == idx {
         return false;
       }
-      check_body(cx, v, idx, inner)
+      check_body(b, cx, v, idx, inner)
     },
     NdCallRef { var: _, args: _ } => false,
     NdYield { inner: _ } => false,
     NdParallel { arms: _ } => false,
     NdCall { def_nr, args } => {
-      name = def_name(cx.b, def_nr);
+      name = def_name(b, def_nr);
       reads = name == "OpGetVector" || name == "OpGetVectorNullable" || name == "OpLengthVector" || name == "OpVecGetInt" || name == "OpVecGetIntNullable";
       for a in args {
         n = match loop_shape::unspan(a) { NdVar { n: x } => x, _ => -1 };
@@ -210,11 +209,11 @@ fn check_body(cx: Ctx, v: integer, idx: integer, node: ir::Node) -> boolean {
             }
             continue;
           }
-          if src_param && n < len(cx.d.variables.variables) && cx.d.variables.variables[n]!.argument && by_reference(cx.d.variables.variables[n]!.type_def[0] ?? ir::TyVoid) {
+          if src_param && n < len(def.variables.variables) && def.variables.variables[n]!.argument && by_reference(def.variables.variables[n]!.type_def[0] ?? ir::TyVoid) {
             return false;
           }
         }
-        if !check_body(cx, v, idx, a) {
+        if !check_body(b, cx, v, idx, a) {
           return false;
         }
       }
@@ -222,7 +221,7 @@ fn check_body(cx: Ctx, v: integer, idx: integer, node: ir::Node) -> boolean {
     },
     _ => {
       for c in el_ir::children(node) {
-        if !check_body(cx, v, idx, c) {
+        if !check_body(b, cx, v, idx, c) {
           return false;
         }
       }
@@ -239,15 +238,15 @@ fn by_reference(t: ir::TypeT) -> boolean {
 }
 
 // Forget every fact `node` may end.
-fn kill(cx: Ctx, live: Live, node: ir::Node) {
+fn kill(b: ir::Bundle, cx: Ctx, live: Live, node: ir::Node) {
   kept: vector<Fact> = [];
   for f in live.facts {
     ok = true;
     if len(f.vars) == 0 {
-      ok = check_body(cx, f.v, -1, node);
+      ok = check_body(b, cx, f.v, -1, node);
     }
     for x in f.vars {
-      if ok && !check_body(cx, f.v, x, node) {
+      if ok && !check_body(b, cx, f.v, x, node) {
         ok = false;
       }
     }
@@ -264,41 +263,41 @@ fn copy(live: Live) -> Live {
 
 // `visit`, writing the node again with each guarded index slot marked.
 #long "inherited"
-fn visit(cx: Ctx, node: ir::Node, live: Live) -> ir::Node {
+fn visit(b: ir::Bundle, cx: Ctx, node: ir::Node, live: Live) -> ir::Node {
   match node {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: visit(cx, inner, live) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: visit(b, cx, inner, live) },
     NdIf { cond, t, f } => {
-      c2 = visit(cx, cond, live);
-      kill(cx, live, cond);
+      c2 = visit(b, cx, cond, live);
+      kill(b, cx, live, cond);
       then_facts = copy(live);
-      facts(cx, cond, then_facts);
-      t2 = visit(cx, t, then_facts);
+      facts(b, cx, cond, then_facts);
+      t2 = visit(b, cx, t, then_facts);
       else_facts = copy(live);
-      f2 = visit(cx, f, else_facts);
-      kill(cx, live, node);
+      f2 = visit(b, cx, f, else_facts);
+      kill(b, cx, live, node);
       ir::NdIf { cond: c2, t: t2, f: f2 }
     },
     NdLoop { block } => {
-      kill(cx, live, node);
+      kill(b, cx, live, node);
       inner = copy(live);
       ops = block[0].operators;
       out: vector<ir::Node> = [];
       at = 0;
       #decreases len(ops) - at
       while at < len(ops) && (loop_shape::unspan(ops[at]!) is NdLine) {
-        out += [visit(cx, ops[at]!, inner)];
+        out += [visit(b, cx, ops[at]!, inner)];
         at += 1;
       }
       // `while c { … }`: the loop's first statement is `if !c break`.
       if at < len(ops) {
         first = ops[at]!;
-        out += [visit(cx, first, inner)];
-        kill(cx, inner, first);
+        out += [visit(b, cx, first, inner)];
+        kill(b, cx, inner, first);
         match loop_shape::unspan(first) {
           NdIf { cond, t: _, f: _ } => match loop_shape::unspan(cond) {
             NdCall { def_nr, args } => {
-              if len(args) == 1 && def_name(cx.b, def_nr) == "OpNot" {
-                facts(cx, args[0]!, inner);
+              if len(args) == 1 && def_name(b, def_nr) == "OpNot" {
+                facts(b, cx, args[0]!, inner);
               }
             },
             _ => {},
@@ -309,8 +308,8 @@ fn visit(cx: Ctx, node: ir::Node, live: Live) -> ir::Node {
       }
       #decreases len(ops) - at
       while at < len(ops) {
-        out += [visit(cx, ops[at]!, inner)];
-        kill(cx, inner, ops[at]!);
+        out += [visit(b, cx, ops[at]!, inner)];
+        kill(b, cx, inner, ops[at]!);
         at += 1;
       }
       bl = block[0];
@@ -319,15 +318,15 @@ fn visit(cx: Ctx, node: ir::Node, live: Live) -> ir::Node {
     NdBlock { block } => {
       out: vector<ir::Node> = [];
       for op in block[0].operators {
-        out += [visit(cx, op, live)];
-        kill(cx, live, op);
+        out += [visit(b, cx, op, live)];
+        kill(b, cx, live, op);
       }
       bl = block[0];
       ir::NdBlock { block: [ir::Block { name: bl.name, operators: out, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
     },
     NdCall { def_nr, args } => {
       hit = false;
-      name = def_name(cx.b, def_nr);
+      name = def_name(b, def_nr);
       if len(args) == 3 && (name == "OpGetVector" || name == "OpGetVectorNullable") {
         v = match loop_shape::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
         if v >= 0 {
@@ -340,14 +339,14 @@ fn visit(cx: Ctx, node: ir::Node, live: Live) -> ir::Node {
       }
       out: vector<ir::Node> = [];
       for a in args {
-        seen = visit(cx, a, live);
+        seen = visit(b, cx, a, live);
         if hit && a#index == 2 {
           out += [ir::NdSpan { pos: ir::Position { file: "", line: 0, pos: MARK }, inner: seen }];
         } else {
           out += [seen];
         }
         if !(loop_shape::unspan(a) is NdVar) {
-          kill(cx, live, a);
+          kill(b, cx, live, a);
         }
       }
       if hit {
@@ -362,8 +361,8 @@ fn visit(cx: Ctx, node: ir::Node, live: Live) -> ir::Node {
       }
       out: vector<ir::Node> = [];
       for c in cs {
-        out += [visit(cx, c, live)];
-        kill(cx, live, c);
+        out += [visit(b, cx, c, live)];
+        kill(b, cx, live, c);
       }
       with_children(node, out)
     },

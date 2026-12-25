@@ -1,0 +1,7 @@
+advice[slow-reference-parameter]: `&` on parameter `s` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/inplace/s02_exit_returns_param.loft:8:36
+  |
+8 | fn idle_ip(s: &State, c: boolean) { if !c { s.tick += 1; } }
+  |                                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

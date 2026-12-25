@@ -71,34 +71,56 @@ fn same(a: ir::Node, b: ir::Node) -> boolean {
   "{a}" == "{b}"
 }
 
-// `src` named anywhere but its own build's first
-// argument and the one append that moves it (a spanned call is met twice, as Rust's walk meets
-// it).
-pub fn source_escapes(n: ir::Node, src: integer, co: ConstructOps) -> boolean {
-  st = [0, 0];  // copies, bad
-  escapes_walk(n, src, co, st);
-  st[1] > 0 || st[0] > 1
+// `src` named anywhere but its own build's first argument and the one append that moves it.  A read
+// need not be a call's argument: a `for` and a comprehension bind the vector they walk.
+pub fn source_escapes(within: vector<ir::Node>, src: integer, co: ConstructOps) -> boolean {
+  copies = 0;
+  for n in within {
+    more = source_copies(n, src, co);
+    if more < 0 {
+      return true;
+    }
+    copies += more;
+  }
+  copies > 1
 }
 
-fn escapes_walk(n: ir::Node, src: integer, co: ConstructOps, st: vector<integer>) {
-  match scope_fn::unspan(n) {
-    NdCall { def_nr: d, args } => for i in 0..len(args) {
-      if match scope_fn::unspan(args[i]!) { NdVar { n: v } => v == src, _ => false } {
-        write_arg0 = i == 0 && (d == co.op_prealloc || d == co.op_new_record || d == co.op_finish_record || d == co.op_set_int4 || scope_fn::has(co.op_push, d));
-        copy_arg1 = i == 1 && d == co.op_append;
-        if copy_arg1 {
-          st[0] = st[0] + 1;
+// The appends that move `src`; -1 once it is read.
+fn source_copies(n: ir::Node, src: integer, co: ConstructOps) -> integer {
+  u = scope_fn::unspan(n);
+  if is_source(u, src) {
+    return -1;
+  }
+  found = 0;
+  match u {
+    NdCall { def_nr: d, args } => {
+      for i in 0..len(args) {
+        mine = is_source(scope_fn::unspan(args[i]!), src);
+        if mine && i == 0 && (d == co.op_prealloc || d == co.op_new_record || d == co.op_finish_record || d == co.op_set_int4 || scope_fn::has(co.op_push, d)) {
+          continue;
         }
-        if !(write_arg0 || copy_arg1) {
-          st[1] = 1;
+        more = if mine && i == 1 && d == co.op_append { 1 } else { source_copies(args[i]!, src, co) };
+        if more < 0 {
+          return -1;
         }
+        found += more;
       }
     },
-    _ => {}
+    _ => {
+      for c in scope_fn::children(u) {
+        more = source_copies(c, src, co);
+        if more < 0 {
+          return -1;
+        }
+        found += more;
+      }
+    }
   }
-  for c in scope_fn::children(n) {
-    escapes_walk(c, src, co, st);
-  }
+  found
+}
+
+fn is_source(n: ir::Node, src: integer) -> boolean {
+  match n { NdVar { n: v } => v == src, _ => false }
 }
 
 // ── B1.3b ──
@@ -752,6 +774,10 @@ fn try_replace_one(ops: vector<ir::Node>, c2: integer, field: ir::Node, rhs: int
     if refs_var(ops[i]!, base) {
       return null;
     }
+  }
+  // Nor is `base` read ahead of the copy: a read keeps naming a local nothing builds any more.
+  if source_escapes(ops, base, co) {
+    return null;
   }
   bs = -1;
   for i in 0..len(ops) {

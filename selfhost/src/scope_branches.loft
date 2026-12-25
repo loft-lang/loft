@@ -56,6 +56,19 @@ fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
   }
 }
 
+// Split `ov` for a bind of `value` where the name's earlier binding has ENDED (`@FR-B-Scope`), so
+// that `var_mapping` answers the variable this bind writes.  A statement's bind is split ahead of
+// the questions asked of its target (does it displace a value?), which the ended binding would
+// answer for the new one (loft#2977).
+pub fn split_ended_name(s: scope_scan::Scopes, f: ir::Function, ov: integer, value: ir::Node) {
+  existing = scope_scan::get(s.var_mapping, ov);
+  // An existing split is replaced only once its own scope has ended too.
+  if dead(s, ov) && (existing < 0 || dead(s, existing)) {
+    nv = split_variable(s, f, ov, [value]);
+    scope_scan::put(s.var_mapping, ov, nv);
+  }
+}
+
 // A split variable inherits `ov`'s materialise order
 // (`@FR-B-View`'s materialise clause) and buffer where a bind of `ov` in the branches reads the
 // disturbed container.
@@ -329,7 +342,10 @@ fn confined_to_one_arm(s: scope_scan::Scopes, v: integer, t_val: ir::Node, f_val
   {
     return false;
   }
-  if leaves_as_value(t_val, v) || leaves_as_value(f_val, v) || returned_in(t_val, v) || returned_in(f_val, v) {
+  if leaves_as_value(t_val, v) || leaves_as_value(f_val, v)
+    // One a `return` hands out leaves on that path alone (loft#2979).
+    || (env_variable("LOFT_NO_RETURNED_ARM_LOCAL") != null && (returned_in(t_val, v) || returned_in(f_val, v)))
+  {
     return false;
   }
   for x in 0..scope_fn::count(f) {

@@ -57,14 +57,15 @@ pub fn promote_work_buffers(e: el::El) {
       any_ref = true;
     }
   }
+  calls = call_groups::static_calls(e.b, e.placed);
   if any_ref {
-    again = runs_again(e);
+    again = runs_again(e, calls);
     #ends "one pass over the definitions: promoting rewrites a definition's own code and variables, and a definition added past `again` reads false and promotes nothing"
     for d in e.b.data.definitions {
       if def_decline(e, d#index, taken) {
         continue;
       }
-      if promote_result_refs_in(e, d#index, again[d#index] ?? false) > 0 && !promoted.contains(d#index) {
+      if promote_result_refs_in(e, d#index, again[d#index] ?? false, calls) > 0 && !promoted.contains(d#index) {
         promoted += [d#index];
       }
     }
@@ -73,19 +74,28 @@ pub fn promote_work_buffers(e: el::El) {
   // one whose calls Phase B patches, whatever declared it — a test group's shared base
   // promoted a library's functions before this file's callers were read.
   for d in e.b.data.definitions {
-    if !promoted.contains(d#index) && len([for wa in d.attributes if wa.work_buffer { 1 }]) > 0 {
-      promoted += [d#index];
+    if !promoted.contains(d#index) {
+      has_wb = false;
+      for wa in d.attributes {
+        if wa.work_buffer {
+          has_wb = true;
+          break;
+        }
+      }
+      if has_wb {
+        promoted += [d#index];
+      }
     }
   }
   if len(promoted) == 0 {
     return;
   }
-  groups = call_groups::callee_first_groups_placed(e.b, e.placed);
+  groups = call_groups::callee_first_groups_from(calls, len(e.b.data.definitions));
   pool = Pools { entries: [], group: [for _ in e.b.data.definitions { -1 }] };
   for g in groups {
     cyclic = len(g.members) > 1;
     if !cyclic && len(g.members) == 1 {
-      cyclic = call_groups::callees_of(el::def(e, g.members[0]).code[0] ?? ir::NdNull).contains(g.members[0]);
+      cyclic = call_groups::graph_has_callee(calls, g.members[0], g.members[0]);
     }
     if cyclic {
       for m in g.members {
@@ -110,7 +120,7 @@ pub fn promote_work_buffers(e: el::El) {
         if def_decline(e, d, taken) {
           continue;
         }
-        if promote_refs_in(e, d, fresh) > 0 {
+        if promote_refs_in(e, d, fresh, calls) > 0 {
           grew = true;
           if !promoted.contains(d) {
             promoted += [d];
@@ -136,7 +146,7 @@ fn hands_result_buffer(e: el::El, n: ir::Node, vars: el_vars::Vars, in_container
       for a in args {
         match el_ir::unspan(a) {
           NdVar { n: r } => {
-            at = el::def(e, def_nr).attributes[a#index];
+            at = e.b.data.definitions[def_nr]!.attributes[a#index];
             x = vars.vars[r];
             if at != null && at!.hidden && !at!.work_buffer && x != null && !x!.argument && starts_with(el_vars::label(vars, r), "__ref_") {
               match x!.type_def[0] ?? ir::TyVoid {
@@ -283,7 +293,7 @@ fn taken_in(e: el::El, n: ir::Node, out: vector<integer>, workers: boolean) {
 // Phase A for one definition: the number of locals promoted.
 fn promote_in(e: el::El, d: integer) -> integer {
   vars = el_vars::load(el::def(e, d).variables);
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
   // (`promote_work_buffers_in` parks `Value::Null` in `definitions[d].code` while walking `d`,
   // so `loft_callee_admits` declines a direct self-call: recursion needs a buffer per frame.)
   e.b.data.definitions[d].code = [ir::NdNull];
@@ -312,7 +322,7 @@ fn promote_in(e: el::El, d: integer) -> integer {
     }
     if before_arg {
       last = len(vars.vars) - 1;
-      if last == v || vars.vars[last].argument || len(el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid)) > 0 {
+      if last == v || vars.vars[last].argument || len(el_types::deps(e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid)) > 0 {
         continue;
       }
       e.b.data.definitions[d].code = [code];
@@ -878,19 +888,33 @@ fn patch_callers(e: el::El, callers: vector<integer>, promoted: vector<integer>,
 
 fn calls_short(e: el::El, n: ir::Node, promoted: vector<integer>) -> boolean {
   match n {
+    NdSpan { inner } => calls_short(e, inner, promoted),
     NdCall { def_nr, args } => {
       if promoted.contains(def_nr) && len(args) < len(el::def(e, def_nr).attributes) {
         return true;
       }
+      for ch in args {
+        if calls_short(e, ch, promoted) {
+          return true;
+        }
+      }
+      false
     },
-    _ => {}
+    NdCallRef { args } => { for ch in args { if calls_short(e, ch, promoted) { return true; } } false },
+    NdBlock { block } => { for ch in block[0]!.operators { if calls_short(e, ch, promoted) { return true; } } false },
+    NdLoop { block } => { for ch in block[0]!.operators { if calls_short(e, ch, promoted) { return true; } } false },
+    NdInsert { items } => { for ch in items { if calls_short(e, ch, promoted) { return true; } } false },
+    NdTuple { items } => { for ch in items { if calls_short(e, ch, promoted) { return true; } } false },
+    NdParallel { arms } => { for ch in arms { if calls_short(e, ch, promoted) { return true; } } false },
+    NdSet { inner } => calls_short(e, inner, promoted),
+    NdReturn { inner } => calls_short(e, inner, promoted),
+    NdDrop { inner } => calls_short(e, inner, promoted),
+    NdYield { inner } => calls_short(e, inner, promoted),
+    NdTuplePut { inner } => calls_short(e, inner, promoted),
+    NdIf { cond, t, f } => calls_short(e, cond, promoted) || calls_short(e, t, promoted) || calls_short(e, f, promoted),
+    NdIter { create, next, init } => calls_short(e, create, promoted) || calls_short(e, next, promoted) || calls_short(e, init, promoted),
+    _ => false
   }
-  for ch in el_ir::children(n) {
-    if calls_short(e, ch, promoted) {
-      return true;
-    }
-  }
-  false
 }
 
 // `patch_tret_call` with `add_defaults`' vector arm: arguments first, then this call.
@@ -994,9 +1018,9 @@ fn pooled(ctx: integer, vars: el_vars::Vars, def: ir::Definition, d: integer, a_
 
 // The transitive clause for one definition: each buffer Phase B minted here that is only
 // handed to work-buffer parameters of callees off a cycle with it becomes a hidden parameter.
-fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>) -> integer {
+fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>, calls: call_groups::CallGraph) -> integer {
   vars = el_vars::load(el::def(e, d).variables);
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
   promoted = 0;
   for x in vars.vars {
     r = x#index;
@@ -1016,7 +1040,7 @@ fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>) -> integer {
     if numbered_before || top_null_inits(code, r) != 1 || el_ex_base::sets(code, r) != 1 {
       continue;
     }
-    handed = handed_down(e, d, code, r);
+    handed = handed_down(e, d, code, r, calls);
     if handed <= 0 || handed != el_ir::mentions(code, r) {
       continue;
     }
@@ -1049,26 +1073,10 @@ fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>) -> integer {
   promoted
 }
 
-// How many times `r` is handed to a work-buffer parameter of a callee that cannot reach back
-// to `d`; -1 when it is handed anywhere else.
-fn handed_down(e: el::El, d: integer, n: ir::Node, r: integer) -> integer {
+fn handed_down_list(e: el::El, d: integer, list: vector<ir::Node>, r: integer, calls: call_groups::CallGraph) -> integer {
   c = 0;
-  match n {
-    NdCall { def_nr, args } => {
-      for a in args {
-        if tracked_db(a, r) {
-          at = el::def(e, def_nr).attributes[a#index];
-          if at == null || !at!.work_buffer || reaches(e, def_nr, d, []) {
-            return -1;
-          }
-          c += 1;
-        }
-      }
-    },
-    _ => {}
-  }
-  for ch in el_ir::children(n) {
-    h = handed_down(e, d, ch, r);
+  for ch in list {
+    h = handed_down(e, d, ch, r, calls);
     if h < 0 {
       return -1;
     }
@@ -1077,27 +1085,60 @@ fn handed_down(e: el::El, d: integer, n: ir::Node, r: integer) -> integer {
   c
 }
 
-// Does definition `from` reach `to` through direct calls?
-fn reaches(e: el::El, from: integer, to: integer, seen: vector<integer>) -> boolean {
-  if from == to {
-    return true;
+// How many times `r` is handed to a work-buffer parameter of a callee that cannot reach back
+// to `d`; -1 when it is handed anywhere else.
+fn handed_down(e: el::El, d: integer, n: ir::Node, r: integer, calls: call_groups::CallGraph) -> integer {
+  match n {
+    NdSpan { inner } => handed_down(e, d, inner, r, calls),
+    NdCall { def_nr, args } => {
+      c = 0;
+      for a in args {
+        if tracked_db(a, r) {
+          at = e.b.data.definitions[def_nr]!.attributes[a#index];
+          if at == null || !at!.work_buffer || call_groups::graph_reaches(calls, def_nr, d) {
+            return -1;
+          }
+          c += 1;
+        }
+        h = handed_down(e, d, a, r, calls);
+        if h < 0 {
+          return -1;
+        }
+        c += h;
+      }
+      c
+    },
+    NdCallRef { args } => handed_down_list(e, d, args, r, calls),
+    NdBlock { block } => handed_down_list(e, d, block[0]!.operators, r, calls),
+    NdLoop { block } => handed_down_list(e, d, block[0]!.operators, r, calls),
+    NdInsert { items } => handed_down_list(e, d, items, r, calls),
+    NdTuple { items } => handed_down_list(e, d, items, r, calls),
+    NdParallel { arms } => handed_down_list(e, d, arms, r, calls),
+    NdSet { inner } => handed_down(e, d, inner, r, calls),
+    NdReturn { inner } => handed_down(e, d, inner, r, calls),
+    NdDrop { inner } => handed_down(e, d, inner, r, calls),
+    NdYield { inner } => handed_down(e, d, inner, r, calls),
+    NdTuplePut { inner } => handed_down(e, d, inner, r, calls),
+    NdIf { cond, t, f } => {
+      c0 = handed_down(e, d, cond, r, calls);
+      if c0 < 0 { return -1; }
+      c1 = handed_down(e, d, t, r, calls);
+      if c1 < 0 { return -1; }
+      c2 = handed_down(e, d, f, r, calls);
+      if c2 < 0 { return -1; }
+      c0 + c1 + c2
+    },
+    NdIter { create, next, init } => {
+      c0 = handed_down(e, d, create, r, calls);
+      if c0 < 0 { return -1; }
+      c1 = handed_down(e, d, next, r, calls);
+      if c1 < 0 { return -1; }
+      c2 = handed_down(e, d, init, r, calls);
+      if c2 < 0 { return -1; }
+      c0 + c1 + c2
+    },
+    _ => 0
   }
-  if seen.contains(from) {
-    return false;
-  }
-  seen += [from];
-  cs = call_groups::callees_of(el::def(e, from).code[0] ?? ir::NdNull);
-  for ec in per_file::callees_elsewhere(e.placed, from) {
-    if !cs.contains(ec) {
-      cs += [ec];
-    }
-  }
-  for c in cs {
-    if reaches(e, c, to, seen) {
-      return true;
-    }
-  }
-  false
 }
 
 
@@ -1124,33 +1165,26 @@ fn result_refs(e: el::El, d: integer) -> vector<integer> {
 // `runs_again`: per definition, whether it can be entered more than once in one activation of a
 // frame above it — a direct call of it stands in a loop, or in a function that itself runs
 // again or calls itself.
-fn runs_again(e: el::El) -> vector<boolean> {
+fn runs_again(e: el::El, calls: call_groups::CallGraph) -> vector<boolean> {
   again: vector<boolean> = [];
   for d in e.b.data.definitions {
     seeded = e.placed.per_file && d.source != el::MAIN_SOURCE && d.source != el::STD_SOURCE && per_file::callable_elsewhere(e.b, e.placed, d#index);
     again += [seeded];
   }
   for d in e.b.data.definitions {
-    looped(d.code[0] ?? ir::NdNull, false, again);
-  }
-  graph: vector<vector<integer>> = [];
-  for d in e.b.data.definitions {
-    cs = call_groups::callees_of(d.code[0] ?? ir::NdNull);
-    for ec in per_file::callees_elsewhere(e.placed, d#index) {
-      if !cs.contains(ec) {
-        cs += [ec];
-      }
+    if len(d.code) > 0 {
+      looped(d.code[0]!, false, again);
     }
-    graph += [cs];
   }
+  n_defs = call_groups::graph_len(calls);
   grew = true;
   #ends "a fixpoint: a round that turns no `again` entry from false to true leaves `grew` false, and there are finitely many entries"
   while grew {
     grew = false;
-    for cs in graph {
-      d = cs#index;
-      if (again[d] ?? false) || cs.contains(d) {
-        for c in cs {
+    for d in 0..n_defs {
+      if (again[d] ?? false) || call_groups::graph_has_callee(calls, d, d) {
+        for i in calls.starts[d]!..calls.starts[d + 1]! {
+          c = calls.callees[i]!;
           if !(again[c] ?? true) {
             again[c] = true;
             grew = true;
@@ -1163,29 +1197,52 @@ fn runs_again(e: el::El) -> vector<boolean> {
 }
 
 fn looped(n: ir::Node, in_loop: boolean, out: vector<boolean>) {
-  if in_loop {
-    match n {
-      NdCall { def_nr } => { out[def_nr] = true; },
-      _ => {}
-    }
-  }
-  inner = in_loop || n is NdLoop;
-  for c in el_ir::children(n) {
-    looped(c, inner, out);
+  match n {
+    NdSpan { inner } => looped(inner, in_loop, out),
+    NdCall { def_nr, args } => {
+      if in_loop {
+        out[def_nr] = true;
+      }
+      for c in args {
+        looped(c, in_loop, out);
+      }
+    },
+    NdCallRef { args } => { for c in args { looped(c, in_loop, out); } },
+    NdBlock { block } => { for c in block[0]!.operators { looped(c, in_loop, out); } },
+    NdLoop { block } => { for c in block[0]!.operators { looped(c, true, out); } },
+    NdInsert { items } => { for c in items { looped(c, in_loop, out); } },
+    NdTuple { items } => { for c in items { looped(c, in_loop, out); } },
+    NdParallel { arms } => { for c in arms { looped(c, in_loop, out); } },
+    NdSet { inner } => looped(inner, in_loop, out),
+    NdReturn { inner } => looped(inner, in_loop, out),
+    NdDrop { inner } => looped(inner, in_loop, out),
+    NdYield { inner } => looped(inner, in_loop, out),
+    NdTuplePut { inner } => looped(inner, in_loop, out),
+    NdIf { cond, t, f } => {
+      looped(cond, in_loop, out);
+      looped(t, in_loop, out);
+      looped(f, in_loop, out);
+    },
+    NdIter { create, next, init } => {
+      looped(create, in_loop, out);
+      looped(next, in_loop, out);
+      looped(init, in_loop, out);
+    },
+    _ => {}
   }
 }
 
 // `promote_result_refs_in`: the result refs of definition `d` promoted, counted.
-fn promote_result_refs_in(e: el::El, d: integer, again: boolean) -> integer {
+fn promote_result_refs_in(e: el::El, d: integer, again: boolean, calls: call_groups::CallGraph) -> integer {
   refs = result_refs(e, d);
   if len(refs) == 0 || !again {
     return 0;
   }
   vars = el_vars::load(el::def(e, d).variables);
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
   n = 0;
   for r in refs {
-    elem = admit_result_ref(e, d, vars, code, r);
+    elem = admit_result_ref(e, d, vars, code, r, calls);
     if elem != null {
       code = promote_result_ref(e, d, vars, code, r, elem!);
       n += 1;
@@ -1201,7 +1258,7 @@ fn promote_result_refs_in(e: el::El, d: integer, again: boolean) -> integer {
 // `admit_result_ref`: `r` is named once, as the hidden vector buffer of one call of a callee
 // that cannot reach back here; that call is the whole value of the one bind of a plain local
 // viewing `r` alone; and every view of it is only read where it stands.  Its element, or null.
-fn admit_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, r: integer) -> ir::TypeT? {
+fn admit_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, r: integer, calls: call_groups::CallGraph) -> ir::TypeT? {
   elem = match el_vars::tp(vars, r) { TyVector { inner, dep } => if len(dep) == 0 { inner } else { return null }, _ => return null };
   for x in vars.vars {
     if x.argument && x#index > r {
@@ -1219,7 +1276,7 @@ fn admit_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, 
   if top != 1 || set_count(code, r) != 1 || el_ir::mentions(code, r) != 1 {
     return null;
   }
-  x = result_bind(e, d, vars, code, r);
+  x = result_bind(e, d, vars, code, r, calls);
   if x < 0 {
     return null;
   }
@@ -1298,7 +1355,7 @@ fn find_bind_call(n: ir::Node, r: integer) -> ir::Node {
 }
 
 // `result_bind`: the one bind of `r`'s call — its result local, or -1 where it declines.
-fn result_bind(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, r: integer) -> integer {
+fn result_bind(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, r: integer, calls: call_groups::CallGraph) -> integer {
   x = find_bind_var(code, r);
   call = find_bind_call(code, r);
   if x < 0 {
@@ -1320,7 +1377,7 @@ fn result_bind(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, r: in
       if ca == null || !ca!.hidden || ca!.work_buffer || !(el_types::base(ca!.typedef[0] ?? ir::TyVoid) is TyVector) {
         return -1;
       }
-      if reaches(e, callee, d, []) {
+      if call_groups::graph_reaches(calls, callee, d) {
         return -1;
       }
       // `@FR-R-LazySplit` / `@FR-R-SplitTable`: a constant split reads no vector.

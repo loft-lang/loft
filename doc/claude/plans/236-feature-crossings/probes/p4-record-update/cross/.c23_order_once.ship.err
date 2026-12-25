@@ -1,0 +1,19 @@
+advice[slow-reference-parameter]: `&` on parameter `l` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cross/c23_order_once.loft:8:51
+  |
+8 | fn note(l: &Log, t: text, v: integer) -> integer { l.s += t; v }
+  |                                                   ^
+
+advice[slow-reference-parameter]: `&` on parameter `l` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cross/c23_order_once.loft:9:25
+  |
+9 | fn nm(l: &Log) -> text { l.s += "n"; "nn" }
+  |                         ^
+
+advice[slow-reference-parameter]: `&` on parameter `l` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cross/c23_order_once.loft:10:36
+   |
+10 | fn base(l: &Log, u: Unit) -> Unit { l.s += "b"; u }
+   |                                    ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`

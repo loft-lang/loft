@@ -250,7 +250,10 @@ jobs:
         working-directory: lib/${{ matrix.sub }}
         run: |
           set -u
-          loft install > /dev/null 2>&1 || true
+          # A failed install leaves the packages of this checkout to be tested against: say so, or
+          # an old sibling reads as a language break.
+          loft install > "$RUNNER_TEMP/install.log" 2>&1 \
+            || { echo "::warning title=${{ matrix.name }} loft install failed::the suite below ran on this checkout's own packages, not the released ones"; tail -20 "$RUNNER_TEMP/install.log"; }
           deps=$( { sed -n 's/^ *build-deps *= *"\(.*\)"/\1/p' loft.toml 2>/dev/null
                     cat ~/.loft/registry/*/loft.toml 2>/dev/null \
                       | sed -n 's/^ *build-deps *= *"\(.*\)"/\1/p'

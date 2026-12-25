@@ -973,27 +973,12 @@ build whose reuse point is one statement early.
 and free (`free_vars.rs`, the `null_arm_record_sources` loop).  Byte-identical over the corpus.
 Red: any DIFFERENT file — a shape still needs the guard.
 The measurements before the residue below: [p4-design-history.md § S9](p4-design-history.md#s9).
-*Residue (at 3723556f24):* guard off changes 33 programs, 66 guarded hooks.  Why the per-arm leg
-(`join_released_per_arm`) declines each: 28 a materialised arm, left to `return_field` whether or
-not it can take the exit; 17 the sweep after the arms names a source (`j*_m`); 8 an arm that is a
-call; 2 a source viewing another (`handed`); 11 reach no join leg (6 closure records, 4 bind-site
-guards in 2552's loops, 1 other).  *Built:* the leg defers to `return_field` only where its source
-test admits the exit (`return_field::may_take`, the half of `admit` the scope pass can ask); the
-materialised arm then releases per arm.  72 programs change; `return_field` admits the same 18
-exits; census IR M3 −172, M2 −4 (18 functions +1: the buffer's entry-witness test now sits in each
-null arm, one runs per path), bc M2 −171, M3 −172; guarded hooks 66 → 44, the buffer group 31 → 9.
-Left: 23 user locals (`j*_m`, the sweep names a source), the closure records, 2552's bind sites.
-*Built (L8):* the 17 `j*_m` sites declined on a sweep guard `OpFreeRefIfDistinct(__ref_1, a)` —
-the buffer handed to the call `a` was bound from — whose witness shares an alias class with the
-source `a`: released first in an arm, `a` would read as distinct and the buffer be freed twice
-(loft#2194).  The guarded leg runs the sweep before the releases, so the per-arm leg now runs
-such a guard at the head of each arm, ahead of the releases; it names no `__ret_N`, so nothing
-after the decision re-keys it.  It declines where an op the sweep keeps ahead of the guard reads
-the guard's witness (`once_bound` in O-Buffer's adopter cell: `(__ref_p2_1, x)` ahead of
-`(x, __ncc_1)`), which would read it released.  `LOFT_NO_ARM_SWEEP_AHEAD=1` declines every
-shared-witness guard.  38 programs change; census IR M2 −22, M3 −41, bc M2 −36, M3 −41;
-guarded hooks 44 → 21 (user locals 23 → 2, call buffers 9 → 7).  Left: the closure records,
-2552's bind sites, the call-buffer group.
+*Built (own buffer):* `opt::buffer_guards` also decides a guard standing under the buffer's entry
+witness, whatever the buffer holds; and no exit runs a hook on the function's own buffer where
+nothing was built in it (loft#2976: such a guarded hook ran on the caller's cleared store).
+Census IR over 4470 programs: guarded hooks 33 → 12, M3 −21, M2 −42.  Left: 2552's bind sites (6),
+4 user locals, 2890's temp, one closure record.  Next: loft#2977 (a name reused in two loops, the
+producer-owned rebind), then loft#2978 and loft#2979.
 
 **S10 — the write-back deciders accepted for one PR (M).**  Done: the section and its result are in
 [p4-design-history.md](p4-design-history.md#s10).

@@ -825,7 +825,8 @@ fn resolve_late_node(n: ir::Node, resolved: vector<integer>) -> ir::Node {
 // `per_file::LONE_REFUSED` if any strongly connected component of the call graph joins a function
 // of a parsed library member (`lone_sources`) with a function of another file.
 pub fn refuse_lone_cycles(e: el::El) {
-  if !per_file::lone_member() || len(e.placed.lone_sources) == 0 {
+  // `@PLN253`: `LOFT_PLACE_OVER_PARSED` builds such a member alone, its partners placed.
+  if !per_file::lone_member() || len(e.placed.lone_sources) == 0 || env_variable("LOFT_PLACE_OVER_PARSED") != null {
     return;
   }
   for g in call_groups::callee_first_groups_placed(e.b, e.placed) {

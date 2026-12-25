@@ -10,6 +10,13 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### Each literal buffer's release is placed once (loft#3005)
+
+- `Scopes::pair_literal_buffers` moves a buffer's release to its adopter's first mention, guarded
+  by the adopter.  A captured adopter has no mention among the exit's releases, so the guarded
+  release goes to the end, where the walk read it as a pair again; two of them moved behind each
+  other without end.  The walk remembers the buffers it has placed.
+
 ### A qualified call of a library generic reaches the generics it calls (loft#2952)
 
 - `gl::wrap(7)` with `use gl;` (no `*`), where `wrap`'s body calls `one_up`, another generic of

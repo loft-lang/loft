@@ -1,0 +1,5 @@
+enum Sh { Dot { r: integer }, Line { a: integer, b: integer } }
+fn main() {
+  s = Sh.Dot { r: 1 };
+  println("{s}");
+}

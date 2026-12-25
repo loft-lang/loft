@@ -330,6 +330,7 @@ fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, 
   } else {
     out.code = [];
     // Keep only leading non-work-buffer arguments in `variables`.
+    // @PLN249 a function whose body stays in this file keeps its leading arguments alone in the header
     lead: vector<ir::Variable> = [];
     for v in orig.variables.variables {
       if !v.argument {

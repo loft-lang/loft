@@ -1,0 +1,7 @@
+warning[tail-call-not-jumped]: `grow` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: parameter `acc` (a `text`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth/c02_fresh_text_deep.loft:5:81
+  |
+5 | fn grow(n: integer, acc: text) -> integer { if n == 0 { len(acc) } else { grow(n - 1, acc + "x") } }
+  |                                                                                 ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

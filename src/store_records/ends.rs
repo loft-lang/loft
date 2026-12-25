@@ -36,12 +36,22 @@ impl Run<'_> {
     /// Does fn-ref `v` reach store `k` only as a borrow through a factory's capture (@C180)?
     /// A closure record a fresh fn answer made (`fn_fresh_sites`) is borrowed only by the
     /// holders bound to a factory's answer over it (`fn_borrowed`); any other shared store is
-    /// borrowed by every fn-ref.
+    /// borrowed by every fn-ref but the one whose own build made it (`fn_record`).
+    /// `LOFT_RECORDS_NO_OWN_BUILD=1` reads that one as a borrower too.
     pub(super) fn borrowed_by(&self, v: u16, k: SKey) -> bool {
         if self.fn_borrowed.get(&v).is_some_and(|b| b.contains(&k)) {
             return true;
         }
-        self.factory_shared.contains(&k.site) && !self.fn_fresh_sites.contains(&k.site)
+        let built_for_it = || {
+            !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_OWN_BUILD").is_some())
+                && self
+                    .fn_record
+                    .get(&v)
+                    .is_some_and(|w| self.sites[k.site as usize].holders.contains(w))
+        };
+        self.factory_shared.contains(&k.site)
+            && !self.fn_fresh_sites.contains(&k.site)
+            && !built_for_it()
     }
 
     /// [`Self::end`], limited to the stores in `only` when it is given.

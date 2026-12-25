@@ -1,0 +1,7 @@
+advice[slow-reference-parameter]: `&` on parameter `e` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/kind/r3_field_write_seen_by_plain_param.loft:7:35
+  |
+7 | fn both(e: &Rec, a: Rec) -> text { e.n = 20; "{a.t}:{a.n}" }
+  |                                   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

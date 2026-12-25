@@ -1,4 +1,4 @@
 uncarried	0
 port	lib/loft_opt/src/opt_range.loft
 registered	@FR-R-BoundedNest	The run-time proof for a reduction loop is the module's sibling, not its code; the port keeps it with the loop kernels.	selfhost/src/scope_loop_kernel.loft
-registered	@PLN249	the port owes it: per-file compilation has no port yet
+registered	@PLN249	the port owes it: `call_range` has no test that the callee is of another file; a callee placed from its header is refused only because it has no body (read) — loft-in-loft parity, @PLN91

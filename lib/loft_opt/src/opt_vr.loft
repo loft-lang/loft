@@ -434,14 +434,14 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
       }
       locals = opt_vr_locals::value_locals_in(b, ops, caller, vr, admitted2, sp2);
       own_d = if admitted2[caller]! >= 0 { caller } else { -1 };
-      c = opt_vr_shape::Ctx { b: b, ops: ops, d: caller, admitted: admitted2, params: vr.params, locals: locals, own: own_d, sites: vr.sites, sp: sp2, binds: opt_vr_shape::binds_of_body(b, caller) };
+      c = opt_vr_shape::Ctx { ops: ops, d: caller, admitted: admitted2, params: vr.params, locals: locals, own: own_d, sites: vr.sites, sp: sp2, binds: opt_vr_shape::binds_of_body(b, caller) };
       // A twinned plan's operand sites keep the record form (`value_records_twinned`).
       top = if own_d >= 0 { opt_vr_sites::POS_TAIL } else { opt_vr_sites::POS_OPERAND };
       if twin_sites {
         kept_sites: vector<boolean> = [for _ in 0..n { false }];
-        opt_vr_sites::site_walk(c, cdef.code[0]!, top, kept_sites);
+        opt_vr_sites::site_walk(b, c, cdef.code[0]!, top, kept_sites);
       } else {
-        opt_vr_sites::site_walk(c, cdef.code[0]!, top, declined);
+        opt_vr_sites::site_walk(b, c, cdef.code[0]!, top, declined);
       }
       if len(vr.views) > 0 {
         opt_vr_view::view_sites_declined(b, dmap, caller, vr.views, admitted2, locals, vr, declined);
@@ -456,7 +456,7 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
             continue;
           }
           pv = if p.idx < len(cdef.attributes) { var_named(cdef.variables, cdef.attributes[p.idx]!.name) } else { -1 };
-          if pv < 0 || !opt_vr_locals::local_uses_ok(c, vr, body, sz, pv, served, opt_vr_locals::view_offs(vr, p.key), false, no_objects, no_objects) {
+          if pv < 0 || !opt_vr_locals::local_uses_ok(b, c, vr, body, sz, pv, served, opt_vr_locals::view_offs(vr, p.key), false, no_objects, no_objects) {
             declined_params += [caller, p.idx];
           }
         }

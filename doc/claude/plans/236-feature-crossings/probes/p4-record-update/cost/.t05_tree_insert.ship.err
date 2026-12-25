@@ -1,0 +1,7 @@
+warning[tail-call-not-jumped]: `put` calls itself in tail position, but this call stays an ordinary call, which stops at 10 000 frames: parameter `slot` (a `&Tree?`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/t05_tree_insert.loft:13:29
+   |
+13 |   if k < slot.key { put(slot.left, k); } else { put(slot.right, k); }
+   |                             ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

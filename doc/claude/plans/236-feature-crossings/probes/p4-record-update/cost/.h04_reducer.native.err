@@ -1,0 +1,13 @@
+advice[slow-reference-parameter]: `&` on parameter `s` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/h04_reducer.loft:7:21
+  |
+7 | fn step(s: &State) { a = s.tick + 1; b = s.score + s.tick; s.tick = a; s.score = b; }
+  |                     ^
+
+warning[never-read]: Variable k is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/h04_reducer.loft:10:18
+   |
+10 |   for k in 0..4 { step(s); }
+   |                  ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`

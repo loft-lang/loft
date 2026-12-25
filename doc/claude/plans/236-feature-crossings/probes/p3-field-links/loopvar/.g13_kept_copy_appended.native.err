@@ -1,0 +1,7 @@
+advice[view-copied]: in `main`, `e` was copied out of `v` because `v` is modified while `e` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `e` no longer reach `v`.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/loopvar/g13_kept_copy_appended.loft:9
+  |
+9 | fn main() { v = mk(); saved: vector<Rec> = []; for e in v { if e.n == 3 { v.remove(e#index); e.n = 30; saved += [e]; } } println("{names(saved)} | {names(v)}"); }
+  | ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

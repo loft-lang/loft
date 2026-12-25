@@ -455,6 +455,7 @@ pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
                   is_col = syn_type_is_collection(p, tp);
                   for cidx in caps {
                     ctok = format_cap_link(p, cidx);
+                    // `@FR-Cap-Write`: an `#append` link needs a collection field; on any other it is refused.
                     if ctok.ends_with("#append") && !is_col {
                       el::diag_error(e, fat, "`{ctok}` on `{fname}`: an append grows a collection — a scalar field takes `#update`");
                     }

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/value_struct.rs` transcribed (scope-pass-port.md step 3): @PLN101's
+// @PLN91 — the value-struct pass (scope-pass-port.md step 3): @PLN101's
 // value-struct copy, run by `check` before its loop on the parser's bodies.  A `value struct`
 // local bound from a VIEW whose backing may change (the taint oracle) is rewritten to mint a
 // fresh store and copy into it under a presence test; the local then owns its copy (its view
@@ -24,7 +24,7 @@ pub struct VsOps {
   blocked: vector<integer>
 }
 
-// port: value_struct.rs fn value_struct_copy — returns, per definition, the refusal met ("" for
+// Returns, per definition, the refusal met ("" for
 // none).
 // Is `d` a cascade the compiler writes — a type's `OpDropAll`, `OpDropAllExcept` or `OpCopyAll`
 // — rather than a hook the program wrote?  It walks the record's members where they live, each a
@@ -119,7 +119,7 @@ fn vs_source_temp(b: ir::Bundle, d_nr: integer, vv: integer, source: ir::Node) -
   src_tmp
 }
 
-// port: value_struct.rs fn vs_view_root — -1 for none.
+// -1 for none.
 fn vs_view_root(b: ir::Bundle, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdVar { n: v } => v,
@@ -133,7 +133,7 @@ fn vs_view_root(b: ir::Bundle, n: ir::Node) -> integer {
   }
 }
 
-// port: value_struct.rs fn vs_find_binding — the first `Set(var, …)`'s right-hand side.
+// The first `Set(var, …)`'s right-hand side.
 fn vs_find_binding(n: ir::Node, var: integer) -> ir::Node? {
   match n {
     NdSet { var: v, inner } => {
@@ -198,7 +198,6 @@ fn vs_find_binding(n: ir::Node, var: integer) -> ir::Node? {
   null
 }
 
-// port: value_struct.rs fn vs_base_vars
 fn vs_base_vars(b: ir::Bundle, rhs: ir::Node, code: ir::Node, out: vector<integer>) {
   work: vector<integer> = [];
   r = vs_view_root(b, rhs);
@@ -228,7 +227,6 @@ fn vs_base_vars(b: ir::Bundle, rhs: ir::Node, code: ir::Node, out: vector<intege
   }
 }
 
-// port: parser/mod.rs fn find_field_written_vars
 pub fn find_field_written_vars(b: ir::Bundle, n: ir::Node, written: vector<integer>) {
   match n {
     NdCall { def_nr, args } => {
@@ -269,7 +267,6 @@ pub fn find_field_written_vars(b: ir::Bundle, n: ir::Node, written: vector<integ
   }
 }
 
-// port: parser/closures.rs fn collect_vars_in
 fn collect_vars_in(n: ir::Node, out: vector<integer>) {
   match n {
     NdVar { n: v } => if !scope_fn::has(out, v) { out += [v]; },
@@ -303,7 +300,7 @@ fn collect_rest(n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: value_struct.rs fn vs_collect_taint — the seed and the alias edges (pairs).
+// The seed and the alias edges (pairs).
 fn vs_collect_taint(b: ir::Bundle, n: ir::Node, seed: vector<integer>, edges: vector<integer>) {
   match n {
     NdSet { var: w, inner } => {
@@ -353,7 +350,7 @@ fn taint_escape(b: ir::Bundle, x: ir::Node, seed: vector<integer>, edges: vector
   vs_collect_taint(b, x, seed, edges);
 }
 
-// port: value_struct.rs fn vs_scope_taint (with `vs_tainted`'s closure over the alias edges).
+// (with `vs_tainted`'s closure over the alias edges).
 fn vs_scope_taint(b: ir::Bundle, ops: vector<ir::Node>) -> vector<integer> {
   tainted: vector<integer> = [];
   edges: vector<integer> = [];
@@ -421,7 +418,7 @@ fn callees(n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: value_struct.rs fn vs_copy_walk — the rewritten node.
+// The rewritten node.
 fn vs_copy_walk(b: ir::Bundle, n: ir::Node, d_nr: integer, ops: VsOps, tainted: vector<integer>, cleared: vector<integer>, body: ir::Node, defs: own::Defs, w: Walk) -> ir::Node {
   match n {
     NdSet { var: vv, inner } => {

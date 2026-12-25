@@ -2,6 +2,7 @@ uncarried	0
 port	lib/loft_vm/src/files.loft
 port	lib/loft_vm/src/run.loft
 port	lib/loft_vm/src/state.loft
+port	lib/loft_vm/src/fill_run.loft
 registered	@FR-F-Render-Ref	The port renders a reference as a pointer in its render walk, which `State::format_database` calls.	lib/loft_ir/src/show.loft
 registered	@FR-Col-Remove	The port removes inside a walk through the C runtime's `walk_remove`, which leaves the cursor on what follows.
 registered	@FR-Col-Assign	The port writes `c[k] = v` through the C runtime's `set_keyed`.
@@ -21,4 +22,3 @@ registered	@PLN90	The port copies through the C runtime's `copy_record` and prin
 registered	@PLN199	The port runs a library from its loft source in its own runner and loads no compiled library, so no generator lives in a native table.
 registered	tests/scripts/89-sizeof	The port mints through the C runtime's `loft_database_typed`, which writes the type tag after its zero fill.
 registered	@FR-H-KeepRoom	the port owes it: the room a vector wrapper reached, kept when its store is minted again; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	@FR-F-Spec	the port owes it: the runner's text formatting by a type's own spec (C27)

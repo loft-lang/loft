@@ -1,0 +1,9 @@
+error: `cur = cur.next` through a link to a list removes the node `cur` names, and differs from the step `cur = &cur.next` by one `&` only: to remove, write `cur#remove`; to step on, write `cur = &cur.next`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/remove/r03_field_link_local.loft:9:70
+  |
+9 | fn main() { l = mk(); cur = &l.next; cur = &cur.next; cur = cur.next; println(show(l)); }
+  |                                                                      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error

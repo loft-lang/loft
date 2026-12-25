@@ -742,10 +742,40 @@ fn mentions_var(n: ir::Node, v: integer) -> boolean {
 // to a function whose producer twin can be written, and the locals derived from them.
 #long "inherited"
 pub fn site_plan(x: Cx, d: integer) -> TrFn {
+  def0 = &x.b.data.definitions[d]!;
+  if def0.c_symbol == "" && len(def0.code) > 0 && def0.code[0] != NdNull {
+    cgen_vr::mark(x, d);
+    def1 = &x.b.data.definitions[d]!;
+    ret0 = if len(def1.returned) == 0 { "" } else { cgen_types::return_ctype(def1, 0) ?? "" };
+    vr_d0 = -1;
+    vr_k0 = cgen_vr::callee(x, d, vr_d0);
+    if vr_k0 >= 0 {
+      ret0 = cgen_vr::ctype(x, vr_k0);
+    }
+    if is_tuple(ret0) {
+      _ = tuple_id(x, ret0);
+    }
+    why0 = "";
+    sh0 = cgen_types::variable_shapes(def1, why0);
+    if sh0 != null {
+      sh = sh0!;
+      for s0 in sh {
+        if is_tuple(s0) {
+          _ = tuple_id(x, s0);
+        }
+      }
+      cgen_vr::local_shapes(x, d, sh);
+      for s1 in sh {
+        if is_tuple(s1) {
+          _ = tuple_id(x, s1);
+        }
+      }
+    }
+  }
   if !enabled() {
     return no_fn();
   }
-  def = x.b.data.definitions[d]!;
+  def = &x.b.data.definitions[d]!;
   if len(def.code) == 0 {
     return no_fn();
   }

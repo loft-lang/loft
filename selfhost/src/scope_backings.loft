@@ -151,7 +151,7 @@ pub fn delivered_work_ref(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> inte
   -1
 }
 
-// Loft#2697: the `__lift_N` argument a call whose hidden
+// loft#2697: the `__lift_N` argument a call whose hidden
 // buffer is `v` hands back whole on every return, or -1; `v` then names the lift's store as the
 // lift does (`@FR-O-Move`).
 pub fn delivered_lift(b: ir::Bundle, rhs: ir::Node, f: ir::Function, v: integer) -> integer {
@@ -306,6 +306,32 @@ pub fn call_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
   }
 }
 
+// The owner of a call through a function value (`{ __ref_p2_N = f(…); __ref_p2_N }`, loft#2984): such a
+// call is handed no buffer, so the store it answers is given to one (`@FR-O-Owner`).  -1 for none.
+pub fn value_call_owner(rhs: ir::Node) -> integer {
+  match scope_fn::unspan(rhs) {
+    NdBlock { block } => if block[0].name == "owned_fresh_bind" && len(block[0].operators) == 2 {
+      w = match scope_fn::unspan(block[0].operators[0]!) { NdSet { var } => var, _ => -1 };
+      tail = match scope_fn::unspan(block[0].operators[1]!) { NdVar { n } => n, _ => -2 };
+      if w == tail { w } else { -1 }
+    } else {
+      -1
+    },
+    _ => -1
+  }
+}
+
+// The producer a bind's right-hand side fills: the buffer it hands its callee, or the owner of
+// what a function value answered.  -1 for none.
+pub fn producer_of(rhs: ir::Node, f: ir::Function) -> integer {
+  buffer = call_buffer_of(rhs, f);
+  if buffer >= 0 {
+    return buffer;
+  }
+  w = value_call_owner(rhs);
+  if w >= 0 && (scope_fn::base(scope_fn::tp(f, w)) is TyVector) { w } else { -1 }
+}
+
 // The literal backings (`__vdb_N`) each vector
 // local is bound to anywhere in `code`, by the id the body names it with.
 pub fn vector_literal_backings(code: ir::Node, f: ir::Function, get_field: integer) -> vector<scope_scan::VarList> {
@@ -327,7 +353,7 @@ fn backings_walk(n: ir::Node, f: ir::Function, get_field: integer, literal: bool
   u = scope_fn::unspan(n);
   match u {
     NdSet { var, inner } => {
-      bv = if literal { literal_backing_of(inner, f, get_field) } else { call_buffer_of(inner, f) };
+      bv = if literal { literal_backing_of(inner, f, get_field) } else { producer_of(inner, f) };
       if bv >= 0 {
         scope_scan::list_add(out, var, bv);
       }
@@ -340,7 +366,7 @@ fn backings_walk(n: ir::Node, f: ir::Function, get_field: integer, literal: bool
 }
 
 // A vector local's `__vdb_N` or a call's `__ref_N`.
-fn is_backing_name(f: ir::Function, bv: integer) -> boolean {
+pub fn is_backing_name(f: ir::Function, bv: integer) -> boolean {
   nm = scope_fn::fn_label(f, bv);
   nm.starts_with("__vdb_") || nm.starts_with("__ref_")
 }
@@ -392,19 +418,18 @@ pub fn outer_collection_backing(f: ir::Function, v: integer, exited: vector<inte
   if is_backing_name(f, bv) && !scope_fn::has(exited, bv) && !scope_fn::is_argument(f, bv) { bv } else { -1 }
 }
 
-// The backing a vector bind fills (`OpGetField(<backing>,
-// …)`), -1 for none.
+// The backing a vector bind fills: `OpGetField(<backing>, …)`, the shape the parser lowers a
+// vector copy into, or the call buffer (`__ref_N`) a call is handed.  A name bound in two scopes
+// has one type, whose dep names the LAST bind's backing (loft#2977).  -1 for any other bind.
 pub fn bind_backing_of(value: ir::Node, f: ir::Function, get_field: integer) -> integer {
   match scope_fn::unspan(value) {
-    NdCall { def_nr, args } => {
-      if def_nr != get_field || len(args) == 0 {
-        return -1;
-      }
+    NdCall { def_nr, args } => if def_nr == get_field && len(args) > 0 {
       match scope_fn::unspan(args[0]!) {
-        NdVar { n: bv } => if bv < scope_fn::count(f) && is_backing_name(f, bv) { bv } else { -1 },
-        _ => -1
+        NdVar { n: bv } => if bv < scope_fn::count(f) && is_backing_name(f, bv) { return bv; },
+        _ => {}
       }
     },
-    _ => -1
+    _ => {}
   }
+  if env_variable("LOFT_NO_CALL_BIND_BACKING") == null { producer_of(value, f) } else { -1 }
 }

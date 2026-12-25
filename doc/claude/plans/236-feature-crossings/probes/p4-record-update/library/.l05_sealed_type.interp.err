@@ -1,0 +1,8 @@
+error: `Hidden` is not `pub` in `updlib`, so it cannot be built outside that file: `updlib` only lets its `pub` functions hand it out.
+  fix: build it with `updlib`'s functions, or declare it `pub` in `updlib`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p4-record-update/library/l05_sealed_type.loft:10:15
+   |
+10 |   g = Hidden { n: 2, ..h };
+   |               ^
+
+error: aborting due to 1 previous error

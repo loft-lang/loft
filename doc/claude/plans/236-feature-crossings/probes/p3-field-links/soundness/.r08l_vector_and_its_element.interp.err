@@ -1,0 +1,15 @@
+advice[slow-reference-parameter]: `&` on parameter `e` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r08l_vector_and_its_element.loft:7:46
+  |
+7 | fn zap(a: &vector<Rec>, e: &Rec) -> integer { a = [Rec { n: 7, t: "seven" }]; e.n = 5; a[0].n }
+  |                                              ^
+
+error: cannot pass both `h` and a reference into it to `zap` — `zap` removes from `a`, which renumbers the remaining elements while `e` still references one, so a write through `e` would be lost. Pass the INDEX instead and read the element again after the removal
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/soundness/r08l_vector_and_its_element.loft:8:1
+  |
+8 | fn main() { h = H { items: [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }], k: 0 }; r = zap(h.items, h.items[1]); println("{r} {h.items}"); }
+  | ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error

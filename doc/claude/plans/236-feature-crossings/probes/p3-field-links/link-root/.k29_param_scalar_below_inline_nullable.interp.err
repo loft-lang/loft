@@ -1,0 +1,5 @@
+warning: the element handed to parameter 1 of `inc` may not exist, and the parameter is the non-null `&integer` — a link to an absent element reads null; guard the index (`if i < len(v)`) or declare the parameter `&integer?`
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/link-root/k29_param_scalar_below_inline_nullable.loft:8:65
+  |
+8 | fn main() { x = Out { a: In { n: 1, t: "one" }, k: 0 }; inc(x.a.n); println("{x.a.n ?? -1}"); }
+  |                                                                 ^

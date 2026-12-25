@@ -34,9 +34,11 @@ mod call;
 mod decide;
 mod ends;
 mod eval;
+mod hosted;
 mod pairs;
 mod shapes;
 mod terms;
+mod unbuilt;
 
 use crate::data::{Data, DefType, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -159,6 +161,9 @@ struct State {
     /// Boolean locals whose value this path knows: an ownership flag (`__rbo_<buf>`, a
     /// `__lbo_` displacement flag) written a constant, and read by the guard of a free.
     flags: BTreeMap<u16, bool>,
+    /// The hand-off flags (`__hoff_<v>`) whose `v` was emptied since the flag was last written,
+    /// on every path here: a hook run on `v` again walks nothing (loft#2983).
+    emptied: BTreeSet<u16>,
     /// Per holder: the stores a reference written into its fields names but does not own
     /// (`@FR-H-RefHome`).  The holder handed to a call reads them.
     points: BTreeMap<u16, Pts>,
@@ -202,6 +207,16 @@ struct State {
     /// — the callee answered a store of its own (`fn mk() -> S { s = S { … }; s }`) — so its bare
     /// free skips no hook.  `LOFT_RECORDS_NO_PLACEHOLDER=1` reads every such store as built.
     placeholders: BTreeSet<SKey>,
+    /// `@FR-H-Drop`: the ways the function's own return buffer may stand empty here
+    /// (`unbuilt.rs`); none where a value was built in it on every path.
+    entry_buffer: BTreeSet<unbuilt::Unbuilt>,
+    /// `@FR-H-Drop`: the buffers a call delivered a vector of droppables in, on some path here,
+    /// whose elements no hook has released since (`unbuilt.rs`).
+    owed: BTreeSet<SKey>,
+    /// `@FR-H-Drop`: the function's own vector buffer holds droppables this frame put in it, on
+    /// some path here, that no hook has released and no copy has taken: its variable
+    /// (`unbuilt.rs`).
+    held: Option<u16>,
     /// The MUST twin of `dropped`: a hook ran on it on every path reaching here where it is
     /// live (a null side of `if bool(x) drop(x)` does not count against it).
     dropped_must: BTreeSet<SKey>,
@@ -248,6 +263,16 @@ fn join_must(a: &State, b: &State, set: impl Fn(&State) -> &BTreeSet<SKey>) -> B
     m.extend(sa.iter().filter(|k| !live(b, k)).copied());
     m.extend(sb.iter().filter(|k| !live(a, k)).copied());
     m
+}
+
+/// [`State::owed`] of either side, where the store is live on it: a side that tested the buffer
+/// null holds nothing a hook is owed for.
+fn join_owed(a: &State, b: &State) -> BTreeSet<SKey> {
+    let of = |st: &State| -> Vec<SKey> {
+        let live = |k: &&SKey| st.stores.get(k).is_some_and(|i| i.has(LIVE));
+        st.owed.iter().filter(live).copied().collect()
+    };
+    of(a).into_iter().chain(of(b)).collect()
 }
 
 /// [`join_must`] for [`State::hooked_this_pass`]'s (store, variable) pairs: kept where both sides
@@ -696,6 +721,9 @@ fn demote(st: &mut State, site: u32) {
         if st.dropped.remove(&cur) {
             st.dropped.insert(old);
         }
+        if st.owed.remove(&cur) {
+            st.owed.insert(old);
+        }
         st.dropped_unless = std::mem::take(&mut st.dropped_unless)
             .into_iter()
             .map(|(k, w)| (if k == cur { old } else { k }, w))
@@ -742,6 +770,7 @@ fn demote(st: &mut State, site: u32) {
         // The earlier store ended and its entry with it, on every path here: its hook state is
         // no state of the store minted next.
         st.dropped.remove(&cur);
+        st.owed.remove(&cur);
         st.dropped_must.remove(&cur);
         st.dropped_unless.retain(|(k, _)| *k != cur);
         st.hooked_this_pass.retain(|(k, _)| *k != cur);
@@ -860,6 +889,7 @@ fn join_state(a: &State, b: &State) -> State {
         field_captures,
         stale_records: a.stale_records.union(&b.stale_records).copied().collect(),
         flags,
+        emptied: a.emptied.intersection(&b.emptied).copied().collect(),
         points,
         nonnull: a.nonnull.intersection(&b.nonnull).copied().collect(),
         copies: join_copies(a, b),
@@ -870,6 +900,9 @@ fn join_state(a: &State, b: &State) -> State {
         lease_copied: join_lease_copied(a, b),
         dropped_must: join_must(a, b, |st| &st.dropped_must),
         placeholders: join_must(a, b, |st| &st.placeholders),
+        entry_buffer: a.entry_buffer.union(&b.entry_buffer).copied().collect(),
+        owed: join_owed(a, b),
+        held: unbuilt::held_on(a).or(unbuilt::held_on(b)),
         hooked_this_pass: join_hooked(a, b),
         tagged: join_must(a, b, |st| &st.tagged),
         mints: a.mints.clone(),
@@ -1348,6 +1381,13 @@ struct Run<'a> {
     escape_moved: BTreeSet<u16>,
     /// The `OpDistinctStore(v, w)` tests whose THEN branch is being read, `(v, w)`.
     distinct_guards: Vec<(u16, u16)>,
+    /// The function's return buffer, where its type runs a hook (`unbuilt.rs`).
+    buffer: Option<u16>,
+    /// The function's return buffer, where it is a vector whose elements run a hook.
+    vector_buffer: Option<u16>,
+    /// The statement just read is a guarded drop hook (`unbuilt.rs`): a clear right after it is
+    /// the scope end's own.
+    after_hook: bool,
     /// The function's answer, joined over every return.
     answer: Answer,
     /// The analysis lost track somewhere (a construct it does not follow, or its budget):
@@ -1969,6 +2009,9 @@ fn run_fn<'a>(
         field_views: BTreeMap::new(),
         escape_moved: BTreeSet::new(),
         distinct_guards: Vec::new(),
+        buffer: None,
+        vector_buffer: None,
+        after_hook: false,
         answer: Answer {
             summary: Summary::Bottom,
             holds: false,
@@ -2016,6 +2059,11 @@ fn run_fn<'a>(
         pairs: BTreeSet::new(),
         shape: shapes::ShapeRun::for_fn(def.name()),
     };
+    run.buffer = run.hooked_buffer();
+    run.vector_buffer = run.hooked_vector_buffer();
+    if run.buffer.is_some() {
+        st.entry_buffer.insert(unbuilt::Unbuilt::Nothing);
+    }
     let body = def.code.clone();
     run.pairs = run.pair_places(&body);
     run.elem_hosts = run.element_hosts(&body);

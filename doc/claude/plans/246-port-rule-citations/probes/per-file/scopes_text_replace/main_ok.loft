@@ -1,0 +1,7 @@
+use libt;
+fn main() {
+  k = 0; for j in 0..1 { k += j + 1; }
+  r = libt::Rec { a: "original-{k}-text-value", n: 2 };
+  x = libt::setname(r, k);
+  print("{libt::demo(k)} {r.a} {x}");
+}
