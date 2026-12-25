@@ -29,7 +29,7 @@ through `rustc`; the OCaml ones are the manual's.
 
 ## Evaluation
 
-C1–C8 are scored in [OCAML_BAR.md § Evaluation](OCAML_BAR.md#evaluation). C9–C28 and the
+C1–C8 are scored in [OCAML_BAR.md § Evaluation](OCAML_BAR.md#evaluation). C9–C33 and the
 position matrix were measured at `747d05e9f`, every probe on both backends, from a scratch <!-- doc-lint: ok -->
 directory; the open defects were measured again on main at `f5688e67f`. <!-- doc-lint: ok -->
 **The two backends agreed on every probe and on every cell of the matrix.**
@@ -60,9 +60,14 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 | C26 a guard on an or-pattern | **PASS** | the guard is asked of each alternative that matches, which is Rust's answer and not OCaml's | `floor` | `(P-Guard)`, @C162 |
 | C27 patterns inside a slice | PARTIAL | a tuple pattern as an element passes; a slice pattern as an element is *"Expect token }"* | `open` | loft#3030 <!-- doc-lint: ok --> |
 | C28 a tuple of three, a tuple inside | PARTIAL | three elements pass; a tuple pattern as a tuple element is *"Unknown variable 'b'"* | `open` | loft#3030 <!-- doc-lint: ok --> |
+| C29 a pattern in a parameter | FAIL | `fn add((a, b): (integer, integer))` is *"Expect attribute"* and a lambda's `\|(a, b)\|` is *"Expect token \|"*; the tuple is taken apart in the body | `low` | — |
+| C30 loop while a pattern matches | **PASS** | `while cur is Cell { v, rest } { … }` | `floor` | [LOFT_CONTROL.md § `is`](../LOFT_CONTROL.md#is-variant-check) |
+| C31 a binding test in a guard | FAIL | refused: *"`{ v }` after `is Val` is the field-capture list, not the body — a block has to follow it"*; a guard takes a test that binds nothing | `low` | — |
+| C32 an integer range covered | FAIL | runs and answers right, with `advice[match-scalar-hole]` and a `text?` type: two ranges that are every `u8` are not seen to be | `low` | `(M-Total)` |
+| C33 a literal test in `is` | FAIL | `if a is Val { v: 3 }` is *"Expect token ;"*; `is` takes names to bind and no test | `low` | — |
 
-**Score (C9–C28, capability, both backends):** 11 pass · 1 pass unchecked · 4 partial ·
-8 fail, of 24 probes.
+**Score (C9–C33, capability, both backends):** 12 pass · 1 pass unchecked · 4 partial ·
+12 fail, of 29 probes.
 
 ### Open defects
 
@@ -86,8 +91,11 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
   enums and a struct holding one are finite, and a hole in them is silent (C16).
 - **Two mistakes Rust and OCaml refuse are accepted**: a name bound twice (C14) and a scalar
   arm no value reaches (C15).
-- **Writable today, each with a guard or a nested test**: an open-ended range (C10b), two
-  tests in one condition (C21b), a record or a nested tuple taken apart in a bind (C22b).
+- **Writable today, each with a guard, a nested test or a line in the body**: an open-ended
+  range (C10b), two tests in one condition (C21b, C31), a literal test in `is` (C33), a record
+  or a nested tuple taken apart in a bind or a parameter (C22b, C29).
+- **Coverage is not counted over a scalar's ranges** (C32), nor over arms that cover a nested
+  value together (C17, C6).
 - **A write to a scalar capture is lost in silence** (C20). The view-or-copy split by payload
   type is the documented rule; what is missing is the report of a write nothing reads.
 
@@ -689,5 +697,72 @@ fn inner(p: ((integer, integer), integer)) -> integer { match p { ((1, b), c) =>
 fn main() {
   assert(three(1, "x", true) == "all" and three(2, "x", false) == "off" and three(1, "y", true) == "else", "three");
   assert(inner(((1, 2), 3)) == 5, "a tuple pattern inside a tuple pattern");
+}
+```
+
+### C29_a_pattern_in_a_parameter
+
+Rust expresses: `fn add((a, b): (i64, i64))`, `|(a, b)| a + b`. OCaml expresses: `let add (a, b) = a + b`, `fun (a, b) -> a + b`.
+
+```
+// @BAR: pass
+fn add((a, b): (integer, integer)) -> integer { a + b }
+fn main() {
+  sums = [(1, 10), (2, 20)].map(|(a, b)| { a + b });
+  assert(add((3, 4)) == 7 and sums == [11, 22], "a tuple taken apart where it arrives");
+}
+```
+
+### C30_loop_while_a_pattern_matches
+
+Rust expresses: `while let Cell { v, rest } = cur { … }`.
+
+```
+// @BAR: pass
+enum L { End, Cell { v: integer, rest: L } }
+fn main() {
+  cur = Cell { v: 1, rest: Cell { v: 2, rest: End } };
+  total = 0;
+  #bound 10
+  while cur is Cell { v, rest } { total += v; cur = rest; }
+  assert(total == 3, "the loop ends at the first value that is no Cell: {total}");
+}
+```
+
+### C31_a_binding_test_in_a_guard
+
+Rust expresses: `Val { v } if let Val { v: w } = b => v + w` (an `if let` guard).
+
+```
+// @BAR: pass
+enum Opt { Nope, Val { v: integer } }
+fn f(a: Opt, b: Opt) -> integer {
+  match a { Val { v } if b is Val { v: w } => v + w, Val { v } => v, Nope => 0 }
+}
+fn main() { assert(f(Val { v: 1 }, Val { v: 2 }) == 3 and f(Val { v: 1 }, Nope) == 1, "the guard binds `w`"); }
+```
+
+### C32_an_integer_range_covered
+
+Rust accepts `match n { 0..=127 => …, 128..=255 => … }` over a `u8` with no wildcard: the ranges are every value.
+
+```
+// @BAR: pass
+fn half(n: u8) -> text { match n { 0..=127 => "low", 128..=255 => "high" } }
+fn main() { assert(half(5 as u8) == "low" and half(200 as u8) == "high", "the two ranges are every u8"); }
+```
+
+### C33_a_literal_test_in_is
+
+Rust expresses: `if let Val { v: 3 } = a { … }`, `matches!(a, Val { v: 3 })`.
+
+```
+// @BAR: pass
+enum Opt { Nope, Val { v: integer } }
+fn main() {
+  a = Val { v: 3 };
+  hit = false;
+  if a is Val { v: 3 } { hit = true; }
+  assert(hit, "a field tested against a literal");
 }
 ```
