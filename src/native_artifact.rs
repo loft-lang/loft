@@ -80,9 +80,7 @@ pub struct LibraryContext {
 /// (`LOFT_REQUIRE_NATIVE=1`), where a run otherwise interprets the library.
 #[must_use]
 pub fn requires_units() -> bool {
-    std::env::var("LOFT_REQUIRE_NATIVE")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false)
+    std::env::var("LOFT_REQUIRE_NATIVE").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
 /// `@PLN206 P7a` — adopt the compiled units of the libraries `parser` loaded, for a session that
