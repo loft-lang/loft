@@ -225,40 +225,18 @@ impl Parser {
                     // the capture under that name, and the shared arm body reads it like a
                     // shorthand capture of the first pattern's name.
                     let mut capture = field_name.clone();
+                    let (mut binds, mut tests) = (true, false);
                     if self.lexer.has_token(":") {
-                        let renamed = self.field_pattern_rename();
-                        if let Some(name) = &renamed {
-                            capture.clone_from(name);
-                        }
-                        if renamed.is_none() {
-                            let field_read =
-                                self.get_field(variant_def_nr, attr_idx, subject_val.clone());
-                            let mut sub_binds: Vec<Value> = Vec::new();
-                            let mut aliases: Vec<(String, Option<u16>)> = Vec::new();
-                            if let Some(c) = self.parse_field_sub_pattern(
-                                field_read,
-                                &field_type,
-                                &mut sub_binds,
-                                conds,
-                                &mut aliases,
-                            ) {
-                                conds.push(c);
-                            }
-                            self.join_later_sub_pattern_captures(
-                                &mut aliases,
-                                &mut sub_binds,
-                                shared,
-                                stmts,
-                                &mut bound,
-                            );
-                            self.pattern_binds_pending.append(&mut aliases);
-                            if !self.lexer.has_token(",") {
-                                break;
-                            }
-                            continue;
+                        let (renamed, whole) = self.field_pattern_name(&field_type);
+                        binds = renamed.is_some();
+                        tests = !whole;
+                        if let Some(name) = renamed {
+                            capture = name;
                         }
                     }
-                    if let Some((var_nr, shared_ty)) = shared.get(&capture).cloned() {
+                    if !binds {
+                        // The sub-pattern alone reads the field.
+                    } else if let Some((var_nr, shared_ty)) = shared.get(&capture).cloned() {
                         let ok = self.shared_slot_accepts(&capture, &field_type, &shared_ty);
                         // Skip the assignment into the shared slot on a confirmed
                         // type mismatch — a `text`→`integer` store is incoherent and
@@ -288,6 +266,29 @@ impl Parser {
                             shared.insert(capture.clone(), (v_nr, tp));
                             bound.insert(capture.clone());
                         }
+                    }
+                    if tests {
+                        let field_read =
+                            self.get_field(variant_def_nr, attr_idx, subject_val.clone());
+                        let mut sub_binds: Vec<Value> = Vec::new();
+                        let mut aliases: Vec<(String, Option<u16>)> = Vec::new();
+                        if let Some(c) = self.parse_field_sub_pattern(
+                            field_read,
+                            &field_type,
+                            &mut sub_binds,
+                            conds,
+                            &mut aliases,
+                        ) {
+                            conds.push(c);
+                        }
+                        self.join_later_sub_pattern_captures(
+                            &mut aliases,
+                            &mut sub_binds,
+                            shared,
+                            stmts,
+                            &mut bound,
+                        );
+                        self.pattern_binds_pending.append(&mut aliases);
                     }
                 }
                 None => {
@@ -371,6 +372,30 @@ impl Parser {
             self.lexer.has_token("null");
             return Some(self.null_pattern_test(field_val, field_type));
         }
+        // `@FR-P-Position` — a sequence pattern below the arm: `items: [first, ..]` in a field,
+        // `([a, b], _)` in a tuple, `[(x, y), ..]` and `[[1, ..], _]` in a slice.
+        if self.lexer.peek_token("[")
+            || (self.lexer.peek_token("(") && matches!(field_type.base(), Type::Tuple(_)))
+        {
+            return self.parse_nested_sequences(&field_val, field_type, arm_stmts);
+        }
+        // `@FR-G-Pat-Group` — `(A | B)` over an enum is the alternation inside it.  (A scalar's
+        // group is read with the value tests below, where more alternatives may follow it.)
+        if self.pattern_variant_enum(field_type).is_some()
+            && self.lexer.peek_token("(")
+            && !self.sub_pattern_lists_alternatives()
+        {
+            self.lexer.token("(");
+            let test = self.parse_field_sub_pattern(
+                field_val,
+                field_type,
+                arm_stmts,
+                field_conditions,
+                name_aliases,
+            );
+            self.lexer.token(")");
+            return test;
+        }
         // `@FR-P-Alt` at a field or tuple-element position — `Box { s: Circle { r } | Square
         // { r }, n }`, `(Circle { r } | Square { r }, k)`: the value matches when any
         // alternative's tag does, each name is read from whichever variant matched, `τ?` where
@@ -398,7 +423,7 @@ impl Parser {
         // bindings — the same tag-test + payload-bind a top-level struct-enum arm emits, applied to
         // the field-read value (`OpEqInt(OpConvIntFromEnum(OpGetEnum(field_val, 0)), disc)`).
         if let Some((e_nr, true)) = self.pattern_variant_enum(field_type)
-            && let Some(name) = self.lexer.has_identifier()
+            && let Some(name) = self.has_pattern_name()
         {
             if name == "_" {
                 return None;
@@ -440,7 +465,7 @@ impl Parser {
         }
         // Enum field: the sub-pattern is a variant name (or `_`).
         if let Some((e_nr, false)) = self.pattern_variant_enum(field_type)
-            && let Some(name) = self.lexer.has_identifier()
+            && let Some(name) = self.has_pattern_name()
         {
             // Wildcard — no condition.
             if name == "_" {
@@ -486,7 +511,7 @@ impl Parser {
                 if self.lexer.has_token("null") {
                     let absent = self.null_pattern_test(field_val.clone(), field_type);
                     cond = v_if(cond, Value::Boolean(true), absent);
-                } else if let Some(next_name) = self.lexer.has_identifier() {
+                } else if let Some(next_name) = self.has_pattern_name() {
                     let next_disc = if let Some(a_nr) =
                         self.data.def(e_nr).attr_names.get(&next_name)
                     {
@@ -540,10 +565,12 @@ impl Parser {
         };
         if let Type::Reference(s_nr, _) = rec_type.peel_link()
             && self.data.def_type(*s_nr) == DefType::Struct
-            && matches!(&self.lexer.peek().has, LexItem::Identifier(id) if *id == self.data.def(*s_nr).name())
+            && self
+                .peek_pattern_name()
+                .is_some_and(|(id, _)| id == self.data.def(*s_nr).name())
         {
             let s_nr = *s_nr;
-            self.lexer.has_identifier();
+            self.has_pattern_name();
             self.parse_struct_sub_pattern(
                 s_nr,
                 &rec_val,

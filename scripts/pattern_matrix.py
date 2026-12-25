@@ -39,11 +39,12 @@ INT_KINDS = {  # kind -> (pattern, the inputs it takes)
     "4 | 7..=8": {4, 7, 8},
     "n: 7..=8": {7, 8},
     "n: 7 | 8": {7, 8},
+    "n: (7 | 8)": {7, 8},
     "K": {7},  # K = 7, a file-scope constant
 }
 INT_PRE = (
     "K = 7;\nenum O { Nope, Val { v: integer } }\nstruct P { v: integer, w: integer }\n"
-    "struct H { items: vector<integer> }\n"
+    "struct H { items: vector<integer> }\nstruct Q { v: (integer, integer) }\n"
 )
 INT_POS = {  # position -> the body of `fn f(x: integer) -> text`
     "arm": 'match x { PAT => "h", _ => "-" }',
@@ -54,6 +55,10 @@ INT_POS = {  # position -> the body of `fn f(x: integer) -> text`
     "slice `[p, ..]`": 'v = [x, 0]; match v { [PAT, ..] => "h", _ => "-" }',
     "slice `[.., p]`": 'v = [0, x]; match v { [.., PAT] => "h", _ => "-" }',
     "slice in a field": 'hh = H { items: [x, 0] }; match hh { H { items: [PAT, ..] } => "h", _ => "-" }',
+    "slice in a tuple": 'v = [x, 0]; match (v, 0) { ([PAT, ..], _) => "h", _ => "-" }',
+    "slice in a slice": 'v = [[x, 0]]; match v { [[PAT, ..], ..] => "h", _ => "-" }',
+    "tuple in a field": 'q = Q { v: (x, 0) }; match q { Q { v: (PAT, _) } => "h", _ => "-" }',
+    "tuple in a tuple": 'match ((x, 0), 0) { ((PAT, _), _) => "h", _ => "-" }',
 }
 
 # ---- an enum value under the pattern -------------------------------------------------------
@@ -67,6 +72,9 @@ ENUM_KINDS = {
     "A | C { x: 2 }": {0, 3},
     "w: C { x }": {2, 3},
     "w: A | B": {0, 1},
+    "(A | B)": {0, 1},
+    "w: (A | B)": {0, 1},
+    "A | w: B": {0, 1},
     "E::A": {0},
 }
 ENUM_PRE = (
@@ -82,6 +90,8 @@ ENUM_POS = {
     "slice `[p, ..]`": 'v = [e, A]; match v { [PAT, ..] => "h", _ => "-" }',
     "slice `[.., p]`": 'v = [B, e]; match v { [.., PAT] => "h", _ => "-" }',
     "slice in a field": 'hh = H { items: [e, A] }; match hh { H { items: [PAT, ..] } => "h", _ => "-" }',
+    "slice in a tuple": 'v = [e, A]; match (v, 0) { ([PAT, ..], _) => "h", _ => "-" }',
+    "tuple in a tuple": 'match ((e, 0), 0) { ((PAT, _), _) => "h", _ => "-" }',
 }
 
 # ---- a text under the pattern --------------------------------------------------------------

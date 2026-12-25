@@ -58,7 +58,8 @@ impl Parser {
                         // `r` (a silent wrong arm) or refused an unknown one.  Only the plain
                         // name followed by `,` / `}` — `r..5`, `_`, a variant and a literal keep
                         // their sub-pattern meaning.
-                        if let Some(bind_name) = self.field_pattern_rename() {
+                        let (bind_name, whole) = self.field_pattern_name(&field_type);
+                        if let Some(bind_name) = bind_name {
                             self.bind_match_field_capture(
                                 variant_def_nr,
                                 attr_idx,
@@ -68,13 +69,16 @@ impl Parser {
                                 arm_stmts,
                                 name_aliases,
                             );
-                        } else if let Some(cond) = self.parse_field_sub_pattern(
-                            field_read,
-                            &field_type,
-                            arm_stmts,
-                            field_conditions,
-                            name_aliases,
-                        ) {
+                        }
+                        if !whole
+                            && let Some(cond) = self.parse_field_sub_pattern(
+                                field_read,
+                                &field_type,
+                                arm_stmts,
+                                field_conditions,
+                                name_aliases,
+                            )
+                        {
                             field_conditions.push(cond);
                         }
                     } else {
@@ -231,6 +235,52 @@ impl Parser {
             self.lexer.revert(link);
             None
         }
+    }
+
+    /// `@FR-P-Position` — the name a field's pattern gives the field, consumed: `f: r` (the
+    /// whole pattern, [`Self::field_pattern_rename`]) or the `r:` of `f: r: <pattern>`
+    /// (`@FR-P-Cap`), which still tests the field.  The flag says the pattern ends there.
+    pub(super) fn field_pattern_name(&mut self, field_type: &Type) -> (Option<String>, bool) {
+        if let Some(name) = self.field_pattern_rename() {
+            return (Some(name), true);
+        }
+        (self.pattern_capture_name(field_type), false)
+    }
+
+    /// `@FR-P-Cap` — the `name:` in front of a pattern over a value of type `tp`, consumed.  A
+    /// struct enum's alternatives keep it: their reader gives each branch its own names
+    /// ([`Self::parse_slice_alternation_element`]).
+    pub(super) fn pattern_capture_name(&mut self, tp: &Type) -> Option<String> {
+        let name = self.lexer.peek_named_arg()?;
+        if !Self::is_binding_name(&name)
+            || (matches!(self.pattern_variant_enum(tp), Some((_, true)))
+                && self.sub_pattern_lists_alternatives())
+        {
+            return None;
+        }
+        self.lexer.has_identifier();
+        self.lexer.token(":");
+        Some(name)
+    }
+
+    /// The name a pattern stands at — `V`, `Enum::V`, `lib::Enum::V` — consumed; the last name
+    /// of the path is the answer, as an arm reads it ([`Self::pattern_path_tail`]).
+    pub(super) fn has_pattern_name(&mut self) -> Option<String> {
+        let first = self.lexer.has_identifier()?;
+        self.pattern_path_tail(&first)
+    }
+
+    /// [`Self::has_pattern_name`] as a pure peek, and whether the name is a path.
+    pub(super) fn peek_pattern_name(&mut self) -> Option<(String, bool)> {
+        if !matches!(&self.lexer.peek().has, LexItem::Identifier(_)) {
+            return None;
+        }
+        let at = self.lexer.link();
+        let first = self.lexer.has_identifier()?;
+        let path = self.lexer.peek_token("::");
+        let last = self.pattern_path_tail(&first);
+        self.lexer.revert(at);
+        Some((last?, path))
     }
 
     /// A lowercase identifier other than `_` — the spelling that BINDS in a pattern.
@@ -458,16 +508,22 @@ impl Parser {
         if let Type::Reference(s_nr, _) = elm_tp.peel_link()
             && self.data.def_type(*s_nr) == DefType::Struct
         {
-            return matches!(&self.lexer.peek().has, LexItem::Identifier(id) if *id == self.data.def(*s_nr).name());
+            let s_nr = *s_nr;
+            return self
+                .peek_pattern_name()
+                .is_some_and(|(id, _)| id == self.data.def(s_nr).name());
         }
-        let Some((elm_e_nr, _)) = self.pattern_variant_enum(elm_tp) else {
+        let Some((elm_e_nr, payload)) = self.pattern_variant_enum(elm_tp) else {
             return false;
         };
-        if let LexItem::Identifier(pname) = &self.lexer.peek().has.clone() {
-            self.data.variant_of(elm_e_nr, pname) != u32::MAX
-        } else {
-            false
+        // `a: V | b: W` — each branch of a struct enum's alternatives keeps its own name.
+        if payload && self.lexer.peek_named_arg().is_some() {
+            return self.sub_pattern_lists_alternatives();
         }
+        // A path (`E::V`) names a variant and nothing else, so a wrong one is refused by the
+        // reader that knows the enum.
+        self.peek_pattern_name()
+            .is_some_and(|(id, path)| path || self.data.variant_of(elm_e_nr, &id) != u32::MAX)
     }
 
     /// How many fixed elements follow a slice `..`, counted without consuming them.

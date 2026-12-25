@@ -630,6 +630,8 @@ impl Parser {
             // beside the pattern's own names; `other: _ => …` is the catch-all that binds it.
             let root_capture =
                 self.root_capture(&subject_val, &subject_type, &mut hoisted_bindings);
+            // `@FR-G-Pat-Group` — `(A | B) =>`: the parentheses group the arm's alternatives.
+            let grouped = self.lexer.has_token("(");
             let Some(first_ident) = self.lexer.has_identifier() else {
                 if !self.first_pass {
                     diagnostic!(
@@ -1172,6 +1174,10 @@ impl Parser {
                         }
                     }
                 }
+            }
+
+            if grouped {
+                self.lexer.token(")");
             }
 
             // parse optional guard clause after pattern + field bindings.
@@ -2045,19 +2051,23 @@ impl Parser {
                     let field_val = self.get_field(s_nr, attr_idx, subject.clone());
                     let field_type = self.data.attr_type(s_nr, attr_idx);
                     if self.lexer.has_token(":") {
-                        if let Some(bind_name) = self.field_pattern_rename() {
+                        let (bind_name, whole) = self.field_pattern_name(&field_type);
+                        if let Some(bind_name) = bind_name {
                             let v = self.pattern_binding(&bind_name, &field_type);
                             self.vars.defined(v);
                             let bound = self.pattern_field_value(s_nr, attr_idx, subject.clone());
                             arm_stmts.push(v_set(v, bound));
                             self.mark_field_capture_view(v, &field_type, subject);
-                        } else if let Some(cond) = self.parse_field_sub_pattern(
-                            field_val,
-                            &field_type,
-                            arm_stmts,
-                            field_conditions,
-                            name_aliases,
-                        ) {
+                        }
+                        if !whole
+                            && let Some(cond) = self.parse_field_sub_pattern(
+                                field_val,
+                                &field_type,
+                                arm_stmts,
+                                field_conditions,
+                                name_aliases,
+                            )
+                        {
                             field_conditions.push(cond);
                         }
                     } else {
@@ -2170,20 +2180,24 @@ impl Parser {
                         // `@FR-P-Point` — a bare lowercase NAME is a binding under that name
                         // (`P { y: v }`), as the variant arm reads it; read as a value it
                         // compared against an outer `v` (loft#1885).
-                        if let Some(bind_name) = self.field_pattern_rename() {
+                        let (bind_name, whole) = self.field_pattern_name(&field_type);
+                        if let Some(bind_name) = bind_name {
                             let v = self.pattern_binding(&bind_name, &field_type);
                             self.vars.defined(v);
                             let bound =
                                 self.pattern_field_value(e_nr, attr_idx, subject_val.clone());
                             binds.push(v_set(v, bound));
                             self.mark_field_capture_view(v, &field_type, subject_val);
-                        } else if let Some(cond) = self.parse_field_sub_pattern(
-                            field_val,
-                            &field_type,
-                            binds,
-                            conds,
-                            &mut name_aliases,
-                        ) {
+                        }
+                        if !whole
+                            && let Some(cond) = self.parse_field_sub_pattern(
+                                field_val,
+                                &field_type,
+                                binds,
+                                conds,
+                                &mut name_aliases,
+                            )
+                        {
                             conds.push(cond);
                         }
                         // The names a sub-pattern bound belong to this arm; its end

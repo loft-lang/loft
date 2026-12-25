@@ -11,6 +11,10 @@ use super::{
 };
 use crate::data::Deps;
 
+/// One branch of a single-element alternation: the variant's discriminant and definition, the
+/// fields it names (`name`, attribute, type), and its fields' own tests.
+type AlternationBranch = (i32, u32, Vec<(String, usize, Type)>, Vec<Value>);
+
 impl Parser {
     /// @PLN35 Phase 6 (L3.4, P-Rep) — a repetition `[ head…, ( [name:] V )*[(Sep)] [tail…]
     /// [, ..rest] ]` / `…+`.  The body `V` is one variant of the struct-enum element type; the
@@ -1312,9 +1316,10 @@ impl Parser {
         if parens {
             self.lexer.token("(");
         }
-        // (disc, variant_def_nr, fields: [(name, attr_idx, type)]) — an `attr_idx` of
-        // `usize::MAX` is a `name:` capture of the WHOLE element (`@FR-P-Cap`).
-        let mut alts: Vec<(i32, u32, Vec<(String, usize, Type)>)> = Vec::new();
+        // (disc, variant_def_nr, fields: [(name, attr_idx, type)], tests) — an `attr_idx` of
+        // `usize::MAX` is a `name:` capture of the WHOLE element (`@FR-P-Cap`); `tests` are the
+        // conditions the branch's own field patterns add to its tag (`@FR-P-Point`).
+        let mut alts: Vec<AlternationBranch> = Vec::new();
         let elem_tp = Type::Enum(e_nr, true, crate::data::Deps::none());
         loop {
             // `(G-Pat-Prec)` — `a:V | b:W` is `(a:V) | (b:W)`: a branch may capture the element
@@ -1324,7 +1329,7 @@ impl Parser {
                 self.lexer.has_identifier();
                 self.lexer.token(":");
             }
-            let Some(vname) = self.lexer.has_identifier() else {
+            let Some(vname) = self.has_pattern_name() else {
                 if !self.first_pass {
                     diagnostic!(
                         self.lexer,
@@ -1359,6 +1364,7 @@ impl Parser {
                 0
             };
             let mut fields: Vec<(String, usize, Type)> = Vec::new();
+            let mut tests: Vec<Value> = Vec::new();
             if let Some(cap) = branch_capture {
                 fields.push((cap, usize::MAX, elem_tp.clone()));
             }
@@ -1375,28 +1381,17 @@ impl Parser {
                         None
                     };
                     // `f: name` binds the field under another name, and `f: _` does not bind it
-                    // — the spellings a fixed slice element takes (`@FR-P-Cap`); a nested pattern
-                    // after the `:` is the fixed element's form, refused here by name.
+                    // — the spellings a fixed slice element takes (`@FR-P-Cap`).  A nested pattern
+                    // after the `:` tests the field as it does anywhere (`@FR-P-Position`): the
+                    // branch matches where its tag and its fields' tests do.
                     let mut bind = Some(fname.clone());
                     if self.lexer.has_token(":") {
-                        if self.lexer.has_wildcard() {
-                            bind = None;
-                        } else if let LexItem::Identifier(id) = self.lexer.peek().has.clone()
-                            && id.chars().next().is_some_and(char::is_lowercase)
+                        let field_type = attr.as_ref().map_or(Type::Void, |(_, t)| t.clone());
+                        let (name, whole) = self.field_pattern_name(&field_type);
+                        bind = name;
+                        if !whole
+                            && !self.alternation_field_test(elem, vdef, attr.as_ref(), &mut tests)
                         {
-                            self.lexer.has_identifier();
-                            bind = Some(id);
-                        } else {
-                            if !self.first_pass {
-                                diagnostic!(
-                                    self.lexer,
-                                    Level::Error,
-                                    "a field of an alternation branch binds a name (`{fname}: x`) \
-                                     or nothing (`{fname}: _`); a nested pattern belongs in a \
-                                     fixed element"
-                                );
-                            }
-                            self.skip_rest_of_slice();
                             return;
                         }
                     }
@@ -1425,7 +1420,7 @@ impl Parser {
                 self.lexer.token("}");
             }
             if valid {
-                alts.push((disc, vdef, fields));
+                alts.push((disc, vdef, fields, tests));
             }
             if !self.lexer.has_token("|") {
                 break;
@@ -1438,14 +1433,22 @@ impl Parser {
             return;
         }
 
-        // Tag-disjunction: OR of each branch's tag test on the element.
-        let mut cond = {
-            let tag = self.elem_tag_int(elem.clone());
-            self.cl("OpEqInt", &[tag, Value::Int(alts[0].0)])
-        };
-        for (disc, _, _) in &alts[1..] {
-            let tag = self.elem_tag_int(elem.clone());
-            let t = self.cl("OpEqInt", &[tag, Value::Int(*disc)]);
+        // `@FR-P-Cap` — `w: A | B`: a name before the FIRST alternative, where no other one has
+        // its own, names the value whichever alternative takes it, as in an arm.
+        let with_capture: Vec<usize> = (0..alts.len())
+            .filter(|&i| alts[i].2.iter().any(|(_, at, _)| *at == usize::MAX))
+            .collect();
+        if with_capture == [0] {
+            let whole = alts[0].2[0].clone();
+            for branch in &mut alts[1..] {
+                branch.2.insert(0, whole.clone());
+            }
+        }
+
+        // Disjunction: OR of each branch's test on the element.
+        let mut cond = self.alternation_branch_test(elem, &alts[0]);
+        for branch in &alts[1..] {
+            let t = self.alternation_branch_test(elem, branch);
             cond = v_if(cond, Value::Boolean(true), t);
         }
         elem_conds.push(cond);
@@ -1455,7 +1458,7 @@ impl Parser {
         // that type, a name in only SOME becomes `option<T>` — the absent branches read
         // null through the else-chain.  Order follows first appearance.
         let mut names: Vec<(String, Type)> = Vec::new();
-        for (_, _, fields) in &alts {
+        for (_, _, fields, _) in &alts {
             for (fname, _, ftype) in fields {
                 if let Some((_, seen)) = names.iter().find(|(n, _)| n == fname) {
                     if !self.first_pass && !match_arm_types_unify(seen, ftype) {
@@ -1477,7 +1480,7 @@ impl Parser {
         for (fname, ftype) in &names {
             let present_in_all = alts
                 .iter()
-                .all(|(_, _, fields)| fields.iter().any(|(n, _, _)| n == fname));
+                .all(|(_, _, fields, _)| fields.iter().any(|(n, _, _)| n == fname));
             let var_type = if present_in_all {
                 ftype.clone()
             } else {
@@ -1492,15 +1495,15 @@ impl Parser {
             // lacking `f` is simply skipped — its tag falls through to the null else,
             // which is exactly the `option<T>` null a partial-overlap capture wants.
             let mut acc = self.absent_capture(&var_type);
-            for (disc, vdef, fields) in alts.iter().rev() {
+            for branch in alts.iter().rev() {
+                let (_, vdef, fields, _) = branch;
                 if let Some((_, attr_idx, _)) = fields.iter().find(|(n, _, _)| n == fname) {
                     let read = if *attr_idx == usize::MAX {
                         elem.clone()
                     } else {
                         self.pattern_field_value(*vdef, *attr_idx, elem.clone())
                     };
-                    let tag = self.elem_tag_int(elem.clone());
-                    let test = self.cl("OpEqInt", &[tag, Value::Int(*disc)]);
+                    let test = self.alternation_branch_test(elem, branch);
                     acc = v_if(test, read, acc);
                 }
             }
@@ -1523,5 +1526,54 @@ impl Parser {
                 self.vars.set_type(v_nr, bound_tp);
             }
         }
+    }
+
+    /// Does the element take this branch of an alternation: its tag, and its fields' tests?
+    fn alternation_branch_test(&mut self, elem: &Value, branch: &AlternationBranch) -> Value {
+        let tag = self.elem_tag_int(elem.clone());
+        let mut test = self.cl("OpEqInt", &[tag, Value::Int(branch.0)]);
+        for t in &branch.3 {
+            test = v_if(test, t.clone(), Value::Boolean(false));
+        }
+        test
+    }
+
+    /// `@FR-P-Position` — the pattern of one field of an alternation's branch, its tests added
+    /// to `tests`.  It may not bind a name: the branch's captures are read by which branch
+    /// matched, and a name inside the field's own pattern has no such read.  False where that
+    /// was refused and the rest of the pattern stepped over.
+    fn alternation_field_test(
+        &mut self,
+        elem: &Value,
+        vdef: u32,
+        attr: Option<&(usize, Type)>,
+        tests: &mut Vec<Value>,
+    ) -> bool {
+        let Some((idx, field_type)) = attr else {
+            self.lexer.recover_to(&[",", "}"]);
+            return true;
+        };
+        let read = self.get_field(vdef, *idx, elem.clone());
+        let mut binds: Vec<Value> = Vec::new();
+        let mut aliases: Vec<(String, Option<u16>)> = Vec::new();
+        let mut conds: Vec<Value> = Vec::new();
+        let own =
+            self.parse_field_sub_pattern(read, field_type, &mut binds, &mut conds, &mut aliases);
+        self.pattern_binds_pending.append(&mut aliases);
+        tests.append(&mut conds);
+        tests.extend(own);
+        if binds.is_empty() {
+            return true;
+        }
+        if !self.first_pass {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "a name inside a field's own pattern cannot be bound by one of several \
+                 alternatives — bind the field itself (`field: x`), or write each alternative \
+                 as an arm of its own"
+            );
+        }
+        true
     }
 }

@@ -531,7 +531,11 @@ impl Parser {
             // binds the sub-slice the group matched.  Read before the group is classified, so the
             // group's own handler binds it.  A cursor pattern's `name: rule` is not this.
             let mut group_cap: Option<String> = None;
-            if !has_rest && self.match_cursor.is_none() && self.lexer.peek_named_arg().is_some() {
+            if !has_rest
+                && self.match_cursor.is_none()
+                && matches!(self.pattern_variant_enum(elm_tp), Some((_, true)))
+                && self.lexer.peek_named_arg().is_some()
+            {
                 let lnk = self.lexer.link();
                 let name = self.lexer.has_identifier();
                 self.lexer.token(":");
@@ -546,15 +550,12 @@ impl Parser {
             } else {
                 SliceGroupKind::Other
             };
-            if group_cap.is_some() && group_kind == SliceGroupKind::Other && !self.first_pass {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "`{}:( … )` captures a GROUP — a `( … )?`, `( … | … )` or `( … )*` over a \
-                     struct-enum element; this `( … )` is none of those",
-                    group_cap.as_deref().unwrap_or("")
-                );
-            }
+            // `w: (A | B)` groups the alternatives of ONE element, so `w` names that element.
+            let elem_cap = if group_kind == SliceGroupKind::Other {
+                group_cap.take()
+            } else {
+                None
+            };
             if self.lexer.has_token("..") {
                 // @PLN35 Phase 2 (P-Rest) — `..name` with the name ADJACENT to `..` (no
                 // comma) captures the tail sub-slice as a FRESH vector. `.., x` (a comma
@@ -640,7 +641,6 @@ impl Parser {
                 seg_start = head.len();
             } else if self.pattern_variant_enum(elm_tp).is_none()
                 && let Some(is_rep) = self.peek_scalar_type_capture()
-                && (is_rep || !has_rest)
             {
                 // @PLN35 slice 1 — a scalar type-annotated capture `name:Type` (single —
                 // a type-as-match that always holds for the element type) OR its
@@ -692,7 +692,11 @@ impl Parser {
                 // Single `name:Type`: bind `name = v[pos]`; the annotation matches the
                 // element type so no condition is needed (a "_" keeps position alignment
                 // for following bare-name indices).
-                let position = (head.len() - seg_start) as i32;
+                let position = if has_rest {
+                    -(tail_total - tail.len() as i32)
+                } else {
+                    (head.len() - seg_start) as i32
+                };
                 let name = self.lexer.has_identifier().unwrap();
                 self.lexer.token(":");
                 let tname = self.lexer.has_identifier().unwrap_or_default();
@@ -709,17 +713,23 @@ impl Parser {
                 let val = self.read_slice_elem(v, elm_size, elm_tp, Value::Int(position));
                 bindings.push(v_set(bind_nr, val));
                 self.mark_slice_element_view(bind_nr, elm_tp, borrow_src);
-                head.push("_".to_string());
-            } else if !has_rest && self.lexer.peek_named_arg().is_some() {
+                if has_rest {
+                    tail.push("_".to_string());
+                } else {
+                    head.push("_".to_string());
+                }
+            } else if let Some(name) = elem_cap.or_else(|| self.pattern_capture_name(elm_tp)) {
                 // @PLN35 Phase 2 (P-Cap) — `name:pat` element capture. Bind the whole
                 // element to `name` (a VIEW of the subject, exactly the read a bare head
                 // binding emits) AND require sub-pattern `pat` to match the same element.
-                // Head position only (before any `..`); a `_` placeholder keeps the
-                // position count aligned for following bare-name indices, as the variant
-                // sub-pattern branch does.
-                let name = self.lexer.has_identifier().unwrap();
-                self.lexer.token(":");
-                let position = (head.len() - seg_start) as i32;
+                // Before the rest it reads from the front, after it from the end; a `_`
+                // placeholder keeps the position count aligned for following bare-name indices,
+                // as the variant sub-pattern branch does.
+                let position = if has_rest {
+                    -(tail_total - tail.len() as i32)
+                } else {
+                    (head.len() - seg_start) as i32
+                };
                 // Bind name = v[position] — the same read as the head-binding loop below.
                 let bind_nr = self.pattern_binding(&name, elm_tp);
                 self.vars.defined(bind_nr);
@@ -744,7 +754,11 @@ impl Parser {
                 elem_conds.append(&mut sub_conds);
                 // The names a sub-pattern bound belong to this arm; its end restores them.
                 self.pattern_binds_pending.append(&mut aliases);
-                head.push("_".to_string());
+                if has_rest {
+                    tail.push("_".to_string());
+                } else {
+                    head.push("_".to_string());
+                }
             } else if self.peek_is_variant_subpattern(elm_tp) {
                 // Read v[pos] and tag-test + bind via parse_field_sub_pattern; a "_"
                 // placeholder keeps the position count so following bare-name indices align.
@@ -913,15 +927,18 @@ impl Parser {
                 } else {
                     head.push("_".to_string());
                 }
-            } else if !has_rest && self.lexer.peek_token("(") {
-                // @PLN35 Phase 4 (P-Alt) — a parenthesized single-element alternation
-                // `( V1 { f } | V2 { f } )` in a head slice-element position. Tag-test
-                // the element against each branch and bind the shared captures from the
-                // matching variant's offsets. A `_` placeholder keeps position alignment
-                // for following bare-name indices, as the variant sub-pattern branch does.
+            } else if self.lexer.peek_token("(") {
+                // `@FR-G-Pat-Group` — a parenthesised alternation of ONE element, `(A | B)` or
+                // `(7 | 8)`, before the rest or after it: the reading a field and a tuple element
+                // give it.  A `_` placeholder keeps position alignment for following bare-name
+                // indices, as the variant sub-pattern branch does.
+                let position = if has_rest {
+                    -(tail_total - tail.len() as i32)
+                } else {
+                    (head.len() - seg_start) as i32
+                };
+                let read = self.read_slice_elem(v, elm_size, elm_tp, Value::Int(position));
                 if let Some((e_nr, true)) = self.pattern_variant_enum(elm_tp) {
-                    let position = (head.len() - seg_start) as i32;
-                    let read = self.read_slice_elem(v, elm_size, elm_tp, Value::Int(position));
                     self.parse_slice_alternation_element(
                         e_nr,
                         &read,
@@ -930,20 +947,28 @@ impl Parser {
                         elem_conds,
                         true,
                     );
-                    head.push("_".to_string());
                 } else {
-                    if !self.first_pass {
-                        let elm_name = self.slice_element_name(elm_tp);
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "an alternation `( … | … )` slice element needs a struct-enum element type, not `{elm_name}`"
-                        );
+                    let mut sub_conds: Vec<Value> = Vec::new();
+                    let mut aliases: Vec<(String, Option<u16>)> = Vec::new();
+                    if let Some(c) = self.parse_field_sub_pattern(
+                        read,
+                        elm_tp,
+                        bindings,
+                        &mut sub_conds,
+                        &mut aliases,
+                    ) {
+                        elem_conds.push(c);
                     }
-                    self.skip_rest_of_slice();
-                    break;
+                    elem_conds.append(&mut sub_conds);
+                    self.pattern_binds_pending.append(&mut aliases);
+                }
+                if has_rest {
+                    tail.push("_".to_string());
+                } else {
+                    head.push("_".to_string());
                 }
             } else if self.peek_is_slice_literal()
+                || self.lexer.peek_token("[")
                 || self.lexer.peek_token("null")
                 || self.peek_constant_pattern(elm_tp)
             {
@@ -961,6 +986,7 @@ impl Parser {
                     (head.len() - seg_start) as i32
                 };
                 if self.peek_constant_pattern(elm_tp)
+                    || self.lexer.peek_token("[")
                     || self.lexer.peek_token("null")
                     || (self.pattern_variant_enum(elm_tp).is_none() && self.peek_literal_goes_on())
                 {
@@ -1258,6 +1284,154 @@ impl Parser {
         found
     }
 
+    /// `@FR-P-Position` — a slice pattern over a vector, or a tuple pattern over a tuple, below
+    /// the arm: the value at this position is read into a view of its own, which the pattern's
+    /// tests ask and, once the arm commits, its bindings read again.  Several of them
+    /// (`[1, ..] | [2, ..]`) are alternatives that bind nothing.  Answers the test.
+    pub(super) fn parse_nested_sequences(
+        &mut self,
+        value: &Value,
+        tp: &Type,
+        arm_stmts: &mut Vec<Value>,
+    ) -> Option<Value> {
+        let mut test: Option<Value> = None;
+        let mut listed = false;
+        loop {
+            let mut binds: Vec<Value> = Vec::new();
+            let one = if self.lexer.peek_token("[") {
+                Some(self.parse_nested_slice(value, tp, &mut binds))
+            } else {
+                self.parse_nested_tuple(value, tp, &mut binds)
+            };
+            let more = self.lexer.has_token("|");
+            if (more || listed) && !binds.is_empty() && !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a name cannot be bound by one of several alternatives here — write each \
+                     alternative as an arm of its own"
+                );
+            }
+            arm_stmts.append(&mut binds);
+            test = if listed {
+                match (test, one) {
+                    (Some(a), Some(b)) => Some(v_if(a, Value::Boolean(true), b)),
+                    _ => None,
+                }
+            } else {
+                one
+            };
+            listed = true;
+            if !more {
+                return test;
+            }
+        }
+    }
+
+    /// The slice pattern half of [`Self::parse_nested_sequences`], the lexer at its `[`.
+    fn parse_nested_slice(&mut self, value: &Value, tp: &Type, binds: &mut Vec<Value>) -> Value {
+        let Type::Vector(elm, _) = tp.peel_link().base().clone() else {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a slice pattern `[…]` takes a vector apart, and this value is {}",
+                    tp.source_name(&self.data)
+                );
+            }
+            self.lexer.token("[");
+            self.skip_rest_of_slice();
+            return Value::Boolean(false);
+        };
+        self.lexer.token("[");
+        let elm_tp = *elm;
+        let v = self.create_unique(
+            "slice_sub",
+            &Type::Vector(Box::new(elm_tp.clone()), Deps::none()),
+        );
+        self.vars.defined(v);
+        // A view of the place the outer pattern stands at: it frees nothing (`@FR-P-Cap-View`).
+        self.vars.set_skip_free(v);
+        let borrow_src = self.match_borrow_source(value).unwrap_or(v);
+        if borrow_src != v {
+            self.vars.depend(v, borrow_src);
+        }
+        let elm_size = match self.type_var_elem_stride(&elm_tp) {
+            Some(stride) => Value::Int(stride),
+            None => Value::Int(self.element_store_size(&elm_tp)),
+        };
+        let subject = SliceSubject {
+            v,
+            elm_tp: &elm_tp,
+            elm_size: &elm_size,
+            borrow_src,
+        };
+        // The arm's own slice, or its cursor, goes on after this one.
+        let cursor = self.match_cursor.take();
+        let consumes = self.slice_consumes;
+        let mut cond = None;
+        let mut elem_conds = Vec::new();
+        let mut prechain = Vec::new();
+        let mut inner: Vec<Value> = Vec::new();
+        self.parse_slice_pattern(
+            &subject,
+            &mut inner,
+            &mut cond,
+            &mut elem_conds,
+            &mut prechain,
+        );
+        self.match_cursor = cursor;
+        self.slice_consumes = consumes;
+        if !inner.is_empty() {
+            binds.push(v_set(v, value.clone()));
+            binds.append(&mut inner);
+        }
+        let mut test = cond.unwrap_or(Value::Boolean(true));
+        // `@FR-M-Absent` — an absent vector reads as length 0, and no slice pattern takes it.
+        if matches!(tp, Type::Optional(_))
+            && let Some(there) = self.null_test(Value::Var(v), tp, true)
+        {
+            test = v_if(there, test, Value::Boolean(false));
+        }
+        v_block(
+            vec![v_set(v, value.clone()), test],
+            Type::Boolean,
+            "nested slice test",
+        )
+    }
+
+    /// The tuple pattern half of [`Self::parse_nested_sequences`], the lexer at its `(`.
+    fn parse_nested_tuple(
+        &mut self,
+        value: &Value,
+        tp: &Type,
+        binds: &mut Vec<Value>,
+    ) -> Option<Value> {
+        self.lexer.token("(");
+        let Type::Tuple(elems) = tp.base().clone() else {
+            self.lexer.recover_to(&[")"]);
+            self.lexer.has_token(")");
+            return None;
+        };
+        let tmp = self.create_unique("tuple_sub", tp);
+        self.vars.defined(tmp);
+        let mut inner: Vec<Value> = Vec::new();
+        let mut tests: Vec<Value> = Vec::new();
+        self.parse_tuple_pattern_elements(tmp, &elems, &mut inner, &mut tests);
+        if !inner.is_empty() {
+            binds.push(v_set(tmp, value.clone()));
+            binds.append(&mut inner);
+        }
+        let test = tests
+            .into_iter()
+            .reduce(|a, b| v_if(a, b, Value::Boolean(false)))?;
+        Some(v_block(
+            vec![v_set(tmp, value.clone()), test],
+            Type::Boolean,
+            "nested tuple test",
+        ))
+    }
+
     /// The elements of a tuple pattern `( p₀, p₁, … )` over the tuple held in `tmp`, the lexer just
     /// past the `(`; consumes through the `)`.  Each position is `_`, a binding, a literal or a
     /// variant sub-pattern — `@FR-P-Point`: a tuple element is ONE value.  A binding lands in
@@ -1317,11 +1491,7 @@ impl Parser {
             let elem_get = Value::TupleGet(tmp, i as u16);
             // @FR-P-Cap at a tuple element — `(whole: Circle { r }, k)` binds the element as a
             // bare name does, and the sub-pattern after the `:` still tests it.
-            if let Some(name) = self.lexer.peek_named_arg()
-                && Self::is_binding_name(&name)
-            {
-                self.lexer.has_identifier();
-                self.lexer.token(":");
+            if let Some(name) = self.pattern_capture_name(&elem_type) {
                 let bind_nr = self.pattern_binding(&name, &elem_type);
                 self.vars.defined(bind_nr);
                 self.tuple_pattern_element(i, Some(bind_nr)); // @PLN187
@@ -1348,11 +1518,12 @@ impl Parser {
                 elem_conds.append(&mut sub_conds);
                 // The names a sub-pattern bound belong to this arm; its end restores them.
                 self.pattern_binds_pending.append(&mut aliases);
-            } else if !matches!(elem_type.base(), Type::Tuple(_))
-                && (self.lexer.peek_token("(")
-                    || self.lexer.peek_token("null")
-                    || self.peek_literal_goes_on()
-                    || self.peek_constant_pattern(&elem_type))
+            } else if self.lexer.peek_token("(")
+                || self.lexer.peek_token("[")
+                || (!matches!(elem_type.base(), Type::Tuple(_))
+                    && (self.lexer.peek_token("null")
+                        || self.peek_literal_goes_on()
+                        || self.peek_constant_pattern(&elem_type)))
             {
                 // `@FR-P-Position` — `@FR-P-Alt`, `@FR-P-Range`, `@FR-G-Pat-Group` at a tuple
                 // element: `(7 | 8, _)`, `(7..=8, _)`, `((7 | 8), _)`: the reading a field and an arm
