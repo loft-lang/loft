@@ -8042,7 +8042,7 @@ fn main() {
             if !fa::exists(std::path::Path::new(&entry)) {
                 eprintln!(
                     "loft build: entry `{entry}` not found — run in a project dir (with a \
-                     loft.toml declaring [package] entry / name), or pass a .loft file."
+                     loft.toml declaring [library] entry or [package] name), or pass a .loft file."
                 );
                 std::process::exit(1);
             }
