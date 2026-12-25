@@ -257,6 +257,7 @@ scripts/runtime_lifetime.py	--help
 scripts/scaling-guard.sh	--help
 scripts/script_twins.sh	--list
 scripts/scripts_named.py	--help
+scripts/skill_claims.py	--help
 scripts/skills-review.py	--help
 scripts/slot_matrix.py	check
 scripts/slot_sequence.py	--help

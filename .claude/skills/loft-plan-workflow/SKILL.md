@@ -324,7 +324,7 @@ Everything above is tree-agnostic.  This section is the **only** loft-specific p
 | Consumer (dogfood) repos + their trackers | `moros` ([`jjstwerff/moros`](https://github.com/jjstwerff/moros/issues), `plans/<N>-<slug>/`, its own `plan-check` make target) · `dryopea` · `crawler` · `lib/markdown`.  Each keeps its own issue numbers and its own `plans/README.md` binding; the method above is shared verbatim |
 | Where a consumer files an ENGINE defect | `loft-lang/loft` issues (`bug_report`), `sev:`/`area:` + a verified `wa:*` + `hit-by:<project>` label (and `silent-wrong` when it answers wrong quietly; `CLAUDE.md § Bug-filing policy`) — never a plan in the consumer repo |
 | Branch / commit / bug-filing policy | `CLAUDE.md` |
-| Full dev procedures (rebase, commit hygiene) | `doc/claude/DEVELOPMENT.md` |
+| Full dev procedures (keeping current, commit hygiene) | `doc/claude/DEVELOPMENT.md` |
 
 
 ---

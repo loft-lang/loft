@@ -191,6 +191,9 @@ A suite cell runs on both backends through `loft --tests` (`make suite`, the req
 - The wasm leg of a corpus file is the C sweep (`scripts/c_sweep.py --wasm` over
   `scripts/corpus_files.sh`), not a test binary.
 
+A test is a zero-parameter function with **`#test`** on the line before it; its name means nothing,
+and a file that marks none runs every zero-parameter function, helpers included.
+
 ### What a `.loft` test asserts with
 
 **Three asserts: `assert(cond, msg)`, `assert_eq(got, want, what)` and `assert_ne(got,

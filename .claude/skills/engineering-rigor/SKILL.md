@@ -272,14 +272,14 @@ engine, the **dogfood loop** — real consumers, not toys — which converts an 
 known one, each harvested lesson widening the next matrix. This skill makes the *visible* axes
 safe; the dogfood loop grows what is visible.
 
-## Keep `git diff main` usable — one branch, rebase often
+## Keep `git diff main` usable — one branch, kept current
 
 For a refactor the sharpest instrument is **`git diff main`**: it shows your delta and lets you
 read the known-good baseline without touching your tree (`git show origin/main:f` — never `git
 checkout … -- f`, which silently discards uncommitted work; undo a probe with the inverse edit,
 and commit before anything that rewrites the working tree). It works only while you stay on
 **one** branch held **close to main** — build everything there (mixed topics are fine) and
-**rebase on `origin/main` often**. Per-topic branches, or a branch left to diverge, poison the
+**bring it up to date often**, the way the repository's own policy says. Per-topic branches, or a branch left to diverge, poison the
 diff with merge noise and make overlapping work un-mergeable later (a squash upstream against
 your original commits is a guaranteed conflict). Follow the repository's own branch and
 pull-request policy.
@@ -324,6 +324,7 @@ debugging policy and test layout.
   § The trigger: the full story of evolving the representation.
 - **Branches here** — one hostname-prefixed branch held close to `main`; never create one
   without the owner's ask; with a PR open on it, push nothing to it and stack further work on
-  `<host>-pr<N>-next`, rebasing onto `main` after the merge (CLAUDE.md § Branch policy, rules
-  3–5; `doc/claude/DEVELOPMENT.md` § "Stay close to main — rebase rigorously"; a rebase onto a
-  squash: `doc/claude/JOINING.md`).
+  `<host>-pr<N>-next`.  A branch gets current by merging `integration-ready`
+  (`scripts/integration.py update`), never `main` and never by a rebase (CLAUDE.md § Branch
+  policy, rules 3–6; `doc/claude/DEVELOPMENT.md` § Stay close to `main`; a squash that carried
+  your commits: `doc/claude/JOINING.md`).

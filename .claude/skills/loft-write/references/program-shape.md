@@ -52,7 +52,7 @@ for v in collection {
     v#count    // iterations completed so far (all types)
     v#first    // true for first element (all types)
     v#last     // true for the last element; refused on a filtered loop, hash, spatial, trie
-    v#next     // byte offset after current char (text only)
+    v#after    // byte offset after current char (text only)
     v#remove   // remove current element (plain or filtered; vector, slice or keyed collection)
     v#break    // leave THIS loop (a jump, not a value)
 }
@@ -62,7 +62,7 @@ for v in collection {
 fielded variants is walked too: `for c in Color`, `for c in Green..`, `rev(Color)`.
 
 **A cursor** is any source a `for` walks, made with `as`: `it = v as iterator<integer>`.  The
-loop and every function handed `it` step the same stream: `next(it) ?? break`, `peek(it)`
+loop and every function handed `it` step the same stream: `it#next ?? break`, `peek(it)`
 (the next item, left in place), `it#break` from a helper ends the caller's `for x in it`.  What
 a cursor keeps is in its type — `it#count` needs `iterator<T[#count]>`, a helper that breaks
 takes `iterator<T[#break]>`, and the error names the missing one.  The full rules:
