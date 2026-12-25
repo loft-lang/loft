@@ -1684,6 +1684,52 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
               if e.p.nodes[tpe] is PWild {
                 continue;
               }
+              // `@FR-P-Position` — `@FR-P-Alt`, `@FR-P-Range`, `@FR-G-Pat-Group` at a scalar or text member:
+              // `(7 | 8, _)`, `(7..=8, _)`, `((7 | 8), _)`: one read of the member into
+              // `_fp_subj_N`, each alternative tested on it (`parse_field_sub_pattern`, the
+              // reading a field takes).  `n: 7 | 8` parses as an alternation whose first
+              // member is the capture: the name binds the member, its pattern is the first test.
+              tsub_scalar = struct_enum_of(e, et) < 0 && !(el_types::base(et) is TyEnum) && (el_ex_call::scalar(el_types::base(et)) || el_types::base(et) is TyText);
+              if tsub_scalar && (e.p.nodes[tpe] is PRange || e.p.nodes[tpe] is PAlt || e.p.nodes[tpe] is PGroup) {
+                match e.p.nodes[tpe] {
+                  PAlt { alts: tca } => {
+                    match e.p.nodes[tca[0] ?? -1] {
+                      PCap { name: tan } => {
+                        tav = pattern_bind(vars, tan, et, tnames);
+                        tbinds += [el_ir::v_set(tav, tget)];
+                      },
+                      _ => {}
+                    }
+                  },
+                  _ => {}
+                }
+                tfp = el_vars::create_unique(vars, "fp_subj", et);
+                el_vars::set_defined(vars, tfp);
+                tsc: ir::Node? = null;
+                match e.p.nodes[tpe] {
+                  PAlt { alts: tsa0 } => {
+                    tchain = ir::NdNull;
+                    for tm0 in tsa0 {
+                      tm = match e.p.nodes[tm0] { PCap { pat: tmp0 } => tmp0 ?? tm0, _ => tm0 };
+                      tmc = el_ex_pattern::sub_pattern_cond(e, vars, tm, tfp, et);
+                      if tmc == null {
+                        return null;
+                      }
+                      tchain = if tchain is NdNull { tmc! } else { el_ir::v_if(tchain, ir::NdBoolean { b: true }, tmc!) };
+                    }
+                    tsc = tchain;
+                  },
+                  _ => {
+                    tsc = el_ex_pattern::sub_pattern_cond(e, vars, tpe, tfp, et);
+                  }
+                }
+                if tsc == null {
+                  return null;
+                }
+                tblk = el_ir::v_block([el_ir::v_set(tfp, tget), tsc!], ir::TyBoolean, "field_sub");
+                cond = if cond == null { tblk } else { el_ir::v_if(cond!, tblk, ir::NdBoolean { b: false }) };
+                continue;
+              }
               match e.p.nodes[tpe] {
                 PLit { e: tle } => {
                   if tle == null || struct_enum_of(e, et) >= 0 {
@@ -4029,11 +4075,27 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
             sub = el0;
             is_pcap = true;
           },
+          // `@FR-P-Position`, `@FR-P-Alt` — `[7 | 8]`: the alternatives of ONE scalar element, tested on one
+          // read of it, as a capture's alternation is with no name bound.
           _ => {
-            el::refuse(e, "a slice pattern element of this form: {syn_kind(e, el0)}");
-            return null;
+            if sed >= 0 || (el_types::base(elm) is TyEnum) {
+              el::refuse(e, "a slice pattern element of this form: {syn_kind(e, el0)}");
+              return null;
+            }
+            nm = "_";
+            sub = el0;
           }
         }
+      },
+      // `@FR-P-Range` — `[7..9]` is one element in that range: a rest is `..` with a comma
+      // before it, so a range is never read as two elements around a rest.
+      PRange { lo: _ } => {
+        if sed >= 0 {
+          el::refuse(e, "a slice pattern element of this form: {syn_kind(e, el0)}");
+          return null;
+        }
+        nm = "_";
+        sub = el0;
       },
       PRest { name } => {
         if has_rest {
