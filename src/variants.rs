@@ -62,6 +62,10 @@ pub fn rewrite_program(
         let caller = queue[at];
         at += 1;
         settle_exits(data, caller);
+        for c in lend_copies(data, caller) {
+            queue.push(c);
+            made.push(c);
+        }
         for v in hand_over_closures(data, database, caller, &mut built) {
             queue.push(v);
             made.push(v);
@@ -245,6 +249,91 @@ fn hand_over_closures(
 }
 
 /// Is `n` a call whose declared answer is a function value?
+/// `@FR-L-CapOwn`, loft#2929 — `f = made(4); either(c, f)()`: give each call whose answer nothing
+/// names, and may be `f`'s closure on one run and one of the callee's on another, a copy of `f`'s
+/// (`closure_copy`), where the callee may then own it: the answer is the caller's.  The functions
+/// made for it are handed back.
+fn lend_copies(data: &mut Data, caller: u32) -> Vec<u32> {
+    let mut made = Vec::new();
+    if crate::closure_copy::off()
+        || crate::env_once!(std::env::var_os("LOFT_NO_CALLED_ARGUMENT_ANSWER").is_some())
+        || !data.def(caller).code.any_node(&mut |n| answers_fn(data, n))
+    {
+        return made;
+    }
+    let body = data.def(caller).code.clone();
+    let vars = data.def(caller).variables.clone();
+    let cx = crate::closure_copy::Caller {
+        nr: caller,
+        vars: &vars,
+        body: &body,
+    };
+    let mut code = body.clone();
+    lend(data, &cx, &mut code, false, &mut made);
+    data.definitions[caller as usize].code = code;
+    made
+}
+
+/// Lend the copies in `n`; `unnamed_here`: a function value `n` answers goes to no name.
+fn lend(
+    data: &mut Data,
+    cx: &crate::closure_copy::Caller,
+    n: &mut Value,
+    unnamed_here: bool,
+    made: &mut Vec<u32>,
+) {
+    if unnamed_here
+        && answers_fn(data, n)
+        && wants_copy(data, cx, n)
+        && let Value::Call(f, args) = &*n
+    {
+        let reach = |d: &Data, g: u32| in_reach(d, cx.nr, g);
+        let out = crate::closure_copy::copied_call(data, cx, *f, args, &reach, made);
+        if moved_closures(data, cx.nr, cx.vars, &out, &[], &[]).is_some() {
+            *n = out;
+            return;
+        }
+    }
+    // The answer called at once is bound to the block's own temporary; an argument has no name
+    // either.
+    let temp = matches!(n, Value::Block(b) if b.name == "fn_call_tmp");
+    let here = match n {
+        Value::Call(..) | Value::CallRef(..) => true,
+        Value::Span(_) => unnamed_here,
+        _ => false,
+    };
+    let mut first = temp;
+    n.for_each_child_mut(&mut |c| {
+        let mut bound = &mut *c;
+        if std::mem::take(&mut first) {
+            while let Value::Span(s) = bound {
+                bound = &mut s.1;
+            }
+            if let Value::Set(_, inner) = bound {
+                lend(data, cx, inner, true, made);
+                return;
+            }
+        }
+        lend(data, cx, c, here, made);
+    });
+}
+
+/// May `call` answer a closure of its own, and a closure it is handed, with nobody to release the
+/// first?
+fn wants_copy(data: &Data, cx: &crate::closure_copy::Caller, call: &Value) -> bool {
+    let Value::Call(g, args) = call else {
+        return false;
+    };
+    if crate::scopes::released_here(call, cx.vars, data)
+        || moved_closures(data, cx.nr, cx.vars, call, &[], &[]).is_some()
+    {
+        return false;
+    }
+    let of = crate::closure_copy::gives(data, *g, &mut HashSet::default());
+    !of.params.is_empty()
+        && (of.own || crate::closure_copy::args_give_own(data, cx.vars, args, &of.params))
+}
+
 fn answers_fn(data: &Data, n: &Value) -> bool {
     matches!(n, Value::Call(f, _) if is_fn_ref(data.def(*f).returned()))
 }

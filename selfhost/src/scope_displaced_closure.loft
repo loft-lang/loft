@@ -26,6 +26,7 @@ use ir_pass_tree;
 use binds;
 use scope_capture_copy;
 use scope_closure_keep;
+use scope_closure_copy;
 
 // What a fn local holds at a point of the body, least known first: something this pass cannot
 // vouch for; no closure at all; a closure a call answered, which this local alone names, with those
@@ -464,6 +465,9 @@ pub fn answer_is_the_callers(b: ir::Bundle, call: ir::Node, f: ir::Function) -> 
   }
   match scope_fn::unspan(call) {
     NdCall { def_nr, args } => {
+      if scope_closure_copy::is_copier(b, def_nr) {
+        return true;
+      }
       d = b.data.definitions[def_nr]!;
       if d.def_type != 1 || ir_pass_tree::is_operator(d) || !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
         return false;

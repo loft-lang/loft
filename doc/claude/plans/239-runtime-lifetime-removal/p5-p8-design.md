@@ -312,7 +312,11 @@ build names the captured local, whose type tells them apart: no new stored fact.
 
 *Build order.*  (a) built: an argument that is a closure nobody else names goes to the moved variant
 (no copy: `copy-g*`), where a call or every arm of a branch makes it; a lambda written in the
-argument still takes the shared body; (b) the caller's copy of a named closure from a factory (`copy-a1`, `copy-a2`);
+argument still takes the shared body; (b) built: the caller's copy of a named closure from a factory
+(`copy-a1`, `copy-a2`; `src/closure_copy.rs`), where the call's answer has no name.  The copy is a
+function made from the factory (`<key>@cc`).  It declines a lambda that writes a capture, answers a
+store or builds a closure, and a capture that is a view, holds a hook, a key order, a reference or a
+closure: a copy of those would be told from the original, so they wait for S9;
 (c) the chooser, for a lambda known by number; (d) the lambda's answer and the link.
 
 *Owed across files.*  A per-file build has no moved variant of another file's function
@@ -320,11 +324,6 @@ argument still takes the shared body; (b) the caller's copy of a named closure f
 leaks its answer under `--native` and nowhere else.  A callee that only calls its argument is right:
 its header says so (`ONLY_CALLED`).  The unit of the callee has to emit the variant, or its header
 say that the caller's unit must.
-
-*Owed by the checker.*  With `LOFT_NO_CALLED_ARGUMENT_ANSWER=1`, `f = made(4); a = either(false,
-copy(f)); g = fn() { f() }` releases one closure twice, and the store records report nothing: they
-follow what `copy` answers, not that `either` may hand its argument back.  The leaks of the same
-cure they do report.
 
 *A write through a link waits for the third placement.*  The callee can release what `f = v`
 displaces only if every caller's local is that closure's one owner; after `h = f` it is not.

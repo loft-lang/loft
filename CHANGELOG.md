@@ -500,6 +500,12 @@ release refuses it and says so, rather than reading it wrong.
 had a drop hook and each record was handed to a function with its closure, the compiler never
 finished.
 
+**A closure called straight from a call that may hand back its argument is released.**  In
+`f = made(4); either(c, f)()`, where `either` answers `f` or a closure of its own, the one it made
+was never freed, and handed on (`run(either(c, f))`) a closure could be freed twice.  Answers do
+not change.  Where `f` counts or otherwise writes what it captured, name the answer first:
+`g = either(c, f); g()`.
+
 **A function that ends by calling an unnamed closure answers what that closure answers.**
 `n = made(1); pick(c, n, made(2))()` as a function's last expression answered a number out of
 nothing, or stopped the program where the answer was a struct or a vector; the native build
