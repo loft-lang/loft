@@ -3165,6 +3165,15 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
         }
         return ex(copy_keeping_keys(e, vars, crx.code, crc.code, crt), ir::TyVoid);
       }
+      // (`q += f(9)`, a vector appended to one the lambda captures: into the shared store, as a
+      // field's append writes its own.)
+      if op == "+=" && crt is TyVector && (e.first_pass || cr_ref) {
+        cx = el_ex_assign::expression(e, vars, rhs);
+        appended = el_ex_append::place_collection_append(e, vars, crx, cx, false);
+        if appended != null {
+          return appended!;
+        }
+      }
       if op == "+=" && keyed_kind(crt) && !(crt is TyVector) && !(crx.tp is TyOptional) {
         cx = el_ex_assign::expression(e, vars, rhs);
         if match el_types::base(el_types::peel_link(cx.tp)) { TyVector { inner: kvi } => struct_ref(e, kvi) >= 0 && struct_ref(e, kvi) == el_types::keyed_elem(crt), _ => false } && !(el_ir::unspan(cx.code) is NdInsert) {

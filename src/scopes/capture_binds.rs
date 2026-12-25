@@ -18,7 +18,12 @@
 //!
 //! A rebind behind the closure leaves the closure's store alone (`@FR-L-CapHeap`): from there on the
 //! name is another local again.
+//!
+//! A closure built in a block the vector outlives, and only called there, never owns (loft#2994):
+//! `if … { q = f(2); c = fn() { len(q) }; c() } len(q)` captures a view, and the vector is a local
+//! no closure captures.  So does one of two arms that each capture a `q` of their own.
 
+use super::closure_keep::OnlyCalled;
 use super::loop_names::{mentioned, rename_all};
 use crate::data::{Data, Deps, Type, Value};
 use crate::variables::Function;
@@ -45,10 +50,15 @@ pub(super) fn bind_apart(data: &mut Data, fresh: &[u32]) {
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         let mut vars = data.definitions[d as usize].variables.clone();
         let mut minted = Vec::new();
-        for q in asked {
-            if let Some(ops) = home(&mut code, q) {
-                cut(ops, q, &mut vars, data, &mut minted);
-            }
+        let shared = shared_names(&code, &asked, &vars, data);
+        // The last one first: each is declared ahead of those before it, and the scope releases its
+        // locals in the reverse of that order.
+        for &q in shared.iter().rev() {
+            let p = viewed(std::slice::from_mut(&mut code), q, &mut vars, data);
+            declared_ahead(&mut code, p, true);
+        }
+        for q in asked.into_iter().filter(|q| !shared.contains(q)) {
+            at_home(&mut code, q, &mut vars, data, &mut minted);
         }
         if let Value::Block(bl) = code.unspan_mut() {
             for &w in minted.iter().rev() {
@@ -60,19 +70,97 @@ pub(super) fn bind_apart(data: &mut Data, fresh: &[u32]) {
     }
 }
 
-/// The innermost statement list every mention of `q` is in.
-fn home(n: &mut Value, q: u16) -> Option<&mut Vec<Value>> {
-    let ops = match n.unspan_mut() {
-        Value::Block(bl) | Value::Loop(bl) => &mut bl.operators,
-        Value::Insert(ops) => ops,
-        _ => return None,
-    };
-    let mut naming = (0..ops.len()).filter(|&i| names(&ops[i], q));
-    let (first, more) = (naming.next()?, naming.next().is_some());
-    if !more && home(&mut ops[first], q).is_some() {
-        return home(&mut ops[first], q);
+/// Cut `q`'s life in the innermost statement list every mention of `q` is in: an arm's, where one
+/// arm alone names it.  `false`, and nothing changed, where `n` holds no such list.
+fn at_home(n: &mut Value, q: u16, vars: &mut Function, data: &Data, minted: &mut Vec<u16>) -> bool {
+    if !has_list(n, q) {
+        return false;
     }
-    Some(ops)
+    match n.unspan_mut() {
+        Value::Block(bl) | Value::Loop(bl) => {
+            list_at_home(&mut bl.operators, q, vars, data, minted);
+        }
+        Value::Insert(ops) => list_at_home(ops, q, vars, data, minted),
+        Value::If(_, t, f) => {
+            let arm = if names(t, q) { t } else { f };
+            at_home(arm, q, vars, data, minted);
+        }
+        _ => {}
+    }
+    true
+}
+
+fn list_at_home(
+    ops: &mut Vec<Value>,
+    q: u16,
+    vars: &mut Function,
+    data: &Data,
+    minted: &mut Vec<u16>,
+) {
+    let naming: Vec<usize> = (0..ops.len()).filter(|&i| names(&ops[i], q)).collect();
+    if let [only] = naming[..]
+        && at_home(&mut ops[only], q, vars, data, minted)
+    {
+        return;
+    }
+    cut(ops, q, vars, data, minted);
+}
+
+/// Is a statement list of `n` the one place that names `q`: its own, or one arm's alone?
+fn has_list(n: &Value, q: u16) -> bool {
+    match n.unspan() {
+        Value::Block(_) | Value::Loop(_) | Value::Insert(_) => names(n, q),
+        Value::If(test, t, f) => {
+            !names(test, q) && names(t, q) != names(f, q) && (has_list(t, q) || has_list(f, q))
+        }
+        _ => false,
+    }
+}
+
+/// The captured locals of `asked` that share their written name with another captured one: the
+/// `q` of two arms.  A record finds its capture by that name, so it cannot tell which of them it
+/// holds, and where every closure over any of them [`stays`], none of the records owns.
+fn shared_names(code: &Value, asked: &[u16], vars: &Function, data: &Data) -> Vec<u16> {
+    let namesakes = |q: u16| {
+        (0..vars.count())
+            .filter(move |&x| vars.is_captured(x) && vars.written_name(x) == vars.written_name(q))
+    };
+    if asked.iter().all(|&q| namesakes(q).count() < 2) {
+        return Vec::new();
+    }
+    let only = OnlyCalled::new(data, vars);
+    asked
+        .iter()
+        .copied()
+        .filter(|&q| {
+            namesakes(q).count() > 1
+                && namesakes(q).all(|x| {
+                    asked.contains(&x) && stays(std::slice::from_ref(code), x, data, &only)
+                })
+        })
+        .collect()
+}
+
+/// Declare `p` ahead of all else in the innermost loop body that names it, or in the function's:
+/// where a closure's record is released, which held the vector.  `false` where `n` has neither.
+fn declared_ahead(n: &mut Value, p: u16, function: bool) -> bool {
+    if !names(n, p) {
+        return false;
+    }
+    let n = n.unspan_mut();
+    let mut done = false;
+    n.for_each_child_mut(&mut |c| done = done || declared_ahead(c, p, false));
+    if done {
+        return true;
+    }
+    match n {
+        Value::Loop(bl) => bl.operators.insert(0, Value::Set(p, Box::new(Value::Null))),
+        Value::Block(bl) if function => {
+            bl.operators.insert(0, Value::Set(p, Box::new(Value::Null)));
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// Cut `q`'s life in `ops` at the first closure that captures it, and what a rebind behind that
@@ -81,10 +169,17 @@ fn cut(ops: &mut Vec<Value>, q: u16, vars: &mut Function, data: &Data, minted: &
     let Some(k) = ops.iter().position(|op| captures(op, q, data)) else {
         return;
     };
+    if binds_in(&ops[k], q) {
+        // Named by one statement alone, the vector does not outlive it.
+        let outlives = ops.iter().filter(|op| names(op, q)).count() > 1;
+        if outlives && stays(ops, q, data, &OnlyCalled::new(data, vars)) {
+            viewed(ops, q, vars, data);
+        }
+        return;
+    }
     let mut k = k;
     // The move stands behind the last bind: a view taken from there on names the captured local's.
-    if !binds_in(&ops[k], q)
-        && !bound_once(&ops[..k], q)
+    if !bound_once(&ops[..k], q)
         && let Some(at) = behind_last_bind(&ops[..k], q, vars, data)
         && !viewed_across(ops, at, q, vars)
         && let Some((taken, w)) = moved_into(&mut ops[..at], q, vars, data)
@@ -111,6 +206,117 @@ fn cut(ops: &mut Vec<Value>, q: u16, vars: &mut Function, data: &Data, minted: &
     if let Some(first) = ops.iter().position(|op| names(op, q)) {
         ops.insert(first, Value::Set(r, Box::new(Value::Null)));
     }
+}
+
+/// Does every closure over `q` in `ops` end no later than the statement list it is built in, with
+/// no bind of `q` while it lives?  It is held by a local of that list which is only called, or
+/// written as an argument of a function that only calls it.
+fn stays(ops: &[Value], q: u16, data: &Data, only: &OnlyCalled) -> bool {
+    ops.iter().enumerate().all(|(k, op)| match op.unspan() {
+        Value::Set(held, value) if is_closure(value) && captures(value, q, data) => ops[k + 1..]
+            .iter()
+            .all(|o| !binds_in(o, q) && only.local(data, o, *held)),
+        _ => placed(op, q, data, only),
+    })
+}
+
+/// [`stays`] of the closures anywhere in `n`, a statement or a value.
+fn placed(n: &Value, q: u16, data: &Data, only: &OnlyCalled) -> bool {
+    if !captures(n, q, data) {
+        return true;
+    }
+    match n.unspan() {
+        // A value of `q` its own closure reads: the vector is displaced while the closure lives.
+        Value::Set(v, _) if *v == q => false,
+        _ if is_closure(n) => false,
+        Value::Block(bl) | Value::Loop(bl) => stays(&bl.operators, q, data, only),
+        Value::Insert(ops) => stays(ops, q, data, only),
+        Value::Call(d, args) => args.iter().enumerate().all(|(i, a)| {
+            if is_closure(a) && captures(a, q, data) {
+                only.argument(data, *d, i)
+            } else {
+                placed(a, q, data, only)
+            }
+        }),
+        Value::Return(_) | Value::Yield(_) => false,
+        other => {
+            let mut all = true;
+            other.for_each_child(&mut |c| all &= placed(c, q, data, only));
+            all
+        }
+    }
+}
+
+fn is_closure(n: &Value) -> bool {
+    matches!(n.unspan(), Value::Block(bl) if bl.name == "fn_ref_with_closure")
+}
+
+/// The closure records that capture a view [`viewed`] made: they end no later than the vector, so
+/// they borrow, and the frame's own release stands.
+pub(super) fn lending_records(data: &Data, function: &Function) -> Vec<u32> {
+    let lent: Vec<u16> = (0..function.count())
+        .filter(|&q| is_lent(function, q))
+        .collect();
+    if lent.is_empty() {
+        return Vec::new();
+    }
+    (0..function.count())
+        .filter(|&w| super::capture_builds::is_record_local(function, w))
+        .filter_map(|w| match function.tp(w).base() {
+            Type::Reference(record, _) => Some(*record),
+            _ => None,
+        })
+        .filter(|&record| {
+            data.def(record).label().starts_with("__closure_")
+                && lent.iter().any(|&q| {
+                    super::capture_builds::capture_slot(
+                        data,
+                        function,
+                        record,
+                        function.written_name(q),
+                    ) != usize::MAX
+                })
+        })
+        .collect()
+}
+
+/// Is `q` a view [`viewed`] made: captured, and depending on nothing but the vector's own local,
+/// which has the same name and which no closure captures?
+fn is_lent(function: &Function, q: u16) -> bool {
+    function.is_captured(q)
+        && matches!(function.tp(q).depend()[..], [p] if p != q
+            && !function.is_captured(p)
+            && function.name(p) == function.name(q))
+}
+
+/// Give the vector a local of its own in `ops`, which no closure captures, and make `q` a view of
+/// it taken where each closure is built.  Answers the vector's local.
+fn viewed(ops: &mut [Value], q: u16, vars: &mut Function, data: &Data) -> u16 {
+    let p = apart(ops, q, vars, data);
+    vars.clear_captured(p);
+    let tp = vars.tp(q).with_deps(&Deps::frame1(p));
+    vars.set_type(q, tp);
+    let into = data.def_nr("OpSetDbRef");
+    for op in ops {
+        views_at(op, p, q, into);
+    }
+    p
+}
+
+/// Each closure's record in `n` takes the view `q` of `p`, bound just ahead of it.
+fn views_at(n: &mut Value, p: u16, q: u16, into: u32) {
+    let n = n.unspan_mut();
+    if let Value::Call(d, args) = n
+        && *d == into
+        && let Some(taken) = args.get_mut(2)
+        && matches!(taken.unspan(), Value::Var(v) if *v == p)
+    {
+        *taken = Value::Var(q);
+        let build = std::mem::replace(n, Value::Null);
+        *n = Value::Insert(vec![Value::Set(q, Box::new(Value::Var(p))), build]);
+        return;
+    }
+    n.for_each_child_mut(&mut |c| views_at(c, p, q, into));
 }
 
 /// Is `q` bound by one plain statement of `ops`, so that one producer stands behind it?  The

@@ -1464,7 +1464,8 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
 /// `___clos_N`), where every `Set` of `f` lies in that loop and `f` is never read as a VALUE
 /// anywhere; and a closure built as an ARGUMENT of a call inside a loop to a loft function
 /// that only calls it, which no local holds (`LOFT_NO_ARGUMENT_CLOSURE_CONFINED=1` leaves
-/// that one out).  A call through it is `CallRef(f, …)`, whose callee is an index and not a `Var`.
+/// that one out); and a closure that captures a view lent to it by a vector that outlives its
+/// block (`capture_binds::lending_records`, loft#2994).  A call through it is `CallRef(f, …)`, whose callee is an index and not a `Var`.
 /// The operands of a release (`OpFreeRef`, `OpConvBoolFromRef`, `OpRefIsNull`, …) are not
 /// escapes: this is asked of the body before the scope pass and after it, and the two readings
 /// must agree.
@@ -1483,7 +1484,9 @@ pub(crate) fn pass_confined_records(
     }
     let mut walk = confinement_walk(data, function);
     walk.walk(code, usize::MAX);
-    walk.settle(data, function)
+    let mut out = walk.settle(data, function);
+    out.extend(super::capture_binds::lending_records(data, function));
+    out
 }
 
 /// `@PLN239` P1c — what releasing one closure build has to decide (`RUNTIME_LIFETIME.md` M2).
@@ -2122,6 +2125,36 @@ fn only_called_in(
     }
     let def = data.def(callee);
     def.variables.is_argument(p) && !escapes_in(&def.code, p, data, release, loft_fns, asked)
+}
+
+/// What decides that a function value is only called: asked by `capture_binds` of a closure's
+/// holder and of the call it is written into.
+pub(super) struct OnlyCalled {
+    release_ops: HashSet<u32>,
+    loft_fns: HashSet<u32>,
+}
+
+impl OnlyCalled {
+    pub(super) fn new(data: &Data, function: &Function) -> Self {
+        let walk = confinement_walk(data, function);
+        OnlyCalled {
+            release_ops: walk.release_ops,
+            loft_fns: walk.loft_fns,
+        }
+    }
+
+    /// Does `n` name `held` only to call it, or to hand it to a function that only calls it?
+    pub(super) fn local(&self, data: &Data, n: &Value, held: u16) -> bool {
+        let mut asked = HashSet::default();
+        !escapes_in(n, held, data, &self.release_ops, &self.loft_fns, &mut asked)
+    }
+
+    /// Does loft function `callee` only call its parameter `arg`?
+    pub(super) fn argument(&self, data: &Data, callee: u32, arg: usize) -> bool {
+        let (release, loft) = (&self.release_ops, &self.loft_fns);
+        loft.contains(&callee)
+            && only_called_in(data, callee, arg, release, loft, &mut HashSet::default())
+    }
 }
 
 /// Bits of [`closure_param_facts`]: the body only calls the parameter ([`only_called_in`]).

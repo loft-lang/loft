@@ -5519,8 +5519,11 @@ impl Parser {
                 // A PROJECTION is no fresh store, deps or not: `held(c, h).v[1..3]`
                 // reads a field of the call's result, whose `inline_container` keeps the
                 // release, and owning it freed that store a second time (`@FR-H-FreeTwice`).
+                // Nor is the read of a handle a record holds: in a closure body a captured
+                // vector is `OpGetDbRef(__closure, …)`, and the record keeps its release.
                 let fresh = matches!(data.unspan(), Value::Call(d, _)
-                        if !crate::use_analysis::is_projection_op(&self.data, *d))
+                        if !crate::use_analysis::is_projection_op(&self.data, *d)
+                            && self.data.def(*d).name() != "OpGetDbRef")
                     && subject_tp.deps_ref().is_none_or(|d| d.is_empty())
                     && !matches!(subject_tp.base(), Type::Text(_));
                 if !fresh {
