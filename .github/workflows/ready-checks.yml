@@ -378,11 +378,13 @@ jobs:
       - name: Get loft
         run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
       # As the libraries' own checks install them (`library-ci-reusable.yml`, "A display").
-      - name: An X server that draws in memory, and software OpenGL
+      # clang, lld, a WASI libc and binaryen build the page; Chrome and node are the runner's.
+      - name: An X server that draws in memory, software OpenGL, and what builds a page
         run: |
           timeout 300 sudo apt-get -o Acquire::Retries=3 update -y
           timeout 600 sudo apt-get -o Acquire::Retries=3 install -y \
-            xvfb libgl1-mesa-dri libglx-mesa0 libegl1 libgles2 libx11-6 libxtst6
+            xvfb libgl1-mesa-dri libglx-mesa0 libegl1 libgles2 libx11-6 libxtst6 \
+            binaryen clang lld wasi-libc libclang-rt-dev-wasm32
       - name: What the libraries build on
         run: |
           for package in graphics stage; do
@@ -390,6 +392,12 @@ jobs:
           done
       - name: The painter and the stage, on the interpreter and compiled
         run: python3 scripts/draw_check.py --libs drawing-libs
+      - name: A page that draws, in headless Chrome
+        if: ${{ !cancelled() }}
+        env:
+          LOFT: ${{ github.workspace }}/target/release/loft
+          LOFT_SRC: ${{ github.workspace }}
+        run: drawing-libs/graphics/browser/check.sh
 
   emitted-c:
     # @windows-exempt: the loft-written toolchain's own figures; the tools offered are Linux builds

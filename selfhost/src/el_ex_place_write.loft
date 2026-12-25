@@ -3,6 +3,7 @@
 //
 // Expression elaboration, part: whether a place may be written: `const` values and parameters, and the
 // fields whose declaration says what they accept.
+// Part of `const` parameters and values (`@F18`).
 use el_ex_base::*;
 use ir;
 use syntax::*;
