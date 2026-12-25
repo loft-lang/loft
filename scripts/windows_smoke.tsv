@@ -173,6 +173,7 @@ scripts/decisions.py	--help
 scripts/decline_census.py	--help
 scripts/doc-review.sh	--help
 scripts/doc_probe_sweep.sh	--help
+scripts/draw_check.py	--help
 scripts/emit_compare.py	--help
 scripts/emit_compare_test.py	--help
 scripts/file-sizes.py	--help

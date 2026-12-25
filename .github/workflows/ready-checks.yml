@@ -357,6 +357,37 @@ jobs:
       - name: Check
         run: ${{ matrix.run }}
 
+  drawing:
+    # @windows-exempt: an X server is Linux's; the libraries' own checks draw on a Mac
+    name: programs that draw
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      # The libraries as they stand on their main: each uses the others from this checkout.
+      - uses: actions/checkout@v5
+        with:
+          repository: loft-lang/loft-libs-graphics
+          ref: main
+          path: drawing-libs
+          persist-credentials: false
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      # As the libraries' own checks install them (`library-ci-reusable.yml`, "A display").
+      - name: An X server that draws in memory, and software OpenGL
+        run: |
+          timeout 300 sudo apt-get -o Acquire::Retries=3 update -y
+          timeout 600 sudo apt-get -o Acquire::Retries=3 install -y \
+            xvfb libgl1-mesa-dri libglx-mesa0 libegl1 libgles2 libx11-6 libxtst6
+      - name: What the libraries build on
+        run: |
+          for package in graphics stage; do
+            (cd "drawing-libs/$package" && "$GITHUB_WORKSPACE/target/release/loft" install)
+          done
+      - name: The painter and the stage, on the interpreter and compiled
+        run: python3 scripts/draw_check.py --libs drawing-libs
+
   emitted-c:
     # @windows-exempt: the loft-written toolchain's own figures; the tools offered are Linux builds
     name: C from Rust and from loft in loft (${{ matrix.part }}/4)
@@ -441,7 +472,7 @@ jobs:
   timings:
     # @windows-exempt: keeps the figures of the Linux jobs above
     name: keep what these checks cost
-    needs: [clippy, quick, what-to-test, tests, pins, registers, documents, census, hygiene, emitted-c, emitted-c-report]
+    needs: [clippy, quick, what-to-test, tests, pins, registers, documents, census, hygiene, drawing, emitted-c, emitted-c-report]
     # Red checks are measured too.  This job reports: nothing depends on it, and it makes nothing red.
     # Stopped checks are not kept: their figures would read as those of a whole run.
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
