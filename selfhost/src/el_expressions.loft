@@ -1630,10 +1630,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             code = el_ex_deliver_exit::stage_exits(e, vars, code, rb);
           }
         }
-      } else if (el_ir::unspan(body_tail(code)) is NdCall || match el_ir::unspan(body_tail(code)) { NdBlock { block: irc_t } => irc_t[0].name == "inline ref copy", _ => false }) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 0 {
-        // `ref_return`'s `AsIs`: a call tail or terminal `"inline ref copy"` block that borrows
-        // nothing (`ls` is empty) and takes no buffer is returned as it is; the scope pass delivers
-        // it (`__ret_N` / `__ret_tail_N`).
+      } else if (el_ir::unspan(body_tail(code)) is NdCall || match el_ir::unspan(body_tail(code)) { NdBlock { block: irc_t } => irc_t[0].name == "inline ref copy" || irc_t[0].name == "ncr", _ => false }) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 0 {
+        // `ref_return`'s `AsIs`: a call tail or terminal `"inline ref copy"` / owned `"ncr"` block
+        // that borrows nothing (`ls` is empty) and takes no buffer is returned as it is; the scope
+        // pass delivers it (`__ret_N` / `__ret_tail_N`).
       } else if !(kind == "null" && len(e.refused) > 0) {
         el::refuse(e, "a function returning a record from something other than a literal: {kind}");
       }
@@ -1739,9 +1739,19 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             // nested branches included — is copied into the renamed buffer arm by arm
             // (`materialize_return_into`): 2525's `if pos.line != 0 { pos } else { null }` after
             // `return deeper`.
+            NdInsert { items: _ } if el_ex_deliver_exit::peel_block_insert(el_ir::last(bl.operators)) is NdIf => {
+              rtd_i = heap_def(el_types::base(result));
+              if rtd_i >= 0 && (branch_locals(e, vars, el_ex_deliver_exit::peel_block_insert(el_ir::last(bl.operators)), buf) > 0 || (!(result is TyOptional) && el_ex_copy::if_tail_params(e, vars, ir::NdBlock { block: [bl] }) == null && el_ex_copy::branch_view_leaves(e, vars, el_ir::last(bl.operators), true) >= 0) || (e.ret_site_unsettled && !(result is TyOptional))) {
+                bmay_i = el_vars::label(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
+                barms_i = el_ex_copy::copy_arms(e, vars, el_ir::last(bl.operators), buf, rtd_i, el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]), may_alias: bmay_i);
+                if barms_i != null {
+                  bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), barms_i!);
+                }
+              }
+            },
             NdIf { cond: _, t: _, f: _ } => {
-              rtd = struct_ref(e, el_types::base(result));
-              if rtd >= 0 && branch_locals(e, vars, el_ir::last(bl.operators), buf) > 0 {
+              rtd = heap_def(el_types::base(result));
+              if rtd >= 0 && (branch_locals(e, vars, el_ir::last(bl.operators), buf) > 0 || (!(result is TyOptional) && el_ex_copy::if_tail_params(e, vars, ir::NdBlock { block: [bl] }) == null && el_ex_copy::branch_view_leaves(e, vars, el_ir::last(bl.operators), true) >= 0) || (e.ret_site_unsettled && !(result is TyOptional))) {
                 bmay_alias = el_vars::label(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
                 barms = el_ex_copy::copy_arms(e, vars, el_ir::last(bl.operators), buf, rtd, el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]), may_alias: bmay_alias);
                 if barms != null {
@@ -2777,9 +2787,15 @@ fn ncr_join_root(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
         return ncr_join_root(e, vars, bl.operators[-1]!);
       }
       r = match el_ir::unspan(bl.operators[0]!) {
-        NdSet { inner: rhs } => match el_ir::unspan(rhs) { NdIf { cond: _, t: _, f: rf } => place_root(e, el_ir::unspan(rf)), _ => place_root(e, rhs) },
+        NdSet { inner: rhs } => place_root(e, el_ir::unspan(rhs)),
         _ => place_root(e, el_ir::unspan(bl.operators[0]!))
       };
+      if r < 0 {
+        bds = el_types::deps(bl.result[0] ?? ir::TyVoid);
+        if len(bds) == 1 {
+          r = bds[0]!;
+        }
+      }
       if r >= 0 && r < len(vars.vars) && vars.vars[r].argument && !hidden_param(e, vars, r) { r } else { -1 }
     },
     _ => -1

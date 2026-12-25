@@ -532,6 +532,14 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A closure may capture a link to a text field.**  `q = &o.name; f = fn() -> text { q }` crashed
+the interpreter.  The closure now holds the text the link read when the closure was made, as it
+does for a link to a text variable.
+
+**`loft test --native` releases a closure that a test answers.**  A function without parameters
+that returns a closure over a vector or a record was reported as leaking when the test runner
+called it.
+
 **A vector bound to a call or to itself keeps what it holds.**  After
 `w = if c { f() } else { w }`, where `f` is a function value, `w += [x]` answered `[x]` alone:
 everything `w` held was gone.  In a loop, `w = if c { grow(w) } else { w }` lost it as well, for a

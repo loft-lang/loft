@@ -2155,6 +2155,11 @@ pub fn store_text_link(vars: el_vars::Vars, v: integer) -> boolean {
   vars.store_links.contains(v)
 }
 
+// The text such a link reads: the read of the place it holds the reference of.
+pub fn store_link_read(e: el::El, v: integer) -> ir::Node {
+  el::cl(e, "OpGetText", [el::cl(e, "OpVarRef", [ir::NdVar { n: v }]), ir::NdInt { n: 0 }])
+}
+
 // The store-kind text link a mention spells (`OpGetText(OpVarRef(t), 0)`), or -1.
 pub fn store_link_mention(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
   match el_ir::unspan(n) {

@@ -861,7 +861,7 @@ pub fn record_may_be_absent(e: el::El, vars: el_vars::Vars, v: integer, seen: ve
     return true;
   }
   rd = heap_def(el_types::base(t));
-  if rd < 0 || el_types::type_var(e, el_types::base(t)) >= 0 || seen.contains(v) {
+  if !(el_types::base(t) is TyReference) || rd < 0 || el_types::type_var(e, el_types::base(t)) >= 0 || seen.contains(v) {
     return false;
   }
   if vars.vars[v].argument {
@@ -992,7 +992,7 @@ fn if_tail_params_in(e: el::El, vars: el_vars::Vars, spanned: ir::Node, sets: ve
     // A record literal arm builds in a work ref of its own and borrows nothing; a `match` is the
     // `if` chain it ends in, past its subject's binding.
     NdBlock { block } => {
-      if block[0].name == "Object" {
+      if block[0].name == "Object" || block[0].name == "EnumUnitLit" {
         return [];
       }
       // A call arm given a home in this frame (`own_joined_call_arms`) borrows nothing, and

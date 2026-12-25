@@ -3160,6 +3160,10 @@ or build a local and use that."
                     (v_nr != u16::MAX).then(|| {
                         if fn_ref_half.is_some() {
                             self.cl("OpFnRefClosure", &[Value::Var(v_nr)])
+                        } else if self.vars.is_store_text_link(v_nr) {
+                            // `@FR-L-CapScalar` — a link to a text field or element holds the
+                            // slot's `DbRef`, so its text is read as the field's is.
+                            self.store_text_link_place(v_nr)
                         } else {
                             Value::Var(v_nr)
                         }

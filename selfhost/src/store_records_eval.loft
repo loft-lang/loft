@@ -2195,7 +2195,9 @@ pub fn seq_ops(r: Run, ops: vector<ir::Node>, op_nids: vector<integer>, st: Stat
   for i in 0..len(ops) {
     op = ops[i]!;
     onid = op_nids[i]!;
-    store_records_unbuilt::delivered_over(r, op, if i + 1 < len(ops) { ops[i + 1]! } else { ir::NdNull }, cur_st);
+    behind = if i + 1 < len(ops) { ops[i + 1]! } else { ir::NdNull };
+    store_records_unbuilt::delivered_over(r, op, behind, cur_st);
+    store_records_unbuilt::read_emptied(r, op, behind, cur_st);
     prev_val = cur_val;
     store_records_shapes::shapes_keep_value(r, cur_st, level);
     r.pending += [PendingEntry { pts: prev_val.pts }];

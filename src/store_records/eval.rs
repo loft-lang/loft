@@ -2202,6 +2202,7 @@ impl Run<'_> {
         let level = self.shapes_level_enter();
         for (i, op) in ops.iter().enumerate() {
             self.delivered_over(op, ops.get(i + 1), &cur.0);
+            self.read_emptied(op, ops.get(i + 1), &cur.0);
             let value = cur.1;
             self.shapes_keep_value(&mut cur.0, level);
             self.pending.push(value.pts.clone());
