@@ -66,6 +66,10 @@ pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
   if arms == null {
     arms = materialize_arm(e, vars, el_ir::unspan(el_ir::last(bl.operators)), rb, kt, owned, any_block: true);
   }
+  // (An arm that is a nullable local, `t ?? S { … }`: each arm copied where it is present.)
+  if arms == null && len(e.refused) == 0 && el_ex_copy::branch_has_nullable_leaf(e, vars, if_arms) {
+    arms = el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned);
+  }
   if arms == null {
     return null;
   }

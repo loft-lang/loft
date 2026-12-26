@@ -1557,7 +1557,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         if_copied = built != null;
       }
       // An item a cursor keeps (`peek(c)`, `@FR-I-Peek`) is the cursor's: copied into the buffer.
-      if built == null && el_ex_base::calls(e, body_tail(code), "OpCursorPeek") {
+      // So is a nullable local that may view a temporary's store (`@FR-O-Witness`): it keeps its
+      // own name, and the buffer takes the copy where it is present.
+      if built == null && (el_ex_base::calls(e, body_tail(code), "OpCursorPeek") || (result is TyOptional && match el_ir::unspan(body_tail(code)) { NdVar { n: wv } => el_ex_copy::nullable_record_views_a_temp(e, vars, code, wv), _ => false })) {
         built = el_materialize::materialize_whole_tail(e, vars, code, rb, result);
         if built != null && result is TyOptional {
           pbl = match built! { NdBlock { block: pbb } => pbb[0], _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
