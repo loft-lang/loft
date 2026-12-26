@@ -419,6 +419,14 @@ pub struct Data {
   // @PLN237 H4 — `(callee_def_nr, param_idx)` pairs where a callee replaces its `&` collection
   // parameter (`Data::walk_replaced`), read by the store checker
   pub walk_replaced: vector<integer>,
+  // By definition number: what a function placed from its header answers its caller, packed
+  // (`own::pack_answer`); 0 for any other.  Empty where the program places no function.
+  pub answers_elsewhere: vector<integer>,
+  // What placed functions do to their parameters (`param_walk::pack_param`), sorted.
+  pub params_elsewhere: vector<integer>,
+  // By definition number: every `@fact` a function placed from its header carries, one
+  // `<name> <answer>` line each (`own::placed_fact`); "" for any other.
+  pub facts_elsewhere: vector<NameRef>,
 }
 
 // ---- Database type schema (src/database) ------------------------------------

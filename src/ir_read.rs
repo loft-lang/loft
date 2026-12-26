@@ -510,6 +510,22 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
     for &[d, p] in wrs.as_chunks::<2>().0 {
         data.walk_replaced.entry(d).or_default().push(p as u16);
     }
+    let answers = read_u32_list(
+        stores,
+        r.field_recvec(ds::DATA_ANSWERS_ELSEWHERE, ds::INT_STRIDE),
+    );
+    for (d, &packed) in answers.iter().enumerate() {
+        crate::headers::unpack_answer(&mut data, d as u32, packed);
+    }
+    let params = r.field_recvec(ds::DATA_PARAMS_ELSEWHERE, ds::INT_STRIDE);
+    for i in 0..params.len(stores) {
+        crate::headers::unpack_param(&mut data, params.get(i, stores).field_int(stores, 0));
+    }
+    let facts = r.field_recvec(ds::DATA_FACTS_ELSEWHERE, ds::NAMEREF_STRIDE);
+    for d in 0..facts.len(stores) {
+        let lines = facts.get(d, stores).field_str(stores, ds::NAMEREF_NAME);
+        crate::headers::unpack_facts(&mut data, d, &lines);
+    }
     data.rebuild_indices();
     data.fn_fields_settled = data.definitions();
     data

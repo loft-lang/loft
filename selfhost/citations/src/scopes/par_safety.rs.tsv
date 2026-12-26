@@ -1,5 +1,4 @@
 uncarried	0
+port	selfhost/src/scope_par_safety.loft
 port	selfhost/src/el_ex_match.loft
-registered	@C203	unannotated __loop_check is admitted as pure by def.purity == 0 in walk_sub_rule_pure	selfhost/src/el_ex_match.loft
-registered	@I60	scope and purity checks live across the scope_* and el_* modules	selfhost/src/el_ex_match.loft
-registered	@PLN249	the port owes it: under the per-file build (weaker, read) `walk_sub_rule_pure` (selfhost/src/el_ex_match.loft) answers pure for a callee of unknown purity without a body, a placed one included, and the header carries no `sub_rule_pure` fact — loft-in-loft parity, @PLN91
+registered	@C203	unannotated __loop_check is admitted as pure by def.purity == 0 in walk_sub_rule_pure	selfhost/src/scope_par_safety.loft

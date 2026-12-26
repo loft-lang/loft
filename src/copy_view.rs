@@ -477,7 +477,7 @@ fn disturbs(s: &Value, vars: &Function, data: &Data, reach: &Reach) -> Option<&'
                 if reads_store(name) {
                     return;
                 }
-                let loft_fn = def.is_loft_defined() && !name.starts_with("Op");
+                let loft_fn = data.loft_defined(*op) && !name.starts_with("Op");
                 for (i, a) in args.iter().enumerate() {
                     if !operand_reaches(a, vars, data, reach) {
                         continue;

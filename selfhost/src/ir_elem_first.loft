@@ -96,7 +96,7 @@ fn has_call(n: ir::Node, op: integer) -> boolean {
 // Every admitted pair of the program rewritten; answers
 // how many, and the functions whose pairing names a declaration the IR form does not find (an
 // internal compiler error in Rust).
-pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
+pub fn rewrite_program(b: ir::Bundle, filled: vector<integer> = []) -> vector<text> {
   refused: vector<text> = [];
   if !enabled() {
     return refused;
@@ -125,7 +125,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     if !has_call(d.code[0]!, ops.new_record) {
       continue;
     }
-    map = ir_elem_pairs::element_first(b, d#index);
+    map = ir_elem_pairs::element_first(b, d#index, filled);
     if len(map.pairs) == 0 {
       continue;
     }

@@ -46,6 +46,7 @@ use el_diag;
 use el_ex_object;
 use el_ex_place;
 use scope_par_writes;
+use scope_par_safety;
 use el_ex_substitute;
 use el_ex_match_checks;
 use el_ex_cover;

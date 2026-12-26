@@ -515,7 +515,11 @@ fn call_pair_covers(b: ir::Bundle, ops: vector<ir::Node>, at: integer, target: i
 
 // Does `f` write every field of the return buffer it is
 // handed before it answers it?  A recursive chain answers no past two levels.
-fn buffer_complete(b: ir::Bundle, f: integer, depth: integer) -> boolean {
+pub fn buffer_complete(b: ir::Bundle, f: integer, depth: integer) -> boolean {
+  fact = own::placed_fact(b, f, "buffer_complete");
+  if fact != null {
+    return fact! != own::ABSENT;
+  }
   def = b.data.definitions[f]!;
   ai = binds::hidden_return_buffer_attr(def) ?? return false;
   nm = def.attributes[ai]!.name;

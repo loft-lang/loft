@@ -859,6 +859,471 @@ fn a_unit_names_a_vectors_wrapper_alike_whichever_type_of_a_name_comes_first() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// Each file of the `use` cycle `cycle`, built as a lone job from its partners' headers, is its
+/// cut of the whole build byte for byte; the program first answers `answer`.
+fn each_member_alone_is_its_cut(name: &str, files: &[(&str, &str)], cycle: &[&str], answer: &str) {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch(name);
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        answer,
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in cycle {
+        let bind = format!(
+            "{file}={file}={}",
+            fa::plain_canonical_str(&dir.join(format!("lib/{file}.loft")).to_string_lossy())
+        );
+        let (cut, alone) = unit_alone(
+            loft,
+            &dir,
+            "whole.loft",
+            file,
+            &[
+                ("LOFT_PLACE_OVER_PARSED", "1"),
+                ("LOFT_LONE_MEMBER", "1"),
+                ("LOFT_UNIT_USE", &bind),
+                ("LOFT_RENUMBER_VARS", "1"),
+                ("LOFT_PIN_RETURN_CLASS", "1"),
+            ],
+        );
+        assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built as a lone job differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-O-Borrow-Final`, `@FR-F-Order` (@PLN253 3a) — on the body sweep a lone job types a call of
+/// a partner the whole walk reads later by the partner's DECLARED return: the borrows its header
+/// holds are what its body gave it, which the whole build has not read there.  `p::f` answers
+/// `bt`, bound from `q::later(d, n)`, which hands back `d`.  Answers by hand: `later` gives null
+/// for an even `n`, so `f` answers `Lf { 1 + n }`; `d` itself for 5; and `f(d, 2)`, 3, for 7.
+/// @falsified-at 057eed7e8c: the lone job takes `__retbuf` where its cut takes `bt`.
+#[test]
+fn a_lone_member_types_a_call_of_an_unread_partner_by_its_declaration() {
+    each_member_alone_is_its_cut(
+        "late_borrow",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub enum Nd { Lf { pub n: integer }, Tx { pub t: text }, Nil }
+pub struct Vs { pub items: vector<Nd> }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn f(d: r::Nd, n: integer) -> r::Nd {
+  if n > 3 {
+    bt = q::later(d, n);
+    if bt != null { return bt!; }
+  }
+  match d {
+    Lf { n: k } => { return r::Lf { n: k + n }; },
+    _ => {}
+  }
+  d
+}
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn later(d: r::Nd, n: integer) -> r::Nd? {
+  if n % 2 == 0 { return null; }
+  if n > 6 { return p::f(d, n - 5); }
+  d
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+fn main() {
+  l = r::Lf { n: 1 };
+  for i in 2..9 { print("{p::f(l, i)} "); }
+  println("");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "Lf {n:3} Lf {n:4} Lf {n:5} Lf {n:1} Lf {n:7} Lf {n:3} Lf {n:9}",
+    );
+}
+
+/// `@FR-O-Borrow-Final` (@PLN253 3b) — pass 2 clears a local's borrows at its first bind from a
+/// call whose callee has a body, and there every callee has one: pass 1 wrote it, whichever the
+/// walk reads first.  `slot` borrows `raw` in the first block and is bound from `q::later`, read
+/// after `f`, in the second.  Taken as a callee without a body, the lone job kept the borrow,
+/// `raw` moved to the function's scope, and its call's buffer was not pooled.  Answer by hand:
+/// `later(5)` is `Lf { 5 }`, so 5 + 5 * 10.
+/// @falsified-at 80e8eee6c6: `p`'s unit built alone differs from its cut.
+#[test]
+fn a_lone_member_clears_a_borrow_at_a_call_of_a_partner_read_later() {
+    each_member_alone_is_its_cut(
+        "late_body",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub enum Nd { Lf { pub n: integer }, Tx { pub t: text }, Box { pub inner: Nd }, Nil }
+pub struct Vs { pub items: vector<Nd> }
+pub struct Kd { pub d: vector<Nd> }
+pub struct Ws { pub kinds: vector<Kd> }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn f(vs: r::Ws, n: integer) -> integer {
+  out = 0;
+  if n > 2 {
+    raw = q::later(vs, n);
+    slot = if n > 3 { match raw { Box { inner } => inner, _ => raw } } else { raw };
+    out += weigh(slot);
+  }
+  if n > 1 {
+    slot = q::later(vs, n);
+    out += weigh(slot) * 10;
+  }
+  out
+}
+fn weigh(d: r::Nd) -> integer {
+  match d { Lf { n: k } => k, Tx { t } => len(t), Box { inner } => weigh(inner) + 100, Nil => 0 }
+}
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn later(vs: r::Ws, at: integer) -> r::Nd {
+  if at > 50 && p::f(vs, 1) > 0 { println("deep"); }
+  r::Lf { n: at }
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+fn main() {
+  vs = r::Ws { kinds: [r::Kd { d: [r::Lf { n: 1 }] }, r::Kd { d: [r::Tx { t: "abc" }] }, r::Kd { d: [r::Lf { n: 5 }] }] };
+  println("{p::f(vs, 5)}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "55",
+    );
+}
+
+/// `@FR-R-HostStore`, `@FR-R-Inline` (@PLN253) — `p::g` answers the result of its own call, so its
+/// body moves to the store body `g@hs`.  Alone, `r::weight`, which only reads that result, is a
+/// function placed from its header and no less a loft function; and `p`'s header still says that
+/// `g` calls `q::h`, though the moved body makes the call, so `q` alone sees `h` on the cycle
+/// `h`, `g`, `h`.  Answer by hand: `g(3)` answers `g(1)`'s result, `g(-1)`, which is `Lf { 0 }`.
+/// @falsified-at 908c6ab8f4: both units built alone differ from their cuts.
+#[test]
+fn a_lone_member_sees_through_a_body_moved_into_its_store_twin() {
+    each_member_alone_is_its_cut(
+        "moved_body",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub enum Nd { Lf { pub n: integer }, Tx { pub t: text }, Nil }
+pub fn weight(d: Nd) -> integer {
+  match d { Lf { n: k } => k, Tx { t } => len(t), Nil => 0 }
+}
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn g(d: r::Nd, n: integer) -> r::Nd {
+  if n <= 0 { return r::Lf { n: n + 1 }; }
+  acc = q::h(d, n - 1);
+  res = g(d, n - 2);
+  acc += r::weight(res);
+  if acc < 0 { return r::Lf { n: n + 3 }; }
+  res
+}
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn h(d: r::Nd, n: integer) -> integer {
+  if n <= 0 { return 1; }
+  r::weight(p::g(d, n - 1)) + 1
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+fn main() {
+  d = r::Lf { n: 2 };
+  println("{p::g(d, 3)}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "Lf {n:0}",
+    );
+}
+
+/// `@FR-R-Transient` (@PLN253) — a frame-result twin is written from its function's body, which a
+/// unit has for its own file's functions alone: `q::both` calls `p::down`, and neither unit may
+/// hold a call of a twin the other would have to write.  Answers by hand: `down(4, 3)` is x 6 and
+/// `down(2, 1)` is x 3, so `both` answers 9, and `down(9, 1)` is x 10.
+/// @falsified-at 908c6ab8f4: the cuts call `n_down…__tr5r` across the files, the lone units do not.
+#[test]
+fn no_unit_calls_a_frame_result_twin_of_another_files_function() {
+    each_member_alone_is_its_cut(
+        "frame_result",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub struct Pt { pub x: integer, pub y: integer }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn down(a: r::Pt, n: integer) -> r::Pt {
+  if n <= 0 { return r::Pt { x: a.x, y: 1 }; }
+  down(r::Pt { x: a.x + 1, y: n }, n - 2)
+}
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn both(a: r::Pt, n: integer) -> r::Pt {
+  if n <= 0 { return r::Pt { x: a.x, y: 2 }; }
+  w = p::down(r::Pt { x: n, y: 2 }, n - 1);
+  both(r::Pt { x: a.x + w.x, y: n }, n - 2)
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+use q;
+fn main() {
+  w = q::both(r::Pt { x: 0, y: 0 }, 4);
+  println("{w.x} {w.y} {p::down(w, 1).x}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "9 2 10",
+    );
+}
+
+/// `@FR-O-Borrow-Final`, `@FR-F-Order` (@PLN253) — on the body sweep a caller reads the borrows the
+/// sweep gave its callee's return, which the final walk may drop: `q::kids` answers `t.kids` or
+/// a new vector, so `outer`'s `res` views `t` on the sweep and is kept off the return buffer.
+/// The header says so beside the final return (`@swept`).  Answers by hand: `t.kids` for `kids(0)`,
+/// otherwise the one record `10 + n - 3`.
+/// @falsified-at 908c6ab8f4: the lone job builds `res` in `outer`'s return buffer.
+#[test]
+fn a_lone_member_reads_the_borrows_the_sweep_gave_its_partners_return() {
+    each_member_alone_is_its_cut(
+        "swept_borrows",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub struct Tr { pub n: integer, pub kids: vector<Tr> }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn outer(t: r::Tr, n: integer) -> vector<r::Tr> {
+  res = q::kids(t, n - 1);
+  res
+}
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn kids(t: r::Tr, n: integer) -> vector<r::Tr> {
+  if n <= 0 { return t.kids; }
+  made(t, n - 2)
+}
+pub fn made(t: r::Tr, n: integer) -> vector<r::Tr> {
+  out: vector<r::Tr> = [];
+  out += [r::Tr { n: t.n + n, kids: [] }];
+  out
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+fn main() {
+  t = r::Tr { n: 10, kids: [r::Tr { n: 1, kids: [] }, r::Tr { n: 2, kids: [] }] };
+  for n in 1..6 {
+    print("{[for k in p::outer(t, n) { k.n }]} ");
+  }
+  println("{len(t.kids)}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "[1,2] [9] [10] [11] [12] 2",
+    );
+}
+
+/// `@FR-O-Oracle`, `@FR-R-TailSelf` (@PLN253) — a caller reads the class of its callee's answer as the
+/// scope pass left it, which is what a header carries, and not off the body a later rewrite
+/// reshaped: `q::down` answers its parameter or a call of itself, a loop once the self-call is a
+/// jump.  The whole build then read a plain borrow and copied into `w`; `p` alone read the
+/// header's join and bound.  Answers by hand: `down` hands back the record it was given, so
+/// `7 + n` for each `n`, and `a` is still 7 afterwards.
+/// @falsified-at 8ef2f546ed: `p`'s unit binds `w` by a join where its cut copies.
+#[test]
+fn a_lone_member_reads_the_class_of_a_partners_answer_its_tail_jump_reshaped() {
+    each_member_alone_is_its_cut(
+        "tail_self_class",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub struct Row { pub key: text, pub n: integer }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn total(a: r::Row, n: integer) -> integer {
+  w = q::down(a, n) ?? r::Row { key: "d", n: 0 };
+  w.n + n
+}
+pub fn least() -> integer { 0 }
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn down(b: r::Row, n: integer) -> r::Row? {
+  if n <= p::least() { return b; }
+  down(b, n - 1)
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+fn main() {
+  a = r::Row { key: "a", n: 7 };
+  for n in 0..3 {
+    print("{p::total(a, n)} ");
+  }
+  println("{a.n}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "7 8 9 7",
+    );
+}
+
+/// `@FR-R-ElemFirst` (@PLN253) — a vector a placed function fills is built in the field of the
+/// element it is appended with, as the whole build builds it: whether the function mints into the
+/// buffer it is handed is read from its header (`fills_buffer`), its body being elsewhere.
+/// Answers by hand: `run(n)` holds `0..n`, so the two records hold 1 and 2 values, the last 1.
+/// @falsified-at 5230b4315e: `p` alone calls `q::run` into a buffer of its own and copies it.
+#[test]
+fn a_lone_member_builds_a_placed_functions_vector_in_the_element_it_goes_to() {
+    each_member_alone_is_its_cut(
+        "fills_buffer",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub struct Run { pub at: integer, pub vals: vector<integer> }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn runs(n: integer) -> vector<r::Run> {
+  out: vector<r::Run> = [];
+  for i in 1..n {
+    vals = q::run(i);
+    out += [r::Run { at: i, vals: vals }];
+  }
+  out
+}
+pub fn first() -> integer { 0 }
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use p;
+pub fn run(n: integer) -> vector<integer> {
+  b: vector<integer> = [];
+  for i in p::first()..n { b += [i]; }
+  b
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+fn main() {
+  got = p::runs(3);
+  println("{len(got)} {len(got[0]!.vals)} {len(got[1]!.vals)} {got[1]!.vals[1]!}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "2 1 2 1",
+    );
+}
+
 /// `@FR-H-LongRef`, `@FR-F-Order` (loft#2964) — a closure record's capture fields link nothing,
 /// whatever name the type table gives the record, and a file's lambdas are numbered by the file
 /// alone.  `a` and `c` each declare `count` with a lambda; `c`'s captures `d`, a `b::Def`.  The
