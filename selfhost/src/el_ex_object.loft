@@ -1509,25 +1509,49 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
 // its own, `f<frame>__<name>` (`capture_slot` finds it from the lambda's frame); lambdas of one
 // frame share the name's slot.  A name held as another type in the same frame gets
 // `<name>__<lambda>`.
+// `@FR-L-Fn` — a slot that goes with a capture (`<name>__clos`, the closure half of a captured
+// fn-ref; `<name>__own`, `<name>__exit`) is found beside it, by the capture's slot name and the
+// same ending, so it is named after that slot and never on its own.
 fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer) {
   frame = el::lambda_frame(e, lambda);
+  // Each capture that took a slot of another name, beside that slot.
+  moved: vector<text> = [];
+  moved_to: vector<text> = [];
   for fa in el::def(e, from).attributes {
+    beside = "";
+    for m in moved {
+      for end in ["__clos", "__own", "__exit"] {
+        if fa.name == "{m}{end}" {
+          beside = "{moved_to[m#index]!}{end}";
+        }
+      }
+    }
+    if beside != "" && attr_nr(el::def(e, into), beside) >= 0 {
+      continue;
+    }
     at = attr_nr(el::def(e, into), fa.name);
     slot = fa.name;
     sf = el::slot_frame(e, into, fa.name);
     other_frame = at >= 0 && frame >= 0 && sf >= 0 && sf != frame && env_variable("LOFT_NO_FRAME_CAPTURE_SLOTS") == null;
-    if other_frame {
+    if beside != "" {
+      slot = beside;
+    } else if other_frame {
       framed = "f{frame}__{fa.name}";
       fat = attr_nr(el::def(e, into), framed);
+      moved += [fa.name];
       if fat >= 0 && (el::def(e, into).attributes[fat]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
+        moved_to += [framed];
         continue;
       }
       slot = if fat < 0 { framed } else { "{fa.name}__{lambda}" };
+      moved_to += [slot];
     } else if at >= 0 {
       if (el::def(e, into).attributes[at]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
         continue;
       }
       slot = "{fa.name}__{lambda}";
+      moved += [fa.name];
+      moved_to += [slot];
     }
     e.union_slot_frames += [el::SlotFrame { rec: into, slot: slot, frame: frame }];
     na = el::attribute(slot, fa.typedef[0] ?? ir::TyVoid);

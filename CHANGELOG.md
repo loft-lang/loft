@@ -944,6 +944,8 @@ own and names the `match`.
 **A closure can keep a struct whose field is a closure over an outer value.**  With
 `g = fn() -> integer { w = W { f: fn() -> integer { o.n } }; w.f() }`, a second write of the field
 inside `g`, or another function that writes it, stopped the program with "a store was freed twice".
+A closure kept there may also call an outer closure whose name another writer of the field uses for
+a value of its own; the compiler refused that.
 
 **A recursion that rebuilds every node frees what it builds.**  `fn dbl(x: Expr) -> Expr {
 match x { Num { v } => Num { v: v * 2 }, Add { l, r } => Add { l: dbl(l), r: dbl(r) }, … } }`,
