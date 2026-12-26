@@ -6777,7 +6777,9 @@ pub struct Data {
     /// with the vector's type.  `closure_attr_type` stores such a capture as a 12-byte `DbRef`
     /// spelled `Reference(element)` — the spelling a shared RECORD capture has too — so the
     /// drop cascade reads this to walk the vector rather than release one element-typed
-    /// record at the vector's slot (loft#1606).  A placed file's come from its header
+    /// record at the vector's slot (loft#1606).  A keyed collection is spelled the same way and is
+    /// kept here too: its records' hooks are the author's to run (`@FR-H-Drop-Not`), so the cascade
+    /// passes over it.  A placed file's come from its header
     /// (`headers::Header::shared`): a closure record is a declaration, the fact is its body's.
     pub closure_shared_vectors: std::collections::HashMap<(u32, String), Type>,
     /// The whole-program rewrites (`compile::close_program`) have run on this `Data`.  They

@@ -5302,6 +5302,7 @@ impl Parser {
             // walked the HASH as if it were a snapshot and read a record number out of its
             // table header: a store panic on both backends.  The scope-exit release frees the
             // scratch, as it does for a comprehension's.
+            let named_source = self.name_loop_source(&id, &mut expr, &mut in_type);
             let (fmt_scratch_var, snapshot) = self.format_loop_source(&mut expr, &mut in_type);
             // For text loops: {id}#next drives the loop; {id}#index is saved per-iteration.
             let (iter_var, pre_var) = if super::collections::walks_text(&in_type) {
@@ -5370,6 +5371,9 @@ impl Parser {
                 && fill != Value::Null
             {
                 create_iter = Value::Insert(vec![fill, create_iter]);
+            }
+            if let Some(bind) = named_source {
+                create_iter = Value::Insert(vec![bind, create_iter]);
             }
             let mut for_next = v_set(for_var, iter_next);
             self.vars.loop_var(for_var);
@@ -7206,7 +7210,13 @@ impl Parser {
         } else {
             self.demote_five_ops(h, off, tp, &view)
         };
-        let mut fresh = prelude.to_vec();
+        // A record that is not there holds no variant to put away (loft#3076).
+        let kept_where_absent = |op: &&Value| {
+            !matches!(op.unspan(), Value::If(_, held, _)
+                if matches!(held.unspan(), Value::If(_, _, reset)
+                    if matches!(reset.unspan(), Value::Block(b) if b.name == "held_variant_reset")))
+        };
+        let mut fresh: Vec<Value> = prelude.iter().filter(kept_where_absent).cloned().collect();
         fresh.push(self.cl(
             "OpSetInt4",
             &[Value::Var(h), Value::Int(off), Value::Int(0)],
@@ -8666,6 +8676,15 @@ impl Parser {
                     let is_null = self.cl("OpRefIsNull", &[Value::Var(*v_nr)]);
                     let has_rec = self.cl("OpConvBoolFromRef", &[Value::Var(*v_nr)]);
                     let offered = v_if(is_null, Value::Boolean(false), has_rec);
+                    // loft#3076 — a later bind finds the value the earlier one left there.
+                    let starts = self.vars.loop_depth() == 0
+                        && self
+                            .binding_starts
+                            .iter()
+                            .any(|(c, v, ended)| (*c, *v) == (self.context, *v_nr) && !ended);
+                    if !starts && let Some(reset) = self.held_variant_reset(*v_nr, tp) {
+                        list.push(v_if(offered.clone(), reset, Value::Null));
+                    }
                     list.push(v_if(offered, Value::Null, alloc));
                 } else {
                     list.push(alloc);
