@@ -4513,7 +4513,7 @@ impl Parser {
             );
         } else if !def.is_operator()
             && !def.builtin
-            && !crate::compile::has_builtin_native(def.name())
+            && !crate::native::has_builtin(def.name())
         {
             diagnostic_at!(
                 self.lexer,
