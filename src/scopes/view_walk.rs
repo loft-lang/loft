@@ -2828,6 +2828,28 @@ impl ViewWalk<'_> {
         });
     }
 
+    /// `v` is bound again: what the walk knew of its earlier value no longer holds.
+    fn forget_view(&mut self, v: u16) {
+        self.shaken.remove(&v);
+        self.maybe_own.remove(&v);
+        self.written.remove(&v);
+        self.note_stepped(v);
+        for (i, frame) in self.open.iter_mut().enumerate() {
+            let held = frame.len();
+            frame.retain(|(view, _, _)| *view != v);
+            if frame.len() != held {
+                self.ended_below = self.ended_below.min(i);
+            }
+        }
+        // Re-read per bind, exactly as `view_keys` is: a slot rebound from an element
+        // read must not keep an earlier bind's whole-container answer (loft#1543).
+        self.whole_container.remove(&v);
+        self.variable_links.remove(&v);
+        self.view_depth.remove(&v);
+        self.view_index.remove(&v);
+        self.read_from.remove(&v);
+    }
+
     fn record_target_at(&mut self, stmt: &Value) {
         let relink = self.link_relink(stmt);
         if let Value::Set(v, rhs) = stmt.unspan() {
@@ -2850,25 +2872,8 @@ impl ViewWalk<'_> {
             {
                 return;
             }
-            self.shaken.remove(v);
-            self.maybe_own.remove(v);
-            self.written.remove(v);
-            self.note_stepped(*v);
-            for (i, frame) in self.open.iter_mut().enumerate() {
-                let held = frame.len();
-                frame.retain(|(view, _, _)| view != v);
-                if frame.len() != held {
-                    self.ended_below = self.ended_below.min(i);
-                }
-            }
-            // Re-read per bind, exactly as `view_keys` is: a slot rebound from an element
-            // read must not keep an earlier bind's whole-container answer (loft#1543).
-            self.whole_container.remove(v);
-            self.variable_links.remove(v);
-            self.view_depth.remove(v);
-            self.view_index.remove(v);
+            self.forget_view(*v);
             self.note_tuple_name(*v, rhs);
-            self.read_from.remove(v);
             // Through `base()`: a nullable `S?` view is the same storage behind a
             // nullability marker (@FR-L-Null), so it is at risk exactly as its dense twin is.
             //

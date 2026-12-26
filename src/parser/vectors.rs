@@ -10512,6 +10512,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             Value::If(_, t, e) => {
                 self.an_arm_answers(t, temps, test) || self.an_arm_answers(e, temps, test)
             }
+            // A member copied already: its answer is the copy.
+            Value::Block(bl) if bl.name == "tuple_member_copy" => false,
             Value::Block(bl) => {
                 let mut inner = temps.to_vec();
                 for op in &bl.operators {
