@@ -4823,6 +4823,11 @@ impl Attribute {
 /// also the start of every closure record of a function called `u`.
 pub const UNION_RECORD: &str = "__closure_0u_";
 
+/// What follows a capture's name in the name of its EXIT slot, the hidden slot of a fn field's
+/// closure record by which that record takes the frame's store over (`@FR-L-CapOwn`).  A `#` is
+/// in no name a program writes, so no captured variable is taken for one.
+pub const EXIT_SLOT: &str = "#exit";
+
 impl Debug for Attribute {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str(&format!("{}:{}", self.name, self.typedef))
@@ -14419,6 +14424,14 @@ impl Data {
                                 if matches!(inner.base(), Type::Text(_)))
                     })
             })
+    }
+
+    /// Does a header carry `d`'s body: one a caller copies ([`Self::body_travels`]), or a lambda
+    /// of a generic's instance?  A function value names that lambda, and the dispatcher that
+    /// calls it is the link unit's, so the program that places the file writes a copy of its own.
+    #[must_use]
+    pub fn body_carried(&self, d_nr: u32) -> bool {
+        self.body_travels(d_nr) || self.def(d_nr).synthetic == Some("lambda_instance")
     }
 
     /// The definition an instance's key (`i_<spelling>_<name>`) names: its template, looked up

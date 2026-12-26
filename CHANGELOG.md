@@ -1032,6 +1032,10 @@ a slice inside another match kept one small buffer per call on the interpreter.
 name starting with `u_`, a closure over a variable that was given a second value stopped the
 program ("a store was freed twice") or leaked one value.  Any other name was right.
 
+**A closure over a variable whose name ends in `__exit` runs like any other.**  It stopped the
+program ("a store was freed twice") where the closure stands in a struct field, or where the
+variable came from a pattern.
+
 ## 2026-12
 
 ### May need a change in your setup

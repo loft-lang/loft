@@ -449,7 +449,7 @@ with the closure's environment in scope.
   captures only the loop variable (`for x in v { f = fn() { x.n } }`) owns the element, not `v`, so
   the hooks of the other elements never run.  The workaround: capture what is read of the outer
   value (`m = len(v)`).  Closes with a slot the frame fills at its exit, as a fn field has
-  (`<x>__exit`).
+  (`<x>#exit`).
 - **D-clo-58** *(loft#3016)* — `(L-CapHeap)` with `(B-Copy)`: a returned closure over a plain bind of a <!-- doc-lint: ok -->
   place in a PARAMETER's value (`q = o.i; fn() { q.a }`) sees what the caller writes into the value
   later.  The workaround: copy what the closure reads (`q = P { a: o.i.a }`).

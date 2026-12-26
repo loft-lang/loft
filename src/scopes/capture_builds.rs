@@ -1064,13 +1064,13 @@ fn exit_hand_capture(
             data,
             function,
             record,
-            &format!("{}__exit", function.name(c)),
+            &format!("{}{}", function.name(c), crate::data::EXIT_SLOT),
         ) != usize::MAX;
     plain.then_some(true)
 }
 
 /// loft#2889, `@FR-L-CapOwn` — the release of `v` where a build in [`CaptureBuilds::exit_hands`]
-/// captured the store it holds: the store goes to the `__exit` slot of the record the field
+/// captured the store it holds: the store goes to the `#exit` slot of the record the field
 /// holds NOW, made where the field holds none (a callee wrote a lambda that captures nothing).
 /// That record's cascade is the store's one release, on every run; the null test picks where
 /// the record comes from, never who releases.
@@ -1095,7 +1095,7 @@ pub(super) fn exit_handover(
                 data,
                 function,
                 *record,
-                &format!("{}__exit", function.name(c)),
+                &format!("{}{}", function.name(c), crate::data::EXIT_SLOT),
             );
             if a == usize::MAX {
                 continue;

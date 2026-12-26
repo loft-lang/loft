@@ -28,9 +28,8 @@ on:
   #
   # This is the macOS twin of `windows-probe.yml`, whose own comment gives the
   # reason: a 24-hour loop for a question you can usually answer in minutes.
-  # A dispatch takes the same path as push-to-main, except for the differential
-  # oracle, which a push, the night and `ready-checks.yml` run — narrow it with `os`
-  # when you only need one platform's answer.
+  # A dispatch takes the same path as push-to-main.  Narrow it with `os` when you only
+  # need one platform's answer; a narrowed one leaves the differential oracle out.
   workflow_dispatch:
     inputs:
       os:
@@ -866,20 +865,21 @@ jobs:
       # @PLN89 differential oracle (formal/operational.md D-op-1/2): every `tests/oracle/*.loft`
       # run on the interpreter, compiled and as WebAssembly, asserting value / halt / leak AND
       # accept-vs-reject agreement.  `#[ignore]` in the default suite, so it runs HERE on the
-      # daily schedule and a push to main, and before a pull request is cut on
-      # `integration-ready` (`ready-checks.yml`, job `oracle`).  Linux only: the comparison is
+      # daily schedule, a push to main and a run for every system (`os: all`, the release
+      # gate's), and before a pull request is cut on `integration-ready` (`ready-checks.yml`,
+      # job `oracle`).  Linux only: the comparison is
       # the same on every platform.  One leg runs it, the one that built the binary: the sweep
       # is the same work on each.
       # It runs after a red Test step too, since no other leg would show it.
       # Without wasmtime the oracle skips its WebAssembly runs, so it is installed first.
       - name: Install wasmtime (oracle wasm leg)
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push') && matrix.os == 'ubuntu-latest' && (contains(steps.shard.outputs.args, '--all-targets') || contains(steps.shard.outputs.args, '--test differential_oracle')) }}
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push' || inputs.os == 'all') && matrix.os == 'ubuntu-latest' && (contains(steps.shard.outputs.args, '--all-targets') || contains(steps.shard.outputs.args, '--test differential_oracle')) }}
         uses: taiki-e/install-action@v2
         with:
           tool: wasmtime
 
       - name: Differential oracle (cross-backend sweep)
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push') && matrix.os == 'ubuntu-latest' && (contains(steps.shard.outputs.args, '--all-targets') || contains(steps.shard.outputs.args, '--test differential_oracle')) }}
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push' || inputs.os == 'all') && matrix.os == 'ubuntu-latest' && (contains(steps.shard.outputs.args, '--all-targets') || contains(steps.shard.outputs.args, '--test differential_oracle')) }}
         shell: bash
         run: cargo test --release --test differential_oracle -- --ignored --nocapture
 
