@@ -2560,7 +2560,7 @@ fn a_placed_package_links_its_shim_and_loads_its_constants() {
     let files = [
         (
             "lib/twice/loft.toml",
-            "[package]\nname    = \"twice\"\nversion = \"0.1.0\"\nloft    = \">=0.8\"\n\n\
+            "[package]\nname    = \"twice\"\nversion = \"0.1.0\"\nloft    = \">=2026.8.20260803\"\n\n\
              [library]\nentry = \"src/twice.loft\"\n\n[c]\nshim = \"shim/twice.c\"\n",
         ),
         (
@@ -3165,7 +3165,7 @@ fn a_placed_library_links_its_body_types_operators_and_native_bindings() {
     fa::create_dir_all(dir.join("lib/nb/src")).expect("lib dir");
     fa::write(
         dir.join("lib/nb/loft.toml"),
-        "[library]\nname = \"nb\"\nversion = \"0.0.1\"\nentry = \"src/nb.loft\"\n\n\
+        "[package]\nname = \"nb\"\nversion = \"0.0.1\"\n\n[library]\nentry = \"src/nb.loft\"\n\n\
          [native]\nin_binary = true\n",
     )
     .expect("write a manifest");
@@ -3218,7 +3218,7 @@ fn a_library_built_apart_binds_its_optional_c_library_lazily() {
     fa::create_dir_all(dir.join("lib/ob/src")).expect("lib dir");
     fa::write(
         dir.join("lib/ob/loft.toml"),
-        "[library]\nname = \"ob\"\nversion = \"0.0.1\"\nentry = \"src/ob.loft\"\n\n\
+        "[package]\nname = \"ob\"\nversion = \"0.0.1\"\n\n[library]\nentry = \"src/ob.loft\"\n\n\
          [c]\noptional-libs = \"libloft_absent_guard.so.1\"\n",
     )
     .expect("write a manifest");
@@ -4620,7 +4620,7 @@ fn a_package_test_calls_its_in_binary_natives_on_every_run() {
     let files = [
         (
             "loft.toml",
-            "[package]\nname = \"ib\"\nversion = \"0.1.0\"\nloft = \">=0.8\"\n\n\
+            "[package]\nname = \"ib\"\nversion = \"0.1.0\"\nloft = \">=2026.6.0\"\n\n\
              [library]\nentry = \"src/ib.loft\"\n\n[native]\nin_binary = true\n",
         ),
         (

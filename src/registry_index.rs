@@ -1020,6 +1020,14 @@ pub fn packages_exporting_type(name: &str) -> Vec<String> {
     packages_exporting(name, exports_type)
 }
 
+/// The names of every package in the index as it lies on this machine; `None` without one.
+/// Nothing is fetched.
+#[must_use]
+pub fn package_names() -> Option<Vec<String>> {
+    let index = cached_index(&index_paths().0)?;
+    Some(index.packages.keys().cloned().collect())
+}
+
 fn packages_exporting(name: &str, declares: fn(&str, &str) -> bool) -> Vec<String> {
     if name.is_empty() {
         return Vec::new();

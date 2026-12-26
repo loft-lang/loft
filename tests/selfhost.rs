@@ -48,6 +48,7 @@ selfhost_files! {
     the_selfhost_lower_tests_pass => "lower_test.loft",
     the_selfhost_narrow_tests_pass => "narrow_test.loft",
     the_selfhost_registry_list_tests_pass => "registry_list_test.loft",
+    the_selfhost_manifest_judge_tests_pass => "manifest_judge_test.loft",
     the_selfhost_run_tests_pass => "run_test.loft",
     the_selfhost_types_tests_pass => "types_test.loft",
 }

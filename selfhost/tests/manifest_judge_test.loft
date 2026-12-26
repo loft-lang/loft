@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What `manifest_judge::judge` says of a loft.toml, line by line.  The same manifests stand in
+// the tests of src/manifest_names.rs, with the same answers.
+use manifest_judge;
+
+fn said(toml: text) -> text {
+  j = manifest_judge::judge(toml);
+  out = "";
+  for f in j.findings {
+    out += "{f.line}:{f.col} {f.code} {f.message}\n";
+  }
+  for w in j.wanted {
+    out += "{w.line}:{w.col} wants {w.name}\n";
+  }
+  out
+}
+
+fn holds(toml: text, want: text) {
+  got = said(toml);
+  assert(got == want, "of\n{toml}\nsaid\n{got}\nnot\n{want}");
+}
+
+PKG = "[package]\nname = \"a\"\nloft = \">=2026.10.0\"\n";
+
+#test
+fn test_what_is_on_the_list_says_nothing() {
+  holds(PKG, "");
+  holds("{PKG}[library]\nentry = \"src/a.loft\" # the file\n[c]\noptional-libs = \"x\"\n", "");
+  holds("{PKG}[thirdparty.lode.renames]\n\"a.c\" = \"b\"\n[[test]]\nname = \"t\"\n[build.target.web]\nshape = \"s\"\n[build.target.web.requires]\ntools = [\"x\"]\n", "");
+  holds("{PKG}[sandbox]\nmods = [\n  \"a = b\", # ]\n  \"c\"\n]\n[profile.mods]\nallow = []\n", "");
+}
+
+#test
+fn test_an_unknown_name_names_the_nearest() {
+  holds("[package]\nnaem = \"a\"\n", "2:1 unknown-manifest-name `[package]` has no name `naem` — did you mean `name`?\n");
+  holds("[package]\n  entry = \"a\"\n", "2:3 unknown-manifest-name `[package]` has no name `entry`; `entry` belongs under `[library]`\n");
+  holds("[package]\nzzzzzz = 1\n", "2:1 unknown-manifest-name `[package]` has no name `zzzzzz`\n");
+  holds("name = \"a\"\n", "1:1 unknown-manifest-name `name` stands before the first section of the loft.toml; a name belongs under one, as `[package]`\n");
+}
+
+#test
+fn test_an_unknown_section_is_said_once() {
+  holds("[libary]\nentry = \"a\"\nmore = 1\n", "1:1 unknown-manifest-name a loft.toml has no section `[libary]` — did you mean `[library]`?\n");
+  holds("[[tests]]\nname = \"a\"\n", "1:1 unknown-manifest-name a loft.toml has no section `[[tests]]` — did you mean `[[test]]`?\n");
+  holds("[program]\nentry = \"a\"\n", "1:1 unknown-manifest-name a loft.toml has no section `[program]`\n");
+}
+
+#test
+fn test_a_name_newer_than_the_floor() {
+  holds("{PKG}[triggers]\nbuilders = [\"x:f\"]\n", "5:1 manifest-name-above-floor `[triggers] builders` came with loft 2026.10.20261015, and `loft = \">=2026.10.0\"` admits an older one, which would pass over it; write `loft = \">=2026.10.20261015\"`\n");
+  holds("[package]\nloft = \">=2026.10.20261029\"\n[native]\ncomponent = \"net\"\n", "");
+  // A name that only describes the package asks for no floor, and no floor claims nothing.
+  holds("{PKG}width32 = true\n", "");
+  holds("[triggers]\nbuilders = [\"x:f\"]\n", "");
+}
+
+#test
+fn test_a_registry_dependency_is_handed_back() {
+  holds("[dependencies]\nserver = \">=0.7\"\nown = {{ path = \"../own\" }}\n", "2:1 wants server\n");
+}

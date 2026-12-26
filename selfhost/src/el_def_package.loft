@@ -985,16 +985,19 @@ fn toml_has_keys(path: text, section: text) -> boolean {
 }
 
 // `LOFT_HOME`, else `HOME` (`registry_index::cache_dir`'s home).
-fn home_dir() -> text {
+pub fn home_dir() -> text {
   h = env_variable("LOFT_HOME") ?? "";
   if h == "" { env_variable("HOME") ?? "." } else { h }
 }
 
 // Whether the registry cache holds any version of `id` (`<home>/.loft/registry/<id>-<v>`), which
 // Rust's `probe_cache_newest` / `probe_auto_install` would answer and this port does not.
-fn registry_has(id: text) -> boolean {
+pub fn registry_has(id: text) -> boolean {
   for ent in file("{home_dir()}/.loft/registry").files() {
-    if starts_with(file_name_of(ent.path), "{id}-") {
+    // A package name may hold a dash; a version begins with a digit.
+    dir = file_name_of(ent.path);
+    first = dir.byte_at(size(id) + 1) ?? 0;
+    if starts_with(dir, "{id}-") && first >= 48 && first <= 57 {
       return true;
     }
   }
@@ -1112,7 +1115,7 @@ pub fn package_key(f: text) -> text {
       if name == "" {
         return "";
       }
-      entry = toml_unquote(toml_raw("{d}/loft.toml", "[package]", 0, "entry"));
+      entry = toml_unquote(toml_raw("{d}/loft.toml", "[library]", 0, "entry"));
       if entry == "" {
         entry = "src/{name}.loft";
       }
@@ -1134,7 +1137,7 @@ pub fn package_key(f: text) -> text {
 }
 
 // `packages::script_dir`: everything before the last `/`.
-fn script_dir(f: text) -> text {
+pub fn script_dir(f: text) -> text {
   i = size(f) - 1;
   while i >= 0 && f[i] != '/' {
     i -= 1;

@@ -45,6 +45,7 @@ TEXT = {
     "fixtures-unreleased": "scripts/sync-fixtures.sh --check-unreleased",
     "label-guard": "node tools/label_guard_selftest.mjs",
     "contract-trailer": "python3 scripts/contract_labels.py --self-test",
+    "manifest-names": "python3 scripts/manifest_names.py check",
 }
 
 # Compile, need a loft or the index, or report what is red by design: run by name only.
