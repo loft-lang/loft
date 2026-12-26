@@ -1802,12 +1802,12 @@ fn walk_captors(
     out: &mut Vec<LeaverSlot>,
 ) {
     let (data, function, d_nr) = frame;
-    let names: Vec<u16> = named
+    let holders: Vec<u16> = named
         .iter()
         .filter(|(_, rs)| rs.contains(&r))
         .map(|(h, _)| *h)
         .collect();
-    for &h in &names {
+    for &h in &holders {
         for (big, off) in leaving_captors(data, function, d_nr, h) {
             if big != r && path.iter().all(|&(p, _)| p != big) && path.len() < 8 {
                 let mut next = path.to_vec();
@@ -1819,14 +1819,14 @@ fn walk_captors(
     if path.is_empty() {
         return;
     }
-    if names.is_empty() {
+    if holders.is_empty() {
         // Built as it is returned: no name holds it but the return.
         out.push(LeaverSlot {
             path: path.to_vec(),
             ret: None,
         });
     } else {
-        let handed = rets.iter().copied().filter(|h| names.contains(h));
+        let handed = rets.iter().copied().filter(|h| holders.contains(h));
         out.extend(handed.map(|h| LeaverSlot {
             path: path.to_vec(),
             ret: Some(h),
