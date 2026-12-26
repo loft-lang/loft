@@ -9,7 +9,7 @@
 //! inside `e`, and a call that changes the place through a parameter.  A call through a
 //! function value, or two parameters that name one record, shows nothing here; the rule states
 //! what those answer.
-//! A part of the assignments to a place (`@F21`).
+//! Part of assignment (`@F15`).
 
 use super::{Level, Parser, Value, diagnostic_format};
 use crate::data::{Data, Type};
