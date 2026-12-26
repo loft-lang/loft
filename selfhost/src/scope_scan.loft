@@ -1660,6 +1660,35 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
       _ => {}
     }
   }
+  // `@FR-H-FreeTwice` — a `match` arm that answers `mk(i)!` hands out the record its discharge temp
+  // owns.  The temps of all arms are homed in front of the block, as those of an `if` statement's
+  // arms are: an arm not taken leaves a null, the buffer the callee answers in is paired with the
+  // temp where both live, and the release stands behind the value's last read.
+  // `LOFT_NO_ARM_DISCHARGE_HOIST=1` leaves them in the block, released before the value is read.
+  arm_temps: vector<integer> = [];
+  if hoisted_ref < 0 && s.scope >= 1 && k > 0 && scope_fn::is_record(bl.result[0] ?? ir::TyVoid) && len(env_variable("LOFT_NO_ARM_DISCHARGE_HOIST")) == 0 {
+    found: vector<ArmDischarge> = [];
+    arm_discharges(bl.operators[k - 1]!, false, found);
+    for d in found {
+      t = mapped(s, d.temp);
+      if asks_minted_summary(b, d.value) {
+        oracle_guard(s, d.value);
+      }
+      adopts = binds::adopts_minted_at_bind(b, s.own_ops, f, t, d.value);
+      if in_scope(s, t) || scope_fn::is_skip_free(f, t) || !scope_fn::is_record(scope_fn::tp(f, t)) || !(len(scope_fn::deps(f, t)) == 0 || adopts) {
+        continue;
+      }
+      if adopts && !scope_fn::has(s.multi_assigned, d.temp) {
+        f.variables[t].deferred_first_bind = true;
+      }
+      set_scope_of(s, t, s.scope);
+      s.var_order += [t];
+      if s.cond_in_scope && env_variable("LOFT_NO_COND_HOIST_ENTRY_INIT") == null {
+        s.entry_inits += [t];
+      }
+      arm_temps += [t];
+    }
+  }
   // @FR-F-Call / @FR-F-Block — the TEXT twin of the hoist above.
   if hoisted_ref < 0 && s.scope >= 1 && scope_fn::is_text(bl.result[0] ?? ir::TyVoid) {
     tails: vector<integer> = [];
@@ -1712,15 +1741,7 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
   // loft#722 — a lift temp minted inside a value block that its result borrows moves out.  Not
   // from a block that ends in a jump: a `return` binds its value before its frees, so the jump's
   // own free of the temp is the one owed (loft#2382).
-  // `@FR-H-FreeTwice`: a `match` arm that answers `mk(i)!` hands out the record its discharge temp
-  // owns, and that temp is the match block's own: it goes to the enclosing scope as a lift does.
-  // Not from the discharge's OWN block (`x = mk(i)!`): nothing reads the temp behind it, the bind
-  // takes the record over and releases it, and a lift of it has its own release.
-  discharged: vector<integer> = [];
-  if bl.name != "ncr" && scope_fn::is_record(result) && len(env_variable("LOFT_NO_ARM_DISCHARGE_HOIST")) == 0 {
-    discharged = [for v in s.var_order if get(s.var_scope, v) == scope && scope_fn::fn_label(f, v).starts_with("_ncr_") && len(scope_fn::deps(f, v)) == 0 && !scope_fn::is_skip_free(f, v) { v }];
-  }
-  if !(result is TyVoid) && !(result is TyNever) && !is_body_return && (len(s.lift_vars) > lift_watermark || len(s.ncc_lifts) > ncc_watermark || len(discharged) > 0) {
+  if !(result is TyVoid) && !(result is TyNever) && !is_body_return && (len(s.lift_vars) > lift_watermark || len(s.ncc_lifts) > ncc_watermark) {
     fresh: vector<integer> = [];
     for v in s.lift_vars[lift_watermark..] {
       if get(s.var_scope, v) == scope {
@@ -1732,7 +1753,6 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
         fresh += [v];
       }
     }
-    fresh += discharged;
     // A `read` block (one full expression) whose value holds no store borrows nothing: what it
     // read dies at its end, which is the read clause.
     borrowed: vector<integer> = if is_read && scope_fn::is_plain(result) { [] } else { result_borrow_roots(s, b, ls) };
@@ -1748,10 +1768,47 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
     }
   }
   block = ir::NdBlock { block: [ir::Block { name: bl.name, operators: ls, result: bl.result, scope: scope, var_size: 0 }] };
+  if len(arm_temps) > 0 {
+    ops = [for t in arm_temps { scope_fn::v_set(t, ir::NdNull) }];
+    ops += [block];
+    return ir::NdInsert { items: ops };
+  }
   if hoisted_ref >= 0 {
     return ir::NdInsert { items: [scope_fn::v_set(hoisted_ref, ir::NdNull), block] };
   }
   block
+}
+
+// One discharge an arm hands out: its temporary, and the value the temporary is bound to.
+struct ArmDischarge {
+  temp: integer,
+  value: ir::Node
+}
+
+// The discharge temps (`{#ncr _ncr_N = f(…); <check>; _ncr_N }`) the arms of the `if` that `v` ends
+// in hand out, each with the value it is bound to.  Empty where `v` ends in no `if`: a discharge
+// bound by itself has no arm.
+fn arm_discharges(v: ir::Node, in_arm: boolean, out: vector<ArmDischarge>) {
+  match scope_fn::unspan(v) {
+    NdBlock { block } => {
+      bl = block[0];
+      if bl.name == "ncr" {
+        if in_arm && len(bl.operators) > 0 {
+          match scope_fn::unspan(bl.operators[0]!) {
+            NdSet { var, inner } => { out += [ArmDischarge { temp: var, value: inner }]; },
+            _ => {}
+          }
+        }
+      } else if len(bl.operators) > 0 && !((bl.result[0] ?? ir::TyVoid) is TyVoid) && !((bl.result[0] ?? ir::TyVoid) is TyNever) {
+        arm_discharges(bl.operators[-1]!, in_arm, out);
+      }
+    },
+    NdIf { t, f } => {
+      arm_discharges(t, true, out);
+      arm_discharges(f, true, out);
+    },
+    _ => {}
+  }
 }
 
 // Does `binds_the_callees_minted_store` reach its callee's summary
