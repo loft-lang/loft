@@ -47,10 +47,11 @@ pub struct Assembled {
   pub refused: text,
   // The `tables` layer's line (`LOFT_TRACE_TABLES`) of a written unit.
   pub tables: text,
+  pub fns: vector<integer>,
 }
 
 fn not_carried(why: text) -> Assembled {
-  Assembled { defines: "", written: "", refused: why }
+  Assembled { defines: "", written: "", refused: why, fns: [] }
 }
 
 // `always_inline_body`: the storage of a frame wrapper's body.
@@ -267,7 +268,8 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
     }
   }
   split = x.split_units;
-  head = if split || foreign { "#define LOFT_FOREIGN 1\n" } else { "" };
+  w32_head = if (env_variable("LOFT_WIDTH") ?? "") == "32" { "#ifndef LOFT_WIDTH32\n#define LOFT_WIDTH32\n#endif\n" } else { "" };
+  head = w32_head + (if split || foreign { "#define LOFT_FOREIGN 1\n" } else { "" });
   if split || fold {
     _ = cgen_unicode::unicode_case(x, false);
     head += "#define LOFT_PATH_FOLD 1\n";
@@ -898,7 +900,7 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
     written += table;
   }
   // @PLN229 B0: every tuple struct named from its members' shapes, in one pass at the end.
-  Assembled { defines: defs, written: name_tuples(x, written), refused: "", tables: cgen_tables::tables_line(x) }
+  Assembled { defines: defs, written: name_tuples(x, written), refused: "", tables: cgen_tables::tables_line(x), fns: wfns }
 }
 
 // `def_named`: the definition named `name`, or -1.

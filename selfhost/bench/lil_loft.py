@@ -38,7 +38,18 @@ _TARGET_ONLY_ENV = (
     "LOFT_PER_FILE",
     "LOFT_SHIP",
     "LOFT_INLINE_OPEN_LAMBDAS",
+    "LOFT_WIDTH",
+    "LOFT_WIDE_LEDGER",
+    "LOFT_NO_CACHE",
 )
+
+
+def _check_no_backslash_paths(paths):
+    for p in paths:
+        if p and "\\" in p:
+            print(f"loft: the path `{p}` contains `\\`; write `/` as the path separator", file=sys.stderr)
+            return False
+    return True
 
 
 def _find_tools():
@@ -52,11 +63,23 @@ def _find_tools():
         runner = lil_check.build_runner(loft_host, None, {**tool_env, "LOFT_NO_WARNINGS": "1"})
     if not cgen:
         cgen = lil_check.build_cgen(loft_host, None, {**tool_env, "LOFT_NO_WARNINGS": "1"})
+    w32 = env.get("LOFT_WIDTH") == "32"
     if not std or not os.path.isfile(std):
-        std = os.path.join(ROOT, "target", "selfhost-tools", "std.store")
+        std_name = "std-w32.store" if w32 else "std.store"
+        std = os.path.join(ROOT, "target", "selfhost-tools", std_name)
         os.makedirs(os.path.dirname(std), exist_ok=True)
         if not os.path.isfile(std):
-            verdict_cache.ensure_std_store(ROOT, loft_host, {**tool_env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_NO_WARNINGS": "1"}, std)
+            tmp_std = f"{std}.{os.getpid()}.tmp"
+            std_env = {**tool_env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_NO_WARNINGS": "1"}
+            if w32:
+                std_env["LOFT_WIDTH"] = "32"
+            r = subprocess.run([runner, "--emit-std", tmp_std, os.path.join(ROOT, "default")], env=std_env)
+            if r.returncode == 0 and os.path.isfile(tmp_std):
+                for ext in ("", ".dschema"):
+                    if os.path.isfile(tmp_std + ext):
+                        os.replace(tmp_std + ext, std + ext)
+            elif os.path.isfile(loft_host):
+                verdict_cache.ensure_std_store(ROOT, loft_host, std_env, std)
     return loft_host, runner, cgen, std, env
 
 
@@ -340,6 +363,9 @@ def _strip_global_flags(args):
 
 def main(argv=None):
     raw_args = list(sys.argv[1:] if argv is None else argv)
+    if "--local-tools" in raw_args:
+        raw_args = [a for a in raw_args if a != "--local-tools"]
+        os.environ["LOFT_LIL_TOOLS"] = "local"
     if raw_args and raw_args[0] in ("--version", "-V"):
         print("loft (self-hosted)")
         return 0
@@ -347,15 +373,101 @@ def main(argv=None):
         print(__doc__.strip())
         return 0
 
-    if "--local-tools" in raw_args:
-        raw_args = [a for a in raw_args if a != "--local-tools"]
-        os.environ["LOFT_LIL_TOOLS"] = "local"
     # Standard error is the program's: a harness that reads it must not find the tools' lines.
     scratch.QUIET = not sys.stderr.isatty()
     args, _ = _strip_global_flags(raw_args)
+    # Check CLI path arguments before building tools (`@PLN254` R18): stop at target program's user args.
+    pre_paths = []
+    idx_p = 0
+    saw_prog = False
+    while idx_p < len(args):
+        tp = args[idx_p]
+        if tp in ("--lib", "--project", "--out", "--emit-c", "--emit-c-bodies", "--emit-image", "--emit-run-image", "--slots-out", "--bytecode-out", "--types-out", "--log-conf") and idx_p + 1 < len(args):
+            pre_paths.append(args[idx_p + 1])
+            idx_p += 2
+            continue
+        if tp in ("--fn", "--width", "--timeout", "--why", "--diff") and idx_p + 1 < len(args):
+            idx_p += 2
+            continue
+        if tp.startswith("--out="):
+            pre_paths.append(tp[6:])
+        elif not tp.startswith("-") and tp not in ("test", "introspect"):
+            pre_paths.append(tp)
+            if args[0] != "test" and "--tests" not in args:
+                saw_prog = True
+                break
+        idx_p += 1
+    if not _check_no_backslash_paths(pre_paths):
+        return 2
+    for idx_w, tok_w in enumerate(args):
+        if tok_w == "--width" and idx_w + 1 < len(args):
+            if args[idx_w + 1] not in ("32", "64"):
+                print("--width requires 32 or 64", file=sys.stderr)
+                return 2
+            os.environ["LOFT_WIDTH"] = args[idx_w + 1]
     _, runner, cgen, std, env = _find_tools()
     env = dict(env, PWD=os.getcwd())
     timeout = int(os.environ.get("LOFT_TIMEOUT") or "300")
+
+    if "--emit-image" in args or "--emit-run-image" in args or "--check" in args:
+        emit_flag = "--emit-image" if "--emit-image" in args else ("--emit-run-image" if "--emit-run-image" in args else "--check")
+        out_img = ""
+        cli_libs = []
+        cli_project = ""
+        targets = []
+        no_warn = False
+        deny_warn = False
+        j = 0
+        while j < len(args):
+            tok = args[j]
+            if tok in ("--emit-image", "--emit-run-image") and j + 1 < len(args):
+                out_img = args[j + 1]
+                j += 2
+            elif tok == "--check":
+                j += 1
+            elif tok == "--no-warnings":
+                no_warn = True
+                j += 1
+            elif tok == "--deny-warnings":
+                deny_warn = True
+                j += 1
+            elif tok in ("--interpret", "--bytecode", "--production"):
+                j += 1
+            elif tok == "--lib" and j + 1 < len(args):
+                cli_libs.append(args[j + 1])
+                j += 2
+            elif tok == "--project" and j + 1 < len(args):
+                cli_project = args[j + 1]
+                j += 2
+            elif tok in ("--timeout", "--log-conf", "--width") and j + 1 < len(args):
+                j += 2
+            else:
+                if not _check_no_backslash_paths([tok]):
+                    return 2
+                targets.append(os.path.realpath(tok) if os.path.exists(tok) else tok)
+                j += 1
+        if not _check_no_backslash_paths([out_img, cli_project, *cli_libs, *targets]):
+            return 2
+        if not targets or (emit_flag != "--check" and not out_img):
+            print(f"loft: {emit_flag} needs an input `.loft` file", file=sys.stderr)
+            return 2
+        lflags = [a for lb in cli_libs for a in ("--lib", lb)] + (["--project", cli_project] if cli_project else [])
+        if no_warn:
+            lflags.append("--no-warnings")
+        if deny_warn:
+            lflags.append("--deny-warnings")
+        if emit_flag == "--check":
+            tmp_c = scratch.run_dir("loft-lil-check-")
+            try:
+                out_st = os.path.join(tmp_c, "chk.store")
+                p = subprocess.run([runner, "--emit-image", *lflags, out_st, targets[0], std], env=env, timeout=timeout)
+                if p.returncode == 0:
+                    print("ok")
+                return p.returncode
+            finally:
+                shutil.rmtree(tmp_c, ignore_errors=True)
+        p = subprocess.run([runner, emit_flag, *lflags, out_img, targets[0], std], env=env, timeout=timeout)
+        return p.returncode
 
     if args and (args[0] in ("introspect", "--introspect") or "--introspect" in args):
         sub_args = [a for a in args if a not in ("introspect", "--introspect")]
@@ -416,6 +528,45 @@ def main(argv=None):
         p = subprocess.run([runner, *fwd], env=run_env, timeout=timeout)
         return p.returncode
 
+    if "--emit-c-bodies" in args:
+        out_c = ""
+        targets = []
+        j = 0
+        while j < len(args):
+            tok = args[j]
+            if tok == "--emit-c-bodies" and j + 1 < len(args):
+                out_c = args[j + 1]
+                j += 2
+            elif tok in ("--lib", "--project", "--timeout", "--log-conf", "--width") and j + 1 < len(args):
+                j += 2
+            elif tok.startswith("-"):
+                j += 1
+            else:
+                targets.append(os.path.realpath(tok) if os.path.exists(tok) else tok)
+                j += 1
+        if not out_c or out_c.startswith("-"):
+            print("loft: --emit-c-bodies needs the path to write the C bodies to", file=sys.stderr)
+            return 2
+        if out_c.endswith(".loft"):
+            print(f"loft: --emit-c-bodies needs an output `.c` path before `{out_c}`", file=sys.stderr)
+            return 2
+        if not _check_no_backslash_paths([out_c, *targets]):
+            return 2
+        tmp = scratch.run_dir("loft-lil-emit-bodies-")
+        try:
+            src_p = targets[0] if targets else os.path.join(tmp, "stub.loft")
+            if not targets:
+                with open(src_p, "w", encoding="utf-8") as fh:
+                    fh.write("fn main() {}\n")
+            st_path = os.path.join(tmp, "prog.store")
+            p_e = subprocess.run([runner, "--emit-image", st_path, src_p, std], env=env, timeout=timeout)
+            if p_e.returncode != 0 or not os.path.exists(st_path):
+                return p_e.returncode or 1
+            p_c = subprocess.run([cgen, st_path, out_c, lil_check.RUNTIME_DIR, "--bodies"], env=env, timeout=timeout)
+            return p_c.returncode
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     if "--emit-c" in args or "--native-emit" in args:
         out_c = ""
         cli_libs = []
@@ -464,8 +615,12 @@ def main(argv=None):
             elif tok in ("--timeout", "--log-conf", "--width") and j + 1 < len(args):
                 j += 2
             else:
+                if not _check_no_backslash_paths([tok]):
+                    return 2
                 targets.append(os.path.realpath(tok) if os.path.exists(tok) else tok)
                 j += 1
+        if not _check_no_backslash_paths([out_c, cli_project, *cli_libs, *targets]):
+            return 2
         if ship_build and has_emit_c:
             print("loft: --ship: --emit-c writes C source only; compile it with your C compiler's release flags", file=sys.stderr)
             return 2
@@ -499,6 +654,7 @@ def main(argv=None):
             p_e = subprocess.run([runner, "--emit-image", *lflags, st_path, targets[0], std], env=run_env, timeout=timeout)
             if p_e.returncode != 0 or not os.path.exists(st_path):
                 return p_e.returncode or 1
+            scratch.ensure_tls_archive_for_source(targets[0], lil_check.RUNTIME_DIR, run_env)
             p_c = subprocess.run([cgen, st_path, out_c, lil_check.RUNTIME_DIR], env=run_env, timeout=timeout)
             return p_c.returncode
         finally:
@@ -545,6 +701,8 @@ def main(argv=None):
                 targets.append(t)
                 i += 1
 
+        if not _check_no_backslash_paths([cli_project, *cli_libs, *targets]):
+            return 2
         if not native_mode:
             run_env = dict(env, LOFT_LIL_STD_STORE=std)
             if not no_warn:
@@ -616,6 +774,8 @@ def main(argv=None):
         print("usage: loft [test | --tests] [--interpret | --native | --native-c] [options] [file_or_dir]", file=sys.stderr)
         return 2
     prog, prog_args = rest[0], rest[1:]
+    if not _check_no_backslash_paths([prog, cli_project, *cli_libs]):
+        return 2
     lflags = [a for lb in cli_libs for a in ("--lib", lb)] + (["--project", cli_project] if cli_project else [])
     if not native_prog:
         p = subprocess.run([runner, "--pure", *lflags, std, prog, *prog_args], env=env, timeout=timeout)
@@ -634,6 +794,7 @@ def main(argv=None):
         p_e = subprocess.run([runner, "--emit-image", *lflags, st_path, prog, std], env=run_env, timeout=timeout)
         if p_e.returncode != 0 or not os.path.exists(st_path):
             return p_e.returncode or 1
+        scratch.ensure_tls_archive_for_source(prog, lil_check.RUNTIME_DIR, run_env)
         p_c = subprocess.run([cgen, st_path, c_path, lil_check.RUNTIME_DIR], env=run_env, timeout=timeout)
         if p_c.returncode != 0 or not os.path.exists(c_path):
             return p_c.returncode or 3

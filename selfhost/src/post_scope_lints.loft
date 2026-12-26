@@ -1836,11 +1836,6 @@ fn walk_expr_structures(
           SName { name: cname, member: cmem } => {
             if cmem == "" {
               callee_nm = cname;
-              for sf in superseded_fns {
-                if sf.name == cname {
-                  el::diag_advice(cx, "superseded-call", at, "`{cname}` is superseded — (the old form keeps working)");
-                }
-              }
               for cd in b.data.definitions {
                 if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cname}" {
                   callee_d = cd#index;
@@ -1924,14 +1919,7 @@ fn walk_expr_structures(
     SHole { e: se } => {
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
     }
-    SMember { at: mat, e: se, name: mname, args, call } => {
-      if call {
-        for sf in superseded_fns {
-          if sf.name == mname {
-            el::diag_advice(cx, "superseded-call", mat, "`{mname}` is superseded — (the old form keeps working)");
-          }
-        }
-      }
+    SMember { at: _, e: se, name: _, args, call: _ } => {
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
       for a in args {
         match cx.p.nodes[a]! {
@@ -2075,6 +2063,57 @@ fn superseded_fold_diagnostics(e: el::El, b: ir::Bundle) {
     generic = b.data.definitions[y]!.def_type == el::DT_GENERIC;
     if !calls_successor(b, def.code[0] ?? ir::NdNull, y, generic, succ) {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "superseded-not-folded", "`{shown}` is `#superseded` by `{succ}` but its body never calls `{succ}` — two implementations of one idea, and they will drift", pos.file, pos.line, pos.pos);
+    }
+  }
+}
+
+fn walk_superseded_calls(e: el::El, b: ir::Bundle, n: ir::Node, pos: ir::Position, seen: &vector<text>) {
+  cur = pos;
+  match n {
+    NdSpan { pos: sp, inner } => {
+      walk_superseded_calls(e, b, inner, sp, seen);
+      return;
+    },
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) {
+        cdef = b.data.definitions[def_nr]!;
+        succ = cdef.superseded;
+        if succ != "" {
+          key = "{cur.file}:{cur.line}:{cur.pos}:{def_nr}";
+          if !seen.contains(key) {
+            seen += [key];
+            shown = shown_name(cdef.name);
+            diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "superseded-call", "`{shown}` is superseded — use `{succ}` (the old form keeps working)", cur.file, cur.line, cur.pos);
+          }
+        }
+      }
+      for a in args {
+        walk_superseded_calls(e, b, a, cur, seen);
+      }
+      return;
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    walk_superseded_calls(e, b, c, cur, seen);
+  }
+}
+
+// `@PLN102` arc C step 3 — steer calls from owned entry-project source (`MAIN_SOURCE`) to any
+// `#superseded "Y"` definition (whether declared in the entry file, the standard library, or an
+// imported library).  Opted out by `LOFT_NO_STEER`.
+fn superseded_call_diagnostics(e: el::El, b: ir::Bundle) {
+  if env_on_flag("LOFT_NO_STEER") {
+    return;
+  }
+  seen: vector<text> = [];
+  for def in b.data.definitions {
+    if def.source != el::MAIN_SOURCE || def.def_type != el::DT_FUNCTION {
+      continue;
+    }
+    body = def.code[0] ?? ir::NdNull;
+    if !(el_ir::unspan(body) is NdNull) {
+      walk_superseded_calls(e, b, body, def.position, seen);
     }
   }
 }
@@ -2413,6 +2452,7 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
     return;
   }
   superseded_fold_diagnostics(e, b);
+  superseded_call_diagnostics(e, b);
   if !env_on_flag("LOFT_NO_DEAD_STORE_WARN") {
     post_scope_dead_stores::warn_all_dead_stores(e, b, tree, std_end);
   }
@@ -2426,25 +2466,6 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   }
   items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
   superseded_fns: vector<VarMove> = [];
-  for item in items {
-    match e.p.nodes[item]! {
-      SFn { name: fnm, annots } => {
-        for an in annots {
-          match e.p.nodes[an]! {
-            SAnnot { name: anm } => {
-              if anm == "superseded" {
-                superseded_fns += [VarMove { name: fnm, moved_line: 0 }];
-              }
-            }
-            _ => {}
-          }
-        }
-      }
-      _ => {}
-    }
-  }
-  // Known superseded stdlib shims (`sum_of`, etc.):
-  superseded_fns += [VarMove { name: "sum_of", moved_line: 0 }];
 
   for item in items {
     match e.p.nodes[item]! {

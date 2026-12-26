@@ -2124,7 +2124,7 @@ pub fn text_place(e: el::El, n: ir::Node) -> ir::Node? {
       // links: `OpVarRef(l)` itself.)
       // (A written capture's cell, `OpGetText(OpGetDbRef(__closure, pos), 0)`, is the
       // variable's own place — P17-G7.)
-      if !calls(e, inner, "OpVarRef") && place_root(e, inner) < 0 && !reads_a_capture_whole(e, inner) {
+      if !calls(e, inner, "OpVarRef") && amp_place_root(e, inner) < 0 && !reads_a_capture_whole(e, inner) {
         return null;
       }
       match inner {
@@ -2279,7 +2279,13 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     amp_bang_at = match e.p.nodes[n!] { SPostfix { at: bpat } => bpat, _ => -1 };
     a = if amp_bang_pe >= 0 { el_ex_assign::expression(e, vars, amp_bang_pe) } else { el_ex_assign::expression(e, vars, n!) };
     if amp_bang_pe >= 0 {
-      ab_ok = e.first_pass || scalar_place(e, a.code) != null || text_place(e, a.code) != null || place_root(e, el_ir::unspan(a.code)) >= 0;
+      if is_nullable_wrapper(e, a.tp) {
+        ab_rx = el_ex_into::read_through_tag(e, vars, a);
+        if ab_rx != null {
+          a = ex(ab_rx!.code, el_types::with_deps(el_types::peel_link(ab_rx!.tp), el_types::deps(a.tp)));
+        }
+      }
+      ab_ok = e.first_pass || scalar_place(e, a.code) != null || text_place(e, a.code) != null || amp_place_root(e, el_ir::unspan(a.code)) >= 0;
       if ab_ok {
         ab_base = el_types::base(a.tp);
         ab_rec = (struct_ref(e, ab_base) >= 0 && !starts_with(el::def(e, struct_ref(e, ab_base)).name, "__tuple<")) || el_convert::struct_enum(ab_base);
@@ -2338,6 +2344,12 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     if e.first_pass && lv >= 0 && lv < len(vars.vars) && vars.vars[lv]!.argument && (el_types::base(el_vars::tp(vars, lv)) is TyText) && !(el_vars::tp(vars, lv) is TyRefVar) && !hidden_param(e, vars, lv) {
       lv = el_vars::promote_text_param(vars, lv);
       a = ex(ir::NdVar { n: lv }, el_vars::tp(vars, lv));
+    }
+    if lv >= 0 && is_captured_record_var(e, vars, lv) {
+      // `@FR-L-CapHeap` — a captured record is read out of the closure on pass 2, so the link is
+      // a view of that record, as a link to a field of it is.
+      crb = el_types::with_deps(el_types::without_deps(el_types::base(el_types::peel_link(a.tp))), [lv]);
+      return ex(a.code, if a.tp is TyOptional { ir::TyOptional { inner: crb } } else { crb });
     }
     if lv >= 0 {
       vt = el_vars::tp(vars, lv);
@@ -2441,7 +2453,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     if el_types::base(a.tp) is TyText && !(a.code is NdVar) {
       place = text_place(e, a.code);
       if place != null {
-        root = place_root(e, place!);
+        root = amp_place_root(e, place!);
         return ex(place!, ir::TyRefVar { inner: ir::TyText { dep: if root >= 0 { [root] } else { [] } } });
       }
     }
@@ -2454,12 +2466,18 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
         return ex(place!, ir::TyRefVar { inner: a.tp });
       }
     }
-    // A link to a record in a store — a vector's element, a record's field — is the place's
-    // view, as the bare bind already is (`@FR-B-View`); Rust lowers both alike and marks the
-    // variable an `&` link for the scope pass's reshape refusals (`set_amp_link`), which the
-    // image does not carry.
+    // A link to a record in a store — a vector's element, a record's field, or a captured record —
+    // is the place's view, as the bare bind already is (`@FR-B-View`, `@FR-L-CapHeap`); Rust
+    // lowers both alike and marks the variable an `&` link for the scope pass's reshape refusals
+    // (`set_amp_link`), which the image does not carry.
     rb = el_types::base(a.tp);
-    if !(a.code is NdVar) && (struct_ref(e, rb) >= 0 || el_convert::struct_enum(rb)) && (place_root(e, el_ir::unspan(a.code)) >= 0 || (el_ex_link::is_place_return_call(e, vars, el_ir::unspan(a.code)) && (e.first_pass || el_ex_link::place_return_borrows_place(e, el_ir::unspan(a.code)))) || (e.first_pass && (el_ir::unspan(a.code) is NdNull))) {
+    is_ev_place = match rb { TyReference { n: evd_p } => evd_p >= 0 && el::def(e, evd_p).def_type == el::DT_ENUM_VALUE, _ => false };
+    aroot = amp_place_root(e, el_ir::unspan(a.code));
+    if !(a.code is NdVar) && (struct_ref(e, rb) >= 0 || el_convert::struct_enum(rb) || is_ev_place) && (aroot >= 0 || (el_ex_link::is_place_return_call(e, vars, el_ir::unspan(a.code)) && (e.first_pass || el_ex_link::place_return_borrows_place(e, el_ir::unspan(a.code)))) || (e.first_pass && (el_ir::unspan(a.code) is NdNull))) {
+      if aroot >= 0 && len(el_types::deps(a.tp)) == 0 {
+        adep = el_types::with_deps(el_types::without_deps(rb), [aroot]);
+        return ex(a.code, if a.tp is TyOptional { ir::TyOptional { inner: adep } } else { adep });
+      }
       return a;
     }
     // A link to an out-of-line child (`l = &t.next`, `l = &nx(t)`) is the child's view the same way,
@@ -2570,7 +2588,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       },
       _ => {}
     }
-    if !e.first_pass && !(a.code is NdVar) && place_root(e, a.code) < 0 && !keyed_kind(el_types::base(a.tp)) {
+    if !e.first_pass && !(a.code is NdVar) && amp_place_root(e, a.code) < 0 && !keyed_kind(el_types::base(a.tp)) {
       el::diag_error(e, e.at, "`&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)");
       return ex(ir::NdNull, ir::TyRefVar { inner: a.tp });
     }
@@ -3321,5 +3339,61 @@ fn temporary_at(e: el::El, n: ir::Node) -> boolean {
     NdBlock { block } => len([for o in block[0].operators if match el_ir::unspan(o) { NdSet { inner } => temporary_at(e, inner), _ => false } { 1 }]) > 0 || (len(block[0].operators) > 0 && temporary_at(e, block[0].operators[-1]!)),
     NdInsert { items } => len([for o in items if match el_ir::unspan(o) { NdSet { inner } => temporary_at(e, inner), _ => false } { 1 }]) > 0 || (len(items) > 0 && temporary_at(e, items[-1]!)),
     _ => false
+  }
+}
+
+// `@FR-L-CapHeap` — on pass 1, does `v` stand for a captured record or struct enum?
+fn is_captured_record_var(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  if !e.first_pass || v < 0 || v >= len(vars.vars) || vars.vars[v].argument {
+    return false;
+  }
+  vb = el_types::base(el_types::peel_link(el_vars::tp(vars, v)));
+  if !(vb is TyReference || el_convert::struct_enum(vb)) {
+    return false;
+  }
+  nm = el_vars::name_of(vars, v);
+  len([for c in e.captures if c.name == nm { 1 }]) > 0
+}
+
+// `@FR-B-Ref-Lvalue`, `@FR-L-CapHeap` — the root variable of a place a `&` link names,
+// following `OpGetDbRef` (a closure capture's pointer slot) as well as repeatable projections.
+fn amp_place_root(e: el::El, n: ir::Node) -> integer {
+  r0 = place_root(e, n);
+  if r0 >= 0 {
+    return r0;
+  }
+  match n {
+    NdSpan { inner } => amp_place_root(e, inner),
+    NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { amp_place_root(e, t) } else if calls(e, el_ir::unspan(t), "OpNullRefSentinel") { amp_place_root(e, f) } else { -1 },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if (bl.name == "nullable_slot_read" || bl.name == "ncr") && len(bl.operators) > 0 {
+        return match el_ir::unspan(bl.operators[0]!) {
+          NdSet { inner: rhs } => amp_place_root(e, rhs),
+          _ => amp_place_root(e, bl.operators[0]!),
+        };
+      }
+      -1
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if (el_ex_base::projection_op(nm) || nm == "OpGetDbRef" || nm == "OpVarRef" || nm == "OpCreateStack" || nm == "OpGetStackRef" || nm == "OpGetSlotRef") && len(args) > 0 {
+        return amp_place_root(e, args[0]!);
+      }
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref {
+        ds = el_types::deps(el::def(e, def_nr).returned[0] ?? ir::TyVoid);
+        if len(ds) == 1 && ds[0]! >= 0 && ds[0]! < len(args) {
+          return amp_place_root(e, args[ds[0]!]);
+        }
+        for a in args {
+          ra = amp_place_root(e, a);
+          if ra >= 0 {
+            return ra;
+          }
+        }
+      }
+      -1
+    },
+    _ => -1
   }
 }

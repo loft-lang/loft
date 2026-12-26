@@ -219,6 +219,9 @@ pub fn elab_file(e: el::El, file: integer) {
   start_def = len(e.b.data.definitions);
   e.lambda_roots = [];
   e.lambda_next = [];
+  if e.first_pass && e.header_sweep <= 1 && (env_variable("LOFT_WIDTH") ?? "") == "32" && e.file != "" && !e.width32_files.contains(e.file) {
+    e.width32_files += [e.file];
+  }
   if !e.default && e.file != "" {
     el::note_source_file(e, e.source, e.file);
     el_def_package::register_package_c_libraries(e, e.file);
@@ -402,8 +405,11 @@ fn top_item(e: el::El, it: integer) {
       }
       // (`width_directive`: the file is under the regime — a fact of each of its functions,
       // `body_width32`, recorded though its lowering is refused.)
-      if name == "width" && arg == "32" && e.source != el::STD_SOURCE && !e.width32_files.contains(e.file) {
+      if name == "width" && arg == "32" && !e.width32_files.contains(e.file) {
         e.width32_files += [e.file];
+      }
+      if name == "width" && arg == "64" && e.width32_files.contains(e.file) {
+        e.width32_files = [for wf in e.width32_files if wf != e.file { wf }];
       }
       if name == "width" && arg != "64" && arg != "32" {
         el::refuse(e, "a `#width {arg}` file");

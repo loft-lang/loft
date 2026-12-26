@@ -39,9 +39,13 @@ macro_rules! selfhost_files {
 }
 
 selfhost_files! {
+    the_selfhost_backslash_path_tests_pass => "backslash_path_test.loft",
     the_selfhost_bodies_tests_pass => "bodies.loft",
     the_selfhost_cgen_tail_tests_pass => "cgen_tail_test.loft",
     the_selfhost_cgen_tidy_tests_pass => "cgen_tidy_test.loft",
+    the_selfhost_cgen_tls_tests_pass => "cgen_tls_test.loft",
+    the_selfhost_cgen_units_directives_tests_pass => "cgen_units_directives_test.loft",
+    the_selfhost_cgen_wide_ledger_tests_pass => "cgen_wide_ledger_test.loft",
     the_selfhost_fill_tests_pass => "fill_test.loft",
     the_selfhost_frame_tests_pass => "frame_test.loft",
     the_selfhost_load_tests_pass => "load_test.loft",
@@ -49,6 +53,7 @@ selfhost_files! {
     the_selfhost_narrow_tests_pass => "narrow_test.loft",
     the_selfhost_registry_list_tests_pass => "registry_list_test.loft",
     the_selfhost_run_tests_pass => "run_test.loft",
+    the_selfhost_superseded_lib_tests_pass => "superseded_lib_test.loft",
     the_selfhost_types_tests_pass => "types_test.loft",
 }
 
@@ -77,12 +82,20 @@ fn every_selfhost_test_file_has_its_test() {
 fn selfhost_file_passes(file: &str) {
     // A `cgen_*` file tests one module of `loft_cgen` that imports nothing, and a `registry_*`
     // file one of `selfhost/src` that needs one more: it compiles that alone, not the package.
-    let module_dir = if file.starts_with("cgen_") {
-        Some("lib/loft_cgen/src")
+    let module_dirs: Vec<&str> = if file == "cgen_wide_ledger_test.loft" {
+        vec!["lib/loft_ir/src", "lib/loft_cgen/src"]
+    } else if file.starts_with("cgen_") {
+        vec!["lib/loft_cgen/src"]
+    } else if file == "backslash_path_test.loft" {
+        vec!["selfhost/src", "lib/process/src"]
+    } else if file == "superseded_lib_test.loft" {
+        vec!["lib/process/src"]
+    } else if file.starts_with("registry_") {
+        vec!["selfhost/src"]
     } else {
-        file.starts_with("registry_").then_some("selfhost/src")
+        Vec::new()
     };
-    if module_dir.is_none() {
+    if module_dirs.is_empty() {
         warm_libraries();
     }
     let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}_{file}", std::process::id()));
@@ -124,7 +137,12 @@ fn selfhost_file_passes(file: &str) {
     let tested = loft::platform::process::harness_command(loft())
         .arg("test")
         .args(std::env::var("LOFT_SELFHOST_BACKEND").ok())
-        .args(module_dir.map_or_else(Vec::new, |dir| vec!["--lib".into(), root().join(dir)]))
+        .args(module_dirs.into_iter().flat_map(|dir| {
+            [
+                std::ffi::OsString::from("--lib"),
+                root().join(dir).into_os_string(),
+            ]
+        }))
         .arg(format!("tests/{file}"))
         .current_dir(root().join("selfhost"))
         .env("LOFT_SELFHOST_IMAGE", &image)

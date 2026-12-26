@@ -1101,7 +1101,8 @@ def compile_emitted_c(root, c_path, runtime_dir, env, timeout, *,
     cc_prog = cc or env.get("LOFT_CC") or env.get("CC") or "cc"
     with open(c_path, "rb") as fh:
         c_bytes = fh.read()
-    c_key = emitted_c_key(c_bytes, runtime_dir, cc_prog, flags, libs)
+    unit_links = extract_unit_link_inputs(c_bytes, root=root, runtime_dir=runtime_dir, env=env)
+    c_key = emitted_c_key(c_bytes, runtime_dir, cc_prog, flags, (*libs, *unit_links))
     cache_dir = shared_native_cache_dir(root, env)
     exe_suffix = ".exe" if os.name == "nt" else ""
     rel_name = f"native-c-{c_key}{exe_suffix}"
@@ -1146,13 +1147,15 @@ def compile_emitted_c(root, c_path, runtime_dir, env, timeout, *,
                         break
                     objs.append(uo)
                 else:
+                    unit_links = extract_unit_link_inputs(c_bytes, root=root, runtime_dir=runtime_dir, env=env)
                     p = subprocess.run(
-                        [cc_prog, *flags, *objs, *libs, "-o", tmp_exe],
+                        [cc_prog, *flags, *objs, *unit_links, *libs, "-o", tmp_exe],
                         capture_output=True, text=True, errors="replace", env=env, timeout=timeout, cwd=cwd,
                     )
             else:
+                unit_links = extract_unit_link_inputs(c_bytes, root=root, runtime_dir=runtime_dir, env=env)
                 p = subprocess.run(
-                    [cc_prog, *flags, f"-I{runtime_dir}", c_path, *libs, "-o", tmp_exe],
+                    [cc_prog, *flags, f"-I{runtime_dir}", c_path, *unit_links, *libs, "-o", tmp_exe],
                     capture_output=True, text=True, errors="replace", env=env, timeout=timeout, cwd=cwd,
                 )
         except subprocess.TimeoutExpired:
@@ -1621,6 +1624,167 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
     if os.name != "nt":
         os.chmod(out_path, 0o755)
     return out_path
+
+
+def _ensure_port_crt_archive(root, crt_c_path, runtime_dir, env):
+    """Build a cached `libcrt_port_shim_<key>.a` compiling `crt.c` against `cgen --bodies` output
+    from `LOFT_LIL_STD_STORE`, so `crt.c`'s `loft_types` matches the port's own stdlib type table."""
+    cgen_bin = (env or {}).get("LOFT_LIL_CGEN", "")
+    std_store = (env or {}).get("LOFT_LIL_STD_STORE", "")
+    if not (cgen_bin and os.path.isfile(cgen_bin) and std_store and os.path.isfile(std_store)):
+        return ""
+    h = hashlib.sha256()
+    _hash_file(h, crt_c_path)
+    _hash_file(h, std_store)
+    h.update(_runtime_headers_digest(runtime_dir))
+    key = h.hexdigest()[:16]
+    out_dir = os.path.join(own_cache_base(root or "."), "port-crt")
+    os.makedirs(out_dir, mode=0o700, exist_ok=True)
+    archive = os.path.join(out_dir, f"libcrt_port_shim_{key}.a")
+    if os.path.isfile(archive):
+        return archive
+    with _entry_lock(archive):
+        if os.path.isfile(archive):
+            return archive
+        work = tempfile.mkdtemp(prefix=f".crt-{key}-", dir=out_dir)
+        try:
+            bodies_c = os.path.join(work, "loft_bodies.c")
+            rc = subprocess.run([cgen_bin, std_store, bodies_c, runtime_dir, "--bodies"],
+                                env=env, capture_output=True, text=True, timeout=180)
+            if rc.returncode != 0 or not os.path.isfile(bodies_c):
+                return ""
+            cc_prog = (env or {}).get("LOFT_CC") or (env or {}).get("CC") or "cc"
+            ar_prog = (env or {}).get("AR") or "ar"
+            obj = os.path.join(work, "crt.o")
+            rc_cc = subprocess.run(
+                [cc_prog, "-std=c11", "-O2", "-w", "-fPIC", "-DLOFT_BIND_LIBS",
+                 f"-I{work}", f"-I{runtime_dir}", "-c", crt_c_path, "-o", obj],
+                env=env, capture_output=True, text=True, timeout=180,
+            )
+            if rc_cc.returncode != 0 or not os.path.isfile(obj):
+                return ""
+            tmp_a = os.path.join(work, "libcrt.a")
+            rc_ar = subprocess.run([ar_prog, "rcs", tmp_a, obj],
+                                   env=env, capture_output=True, text=True, timeout=60)
+            if rc_ar.returncode != 0 or not os.path.isfile(tmp_a):
+                return ""
+            os.replace(tmp_a, archive)
+            return archive
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def extract_unit_link_inputs(c_bytes, root=None, runtime_dir=None, env=None):
+    """Extract `/* link: <path> */` archive/object directives from emitted C.
+
+    When a directive names a package's raw `[c] shim` `.c` source (from an image emitted
+    before native archive resolution): under `lil_loft.py` (`LOFT_LIL_CGEN` + `LOFT_LIL_STD_STORE`),
+    `crt.c` is compiled against the port's own `--bodies` output; otherwise use `<pkg>/native-auto/lib*_shim_*.a`.
+    """
+    out = []
+    for line in c_bytes.decode("utf-8", errors="replace").splitlines():
+        if line.startswith("/* link: ") and line.endswith(" */") and len(line) > 12:
+            p = line[9:-3]
+            if p and p.endswith(".c") and os.path.isfile(p):
+                if os.path.basename(p) == "crt.c" and runtime_dir and env and env.get("LOFT_LIL_CGEN"):
+                    port_a = _ensure_port_crt_archive(root, p, runtime_dir, env)
+                    if port_a:
+                        p = port_a
+                if p.endswith(".c"):
+                    cur = os.path.dirname(os.path.abspath(p))
+                    for _ in range(3):
+                        if os.path.isfile(os.path.join(cur, "loft.toml")):
+                            built = glob.glob(os.path.join(cur, "native-auto", "lib*_shim_*.a"))
+                            if built:
+                                p = max(built, key=os.path.getmtime)
+                            break
+                        parent = os.path.dirname(cur)
+                        if parent == cur:
+                            break
+                        cur = parent
+            if p and p not in out:
+                out.append(p)
+    return out
+
+
+def _fnv64_hex_texts(parts):
+    h = 0xcbf29ce484222325
+    for part in parts:
+        for b in part.encode("utf-8"):
+            h = ((h ^ b) * 0x100000001b3) & 0xffffffffffffffff
+        h = ((h ^ 0) * 0x100000001b3) & 0xffffffffffffffff
+    return f"{h:016x}"
+
+
+def ensure_tls_archive(runtime_dir, env):
+    """Stage BearSSL + TLS/SSH sources using `cgen_tls`'s FNV-1a key and build `libloft_tls.a` if absent."""
+    tls_dir = os.path.join(runtime_dir, "tls")
+    bearssl_dir = os.path.join(tls_dir, "bearssl")
+    if not os.path.isdir(bearssl_dir):
+        return ""
+    bearssl_files = sorted(f for f in os.listdir(bearssl_dir) if f.endswith(".c") or f.endswith(".h"))
+    all_names = ["loft_tls.c", "loft_ssh.c", *bearssl_files]
+    parts = []
+    contents = []
+    for nm in all_names:
+        sp = os.path.join(tls_dir, nm) if nm in ("loft_tls.c", "loft_ssh.c") else os.path.join(bearssl_dir, nm)
+        if not os.path.isfile(sp):
+            return ""
+        txt = open(sp, encoding="utf-8", errors="replace").read()
+        contents.append(txt)
+        parts.extend([nm, txt])
+    key = _fnv64_hex_texts(parts)
+    home = env.get("LOFT_HOME") or env.get("HOME") or env.get("USERPROFILE") or tempfile.gettempdir()
+    out_dir = os.path.join(home, ".loft", "c-tls", key)
+    ar_path = os.path.join(out_dir, "libloft_tls.a")
+    if os.path.isfile(ar_path):
+        return ar_path
+    os.makedirs(out_dir, exist_ok=True)
+    with _entry_lock(ar_path):
+        if os.path.isfile(ar_path):
+            return ar_path
+        for nm, txt in zip(all_names, contents):
+            dst = os.path.join(out_dir, nm)
+            if not os.path.isfile(dst):
+                stg = f"{dst}.{os.getpid()}.tmp"
+                with open(stg, "w", encoding="utf-8") as fh:
+                    fh.write(txt)
+                os.replace(stg, dst)
+        cc_prog = env.get("LOFT_CC") or env.get("CC") or "cc"
+        ar_prog = env.get("LOFT_AR") or env.get("AR") or "ar"
+        w32 = ["-DLOFT_WIDTH32"] if env.get("LOFT_WIDTH") == "32" else []
+        stage = tempfile.mkdtemp(prefix=".stage-a-", dir=out_dir)
+        try:
+            c_sources = [nm for nm in all_names if nm.endswith(".c")]
+            objs = [os.path.join(stage, f"{i}.o") for i in range(len(c_sources))]
+            import concurrent.futures
+            def _comp(idx):
+                src_p = os.path.join(out_dir, c_sources[idx])
+                r = subprocess.run(
+                    [cc_prog, "-std=c11", "-O2", "-fPIC", "-w", f"-I{out_dir}", *w32, "-c", src_p, "-o", objs[idx]],
+                    capture_output=True, text=True,
+                )
+                return r.returncode == 0
+            with concurrent.futures.ThreadPoolExecutor(min(8, os.cpu_count() or 2)) as pool:
+                if not all(pool.map(_comp, range(len(c_sources)))):
+                    return ""
+            tmp_ar = os.path.join(stage, "libloft_tls.a")
+            ra = subprocess.run([ar_prog, "rcs", tmp_ar, *objs], capture_output=True, text=True)
+            if ra.returncode != 0 or not os.path.isfile(tmp_ar):
+                return ""
+            os.replace(tmp_ar, ar_path)
+            return ar_path
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def ensure_tls_archive_for_source(src_path, runtime_dir, env):
+    try:
+        txt = open(src_path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return
+    if any(k in txt for k in ("store_load_url", "store_bind_lazy", "http_fetch", "use net", "use web", "use server", "use ssh")):
+        ensure_tls_archive(runtime_dir, env)
 
 
 if __name__ == "__main__":

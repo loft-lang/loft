@@ -335,6 +335,11 @@ pub(super) fn run_scan_phase(
             // scan's stack, which is empty here.
             scopes.var_scope.insert(buffer, 1);
             scopes.materialise_buffers.insert(v, buffer);
+            super::capture_builds::note_materialised_backing(
+                &mut scopes.capture_build_backing,
+                v,
+                buffer,
+            );
         }
     }
     // The holders of the step vectors a borrowing binding takes, for the same reason.

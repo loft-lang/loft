@@ -1420,6 +1420,21 @@ fn record_backing(out: CaptureBuilds, w: BuildWalk, c: integer, bk: integer) {
   scope_scan::set_add(w.built, bk);
 }
 
+// Record the `__lift_N` buffer allocated for a materialised collection view `c` that a closure
+// build in this body adopted (`capture_build_backings` runs before `materialise_buffers` mints
+// those buffers).
+pub fn note_materialised_backing(out: CaptureBuilds, c: integer, bk: integer) {
+  for ad in out.adopted {
+    for enc in ad.items {
+      if enc / 65536 == c {
+        scope_scan::put(out.backing, c, bk);
+        scope_scan::list_add(out.backings_at_builds, c, bk);
+        return;
+      }
+    }
+  }
+}
+
 fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v: integer, rhs: ir::Node, out: CaptureBuilds, w: BuildWalk) {
   // A build inside this statement's own right-hand side captures the value the local held
   // BEFORE the assignment: resolved here, against `latest` as it still stands.
@@ -1442,6 +1457,9 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   roots: vector<integer> = [];
   viewed = own::view_root_slots(b, rhs, roots) && len(roots) == 1 && bind_views_root(f, v, rhs, roots[0]!, w.materialised);
   cb = scope_backings::call_buffer_of(rhs, f);
+  if cb < 0 {
+    cb = scope_backings::materialised_buffer_of(rhs, f);
+  }
   root_now = -1;
   if viewed {
     holder = store_holder(w.latest, roots[0]!);
@@ -1835,6 +1853,9 @@ fn last_set_walk(n: ir::Node, v: integer, f: ir::Function, get_field: integer, l
     NdSet { var: x, inner: rhs } => if x == v {
       ls.node = idx;
       ls.owner = scope_backings::call_buffer_of(rhs, f);
+      if ls.owner < 0 {
+        ls.owner = scope_backings::materialised_buffer_of(rhs, f);
+      }
       if ls.owner < 0 {
         ls.owner = scope_backings::literal_backing_of(rhs, f, get_field);
       }

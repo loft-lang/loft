@@ -1,0 +1,380 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I68 — Native C generator: compiled standard-library bodies for the loft bytecode runner
+// (`--emit-c-bodies`, @PLN91).  Emits the C fragment that `selfhost/crt/shim/crt.c` includes via
+// `<loft_bodies.c>`: the carried standard-library functions, `loft_body_types_ok`, the per-body
+// stack-marshalling entries, and `loft_body_find` / `loft_body_call` / `loft_body_call_dest`.
+
+use ir;
+use binds;
+use per_file;
+use opt_names;
+use cgen;
+use cgen_names;
+use cgen_tidy;
+use cgen_unit;
+use cgen_w;
+
+SLOT_INT = 0;
+SLOT_FLOAT = 1;
+SLOT_BOOL = 2;
+SLOT_TEXT = 3;
+SLOT_REF = 4;
+SLOT_WORK = 5;
+
+COMPILED_STDLIB_NAMES = [
+  "n_path_inside",
+  "t_4File_lines",
+  "t_4text_basename",
+  "t_4text_char_slice",
+  "t_4text_dir",
+  "t_4text_is_alphabetic",
+  "t_4text_is_alphanumeric",
+  "t_4text_is_control",
+  "t_4text_is_lowercase",
+  "t_4text_is_numeric",
+  "t_4text_is_uppercase",
+  "t_4text_is_whitespace",
+  "t_4text_resolve",
+  "t_4text_split",
+  "t_4text_split_text",
+  "t_6vector_join"
+];
+
+struct CarriedBody {
+  d: integer,
+  args: vector<integer>,
+  ret: integer,
+}
+
+struct DeclinedBody {
+  name: text,
+  why: text,
+}
+
+fn slot_bytes(s: integer) -> integer {
+  if s == SLOT_TEXT || s == SLOT_WORK || s == SLOT_REF { 16 } else { 8 }
+}
+
+fn slot_c_type(s: integer) -> text {
+  if s == SLOT_INT {
+    "int64_t"
+  } else if s == SLOT_FLOAT {
+    "double"
+  } else if s == SLOT_BOOL {
+    "uint8_t"
+  } else if s == SLOT_TEXT {
+    "loft_str"
+  } else if s == SLOT_WORK {
+    "loft_text"
+  } else {
+    "loft_ref"
+  }
+}
+
+fn type_word(tp: ir::TypeT) -> text {
+  match binds::base(tp) {
+    TyVoid => "Void",
+    TyInteger => "Integer",
+    TyFloat => "Float",
+    TySingle => "Single",
+    TyBoolean => "Boolean",
+    TyText => "Text",
+    TyCharacter => "Character",
+    TyReference => "Reference",
+    TyVector => "Vector",
+    TyEnum => "Enum",
+    TyFunction => "Function",
+    TyTuple => "Tuple",
+    TyIterator => "Iterator",
+    TyRefVar => "RefVar",
+    TySorted => "Sorted",
+    TyIndex => "Index",
+    TyHash => "Hash",
+    TyRadix => "Radix",
+    TyTrie => "Trie",
+    _ => "Unknown",
+  }
+}
+
+fn slot_of_type(tp: ir::TypeT, what: text, why: &text) -> integer {
+  b = binds::base(tp);
+  match b {
+    TyInteger => SLOT_INT,
+    TyCharacter => SLOT_INT,
+    TyFloat => SLOT_FLOAT,
+    TyBoolean => SLOT_BOOL,
+    TyText => SLOT_TEXT,
+    TyVector => SLOT_REF,
+    _ => {
+      why = "{what} of type {type_word(b)}";
+      -1
+    }
+  }
+}
+
+fn is_text_work_buffer(tp: ir::TypeT) -> boolean {
+  match tp {
+    TyRefVar { inner } => binds::base(inner) is TyText,
+    _ => false,
+  }
+}
+
+fn is_hidden_dest(tp: ir::TypeT) -> boolean {
+  match binds::base(tp) {
+    TyVector => true,
+    TyReference => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false,
+  }
+}
+
+fn signature(def: ir::Definition, out_args: &vector<integer>, out_ret: &integer) -> text {
+  why = "";
+  ret = slot_of_type(def.returned[0] ?? ir::TyVoid, "answer", why);
+  if ret < 0 {
+    return why;
+  }
+  args: vector<integer> = [];
+  for a in def.attributes {
+    atp = a.typedef[0] ?? ir::TyVoid;
+    if a.hidden {
+      if is_text_work_buffer(atp) {
+        if ret != SLOT_TEXT {
+          return "a & parameter";
+        }
+        args += [SLOT_WORK];
+      } else if is_hidden_dest(atp) {
+        args += [SLOT_REF];
+      } else {
+        return "a & parameter";
+      }
+    } else if is_text_work_buffer(atp) {
+      if ret != SLOT_TEXT {
+        return "a & parameter";
+      }
+      args += [SLOT_WORK];
+    } else if binds::base(atp) is TyRefVar {
+      return "a & parameter";
+    } else {
+      aslot = slot_of_type(atp, "argument", why);
+      if aslot < 0 {
+        return why;
+      }
+      args += [aslot];
+    }
+  }
+  out_args = args;
+  out_ret = ret;
+  ""
+}
+
+fn needs_types(args: vector<integer>, ret: integer) -> boolean {
+  ret == SLOT_REF || args.contains(SLOT_REF)
+}
+
+fn types_ok_c() -> text {
+  "\nstatic int loft_body_types_ok(loft_cx *cx) {{\n    static uint32_t seen = 0;\n    static int ok = 0;\n    if (!loft_crt_types) return 0;\n    if (seen == loft_crt_types_gen) return ok;\n    seen = loft_crt_types_gen;\n    ok = 0;\n    if (loft_crt_ntypes < loft_ntypes) return 0;\n    for (uint32_t t = 0; t < loft_ntypes; t++) {{\n        const loft_tdesc *a = &loft_types[t], *b = &loft_crt_types[t];\n        if (!a->kind && !a->size && !a->n && !a->nk) continue;\n        if (a->kind != b->kind || a->size != b->size || a->elem != b->elem || a->n != b->n\n            || a->owns_heap != b->owns_heap || a->linked != b->linked || a->nk != b->nk)\n            return 0;\n        if ((a->fields != 0) != (b->fields != 0) || (a->variants != 0) != (b->variants != 0)) return 0;\n        for (uint16_t i = 0; a->fields && i < a->n; i++) {{\n            const loft_fld *f = &a->fields[i], *g = &b->fields[i];\n            if (f->pos != g->pos || f->type != g->type || f->view != g->view\n                || f->hidden != g->hidden || f->group != g->group)\n                return 0;\n        }}\n        for (uint16_t i = 0; a->variants && i < a->n; i++)\n            if (a->variants[i] != b->variants[i]) return 0;\n        for (uint8_t i = 0; i < a->nk; i++) {{\n            const loft_key *f = &a->keys[i], *g = &b->keys[i];\n            if (f->type != g->type || f->pos != g->pos || f->start != g->start) return 0;\n        }}\n    }}\n    ok = 1;\n    return 1;\n}}\n"
+}
+
+fn entry_c(k: integer, body: text, args: vector<integer>, ret: integer) -> text {
+  sz = 0;
+  for s in args {
+    sz += slot_bytes(s);
+  }
+  e = "\nstatic int64_t loft_body_e{k}(loft_cx *cx, int64_t stk, int64_t sp, loft_text *dest) {{\n    int64_t base = sp - {sz};\n    if (base < 0) return -1;\n";
+  if needs_types(args, ret) {
+    e += "    if (!loft_body_types_ok(cx)) return -1;\n";
+  }
+  if ret == SLOT_TEXT {
+    e += "    int plain = !dest;\n";
+    off_w = 0;
+    cell = -1;
+    for s in args {
+      if cell < 0 && s == SLOT_WORK {
+        cell = off_w;
+      }
+      off_w += slot_bytes(s);
+    }
+    if cell >= 0 {
+      e += "    if (plain) {{\n        uint32_t q[3]; memcpy(q, loft_crt_slot_at(cx, stk, base + {cell}), sizeof q);\n        dest = (loft_text *) loft_place(cx, loft_crt_ref(cx, q[0], q[1], q[2]), 0);\n        if (!dest) return -1;\n    }}\n";
+    } else {
+      e += "    if (plain) return -1;\n";
+    }
+  } else {
+    e += "    if (dest) return -1;\n";
+  }
+  off = 0;
+  call_args: vector<text> = [];
+  for i in 0..len(args) {
+    s = args[i]!;
+    if s == SLOT_WORK {
+      e += "    loft_text a{i} = {{ 0, 0, 0 }};\n";
+      call_args += ["&a{i}"];
+    } else if s == SLOT_REF {
+      e += "    uint32_t q{i}[3]; memcpy(q{i}, loft_crt_slot_at(cx, stk, base + {off}), sizeof q{i});\n    loft_ref a{i} = loft_crt_ref(cx, q{i}[0], q{i}[1], q{i}[2]);\n";
+      call_args += ["a{i}"];
+    } else {
+      e += "    {slot_c_type(s)} a{i}; memcpy(&a{i}, loft_crt_slot_at(cx, stk, base + {off}), sizeof a{i});\n";
+      call_args += ["a{i}"];
+    }
+    off += slot_bytes(s);
+  }
+  if ret == SLOT_TEXT {
+    e += "    loft_text r = {body}({cgen_w::cx_args(call_args)});\n";
+    e += "    if (r.len > 0 || loft_text_is_null(cx, &r)) loft_text_concat(cx, dest, loft_view(cx, &r));\n    loft_text_free(cx, &r);\n";
+    for i in 0..len(args) {
+      if args[i]! == SLOT_WORK {
+        e += "    loft_text_free(cx, &a{i});\n";
+      }
+    }
+    e += "    if (!plain) return base;\n    loft_str v = loft_view(cx, dest);\n    memcpy(loft_crt_slot_at(cx, stk, base), &v, sizeof v);\n    return base + 16;\n}}\n";
+    return e;
+  }
+  e += "    {slot_c_type(ret)} r = {body}({cgen_w::cx_args(call_args)});\n";
+  if ret == SLOT_REF {
+    e += "    uint32_t q[4] = {{ r.store_nr, r.rec, r.pos, 0 }};\n    memcpy(loft_crt_slot_at(cx, stk, base), q, sizeof q);\n    return base + 16;\n}}\n";
+    return e;
+  }
+  e += "    memcpy(loft_crt_slot_at(cx, stk, base), &r, sizeof r);\n    return base + {slot_bytes(ret)};\n}}\n";
+  e
+}
+
+fn lookup_c(names: vector<text>) -> text {
+  t = "\n/* A text argument's slot is 16 bytes, as the bytecode lays it out; a view must fit it. */\ntypedef char loft_body_text_fits[sizeof(loft_str) <= 16 ? 1 : -1];\ntypedef int64_t (*loft_body_fn)(loft_cx *, int64_t, int64_t, loft_text *);\nstatic const struct {{ const char *name; loft_body_fn fn; }} loft_body_table[] = {{\n";
+  for k in 0..len(names) {
+    t += "    {{ \"{names[k]!}\", loft_body_e{k} }},\n";
+  }
+  if len(names) == 0 {
+    t += "    {{ 0, 0 }},\n";
+  }
+  t += "}};\nstatic const int64_t loft_body_count = {len(names)};\n\nint64_t loft_body_find(const char *name, int64_t len) {{\n    static int seen = -1;\n    int off;\n    LOFT_PUB_GET(seen, off);\n    if (off < 0) {{\n        const char *e = getenv(\"LOFT_NO_COMPILED_BODIES\");\n        off = e && *e && strcmp(e, \"0\") != 0;\n        LOFT_PUB_SET(seen, off);\n    }}\n    if (off) return -1;\n    static const char shared[] = \"loft_shared_\";\n    if (len >= (int64_t) sizeof shared - 1 && memcmp(name, shared, sizeof shared - 1) == 0) {{\n        name += sizeof shared - 1;\n        len -= (int64_t) sizeof shared - 1;\n    }}\n    for (int64_t k = 0; k < loft_body_count; k++) {{\n        const char *n = loft_body_table[k].name;\n        if (n && (int64_t) strlen(n) == len && memcmp(n, name, (size_t) len) == 0) return k;\n    }}\n    return -1;\n}}\n\nint64_t loft_body_call(int64_t entry, int64_t stk, int64_t sp) {{\n    if (entry < 0 || entry >= loft_body_count || !loft_body_table[entry].fn) return -1;\n    return loft_body_table[entry].fn(&loft_main_cx, stk, sp, 0);\n}}\n\nint64_t loft_body_call_dest(int64_t entry, int64_t stk, int64_t sp, int64_t s, int64_t r, int64_t p) {{\n    loft_cx *cx = &loft_main_cx;\n    if (entry < 0 || entry >= loft_body_count || !loft_body_table[entry].fn) return -1;\n    loft_text *dest = (loft_text *) loft_place(cx, loft_crt_ref(cx, s, r, p), 0);\n    if (!dest) return -1;\n    return loft_body_table[entry].fn(cx, stk, sp, dest);\n}}\n";
+  t
+}
+
+fn node_has_op_get_record(b: ir::Bundle, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name == "OpGetRecord" {
+        return true;
+      }
+      for a in args {
+        if node_has_op_get_record(b, a) { return true; }
+      }
+      false
+    },
+    NdSpan { inner } => node_has_op_get_record(b, inner),
+    NdBlock { block } => {
+      for o in block[0].operators {
+        if node_has_op_get_record(b, o) { return true; }
+      }
+      false
+    },
+    NdLoop { block } => {
+      for o in block[0].operators {
+        if node_has_op_get_record(b, o) { return true; }
+      }
+      false
+    },
+    NdInsert { items } => {
+      for o in items {
+        if node_has_op_get_record(b, o) { return true; }
+      }
+      false
+    },
+    NdIf { cond, t, f } => node_has_op_get_record(b, cond) || node_has_op_get_record(b, t) || node_has_op_get_record(b, f),
+    NdReturn { inner } => node_has_op_get_record(b, inner),
+    NdDrop { inner } => node_has_op_get_record(b, inner),
+    _ => false,
+  }
+}
+
+pub fn emit_bodies(b: ir::Bundle) -> cgen::Unit {
+  cand_names: vector<text> = [for nm in COMPILED_STDLIB_NAMES { nm }];
+  cand_names.sort();
+  carried: vector<CarriedBody> = [];
+  declined: vector<DeclinedBody> = [];
+  for nm in cand_names {
+    d_idx = -1;
+    for d in b.data.definitions {
+      if d.source == 0 && d.def_type == 1 && d.name == nm && !((d.code[0] ?? ir::NdNull) is NdNull) {
+        d_idx = d#index;
+        break;
+      }
+    }
+    if d_idx < 0 {
+      continue;
+    }
+    cargs: vector<integer> = [];
+    cret = -1;
+    why = signature(b.data.definitions[d_idx]!, cargs, cret);
+    if why == "" {
+      carried += [CarriedBody { d: d_idx, args: cargs, ret: cret }];
+    } else {
+      declined += [DeclinedBody { name: nm, why: why }];
+    }
+  }
+  carried_list = [for cb in carried { b.data.definitions[cb.d]!.name }].join(", ");
+  head = "/* Generated by `loft --emit-c-bodies` when the loft runner's C shim is\n * built, by the building binary — never committed.  Compiled standard-library bodies,\n * included by selfhost/crt/shim/crt.c.\n * Carried: {carried_list}.\n * Not carried (the runner runs the loft body):\n";
+  for dec in declined {
+    head += " *   {dec.name}: {dec.why}\n";
+  }
+  head += " */\n";
+  if len(carried) == 0 {
+    return cgen::Unit { code: "{head}{lookup_c([])}", refused: "" };
+  }
+  roots: vector<integer> = [for cb in carried { cb.d }];
+  a = cgen_unit::assemble_roots_placed(b, per_file::empty_placed_state(), false, roots, "", "", 10000);
+  if a.refused != "" {
+    return cgen::Unit { code: "", refused: a.refused };
+  }
+  written = cgen_tidy::tidy_unit(a.written);
+  typed = false;
+  for cb in carried {
+    if needs_types(cb.args, cb.ret) {
+      typed = true;
+    }
+  }
+  entries = "";
+  if typed {
+    if written.find("static const uint32_t loft_ntypes =") == null {
+      return cgen::Unit { code: "", refused: "the compiled standard-library bodies: a body works on records and the unit describes no type" };
+    }
+    entries += types_ok_c();
+  }
+  dups = cgen_names::duplicate_fn_names(b);
+  names: vector<text> = [];
+  for k in 0..len(carried) {
+    cb = carried[k]!;
+    cn = cgen_names::c_name(b, dups, cb.d);
+    entries += entry_c(k, cn, cb.args, cb.ret);
+    names += [b.data.definitions[cb.d]!.name];
+  }
+  entries += lookup_c(names);
+  whole = "{cgen::RUNTIME_END}{written}{entries}";
+  kept = cgen_tidy::drop_unnamed(whole, cgen::RUNTIME_END);
+  fragment = kept[cgen::RUNTIME_END.size()..kept.size()];
+  for cb in carried {
+    f = b.data.definitions[cb.d]!.position.file;
+    at = f.rfind("/default/") ?? -1;
+    if at >= 0 {
+      fragment = fragment.replace("\"{f[0..at + 1]}", "\"");
+    }
+  }
+  if !typed && fragment.find("loft_types") != null {
+    return cgen::Unit { code: "", refused: "the compiled standard-library bodies: a body names the unit's types and no entry tests them" };
+  }
+  for on in opt_names::reachable_functions(b, roots) {
+    if on && node_has_op_get_record(b, b.data.definitions[on#index]!.code[0] ?? ir::NdNull) {
+      return cgen::Unit { code: "", refused: "{b.data.definitions[on#index]!.name}: a carried body looks a key up: written for this unit's lazy-source fact" };
+    }
+  }
+  for call in ["loft_panic(cx, ", "loft_assert(cx, ", "loft_fault_"] {
+    if fragment.find(call) != null {
+      return cgen::Unit { code: "", refused: "the compiled standard-library bodies: a carried body reports (`{call}`): the runner cannot read it" };
+    }
+  }
+  cgen::Unit { code: "{head}{fragment}", refused: "" }
+}

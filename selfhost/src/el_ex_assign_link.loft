@@ -121,12 +121,13 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
   if op == "=" && el_convert::struct_enum(vb) && !is_nullable_wrapper(e, vb) {
     return assign_struct_enum_link_var(e, vars, v, vt, vb, rhs);
   }
-  if struct_ref(e, vb) >= 0 && op == "=" {
+  ar_rd = if struct_ref(e, vb) >= 0 { struct_ref(e, vb) } else if el_types::variant_parent(e, vb) >= 0 { match vb { TyReference { n: avn } => avn, _ => -1 } } else { -1 };
+  if ar_rd >= 0 && op == "=" {
     // `@FR-B-Copy`, `parse_object_update` with the link as its destination: an update whose
     // named fields do not read the link is `l = base; l.f = v;` through it — the base copied
     // into the place (nothing, when the base is the link itself), each field written there.
     upd = match e.p.nodes[rhs] {
-      SStructLit { name: un, member: um, fields: ufs, base: ub } => if ub != null && !e.first_pass && el::qualified_def(e, un, um) == struct_ref(e, vb) { ufs } else { null },
+      SStructLit { name: un, member: um, fields: ufs, base: ub } => if ub != null && !e.first_pass && el::qualified_def(e, un, um) == ar_rd { ufs } else { null },
       _ => null
     };
     if upd != null {
@@ -138,22 +139,22 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
         if el_ex_closure::mentions_name(e, uf, lname) { reads_link = true; }
       }
       if !reads_link {
-        uw = el_ex_into::update_writes(e, vars, ir::NdVar { n: v }, struct_ref(e, vb), upd!, dest_var: v);
+        uw = el_ex_into::update_writes(e, vars, ir::NdVar { n: v }, ar_rd, upd!, dest_var: v);
         if uw == null {
           return ex(ir::NdNull, ir::TyNever);
         }
         bx = el_ex_assign::expression(e, vars, ub);
         bat = el_ex_null::node_start(e, ub);
-        if el_ex_into::judge_update_base(e, struct_ref(e, vb), bx.tp, if bat > 0 { bat } else { e.p.nodes[ub].at }) == null {
+        if el_ex_into::judge_update_base(e, ar_rd, bx.tp, if bat > 0 { bat } else { e.p.nodes[ub].at }) == null {
           return ex(ir::NdNull, ir::TyNever);
         }
         same = match el_ir::unspan(bx.code) { NdVar { n: bn } => bn == v, _ => false };
-        kt0 = el::def(e, struct_ref(e, vb)).known_type;
+        kt0 = el::def(e, ar_rd).known_type;
         cp = if same { [] } else { [el::cl(e, "OpCopyRecord", [bx.code, ir::NdVar { n: v }, ir::NdInt { n: kt0 + (if el_ex_link::gives_away_its_store(e, bx.code) { 32768 } else { 0 }) }])] };
         return ex(ir::NdInsert { items: cp + uw! }, ir::TyVoid);
       }
     }
-    plain_lit_fields = if !e.first_pass && el_ex_base::literal_matches_struct(e, rhs, struct_ref(e, vb)) {
+    plain_lit_fields = if !e.first_pass && el_ex_base::literal_matches_struct(e, rhs, ar_rd) {
       match e.p.nodes[rhs] {
         SStructLit { fields: pfs, base: pb } => if pb == null { pfs } else { null },
         _ => null
@@ -162,19 +163,23 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
       null
     };
     wx = if plain_lit_fields != null {
-      el_ex_literal::name_fields(e, struct_ref(e, vb), plain_lit_fields!);
-      el_ex_object::object_fresh(e, vars, struct_ref(e, vb), plain_lit_fields!, el_types::without_deps(vb), rebind_dest: v)
+      el_ex_literal::name_fields(e, ar_rd, plain_lit_fields!);
+      el_ex_object::object_fresh(e, vars, ar_rd, plain_lit_fields!, el_types::without_deps(vb), rebind_dest: v)
     } else {
       el_ex_assign::expression(e, vars, rhs)
     };
+    if refuse_other_variant(e, vb, wx.tp) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if !(wx.tp is TyOptional) && struct_ref(e, el_types::base(wx.tp)) == struct_ref(e, vb) {
-      kt = el::def(e, struct_ref(e, vb)).known_type;
+    wx_rd = match el_types::base(wx.tp) { TyReference { n: wrn } => wrn, _ => -2 };
+    if !(wx.tp is TyOptional) && wx_rd == ar_rd {
+      kt = el::def(e, ar_rd).known_type;
       // (An update literal is a literal: its record is a work reference this frame frees, as
       // `call_return_frees_source` answers for any value that is no call.)
-      lit = e.p.nodes[rhs] is SStructLit && (el_ex_base::literal_matches_struct(e, rhs, struct_ref(e, vb)) || upd != null);
+      lit = e.p.nodes[rhs] is SStructLit && (el_ex_base::literal_matches_struct(e, rhs, ar_rd) || upd != null);
       cp_node = el::cl(e, "OpCopyRecord", [wx.code, ir::NdVar { n: v }, ir::NdInt { n: kt + (if !lit && el_ex_link::gives_away_its_store(e, wx.code) { 32768 } else { 0 }) }]);
       if vars.keyed_links.contains(v) && env_variable("LOFT_NO_KEYED_LINK_WRITE") == null {
         return ex(el_keyed_assign::keyed_link_write(e, vars, v, vb, cp_node), ir::TyVoid);
@@ -190,10 +195,12 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
 // `@FR-B-Ref-Write` — a write through a link to a record of ONE variant (`vb`) is a store into that
 // place, which has no room for another variant.
 pub fn refuse_other_variant(e: el::El, vb: ir::TypeT, got: ir::TypeT) -> boolean {
-  if e.first_pass || el_types::variant_parent(e, vb) < 0 || el_types::is_unknown(got) || got is TyNull || el_types::is_equal(e, el_types::without_deps(vb), el_types::without_deps(el_types::base(got))) {
+  if el_types::variant_parent(e, vb) < 0 || el_types::is_unknown(got) || got is TyNull || el_types::is_equal(e, el_types::without_deps(vb), el_types::without_deps(el_types::base(got))) {
     return false;
   }
-  el_convert::field_store_refusal(e, got, vb, "", e.at);
+  if !e.first_pass {
+    el_convert::field_store_refusal(e, got, vb, "", e.at);
+  }
   true
 }
 
