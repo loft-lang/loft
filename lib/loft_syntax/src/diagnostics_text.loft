@@ -70,6 +70,17 @@ fn fixes(e: const diagnostics::DiagEntry, look: const Look) -> text {
   out
 }
 
+// The rewrites of `e` for a program that reads them, a line each: where and what, then the words.
+pub fn fix_lines(e: const diagnostics::DiagEntry) -> vector<text> {
+  out: vector<text> = [];
+  for f in e.fixes {
+    at = "-";
+    for w in f.edit { at = "{w.line}:{w.col}:{w.len}:{w.text}"; }
+    out += ["fix\t{e.line}:{e.col}\t{e.code}\t{at}\t{f.title}\t{f.condition}\t{f.door}"];
+  }
+  out
+}
+
 fn told(e: const diagnostics::DiagEntry, look: const Look, kept: &vector<Source>) -> text {
   color = if e.level >= diagnostics::DG_ERROR { RED } else if e.level == diagnostics::DG_WARNING { YELLOW } else { BLUE };
   label = if e.level == diagnostics::DG_DEBUG { "note" } else { diagnostics::level_name(e.level).to_lowercase() };

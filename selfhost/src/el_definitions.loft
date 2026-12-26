@@ -1076,6 +1076,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       if !e.first_pass {
         if e.unhinted_set != "" && !e.unhinted_set_refused {
           el::diag_error_coded(e, "untyped-lambda-at-overload-set", at, "Cannot infer type for lambda parameter '{sn}': {e.unhinted_set} — give the parameter its type (`fn({sn}: T) -> R {{ … }}`) so the set can choose");
+          diagnostics::fix_last(e.diags, "spell the lambda `fn({sn}: <type>) -> <ret> {{ … }}` with the types the intended definition takes", "the type picks the definition the call is meant to reach", "multiple dispatch · @F122");
           e.unhinted_set_refused = true;
         } else if !e.unhinted_set_refused {
           el::diag_error(e, at, "Cannot infer type for lambda parameter '{sn}'; pass the lambda where the expected type is known, or use fn(name: <type>) {{ ... }} (add `-> <ret>` only for non-void returns)");
@@ -2105,6 +2106,7 @@ fn c_binding(e: el::El, d: integer, name: text, args: vector<text>, at: integer)
     cbn = el::def(e, d).name;
     cshown = if starts_with(cbn, "n_") { cbn[2..] } else { cbn };
     el::diag_error_coded(e, "c-binding-not-interpretable", at, "`{cshown}` is bound to the C symbol `{symbol}` with `#c`, which no backend can call: it takes {cn} C arguments and a `#c` binding covers 0..={c_signature::MAX_ARITY}");
+    diagnostics::fix_last(e.diags, "wrap it in an ANSI-C shim taking at most {c_signature::MAX_ARITY} parameters", "", "direct C binding · @F92");
   }
   params: vector<ir::TypeT> = [];
   names: vector<text> = [];

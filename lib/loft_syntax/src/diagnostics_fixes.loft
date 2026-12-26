@@ -1,0 +1,247 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I75 — what to write instead, the second half of a diagnostic (`--explain`): the fixes whose words
+// are the same wherever their code is given.  A fix that names something of the program is
+// added where the diagnostic is (`diagnostics::fix_last`).
+
+// The rewrite of a fix that knows its place: `len` bytes at `line`:`col` become `text`, and
+// `len` 0 inserts there.
+pub struct Edit {
+  pub line: integer,
+  pub col: integer,
+  pub len: integer,
+  pub text: text,
+}
+
+// What to write instead.
+pub struct Fix {
+  pub title: text,
+  // What the author affirms by taking it; "" for a rewrite that the code alone decides
+  pub condition: text,
+  // The feature it uses and where to read of it, as `null coalescing · @F2`
+  pub door: text,
+  pub edit: vector<Edit> = [],
+}
+
+fn is_utf8_char_boundary(s: text, byte_idx: integer) -> boolean {
+  if byte_idx < 0 || byte_idx > s.size() {
+    return false;
+  }
+  if byte_idx == 0 || byte_idx == s.size() {
+    return true;
+  }
+  b = s.byte_at(byte_idx);
+  // UTF-8 continuation bytes have top two bits `10xxxxxx` (`128..191`).
+  !(b >= 128 && b < 192)
+}
+
+fn is_word_byte(b: integer) -> boolean {
+  (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b >= 128
+}
+
+// Apply `edits` back-to-front so earlier spans remain valid; skip out-of-range or mid-character spans.
+pub fn apply_edits(source: text, edits: vector<Edit>) -> text {
+  if len(edits) == 0 {
+    return source;
+  }
+  lines: vector<text> = source.split('\n');
+  order: vector<integer> = [for i in 0..len(edits) { i }];
+  for i in 0..len(order) {
+    for j in i + 1..len(order) {
+      a = edits[order[i]!]!;
+      b = edits[order[j]!]!;
+      swap = if b.line != a.line {
+        b.line > a.line
+      } else if b.col != a.col {
+        b.col > a.col
+      } else {
+        b.len > a.len
+      };
+      if swap {
+        tmp = order[i]!;
+        order[i] = order[j]!;
+        order[j] = tmp;
+      }
+    }
+  }
+  for oi in order {
+    e = edits[oi]!;
+    li = e.line - 1;
+    if li < 0 || li >= len(lines) {
+      continue;
+    }
+    ln = lines[li]!;
+    start = if e.col > 0 { e.col - 1 } else { 0 };
+    end = start + e.len;
+    if start < 0 || e.len < 0 || start > ln.size() || end > ln.size() {
+      continue;
+    }
+    if !is_utf8_char_boundary(ln, start) {
+      continue;
+    }
+    if e.len > 0 && !is_utf8_char_boundary(ln, end) {
+      continue;
+    }
+    // Pure deletion absorbs one leading space when followed by punctuation or EOL (`loft#1003`).
+    if e.text == "" && e.len > 0 && start > 0 && ln.byte_at(start - 1) == 32 {
+      rest = ln[end..ln.size()];
+      if rest.starts_with("\r") {
+        rest = rest[1..rest.size()];
+      }
+      follows_word = rest != "" && is_word_byte(rest.byte_at(0));
+      if !follows_word {
+        start -= 1;
+      }
+    }
+    lines[li] = "{ln[0..start]}{e.text}{ln[end..ln.size()]}";
+  }
+  lines.join("\n")
+}
+
+// The fixes of `code` that name nothing of the program, in the order they are shown.
+pub fn of_code(code: text) -> vector<Fix> {
+  match code {
+    "digit-separator-grouping" => [
+      Fix { title: "regroup the separators in threes", condition: "you meant thousands — a different grouping may be deliberate", door: "numeric literals · @F3" },
+    ],
+    "char-slice-byte-bound" => [
+      Fix { title: "slice by bytes: `text[a..b]`, or `text[a..]` for the rest", condition: "", door: "len vs size · @F97" },
+      Fix { title: "turn the offset into a count with `text[0..i].len()`", condition: "you meant a number of CHARACTERS from there", door: "len vs size · @F97" },
+    ],
+    "loop-without-end" => [
+      Fix { title: "write on the line above it `#decreases <a measure that falls every round>`, `#ends \"<what ends it>\"`, `#bound <most rounds>` or `#endless \"<why it runs on>\"`", condition: "a reason a reader can check: the variable that reaches its limit, the input that runs out", door: "loops · @F16" },
+    ],
+    "stale-loop-mark" => [
+      Fix { title: "remove the loop marker on the line above the loop", condition: "", door: "loops · @F16" },
+    ],
+    "stale-long-mark" => [
+      Fix { title: "remove the `#long` line above the routine", condition: "", door: "functions · @F16" },
+    ],
+    "too-many-parameters" => [
+      Fix { title: "group the parameters that travel together into a struct", condition: "some of them are one thing the caller already has", door: "struct records · @F12" },
+      Fix { title: "give the optional ones defaults so callers can leave them out", condition: "some have a value that is right most of the time", door: "default parameters · @F17" },
+    ],
+    "trailing-boolean-parameters" => [
+      Fix { title: "give them defaults (`loud: boolean = false`) so callers pass only what they change", condition: "", door: "default parameters · @F17" },
+    ],
+    "missing-return-path" => [
+      Fix { title: "return a value on every path", condition: "if returning null there is intended, declare the return type `T?` instead", door: "functions · @F16" },
+    ],
+    "persist-through-field" => [
+      Fix { title: "copy a local of the collection's own type", condition: "another program loads this file — it is fine as-is when the same container reads it back", door: "store image · @F40" },
+    ],
+    "unreachable-code" => [
+      Fix { title: "delete the unreachable statements", condition: "", door: "functions · @F16" },
+    ],
+    "not-null-deprecated" => [
+      Fix { title: "delete `not null`", condition: "", door: "struct records · @F12" },
+      Fix { title: "write `T?` instead", condition: "the type SHOULD allow null — `not null` was hiding that it already did not", door: "nullable values · @F1" },
+    ],
+    "api-copies-collection" => [
+      Fix { title: "expose the field, or answer an index and read the elements where they live", condition: "callers only READ what is answered", door: "copy · @F106" },
+    ],
+    "api-redoes-per-field" => [
+      Fix { title: "answer the built record once, and let the caller read its fields where it needs them", condition: "the record is what a caller keeps between reads", door: "copy · @F106" },
+    ],
+    "both-receiver-deprecated" => [
+      Fix { title: "rename the parameter to `self`, and its uses in the body", condition: "every `both` the body reads is renamed with it — the calls do not change", door: "functions · @F16" },
+    ],
+    "ambiguous-call" => [
+      Fix { title: "convert the argument to the type one definition declares (`i as float`)", condition: "that definition is the one meant — the compiler cannot tell which", door: "multiple dispatch · @F122" },
+    ],
+    "exposed-write" => [
+      Fix { title: "call `release` before this write", condition: "the host no longer reads the value here; otherwise write a copy", door: "a value exposed to the host · @F103" },
+    ],
+    "index-bounds-other-vector" => [
+      Fix { title: "bound the loop by the vector it indexes", condition: "the two vectors are not guaranteed the same length", door: "vector · @F6" },
+    ],
+    "narrow-fallback" => [
+      Fix { title: "handle the failure: `<place> += n else {{ … }}`", condition: "the step can leave the range and the program must know — the arm runs exactly when the value did not fit (`@FR-H-Write-Else`), and nothing is stored beside the value", door: "ranged integer types · @F4" },
+      Fix { title: "choose the value: `<place> = (<place> + n) ?? <d>`", condition: "a different fallback than the type's default is wanted", door: "ranged integer types · @F4" },
+    ],
+    "constant-condition" => [
+      Fix { title: "compare explicitly — `if d != 0`, `if len(v) > 0`, `if s != \"\"`", condition: "a value of this type has no `false` state, so the branch it guards always runs", door: "truthiness · @F12" },
+      Fix { title: "for a PRESENCE test the value must be nullable (`d: integer?`)", condition: "`(E-Truthy)` reads an absent value as false, which is the two-state test this spelling looks like", door: "truthiness · @F12" },
+    ],
+    "unreachable-match-arm" => [
+      Fix { title: "delete the arm — an earlier one already matches", condition: "", door: "pattern matching · @F29" },
+    ],
+    "match-scalar-hole" => [
+      Fix { title: "add a `_ =>` arm for the values the arms do not name", condition: "every value the arms do not name should take that arm's answer", door: "pattern matching · @F29" },
+    ],
+    "file-write-width" => [
+      Fix { title: "cast to the width you mean (`as i32`, `as u8`, …)", condition: "8 bytes is not the record width the reader expects — `as integer` says the 8-byte write is deliberate", door: "file I/O · @F40" },
+    ],
+    "linked-group-double-fill" => [
+      Fix { title: "give each field its own element type so they stay independent", condition: "the fields were meant to be two separate collections", door: "keyed collections · @F7" },
+      Fix { title: "fill the group once, through one member", condition: "the fields were meant as two routes to one record set", door: "keyed collections · @F7" },
+    ],
+    "redundant-coalesce" => [
+      Fix { title: "delete the `?? <default>`", condition: "", door: "null coalescing · @F2" },
+    ],
+    "coalesce-of-a-test" => [
+      Fix { title: "parenthesise the coalesce around the operand it gives a default to", condition: "the default is meant for the last operand of the test — if the whole test was meant, the `?? <default>` can never run and is deleted instead", door: "null coalescing · @F2" },
+    ],
+    "redundant-default-fallback" => [
+      Fix { title: "delete the `?`", condition: "", door: "default fallback · @F96" },
+    ],
+    "redundant-present" => [
+      Fix { title: "delete the `!`", condition: "", door: "present discharge · @F96" },
+    ],
+    "redundant-null-check" => [
+      Fix { title: "delete the check", condition: "no overflow, NaN or out-of-range read can have reached this slot", door: "nullable values · @F1" },
+      Fix { title: "compare the VALUE instead (`x == 0`)", condition: "you meant to test what the value IS, not whether it is present", door: "nullable values · @F1" },
+    ],
+    "divide-by-constant-zero" => [
+      Fix { title: "divide by a value that can be non-zero", condition: "the zero is a mistake — a deliberate null is better written as `null`", door: "arithmetic safety · @F38" },
+    ],
+    "slow-reference-parameter" => [
+      Fix { title: "drop the `&`", condition: "you never REASSIGN the whole binding (`x = …`), which is the one thing `&` is for", door: "reference · @F21" },
+    ],
+    "empty-parallel-block" => [
+      Fix { title: "delete the empty `parallel` block", condition: "", door: "par · @F33" },
+    ],
+    "text-link-kind" => [
+      Fix { title: "bind a second `&` link for the other place", condition: "both places are wanted: a link keeps the kind of place it was first bound to (a text variable, or a text field or element), so one link cannot serve both", door: "references · @F21" },
+    ],
+    "needless-reference-parameter" => [
+      Fix { title: "drop the `&`", condition: "", door: "reference · @F21" },
+    ],
+    "needless-const-parameter" => [
+      Fix { title: "drop the `const`", condition: "", door: "const parameters · @F18" },
+    ],
+    "ordering-of-a-nullable" => [
+      Fix { title: "give a missing value the value it stands for: `(x ?? <value>) < y`", condition: "a missing value has a meaningful stand-in", door: "null coalescing · @F2" },
+      Fix { title: "test it first: `x != null && x < y`, or `x!` where it cannot be null", condition: "a missing value should take neither branch", door: "nullable values · @F1" },
+    ],
+    "else-never-runs" => [
+      Fix { title: "drop the `?` / `?? Type {{ … }}` from the place", condition: "if the arm should run when the element is absent; otherwise drop the `else`", door: "a store's failure arm · @F126" },
+    ],
+    "redundant-null-negation" => [
+      Fix { title: "compare the VALUE instead (`x == 0`)", condition: "you meant to test what the value IS, not whether it is present", door: "nullable values · @F1" },
+    ],
+    "unary-minus-binds-tighter" => [
+      Fix { title: "parenthesise as `-(x ** y)`", condition: "you meant to negate the POWER, not the base", door: "operators · @F37" },
+    ],
+    "copy-of-droppable" => [
+      Fix { title: "build the value where it belongs", condition: "the new structure is meant to hold a value of its own", door: "move · @F106" },
+      Fix { title: "use the value where it is, or pass it as an argument", condition: "the value is only being READ here — an argument binds without copying", door: "move · @F106" },
+    ],
+    "dead-assignment" => [
+      Fix { title: "delete the assignment, or read it before the next one", condition: "nothing between the two writes needs the first value", door: "dead-code lint · @F100" },
+    ],
+    "upper-case-local" => [
+      Fix { title: "declare it `const` to make it immutable", condition: "the value never changes after this point", door: "const · @F18" },
+      Fix { title: "rename it to lower_case", condition: "", door: "const · @F18" },
+    ],
+    "empty-braces-not-collection" => [
+      Fix { title: "write `[]` for an empty collection", condition: "", door: "vector · @F6" },
+    ],
+    "read-after-move" => [
+      Fix { title: "read it through the structure it moved into", condition: "the value is still needed after it moved", door: "move · @F106" },
+    ],
+    _ => []
+  }
+}

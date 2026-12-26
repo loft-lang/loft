@@ -332,6 +332,14 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     // lint's message; any other bound that counts characters is named by its end.
     if b#index == 1 && !e.first_pass && el_length::text_index_units_lint_on() && same_text_len(e, vars, x.code, y.code) {
       el::diag_warn(e, "text-slice-char-bound", e.p.nodes[b[0]!].at, "a text slice ends at `len(text)` (a character count) but slice bounds are byte offsets — this stops short on multi-byte text");
+      diagnostics::fix_last(e.diags, "use `size(text)` for the byte length", "", "len vs size · @F97");
+      cut = el::start_pos_at(e, e.p.nodes[b[0]!].at);
+      cut_end = el::pos_at(e, el::past_node(e, b[0]!));
+      if cut.line == cut_end.line {
+        diagnostics::fix_last_at(e.diags, "take the rest with `text[i..]`", "", "len vs size · @F97", cut.line, cut.pos, cut_end.pos - cut.pos, "");
+      } else {
+        diagnostics::fix_last(e.diags, "take the rest with `text[i..]`", "", "len vs size · @F97");
+      }
     } else {
       el_length::warn_char_count_bound(e, vars, e.p.nodes[b[0]!].at, y.code, if b#index == 0 { "a text slice's start" } else { "a text slice's end" });
     }
@@ -2092,6 +2100,13 @@ pub fn warn_char_bound_index(e: el::El, vars: el_vars::Vars, s: ir::Node, i: ir:
     "`text[{nm}]` is byte-indexed — this under-runs / misreads multi-byte text"
   };
   el::warn_past(e, "text-index-char-bound", at, "index `{nm}` walks `0..len(text)` (a character count) but {what}");
+  if by_call {
+    diagnostics::fix_last(e.diags, "walk bytes with `0..size(text)`", "you meant BYTES, not characters", "len vs size · @F97");
+    diagnostics::fix_last(e.diags, "iterate the characters with `for c in text`", "", "len vs size · @F97");
+  } else {
+    diagnostics::fix_last(e.diags, "iterate the characters with `for c in text`", "", "len vs size · @F97");
+    diagnostics::fix_last(e.diags, "walk bytes with `0..size(text)`", "you meant BYTES, not characters", "len vs size · @F97");
+  }
 }
 
 // The local a `vec_key` vector is reached through: the local itself, or the record a field is of.

@@ -70,6 +70,12 @@ fn has_unclosed_brace(p: syntax::Syntax, upto: integer) -> boolean {
 pub fn emit_lex_errors(p: syntax::Syntax, target_file: text, d: diagnostics::Diagnostics) -> boolean {
   for x in p.errs {
     diagnostics::add_at_coded(d, x.level, x.code, x.message, target_file, x.line, x.col);
+    if x.code == "format-unescaped-brace" {
+      // (Read past the brace, so the complaint stands one column after it.)
+      diagnostics::fix_last_at(d, "double the brace", "", "interpolation · @F35", x.line, x.col - 1, 1, "}}}}");
+    } else if x.code == "format-unclosed-hole" {
+      diagnostics::fix_last_at(d, "double the brace", "", "interpolation · @F35", x.line, x.col, 1, "{{{{");
+    }
   }
   if len(p.errs) > 0 {
     return true;

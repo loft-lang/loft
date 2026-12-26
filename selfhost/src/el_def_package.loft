@@ -1064,6 +1064,7 @@ fn refused_by_its_floor(e: el::El, id: text, f: text) -> boolean {
       el::diag_at_coded(e, diagnostics::DG_FATAL, "", -1, why);
     } else {
       el::diag_warn(e, "package-contract-drifted", -1, said);
+      diagnostics::fix_last(e.diags, "ask its author to republish `{id}` against contract {loft_version::CONTRACT}", "you depend on behaviour a contract bump could have changed", "package management · @F55");
     }
   }
   why != ""
@@ -1094,6 +1095,7 @@ fn undeclared_registry_dep(e: el::El, id: text, at: integer) {
   }
   e.ambiguity_reported += [key];
   el::diag_advice(e, "undeclared-dependency", at, "`{id}` resolved from the registry, but `{root}/loft.toml` does not declare it — so nothing here says whether the project depends on `{id}` or merely runs on a box that has it installed");
+  diagnostics::fix_last(e.diags, "run `loft install {id}` to record it under `[dependencies]`", "", "packages · @F55");
 }
 
 // `Parser::probe_manifest_path_dep` at the manifest in `dir`: where it declares `id` as a

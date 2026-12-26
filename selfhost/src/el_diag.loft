@@ -148,6 +148,33 @@ fn fn_has_file_or_cursor_var(p: syntax::Syntax, root_idx: integer, out: &vector<
   }
 }
 
+// The body that answers the default of the return type written as `tp`, as code.
+fn empty_body_cure(e: el::El, tp: syntax::Syn) -> text {
+  match tp {
+    STy { name, nullable } => {
+      if nullable { return "`{{ null }}`"; }
+      if is_keyed_collection_name(name) || name == "vector" { return "`{{ [] }}`"; }
+      match name {
+        "float" => "`{{ 0.0 }}`",
+        "single" => "`{{ 0.0 }}`",
+        "boolean" => "`{{ false }}`",
+        "text" => "`{{ \"\" }}`",
+        _ => {
+          d = el::def_nr(e, name);
+          if name == "integer" || (d >= 0 && el::def(e, d).def_type != el::DT_STRUCT && len(el::def(e, d).returned) > 0 && el::def(e, d).returned[0]! is TyInteger) {
+            "`{{ 0 }}`"
+          } else if d >= 0 && el::def(e, d).def_type == el::DT_STRUCT {
+            "`{{ {name} {{}} }}`"
+          } else {
+            "an explicit return value"
+          }
+        }
+      }
+    },
+    _ => "an explicit return value"
+  }
+}
+
 fn is_keyed_collection_name(nm: text) -> boolean {
   nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
 }
@@ -185,6 +212,16 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
   if nd is STy { at, name, args, keys, not_null, keyed } {
     if not_null {
       el::diag_advice(e, "not-null-deprecated", at, "`not null` is deprecated and has no effect — a type is non-null by default now");
+      // `not` and `null` are two tokens, with any space between them: the edit takes both.
+      for i in at..len(e.p.src) - 1 {
+        word = match e.p.src[i]! { Ident { name: nw } => nw, _ => "" };
+        if word == "not" && e.p.src[i + 1]! is lex::KwNull {
+          from = el::start_pos_at(e, i);
+          to = el::start_pos_at(e, i + 1);
+          if from.line == to.line { diagnostics::edit_last(e.diags, from.line, from.pos, to.pos + size("null") - from.pos, ""); }
+          break;
+        }
+      }
     }
     if (name != "spatial" || keyed) && is_keyed_collection_name(name) {
       if len(args) > 1 {
@@ -927,6 +964,8 @@ fn walk_fn_syn_diags(
       if member == "" && name != st.skip_scope_name {
         if !st.live_vars.contains(name) && st.ended_vars.contains(name) {
           el::diag_error_coded(cx, "local-out-of-scope", at, "`{name}` was bound inside a block that has ended");
+          diagnostics::fix_last(cx.diags, "bind `{name}` before the block and assign it inside", "if every path should leave a value behind; the binding before the block is the value on a path that assigns nothing", "`if` as an expression · @F27");
+          diagnostics::fix_last(cx.diags, "make the block's value `{name}`: `{name} = if … {{ … }} else {{ … }}`", "if each arm computes the value, so the `if` itself can answer it", "`if` as an expression · @F27");
         }
       }
     }
@@ -1344,6 +1383,8 @@ fn walk_fn_syn_diags(
       }
       if !st.live_vars.contains(var) && st.ended_vars.contains(var) {
         el::diag_error_coded(cx, "local-out-of-scope", at, "`{var}` was bound inside a block that has ended");
+        diagnostics::fix_last(cx.diags, "bind `{var}` before the block and assign it inside", "if every path should leave a value behind; the binding before the block is the value on a path that assigns nothing", "`if` as an expression · @F27");
+        diagnostics::fix_last(cx.diags, "make the block's value `{var}`: `{var} = if … {{ … }} else {{ … }}`", "if each arm computes the value, so the `if` itself can answer it", "`if` as an expression · @F27");
         return;
       }
       is_file_or_cur = st.index_ok_vars.contains(var);
@@ -1882,6 +1923,8 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
               if len(stmts) == 0 {
                 rnm = match e.p.nodes[ret!]! { STy { name: tn } => tn, _ => "default" };
                 el::diag_warn(e, "empty-body-return", at, "empty body on `{fnm}` implicitly returns the default `{rnm}`");
+                diagnostics::fix_last(e.diags, "return `{fnm}`'s `{rnm}` result", "the function is meant to compute a result", "functions · @F16");
+                diagnostics::fix_last(e.diags, "write {empty_body_cure(e, e.p.nodes[ret!]!)} as the body", "answering the type's default is intended", "functions · @F16");
               }
             }
           }
@@ -1916,6 +1959,8 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
                   if len(stmts) == 0 {
                     mrnm = match e.p.nodes[mret!]! { STy { name: mtn } => mtn, _ => "default" };
                     el::diag_warn(e, "empty-body-return", mat, "empty body on `{mfnm}` implicitly returns the default `{mrnm}`");
+                    diagnostics::fix_last(e.diags, "return `{mfnm}`'s `{mrnm}` result", "the function is meant to compute a result", "functions · @F16");
+                    diagnostics::fix_last(e.diags, "write {empty_body_cure(e, e.p.nodes[mret!]!)} as the body", "answering the type's default is intended", "functions · @F16");
                   }
                 }
               }
@@ -1996,6 +2041,8 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
   s = diagnostics::suggest_similar_capped(name, cands);
   if s != "" {
     el::diag_error_coded(e, "unknown-function", at, "Unknown function {name} — did you mean '{s}'?");
+    uf_at = el::start_pos_at(e, at);
+    diagnostics::fix_last_at(e.diags, "rename to `{s}`", "", "functions · @F16", uf_at.line, uf_at.pos, size(name), s);
   } else {
     el::diag_error(e, at, "Unknown function {name}");
   }
@@ -2254,6 +2301,8 @@ pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) 
   s = if ts != "" { ts } else if diagnostics::char_count(name) <= 1 { "" } else { diagnostics::suggest_similar(name, cands) };
   if s != "" {
     el::diag_error_coded(e, "unknown-variable", e.at, "Unknown variable '{name}' — did you mean '{s}'?");
+    uv_at = el::start_pos_at(e, e.at);
+    diagnostics::fix_last_at(e.diags, "rename to `{s}`", "", "declarations · @F16", uv_at.line, uv_at.pos, size(name), s);
   } else {
     el::diag_error(e, e.at, "Unknown variable '{name}'");
   }
@@ -2433,6 +2482,11 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
         }
       }
       el::diag_past(e, diagnostics::DG_WARNING, "never-read", tok_at, "{if v.argument { "Parameter" } else { "Variable" }} {spelled} is never read");
+      diagnostics::fix_last(e.diags,
+        if v.argument { "drop the parameter `{spelled}` — and its callers' argument" } else { "delete `{spelled}`" },
+        if v.argument { "the parameter is not part of a signature you must keep" } else { "computing it has no effect you are relying on" },
+        "dead-code lint · @F100"
+      );
     }
   }
   for pi in params {
@@ -2863,6 +2917,7 @@ pub fn warn_fn_tail_not_jumped(e: el::El, f: ir::Function, d: integer) {
   shown = diag_fn_short_name(def.name);
   msg = "`{shown}` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: {why}.  Write the recursion as a loop (`while`), or keep that value outside the frame";
   diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "tail-call-not-jumped", msg, rej.pos.file, rej.pos.line, rej.pos.pos);
+  diagnostics::fix_last(e.diags, "keep it an ordinary call on purpose: bind its value first, `r = {shown}(…); r`", "the recursion stays well under 10 000 frames for every input it is given", "functions · @F16");
 }
 
 // `@FR-R-TailSelf`: each instance is asked whether its tail self-call can jump; one that cannot warns.
@@ -2890,6 +2945,7 @@ pub fn warn_monomorph_tail_not_jumped(e: el::El, inst: integer, g: integer, bind
   pos = if rej.pos.file != "" && rej.pos.line > 0 { rej.pos } else { el::def(e, g).position };
   msg = "`{g_name}<{targs}>` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: {why}.  Write the recursion as a loop (`while`), or keep that value outside the frame";
   diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "tail-call-not-jumped", msg, pos.file, pos.line, pos.pos);
+  diagnostics::fix_last(e.diags, "keep it an ordinary call on purpose: bind its value first, `r = {g_name}(…); r`", "the recursion stays well under 10 000 frames for every input it is given", "functions · @F16");
 }
 
 // `@FR-I-For`: refuse `+=` to an active `for` loop's source vector (including through `&vector<T>`).
@@ -3005,6 +3061,7 @@ pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, 
     el::diag_error(e, arg_at, "Cannot pass {what} to the `&` parameter {vis_idx + 1} of `{callee}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{callee}` only reads it");
   } else {
     el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to parameter {vis_idx + 1}{param_part} of `{callee}`, which is not `const`: its value is read-only, and a plain parameter names the caller's value — declare the parameter `const` if `{callee}` only reads it, or pass a local copy");
+    diagnostics::fix_last(e.diags, "declare parameter{param_part} of `{callee}` `const`", "`{callee}` only reads that parameter", "const parameters · @F18");
   }
 }
 
@@ -3027,6 +3084,7 @@ pub fn report_const_fnref_argument(e: el::El, vars: el_vars::Vars, callee_name: 
     el::diag_error(e, arg_at, "Cannot pass {what} to the `&` parameter {nr + 1} of {label}, which may modify it; its value is read-only — pass a local copy, or declare the parameter `const` in the function type (`fn(const …)`) if every function it holds only reads it");
   } else {
     el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to parameter {nr + 1} of {label}, whose function type does not declare it `const`: its value is read-only, and a plain parameter names the caller's value — declare it `const` in the function type (`fn(const …)`) if every function it holds only reads it, or pass a local copy");
+    diagnostics::fix_last(e.diags, "declare parameter {nr + 1} of {label}'s type `const`", "every function {label} holds only reads that parameter", "const parameters · @F18");
   }
 }
 
@@ -3048,6 +3106,7 @@ pub fn report_const_callback_argument(e: el::El, vars: el_vars::Vars, builtin: t
     el::diag_error(e, arg_at, "Cannot pass {what} to `{builtin}`'s callback, whose parameter {nr + 1} is `&` and may modify them; their value is read-only — pass a copy of the collection");
   } else {
     el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to `{builtin}`'s callback, whose parameter {nr + 1} is not `const`: their value is read-only, and a plain parameter names the caller's value — declare that parameter `const` if the callback only reads it, or pass a copy of the collection");
+    diagnostics::fix_last(e.diags, "declare parameter {nr + 1} of the callback passed to `{builtin}` `const`", "the callback only reads that parameter", "const parameters · @F18");
   }
 }
 
