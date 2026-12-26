@@ -11,6 +11,7 @@
 // answer differently is refused by name.  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use binds;
 use scope_fn;
 use scope_args;
 use scope_scan_set;
@@ -257,7 +258,7 @@ fn safe_params(b: ir::Bundle, fresh: vector<integer>, settled: vector<boolean>, 
       continue;
     }
     def = b.data.definitions[f]!;
-    if !value_only_text_params(def, replace) {
+    if binds::callable_elsewhere(b, f) || !value_only_text_params(def, replace) {
       continue;
     }
     for x in def.variables.variables {

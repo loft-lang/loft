@@ -369,7 +369,7 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
     set.own += [tp];
     return true;
   }
-  if !binds::has_code(def) {
+  if binds::native_callee(b, def_nr) {
     return opt_writes::native_op_is_store_free(def);
   }
   if opt_writes::call_writes_store(b, w, def_nr) {
@@ -496,6 +496,9 @@ pub fn body_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, node: ir::
 // be typed (a recursion cycle too) — a MAY kind (`@FR-Fact-Kind`), what an admitted callee
 // reaches (`@FR-R-Callee`).
 fn callee_writes(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> WSet? {
+  if opt_writes::out_of_sight(b, w, d) {
+    return null;
+  }
   if len(w.wstate) == 0 {
     w.wstate = [for _ in 0..len(b.data.definitions) { 0 }];
     w.wsets = [for _ in 0..len(b.data.definitions) { empty() }];

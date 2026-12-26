@@ -570,6 +570,12 @@ pub struct Bundle {
   // `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
   // the parser admitted, which the pass must find again in the lowered body.
   pub tail_self_admitted: vector<integer>,
+  // `Data::per_file`: each file's unit is built apart, so no pass reads the body of a function of
+  // another file; `Data::copied_callees` and the sources that share a package, which with it say
+  // who another file can call (`binds::callable_elsewhere`).
+  pub per_file: boolean,
+  pub copied_callees: vector<integer>,
+  pub package_sources: vector<integer>,
 }
 
 // The record or enum a type names (`Data::type_def_nr` for those two), through a mutable,

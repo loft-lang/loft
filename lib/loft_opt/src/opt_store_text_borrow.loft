@@ -536,7 +536,7 @@ fn callee_writes_only_its_buffer(b: ir::Bundle, w: opt_writes::Writes, d: intege
     return false;
   }
   rb = retbuf_var(b, d);
-  if rb < 0 {
+  if rb < 0 || opt_writes::out_of_sight(b, w, d) {
     return false;
   }
   if w.buffer_guard[d]! {
@@ -1046,6 +1046,7 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
     minted_rb = frame_minted_locals(b, d, body, rb);
   }
   w = opt_writes::new_writes(b);
+  opt_writes::set_home(b, w, d);
   none: vector<boolean> = [for _ in 0..count { false }];
   voids: vector<ir::Node> = [];
   collect_void_blocks(body, voids);
@@ -1249,6 +1250,7 @@ pub fn versioned_text_walks(b: ir::Bundle, d: integer, sliced: vector<boolean>, 
     }
   }
   w = opt_writes::new_writes(b);
+  opt_writes::set_home(b, w, d);
   for lp in loops {
     head = opt_text_borrow::text_walk_head(b, lp.operators[0]!) ?? continue;
     p = head.loop_var;

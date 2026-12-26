@@ -88,6 +88,11 @@ pub fn duplicate_fn_names(b: ir::Bundle) -> vector<boolean> {
     if d.def_type != FUNCTION && d.def_type != DYNAMIC {
       continue;
     }
+    // A per-file build names every other function by its file (`c_name_mode`): a duplicate
+    // outside the standard library is one this file's unit cannot see when it is built apart.
+    if b.per_file && !opt_names::is_stdlib(d) {
+      continue;
+    }
     known = &seen.names[d.name];
     if known == null {
       seen.names += [Seen { name: d.name, count: 1 }];

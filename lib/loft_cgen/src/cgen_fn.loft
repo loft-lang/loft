@@ -4282,9 +4282,25 @@ pub fn write_positional(x: Cx, d: integer, mode: integer, off: integer, vtp: int
 }
 
 // The body of twin `twin` (`FnWriter::write`); with `work_ret` a `__wr` twin's — the body
-// alone, answering nothing, its result the caller's buffer `work_ret`.
-#long "inherited"
+// alone, answering nothing, its result the caller's buffer `work_ret`.  In a per-file build the
+// cross-call facts and ranges are asked for this function's file until it is written.
 fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean, helper: vector<ColdArm>, tf: cgen_transient::TrFn, ps_mode: integer, ps_off: integer, ps_vtp: integer) -> Written {
+  if !x.b.per_file {
+    return write_body_here(x, twin, work_ret, cold_on, helper, tf, ps_mode, ps_off, ps_vtp);
+  }
+  outer = x.writes.home;
+  outer_range = x.c.home;
+  home = binds::home_of(x.b, twin.d);
+  x.writes.home = home;
+  x.c.home = home;
+  out = write_body_here(x, twin, work_ret, cold_on, helper, tf, ps_mode, ps_off, ps_vtp);
+  x.writes.home = outer;
+  x.c.home = outer_range;
+  out
+}
+
+#long "inherited"
+fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean, helper: vector<ColdArm>, tf: cgen_transient::TrFn, ps_mode: integer, ps_off: integer, ps_vtp: integer) -> Written {
   index = twin.d;
   // `@FR-R-Base`'s guard clause: the guarded index slots marked in the code every body of the
   // function is written from (`opt_below_len::mark`).

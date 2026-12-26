@@ -388,6 +388,7 @@ fn elaborate_one_spec(
     if open_world || e.placed.per_file {
       b_for_lint.open_world = true;
     }
+    front_bundle::built_apart(b_for_lint, e.placed);
     post_scope_lints::run_post_scope_lints(e, front_bundle::lint_snapshot(b_for_lint), tree ?? 0);
     if !diagnostics::has_errors(e.diags) {
       b = b_for_lint;
