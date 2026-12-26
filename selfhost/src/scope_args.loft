@@ -612,7 +612,21 @@ pub fn lifts_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v:
     _ => false
   };
   // (A write place is the record the write lands in, `@FR-E-Asgn-Compound`: never lifted.)
-  !scope_fn::is_place_temp(f, v) && (is_value_branch(value) || local_tail) && arm_tails_need_binding(s, b, value, v, f)
+  !scope_fn::is_place_temp(f, v) && (is_value_branch(value) || local_tail || witnessed_copy(s, b, value, v, f)) && arm_tails_need_binding(s, b, value, v, f)
+}
+
+// `@FR-B-Copy` — a plain read of a place that has to be a copy, into a record local whose stores
+// a witness releases: the copy is made in a temp, as an arm's is.  Only a read the emitters copy
+// into it: any other the temp would name as a view, and release.  Not into a captured
+// local the emitters copy into already: its store goes with the closure.
+pub fn witnessed_copy(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v: integer, f: ir::Function) -> boolean {
+  scope_scan::get(s.views_to_materialise, v) >= 0
+    && binds::owner_witness(f, v) != null
+    && !binds::copies_captured_projection(f, v)
+    && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null
+    && match scope_fn::unspan(value) { NdCall { def_nr } => own::is_projection_op(b, def_nr), _ => false }
+    && binds::is_copyable_projection(b, value)
+    && env_variable("LOFT_NO_WITNESSED_COPY") == null
 }
 
 // `@FR-O-Complete`, `@FR-H-Free`: the arm lifts

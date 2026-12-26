@@ -94,6 +94,8 @@ pub struct WriteBack {
 }
 
 struct Entry { frame: integer, view: integer, c: integer, f: integer }
+// A variable `c` a bind of `v`, declared outside the block, read its place from.
+struct ReadFrom { v: integer, c: integer }
 struct ParamDeadEntry { key: text, dead: boolean }
 
 pub struct VWCache {
@@ -110,6 +112,10 @@ struct VW {
   // The deepest element-read count below each open view's root, -1 unknown: a disturbance of a
   // container at depth k ends the views deeper than k (`@FR-B-View-Depth`).
   view_depth: vector<integer>, view_key: vector<text>,
+  // The tuple each second name of one stands for (`note_tuple_name`), -1 none.
+  tuple_names: vector<integer>,
+  // What the binds of variables declared outside their block read from (`end_inner_stores`).
+  read_from: vector<ReadFrom>,
   idx_has: vector<boolean>, idx_run: vector<integer>, idx_val: vector<integer>,
   step_var: integer, step_c: vector<integer>, step_f: vector<integer>, step_depth: integer,
   step_idx_has: boolean, step_idx_run: integer, step_idx_val: integer,
@@ -220,6 +226,7 @@ struct Snap {
   shaken_by: vector<integer>,
   maybe_own: vector<boolean>,
   plain_binds: vector<boolean>,
+  read_from: vector<ReadFrom>,
   written: vector<integer>
 }
 
@@ -423,6 +430,8 @@ fn reset_walk_vars(w: VW, n: integer) {
   w.bound_at = [for _ in 0..n { -1 }];
   w.view_depth = [for _ in 0..n { -1 }];
   w.view_key = [for _ in 0..n { "" }];
+  w.tuple_names = [for _ in 0..n { -1 }];
+  w.read_from = [];
   w.idx_has = [for _ in 0..n { false }];
   w.idx_run = [for _ in 0..n { ANY }];
   w.idx_val = [for _ in 0..n { 0 }];
@@ -464,7 +473,7 @@ fn reset_walk_vars(w: VW, n: integer) {
 
 fn blank_vw(f: ir::Function) -> VW {
   VW {
-    f: f, nframes: 1, open: [], bound_at: [], view_depth: [], view_key: [],
+    f: f, nframes: 1, open: [], bound_at: [], view_depth: [], view_key: [], tuple_names: [], read_from: [],
     idx_has: [], idx_run: [], idx_val: [], step_var: -1, step_c: [], step_f: [],
     step_depth: 0, step_idx_has: false, step_idx_run: ANY, step_idx_val: 0,
     wc_c: [], wc_f: [], vlink: [], variant_view: [], slots_set: [],
@@ -669,6 +678,7 @@ fn snap(w: VW) -> Snap {
     shaken_by: [for x in w.shaken_by { x }],
     maybe_own: [for x in w.maybe_own { x }],
     plain_binds: [for x in w.plain_binds { x }],
+    read_from: [for x in w.read_from { ReadFrom { v: x.v, c: x.c } }],
     written: [for x in w.written { x }]
   }
 }
@@ -684,6 +694,7 @@ fn restore(w: VW, s: Snap) {
   w.shaken_by = [for x in s.shaken_by { x }];
   w.maybe_own = [for x in s.maybe_own { x }];
   w.plain_binds = [for x in s.plain_binds { x }];
+  w.read_from = [for x in s.read_from { ReadFrom { v: x.v, c: x.c } }];
   w.written = [for x in s.written { x }];
 }
 
@@ -752,6 +763,18 @@ fn merge(a: Snap, b: Snap) -> Snap {
       pb[x#index] = true;
     }
   }
+  rf: vector<ReadFrom> = [for x in a.read_from { ReadFrom { v: x.v, c: x.c } }];
+  for x in b.read_from {
+    seen = false;
+    for y in rf {
+      if y.v == x.v && y.c == x.c {
+        seen = true;
+      }
+    }
+    if !seen {
+      rf += [ReadFrom { v: x.v, c: x.c }];
+    }
+  }
   ih: vector<boolean> = [for x in a.idx_has { false }];
   ir_vec: vector<integer> = [for x in a.idx_run { ANY }];
   iv_vec: vector<integer> = [for x in a.idx_val { 0 }];
@@ -774,7 +797,7 @@ fn merge(a: Snap, b: Snap) -> Snap {
       wr[x#index] = x;
     }
   }
-  Snap { open: open, view_depth: depth, view_key: vk, idx_has: ih, idx_run: ir_vec, idx_val: iv_vec, shaken: shaken, shaken_by: shaken_by, maybe_own: own, plain_binds: pb, written: wr }
+  Snap { open: open, view_depth: depth, view_key: vk, idx_has: ih, idx_run: ir_vec, idx_val: iv_vec, shaken: shaken, shaken_by: shaken_by, maybe_own: own, plain_binds: pb, read_from: rf, written: wr }
 }
 
 fn walk_root_id(w: VW, cache: VWCache, b: ir::Bundle, s: ir::Node, kid: scope_link_reaim::IdTree) {
@@ -812,6 +835,7 @@ fn scoped_ids(w: VW, cache: VWCache, b: ir::Bundle, stmts: vector<ir::Node>, kid
   w.nframes += 1;
   walk_block_ids(w, cache, b, stmts, kids);
   record_condemned_backs(w, scope_write_back::close_backs(w.wb, len_open(w)));
+  end_inner_stores(w);
   w.nframes -= 1;
   top = w.nframes;
   w.open = [for e in w.open if e.frame < top { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
@@ -1165,6 +1189,7 @@ fn leaf_id(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node, stmt_id: intege
     shake_written_inline(w, cache, b, stmt);
     established(w, b, stmt);
     null_released(w, b, stmt);
+    released_by_place(w, b, stmt);
     note_uses(w, b, stmt, []);
     callees_id(w, cache, b, stmt, stmt_id);
     shake_written_by_calls(w, cache, b, stmt);
@@ -1561,7 +1586,7 @@ fn resolve(w: VW, container: integer, field: integer) -> Root {
     if outer == c || (scope_fn::is_hidden_container(w.f, outer) && !through_capture) {
       return Root { c: c, f: f, depth: depth, hops: hops, has_outer_idx: has_outer_idx, outer_idx_has: outer_idx_has, outer_idx_run: outer_idx_run, outer_idx_val: outer_idx_val };
     }
-    if w.maybe_own[c] ?? false {
+    if in_range(w, c) && may_hold_its_own(w, c) {
       hops += [c, f];
     }
     od = if use_step { w.step_depth } else { w.view_depth[c] ?? -1 };
@@ -2018,6 +2043,7 @@ fn disturb_id(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node, stmt_id: int
   shake_written_inline(w, cache, b, stmt);
   established(w, b, stmt);
   null_released(w, b, stmt);
+  released_by_place(w, b, stmt);
   callees_id(w, cache, b, stmt, stmt_id);
   shake_written_by_calls(w, cache, b, stmt);
   yield_hands_arguments_over(w, cache, b, stmt);
@@ -2375,7 +2401,7 @@ fn any_dbref(elems: vector<ir::TypeT>) -> boolean {
 }
 
 fn is_dbref_type(t: ir::TypeT) -> boolean {
-  match t {
+  match scope_fn::base(t) {
     TyReference => true,
     TyEnum { is_ref } => is_ref,
     TyVector => true, TyHash => true, TySorted => true, TyIndex => true, TyRadix => true, TyTrie => true,
@@ -2469,6 +2495,40 @@ fn null_released(w: VW, b: ir::Bundle, stmt: ir::Node) {
     },
     _ => {}
   }
+}
+
+// `@FR-B-Disturb` — `t = o.sub[i]` where `t` has a record of its own: the record is released
+// whether `t` then copies the place or views it, so a view into it ends as it does at a new value.
+// `t` has none while it is an open view on every path and no bind of it copies: a cursor
+// (`cur = cur.items[0]`) releases nothing.
+fn released_by_place(w: VW, b: ir::Bundle, stmt: ir::Node) {
+  match scope_fn::unspan(stmt) {
+    NdSet { var: t, inner } => match scope_fn::unspan(inner) {
+      NdCall { def_nr } => {
+        nm = scope_args::def_name(b, def_nr);
+        if !in_range(w, t) || !(own::is_projection_op(b, def_nr) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable") || env_variable("LOFT_NO_PLACE_REBIND_ENDS") != null {
+          return;
+        }
+        is_container = false;
+        is_view = false;
+        for e in w.open {
+          if e.c == t { is_container = true; }
+          if e.view == t { is_view = true; }
+        }
+        if is_container && (!is_view || may_hold_its_own(w, t)) {
+          note_established(w, t);
+        }
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+}
+
+// Does the open view `v` hold a record of its own on some path: it is no view on one
+// (`maybe_own`), or its bind copies (`@FR-B-Copy`)?
+fn may_hold_its_own(w: VW, v: integer) -> boolean {
+  w.maybe_own[v]! || (env_variable("LOFT_NO_PLACE_REBIND_ENDS") == null && (w.out[v]! >= 0 || (w.plain_binds[v]! && w.copy_rule[v]!)))
 }
 
 fn peel_stack_ref(b: ir::Bundle, arg: ir::Node) -> ir::Node {
@@ -3550,6 +3610,10 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
   w.idx_has[var] = false;
   w.idx_run[var] = ANY;
   w.idx_val[var] = 0;
+  note_tuple_name(w, var, rhs);
+  if len(w.read_from) > 0 {
+    w.read_from = [for x in w.read_from if x.v != var { ReadFrom { v: x.v, c: x.c } }];
+  }
   t = scope_fn::tp(w.f, var);
   viewish = match scope_fn::base(t) {
     TyReference => true,
@@ -3612,8 +3676,14 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
       w.idx_val[var] = ri_rhs!.idx;
     }
   }
+  if ba >= 0 && ba < len_open(w) {
+    for p in places {
+      w.read_from += [ReadFrom { v: var, c: p.v }];
+    }
+  }
   for p in places {
-    r = resolve(w, p.v, p.f);
+    named = if in_range(w, p.v) { w.tuple_names[p.v]! } else { -1 };
+    r = if named >= 0 { resolve(w, named, ANY) } else { resolve(w, p.v, p.f) };
     if r.has_outer_idx {
       if r.outer_idx_has {
         w.idx_has[var] = true;
@@ -3640,6 +3710,91 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
     w.view_depth[var] = if deepest > MAXD { MAXD } else { deepest };
   }
   note_plain_bind(w, b, var, rhs);
+}
+
+// `@FR-B-Copy`, `@FR-P-Cap-View` — a destructure and a tuple pattern read the members off a second
+// name for the tuple (`__ref_N = t; a = __ref_N.0`): a member read there is a place inside `t`, so
+// a write of `t` or of a member of it ends the binding's view.
+fn note_tuple_name(w: VW, v: integer, rhs: ir::Node) {
+  w.tuple_names[v] = -1;
+  if !scope_fn::is_compiler_generated(w.f, v) || !(scope_fn::base(scope_fn::tp(w.f, v)) is TyTuple) {
+    return;
+  }
+  t = match scope_fn::unspan(rhs) { NdVar { n } => n, NdTupleGet { var } => var, _ => -1 };
+  if in_range(w, t) {
+    w.tuple_names[v] = if w.tuple_names[t]! >= 0 { w.tuple_names[t]! } else { t };
+  }
+}
+
+// `@FR-B-Copy`, `@FR-H-ShortRef` — the innermost block closes: a plain bind of a variable declared
+// outside it, read out of a store that ends with it (`x = k.sub[0]` for the item `k` of a list a
+// call built), names nothing afterwards.  Its next use takes the copy at the bind.
+fn end_inner_stores(w: VW) {
+  if len(w.read_from) == 0 || env_variable("LOFT_NO_INNER_STORE_COPY") != null {
+    return;
+  }
+  closing = len_open(w);
+  ended: vector<integer> = [];
+  for e in w.open {
+    if e.frame >= closing - 1 || !in_range(w, e.view) || !w.plain_binds[e.view]! || w.shaken[e.view]! >= 0 || scope_fn::has(ended, e.view) {
+      continue;
+    }
+    if inner_store_of(w, e.view, closing, 0) >= 0 {
+      ended += [e.view];
+    }
+  }
+  for v in ended {
+    w.shaken[v] = w.loop_edge;
+    w.shaken_by[v] = copy_dist(w, WRITTEN, inner_store_of(w, v, closing, 0));
+  }
+}
+
+// The variable of the block at depth `closing` that `v` reads out of, where its store ends with
+// the block; -1 none.
+fn inner_store_of(w: VW, v: integer, closing: integer, hops: integer) -> integer {
+  for x in w.read_from {
+    if x.v != v || !in_range(w, x.c) {
+      continue;
+    }
+    if w.bound_at[x.c]! >= closing {
+      seen: vector<integer> = [];
+      if ends_with_block(w, x.c, closing, seen) {
+        return x.c;
+      }
+    } else if x.c != v && hops < 16 {
+      up = inner_store_of(w, x.c, closing, hops + 1);
+      if up >= 0 {
+        return up;
+      }
+    }
+  }
+  -1
+}
+
+// Does the store `c` names end with the block at depth `closing`: is it neither an argument's, a
+// constant's, nor that of a variable the author declared outside?
+fn ends_with_block(w: VW, c: integer, closing: integer, seen: vector<integer>) -> boolean {
+  if scope_fn::has(seen, c) {
+    return false;
+  }
+  seen += [c];
+  if !in_range(w, c) || scope_fn::is_argument(w.f, c) || scope_fn::is_const_view(w.f, c) {
+    return false;
+  }
+  if !scope_fn::is_compiler_generated(w.f, c) && w.bound_at[c]! < closing {
+    return false;
+  }
+  alone = true;
+  for d in own::tp_depend(w.f, c) {
+    if d == c {
+      continue;
+    }
+    alone = false;
+    if ends_with_block(w, d, closing, seen) {
+      return true;
+    }
+  }
+  alone
 }
 
 // `@FR-B-Ref-Intro`, `@FR-B-Ref-Repoint` — a link bound from another open link or local inherits its places.

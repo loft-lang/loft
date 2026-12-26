@@ -27,7 +27,7 @@ use super::witness::{
 };
 use super::{Adopts, BindShape};
 use super::{Scopes, call};
-use crate::data::{Data, Deps, Type, Value, v_if, v_set};
+use crate::data::{Data, Deps, Type, Value, v_block, v_if, v_set};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::variables::Function;
 
@@ -1665,6 +1665,7 @@ impl Scopes<'_> {
         // Asked once, here: the arm below clears the never-free mark this reads, because a
         // materialised binding is no longer a view.
         let keyed_view = keyed_payload_view(function, v);
+        let mut told = false;
         // A part of a choice (`(v[0] ?? d).inner`) has no one variable at its root: the walk
         // names the container that is disturbed, and the copy ends the borrow of every arm.
         let from_choice = crate::use_analysis::projects_from_choice(data, unspanned_value);
@@ -1791,6 +1792,7 @@ impl Scopes<'_> {
                     collection_copy = Some((tmp, i32::from(elem)));
                 }
             }
+            told = true;
             let fname = data.def(self.d_nr).original_name();
             // The container the ADVICE names is the one that was DISTURBED, carried on the
             // walk's own answer.  `cname` above is the one the binding's deps name, which the
@@ -1861,7 +1863,17 @@ impl Scopes<'_> {
         self.first_set = if was_in_scope { u16::MAX } else { v };
         let lift = self.lifts_arm_tails(value, v, function, data);
         let value: &Value = if lift {
-            let mut rw = value.clone();
+            // In a block the temp is what the local names, as in an arm; bound to it straight,
+            // the emitters copy the temp once more.
+            let mut rw = if self.witnessed_copy(value, v, function, data) {
+                v_block(
+                    vec![value.clone()],
+                    function.tp(v).without_deps(),
+                    "place copy",
+                )
+            } else {
+                value.clone()
+            };
             // The temps live where the BINDING lives: a binding declared outside a loop and
             // re-Set inside it still names the arm's store after the loop, so a temp scoped
             // to the statement would be freed under it.
@@ -1873,6 +1885,7 @@ impl Scopes<'_> {
             // answer alone: a sentence that asserts "writes through `c` no longer reach `v`"
             // over a binding that still aliases is worse than the silence it replaces.
             if self.lift_join_arm_tails(&mut rw, home, v, function, data)
+                && !told
                 && let Some(cause) = self.views_to_materialise.get(&v).copied()
             {
                 let via = disturbance_via(data, &cause);

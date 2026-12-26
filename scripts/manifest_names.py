@@ -44,7 +44,7 @@ def rows():
 def port_text():
     body = "\\n".join("\\t".join((s, n, since, floor)) for s, n, _, since, floor, _ in rows())
     return ("// Copyright (c) 2026 Jurjen Stellingwerff\n// SPDX-License-Identifier: LGPL-3.0-or-later\n//\n"
-            "// @F16 — Functions & declarations, part: the names of a loft.toml, written by\n"
+            "// @F16 @I77 — Functions & declarations, part: the names of a loft.toml, written by\n"
             "// `scripts/manifest_names.py write` from index/manifest_names.tsv.  Edit the list, not this file.\n\n"
             "// One line for each name: section, name, the loft it came with, and whether a package's floor\n"
             "// must reach that loft.\n"

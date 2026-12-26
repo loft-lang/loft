@@ -619,6 +619,26 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A name keeps the value it was bound to in more places.**  A plain bind is a copy, and these forms
+were not: they wrote into the record they came from, or read one that was already released.
+
+- a name taken out of a tuple, after the member or the tuple got a new value
+  (`(a, c) = t; t.0 = mk(50); a.n`), also in a `match` on the tuple;
+- a place inside a record that ends first, read after the block or in its next round
+  (`for i in 0..2 { r = mk(i); x = r.sub[0]; }  x.n`);
+- a place read through `!`, `?` or `??` put into a tuple (`t = (y.b!, 2); t.0.n = 9` wrote into `y`);
+- `x = k.o; x.n = 3; x = k.q ?? o`, which wrote 3 into `k.o`;
+- a part of a call's answer (`x = at(v, 0).o`), where the name takes another place in a second bind:
+  the program stopped, as a store was freed twice.
+
+**`e = x?.sub[0]` no longer releases its record twice.**  The program stopped, or read released memory,
+where `e` and `x` had the same type.  The same held for `x!.sub[0]`.
+
+**A part of a record keeps its value when the record's name is given an element.**  After `x = mk(5)`,
+`k = x.sub[0]!` and `x = o.sub[0]`, `k` read whatever was built next.  The same held for an entry of a
+hash (`x = q.h[1]`), and for the item of a loop over a part of `x`.  A `&` link into the old record is
+now refused there, as before a call's answer.
+
 **A record or list read out of a call's answer is released once.**  `s = boxed(2)!.s`, `v =
 boxed(2)!.v` or a list of a call's answer bound a second time could release the same memory twice,
 and the program stopped with "a store was freed twice" or crashed.  So did a `match` with an arm

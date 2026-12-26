@@ -119,6 +119,31 @@ const REV_OPEN_RANGE: &str =
     "rev(a..) has no start — give the range an end bound (`rev(a..b)` or `rev(a..=b)`)";
 
 impl Parser {
+    /// Does the operand just read go on into a part of itself (`.f`, `[i]`, `#attr`) or a
+    /// cast, with or without a `?` or `!` in front of it?
+    fn at_projection_step(&mut self) -> bool {
+        let steps = |s: &mut Self| {
+            [".", "[", "#", "as"]
+                .iter()
+                .any(|token| s.lexer.peek_token(token))
+        };
+        if steps(self) {
+            return true;
+        }
+        if !(self.lexer.peek_token("?") || self.lexer.peek_token("!"))
+            || crate::env_once!(std::env::var_os("LOFT_NO_DISCHARGED_STEP").is_some())
+        {
+            return false;
+        }
+        let at = self.lexer.link();
+        while self.lexer.peek_token("?") || self.lexer.peek_token("!") {
+            self.lexer.cont();
+        }
+        let answer = steps(self);
+        self.lexer.revert(at);
+        answer
+    }
+
     /// An abandoned construction's work-refs, marked skip-free so nothing frees what it never
     /// built — on the SECOND pass only.  The marks go by NAME and the names persist from pass 1
     /// into pass 2, so a pass-1 mark lands on whatever pass 2 mints under that name: an update
@@ -1345,10 +1370,9 @@ impl Parser {
                 // (loft#1407).  It bit on pass 2 only, because on pass 1 the destination's
                 // type is still `Unknown` and `heap_def_nr()` answers `None`, so the arm
                 // never fired: the same bind, typed two ways, one pass apart.
-                if !(self.lexer.peek_token(".")
-                    || self.lexer.peek_token("[")
-                    || self.lexer.peek_token("#")
-                    || self.lexer.peek_token("as"))
+                // `v = x?.sub[0]` and `v = x!.sub[0]` are projections as well: the discharge
+                // only stands before the step.
+                if !self.at_projection_step()
                     && let Some(d_nr) = self.vars.tp(*into).base().heap_def_nr()
                     && let Some(vd_nr) = self.vars.tp(v_nr).base().heap_def_nr()
                     && self.data.copies_as(d_nr, vd_nr)

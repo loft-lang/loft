@@ -1571,7 +1571,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       _ => {}
     }
   }
-  if (record || senum) && !tagged {
+  if (record || senum || vec) && !tagged {
     code = el_ex_binary::nullable_getter(e, code);
   }
   held = -1;

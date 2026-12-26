@@ -646,9 +646,10 @@ pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v
 // and that temp's own bind in the block leaves it a store of its own on every run
 // (`bind_lowering::first_arm(…).holds_own_store()`): 1 yes, 0 no, -1 undecided.  `first_arm`
 // is transcribed as far as it decides here: a text or plain temp holds none; a record bound from
-// a loft-defined call (a call join, adopt or copy) or `OpCopyRecord` holds one; a record viewing
-// another (deps) bound from null or any other shape than a variable, a fn-ref call or a tuple
-// member matches no holding arm.  Every other record or collection bind is undecided.
+// a loft-defined call (a call join, adopt or copy), `OpCopyRecord`, a whole record or a projection
+// copied into a temp that owns holds one; any other operator, null, and any other shape over a view
+// (deps) but a fn-ref call or a tuple member match no holding arm.  Every other record or
+// collection bind is undecided.
 fn ncr_tail_holds_own_store(b: ir::Bundle, u: ir::Node, f: ir::Function) -> integer {
   match u {
     NdBlock { block } => {
@@ -671,24 +672,20 @@ fn ncr_tail_holds_own_store(b: ir::Bundle, u: ir::Node, f: ir::Function) -> inte
             // `FirstArm::ElementCopy` (`@FR-O-Proxy`): a projection bound to a temp that owns
             // (no deps, no witness that stripped them) is materialised into a store of its own —
             // `_ncr_N = OpRefFromChildRec(OpGetField(g!, …))` for `g!.left!`.
-            element_copy = scope_fn::is_record(tp) && len(scope_fn::deps(f, t)) == 0
-              && (scope_fn::owner_witness(f, t) < 0 || binds::copies_captured_projection(f, t))
-              && binds::projection_container_var(b, inner) != null;
+            element_copy = scope_fn::is_record(tp) && binds::first_bind_copies_projection(b, f, t, inner);
             if element_copy {
               out = 1;
             } else if scope_fn::is_record(tp) {
               out = match scope_fn::unspan(inner) {
-                // A loft call: a call join, adopt or copy.  `OpCopyRecord`: a record copy.  Any
-                // other operator over a view (deps) matches no arm that holds a store.
-                NdCall { def_nr: d } => if (binds::is_loft_defined(b.data.definitions[d]!) && !b.data.definitions[d]!.returned_ref) || b.data.definitions[d]!.name == "OpCopyRecord" {
-                  1
-                } else if len(scope_fn::deps(f, t)) > 0 {
-                  0
-                } else {
-                  -1
+                // A loft call: a call join, adopt or copy; one that answers a place views it while
+                // the temp keeps its deps.  `OpCopyRecord`: a record copy.  Any other operator
+                // matches no arm that holds a store.
+                NdCall { def_nr: d } => {
+                  callee = b.data.definitions[d]!;
+                  if callee.name == "OpCopyRecord" || (binds::is_loft_defined(callee) && (!callee.returned_ref || len(scope_fn::deps(f, t)) == 0)) { 1 } else { 0 }
                 },
                 NdNull => 0,
-                NdVar => -1,
+                NdVar { n: src } => if copies_whole(b, f, t, src) { 1 } else if len(scope_fn::deps(f, t)) > 0 { 0 } else { -1 },
                 NdCallRef => -1,
                 NdTupleGet => -1,
                 // Any other shape over a view matches no arm that holds a store.
@@ -705,6 +702,13 @@ fn ncr_tail_holds_own_store(b: ir::Bundle, u: ir::Node, f: ir::Function) -> inte
     },
     _ => 0
   }
+}
+
+// `FirstArm::RecordVarCopy`: a bind of the whole record local `src` copies it.
+fn copies_whole(b: ir::Bundle, f: ir::Function, v: integer, src: integer) -> boolean {
+  hd = own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v)));
+  sd = own::record_copy_source(b, f, v, src);
+  hd != null && sd != null && own::copies_as(b, hd!, sd!)
 }
 
 fn owned(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean {

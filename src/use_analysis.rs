@@ -4028,15 +4028,30 @@ pub fn projection_container_var(data: &Data, value: &Value) -> Option<u16> {
 /// Is `value` a projection a record COPY can be read from: a chain rooted at a variable
 /// ([`projection_container_var`]), or one rooted at a top-level constant
 /// ([`projection_of_constant`])?  Both are places a plain bind views (`@FR-B-View-Base`), so
-/// where the scope pass stripped the bind's deps both copy.  A part of what a choice answers
-/// (`(v[0] ?? d).inner`) is a place on whichever arm ran ([`projects_from_choice`]).  The arms that take that copy
-/// (`bind_lowering`, the C writer's `element_copy`) ask here, so the two roots cannot drift
-/// apart.
+/// where the scope pass stripped the bind's deps both copy.  A part of a call's answer is a
+/// place in the frame's own temporary ([`projects_from_call`]), and a part of what a choice
+/// answers (`(v[0] ?? d).inner`) is a place on whichever arm ran ([`projects_from_choice`]).  The
+/// arms that take that copy (`bind_lowering`, the C writer's `element_copy`) ask here, so the
+/// roots cannot drift apart.
 #[must_use]
 pub fn is_copyable_projection(data: &Data, value: &Value) -> bool {
     projection_container_var(data, value).is_some()
         || projection_of_constant(data, value)
+        || projects_from_call(data, value)
         || projects_from_choice(data, value)
+}
+
+/// `@FR-B-Copy`, `@FR-O-Complete` — is `value` a projection out of a CALL's answer, held in a
+/// temporary of the frame's (`def(e, 0).list[0]`, the block `Parser::bind_inline_container`
+/// makes)?  A local with this bind alone views the temporary; one that owns, because another
+/// bind of it is a copy, takes a copy here too, or it and the temporary release one store.
+///
+/// Fallback (`false`): the call itself, and every other root.  `LOFT_NO_CALL_PART_COPY=1`
+/// answers `false`.
+#[must_use]
+pub fn projects_from_call(data: &Data, value: &Value) -> bool {
+    matches!(projected_source(data, value, false), Some(Value::Block(bl)) if bl.name == "inline_container")
+        && !crate::env_once!(std::env::var_os("LOFT_NO_CALL_PART_COPY").is_some())
 }
 
 /// `@FR-B-View`, `@FR-B-Copy` — is `value` a projection out of a value CHOICE:
@@ -4056,6 +4071,13 @@ pub fn projects_from_choice(data: &Data, value: &Value) -> bool {
 /// [`view_source_place`] is to [`projection_container_place`].
 #[must_use]
 pub fn choice_projection(data: &Data, value: &Value, nullable_reads: bool) -> bool {
+    projected_source(data, value, nullable_reads).is_some_and(is_value_choice)
+        && !crate::env_once!(std::env::var_os("LOFT_NO_CHOICE_PLACE").is_some())
+}
+
+/// What the projections of `value` are read out of: the first node below them that is none.
+/// `None` when `value` itself is no projection.
+fn projected_source<'a>(data: &Data, value: &'a Value, nullable_reads: bool) -> Option<&'a Value> {
     let mut cur = value.unspan();
     let mut projected = false;
     // A `!` unwrap peeled below: the element read it bound is checked non-null.
@@ -4076,12 +4098,9 @@ pub fn choice_projection(data: &Data, value: &Value, nullable_reads: bool) -> bo
                 discharged = false;
                 cur = args[0].unspan();
             }
-            _ => break,
+            _ => return projected.then_some(cur),
         }
     }
-    projected
-        && is_value_choice(cur)
-        && !crate::env_once!(std::env::var_os("LOFT_NO_CHOICE_PLACE").is_some())
 }
 
 /// The read a `!` unwrap that BORROWS bound (`{ _ncr = v[i]; if …; _ncr }`): on the path that

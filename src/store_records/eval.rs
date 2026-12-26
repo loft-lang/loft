@@ -1178,8 +1178,36 @@ impl Run<'_> {
         val: &Value,
         st: State,
     ) -> Option<(State, Val)> {
+        let viewed = self.viewed_members(x, val, &st);
         let st = self.forget_members(x, val, st);
-        self.assign_bound(node, x, val, st)
+        let (mut s, out) = self.assign_bound(node, x, val, st)?;
+        for (k, value) in &viewed {
+            self.bind(&mut s, *k, value);
+        }
+        Some((s, out))
+    }
+
+    /// `@FR-B-Copy` — a tuple local bound from another one (`__ref_1 = t`, what a destructure
+    /// and a tuple pattern read) names, in each member whose type borrows from `t`, the store
+    /// that member of `t` names: a read through it after `t.0` was replaced is a use after the
+    /// store's end.  `LOFT_RECORDS_NO_TUPLE_VIEW=1` leaves those members unfollowed.
+    fn viewed_members(&self, x: u16, val: &Value, st: &State) -> Vec<(u16, Val)> {
+        let function = &self.data.def(self.d_nr).variables;
+        let (Value::Var(t), crate::data::Type::Tuple(ms)) = (val.unspan(), function.tp(x).base())
+        else {
+            return Vec::new();
+        };
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TUPLE_VIEW").is_some()) {
+            return Vec::new();
+        }
+        (0u16..)
+            .zip(ms)
+            .filter(|(_, tp)| tp.depend().contains(t))
+            .filter_map(|(i, _)| {
+                let from = member_key(*t, i).filter(|k| st.vars.contains_key(k))?;
+                Some((member_key(x, i)?, Self::read(st, from)))
+            })
+            .collect()
     }
 
     /// A tuple literal (after its block's leading statements) bound into tuple local `x`: each

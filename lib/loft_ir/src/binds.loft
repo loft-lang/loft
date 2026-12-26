@@ -1022,7 +1022,22 @@ pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
 // A part of what a choice answers (`(v[0] ?? d).inner`) is a place on whichever arm ran
 // (`projects_from_choice`).
 pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
-  projection_container_var(b, value) != null || projection_of_constant(b, value) || projects_from_choice(b, value)
+  projection_container_var(b, value) != null || projection_of_constant(b, value) || projects_from_call(b, value) || projects_from_choice(b, value)
+}
+
+// `@FR-B-Copy`, `@FR-O-Complete` — a projection out of a CALL's answer, held in a temporary of the
+// frame's (`def(e, 0).list[0]`).  A local with this bind alone views the temporary; one that owns,
+// because another bind of it is a copy, takes a copy here too, or it and the temporary release one
+// store.  `LOFT_NO_CALL_PART_COPY=1` answers false.
+pub fn projects_from_call(b: ir::Bundle, value: ir::Node) -> boolean {
+  root = projected_source(b, value, false);
+  if root == null {
+    return false;
+  }
+  match root! {
+    NdBlock { block } => block[0]!.name == "inline_container" && env_variable("LOFT_NO_CALL_PART_COPY") == null,
+    _ => false
+  }
 }
 
 // `@FR-B-View`, `@FR-B-Copy` — a projection out of a value CHOICE: `(v[0] ?? d).inner`,
@@ -1038,6 +1053,13 @@ pub fn projects_from_choice(b: ir::Bundle, value: ir::Node) -> boolean {
 // when `nullable_reads`: for the walk that only names a place.  Below a `!` unwrap the read is
 // checked and counts either way.
 pub fn choice_projection(b: ir::Bundle, value: ir::Node, nullable_reads: boolean) -> boolean {
+  root = projected_source(b, value, nullable_reads);
+  root != null && is_value_choice(root!) && env_variable("LOFT_NO_CHOICE_PLACE") == null
+}
+
+// What the projections of `value` are read out of: the first node below them that is none.  Null
+// when `value` itself is no projection.
+fn projected_source(b: ir::Bundle, value: ir::Node, nullable_reads: boolean) -> ir::Node? {
   cur = unspan_node(value);
   projected = false;
   discharged = false;
@@ -1054,13 +1076,13 @@ pub fn choice_projection(b: ir::Bundle, value: ir::Node, nullable_reads: boolean
       _ => null
     };
     if next == null {
-      return projected && is_value_choice(cur) && env_variable("LOFT_NO_CHOICE_PLACE") == null;
+      return if projected { cur } else { null };
     }
     projected = true;
     discharged = false;
     cur = unspan_node(next!);
   }
-  false
+  null
 }
 
 fn is_nullable_read(b: ir::Bundle, node: ir::Node) -> boolean {

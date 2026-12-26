@@ -307,6 +307,10 @@ A plain bind of a tuple local's member (`h2 = t.0`) is a projection of the tuple
 the copy is observed (`@FR-B-Copy`); with that cure off (`LOFT_NO_TUPLE_MEMBER_PLACE=1`, cell
 `B-Copy/2880-a-bind-of-a-tuple-member-copies-like-a-bind-of-a-field`) the binding aliases the
 member, and the records report its read after the member's release (`use-after-end`).
+The copy of a tuple a destructure or a tuple pattern reads (`(a, c) = t`) names, in each member
+that borrows from `t`, the store `t`'s member names, so a read of `a` after `t.0` was replaced is
+reported too (`LOFT_RECORDS_NO_TUPLE_VIEW=1` leaves those members unfollowed; cell
+`B-Copy/3090-…` with `LOFT_NO_TUPLE_NAME_PLACE=1`).
 The append that builds through a tuple member (`t.1 += [x]`) holds the member in an accumulator
 and writes it back only where the member was absent; that put fills, so it ends no view and the
 accumulator is not copied (`LOFT_NO_ABSENT_FILL=1` reads it as a reassignment, and the append is

@@ -825,7 +825,7 @@ PROJ_OPS = (
 # op does not read as one that resolves it.
 PROJ_LOOKUP = re.compile(
     r'def_nr\("(?:' + "|".join(PROJ_OPS) + r')"\)'
-    r'|\bis_projection_op\s*\('
+    r'|\b(?:is_projection_op|names_a_place)\s*\('
     r'|name\(\)[^;{}]{0,120}?"(?:' + "|".join(PROJ_OPS) + r')"',
     re.S,
 )
