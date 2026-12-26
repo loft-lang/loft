@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
 // would be written; every other message is evaluated as before.  Run with a `log.conf` at
-// level `warn` (tests/quiet_log.rs): the info records are below it, the warn records written.
-// The program prints the same and writes the same records with the rule on and off: a quiet
-// message's skip is unobservable, and a message that prints (`tag`) or may fault (`/ z`) runs
-// whatever the level.  A message may call a function that is itself quiet (`describe`, the
-// text's `len` and `size`); one that loops (`total`), recurses (`depth`) or may fault — even
-// declared `#pure` (`fmod`), which promises only that its value is its result — runs.
-// @falsified-at: none — a conformance guard: it answers the same with the rule on or off; the
-//   rule's reach is pinned by tests/quiet_log.rs, which is falsified.
+// level `warn`: info records stay below it, warn records are written, and loud or faulting
+// messages (`tag`, `/ z`, `total`, `depth`, `#pure` `fmod`) run whatever the level.
+// @falsified-at: a4ebe97e6f, 1117a72565 — scored via companion `.stdout` and `.log.expected`.
+//
+// @ARMED: default
+// @ARMED: LOFT_NO_QUIET_LOG=1
+// @ARMED: --ship
+// @ARMED: --ship LOFT_NO_QUIET_LOG=1
 struct P { name: text, hp: integer }
 
 fn tag(x: integer) -> integer {

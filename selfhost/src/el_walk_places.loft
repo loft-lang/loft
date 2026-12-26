@@ -338,6 +338,8 @@ pub fn replace_place_of(e: el::El, f: ir::Function, node: ir::Node) -> ReplacePl
           return replace_place_of(e, f, rhs_v);
         }
       }
+      // The unwrap of a whole local checks the local itself and binds no temp.
+      match scope_fn::discharged_variable(inner) { NdVar { n: local } => return ReplacePlace { valid: true, root: local, steps: [] }, _ => {} }
       // A field of an OPEN instance (`Parser::TV_FIELD`): the other spelling of `OpGetField`,
       // so a generic body's walk over `q.items` and its write to `q.items` are one place.
       if len(block) > 0 && block[0]!.name == "tvfield" && len(block[0]!.operators) == 3 {
@@ -354,6 +356,9 @@ pub fn replace_place_of(e: el::El, f: ir::Function, node: ir::Node) -> ReplacePl
       return no_place();
     },
     NdVar { n: v } => return ReplacePlace { valid: true, root: v, steps: [] },
+    NdIf => {
+      match scope_fn::defaulted_local(e.b, inner) { NdVar { n: local } => return ReplacePlace { valid: true, root: local, steps: [] }, _ => return no_place() }
+    },
     NdTupleGet { var: base, idx } => return ReplacePlace { valid: true, root: base, steps: [tuple_step(idx)] },
     NdCall { def_nr, args } => {
       if len(args) == 0 {
@@ -451,34 +456,50 @@ pub fn collect_local_links(e: el::El, f: ir::Function, code: ir::Node) -> vector
   [for le in raw if le.valid { le }]
 }
 
-fn walk_source_aliases(e: el::El, f: ir::Function, node: ir::Node, entries: &vector<LinkEntry>) {
-  match node { NdSpan { inner } => { walk_source_aliases(e, f, inner, entries); return; }, _ => {} }
+// Is the copy rule on (`@FR-B-Copy`)?  A plain bind (`c = o.items[0]!`) is then no name of its
+// place: it holds what it was bound to whatever the place becomes, so a walk over `c.xs` is never
+// read again through `o.items`.
+fn copies_binds() -> boolean {
+  (env_variable("LOFT_NO_COPY_RULE") ?? "") == ""
+}
+
+fn walk_source_aliases(e: el::El, f: ir::Function, node: ir::Node, plain_binds: boolean, entries: &vector<LinkEntry>) {
+  match node { NdSpan { inner } => { walk_source_aliases(e, f, inner, plain_binds, entries); return; }, _ => {} }
   match node {
     NdSet { var: lhs, inner: rhs } => {
       // (`is_walk_copy`, `@FR-I-Replace`: the walk's own copy, `__walk_cp_N`, which a `walk
       // switch` rebinds the view to, is no place the view aliases.)
       walk_copy = match el_ir::unspan(rhs) { NdVar { n: wc } => own::var_label(f, wc).starts_with("__walk_cp_"), _ => false };
-      if !fn_is_arg(f, lhs) && !(el_ir::unspan(rhs) is NdNull) && !walk_copy {
+      if !fn_is_arg(f, lhs) && !(el_ir::unspan(rhs) is NdNull) && !walk_copy && (plain_binds || !scope_fn::is_plain_bind(f, lhs, rhs)) {
         tp = replace_place_of(e, f, rhs);
         target = if tp.valid && tp.root != lhs { tp } else { no_place() };
         upsert_link_entry(entries, lhs, target);
       }
-      walk_source_aliases(e, f, rhs, entries);
+      walk_source_aliases(e, f, rhs, plain_binds, entries);
     },
-    NdReturn { inner } => walk_source_aliases(e, f, inner, entries), NdDrop { inner } => walk_source_aliases(e, f, inner, entries),
-    NdYield { inner } => walk_source_aliases(e, f, inner, entries), NdTuplePut { inner } => walk_source_aliases(e, f, inner, entries),
-    NdIf { cond, t, f: fb } => { walk_source_aliases(e, f, cond, entries); walk_source_aliases(e, f, t, entries); walk_source_aliases(e, f, fb, entries); },
-    NdIter { create, next, init } => { walk_source_aliases(e, f, create, entries); walk_source_aliases(e, f, next, entries); walk_source_aliases(e, f, init, entries); },
-    NdCall { args } => { for ch in args { walk_source_aliases(e, f, ch, entries); } }, NdCallRef { args } => { for ch in args { walk_source_aliases(e, f, ch, entries); } },
-    NdInsert { items } => { for ch in items { walk_source_aliases(e, f, ch, entries); } }, NdTuple { items } => { for ch in items { walk_source_aliases(e, f, ch, entries); } }, NdParallel { arms } => { for ch in arms { walk_source_aliases(e, f, ch, entries); } },
-    NdBlock { block } => { for ch in block[0]!.operators { walk_source_aliases(e, f, ch, entries); } }, NdLoop { block } => { for ch in block[0]!.operators { walk_source_aliases(e, f, ch, entries); } },
+    NdReturn { inner } => walk_source_aliases(e, f, inner, plain_binds, entries), NdDrop { inner } => walk_source_aliases(e, f, inner, plain_binds, entries),
+    NdYield { inner } => walk_source_aliases(e, f, inner, plain_binds, entries), NdTuplePut { inner } => walk_source_aliases(e, f, inner, plain_binds, entries),
+    NdIf { cond, t, f: fb } => { walk_source_aliases(e, f, cond, plain_binds, entries); walk_source_aliases(e, f, t, plain_binds, entries); walk_source_aliases(e, f, fb, plain_binds, entries); },
+    NdIter { create, next, init } => { walk_source_aliases(e, f, create, plain_binds, entries); walk_source_aliases(e, f, next, plain_binds, entries); walk_source_aliases(e, f, init, plain_binds, entries); },
+    NdCall { args } => { for ch in args { walk_source_aliases(e, f, ch, plain_binds, entries); } }, NdCallRef { args } => { for ch in args { walk_source_aliases(e, f, ch, plain_binds, entries); } },
+    NdInsert { items } => { for ch in items { walk_source_aliases(e, f, ch, plain_binds, entries); } }, NdTuple { items } => { for ch in items { walk_source_aliases(e, f, ch, plain_binds, entries); } }, NdParallel { arms } => { for ch in arms { walk_source_aliases(e, f, ch, plain_binds, entries); } },
+    NdBlock { block } => { for ch in block[0]!.operators { walk_source_aliases(e, f, ch, plain_binds, entries); } }, NdLoop { block } => { for ch in block[0]!.operators { walk_source_aliases(e, f, ch, plain_binds, entries); } },
     _ => {}
   }
 }
 
 pub fn collect_local_source_aliases(e: el::El, f: ir::Function, code: ir::Node) -> vector<LinkEntry> {
   raw: vector<LinkEntry> = [];
-  walk_source_aliases(e, f, code, raw);
+  walk_source_aliases(e, f, code, !copies_binds(), raw);
+  [for le in raw if le.valid { le }]
+}
+
+// `walk_position::collect_definition_places` — the place each local was defined from, a plain
+// bind's too: how deep the effects are kept, since `walk_source_places` reads a walked bind where
+// its definition is.
+pub fn collect_definition_places(e: el::El, f: ir::Function, code: ir::Node) -> vector<LinkEntry> {
+  raw: vector<LinkEntry> = [];
+  walk_source_aliases(e, f, code, true, raw);
   [for le in raw if le.valid { le }]
 }
 

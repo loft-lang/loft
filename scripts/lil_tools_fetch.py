@@ -181,7 +181,12 @@ def offered(entry, exe):
 
 def _offered_loft(exe):
     """Download the loft offered for this checkout's sources to `exe`: whether there is one."""
-    asset, packed = asset_of(f"loft-{scratch.source_stamp(ROOT)}"), exe + ".gz"
+    return offered_loft(scratch.source_stamp(ROOT), exe)
+
+
+def offered_loft(stamp, exe):
+    """Download the loft offered for the sources of `stamp` to `exe`: whether there is one."""
+    asset, packed = asset_of(f"loft-{stamp}"), exe + ".gz"
     if not linux() or not download(asset, packed):
         return False
     try:
@@ -518,6 +523,8 @@ def main():
     global LOOKUP_SECONDS
     LOOKUP_SECONDS = o.seconds
     left, found = [], {}
+    if not o.list:
+        scratch.allow_offered_loft()
     for n in scratch.tools():
         src, env, opts = scratch.tool_spec(ROOT, n, os.environ)
         at = scratch.is_tool_cached(ROOT, loft, src, env, **opts)
@@ -542,6 +549,8 @@ def main():
                 continue
         left.append(n)
         print(f"{n}: must be built here; {how}")
+    if o.list and left:
+        print(f"note: {scratch.OFFERED_LOFT_NOTE}")
     if o.same_port and not o.list and left:
         found = look(ROOT, loft, o.seconds)
     ports = {found[n].port for n in left} if o.same_port and not o.list else ()

@@ -53,6 +53,16 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     }
     scope_scan::put(s.split_count, v, scope_scan::get(s.split_count, v) + 1);
   }
+  match scope_fn::unspan(value) {
+    NdCall { def_nr } => {
+      callee = b.data.definitions[def_nr]!.name;
+      if callee.starts_with("n_parallel_queue") {
+        kind = callee["n_parallel_queue".len()..];
+        scope_scan::put(s.par_rows, v, scope_fn::def_nr(b, "n_parallel_buf_drop{kind}"));
+      }
+    },
+    _ => {}
+  }
   t = scope_fn::tp(f, v);
   // A fn-ref binding takes the generic legs below (its deps reserved, its first bind registered
   // with its closure record after it); its rebind and scope-end releases live in `convert`

@@ -18,22 +18,10 @@ A cell named by its rule is in the language suite (`rules/` or `attic/`).
 
 ## The elaborator and the port
 
-1. **Other hidden variables** (`__ref`, `_elm`, `__vdb`, `__ret_tail`, `__lift`, `__disp`,
-   `__work`): one side makes one more.  11 programs, several causes.  Smallest:
-   `872-vector-return-into-struct-literal-field`, where `n_world_set_dressing` has `__ret` in
-   Rust and `__p154_rhs` in loft in loft.
-2. **A default argument that calls a method**: `calls_undeclared` in
-   `selfhost/src/el_def_fields.loft` does not know methods.  `tests/docs/06-function.loft`,
-   `tests/docs/08-struct.loft`.
-3. **Dispatch on an enum with a text answer** (`__dyn_` functions): Rust passes one text buffer
-   more (`__tret`).  `a-total-case-covers-every-pair` (attic).
-4. **An index or a field read written another way**: `loft_field` and `loft_vec_get` against
-   `loft_get_int` and `loft_vec_get_at`.  `2660-a-callers-borrow-list-is-the-final-passs`.
-5. **A removal through a field** reads the element once more before it removes it.
-   `a-disturbance-ends-every-place-a-view-can-name`,
-   `n_test_a_removal_through_a_field_is_a_disturbance`.
-6. **`d += e + [len(d)]` on a return buffer**: one nested "Append Vector" block, where Rust has a
-   `___trail_tmp` and two appends.
+1. **Other hidden variables** (`__disp`): `2929-a-closure-a-branch-may-share-is-borrowed-by-the-records-that-stay`,
+   where Rust makes one `__disp` more (`scope_capture_builds.loft`, waiting on `loft#3021`);
+   and `cgen`'s `-> const &T?` positional reader twins (`#2714`) on
+   `tests/scripts/a-decoded-value-is-read-at-its-position.loft`.
 
 ## The table of type names
 
@@ -56,11 +44,8 @@ Run compiled by loft in loft, under the address sanitizer, with the count of dou
 the check for stores left: the same values as Rust's, and nothing reported.  The text still has
 to become the same.
 
-11. A temporary fewer held during a call: `a-text-block-whose-tail-is-its-own-local-releases-it`.
-    Loft in loft lets the callee write straight into the buffer.
-12. The return buffer emptied with its length set to 0, not with `loft_vec_clear`:
-    `a-rebind-from-a-call-taking-the-same-local`.
 13. A remove loop without `_walk_next` and `_walk_own_at`:
     `a-disturbance-ends-every-place-a-view-can-name`,
-    `n_test_a_remove_loop_over_a_group_member_terminates`.  Not tried: nested walks, `rev`, the
-    removal of another element than the current one.
+    `n_test_a_remove_loop_over_a_group_member_terminates` (`el_walk_places.loft`, waiting on
+    `loft#3021`).  Not tried: nested walks, `rev`, the removal of another element than the
+    current one.

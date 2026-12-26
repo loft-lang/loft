@@ -2472,7 +2472,8 @@ fn get_record(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
   kv = if given == 0 { "0" } else { "(loft_kv[]){{ {values.join(", ")} }}" };
   key_table = "{cgen_tables::keys_name(x, tp)}";
   typed = "";
-  if kind == "hash" && given == nk && given >= 1 && given <= 4 {
+  typed_on = (env_variable("LOFT_NO_TYPED_KEYED") ?? "0") == "0";
+  if typed_on && kind == "hash" && given == nk && given >= 1 && given <= 4 {
     ints: vector<text> = [];
     for v in values {
       t = keys[v#index]!.type_nr;
@@ -2487,7 +2488,7 @@ fn get_record(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
       typed = if given == 1 && filed { "((!LOFT_WRITE_REFUSED(loft_store_of(cx, {data})) && {data}.rec != 0 && cx->h_filed.rec != 0 && loft_get_int(cx, cx->h_filed, {kpos}) == {ints[0]}) ? cx->h_filed : loft_h_find_i64(cx, {data}, {key_table}, {ints[0]}))" } else if given == 1 { if found != "" { "loft_hh_find_i64(cx, &{found}, {data}, {key_table}, {ints[0]})" } else { "loft_h_find_i64(cx, {data}, {key_table}, {ints[0]})" } } else { "loft_h_find_ints(cx, {data}, {key_table}, {given}, (int64_t[]){{ {ints.join(", ")} }})" };
     }
   }
-  if typed == "" && kind == "hash" && given == 1 && nk == 1 && keys[0].type_nr == 6 && values[0].starts_with("loft_kv_text(cx, ") && values[0].ends_with(")") {
+  if typed_on && typed == "" && kind == "hash" && given == 1 && nk == 1 && keys[0].type_nr == 6 && values[0].starts_with("loft_kv_text(cx, ") && values[0].ends_with(")") {
     typed = "loft_h_find_text(cx, {data}, {key_table}, {values[0][17..values[0].size() - 1]})";
   }
   size = x.b.types[content_of(x.b, tp)].size;

@@ -310,7 +310,7 @@ the checklist:
 
 ## Anchors
 
-- **Keep `git diff main` a usable codegen compass** — ONE branch held close to main, rebased on `origin/main` often (the `engineering-rigor` skill § "Keep `git diff main` usable"); a diverged branch loses the working-vs-broken comparison this method depends on.
+- **Keep `git diff main` a usable codegen compass** — ONE branch held close to main, kept current by merging `integration-ready` (the `engineering-rigor` skill § "Keep `git diff main` usable"); a diverged branch loses the working-vs-broken comparison this method depends on.
 
 - [`doc/claude/formal/`](../../../doc/claude/formal/) — the rules AND the record of attempts:
   `ownership.md` for the store-lifetime rules and `ownership-history.md` for the record

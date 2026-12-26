@@ -564,24 +564,36 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // pass 2 binds only where pass 1 did (the attribute it minted).
   // The `___tret_N` a `return` at the tail was bound to: what the body then answers.
   ret_bound = -1;
-  if !place_ret && el_types::base(result) is TyText && el::def(e, e.context).def_type != el::DT_GENERIC && (e.first_pass || el_ex_text_return::def_has_tret_attr(el::def(e, e.context))) {
+  tret_made = false;
+  lbuf_tret = el_ex_text_return::lambda_text_buffer_var(e, vars);
+  if !place_ret && el_types::base(result) is TyText && el::def(e, e.context).def_type != el::DT_GENERIC && (e.first_pass || el_ex_text_return::def_has_tret_attr(el::def(e, e.context)) || lbuf_tret >= 0) {
     match b.code {
       NdBlock { block } => {
         bl = block[0];
         n = len(bl.operators);
         if n > 0 && el_ex_text_return::tret_bind_ok(e, vars, bl.operators[n - 1]!, bl.operators) {
           tv = el_vars::create_unique(vars, "__tret", ir::TyText { dep: [] });
+          ret = if lbuf_tret >= 0 && lbuf_tret != tv { lbuf_tret } else { tv };
           tail = bl.operators[n - 1]!;
           ops = bl.operators[0..n - 1];
           if el_ir::unspan(tail) is NdReturn {
-            ops += [el_ir::v_set(tv, peel_return(tail)), ir::NdReturn { inner: ir::NdVar { n: tv } }];
-            ret_bound = tv;
+            ops += [el_ir::v_set(tv, peel_return(tail))];
+            if ret != tv {
+              ops += [el_ir::v_set(ret, ir::NdVar { n: tv })];
+            }
+            ops += [ir::NdReturn { inner: ir::NdVar { n: ret } }];
+            ret_bound = ret;
           } else {
-            ops += [el_ir::v_set(tv, tail), ir::NdVar { n: tv }];
+            ops += [el_ir::v_set(tv, tail)];
+            if ret != tv {
+              ops += [el_ir::v_set(ret, ir::NdVar { n: tv })];
+            }
+            ops += [ir::NdVar { n: ret }];
           }
           bl.operators = ops;
+          tret_made = true;
           // The block keeps its type: the tail local below is what the promotion reads.
-          b = ex(ir::NdBlock { block: [bl] }, b.tp);
+          b = ex(ir::NdBlock { block: [bl] }, if ret != tv { ir::TyText { dep: [ret] } } else { b.tp });
         }
       },
       _ => {}
@@ -594,25 +606,31 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // accumulator at the body's scope, which the arms' sets inside the branch cannot (loft#733).  On both passes, so pass 2 reaches the
   // answer pass 1 published (the attribute it minted): the buffer changes the signature, so the
   // second pass may not reach another verdict than the first gave every caller (loft#1099).  A
-  // lambda's text buffer is not carried.
-  tret_made = false;
-  match b.code { NdBlock { block } => { tret_made = len(block[0].operators) > 0 && match el_ir::unspan(el_ir::last(block[0].operators)) { NdVar { n } => starts_with(el_vars::label(vars, n), "___tret_"), _ => false }; }, _ => {} }
+  // lambda already holding its hidden `&text` buffer copies the local accumulator into that buffer
+  // so the local takes its ordinary scope-exit free (loft#1357).
   dd = el::def(e, e.context);
-  if !place_ret && !tret_made && el_types::base(result) is TyText && dd.def_type != el::DT_GENERIC && (e.first_pass || el_ex_text_return::def_has_attr_prefix(dd, "___acc")) {
+  lbuf_acc = el_ex_text_return::lambda_text_buffer_var(e, vars);
+  if !place_ret && !tret_made && el_types::base(result) is TyText && dd.def_type != el::DT_GENERIC && (e.first_pass || el_ex_text_return::def_has_attr_prefix(dd, "___acc") || lbuf_acc >= 0) {
     match b.code {
       NdBlock { block } => {
         bl = block[0];
         n = len(bl.operators);
         if n > 0 && el_ex_text_return::if_tail_yields_text(bl.operators[n - 1]!) {
           av = el_vars::create_unique(vars, "__acc", if result is TyOptional { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } });
+          ret = if lbuf_acc >= 0 && lbuf_acc != av { lbuf_acc } else { av };
           tail = bl.operators[n - 1]!;
           is_ret = el_ir::unspan(tail) is NdReturn;
           if is_ret {
             tail = peel_return(tail);
           }
           tail = push_text_arms(e, tail, av);
-          bl.operators = bl.operators[0..n - 1] + [el_ir::v_set(av, ir::NdText { s: "" }), tail, if is_ret { ir::NdReturn { inner: ir::NdVar { n: av } } } else { ir::NdVar { n: av } }];
-          b = ex(ir::NdBlock { block: [bl] }, ir::TyText { dep: [av] });
+          ops = bl.operators[0..n - 1] + [el_ir::v_set(av, ir::NdText { s: "" }), tail];
+          if ret != av {
+            ops += [el_ir::v_set(ret, ir::NdVar { n: av })];
+          }
+          ops += [if is_ret { ir::NdReturn { inner: ir::NdVar { n: ret } } } else { ir::NdVar { n: ret } }];
+          bl.operators = ops;
+          b = ex(ir::NdBlock { block: [bl] }, ir::TyText { dep: [ret] });
         }
       },
       _ => {}
@@ -2124,6 +2142,18 @@ pub fn tail_call_into_local(e: el::El, vars: el_vars::Vars, code: ir::Node) -> i
   bl = match code { NdBlock { block } => block[0]!, _ => return code };
   v = match el_ir::unspan(bl.operators[-1]) { NdVar { n } => n, _ => return code };
   at = len(bl.operators) - 2;
+  // (A struct-enum local that holds an earlier value keeps the call's own buffer: the callee may
+  // answer another variant than the one held, loft#3076.)
+  while at > 0 && el_ir::is_line(bl.operators[at]!) {
+    at -= 1;
+  }
+  if el_ex_link::variants_own_heap(e, vars, v) {
+    for hop in bl.operators {
+      if hop#index < at && el_ir::reads_var(hop, v) {
+        return code;
+      }
+    }
+  }
   #decreases at
   while at >= 0 {
     if el_ir::is_line(bl.operators[at]!) {

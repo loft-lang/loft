@@ -1208,6 +1208,26 @@ impl Parser {
                     let v_nr = self.data.variant_of(d_nr, &v_name);
                     if v_nr != u32::MAX {
                         self.data.definitions[v_nr as usize].returned = parent_returned.clone();
+                        // `@FR-F-Order` — the tag is a variant's first attribute, so a variant
+                        // without fields takes it here too: a method declared on it is an
+                        // attribute as well, and every reader of the tag takes the first.
+                        if self.data.attributes(v_nr) == 0 {
+                            let e_attr = self.data.add_attribute(
+                                &mut self.lexer,
+                                v_nr,
+                                "enum",
+                                Type::Enum(
+                                    self.data.def_nr("enumerate"),
+                                    false,
+                                    crate::data::Deps::none(),
+                                ),
+                            );
+                            self.data.set_attr_value(
+                                v_nr,
+                                e_attr,
+                                Value::Enum(a_nr as u8 + 1, u16::MAX),
+                            );
+                        }
                     }
                     self.data.definitions[d_nr as usize].attributes[a_nr].typedef =
                         parent_returned.clone();

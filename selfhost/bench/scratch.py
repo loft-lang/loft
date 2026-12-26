@@ -232,6 +232,10 @@ def source_stamp(root):
 GET_LOFT = "`scripts/lil_tools_fetch.py loft` fetches this tree's, or says to build it"
 
 
+# The stamp of its sources in a compiler's identity.
+STAMP = re.compile(r"^stamp:.*\|([0-9a-f]{16})/")
+
+
 def loft_not_of_tree(root, loft):
     """Why `loft` is not the compiler of the tree at `root`, or None.  A binary carries a hash of
     the sources it was built from, so a copy, or a build of another checkout, is the tree's own
@@ -667,6 +671,8 @@ _USED = {}
 _USERS = [0]
 _GITHUB = {}
 _GITHUB_GUARD = threading.Lock()
+_OFFERED = {"allowed": False, "tools": set()}
+_OFFERED_GUARD = threading.Lock()
 # Set by a script whose standard error is a program's own (`lil_loft.py`).
 QUIET = False
 _TOLD = set()
@@ -716,7 +722,38 @@ def _fetcher(root):
         sys.path.remove(d)
 
 
-def from_github(root, loft, src, env, libs, ready):
+OFFERED_LOFT_NOTE = ("where the compiler was edited, a check first asks the loft GitHub offers for the commit "
+                     "you started from (DEBUG_LOFT_IN_LOFT.md § Where the check's tools come from)")
+
+
+def allow_offered_loft():
+    """Called by a script that compares the edited loft with the check tools: in a checkout whose
+    compiler was edited they may be built by the loft GitHub offers (`offered_loft.find`)."""
+    _OFFERED["allowed"] = True
+
+
+def offered_loft_used():
+    """`(tools, loft, commit)`: the tools of this run that the offered loft built, or `None`."""
+    return (sorted(_OFFERED["tools"]), *_OFFERED["found"]) if _OFFERED["tools"] else None
+
+
+def _offered_loft(root, loft):
+    """`(loft, commit)` of the loft that builds the tools in place of the edited `loft`, or `None`;
+    looked for once, and why not is said."""
+    if not _OFFERED["allowed"]:
+        return None
+    import offered_loft
+    with _OFFERED_GUARD:
+        if "found" not in _OFFERED:
+            try:
+                _OFFERED["found"] = offered_loft.find(root, loft)
+            except (offered_loft.Refused, OSError, subprocess.SubprocessError) as e:
+                _OFFERED["found"] = None
+                _say(f"check tools: your loft builds them, the offered one does not serve: {e}")
+        return _OFFERED["found"]
+
+
+def from_github(root, loft, src, env, libs, ready, by=None):
     """The check tool `src` as GitHub has it, put in the tool cache: `(its directory, where it
     came from)`, or `(None, why not)`.  `ready` are the builds that serve (`_variants`).  First
     the `tools` pre-release, which offers a build by its key, then what the loft-in-loft workflow
@@ -745,6 +782,8 @@ def from_github(root, loft, src, env, libs, ready):
                 except gh.Refused as e:
                     why = f"{e}; "
         want = kept.get(ci_ship)
+        if by:
+            raise gh.Refused(f"the tools pre-release offers no {name} of these sources by the loft of {by[:10]}")
         if want is None:
             raise gh.Refused("GitHub has no build of the tier asked for")
         extra = [k for k in sorted(want.inputs["options"]) if k.startswith("LOFT_") or k in CC_VARS]
@@ -774,9 +813,15 @@ def wanted(root, loft, name, env):
 
 
 def fetch_tool(root, loft, name, env):
-    """`from_github` for the check tool `name`."""
+    """`from_github` for the check tool `name`, then for the one the offered loft builds."""
     src, env, opts = tool_spec(root, name, env)
-    return from_github(root, loft, src, env, opts["libs"], _variants(root, loft, src, env, **opts))
+    got = from_github(root, loft, src, env, opts["libs"], _variants(root, loft, src, env, **opts))
+    if got[0] is None and (offered := _offered_loft(root, loft)):
+        base, by = offered
+        at = is_tool_cached(root, base, src, env, **opts)
+        return (os.path.dirname(at), f"ready here, by the loft of {by[:10]}") if at else from_github(
+            root, base, src, env, opts["libs"], _variants(root, base, src, env, **opts), by)
+    return got
 
 
 def _runnable(exe):
@@ -1206,11 +1251,12 @@ def _place(want, from_dir, origin, commit):
     _prune_tool_cache(want.base)
 
 
-def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, timeout=1800, out=None):
+def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, timeout=1800, out=None, by=None):
     """The program `src` built with `loft --native-c`: taken from `tool_cache_base` where one
     was built from the same inputs; for a check tool (`tools`) then from GitHub, where that has
     a build from the same inputs (`from_github`); else built here.  Two runs that want
-    the same tool at once build it once, the second waiting for the first."""
+    the same tool at once build it once, the second waiting for the first.  Where the script
+    allows it, the loft GitHub offers for the commit `by` takes the place of an edited `loft`."""
     root = os.path.abspath(root)
     if not os.path.isfile(loft):
         sys.exit(loft_not_of_tree(root, loft))
@@ -1227,17 +1273,24 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
         entry_dir = next((v.dir for v in ready if _hold_tool(v.lock, v.dir, v.exe, wait=False)), None)
         how = "ready here"
         if entry_dir is None and any(v.fetched for v in ready):
-            entry_dir, how = from_github(root, loft, src, env, libs, ready)
-            if entry_dir is None:
-                with _USED_GUARD:
-                    if how not in _TOLD:
-                        _TOLD.add(how)
-                        _say(f"check tools: {name} is built here: {how}")
+            entry_dir, how = from_github(root, loft, src, env, libs, ready, by)
+        if entry_dir is None and by is None and (offered := _offered_loft(root, loft)):
+            try:
+                exe = cached_tool(root, offered[0], src, env, ship=ship, libs=libs, split_ship=split_ship,
+                                  timeout=timeout, out=out, by=offered[1])
+                _OFFERED["tools"].add(name)
+                return exe
+            except SystemExit as e:
+                _say(f"check tools: {name} does not build with the loft of {offered[1][:10]}, your loft builds it:\n{e}")
         if entry_dir is None:
+            with _USED_GUARD:
+                if any(v.fetched for v in ready) and how not in _TOLD:
+                    _TOLD.add(how)
+                    _say(f"check tools: {name} is built here: {how}")
             entry_dir, how = _build_here(root, loft, src, ready[0], libs, timeout)
         _prune_dot_loft_cache(os.path.dirname(os.path.abspath(src)))
         if checks:
-            _used(name, how)
+            _used(name, how + (f", by the loft of {by[:10]}" if by else ""))
     if out is not None:
         os.makedirs(out, exist_ok=True)
         for fn in os.listdir(entry_dir):
@@ -1270,8 +1323,9 @@ def _get_state(root, loft, src, want):
     row, gh = _check_tool(root, src), _fetcher(root)
     if row is None or gh is None or github_off() or want.ship or "unreachable" in _GITHUB or not gh.linux():
         return False
-    stamp = source_stamp(root)
-    if f"|{stamp}/" not in loft_compiler_identity(root, loft) or tool_state.stamp_of(root, row["source"]) == stamp:
+    stamp = STAMP.search(loft_compiler_identity(root, loft))
+    stamp = stamp and stamp[1]
+    if not stamp or tool_state.stamp_of(root, row["source"]) == stamp:
         return False
     try:
         with tempfile.TemporaryDirectory(prefix="loft-tool-state-") as tmp:

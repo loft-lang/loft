@@ -102,7 +102,10 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     saved_ln = vars.lambda_node;
     saved_lh = ex(ir::NdNull, vars.lambda_hint);
-    if n#index < len(want_elems) && keyed_kind(el_types::base(want_elems[n#index]!)) {
+    // (A vector literal against a member declared `vector<τ?>` takes that element type too: its
+    // own items are dense, and `vector<τ>` is no `vector<τ?>`, `@FR-N-Shape`.)
+    opt_vec_want = n#index < len(want_elems) && (e.p.nodes[n] is SVecLit) && match el_types::base(want_elems[n#index]!) { TyVector { inner: ovi } => ovi is TyOptional, _ => false };
+    if n#index < len(want_elems) && (keyed_kind(el_types::base(want_elems[n#index]!)) || opt_vec_want) {
       vars.expect_node = n;
       vars.expect = want_elems[n#index]!;
     }

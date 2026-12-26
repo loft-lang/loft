@@ -11,6 +11,7 @@
 // and the function is reported `unscoped: <fn>: <the first refusal>`.
 
 use ir;
+use scope_copy_events;
 use ir_pass_tree;
 use scope_variants;
 use own;
@@ -72,7 +73,8 @@ pub struct Ops {
   // parameters, built by `check` before its loop.
   pub disturbed: vector<opt_vr_disturb::DPlace>,
   pub cw_done: vector<boolean> = [],
-  pub cw_mask: vector<integer> = []
+  pub cw_mask: vector<integer> = [],
+  pub ev: scope_copy_events::Facts
 }
 
 pub fn ops_of(b: ir::Bundle) -> Ops {
@@ -105,7 +107,8 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     vec_cascades: vec_cascades(b),
     disturbed: [],
     cw_done: [],
-    cw_mask: []
+    cw_mask: [],
+    ev: scope_copy_events::no_facts()
   }
 }
 
@@ -198,6 +201,9 @@ pub struct Scopes {
   // reads it here (loft#1954).
   pub split_from: vector<integer>,
   pub split_count: vector<integer>,
+  // The local that holds a `par` loop's row count owns the buffer of its results: the
+  // definition of the call that drops it, by local (`@FR-O-Complete`, loft#3054).
+  pub par_rows: vector<integer>,
   pub mentions: vector<integer>,
   pub sunk: vector<integer>,
   // `written_out`: the reassignments the scan wrote out per arm, as (binding, the value it was
@@ -2445,6 +2451,13 @@ pub fn owner_slot_handoff(s: Scopes, b: ir::Bundle, f: ir::Function, rec: intege
     return null;
   }
   temps = scope_capture_adoption::join_arm_holders(f, s.capture_build_backing, c);
+  // The copy a place arm took of its own (`lift_join_arm_tails`, `@FR-B-Copy`): made in this
+  // pass, so the builds read ahead of it name none.
+  for t in list_of(s.join_holders, c) {
+    if scope_fn::fn_label(f, t).starts_with("__lift_") && !scope_fn::has(temps, t) {
+      temps += [t];
+    }
+  }
   for t in scope_capture_adoption::viewed_temp_holders(b, f, c, list_of(s.lift_viewers, c)) {
     if !scope_fn::has(temps, t) {
       temps += [t];

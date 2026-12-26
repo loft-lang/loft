@@ -1,75 +1,63 @@
-# The Tier-2 `wasm.bridge` recipe
+# The Tier-2 `[wasm.bridge]` recipe
 
-Read this when a `#native` library must run in the **browser** (`--html`) — the one matrix
-cell with no automatic path. The bridge lets the library's wasm call a **host capability**
-(crypto, sockets, the DOM, files) that wasm itself can't reach. Full reference:
+Read this when a library's `[c] shim` must call the **page** it runs in (`--html`): sockets, the
+DOM, a canvas, WebCrypto.  Wasm cannot reach those itself, so the shim declares them as imports
+and the library ships the JavaScript that provides them.  A shim that needs only the C library
+needs no bridge: it links on every target.  Full reference:
 [PACKAGES_TARGETS.md § Wasm bridges](../../../../doc/claude/PACKAGES_TARGETS.md),
-[WASM.md](../../../../doc/claude/WASM.md), [HTML_EXPORT.md](../../../../doc/claude/HTML_EXPORT.md).
+[WASM.md](../../../../doc/claude/WASM.md) § Library `[wasm.bridge]` packages,
+[HTML_EXPORT.md](../../../../doc/claude/HTML_EXPORT.md).
 
-## The shape (four parts)
+## The shape (three parts)
 
 ```
 my_lib/
-├── loft.toml            # [wasm.bridge] block: crate, host_js, [wasm.bridge.routes]
-├── src/my_lib.loft      # the loft API; #native fns map to bridge routes
-└── wasm/                # the bridge crate
-    ├── Cargo.toml
-    ├── host.js           # what [wasm.bridge] host_js names
-    └── src/lib.rs        # bridge fns the routes point at
+├── loft.toml            # [c] shim = "c/my_lib.c"  and  [wasm.bridge] host_js = "wasm/host.js"
+├── src/my_lib.loft      # the loft API; `#c` binds the shim's functions
+├── c/my_lib.c           # the shim; its LOFT_BROWSER arm declares the host functions
+└── wasm/host.js         # the JavaScript that provides them
 ```
 
-1. **`[wasm.bridge]` in `loft.toml`** — its real fields are `crate` (the bridge crate),
-   `host_js` (the JS shim file), and a `[wasm.bridge.routes]` table mapping each native
-   symbol (`n_<sym>`) to a bridge function (PACKAGES_TARGETS.md § Wasm bridges). Host-import
-   module names carry the `loft_` prefix (e.g. `loft_web`), which is what the runtime
-   recognizes as a permitted host-import module.
-2. **The bridge crate (`wasm/`)** — a small Rust crate compiled to wasm alongside the
-   library. The routed bridge functions receive the loft store + argument references
-   and marshal per function (raw memory, not a serialized envelope).
-3. **The host shim** — the JS/WASI side that *implements* those imports:
-   - **Browser (`--html`):** a `host.js` providing `loft_<lib>.<fn>` against the real
-     capability (WebCrypto, WebSocket, the DOM). It's wired into the page's import object next
-     to the loft runtime imports.
-   - **Headless (no browser):** the `--html`-built wasm driven in Node
-     (`LOFT_WASM_HOST_JS=… node tools/wasm_ws_repro.mjs` is the @PLN84 model) — this is
-     how the bridge is tested without a browser. ⚠ `--native-wasm` (wasip2) is a
-     DIFFERENT path: it links the wasm rlib (`wasm_impl`) and never sees `host.js`.
-4. **The marshalling** — values cross the boundary as store/memory references the bridge
-   fn reads and writes per its route; there is no serialized envelope (the "CBOR" in
-   @PLN84 was one WebSocket regression's payload, `ws_cbor.loft`, not the bridge ABI).
-   This is the silent-corruption surface; see the traps.
+1. **The shim's `#if defined(LOFT_BROWSER)` arm** declares each host function as an import of a
+   module with the `loft_` prefix
+   (`__attribute__((import_module("loft_my_lib"), import_name("f")))`) and calls it.  The other
+   arm holds the host-target code.
+2. **`wasm/host.js`** pushes a callback `(imports, ctrl, getMem)` onto
+   `globalThis.LOFT_WASM_EXTENSIONS`, and the callback sets `imports.loft_my_lib = { f: … }`.
+   `loft --html` copies the file into the page.
+3. **The bytes** cross as `(ptr, len)` over `getMem().buffer`.  There is no serialized envelope.
+
+A Rust bridge crate (`[wasm.bridge] crate`, `[wasm.bridge.routes]`) is not built.  The worked
+example is the `web` library's: `src/c/loft_web_page.h` with `doc/loft-web.js`.
 
 ## Asyncify — the suspend trap
 
-If a bridge function **yields or awaits** (a socket read, a frame yield, anything async on the
-host), the wasm must be asyncify-transformed so it can suspend and resume. ⚠ You do NOT run
-`wasm-opt` yourself: `loft --html` runs it unconditionally with a **hardcoded** asyncify
-import allowlist (the `--pass-arg=asyncify-imports@…` string in `src/main.rs`; grep it for
-the current entries) — an
-import left OFF that list corrupts the stack, so a new library's suspending import means
-**editing that list in loft** and rebuilding, not an author-side wasm-opt pass.
+A host function that waits (a socket read, a fetch, a frame) needs the module transformed so that
+it can unwind and resume.  `loft --html` runs `wasm-opt --asyncify` itself, with a **fixed** list
+of the imports that may suspend (`--pass-arg=asyncify-imports@…` in `src/main.rs`; grep it for the
+current entries).  So a library with a new suspending import needs its name added to that list in
+loft, not a `wasm-opt` run of its own; an import that suspends while off the list corrupts the
+stack.
 
-The trap that bites: **`yield_frame()` only sets a flag — it does NOT itself suspend.** Only an
-import listed in `--pass-arg=asyncify-imports@…` actually unwinds the stack. So a suspending
-call needs a **dedicated suspend import** (the @PLN84 pattern: `loft_web.ws_yield`), added to
-the asyncify import list — not a reuse of a flag-only yield. If your "await" returns instantly
-or hangs, this is almost always why.
+**`yield_frame()` only sets a flag; it does not suspend.**  Only an import on the list unwinds the
+stack, so a suspending call has an import of its own (`loft_web.ws_yield` is the model).  An
+"await" that returns at once, or hangs, is almost always this.
 
-## The boundary-marshalling traps
+## The boundary traps
 
-- **Validate with a round-trip *value* check, not "it didn't crash."** A mis-sized or mis-
-  ordered field decodes to garbage that often *looks* plausible — assert the decoded value
-  equals the sent value, on a distinctive payload.
-- **The control struct has its own ABI.** The asyncify control block (the AsyncifyCtrl
-  layout — stack ptr / data ptrs) is part of the contract; a wrong offset there corrupts the
-  suspend/resume, not the payload, so it presents as a hang or a wild pointer, not a decode
-  error. Two such bugs hid in the @PLN84 WS bridge — suspect the control ABI when the *value*
-  round-trips but the *suspend* misbehaves.
+- **Fetch `getMem().buffer` again after anything that may grow memory.**  Growth detaches the old
+  buffer, and a kept view reads nothing.
+- **Check the value, not the absence of a crash.**  A wrong size or order often decodes to
+  something plausible: send a distinctive payload and assert it comes back equal.
+- **The asyncify control block has a layout of its own.**  When the value round-trips but the
+  suspend hangs or a pointer goes wild, suspect that block, not the payload.
 
 ## The gate for a bridge
 
-The bridge is done only when the library passes the **parity gate** on `--native-wasm`
-(the wasip2 / wasm-rlib path) **and** `--html` (via `host.js`), with results equal to
-`--interpret`. For the `--html` half without a browser, drive the built wasm in Node —
-the @PLN84 `tools/wasm_ws_repro.mjs` is the model; keep such a driver so the bridge is
-provable in CI.
+The library is done when `--html` answers what `--interpret` answers.  Without a browser, build
+the page, extract its wasm and run it in Node:
+`LOFT_WASM_HOST_JS=<lib>/wasm/host.js node tools/wasm_repro.mjs prog.wasm` (WASM.md § Headless
+verify loop has the commands).  That harness has no resume loop, so it cannot drive a suspending
+import; `tools/wasm_ws_repro.mjs` is the model for one that does.  `--native-wasm` is a different
+path (WASI, no page): it never sees `host.js`, and a library that claims it passes the parity gate
+there too.

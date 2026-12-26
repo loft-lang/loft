@@ -1979,6 +1979,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     taken_by: r.taken_by,
     taken: [for x in r.taken { x }],
     hosted_in: [for x in r.hosted_in { x }],
+    refilled: [for x in r.refilled { x }],
     fields_took: [for x in r.fields_took { x }],
     answer: r.answer,
     answer_holds: r.answer_holds,
@@ -2006,9 +2007,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     bracket_nid: r.bracket_nid,
     bracket_stores: [for bs in r.bracket_stores { bs }],
     freed_temps: r.freed_temps,
-    par_sources: [for ps in r.par_sources {
-      ParSource { val: Val { pts: [for q in ps.val.pts { q }], corr: [for c in ps.val.corr { c }] }, worker: ps.worker }
-    }],
+    par_left_found: [for f in r.par_left_found { f }],
     member_tuple: r.member_tuple,
     identity_operand: false,
     pairs: r.pairs,
@@ -2440,10 +2439,13 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         NdCall { def_nr: cn, args: _ } => cn >= 0 && cn < len(r.b.data.definitions) && r.b.data.definitions[cn]!.name == "OpChildRec",
         _ => false,
       };
+      r.refilled = [];
       asg = assign_var(r, v, nid, x, val, val_nid, st);
       if asg == null {
         return null;
       }
+      refilled = [for rf in r.refilled { rf }];
+      r.refilled = [];
       s = asg!.st;
       out_val = asg!.val;
       if child_rec {
@@ -2460,6 +2462,14 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         for src in carried_from(r, block_value(r, val)) {
           if src != x {
             carry_points(s, src, x);
+          } else {
+            // `h = f(s, h)`: the answer is `h`'s own record, made anew by the call.
+            for rf in refilled {
+              if rf.buffer == src {
+                if len(rf.points) > 0 { s.points = vpts_put(s.points, x, rf.points); }
+                if len(rf.linked) > 0 { s.linked = vpts_put(s.linked, x, rf.linked); }
+              }
+            }
           }
         }
       }

@@ -47,7 +47,10 @@ impl Parser {
         calls: &CallGraph,
         again: bool,
     ) -> usize {
-        let refs = result_refs(self.data.def(d));
+        let refs = super::work_buffer::in_claim_order(
+            &self.data.def(d).variables,
+            result_refs(self.data.def(d)),
+        );
         if refs.is_empty() {
             return 0;
         }
@@ -69,6 +72,7 @@ impl Parser {
             };
             match verdict {
                 Ok(elem) => {
+                    let r = self.past_arguments(&mut code, r);
                     self.promote_result_ref(&mut code, r, &elem);
                     promoted += 1;
                     crate::rewrite_census::fired("R-WorkBuffer/result", 1);
@@ -121,7 +125,7 @@ impl Parser {
         if !deps.is_empty() {
             return Err("a view of another store");
         }
-        if self.vars.arguments().iter().any(|&a| a > r) {
+        if !crate::keys::renumber_vars_enabled() && self.vars.arguments().iter().any(|&a| a > r) {
             return Err("numbered before an argument");
         }
         let Value::Block(bl) = code.unspan() else {

@@ -6,25 +6,24 @@ struct Holder { b: Box, tag: integer, list: vector<integer> }
 
 fn main() {
     a = Box { n: 1 };
-    b = a;              // whole-value bind — `b` is an independent copy
+    b = a;              // `b` is an independent copy
     b.n = 2;
     println("{a.n} {b.n}");        // 1 2  — writing `b` left `a` alone
 
     v = [Box { n: 10 }];
-    e = v[0];           // a record element — `e` is a view of it
+    e = v[0];           // an element — `e` is a copy too
     e.n = 20;
-    println("{v[0].n}");           // 20   — writing `e` reached the vector
+    p = &v[0];          // `&` — `p` is a link to the element
+    p.n = 30;
+    println("{v[0].n} {e.n}");     // 30 20
 
     h = Holder { b: Box { n: 30 }, tag: 1, list: [5] };
-    l = h.list;         // a collection field one level down — a copy
+    l = h.list;         // a collection field — a copy
     l[0] = 6;
     println("{h.list[0]} {l[0]}"); // 5 6
 
-    w = h.b;            // a struct field — a view into `h`
-    h = Holder { b: Box { n: 40 }, tag: 2, list: [] };   // `h` reassigned — `w`'s place is gone
-    w.n = 31;           // a write through `w` after its place is gone
-    // advice[view-copied]: in `main`, `w` was copied out of `h` because `h` is reassigned while `w` is in
-    //   use — a view names a place inside `h`, and giving `h` a new value leaves nothing for
-    //   it to point at. Writes through `w` no longer reach `h`.
-    println("{w.n} {h.b.n}");      // 31 40 — the write stayed in `w`'s copy
+    w = h.b;            // a struct field — a copy
+    h = Holder { b: Box { n: 40 }, tag: 2, list: [] };
+    w.n = 31;           // `w` holds its own value, whatever happened to `h`
+    println("{w.n} {h.b.n}");      // 31 40
 }

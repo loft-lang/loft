@@ -8223,45 +8223,34 @@ use #count instead"
                 }
             }
         };
-        // Plan-04 B.3 follow-up v2 (b3-par-inline.md): rewrite every
-        // `Value::Var(b_var)` in the body with a clone of `get_call`.
-        // `b` is no longer a runtime variable — each reference expands
-        // inline to the accessor expression.  No `Set(b_var, get_call)`
-        // is emitted; the body references ARE the reads.  Under the B.3
-        // atomic bundle's slot-aware `OpPut*` dispatch this eliminates
-        // the type-width mismatch and the stack drift.
-        //
-        // ARC.md A6.b: fn-ref returns diverge — `f(10)` parses as
-        // `CallRef(b_var, [Int(10)])` and `replace_var_in_ir`
-        // (src/parser/collections.rs:replace_var_in_ir) walks
-        // `CallRef(_, args)` into `args` but doesn't substitute the
-        // first u16 (the fn-ref var index).  Inline substitution
-        // would leave b_var as a dangling reference.  Instead, keep
-        // b_var as a real variable with a 20-byte slot, and prepend
-        // `Set(b_var, Call(buf_get_fn, [idx]))` to the body so each
-        // iteration's CallRef reads the fresh fn-ref blob.
-        if route_fn_queue {
-            // Mark b_var as in_use so the slot allocator reserves
-            // a 20-byte slot.  The body's `f(10)` (CallRef) uses
-            // b_var implicitly through the u16 var index, which
-            // doesn't increment the standard use-count tracker.
+        // `@FR-C-Par`: `b` is its row's value, read ONCE, where its round starts: the buffer the
+        // accessor reads is the topmost of its kind there, and a `par` loop inside the body
+        // stands its own on top of it.  So a text row's bytes are copied: the body may write
+        // `b`, and may read it past an inner loop.
+        if route_through_queue {
+            if route_ref_queue {
+                // The row is the queue's, which `par_len` holds: `b` views it.
+                self.vars.set_skip_free(b_var);
+                let views = self.vars.tp(b_var).clone();
+                if views.depend().is_empty() {
+                    let views = views.with_deps(&crate::data::Deps::frame(vec![len_var]));
+                    self.vars.set_type(b_var, views);
+                }
+            }
+            // A call through `b` names it by its variable number, which the use count does
+            // not see.
             self.vars.in_use(b_var, true);
             let init = v_set(b_var, get_call.clone());
-            // Prepend init to the body block.  If the body is not
-            // already a Block, wrap it in one.
             if let Value::Block(ref mut bl) = block {
                 bl.operators.insert(0, init);
             } else {
                 let inner = std::mem::replace(&mut block, Value::Null);
-                block = v_block(vec![init, inner], Type::Void, "fn-queue body");
+                block = v_block(vec![init, inner], Type::Void, "par row");
             }
         } else {
-            // A body variable bound to the RESULT as a whole (`_ = r`, `q = r`) holds what the
-            // accessor reads — a slot of the results buffer the loop's drop releases, or, for
-            // a worker answering its element, the caller's record — and the bind's copy was
-            // decided over `Var(b_var)`, which this substitution turns into that read.  The
-            // element's bindings below take the same mark for the same reason; a text bind
-            // copies its bytes and keeps its free (loft#1357).
+            // A body variable bound to the RESULT as a whole holds what the accessor reads, a
+            // slot of the results buffer; a text bind copies its bytes and keeps its free
+            // (loft#1357).
             let result_views = self.lower_whole_binds(&mut block, b_var, &get_call);
             replace_var_in_ir(&mut block, b_var, &get_call);
             for v in result_views {
@@ -8324,7 +8313,8 @@ use #count instead"
             self.cl("OpAddInt", &[Value::Var(idx_var), Value::Int(1)]),
         );
 
-        let mut lp = vec![stop, block, idx_inc];
+        // The step to the next row comes first, so a `continue` takes it too.
+        let mut lp = vec![idx_inc, stop, block];
         if count != u16::MAX {
             lp.insert(
                 3,
@@ -8349,15 +8339,12 @@ use #count instead"
             // (`results_var`) is never allocated; per-iteration reads
             // come from `stores.par_buffer_stack` (int),
             // `par_text_buffer_stack` (text), or
-            // `par_ref_buffer_stack` (ref).  After the loop, pop
-            // the buffer with `n_parallel_buf_drop[_text/_ref]()` so
-            // the next par-call doesn't see a stale buffer
-            // underneath; the ref drop also frees adopted worker
-            // stores.
-            let (call_d_nr, drop_d_nr, label_loop, label_block) = if route_text_queue {
+            // `par_ref_buffer_stack` (ref).  `par_len` owns that
+            // buffer: the scope pass drops it at every way out of
+            // this block (`Scopes::par_rows`).
+            let (call_d_nr, label_loop, label_block) = if route_text_queue {
                 (
                     queue_text_d_nr,
-                    buf_drop_text_d_nr,
                     "Parallel for loop (queue text)",
                     "Parallel for block (queue text)",
                 )
@@ -8374,37 +8361,32 @@ use #count instead"
                 pf_args[2] = Value::Int(i32::from(route.width));
                 (
                     queue_narrow_d_nr,
-                    buf_drop_narrow_d_nr,
                     "Parallel for loop (queue narrow)",
                     "Parallel for block (queue narrow)",
                 )
             } else if route_ref_queue {
                 (
                     queue_ref_d_nr,
-                    buf_drop_ref_d_nr,
                     "Parallel for loop (queue ref)",
                     "Parallel for block (queue ref)",
                 )
             } else if route_fn_queue {
                 (
                     queue_fn_d_nr,
-                    buf_drop_fn_d_nr,
                     "Parallel for loop (queue fn)",
                     "Parallel for block (queue fn)",
                 )
             } else {
                 (
                     queue_d_nr,
-                    buf_drop_d_nr,
                     "Parallel for loop (queue)",
                     "Parallel for block (queue)",
                 )
             };
             let queue_call = Value::Call(call_d_nr, pf_args);
             for_steps.push(v_set(len_var, queue_call));
-            for_steps.push(v_set(idx_var, Value::Int(0)));
+            for_steps.push(v_set(idx_var, Value::Int(-1)));
             for_steps.push(v_loop(lp, label_loop));
-            for_steps.push(Value::Call(drop_d_nr, Vec::new()));
             *code = v_block(for_steps, Type::Void, label_block);
         } else {
             // Materialised path (text / ref / fn-ref / vector / non-
@@ -8423,7 +8405,7 @@ use #count instead"
                 ),
                 pf_call,
             ));
-            for_steps.push(v_set(idx_var, Value::Int(0)));
+            for_steps.push(v_set(idx_var, Value::Int(-1)));
             for_steps.push(v_loop(lp, "Parallel for loop"));
             *code = v_block(for_steps, Type::Void, "Parallel for block");
         }
@@ -11084,7 +11066,14 @@ impl Parser {
                 }
                 _ => e,
             };
-            if let Some((pl, d)) = crate::scopes::named_place_depth(inner, data) {
+            // `x?.sub` lies in `x` where that is present, and else in no place of the program.
+            let mut read = inner.clone();
+            read.map_nodes(&mut |n| {
+                if let Some(local) = crate::use_analysis::defaulted_local(data, n) {
+                    *n = local.clone();
+                }
+            });
+            if let Some((pl, d)) = crate::scopes::named_place_depth(&read, data) {
                 let elems = d.saturating_add(1);
                 match places.iter_mut().find(|(p, _)| *p == pl) {
                     Some((_, cur)) => *cur = (*cur).max(elems),

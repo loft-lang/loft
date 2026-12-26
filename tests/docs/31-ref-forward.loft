@@ -91,9 +91,9 @@ fn main() {
   // The forwarder needs the `&` as much as the function it calls.  Its own
   // body never assigns to the parameter, so the `&` can look unnecessary —
   // but it is what carries the inner replacement out.  Written
-  // `fn forward_replace(b: Box)` the assertion below fails — and the
-  // compiler says why: the replacement lands in the forwarder's own `b`,
-  // which nothing reads after the call (`warning[dead-assignment]`).
+  // `fn forward_replace(b: Box)` the program does not compile: a plain
+  // parameter is not handed to a `&` parameter, and the error names the
+  // cure, `b: &Box`.
   deep = Box { items: [Item { val: 1 }] };
   forward_replace(deep);
   assert(deep.items[0].val == 99, "the replacement survives one forward");

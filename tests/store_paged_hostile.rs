@@ -363,3 +363,135 @@ fn a_plain_http_read_of_another_machine_says_so_once() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+const NEST: &str = r#"struct A { t: text }
+struct B { a: vector<A> }
+struct C { b: vector<B> }
+struct K { k: integer, c: vector<C> }
+struct H { h: hash<K[k]> }
+
+fn main() {
+  p = env_variable("IMG") ?? "";
+  if p == "" {
+    w = H { };
+    x = K { k: 1 };
+    for _ in 0..30 { x.c += [C { }]; }
+    for i in 0..30 { x.c[0]!.b += [B { }]; for j in 0..30 { x.c[0]!.b[i]!.a += [A { t: "t{j}" }]; } }
+    w.h += [x];
+    println("wrote {store_persist_copy(w, "nest.store")}");
+    return;
+  }
+  h = H { };
+  ok = store_load_key(h, p, 1);
+  n = 0;
+  for c in h.h[1]!.c { for b in c.b { for a in b.a { if len(a.t) > 0 { n += 1; } } } }
+  println("load {ok} {len(h.h[1]!.c)} {n}");
+}
+"#;
+
+/// `@FR-S-Paged` — an entry copied out of an image takes no more than the image holds.
+///
+/// The entry is a list of 30 lists, the first holding 30 × 30 texts and the others nothing.  In
+/// the changed copy the others name the first one's record as well.  A record has one holder
+/// (`@FR-S-Sound`), so no sound entry is larger than its file; the copy once followed every
+/// name, and the entry grew with each of them.
+///
+/// Expected, fixed in advance, on both backends: the image as written loads as `30 900`; of
+/// the changed copy the list keeps its 30 places, the first one its 900 texts, and not every
+/// other one is filled (30 × 900 = 27000 texts would be), both backends stopping at the same
+/// text.
+///
+/// @falsified-at: 0801bff7fe — both backends answered `load true 30 27000`.
+#[test]
+fn an_entry_takes_no_more_than_its_file_holds() {
+    let dir = std::env::temp_dir().join(format!("loft_paged_nest_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("nest.loft"), NEST).expect("program");
+    let (_, wrote, err) = loft(&dir, "--interpret", "nest.loft", "", "");
+    assert_eq!(wrote, "wrote true", "{err}");
+    let mut image = fa::read(dir.join("nest.store")).expect("the image");
+    // The list's record: its length 30, the first element's record, then 29 empty ones.
+    let list = (0..image.len() - 124)
+        .step_by(8)
+        .find(|&at| {
+            u32_at(&image, at + 4) == 30
+                && u32_at(&image, at + 8) != 0
+                && (1..30).all(|i| u32_at(&image, at + 8 + 4 * i) == 0)
+        })
+        .expect("the list of 30");
+    for i in 1..30 {
+        image.copy_within(list + 8..list + 12, list + 8 + 4 * i);
+    }
+    fa::write(dir.join("shared.store"), &image).expect("an image");
+    let sidecar = fa::read(dir.join("nest.store.dschema")).expect("its sidecar");
+    fa::write(dir.join("shared.store.dschema"), &sidecar).expect("a sidecar");
+    let mut backends = vec!["--interpret"];
+    if loft::platform::c_runtime_posix_host() {
+        backends.push("--native-c");
+    }
+    let mut answers = Vec::new();
+    for backend in backends {
+        let (_, out, err) = loft(&dir, backend, "nest.loft", "nest.store", "");
+        assert_eq!(out, "load true 30 900", "{backend}: as written\n{err}");
+        let (_, out, err) = loft(&dir, backend, "nest.loft", "shared.store", "");
+        let texts: u32 = out
+            .strip_prefix("load true 30 ")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("{backend}: {out}\n{err}"));
+        assert!((900..27000).contains(&texts), "{backend}: {texts} texts");
+        answers.push(texts);
+    }
+    assert!(
+        answers.windows(2).all(|w| w[0] == w[1]),
+        "both backends stop at the same text: {answers:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+const SELF_HOLDER: &str = r#"struct L { v: integer, a: vector<L>, b: vector<L> }
+struct K { k: integer, l: L }
+struct H { h: hash<K[k]> }
+
+fn main() {
+  w = H { };
+  w.h += [K { k: 1, l: L { v: 5, a: [L { v: 6 }] } }];
+  println("wrote {store_persist_copy(w, "self.store")}");
+  h = H { };
+  println("key {store_load_key(h, "self.store", 1)} {len(h.h)}");
+  h = H { };
+  println("whole {store_load(h, "self.store")} {h.h[1]!.l.a[0]!.v}");
+}
+"#;
+
+/// `@FR-S-Paged` — a type that holds itself is not read by the entry, and says so.
+///
+/// The question whether an entry's type can be copied followed the type into itself without
+/// end, so a program that named such a collection in `store_load_key` ended in a stack
+/// overflow, on a sound image, compiled as well as interpreted.
+///
+/// Expected, fixed in advance, on both backends: the entry read is refused with the field
+/// named, and the whole image loads (`whole true 6`).
+///
+/// @falsified-at: 0801bff7fe — SIGSEGV on `--interpret` and while compiling on `--native-c`.
+#[test]
+fn a_type_that_holds_itself_is_refused_by_the_entry_and_loads_whole() {
+    let dir = std::env::temp_dir().join(format!("loft_paged_self_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("self.loft"), SELF_HOLDER).expect("program");
+    let mut backends = vec!["--interpret"];
+    if loft::platform::c_runtime_posix_host() {
+        backends.push("--native-c");
+    }
+    for backend in backends {
+        let (code, out, err) = loft(&dir, backend, "self.loft", "", "");
+        assert_eq!(
+            (code, out.as_str()),
+            (Some(0), "wrote true\nkey false 0\nwhole true 6"),
+            "{backend}\n{err}"
+        );
+        assert!(err.contains("`l: L`"), "{backend}: names the field\n{err}");
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

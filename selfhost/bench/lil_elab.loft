@@ -17,6 +17,7 @@ use el_expressions;
 use el_ex_instance;
 use el_ex_closure;
 use el_ex_match;
+use el_ex_match_checks;
 use el_loop_walk;
 use el_buffers;
 use el_store_text;
@@ -176,7 +177,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer, observes: boolean
   el_loop_walk::decide(e);
   el_ex_instance::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);
-  el_ex_match::check_match_post_pass2(e);
+  el_ex_match_checks::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
@@ -581,7 +582,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_loop_walk::decide(e);
     el_ex_instance::rebuild_stale(e);
     el_ex_closure::check_closure_keeps(e);
-    el_ex_match::check_match_post_pass2(e);
+    el_ex_match_checks::check_match_post_pass2(e);
     el_tret::promote_text_returns(e);
     el_buffers::promote_work_buffers(e);
     el_store_text::mint_store_text_instances(e);
@@ -844,6 +845,7 @@ fn main() {
     cli_project = "";
     no_warn = lil_stage_wire::env_flag_on("LOFT_NO_WARNINGS");
     deny_warn = lil_stage_wire::env_flag_on("LOFT_DENY_WARNINGS");
+    ship = ir::shipped_units();
     pos_args: vector<text> = [];
     i = 0;
     while i < len(rest) {
@@ -862,6 +864,9 @@ fn main() {
         i += 1;
       } else if tok == "--deny-warnings" {
         deny_warn = true;
+        i += 1;
+      } else if tok == "--ship" {
+        ship = true;
         i += 1;
       } else {
         pos_args += [tok];
@@ -902,7 +907,7 @@ fn main() {
         cur_dir = d;
       }
       raw_out = "{out_dir}/s_{sp#index}.raw.store";
-      rows += [elaborate_one_spec(base!, std!, sp, raw_out, cli_libs, cli_project, no_warn, deny_warn, bases, true)];
+      rows += [elaborate_one_spec(base!, std!, sp, raw_out, cli_libs, cli_project, no_warn, deny_warn, bases, true, false, ship)];
     }
     if !lil_stage_wire::write_manifest(manifest_out, rows) {
       eprintln("stopped: cannot write manifest {manifest_out}");

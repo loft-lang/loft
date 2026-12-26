@@ -31,8 +31,6 @@
 //
 // The name does not matter: 'test_double_doubles' could as well be called
 // 'doubles'. A function without the mark is a helper, whatever it is called.
-// (Older code names its tests 'test_…' and has no marks. This release still runs
-// those, and tells you to mark them; 'loft fix --apply' writes the marks.)
 //
 // There is one exception, and it is what makes a plain script runnable. If a
 // file has no test at all, loft treats every function in it that takes no

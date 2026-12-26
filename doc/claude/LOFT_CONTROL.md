@@ -559,14 +559,15 @@ match e {
 }
 
 match n {
-    Num { v } => { v = 9; }                    // scalar: `n` is unchanged
+    Num { v } => { v += 9; }                   // scalar: `n` is unchanged
     _ => { }
 }
 ```
 
 The view rule holds for a `text` payload as well as a heap one (loft#673) and through
 nested patterns (`Wrap { inner: Holder { items } }`).  To change a scalar payload, build
-the variant again (`n = Num { v: 9 }`).
+the variant again (`n = Num { v: 9 }`).  A whole new value takes a name of its own: `v = 9` is
+refused.
 
 A whole-value BIND is a third case and always copies — `b = e.items; b += "y"` leaves
 `e` alone (@C86); the difference is that a pattern binding is not a bind, and you never
@@ -612,10 +613,7 @@ struct-enum, so pattern matching is the canonical way to dispatch on a parsed
 JSON value.  Each arm names a variant; the destructured field exposes the
 inner payload (`items` for `JArray`, `fields` for `JObject`, `value` for the
 primitive variants).  A wildcard or `JNull` arm covers parse failures.
-Assign the parse result to a variable first, as below — the inline form
-`match json_parse(raw) { … }` compiles and dispatches correctly, but the
-interpreter currently leaks one store per inline parse (the hoisted
-temporary is never freed), so the assign-first form is the reliable one.
+`match json_parse(raw) { … }` does the same without the variable.
 
 ```
 v = json_parse(raw);
@@ -658,8 +656,12 @@ match v {
 }
 ```
 
-**`..` skips the middle.** Put it between the elements you care about. The vector may be any
-length that leaves room for them:
+An element takes what an arm takes: `[1 | 2, x]` asks for 1 or 2 first, and `[7..9]` is one
+element from 7 up to, not including, 9. The same holds in a tuple pattern: `(1 | 2, "x" | "y")`,
+`(10..20, s)`.
+
+**`..` skips the middle.** Put it between the elements you care about, with a comma on each
+side that has an element. The vector may be any length that leaves room for them:
 
 ```
 match v {

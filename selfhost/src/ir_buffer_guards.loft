@@ -471,7 +471,124 @@ fn guard_pair(op: ir::Node, guarded: integer, cnt: Count) -> GuardedPair? {
   }
 }
 
-fn decide_live_list(b: ir::Bundle, ops: vector<ir::Node>, has_loop: boolean, loop_writes: vector<integer>, fs: FrameStack, guarded: integer, wide: boolean, cnt: Count) -> vector<ir::Node> {
+struct LiveBinding {
+  v: integer,
+  buf: integer,
+  callee: integer,
+  live: boolean
+}
+
+fn is_null_node(b: ir::Bundle, v: ir::Node) -> boolean {
+  u = scope_fn::unspan(v);
+  match u {
+    NdNull => true,
+    NdCall { def_nr: d, args } => len(args) == 0 && ir_pass_tree::def_name(b, d) == "OpNullRefSentinel",
+    _ => false
+  }
+}
+
+fn has_call_bind(n: ir::Node, v: integer, buf: integer) -> boolean {
+  match n {
+    NdSet { var: sv, inner: val } => if sv == v {
+      match tail_node(val) {
+        NdCall { args } => if len(args) > 0 && is_var(args[len(args) - 1]!, buf) {
+          return true;
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    if has_call_bind(ch, v, buf) {
+      return true;
+    }
+  }
+  false
+}
+
+fn walk_pair_writes(b: ir::Bundle, n: ir::Node, top_idx: integer, opening: integer, guarded: integer, db_op: integer, clear_op: integer, free_op: integer, v: integer, buf: integer) -> boolean {
+  match n {
+    NdSpan { inner } => return walk_pair_writes(b, inner, top_idx, opening, guarded, db_op, clear_op, free_op, v, buf),
+    NdCallRef => return false,
+    _ => {}
+  }
+  if binds::writes_slot_here(b, n, v, false) {
+    ok_v = match n {
+      NdSet { inner: val } => is_null_node(b, val) || match tail_node(val) {
+        NdCall { args } => len(args) > 0 && is_var(args[len(args) - 1]!, buf),
+        _ => false
+      },
+      NdCall { def_nr: op, args } => op == guarded && len(args) == 2 && is_var(args[0]!, v) && is_var(args[1]!, buf),
+      _ => false
+    };
+    if !ok_v {
+      return false;
+    }
+  }
+  if binds::writes_slot_here(b, n, buf, false) {
+    ok_b = match n {
+      NdSet { inner: val } => is_null_node(b, val) && top_idx >= 0 && opening >= 0 && top_idx < opening,
+      NdCall { def_nr: op, args } => (op == db_op || op == clear_op || op == free_op) && len(args) > 0 && is_var(args[0]!, buf),
+      _ => false
+    };
+    if !ok_b {
+      return false;
+    }
+  }
+  for ch in scope_fn::children(n) {
+    if !walk_pair_writes(b, ch, -1, opening, guarded, db_op, clear_op, free_op, v, buf) {
+      return false;
+    }
+  }
+  true
+}
+
+fn pair_writes_ok(b: ir::Bundle, code: ir::Node, guarded: integer, v: integer, buf: integer) -> boolean {
+  db_op = lower::find(b, "OpDatabase") ?? -1;
+  clear_op = lower::find(b, "OpClear") ?? -1;
+  free_op = lower::find(b, "OpFreeRef") ?? -1;
+  match scope_fn::unspan(code) {
+    NdBlock { block } => {
+      top = block[0]!.operators;
+      opening = -1;
+      for st in top {
+        if opening < 0 && has_call_bind(st, v, buf) {
+          opening = st#index;
+        }
+      }
+      for st in top {
+        if !walk_pair_writes(b, st, st#index, opening, guarded, db_op, clear_op, free_op, v, buf) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => walk_pair_writes(b, code, -1, -1, guarded, db_op, clear_op, free_op, v, buf)
+  }
+}
+
+fn compute_answer_slots(b: ir::Bundle, code: ir::Node, bindings: vector<LiveBinding>, guarded: integer) -> vector<integer> {
+  pairs: vector<integer> = [];
+  for bd in bindings {
+    pair = bd.v * 65536 + bd.buf;
+    if scope_fn::has(pairs, pair) {
+      continue;
+    }
+    ok = true;
+    for o in bindings {
+      if o.v == bd.v && (o.buf != bd.buf || !o.live || !binds::answers_live_buffer(b, o.callee, [], true)) {
+        ok = false;
+      }
+    }
+    if ok && pair_writes_ok(b, code, guarded, bd.v, bd.buf) {
+      pairs += [pair];
+    }
+  }
+  pairs
+}
+
+fn decide_live_list(b: ir::Bundle, ops: vector<ir::Node>, has_loop: boolean, loop_writes: vector<integer>, fs: FrameStack, answer_slots: vector<integer>, guarded: integer, wide: boolean, cnt: Count) -> vector<ir::Node> {
   gone: vector<integer> = [];
   for gi in 0..len(ops) {
     gp = guard_pair(ops[gi]!, guarded, cnt);
@@ -480,7 +597,13 @@ fn decide_live_list(b: ir::Bundle, ops: vector<ir::Node>, has_loop: boolean, loo
     }
     x = gp!.x;
     y = gp!.y;
+    if scope_fn::has(answer_slots, x * 65536 + y) {
+      gone += [gi];
+      cnt.n += 1;
+      continue;
+    }
     matched_callee = -1;
+    matched_v = -1;
     matched_b = -1;
     matched_at = -1;
     for side in 0..2 {
@@ -500,6 +623,7 @@ fn decide_live_list(b: ir::Bundle, ops: vector<ir::Node>, has_loop: boolean, loo
           bc = binding_call(b, ops[at]!, v, wide);
           if bc != null && bc!.buf == buf {
             matched_callee = bc!.callee;
+            matched_v = v;
             matched_b = buf;
             matched_at = at;
           }
@@ -514,7 +638,8 @@ fn decide_live_list(b: ir::Bundle, ops: vector<ir::Node>, has_loop: boolean, loo
       } else {
         state_at(b, ops, matched_at, has_loop, loop_writes, fs, matched_b, wide)
       };
-      if st == 1 && !env_set("LOFT_NO_LIVE_BUFFER_GUARDS") && binds::answers_live_buffer(b, matched_callee, []) {
+      nullable = x == matched_v && !env_set("LOFT_NO_NULLABLE_BUFFER_ANSWERS");
+      if st == 1 && !env_set("LOFT_NO_LIVE_BUFFER_GUARDS") && binds::answers_live_buffer(b, matched_callee, [], nullable) {
         gone += [gi];
         cnt.n += 1;
       }
@@ -556,7 +681,7 @@ fn pop_frame(fs: FrameStack, f_mark: integer, n_mark: integer, lw_mark: integer)
   }
 }
 
-fn walk_seq_items(b: ir::Bundle, items: vector<ir::Node>, fkind: integer, has_loop: boolean, lw: vector<integer>, fs: FrameStack, buffers: vector<integer>, guarded: integer, wide: boolean, cnt: Count) -> vector<ir::Node> {
+fn walk_seq_items(b: ir::Bundle, items: vector<ir::Node>, fkind: integer, has_loop: boolean, lw: vector<integer>, fs: FrameStack, buffers: vector<integer>, answer_slots: vector<integer>, collect: boolean, found: &vector<LiveBinding>, guarded: integer, wide: boolean, cnt: Count) -> vector<ir::Node> {
   f_mark = len(fs.frames);
   n_mark = len(fs.nodes);
   lw_mark = len(fs.lws);
@@ -568,7 +693,7 @@ fn walk_seq_items(b: ir::Bundle, items: vector<ir::Node>, fkind: integer, has_lo
   out: vector<ir::Node> = [];
   for it in items {
     fs.frames[f_mark].b_end = len(fs.nodes);
-    w = walk_live_guards(b, it, fs, buffers, guarded, wide, cnt);
+    w = walk_live_guards(b, it, fs, buffers, answer_slots, collect, found, guarded, wide, cnt);
     out += [w];
     fs.nodes += [w];
   }
@@ -576,7 +701,28 @@ fn walk_seq_items(b: ir::Bundle, items: vector<ir::Node>, fkind: integer, has_lo
   out
 }
 
-fn walk_live_guards(b: ir::Bundle, n: ir::Node, fs: FrameStack, buffers: vector<integer>, guarded: integer, wide: boolean, cnt: Count) -> ir::Node {
+fn walk_live_guards(b: ir::Bundle, n: ir::Node, fs: FrameStack, buffers: vector<integer>, answer_slots: vector<integer>, collect: boolean, found: &vector<LiveBinding>, guarded: integer, wide: boolean, cnt: Count) -> ir::Node {
+  if collect {
+    match n {
+      NdSet { var: sv, inner: val } => match tail_node(val) {
+        NdCall { def_nr: f, args } => if len(args) > 0 && !ir_pass_tree::def_name(b, f).starts_with("Op") {
+          buf = ir_pass_tree::var_of(args[len(args) - 1]!) ?? -1;
+          reads_buf = false;
+          for k in 0..len(args) - 1 {
+            if reads_var(args[k]!, buf) {
+              reads_buf = true;
+            }
+          }
+          if buf >= 0 && buf != sv && !reads_buf {
+            live = state_at(b, [], 0, false, [], fs, buf, wide) == 1;
+            found += [LiveBinding { v: sv, buf: buf, callee: f, live: live }];
+          }
+        },
+        _ => {}
+      },
+      _ => {}
+    }
+  }
   is_loop = n is NdLoop;
   lw: vector<integer> = [];
   if is_loop {
@@ -594,45 +740,45 @@ fn walk_live_guards(b: ir::Bundle, n: ir::Node, fs: FrameStack, buffers: vector<
     }
   }
   match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: walk_live_guards(b, inner, fs, buffers, guarded, wide, cnt) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: walk_live_guards(b, inner, fs, buffers, answer_slots, collect, found, guarded, wide, cnt) },
     NdBlock { block } => {
       bl = block[0]!;
-      ops1 = decide_live_list(b, bl.operators, false, [], fs, guarded, wide, cnt);
-      ops2 = walk_seq_items(b, ops1, 0, false, [], fs, buffers, guarded, wide, cnt);
+      ops1 = if collect { bl.operators } else { decide_live_list(b, bl.operators, false, [], fs, answer_slots, guarded, wide, cnt) };
+      ops2 = walk_seq_items(b, ops1, 0, false, [], fs, buffers, answer_slots, collect, found, guarded, wide, cnt);
       ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops2)] }
     },
     NdLoop { block } => {
       lbl = block[0]!;
-      lops1 = decide_live_list(b, lbl.operators, true, lw, fs, guarded, wide, cnt);
-      lops2 = walk_seq_items(b, lops1, 0, true, lw, fs, buffers, guarded, wide, cnt);
+      lops1 = if collect { lbl.operators } else { decide_live_list(b, lbl.operators, true, lw, fs, answer_slots, guarded, wide, cnt) };
+      lops2 = walk_seq_items(b, lops1, 0, true, lw, fs, buffers, answer_slots, collect, found, guarded, wide, cnt);
       ir::NdLoop { block: [ir_pass_tree::with_operators(lbl, lops2)] }
     },
     NdInsert { items } => {
-      ir::NdInsert { items: walk_seq_items(b, items, 0, false, [], fs, buffers, guarded, wide, cnt) }
+      ir::NdInsert { items: walk_seq_items(b, items, 0, false, [], fs, buffers, answer_slots, collect, found, guarded, wide, cnt) }
     },
     NdCall { def_nr: cd, args: citems } => {
-      ir::NdCall { def_nr: cd, args: walk_seq_items(b, citems, 1, false, [], fs, buffers, guarded, wide, cnt) }
+      ir::NdCall { def_nr: cd, args: walk_seq_items(b, citems, 1, false, [], fs, buffers, answer_slots, collect, found, guarded, wide, cnt) }
     },
     NdCallRef { var: rv, args: ritems } => {
-      ir::NdCallRef { var: rv, args: walk_seq_items(b, ritems, 1, false, [], fs, buffers, guarded, wide, cnt) }
+      ir::NdCallRef { var: rv, args: walk_seq_items(b, ritems, 1, false, [], fs, buffers, answer_slots, collect, found, guarded, wide, cnt) }
     },
     NdTuple { items: titems } => {
-      ir::NdTuple { items: walk_seq_items(b, titems, 1, false, [], fs, buffers, guarded, wide, cnt) }
+      ir::NdTuple { items: walk_seq_items(b, titems, 1, false, [], fs, buffers, answer_slots, collect, found, guarded, wide, cnt) }
     },
     NdParallel { arms: pitems } => {
-      ir::NdParallel { arms: walk_seq_items(b, pitems, 1, false, [], fs, buffers, guarded, wide, cnt) }
+      ir::NdParallel { arms: walk_seq_items(b, pitems, 1, false, [], fs, buffers, answer_slots, collect, found, guarded, wide, cnt) }
     },
     NdIf { cond, t, f: other } => {
       f_mark = len(fs.frames);
       n_mark = len(fs.nodes);
       lw_mark = len(fs.lws);
       fs.frames += [Frame { kind: 2, b_start: n_mark, b_end: n_mark, has_loop: false, lw_start: lw_mark, lw_end: lw_mark }];
-      nc = walk_live_guards(b, cond, fs, buffers, guarded, wide, cnt);
+      nc = walk_live_guards(b, cond, fs, buffers, answer_slots, collect, found, guarded, wide, cnt);
       fs.nodes += [nc];
       fs.frames[f_mark].kind = 1;
       fs.frames[f_mark].b_end = n_mark + 1;
-      nt = walk_live_guards(b, t, fs, buffers, guarded, wide, cnt);
-      nf = walk_live_guards(b, other, fs, buffers, guarded, wide, cnt);
+      nt = walk_live_guards(b, t, fs, buffers, answer_slots, collect, found, guarded, wide, cnt);
+      nf = walk_live_guards(b, other, fs, buffers, answer_slots, collect, found, guarded, wide, cnt);
       pop_frame(fs, f_mark, n_mark, lw_mark);
       ir::NdIf { cond: nc, t: nt, f: nf }
     },
@@ -646,7 +792,7 @@ fn walk_live_guards(b: ir::Bundle, n: ir::Node, fs: FrameStack, buffers: vector<
       n_mark = len(fs.nodes);
       lw_mark = len(fs.lws);
       fs.frames += [Frame { kind: fkind, b_start: n_mark, b_end: n_mark, has_loop: false, lw_start: lw_mark, lw_end: lw_mark }];
-      nkids: vector<ir::Node> = [for ch in kids { walk_live_guards(b, ch, fs, buffers, guarded, wide, cnt) }];
+      nkids: vector<ir::Node> = [for ch in kids { walk_live_guards(b, ch, fs, buffers, answer_slots, collect, found, guarded, wide, cnt) }];
       pop_frame(fs, f_mark, n_mark, lw_mark);
       ir_pass_tree::with_children(n, nkids)
     }
@@ -657,8 +803,16 @@ fn drop_live_buffer(b: ir::Bundle, code: ir::Node, guarded: integer, cnt: Count)
   wide = !env_set("LOFT_NO_BUFFER_AT_CALL");
   buffers: vector<integer> = [];
   collect_call_buffers(code, buffers);
+  answer_slots: vector<integer> = [];
+  if wide && !env_set("LOFT_NO_ANSWER_SLOT_GUARDS") {
+    found0: vector<LiveBinding> = [];
+    fs0 = FrameStack { frames: [], nodes: [], lws: [] };
+    _ = walk_live_guards(b, code, fs0, buffers, [], true, found0, guarded, wide, cnt);
+    answer_slots = compute_answer_slots(b, code, found0, guarded);
+  }
+  unused: vector<LiveBinding> = [];
   fs = FrameStack { frames: [], nodes: [], lws: [] };
-  walk_live_guards(b, code, fs, buffers, guarded, wide, cnt)
+  walk_live_guards(b, code, fs, buffers, answer_slots, false, unused, guarded, wide, cnt)
 }
 
 // ── `always_null` and minted-pair decisions (`@PLN239 P1 S5 + P4 S1`) ──

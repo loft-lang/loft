@@ -112,6 +112,14 @@ impl Scopes<'_> {
             self.record_field_pos(function, data, rec, &format!("{}__own", function.name(c)))?;
         let mut temps =
             super::capture_adoption::join_arm_holders(function, &self.capture_build_backing, c);
+        // The copy a place arm took of its own (`lift_join_arm_tails`, `@FR-B-Copy`): made in this
+        // pass, so the builds read ahead of it name none.
+        let lifts = self.join_holders.get(&c).into_iter().flatten();
+        for &t in lifts.filter(|&&t| function.label(t).starts_with("__lift_")) {
+            if !temps.contains(&t) {
+                temps.push(t);
+            }
+        }
         if crate::keys::viewed_lift_handoff() {
             let lifts = self.lift_viewers.get(&c).map_or(&[][..], Vec::as_slice);
             for t in super::capture_adoption::viewed_temp_holders(data, function, c, lifts) {

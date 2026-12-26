@@ -1,5 +1,6 @@
 uncarried	0
 port	lib/loft_opt/src/opt_vr_disturb.loft
+port	selfhost/src/scope_view_places.loft
 port	selfhost/src/scope_view_walk.loft
 registered	@FR-I-Position	the port peels the walk wrapper where a walked collection's place is read, in the loop walk	selfhost/src/el_loop_walk.loft
 registered	@FR-I-Remove	the port peels the walk wrapper where a walked collection's place is read, in the loop walk	selfhost/src/el_loop_walk.loft

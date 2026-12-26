@@ -121,6 +121,7 @@ mod insert_free;
 mod join_rewrite;
 mod kept_closure;
 mod last_use;
+mod loop_captures;
 mod loop_names;
 // The debug build's leak asserts (`check_ref_leaks`, `check_arg_ref_allocs`).
 #[cfg(debug_assertions)]
@@ -192,7 +193,7 @@ pub use stored_refs::{
     insert_hoists, insert_home_removals, keep_placed_results, stored_reference_homes,
 };
 use value_struct::value_struct_copy;
-pub(crate) use view_walk::link_set_repoints;
+pub(crate) use view_walk::{hands_to_code, link_set_repoints, plain_bind};
 
 /// What a bind of a call result is, as `scan_set` decides it — the four facts
 /// [`Scopes::pair_call_buffers`] reads to choose which of the call's buffers to pair with the
@@ -726,6 +727,9 @@ struct Scopes<'s> {
     /// Read at the source's scope-end release, set at the hand-off, and cleared when the
     /// SOURCE is reassigned — `@FR-O-Latest`: what it holds from there on is its own again.
     handed_off: HashMap<u16, u16>,
+    /// The local that holds a `par` loop's row count owns the buffer of its results: the
+    /// definition of the call that drops it, by local (`@FR-O-Complete`, loft#3054).
+    par_rows: HashMap<u16, u32>,
     /// The `(destination, source)` pairs [`Self::handed_off`] was minted for — the copies
     /// whose hand-off is per path. Keyed by the PAIR because one source may be handed to
     /// different destinations on different arms, and a bare source would then set the flag at
@@ -1043,6 +1047,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
+        loop_captures::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
         capture_views::own_backing_per_copy(
             d_nr,
             &mut orig_code,
@@ -1363,9 +1368,6 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
     // last of its names to let go, decided by store identity at each let-go point.
     rebound_captures::release_rebound_captures(data, &fresh);
-    // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes
-    // that ownership to another record holding the same store when it is released first.
-    owner_handover::hand_over_owned_captures(data, &fresh);
     // The licence census (`LOFT_OWN_ORACLE=census`), an observer, now that every free is in.
     crate::ownership_cfg::oracle_free_checks(data);
     // #682 — record which closure captures the record ADOPTS, now that every dep
@@ -1373,6 +1375,10 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // verdict is the same `owns` fact `get_free_vars` uses, and that fact is only
     // final once the call-result rewrites (`make_independent`) have run.
     mark_borrowed_captures(data, database);
+    // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes
+    // that ownership to another record holding the same store when it is released first.  Asked
+    // here, where the release of a record that leaves on another path runs its cascade too.
+    owner_handover::hand_over_owned_captures(data, &fresh);
     // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
     rebound_captures::detach_staying_record_backings(data, &fresh);
     leaving_exit::keep_captures_at_loop_returns(data, &fresh);

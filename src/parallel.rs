@@ -33,7 +33,7 @@ pub use crate::par_pool::set_par_trace;
 pub(crate) use crate::par_pool::with_pool;
 #[allow(unused_imports)]
 pub(crate) use crate::par_pool::{
-    WorkerTrace, map_workers, merge_batches, par_trace_enabled, parallel_workers,
+    WorkerEnd, WorkerTrace, map_workers, merge_batches, par_trace_enabled, parallel_workers,
 };
 use std::sync::Arc;
 #[cfg(feature = "threading")]
@@ -102,15 +102,10 @@ impl WorkerProgram {
 
     /// Create a worker `State` from this program, with `stack_trace_lib_nr` propagated.
     ///
-    /// Returns a [`WorkerState`] rather than a bare `State` so a worker's HALT cannot be
-    /// forgotten.  Every `run_parallel_*` variant builds its state here — thirteen sites —
-    /// and each previously dropped the state, and with it any `runtime_error` an `assert`
-    /// or `panic` had raised inside the worker.  Recording at the one construction point
-    /// makes coverage a property of the mechanism instead of of remembering thirteen
-    /// call sites; the block form was fixed by hand first and the other three families
-    /// stayed silent, which is the argument for doing it here.
+    /// A [`WorkerState`] and not a bare `State`: the pool takes a worker's result only as the
+    /// [`WorkerEnd`] it finishes with, so no dispatch form can lose what a worker raised.
     fn new_state(&self, worker_stores: WorkerStores) -> WorkerState {
-        WorkerState(Some(self.new_state_inner(worker_stores)))
+        WorkerState(self.new_state_inner(worker_stores))
     }
 
     fn new_state_inner(&self, worker_stores: WorkerStores) -> State {
@@ -323,7 +318,7 @@ pub fn rebase_walk_record(
 #[allow(dead_code)] // tested by tests/threading.rs but no production caller post-phase-3c
 #[must_use]
 pub fn run_parallel_raw(
-    stores: &Stores,
+    stores: &mut Stores,
     program: WorkerProgram,
     fn_pos: u32,
     input: &DbRef,
@@ -356,7 +351,7 @@ pub fn run_parallel_raw(
                 return_size,
             ));
         }
-        (start, batch)
+        state.finish((start, batch))
     });
     merge_batches(batches, n_rows, 0u64)
 }
@@ -372,7 +367,7 @@ pub fn run_parallel_raw(
 )]
 #[must_use]
 pub fn run_parallel_text(
-    stores: &Stores,
+    stores: &mut Stores,
     program: WorkerProgram,
     fn_pos: u32,
     input: &DbRef,
@@ -432,16 +427,10 @@ pub fn run_parallel_text(
             let s_pos = slot_store.set_str(&s);
             slot_store.set_u32_raw(array_rec, 4 + (local_idx as u32) * 4, s_pos);
         }
-        (
-            start,
-            row_count,
-            slot.store_nr,
-            array_rec,
-            state.into_database(),
-        )
+        state.finish_with_stores((start, row_count, slot.store_nr, array_rec))
     });
     let mut results = vec![String::new(); n_rows];
-    for (start, count, slot_nr, array_rec, worker_db) in batches {
+    for ((start, count, slot_nr, array_rec), worker_db) in batches {
         let slot_store = &worker_db.allocations[slot_nr as usize];
         for local_idx in 0..count {
             let s_pos = slot_store.get_u32_raw(array_rec, 4 + (local_idx as u32) * 4);
@@ -582,7 +571,7 @@ pub fn run_parallel_queue_ref(
     let trace = WorkerTrace::new();
     let trace_ref = &trace;
     let answer = AnswerDest::of(ret_type);
-    let batches: Vec<(Vec<(usize, DbRef)>, Stores)> = map_workers(n_workers, |t| {
+    let ended = map_workers(n_workers, |t| {
         trace_ref.record();
         let start = t * n_rows / n_workers;
         let end = (t + 1) * n_rows / n_workers;
@@ -613,6 +602,9 @@ pub fn run_parallel_queue_ref(
         state.database.worker_allocated_indices.clear();
         let mut batch = Vec::with_capacity(end - start);
         for row_idx in start..end {
+            if state.database.runtime_error.is_some() {
+                break;
+            }
             let row_ref = vector::get_vector(
                 &input_t,
                 element_size,
@@ -671,8 +663,10 @@ pub fn run_parallel_queue_ref(
             }
             batch.push((row_idx, r));
         }
-        (batch, state.into_database())
+        state.finish_with_stores(batch)
     });
+    let batches: Vec<(Vec<(usize, DbRef)>, Stores)> =
+        ended.into_iter().map(|e| e.join(stores)).collect();
     trace.report(stores, "run_parallel_queue_ref", n_rows, n_workers);
     let null_db = DbRef::NULL;
     let mut refs: Vec<DbRef> = vec![null_db; n_rows];
@@ -831,7 +825,7 @@ fn revive_record_chain(
 #[allow(dead_code)] // tested by tests/threading.rs but no production caller post-phase-4b'
 #[must_use]
 pub fn run_parallel_int(
-    stores: &Stores,
+    stores: &mut Stores,
     program: WorkerProgram,
     fn_pos: u32,
     input: &DbRef,
@@ -856,7 +850,7 @@ pub fn run_parallel_int(
             );
             batch.push(state.execute_at(fn_pos, &row_ref));
         }
-        (start, batch)
+        state.finish((start, batch))
     });
     merge_batches(batches, n_rows, i64::MIN)
 }
@@ -899,7 +893,7 @@ pub fn run_parallel_int(
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn run_parallel_fold(
-    stores: &Stores,
+    stores: &mut Stores,
     program: WorkerProgram,
     fold_fn_pos: u32,
     input: &DbRef,
@@ -945,7 +939,7 @@ pub fn run_parallel_fold(
                 );
                 acc = new_acc as i64;
             }
-            (start, acc)
+            state.finish((start, acc))
         });
     let mut sorted_partials: Vec<(usize, i64)> = partials;
     sorted_partials.sort_by_key(|(start, _)| *start);
@@ -969,7 +963,7 @@ pub fn run_parallel_fold(
         );
         acc = new_acc as i64;
     }
-    acc
+    combine_state.finish(acc).join(stores)
 }
 
 // ── Plan-06 PRIORITY.md spine step 2 — Stitch::Discard runtime ──────────────
@@ -1007,7 +1001,7 @@ pub fn run_parallel_fold(
 /// reaching this dispatcher.
 #[allow(clippy::too_many_arguments)]
 pub fn run_parallel_discard(
-    stores: &Stores,
+    stores: &mut Stores,
     program: WorkerProgram,
     fn_pos: u32,
     input: &DbRef,
@@ -1080,6 +1074,7 @@ pub fn run_parallel_discard(
                 let _ = state.execute_at_raw_worker_arg(fn_pos, arg, &extras, return_size);
             }
         }
+        state.finish(())
     });
 }
 
@@ -1146,7 +1141,7 @@ pub fn run_parallel_discard(
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn run_parallel_queue(
-    stores: &Stores,
+    stores: &mut Stores,
     program: WorkerProgram,
     fn_pos: u32,
     input: &DbRef,
@@ -1192,7 +1187,7 @@ pub fn run_parallel_queue(
             );
             batch.push(state.execute_at_raw_worker_arg(fn_pos, arg, &extras, return_size));
         }
-        (start, batch)
+        state.finish((start, batch))
     });
     merge_batches(batches, n_rows, 0u64)
 }
@@ -1225,7 +1220,7 @@ pub fn run_parallel_queue(
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn run_parallel_queue_fn(
-    stores: &Stores,
+    stores: &mut Stores,
     program: &WorkerProgram,
     fn_pos: u32,
     input: &DbRef,
@@ -1274,6 +1269,7 @@ pub fn run_parallel_queue_fn(
                 state.execute_at_raw_to(fn_pos, arg, &extras, FN_REF_SIZE as u32, dst);
             }
         }
+        state.finish(())
     });
     buf
 }
@@ -1490,114 +1486,33 @@ pub(crate) fn worker_row_arg(
     }
 }
 
-/// A worker's fatal halt, carried to the parent so the WHOLE program stops.
-///
-/// `assert` and `panic` are not exceptions and nothing here propagates one: a failing
-/// assert sets `runtime_error` on the `Stores` it runs against, and the dispatch loop
-/// halts when it sees that.  A worker runs against a CLONE of `Stores`, so its halt was
-/// set on a copy that is dropped at join — the arm stopped and the program carried on,
-/// silently, on both backends (loft#1053).
-///
-/// The contract is that a failed assertion stops the whole program, not one arm of it, so
-/// the worker's already-built halt is handed back and the parent raises it through the
-/// SAME path a main-thread assert takes.  No new error channel, and nothing a loft program
-/// can observe or catch.
-static WORKER_FATAL: std::sync::Mutex<Option<Box<crate::runtime_error::RuntimeError>>> =
-    std::sync::Mutex::new(None);
-
-/// Cheap gate for the dispatch loop, which asks after EVERY op.  A relaxed load costs
-/// nothing measurable; taking the mutex there would not be free, and in the overwhelming
-/// case there is nothing to take.
-pub static WORKER_FATAL_PENDING: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Whether a worker halted and the parent has not yet raised it.
-#[must_use]
-pub fn worker_fatal_pending() -> bool {
-    WORKER_FATAL_PENDING.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// A worker's `State`, which records its halt when it goes out of scope.
-///
-/// Deref, not inheritance: every existing `state.execute_*(…)` call site keeps working
-/// unchanged, and the only added behaviour is at drop, where the worker is finished and
-/// its `runtime_error` is either set or not.
-pub(crate) struct WorkerState(Option<State>);
+/// A worker's `State`, ended by [`WorkerState::finish`]: a worker runs against a clone of the
+/// starter's `Stores`, so what it raised there would be lost with the clone.
+#[must_use = "a worker ends with `finish`"]
+pub(crate) struct WorkerState(State);
 
 impl std::ops::Deref for WorkerState {
     type Target = State;
     fn deref(&self) -> &State {
-        self.0
-            .as_ref()
-            .expect("worker state is present until taken")
+        &self.0
     }
 }
 impl std::ops::DerefMut for WorkerState {
     fn deref_mut(&mut self) -> &mut State {
-        self.0
-            .as_mut()
-            .expect("worker state is present until taken")
-    }
-}
-impl Drop for WorkerState {
-    fn drop(&mut self) {
-        if let Some(s) = &self.0 {
-            record_worker_fatal(&s.database);
-        }
+        &mut self.0
     }
 }
 
 impl WorkerState {
-    /// Hand the worker's stores back to the parent, recording any halt FIRST.
-    ///
-    /// Two `run_parallel_*` variants return `state.database` so the parent can adopt the
-    /// worker's stores.  That moves the field out from under the drop guard, which the
-    /// compiler refuses — correctly, since it is exactly the path where a halt would go
-    /// unrecorded.  Taking it explicitly keeps the recording and the hand-off in one place
-    /// instead of leaving the guard silently bypassed.
-    fn into_database(mut self) -> Stores {
-        let s = self.0.take().expect("worker state taken once");
-        record_worker_fatal(&s.database);
-        s.database
+    /// End the worker with `result`; its stores go with it.
+    pub(crate) fn finish<R>(self, result: R) -> WorkerEnd<R> {
+        self.finish_with_stores(result).map(|(result, _)| result)
     }
-}
 
-/// Record a worker's halt if it ended with one.  First writer wins: the message a user
-/// reads must not depend on thread scheduling, and one arm's assertion is enough to stop
-/// the program.
-pub fn record_worker_fatal(db: &Stores) {
-    if let Some(err) = db.runtime_error.clone()
-        && let Ok(mut slot) = WORKER_FATAL.lock()
-        && slot.is_none()
-    {
-        *slot = Some(err);
-        WORKER_FATAL_PENDING.store(true, std::sync::atomic::Ordering::Relaxed);
+    /// End the worker with `result` and its stores, for a starter that takes records from them.
+    pub(crate) fn finish_with_stores<R>(self, result: R) -> WorkerEnd<(R, Stores)> {
+        WorkerEnd::of(self.0.database, result)
     }
-}
-
-/// Forget any recorded halt, so a new run cannot inherit one.
-///
-/// `record_worker_fatal` is first-writer-wins and the dispatch loop is the only consumer,
-/// so a halt recorded on a path that never reaches that loop — a worker whose stack
-/// underflowed PANICS, and the panic unwinds past it — stays in the slot.  The next run
-/// then raises someone else's fault as its own, which is how a text-element test came to
-/// fail with a tuple worker's message.  Cleared at the entry point of every run rather
-/// than at the panic, because "a run starts with no inherited halt" is the property, and
-/// it holds however the previous one ended.
-pub fn clear_worker_fatal() {
-    WORKER_FATAL_PENDING.store(false, std::sync::atomic::Ordering::Relaxed);
-    if let Ok(mut slot) = WORKER_FATAL.lock() {
-        *slot = None;
-    }
-}
-
-/// Take the recorded halt, if any, for the parent to raise as its own.
-pub fn take_worker_fatal() -> Option<Box<crate::runtime_error::RuntimeError>> {
-    if !worker_fatal_pending() {
-        return None;
-    }
-    WORKER_FATAL_PENDING.store(false, std::sync::atomic::Ordering::Relaxed);
-    WORKER_FATAL.lock().ok().and_then(|mut s| s.take())
 }
 
 /// Run N independent arms concurrently, each at a given bytecode position.
@@ -1613,7 +1528,7 @@ pub fn take_worker_fatal() -> Option<Box<crate::runtime_error::RuntimeError>> {
     allow(clippy::needless_pass_by_value)
 )]
 pub fn run_parallel_block(
-    stores: &Stores,
+    stores: &mut Stores,
     program: WorkerProgram,
     arm_positions: &[u32],
     parent_snapshot: &Arc<Vec<u8>>,
@@ -1625,17 +1540,32 @@ pub fn run_parallel_block(
     #[cfg(all(feature = "threading", not(feature = "wasm")))]
     {
         let program = Arc::new(program);
-        thread::scope(|s| {
+        let shared: &Stores = stores;
+        let ends: Vec<_> = thread::scope(|s| {
+            let mut arms = Vec::with_capacity(arm_positions.len());
             for &pos in arm_positions {
-                let worker_stores = unsafe { stores.clone_for_light_worker() };
+                let worker_stores = unsafe { shared.clone_for_light_worker() };
                 let prog = Arc::clone(&program);
                 let snapshot = Arc::clone(parent_snapshot);
-                s.spawn(move || {
+                arms.push(s.spawn(move || {
                     let mut state = prog.new_state(worker_stores);
                     state.execute_at_void_with_snapshot(pos, &snapshot, ret_slot);
-                });
+                    state.finish(())
+                }));
             }
+            // Every arm is waited for before a panic of one goes on in this thread.
+            let ended: Vec<_> = arms
+                .into_iter()
+                .map(thread::ScopedJoinHandle::join)
+                .collect();
+            ended
+                .into_iter()
+                .map(|e| e.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+                .collect()
         });
+        for end in ends {
+            end.join(stores);
+        }
     }
     #[cfg(any(not(feature = "threading"), feature = "wasm"))]
     {
@@ -1643,6 +1573,7 @@ pub fn run_parallel_block(
         for &pos in arm_positions {
             let mut state = program.new_state(unsafe { stores.clone_for_light_worker() });
             state.execute_at_void_with_snapshot(pos, parent_snapshot.as_ref(), ret_slot);
+            state.finish(()).join(stores);
         }
     }
 }

@@ -31,6 +31,7 @@ use el_ex_generic;
 use el_dispatch;
 use el_walk_places;
 use el_walk_rec::*;
+use scope_fn;
 use own;
 
 pub fn no_rewrite() -> WalkRewrite {
@@ -77,6 +78,8 @@ pub fn place_of(e: el::El, vars: el_vars::Vars, node: ir::Node) -> ReplacePlace 
           return place_of(e, vars, rhs_v);
         }
       }
+      // The unwrap of a whole local checks the local itself and binds no temp.
+      match scope_fn::discharged_variable(inner) { NdVar { n: local } => return ReplacePlace { valid: true, root: local, steps: [] }, _ => {} }
       // A field of an OPEN instance (`Parser::TV_FIELD`): the generic body's spelling of a field.
       if bl.name == "tvfield" && len(bl.operators) == 3 {
         open = match el_ir::unspan(bl.operators[0]!) { NdInt { n } => n, _ => -1 };
@@ -91,6 +94,9 @@ pub fn place_of(e: el::El, vars: el_vars::Vars, node: ir::Node) -> ReplacePlace 
       return el_walk_places::no_place();
     },
     NdVar { n: v } => return ReplacePlace { valid: true, root: v, steps: [] },
+    NdIf => {
+      match scope_fn::defaulted_local(e.b, inner) { NdVar { n: local } => return ReplacePlace { valid: true, root: local, steps: [] }, _ => return el_walk_places::no_place() }
+    },
     NdTupleGet { var: base, idx } => return ReplacePlace { valid: true, root: base, steps: [el_walk_places::tuple_step(idx)] },
     NdCall { def_nr, args } => {
       if len(args) == 0 {
@@ -164,6 +170,13 @@ fn any_src_replaced(e: el::El, a: ActiveWalk, p: ReplacePlace) -> boolean {
 
 // ── the second pass's records ──
 
+// Is a walk's source held by a local the lowering made, which no write of the program can name or
+// replace?  A `match` or `is` payload binding (`_mv_ts_1`) is made too, but it views a place the
+// program does replace (`if x is Nd { ts } { for k in ts { x = k; … } }`).
+fn compilers_own_source(vars: el_vars::Vars, root: integer) -> boolean {
+  el_vars::is_compiler_generated(vars, root) && !el_vars::label(vars, root).starts_with("_mv_")
+}
+
 // An active walk over `sub`'s place while
 // its filter and body are read.
 pub fn begin(e: el::El, vars: el_vars::Vars, sub: ir::Node) -> boolean {
@@ -171,7 +184,7 @@ pub fn begin(e: el::El, vars: el_vars::Vars, sub: ir::Node) -> boolean {
     return false;
   }
   p = place_of(e, vars, sub);
-  if !p.valid || p.root < 0 || p.root >= len(vars.vars) || el_vars::is_compiler_generated(vars, p.root) {
+  if !p.valid || p.root < 0 || p.root >= len(vars.vars) || compilers_own_source(vars, p.root) {
     return false;
   }
   ensure(vars);
@@ -201,7 +214,7 @@ pub fn record_combinator(e: el::El, vars: el_vars::Vars, src_expr: ir::Node, src
     return;
   }
   p = place_of(e, vars, src_expr);
-  if !p.valid || p.root < 0 || p.root >= len(vars.vars) || el_vars::is_compiler_generated(vars, p.root) {
+  if !p.valid || p.root < 0 || p.root >= len(vars.vars) || compilers_own_source(vars, p.root) {
     return;
   }
   rw = if held_var >= 0 {
@@ -226,7 +239,7 @@ pub fn record_cursor(e: el::El, vars: el_vars::Vars, sub_expr: ir::Node, from_tp
     return;
   }
   p = place_of(e, vars, sub_expr);
-  if !p.valid || p.root < 0 || p.root >= len(vars.vars) || el_vars::is_compiler_generated(vars, p.root) {
+  if !p.valid || p.root < 0 || p.root >= len(vars.vars) || compilers_own_source(vars, p.root) {
     return;
   }
   ensure(vars);
@@ -905,7 +918,12 @@ fn view_aliases_in(e: el::El, f: ir::Function, n: ir::Node, entries: &vector<el_
   match n {
     NdSet { var: lhs, inner: rhs } => {
       if !el_walk_places::fn_is_arg(f, lhs) && !(el_ir::unspan(rhs) is NdNull) && !is_walk_copy(f, rhs) && len(el_types::deps(el_walk_places::fn_var_tp(f, lhs))) > 0 {
-        t = el_walk_places::replace_place_of(e, f, rhs);
+        // A walk's step answers the element its last statement reads.
+        read = match el_ir::unspan(rhs) {
+          NdBlock { block } => if block[0]!.name == "iter next" && len(block[0]!.operators) > 0 { block[0]!.operators[-1]! } else { rhs },
+          _ => rhs
+        };
+        t = el_walk_places::replace_place_of(e, f, read);
         if t.valid && t.root == lhs {
           t = el_walk_places::no_place();
         }
@@ -946,16 +964,21 @@ pub fn is_walk_copy(f: ir::Function, rhs: ir::Node) -> boolean {
   }
 }
 
-// A walk's or a cursor's source places with links resolved, and a bare view also read as the
-// place its binding aliases.
+// A walk's or a cursor's source places with links resolved, and one that a view holds also read
+// through the place its binding aliases.
 fn resolved_src_places(places: vector<ReplacePlace>, links: vector<el_walk_places::LinkEntry>, aliases: vector<el_walk_places::LinkEntry>) -> vector<ReplacePlace> {
   out: vector<ReplacePlace> = [for p in places { el_walk_places::resolve_place_links(p, links) }];
   for sp in places {
-    if len(sp.steps) == 0 {
-      ab = el_walk_places::lookup_link(aliases, sp.root);
-      if ab.valid {
-        el_walk_places::push_unique_place(out, el_walk_places::resolve_place_links(ab, links));
+    // A view of a view (the item of an outer walk, whose step reads the held source) names the
+    // place at the end of the chain as well.
+    read = sp;
+    for _ in 0..8 {
+      ab = el_walk_places::lookup_link(aliases, read.root);
+      if !ab.valid {
+        break;
       }
+      read = el_walk_places::with_suffix(ab, read.steps);
+      el_walk_places::push_unique_place(out, el_walk_places::resolve_place_links(read, links));
     }
   }
   out

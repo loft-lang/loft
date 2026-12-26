@@ -19,3 +19,4 @@ registered	@PLN206	the port writes program units only, never a hosted one (cgen_
 registered	STORE_RECORDS.md	it documents the LOFT_TRACE_BIND_C row the Rust writer prints for the census gate; the port has no such switch, and a switch is not carried
 registered	@C129	it marks the LOFT_RELEASE_PASS_PROBE operator form, a measurement instrument the port writer does not have; a switch is not carried
 registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
+registered	loft#2896	it marks what the Rust writer reports to the store-records checker; the port's writer has no such report

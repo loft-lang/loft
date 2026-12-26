@@ -1092,16 +1092,20 @@ fn slot_names_at(st: State, w: integer, off: integer?) -> vector<Pt> {
   pts_union(held_by_record(st, w, off), vpts_get(st.points, w) ?? [])
 }
 
-fn par_row(r: Run) -> Val {
-  if len(r.par_sources) == 0 {
+fn par_row(r: Run, st: State) -> Val {
+  at = len(st.par_open) - 1;
+  while at >= 0 && !st.par_open[at]!.refs {
+    at -= 1;
+  }
+  if at < 0 {
     return val_unknown();
   }
-  ps = r.par_sources[len(r.par_sources) - 1]!;
-  w = ps.worker;
+  q = st.par_open[at]!;
+  w = q.worker;
   if w >= 0 && w < len(r.has_summary) && r.has_summary[w]! {
     sm = r.summaries[w]!;
     if sm.kind == SUM_ARG && sm.a == 0 {
-      return Val { pts: ps.val.pts, corr: [] };
+      return Val { pts: [for p in q.input.pts { p }], corr: [] };
     }
   }
   val_unknown()
@@ -1545,6 +1549,7 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
                 s.emptied = joined.emptied;
                 s.set_aside = joined.set_aside;
                 s.installed = joined.installed;
+                s.par_open = joined.par_open;
                 s.points = joined.points;
                 s.nonnull = joined.nonnull;
                 s.mints = joined.mints;
@@ -1996,6 +2001,19 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     }
   }
 
+  // A callee makes its answer anew in the buffer it is handed: what the record there referred to
+  // before is gone.
+  refill_b = -1;
+  if helper_links() && d >= 0 && d < len(r.b.data.definitions) {
+    ba = binds::hidden_return_buffer_attr(r.b.data.definitions[d]!) ?? -1;
+    if ba >= 0 && ba < len(args) {
+      refill_b = match binds::unspan_node(args[ba]!) { NdVar { n: bv } => bv, _ => -1 };
+    }
+  }
+  if refill_b >= 0 {
+    s.points = vpts_rem(s.points, refill_b);
+    s.linked = vpts_rem(s.linked, refill_b);
+  }
   // A callee's link of one argument's own record into another (`fn made(w: Win) -> Mesh {
   // w.mesh(9) }` links `w` into the buffer it answers): the holder argument names the store the
   // linked argument holds (`Run.links`, `@FR-H-RefHome`, loft#2859).
@@ -2016,6 +2034,10 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
         }
       }
     }
+  }
+  r.refilled = [];
+  if refill_b >= 0 {
+    r.refilled = [Refill { buffer: refill_b, points: vpts_get(s.points, refill_b) ?? [], linked: vpts_get(s.linked, refill_b) ?? [] }];
   }
   // `@FR-G-Call` — a handle written into a holder: the holder reads what its frame reads.
   if nm == "OpSetDbRef" && len(args) > 2 {
@@ -2064,13 +2086,13 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     && has_sum && (sum.kind == SUM_ARG || sum.kind == SUM_ARGS || sum.kind == SUM_JOIN)
     && !env_on("LOFT_RECORDS_NO_FN_RETURN");
 
-  if nm == "n_parallel_queue_ref" {
+  if nm.starts_with("n_parallel_queue") {
     w_nr = const_offset(args, 4) ?? UMAX;
     inp = if len(vals) > 0 { vals[0]! } else { val_unknown() };
-    r.par_sources += [ParSource { val: inp, worker: w_nr }];
-  } else if nm == "n_parallel_buf_drop_ref" {
-    if len(r.par_sources) > 0 {
-      r.par_sources = r.par_sources[0..len(r.par_sources) - 1];
+    s.par_open += [ParQueue { refs: nm == "n_parallel_queue_ref", input: inp, worker: w_nr }];
+  } else if nm.starts_with("n_parallel_buf_drop") {
+    if len(s.par_open) > 0 {
+      s.par_open = s.par_open[0..len(s.par_open) - 1];
     }
   }
 
@@ -2221,7 +2243,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     } else if nm.starts_with("Op") {
       if len(vals) > 0 { vals[0]! } else { val_unknown() }
     } else if nm == "n_parallel_buf_get_ref" {
-      par_row(r)
+      par_row(r, s)
     } else {
       native_answer(r, call_nid, d, vals, s)
     };

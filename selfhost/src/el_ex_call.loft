@@ -511,6 +511,25 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   if !e.first_pass && def.synthetic == "enum_dispatcher" {
     el_dispatch::refuse_uncovered_variants(e, d, vars.call_tok);
   }
+  if !e.first_pass && def.name == "t_4text_byte_at" && len(given) == 2 && el_length::text_index_units_lint_on() {
+    match el_ir::unspan(given[1]!) {
+      NdVar { n: biv } => {
+        bbk = el_vars::loop_len_bound(vars, biv);
+        if bbk != "" && el_length::vec_key(e, given[0]!) == bbk {
+          binm = el_vars::written_name_of(vars, biv);
+          btok = if len(call_arg_syn) >= 2 && call_arg_syn[1]! >= 0 {
+            e.p.nodes[call_arg_syn[1]!].at
+          } else if len(call_arg_syn) == 1 && call_arg_syn[0]! >= 0 {
+            e.p.nodes[call_arg_syn[0]!].at
+          } else {
+            call_site_tok
+          };
+          el::diag_warn(e, "text-index-char-bound", btok, "index `{binm}` walks `0..len(text)` (a character count) but `byte_at({binm})` reads bytes — this truncates by one byte per multi-byte character and is silent on ASCII");
+        }
+      },
+      _ => {}
+    }
+  }
   // A generic is called through its instance for the argument types (`@FR-G-Key`): the first
   // pass types the call by the template's predicted result and leaves it `null`; the second
   // calls the instance, made here when none exists yet.
@@ -917,7 +936,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // loft#1071: a struct-enum FIELD handed to an `E` or `E?` parameter is an inline slot —
     // a record pointer that cannot hold the handle's null — so absence (pointer word 0)
     // arrives as the reference null.
-    if !e.first_pass && !(pt is TyRefVar) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && calls(e, el_ir::unspan(arg), "OpGetField") {
+    if !e.first_pass && !(pt is TyRefVar) && (at is TyOptional) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && calls(e, el_ir::unspan(arg), "OpGetField") {
       fa = match el_ir::unspan(arg) { NdCall { args: ga } => ga, _ => [] };
       if len(fa) == 3 {
         if !(at is TyOptional) && !(pt is TyOptional) {

@@ -257,6 +257,9 @@ jobs:
       - name: What starts a round, and what stands in a pull request's way
         if: always()
         run: python3 scripts/ready_round_test.py
+      - name: What the comparison with the last release reports
+        if: always()
+        run: python3 scripts/release_compare_test.py
       - name: What a push to main puts on the daily pre-release
         if: always()
         run: python3 scripts/daily_release_test.py
@@ -277,6 +280,9 @@ jobs:
       - name: The programs of the user documentation work
         if: always()
         run: python3 scripts/user_docs_check.py
+      - name: What the loft-write skill says of loft still holds
+        if: always()
+        run: python3 scripts/skill_claims.py
       - name: The feature catalogue is in step
         if: always()
         run: make features-check
@@ -377,7 +383,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
-      # The libraries as they stand on their main: each uses the others from this checkout.
+      # The tests as they stand on main; what a library builds on is the published release that
+      # `loft install` fetches, as in the libraries' own checks.
       - uses: actions/checkout@v5
         with:
           repository: loft-lang/loft-libs-graphics

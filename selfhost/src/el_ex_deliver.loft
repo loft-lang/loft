@@ -264,7 +264,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       // (An early exit answering a constant's view is no store the buffer can be renamed onto:
       // the tail takes `Bind`, below.)
       cview_exits = el_ex_copy::const_view_returns(e, mids) + el_ex_copy::const_view_deliveries(e, mids, rb);
-      if tail_buf < 0 && tail_store >= 0 && row >= 0 && cview_exits == 0 && !el_ex_copy::field_copy_returns(e, mids, rb) && len(el_ex_copy::returned_params(e, vars, mids, rb)) == 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::null_returns_in(e, mids) && attr_nr(el::def(e, d), "__retbuf") >= 0 && starts_with(el_vars::label(vars, tail_store), "__vdb_") {
+      if tail_buf < 0 && tail_store >= 0 && row >= 0 && cview_exits == 0 && !el_ex_copy::field_copy_returns(e, mids, rb) && len(el_ex_copy::returned_params(e, vars, mids, rb)) == 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::null_returns_in(e, mids) + el_ex_copy::buffer_returns(mids, rb) && attr_nr(el::def(e, d), "__retbuf") >= 0 && starts_with(el_vars::label(vars, tail_store), "__vdb_") {
         rename_onto(e, vars, rb, tail_store);
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
@@ -1951,9 +1951,17 @@ pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer
         // `@FR-H-DropOnce` — an accumulator that lost its deps names no backing to free; the
         // block that built it does, and the elements are the buffer's from here on.
         backing = literal_backing_store(bl);
-        bare = match el_ir::unspan(bl.operators[-1]!) { NdVar { n: acc } => len(el_types::deps(el_vars::tp(vars, acc))) == 0, _ => false };
-        moved: vector<ir::Node> = if bare && proxy_says_owned(vars, backing) && !vars.vars[backing]!.argument && env_variable("LOFT_NO_BUILT_RETURN_FIRST") == null { [el::cl(e, "OpFreeRef", [ir::NdVar { n: backing }])] } else { [] };
-        bl.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, bl.operators[-1]!, ir::NdInt { n: rec }])] + moved + [b] };
+        bare = match el_ir::unspan(bl.operators[-1]!) { NdVar { n: acc } => acc != rb && len(el_types::deps(el_vars::tp(vars, acc))) == 0, _ => false };
+        bl.operators[-1] = vector_arms_into(e, vars, bl.operators[-1]!, rb, rec, consumed);
+        if bare && proxy_says_owned(vars, backing) && !vars.vars[backing]!.argument && env_variable("LOFT_NO_BUILT_RETURN_FIRST") == null {
+          match el_ir::unspan(bl.operators[-1]!) {
+            NdInsert { items: bitems } => if len(bitems) > 0 {
+              bat = len(bitems) - 1;
+              bl.operators[-1] = el_ir::respan(bl.operators[-1]!, ir::NdInsert { items: bitems[..bat] + [el::cl(e, "OpFreeRef", [ir::NdVar { n: backing }]), bitems[bat]!] });
+            },
+            _ => {}
+          }
+        }
         return ir::NdBlock { block: [bl] };
       }
       bl.operators[-1] = vector_arms_into(e, vars, bl.operators[-1]!, rb, rec, consumed);
@@ -1994,6 +2002,7 @@ pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer
       if !vars.vars[v]!.skip_free {
         if proxy_says_owned(vars, v) && vars.work_refs.contains(v) && !vars.vars[v]!.argument {
           seq += [el::cl(e, "OpFreeRef", [n])];
+          vars.vars[v].arm_consumed = true;
           consumed += [v];
         } else {
           for dp in el_types::deps(t) {
@@ -3646,7 +3655,7 @@ pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::T
     NdCall { def_nr: rcd, args: rca } => {
       rw = match el_ir::unspan(rca[-1] ?? ir::NdNull) { NdVar { n: rwn } => if starts_with(el_vars::label(vars, rwn), "__ref_") && !vars.vars[rwn].argument { rwn } else { -1 }, _ => -1 };
       rheap = len([for ra in el::def(e, rcd).attributes if !ra.hidden && !is_scalar(el_types::base(ra.typedef[0] ?? ir::TyVoid)) { 1 }]) > 0;
-      if rw < 0 || rheap || ((el::def(e, rcd).code[0] ?? ir::NdNull) is NdNull) || el_ex_text_return::forwards_foreign_store(e, rcd, 0) {
+      if rw < 0 || rheap || (((el::def(e, rcd).code[0] ?? ir::NdNull) is NdNull) && !e.bodied_ahead.contains(rcd)) || el_ex_text_return::forwards_foreign_store(e, rcd, 0) {
         return;
       }
       ga = el::attribute(el_vars::name_of(vars, rw), el_types::without_deps(el_types::base(result)));

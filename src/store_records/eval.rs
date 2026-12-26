@@ -376,7 +376,9 @@ impl Run<'_> {
                 } else {
                     Vec::new()
                 };
+                self.refilled = None;
                 let (mut st, out) = self.assign(v, *x, val, st)?;
+                let refilled = self.refilled.take();
                 if child_rec {
                     if let Some((h, slot, _)) = self.hosted_place(val, "OpChildRec") {
                         self.hosted_in.insert(*x, (h, slot));
@@ -416,6 +418,9 @@ impl Run<'_> {
                 for src in carried_from {
                     if src != *x {
                         Self::carry_points(&mut st, src, *x);
+                    } else if let Some(r) = refilled.as_ref().filter(|r| r.buffer == src) {
+                        // `h = f(s, h)`: the answer is `h`'s own record, made anew by the call.
+                        r.put_back(&mut st);
                     }
                 }
                 self.frame_reads(&mut st, *x, val);
@@ -1443,10 +1448,10 @@ impl Run<'_> {
     /// later reads and the vector's own free then meet.  A worker answering a store of its own
     /// hands it to the par buffer, which `n_parallel_buf_drop_ref` releases: the records do not
     /// follow that buffer, so such a row (and a row outside any queue) stays unknown.
-    pub(super) fn par_row(&self) -> Val {
-        match self.par_sources.last() {
-            Some((input, worker)) if self.summaries.get(worker) == Some(&Summary::Arg(0)) => Val {
-                pts: input.pts.clone(),
+    pub(super) fn par_row(&self, st: &State) -> Val {
+        match st.par_open.iter().rev().find(|q| q.refs) {
+            Some(q) if self.summaries.get(&q.worker) == Some(&Summary::Arg(0)) => Val {
+                pts: q.input.pts.clone(),
                 corr: BTreeSet::new(),
             },
             _ => Val::unknown(),

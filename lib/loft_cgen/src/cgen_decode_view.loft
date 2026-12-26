@@ -277,10 +277,41 @@ fn bytes_move(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer, don
   E { code: "(void) 0", kind: K_VOID }
 }
 
-// A slice of a frame parameter into a span byte local: its span word, or the slice when the
-// bounds fit none.
+// A slice of a frame parameter into a span byte local or directly into a span byte-string
+// field: its span word, or the slice when the bounds fit none.
 fn bytes_slice(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
-  bs = opt_decode_view::var_of(args[0]!);
+  dst = args[0]!;
+  ga = opt_decode_view::call_args(dst);
+  if opt_decode_view::call_name(x.b, dst) == "OpGetField" && len(ga) == 3 {
+    rec = ga[0]!;
+    view = dv_view(x, w, rec);
+    off = opt_decode_view::int_of(ga[1]!);
+    tp = opt_decode_view::int_of(ga[2]!);
+    if view >= 0 && off != null && tp != null && opt_decode_view::bytes_field(x.dv.types[view]!, off, tp) {
+      done = true;
+      spare = x.dv.types[view]!.spare;
+      r = record(x, w, rec, ind);
+      fv0 = opt_decode_view::var_of(args[1]!);
+      if fv0 >= 0 && dv_frame_param(x, w, fv0) {
+        f0 = as_ref(w, cgen_fn::expr(x, w, args[1]!, ind));
+        lo0 = as_int(w, cgen_fn::expr(x, w, args[2]!, ind));
+        hi0 = as_int(w, cgen_fn::expr(x, w, args[3]!, ind));
+        line(w, ind, "{{ loft_dvs loft_dvs_w = loft_dv_span(cx, {f0}, {lo0}, {hi0});");
+        line(w, ind + 1, "if (loft_dvs_w.at != 0) {{ /* @FR-R-DecodeView */ loft_dv_put(cx, {r}, {off}, {spare}, loft_dvs_w); }} else {{");
+        plain(x, w, d, args, ind + 2);
+        line(w, ind + 2, "loft_dv_clear(cx, {r}, {spare});");
+        line(w, ind + 1, "}}");
+        line(w, ind, "}}");
+      } else {
+        line(w, ind, "{{");
+        plain(x, w, d, args, ind + 1);
+        line(w, ind + 1, "loft_dv_clear(cx, {r}, {spare});");
+        line(w, ind, "}}");
+      }
+      return E { code: "(void) 0", kind: K_VOID };
+    }
+  }
+  bs = opt_decode_view::var_of(dst);
   fv = opt_decode_view::var_of(args[1]!);
   if bs < 0 || !dv_span_local(x, w, bs) || fv < 0 || !dv_frame_param(x, w, fv) {
     return none();

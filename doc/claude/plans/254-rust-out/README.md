@@ -462,10 +462,7 @@ For the owner:
    `use_analysis.rs`?**  15 rows leave if so; the checker lacks one of the Rust's own rules
    and has no test, so today it does not.
 3. ~~What is a backslash in a path the compiler is given?~~  Ruled: R18, an error.
-4. **Which of the unported features does the tool keep?**  Each one dropped, as R16 dropped
-   `registry.txt`, turns its rows to `leaves`: the debugger, REPL completion, `api_diff`,
-   the profiler, Android packaging, `--html` embeds and fonts, the ESP image gate, the
-   build phase, the crash report, `LOFT_NET_PROFILE`, `gendoc`, `--serve`.
+4. ~~Which of the unported features does the tool keep?~~  Ruled: R20, each one until it is dropped by a ruling of its own.
 
 ## What the scripts need first
 
@@ -601,6 +598,16 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   refusal for reading too, and is to say this.  In the C runtime a path that exists goes from
   1,361 ns to 827, a missing one in a directory of 300 files from 47,579 to 735.  macOS and
   Windows fold case and keep the full check.
+- **R20 — an unported feature exists before the cut unless it is dropped by name (owner,
+  2026-12-25).**  The debugger, REPL completion, `api_diff`, the profiler, Android packaging,
+  `--html` embeds and fonts, the ESP image gate, the build phase, the crash report,
+  `LOFT_NET_PROFILE` and `gendoc` keep their rows as `made`.  A feature may be dropped, with
+  care and never several at once: one ruling each, after a look at who uses it, as R16 was.
+  It is dropped from the Rust first, so loft in loft is always built to equal the Rust that is
+  there; its rows turn to `leaves` when the Rust no longer has it.
+  Taking it out there shows its full effect — each test, document, script and library that
+  leaned on it — while the code is still at hand to put back.
+  Time does not weigh against keeping one.
 
 ## Open design questions
 

@@ -132,6 +132,15 @@ impl SInfo {
 
 type Pts = BTreeSet<Pt>;
 
+/// A `par` loop's results while its body runs (`State::par_open`): whether they are references
+/// (`n_parallel_queue_ref`), the vector it iterates and its worker.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct ParQueue {
+    refs: bool,
+    input: Val,
+    worker: u32,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 struct State {
     /// A variable missing from the map points nowhere (null).
@@ -170,6 +179,11 @@ struct State {
     /// The `&` variables a record was just installed behind, on every path here (`param_install`,
     /// the place held null): it holds no value yet, so the write into it replaces none.
     installed: BTreeSet<u16>,
+    /// The `par` loops this path is inside, innermost last, from each `n_parallel_queue…` until
+    /// its `n_parallel_buf_drop…`.  The lowering drops a loop's results on every way out of it
+    /// (`@FR-O-Complete`, loft#3054), so a join keeps the side with more still open: they were
+    /// left standing on that path.
+    par_open: Vec<ParQueue>,
     /// Per holder: the stores a reference written into its fields names but does not own
     /// (`@FR-H-RefHome`).  The holder handed to a call reads them.
     points: BTreeMap<u16, Pts>,
@@ -899,6 +913,11 @@ fn join_state(a: &State, b: &State) -> State {
         emptied: a.emptied.intersection(&b.emptied).copied().collect(),
         set_aside: a.set_aside.union(&b.set_aside).copied().collect(),
         installed: a.installed.intersection(&b.installed).copied().collect(),
+        par_open: if a.par_open.len() < b.par_open.len() {
+            b.par_open.clone()
+        } else {
+            a.par_open.clone()
+        },
         points,
         nonnull: a.nonnull.intersection(&b.nonnull).copied().collect(),
         copies: join_copies(a, b),
@@ -1216,6 +1235,31 @@ impl Carries {
     }
 }
 
+/// `@FR-H-RefHome` — the references the record a call made in `buffer` holds.  A bind of the
+/// answer to the buffer's own variable (`h = f(s, h)`) forgets what the variable held before
+/// it; these are what it holds after.
+#[derive(Clone)]
+struct Refill {
+    buffer: u16,
+    points: Option<Pts>,
+    carried: Option<BTreeSet<u16>>,
+    linked: Option<BTreeSet<u16>>,
+}
+
+impl Refill {
+    fn put_back(&self, st: &mut State) {
+        if let Some(p) = &self.points {
+            st.points.insert(self.buffer, p.clone());
+        }
+        if let Some(c) = &self.carried {
+            st.carried.insert(self.buffer, c.clone());
+        }
+        if let Some(l) = &self.linked {
+            st.linked.insert(self.buffer, l.clone());
+        }
+    }
+}
+
 /// One record per creation site.
 #[derive(Clone, Default)]
 struct SiteRec {
@@ -1503,14 +1547,17 @@ struct Run<'a> {
     /// record is built inside another store (a fn field).  Such a record adopts what it
     /// captures (`@FR-L-CapOwn`); every other record only holds it.
     leaving: BTreeSet<u16>,
-    /// The compiler temporaries the function frees with a plain `OpFreeRef` (a lift, a literal's
-    /// work-ref): each still owns the record it holds, wherever a reference to it is written.
+    /// The compiler temporaries the function frees (`OpFreeRef`, or `OpFreeRefIfDistinct` against
+    /// the variable that may have taken the store: a lift, a literal's work-ref, a staged copy):
+    /// each still owns the record it holds, wherever a reference to it is written.
     freed_temps: BTreeSet<u16>,
     /// `@FR-H-RefHome` — the element temporaries (`_elm_1 = OpNewRecord(v, …)`) and the
     /// variable each is an element of: a reference written into an element is held by its
     /// collection, which a copy hands on (`Run::holder_root`).  Only a temporary bound to one
     /// collection, from the IR's own binds.
     elem_hosts: BTreeMap<u16, u16>,
+    /// What the last call left in the buffer it was handed (`@FR-H-RefHome`).
+    refilled: Option<Refill>,
     /// `@FR-H-RefHome` — the findings of a stored reference: one leaving the frame
     /// (`leaving_points`) and one read through its holder after its record ended
     /// (`use_points`).  The heap graphs follow no stored reference, so they veto none of them —
@@ -1536,9 +1583,9 @@ struct Run<'a> {
     /// `@FR-F-Ret`).  The fault is the caller's, in another frame, which the heap graphs of
     /// this one do not follow, so they veto none of them.
     caller_contract_found: BTreeSet<Finding>,
-    /// The `par` loops being read, innermost last: the iterated vector and the worker, from
-    /// each `n_parallel_queue_ref` until its `n_parallel_buf_drop_ref` (`Run::par_row`).
-    par_sources: Vec<(Val, u32)>,
+    /// Exits reached with a `par` loop's results standing (`State::par_open`): a buffer, which
+    /// the heap graphs do not follow, so they veto none of them.
+    par_left_found: BTreeSet<Finding>,
     /// A tuple literal met as a MEMBER of an enclosing tuple's value (the tail of a
     /// `tuple_member_move` block): its stores are that member's, not handed on.
     member_tuple: bool,
@@ -1638,6 +1685,7 @@ impl Run<'_> {
             || self.relay_end_found.contains(f)
             || self.sibling_write_found.contains(f)
             || self.caller_contract_found.contains(f)
+            || self.par_left_found.contains(f)
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
 
@@ -2068,12 +2116,13 @@ fn run_fn<'a>(
         leaving: BTreeSet::new(),
         freed_temps: BTreeSet::new(),
         elem_hosts: BTreeMap::new(),
+        refilled: None,
         points_found: BTreeSet::new(),
         inline_slot_found: BTreeSet::new(),
         relay_end_found: BTreeSet::new(),
         sibling_write_found: BTreeSet::new(),
         caller_contract_found: BTreeSet::new(),
-        par_sources: Vec::new(),
+        par_left_found: BTreeSet::new(),
         member_tuple: false,
         releasing: false,
         identity_operand: false,
@@ -2176,6 +2225,11 @@ fn run_fn<'a>(
                     && !crate::keys::guarded_free_reset_off() =>
             {
                 run.cond_resets.insert(at);
+                if let Some(Value::Var(x)) = args.first().map(Value::unspan)
+                    && vars.is_compiler_generated(*x)
+                {
+                    run.freed_temps.insert(*x);
+                }
             }
             _ => {}
         }

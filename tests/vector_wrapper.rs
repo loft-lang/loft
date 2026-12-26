@@ -4,7 +4,7 @@
 //! finds that wrapper by name through `Data::vector_wrapper_name`.  A type's name is not
 //! unique: a program may declare a `File` beside the standard library's.  The first
 //! definition of a name keeps the plain wrapper; a later one of the same name gets its own,
-//! `main_vector<File>#<def>`.  Before, the program's `File` took the standard library's
+//! `main_vector<File>#File`.  Before, the program's `File` took the standard library's
 //! wrapper, so its store was typed as holding `File` records of the library's layout: freeing
 //! it closed "descriptors" read from the program's records, and MSVC's runtime ended the
 //! program with 0xC0000409 after its last line (the loft-suite attic cell 1882 on the nightly
@@ -56,8 +56,8 @@ fn a_type_named_like_a_library_type_has_a_wrapper_of_its_own() {
         .find(|l| l.contains("__vdb_1(1):ref(main_vector<File"))
         .expect("the literal's wrapper");
     assert!(
-        line.contains("main_vector<File>#"),
-        "the program's File takes the library's wrapper: {line}"
+        line.contains("main_vector<File>#File"),
+        "the program's File takes the library's wrapper, or one named by a number: {line}"
     );
 }
 

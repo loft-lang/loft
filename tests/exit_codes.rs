@@ -2549,3 +2549,38 @@ fn the_listing_names_every_unguarded_site_and_no_guarded_one() {
     }
     let _ = fa::remove_dir_all(&tmp);
 }
+
+/// `loft build` that finds no entry names the keys a package states it with, and they do: a
+/// manifest that says `[library] entry` builds.
+/// @falsified-at 71644e6b36 — it named `[package] entry`, which nothing reads
+#[test]
+fn a_build_without_an_entry_names_the_key_that_states_one() {
+    let dir = std::env::temp_dir().join(format!("loft_build_entry_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("temp dir");
+    let package = "[package]\nname = \"x\"\nversion = \"0.1.0\"\n";
+    fa::write(dir.join("loft.toml"), package).expect("manifest");
+    fa::write(dir.join("prog.loft"), "fn main() { println(\"hi\"); }\n").expect("program");
+    let build = |args: &[&str]| {
+        let out = loft::platform::process::harness_command(loft_bin())
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .expect("failed to invoke loft binary");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned(),
+        )
+    };
+    let (ok, said) = build(&["build"]);
+    assert!(
+        !ok && said.contains("entry `src/x.loft` not found")
+            && said.contains("declaring [library] entry or [package] name"),
+        "{said}"
+    );
+    let stated = format!("{package}\n[library]\nentry = \"prog.loft\"\n");
+    fa::write(dir.join("loft.toml"), stated).expect("manifest");
+    let (ok, said) = build(&["build"]);
+    let _ = fa::remove_dir_all(&dir);
+    assert!(ok && said.contains("loft build: prog.loft "), "{said}");
+}
