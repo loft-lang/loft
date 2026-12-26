@@ -1450,7 +1450,24 @@ pub fn nullable_record_views_a_temp(e: el::El, vars: el_vars::Vars, code: ir::No
   if !(vt is TyOptional) || !(match el_types::base(vt) { TyReference { n: _ } => true, TyEnum { n: _, is_ref } => is_ref, _ => false }) {
     return false;
   }
-  binds_a_temps_view(e, code, v)
+  vars.temp_viewed.contains(v) || binds_a_temps_view(e, code, v)
+}
+
+// The first pass's answer, kept as each assignment is read (`Vars.temp_viewed`): that pass drops
+// a loop's body once it has read it, and the rename is decided there.
+pub fn note_temp_view(e: el::El, vars: el_vars::Vars, code: ir::Node) {
+  if !e.first_pass {
+    return;
+  }
+  match el_ir::unspan(code) {
+    NdSet { var } => {
+      if var >= 0 && !vars.temp_viewed.contains(var) && binds_a_temps_view(e, code, var) {
+        vars.temp_viewed += [var];
+      }
+    },
+    NdInsert { items } => { for it in items { note_temp_view(e, vars, it); } },
+    _ => {}
+  }
 }
 
 fn binds_a_temps_view(e: el::El, n: ir::Node, v: integer) -> boolean {

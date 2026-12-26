@@ -442,6 +442,9 @@ pub struct Vars {
   // through a local's field (one per appended literal), that local
   pub allocs: vector<integer>,
   pub viewed_argument: vector<integer> = [],
+  // On the first pass: the locals a bind may leave viewing a temporary of its statement
+  // (`el_ex_copy::note_temp_view`)
+  pub temp_viewed: vector<integer> = [],
   pub referenced_members_seen: vector<integer> = [],
   // `Function::mark_inline_ref`: the `__ref_p2_N` a projection out of a call result is bound
   // in, each set to null just before the statement that fills it

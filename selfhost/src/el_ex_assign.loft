@@ -1775,6 +1775,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   r = assignment_at(e, vars, at, fixed, op, target, rhs);
   vars.past = outer_past;
   el_ex_bind::note_place_read(e, vars, op, target);
+  el_ex_copy::note_temp_view(e, vars, r.code);
   r
 }
 
