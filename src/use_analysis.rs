@@ -10943,7 +10943,7 @@ pub fn warn_double_move(
         // Whatever is still pending at the end of the body is released by its root's scope exit.
         cx.report_all_projections();
         for (src, first, at) in std::mem::take(&mut cx.found) {
-            let name = def.variables.name(src);
+            let name = def.variables.shown_name(src);
             let ty = data.display_type_name(def.variables.tp(src));
             let file = if at.file.is_empty() {
                 def_file
@@ -10998,7 +10998,7 @@ pub fn warn_double_move(
         }
         // A member of a container copied into another container.
         for (root, at) in std::mem::take(&mut cx.proj_found) {
-            let name = def.variables.name(root);
+            let name = def.variables.shown_name(root);
             let file = if at.file.is_empty() {
                 def_file
             } else {
@@ -11054,7 +11054,7 @@ pub fn warn_double_move(
                 };
                 report_returned_parameter_member(
                     diags,
-                    def.variables.name(root),
+                    def.variables.shown_name(root),
                     def.variables.is_argument(root),
                     file,
                     &at,

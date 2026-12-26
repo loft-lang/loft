@@ -134,6 +134,13 @@ fn any_closure_drop(b: ir::Bundle) -> boolean {
   false
 }
 
+// The hook of the row a `par` loop's index names (`Scopes.par_unreached`).
+pub struct ParUnreached {
+  pub len: integer,
+  pub index: integer,
+  pub hook: ir::Node
+}
+
 // The scope pass's state: the fields of Rust's `Scopes` this port carries.
 pub struct Scopes {
   pub ops: Ops,
@@ -204,6 +211,11 @@ pub struct Scopes {
   // The local that holds a `par` loop's row count owns the buffer of its results: the
   // definition of the call that drops it, by local (`@FR-O-Complete`, loft#3054).
   pub par_rows: vector<integer>,
+  // The variables that hold a row of a `par` loop whose end runs a hook (`hooked_par_rows`,
+  // `@FR-H-Drop`, loft#3053), and the hooks of the rows no round reached, by the local that holds
+  // the row count: the loop's index and the hook on the row it names.
+  pub par_hooked: vector<integer>,
+  pub par_unreached: vector<ParUnreached>,
   pub mentions: vector<integer>,
   pub sunk: vector<integer>,
   // `written_out`: the reassignments the scan wrote out per arm, as (binding, the value it was

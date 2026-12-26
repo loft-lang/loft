@@ -370,6 +370,12 @@ fn find_var_type(f: ir::Function, name: text) -> ir::TypeT {
       return v.type_def[0]!;
     }
   }
+  // The result of a `par` loop is a local of the lowering's own name (`_r_par1`).
+  for v in f.variables {
+    if v.user_named && len(v.type_def) > 0 && scope_fn::shown_name(f, v#index) == name {
+      return v.type_def[0]!;
+    }
+  }
   ir::TyVoid
 }
 
@@ -1372,7 +1378,7 @@ fn walk_fn_lints(
       }
       return;
     }
-    SFor { binds: fbinds, source, filter, body } => {
+    SFor { binds: fbinds, source, par, filter, body } => {
       check_reads_of_spent(cx, source, moved_vars, spent_seen, "");
       walk_loop_source(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
       saved_len = len(loop_vars);
@@ -1390,6 +1396,16 @@ fn walk_fn_lints(
       for fbn in fbinds {
         if !loop_defined.contains(fbn) {
           loop_defined += [fbn];
+        }
+      }
+      if par != null {
+        match cx.p.nodes[par!] {
+          SPar { var: row } => {
+            if !loop_defined.contains(row) {
+              loop_defined += [row];
+            }
+          },
+          _ => {}
         }
       }
       if filter != null {

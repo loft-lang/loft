@@ -749,10 +749,13 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
                 NdBlock { block } => block[0].result[0] ?? el::def(e, def_nr).attributes[len(args) - 1]!.typedef[0],
                 _ => el::def(e, def_nr).attributes[len(args) - 1]!.typedef[0]
               };
-              // (A text read off the record is a view of it.)
+              // (A text staged off a record is typed as borrowing the record it is read from, the
+              // rebuilt local or one that may share its store; the work variable holds the bytes
+              // and is released like any other.)
               text_view = el_types::base(tp) is TyText && match el_ir::unspan(args[-1]) { NdCall { def_nr: tvd, args: _ } => el::def(e, tvd).name == "OpGetText", _ => false };
               if text_view {
-                tp = ir::TyText { dep: [v] };
+                troot = place_root(e, el_ir::unspan(args[-1]));
+                tp = ir::TyText { dep: [if troot >= 0 { troot } else { v }] };
               }
               tmp = -1;
               soff = match el_ir::unspan(args[1]!) { NdInt { n: son } => son, _ => -1 };
@@ -764,9 +767,6 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               }
               if tmp < 0 {
                 tmp = el_vars::work_ref(vars, tp);
-              }
-              if text_view {
-                el_vars::set_skip_free(vars, tmp, "parse_object_field");
               }
               staged += [el_ir::v_set(tmp, args[-1])];
               ops[op#index] = ir::NdCall { def_nr: def_nr, args: args[..-1] + [ir::NdVar { n: tmp }] };

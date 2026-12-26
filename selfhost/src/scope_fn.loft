@@ -52,6 +52,29 @@ pub fn written_name(f: ir::Function, v: integer) -> text {
   nm[0..h!]
 }
 
+// `Function::shown_name`: the written name, and for the result of a `par` loop the name its
+// clause gives it.  For a message only.
+pub fn shown_name(f: ir::Function, v: integer) -> text {
+  nm = written_name(f, v);
+  // (The row counts as named by the program, so its label is empty.)
+  if f.variables[v]?.user_named ?? false { par_row_name(nm) } else { nm }
+}
+
+// `_r_par1`, the local a `par(r = …)` loop makes for its result, is the author's `r`; any other
+// name is itself.
+pub fn par_row_name(nm: text) -> text {
+  cut = nm.rfind("_par") ?? 0;
+  if !nm.starts_with("_") || cut <= 1 || cut + 4 >= len(nm) {
+    return nm;
+  }
+  for ch in nm[cut + 4..] {
+    if ch < '0' || ch > '9' {
+      return nm;
+    }
+  }
+  nm[1..cut]
+}
+
 pub fn is_argument(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
   if x == null { false } else { x.argument }

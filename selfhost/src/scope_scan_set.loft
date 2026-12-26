@@ -63,6 +63,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     },
     _ => {}
   }
+  scope_drops::par_row_bound(s, b, f, v, value);
   t = scope_fn::tp(f, v);
   // A fn-ref binding takes the generic legs below (its deps reserved, its first bind registered
   // with its closure record after it); its rebind and scope-end releases live in `convert`

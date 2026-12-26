@@ -1387,8 +1387,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         if ovba >= 0 && !el_types::deps(ovret).contains(ovba) {
           e.b.data.definitions[e.context].returned = [el_types::with_deps(ovret, el_types::deps(ovret) + [ovba])];
         }
+      } else {
+        _joined = merge_join_params(e, vars, code, []);
       }
-    } else if !e.first_pass {
+    } else if e.first_pass {
+      _merged = merge_join_params(e, vars, code, []);
+    } else {
       // A `??` tail viewing parameters alone answers that view (`MergeAttr`), before any
       // delivery is asked of it.
       ncc_tail = !was_null_tail && match body_tail(code) { NdBlock { block } => block[0].name == "ncc" || block[0].name == "ncr", _ => false };
@@ -1634,6 +1638,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           e.b.data.definitions[e.context].returned = [el_types::with_deps(el_types::without_deps(result), if rba >= 0 { [rba] } else { [el_types::MARKER] })];
         }
       }
+      // (A join no leg above answers, its arms viewing parameters alone.)
+      if built == null && !was_null_tail {
+        built = merge_join_params(e, vars, code, []);
+        if_copied = built != null;
+      }
       kind = el_ex_copy::tail_kind(e, vars, code);
       // A tail already refused is no second refusal.
       if built != null && if_copied {
@@ -1670,6 +1679,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           NdVar { n: p1tv } => if p1tv != p1buf && !vars.vars[p1tv].argument && !el_ex_copy::views_local(vars, p1tv) && heap_def(el_vars::tp(vars, p1tv)) >= 0 && el_ex_copy::child_allocs(e, vars, code, p1tv) < 2 {
             el_trace::retpromo(e, vars, p1tv, "Bind");
           },
+          NdIf { cond: _, t: _, f: _ } => { _p1join = merge_join_params(e, vars, code, []); },
           // (A template tail built in its own builder: `Bind` on that builder, `@FR-F-Target-Pos`.)
           NdBlock { block: p1fb } => if p1fb[0].name == "Formatted object" && len(p1fb[0].operators) > 0 {
             match el_ir::unspan(el_ir::last(p1fb[0].operators)) {
@@ -1678,7 +1688,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
               },
               _ => {}
             }
-          },
+          } else { _p1match = merge_join_params(e, vars, code, []); },
           _ => {}
         }
       }
@@ -1810,6 +1820,13 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         brb = if (starts_with(ir::def_label(el::def(e, e.context)), "n___dflt_") || ir::def_label(el::def(e, e.context)).contains("___dflt_")) && el_ex_return::return_buffer(e, vars) >= 0 { el_ex_return::return_buffer(e, vars) } else { rb };
         if len(bl.operators) > 0 {
           bl.result = [if used_ret_join { result } else { el_types::with_deps(el_types::without_deps(result), [brb]) }];
+          // (An earlier `return` renamed the buffer; the join at the tail borrows parameters.)
+          if buf >= 0 && bound == null {
+            match merge_join_params(e, vars, ir::NdBlock { block: [bl] }, [brb]) ?? ir::NdNull {
+              NdBlock { block: mjb } => { bl = mjb[0]; },
+              _ => {}
+            }
+          }
         }
         code = ir::NdBlock { block: [bl] };
         if mat_tail && attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
@@ -2350,6 +2367,40 @@ fn generic_promote_ok(e: el::El) -> boolean {
     TyReference { n: gd } => gd >= 0 && el::def(e, gd).name.starts_with("__tuple<"),
     _ => false
   }
+}
+
+// `RetPromotion::MergeAttr` for a join at the tail — an `if` or a `match`, a `return` inside an
+// arm included — whose value borrows visible parameters and no local: the result borrows those
+// parameters beside `own` (the buffer an earlier exit answers in), and the arms stand as they are;
+// an arm that views a local of its own is copied by the scope pass.  Null for any other tail.
+fn merge_join_params(e: el::El, vars: el_vars::Vars, code: ir::Node, own: vector<integer>) -> ir::Node? {
+  if e.ret_site_unsettled {
+    return null;
+  }
+  bl = match code { NdBlock { block } => block[0], _ => return null };
+  if len(bl.operators) == 0 {
+    return null;
+  }
+  join = match el_ir::unspan(el_ir::last(bl.operators)) {
+    NdIf { cond: _, t: _, f: _ } => true,
+    NdBlock { block: jb } => jb[0].name == "scalar_match" || jb[0].name == "match",
+    _ => false
+  };
+  lent = el_types::deps(vars.tail_tp[0] ?? ir::TyVoid);
+  ret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+  if !join || len(lent) == 0 || heap_def(el_types::base(ret)) < 0 || !visible_params_only(e, vars, lent) {
+    return null;
+  }
+  dep = el_types::deps(ret);
+  for p in lent {
+    a = attr_nr(el::def(e, e.context), el_vars::name_of(vars, p));
+    if a >= 0 && !dep.contains(a) {
+      dep += [a];
+    }
+  }
+  e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, dep)];
+  bl.result = [el_types::with_deps(el_types::without_deps(ret), own + lent)];
+  ir::NdBlock { block: [bl] }
 }
 
 pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -> ir::Node? {

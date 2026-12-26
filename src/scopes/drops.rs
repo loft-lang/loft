@@ -94,6 +94,67 @@ impl Scopes<'_> {
             && !crate::env_once!(std::env::var_os("LOFT_NO_UNBUILT_BUFFER_HOOK").is_some())
     }
 
+    /// `@FR-H-Drop`, loft#3053 — `v` is bound to `value`: where that is a `par` loop's row whose
+    /// round runs its hook ([`Function::is_par_row`]), the loop runs those of the rows it did not
+    /// reach.
+    pub(super) fn par_row_bound(
+        &mut self,
+        v: u16,
+        value: &Value,
+        function: &Function,
+        data: &Data,
+    ) {
+        let row = data.def_nr("n_parallel_buf_get_ref");
+        if !function.is_par_row(v) {
+            return;
+        }
+        let Some(&len) = function.tp(v).depend().first() else {
+            return;
+        };
+        let len = *self.var_mapping.get(&len).unwrap_or(&len);
+        let mut index = None;
+        value.walk(&mut |n| {
+            if let Value::Call(d, args) = n
+                && *d == row
+                && let Some(Value::Var(i)) = args.first().map(Value::unspan)
+            {
+                index = Some(*i);
+            }
+        });
+        let Some(index) = index.filter(|_| self.par_rows.contains_key(&len)) else {
+            return;
+        };
+        let mut read = value.clone();
+        let to = *self.var_mapping.get(&index).unwrap_or(&index);
+        if to != index {
+            crate::parser::collections::replace_var_in_ir(&mut read, index, &Value::Var(to));
+        }
+        let cascade = data.release_cascade_nr(function.tp(v));
+        let hook = v_if(
+            Value::Call(data.def_nr("OpConvBoolFromRef"), vec![read.clone()]),
+            Value::Call(cascade, vec![read]),
+            Value::Null,
+        );
+        self.par_unreached.insert(len, (to, hook));
+    }
+
+    /// The hooks of the rows the `par` loop with its row count in `len` did not reach, in their
+    /// order: the workers made them, and no round releases them.
+    pub(super) fn par_unreached_hooks(&self, len: u16, data: &Data) -> Option<Value> {
+        let (index, hook) = self.par_unreached.get(&len)?;
+        let i = || Value::Var(*index);
+        let next = Value::Call(data.def_nr("OpAddInt"), vec![i(), Value::Int(1)]);
+        let past = Value::Call(data.def_nr("OpLeInt"), vec![Value::Var(len), i()]);
+        Some(crate::data::v_loop(
+            vec![
+                v_set(*index, next),
+                v_if(past, Value::Break(0), Value::Null),
+                hook.clone(),
+            ],
+            "par rows not reached",
+        ))
+    }
+
     /// The scope-end hook for `v` at THIS exit, or `None` where the exit has already placed it.
     ///
     /// One home for the two ways a hook can already be accounted for at a sweep: the per-arm
@@ -1115,7 +1176,7 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
         // buffer nobody bound handed its value somewhere that releases it (a field, an
         // argument), and cascading over the buffer as well releases twice — measured on
         // `b.v = mkv()`, which doubles on `--native` where the field's place IS the buffer.
-        Type::Vector(_, _) if function.is_self_dropping_buffer(v) => v,
+        Type::Vector(_, _) if function.is_self_dropping_buffer(v) || function.is_par_row(v) => v,
         // The holder a function value's answer is lifted into, for an element read out of it: no
         // buffer names that store, so the holder is its owner (loft#2984).
         // @FR-O-Proxy asks free — the hook is that owner's release.
