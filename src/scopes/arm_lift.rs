@@ -394,6 +394,66 @@ impl Scopes<'_> {
         }
     }
 
+    /// Homes the text local a value block hands out at the function's body scope, its init at
+    /// the root.
+    pub(super) fn home_text_tail(&mut self, orig: u16, function: &Function) {
+        let v = *self.var_mapping.get(&orig).unwrap_or(&orig);
+        if !self.var_scope.contains_key(&v)
+            && !function.is_argument(v)
+            && !function.is_skip_free(v)
+            && matches!(function.tp(v).base(), Type::Text(_))
+            && !self.lift_texts.contains(&v)
+        {
+            self.var_scope.insert(v, 1);
+            self.var_order.push(v);
+            self.lift_texts.push(v);
+        }
+    }
+
+    /// `@FR-H-Free` — the text locals the value blocks of loop `lp` hand out, homed BEFORE the
+    /// body is scanned.  The scan places each exit's frees as it reaches it, so a home made at
+    /// its block was missing from every `return` ahead of that block, and the text of the last
+    /// pass was left behind.  Only where the body returns.  `LOFT_NO_LOOP_TEXT_HOME=1` homes
+    /// each at its block.
+    pub(super) fn pre_home_loop_text_tails(
+        &mut self,
+        lp: &crate::data::Block,
+        function: &Function,
+    ) {
+        if !lp.operators.iter().any(holds_return)
+            || crate::env_once!(std::env::var_os("LOFT_NO_LOOP_TEXT_HOME").is_some())
+        {
+            return;
+        }
+        let mut bound = Vec::new();
+        for op in &lp.operators {
+            self.walk_text_homes(op, &mut bound, function);
+        }
+    }
+
+    /// (`bound`: what the walk met a bind of already, in the scan's order; a local bound ahead
+    /// of its block is that scope's own.)
+    fn walk_text_homes(&mut self, node: &Value, bound: &mut Vec<u16>, function: &Function) {
+        if let Value::Block(bl) = node.unspan()
+            && matches!(bl.result.base(), Type::Text(_))
+            && let Some(last) = bl.operators.last()
+        {
+            let mut tails = Vec::new();
+            super::scan::tail_vars_through_arms(last, &mut tails);
+            for t in tails {
+                if !bound.contains(&t) {
+                    self.home_text_tail(t, function);
+                }
+            }
+        }
+        node.for_each_child(&mut |child| self.walk_text_homes(child, bound, function));
+        if let Value::Set(v, _) = node.unspan()
+            && !bound.contains(v)
+        {
+            bound.push(*v);
+        }
+    }
+
     fn walk_pre_lift(&mut self, node: &Value, function: &mut Function, data: &Data) {
         if let Value::Set(ov, rhs) = node.unspan() {
             let v = *self.var_mapping.get(ov).unwrap_or(ov);
@@ -1431,4 +1491,13 @@ fn lift_arm_moves(s: &Scopes<'_>, bound: u16, function: &Function) -> bool {
             function.tp(bound).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
         )
+}
+
+fn holds_return(node: &Value) -> bool {
+    if matches!(node.unspan(), Value::Return(_)) {
+        return true;
+    }
+    let mut found = false;
+    node.for_each_child(&mut |child| found = found || holds_return(child));
+    found
 }

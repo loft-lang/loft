@@ -1428,6 +1428,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       }
       scope_scan_set::pre_arm_loop_literal_buffers(s, b, lp, f);
       scope_args::pre_make_loop_arm_lifts(s, b, lp, f);
+      pre_home_loop_text_tails(s, lp, f);
       ls = scope_convert::convert(s, b, lp, f, false);
       owned_after_body = copy_ints(s.owned_refs);
       s.owned_refs.clear();
@@ -1654,14 +1655,7 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
     if k > 0 {
       tail_vars_through_arms(bl.operators[k - 1]!, tails);
     }
-    for orig_ret in tails {
-      ret_v = mapped(s, orig_ret);
-      if !in_scope(s, ret_v) && !scope_fn::is_argument(f, ret_v) && !scope_fn::is_skip_free(f, ret_v) && scope_fn::is_text(scope_fn::tp(f, ret_v)) && !scope_fn::has(s.lift_texts, ret_v) {
-        set_scope_of(s, ret_v, 1);
-        s.var_order += [ret_v];
-        s.lift_texts += [ret_v];
-      }
-    }
+    for orig_ret in tails { home_text_tail(s, mapped(s, orig_ret), f); }
   }
   // `@FR-H-Free` — a keyed value block answering a copy made in one of its arms (the block's type
   // names the copy, `keyed_field_copy_out`) hands that copy up to the frame: homed at the body
@@ -2358,6 +2352,56 @@ pub fn ncc_in_binding_turn(s: Scopes, v: integer, value: ir::Node, f: ir::Functi
     oi -= 1;
   }
   s.var_order += [v];
+}
+
+// Homes the text local a value block hands out at the function's body scope, its init at the root.
+fn home_text_tail(s: Scopes, ret_v: integer, f: ir::Function) {
+  if !in_scope(s, ret_v) && !scope_fn::is_argument(f, ret_v) && !scope_fn::is_skip_free(f, ret_v) && scope_fn::is_text(scope_fn::tp(f, ret_v)) && !scope_fn::has(s.lift_texts, ret_v) {
+    set_scope_of(s, ret_v, 1);
+    s.var_order += [ret_v];
+    s.lift_texts += [ret_v];
+  }
+}
+
+// `@FR-H-Free`: the text locals the value blocks of loop `lp` hand out, homed before the body is
+// scanned.  The scan places each exit's frees as it reaches it, so a home made at its block was
+// missing from every `return` ahead of that block, and the text of the last pass was left behind.
+// Only where the body returns.  `LOFT_NO_LOOP_TEXT_HOME=1` homes each at its block.
+fn pre_home_loop_text_tails(s: Scopes, lp: ir::Block, f: ir::Function) {
+  if len([for op in lp.operators if holds_return(op) { 1 }]) == 0 || env_variable("LOFT_NO_LOOP_TEXT_HOME") != null {
+    return;
+  }
+  bound: vector<integer> = [];
+  for op in lp.operators { walk_text_homes(s, op, bound, f); }
+}
+
+fn holds_return(n: ir::Node) -> boolean {
+  if scope_fn::unspan(n) is NdReturn {
+    return true;
+  }
+  for c in scope_fn::children(n) { if holds_return(c) { return true; } }
+  false
+}
+
+// (`bound`: what the walk met a bind of already, in the scan's order; a local bound ahead of its
+// block is that scope's own.)
+fn walk_text_homes(s: Scopes, n: ir::Node, bound: vector<integer>, f: ir::Function) {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) > 0 && scope_fn::is_text(bl.result[0] ?? ir::TyVoid) {
+        tails: vector<integer> = [];
+        tail_vars_through_arms(bl.operators[len(bl.operators) - 1]!, tails);
+        for t in tails { if !scope_fn::has(bound, t) { home_text_tail(s, mapped(s, t), f); } }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) { walk_text_homes(s, c, bound, f); }
+  match scope_fn::unspan(n) {
+    NdSet { var } => { if !scope_fn::has(bound, var) { bound += [var]; } },
+    _ => {}
+  }
 }
 
 // Collects every local a value tail hands out, through trailing value blocks and both arms of an

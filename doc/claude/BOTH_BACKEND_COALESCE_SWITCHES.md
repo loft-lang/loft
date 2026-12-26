@@ -250,6 +250,10 @@ A loop's arm lifts (`x = alt(x) ?? y`) are made before its body is scanned, so a
 the bind frees them (`@FR-O-Complete`; `Scopes::pre_make_loop_arm_lifts`); **`LOFT_NO_LOOP_PRE_LIFT=1`**
 makes each at its bind, and a `return` before it leaks the store the last pass left there.
 Guards `loft-suite/rules/ownership/O-Complete/an-arm-lift-in-a-loop-is-released-at-an-early-return-ahead-of-its-bind.loft`.
+The text a value block in a loop hands out (`v[0]!`, `f(r) ?? continue`) is homed the same way where the
+body returns (`@FR-H-Free`; `Scopes::pre_home_loop_text_tails`); **`LOFT_NO_LOOP_TEXT_HOME=1`** homes it at
+its block, and a `return` before it leaks the last pass's text on the interpreter.  Guard
+`tests/scripts/3104-a-return-in-a-loop-releases-the-text-a-later-block-read.loft`.
 An arm that names the local it rebinds keeps the record (`x = alt(x) ?? x`), also when an earlier
 block bound and ended a local of that name: the arm is read through the split `(B-Scope)` made of
 the name (`@FR-H-Drop`, `arm_bind`).  **`LOFT_NO_SELF_REBIND_MAPPED=1`** compares the parser's

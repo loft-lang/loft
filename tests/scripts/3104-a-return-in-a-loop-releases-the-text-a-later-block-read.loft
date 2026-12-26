@@ -1,0 +1,96 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_TEXT_TIMELINE=fail
+//
+// loft#3104.  A text read out of a value block in a loop (`v[0]!`, `f(r) ?? continue`,
+// `{ s = …; s }`) has one buffer for the whole function.  A `return` written ahead of the block in
+// the body left without releasing it, so each call left the last pass's text behind.
+//
+// @FR-H-Free: every buffer a frame holds is released on every way out of it.
+//
+// Axes: what the block is; where the `return` stands (ahead, behind, in a nested loop, beside a
+// `break`); a local of the same name bound ahead of the block, whose home is its own scope.
+//
+// @falsified-at: 1cde92b4 — the text ledger counts one orphaned buffer a call for the first four
+
+fn opt(a: text) -> text? { if a == "none" { null } else { "{a}.{a}" } }
+
+fn an_element(rows: vector<text>) -> integer {
+  n = 0;
+  for r in rows {
+    if r == "end" { return n; }
+    n += len(r.split(',')[0]!);
+  }
+  n + 100
+}
+
+fn or_continue(rows: vector<text>) -> integer {
+  n = 0;
+  for r in rows {
+    if r == "end" { return n; }
+    t = opt(r) ?? continue;
+    n += len(t);
+  }
+  n + 100
+}
+
+fn a_block(rows: vector<text>) -> integer {
+  n = 0;
+  for r in rows {
+    if r == "end" { return n; }
+    n += len({ s = "x{r}"; s });
+  }
+  n + 100
+}
+
+fn nested(rows: vector<text>) -> integer {
+  n = 0;
+  for r in rows {
+    for q in 0..2 {
+      if r == "end" && q == 1 { return n; }
+      n += len(r.split(',')[0]!);
+    }
+  }
+  n + 100
+}
+
+fn behind_and_beside(rows: vector<text>, stop: text) -> integer {
+  n = 0;
+  for r in rows {
+    if r == stop { break; }
+    n += len(r.split(',')[0]!);
+    if r == "end" { return n; }
+  }
+  n + 100
+}
+
+fn a_name_bound_ahead(rows: vector<text>) -> text {
+  out = "";
+  for r in rows {
+    s = "<{r}>";
+    if r == "end" { return "{out}{s}"; }
+    out += { s += "!"; s };
+    out += { u = "{r}-"; u };
+  }
+  out
+}
+
+fn test_every_way_out() {
+  rows = ["one,two", "none", "end", "after"];
+  assert(an_element(rows) == 7, "an element: {an_element(rows)}");
+  assert(or_continue(rows) == 15, "or continue: {or_continue(rows)}");
+  assert(a_block(rows) == 13, "a block: {a_block(rows)}");
+  assert(nested(rows) == 17, "nested: {nested(rows)}");
+  assert(an_element(["one,two"]) == 103, "to the end: {an_element(["one,two"])}");
+}
+
+fn test_a_return_behind_the_block_and_a_break_beside_it() {
+  rows = ["one,two", "none", "end", "after"];
+  assert(behind_and_beside(rows, "none") == 103, "the break: {behind_and_beside(rows, "none")}");
+  assert(behind_and_beside(rows, "-") == 10, "the return: {behind_and_beside(rows, "-")}");
+}
+
+fn test_a_name_bound_ahead_of_its_block() {
+  got = a_name_bound_ahead(["a", "b", "end"]);
+  assert(got == "<a>!a-<b>!b-<end>", "{got}");
+}

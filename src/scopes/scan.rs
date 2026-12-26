@@ -564,6 +564,7 @@ impl Scopes<'_> {
                 // rebind needs the pairing before the body's statements are scanned.
                 self.pre_arm_loop_literal_buffers(lp, function, data);
                 self.pre_make_loop_arm_lifts(lp, function, data);
+                self.pre_home_loop_text_tails(lp, function);
                 let ls = self.convert(lp, function, data, false);
                 // A local owned on entry to the loop AND at the end of its body is owned after
                 // it, whether the body ran no passes or many, so it keeps its entry — at the
@@ -747,17 +748,7 @@ impl Scopes<'_> {
                         }
                     }
                     for orig_ret in tails {
-                        let ret_v = *self.var_mapping.get(&orig_ret).unwrap_or(&orig_ret);
-                        if !self.var_scope.contains_key(&ret_v)
-                            && !function.is_argument(ret_v)
-                            && !function.is_skip_free(ret_v)
-                            && matches!(function.tp(ret_v).base(), Type::Text(_))
-                            && !self.lift_texts.contains(&ret_v)
-                        {
-                            self.var_scope.insert(ret_v, 1);
-                            self.var_order.push(ret_v);
-                            self.lift_texts.push(ret_v);
-                        }
+                        self.home_text_tail(orig_ret, function);
                     }
                 }
                 // `@FR-H-Free` — a keyed value block answering a copy made in one of its arms
