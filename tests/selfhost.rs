@@ -45,6 +45,7 @@ selfhost_files! {
     the_selfhost_auto_install_tests_pass => "auto_install_test.loft",
     the_selfhost_backslash_path_tests_pass => "backslash_path_test.loft",
     the_selfhost_bodies_tests_pass => "bodies.loft",
+    the_selfhost_cache_gc_tests_pass => "cache_gc_test.loft",
     the_selfhost_cgen_split_tests_pass => "cgen_split_test.loft",
     the_selfhost_cgen_tail_tests_pass => "cgen_tail_test.loft",
     the_selfhost_cgen_tidy_tests_pass => "cgen_tidy_test.loft",
@@ -53,6 +54,7 @@ selfhost_files! {
     the_selfhost_cgen_units_tests_pass => "cgen_units_test.loft",
     the_selfhost_cgen_wide_ledger_tests_pass => "cgen_wide_ledger_test.loft",
     the_selfhost_compat_tests_pass => "compat_test.loft",
+    the_selfhost_develop_tests_pass => "develop_test.loft",
     the_selfhost_diagnostics_text_tests_pass => "diagnostics_text_test.loft",
     the_selfhost_fill_tests_pass => "fill_test.loft",
     the_selfhost_frame_tests_pass => "frame_test.loft",
@@ -66,6 +68,7 @@ selfhost_files! {
     the_selfhost_loft_version_tests_pass => "loft_version_test.loft",
     the_selfhost_lower_tests_pass => "lower_test.loft",
     the_selfhost_maintain_tests_pass => "maintain_test.loft",
+    the_selfhost_manifest_judge_tests_pass => "manifest_judge_test.loft",
     the_selfhost_migrate_long_tests_pass => "migrate_long_test.loft",
     the_selfhost_narrow_tests_pass => "narrow_test.loft",
     the_selfhost_new_tests_pass => "new_test.loft",
@@ -110,22 +113,24 @@ fn every_selfhost_test_file_has_its_test() {
 /// program with `fn twice` and `fn main`, and a file that is no image) and every kernel of
 /// `selfhost/kernels/`.
 fn selfhost_file_passes(file: &str) {
-    // A `cgen_*` file tests one module of `loft_cgen` that imports nothing, a `registry_*` file one
-    // of `selfhost/src` that reads triggers with the lexer, a `diagnostics_*` file two modules of
-    // `loft_syntax`: each compiles those alone, not the package.
+    // A `cgen_*` file tests one module of `loft_cgen` that imports nothing, a `registry_*` or
+    // `manifest_*` file one of `selfhost/src` that reads with the lexer, a `diagnostics_*` file two
+    // modules of `loft_syntax`: each compiles those alone, not the package.
     let module_dirs: &[&str] = if file == "cgen_wide_ledger_test.loft" {
         &["lib/loft_ir/src", "lib/loft_cgen/src"]
     } else if file == "lifetime_report_test.loft" {
         &["lib/loft_ir/src", "lib/loft_opt/src", "selfhost/src"]
-    } else if file == "backslash_path_test.loft" {
+    } else if file == "backslash_path_test.loft" || file == "cache_gc_test.loft" {
         &["selfhost/src", "lib/process/src"]
+    } else if file == "develop_test.loft" {
+        &["selfhost/src"]
     } else if file == "superseded_lib_test.loft" {
         &["lib/process/src"]
     } else if file.starts_with("cgen_") {
         &["lib/loft_cgen/src"]
     } else if file.starts_with("diagnostics_") {
         &["lib/loft_syntax/src"]
-    } else if file.starts_with("registry_") {
+    } else if file.starts_with("registry_") || file.starts_with("manifest_") {
         &["selfhost/src", "lib/loft_syntax/src"]
     } else {
         &[]

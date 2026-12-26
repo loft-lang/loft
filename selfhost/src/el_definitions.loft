@@ -51,6 +51,7 @@ use el_walk_replace;
 use el_ir;
 use own;
 use el_def_package;
+use el_manifest;
 use diagnostics;
 use el_keys;
 use el_head_cells;
@@ -103,6 +104,9 @@ pub fn boxed_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
 // the standard library or under `LOFT_NO_HEADER_SWEEP`.
 pub fn first_pass_walks(e: el::El, tree: integer) {
   el::reset_uses(e);
+  if len(e.loading) == 0 {
+    el_manifest::judge_own(e);
+  }
   // The body sweep reads under the source the header sweep read under: what it recorded is
   // keyed by that source.
   entry_source = e.source;

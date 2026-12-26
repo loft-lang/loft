@@ -2560,7 +2560,7 @@ fn a_placed_package_links_its_shim_and_loads_its_constants() {
     let files = [
         (
             "lib/twice/loft.toml",
-            "[package]\nname    = \"twice\"\nversion = \"0.1.0\"\nloft    = \">=0.8\"\n\n\
+            "[package]\nname    = \"twice\"\nversion = \"0.1.0\"\nloft    = \">=2026.8.20260803\"\n\n\
              [library]\nentry = \"src/twice.loft\"\n\n[c]\nshim = \"shim/twice.c\"\n",
         ),
         (
@@ -3165,7 +3165,7 @@ fn a_placed_library_links_its_body_types_operators_and_native_bindings() {
     fa::create_dir_all(dir.join("lib/nb/src")).expect("lib dir");
     fa::write(
         dir.join("lib/nb/loft.toml"),
-        "[library]\nname = \"nb\"\nversion = \"0.0.1\"\nentry = \"src/nb.loft\"\n\n\
+        "[package]\nname = \"nb\"\nversion = \"0.0.1\"\n\n[library]\nentry = \"src/nb.loft\"\n\n\
          [native]\nin_binary = true\n",
     )
     .expect("write a manifest");
@@ -3218,7 +3218,7 @@ fn a_library_built_apart_binds_its_optional_c_library_lazily() {
     fa::create_dir_all(dir.join("lib/ob/src")).expect("lib dir");
     fa::write(
         dir.join("lib/ob/loft.toml"),
-        "[library]\nname = \"ob\"\nversion = \"0.0.1\"\nentry = \"src/ob.loft\"\n\n\
+        "[package]\nname = \"ob\"\nversion = \"0.0.1\"\n\n[library]\nentry = \"src/ob.loft\"\n\n\
          [c]\noptional-libs = \"libloft_absent_guard.so.1\"\n",
     )
     .expect("write a manifest");
@@ -4827,7 +4827,7 @@ fn a_package_test_calls_its_in_binary_natives_on_every_run() {
     let files = [
         (
             "loft.toml",
-            "[package]\nname = \"ib\"\nversion = \"0.1.0\"\nloft = \">=0.8\"\n\n\
+            "[package]\nname = \"ib\"\nversion = \"0.1.0\"\nloft = \">=2026.6.0\"\n\n\
              [library]\nentry = \"src/ib.loft\"\n\n[native]\nin_binary = true\n",
         ),
         (
@@ -6317,6 +6317,54 @@ fn a_timed_build_keeps_the_cost_of_each_file() {
             row[at].parse::<u64>().is_ok_and(|n| n > 0),
             "{what}: {table}"
         );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// loft#3110, `@FR-F-Reach` — a library's re-exported module is reached by its name in every build of a
+/// program: the build that places the library writes its header again, and the next one places
+/// it from that.  The answers are by hand: `wide` doubles.
+/// @falsified-at 7a55ad76c6 (the third build answers "Unknown library 'shape'").
+#[test]
+fn a_librarys_module_keeps_its_name_in_every_build() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("module_name");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/geo/src")).expect("lib dir");
+    let files = [
+        (
+            "lib/geo/loft.toml",
+            "[package]\nname = \"geo\"\nversion = \"0.1.0\"\n",
+        ),
+        (
+            "lib/geo/src/geo.loft",
+            "pub use shape::*;\nuse shape as s;\n",
+        ),
+        (
+            "lib/geo/src/shape.loft",
+            "pub struct Box { pub w: integer }\n\
+             pub fn box_of(w: integer) -> Box { Box { w: w } }\n\
+             pub fn wide(b: const Box) -> integer { b.w * 2 }\n",
+        ),
+        (
+            "main.loft",
+            "use geo::*;\nfn main() { println(\"{wide(shape::box_of(20))} {wide(s::box_of(1))}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let mut was = 20;
+    for next in [21, 22, 23, 24] {
+        let step = build(loft, &dir);
+        assert_eq!(step.answer, format!("{} 2", was * 2), "with {was}");
+        edit(
+            &dir,
+            "main.loft",
+            &format!("box_of({was})"),
+            &format!("box_of({next})"),
+        );
+        was = next;
     }
     let _ = fa::remove_dir_all(&dir);
 }

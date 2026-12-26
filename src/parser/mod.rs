@@ -1136,6 +1136,8 @@ pub struct Parser {
     /// The manifest errors already reported by [`report_manifest_errors`]: each file's parse
     /// reads the manifests again, and an error is the author's to fix once.
     reported_manifest_errors: Vec<crate::manifest::ManifestError>,
+    /// The program's own manifest was held against the list ([`Self::judge_own_manifest`]).
+    judged_own_manifest: bool,
     /// The errors of the manifests this parse read since the last report
     /// ([`Parser::read_manifest`]), each once — the parse's own (`@FR-C-Own`).  A cell, because
     /// a manifest is read from helpers that see the parser through `&`.
@@ -3037,6 +3039,7 @@ impl Parser {
             auto_use_catalog_builders: None,
             auto_use_catalog_ambiguous: None,
             reported_manifest_errors: Vec::new(),
+            judged_own_manifest: false,
             manifest_errors: std::cell::RefCell::default(),
             compile_pos: None,
             parsing: false,

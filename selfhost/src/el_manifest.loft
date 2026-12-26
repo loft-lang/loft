@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F16 — Functions & declarations, part: a package's own `loft.toml`, judged once before its
+// first walk (`manifest_judge` holds it against the list).
+use diagnostics;
+use el;
+use el_def_package;
+use manifest_judge;
+use registry_list;
+
+// Something on this machine answers dependency `name` where the resolution looks: a package or a
+// file of that name in a library directory, beside the project, or a cached release.
+fn answered(e: el::El, root: text, name: text) -> boolean {
+  dirs = ["{root}/lib", el_def_package::script_dir(root), "{el_def_package::home_dir()}/.loft/lib"];
+  dirs += [for d in e.flag_lib_dirs { d }];
+  dirs += [for d in e.lib_dirs { d }];
+  dirs += [for d in (env_variable("LOFT_LIB") ?? "").split(':') { d }];
+  for d in dirs {
+    if d != "" && (exists("{d}/{name}") || exists("{d}/{name}.loft")) {
+      return true;
+    }
+  }
+  len(el_def_package::cached_versions(name)) > 0
+}
+
+// `Parser::judge_own_manifest`: the manifest of the package the program lies in, held against the
+// list.  Its author is the one reader who can change it, so a package reached by `use` is never
+// judged, and neither is a published release in the registry cache.  A dependency nothing answers
+// is held against the registry's index as it lies on this machine; without an index nothing is
+// said, and nothing is fetched.
+pub fn judge_own(e: el::El) {
+  if e.default || e.entry == "" {
+    return;
+  }
+  root = el_def_package::package_root(el::absolute(e.entry));
+  if root == "" || root.starts_with("{el_def_package::home_dir()}/.loft/registry/") {
+    return;
+  }
+  toml = "{root}/loft.toml";
+  judged = manifest_judge::judge(file(toml).content() ?? "");
+  for f in judged.findings {
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, f.code, f.message, toml, f.line, f.col);
+  }
+  open = [for w in judged.wanted if !answered(e, root, w.name) { w }];
+  if len(open) == 0 {
+    return;
+  }
+  index = registry_list::index_packages(file("{el_def_package::home_dir()}/.loft/registry/index.json").content() ?? "");
+  if index == null {
+    return;
+  }
+  names = index!.keys();
+  for w in open {
+    if !names.contains(w.name) {
+      near = diagnostics::suggest_similar_capped(w.name, names);
+      hint = if near == "" { "" } else { " — did you mean `{near}`?" };
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "unknown-dependency",
+        "the registry has no package `{w.name}`{hint}  A package of your own is named with its folder: `{w.name} = {{ path = \"../{w.name}\" }}`", toml, w.line, w.col);
+    }
+  }
+}

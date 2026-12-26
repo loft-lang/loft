@@ -23,6 +23,11 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
+dependency was passed over without a word; in your own package it is now an error, with the name
+you probably meant.  A name that a later loft brought, and that changes how the package is built,
+also asks that `loft = ">=…"` starts at that version.  A library you use is never refused for this.
+
 **A `?` on a divisor is refused.**  `a / b?` reads as `a / (b?)`: the `?` gave a missing `b` the
 value 0, and dividing by 0 has no answer either, so for whole numbers it never changed anything,
 and for a `float` it turned "missing" into infinity.  The same goes for `a % b?`, `a /= b?` and
@@ -1214,6 +1219,11 @@ made, so a deep recursion grew in memory.
 
 **A generic function over `text` releases what a `[.., last]` pattern binds.**  Matching the rest of
 a slice inside another match kept one small buffer per call on the interpreter.
+
+**An arm that returns on every path leaves the other arms alone.**  In
+`cost = match kind { 1 => { if member { return 5; } else { return 6; } }, _ => 7 + kind }` the
+interpreter answered null for every other `kind`; a compiled program was right.  A record handed
+back straight from such a `match` was right in 2026.12.0, every other form was wrong there too.
 
 **A loop's item keeps its value when the body replaces the record it came from.**  In
 `for k in x.sub { x = y; s += "{k.n} "; }`, where `x.sub` holds more records of the type of `x`,
