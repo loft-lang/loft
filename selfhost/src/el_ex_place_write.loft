@@ -13,6 +13,7 @@ use el_vars;
 use el_types;
 use el_ex_call;
 use el_ex_substitute;
+use el_schema;
 
 fn is_keyed_field_in_defs(_e: el::El, _d_nr: integer, _fname: text) -> boolean {
   false
@@ -208,10 +209,196 @@ fn leaf_field_owner_def(e: el::El, vars: el_vars::Vars, place_host: integer, p_c
   -1
 }
 
+// `@FR-B-Disturb`, RE-KEYING — refuse a write of a key field through the lookup itself,
+// `h[k]!.key = v` or `op= v`: the record stays filed under its old key, so no lookup finds it.
+// Asked of the place as it is written, before a compound write binds the record to a temp.  A
+// record the author bound to a name first is `note_key_write`'s.
+pub fn refuse_looked_up_key_write(e: el::El, at: integer, place: ir::Node) {
+  match el_ir::unspan(place) {
+    // A whole tuple is a place per member, and a key's first member stands for them all.
+    NdTuple { items } => if len(items) > 0 { refuse_looked_up_key_write(e, at, items[0]!); },
+    NdCall { def_nr, args } => {
+      offset = match el_ir::unspan(args[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
+      if offset < 0 || !el::def(e, def_nr).name.starts_with("OpGet") {
+        return;
+      }
+      refuse_key_of_lookup(e, at, args[0]!, offset);
+    },
+    _ => {}
+  }
+}
+
+// The same of the record `host` and the byte `offset` written in it.
+pub fn refuse_key_of_lookup(e: el::El, at: integer, host: ir::Node, offset: integer) {
+  key = key_of_lookup(e, host, offset, []);
+  if key != "" {
+    el::diag_error(e, at, "Cannot write to key field {key} create a record instead");
+  } else if answers_by_link(e, host) {
+    for c in e.key_write_checks {
+      if c.at == at && c.offset == offset {
+        return;
+      }
+    }
+    e.key_write_checks += [el::KeyWriteCheck { host: host, offset: offset, at: at, def_nr: e.context }];
+  }
+}
+
+// Does `n` hold a call that answers by `&`?
+fn answers_by_link(e: el::El, n: ir::Node) -> boolean {
+  if match n { NdCall { def_nr } => el::def(e, def_nr).returned_ref, _ => false } {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if answers_by_link(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-B-Disturb` — the same refusal where the lookup stands in a function that answers its
+// record by `&`: `at(h).key = v`.
+pub fn check_key_writes(e: el::El) {
+  checks = e.key_write_checks;
+  e.key_write_checks = [];
+  for c in checks {
+    key = key_of_lookup(e, c.host, c.offset, [KeyFrame { def: c.def_nr }]);
+    if key != "" {
+      el::diag_error(e, c.at, "Cannot write to key field {key} create a record instead");
+    }
+  }
+}
+
+// A call `key_of_lookup` followed: the function, the values handed to it, which stand in the frame
+// before it, and its locals already followed.  The first frame is the function the write is in.
+struct KeyFrame {
+  def: integer,
+  args: vector<ir::Node> = [],
+  followed: vector<integer> = []
+}
+
+// What the function of the last frame answers by `&`, asked as `key_of_lookup` asks a host: each
+// value it returns, at any exit.
+fn key_of_answer(e: el::El, n: ir::Node, offset: integer, frames: vector<KeyFrame>) -> text {
+  match n {
+    NdReturn { inner } => {
+      key = key_of_lookup(e, inner, offset, frames);
+      if key != "" {
+        return key;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    key = key_of_answer(e, c, offset, frames);
+    if key != "" {
+      return key;
+    }
+  }
+  ""
+}
+
+// The key field a local `v` of the last frame's function answers for: of each value it is bound to.
+fn key_of_binds(e: el::El, n: ir::Node, v: integer, offset: integer, frames: vector<KeyFrame>) -> text {
+  match n {
+    NdSet { var, inner } => if var == v {
+      key = key_of_lookup(e, inner, offset, frames);
+      if key != "" {
+        return key;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    key = key_of_binds(e, c, v, offset, frames);
+    if key != "" {
+      return key;
+    }
+  }
+  ""
+}
+
+// The key field that byte `offset` of `host` lies in, as `T.field`, where `host` is a record
+// looked up in a keyed collection: `h[k]`, `h[k]!`, `h[k] ?? d`.  "" for any other host: a place
+// inside the element, or no element at all, whose fields are not the collection's keys.  With
+// `frames` the bodies are final, and a call that answers by `&` is followed into its callee, whose
+// locals and parameters the last frame resolves.
+fn key_of_lookup(e: el::El, host: ir::Node, offset: integer, frames: vector<KeyFrame>) -> text {
+  match el_ir::unspan(host) {
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if len(ops) == 0 {
+        return "";
+      }
+      tail = el_ir::unspan(ops[-1]!);
+      tv = match tail { NdVar { n } => n, _ => -1 };
+      if tv < 0 {
+        return key_of_lookup(e, tail, offset, frames);
+      }
+      for o in ops {
+        held = match el_ir::unspan(o) { NdSet { var, inner } => if var == tv { key_of_lookup(e, inner, offset, frames) } else { "" }, _ => "" };
+        if held != "" {
+          return held;
+        }
+      }
+      ""
+    },
+    NdIf { t: then, f: els } => {
+      first = key_of_lookup(e, then, offset, frames);
+      if first != "" { first } else { key_of_lookup(e, els, offset, frames) }
+    },
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).returned_ref && len(frames) > 0 {
+        // A function met again on its own way down answers what its other exits do.
+        for f in frames {
+          if f#index > 0 && f.def == def_nr {
+            return "";
+          }
+        }
+        body = el::def(e, def_nr).code[0] ?? ir::NdNull;
+        inside = frames + [KeyFrame { def: def_nr, args: args }];
+        key = key_of_answer(e, body, offset, inside);
+        if key != "" {
+          return key;
+        }
+        // The body's last value is an answer too: the scope pass has not made it a `return` yet.
+        last = match el_ir::unspan(body) { NdBlock { block } => block[0].operators[-1] ?? ir::NdNull, _ => body };
+        return key_of_lookup(e, last, offset, inside);
+      }
+      // A name handed to a `&` parameter: the link to what it names.
+      if el::def(e, def_nr).name == "OpCreateStack" {
+        return key_of_lookup(e, args[0] ?? ir::NdNull, offset, frames);
+      }
+      if el::def(e, def_nr).name != "OpGetRecord" {
+        return "";
+      }
+      db_tp = match el_ir::unspan(args[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
+      el_schema::key_holding(e, db_tp, offset)
+    },
+    NdVar { n: v } => {
+      if len(frames) == 0 {
+        return "";
+      }
+      if v < len(frames[-1]!.args) {
+        return key_of_lookup(e, frames[-1]!.args[v]!, offset, frames[0..len(frames) - 1]);
+      }
+      // A local answers for each value it is bound to, and is followed once: it may be bound from
+      // itself (`k = if c { k } else { h[1]! }`).
+      if frames[-1]!.followed.contains(v) {
+        return "";
+      }
+      frames[-1]!.followed += [v];
+      key_of_binds(e, el::def(e, frames[-1]!.def).code[0] ?? ir::NdNull, v, offset, frames)
+    },
+    _ => ""
+  }
+}
+
 pub fn validate_place_write(e: el::El, vars: el_vars::Vars, at: integer, target: integer, place_host: integer, p_code: ir::Node, op: text) {
   if e.first_pass {
     return;
   }
+  refuse_looked_up_key_write(e, at, p_code);
   frz = el_ex_base::frozen_field_origin(e, vars, p_code, false);
   if frz != "" {
     if frz.starts_with("closure:") {

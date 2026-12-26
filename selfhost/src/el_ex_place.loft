@@ -89,6 +89,12 @@ pub fn note_key_write(e: el::El, vars: el_vars::Vars, place: ir::Node) {
       if w < 0 || off < 0 || !(el_types::base(el_vars::tp(vars, w)) is TyReference) {
         return;
       }
+      record = match el_types::base(el_vars::tp(vars, w)) { TyReference { n } => n, _ => -1 };
+      // The temp of a compound write is the place itself, which `refuse_looked_up_key_write`
+      // answered for.
+      if starts_with(el_vars::label(vars, w), "__place_") {
+        return;
+      }
       for dep in el_types::deps(el_vars::tp(vars, w)) {
         if dep == w || dep < 0 || dep >= len(vars.vars) {
           continue;
@@ -96,11 +102,12 @@ pub fn note_key_write(e: el::El, vars: el_vars::Vars, place: ir::Node) {
         dt = el_types::base(el_vars::tp(vars, dep));
         content = el_types::keyed_elem(dt);
         names = el_types::key_names(dt);
-        if content < 0 {
+        // A record INSIDE the element has no key of the collection, whatever its offsets.
+        if content < 0 || content != record {
           continue;
         }
         for k in names {
-          if field_position(e, content, k) == off {
+          if el_schema::field_holds(e, el::def(e, content).known_type, k, off) {
             // @PLN130 F9, `@FR-B-Ref-Reshape`, @C79 — an explicit `&` is an ownership
             // decision, so it may not be quietly downgraded to a copy: where the write cannot
             // reach the source, it is refused (`note_key_field_write`).

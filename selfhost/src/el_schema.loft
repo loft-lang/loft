@@ -1777,6 +1777,51 @@ fn key_base(e: el::El, c: integer) -> integer {
   0
 }
 
+// `Stores::key_holding`: the element type and the key field of the keyed collection type `db_tp`
+// that byte `offset` of an element lies in, as `T.field`; "" for no key's byte or no keyed
+// collection.
+pub fn key_holding(e: el::El, db_tp: integer, offset: integer) -> text {
+  if db_tp < 0 || db_tp >= len(e.b.types) {
+    return "";
+  }
+  content = -1;
+  nrs: vector<integer> = [];
+  match e.b.types[db_tp]!.parts[0] ?? ir::PtBase {
+    PtHash { content: hc, fields } => { content = hc; nrs = fields; },
+    PtRadix { content: rc, fields } => { content = rc; nrs = fields; },
+    PtTrie { content: tc, key } => { content = tc; nrs = [key]; },
+    PtSorted { content: sc, keys } => { content = sc; nrs = [for k in keys { k.nr }]; },
+    PtOrdered { content: oc, keys } => { content = oc; nrs = [for k in keys { k.nr }]; },
+    PtIndex { content: ic, keys } => { content = ic; nrs = [for k in keys { k.nr }]; },
+    _ => {}
+  }
+  if content < 0 {
+    return "";
+  }
+  owner = key_owner(e, content);
+  at = offset - key_base(e, content);
+  fields_o = struct_fields(e, owner);
+  for nr in nrs {
+    f = fields_o[nr];
+    if f != null && field_holds(e, owner, f.name, at) {
+      return "{ir::declared_name(e.b.types[owner]!.name)}.{f.name}";
+    }
+  }
+  ""
+}
+
+// `Stores::field_holds`: does byte `offset` of a record of store type `tp` lie in its field
+// `name`?
+pub fn field_holds(e: el::El, tp: integer, name: text, offset: integer) -> boolean {
+  for f in struct_fields(e, tp) {
+    if f.name == name {
+      size = if f.content >= 0 && f.content < len(e.b.types) { e.b.types[f.content]!.size } else { 1 };
+      return offset >= f.position && offset < f.position + max(size, 1);
+    }
+  }
+  false
+}
+
 // `Stores::nullable_some_variant`: the `Some` variant's store type of a `__nullable<S>`, or -1.
 fn nullable_some_type(e: el::El, c: integer) -> integer {
   if c < 0 || c >= len(e.b.types) || !starts_with(ir::declared_name(e.b.types[c]!.name), "__nullable<") {

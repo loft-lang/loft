@@ -30,6 +30,11 @@ stands in the call.  Give the key through the library: `v.sort_by(|x| { units::i
 generic that answers a tuple or a cursor of such values keeps their type too, so `h + 1` on one is
 refused as it is on the value itself.
 
+**The key of a record is not written through a lookup.**  With `h: hash<K[n]>`, `h[1]!.n = 9`
+left the record filed under 1, where `h[9]` does not find it, and it put a `sorted` out of order.
+It is now refused, as it was through a `&` link, and so is the write through a function that
+answers the looked-up record (`fn at(h: hash<K[n]>) -> &K { h[1]! }`, `at(h).n = 9`).  Remove the record and add one with the new key.
+
 **A closure may not write through a link to a number or a text.**  After `q = &s`, the write in
 `f = fn() { q = 7; }` changed only the closure's own copy: `s` kept its value and nothing said so.
 It is now refused.  Write the source by its own name in the closure (`s = 7`, `o.a = 7`), or, for a
@@ -627,6 +632,9 @@ All of them now run, once, also for a list with no name of its own (`for x in ma
 freed what `mk` returned and never ran its `drop`, and neither did `t.0 = (mk(7), 3)`.  Returning
 such a tuple built from a record written in place (`t = ((K { n: 5 }, 2), 1); t`) freed it twice.
 So did a record chosen inside any tuple, `t = (if c { K { n: 4 } } else { mk(5) }, 2)`.
+
+**A compound write inside a looked-up record is kept.**  `h[1]!.inner.n += 9` changed only a copy
+where that field lies at the same place in its record as the key of `h` does in its own.
 
 **A tuple copies what a function hands back.**  With `fn id(x: K) -> K { x }`, `t = (id(k), 2);
 k.n = 9` changed `t.0` as well, for a record, a `hash` and a `sorted`.  The tuple now holds a copy,

@@ -235,6 +235,15 @@ pub struct GuardCheck {
   pub at: integer
 }
 
+// `@FR-B-Disturb` — a write into what a call answers by `&`: the record written, the byte in it,
+// where, and the function the write is in.  Whether the record was looked up by its key is asked once every body is final.
+pub struct KeyWriteCheck {
+  pub host: ir::Node,
+  pub offset: integer,
+  pub at: integer,
+  pub def_nr: integer
+}
+
 pub struct FnLinkEdge {
   pub def_nr: integer,
   pub link: integer,
@@ -650,6 +659,7 @@ pub struct El {
   pub match_subject_roots: vector<integer> = [],
   pub absent_subject_matches: vector<ir::Position> = [],
   pub guard_checks: vector<GuardCheck> = [],
+  pub key_write_checks: vector<KeyWriteCheck> = [],
   pub fn_link_edges: vector<FnLinkEdge> = [],
   pub subrule_edges: vector<SubruleEdge> = [],
   pub in_return_type: boolean = false,

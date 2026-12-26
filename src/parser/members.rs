@@ -7,7 +7,7 @@
 //! sequence with its constraint check.
 
 use super::{
-    DefType, Level, Parser, Parts, Type, Value, diagnostic_format, emit_fn_ref_field_write,
+    DefType, Level, Parser, Type, Value, diagnostic_format, emit_fn_ref_field_write,
     find_capturing_fn_ref, v_block, v_if, v_set,
 };
 
@@ -1176,28 +1176,172 @@ impl Parser {
     /// Deliberately narrow: only a field that IS one of the collection's keys triggers it.
     /// Widening to any field write through an element view would take write-through away from
     /// keyed elements generally, which is a far larger loss than F4 is worth.
-    /// Byte offset of the named field within `content`'s record, via the runtime type table.
+    /// Does byte `offset` of a `content` record lie in the named field, via the runtime type
+    /// table?  A tuple key is a field of several members, each at its own offset.
     ///
-    /// `None` when the type is not laid out yet or the name is not a field — a missed answer
+    /// `false` when the type is not laid out yet or the name is not a field — a missed answer
     /// just leaves the binding alone, which is today's behaviour rather than a new one.
-    pub(super) fn key_field_offset(&self, content: u32, field: &str) -> Option<i64> {
-        let idx = self
-            .data
-            .def(content)
-            .attributes()
-            .iter()
-            .position(|a| a.name == field)?;
+    pub(super) fn key_field_holds(&self, content: u32, field: &str, offset: i64) -> bool {
         let kt = self.data.def(content).known_type();
-        let parts = &self.database.types.get(kt as usize)?.parts;
-        let fields = match parts {
-            Parts::Struct(f) | Parts::EnumValue(_, f) => f,
-            _ => return None,
-        };
-        let pos = fields.get(idx)?.position;
-        if pos == u16::MAX {
-            return None;
+        self.database.field_holds(kt, field, offset)
+    }
+
+    /// Refuse a write of a key field through the lookup itself, `h[k]!.key = v` or `op= v`: the
+    /// record stays filed under its old key, so no lookup finds it — RE-KEYING, `@FR-B-Disturb`.
+    /// Asked of the place as it is written, before a compound write binds the record to a temp.
+    /// A record the author bound to a name first is [`Self::note_key_field_write`]'s.
+    pub(crate) fn refuse_looked_up_key_write(&mut self, to: &Value) {
+        let mut place = to.unspan();
+        // A whole tuple is a place per member, and a key's first member stands for them all.
+        while let Value::Tuple(members) = place
+            && let Some(first) = members.first()
+        {
+            place = first.unspan();
         }
-        Some(i64::from(pos))
+        let Value::Call(d, args) = place else {
+            return;
+        };
+        let (Some(host), Some(Value::Int(offset))) = (args.first(), args.get(1).map(Value::unspan))
+        else {
+            return;
+        };
+        if !self.data.def(*d).name().starts_with("OpGet") {
+            return;
+        }
+        let offset = i64::from(*offset);
+        let Some((record, field)) = self.key_of_lookup(host, offset, None) else {
+            if host
+                .any_node(&mut |n| matches!(n, Value::Call(f, _) if self.data.def(*f).returned_ref))
+            {
+                let check = (host.clone(), offset, *self.lexer.pos(), self.context);
+                if !self.key_write_checks.contains(&check) {
+                    self.key_write_checks.push(check);
+                }
+            }
+            return;
+        };
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "Cannot write to key field {record}.{field} create a record instead"
+        );
+    }
+
+    /// `@FR-B-Disturb` — the same refusal where the lookup stands in a function that answers its
+    /// record by `&`: `at(h).key = v`.
+    pub(crate) fn check_key_writes(&mut self) {
+        for (host, offset, at, def) in std::mem::take(&mut self.key_write_checks) {
+            let no_caller = CalleeFrame {
+                def,
+                args: &[],
+                caller: None,
+                followed: std::cell::RefCell::default(),
+            };
+            if let Some((record, field)) = self.key_of_lookup(&host, offset, Some(&no_caller)) {
+                diagnostic_at!(
+                    self.lexer,
+                    &at,
+                    Level::Error,
+                    "Cannot write to key field {record}.{field} create a record instead"
+                );
+            }
+        }
+    }
+
+    /// What the function of `frame` answers by `&`, asked as [`Self::key_of_lookup`] asks a host:
+    /// each value it returns, at any exit.
+    fn key_of_answer(&self, offset: i64, frame: &CalleeFrame) -> Option<(String, String)> {
+        let mut found = None;
+        self.data.def(frame.def).code().walk(&mut |n| {
+            if found.is_none()
+                && let Value::Return(v) = n
+            {
+                found = self.key_of_lookup(v, offset, Some(frame));
+            }
+        });
+        // The body's last value is an answer too: the scope pass has not made it a `return` yet.
+        found.or_else(|| match self.data.def(frame.def).code().unspan() {
+            Value::Block(b) => self.key_of_lookup(b.operators.last()?, offset, Some(frame)),
+            tail => self.key_of_lookup(tail, offset, Some(frame)),
+        })
+    }
+
+    /// The record type and key field that byte `offset` of `host` lies in, where `host` is a
+    /// record looked up in a keyed collection: `h[k]`, `h[k]!`, `h[k] ?? d`.  `None` for any
+    /// other host: a place inside the element, or no element at all, whose fields are not the
+    /// collection's keys.  With a `frame` the bodies are final, and a call that answers by `&` is
+    /// followed into its callee, whose locals and parameters `frame` resolves.
+    fn key_of_lookup(
+        &self,
+        host: &Value,
+        offset: i64,
+        frame: Option<&CalleeFrame>,
+    ) -> Option<(String, String)> {
+        match host.unspan() {
+            Value::Block(b) => match b.operators.last()?.unspan() {
+                Value::Var(v) => b.operators.iter().find_map(|o| match o.unspan() {
+                    Value::Set(w, x) if w == v => self.key_of_lookup(x, offset, frame),
+                    _ => None,
+                }),
+                tail => self.key_of_lookup(tail, offset, frame),
+            },
+            Value::If(_, a, b) => self
+                .key_of_lookup(a, offset, frame)
+                .or_else(|| self.key_of_lookup(b, offset, frame)),
+            Value::Call(d, args) if self.data.def(*d).name() == "OpGetRecord" => {
+                let Value::Int(db_tp) = args.get(1)?.unspan() else {
+                    return None;
+                };
+                self.database.key_holding(*db_tp as u16, offset)
+            }
+            // A name handed to a `&` parameter: the link to what it names.
+            Value::Call(d, args) if self.data.def(*d).name() == "OpCreateStack" => {
+                self.key_of_lookup(args.first()?, offset, frame)
+            }
+            Value::Call(d, args) if self.data.def(*d).returned_ref => {
+                let caller = frame?;
+                // A function met again on its own way down answers what its other exits do.
+                let mut up = Some(caller);
+                while let Some(f) = up {
+                    if f.caller.is_some() && f.def == *d {
+                        return None;
+                    }
+                    up = f.caller;
+                }
+                self.key_of_answer(
+                    offset,
+                    &CalleeFrame {
+                        def: *d,
+                        args,
+                        caller: Some(caller),
+                        followed: std::cell::RefCell::default(),
+                    },
+                )
+            }
+            Value::Var(v) => {
+                let f = frame?;
+                if let Some(arg) = f.args.get(*v as usize) {
+                    return self.key_of_lookup(arg, offset, f.caller);
+                }
+                // A local answers for each value it is bound to, and is followed once: it may be
+                // bound from itself (`k = if c { k } else { h[1]! }`).
+                if f.followed.borrow().contains(v) {
+                    return None;
+                }
+                f.followed.borrow_mut().push(*v);
+                let mut found = None;
+                self.data.def(f.def).code().walk(&mut |n| {
+                    if found.is_none()
+                        && let Value::Set(w, x) = n
+                        && w == v
+                    {
+                        found = self.key_of_lookup(x, offset, frame);
+                    }
+                });
+                found
+            }
+            _ => None,
+        }
     }
 
     pub(crate) fn note_key_field_write(&mut self, base: u16, offset: i64) {
@@ -1209,7 +1353,13 @@ impl Parser {
         // this function exists to prevent, silently reintroduced by a nullability marker.
         // `depend()` below is already `Optional`-transparent, so the deps arrive either way —
         // it was only the SHAPE test that could not see through the `?`.
-        if !matches!(self.vars.tp(base).base(), Type::Reference(_, _)) {
+        let Type::Reference(record, _) = self.vars.tp(base).base() else {
+            return;
+        };
+        let record = *record;
+        // The temp of a compound write is the place itself, which `refuse_looked_up_key_write`
+        // answered for.
+        if self.vars.is_place_temp(base) {
             return;
         }
         let deps: Vec<u16> = self.vars.tp(base).depend().clone();
@@ -1224,17 +1374,16 @@ impl Parser {
             // record was re-keyed, the collection never re-indexed, the element left reachable
             // by no key, and the author told nothing — @PLN130 F4's defect, alive again behind
             // one nullability marker.
-            let (content, key_names): (u32, Vec<String>) = match self.vars.tp(dep).base() {
-                Type::Sorted(c, keys, _) | Type::Index(c, keys, _) => {
-                    (*c, keys.iter().map(|(k, _)| k.clone()).collect())
-                }
-                Type::Trie(c, key, _) => (*c, vec![key.clone()]),
-                Type::Hash(c, keys, _) | Type::Radix(c, keys, _) => (*c, keys.clone()),
-                _ => continue,
+            let Some((content, key_names)) = keyed_by(self.vars.tp(dep)) else {
+                continue;
             };
+            // A record INSIDE the element has no key of the collection, whatever its offsets.
+            if content != record {
+                continue;
+            }
             let Some(field) = key_names
                 .into_iter()
-                .find(|k| self.key_field_offset(content, k) == Some(offset))
+                .find(|k| self.key_field_holds(content, k, offset))
             else {
                 continue;
             };
@@ -2511,4 +2660,27 @@ fn move_child_enabled() -> bool {
 /// `@FR-R-InPlaceLiteral`'s out-of-line clause; `LOFT_NO_CHILD_LITERAL=1` keeps the copy.
 pub(crate) fn child_literal_enabled() -> bool {
     !crate::env_once!(std::env::var("LOFT_NO_CHILD_LITERAL").is_ok_and(|v| v != "0"))
+}
+
+/// A call [`Parser::key_of_lookup`] followed: the function, the values handed to it, and the
+/// frame those values stand in, none for the function the write is in.
+struct CalleeFrame<'a> {
+    def: u32,
+    args: &'a [Value],
+    caller: Option<&'a CalleeFrame<'a>>,
+    /// The locals of `def` already followed to what they are bound to.
+    followed: std::cell::RefCell<Vec<u16>>,
+}
+
+/// The element definition and key field names of a keyed collection type, through a `?`; `None`
+/// for any other type.
+fn keyed_by(tp: &Type) -> Option<(u32, Vec<String>)> {
+    match tp.base() {
+        Type::Sorted(c, keys, _) | Type::Index(c, keys, _) => {
+            Some((*c, keys.iter().map(|(k, _)| k.clone()).collect()))
+        }
+        Type::Trie(c, key, _) => Some((*c, vec![key.clone()])),
+        Type::Hash(c, keys, _) | Type::Radix(c, keys, _) => Some((*c, keys.clone())),
+        _ => None,
+    }
 }
