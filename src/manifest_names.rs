@@ -279,15 +279,16 @@ pub fn unknown_dependency(name: &str, packages: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::judge;
+    use std::fmt::Write as _;
 
     fn said(toml: &str) -> String {
         let j = judge(toml);
         let mut out = String::new();
         for f in j.findings {
-            out += &format!("{}:{} {} {}\n", f.line, f.col, f.code, f.message);
+            let _ = writeln!(out, "{}:{} {} {}", f.line, f.col, f.code, f.message);
         }
         for w in j.wanted {
-            out += &format!("{}:{} wants {}\n", w.line, w.col, w.name);
+            let _ = writeln!(out, "{}:{} wants {}", w.line, w.col, w.name);
         }
         out
     }
@@ -315,13 +316,12 @@ mod tests {
             let Some(rest) = l.strip_prefix("holds(").and_then(|r| r.strip_suffix(");")) else {
                 continue;
             };
-            let (toml, want) = match rest.strip_prefix("PKG, ") {
-                Some(w) => (pkg.clone(), quoted(w)),
-                None => {
-                    let (a, b) = rest.split_once("\", \"").expect("two texts");
-                    let a = quoted(a).expect("a text").replace("{PKG}", "\u{1}");
-                    (text(&a).replace('\u{1}', &pkg), Some(b.to_string()))
-                }
+            let (toml, want) = if let Some(w) = rest.strip_prefix("PKG, ") {
+                (pkg.clone(), quoted(w))
+            } else {
+                let (a, b) = rest.split_once("\", \"").expect("two texts");
+                let a = quoted(a).expect("a text").replace("{PKG}", "\u{1}");
+                (text(&a).replace('\u{1}', &pkg), Some(b.to_string()))
             };
             let want = want.expect("the expected text");
             assert_eq!(
