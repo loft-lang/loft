@@ -57,3 +57,7 @@ to become the same.
     at the start of the expression, Rust after it.  And a `File` parameter whose only use is a
     refused `f#offset = …` is also reported `never-read` by loft in loft: the refused statement
     leaves no code, and nothing counts its name as read (`el_diag.loft`, `check_fn_used_and_const`).
+    A loop variable read only through its attribute (`for c in s { c#index }`) is reported
+    `never-read` in the same way.  `char-slice-byte-bound` points at the start of the call in
+    loft in loft and at its closing parenthesis in Rust, on the same line; a missing comma of a
+    `match` is reported at the next arm in loft in loft and after the arm before it in Rust.
