@@ -127,7 +127,7 @@ fn named(b: ir::Bundle, arg: ir::Node) -> integer {
     NdFnRef { def_nr, var, t: _ } => if var == 65535 { def_nr } else { -1 },
     _ => -1,
   };
-  if d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.def_type == DT_FUNCTION && binds::is_loft_defined(b.data.definitions[d]!) {
+  if binds::loft_defined(b, d) && b.data.definitions[d]!.def_type == DT_FUNCTION {
     d
   } else {
     -1

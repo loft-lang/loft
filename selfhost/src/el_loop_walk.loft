@@ -370,12 +370,12 @@ fn body_grows(b: ir::Bundle, f: ir::Function, code: ir::Node, p: opt_vr_disturb:
   opt_vr_disturb::producers(b, f, code, raw);
   for r in raw {
     i = r#index;
-    if i % 5 == 0 && raw[i + 3]! == opt_vr_disturb::GROWN && opt_vr_disturb::same_place(p.v, p.f, r, raw[i + 1]!) {
+    if i % opt_vr_disturb::RAW == 0 && raw[i + 3]! == opt_vr_disturb::GROWN && opt_vr_disturb::same_place(p.v, p.f, r, raw[i + 1]!) {
       lo = raw[i + 2]!;
       hi = lo;
       for q in raw {
         j = q#index;
-        if j % 5 == 0 && raw[j + 3]! == opt_vr_disturb::GROWN && q == r && raw[j + 1]! == raw[i + 1]! {
+        if j % opt_vr_disturb::RAW == 0 && raw[j + 3]! == opt_vr_disturb::GROWN && q == r && raw[j + 1]! == raw[i + 1]! {
           d = raw[j + 2]!;
           lo = if d < lo { d } else { lo };
           hi = if d > hi { d } else { hi };

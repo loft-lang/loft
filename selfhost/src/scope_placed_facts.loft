@@ -9,6 +9,7 @@ use per_file;
 use call_groups;
 use binds;
 use opt_non_sentinel;
+use opt_vr_disturb;
 use ir_elem_pairs;
 use ir_loop_records;
 use scope_args;
@@ -252,8 +253,32 @@ pub fn writes_of_fn(b: ir::Bundle, d: integer) -> vector<integer> {
   written_arg_positions(b.data.definitions[d]!)
 }
 
+// The answers one header write computes for every function at once (`Compute::All`), by definition
+// number, "" for none.
+pub struct ProgramFacts {
+  pub c_refuses: vector<text>,
+  pub disturbs: vector<text>,
+  pub removes: vector<text>,
+}
+
+pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
+  ProgramFacts {
+    c_refuses: compute_c_refuses(b, st),
+    disturbs: opt_vr_disturb::disturbs_facts(b),
+    removes: opt_vr_disturb::removes_facts(b),
+  }
+}
+
+// Adds `name` with the answer `answers` holds for function `d`, if it holds one.
+fn add_answer(out: vector<FactPair>, name: text, answers: vector<text>, d: integer) {
+  a = answers[d] ?? "";
+  if a != "" {
+    out += [FactPair { name: name, answer: a }];
+  }
+}
+
 // Compute the carried `@fact` pairs of loft function `d` for header emission.
-pub fn facts_of_fn(b: ir::Bundle, c_refuses: vector<text>, proof: opt_non_sentinel::Proof, d: integer) -> vector<FactPair> {
+pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel::Proof, d: integer) -> vector<FactPair> {
   out: vector<FactPair> = [];
   if d < 0 || d >= len(b.data.definitions) {
     return out;
@@ -269,6 +294,7 @@ pub fn facts_of_fn(b: ir::Bundle, c_refuses: vector<text>, proof: opt_non_sentin
   if scope_link_reaim::callee_appends_only(b, d, seen) {
     out += [FactPair { name: FACT_APPENDS_ONLY, answer: "" }];
   }
+  add_answer(out, FACT_DISTURBS, program.disturbs, d);
   buf = binds::hidden_return_buffer_attr(def);
   if buf != null {
     if ir_loop_records::buffer_complete(b, d, 0) {
@@ -291,9 +317,7 @@ pub fn facts_of_fn(b: ir::Bundle, c_refuses: vector<text>, proof: opt_non_sentin
   if opt_non_sentinel::callee_returns_non_sentinel(b, proof, d) {
     out += [FactPair { name: FACT_RETURNS_NON_SENTINEL, answer: "" }];
   }
-  cr = c_refuses[d] ?? "";
-  if cr != "" {
-    out += [FactPair { name: FACT_C_REFUSES, answer: cr }];
-  }
+  add_answer(out, FACT_REMOVES, program.removes, d);
+  add_answer(out, FACT_C_REFUSES, program.c_refuses, d);
   out
 }
