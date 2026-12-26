@@ -974,6 +974,13 @@ fn record_program_uses(b: ir::Bundle, st: per_file::PlacedState, state: text, li
   _ = file("{state}/main.uses").write(lines);
 }
 
+// The whole path of the file a unit's mark names: beside the program's file, or from where the
+// build runs (a library directory given as `--lib k/src`).
+fn unit_path(main_dir: text, named: text) -> text {
+  beside = "{main_dir}/{named}";
+  lil_test_run::canonical_path(if !named.starts_with("/") && exists(beside) { beside } else { named })
+}
+
 fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: text, main_dir: text, std_dir: text, abs_file: text, lib_dirs: vector<text>, err_out: &text) -> text {
   units_dir = "{state}/units";
   hdr_dir = "{state}/hdr";
@@ -1007,11 +1014,7 @@ fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: te
     full = "{mark}{role}*/\n{body}";
     if role.starts_with("file ") {
       raw_p = role[5..role.size()];
-      resolved_p = if raw_p.starts_with("/") {
-        lil_test_run::canonical_path(raw_p)
-      } else {
-        lil_test_run::canonical_path("{main_dir}/{raw_p}")
-      };
+      resolved_p = unit_path(main_dir, raw_p);
       if placed_paths.contains(resolved_p) {
         continue;
       }
