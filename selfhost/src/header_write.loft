@@ -489,8 +489,6 @@ pub fn compute_api_stamp(hdr_defs: vector<ir::Definition>, own_count: integer, f
   "{hi:08x}{lo:08x}"
 }
 
-// Write `.hdr` and `.hdr.keys` for `source` to `hdr_path` (@PLN249).
-#long "inherited"
 // The types the bodies of file `source` hold that no declaration of it names: the element type of
 // each vector, and each keyed collection a local has.
 struct HeldTypes {
@@ -550,6 +548,8 @@ fn sorted_names(names: vector<text>) -> vector<text> {
   names
 }
 
+// Write `.hdr` and `.hdr.keys` for `source` to `hdr_path` (@PLN249).
+#long "inherited"
 pub fn write_header_for_source(
   b: ir::Bundle,
   bodies: hash<ParseBody[d]>,
