@@ -1213,7 +1213,7 @@ fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, r: Ex) -> Ex {
 pub fn declaration_noted(e: el::El, vars: el_vars::Vars, special: boolean, name: text, tn: integer?, rhs: integer?, value_const: boolean) -> Ex {
   mark = e.pass1_unresolved;
   tmark = el_ex_bind::target_mention_open_name(vars, if rhs != null { name } else { "" });
-  r = el_ex_place::declaration(e, vars, special, name, tn, rhs, value_const: value_const);
+  r = el_ex_member::with_held_record(e, el_ex_place::declaration(e, vars, special, name, tn, rhs, value_const: value_const));
   el_ex_bind::target_mention_close(e, vars, tmark, r, if rhs != null { el::past_node(e, rhs!) } else { -1 });
   if rhs != null {
     dv = el_vars::var(vars, name);
