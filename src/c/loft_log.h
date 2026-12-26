@@ -929,7 +929,7 @@ static void loft_leak_report(loft_cx *cx) {
     loft_double_free_report(cx);
 #endif
 #ifdef LOFT_STRICT_STORES
-    int strict = 1;
+    int strict = LOFT_STRICT_ON;
 #else
     int strict = 0;
 #endif
@@ -1009,7 +1009,7 @@ static void loft_leak_report(loft_cx *cx) {
         fputc('\n', stderr);
     }
 #ifdef LOFT_STRICT_STORES
-    if (total) {
+    if (total && strict) {
         fflush(stdout);
         fprintf(stderr, "[strict-store] NEVER FREED: %u stores not freed at program exit: ", (unsigned) total);
         fwrite(out.p, 1, out.len, stderr);
@@ -1061,7 +1061,7 @@ static void loft_leak_report(loft_cx *cx) {
     free(kt);
     free(count);
 #ifdef LOFT_STRICT_STORES
-    if (loft_strict_violations) {
+    if (strict && loft_strict_violations) {
         fflush(stdout);
         fprintf(stderr, "[strict-store] FAILED: %llu store-lifetime violation(s)\n", (unsigned long long) loft_strict_violations);
         LOFT_EXIT(1);

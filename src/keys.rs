@@ -805,16 +805,6 @@ pub fn no_variant_field_warning() -> bool {
 /// **Default ON**; `LOFT_NO_LOST_TEMP_WRITE` opts out. One cached env read. See
 /// `use_analysis::warn_lost_temp_writes`.
 #[must_use]
-/// loft#1397: a `match` / `is` payload binding whose subject's PLACE is overwritten with a
-/// DIFFERENT variant while the binding is still read.  `(B-Disturb)` makes the VALUE right —
-/// an overwrite is not a disturbance — so what this reports is the read loft#980's
-/// `variant-field-unchecked` exists to prevent, at the one spelling exempt from it.
-/// `use_analysis::warn_variant_overwritten`.
-pub fn variant_overwritten_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !env_set("LOFT_NO_VARIANT_OVERWRITTEN"))
-}
-
 pub fn lost_temp_writes_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_LOST_TEMP_WRITE"))
@@ -1747,6 +1737,15 @@ pub fn late_owner_rescan_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_LATE_OWNER_RESCAN"))
 }
 
+/// `@FR-H-FreeTwice` — a bind the scan writes out per arm is scanned again with the late owners
+/// found in the written-out form alone.  **DEFAULT ON**, the scope pass, so every backend.
+/// `LOFT_NO_LATE_OWNER_REFRESH=1` carries those the value form gave: a view of another
+/// local's element is freed at every exit beside that local.
+pub fn late_owner_refresh() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LATE_OWNER_REFRESH"))
+}
+
 /// `@FR-H-FreeTwice` — a local bound from a branch whose arm reads a projection out of a
 /// lifted call result (`d = if c { mk().x } else { fresh() }`) names, on that path, the store
 /// the lift releases; its own free and a rebind's displaced free decline there
@@ -2473,8 +2472,8 @@ pub fn operand_link_write_enabled() -> bool {
 }
 
 /// `LOFT_NO_COMPOUND_OLD_VALUE=1` — `@FR-E-Asgn-Compound`: a text `+=` whose right side
-/// writes the variable reads the variable after it, keeping the right side's write and losing
-/// the old value (`s += { s = "X"; "y" }` answers `Xy`).
+/// writes the variable through a function value reads the variable after it, keeping that write
+/// and losing the old value (`s += f(s)` with `f` a held `fn(&text)`).
 pub fn compound_old_value_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_COMPOUND_OLD_VALUE"))

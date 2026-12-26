@@ -1,0 +1,191 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I73 — a program's C cut into units (`cgen_units`): what every unit carries, what one unit
+// alone holds, and what crosses between them (@PLN249 B1–B10).
+
+// @ARGS: --lib lib/loft_cgen/src --lib lib/loft_ir/src
+
+use cgen_units;
+
+// The stretches of `whole` between the marks `at`.
+fn cut(whole: text, at: text) -> vector<text> {
+  out: vector<text> = [];
+  rest = whole;
+  #decreases rest.size()
+  while true {
+    hit = rest.find(at);
+    if hit == null { break; }
+    out += [rest[0..hit!]];
+    rest = rest[hit! + at.size()..];
+  }
+  out + [rest]
+}
+
+// The units of `c`, each from its own mark on.
+fn units_of(c: text) -> vector<text> {
+  [for p in cut(cgen_units::into_units_exporting(c, "END\n", []), cgen_units::split_unit()) if p != "" { p }]
+}
+
+fn has(where: text, what: text) {
+  assert(where.contains(what), "`{what}` is missing from:\n{where}");
+}
+
+fn has_not(where: text, what: text) {
+  assert(!where.contains(what), "`{what}` is in:\n{where}");
+}
+
+fn count(where: text, what: text) -> integer {
+  len(cut(where, what)) - 1
+}
+
+fn named(names: vector<text>) -> hash<cgen_units::IdEntry[name]> {
+  h: hash<cgen_units::IdEntry[name]> = [];
+  for n in names { h += [cgen_units::IdEntry { name: n }]; }
+  h
+}
+
+// Every part a body wrote beside itself becomes a copy of its own; a function the writer marked
+// keeps its mark, a conditional stays one copy, and a `#define` above a head goes with it.
+#test
+fn test_a_bodys_parts_are_copies_each_unit_carries() {
+  out = cgen_units::parts_as_copies("\nstatic void p_cold0(loft_cx *cx) {{\n  f();\n}}\n\nstatic inline void q__wr(void) {{\n}}\n{cgen_units::split_fn()}one.loft*/\nvoid wrap(void) {{\n}}\n{cgen_units::split_fn_end()}\n#if X\nstatic void r(void) {{\n}}\n#else\nstatic void r(void) {{\n}}\n#endif\n#define S 1\nstatic void s(void) {{\n  S;\n}}\n#undef S\n");
+  copy = "{cgen_units::split_fn()}{cgen_units::SPLIT_COPY}*/\n";
+  parts = cut(out, copy);
+  assert(len(parts) == 5, "four copies, not {len(parts) - 1}:\n{out}");
+  has(parts[1], "p_cold0(");
+  has(parts[2], "q__wr(");
+  has(parts[2], "{cgen_units::split_fn()}one.loft*/\nvoid wrap(void) {{\n}}\n{cgen_units::split_fn_end()}");
+  assert(count(parts[3], "void r(void)") == 2, "both halves of the conditional in one copy:\n{parts[3]}");
+  has(parts[3], "#endif");
+  assert(parts[4].trim().starts_with("#define S 1\n"), "the `#define` leads its function:\n{parts[4]}");
+}
+
+#test
+fn test_a_function_line_names_its_function_and_a_variable_none() {
+  assert(cgen_units::function_name("int64_t n_f(int64_t v0_a) {{") == "n_f", "a definition");
+  assert(cgen_units::function_name("loft_text *n_g(void);") == "n_g", "a pointer's prototype");
+  assert(cgen_units::function_name("loft_text loft_wp_n_f_2 = {{ 0, 0, 0 }};") == null, "a variable");
+  assert(cgen_units::function_name("    if (x) {{") == null, "a statement");
+}
+
+// The driver reads a library's link inputs from the program's C: its lines reach the linked
+// units once, in the shared unit, and so does the comment that heads them, whatever item follows.
+// Here that is a typedef no unit names, which is dropped.
+#test
+fn test_the_link_directives_stay_with_the_shared_unit() {
+  units = units_of("RT\nEND\n/* `[c] shim` of package p, 1 sources */\n/* shim-archive: /p/libx.a */\n/* link: /p/libx.a */\n/* shim-source: /p/x.c */\n/* bound: libx.dylib */\n/* `#c` library q */\ntypedef struct lt_9 lt_9;\nstatic int64_t n_a(void);\n{cgen_units::split_shared()}int main(void) {{ return n_a(); }}\n{cgen_units::split_fn()}one.loft*/\nstatic int64_t n_a(void) {{\n  return 1;\n}}\n{cgen_units::split_fn_end()}\n");
+  whole = units.join("");
+  has_not(whole, "lt_9");
+  assert(units[0].starts_with("shared*/"), "the shared unit comes first");
+  for line in ["/* `[c] shim` of package p, 1 sources */", "/* shim-archive: /p/libx.a */", "/* link: /p/libx.a */", "/* shim-source: /p/x.c */", "/* bound: libx.dylib */", "/* `#c` library q */"] {
+    assert(count(whole, line) == 1, "`{line}` once, not {count(whole, line)} times:\n{whole}");
+    has(units[0], line);
+  }
+}
+
+// A prototype goes, without its storage, only to the units whose functions name it.
+#test
+fn test_the_units_share_the_head_and_each_file_gets_its_functions() {
+  units = units_of("RT\nEND\nstatic int64_t n_a(void);\nstatic inline int64_t n_b(void);\n{cgen_units::split_shared()}int main(void) {{ return n_a(); }}\n{cgen_units::split_fn()}one.loft*/\nstatic int64_t n_a(void) {{\n  return n_b();\n}}\n{cgen_units::split_fn_end()}\n{cgen_units::split_fn()}two.loft*/\nstatic inline int64_t n_b(void) {{\n  return 1;\n}}\n{cgen_units::split_fn_end()}\n");
+  assert(len(units) == 4, "shared, two files and the runtime, not {len(units)}");
+  assert(units[0].starts_with("shared*/") && units[3].starts_with("runtime*/"), "their order");
+  has(units[0], "int main(void)");
+  has(units[1], "int64_t n_a(void) {{");
+  has_not(units[1], "static int64_t n_a(void) {{");
+  has(units[2], "int64_t n_b(void) {{");
+  has_not(units[2], "inline int64_t n_b(void) {{");
+  has(units[1], "\nint64_t n_b(void);");
+  has(units[2], "\nint64_t n_b(void);");
+  has(units[0], "\nint64_t n_a(void);");
+  has_not(units[0], "n_b(void);");
+  for u in units {
+    has_not(u, "static inline int64_t n_b");
+    has(u, "RT\nEND\n");
+  }
+}
+
+// A plain runtime function is defined once, in the cold unit; inline helpers, tables and variables
+// are every unit's own; a function the runtime only declares is the program's, external in both.
+#test
+fn test_the_cold_runtime_is_one_unit_and_the_hot_part_stays_in_every_unit() {
+  rt = cgen_units::split_runtime("static void loft_init(loft_cx *cx);\nstatic const loft_tdesc *loft_parse_types(loft_cx *cx);\nstatic const char *loft_name(int64_t a) {{\n    return \"n(\";\n}}\nstatic const char *const loft_names[] = {{ \"a(b\" }};\nstatic struct loft_pair loft_pair_zero = {{ 0 }};\nstatic inline int64_t loft_hot(int64_t a) {{ return a; }}\nstatic int64_t loft_cold(int64_t a);\nstatic int64_t loft_cold(int64_t a) {{\n    return loft_hot(a) + 1;\n}}\nstatic const int loft_table[1] = {{ 0 }};\nLOFT_HOT_INLINE int64_t loft_fast(void) {{\n    return 2;\n}}\n");
+  hot = rt.hot;
+  cold = rt.cold;
+  assert(len(rt.callbacks) == 2, "two callbacks: {rt.callbacks}");
+  assert(rt.callbacks["loft_init"] != null && rt.callbacks["loft_parse_types"] != null, "{rt.callbacks}");
+  assert(hot.starts_with("void loft_init(loft_cx *cx);") && cold.starts_with("void loft_init("), "no storage");
+  has(hot, "\nconst loft_tdesc *loft_parse_types(loft_cx *cx);\n");
+  has(cold, "\nconst loft_tdesc *loft_parse_types(loft_cx *cx);\n");
+  has(hot, "static const char *const loft_names[]");
+  has(cold, "static const char *const loft_names[]");
+  has(hot, "static struct loft_pair loft_pair_zero");
+  has(cold, "static struct loft_pair loft_pair_zero");
+  has(hot, "static inline int64_t loft_hot(int64_t a) {{ return a; }}");
+  has(cold, "static inline int64_t loft_hot(int64_t a) {{ return a; }}");
+  has(hot, "static const int loft_table[1]");
+  has(cold, "static const int loft_table[1]");
+  has(hot, "\nconst char *loft_name(int64_t a);\n");
+  has(cold, "\nconst char *loft_name(int64_t a) {{\n");
+  has(hot, "LOFT_HOT_INLINE int64_t loft_fast(void) {{\n    return 2;\n}}");
+  has(hot, "\nint64_t loft_cold(int64_t a);\n");
+  has_not(hot, "return loft_hot(a) + 1");
+  has_not(hot, "static int64_t loft_cold");
+  has(cold, "\nint64_t loft_cold(int64_t a) {{\n    return loft_hot(a) + 1;\n}}\n");
+  has_not(cold, "static int64_t loft_cold");
+}
+
+// The runtime declares `loft_cb` only under a switch this build leaves out, and the program's head
+// defines it: a unit that calls it needs its prototype past the runtime and before the call.
+#test
+fn test_a_callback_the_head_defines_is_declared_in_every_unit() {
+  units = units_of("#ifdef LOFT_OFF\nstatic int64_t loft_cb(int64_t a);\n#endif\nEND\nstatic int64_t loft_cb(int64_t a) {{ return a + 1; }}\nstatic int64_t n_a(void);\n{cgen_units::split_shared()}int main(void) {{ return (int) n_a(); }}\n{cgen_units::split_fn()}one.loft*/\nstatic int64_t n_a(void) {{\n  return loft_cb(2);\n}}\n{cgen_units::split_fn_end()}\n");
+  one = "";
+  for u in units { if u.contains("n_a(void) {{") { one = u; } }
+  assert(one != "", "one.loft has a unit");
+  head = one[one.find("END\n")!..];
+  at = head.find("\nint64_t loft_cb(int64_t a);\n");
+  call = head.find("loft_cb(2)");
+  assert(at != null && call != null && at! < call!, "the prototype before the call:\n{one}");
+  has_not(one, "return a + 1");
+  has(units[0], "int64_t loft_cb(int64_t a) {{ return a + 1; }}");
+}
+
+// A unit may copy a variable only when the object itself is constant; of any other, one unit's
+// write must be every unit's read.
+#test
+fn test_a_pointer_to_constant_data_is_no_constant() {
+  for c in ["const int loft_n = 3;", "const uint32_t loft_cwords_C[] = {{ 1, 2 }};", "const char *const loft_name = \"x\";", "const char *loft_kinds[] = {{ \"a\", \"b\" }};"] {
+    assert(cgen_units::is_constant_decl(c), "a constant: {c}");
+  }
+  for v in ["const loft_c_boundlib *loft_cbl = 0;", "const char *loft_anchor = \"\";", "const loft_lg_site *loft_lg_sites;", "uint32_t loft_count = 0;"] {
+    assert(!cgen_units::is_constant_decl(v), "state: {v}");
+  }
+}
+
+#test
+fn test_a_head_item_declares_its_names() {
+  assert_eq(cgen_units::declared_names("typedef struct lt_A {{\n  int x;\n}} lt_A;\n").join(" "), "lt_A", "names");
+  assert_eq(cgen_units::declared_names("static const uint32_t loft_cwords_C[] = {{ 1, 2 }};\n").join(" "), "loft_cwords_C", "names");
+  assert_eq(cgen_units::declared_names("LOFT_STATE loft_ref loft_const_C;\n").join(" "), "loft_const_C", "names");
+  assert_eq(cgen_units::declared_names("#define LOFT_N 3\n").join(" "), "LOFT_N", "names");
+  assert_eq(cgen_units::declared_names("static void loft_show_a(loft_cx *cx) {{\n}}\n").join(" "), "loft_show_a", "names");
+  e = cgen_units::declared_names("enum lt_E {{ LT_A = 1, LT_B }};\n");
+  assert(e.contains("LT_A") && e.contains("LT_B"), "an enum's constants: {e}");
+}
+
+#test
+fn test_a_unit_carries_the_head_items_it_names_and_what_they_name() {
+  items = cgen_units::head_items("#define LOFT_K 2\ntypedef struct lt_A {{ int x; }} lt_A;\n/* B holds an A */\ntypedef struct lt_B {{\n  lt_A a;\n  char s[LOFT_K];\n}} lt_B;\ntypedef struct lt_C {{ int y; }} lt_C;\nstatic const char loft_brace[] = \"}}{{\";\nLOFT_STATE loft_ref loft_const_C;\n#if defined(X)\nint loft_x;\n#endif\n");
+  assert(len(items) == 7, "seven items, not {len(items)}");
+  got = cgen_units::unit_head(items, named(["lt_B"]), false);
+  has(got, "lt_A a;");
+  has(got, "typedef struct lt_A");
+  has(got, "#define LOFT_K");
+  has(got, "/* B holds an A */");
+  has(got, "#if defined(X)");
+  has_not(got, "lt_C");
+  has_not(got, "loft_brace");
+  has_not(cgen_units::unit_head(items, named([]), false), "loft_const_C");
+  has(cgen_units::unit_head(items, named([]), true), "LOFT_STATE loft_ref loft_const_C;");
+}

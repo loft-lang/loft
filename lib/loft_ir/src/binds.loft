@@ -2867,11 +2867,11 @@ pub fn keyed_null_mints(f: ir::Function, v: integer) -> boolean {
   !(is_inline_ref(f, v) || is_overwritten_view(f, v))
 }
 
-// A skip-free `_mv_` capture or `__ncc_` hold: a view the parser overwrites before any read, so a
+// A skip-free capture (`_mv_`, or the program's own name for one) or `__ncc_` hold: a view the parser overwrites before any read, so a
 // keyed null init mints no store for it — one orphaned store per call otherwise (loft#1155).
 pub fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v]!;
-  x.skip_free && (own::label_of(x).starts_with("_mv_") || own::label_of(x).starts_with("__ncc_"))
+  x.skip_free && (x.pattern_capture || own::label_of(x).starts_with("_mv_") || own::label_of(x).starts_with("__ncc_"))
 }
 
 // Is every value function `d` binds to `v` a

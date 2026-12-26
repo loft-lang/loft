@@ -469,6 +469,13 @@ DESIGN_DECISIONS.md @C123.
               name is unknown.  What the compiler lowers to stays the stdlib's item, whatever
               the program defines (C23-R4: no spelling is the language's).
 
+  (F-Code)    a function has a BODY, or an annotation that says where its code is: `#c` (a C
+              symbol) or `#native`.  One with neither is refused where it is declared, on every
+              route.  An interface's method declaration is no function of its own: the type
+              supplies it.  A standard-library declaration may also be a template (`#rust`), a
+              form the compiler lowers (`#builtin`), or a native the loft binary carries under
+              its name; one the binary does not carry is refused the same.
+
   (F-Test)    a TEST is a zero-parameter function written `#test` on the line before its
               definition (C23-R10).  `loft --tests` runs a file's tests, and a program
               without `main` is run as its tests — the same functions on every backend

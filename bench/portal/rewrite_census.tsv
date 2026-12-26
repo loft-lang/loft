@@ -290,9 +290,9 @@
 11_par	-	c	R-Counter	7
 11_par	-	c	R-DischargeInto	1
 11_par	-	c	R-FormatAppend	2
-11_par	-	c	R-Fuse	44
-11_par	-	c	R-Fuse/jump	37
-11_par	-	c	R-Fuse/text	37
+11_par	-	c	R-Fuse	45
+11_par	-	c	R-Fuse/jump	38
+11_par	-	c	R-Fuse/text	39
 11_par	-	c	R-Header	1
 11_par	-	c	R-Inline	2
 11_par	-	c	R-InlineLeaf	8
@@ -733,10 +733,10 @@
 19_stdlib_par	-	c	R-FieldAppend/bare	1
 19_stdlib_par	-	c	R-FormatAppend	2
 19_stdlib_par	-	c	R-ForwardWalk	2
-19_stdlib_par	-	c	R-Fuse	80
+19_stdlib_par	-	c	R-Fuse	83
 19_stdlib_par	-	c	R-Fuse/field	1
-19_stdlib_par	-	c	R-Fuse/jump	56
-19_stdlib_par	-	c	R-Fuse/text	37
+19_stdlib_par	-	c	R-Fuse/jump	57
+19_stdlib_par	-	c	R-Fuse/text	39
 19_stdlib_par	-	c	R-Header	1
 19_stdlib_par	-	c	R-Inline	4
 19_stdlib_par	-	c	R-InlineLeaf	9

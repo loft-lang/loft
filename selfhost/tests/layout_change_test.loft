@@ -1,0 +1,114 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What a store goes through between two layouts (`lil_layout_text`, `lil_layout_change`,
+// @FR-L-Upgrade-Routine).  Each layout is the text `sidecars` writes, so that no compiler runs.
+//
+// CHANNEL: the changes and refusals, in the words the runtime uses.
+use lil_layout_change;
+use lil_layout_text;
+
+const HEAD = "@endian\tlittle\nboolean\tsize=1\tbase\ncharacter\tsize=4\tbase\nfloat\tsize=8\tbase\ninteger\tsize=8\tbase\nsingle\tsize=4\tbase\ntext\tsize=4\tbase\nu8\tsize=1\tbyte(start=0,null=false)\ni32\tsize=4\tint4(start=-2147483648,null=false)\n";
+
+fn layout(rows: text, facts: text) -> lil_layout_text::Layout {
+  l = lil_layout_text::read("{HEAD}{rows}", facts);
+  assert(l.problem == "", l.problem);
+  l
+}
+
+fn said(old: text, old_facts: text, new: text, new_facts: text, routines: vector<lil_layout_change::Routine>) -> text {
+  c = lil_layout_change::between(layout(old, old_facts), layout(new, new_facts), ["W"], routines);
+  lines = [for m in c.made { m }];
+  for r in c.refused { lines += ["refused {r.at}: {r.why}"]; }
+  lines.join("|")
+}
+
+fn plain(old: text, new: text) -> text { said(old, "", new, "", []) }
+
+fn test_a_field_more_and_a_field_less() {
+  a = "W\tsize=8\tstruct{{a@0:integer}}\n";
+  ab = "W\tsize=16\tstruct{{a@0:integer, b@8:integer}}\n";
+  assert(plain(a, a) == "", "the same: {plain(a, a)}");
+  assert(plain(a, ab) == "W.b added: filled with its default", plain(a, ab));
+  assert(plain(ab, a) == "W.b removed: its values are not kept", plain(ab, a));
+}
+
+fn test_a_new_name_is_refused_without_a_routine() {
+  old = "W\tsize=8\tstruct{{a@0:integer}}\n";
+  new = "Old\tsize=8\tstruct{{a@0:integer}}\nW\tsize=8\tstruct{{b@0:integer}}\n";
+  t = plain(old, new);
+  assert(t.starts_with("refused W: `W` loses a and gains b in one upgrade, which looks like a rename;"), t);
+  t = said(old, "", new, "", [lil_layout_change::Routine { item: "W", old: "Old" }]);
+  assert(t == "W loses a and gains b: its `upgrade` routine converts it|W.b added: filled with its default|W.a removed: its values are not kept", t);
+}
+
+fn test_numbers_widen_and_never_narrow() {
+  small = "W\tsize=1\tstruct{{a@0:u8}}\n";
+  wide = "W\tsize=8\tstruct{{a@0:integer}}\n";
+  assert(plain(small, wide) == "W.a: widened from `u8` to `integer`", plain(small, wide));
+  assert(plain(wide, small) == "refused W.a: narrows from `integer` to `u8`: a stored value may not fit", plain(wide, small));
+  words = "W\tsize=4\tstruct{{a@0:text}}\n";
+  assert(plain(wide, words) == "refused W.a: changes from an integer to text", plain(wide, words));
+  one = "W\tsize=4\tstruct{{a@0:single}}\n";
+  two = "W\tsize=8\tstruct{{a@0:float}}\n";
+  assert(plain(one, two) == "W.a: widened from single to float", plain(one, two));
+}
+
+fn test_a_key_and_its_direction() {
+  r = "R\tsize=12\tstruct{{n@0:integer, t@8:text}}\n";
+  by_n = "{r}W\tsize=4\tstruct{{all@0:sorted<R[n]>}}\nsorted<R[n]>\tsize=4\tsorted<R>(keys=[(0, true)],elem_size=12)\n";
+  back = "{r}W\tsize=4\tstruct{{all@0:sorted<R[-n]>}}\nsorted<R[-n]>\tsize=4\tsorted<R>(keys=[(0, false)],elem_size=12)\n";
+  hashed = "{r}W\tsize=4\tstruct{{all@0:hash<R[n]>}}\nhash<R[n]>\tsize=4\thash<R>(keys=[0],elem_size=12,placement=5)\n";
+  assert(plain(by_n, back) == "W.all: rebuilt under the key [-n] (was [n])", plain(by_n, back));
+  assert(plain(by_n, hashed) == "refused W.all: changes from a sorted to a hash", plain(by_n, hashed));
+  // An earlier way to lay out a hash is read; one this loft does not know is not.
+  assert(plain(hashed.replace("placement=5", "placement=3"), hashed) == "", "placement 3");
+  t = plain(hashed.replace("placement=5", "placement=9"), hashed);
+  assert(t.contains("the store's a hash was written by a build that lays it out differently (placement 9)"), t);
+}
+
+fn test_variants_come_and_go() {
+  old = "E\tsize=1\tenum{{A, B}}\nW\tsize=1\tstruct{{e@0:E}}\n";
+  new = "E\tsize=1\tenum{{A, C}}\nW\tsize=1\tstruct{{e@0:E}}\n";
+  assert(plain(old, new) == "E.B removed: such a value becomes null|E.C added", plain(old, new));
+  shaped = "A\tsize=16\tenumvalue[1]{{enum@0:u8, n@8:integer}}\nB\tsize=16\tenumvalue[2]{{enum@0:u8}}\nE\tsize=16\tenum{{A, B}}\nW\tsize=16\tstruct{{e@0:E}}\n";
+  assert(plain(old, shaped) == "refused W.e.A: a variant gains or loses its fields", plain(old, shaped));
+}
+
+fn test_what_a_reference_points_at() {
+  rows = "R\tsize=8\tstruct{{n@0:integer}}\nS\tsize=8\tstruct{{n@0:integer}}\nW\tsize=12\tstruct{{r@0:reference}}\nreference\tsize=12\tdbref12\n";
+  t = said(rows, "", rows, "W.r\ttarget=R\n", []);
+  assert(t.contains("refused W.r: the store's recorded layout does not say what `W.r` points at"), t);
+  t = said(rows, "W.r\ttarget=S\n", rows, "W.r\ttarget=R\n", []);
+  assert(t == "refused W.r: now points at a `R` where the stored references point at a `S`", t);
+  assert(said(rows, "W.r\ttarget=R\n", rows, "W.r\ttarget=R\n", []) == "", "the same");
+}
+
+fn test_collections_of_the_same_records() {
+  r = "R\tsize=16\tstruct{{n@0:integer, m@8:integer}}\nhash<R[n]>\tsize=4\thash<R>(keys=[0],elem_size=16,placement=5)\n";
+  one = "{r}W\tsize=4\tstruct{{a@0:hash<R[n]>}}\n";
+  two = "{r}W\tsize=8\tstruct{{a@0:hash<R[n]>, b@4:hash<R[n]>}}\n";
+  t = said(one, "", two, "W.a\tgroup=1\nW.b\tgroup=0\n", []);
+  assert(t == "W.b added: built from the records W.a holds", t);
+}
+
+fn test_a_type_that_holds_itself() {
+  one = "T\tsize=12\tstruct{{n@0:integer, next@8:childrec<T>}}\nchildrec<T>\tsize=4\tchildrec<T>\nW\tsize=12\tstruct{{t@0:T}}\n";
+  two = one.replace("next@8", "x@12:integer, next@8");
+  assert(plain(one, two) == "T.x added: filled with its default", plain(one, two));
+}
+
+fn test_a_library_in_front_of_a_name_is_no_other_type() {
+  one = "R\tsize=8\tstruct{{n@0:integer}}\nW\tsize=8\tstruct{{r@0:R}}\n";
+  assert(plain(one, one.replace("R\t", "shop::R\t").replace(":R}}", ":shop::R}}")) == "", "qualified");
+  t = plain(one, one.replace("R\t", "Q\t").replace(":R}}", ":Q}}"));
+  assert(t == "refused W.r: now holds a `Q` where the store holds a `R`", t);
+}
+
+fn test_a_text_that_is_no_layout() {
+  assert(lil_layout_text::read("", "").problem == "the dump is empty", "empty");
+  assert(lil_layout_text::read("@endian\tbig\n", "").problem == "the dump was written on another host", "endian");
+  assert(lil_layout_text::read("{HEAD}W\tsize=8\tstruct{{a@0:Gone}}\n", "").problem == "type `W`: names `Gone`, which the dump does not describe", "unknown");
+  assert(lil_layout_text::read("{HEAD}text\tsize=4\tbase\n", "").problem == "the type `text` is described twice", "twice");
+  assert(lil_layout_text::read("{HEAD}W\tsize=8\tstruct{{a@0:text}}\n", "W.b\tnullable\n").problem == "no field `W.b`", "fact");
+}

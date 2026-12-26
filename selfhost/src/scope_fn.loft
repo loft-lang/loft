@@ -691,6 +691,7 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
   n.ref_home = v.ref_home;
   n.viewed = [for d in v.viewed { d }];
   n.join_owners = [for d in v.join_owners { d }];
+  n.place_literals = [for d in v.place_literals { d }];
   n
 }
 

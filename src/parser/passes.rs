@@ -132,6 +132,14 @@ impl Parser {
         from_manifest.or_else(|| crate::file_access::file_stem(path))
     }
 
+    /// The questions a parse keeps until every body is final: the match guards, the writes a right
+    /// side makes into the place it is added to, and the writes into a key.
+    fn check_final_bodies(&mut self) {
+        self.check_match_guards();
+        self.check_compound_writes();
+        self.check_key_writes();
+    }
+
     pub(super) fn parse_main(
         &mut self,
         filename: &str,
@@ -286,8 +294,7 @@ impl Parser {
             // @PLN130 F9 (loft#779) — the whole world is parsed here, so a callee's body can
             // be asked whether it removes from a `&` parameter.
             crate::timeout::checkpoint_phase("parse/match-guards");
-            self.check_match_guards();
-            self.check_key_writes();
+            self.check_final_bodies();
             crate::timeout::checkpoint_phase("parse/closure-keeps");
             self.check_closure_keeps();
             crate::timeout::checkpoint_phase("parse/reshape-refusals");
@@ -2364,8 +2371,7 @@ impl Parser {
             self.check_subrule_wellformedness();
             self.after_pass2();
             if !default {
-                self.check_match_guards();
-                self.check_key_writes();
+                self.check_final_bodies();
                 self.check_closure_keeps();
                 self.check_reshape_under_reference();
                 self.synth_drop_cascades();
@@ -2418,8 +2424,7 @@ impl Parser {
             self.check_subrule_wellformedness();
             self.after_pass2();
             if !default {
-                self.check_match_guards();
-                self.check_key_writes();
+                self.check_final_bodies();
                 self.check_closure_keeps();
                 self.check_reshape_under_reference();
                 self.synth_drop_cascades();
@@ -2874,8 +2879,7 @@ impl Parser {
         self.check_subrule_wellformedness();
         self.after_pass2();
         // @PLN130 F9 (loft#779) — see `parse`.
-        self.check_match_guards();
-        self.check_key_writes();
+        self.check_final_bodies();
         self.check_closure_keeps();
         self.check_reshape_under_reference();
         self.synth_drop_cascades();
@@ -2942,8 +2946,7 @@ impl Parser {
         self.resolve_deferred_unknowns();
         self.after_pass2();
         // @PLN130 F9 (loft#779) — see `parse`.
-        self.check_match_guards();
-        self.check_key_writes();
+        self.check_final_bodies();
         self.check_closure_keeps();
         self.check_reshape_under_reference();
         self.synth_drop_cascades();

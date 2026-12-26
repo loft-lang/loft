@@ -3,7 +3,7 @@
 
 //! Field sub-patterns and multi-pattern bindings, a match pattern for one arm, scalar and cursor
 //! matches, and sub-rule (grammar) patterns with their well-formedness checks.
-//! A part of the match subject split out of `control.rs`; the others are listed there.
+//! A part of the match subject split out of `control.rs`; the others are listed there (`@F29`).
 
 use super::match_arms::{SepSpec, SliceSubject, SubruleGroup, match_arm_types_unify};
 use super::{
@@ -30,6 +30,7 @@ impl Parser {
         name_aliases: &mut Vec<(String, Option<u16>)>,
     ) -> u16 {
         let field_read = self.get_field(variant_def_nr, attr_idx, subject_val.clone());
+        self.note_pattern_name(field_name);
         let v_nr = self.create_unique(&format!("mv_{field_name}"), field_type);
         // The binding's VALUE reads through a nullable slot's tag; the
         // ORIGIN recorded below stays the slot's own read, since a write
@@ -225,40 +226,19 @@ impl Parser {
                     // the capture under that name, and the shared arm body reads it like a
                     // shorthand capture of the first pattern's name.
                     let mut capture = field_name.clone();
+                    let (mut binds, mut tests) = (true, false);
                     if self.lexer.has_token(":") {
-                        let renamed = self.field_pattern_rename();
-                        if let Some(name) = &renamed {
-                            capture.clone_from(name);
-                        }
-                        if renamed.is_none() {
-                            let field_read =
-                                self.get_field(variant_def_nr, attr_idx, subject_val.clone());
-                            let mut sub_binds: Vec<Value> = Vec::new();
-                            let mut aliases: Vec<(String, Option<u16>)> = Vec::new();
-                            if let Some(c) = self.parse_field_sub_pattern(
-                                field_read,
-                                &field_type,
-                                &mut sub_binds,
-                                conds,
-                                &mut aliases,
-                            ) {
-                                conds.push(c);
-                            }
-                            self.join_later_sub_pattern_captures(
-                                &mut aliases,
-                                &mut sub_binds,
-                                shared,
-                                stmts,
-                                &mut bound,
-                            );
-                            self.pattern_binds_pending.append(&mut aliases);
-                            if !self.lexer.has_token(",") {
-                                break;
-                            }
-                            continue;
+                        let (renamed, whole) = self.field_pattern_name(&field_type);
+                        binds = renamed.is_some();
+                        tests = !whole;
+                        if let Some(name) = renamed {
+                            capture = name;
                         }
                     }
-                    if let Some((var_nr, shared_ty)) = shared.get(&capture).cloned() {
+                    if !binds {
+                        // The sub-pattern alone reads the field.
+                    } else if let Some((var_nr, shared_ty)) = shared.get(&capture).cloned() {
+                        self.note_pattern_name(&capture);
                         let ok = self.shared_slot_accepts(&capture, &field_type, &shared_ty);
                         // Skip the assignment into the shared slot on a confirmed
                         // type mismatch — a `text`→`integer` store is incoherent and
@@ -289,6 +269,29 @@ impl Parser {
                             bound.insert(capture.clone());
                         }
                     }
+                    if tests {
+                        let field_read =
+                            self.get_field(variant_def_nr, attr_idx, subject_val.clone());
+                        let mut sub_binds: Vec<Value> = Vec::new();
+                        let mut aliases: Vec<(String, Option<u16>)> = Vec::new();
+                        if let Some(c) = self.parse_field_sub_pattern(
+                            field_read,
+                            &field_type,
+                            &mut sub_binds,
+                            conds,
+                            &mut aliases,
+                        ) {
+                            conds.push(c);
+                        }
+                        self.join_later_sub_pattern_captures(
+                            &mut aliases,
+                            &mut sub_binds,
+                            shared,
+                            stmts,
+                            &mut bound,
+                        );
+                        self.pattern_binds_pending.append(&mut aliases);
+                    }
                 }
                 None => {
                     if !self.first_pass {
@@ -310,12 +313,23 @@ impl Parser {
         bound
     }
 
+    /// `@FR-P-Guard` — read an arm's guard, which stands between the pattern and the `=>` that
+    /// seals the pattern's names.  A `match` inside the guard seals arms of its own, so the outer
+    /// arm's names are kept out of its reach.  What the guard binds is no part of the pattern.
+    pub(super) fn in_guard<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        self.pattern_names.clear();
+        let held = std::mem::take(&mut self.pattern_binds_pending);
+        let r = read(self);
+        self.pattern_binds_pending = held;
+        r
+    }
+
     /// Parse an optional `if <expr>` guard clause.
     pub(super) fn parse_optional_guard(&mut self) -> Option<Value> {
         if self.lexer.has_token("if") {
             let at = *self.lexer.pos();
             let mut guard_code = Value::Null;
-            let guard_type = self.expression(&mut guard_code);
+            let guard_type = self.in_guard(|p| p.expression(&mut guard_code));
             self.record_guard(&guard_code, at);
             if !self.first_pass && guard_type != Type::Boolean {
                 diagnostic!(
@@ -364,6 +378,37 @@ impl Parser {
             self.skip_braced_block();
             return None;
         }
+        // `@FR-M-Absent` at this position — `null` takes an absent value and nothing else, of any
+        // type; a number, a text, a boolean and a plain enum list it beside other alternatives
+        // below, on their one read.
+        if self.lexer.peek_token("null") && !self.sub_pattern_lists_alternatives() {
+            self.lexer.has_token("null");
+            return Some(self.null_pattern_test(field_val, field_type));
+        }
+        // `@FR-P-Position` — a sequence pattern below the arm: `items: [first, ..]` in a field,
+        // `([a, b], _)` in a tuple, `[(x, y), ..]` and `[[1, ..], _]` in a slice.
+        if self.lexer.peek_token("[")
+            || (self.lexer.peek_token("(") && matches!(field_type.base(), Type::Tuple(_)))
+        {
+            return self.parse_nested_sequences(&field_val, field_type, arm_stmts);
+        }
+        // `@FR-G-Pat-Group` — `(A | B)` over an enum is the alternation inside it.  (A scalar's
+        // group is read with the value tests below, where more alternatives may follow it.)
+        if self.pattern_variant_enum(field_type).is_some()
+            && self.lexer.peek_token("(")
+            && !self.sub_pattern_lists_alternatives()
+        {
+            self.lexer.token("(");
+            let test = self.parse_field_sub_pattern(
+                field_val,
+                field_type,
+                arm_stmts,
+                field_conditions,
+                name_aliases,
+            );
+            self.lexer.token(")");
+            return test;
+        }
         // `@FR-P-Alt` at a field or tuple-element position — `Box { s: Circle { r } | Square
         // { r }, n }`, `(Circle { r } | Square { r }, k)`: the value matches when any
         // alternative's tag does, each name is read from whichever variant matched, `τ?` where
@@ -391,7 +436,7 @@ impl Parser {
         // bindings — the same tag-test + payload-bind a top-level struct-enum arm emits, applied to
         // the field-read value (`OpEqInt(OpConvIntFromEnum(OpGetEnum(field_val, 0)), disc)`).
         if let Some((e_nr, true)) = self.pattern_variant_enum(field_type)
-            && let Some(name) = self.lexer.has_identifier()
+            && let Some(name) = self.has_pattern_name()
         {
             if name == "_" {
                 return None;
@@ -433,7 +478,7 @@ impl Parser {
         }
         // Enum field: the sub-pattern is a variant name (or `_`).
         if let Some((e_nr, false)) = self.pattern_variant_enum(field_type)
-            && let Some(name) = self.lexer.has_identifier()
+            && let Some(name) = self.has_pattern_name()
         {
             // Wildcard — no condition.
             if name == "_" {
@@ -476,7 +521,10 @@ impl Parser {
             );
             // or-pattern: Paid | Refunded
             while self.lexer.has_token("|") {
-                if let Some(next_name) = self.lexer.has_identifier() {
+                if self.lexer.has_token("null") {
+                    let absent = self.null_pattern_test(field_val.clone(), field_type);
+                    cond = v_if(cond, Value::Boolean(true), absent);
+                } else if let Some(next_name) = self.has_pattern_name() {
                     let next_disc = if let Some(a_nr) =
                         self.data.def(e_nr).attr_names.get(&next_name)
                     {
@@ -530,10 +578,12 @@ impl Parser {
         };
         if let Type::Reference(s_nr, _) = rec_type.peel_link()
             && self.data.def_type(*s_nr) == DefType::Struct
-            && matches!(&self.lexer.peek().has, LexItem::Identifier(id) if *id == self.data.def(*s_nr).name())
+            && self
+                .peek_pattern_name()
+                .is_some_and(|(id, _)| id == self.data.def(*s_nr).name())
         {
             let s_nr = *s_nr;
-            self.lexer.has_identifier();
+            self.has_pattern_name();
             self.parse_struct_sub_pattern(
                 s_nr,
                 &rec_val,
@@ -604,9 +654,28 @@ impl Parser {
         })
     }
 
+    /// `@FR-M-Absent` — is the value a `null` pattern stands for absent?  `x == null`'s own
+    /// answer for a value of type `tp`, so the two cannot disagree.
+    fn null_pattern_test(&mut self, value: Value, tp: &Type) -> Value {
+        if tp.base().is_unknown() {
+            return Value::Boolean(false); // the first pass has not read the declaration yet
+        }
+        if let Some(test) = self.null_test(value.clone(), tp, false) {
+            return test;
+        }
+        let base = tp.base().clone();
+        let null = self.null_value(&base);
+        let mut test = Value::Null;
+        self.call_op(&mut test, "==", &[value, null], &[base.clone(), base]);
+        test
+    }
+
     /// One alternative of a scalar field pattern, tested against the field's value in `tmp`: a
     /// range or a `null` pattern is its own test, a literal is compared with `==`.
     fn scalar_field_test(&mut self, field_type: &Type, tmp: u16) -> Value {
+        if self.lexer.has_token("null") {
+            return self.null_pattern_test(Value::Var(tmp), field_type);
+        }
         let (pat, pat_type) = self.parse_match_pattern(field_type, tmp);
         // A pattern that is already a test answers a boolean, nullable or not — a range over a
         // number is one.  Over a BOOLEAN subject a boolean pattern is a VALUE to compare: taken
@@ -632,12 +701,20 @@ impl Parser {
     /// and a second alternative, never `1..(3 | 7)`.
     fn pattern_operand(&mut self, val: &mut Value) -> Type {
         let mut parent_tp = Type::Null;
-        self.parse_operators(
+        let pos = *self.lexer.pos();
+        let tp = self.parse_operators(
             &Type::Unknown(0),
             val,
             &mut parent_tp,
             super::PATTERN_OPERAND_LEVEL,
-        )
+        );
+        // A name that names nothing is reported here, as an expression reports it: a pattern
+        // has no later reader that would, and the unwritten local reached the generator.
+        // (`Null` is the type that is compared with nothing: the report is the one error.)
+        if self.known_var_or_type(val, &pos) {
+            return Type::Null;
+        }
+        tp
     }
 
     /// Parse a match pattern literal (integer, float, text, boolean) and optionally
@@ -899,6 +976,16 @@ impl Parser {
                 }
                 // Wrap as a Block so build_scalar_chain recognizes it as a pre-built condition.
                 pattern_val = Some(v_block(vec![null_cond], Type::Boolean, "null_pattern"));
+            } else if let Some(id) = self.peek_capital_name() {
+                // `@FR-P-Position` — a capitalised name never binds: a constant is a value the
+                // subject is compared with, and any other name is refused.
+                pattern_val = Some(if self.peek_constant_pattern(subject_type) {
+                    self.parse_match_pattern(subject_type, v).0
+                } else {
+                    self.lexer.has_identifier();
+                    self.refuse_capital_name(&id, subject_type, "value");
+                    v_block(vec![Value::Boolean(false)], Type::Boolean, "no_pattern")
+                });
             // Check for wildcard `_` or binding `name @ pattern`.
             } else if let Some(id) = self.lexer.has_identifier() {
                 if id == "_" {
@@ -1007,7 +1094,7 @@ impl Parser {
             }
             arms.push((pattern_val, arm_code, arm_type, guard_opt));
             if has_wildcard {
-                self.optional_arm_separator();
+                self.match_arm_separator();
                 // The enum path's twin — a total `_` matches everything, so an arm after it can
                 // never be selected.  Breaking straight to the closing-brace expectation
                 // reported "Expect token }" and then cascaded into four more errors about the
@@ -1088,16 +1175,7 @@ impl Parser {
                 "this `match` over {subject_name} names {names} value{plural} and no `_` arm — \
                  a value none of them names selects no arm, and {what}"
             );
-            self.lexer.fix_last(crate::diagnostics::Fix {
-                kind: crate::diagnostics::FixKind::Conditional,
-                title: "add a `_ =>` arm for the values the arms do not name".to_string(),
-                condition: Some(
-                    "every value the arms do not name should take that arm's answer".to_string(),
-                ),
-                edit: None,
-                concept: "pattern matching",
-                concept_ref: "@F29",
-            });
+            self.advise_catch_all();
         }
         let has_null_arm = std::mem::replace(&mut self.null_literal_arms, saved_null_arms) > 0;
         let chain = self.build_scalar_chain(
@@ -1107,9 +1185,11 @@ impl Parser {
             &mut result_type,
             arms,
         );
-        // A struct, collection or enum result with a literal `null` arm; the scalar result is
-        // widened by the caller (`dn1_widen_branch_null`), as it always was.
-        let result_type = if has_null_arm
+        // A struct, collection or enum result with a literal `null` arm, or with a value no arm
+        // takes (`@FR-M-Total`); the scalar result is widened by the caller
+        // (`dn1_widen_branch_null`).
+        let hole = !has_wildcard && !bool_exhaustive;
+        let result_type = if (has_null_arm || hole)
             && crate::keys::pln25_dn1_enabled()
             && !Self::is_non_null_scalar(&result_type)
             && Self::null_arm_widens(&result_type)
@@ -1934,6 +2014,10 @@ impl Parser {
         let forms = crate::scopes::by_index_forms(&mut self.data, &self.database);
         crate::timeout::checkpoint_phase("parse/reshape-refusals/element-links");
         crate::scopes::reaim_element_links(&mut self.data, &self.database);
+        // `@FR-P-Cap-View` — a capture read after its place got a new value moves to a copy in
+        // front of that value (`scopes::capture_keep`).
+        crate::timeout::checkpoint_phase("parse/reshape-refusals/capture-keeps");
+        crate::scopes::keep_captures(&mut self.data, &mut self.database);
         crate::timeout::checkpoint_phase("parse/reshape-refusals/withdraw-by-index");
         crate::scopes::withdraw_by_index(&mut self.data, &self.database, &forms);
         // `@FR-H-View-Drop` — the parse unit is finished, so what every fn field's closure

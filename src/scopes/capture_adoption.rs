@@ -36,11 +36,19 @@ use crate::variables::Function;
 /// The record is reached through the enclosing frame's `___clos_N` variable
 /// rather than by walking the IR: `emit_lambda_code` always mints one, and it
 /// lives in exactly the frame whose variables decide the verdict.
-pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database::Stores) {
+///
+/// Only the functions of `fresh` are read and patched: one decoded from the program cache holds
+/// this pass's verdicts and releases already, and a release a later pass decided away would be
+/// placed again.
+pub(super) fn mark_borrowed_captures(
+    data: &mut Data,
+    database: &crate::database::Stores,
+    fresh: &[u32],
+) {
     let mut borrowed: Vec<(u32, usize)> = Vec::new();
     // @C180 — the borrowed captures whose walk runs where the record took the store over.
     let mut owned_by_takeover: Vec<(u32, usize)> = Vec::new();
-    for d_nr in 0..data.definitions() {
+    for &d_nr in fresh {
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
         }
@@ -166,7 +174,7 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
         strip_borrowed_displaced_releases(data, database, &borrowed);
     }
     prune_empty_cascades(data);
-    cascade_before_record_frees(data, database);
+    cascade_before_record_frees(data, database, fresh);
 }
 
 /// `@FR-L-CapOwn` — the slots of a fn field's union record that a build in a lambda fills from
@@ -217,7 +225,7 @@ pub(super) fn cascades_on_release(data: &Data, tp: &Type) -> bool {
 /// at its scope end, per arm of a branch that hands out another (loft#1476), before a
 /// rebuild — and each was written while the store runtime cascaded on any free.  A free whose
 /// statement is already preceded by the record's cascade is left as it is.
-fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stores) {
+fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stores, fresh: &[u32]) {
     let ops = ReleaseOps {
         free_ref: data.def_nr("OpFreeRef"),
         live: data.def_nr("OpStoreLive"),
@@ -231,7 +239,7 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
     if ops.free_ref == u32::MAX || ops.live == u32::MAX || !data.any_closure_drop() {
         return;
     }
-    for d in 0..data.definitions() {
+    for &d in fresh {
         if data.def(d).def_type != DefType::Function
             || !ReleaseOps::holds_a_record(data, &data.def(d).variables)
         {

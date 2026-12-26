@@ -26,6 +26,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use binds;
+use el_ex_compound;
 use el_ex_place;
 use el_ex_place_write;
 use el_ex_object;
@@ -437,6 +438,65 @@ pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, re
   r
 }
 
+// `@FR-F-Block`: does the statement `se`, which another one follows, have to end in `;`?  One
+// that ends in a block and answers nothing does not; every other one does.
+fn wants_semi(e: el::El, se: integer, x: Ex, result: ir::TypeT) -> boolean {
+  block_like = match e.p.nodes[se]! {
+    SIf { cond: _ } => true,
+    SMatch { subject: _ } => true,
+    SBlock { stmts: _ } => true,
+    SFor { source: _ } => true,
+    SWhile { cond: _ } => true,
+    SParallel { items: _ } => true,
+    SAssign { op: _ } => return true,
+    SLet { name: _ } => return true,
+    SDestructure { places: _ } => return true,
+    SCall { args: _ } => return true,
+    SIntrinsic { kind: _ } => return true,
+    _ => false
+  };
+  if !block_like {
+    return match x.code { NdIf { cond: _ } => false, NdLoop { block: _ } => false, NdBlock { block: _ } => false, NdParallel { arms: _ } => false, _ => true };
+  }
+  // A branch or a block that answers a value is dropped where the block it stands in answers
+  // nothing, and a dropped value is a value statement.
+  if !(result is TyVoid) {
+    return false;
+  }
+  match x.tp {
+    TyVoid => false,
+    TyNever => false,
+    TyRewritten { inner: _ } => false,
+    // (Of no known type: on the first pass not known yet, on the second its error is told.)
+    TyUnknown { n: _ } => false,
+    _ => true
+  }
+}
+
+// The statement after the first one from `from` on that a `;` ends: where reading goes on once a
+// missing `;` is reported, so that one mistake is one report.
+fn after_next_semi(e: el::El, stmts: vector<integer>, from: integer) -> integer {
+  for i in from..len(stmts) {
+    if match e.p.nodes[stmts[i]!]! { SStmt { semi } => semi, _ => false } {
+      return i + 1;
+    }
+  }
+  len(stmts)
+}
+
+// Is the function being read declared `-> T not null`?
+fn result_not_null(e: el::El) -> boolean {
+  nm = el_dispatch::original_name(el::def(e, e.context).name);
+  for d in e.p.nodes {
+    if d is SFn { name, ret } {
+      if name == nm && ret != null {
+        return match e.p.nodes[ret!] { STy { not_null } => not_null, _ => false };
+      }
+    }
+  }
+  false
+}
+
 // Does `n` build a closure?
 fn builds_closure(n: ir::Node) -> boolean {
   if n is NdFnRef {
@@ -589,6 +649,10 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           fit_at = -1;
           fit_next = -1;
           fit_bounds = [];
+        }
+        if s#index < len(stmts) - 1 && !semi && orelse == null && at > 0 && wants_semi(e, se!, x, result) {
+          el::diag_past(e, diagnostics::DG_ERROR, "", el::after_node(e, se!), "Expect token ;");
+          skip_to = after_next_semi(e, stmts, s#index + 1);
         }
         if unreachable_rest {
           continue;
@@ -942,7 +1006,11 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
   }
   if !e.first_pass && context == "return from block" && (t is TyVoid) && !(result is TyVoid) && !(result is TyIterator) && !el_types::is_unknown(result) && !(len(l) > 0 && el_ir::is_null(l[-1]!)) {
-    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got void on return from block");
+    if result_not_null(e) {
+      el::warn_past(e, "missing-return-path", el::past_node(e, n), "Not all code paths return a value — function '{el_dispatch::original_name(el::def(e, e.context).name)}' may return null");
+    } else {
+      el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got void on return from block");
+    }
   }
   // `@FR-N-Store` — the tail is a store into the return slot; a tail the scalar arm above did
   // not convert is asked here (`Parser::n_store_violation` at the body's tail).
@@ -1513,7 +1581,12 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       }
       parts_bind
     },
-    SParallel { items } => el_ex_parallel::parallel_expr(e, vars, items),
+    SParallel { items } => {
+      if len(items) == 0 && !e.first_pass {
+        el::warn_past(e, "empty-parallel-block", el::past_node(e, n), "Empty parallel block");
+      }
+      el_ex_parallel::parallel_expr(e, vars, items)
+    },
     SStruct { at: nsa } => {
       if !e.first_pass { el::diag_error(e, nsa, "'struct' definitions must be at file scope, not inside a function or block"); }
       ex(ir::NdNull, ir::TyVoid)
@@ -1866,9 +1939,12 @@ fn refuse_taken_fn_name(e: el::El, vars: el_vars::Vars, target: integer, rhs: in
 pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
   outer_past = vars.past;
   vars.past = el::past_node(e, rhs ?? target);
+  el_ex_compound::open_assign(e, op, target, rhs);
   r = assignment_at(e, vars, at, fixed, op, target, rhs);
+  el_ex_compound::close_assign(e, vars, op, rhs, r.code);
   vars.past = outer_past;
   el_ex_bind::note_place_read(e, vars, op, target);
+  el_ex_copy::note_temp_view(e, vars, r.code);
   r
 }
 
@@ -1886,6 +1962,9 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // name — `@C112`.)
   fb_known = match e.p.nodes[target] { SName { name: fbn, member: fbm, made: fbmade } => if fbm == "" { el_vars::var(vars, fbn, el_vars::node_kind(fbmade)) } else { -2 }, _ => -2 };
   first_bind = fb_known == -1 || (fb_known >= 0 && !el_vars::was_defined(vars, fb_known) && !vars.vars[fb_known].argument);
+  if !e.first_pass && fb_known >= 0 {
+    el_ex_compound::assigned_place(e, ir::NdVar { n: fb_known });
+  }
   if !e.first_pass && !first_bind && fb_known >= 0 {
     lsw_tp = if !vars.vars[fb_known].argument && vars.store_links.contains(fb_known) { ir::TyText { dep: [] } } else { el_vars::tp(vars, fb_known) };
     el_ex_loop::check_loop_source_write(e, vars, vars.past, ir::NdVar { n: fb_known }, op, lsw_tp);
@@ -2907,6 +2986,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   }
   if v < 0 {
+    if e.p.nodes[target_in] is SNull {
+      if !e.first_pass {
+        el::diag_error(e, el::past_node(e, target_in), "the left side of `{op}` is not a place: it is a value of type null, so nothing can be stored into it — assign to a variable or a field");
+      }
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     el::refuse(e, "an assignment to a place that is not a plain local");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -3285,6 +3370,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return ex(if e.first_pass { ir::NdNull } else { el_ir::v_set(v, el::cl(e, "OpNullRefSentinel", [])) }, ir::TyVoid);
     }
     if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    given = el_types::base(el_types::peel_link(kx.tp));
+    if given is TyVector && !(e.p.nodes[rhs!] is SVecLit) && !match el_types::base(kinner) { TyVector => true, _ => false } {
+      el::error_past(e, el::past_node(e, rhs!), "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from &{el_convert::source_type_name(e, kinner)} to {el_convert::source_type_name(e, kx.tp)}; use a new variable name or cast with 'as'");
       return ex(ir::NdNull, ir::TyVoid);
     }
     return el_keyed_assign::assign_amp_keyed_replace(e, vars, v, kinner, kx);

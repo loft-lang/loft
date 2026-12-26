@@ -55,7 +55,7 @@ not serve, the run says why and yours builds them.  `LOFT_LIL_RUNNER=<exe>` and 
 elaborated once for both halves, where the `run_front` shim elaborates it once per half.  Either
 override turns the verdict cache off: it keys a record by the tools it built itself.
 """
-import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, time
+import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, time, zlib
 import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -163,14 +163,15 @@ def is_diagnostic_file(path):
 
 
 def defined_corpus(suite):
-    """Sorted machine-free names of every defined `.loft` test across all 6 corpora."""
+    """Sorted machine-free names of every defined `.loft` test of the directories swept."""
     files = []
     if suite and os.path.isdir(os.path.join(suite, "rules")):
         for dp, _, fns in os.walk(os.path.join(suite, "rules")):
             for fn in fns:
                 if fn.endswith(".loft"):
                     files.append(os.path.join(dp, fn))
-    for rel_dir in (("tests", "scripts"), ("tests", "c_tail"), ("tests", "armed"), ("tests", "docs"), ("tests", "reference"), ("tests", "comparisons")):
+    for rel_dir in (("tests", "scripts"), ("tests", "c_tail"), ("tests", "armed"), ("tests", "docs"), ("tests", "reference"),
+                    ("tests", "comparisons"), ("selfhost", "tests"), ("selfhost", "crt", "tests")):
         top = os.path.join(ROOT, *rel_dir)
         if os.path.isdir(top):
             for fn in os.listdir(top):
@@ -634,40 +635,43 @@ def _exec_env_sig(cenv, check_df):
     """Execution-relevant switches for emitted-C and VM verdict caching (pure lists so JSON round-trips equal)."""
     keys = (
         "LOFT_STORE_LIMIT", "LOFT_LIMIT", "LOFT_FRAME_LIMIT", "LOFT_MEMORY_LIMIT",
-        "LOFT_POISON", "LOFT_STRICT_STORES", "LOFT_DOUBLE_FREE",
-        "LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK", "LOFT_TEXT_TIMELINE",
-        "LOFT_KEYED_VERIFY", "LOFT_NO_FAST_ORDER", "LOFT_NO_ONE_PROBE_INSERT",
-        "LOFT_NO_HALF_LOAD", "LOFT_NO_TYPED_KEYED", "LOFT_SHIP", "LOFT_HEADROOM_VERIFY",
+        *(name for name, _ in scratch.C_CHECKS),
+        "LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK", "LOFT_TEXT_TIMELINE", "LOFT_NO_FAST_ORDER",
+        "LOFT_NO_ONE_PROBE_INSERT", "LOFT_NO_HALF_LOAD", "LOFT_NO_TYPED_KEYED", "LOFT_SHIP", "LOFT_HEADROOM_VERIFY",
     )
     return [bool(check_df), [[k, cenv.get(k, "")] for k in keys if cenv.get(k)]]
 
 
-def _pkg_shim_sos(f, libs):
-    """Built `[c] shim` shared objects (`native-auto/lib*_shim_*.so` / `.dylib`) for `f`'s package
-    and any `--lib` package directories."""
-    cand_dirs = []
-    cur = os.path.dirname(os.path.abspath(f))
+def _package_dir(d):
+    """The directory of the package `d` lies in, or None."""
+    cur = os.path.abspath(d)
     for _ in range(3):
         if os.path.isfile(os.path.join(cur, "loft.toml")):
-            cand_dirs.append(cur)
-            break
-        parent = os.path.dirname(cur)
-        if parent == cur:
-            break
-        cur = parent
-    for d in libs:
-        ad = os.path.abspath(d)
-        for p in (ad, os.path.dirname(ad)):
-            if os.path.isfile(os.path.join(p, "loft.toml")) and p not in cand_dirs:
-                cand_dirs.append(p)
-    out = []
-    for p in cand_dirs:
-        na = os.path.join(p, "native-auto")
-        if os.path.isdir(na):
-            for pat in ("lib*_shim_*.so", "lib*_shim_*.dylib", "*_shim_*.dll"):
-                for so in sorted(glob.glob(os.path.join(na, pat)), key=os.path.getmtime):
-                    if so not in out:
-                        out.append(so)
+            return cur
+        cur = os.path.dirname(cur)
+    return None
+
+
+def _pkg_shim_sos(f, libs):
+    """The built `[c] shim` of `f`'s package, of every package it depends on by path, and of any
+    `--lib` package.  Of a package's builds only the newest: each is made of other sources, and two
+    in one process are two runtimes, each with stores of its own."""
+    todo = [d for d in (_package_dir(os.path.dirname(os.path.abspath(f))), *(_package_dir(d) for d in libs)) if d]
+    seen, out = set(), []
+    while todo:
+        p = os.path.realpath(todo.pop(0))
+        if p in seen:
+            continue
+        seen.add(p)
+        with open(os.path.join(p, "loft.toml"), encoding="utf-8") as fh:
+            manifest = fh.read()
+        for rel in re.findall(r'^\s*[\w-]+\s*=\s*\{[^}\n]*\bpath\s*=\s*"([^"]+)"', manifest, re.M):
+            if os.path.isfile(os.path.join(p, rel, "loft.toml")):
+                todo.append(os.path.join(p, rel))
+        built = [so for pat in ("lib*_shim_*.so", "lib*_shim_*.dylib", "*_shim_*.dll")
+                 for so in glob.glob(os.path.join(p, "native-auto", pat))]
+        if built:
+            out.append(max(built, key=os.path.getmtime))
     return tuple(out)
 
 
@@ -689,16 +693,7 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
     with open(got_c, "rb") as fh:
         c_bytes = fh.read()
     cc_prog = cenv.get("LOFT_CC") or cenv.get("CC") or "cc"
-    cc_flags = ["-O3" if cenv.get("LOFT_SHIP") else "-O1", "-std=c11"]
-    for env_k, flag in (
-        ("LOFT_POISON", "-DLOFT_POISON=1"),
-        ("LOFT_STRICT_STORES", "-DLOFT_STRICT_STORES=1"),
-        ("LOFT_DOUBLE_FREE", "-DLOFT_DOUBLE_FREE=1"),
-        ("LOFT_KEYED_VERIFY", "-DLOFT_KEYED_VERIFY=1"),
-    ):
-        if cenv.get(env_k) == "1":
-            cc_flags.append(flag)
-    cc_flags = tuple(cc_flags)
+    cc_flags = scratch.emitted_c_flags(cenv)
     shims = _pkg_shim_sos(f, libs)
     cc_libs = ("-lm", "-lpthread", "-ldl", *(x for s in shims for x in (s, f"-Wl,-rpath,{os.path.dirname(s)}")))
     c_key = scratch.emitted_c_key(c_bytes, RUNTIME_DIR, cc_prog, flags=cc_flags, libs=cc_libs)
@@ -1269,19 +1264,11 @@ def _run_armed_fail_one(f, src, libs, loft, cgen, std, stages, job_tmp, base_cen
     if rc_c != 0 or not os.path.isfile(got_c):
         return front_err, ("" if (not exp or exp in err_c) else f"armed-fail cgen missed '{exp[:36]}'")
     cc_prog = cenv.get("LOFT_CC") or cenv.get("CC") or "cc"
-    cc_flags = ["-O3" if cenv.get("LOFT_SHIP") else "-O1", "-std=c11"]
-    for env_k, flag in (
-        ("LOFT_POISON", "-DLOFT_POISON=1"),
-        ("LOFT_STRICT_STORES", "-DLOFT_STRICT_STORES=1"),
-        ("LOFT_DOUBLE_FREE", "-DLOFT_DOUBLE_FREE=1"),
-        ("LOFT_KEYED_VERIFY", "-DLOFT_KEYED_VERIFY=1"),
-    ):
-        if cenv.get(env_k) == "1":
-            cc_flags.append(flag)
+    cc_flags = scratch.emitted_c_flags(cenv)
     shims = _pkg_shim_sos(f, libs)
     cc_libs = ("-lm", "-lpthread", "-ldl", *(x for s in shims for x in (s, f"-Wl,-rpath,{os.path.dirname(s)}")))
     rc_cc, exe, err_cc, _ = scratch.compile_emitted_c(
-        ROOT, got_c, RUNTIME_DIR, cenv, timeout, cc=cc_prog, flags=tuple(cc_flags), libs=cc_libs, cwd=run_cwd,
+        ROOT, got_c, RUNTIME_DIR, cenv, timeout, cc=cc_prog, flags=cc_flags, libs=cc_libs, cwd=run_cwd,
     )
     if rc_cc != 0 or not exe:
         return front_err, f"armed-fail nobuild {err_cc[:40]}"
@@ -2067,6 +2054,13 @@ def parse_shard(spec):
     return k, n
 
 
+def in_shard(names, shard):
+    """The programs of shard `(k, n)`, by a hash of the path: a new program joins one shard and moves
+    no other program, so a shard is the same sample from one commit to the next."""
+    k, n = shard
+    return [name for name in names if zlib.crc32(name.encode()) % n == k]
+
+
 def _git(args, cwd):
     p = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", cwd=cwd)
     if p.returncode != 0:
@@ -2175,7 +2169,7 @@ def main():
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 16))
     ap.add_argument("--timeout", type=int, default=300)
-    ap.add_argument("--shard", default=None, help="K/N: check every N-th defined corpus program from offset K")
+    ap.add_argument("--shard", default=None, help="K/N: check one of N parts of the defined corpus, a program's part by a hash of its path")
     ap.add_argument("--changed", nargs="?", const="origin/main", default=None, metavar="BASE",
                     help="check the corpus programs changed since the merge base with BASE (origin/main)")
     ap.add_argument("--only-failing", action="store_true",
@@ -2293,7 +2287,7 @@ def main():
             print(f"0 listed failing programs remain in the {corpus_label} corpus")
             return 0
     else:
-        names = [n for i, n in enumerate(corpus) if i % shard[1] == shard[0]] if shard else corpus
+        names = in_shard(corpus, shard) if shard else corpus
     tmp = scratch.run_dir("loft-lil-")
     try:
         pre_runner, pre_cgen = os.environ.get("LOFT_LIL_RUNNER"), os.environ.get("LOFT_LIL_CGEN")

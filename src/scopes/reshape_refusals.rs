@@ -169,6 +169,36 @@ fn arg_references_element_in_at(
     names || !resolved
 }
 
+/// `@FR-P-Cap-View` — does `arg` reach the value of `root` through pattern captures that have a
+/// copy (`kept`), and no other way?  A new value for the capture's place, given by this call or
+/// before it, comes after that copy, so the argument names nothing the call releases.  A growth
+/// or a removal is no new value: the capture still views its place there.
+fn names_kept_captures(arg: &Value, root: u16, kept: &HashSet<u16>, function: &Function) -> bool {
+    if kept.is_empty() {
+        return false;
+    }
+    let mut bound = HashSet::default();
+    let mut read = HashSet::default();
+    arg.walk(&mut |n| match n {
+        Value::Set(v, _) => {
+            bound.insert(*v);
+        }
+        Value::Var(v) => {
+            read.insert(*v);
+        }
+        _ => {}
+    });
+    let mut through = false;
+    for v in read.difference(&bound) {
+        if kept.contains(v) {
+            through = true;
+        } else if *v == root || function.tp(*v).depend().contains(&root) {
+            return false;
+        }
+    }
+    through
+}
+
 /// `@FR-B-Ref-Reshape` — handle forwarded variables, plain borrowing calls, and compiler work-ref
 /// blocks on a `Set` right-hand side; returns `true` when the binding is fully accounted for.
 #[expect(
@@ -1307,6 +1337,20 @@ pub(super) fn def_reshape_hazards(
             });
             continue;
         }
+        // `@FR-I-Replace` — the walk's own copy has no name the author wrote.
+        if amp && super::view_walk::is_walk_copy_var(function, d.container) {
+            out.push(ReshapeRefusal {
+                file: file.to_string(),
+                line: d.line,
+                message: format!(
+                    "cannot use `{view_name}` after the loop — the loop's body replaces what the \
+                     loop walks, so it walks a copy of its own that ends with it, and \
+                     `{view_name}` names a place inside that copy. Move the last use of \
+                     `{view_name}` into the loop, or bind without `&` to keep a copy"
+                ),
+            });
+            continue;
+        }
         let message = match d.via {
             Some(callee) => format!(
                 "cannot call `{callee_name}` while `{view_name}` references a place inside \
@@ -1381,6 +1425,7 @@ pub(super) fn def_reshape_hazards(
                 .collect()
         })
         .unwrap_or_default();
+    let kept_captures = super::capture_keep::kept(&def.code, function);
     walk_lined(&def.code, def.position.line, &mut |node, line| {
         let (callee, args, via) = match node.unspan() {
             Value::Call(callee, args) => (Some(*callee), args, None),
@@ -1532,6 +1577,11 @@ pub(super) fn def_reshape_hazards(
                 }
                 if let Value::Var(v) = arg_target(arg, data)
                     && own_copies.contains(v)
+                {
+                    continue;
+                }
+                if matches!(cause, ViewCause::Overwritten | ViewCause::Released)
+                    && names_kept_captures(arg, place.0, &kept_captures, function)
                 {
                     continue;
                 }

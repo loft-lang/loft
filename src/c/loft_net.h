@@ -44,9 +44,18 @@ static int loft_fetch_file(loft_cx *cx, const char *path, loft_bytes *out, char 
 static int loft_fetch_http(loft_cx *cx, const char *url, loft_bytes *out, char *err, size_t cap) {
     loft_http h;
     char why[1024];
-    if (!loft_http_open(cx, &h, "GET", url, "", "", 5, why, sizeof why)) {
-        snprintf(err, cap, "HTTP error: %s", why);
-        return 0;
+    /* 502, 503 and 504 are the host saying "not now", so it is asked again after a short pause,
+     * three times in all.  Only those: any other status speaks for the file, and a host that does
+     * not answer at all fails at once. */
+    static const int pause_ms[] = { 1000, 4000 };
+    for (int asked = 0;; asked++) {
+        if (!loft_http_open(cx, &h, "GET", url, "", "", 5, why, sizeof why)) {
+            snprintf(err, cap, "HTTP error: %s", why);
+            return 0;
+        }
+        if (h.status < 502 || h.status > 504 || asked == 2) break;
+        loft_http_close(cx, &h);
+        loft_sock_nap(cx, pause_ms[asked]);
     }
     if (h.status < 200 || h.status >= 300) {
         snprintf(err, cap, "HTTP error: %s: status code %d", url, (int) h.status);

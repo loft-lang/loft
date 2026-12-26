@@ -7326,7 +7326,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 !self.data.def(*d).name().starts_with("Op")
                     && args.iter().any(|a| self.is_holder_of(a, place))
             }
-            Value::CallRef(..) => self.closure_may_reach(place.0, true),
+            Value::CallRef(_, args) => {
+                self.closure_may_reach(place.0, true)
+                    || args.iter().any(|a| self.is_holder_of(a, place))
+            }
             _ => false,
         }
     }
@@ -7434,7 +7437,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     field_place
                         .as_ref()
                         .is_some_and(|place| self.closure_may_reach(place.0, false))
-                        || args.iter().any(|a| a.any_node(&mut |m| names_dest(m)))
+                        || args.iter().any(|a| {
+                            a.any_node(&mut |m| names_dest(m))
+                                || field_place
+                                    .as_ref()
+                                    .is_some_and(|place| self.is_holder_of(a, place))
+                        })
                 }
                 _ => false,
             })
@@ -8928,6 +8936,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         let key = (self.context, *host);
         let fields = self.field_closure_captures.entry(key).or_default();
+        // @C215 — two owners of one value read as one each, so they are refused, not shared.
         let clash = fields
             .iter()
             .filter(|(f, _)| *f != f_nr)

@@ -10,13 +10,29 @@ separately compiled, content-cached stage binaries:
   - `LOFT_LIL_VM`     (`selfhost/bench/lil_vm.loft`)
 """
 import os
+import resource
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 
 
+# The stack a stage walks its trees on: a chain of 700 `else if` is a legal program, and its
+# syntax is nested as deep.
+_STAGE_STACK = 256 << 20
+
+
+def _raise_stack():
+    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    want = _STAGE_STACK if hard == resource.RLIM_INFINITY else min(_STAGE_STACK, hard)
+    if soft != resource.RLIM_INFINITY and soft < want:
+        resource.setrlimit(resource.RLIMIT_STACK, (want, hard))
+
+
 _TARGET_RT_TRACES = ("LOFT_TRACE_STORE_SWAP", "LOFT_TRACE_HASH_LAYOUT", "LOFT_MEMORY_LIMIT")
+# These ask for the program's stores; a compiling stage would report the ones it held itself.
+_TARGET_LEAK_CHECKS = ("LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK")
 
 
 def _stage_env(for_vm=False):
@@ -25,12 +41,23 @@ def _stage_env(for_vm=False):
         v = env.pop(k, None)
         if for_vm and v is not None:
             env["LOFT_CRT_" + k[5:]] = v
+    if not for_vm:
+        for k in _TARGET_LEAK_CHECKS:
+            env.pop(k, None)
     return env
 
 
 def _run_passthrough(cmd, *, for_vm=False):
-    p = subprocess.run(cmd, env=_stage_env(for_vm))
-    return p.returncode
+    rc = subprocess.run(cmd, env=_stage_env(for_vm)).returncode
+    if rc >= 0:
+        return rc
+    # A stage that a signal ended says nothing itself (a poisoned read under `LOFT_POISON`).
+    try:
+        name = signal.Signals(-rc).name
+    except ValueError:
+        name = f"signal {-rc}"
+    print(f"stopped: {os.path.basename(cmd[0])} ended on {name}", file=sys.stderr)
+    return 128 - rc
 
 
 def _default_std():
@@ -52,6 +79,7 @@ def main(argv=None):
     if not (elab and middle and vm):
         print("stopped: LOFT_LIL_ELAB / LOFT_LIL_MIDDLE / LOFT_LIL_VM must be set", file=sys.stderr)
         return 2
+    _raise_stack()
     # A stage taken from the tools' shared cache counts as used now (`scratch._prune_tool_cache`).
     for exe in (elab, middle, vm):
         try:

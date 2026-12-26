@@ -1,0 +1,272 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The registry's signed documents on this machine (`lil_registry_cache`, @I77): a document nobody
+// trusted signed is refused, what is refused never reaches the cache, the cache never goes back, and a
+// package lands whole or not at all.  Every registry here is a directory read through `file://`; its
+// documents are signed by the key whose seed is 32 times 0x42.
+//
+// CHANNEL: the assertions, and the files the cache holds afterwards.
+use lil_registry_cache;
+use lil_integrity;
+use process;
+
+const KEY = "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12";
+const OLD = "{{\"schema_version\": 1, \"updated\": \"2026-01-01T00:00:00Z\", \"packages\": {{}}}}";
+const NEW = "{{\"schema_version\": 1, \"updated\": \"2026-02-01T00:00:00Z\", \"packages\": {{}}}}";
+const OLD_RAW = "65c71486e80eb783b4de8cd3b9f62d56d6f9b4ca078897a6219cb0669adee22925b66b770e9d3f2fb6d263c7a19b71ee533c8e4da86c4339a1f0c9318aa26609";
+const OLD_PREFIXED = "e8a20f4153db640a2f7080ff978fed88e6c46035d6f155b2e540326764658e1cc3883f5f66c86c860347a2a6313dbe1df37a81b17297cf5ad70c0fff9ec7ff0c";
+const NEW_RAW = "0742fd22db2de5eb63c72c053db3f4b21dba5d64e9fbf4ae364a5801658bace0960942e8e93bd8a85d6a988cb35290c669aa3c5839bc1ccd8abb2c3a0d5f3803";
+const NEW_PREFIXED = "133744d2dffdde7ee80e87cb7b815f80a5f1a7402be894c05eb37253ebf9da57579352eddc8e7efe2a4d86338e5aa2c9bf918dff523e03d0011e559cfad24f05";
+
+fn nibble(c: integer) -> integer { if c >= 97 { c - 87 } else { c - 48 } }
+
+fn unhex(t: text) -> vector<u8> {
+  out: vector<u8> = [];
+  for i in 0..size(t) / 2 { out += [((nibble(t.byte_at(2 * i)) * 16 + nibble(t.byte_at(2 * i + 1))) & 255) as u8]; }
+  out
+}
+
+fn room(name: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-registry-{name}-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/registry");
+  _ = mkdir_all("{d}/cache");
+  d
+}
+
+fn clear(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+fn serve(d: text, content: text, raw: text, prefixed: text) {
+  p = "{d}/registry/index.json";
+  _ = file(p).write(content);
+  for x in ["{p}.sig", "{p}.sig2"] { _ = delete(x); }
+  if raw != "" { _ = write_bytes("{p}.sig", unhex(raw)); }
+  if prefixed != "" { _ = write_bytes("{p}.sig2", unhex(prefixed)); }
+}
+
+fn document(d: text) -> lil_registry_cache::Document {
+  lil_registry_cache::Document { file: "index.json", what: "registry index", purpose: lil_integrity::FOR_INDEX, url: "file://{d}/registry/index.json", fresh_for: 3600 }
+}
+
+fn trust(unsigned: boolean) -> lil_registry_cache::Trust {
+  lil_registry_cache::Trust { keys: [[for b in unhex(KEY) { b as integer }]], allow_unsigned: unsigned }
+}
+
+fn asked(offline: boolean, refresh: boolean) -> lil_registry_cache::Asked {
+  lil_registry_cache::Asked { offline: offline, refresh: refresh, allow_stale: false, fall_back: false }
+}
+
+// What loading answers: the document's date, or why there is none; then the date of the copy kept.
+fn load(d: text, unsigned: boolean, offline: boolean) -> text {
+  got = lil_registry_cache::load("{d}/cache", document(d), trust(unsigned), asked(offline, !offline));
+  kept = lil_registry_cache::updated(lil_registry_cache::read_or_empty("{d}/cache/index.json"));
+  "{if got.problem == "" { lil_registry_cache::updated(got.content) } else { got.problem }} / {kept}"
+}
+
+fn has(got: text, want: text) {
+  assert(got.contains(want), "got `{got}`, want `{want}`");
+}
+
+#test
+fn test_a_signed_document_is_taken_and_kept() {
+  d = room("signed");
+  serve(d, NEW, NEW_RAW, NEW_PREFIXED);
+  has(load(d, false, false), "2026-02-01T00:00:00Z / 2026-02-01T00:00:00Z");
+  has(load(d, false, true), "2026-02-01T00:00:00Z / ");
+  assert(read_bytes("{d}/cache/index.json.sig2")! == unhex(NEW_PREFIXED), "the prefixed signature is kept");
+  assert(exists("{d}/cache/index.json.verified_at"), "and when it was read");
+  left = [for n in list_dir("{d}/cache")! if n.contains(".tmp") || n.contains(".answer") { n }];
+  assert(len(left) == 0, "no scratch file stays: {left}");
+  clear(d);
+}
+
+#test
+fn test_what_nobody_signed_is_refused_and_not_kept() {
+  d = room("unsigned");
+  serve(d, OLD, OLD_RAW, OLD_PREFIXED);
+  has(load(d, false, false), "2026-01-01");
+  // Another document beside the signatures of the first.
+  serve(d, NEW, OLD_RAW, OLD_PREFIXED);
+  has(load(d, false, false), "signature INVALID");
+  has(load(d, true, false), "INVALID — the index and the signature read from file://");
+  has(load(d, true, false), " / 2026-01-01T00:00:00Z");
+  // A right raw signature does not make up for a wrong prefixed one.
+  serve(d, NEW, NEW_RAW, OLD_PREFIXED);
+  has(load(d, false, false), "signature INVALID");
+  // Bytes that are no signature are not a missing one.
+  serve(d, NEW, "0011", "");
+  has(load(d, true, false), "malformed");
+  has(load(d, false, true), "2026-01-01T00:00:00Z / 2026-01-01T00:00:00Z");
+  clear(d);
+}
+
+#test
+fn test_a_document_without_a_signature_needs_the_word() {
+  d = room("bare");
+  serve(d, NEW, "", "");
+  has(load(d, false, false), "registry index is unsigned; pass --allow-unsigned");
+  assert(!exists("{d}/cache/index.json"), "it was not kept");
+  has(load(d, true, false), "2026-02-01T00:00:00Z / 2026-02-01T00:00:00Z");
+  has(load(d, false, true), "unsigned");
+  clear(d);
+}
+
+#test
+fn test_the_cache_does_not_go_back() {
+  d = room("back");
+  serve(d, NEW, NEW_RAW, NEW_PREFIXED);
+  has(load(d, false, false), "2026-02-01");
+  serve(d, OLD, OLD_RAW, OLD_PREFIXED);
+  has(load(d, false, false), "older than the one already verified here (served 2026-01-01T00:00:00Z, cached 2026-02-01T00:00:00Z)");
+  has(load(d, false, true), "2026-02-01T00:00:00Z / 2026-02-01T00:00:00Z");
+  // A copy that is itself no longer what was signed holds nothing back.
+  _ = file("{d}/cache/index.json").write(NEW.replace("packages", "Packages"));
+  has(load(d, false, false), "2026-01-01T00:00:00Z / 2026-01-01T00:00:00Z");
+  clear(d);
+}
+
+#test
+fn test_a_changed_copy_here_is_refused() {
+  d = room("changed");
+  serve(d, NEW, NEW_RAW, NEW_PREFIXED);
+  has(load(d, false, false), "2026-02-01");
+  _ = file("{d}/cache/index.json").write(NEW.replace("packages", "Packages"));
+  has(load(d, true, true), "signature INVALID");
+  has(load(room("empty"), false, true), "offline mode: no cached registry index");
+  clear(d);
+}
+
+#test
+fn test_a_raw_signature_drops_the_older_prefixed_one() {
+  d = room("raw");
+  serve(d, OLD, OLD_RAW, OLD_PREFIXED);
+  has(load(d, false, false), "2026-01-01");
+  serve(d, NEW, NEW_RAW, "");
+  has(load(d, false, false), "2026-02-01T00:00:00Z / 2026-02-01T00:00:00Z");
+  has(load(d, false, true), "2026-02-01");
+  clear(d);
+}
+
+#test
+fn test_a_registry_that_does_not_answer() {
+  d = room("gone");
+  has(load(d, false, false), "fetching file://{d}/registry/index.json: file:// read error");
+  serve(d, NEW, NEW_RAW, NEW_PREFIXED);
+  has(load(d, false, false), "2026-02-01");
+  _ = delete("{d}/registry/index.json");
+  has(load(d, false, false), "read error");
+  got = lil_registry_cache::load("{d}/cache", document(d), trust(false), lil_registry_cache::Asked { offline: false, refresh: true, allow_stale: false, fall_back: true });
+  assert(got.problem == "" && got.fell_back && got.signed, "a search goes on with the copy here");
+  clear(d);
+}
+
+#test
+fn test_a_date_in_seconds() {
+  for c in ["1970-01-01T00:00:00Z 0", "2000-03-01T00:00:00Z 951868800", "2026-11-20T21:30:00Z 1795210200", "2026-11-20 -1", "2026-13-20T21:30:00Z -1", "2026-11-20T21:30:00+ -1"] {
+    w = c.split(' ');
+    assert("{lil_registry_cache::seconds_of(w[0]!)}" == w[1]!, "{c}: {lil_registry_cache::seconds_of(w[0]!)}");
+  }
+}
+
+#test
+fn test_how_old_is_too_old() {
+  day = 86400;
+  for signed in [true, false] {
+    fresh = lil_registry_cache::age_verdict("advisory feed", 7 * day, signed, false);
+    assert(fresh.warning == "" && fresh.refusal == "", "a week");
+    has(lil_registry_cache::age_verdict("advisory feed", 8 * day, signed, false).warning, "8 days ago");
+    assert(lil_registry_cache::age_verdict("advisory feed", 30 * day, signed, false).refusal == "", "a month");
+    old = lil_registry_cache::age_verdict("advisory feed", 31 * day, signed, false).refusal;
+    has(old, "31 days ago");
+    has(old, "--allow-stale");
+    waived = lil_registry_cache::age_verdict("advisory feed", 31 * day, signed, true);
+    assert(waived.refusal == "" && waived.warning != "", "waived, and still said");
+  }
+  has(lil_registry_cache::age_verdict("advisory feed", 31 * day, true, false).refusal, "not reaching this machine");
+}
+
+#test
+fn test_an_old_signature_read_today_is_old() {
+  d = room("age");
+  serve(d, NEW, NEW_RAW, NEW_PREFIXED);
+  got = lil_registry_cache::load("{d}/cache", document(d), trust(false), asked(false, true));
+  has(lil_registry_cache::age_of("{d}/cache", document(d), got, asked(false, true)).refusal, "was signed by the registry");
+  // Without a signature its date is anyone's to write: it counts from when it was read.
+  serve(d, NEW, "", "");
+  clear("{d}/cache");
+  got = lil_registry_cache::load("{d}/cache", document(d), trust(true), asked(false, true));
+  assert(got.problem == "" && lil_registry_cache::age_of("{d}/cache", document(d), got, asked(false, true)).refusal == "", "read just now: {got.problem}");
+  clear(d);
+}
+
+fn line(t: text) -> vector<u8> {
+  n = size(t) + 4;
+  hex = "0123456789abcdef";
+  lil_registry_cache::bytes_of("{hex[(n >> 12) & 15]}{hex[(n >> 8) & 15]}{hex[(n >> 4) & 15]}{hex[n & 15]}{t}")
+}
+
+#test
+fn test_the_commit_a_branch_is_at() {
+  a = "a".concat(9);
+  b = "b".concat(9);
+  zero: vector<u8> = [0 as u8];
+  listed = line("# service=git-upload-pack\n") + lil_registry_cache::bytes_of("0000") + line("{a} HEAD") + line("{a} refs/heads/main\n") + line("{b} refs/heads/main/next\n") + line("{b} refs/tags/v1\n") + line("zz refs/heads/odd\n") + lil_registry_cache::bytes_of("0000");
+  assert(len(zero) == 1, "a byte");
+  got = lil_registry_cache::branch_commit(listed, "main/index.json");
+  assert(got.commit == a && got.path == "index.json", "the branch: {got}");
+  got = lil_registry_cache::branch_commit(listed, "main/next/index.json");
+  assert(got.commit == b && got.path == "index.json", "the longer name wins: {got}");
+  for no in ["v1/index.json", "odd/index.json", "other/index.json", "main"] {
+    assert(lil_registry_cache::branch_commit(listed, no).commit == "", "no branch: {no}");
+  }
+  assert(lil_registry_cache::branch_commit(listed[0..len(listed) - 30], "main/index.json").commit == "", "half a list picks none");
+  at = lil_registry_cache::raw_address("https://raw.githubusercontent.com/o/r/refs/heads/main/index.json");
+  assert(at.commit == "o/r" && at.path == "main/index.json", "the long spelling: {at}");
+  assert(lil_registry_cache::raw_address("https://mirror.example/o/r/main/index.json").path == "", "a mirror is read as given");
+}
+
+fn concat(self: text, times: integer) -> text {
+  out = self;
+  for _ in 0..39 { if times > 0 { out += self; } }
+  out
+}
+
+#test
+fn test_the_feed_beside_the_index() {
+  assert(lil_registry_cache::feed_url("https://x/y/index.json") == "https://x/y/advisories.json", "in the place of it");
+  assert(lil_registry_cache::feed_url("https://x/y/") == "https://x/y/advisories.json" && lil_registry_cache::feed_url("https://x/y") == "https://x/y/advisories.json", "in its directory");
+}
+
+// The archive of a directory `top` with a `loft.toml` in it.
+fn packed(d: text, top: text) -> vector<u8> {
+  _ = mkdir_all("{d}/pack/{top}/src");
+  _ = file("{d}/pack/{top}/loft.toml").write("[package]\nname = \"zp\"\n");
+  c: process::Command = "tar -czf {process::path("{d}/{top}.tgz")} -C {process::path("{d}/pack")} {top}";
+  r = c.run();
+  assert(r.ok, r.stderr);
+  read_bytes("{d}/{top}.tgz")!
+}
+
+#test
+fn test_a_package_in_its_place() {
+  d = room("place");
+  cache = "{d}/cache";
+  good = packed(d, "zp-0.1.0");
+  p = lil_registry_cache::place_package(cache, "zp", "0.1.0", good);
+  assert(p.problem == "" && !p.was_there && exists("{cache}/zp-0.1.0/loft.toml"), "placed: {p}");
+  assert(lil_registry_cache::place_package(cache, "zp", "0.1.0", good).was_there, "and there the second time");
+  // What a stopped install left: a directory without its manifest.
+  _ = delete("{cache}/zp-0.1.0/loft.toml");
+  p = lil_registry_cache::place_package(cache, "zp", "0.1.0", good);
+  assert(p.problem == "" && exists("{cache}/zp-0.1.0/loft.toml"), "completed: {p}");
+  has(lil_registry_cache::place_package(cache, "zp", "0.2.0", good).problem, "is not packed as zp-0.2.0/loft.toml; nothing was installed");
+  has(lil_registry_cache::place_package(cache, "zq", "0.1.0", lil_registry_cache::bytes_of("no archive")).problem, "extract zq-0.1.0");
+  has(lil_registry_cache::place_package(cache, "../zp", "0.1.0", good).problem, "is no name for a package directory");
+  assert([for n in list_dir(cache)! { n }].join(",") == "zp-0.1.0", "nothing else is left: {list_dir(cache)!}");
+  found = lil_registry_cache::installed_in(cache);
+  assert(len(found) == 1 && found[0]!.name == "zp" && found[0]!.version == "0.1.0", "and it is found: {found}");
+  clear(d);
+}

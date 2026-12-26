@@ -931,3 +931,14 @@ fn n_parallel_buf_drop_fn(stores: &mut Stores, _stack: &mut DbRef) {
         .expect("parallel_buf_drop_fn: par_fn_buffer_stack is already empty");
     crate::store_census::par_mark('Q');
 }
+
+#[cfg(test)]
+mod name_tests {
+    /// The parser asks `native::has_builtin` for these by their prefix.
+    #[test]
+    fn every_parallel_native_has_the_prefix() {
+        for (name, _) in super::FUNCTIONS {
+            assert!(name.starts_with(crate::native::PARALLEL_PREFIX), "{name}");
+        }
+    }
+}

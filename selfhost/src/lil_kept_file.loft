@@ -1,0 +1,32 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I73 — the files loft keeps to run or link again.  A project's `.loft/cache` can come with the
+// project, so a kept file counts only when it is this user's own and closed to everybody else
+// (`crt::own_file`); anything else under its name makes way for a fresh one.
+
+use crt;
+
+pub fn copy(src: text, dst: text) -> boolean {
+  bs = read_bytes(src);
+  bs != null && write_bytes(dst, bs!)
+}
+
+// Copy the kept `cached` to `to`; false where there is none to trust.
+pub fn take(cached: text, to: text) -> boolean {
+  crt::own_file(cached) && copy(cached, to)
+}
+
+// Keep `src` as `dst`: written under a private name and moved, so a concurrent build sees the whole
+// file or none.  Answers whether there is one to trust now, this one or another build's.
+pub fn keep(src: text, dst: text, tag: text) -> boolean {
+  staged = "{dst}.{tag}.tmp";
+  if (exists(dst) || is_symlink(dst)) && !crt::own_file(dst) {
+    _ = delete(dst);
+  }
+  if !copy(src, staged) || !crt::close_file(staged) || !move(staged, dst).ok() {
+    _ = delete(staged);
+  }
+  crt::own_file(dst)
+}

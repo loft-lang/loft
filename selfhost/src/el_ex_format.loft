@@ -908,6 +908,43 @@ pub fn append_data(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
   append_spec(e, vars, list, var, val, tp, false, plain_fmt());
 }
 
+// `rendered_tuple_within`: the tuple a rendering of `tp` reaches — a vector's element, a record's
+// field, or one within those — `tp` itself left out, which has a refusal of its own.  `seen`
+// holds the records walked, since one may name itself.
+fn tuple_within(e: el::El, tp: ir::TypeT, seen: &vector<integer>, top: boolean) -> ir::TypeT? {
+  d = -1;
+  match el_types::base(tp) {
+    TyTuple { elems } => {
+      if !top {
+        return el_types::base(tp);
+      }
+      for x in elems {
+        r = tuple_within(e, x, seen, false);
+        if r != null {
+          return r;
+        }
+      }
+    },
+    TyVector { inner } => return tuple_within(e, inner, seen, false),
+    TyReference { n } => { d = n; },
+    TyEnum { n: en } => { d = en; },
+    _ => {}
+  }
+  if d < 0 || seen.contains(d) {
+    return null;
+  }
+  seen += [d];
+  for a in el::def(e, d).attributes {
+    if len(a.typedef) > 0 {
+      r = tuple_within(e, a.typedef[0]!, seen, false);
+      if r != null {
+        return r;
+      }
+    }
+  }
+  null
+}
+
 // `append_data` under a spec; `stack`: a `&text` accumulator (a promoted return buffer) takes the
 // `OpFormatStack…` ops.
 #long "inherited"
@@ -943,6 +980,16 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     return;
   }
   spec_checks(e, el_types::peel_link(tp), f);
+  // `@FR-F-Render`: a tuple has no rendering, wherever the walk of a value reaches one; the
+  // DATA form, `:j`, writes it as an object of its members.
+  if !e.first_pass && f.radix >= 0 {
+    seen: vector<integer> = [];
+    inner_tuple = tuple_within(e, tp, seen, true);
+    if inner_tuple != null {
+      el::diag_error(e, -1, "Cannot format type {el_convert::source_type_name(e, tp)} — it reaches the tuple {el_convert::source_type_name(e, inner_tuple!)}, and a tuple has no rendering; format the members you want (`.0`, `.1`) or give that tuple a named struct");
+      return;
+    }
+  }
   // (A type with its own `operator to_text` is no such value: its text is appended with the
   // padding, and the operator receives the hole's width, `@FR-F-Spec`, which the scratch
   // rendering would zero.  The DATA form, `:j`, never reaches the operator.)

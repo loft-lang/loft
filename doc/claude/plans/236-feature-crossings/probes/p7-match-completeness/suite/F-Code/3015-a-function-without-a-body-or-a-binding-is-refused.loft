@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Code — a function has a body, or an annotation that says where its code is.  One with
+// neither was accepted, and a call of it answered a wrong number on the interpreter.  An
+// interface's method declaration and a `#c` binding have no body and stay as they are.
+//
+// @EXPECT_ERROR: `zz_twice` has no body, and nothing says where its code is — write its body, or bind it to C code with `#c`
+// @EXPECT_ERROR: `zz_name` has no body, and nothing says where its code is
+
+interface Shape { fn area(self: Self) -> integer; }
+
+struct Sq { s: integer }
+
+fn area(self: Sq) -> integer { self.s * self.s }
+
+fn of<T: Shape>(x: T) -> integer { x.area() }
+
+fn c_abs(a: i32) -> i32;
+#c "abs" "int(int)"
+
+fn zz_twice(a: integer) -> integer;
+
+pub fn zz_name(a: text) -> text;
+
+fn main() { println("{of(Sq { s: 3 })} {c_abs(-4 as i32)} {zz_twice(4)} {zz_name("a")}"); }

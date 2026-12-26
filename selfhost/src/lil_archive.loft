@@ -1,0 +1,195 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — the archive of a package, `.tar.gz`, by its content alone: no owner, no time, no order of the
+// disk, and no compressor of the machine.  The registry packs a release again from its source and
+// compares the bytes (PKG_REGISTRY_TRUST.md), so the same files give the same archive everywhere.
+
+pub struct Entry {
+  pub path: text,
+  pub bytes: vector<u8>
+}
+
+// ---- tar --------------------------------------------------------------------------------------
+
+fn put_text(out: vector<u8>, t: text, width: integer) {
+  n = min(size(t), width);
+  for i in 0..n { out += [(t.byte_at(i) & 255) as u8]; }
+  for _ in n..width { out += [0 as u8]; }
+}
+
+fn octal(n: integer, digits: integer) -> text {
+  out = "";
+  left = n;
+  for _ in 0..digits {
+    out = "{left % 8}{out}";
+    left = left / 8;
+  }
+  out
+}
+
+// (GNU's form, which holds a name of any length: a longer one goes before it as an entry of its own.)
+fn header(out: vector<u8>, path: text, bytes: integer, kind: text) {
+  h: vector<u8> = [];
+  put_text(h, path, 100);
+  put_text(h, octal(420, 7), 8);
+  put_text(h, octal(0, 7), 8);
+  put_text(h, octal(0, 7), 8);
+  put_text(h, octal(bytes, 11), 12);
+  put_text(h, octal(0, 11), 12);
+  put_text(h, "        ", 8);
+  put_text(h, kind, 1);
+  put_text(h, "", 100);
+  put_text(h, "ustar  ", 8);
+  put_text(h, "", 247);
+  sum = 0;
+  for b in h { sum += b as integer; }
+  s = octal(sum, 7);
+  for i in 0..7 { h[148 + i] = (s.byte_at(i) & 255) as u8; }
+  h[155] = 0 as u8;
+  out += h;
+}
+
+fn filled(out: vector<u8>) {
+  for _ in 0..(512 - len(out) % 512) % 512 { out += [0 as u8]; }
+}
+
+pub fn tar_of(entries: const vector<Entry>) -> vector<u8> {
+  out: vector<u8> = [];
+  for e in entries {
+    if size(e.path) > 100 {
+      header(out, "././@LongLink", size(e.path) + 1, "L");
+      put_text(out, e.path, size(e.path) + 1);
+      filled(out);
+    }
+    header(out, e.path, len(e.bytes), "0");
+    out += e.bytes;
+    filled(out);
+  }
+  for _ in 0..1024 { out += [0 as u8]; }
+  out
+}
+
+// ---- gzip (RFC 1952), one block of the fixed codes (RFC 1951) --------------------------------
+
+fn crc_of(bytes: const vector<u8>) -> integer {
+  table = [for n in 0..256 {
+    c = n;
+    for _ in 0..8 { c = if c & 1 == 1 { 0xEDB88320 ^ (c >> 1) } else { c >> 1 }; }
+    c
+  }];
+  c = 0xFFFFFFFF;
+  for b in bytes { c = table[(c ^ (b as integer)) & 255]! ^ (c >> 8); }
+  c ^ 0xFFFFFFFF
+}
+
+struct Bits {
+  out: vector<u8>,
+  held: integer,
+  count: integer
+}
+
+// The low `n` bits of `v`, the lowest first.
+fn put(w: Bits, v: integer, n: integer) {
+  w.held = w.held | (v << w.count);
+  w.count += n;
+  for _ in 0..w.count / 8 {
+    w.out += [(w.held & 255) as u8];
+    w.held = w.held >> 8;
+  }
+  w.count = w.count % 8;
+}
+
+// A code goes in with its highest bit first.
+fn put_code(w: Bits, code: integer, n: integer) {
+  r = 0;
+  for i in 0..n { r = (r << 1) | ((code >> i) & 1); }
+  put(w, r, n);
+}
+
+fn put_symbol(w: Bits, s: integer) {
+  if s < 144 {
+    put_code(w, 48 + s, 8);
+  } else if s < 256 {
+    put_code(w, 400 + s - 144, 9);
+  } else if s < 280 {
+    put_code(w, s - 256, 7);
+  } else {
+    put_code(w, 192 + s - 280, 8);
+  }
+}
+
+const LENGTHS = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+const DISTANCES = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+
+fn put_repeat(w: Bits, length: integer, distance: integer) {
+  k = 0;
+  for i in 0..len(LENGTHS) { if LENGTHS[i]! <= length { k = i; } }
+  put_symbol(w, 257 + k);
+  put(w, length - LENGTHS[k]!, if k < 8 || k == 28 { 0 } else { k / 4 - 1 });
+  k = 0;
+  for i in 0..len(DISTANCES) { if DISTANCES[i]! <= distance { k = i; } }
+  put_code(w, k, 5);
+  put(w, distance - DISTANCES[k]!, if k < 4 { 0 } else { k / 2 - 1 });
+}
+
+const WINDOW = 32768;
+const TRIED = 64;
+
+fn deflated(src: const vector<u8>) -> vector<u8> {
+  w = Bits { out: [], held: 0, count: 0 };
+  put(w, 3, 3);
+  n = len(src);
+  // The last place each three bytes were seen at, by a hash of them, and before each place the one
+  // before it; both one higher, 0 for none.
+  last = [for _ in 0..32768 { 0 }];
+  before = [for _ in 0..n { 0 }];
+  i = 0;
+  #ends "each round moves on in the source"
+  while i < n {
+    best = 0;
+    far = 0;
+    if i + 2 < n {
+      h = hash(src, i);
+      at = last[h]! - 1;
+      for _ in 0..TRIED {
+        if at < 0 || i - at > WINDOW { break; }
+        k = 0;
+        #decreases n - i - k
+        while k < 258 && i + k < n && src[at + k]! == src[i + k]! { k += 1; }
+        if k > best {
+          best = k;
+          far = i - at;
+        }
+        at = before[at]! - 1;
+      }
+    }
+    step = if best < 3 { 1 } else { best };
+    if best < 3 { put_symbol(w, src[i]! as integer); } else { put_repeat(w, best, far); }
+    for j in i..i + step {
+      if j + 2 < n {
+        h = hash(src, j);
+        before[j] = last[h]!;
+        last[h] = j + 1;
+      }
+    }
+    i += step;
+  }
+  put_symbol(w, 256);
+  if w.count > 0 { put(w, 0, 8 - w.count); }
+  w.out
+}
+
+fn hash(src: const vector<u8>, i: integer) -> integer {
+  (((src[i]! as integer) << 10) ^ ((src[i + 1]! as integer) << 5) ^ (src[i + 2]! as integer)) & 32767
+}
+
+pub fn gzip_of(src: const vector<u8>) -> vector<u8> {
+  out: vector<u8> = [31 as u8, 139 as u8, 8 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 255 as u8];
+  out += deflated(src);
+  for v in [crc_of(src), len(src)] {
+    for k in 0..4 { out += [((v >> (8 * k)) & 255) as u8]; }
+  }
+  out
+}

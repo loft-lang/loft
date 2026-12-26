@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-M-Absent — `null` below the arm (a field, a tuple element, a slice element before or
+// after the rest) takes the absent value and nothing else, of every type: `0`, `""`, `false`,
+// `[]` and an enum's first variant are present.  @FR-P-Position: the reading an arm gives it.
+// @FR-P-Alt: `null` is one alternative beside the values of a number, a boolean or a plain enum.
+//
+enum E { A, B, C }
+enum V { P { n: integer }, Q }
+struct R { k: integer }
+struct W { o: E?, i: integer?, t: text?, b: boolean?, f: float?, c: character?, r: R?, v: V?, l: vector<integer>? }
+enum H { M { o: E?, i: integer?, r: R?, v: V? }, N }
+fn to(x: E?) -> integer { match (x, 1) { (null, _) => 0, _ => 9 } }
+fn ti(x: integer?) -> integer { match (x, 1) { (null, _) => 0, _ => 9 } }
+fn tt(x: text?) -> integer { match (x, 1) { (null, _) => 0, _ => 9 } }
+fn tb(x: boolean?) -> integer { match (x, 1) { (null, _) => 0, _ => 9 } }
+fn tf(x: float?) -> integer { match (x, 1) { (null, _) => 0, _ => 9 } }
+fn tc(x: character?) -> integer { match (x, 1) { (null, _) => 0, _ => 9 } }
+fn tv(x: V?) -> integer { match (x, 1) { (null, _) => 0, _ => 9 } }
+fn tr(x: R?) -> integer { match (x, 1) { (null, _) => 0, _ => 9 } }
+fn so(w: W) -> integer { match w { W { o: null } => 0, _ => 9 } }
+fn si(w: W) -> integer { match w { W { i: null } => 0, _ => 9 } }
+fn st(w: W) -> integer { match w { W { t: null } => 0, _ => 9 } }
+fn sb(w: W) -> integer { match w { W { b: null } => 0, _ => 9 } }
+fn sf(w: W) -> integer { match w { W { f: null } => 0, _ => 9 } }
+fn sc(w: W) -> integer { match w { W { c: null } => 0, _ => 9 } }
+fn sr(w: W) -> integer { match w { W { r: null } => 0, _ => 9 } }
+fn sv(w: W) -> integer { match w { W { v: null } => 0, _ => 9 } }
+fn sl(w: W) -> integer { match w { W { l: null } => 0, _ => 9 } }
+fn vo(h: H) -> integer { match h { M { o: null } => 0, _ => 9 } }
+fn vi(h: H) -> integer { match h { M { i: null } => 0, _ => 9 } }
+fn vr(h: H) -> integer { match h { M { r: null } => 0, _ => 9 } }
+fn vv(h: H) -> integer { match h { M { v: null } => 0, _ => 9 } }
+fn le(x: vector<E?>) -> integer { match x { [null, _] => 0, _ => 9 } }
+fn li(x: vector<integer?>) -> integer { match x { [_, null] => 0, _ => 9 } }
+fn lt(x: vector<text?>) -> integer { match x { [.., null] => 0, _ => 9 } }
+fn lv(x: vector<V?>) -> integer { match x { [null, ..] => 0, _ => 9 } }
+fn lr(x: vector<R?>) -> integer { match x { [null, _] => 0, _ => 9 } }
+fn ai(x: integer?) -> integer { match (x, 1) { (null | 3, _) => 0, _ => 9 } }
+fn ao(w: W) -> integer { match w { W { o: null | B } => 0, _ => 9 } }
+fn aj(w: W) -> integer { match w { W { o: B | null } => 0, _ => 9 } }
+fn ak(w: W) -> integer { match w { W { i: 3 | null } => 0, _ => 9 } }
+fn alts(v: vector<E?>) -> integer { match v { [null | B] => 1, [A | null, _] => 3, _ => 2 } }
+fn tri(x: boolean?) -> integer { match (x, 1) { (true | null, _) => 1, _ => 2 } }
+fn main() {
+  n = W { o: null, i: null, t: null, b: null, f: null, c: null, r: null, v: null, l: null };
+  f = W { o: A, i: 0, t: "", b: false, f: 0.0, c: 'a', r: R { k: 0 }, v: Q, l: [] };
+  assert("{to(null)} {ti(null)} {tt(null)} {tb(null)} {tf(null)} {tc(null)} {tv(null)} {tr(null)}" == "0 0 0 0 0 0 0 0", "tuple: {to(null)} {ti(null)} {tt(null)} {tb(null)} {tf(null)} {tc(null)} {tv(null)} {tr(null)}");
+  assert("{to(A)} {ti(0)} {tt("")} {tb(false)} {tf(0.0)} {tc('a')} {tv(Q)} {tr(R { k: 0 })}" == "9 9 9 9 9 9 9 9", "tuple: {to(A)} {ti(0)} {tt("")} {tb(false)} {tf(0.0)} {tc('a')} {tv(Q)} {tr(R { k: 0 })}");
+  assert("{so(n)} {si(n)} {st(n)} {sb(n)} {sf(n)} {sc(n)} {sr(n)} {sv(n)} {sl(n)}" == "0 0 0 0 0 0 0 0 0", "field: {so(n)} {si(n)} {st(n)} {sb(n)} {sf(n)} {sc(n)} {sr(n)} {sv(n)} {sl(n)}");
+  assert("{so(f)} {si(f)} {st(f)} {sb(f)} {sf(f)} {sc(f)} {sr(f)} {sv(f)} {sl(f)}" == "9 9 9 9 9 9 9 9 9", "field: {so(f)} {si(f)} {st(f)} {sb(f)} {sf(f)} {sc(f)} {sr(f)} {sv(f)} {sl(f)}");
+  hn = M { o: null, i: null, r: null, v: null }; hf = M { o: A, i: 0, r: R { k: 0 }, v: Q };
+  assert("{vo(hn)} {vi(hn)} {vr(hn)} {vv(hn)}" == "0 0 0 0", "variant: {vo(hn)} {vi(hn)} {vr(hn)} {vv(hn)}");
+  assert("{vo(hf)} {vi(hf)} {vr(hf)} {vv(hf)}" == "9 9 9 9", "variant: {vo(hf)} {vi(hf)} {vr(hf)} {vv(hf)}");
+  assert("{le([null, A])} {li([1, null])} {lt(["a", null])} {lv([null, Q])} {lr([null, R { k: 1 }])}" == "0 0 0 0 0", "slice: {le([null, A])} {li([1, null])} {lt(["a", null])} {lv([null, Q])} {lr([null, R { k: 1 }])}");
+  assert("{le([A, null])} {li([null, 1])} {lt([null, "a"])} {lv([Q, null])} {lr([R { k: 1 }, null])}" == "9 9 9 9 9", "slice: {le([A, null])} {li([null, 1])} {lt([null, "a"])} {lv([Q, null])} {lr([R { k: 1 }, null])}");
+  assert("{ai(null)} {ai(3)} {ao(n)} {ao(W { o: B, ..f })} {aj(n)} {ak(n)} {ak(W { i: 3, ..f })}" == "0 0 0 0 0 0 0", "alt: {ai(null)} {ai(3)} {ao(n)} {ao(W { o: B, ..f })} {aj(n)} {ak(n)} {ak(W { i: 3, ..f })}");
+  assert("{ai(4)} {ao(f)} {aj(f)} {ak(f)}" == "9 9 9 9", "alt: {ai(4)} {ao(f)} {aj(f)} {ak(f)}");
+  assert("{alts([null])} {alts([B])} {alts([A])} {alts([null, C])} {alts([B, C])}" == "1 1 2 3 2", "a plain enum's null among its variants");
+  assert("{tri(null)} {tri(true)} {tri(false)}" == "1 1 2", "a boolean's null beside true");
+}

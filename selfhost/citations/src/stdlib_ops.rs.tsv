@@ -1,0 +1,3 @@
+uncarried	0
+port	lib/loft_vm/src/op_names.loft
+registered	tests/frontend_counts.rs	The guard of the Rust front end's allocation counts, which this check is part of.

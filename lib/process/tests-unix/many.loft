@@ -1,0 +1,47 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Programs started and forgotten: once they have ended nothing of them is kept but their exit code,
+// however many a long-running program starts.
+
+use process;
+
+fn ended_and_kept() -> integer {
+  count = "ps -o stat= --ppid $PPID | grep -c Z";
+  c: process::Command = "sh -c {count}";
+  c.run().stdout.trim() as integer ?? -1
+}
+
+#test
+fn test_ended_programs_are_let_go_of() {
+  held: vector<process::Process> = [];
+  for i in 0..300 {
+    c: process::Command = "sh -c {"exit {i % 7}"}";
+    p = c.start();
+    assert(p.error == "", "{i}: {p.error}");
+    if i % 50 == 3 {
+      held += [p];
+    }
+  }
+  nap: process::Command = "sleep 0.3";
+  assert(nap.run().code == 0, "a moment for the last to end");
+  c: process::Command = "true";
+  assert(c.start().error == "", "one more");
+  kept = ended_and_kept();
+  // The last may still be one: it ended after the start that would have let go of it.
+  assert(kept <= 1, "{kept} ended programs still in the process table");
+  // Their codes are still there for whoever kept the handle.
+  codes = "";
+  for h in held {
+    p = h;
+    assert(!p.alive(), "{h#index} has ended");
+    assert(p.wait(1000), "{h#index} is not waited for");
+    codes += "{p.code} ";
+  }
+  assert(codes == "3 4 5 6 0 1 ", codes);
+}
+
+fn main() {
+  test_ended_programs_are_let_go_of();
+  println("ok");
+}

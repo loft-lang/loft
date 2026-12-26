@@ -21,7 +21,7 @@ fn answered(e: el::El, root: text, name: text) -> boolean {
       return true;
     }
   }
-  el_def_package::registry_has(name)
+  len(el_def_package::cached_versions(name)) > 0
 }
 
 // `Parser::judge_own_manifest`: the manifest of the package the program lies in, held against the

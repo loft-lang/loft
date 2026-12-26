@@ -762,6 +762,15 @@ pub struct FnSources {
     pub unnamed: bool,
 }
 
+/// One place of `Function::place_literals`: the byte offset the place starts at (`ANY_FIELD`
+/// for the whole parameter), the element reads on the way, and the type row of what it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaceLiteral {
+    pub field: u32,
+    pub depth: u8,
+    pub row: u16,
+}
+
 #[derive(Debug, Clone)]
 pub struct Function {
     /// The closure-build facts the scope pass's free emitter decided on, kept for the static
@@ -930,6 +939,11 @@ pub struct Function {
     /// `bind_multi_is_captures`): a pattern's capture for `@FR-P-CapNoAssign`, kept apart from
     /// `pattern_captures` because the copy rule's walk reads that set and does not take these.
     pub is_captures: std::collections::HashSet<u16>,
+    /// Per parameter, the places reached through it that a record literal is written into field
+    /// by field (`@FR-R-InPlaceLiteral`): a whole new value no single statement gives, which ends
+    /// a caller's captures there (`@FR-P-Cap-View`, `scopes::disturbance`).  Stored with the
+    /// variable, so a function read back keeps it.
+    pub place_literals: HashMap<u16, Vec<PlaceLiteral>>,
     /// The compiler temporaries that stand for an author's `=` (`@FR-B-Copy`): a staged record
     /// update binds each named value to one before any field is written
     /// (`Parser::parse_object_update`), and the update means the copy the author's own
@@ -1315,6 +1329,7 @@ impl Function {
             text_payload_views: std::collections::HashSet::new(),
             pattern_captures: std::collections::HashSet::new(),
             is_captures: std::collections::HashSet::new(),
+            place_literals: HashMap::new(),
             author_binds: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
@@ -1623,6 +1638,7 @@ impl Function {
             .clone_from(&other.text_payload_views);
         self.pattern_captures.clone_from(&other.pattern_captures);
         self.is_captures.clone_from(&other.is_captures);
+        self.place_literals.clone_from(&other.place_literals);
         self.author_binds.clone_from(&other.author_binds);
         self.keyed_views.clone_from(&other.keyed_views);
         self.materialised_views
@@ -1774,6 +1790,7 @@ impl Function {
             text_payload_views: other.text_payload_views.clone(),
             pattern_captures: other.pattern_captures.clone(),
             is_captures: other.is_captures.clone(),
+            place_literals: other.place_literals.clone(),
             author_binds: other.author_binds.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
@@ -2537,6 +2554,14 @@ impl Function {
             text: &v.name,
             kind: v.kind,
         }
+    }
+
+    /// `@FR-P-Cap-View` — the captures of a pattern a name in scope stands for.
+    pub fn captures_in_scope(&self) -> impl std::iter::Iterator<Item = u16> + '_ {
+        self.names
+            .values()
+            .copied()
+            .filter(|&v| self.pattern_captures.contains(&v) || self.label(v).starts_with("_mv_"))
     }
 
     /// C23-R7 — whose name variable `var_nr` has.
@@ -7274,14 +7299,15 @@ impl Function {
     /// why `vector` was the control in that issue's own measurements.
     ///
     /// Both facts are required: the PREFIX says which kind of temp this is, and `skip_free`
-    /// confirms the parser marked it as a view rather than an owner.
+    /// confirms the parser marked it as a view rather than an owner.  A capture that has the
+    /// name the program wrote (`Box { h } =>` over a plain struct) is the same binding.
     #[must_use]
     pub fn is_overwritten_view(&self, v: u16) -> bool {
         if !self.is_skip_free(v) {
             return false;
         }
         let n = self.label(v);
-        n.starts_with("_mv_") || n.starts_with("__ncc_")
+        n.starts_with("_mv_") || n.starts_with("__ncc_") || self.pattern_captures.contains(&v)
     }
 
     pub fn is_skip_free(&self, v: u16) -> bool {

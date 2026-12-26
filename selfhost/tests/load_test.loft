@@ -7,6 +7,12 @@
 use loft_ir;
 use load;
 
+// `DefType::Function` and `STD_SOURCE`.
+const FUNCTION = 1;
+const LIBRARY = 0;
+
+struct Seen { name: text }
+
 #test
 fn test_an_image_opens_as_the_ir() {
   b = load::load(env_variable("LOFT_SELFHOST_IMAGE"));
@@ -20,4 +26,35 @@ fn test_an_image_opens_as_the_ir() {
 #test
 fn test_a_file_that_is_no_image_is_null() {
   assert(load::load(env_variable("LOFT_SELFHOST_NOT_AN_IMAGE")) == null, "not an image");
+}
+
+// `@FR-Cap-Deny`: a function of the standard library without a `#cap` is admitted in every sandbox, so
+// each one was read and stands in `index/stdlib_ungated.txt`.  One that is new there reaches the host
+// (a file, the environment, the clock, the output, a process, a thread) and wants a `#cap`, or does not
+// and wants a line in the list.
+// @falsified-at: babd425b — two names taken out of the list are named here.
+#test
+fn test_every_ungated_function_of_the_library_was_reviewed() {
+  b = load::load(env_variable("LOFT_SELFHOST_IMAGE"));
+  assert(b != null, "the image opens");
+  reviewed = file("{source_dir()}/../../index/stdlib_ungated.txt").content() ?? "";
+  listed: sorted<Seen[name]> = [];
+  for l in reviewed.split('\n') {
+    if l != "" { listed[l] = Seen { name: l }; }
+  }
+  assert(len(listed) > 500, "the list is read: {len(listed)}");
+  here: sorted<Seen[name]> = [];
+  unread = "";
+  for d in b!.data.definitions {
+    if d.def_type == FUNCTION && d.source == LIBRARY && d.synthetic == "" && d.cap == "" {
+      here[d.name] = Seen { name: d.name };
+      if listed[d.name] == null { unread += " {d.name}"; }
+    }
+  }
+  gone = "";
+  for l in listed {
+    if here[l.name] == null { gone += " {l.name}"; }
+  }
+  assert(unread == "", "without a gate and not in the list:{unread}");
+  assert(gone == "", "in the list, and gone or given a gate:{gone}");
 }

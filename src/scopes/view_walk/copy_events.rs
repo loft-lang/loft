@@ -423,10 +423,10 @@ impl ViewWalk<'_> {
                     self.field_type(&self.place_type(base)?, u32::try_from(*off).ok()?)
                 }
                 ("OpGetVector" | "OpGetVectorNullable", [base, ..]) => {
-                    match self.place_type(base)? {
+                    match self.place_type(base)?.base() {
                         // A scalar's slot is the vector's own: no value is held in it alone.
-                        Type::Vector(e, _) if names_a_heap(&e) => Some(e.base().clone()),
-                        v @ Type::Vector(..) => Some(v),
+                        Type::Vector(e, _) if names_a_heap(e) => Some(e.base().clone()),
+                        v @ Type::Vector(..) => Some(v.clone()),
                         _ => None,
                     }
                 }
@@ -441,7 +441,7 @@ impl ViewWalk<'_> {
         if off == ANY_FIELD {
             return Some(tp.clone());
         }
-        let Type::Reference(rec, _) = tp else {
+        let Type::Reference(rec, _) = tp.base() else {
             return None;
         };
         let known = usize::from(self.data.def(*rec).known_type());
@@ -473,7 +473,7 @@ impl ViewWalk<'_> {
             |a: &Type, b: &Type| crate::data::type_may_hold(self.data, a, std::slice::from_ref(b));
         // A struct-enum's tag decides which payload is there, and a record of one variant is
         // the enum's own record.
-        let plain_record = match tp {
+        let plain_record = match tp.base() {
             Type::Reference(d, _) => self.data.def_type(*d) == DefType::Struct,
             Type::Vector(..) => true,
             _ => false,

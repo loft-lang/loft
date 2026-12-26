@@ -1755,7 +1755,7 @@ fn run_test_inner(
         // (`post_scope_lints`): AFTER the scope pass, whose verdicts and materialised copies
         // they read — a value-struct copy is made by that pass, so a lint run before it could
         // not see one (loft#1840).  Here so this suite can confirm their warnings and catch a
-        // false positive from one, which only a corpus this size reads (loft#929, loft#1397).
+        // false positive from one, which only a corpus this size reads (loft#929).
         // Same precondition as the CLI: an aborting error means resolution did not finish,
         // so every ownership verdict derived from it is known-bad.
         // One list with `loft --tests` (`test_runner`): the write-backs the scope pass noted,

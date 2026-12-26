@@ -7577,9 +7577,6 @@ pub fn post_scope_lints(
     superseded_fold_diagnostics(data, diags, fallback_file);
     crate::timeout::checkpoint_phase("lints/linked-group");
     warn_linked_group_append(data, diags, fallback_file);
-    // loft#1397 — a payload binding whose subject's place is overwritten with another variant.
-    crate::timeout::checkpoint_phase("lints/variant-overwritten");
-    warn_variant_overwritten(data, diags, fallback_file);
     // @PLN163 P0/P3 — the census of copies of a record with a release (gated
     // `LOFT_DROP_COPY_CENSUS`), and the errors the same verdicts raise (on by default;
     // `LOFT_NO_LEASE_REFUSE=1` switches them off).
@@ -8592,249 +8589,6 @@ fn copied_record_name(data: &Data, tp: &Value) -> String {
         .map_or_else(|| "?".to_string(), |d| data.def(d).name.clone())
 }
 
-/// loft#1397 — a `match` / `is` PAYLOAD binding whose subject's PLACE is overwritten with a
-/// DIFFERENT variant while the binding is still read.
-///
-/// `@FR-B-Disturb` keeps an overwritten place — *"a view OF it names the
-/// slot and re-reads the new value"*; only what the old value owned out of line ends — so an
-/// inline payload binding still names its slot and reads what is there now.
-/// Both backends agree, and the VALUE is what the rules give.  Nothing here is a lifetime
-/// defect, and the rules do not change to match the code.
-///
-/// What is missing is the DIAGNOSTIC.  `variant-field-unchecked` exists for exactly
-/// this hazard — a field only some variants declare, read at a tag the program did not check —
-/// and it is deliberately quiet for `match` / `is` bindings, because those are per-arm and are
-/// the cure it names.  That exemption assumes the variant cannot change under the binding.  It
-/// can: the arm is entered as `Holder`, the subject's place is overwritten with `Empty`, and
-/// the per-arm binding keeps reading `Empty`'s bytes at `Holder`'s offsets.
-///
-/// Keyed on the ARM's own tag test rather than on a variant's discriminant derived here, so
-/// the lint cannot drift from the numbering the parser emits: the condition names the place
-/// and the tag in one node, and the overwrite is an `OpSetEnum` on that same place with a
-/// different one.
-///
-/// A LOCAL subject never reaches this.  `sh = Empty{…}` builds into a work-ref and repoints
-/// the local, so its `OpSetEnum` names a different place — and that shape is a REASSIGNMENT,
-/// which `(B-View)` already materialises and warns about.  Only a place the overwrite clause
-/// covers gets here, which is exactly the case that is correct-but-unwarned.
-///
-/// `warning`, not advice, by the tier rule: the value read is another variant's, typed as this
-/// one's, which is the same wrong result `variant-field-unchecked` reports.
-pub fn warn_variant_overwritten(
-    data: &Data,
-    diags: &mut crate::diagnostics::Diagnostics,
-    fallback_file: &str,
-) {
-    if !crate::keys::variant_overwritten_enabled() {
-        return;
-    }
-    for d_nr in 0..data.definitions() {
-        let def = data.def(d_nr);
-        if !matches!(def.def_type, DefType::Function) {
-            continue;
-        }
-        // The DEFINITION's file, for the reason `warn_lost_temp_writes` gives: a warning gates
-        // a library's CI, so a dependency's line must not be paired with the consumer's path.
-        let file = if def.position.file.is_empty() {
-            fallback_file
-        } else {
-            def.position.file.as_str()
-        };
-        let mut hits: Vec<(u16, u16, u32, u32)> = Vec::new();
-        find_variant_arms(data, &def.code, &mut |place, tag, arm| {
-            let mut w = VariantWatch {
-                data,
-                function: &def.variables,
-                place,
-                tag,
-                bound: HashSet::default(),
-                stale: false,
-                at: def.position,
-                written_at: None,
-                hits: Vec::new(),
-            };
-            w.walk(arm);
-            for (b, at) in w.hits {
-                hits.push((b, place.0, at.line, at.pos));
-            }
-        });
-        hits.sort_unstable();
-        hits.dedup_by_key(|(b, _, _, _)| *b);
-        for (binding, base, line, col) in hits {
-            let function = &def.variables;
-            let name = function.name(binding).to_string();
-            let field = crate::variables::author_spelling(&name);
-            let subject = function.name(base).to_string();
-            let msg = format!(
-                "`{field}` names the payload of the variant this arm matched, and `{subject}` \
-                 is given a DIFFERENT variant while `{field}` is still read \u{2014} the binding \
-                 keeps naming the same slot, so this reads the new variant's bytes at \
-                 `{field}`'s offset. Copy the payload out before the write (`x = {field};`) \
-                 and read `x`"
-            );
-            diags.add_at_coded(
-                crate::diagnostics::Level::Warning,
-                Some("variant-overwritten-binding"),
-                &msg,
-                file,
-                line,
-                col,
-            );
-            // A diagnostic says what is wrong; the fix says what to write instead, and that is
-            // the half a reader acts on.  CONDITIONAL, and the condition is real rather than a
-            // formality: the cure depends on which value the author wanted.  Copying the
-            // payload out keeps the one the arm MATCHED; an author who meant to read what the
-            // subject holds now wants the opposite edit — re-enter the match after the write —
-            // and no tool can tell those apart from the source.
-            diags.fix_last(crate::diagnostics::Fix {
-                kind: crate::diagnostics::FixKind::Conditional,
-                title: format!("copy the payload out first: `x = {field};` then read `x`"),
-                condition: Some(format!(
-                    "if `{field}` is meant to be the payload this arm matched, rather than \
-                     whatever `{subject}` holds after the write"
-                )),
-                edit: None,
-                concept: "pattern matching",
-                concept_ref: "@F29",
-            });
-        }
-    }
-}
-
-/// Call `f` for every variant-check `if` — the lowering a `match` arm and an `is` both take —
-/// with the PLACE its tag is read from, the tag it tests, and the arm it guards.
-fn find_variant_arms(data: &Data, node: &Value, f: &mut impl FnMut((u16, u32), i32, &Value)) {
-    if let Value::If(cond, then_arm, _) = node.unspan()
-        && let Some((place, tag)) = variant_check(data, cond)
-    {
-        f(place, tag, then_arm);
-    }
-    node.unspan()
-        .for_each_child(&mut |c| find_variant_arms(data, c, f));
-}
-
-/// The place and tag a variant-check condition reads — `OpEqInt(OpConvIntFromEnum(OpGetEnum(P,
-/// 0)), N)`, and the non-struct spelling without the `OpGetEnum`.
-///
-/// An `is` wraps its condition in an `Insert` that first stabilises the subject into a local,
-/// so the tail is taken rather than the whole node.
-fn variant_check(data: &Data, cond: &Value) -> Option<((u16, u32), i32)> {
-    let tail = match cond.unspan() {
-        Value::Block(bl) | Value::Loop(bl) => bl.operators.last()?.unspan(),
-        // The `is` spelling stabilises its subject into a local first and yields the test as
-        // the LAST item of an `Insert`, where `match` hands the test bare.
-        Value::Insert(items) => items.last()?.unspan(),
-        other => other,
-    };
-    let Value::Call(d, args) = tail else {
-        return None;
-    };
-    if data.def(*d).name() != "OpEqInt" || args.len() != 2 {
-        return None;
-    }
-    let Value::Int(tag) = args[1].unspan() else {
-        return None;
-    };
-    let Value::Call(c, cargs) = args[0].unspan() else {
-        return None;
-    };
-    if data.def(*c).name() != "OpConvIntFromEnum" {
-        return None;
-    }
-    let subject = match cargs.first()?.unspan() {
-        Value::Call(g, gargs) if data.def(*g).name() == "OpGetEnum" => gargs.first()?,
-        other => other,
-    };
-    Some((projection_container_place(data, subject)?, *tag))
-}
-
-/// The ordered walk of one variant arm: what is BOUND, when the subject's place stops holding
-/// the variant the arm matched, and which bindings are read after that.
-struct VariantWatch<'a> {
-    data: &'a Data,
-    function: &'a crate::variables::Function,
-    place: (u16, u32),
-    tag: i32,
-    bound: HashSet<u16>,
-    stale: bool,
-    /// The nearest source position seen, so the report lands on the READ rather than on the
-    /// function — a warning a reader cannot locate is a warning they cannot act on.
-    at: crate::lexer::Position,
-    /// Where the overwrite was — the fallback for a read that carries no position of its own.
-    /// An arm's TAIL value (`Full { v } => { o.inner = Empty {…}; v }`) is not a statement,
-    /// so no span wraps it, and the nearest position left was the FUNCTION's: the warning
-    /// pointed at `fn main() {`.  The write is inside the arm and names the subject the
-    /// message names, so it is the next best place to look.
-    written_at: Option<crate::lexer::Position>,
-    hits: Vec<(u16, crate::lexer::Position)>,
-}
-
-impl VariantWatch<'_> {
-    fn walk(&mut self, node: &Value) {
-        // A block interleaves `Line` markers with its statements, and they are the only
-        // position most statements carry: a marker moves the position for the SIBLINGS after
-        // it, so it is not restored here — the enclosing node's own restore ends its reach.
-        if let Value::Line(n) = node.unspan() {
-            if *n != self.at.line {
-                self.at.line = *n;
-                self.at.pos = 1;
-            }
-            return;
-        }
-        let outer = self.at;
-        if let Some(p) = node.span_pos() {
-            self.at = *p;
-        }
-        self.walk_inner(node);
-        self.at = outer;
-    }
-
-    fn walk_inner(&mut self, node: &Value) {
-        match node.unspan() {
-            // The value runs before the target is written, so a read inside it is a read
-            // BEFORE this binding exists.
-            Value::Set(v, rhs) => {
-                self.walk(rhs);
-                // A PAYLOAD binding is named by the parser (`_mv_<field>_N`).  The side
-                // table that records which field each one projects (`mv_field_origin`) is
-                // cleared when the two passes are joined, so the name is the fact that
-                // survives to here — the same one `Variables::is_overwritten_view` reads.
-                if self.function.label(*v).starts_with("_mv_") {
-                    // Re-bound after the overwrite: it names the new variant's payload, which
-                    // is what the program asked for.
-                    self.bound.insert(*v);
-                    self.hits.retain(|(h, _)| h != v);
-                }
-                return;
-            }
-            Value::Var(v) if self.stale && self.bound.contains(v) => {
-                // A position no nearer than the write's own, when the read has none.
-                let at = match &self.written_at {
-                    Some(w) if (self.at.line, self.at.pos) < (w.line, w.pos) => *w,
-                    _ => self.at,
-                };
-                self.hits.push((*v, at));
-            }
-            Value::Call(d, args) if self.data.def(*d).name() == "OpSetEnum" => {
-                if let (Some(p), Some(Value::Enum(m, _))) = (
-                    args.first()
-                        .and_then(|a| projection_container_place(self.data, a)),
-                    args.get(2).map(Value::unspan),
-                ) && p == self.place
-                    && i32::from(*m) != self.tag
-                {
-                    self.stale = true;
-                    if self.written_at.is_none() {
-                        self.written_at = Some(self.at);
-                    }
-                }
-            }
-            _ => {}
-        }
-        node.unspan().for_each_child(&mut |c| self.walk(c));
-    }
-}
-
 /// Is every whole-value bind of `v` in `body` a bare `null` (the literal, or the sentinel the
 /// parser spells a heap `null` as) — a local that never held a copy (loft#2026)?
 fn bound_only_to_null(body: &Value, v: u16, data: &Data) -> bool {
@@ -9232,6 +8986,18 @@ pub fn warn_dead_stores(
                 }
                 continue;
             }
+            if let Some(capture) = crate::scopes::kept_capture(&def.code, func, data, v) {
+                report_lost_capture_writes(
+                    data,
+                    def,
+                    (v, capture),
+                    def_file,
+                    diags,
+                    &mut confined,
+                    &mut answer_apart,
+                );
+                continue;
+            }
             let name = func.name(v);
             // C23-R12 — a `_` name is unused on purpose; the lint reads the spelling.
             if name.starts_with('_')
@@ -9557,6 +9323,27 @@ fn report_writes_dead_after(
     if !copies || other || generator {
         return false;
     }
+    let lost = writes_dead_after(data, def, v, None, confined, answer_apart);
+    let any = !lost.is_empty();
+    for (file, line, col) in lost {
+        let file = if file.is_empty() { def_file } else { &file };
+        report_dead_after_write(func.name(v), file, (line, col), diags);
+    }
+    any
+}
+
+/// Where a write to what `v` holds, or to a view of it, is read by no path before it dies:
+/// file (empty for the function's own), line and column, each place once.  With `within`, only the
+/// writes in those statements.
+fn writes_dead_after(
+    data: &Data,
+    def: &crate::data::Definition,
+    v: u16,
+    within: Option<&HashSet<*const Value>>,
+    confined: &mut HashMap<u32, bool>,
+    answer_apart: &mut HashMap<(u32, u16), bool>,
+) -> Vec<(String, u32, u32)> {
+    let func = &def.variables;
     // The group: `v` and every local whose bind reads it and whose type can view a store (a
     // view of the copy, or anything that may hold one — a read of it is counted as a read of
     // the copy).  A scalar, a character or a text read out of the copy views nothing.
@@ -9603,6 +9390,7 @@ fn report_writes_dead_after(
         span: None,
         line: None,
         lost: Vec::new(),
+        within,
         acc: Vec::new(),
         params: HashMap::default(),
         confined,
@@ -9611,10 +9399,8 @@ fn report_writes_dead_after(
         reach: None,
     };
     walk.live_in(&def.code, false, true);
-    if walk.lost.is_empty() {
-        return false;
-    }
     let mut seen = HashSet::default();
+    let mut out = Vec::new();
     for at in walk.lost {
         let (line, col) = at
             .as_ref()
@@ -9622,13 +9408,55 @@ fn report_writes_dead_after(
         if !seen.insert((line, col)) {
             continue;
         }
-        let file = match &at {
-            Some(p) if !p.file.is_empty() => p.file.as_str(),
-            _ => def_file,
-        };
-        report_dead_after_write(func.name(v), file, (line, col), diags);
+        out.push((
+            at.map_or_else(String::new, |p| p.file.to_string()),
+            line,
+            col,
+        ));
     }
-    true
+    out
+}
+
+/// `lost-write` for a pattern capture that KEPT its value (`@FR-P-Cap-View`): its place got a new
+/// value, so a write through the capture after that lands in the value it kept.  `kept` is that
+/// value and the capture it belongs to.  Only a write the replacement comes before on every path:
+/// one it does not may reach the place itself.
+fn report_lost_capture_writes(
+    data: &Data,
+    def: &crate::data::Definition,
+    (kept, capture): (u16, u16),
+    def_file: &str,
+    diags: &mut crate::diagnostics::Diagnostics,
+    confined: &mut HashMap<u32, bool>,
+    answer_apart: &mut HashMap<(u32, u16), bool>,
+) {
+    let after = crate::scopes::after_keep(&def.code, kept);
+    let name = crate::variables::author_spelling(def.variables.name(capture));
+    for (file, line, col) in
+        writes_dead_after(data, def, kept, Some(&after), confined, answer_apart)
+    {
+        let file = if file.is_empty() { def_file } else { &file };
+        diags.add_at_coded(
+            crate::diagnostics::Level::Warning,
+            Some("lost-write"),
+            &format!(
+                "'{name}' keeps the value it matched, and nothing reads it after this write — the \
+                 write is LOST. The place it was matched in has got a new value, so the write \
+                 lands in the old one."
+            ),
+            file,
+            line,
+            col,
+        );
+        diags.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: format!("write through the subject of the match instead of `{name}`"),
+            condition: Some("the write is meant to change the new value".to_string()),
+            edit: None,
+            concept: "reference",
+            concept_ref: "@F21",
+        });
+    }
 }
 
 /// Is `rhs` a call whose result views none of `group` (`@FR-B-Copy`, `@FR-F-Ret`)?  A loft
@@ -9860,6 +9688,8 @@ struct PathLive<'a> {
     span: Option<Position>,
     line: Option<u32>,
     lost: Vec<Option<Position>>,
+    /// Report only a write in one of these statements.
+    within: Option<&'a HashSet<*const Value>>,
     /// [`Self::stmt`]'s per-variable access counts, reset for each statement: one buffer for
     /// the walk, not one per statement (`tests/frontend_counts.rs`).
     acc: Vec<(u16, u16)>,
@@ -9981,7 +9811,13 @@ impl PathLive<'_> {
             }
         }
         writes += self.call_writes(node);
-        if report && writes > 0 && !out {
+        if report
+            && writes > 0
+            && !out
+            && self
+                .within
+                .is_none_or(|w| w.contains(&std::ptr::from_ref(node)))
+        {
             let at = match (self.span, self.line) {
                 (Some(p), Some(l)) if p.line != l => Some(Position {
                     file: p.file,

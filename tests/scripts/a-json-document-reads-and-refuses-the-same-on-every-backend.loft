@@ -1,0 +1,160 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F42 — what a JSON text reads as, and what is said of one that is not JSON: the message, the byte,
+// the line and column, and the path.  `json_parse` reads strict JSON; `Type.parse` also takes loft's
+// own spelling, with unquoted keys and enum names (@PLN254).
+
+enum Often { Hourly, Daily, Weekly }
+
+struct Three { a: integer, b: integer, c_2: integer }
+struct Plan { category: Often = Hourly }
+struct Named { name: text }
+struct Entry { name: text, category: Often = Weekly, size: integer, percentage: float }
+struct Id { id: integer }
+
+// `written` is refused, and the report holds each of `said`.
+fn refused(written: text, said: vector<text>) {
+  v = json_parse(written);
+  report = json_errors();
+  assert(report != "", "`{written}` was read as {v}");
+  assert(v.kind() == "JNull", "`{written}` answers {v.kind()} beside its error");
+  for s in said {
+    assert(report.contains(s), "`{written}`: `{s}` is missing from:\n{report}");
+  }
+}
+
+// `written` is read, and nothing is reported.
+fn read(written: text) -> JsonValue {
+  v = json_parse(written);
+  report = json_errors();
+  assert(report == "", "`{written}` is refused:\n{report}");
+  v
+}
+
+#test
+fn test_an_errors_offset_is_in_bytes() {
+  refused("{{\"k\":\"é\",\"bad\" 1}}", ["(byte 16)", "col 17"]);
+  refused("{{\"é😀𝄞\":1,\"b\" 2}}", ["(byte 20)"]);
+}
+
+// Asked by its size: a rescan of the line for each token would take minutes here.
+#test
+fn test_a_long_line_reads_in_time_linear_in_its_length() {
+  t = "[";
+  for i in 0..40000 {
+    if i > 0 { t += ","; }
+    t += "{{\"id\":{i},\"n\":\"name{i}\"}}";
+  }
+  t += "]";
+  assert(t.size() > 900000, "{t.size()} bytes");
+  v = read(t);
+  assert(v.len() == 40000, "{v.len()} elements");
+  assert(v.item(39999).field("id").as_long() == 39999, "the last one");
+}
+
+#test
+fn test_plain_digits_are_an_integer_and_a_fraction_a_float() {
+  assert(read("0").as_long() == 0 && read("42").as_long() == 42, "plain digits");
+  assert(read("-17.5").as_number() == -17.5, "a fraction");
+  assert(read("1.5e3").as_number() == 1500.0, "an exponent");
+  assert(read("7").as_long() == 7 && read("-7").as_long() == -7 && read("-0").as_long() == 0, "a sign");
+  assert(read("2147483648").as_long() == 2147483648, "past 32 bits");
+  assert(read("9223372036854775807").as_long() == 9223372036854775807, "the largest");
+  assert(read("-9223372036854775808").as_number() == -9223372036854775808.0, "the smallest");
+  assert(read("9223372036854775808").as_number() == 9223372036854775808.0, "past 64 bits a float");
+  refused("007", ["trailing", "(byte 1)"]);
+  refused("[007]", ["(byte 2)"]);
+  refused("[-00]", ["(byte 3)"]);
+  refused("- 7", ["expected digit in number", "(byte 1)"]);
+}
+
+#test
+fn test_a_text_after_a_whole_value_is_refused_where_that_value_ends() {
+  refused("[true\"x\"]", ["expected `,` or `]` in array, got 0x22", "(byte 5)"]);
+  refused("[null\"x\"]", ["expected `,` or `]` in array, got 0x22", "(byte 5)"]);
+  refused("[[]\"x\"]", ["expected `,` or `]` in array, got 0x22", "(byte 3)"]);
+  refused("{{\"a\":{{}}\"x\"}}", ["expected `,` or `}}` in object, got 0x22", "(byte 7)"]);
+  v = read("[true, [], {{}}, [1], {{\"a\": {{}}}}, null]");
+  assert(v.len() == 6, "{v}");
+}
+
+#test
+fn test_a_text_ends_after_its_closing_quote() {
+  refused("[\"é\" 1]", ["(byte 6)"]);
+  refused("[\"e\" 1]", ["(byte 5)"]);
+  refused("[\"a\tb\"]", ["raw control byte 0x9 in string", "(byte 3)"]);
+  refused("[\"a\\xb\"]", ["invalid escape"]);
+  refused("{{\"a\" 1}}", ["(byte 5)"]);
+  v = read("{{\"k{{}}\":\"é\", \"\":\"\"}}");
+  assert(v.field("k{{}}").as_text() == "é", "a key with braces: {v}");
+  assert(v.has_field("") && v.field("").as_text() == "", "an empty key and text: {v}");
+}
+
+#test
+fn test_a_text_reads_with_its_escapes_and_its_own_bytes() {
+  assert(read("\"\\\"quote\\\"\"").as_text() == "\"quote\"", "a quote");
+  assert(read("\"line\\nfeed\"").as_text() == "line\nfeed", "a line feed");
+  assert(read("\"\\\\ \\/ \\r \\t\"").as_text() == "\\ / \r \t", "the other short escapes");
+  assert(read("\"\\b\\f\"").as_text().size() == 2, "a backspace and a form feed");
+  for t in ["café", "→", "before → after", "smile 😀"] {
+    got = read("\"{t}\"").as_text();
+    assert(got == t && got.size() == t.size(), "`{t}` reads as `{got}`");
+  }
+  assert(read("\"before → after\"").as_text().size() == 16, "in bytes");
+}
+
+#test
+fn test_space_about_a_document_is_nothing() {
+  assert(read("  null  ").kind() == "JNull", "null");
+}
+
+#test
+fn test_a_report_names_the_path_the_place_and_the_line() {
+  refused("xyz", ["(byte 0)", "path: (root)"]);
+  refused("{{\"a/b~c\": 1.}}", ["path: /a~1b~0c"]);
+  refused("{{\n  \"x\": 1.\n}}", ["/x", "line 2", "col 10", "expected digit after `.`", "    2 │   \"x\": 1.\n      │          ^"]);
+  refused("[1,\n2,\nx]", ["line 3", "col 1"]);
+}
+
+#test
+fn test_what_is_not_json_is_refused() {
+  for w in ["[", "[1,]", "{{", "{{\"a\"}}", "{{\"a\": 1,}}", "nu", "1.", "\"open", "null trailing", ""] {
+    refused(w, []);
+  }
+  refused("{{a: 1}}", ["expected string key in object"]);
+  refused("{{x_1: null}}", ["expected string key in object"]);
+  refused("{{\"x\": hello}}", []);
+  refused("{{\"x\": nope}}", []);
+}
+
+#test
+fn test_lofts_own_spelling_takes_unquoted_keys_and_names() {
+  t = Three.parse("{{a: 1, \"b\": 2, c_2: 3}}");
+  assert(t.a == 1 && t.b == 2 && t.c_2 == 3, "{t}");
+  assert(len(t#errors) == 0, "{t#errors}");
+  p = Plan.parse("{{category: Daily}}");
+  assert(p.category == Daily && len(p#errors) == 0, "{p} {p#errors}");
+  list = vector<Often>.parse("[Daily, Weekly, Hourly]");
+  assert("{list}" == "[Daily,Weekly,Hourly]", "{list}");
+  e = Entry.parse("{{ name: \"Hello World!\", category: Hourly, size: 12345, percentage: 0.15 }}");
+  assert(e.name == "Hello World!" && e.category == Hourly && e.size == 12345 && e.percentage == 0.15, "{e}");
+  assert(len(e#errors) == 0, "{e#errors}");
+}
+
+#test
+fn test_lofts_own_spelling_refuses_a_key_that_is_no_name() {
+  one = Id.parse("{{1: 2}}");
+  assert(len(one#errors) == 1, "a number: {one#errors}");
+  signed = Id.parse("{{-id: 1}}");
+  assert(len(signed#errors) == 1, "a signed word: {signed#errors}");
+  bare = Named.parse("{{name: Daily}}");
+  assert(len(bare#errors) > 0, "a text field took a bare word: {bare}");
+}
+
+#test
+fn test_windows_line_ends_read_as_unix_ones() {
+  unix = "{{\n \"a\": [1,\n 2],\n \"b\": null\n}}\n";
+  dos = "{{\r\n \"a\": [1,\r\n 2],\r\n \"b\": null\r\n}}\r\n";
+  assert(read(dos).to_json() == read(unix).to_json(), "{read(dos).to_json()}");
+}

@@ -16,6 +16,7 @@ port	selfhost/src/el_diag.loft
 port	selfhost/src/sandbox.loft
 port	selfhost/src/el_ex_cast.loft
 port	selfhost/src/el_amp_advice.loft
+port	selfhost/src/el_groups.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@FR-B-View-Base	A struct constant's element is copied where a bind reads it, at the use site, not at the constant's declaration.	selfhost/src/el_vars.loft

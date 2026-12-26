@@ -15,6 +15,7 @@ use binds;
 use opt_vr_disturb;
 use own;
 use cgen_types;
+use scope_capture_keep;
 use scope_call_writes::(Env, StepPlace);
 
 const ANY = 4294967295;
@@ -415,7 +416,10 @@ pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, 
   made_tuple = (cgen_types::base(scope_fn::tp(f, c)) is TyTuple) && env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null;
   // `@FR-P-Cap-View` — a read rooted at a match capture, or at a temp borrowing a vector, names that place.
   through_cap = scope_fn::is_pattern_capture(f, c) && env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") == null;
-  if scope_fn::is_hidden_container(f, c) && !through_cap && !((cgen_types::base(scope_fn::tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) && !made_tuple {
+  // The temp a pattern reads its subject from, where the subject is a place itself
+  // (`match v[0]! { B { k } => … }`): the walk resolves it on to that place.
+  through_subj = scope_fn::fn_label(f, c).starts_with("_match_subj") && len(own::tp_depend(f, c)) > 0 && scope_capture_keep::enabled();
+  if scope_fn::is_hidden_container(f, c) && !through_cap && !through_subj && !((cgen_types::base(scope_fn::tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) && !made_tuple {
     return;
   }
   for o in out {

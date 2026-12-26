@@ -399,10 +399,14 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_PLACE_REBIND_ENDS=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) lets a view into a
   record local survive the local's rebind to a place (`x = mk(); k = x.sub[0]!; x = o.sub[0]`): `k`
   reads the store the rebind released.
+- **`LOFT_NO_CAPTURE_KEEP=1`** (`@FR-P-Cap-View`, before the scope pass, BOTH backends) writes no
+  copy in front of a new value of a captured place: `match b { B { k } => { b.k = mk(50); k.n } }`
+  reads the new value (`scopes::capture_keep`).
 - **`LOFT_NO_INNER_STORE_COPY=1`** (`@FR-B-Copy`, scope pass, BOTH backends) keeps a plain bind of a
   place in a store that ends before the name does (a call's answer, a local of an inner block, the
   item of a loop over a call) a view: `for i in 0..2 { r = mk(i); x = r.sub[0]; } x` reads a
-  released record (`ViewWalk::end_inner_stores`).
+  released record (`ViewWalk::end_inner_stores`).  It also accepts a `&` link into a walk's own copy
+  used after the loop (`@FR-I-Replace`), which is refused.
 - **`LOFT_NO_TUPLE_NAME_PLACE=1`** (`@FR-B-Copy`, `@FR-P-Cap-View`, scope pass, BOTH backends)
   leaves the names a destructure or a tuple pattern takes out of a tuple naming no place of it:
   `(a, c) = t; t.0 = mk(50); a.n` reads the record the write released.

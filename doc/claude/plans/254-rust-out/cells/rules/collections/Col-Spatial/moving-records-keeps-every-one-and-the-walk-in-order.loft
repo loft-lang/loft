@@ -1,0 +1,100 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Col-Spatial`: a record that moves is taken out at its old place and filed at its new one.
+// After hundreds of moves none is lost or held twice, and the walk is in order: on one axis that
+// is the axis order, on two the order of the interleaved bits of the coordinates (Morton order)
+// with the first axis named the more significant of each pair, as both halves have it.  The
+// program computes that order here for itself.
+//
+// CHANNEL: the assertions and the leak gate.
+struct P { const x: integer, id: integer }
+struct Q { const x: integer, const y: integer, id: integer }
+
+SIZE = 60;
+
+// The place of (x, y) in Morton order for coordinates below 1024: x gives the odd bits, y the even.
+fn morton(x: integer, y: integer) -> integer {
+  code = 0;
+  for b in 0..10 {
+    code += ((x >> b) & 1) << (2 * b + 1);
+    code += ((y >> b) & 1) << (2 * b);
+  }
+  code
+}
+
+// A spread of values below 1024 with no pattern in it: a linear congruential step.
+fn spread(seed: integer) -> integer { (seed * 421 + 1663) % 7875 % 1024 }
+
+fn walk_one(s: spatial<P[x]>, where_: vector<integer>) -> boolean {
+  last = -1;
+  seen = 0;
+  for p in s {
+    if p.x < last || where_[p.id] != p.x { return false; }
+    last = p.x;
+    seen += 1;
+  }
+  seen == SIZE && len(s) == SIZE
+}
+
+#test
+fn test_on_one_axis() {
+  s: spatial<P[x]> = [];
+  where_: vector<integer> = [];
+  for i in 0..SIZE {
+    // One record at a place: 1024 / 60 leaves 17 apart.
+    where_ += [i * 17];
+    s += [P { x: i * 17, id: i }];
+  }
+  assert(walk_one(s, where_), "as built");
+  for m in 0..300 {
+    i = spread(m) % SIZE;
+    to = spread(m * 7 + 3);
+    if s[to] == null {
+      s[where_[i] ?? 0] = null;
+      s += [P { x: to, id: i }];
+      where_[i] = to;
+      assert(walk_one(s, where_), "after move {m}");
+    }
+  }
+}
+
+#test
+fn test_on_two_axes() {
+  s: spatial<Q[x, y]> = [];
+  xs: vector<integer> = [];
+  ys: vector<integer> = [];
+  for i in 0..SIZE {
+    xs += [i * 17];
+    ys += [spread(i)];
+    s += [Q { x: i * 17, y: spread(i), id: i }];
+  }
+  orders = 0;
+  before = "";
+  for m in 0..200 {
+    i = spread(m + 1) % SIZE;
+    nx = spread(m * 3 + 1);
+    ny = spread(m * 5 + 2);
+    if s[nx, ny] == null {
+      s[xs[i] ?? 0, ys[i] ?? 0] = null;
+      s += [Q { x: nx, y: ny, id: i }];
+      xs[i] = nx;
+      ys[i] = ny;
+    }
+    last = -1;
+    seen = 0;
+    now = "";
+    for q in s {
+      assert(xs[q.id] == q.x && ys[q.id] == q.y, "record {q.id} after move {m}");
+      code = morton(q.x, q.y);
+      assert(code > last, "order after move {m}: {code} after {last}");
+      last = code;
+      seen += 1;
+      now += "{q.id},";
+    }
+    assert(seen == SIZE, "held after move {m}: {seen}");
+    if now != before { orders += 1; }
+    before = now;
+  }
+  assert(orders > 150, "the moves change the order: {orders} times");
+}

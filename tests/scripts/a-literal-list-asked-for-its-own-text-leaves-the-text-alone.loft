@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-B-Copy — a text looked up in a literal list and formatted into the record beside it keeps
+// its own storage: the list borrows the text only while it is asked.
+
+struct Line { known: boolean, words: text }
+
+fn line(src: text, t: text) -> Line {
+  Line { known: ["a", "b"].contains(src), words: "{src}{t}" }
+}
+
+fn test_a_text_is_looked_up_and_formatted_in_one_literal() {
+  for n in 0..4 {
+    l = line("a", "{n}");
+    assert(l.known && l.words == "a{n}", "{l}");
+  }
+  assert(!line("c", "").known, "not in the list");
+}

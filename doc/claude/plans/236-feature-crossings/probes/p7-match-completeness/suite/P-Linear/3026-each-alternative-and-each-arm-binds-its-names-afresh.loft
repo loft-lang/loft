@@ -1,0 +1,55 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-P-Linear — what is not a second binding: a name each alternative binds, the same name in
+// the next arm, `_` twice, and a name a `match` in the guard or in the body binds of its own.
+// The guard is no part of the pattern (@FR-P-Guard): a `match` there closed the outer arm's
+// names with its own, and the body met "Unknown variable".
+
+enum E { A { x: integer, y: integer }, B { x: integer, y: integer }, C }
+
+struct P { x: integer, y: integer }
+
+fn alternatives(e: E) -> integer { match e { A { x: k } | B { y: k } => k, C => 0 } }
+
+fn an_element(t: (integer, integer)) -> integer { match t { (3, k) => k, (k, 3) => k * 10, (_, _) => 0 } }
+
+fn a_guard(t: (integer, integer)) -> integer {
+  match t { (x, y) if (match x { 3 => true, _ => false }) => x + y, _ => 0 }
+}
+
+fn a_guard_over_names(t: (integer, integer), z: integer) -> integer {
+  match t { (x, y) if (match (y, z) { (x, y) => x < y }) => x * 10 + y, _ => 0 }
+}
+
+fn a_guard_over_a_variant(e: E) -> integer {
+  match e { A { x } if (match e { A { y } => y == 1, _ => false }) => x, A { y } | B { y } => -y, C => 0 }
+}
+
+fn a_guard_over_a_rest(v: vector<integer>) -> integer {
+  match v { [x, ..r] if (match r { [q] => q == 1, _ => false }) => x * len(r), [x, ..] => -x, _ => 0 }
+}
+
+fn a_body(p: P) -> integer { match p { P { x, y } => match (y, x) { (0, _) => 0, (x, y) => x * 10 + y } } }
+
+#test
+fn test_alternatives_and_arms() {
+  a = "{alternatives(A { x: 1, y: 2 })} {alternatives(B { x: 3, y: 4 })} {an_element((3, 5))} {an_element((6, 3))} {an_element((1, 1))}";
+  assert(a == "1 4 5 60 0", "a name in each alternative and in each arm: {a}");
+}
+
+#test
+fn test_a_match_in_a_guard_ends_only_its_own_names() {
+  a = "{a_guard((3, 4))} {a_guard((2, 4))} {a_guard_over_names((3, 4), 5)} {a_guard_over_names((3, 4), 4)}";
+  assert(a == "7 0 34 0", "a tuple's names after the guard: {a}");
+  b = "{a_guard_over_a_variant(A { x: 5, y: 1 })} {a_guard_over_a_variant(A { x: 5, y: 2 })} {a_guard_over_a_variant(B { x: 5, y: 3 })}";
+  assert(b == "5 -2 -3", "a variant's: {b}");
+  c = "{a_guard_over_a_rest([4, 1])} {a_guard_over_a_rest([4, 2])} {a_guard_over_a_rest([])}";
+  assert(c == "4 -4 0", "a slice's: {c}");
+}
+
+#test
+fn test_a_match_in_the_body_binds_its_own() {
+  a = "{a_body(P { x: 4, y: 1 })} {a_body(P { x: 4, y: 0 })}";
+  assert(a == "14 0", "the inner names hide the outer ones: {a}");
+}

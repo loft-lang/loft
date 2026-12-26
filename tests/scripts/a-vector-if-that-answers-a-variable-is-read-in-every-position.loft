@@ -1,0 +1,94 @@
+// @FR-B-Copy, @FR-B-View: a vector `if` an arm of which answers a variable is a view of that
+// variable wherever it is read — what a loop walks, an argument, a receiver, a text — and is
+// copied wherever it is kept: a local, a field, an element, a tuple, what a function returns.
+//
+// loft in loft refused each of these but the direct bind.
+
+struct A { n: integer }
+struct H { v: vector<text>, w: vector<A> }
+fn said(v: vector<A>) -> text { [for a in v { "{a.n}" }].join(",") }
+fn size_of(v: const vector<A>) -> integer { len(v) }
+fn grow(v: &vector<A>) { v += [A { n: 9 }]; }
+fn pick(c: boolean) -> vector<A> { a = [A { n: 1 }]; b = [A { n: 2 }]; if c { a } else { b } }
+fn pick_mixed(c: boolean, p: vector<A>) -> vector<A> { b = [A { n: 2 }]; if c { p } else { b } }
+fn pick_early(c: boolean) -> vector<A> { a = [A { n: 1 }]; b = [A { n: 2 }]; return if c { a } else { b }; }
+fn two(c: boolean) -> (vector<A>, integer) { a = [A { n: 1 }]; b = [A { n: 2 }]; (if c { a } else { b }, 1) }
+fn made(n: integer) -> vector<A> { [A { n: n }] }
+fn walk(c: boolean) -> iterator<integer> { a = [A { n: 1 }]; b = [A { n: 2 }, A { n: 3 }]; for x in if c { a } else { b } { yield x.n; } }
+fn yes(n: integer) -> boolean { n > 0 }
+fn ends_with_one(v: const vector<A>) -> boolean { v[len(v) - 1]!.n == 1 }
+
+#test
+fn test_loop() { a = made(1); b = made(2); t = ""; for i in 0..3 { for x in if i % 2 == 0 { a } else { b } { t += "{x.n}"; } } assert(t == "121", t); assert(said(a) == "1" && said(b) == "2", "{a} {b}"); }
+
+#test
+fn test_loop_texts() { a = ["x"]; b = ["y", "z"]; t = ""; for i in 0..3 { for x in if i % 2 == 0 { a } else { b } { t += x; } } assert(t == "xyzx", t); }
+
+#test
+fn test_argument() { a = made(1); b = made(2); assert(size_of(if yes(1) { a } else { b }) == 1 && said(if yes(0) { a } else { b }) == "2", "{a}"); }
+
+#test
+fn test_fresh_arm() { a = made(1); t = ""; for i in 0..4 { t += said(if yes(i % 2) { a } else { made(7) }); t += said(if yes(i % 2) { [A { n: 5 }] } else { a }); } assert(t == "71157115", t); assert(said(a) == "1", "{a}"); }
+
+#test
+fn test_index_field() { a = made(1); b = made(2); assert((if yes(0) { a } else { b })[0]!.n == 2, "index"); assert(len(if yes(0) { a } else { b }) == 1, "len"); }
+
+#test
+fn test_format() { a = [1, 2]; b = [3]; assert("{if yes(1) { a } else { b }}" == "[1,2]", "{if yes(1) { a } else { b }}"); }
+
+#test
+fn test_bind_is_own() { a = made(1); b = made(2); c = if yes(0) { a } else { b }; c += [A { n: 3 }]; c[0]!.n = 8; assert(said(c) == "8,3" && said(a) == "1" && said(b) == "2", "{a} {b} {c}"); }
+
+#test
+fn test_rebind() { a = made(1); b = made(2); c = made(3); for i in 0..3 { c = if yes(i % 2) { a } else { b }; c += [A { n: i }]; } assert(said(c) == "2,2" && said(a) == "1" && said(b) == "2", "{a} {b} {c}"); }
+
+#test
+fn test_rebind_itself() { a = made(1); c = made(3); for i in 0..3 { c = if yes(i % 2) { a } else { c }; c += [A { n: i }]; } assert(said(c) == "1,1,2" && said(a) == "1", "{a} {c}"); }
+
+#test
+fn test_field() { a = ["x"]; b = ["y", "z"]; h = H { v: if yes(0) { a } else { b }, w: made(1) }; h.v += if yes(1) { a } else { b }; h.v[0] = "q"; assert(h.v.join(",") == "q,z,x" && b.join(",") == "y,z", "{h} {b}"); }
+
+#test
+fn test_field_assign() { a = made(1); b = made(2); h = H { v: ["v"], w: made(4) }; h.w = if yes(0) { a } else { b }; h.w[0]!.n = 6; assert(said(h.w) == "6" && said(b) == "2", "{h} {b}"); h.w = if yes(0) { a } else { h.w }; assert(said(h.w) == "6", "{h}"); }
+
+#test
+fn test_append() { a = made(1); b = made(2); c = made(3); c += if yes(0) { a } else { b }; c += if yes(1) { c } else { b }; assert(said(c) == "3,2,3,2", said(c)); }
+
+#test
+fn test_element() { a = [1]; b = [2, 3]; m = [if yes(1) { a } else { b }, if yes(0) { a } else { b }]; m[0] += [5]; assert("{m}" == "[[1,5],[2,3]]" && "{a}" == "[1]", "{m} {a}"); }
+
+#test
+fn test_returned() { assert(said(pick(true)) == "1" && said(pick(false)) == "2", said(pick(true))); assert(said(pick_early(true)) == "1" && said(pick_early(false)) == "2", "early"); p = made(4); q = pick_mixed(true, p); q += made(5); assert(said(q) == "4,5" && said(p) == "4" && said(pick_mixed(false, p)) == "2", "{q} {p}"); }
+
+#test
+fn test_tuple() { (v, n) = two(false); assert(said(v) == "2" && n == 1, "{v}"); a = made(1); b = made(2); t = (if yes(1) { a } else { b }, 3); t.0 += made(8); assert(said(t.0) == "1,8" && said(a) == "1", "{a}"); }
+
+#test
+fn test_link_argument() { a = made(1); b = made(2); grow(a); assert(said(if yes(1) { a } else { b }) == "1,9", "{a}"); }
+
+#test
+fn test_generator() { t = ""; for n in walk(false) { t += "{n}"; } for n in walk(true) { t += "{n}"; } assert(t == "231", t); }
+
+#test
+fn test_nested() { a = made(1); b = made(2); d = made(3); t = ""; for i in 0..3 { t += said(if i == 0 { a } else { if i == 1 { b } else { d } }); t += said(if i == 0 { a } else if i == 1 { b } else { d }); } assert(t == "112233", t); }
+
+#test
+fn test_match() { a = made(1); b = made(2); t = ""; for i in 0..2 { for x in match i { 0 => a, _ => b } { t += "{x.n}"; } } assert(t == "12", t); }
+
+#test
+fn test_block_arms() { a = made(1); b = made(2); t = ""; for i in 0..2 { t += said(if i == 0 { t += "-"; a } else { l = made(6); l += b; l }); } assert(t == "16,2", t); }
+
+#test
+fn test_field_arm() { h = H { v: ["v"], w: made(4) }; b = made(2); t = ""; for i in 0..2 { for x in if i == 0 { h.w } else { b } { t += "{x.n}"; } } assert(t == "42", t); }
+
+#test
+fn test_closure() { a = made(1); b = made(2); f = fn(c: boolean) -> integer { len(if c { a } else { b }) }; assert(f(true) == 1 && f(false) == 1, "f"); }
+
+#test
+fn test_comprehension() { a = made(1); b = made(2); v = [for x in if yes(0) { a } else { b } { x }]; v[0]!.n = 7; assert(said(v) == "7" && said(b) == "2", "{v} {b}"); }
+
+#test
+fn test_slice() { a = [1, 2, 3]; b = [4, 5, 6]; v = (if yes(0) { a } else { b })[1..3]; v[0] = 9; assert(v == [9, 6] && b == [4, 5, 6], "{v} {b}"); }
+
+#test
+fn test_compare() { a = [1]; b = [2]; assert((if yes(0) { a } else { b }) == [2], "eq"); assert((if yes(0) { a } else { b }).contains(2), "contains"); }

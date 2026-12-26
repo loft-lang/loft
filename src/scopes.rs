@@ -95,6 +95,10 @@ mod capture_home;
 mod capture_views;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
+mod capture_keep;
+pub(crate) use capture_keep::{
+    after_keep, enabled as keeps_captures, kept_capture, rewrite_program as keep_captures,
+};
 mod closure_keep;
 mod confinement;
 mod construct_elide;
@@ -138,7 +142,7 @@ pub(crate) use placed_facts::*;
 pub use placed_facts::{FactHooks, snapshot_parse_facts};
 mod par_writes;
 mod phase;
-mod places;
+pub(crate) mod places;
 mod rebound_captures;
 mod record_presence;
 mod reshape_refusals;
@@ -1090,6 +1094,13 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         if !written_out.is_empty()
             && rewrite_written_out(&mut orig_code, &mut orig_vars, data, &written_out)
         {
+            // The owners the first scan found late are read off the value form, where a join of a
+            // fresh record and a place (`m = if c { T {…} } else { list[0] }`) copies into a store
+            // of its own; written out, `m` views each arm's record, and freeing it as an owner
+            // released `list` twice.  This scan says anew which are late.  `@FR-H-FreeTwice`
+            if crate::keys::late_owner_refresh() {
+                late.clear();
+            }
             let (_, more) = run_scan_phase(
                 data,
                 database,
@@ -1378,7 +1389,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // rewrite above has settled.  Must run after the loop, not inside it: the
     // verdict is the same `owns` fact `get_free_vars` uses, and that fact is only
     // final once the call-result rewrites (`make_independent`) have run.
-    mark_borrowed_captures(data, database);
+    mark_borrowed_captures(data, database, &fresh);
     // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes
     // that ownership to another record holding the same store when it is released first.  Asked
     // here, where the release of a record that leaves on another path runs its cascade too.

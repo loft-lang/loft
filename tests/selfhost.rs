@@ -39,26 +39,56 @@ macro_rules! selfhost_files {
 }
 
 selfhost_files! {
+    the_selfhost_abstract_alias_tests_pass => "abstract_alias_test.loft",
+    the_selfhost_api_diff_tests_pass => "api_diff_test.loft",
+    the_selfhost_api_surface_tests_pass => "api_surface_test.loft",
+    the_selfhost_api_tests_pass => "api_test.loft",
+    the_selfhost_auto_install_tests_pass => "auto_install_test.loft",
     the_selfhost_backslash_path_tests_pass => "backslash_path_test.loft",
     the_selfhost_bodies_tests_pass => "bodies.loft",
     the_selfhost_cache_gc_tests_pass => "cache_gc_test.loft",
+    the_selfhost_cgen_split_tests_pass => "cgen_split_test.loft",
     the_selfhost_cgen_tail_tests_pass => "cgen_tail_test.loft",
     the_selfhost_cgen_tidy_tests_pass => "cgen_tidy_test.loft",
     the_selfhost_cgen_tls_tests_pass => "cgen_tls_test.loft",
     the_selfhost_cgen_units_directives_tests_pass => "cgen_units_directives_test.loft",
+    the_selfhost_cgen_units_tests_pass => "cgen_units_test.loft",
     the_selfhost_cgen_wide_ledger_tests_pass => "cgen_wide_ledger_test.loft",
+    the_selfhost_compat_tests_pass => "compat_test.loft",
     the_selfhost_develop_tests_pass => "develop_test.loft",
+    the_selfhost_diagnostics_text_tests_pass => "diagnostics_text_test.loft",
     the_selfhost_fill_tests_pass => "fill_test.loft",
     the_selfhost_frame_tests_pass => "frame_test.loft",
+    the_selfhost_integrity_tests_pass => "integrity_test.loft",
+    the_selfhost_kept_file_tests_pass => "kept_file_test.loft",
+    the_selfhost_layout_change_tests_pass => "layout_change_test.loft",
+    the_selfhost_layout_tests_pass => "layout_test.loft",
+    the_selfhost_library_image_tests_pass => "library_image_test.loft",
     the_selfhost_lifetime_report_tests_pass => "lifetime_report_test.loft",
     the_selfhost_load_tests_pass => "load_test.loft",
+    the_selfhost_loft_version_tests_pass => "loft_version_test.loft",
     the_selfhost_lower_tests_pass => "lower_test.loft",
-    the_selfhost_narrow_tests_pass => "narrow_test.loft",
-    the_selfhost_registry_list_tests_pass => "registry_list_test.loft",
+    the_selfhost_maintain_tests_pass => "maintain_test.loft",
     the_selfhost_manifest_judge_tests_pass => "manifest_judge_test.loft",
+    the_selfhost_migrate_long_tests_pass => "migrate_long_test.loft",
+    the_selfhost_narrow_tests_pass => "narrow_test.loft",
+    the_selfhost_new_tests_pass => "new_test.loft",
+    the_selfhost_op_names_tests_pass => "op_names_test.loft",
+    the_selfhost_package_tests_pass => "package_test.loft",
+    the_selfhost_publish_tests_pass => "publish_test.loft",
+    the_selfhost_registry_cache_tests_pass => "registry_cache_test.loft",
+    the_selfhost_registry_cmd_tests_pass => "registry_cmd_test.loft",
+    the_selfhost_registry_list_tests_pass => "registry_list_test.loft",
+    the_selfhost_release_tests_pass => "release_test.loft",
     the_selfhost_run_tests_pass => "run_test.loft",
+    the_selfhost_search_tests_pass => "search_test.loft",
+    the_selfhost_shim_tests_pass => "shim_test.loft",
     the_selfhost_superseded_lib_tests_pass => "superseded_lib_test.loft",
+    the_selfhost_trigger_map_tests_pass => "trigger_map_test.loft",
+    the_selfhost_triggers_tests_pass => "triggers_test.loft",
     the_selfhost_types_tests_pass => "types_test.loft",
+    the_selfhost_verify_self_tests_pass => "verify_self_test.loft",
+    the_selfhost_yank_tests_pass => "yank_test.loft",
 }
 
 /// A test file added to `selfhost/tests/` runs only once it has its test above.
@@ -84,27 +114,27 @@ fn every_selfhost_test_file_has_its_test() {
 /// program with `fn twice` and `fn main`, and a file that is no image) and every kernel of
 /// `selfhost/kernels/`.
 fn selfhost_file_passes(file: &str) {
-    // A `cgen_*` file tests one module of `loft_cgen` that imports nothing, a `registry_*` file
-    // one of `selfhost/src` that needs one more, and a `manifest_*` file one that needs the
-    // diagnostics too: each compiles that alone, not the package.
-    let module_dirs: Vec<&str> = if file == "cgen_wide_ledger_test.loft" {
-        vec!["lib/loft_ir/src", "lib/loft_cgen/src"]
+    // A `cgen_*` file tests one module of `loft_cgen` that imports nothing, a `registry_*` or
+    // `manifest_*` file one of `selfhost/src` that reads with the lexer, a `diagnostics_*` file two
+    // modules of `loft_syntax`: each compiles those alone, not the package.
+    let module_dirs: &[&str] = if file == "cgen_wide_ledger_test.loft" {
+        &["lib/loft_ir/src", "lib/loft_cgen/src"]
     } else if file == "lifetime_report_test.loft" {
-        vec!["lib/loft_ir/src", "lib/loft_opt/src", "selfhost/src"]
-    } else if file.starts_with("cgen_") {
-        vec!["lib/loft_cgen/src"]
+        &["lib/loft_ir/src", "lib/loft_opt/src", "selfhost/src"]
     } else if file == "backslash_path_test.loft" || file == "cache_gc_test.loft" {
-        vec!["selfhost/src", "lib/process/src"]
+        &["selfhost/src", "lib/process/src"]
     } else if file == "develop_test.loft" {
-        vec!["selfhost/src"]
-    } else if file == "superseded_lib_test.loft" {
-        vec!["lib/process/src"]
-    } else if file.starts_with("registry_") {
-        vec!["selfhost/src"]
-    } else if file.starts_with("manifest_") {
-        vec!["selfhost/src", "lib/loft_syntax/src"]
+        &["selfhost/src"]
+    } else if file == "superseded_lib_test.loft" || file == "abstract_alias_test.loft" {
+        &["lib/process/src"]
+    } else if file.starts_with("cgen_") {
+        &["lib/loft_cgen/src"]
+    } else if file.starts_with("diagnostics_") {
+        &["lib/loft_syntax/src"]
+    } else if file.starts_with("registry_") || file.starts_with("manifest_") {
+        &["selfhost/src", "lib/loft_syntax/src"]
     } else {
-        Vec::new()
+        &[]
     };
     if module_dirs.is_empty() {
         warm_libraries();
@@ -118,6 +148,21 @@ fn selfhost_file_passes(file: &str) {
         "fn twice(n: integer) -> integer { n * 2 }\nfn main() { println(\"{twice(21)}\"); }\n",
     )
     .expect("program");
+    if file == "superseded_lib_test.loft" || file == "abstract_alias_test.loft" {
+        let warmed = loft::platform::process::harness_command("python3")
+            .arg(root().join("selfhost/bench/lil_loft.py"))
+            .args(["--local-tools", "--interpret"])
+            .arg(&program)
+            .env("LOFT_HOST_BIN", loft())
+            .output()
+            .expect("warm lil_loft.py tools");
+        assert!(
+            warmed.status.success(),
+            "warm lil_loft.py: {}{}",
+            String::from_utf8_lossy(&warmed.stdout),
+            String::from_utf8_lossy(&warmed.stderr)
+        );
+    }
     let image = tmp.join("prog.store");
     let not_an_image = tmp.join("not.store");
     fa::write(&not_an_image, b"not a store").expect("not an image");
@@ -148,12 +193,11 @@ fn selfhost_file_passes(file: &str) {
     let tested = loft::platform::process::harness_command(loft())
         .arg("test")
         .args(std::env::var("LOFT_SELFHOST_BACKEND").ok())
-        .args(module_dirs.into_iter().flat_map(|dir| {
-            [
-                std::ffi::OsString::from("--lib"),
-                root().join(dir).into_os_string(),
-            ]
-        }))
+        .args(
+            module_dirs
+                .iter()
+                .flat_map(|dir| ["--lib".into(), root().join(dir)]),
+        )
         .arg(format!("tests/{file}"))
         .current_dir(root().join("selfhost"))
         .env("LOFT_SELFHOST_IMAGE", &image)

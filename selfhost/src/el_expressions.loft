@@ -1586,7 +1586,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         if_copied = built != null;
       }
       // An item a cursor keeps (`peek(c)`, `@FR-I-Peek`) is the cursor's: copied into the buffer.
-      if built == null && el_ex_base::calls(e, body_tail(code), "OpCursorPeek") {
+      // So is a nullable local that may view a temporary's store (`@FR-O-Witness`): it keeps its
+      // own name, and the buffer takes the copy where it is present.
+      if built == null && (el_ex_base::calls(e, body_tail(code), "OpCursorPeek") || (result is TyOptional && match el_ir::unspan(body_tail(code)) { NdVar { n: wv } => el_ex_copy::nullable_record_views_a_temp(e, vars, code, wv), _ => false })) {
         built = el_materialize::materialize_whole_tail(e, vars, code, rb, result);
         if built != null && result is TyOptional {
           pbl = match built! { NdBlock { block: pbb } => pbb[0], _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
@@ -1623,7 +1625,14 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           if_copied = built != null;
         }
       }
-      if built == null && (body_tail(code) is NdIf || match body_tail(code) { NdBlock { block: ncb } => ncb[0].name == "ncc", _ => false }) {
+      // What a call without a loft body reads out of a local or a temporary (`json_parse(t).field("p")`) is
+      // copied out before its store ends.
+      if built == null && el_ex_base::native_view_of_local(e, vars, el_ir::unspan(body_tail(code)), vars.tail_tp[0] ?? ir::TyVoid) {
+        built = el_materialize::materialize_whole_tail(e, vars, code, rb, result);
+        if_copied = built != null;
+      }
+      // (…and the `!` of a nullable local kept off the buffer, `g!`, behind its null test.)
+      if built == null && (body_tail(code) is NdIf || match body_tail(code) { NdBlock { block: ncb } => ncb[0].name == "ncc" || unwraps_a_nullable_local(vars, ncb[0]), _ => false }) {
         built = el_materialize::materialize_if_tail(e, vars, code, rb, result);
         if_copied = built != null;
       }
@@ -2127,7 +2136,7 @@ pub fn rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, x: ir::N
       // the frame minted for it.  It is copied into the buffer instead, as Rust's
       // `classify_ret_promotion` decides; `LOFT_NO_CAPTURED_RETURN_COPY=1` renames it.)
       captured_here = !(el_types::base(el_vars::tp(vars, n)) is TyVector) && vars.cap_names.contains(el_vars::name_of(vars, n)) && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null;
-      if !captured_here && !vars.vars[n].argument && (!starts_with(el_vars::label(vars, n), "_") || vars.promoted_shadows.contains(n)) && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 {
+      if !captured_here && !vars.vars[n].argument && (!starts_with(el_vars::label(vars, n), "_") || vars.promoted_shadows.contains(n)) && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 && !el_ex_copy::nullable_record_views_a_temp(e, vars, code, n) {
         return n;
       }
       // (`@FR-R-Rebind`, U4, the bind form: a local whose one bind copies a by-value parameter
@@ -2945,6 +2954,15 @@ fn enum_arms(e: el::El, n: ir::Node, et: ir::TypeT) -> ir::Node {
     },
     _ => n
   }
+}
+
+// Is `bl` the `!` of a nullable local of this body (`g!`), its value the local itself?
+fn unwraps_a_nullable_local(vars: el_vars::Vars, bl: ir::Block) -> boolean {
+  if bl.name != "ncr" || len(bl.operators) == 0 {
+    return false;
+  }
+  v = match el_ir::unspan(bl.operators[-1]!) { NdVar { n } => n, _ => -1 };
+  v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && el_vars::tp(vars, v) is TyOptional
 }
 
 // The visible parameter an arm's `!` unwrap (an `ncr` block) projects out of, or -1: the
