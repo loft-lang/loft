@@ -1917,11 +1917,15 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
       _ => {}
     }
   }
+  // (The value of an append: a branch arm answering a vector takes the append itself.)
+  was_appended = vars.appended_value;
+  vars.appended_value = op == "+=";
   counts = e.first_pass && op == "=";
   if counts && fb_known >= 0 {
     el_ex_member::count_bind(e, fb_known);
   }
   r = el_ex_member::with_held_record(e, assignment_inner(e, vars, at, fixed, op, target, rhs));
+  vars.appended_value = was_appended;
   if counts && fb_known == -1 {
     minted = match e.p.nodes[target] { SName { name: mn, made: mmade } => el_vars::var(vars, mn, el_vars::node_kind(mmade)), _ => -1 };
     if minted >= 0 {

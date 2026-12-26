@@ -424,8 +424,13 @@ and pushes them onto each worker frame, and C codegen packs them into `loft_parc
 shapes, `&loft_c->x{i}` for pointer-passed tuples).  `scopes::par_writes` tracks a parameter-taint
 bitmask across helper calls so mutating worker-owned locals is allowed at any call depth while
 any write reaching a worker parameter is refused (`@C93`).
-Struct returns use deep-copy (`copy_block` + `copy_claims`, or store adoption) to transfer
-worker-created data, and pass-through returns borrowing an extra argument keep the caller's store
+A context argument is evaluated once, before the loop, so one that names the element is refused
+(`@FR-C-ParInput`).
+A worker that answers a record, a struct enum or a vector copies each row into ONE store of its
+own (`parallel::pack_row`) and hands that store over, so a loop's rows are not bounded by the
+store table, and what a row makes on the way takes a freed store again (`@FR-C-Adopt`,
+`variants::par_packed_type`).  A type that can hold a stored reference keeps a store per row, for
+the store it names must come over too.  Pass-through returns borrowing an extra argument keep the caller's store
 live across the `par` block (`par_result_borrows`).
 
 ### Limitations
@@ -492,8 +497,8 @@ Four points are NOT yet established by measurement and are recorded as open in
 - **F2** — the same branch grows a worker's `allocations` with placeholders up to
   every index the dispenser handed out, other workers' included: O(T × total)
   placeholder pushes in the worst case.
-- **F3** — the dispenser is `u16` and `fetch_add` wraps silently; a record-returning
-  `par` whose results persist past the join may exceed ~65 k dispensed indices.
+- **F3** — the dispenser is `u16` and `fetch_add` wraps silently; a `par` whose rows can hold a
+  stored reference hands over a store per row, and may exceed ~65 k dispensed indices.
   Whether the `#306` cap fires first, or a wrapped low index collides with a parent
   store, is a correctness question with a cell to write on both backends.
 - **F4** — whether any read path on a borrowed store writes shared memory (a claim

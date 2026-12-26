@@ -1917,7 +1917,8 @@ pub fn no_moved_buffer() -> bool {
 /// a branch of fresh values is bound in the arms, each naming the producer it filled, and what a
 /// call through a function value answers has an owner of its own.  `LOFT_NO_BINDS_IN_ARMS=1` binds
 /// the branch as one value, and the hooks run once per producer or never (loft#2982); a function
-/// value's droppables run none, and an operand's store stays to the end (loft#2984).
+/// value's droppables run none, and an operand's store stays to the end (loft#2984).  An append of
+/// a branch, `k += r ?? []`, is one append there, and `r` keeps the hooks `k` took (loft#3097).
 pub fn binds_in_arms() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_BINDS_IN_ARMS"))

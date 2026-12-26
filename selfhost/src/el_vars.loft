@@ -342,6 +342,9 @@ pub struct Vars {
   // first arm's syntax node: Rust's `vec_arm_handled`, a tail its ladder is never asked about.
   pub buffer_arms_at: vector<integer> = [],
   pub in_tuple_member: boolean = false,
+  // The value being read is the right side of a `+=`: an arm of it that answers a vector is
+  // appended where the arm stands (`scope_arm_binds`, `@FR-H-Move`).
+  pub appended_value: boolean = false,
   // `Variable::created_in_loop`: the variables made while any loop — a `for` or a `while` — was
   // open (`new_var`); the first pass's list is kept on `El` (`loop_made`) for the second.
   pub loop_made: vector<integer>,

@@ -7066,6 +7066,26 @@ use #count instead"
             } else {
                 self.parse_parallel_worker(src_elem_var, elem_var_nr, &elem_tp)
             };
+        // `@FR-C-ParInput` — a context argument is evaluated once, before the workers run, so it
+        // names no element: there is one for every row.
+        if !self.first_pass {
+            let bound: Vec<u16> = match destructure_var_nrs.as_ref() {
+                Some(vars) => vars.clone(),
+                None => vec![elem_var_nr],
+            };
+            for v in bound {
+                if extra_vals.iter().any(|x| x.reads_var(v)) {
+                    let name = self.vars.written_name(v).to_string();
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a context argument of a `par` worker is evaluated once, before the loop, \
+                         so it cannot name `{name}`, which is another element for every row — read \
+                         what it needs of `{name}` inside the worker"
+                    );
+                }
+            }
+        }
         // Keep temporary heap / store-carrying tuple context arguments (`Cfg { … }`,
         // `make_pool()`, `(cfg, "p")`) live in a frame slot across the entire `par` block so:
         // (1) a worker return borrowing `extra_vals[j]` (`par_result_borrows`) views a frame

@@ -2068,6 +2068,76 @@ fn repro_matrix_covers_every_published_triple() {
     }
 }
 
+/// `scripts/build_deps.py` prints the system packages a manifest's `build-deps` names, and
+/// refuses the whole list, printing none of it, when one of them is no package name.
+#[test]
+fn build_deps_are_package_names() {
+    let dir = std::env::temp_dir().join(format!("loft_build_deps_{}", std::process::id()));
+    fa::create_dir_all(&dir).expect("make the manifest's directory");
+    let manifest = dir.join("loft.toml");
+    let asked = |deps: &str| {
+        let text = format!(
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[native]\nbuild-deps = [{deps}]\n"
+        );
+        fa::write(&manifest, text).expect("write the manifest");
+        let out = loft::platform::process::harness_command("python3")
+            .arg("scripts/build_deps.py")
+            .arg(&dir)
+            .output()
+            .expect("run scripts/build_deps.py");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        )
+    };
+    let named = asked("\"libx11-dev\", \"g++\", \"libgtk-3-dev\"");
+    let refused: Vec<(bool, String)> = [
+        "\"-y\"",
+        "\"--option=x\"",
+        "\"gcc\", \"-o\"",
+        "\"gcc make\"",
+        "\"Gcc\"",
+        "\"gcc;ls\"",
+        "\"./gcc\"",
+    ]
+    .into_iter()
+    .map(asked)
+    .collect();
+    let _ = fa::remove_dir_all(&dir);
+    assert_eq!(named, (true, "g++ libgtk-3-dev libx11-dev".to_string()));
+    for (i, answer) in refused.iter().enumerate() {
+        assert_eq!(answer, &(false, String::new()), "refused list {i}");
+    }
+}
+
+/// The nightly consumer run builds and tests other repositories' code, so neither of its
+/// checkouts leaves the token it was made with in `.git/config`.
+#[test]
+fn a_consumer_checkout_keeps_no_token() {
+    let wf = fa::read_to_string(".github/workflows/consumer-main-health.yml")
+        .expect("read consumer-main-health.yml");
+    let lines: Vec<&str> = wf.lines().collect();
+    let mut seen = 0;
+    for (i, line) in lines.iter().enumerate() {
+        if !line.trim_start().starts_with("uses: actions/checkout@")
+            && !line.trim_start().starts_with("- uses: actions/checkout@")
+        {
+            continue;
+        }
+        seen += 1;
+        let step = lines[i + 1..]
+            .iter()
+            .take_while(|l| !l.trim_start().starts_with("- "));
+        assert!(
+            step.clone()
+                .any(|l| l.trim() == "persist-credentials: false"),
+            "consumer-main-health.yml:{}: this checkout wants `persist-credentials: false`",
+            i + 1
+        );
+    }
+    assert!(seen >= 2, "the consumer run's checkouts were not found");
+}
+
 /// The Linux release bundle is built in one container image, and every workflow that
 /// builds or rebuilds it names that image.  Its glibc decides which systems the binary
 /// starts on and its C toolchain is part of the bytes, so a daily build on another image

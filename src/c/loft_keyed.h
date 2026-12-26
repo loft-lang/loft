@@ -1850,6 +1850,33 @@ static float loft_par_get_single(loft_cx *cx, int64_t i) {
     loft_par_slot *s = loft_par_row(cx, i);
     return s ? s->g : (float) NAN;
 }
+/* `@FR-C-Adopt`, loft#3048 — the worker's result `src`, a record of type `kt` and `size` bytes in a
+ * store the worker made for it, copied into `*pack`, the one store its rows are handed over in
+ * (made at the first of them), and its own store given back.  Row `b` names the copy; the row that
+ * made the store owns it.  A null result stays null.
+ *
+ * Why this copy is there: the worker's function builds its answer in a store of its own, and a
+ * store per row bounds the rows of a loop by the numbers of the store table.  A function that could
+ * build its answer at a given place would need no copy.  A type that can hold a stored reference
+ * is not packed: the store that names must come over too (`loft_par_move_rows`). */
+static void loft_par_pack(loft_cx *cx, const loft_tdesc *T, uint16_t kt, uint32_t size, loft_ref src, loft_ref *pack,
+                          loft_par_slot *b) {
+    b->adopted = 0;
+    b->r = loft_ref_null(cx);
+    if (src.store_nr == 0xFFFF) return;
+    if (src.rec == 0) { loft_free_ref(cx, src); return; }
+    if (pack->store_nr == 0xFFFF) {
+        loft_database(cx, pack, 8);
+        b->adopted = 1;
+    }
+    loft_ref to = *pack;
+    to.rec = loft_claim(cx, loft_store_of(cx, *pack), 1 + (size + 7) / 8);
+    to.pos = 8;
+    /* The source goes, and the destination holds nothing yet. */
+    loft_copy_record(cx, T, kt, src, to, 1 | 4);
+    b->r = to;
+}
+
 static loft_ref loft_par_get_ref(loft_cx *cx, int64_t i) { loft_par_slot *s = loft_par_row(cx, i); return s ? s->r : loft_ref_null(cx); }
 static loft_fn loft_par_get_fn(loft_cx *cx, int64_t i) { loft_par_slot *s = loft_par_row(cx, i); return s ? s->fn : loft_fn_of(cx, LOFT_NULL); }
 static loft_text loft_par_get_text(loft_cx *cx, int64_t i) {

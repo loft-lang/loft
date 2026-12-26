@@ -17,6 +17,11 @@
 //! gives such a bind of a local that borrows elsewhere.  Bound bare, `q` owned the store and its
 //! elements' hooks were run by nobody.
 
+//!
+//! `@FR-H-Move` (loft#3097) — an append of such a branch, `k += r ?? []`, is written in the arms too: the arm
+//! that names a local moves it, and on every other path the local keeps its elements.  Appended
+//! as one value, nothing said that `r` had moved, and both `k` and `r` ran the hooks.
+
 use super::backings::{call_buffer_of, literal_backing_of};
 use crate::data::{Block, Data, Deps, Type, Value};
 use crate::fxhash::FxHashSet as HashSet;
@@ -46,6 +51,7 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
         let mut arms = Arms {
             vars: data.definitions[d as usize].variables.clone(),
             data,
+            append: data.def_nr("OpAppendVector"),
             asked,
             named: HashSet::default(),
             minted: Vec::new(),
@@ -107,6 +113,7 @@ pub(super) fn views(vars: &mut Function, q: u16, producers: Vec<u16>) {
 struct Arms<'a> {
     vars: Function,
     data: &'a Data,
+    append: u32,
     /// The locals a branch is asked of.
     asked: Vec<bool>,
     /// The locals an earlier statement names: a bind of any other declares it.
@@ -139,6 +146,15 @@ impl Arms<'_> {
             self.minted.push(w);
             views(&mut self.vars, *q, vec![w]);
         }
+        if let Value::Call(d, args) = n
+            && *d == self.append
+            && let [dst, value, elem] = args.as_slice()
+            && is_place(dst)
+            && !matches!(value.unspan(), Value::Var(_))
+            && self.hands_on(value)
+        {
+            *n = append_arm(value, dst, elem, *d);
+        }
         if let Value::Var(v) | Value::Set(v, _) = n {
             self.named.insert(*v);
         }
@@ -148,6 +164,19 @@ impl Arms<'_> {
     /// A producer minted here is past the end of `asked`, and is never asked itself.
     fn asks(&self, q: u16) -> bool {
         self.asked.get(q as usize).is_some_and(|a| *a)
+    }
+
+    /// Does an arm of `n` answer a droppable vector this function owns by name?
+    fn hands_on(&self, n: &Value) -> bool {
+        match n.unspan() {
+            Value::Var(v) => self.asks(*v),
+            Value::If(_, t, f) => self.hands_on(t) || self.hands_on(f),
+            Value::Block(bl) => {
+                !is_literal_block(bl) && bl.operators.last().is_some_and(|l| self.hands_on(l))
+            }
+            Value::Insert(ops) => ops.last().is_some_and(|l| self.hands_on(l)),
+            _ => false,
+        }
     }
 
     /// `value` with each arm binding `q` itself, and the producers the arms fill; `None` where
@@ -172,6 +201,52 @@ impl Arms<'_> {
         let (producers, minted) = (sink.producers, sink.minted);
         self.minted.extend(minted);
         Some((out, producers))
+    }
+}
+
+/// A local, or a field of one: a place that reads the same in every arm.
+fn is_place(n: &Value) -> bool {
+    match n.unspan() {
+        Value::Var(_) | Value::Int(_) => true,
+        Value::Call(_, args) => !args.is_empty() && args.iter().all(is_place),
+        _ => false,
+    }
+}
+
+/// A block whose value is appended whole: a literal or a comprehension, whose backing the append
+/// itself names.
+fn is_literal_block(bl: &Block) -> bool {
+    matches!(bl.name, "Vector" | "Vector comprehension")
+}
+
+/// `dst += n` written where each arm of `n` makes its value.
+fn append_arm(n: &Value, dst: &Value, elem: &Value, append: u32) -> Value {
+    let arm = |n: &Value| append_arm(n, dst, elem, append);
+    let last_in = |ops: &[Value]| {
+        let mut ops = ops.to_vec();
+        if let Some(last) = ops.last_mut() {
+            *last = arm(last);
+        }
+        ops
+    };
+    match n.unspan() {
+        Value::Null => Value::Insert(Vec::new()),
+        u @ (Value::Break(..) | Value::Continue(_) | Value::Return(_)) => u.clone(),
+        Value::If(c, t, f) => {
+            let (mut t, mut f) = (arm(t), arm(f));
+            in_block(&mut t);
+            in_block(&mut f);
+            Value::If(c.clone(), Box::new(t), Box::new(f))
+        }
+        u @ Value::Block(bl) if matches!(bl.result.base(), Type::Never) => u.clone(),
+        Value::Block(bl) if !is_literal_block(bl) && !bl.operators.is_empty() => {
+            let mut out = bl.clone();
+            out.operators = last_in(&bl.operators);
+            out.result = Type::Void;
+            Value::Block(out)
+        }
+        Value::Insert(ops) if !ops.is_empty() => Value::Insert(last_in(ops)),
+        _ => Value::Call(append, vec![dst.clone(), n.clone(), elem.clone()]),
     }
 }
 

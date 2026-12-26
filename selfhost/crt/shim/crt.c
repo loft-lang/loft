@@ -3066,6 +3066,19 @@ void loft_crt_copy_record(int64_t s_store, int64_t s_rec, int64_t s_pos, int64_t
                      loft_crt_ref(cx, d_store, d_rec, d_pos), (int) flags);
 }
 
+/* A `par` row moved into the store its queue's rows are packed in (`loft_par_pack`). */
+void loft_crt_par_pack(int64_t *io, int64_t n, int64_t tp, int64_t size) {
+    loft_cx *cx = &loft_main_cx;
+    if (!loft_crt_types || tp < 0 || (uint32_t) tp >= loft_crt_ntypes || n < 6) return;
+    LOFT_CRT_TRY_VOID(cx);
+    loft_ref pack = loft_crt_get_ref(cx, io + 3, 3);
+    loft_par_slot row;
+    loft_par_pack(cx, loft_crt_types, (uint16_t) tp, (uint32_t) size, loft_crt_get_ref(cx, io, 3), &pack, &row);
+    loft_crt_put_ref(cx, io, 3, row.r);
+    loft_crt_put_ref(cx, io + 3, 3, pack);
+    LOFT_CRT_END(cx);
+}
+
 /* OpClearVector: emptied, the claims its elements own released, by the loaded table. */
 void loft_crt_vec_clear(int64_t store, int64_t rec, int64_t pos) {
     loft_cx *cx = &loft_main_cx;

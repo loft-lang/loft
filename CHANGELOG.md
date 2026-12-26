@@ -699,6 +699,25 @@ So a program whose hooks never ran now runs them, and one that reads `r` after m
 (`k += [r]; print(r.id)`) is refused, as the ordinary loop already was: read `r` before
 `k += [r]`.
 
+**An append that chooses its value runs each `operator drop` once.**  After `k += r ?? []`, `k += r!`
+or `k += if c { r } else { [] }` the hooks of `r`'s elements ran twice, for `k` and for `r`
+(loft#3097).  They now run once, for `k`; where the other value is taken, for `r`.
+
+**A vector with an `operator drop` can be appended a line after its call.**  `r = make(); k += r`
+stopped the compiler with `Incorrect var r` (loft#3098).
+
+**A moved value read again in a one-line block is refused.**  `{ h = r; print(r.id) }` on one line, or
+a loop's body like it, compiled and read a value that `h` had taken; it is now the error it already
+was over several lines (loft#3099).  Read `r` before you hand it over.
+
+**A `par` loop may answer any number of records or vectors.**  One of more than about 65,000 rows
+stopped the program, for every row held a store.  Each worker now hands its rows over in one.
+
+**A context argument of a `par` worker that names the element is refused with its reason.**
+`for x in v par(r = f(x, x + 1), 4)` stopped the compiler: the argument is evaluated once, before
+the loop.  Read what it needs of `x` inside the worker.  And `x#continue` in such a loop now
+offers `r#continue`, the name that works there.
+
 **A `par` loop inside a `par` loop's body no longer changes the outer result.**  In
 `for x in xs par(r = f(x), 4) { for y in ys par(q = g(y), 4) { … r … } }`, `r` read the inner
 loop's rows.  `r` is now a variable of its round: writing to it (`r += 1`) works too.

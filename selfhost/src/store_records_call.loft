@@ -330,6 +330,20 @@ fn element_shares_a_lease(r: Run, x: integer) -> boolean {
   cr.refused && !cr.leases && store_records_unbuilt::release_cascade_nr(r.b, tp) != opt_names::NONE
 }
 
+// One value an append may take, and whether a branch chooses it.
+struct AppendedArm {
+  value: ir::Node,
+  chosen: boolean,
+}
+
+fn appended_arms(value: ir::Node, chosen: boolean = false) -> vector<AppendedArm> {
+  match binds::unspan_node(value) {
+    NdIf { t, f } => appended_arms(t, chosen: true) + appended_arms(f, chosen: true),
+    NdNull => [],
+    _ => [AppendedArm { value: value, chosen: chosen }]
+  }
+}
+
 // The record variable `w` a member copy's source projects out of: `OpGetField(w, …)`, or out of a
 // block whose value is `w` (a `!`-unwrapped read).
 fn member_copy_source(r: Run, src: ir::Node) -> integer? {
@@ -2086,6 +2100,28 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     for sk in stores_of(vals[1]!.pts) {
       s.dropped = iset_add(s.dropped, sk);
       s.owed = iset_rem(s.owed, sk);
+    }
+  }
+  // So does a literal's, whose bare free after the append releases no element.  A local that a
+  // branch inside the value chooses is no move: it still releases the elements it named, which the
+  // destination now holds too (`k += r ?? []`, loft#3097).
+  if nm == "OpAppendVector" && len(args) > 1 && lease_on() && any_drop_hook_of(r.b) {
+    into_v = holder_root(r, args[0]!);
+    for arm in appended_arms(args[1]!) {
+      av = tail_var(arm.value);
+      if av == null {
+        continue;
+      }
+      moves = !(binds::unspan_node(arm.value) is NdVar);
+      shares = !moves && arm.chosen && into_v != null && element_shares_a_lease(r, av!);
+      for sk in stores_of(state_pts(s, av!)) {
+        if moves {
+          s.dropped = iset_add(s.dropped, sk);
+          s.owed = iset_rem(s.owed, sk);
+        } else if shares {
+          s.lease_copied = lease_put(s.lease_copied, sk, into_v!);
+        }
+      }
     }
   }
   // `OpReplaceKeyed` wipes `dst`'s records in place (`@FR-I-Replace`), as a re-mint does.

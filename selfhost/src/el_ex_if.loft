@@ -913,7 +913,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     // return buffer (`vector_return`'s `arm_delivery`).
     fres = el::def(e, e.context).returned[0] ?? ir::TyVoid;
     delivered = fres is TyVector && el_ex_deliver::tail_if(e, vars, then) && (param_or_no_var(e, vars, t.code) && param_or_no_var(e, vars, f.code) || el_ex_deliver::tail_arm_local(e, vars, el_ex_deliver::tail_syntax(e, vars.body)) >= 0);
-    if (arm_answers_var(t.code) || arm_answers_var(f.code)) && expected is TyVoid && !delivered && !vars.in_tuple_member {
+    if (arm_answers_var(t.code) || arm_answers_var(f.code)) && expected is TyVoid && !delivered && !vars.in_tuple_member && !vars.appended_value {
       el::refuse(e, "a vector `if` an arm of which answers a variable");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }

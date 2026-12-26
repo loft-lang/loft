@@ -2303,7 +2303,7 @@ impl Function {
         while c != u16::MAX {
             let v = self.loops[c as usize].variable;
             if v != u16::MAX {
-                let n = self.written_name(v);
+                let n = self.shown_name(v);
                 if !n.is_empty() && !out.iter().any(|s: &String| s == n) {
                     out.push(n.to_string());
                 }

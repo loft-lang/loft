@@ -1087,6 +1087,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t123, "dests", 0);
     let vec_row = db.vector(t0);
     db.field(t123, "row", vec_row);
+    db.field(t123, "pack", 0);
+    db.field(t123, "pack_size", 0);
     db.field(t124, "format", 0);
     let vec_code = db.vector(t125);
     db.field(t124, "code", vec_code);

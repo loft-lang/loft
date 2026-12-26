@@ -825,6 +825,11 @@ and records and vectors leak.  The cure is `Scopes::par_rows`: the loop's `par_l
 results, and every sweep that ends it drops them.  The records report a leak ("the results of a
 `par` loop standing"); guard `loft-suite/rules/concurrency/C-Par/3054-…`.
 
+**`LOFT_NO_PAR_PACK=1`** (`@FR-C-Adopt`, default-ON, at lowering, BOTH backends) hands over a store
+per row of a `par` loop whose worker answers a record or a vector, so a loop of more rows than the
+store table has numbers stops.  The cure is `variants::par_packed_type`: each worker packs its rows
+into one store; guard `loft-suite/rules/concurrency/C-Adopt/3048-…`.
+
 **`LOFT_NO_PAR_ROW_HOOK=1`** (`@FR-H-Drop`, `@FR-C-Det`, default-ON, the scope pass, BOTH backends)
 runs no `operator drop` for the rows of a `par` loop.  The cure is `Scopes::hooked_par_rows`: a
 round's end runs the hook of its row, as the end of an ordinary loop's body does for the local

@@ -28,6 +28,9 @@ fn dense_rows(shape: CType) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// The store a slice packs its rows in, made by the first of them (`loft_par_pack`).
+const PAR_PACK_DECL: &str = "loft_ref loft_pack = loft_ref_null(cx);";
+
 impl FnWriter<'_> {
     /// The parallel natives, or `None` for another.
     pub(super) fn par_native(
@@ -246,6 +249,7 @@ impl FnWriter<'_> {
             );
         }
         let mut store = store;
+        let mut row_call = call;
         if !cx.vr_ptr_params(d).is_empty() {
             for (i, c) in shapes.iter().take(extra.len()).enumerate() {
                 if matches!(c, CType::Tuple(_)) {
@@ -272,6 +276,11 @@ impl FnWriter<'_> {
                 CType::Fn => format!("loft_b[loft_i].fn = {call};"),
                 _ => format!("{call};"),
             };
+            row_call = call;
+        }
+        let packed = self.par_packed(name, result_shape, d);
+        if packed.is_some() {
+            store = format!("loft_ref loft_r = {row_call};");
         }
         let n = self.temp(CType::Int);
         self.line(ind, &format!("{n} = loft_vec_len(cx, {input});"));
@@ -289,6 +298,9 @@ impl FnWriter<'_> {
             ),
         );
         self.line(ind + 1, "(void) loft_b;");
+        if packed.is_some() {
+            self.line(ind + 1, PAR_PACK_DECL);
+        }
         self.line(
             ind + 1,
             &format!("for (int64_t loft_i = 0; loft_i < {n}; loft_i++) {{"),
@@ -315,6 +327,11 @@ impl FnWriter<'_> {
         for b in &vec_buffers {
             if name == "n_parallel_discard" {
                 self.line(ind + 2, &format!("loft_free_ref(cx, {b});"));
+            } else if packed.is_some() {
+                self.line(
+                    ind + 2,
+                    &format!("if (loft_r.store_nr != {b}.store_nr) loft_free_ref(cx, {b});"),
+                );
             } else {
                 self.line(
                     ind + 2,
@@ -323,6 +340,9 @@ impl FnWriter<'_> {
                     ),
                 );
             }
+        }
+        if let Some(pack) = &packed {
+            self.line(ind + 2, pack);
         }
         self.line(ind + 1, "}");
         self.line(ind, "}");
@@ -339,6 +359,22 @@ impl FnWriter<'_> {
             },
         ))
     }
+    /// `@FR-C-Adopt`, loft#3048 — the statement that packs the row's result `loft_r` into the store
+    /// of its slice (`variants::par_packed_type`, `loft_par_pack`), `None` where a row keeps the
+    /// store its worker made.
+    fn par_packed(&self, name: &str, shape: CType, d: u32) -> Option<String> {
+        if name == "n_parallel_discard" || shape != CType::Ref {
+            return None;
+        }
+        let kt = crate::variants::par_packed_type(self.cx.data, self.cx.stores, d)?;
+        self.cx.describe_type(kt);
+        Some(format!(
+            "loft_par_pack(cx, loft_types, {}, {}, loft_r, &loft_pack, &loft_b[loft_i]);",
+            self.cx.type_number(kt),
+            self.cx.stores.enum_parent_size(kt)
+        ))
+    }
+
     /// `n_parallel_discard`'s row: the worker's result dropped with what it owns — a text, the
     /// texts of a tuple, a record that is the queue's (`worker_answers_its_own`; a store the
     /// caller had stays) — as a dropped call's temporary is released.  `(void) call` leaked them.
@@ -380,6 +416,27 @@ impl FnWriter<'_> {
             CType::Ref => format!("(void) {call};"),
             _ => format!("(void) {call};"),
         }
+    }
+
+    /// The declarations of the threaded `par` site `id`: its context — the input, the rows of type
+    /// `row_c` and one member per extra — its body function and, where it `adopts` its records,
+    /// that step.
+    fn par_site_decl(&self, id: u32, row_c: &str, extras: &[CType], adopts: bool) {
+        let mut decl = format!("typedef struct {{\n    loft_ref in;\n    {row_c} *b;\n");
+        for (i, c) in extras.iter().enumerate() {
+            let _ = writeln!(decl, "    {} x{i};", crate::c::passed(self.cx, *c));
+        }
+        let _ = writeln!(
+            decl,
+            "}} loft_parctx{id};\nstatic void loft_parbody{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi);"
+        );
+        if adopts {
+            let _ = writeln!(
+                decl,
+                "static void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn);"
+            );
+        }
+        self.cx.gen_decls.borrow_mut().push_str(&decl);
     }
 
     /// A tier-1 `par` site on threads: its operands in a context struct, its loop over a row
@@ -426,27 +483,27 @@ impl FnWriter<'_> {
             ),
             _ => format!("{call};"),
         };
+        let packed = self.par_packed(name, result_shape, d);
+        let store = if packed.is_some() {
+            format!("loft_ref loft_r = {call};")
+        } else {
+            store
+        };
         let (row_c, push) = dense.unwrap_or(("loft_par_slot", "loft_par_push"));
-        let mut decl = format!("typedef struct {{\n    loft_ref in;\n    {row_c} *b;\n");
-        for (i, c) in shapes.iter().take(extra.len()).enumerate() {
-            let _ = writeln!(decl, "    {} x{i};", crate::c::passed(self.cx, *c));
-        }
-        let _ = writeln!(
-            decl,
-            "}} loft_parctx{id};\nstatic void loft_parbody{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi);"
+        self.par_site_decl(
+            id,
+            row_c,
+            &shapes[..extra.len().min(shapes.len())],
+            record.is_some(),
         );
-        if record.is_some() {
-            let _ = writeln!(
-                decl,
-                "static void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn);"
-            );
-        }
-        cx.gen_decls.borrow_mut().push_str(&decl);
         let mut body = format!(
             "\nstatic void loft_parbody{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi) {{\n    \
              loft_parctx{id} *loft_c = (loft_parctx{id} *) loft_vc;\n    {row_c} *loft_b = loft_c->b;\n    \
-             (void) loft_b;\n    for (int64_t loft_i = loft_lo; loft_i < loft_hi; loft_i++) {{\n        \
-             loft_ref loft_e = loft_vec_get(cx, loft_c->in, {esz}, loft_i);\n        (void) loft_e;\n"
+             (void) loft_b;\n{}    for (int64_t loft_i = loft_lo; loft_i < loft_hi; loft_i++) {{\n        \
+             loft_ref loft_e = loft_vec_get(cx, loft_c->in, {esz}, loft_i);\n        (void) loft_e;\n",
+            packed
+                .as_ref()
+                .map_or(String::new(), |_| format!("    {PAR_PACK_DECL}\n"))
         );
         for w in buffers {
             let _ = writeln!(body, "        loft_text {w} = {{ 0, 0, 0 }};");
@@ -455,12 +512,20 @@ impl FnWriter<'_> {
         for w in buffers {
             let _ = writeln!(body, "        loft_text_free(cx, &{w});");
         }
+        if let Some(pack) = &packed {
+            let _ = writeln!(body, "        {pack}");
+        }
         body.push_str("    }\n}\n");
         // STORE_MODEL D46: a record result moves with its store into the caller's table, as the
         // interpreter adopts a worker's stores, its stored references renumbered.
         if let Some((kt, _)) = record {
             cx.describe_type(kt);
-            body.push_str(&par_move_fn(id, &self.cx.type_number(kt)));
+            let walked = if packed.is_some() {
+                "0xFFFF".to_string()
+            } else {
+                self.cx.type_number(kt)
+            };
+            body.push_str(&par_move_fn(id, &walked));
         }
         cx.gen_bodies.borrow_mut().push_str(&body);
         let t = self.expr(threads, ind)?;

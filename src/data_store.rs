@@ -725,7 +725,8 @@ pub(crate) const RUNSIDECAR_WALKS: u32 = 72;
 pub(crate) const RUNSIDECAR_REFS: u32 = 73;
 pub(crate) const RUNSIDECAR_REKEY: u32 = 74;
 pub(crate) const RUNSIDECAR_STRIDE: u32 = 80;
-/// `RunWorker { def, input, ret, texts, dests: integer }` — a `par` worker's call shape.
+/// `RunWorker { def, input, ret, texts, dests: integer, row: vector<integer>, pack, pack_size:
+/// integer }` — a `par` worker's call shape.
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNWORKER_DEF: u32 = 0;
 #[cfg(any(feature = "mmap", test))]
@@ -737,9 +738,13 @@ pub(crate) const RUNWORKER_TEXTS: u32 = 24;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNWORKER_DESTS: u32 = 32;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNWORKER_ROW: u32 = 40;
+pub(crate) const RUNWORKER_PACK: u32 = 40;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNWORKER_STRIDE: u32 = 48;
+pub(crate) const RUNWORKER_PACK_SIZE: u32 = 48;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNWORKER_ROW: u32 = 56;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNWORKER_STRIDE: u32 = 64;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNGEN_DEF: u32 = 0;
 #[cfg(any(feature = "mmap", test))]
@@ -2192,6 +2197,8 @@ mod tests {
         assert_eq!(pos(ids.run_worker, "texts"), RUNWORKER_TEXTS);
         assert_eq!(pos(ids.run_worker, "dests"), RUNWORKER_DESTS);
         assert_eq!(pos(ids.run_worker, "row"), RUNWORKER_ROW);
+        assert_eq!(pos(ids.run_worker, "pack"), RUNWORKER_PACK);
+        assert_eq!(pos(ids.run_worker, "pack_size"), RUNWORKER_PACK_SIZE);
         assert_eq!(u32::from(stores.size(ids.run_gen)), RUNGEN_STRIDE);
         assert_eq!(pos(ids.run_gen, "def"), RUNGEN_DEF);
         assert_eq!(pos(ids.run_gen, "zone2"), RUNGEN_ZONE2);
