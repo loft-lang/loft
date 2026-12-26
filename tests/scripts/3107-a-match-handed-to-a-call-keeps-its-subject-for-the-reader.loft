@@ -15,6 +15,9 @@
 //
 // @falsified-at: 1cde92b4 — "USE AFTER FREE" on the interpreter, and
 //   natively 4944 for 4950 in every cell that hands the match to a call
+// CHANNEL: the strict-store check, on both backends; the values of the C backend.
+// WITNESS: `test_a_literal_and_an_append` reads a freed store on the interpreter, all four natively.
+// HOLDS: the other three on the interpreter; nothing on the C backend; all four with the cure.
 
 enum Node { Leaf { n: integer }, Span { inner: Node }, Set { inner: Node }, Call { f: integer, args: vector<Node> } }
 

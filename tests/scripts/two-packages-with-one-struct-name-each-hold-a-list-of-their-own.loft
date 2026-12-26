@@ -13,6 +13,8 @@
 //
 // @FR-F-Ret, @FR-O-Derived.
 // @falsified-at: 5aec9c960 — loft-in-loft's interpreter refuses the program; the Rust answers right
+// CHANNEL: the refusal; no value is wrong.
+// HOLDS: the whole program with the Rust loft, on that build too.
 use dupstruct_a;
 use dupstruct_b;
 

@@ -15,6 +15,9 @@
 // @falsified-at: 1cde92b4 — INERT on the scored channels (every value was right); under
 // `LOFT_TEXT_TIMELINE=fail` that build leaves 10 buffers behind, every one from the five
 // functions above the controls, and the cured build none.
+// CHANNEL: the interpreter's text ledger.
+// WITNESS: the five tests above `test_the_controls`, which leave the 10 buffers.
+// HOLDS: `test_the_controls` on that build; all six with the cure.
 fn name_of(n: integer) -> text? {
   if n == 1 { null } else { "a rather long text {n}" }
 }

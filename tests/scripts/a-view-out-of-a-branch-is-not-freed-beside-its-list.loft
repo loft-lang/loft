@@ -14,6 +14,9 @@
 //
 // @falsified-at: 32765c18 — "a store was freed twice" in `element` and `field`; the same under
 //   LOFT_NO_LATE_OWNER_REFRESH=1
+// CHANNEL: the refusal of a second free, which stops the program.
+// WITNESS: `test_a_list_element` through `element`, `test_a_field` through `field`.
+// HOLDS: nothing on that build; both with the cure.
 
 enum Node { Text { s: text }, Num { n: integer }, Pair { l: vector<Node> } }
 

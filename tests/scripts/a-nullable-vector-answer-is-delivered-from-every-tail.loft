@@ -6,6 +6,8 @@
 //
 // @falsified-at: b37561e8 — test_a_call_of_a_call_answers_a_list_of_its_own fails there on both
 //   backends (`0: [] [31] [31]`: the store of a list freed too soon, loft#3064), the other four pass.
+// CHANNEL: the value printed, on both backends.
+// HOLDS: the other tests on that build; every one with the cure.
 
 struct Pack { bytes: vector<integer>, problem: text }
 

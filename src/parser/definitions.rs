@@ -4511,10 +4511,7 @@ impl Parser {
                 "`{written}` has no body, and nothing says where its code is — write its body, or \
                  bind it to C code with `#c`"
             );
-        } else if !def.is_operator()
-            && !def.builtin
-            && !crate::native::has_builtin(def.name())
-        {
+        } else if !def.is_operator() && !def.builtin && !crate::native::has_builtin(def.name()) {
             diagnostic_at!(
                 self.lexer,
                 at,

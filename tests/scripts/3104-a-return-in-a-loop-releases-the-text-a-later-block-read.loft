@@ -12,6 +12,9 @@
 // `break`); a local of the same name bound ahead of the block, whose home is its own scope.
 //
 // @falsified-at: 1cde92b4 — the text ledger counts one orphaned buffer a call for the first four
+// CHANNEL: the interpreter's text ledger; every value is right there, and the C backend is clean.
+// WITNESS: `test_every_way_out` leaves three buffers and `test_a_name_bound_ahead_of_its_block` one.
+// HOLDS: `test_a_return_behind_the_block_and_a_break_beside_it` on the control; all three with the cure.
 
 fn opt(a: text) -> text? { if a == "none" { null } else { "{a}.{a}" } }
 
