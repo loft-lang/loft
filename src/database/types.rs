@@ -303,6 +303,7 @@ impl Stores {
         // Which numbers each EXISTING field gains, as a list: a keyed member arriving last has
         // to give its siblings each other as well as itself (see the `(Col-Group)` block below).
         let mut linked: std::collections::HashMap<u16, Vec<u16>> = std::collections::HashMap::new();
+        let mut matched: Vec<u16> = Vec::new();
         if matches!(
             self.types[content as usize].parts,
             Parts::Struct(_) | Parts::EnumValue(_, _) | Parts::Enum(_)
@@ -369,7 +370,6 @@ impl Stores {
             // the `group_has_key == false` case below.
             let elem = self.content(content);
             let new_is_keyed = Self::is_group_kind(&self.types[content as usize].parts);
-            let mut matched: Vec<u16> = Vec::new();
             let group_has_key = new_is_keyed
                 || (elem != u16::MAX
                     && fld.iter().any(|f| {
@@ -383,13 +383,6 @@ impl Stores {
                 }
                 if !group_has_key {
                     continue;
-                }
-                if others.is_empty() {
-                    // Leading `u16::MAX` marks this field as a VIEW of records
-                    // another field also holds — read by the JSON walker to skip
-                    // default-initialising it. It is a marker, not a link, and
-                    // everything that walks this list skips it.
-                    others.push(u16::MAX);
                 }
                 // Link BOTH ways so neither field's declaration order is privileged:
                 // two keyed collections over one element type are two VIEWS of one
@@ -440,6 +433,7 @@ impl Stores {
                 target: u16::MAX,
                 other_indexes: others,
             });
+            self.mark_group_views(structure, &matched, num);
             if num > 8
                 || self.types[content as usize].complex
                 || matches!(
@@ -455,6 +449,47 @@ impl Stores {
                 "Adding field {name} to a non structure type {}",
                 self.types[structure as usize].name
             );
+        }
+    }
+
+    /// `@FR-Col-Group` — the member of a linked group that OWNS its records is its first
+    /// vector, wherever it is declared: a vector holds every record, in the order they came,
+    /// where a keyed member has its own order and lets go of a record whose key came again
+    /// (`@FR-Col-Group-Dup`).  Only a group without a vector is owned by its first keyed
+    /// member.  Every other member is a VIEW, led by `u16::MAX`: a marker, not a link, which
+    /// everything that walks the list skips.
+    ///
+    /// `new` is the field just declared and `linked` the members it joins, none when it is in no
+    /// group.
+    fn mark_group_views(&mut self, structure: u16, linked: &[u16], new: u16) {
+        let Some(&first) = linked.first() else {
+            return;
+        };
+        let members: Vec<u16> = linked.iter().copied().chain([new]).collect();
+        let (Parts::Struct(fields) | Parts::EnumValue(_, fields)) =
+            &self.types[structure as usize].parts
+        else {
+            return;
+        };
+        let keyed = |m: u16| {
+            let content = fields[m as usize].content;
+            Self::is_group_kind(&self.types[content as usize].parts)
+        };
+        let owner = members
+            .iter()
+            .copied()
+            .find(|m| !keyed(*m))
+            .unwrap_or(first);
+        if let Parts::Struct(fields) | Parts::EnumValue(_, fields) =
+            &mut self.types[structure as usize].parts
+        {
+            for m in members {
+                let links = &mut fields[m as usize].other_indexes;
+                links.retain(|o| *o != u16::MAX);
+                if m != owner {
+                    links.insert(0, u16::MAX);
+                }
+            }
         }
     }
 

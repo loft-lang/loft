@@ -4244,7 +4244,10 @@ impl Stores {
             };
             for child in self.for_each_owned_child(&held, f.content).children {
                 for &(view, view_tp) in &views {
-                    if self.absent_nullable_record(self.content(view_tp), &child.child) {
+                    // The null record of a `vector<S?>` has no key, and a place in a vector.
+                    if self.absent_nullable_record(self.content(view_tp), &child.child)
+                        && !matches!(self.types[view_tp as usize].parts, Parts::Array(_))
+                    {
                         continue;
                     }
                     let o = self.field_ref(to, tp, view);

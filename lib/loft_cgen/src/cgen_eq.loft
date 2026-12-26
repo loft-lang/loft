@@ -11,6 +11,7 @@ use ir;
 use cgen;
 use cgen::(Cx);
 use cgen_tables;
+use types;
 
 // `eq_type`: type `tp` and every type its comparison reaches, registered — or why not.
 pub fn eq_type(x: Cx, tp: integer) -> text {
@@ -48,13 +49,13 @@ pub fn eq_type(x: Cx, tp: integer) -> text {
   why
 }
 
-fn compared(f: ir::DbField) -> boolean {
-  !f.name.starts_with("#") && (f.other_indexes[0] ?? 0) != 65535
+fn compared(fields: vector<ir::DbField>, i: integer) -> boolean {
+  !fields[i]!.name.starts_with("#") && types::group_written(fields, i)
 }
 
 fn eq_fields_reach(x: Cx, fields: vector<ir::DbField>) -> text {
   for f in fields {
-    if !compared(f) {
+    if !compared(fields, f#index) {
       continue;
     }
     w = if f.target == 65535 { eq_type(x, f.content) } else { eq_type(x, f.target) };
@@ -87,7 +88,7 @@ pub fn eq_fn(x: Cx, tp: integer) -> text {
 fn eq_fields(x: Cx, fields: vector<ir::DbField>, ind: text) -> text {
   out = "";
   for f in fields {
-    if !compared(f) {
+    if !compared(fields, f#index) {
       continue;
     }
     pa = "loft_field(cx, a, {f.position})";
