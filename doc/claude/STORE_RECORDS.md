@@ -880,8 +880,7 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     read is the same with the switch on.  Owed: a record of each copy point the C writer takes
     (a store minted into the witness), or the points decided in the IR where the records read them.
   - *Releases only the C writer makes*: `--native` reads **MISS**, the IR the records read is
-    unchanged; owed: their records.  A rebind copied from inside its own store (`O-Owner/a-rebind-
-    copied-…`, `LOFT_C_ALIASED_PRIOR_KEEP=1`, leak); a discarded `par` answer in its row's buffer
+    unchanged; owed: their records.  A discarded `par` answer in its row's buffer
     (`O-Owner/a-discarded-par-answer-…`, `LOFT_C_PAR_DISCARD_FREES_BUFFER=1`, re-free).
   - *A view temp joined into a rebound local's deps* (`covered_by_deps`) — seen only in lil's
     native elaborator (`walk_fn_lints` frees twice).  Owed: a cell, a switch on the cure, a reading.
