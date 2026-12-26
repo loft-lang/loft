@@ -22,6 +22,7 @@ use lil_test_run;
 use lil_shim;
 use lil_fault;
 use lil_tls;
+use sidecars;
 
 pub const TIER_CHECK = 0;
 pub const TIER_RELEASE = 1;
@@ -259,6 +260,7 @@ pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir
 // The same, a refusal of the C writer in `why` for a caller that can run the program another way.
 pub fn emit_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text, why: &text) -> integer {
   resolve_c_library_facts(b);
+  sidecars::add_seeded(b, st);
   if b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
     b.tls_lines = lil_tls::unit_lines(runtime_dir, cc_program());
   }
@@ -723,6 +725,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     }
     is_script = rep.is_script || (len(ann.user_args) > 0 && !sel.has_filter);
     resolve_c_library_facts(b);
+    sidecars::add_seeded(b, placed);
     unit = if is_script {
       cgen::emit_program_placed(b, placed, rt!)
     } else {

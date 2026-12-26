@@ -78,6 +78,18 @@ fn sidecar_of(x: Cx, w: W, tp: integer) -> text {
   "&loft_sidecar{cgen::table_suffix(x, tp)}"
 }
 
+// `seed_sidecar`: a sidecar a stored unit's load or persist names, written as either arm writes it:
+// the type described and copied, and its converter.
+pub fn seed_sidecar(x: Cx, tp: integer) {
+  w = W { why: "", alias_vec: ir::NdNull };
+  cgen_tables::name_types(x);
+  cgen_tables::describe_type(x, tp);
+  cgen_tables::copy_type(x, tp);
+  cgen_tables::name_types(x);
+  upgrade_of(x, w, tp);
+  _ = sidecar_of(x, w, tp);
+}
+
 // `Cx::upgrade_of`: a whole-image load of a store minted as `tp` converts an image of another
 // layout, never reading its bytes raw (`@FR-L-Sound`, @PLN196) — its closure and each `upgrade` routine's types in the parse and the type tables.
 // A closure the parse table cannot describe keeps the load refusing such an image.

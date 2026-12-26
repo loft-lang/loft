@@ -577,9 +577,7 @@ fn seed_link_cx(x: Cx) {
     }
     sc_name = "loft_sidecar{cgen::table_suffix(x, tp)}";
     if x.seed.sidecars.contains(sc_name) {
-      x.sidecars[tp] = true;
-      cgen_tables::name_types(x);
-      cgen_tables::describe_type(x, tp);
+      cgen_store::seed_sidecar(x, tp);
     }
   }
   for d in cgen_link::seeded_functions(x.b, x.dups, x.per_file, x.seed) {
@@ -597,15 +595,15 @@ fn last_line_of(s: text) -> text {
 // `@PLN249` B10 (`per_file_roots`): library functions and upgrade fills written beside `own`.
 pub fn per_file_roots(b: ir::Bundle, st: per_file::PlacedState, main_d: integer, own_src: integer) -> vector<integer> {
   out: vector<integer> = [];
+  fills = opt_names::upgrade_fill_defs(b);
   for d in b.data.definitions {
     dnr = d#index;
     has_code = len(d.code) > 0 && !(d.code[0]! is NdNull);
     if dnr == main_d || d.def_type != 1 || d.rust != "" || !has_code || len(d.type_params) > 0 || per_file::is_made_for_calls(d) || opt_names::is_stdlib(d) {
       continue;
     }
-    is_fill = d.made && (d.name.starts_with("n___upgrade_fill_") || d.name.starts_with("n___upgrade_routine_"));
     is_callable = (per_file::callable_elsewhere(b, st, dnr) || (per_file::is_synthesized_cascade(b, dnr) && !per_file::is_cascade_of_spelled_type(b, dnr))) && d.source != own_src;
-    if is_callable || is_fill {
+    if is_callable || fills.contains(dnr) {
       out += [dnr];
     }
   }

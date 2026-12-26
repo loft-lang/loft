@@ -832,3 +832,28 @@ pub fn name_from(given: text, given_main: text, given_std: text) -> text {
   }
   file[at + 1..file.size()]
 }
+
+fn clean_ident(s: text) -> text {
+  [for c in s { if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { "{c}" } else { "_" } }].join("")
+}
+
+// `Parser::upgrade_fill_name`: the function that fills field `a_nr` of struct `d_nr` with its
+// default, for a store upgrade.
+pub fn upgrade_fill_name(b: ir::Bundle, d_nr: integer, a_nr: integer) -> text {
+  def = b.data.definitions[d_nr]!;
+  "__fill_{clean_ident(def.name)}__{clean_ident(def.attributes[a_nr]!.name)}"
+}
+
+// `Parser::upgrade_fill_defs`: every upgrade fill the program holds.  Only the upgrade drain calls
+// one, and the drain is the program's, so a per-file build writes each with its struct's file.
+pub fn upgrade_fill_defs(b: ir::Bundle) -> vector<integer> {
+  names: vector<text> = [];
+  for d in b.data.definitions {
+    if d.def_type == STRUCT {
+      for a in d.attributes {
+        names += ["n_{upgrade_fill_name(b, d#index, a#index)}"];
+      }
+    }
+  }
+  [for d in b.data.definitions if d.def_type == FUNCTION && d.name.starts_with("n___fill_") && names.contains(d.name) { d#index }]
+}

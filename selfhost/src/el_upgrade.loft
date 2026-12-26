@@ -15,8 +15,14 @@ use el_expressions;
 use el_ex_base;
 use el_ex_into;
 use el_types;
+use opt_names;
 
 pub fn synth_upgrade_drain(e: el::El) {
+  // A per-file build always makes the fills: whether any file of the program loads a store is no
+  // fact of the file that declares the struct (@PLN249 B10).
+  if e.placed.per_file {
+    synth_upgrade_fills(e);
+  }
   loads: vector<integer> = [];
   for d in e.b.data.definitions {
     if d.def_type == el::DT_FUNCTION && is_loader(d.name) {
@@ -178,22 +184,6 @@ fn has_upgrade_routines(e: el::El) -> boolean {
   false
 }
 
-fn clean_ident(s: text) -> text {
-  out = "";
-  for c in s {
-    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
-      out += "{c}";
-    } else {
-      out += "_";
-    }
-  }
-  out
-}
-
-fn upgrade_fill_name(e: el::El, d_nr: integer, a_nr: integer) -> text {
-  "__fill_{clean_ident(el::def(e, d_nr).name)}__{clean_ident(el::def(e, d_nr).attributes[a_nr]!.name)}"
-}
-
 fn synth_upgrade_fills(e: el::El) {
   todo_d: vector<integer> = [];
   todo_a: vector<integer> = [];
@@ -215,7 +205,7 @@ fn synth_upgrade_fills(e: el::El) {
 }
 
 fn synth_upgrade_fill(e: el::El, d_nr: integer, a_nr: integer) {
-  name = upgrade_fill_name(e, d_nr, a_nr);
+  name = opt_names::upgrade_fill_name(e.b, d_nr, a_nr);
   key = "n_{name}";
   if el::def_nr(e, key) >= 0 {
     return;
@@ -269,7 +259,7 @@ fn drain_fn(e: el::El) -> integer {
       continue;
     }
     for a in d.attributes {
-      fill = el::def_nr(e, "n_{upgrade_fill_name(e, d#index, a#index)}");
+      fill = el::def_nr(e, "n_{opt_names::upgrade_fill_name(e.b, d#index, a#index)}");
       if fill < 0 {
         continue;
       }
