@@ -594,8 +594,10 @@ impl Stores {
                 let to = store.read::<u32>(rec.rec, rec.pos + 4);
                 let at_byte = store.read::<u32>(rec.rec, rec.pos + 8);
                 let here = own.here(sn, rec.store_nr);
-                if to == 0 {
-                    // A null reference, whatever its store number says.
+                if to == 0 || here && self.reference_removed(rec.store_nr, to) {
+                    // A null reference, whatever its store number says, or one that reads null:
+                    // the record it named was removed (`@FR-H-Removed`).  An image has no
+                    // removed records (`@FR-S-Side`).
                 } else if here {
                     match block(store, to) {
                         None => bad(

@@ -233,9 +233,11 @@ it may place blocks differently, but it must write each kind of block the same w
                   there may also be another value's (a vector's numbers), and only this walk
                   makes a read through the reference safe.  Each place is walked once per
                   type, after the value that names it, so references that form a ring or a
-                  long chain end the walk.  An image not yet adopted still carries the slot it
-                  was written from, which the walk reads as "this store"; a reference into any
-                  other store is not part of the file;
+                  long chain end the walk.  One to a REMOVED record reads null (H-Removed) and
+                  holds, and a save writes it as null; an image has no removed records (S-Side),
+                  those of the value it is loaded into included.  An image not yet adopted still
+                  carries the slot it was written from, which the walk reads as "this store"; a
+                  reference into any other store is not part of the file;
                 - a path from the root enters no more records than the store has words: one that
                   does enters a record twice, and is records that name each other.  No nest is
                   refused for its depth.
