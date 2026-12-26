@@ -405,6 +405,10 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_WITNESSED_COPY=1`** (`@FR-B-Copy`, scope pass, BOTH backends) leaves a plain bind a
   view when the name takes a branch in another bind: `x = k.o; x.n = 3; x = k.q ?? o` writes
   3 into `k.o`.
+- **`LOFT_NO_CHOICE_PLACE=1`** (`@FR-B-View`, `@FR-B-Disturb`, `@FR-B-Copy`, scope pass and the
+  copy's lowering, BOTH backends) leaves a part read out of a choice (`(v[0] ?? d).inner`,
+  `(if c { a } else { b }).inner`) naming no place (`use_analysis::projects_from_choice`), so the
+  binding stays an alias: after `v.remove(0)` it reads the record that moved up.
 
 ## Lowering: branches, locals and counted loops
 

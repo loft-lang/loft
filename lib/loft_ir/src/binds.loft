@@ -1019,8 +1019,10 @@ pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
 // (`projection_of_constant`).  Both are places a plain bind views (`@FR-B-View-Base`), and the
 // arms that take the copy ask here, so the two roots cannot drift apart.  A part of a constant
 // handed to a writing parameter is a copy, as the whole is (`@FR-H-WriteLocked-Static`).
+// A part of what a choice answers (`(v[0] ?? d).inner`) is a place on whichever arm ran
+// (`projects_from_choice`).
 pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
-  projection_container_var(b, value) != null || projection_of_constant(b, value) || projects_from_call(b, value)
+  projection_container_var(b, value) != null || projection_of_constant(b, value) || projects_from_call(b, value) || projects_from_choice(b, value)
 }
 
 // `@FR-B-Copy`, `@FR-O-Complete` — a projection out of a CALL's answer, held in a temporary of the
@@ -1028,43 +1030,98 @@ pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
 // because another bind of it is a copy, takes a copy here too, or it and the temporary release one
 // store.  `LOFT_NO_CALL_PART_COPY=1` answers false.
 pub fn projects_from_call(b: ir::Bundle, value: ir::Node) -> boolean {
+  root = projected_source(b, value, false);
+  if root == null {
+    return false;
+  }
+  match root! {
+    NdBlock { block } => block[0]!.name == "inline_container" && env_variable("LOFT_NO_CALL_PART_COPY") == null,
+    _ => false
+  }
+}
+
+// `@FR-B-View`, `@FR-B-Copy` — a projection out of a value CHOICE: `(v[0] ?? d).inner`,
+// `(if c { a } else { b }).inner`.  Its root is no variable (`projection_container_var` answers
+// null), and it is a place inside another record whichever arm ran, so a local that owns takes a
+// copy of it.  False for the choice itself (no projection), whose arms each take a binding.
+// `LOFT_NO_CHOICE_PLACE=1` answers false.
+pub fn projects_from_choice(b: ir::Bundle, value: ir::Node) -> boolean {
+  choice_projection(b, value, false)
+}
+
+// `projects_from_choice`, counting the two nullable element reads as the projections they are
+// when `nullable_reads`: for the walk that only names a place.  Below a `!` unwrap the read is
+// checked and counts either way.
+pub fn choice_projection(b: ir::Bundle, value: ir::Node, nullable_reads: boolean) -> boolean {
+  root = projected_source(b, value, nullable_reads);
+  root != null && is_value_choice(root!) && env_variable("LOFT_NO_CHOICE_PLACE") == null
+}
+
+// What the projections of `value` are read out of: the first node below them that is none.  Null
+// when `value` itself is no projection.
+fn projected_source(b: ir::Bundle, value: ir::Node, nullable_reads: boolean) -> ir::Node? {
   cur = unspan_node(value);
   projected = false;
   discharged = false;
   #ends "each round steps cur into a part of itself; the IR is a finite tree, and anything else returns"
   while true {
-    next: ir::Node? = null;
-    match cur {
-      NdCall { def_nr, args } => {
-        if len(args) > 0 && (own::is_projection_op(b, def_nr) || (discharged && (call_args(b, cur, "OpGetVectorNullable") != null || call_args(b, cur, "OpVectorRefNullable") != null))) {
-          projected = true;
-          discharged = false;
-          next = args[0];
-        }
-      },
-      NdBlock { block } => {
-        bl = block[0]!;
-        if bl.name == "inline_container" {
-          return projected && env_variable("LOFT_NO_CALL_PART_COPY") == null;
-        }
-        if bl.name == "ncr" && len(bl.operators) > 0 && len(own::depend_of(bl.result[0] ?? ir::TyVoid)) > 0 {
-          match unspan_node(bl.operators[0]!) {
-            NdSet { var: _, inner: read } => {
-              discharged = true;
-              next = read;
-            },
-            _ => {}
-          }
-        }
-      },
-      _ => {}
+    read = borrowing_unwrap(cur);
+    if read != null {
+      discharged = true;
+      cur = unspan_node(read!);
+      continue;
     }
+    next = match cur {
+      NdCall { def_nr, args } => if len(args) > 0 && (own::is_projection_op(b, def_nr) || ((nullable_reads || discharged) && is_nullable_read(b, cur))) { args[0] } else { null },
+      _ => null
+    };
     if next == null {
-      return false;
+      return if projected { cur } else { null };
     }
+    projected = true;
+    discharged = false;
     cur = unspan_node(next!);
   }
-  false
+  null
+}
+
+fn is_nullable_read(b: ir::Bundle, node: ir::Node) -> boolean {
+  call_args(b, node, "OpGetVectorNullable") != null || call_args(b, node, "OpVectorRefNullable") != null
+}
+
+// The read a `!` unwrap that borrows bound (`{ _ncr = v[i]; if …; _ncr }`): on the path that
+// survives the check the block's value is that read.  Null for one whose type carries no deps,
+// a value of its own, and for every other node.
+pub fn borrowing_unwrap(node: ir::Node) -> ir::Node? {
+  match unspan_node(node) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "ncr" && len(bl.operators) >= 2 && len(own::depend_of(bl.result[0] ?? ir::TyVoid)) > 0 && env_variable("LOFT_NO_DISCHARGED_PLACE") == null {
+        match unspan_node(bl.operators[0]!) {
+          NdSet { var: tmp, inner: rhs } => {
+            same = match unspan_node(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false };
+            if same { return rhs; }
+          },
+          _ => {}
+        }
+      }
+      null
+    },
+    _ => null
+  }
+}
+
+// An `if`, or a value block that ends in one (a `??`, a `match`).
+#recursive "the tail of a block"
+fn is_value_choice(node: ir::Node) -> boolean {
+  match unspan_node(node) {
+    NdIf { cond: _ } => true,
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      len(ops) > 0 && is_value_choice(ops[len(ops) - 1]!)
+    },
+    _ => false
+  }
 }
 
 // `F4` — does the FIRST bind of `v` take a copy of the element or field `value` reads?  It does
