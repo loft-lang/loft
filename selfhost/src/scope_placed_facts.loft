@@ -17,8 +17,10 @@ use ir_loop_records;
 use scope_args;
 use scope_capture_takeover;
 use scope_link_reaim;
+use scope_nested_refs;
 use scope_par_safety;
 use scope_place_result;
+use scope_view_walk;
 
 pub const FACT_SUB_RULE_PURE = "sub_rule_pure";
 pub const FACT_APPENDS_ONLY = "appends_only";
@@ -231,19 +233,26 @@ pub fn writes_of_fn(b: ir::Bundle, d: integer, memo: &vector<post_scope_dead_sto
 // number, "" for none.
 pub struct ProgramFacts {
   pub c_refuses: vector<text>,
+  pub swaps: vector<text>,
+  pub whole_ref: vector<text>,
   pub disturbs: vector<text>,
   pub removes: vector<text>,
   pub walk_effects: vector<text>,
   pub compound: vector<text>,
+  // The walk that judges a parameter dead at a disturbance, and what it keeps per callee.
+  pub walker: scope_view_walk::VWCache,
 }
 
 pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
   ProgramFacts {
     c_refuses: compute_c_refuses(b, st),
+    swaps: scope_nested_refs::swap_facts(b),
+    whole_ref: scope_nested_refs::whole_ref_facts(b),
     disturbs: opt_vr_disturb::disturbs_facts(b),
     removes: opt_vr_disturb::removes_facts(b),
     walk_effects: st.walk_effects,
     compound: st.compound,
+    walker: scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b)),
   }
 }
 
@@ -272,12 +281,22 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   if scope_link_reaim::callee_appends_only(b, d, seen) {
     out += [FactPair { name: FACT_APPENDS_ONLY, answer: "" }];
   }
+  add_answer(out, FACT_SWAPS, program.swaps, d);
+  add_answer(out, FACT_WHOLE_REF, program.whole_ref, d);
   add_answer(out, FACT_DISTURBS, program.disturbs, d);
   rp = opt_vr_disturb::return_places_fact(b, d);
   if rp != null {
     out += [FactPair { name: FACT_RETURN_PLACES, answer: rp! }];
   }
   add_answer(out, FACT_COMPOUND, program.compound, d);
+  dead = scope_view_walk::dead_at_fact(program.walker, b, d, program.removes[d] ?? "");
+  if dead != "" {
+    out += [FactPair { name: FACT_DEAD_AT, answer: dead }];
+  }
+  reassigned = scope_view_walk::reassigns_ref_fact(program.walker, b, d);
+  if reassigned != "" {
+    out += [FactPair { name: FACT_REASSIGNS_REF, answer: reassigned }];
+  }
   frames = [for f in scope_capture_takeover::frame_records(b, d) { "#{f}" }].join(" ");
   if frames != "" {
     out += [FactPair { name: FACT_FRAME_RECORDS, answer: frames }];

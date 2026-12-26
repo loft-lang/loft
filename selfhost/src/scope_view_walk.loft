@@ -100,7 +100,9 @@ pub struct VWCache {
   pub dhas: vector<boolean>, pub cw_done: vector<boolean>, pub cw_mask: vector<integer>,
   pub rr_done: vector<boolean>, pub rr_mask: vector<integer>, pub holds: hash<HoldsEntry[key]>,
   pub pd_memo: hash<ParamDeadEntry[key]>, pub ss_done: vector<boolean>,
-  pub ss_start: vector<integer>, pub ss_end: vector<integer>, pub ss_p: vector<integer>, pub ss_q: vector<integer>
+  pub ss_start: vector<integer>, pub ss_end: vector<integer>, pub ss_p: vector<integer>, pub ss_q: vector<integer>,
+  // What the walk of definition `plain_of` condemns with no parameter seeded, -1 for none kept.
+  pub plain_of: integer = -1, pub plain_out: vector<integer> = []
 }
 
 struct VW {
@@ -395,20 +397,6 @@ pub fn copy_rule_locals(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done:
   copy_rule_set(b, code, f, cd, cm)
 }
 
-// `param_dead_at_disturbance`'s two walks: is parameter `param`,
-// opened as a view into `(c, fld)`, dead where the body disturbs that place?  Dead only when
-// the seeded walk saw the disturbance reach `param`, never used it after, and condemned no
-// view the plain walk does not.  This walk spares less than Rust's (see the header), which
-// moves all three tests, so its answer can differ from Rust's either way: the refusal cells
-// and the programs Rust spares are the check.
-pub fn param_dead(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, param: integer, c: integer, fld: integer) -> boolean {
-  if param < 0 || param >= scope_fn::count(f) {
-    return false;
-  }
-  cache = new_walker(b, dmap);
-  param_dead_with(cache, b, -1, code, f, param, c, fld)
-}
-
 fn reset_walk_vars(w: VW, n: integer) {
   w.nframes = 1;
   w.open = [];
@@ -473,6 +461,12 @@ fn blank_vw(f: ir::Function) -> VW {
   }
 }
 
+// `dead_params`: is parameter `param`, opened as a view into `(c, fld)`, dead where the body
+// disturbs that place?  Dead only when the seeded walk saw the disturbance reach `param`, never
+// used it after, and condemned no view the walk without the seed does not.  That walk is kept for
+// the last body asked (`VWCache::plain_out`): a header asks one body of each of its places.  This
+// walk spares less than Rust's (see the header), which moves all three tests, so its answer can
+// differ from Rust's either way: the refusal cells and the programs Rust spares are the check.
 fn param_dead_with(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, param: integer, c: integer, fld: integer) -> boolean {
   n = scope_fn::count(f);
   if param < 0 || param >= n {
@@ -480,9 +474,13 @@ fn param_dead_with(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node,
   }
   sub = blank_vw(f);
   reset_walk(sub, cache, b, d_nr, code, f, false, true);
-  sub.judge_dead = false;
-  walk_root_id(sub, cache, b, code, scope_link_reaim::empty_id_tree());
-  plain_out: vector<integer> = [for o in sub.out { o }];
+  if d_nr < 0 || cache.plain_of != d_nr {
+    sub.judge_dead = false;
+    walk_root_id(sub, cache, b, code, scope_link_reaim::empty_id_tree());
+    cache.plain_out = [for o in sub.out { o }];
+    cache.plain_of = d_nr;
+  }
+  plain_out: vector<integer> = [for o in cache.plain_out { o }];
   reset_walk_vars(sub, n);
   sub.judge_dead = false;
   sub.open += [Entry { frame: 0, view: param, c: c, f: fld }];
@@ -538,6 +536,7 @@ pub fn new_walker(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>) -> VWCach
 
 pub fn clear_pd_memo(c: VWCache) {
   c.pd_memo = [];
+  c.plain_of = -1;
 }
 
 fn ensure_ss_memo(c: VWCache, b: ir::Bundle, eff_d: integer, f: ir::Function) {
@@ -2691,7 +2690,7 @@ fn callees_established_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
   match n {
     NdSpan { inner } => callees_established_walk(w, cache, b, inner),
     NdCall { def_nr, args } => {
-      m = reassigned_ref_mask(w, cache, b, def_nr);
+      m = reassigned_ref_mask(cache, b, def_nr);
       if m != 0 {
         lim = if len(args) < 60 { len(args) } else { 60 };
         for i in 0..lim {
@@ -2966,6 +2965,11 @@ pub fn callee_param_dead_on(cache: VWCache, b: ir::Bundle, callee: integer, k: i
   if k < opt_vr_fnvalue::CAPTURE && k < len(cdef.attributes) && j < len(cdef.attributes) && !place_holds_memo(cache, b, cdef.attributes[k]!.typedef[0] ?? ir::TyVoid, fld, cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
     return true;
   }
+  // A callee placed from its header (@PLN249 B10) answers as its header carries it.
+  fact = own::placed_fact(b, callee, "dead_at");
+  if fact != null {
+    return fact!.split(' ').contains("{k},{fld}:{j}");
+  }
   if len(cdef.code) == 0 || (scope_fn::unspan(cdef.code[0]!) is NdNull) {
     return false;
   }
@@ -2989,26 +2993,56 @@ pub fn callee_param_dead_on(cache: VWCache, b: ir::Bundle, callee: integer, k: i
   res
 }
 
-pub fn callee_param_dead(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, callee: integer, k: integer, j: integer, fld: integer) -> boolean {
-  cdef = b.data.definitions[callee]!;
-  // A disturbance of a place that cannot hold the element `j` names ends no reference to it
-  // (`place_holds`), whatever the callee does with `j` after it: asked first, so a callee
-  // placed from its header and one walked here answer alike.
-  if k < opt_vr_fnvalue::CAPTURE && k < len(cdef.attributes) && j < len(cdef.attributes) && !place_holds(b, cdef.attributes[k]!.typedef[0] ?? ir::TyVoid, fld, cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
-    return true;
+// `reshape_refusals::dead_at_facts`: loft function `d`'s `dead_at` answer for its header, "" for
+// none: each place it disturbs, or removes from (`removes`, its header answer), with each
+// parameter already dead there, as `slot,offset:param`.
+pub fn dead_at_fact(cache: VWCache, b: ir::Bundle, d: integer, removes: text) -> text {
+  if d >= len(cache.dend) {
+    return "";
   }
-  if len(cdef.code) == 0 || (scope_fn::unspan(cdef.code[0]!) is NdNull) {
-    return false;
+  attrs = &b.data.definitions[d]!.attributes;
+  places: vector<integer> = [];
+  for ei in cache.dstart[d]!..cache.dend[d]! {
+    e = cache.dmap[ei]!;
+    places += [e.slot * 8589934592 + e.f];
   }
-  if k < opt_vr_fnvalue::CAPTURE {
-    return param_dead(b, cdef.code[0]!, cdef.variables, dmap, j, k, fld);
+  for x in removes.split(' ') {
+    slot = x as integer ?? continue;
+    places += [slot * 8589934592 + ANY];
   }
-  cv = opt_vr_fnvalue::capture_view(b, callee);
-  if cv == null {
-    return false;
+  places.sort();
+  dead: vector<text> = [];
+  for pl in places {
+    if pl#index > 0 && places[pl#index - 1]! == pl {
+      continue;
+    }
+    slot = pl / 8589934592;
+    fld = pl % 8589934592;
+    for a in attrs {
+      j = a#index;
+      tp = a.typedef[0] ?? ir::TyVoid;
+      if j == slot || !may_name_element(tp) {
+        continue;
+      }
+      // A parameter whose record the place holds no value of is never asked (`place_holds`).
+      if slot < opt_vr_fnvalue::CAPTURE && slot < len(attrs) && !place_holds_memo(cache, b, attrs[slot]!.typedef[0] ?? ir::TyVoid, fld, tp) {
+        continue;
+      }
+      if callee_param_dead_on(cache, b, d, slot, j, fld) {
+        dead += ["{slot},{fld}:{j}"];
+      }
+    }
   }
-  c = opt_vr_fnvalue::var_of_slot(cv!, k);
-  c >= 0 && param_dead(b, cv!.code, cv!.vars, dmap, j, c, fld)
+  dead.join(" ")
+}
+
+// `reshape_refusals::may_name_element`: can a parameter of type `ptype` name an element of a
+// container, whatever it is handed?
+fn may_name_element(ptype: ir::TypeT) -> boolean {
+  match scope_fn::base(ptype) {
+    TyRefVar { inner } => (scope_fn::base(inner) is TyText) || is_scalar_param_type(inner) || own::heap_def_nr(inner) != null,
+    _ => own::heap_def_nr(scope_fn::base(ptype)) != null
+  }
 }
 
 // `reshape_refusals::param_names_an_element` — can a parameter of type `ptype`, handed `arg`,
@@ -3149,7 +3183,7 @@ fn call_disturbs_below(w: VW, cache: VWCache, b: ir::Bundle, def_nr: integer, ar
   if def_nr >= 0 && def_nr < len(cache.dhas) && cache.dhas[def_nr]! {
     return true;
   }
-  m = reassigned_ref_mask(w, cache, b, def_nr);
+  m = reassigned_ref_mask(cache, b, def_nr);
   if m != 0 {
     lim = if len(args) < 60 { len(args) } else { 60 };
     for i in 0..lim {
@@ -3251,7 +3285,7 @@ fn callee_argument_uses(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node) ->
 // The `&` parameters (`< 60`) a body reassigns wholesale
 // (@PLN130 F8): a whole write through one builds a fresh store and frees the one the caller
 // held (@PLN87 P2.2), so the caller's views into it end.
-fn reassigned_ref_mask(w: VW, cache: VWCache, b: ir::Bundle, def_nr: integer) -> integer {
+fn reassigned_ref_mask(cache: VWCache, b: ir::Bundle, def_nr: integer) -> integer {
   if def_nr < 0 || def_nr >= len(b.data.definitions) {
     return 0;
   }
@@ -3261,6 +3295,17 @@ fn reassigned_ref_mask(w: VW, cache: VWCache, b: ir::Bundle, def_nr: integer) ->
   }
   if cache.rr_done[def_nr]! {
     return cache.rr_mask[def_nr]!;
+  }
+  // A callee placed from its header (@PLN249 B10) answers as its body did.
+  placed = own::placed_numbers(b, def_nr, "reassigns_ref");
+  if placed != null {
+    got = 0;
+    for p in placed! {
+      got = got | (1 << p);
+    }
+    cache.rr_done[def_nr] = true;
+    cache.rr_mask[def_nr] = got;
+    return got;
   }
   d = &b.data.definitions[def_nr]!;
   if !binds::is_loft_defined(d) || len(d.code) == 0 {
@@ -3284,6 +3329,13 @@ fn reassigned_ref_mask(w: VW, cache: VWCache, b: ir::Bundle, def_nr: integer) ->
   cache.rr_done[def_nr] = true;
   cache.rr_mask[def_nr] = mask;
   mask
+}
+
+// Loft function `d`'s `reassigns_ref` answer for its header, "" for none.
+pub fn reassigns_ref_fact(cache: VWCache, b: ir::Bundle, d: integer) -> text {
+  mask = reassigned_ref_mask(cache, b, d);
+  ps = [for i in 0..60 if (mask & (1 << i)) != 0 { "{i}" }];
+  ps.join(" ")
 }
 
 fn ref_sets_mask(b: ir::Bundle, d: &ir::Definition, n: ir::Node, cand: integer, mask: &integer) {
