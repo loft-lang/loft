@@ -4399,6 +4399,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     vars.bind_starts = -1;
     return sb;
   }
+  el_ex_assign::note_length_bind(e, vars, v, x.code);
   // A declared local copies a whole record or vector local as an inferred one does.
   if is_nullable_wrapper(e, x.tp) && !el_ex_bind::is_link(e, rhs!) {
     dkept_deps = el_types::deps(x.tp);

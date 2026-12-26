@@ -1205,6 +1205,20 @@ fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, r: Ex) -> Ex {
   ex(ir::NdTuple { items: out }, if r.tp is TyOptional { ir::TyOptional { inner: res_tp } } else { res_tp })
 }
 
+// What a bound local holds of a length: a character count, a byte offset, or a vector's length
+// remembered with that vector (`length_locals`).  A declared bind notes it as a plain one does.
+pub fn note_length_bind(e: el::El, vars: el_vars::Vars, v: integer, value: ir::Node) {
+  el_length::track_char_count(e, vars, v, value, "=");
+  match el_ir::unspan(value) {
+    NdCall { def_nr, args } => {
+      if !e.first_pass && len(args) == 1 && el_ex_vector::is_len(el::def(e, def_nr).name) {
+        vars.len_locals += [el_vars::LenLocal { var: v, vec: args[0] }];
+      }
+    },
+    _ => {}
+  }
+}
+
 // `Parser::expression`: one expression node.  `e.at` names its first token while it is
 // elaborated — what a refusal or a route met inside it reports — and the enclosing node's again
 // after it.
@@ -3951,16 +3965,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return ex(el_ex_bind::declared_ahead(v, sunk!, reads_itself), ir::TyVoid);
     }
   }
-  el_length::track_char_count(e, vars, v, x.code, "=");
-  // `length_locals`: a local given a vector's length, remembered with that vector.
-  match el_ir::unspan(x.code) {
-    NdCall { def_nr, args } => {
-      if !e.first_pass && len(args) == 1 && el_ex_vector::is_len(el::def(e, def_nr).name) {
-        vars.len_locals += [el_vars::LenLocal { var: v, vec: args[0] }];
-      }
-    },
-    _ => {}
-  }
+  note_length_bind(e, vars, v, x.code);
   if el_vars::tp(vars, v) == ir::TyRefVar { inner: ir::TyText { dep: [] } } && x.tp is TyNull && len([for ntb in e.nullable_text_bufs if ntb.d == e.context && ntb.name == el_vars::name_of(vars, v) { 1 }]) > 0 {
     x = ex(if e.first_pass { ir::NdNull } else { el::cl(e, "OpConvTextFromNull", []) }, ir::TyOptional { inner: ir::TyText { dep: [] } });
   }
