@@ -193,7 +193,9 @@ fn absolute(file: &str, found: &Found) -> Option<String> {
 }
 
 /// The absolute `path` without `.`, `..` or a link in it, in its `/` spelling; as given where it
-/// is empty or relative, and with its `..` steps taken where nothing lies there.
+/// is empty or relative.  Where nothing lies there its `..` steps are taken by the text, and the
+/// nearest directory above it that is there is resolved: a root and a missing file beneath it are
+/// then still spelled alike (a link, or a short name on Windows, above both).
 fn resolved(path: &str, found: &Found) -> String {
     if path.is_empty() || !Path::new(path).is_absolute() {
         return path.to_string();
@@ -210,7 +212,11 @@ fn resolved(path: &str, found: &Found) -> String {
                     _ => out.push(part),
                 }
             }
-            crate::file_access::portable_str(&out.to_string_lossy())
+            let there = out.ancestors().skip(1).find_map(|dir| {
+                let real = PathBuf::from(absolute(&dir.to_string_lossy(), found)?);
+                Some(real.join(out.strip_prefix(dir).ok()?))
+            });
+            crate::file_access::portable_str(&there.unwrap_or(out).to_string_lossy())
         },
         |p| crate::file_access::portable_str(&p),
     )
@@ -455,7 +461,8 @@ mod tests {
         );
     }
 
-    /// @falsified-at e055b490ed — `../lib/p/src/p.loft` and `q/src/p.loft`
+    /// @falsified-at e055b490ed — `../lib/p/src/p.loft` and `q/src/p.loft`; 235648869f — a missing
+    /// file below the link, and on Windows every missing file (a temporary directory's short name)
     #[test]
     fn a_file_has_one_name_by_whatever_path_it_was_reached() {
         let top = std::env::temp_dir().join(format!("loft_one_name_{}", std::process::id()));
@@ -478,8 +485,10 @@ mod tests {
             .expect("a link")
         {
             assert_eq!(name(&at("app/q/src/p.loft"), &roots), "p/src/p.loft");
+            // A missing file is reached through the link as well as one that is there.
+            assert_eq!(name(&at("app/q/src/gone.loft"), &roots), "p/src/gone.loft");
         }
-        // Where nothing lies there, the steps are taken by the text alone.
+        // Where nothing lies there, the steps are taken by the text.
         assert_eq!(name(&at("app/x/../gone.loft"), &roots), "gone.loft");
         let _ = crate::file_access::remove_dir_all(&top);
     }
