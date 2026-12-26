@@ -680,6 +680,9 @@ absent record became one with every field at its zero, and nothing said so.  The
 **`f(1)!` through a function value gives its memory back** where the function answers a `hash`,
 `sorted` or `index`; it kept one collection for each call.
 
+**A closure may use a vector you took from a field that is written later.**  With `vs = b.ds[0]!.vs`,
+a closure that reads `vs`, and then a write to `b`, the program stopped at the end with a memory error.
+
 **`(a, b) = (mk(1), mk(2))` works where `mk` answers a `hash`, `sorted` or `index`.**  Each member
 was released twice, which stopped the program, and a swap `(a, b) = (b, a)` kept both collections
 in memory.  Each name now has a collection of its own, as `a = t.0` gives.

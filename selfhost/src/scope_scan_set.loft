@@ -704,6 +704,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
           if ktp0 >= 0 {
             keyed_copy_tmp = scope_scan::materialise_buffer(s, f, scope_fn::without_deps(t), v);
             f.variables[v].skip_free = true;
+            note_materialised_capture(s, f, v, keyed_copy_tmp);
             keyed_copy_tp = ktp0;
           }
         }
@@ -714,6 +715,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
               vtp = ir::TyVector { inner: inner, dep: [] };
               collection_copy_tmp = scope_scan::materialise_buffer(s, f, vtp, v);
               f.variables[v].skip_free = true;
+              note_materialised_capture(s, f, v, collection_copy_tmp);
               collection_copy_elem = elem;
             }
           },
@@ -2302,6 +2304,15 @@ fn kept_displaced_free(s: scope_scan::Scopes, b: ir::Bundle, v: integer, was_in_
     f: ir::NdNull
   };
   scope_drops::PrePost { some: true, pre: pre, post: [free], waits: false }
+}
+
+// `@FR-H-FreeTwice` — a CAPTURED local names the buffer its view was copied into, so the closure
+// record that adopts the local releases the buffer's store, and the buffer is let go at the build
+// (`lift_viewed_capture`).
+fn note_materialised_capture(s: scope_scan::Scopes, f: ir::Function, v: integer, buffer: integer) {
+  if scope_fn::is_captured(f, v) && env_variable("LOFT_NO_MATERIALISED_CAPTURE_LET_GO") == null {
+    note_lift_viewers(s, v, [buffer]);
+  }
 }
 
 // `v` names the store of a lift its value handed it on some path (`@FR-H-FreeTwice`): record the

@@ -363,6 +363,18 @@ impl Scopes<'_> {
         Some(Value::Insert(out))
     }
 
+    /// `@FR-H-FreeTwice` — a CAPTURED local names the buffer its view was copied into, so the
+    /// closure record that adopts the local releases the buffer's store, and the buffer is let go
+    /// at the build (`capture_builds::lift_viewed_capture`).
+    /// `LOFT_NO_MATERIALISED_CAPTURE_LET_GO=1` leaves both releasing it.
+    fn note_materialised_capture(&mut self, function: &Function, v: u16, buffer: u16) {
+        if function.is_captured(v)
+            && !crate::env_once!(crate::keys::env_set("LOFT_NO_MATERIALISED_CAPTURE_LET_GO"))
+        {
+            self.note_lift_viewers(v, &[buffer]);
+        }
+    }
+
     /// `@FR-H-FreeTwice` — `v` names the store of a `__lift_N` its value handed it on some
     /// path (a hoisted arm block, or an arm the lift copied for a binding assigned elsewhere
     /// too), which the lift releases: record the lifts in `lift_viewers`, so `v`'s own frees
@@ -1756,6 +1768,7 @@ impl Scopes<'_> {
                 let tp = function.tp(v).without_deps();
                 let tmp = self.materialise_buffer(function, &tp, v);
                 function.set_skip_free(v);
+                self.note_materialised_capture(function, v, tmp);
                 keyed_copy = Some((tmp, i32::from(ktp)));
             }
             if let Type::Vector(inner, _) = function.tp(v).base().clone() {
@@ -1773,6 +1786,7 @@ impl Scopes<'_> {
                     // witness takes, for the same reason (@FR-O-Borrow: naming a store is not
                     // owning it).
                     function.set_skip_free(v);
+                    self.note_materialised_capture(function, v, tmp);
                     collection_copy = Some((tmp, i32::from(elem)));
                 }
             }
