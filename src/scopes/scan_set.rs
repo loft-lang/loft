@@ -436,9 +436,9 @@ impl Scopes<'_> {
         // copy below recognises it (`plain_element_read`).
         let respelled;
         let value = if self.views_to_materialise.contains_key(&v)
-            && base_container_var(value.unspan(), data).is_none()
+            && !crate::use_analysis::is_copyable_projection(data, value)
             && let Some(plain) = plain_element_read(value, data)
-            && base_container_var(plain.unspan(), data).is_some()
+            && crate::use_analysis::is_copyable_projection(data, &plain)
         {
             respelled = plain;
             &respelled
@@ -1665,8 +1665,11 @@ impl Scopes<'_> {
         // Asked once, here: the arm below clears the never-free mark this reads, because a
         // materialised binding is no longer a view.
         let keyed_view = keyed_payload_view(function, v);
-        let is_loop_view =
-            matches!(unspanned_value, Value::Var(src) if function.is_loop_step_view(*src));
+        // A part of a choice (`(v[0] ?? d).inner`) has no one variable at its root: the walk
+        // names the container that is disturbed, and the copy ends the borrow of every arm.
+        let from_choice = crate::use_analysis::projects_from_choice(data, unspanned_value);
+        let is_loop_view = from_choice
+            || matches!(unspanned_value, Value::Var(src) if function.is_loop_step_view(*src));
         if (matches!(
             function.tp(v).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
@@ -3441,6 +3444,14 @@ impl Scopes<'_> {
             return false;
         }
         let unspanned = value.unspan();
+        if !keyed_payload_view(function, v)
+            && self.views_to_materialise.contains_key(&v)
+            && (crate::use_analysis::projects_from_choice(data, unspanned)
+                || plain_element_read(value, data)
+                    .is_some_and(|p| crate::use_analysis::projects_from_choice(data, &p)))
+        {
+            return true;
+        }
         if !keyed_payload_view(function, v)
             && self.views_to_materialise.contains_key(&v)
             && let Some(container) = base_container_var(unspanned, data).or_else(|| {

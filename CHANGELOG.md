@@ -591,6 +591,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A part of a `??` or `if` answer keeps its value.**  `b = (v[0] ?? d).inner` was a second name
+for the record inside `v`: after `v.remove(0)` it read the next element, after a new value it read
+that one, and a write through `b` landed in `v`.  It is now a view that is copied when its record
+moves or is written, as `v[0]!.inner` always was.
+
 **A lambda that walks a captured list keeps its place when another name changes it.**  In
 `f = fn(q: O) { for x in o.items { q.items.remove(0); … } }`, called with `o` itself, the walk
 skipped every other element, and an insert gave the new element again and again.  A lambda holding
