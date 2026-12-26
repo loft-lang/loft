@@ -2354,15 +2354,22 @@ pub fn step_arms(e: el::El, n: ir::Node) -> ir::Node? {
 }
 
 // Is every arm of a `match` a record of its own: a literal in its work ref, or a call that builds
-// into a work ref it is handed (`rec(ns, l, k)`)?  Each is handed up as it is.
+// into a work ref it is handed (`rec(ns, l, k)`), discharged or not (`made(2)!`, loft#3077)?  Each
+// is handed up as it is.
 fn built_arms_answer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   match n {
     NdSpan { pos: _, inner } => built_arms_answer(e, vars, inner),
     NdIf { cond: _, t, f } => built_arms_answer(e, vars, t) && built_arms_answer(e, vars, f),
-    NdBlock { block } => block[0].name == "Object" || block[0].name == "EnumUnitLit" || (len(block[0].operators) > 0 && built_arms_answer(e, vars, block[0].operators[-1])),
+    NdBlock { block } => block[0].name == "Object" || block[0].name == "EnumUnitLit" || owned_discharge(block[0]) || (len(block[0].operators) > 0 && built_arms_answer(e, vars, block[0].operators[-1])),
     NdCall { def_nr, args } => if len(args) == 0 { el::def(e, def_nr).name == "OpNullRefSentinel" } else { hidden_ref_arg(vars, args) >= 0 },
     _ => false
   }
+}
+
+// Is `bl` a discharge (`w!`) that holds a record of its own in `_ncr_N`, a view of nothing?
+fn owned_discharge(bl: ir::Block) -> boolean {
+  held = bl.result[0] ?? ir::TyVoid;
+  bl.name == "ncr" && el_types::base(held) is TyReference && len(el_types::deps(held)) == 0 && len(bl.operators) > 1 && el_ir::unspan(bl.operators[-1]!) is NdVar
 }
 
 // The parameter a view arm of the rule reads, or -1.

@@ -1540,6 +1540,23 @@ pub fn is_place_read(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// Is `n` a record a member is read out of that has no name: a discharged call (`made(2)!`), or the
+// work ref that holds it (`hold_member_of_temp`)?
+pub fn held_discharge(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      deps = el_types::deps(bl.result[0] ?? ir::TyVoid);
+      last = if len(bl.operators) > 1 { el_ir::unspan(bl.operators[-1]!) } else { ir::NdNull };
+      match last {
+        NdVar { n: held } => (bl.name == "inline ref" && len(deps) == 1 && deps[0] == held) || (bl.name == "ncr" && len(deps) == 0),
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
 // The variable a projection place reads into (`w` of `w.a[i].p`), through repeatable
 // projections only (`is_repeatable_place`), or -1.
 pub fn place_root(e: el::El, n: ir::Node) -> integer {
