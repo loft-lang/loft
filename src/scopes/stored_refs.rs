@@ -935,10 +935,10 @@ impl Walk<'_> {
             self.copy(rhs, &Value::Var(v), line);
         }
         // `k = id(h)` with a callee answering its argument: `k` carries what `h` does.
-        if !self.answered_args(rhs).is_empty() {
-            self.copy(rhs, &Value::Var(v), line);
-        } else {
+        if self.answered_args(rhs).is_empty() {
             self.view_bind(v, rhs, line);
+        } else {
+            self.copy(rhs, &Value::Var(v), line);
         }
     }
 
