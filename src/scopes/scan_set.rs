@@ -1981,13 +1981,18 @@ impl Scopes<'_> {
             )
             && tails.iter().all(|&t| function.label(t).starts_with("_ncr_"))
         {
+            let mut moved = Vec::new();
             viewed.retain(|&t| {
-                let moves = function.label(t).starts_with("_ncr_") && tails.contains(&t);
-                if moves {
+                let taken = function.label(t).starts_with("_ncr_") && tails.contains(&t);
+                if taken {
                     self.moved_temps.push((ov, t));
+                    moved.push(t);
                 }
-                !moves
+                !taken
             });
+            for t in moved {
+                self.move_buffer_pairing(t, v);
+            }
         }
         // `@FR-H-Move` — the owned-join `??` a bind took (`Parser::bind_moves_owned_join`)
         // moves into `v`: its subject temp and the compiler temps holding its defaults (a call
@@ -3486,6 +3491,35 @@ impl Scopes<'_> {
                     unspanned,
                 )
                 .is_some())
+    }
+
+    /// `@FR-O-Buffer`, `@FR-H-FreeTwice` — the store of temp `t` moves into `v`, and with it the
+    /// question whether the callee answered in the buffer it was handed (`fn f(i) -> B? { if … {
+    /// null } else { mk(i) } }`): the buffer is paired with `v` from here on.  Left with `t`, which
+    /// names nothing after the move, the buffer and `v` each released that store.
+    /// `LOFT_NO_MOVED_TEMP_PAIRING=1` leaves it there.
+    fn move_buffer_pairing(&mut self, t: u16, v: u16) {
+        if t == v || crate::env_once!(std::env::var_os("LOFT_NO_MOVED_TEMP_PAIRING").is_some()) {
+            return;
+        }
+        let Some(&v_scope) = self.var_scope.get(&v) else {
+            return;
+        };
+        for av in self.witness_buffer.remove(&t).unwrap_or_default() {
+            if self.var_scope.get(&av).is_none_or(|&s| v_scope <= s) {
+                self.paired_witness.entry(av).or_insert(v);
+            } else {
+                let buffers = self.witness_buffer.entry(v).or_default();
+                if !buffers.contains(&av) {
+                    buffers.push(av);
+                }
+            }
+        }
+        for w in self.paired_witness.values_mut() {
+            if *w == t {
+                *w = v;
+            }
+        }
     }
 
     /// `@FR-O-Buffer`, `@FR-H-FreeTwice` — record the literal work-refs `rhs` delivers to `v`

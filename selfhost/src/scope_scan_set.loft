@@ -822,6 +822,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     for vt in viewed {
       if scope_fn::fn_label(f, vt).starts_with("_ncr_") && scope_fn::has(ncr_tails, vt) {
         s.moved_temps += [ov, vt];
+        move_buffer_pairing(s, vt, v);
       } else {
         kept_views += [vt];
       }
@@ -2798,4 +2799,31 @@ fn keyed_store_type_of(b: ir::Bundle, t: ir::TypeT, unspanned: ir::Node) -> inte
     }
   }
   -1
+}
+
+// `@FR-O-Buffer`, `@FR-H-FreeTwice`: the store of temp `t` moves into `v`, and with it the
+// question whether the callee answered in the buffer it was handed: the buffer is paired with `v`
+// from here on (`Scopes::move_buffer_pairing`).  `LOFT_NO_MOVED_TEMP_PAIRING=1` leaves it.
+fn move_buffer_pairing(s: scope_scan::Scopes, t: integer, v: integer) {
+  v_scope = scope_scan::get(s.var_scope, v);
+  if t == v || v_scope < 0 || env_variable("LOFT_NO_MOVED_TEMP_PAIRING") != null {
+    return;
+  }
+  buffers = [for av in scope_scan::list_of(s.witness_buffer, t) { av }];
+  kept: vector<scope_scan::VarList> = [for e in s.witness_buffer if e.v != t { e }];
+  s.witness_buffer.clear();
+  s.witness_buffer += kept;
+  for av in buffers {
+    av_scope = scope_scan::get(s.var_scope, av);
+    if av_scope < 0 || v_scope <= av_scope {
+      scope_scan::put_if_absent(s.paired_witness, av, v);
+    } else {
+      scope_scan::list_add(s.witness_buffer, v, av);
+    }
+  }
+  for w in s.paired_witness {
+    if w == t {
+      s.paired_witness[w#index] = v;
+    }
+  }
 }

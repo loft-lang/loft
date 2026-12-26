@@ -917,15 +917,7 @@ impl Scopes<'_> {
             && let (Type::Reference(d_nr, dep) | Type::Enum(d_nr, true, dep), opt) =
                 bl.result.peel_optional()
             && dep.is_empty()
-            // A callee that may answer a VIEW of an argument: the temporary is bound inside the
-            // block by the join or copy arm and nothing frees it.  A callee answering a fresh
-            // record has its temporary owned and freed by the scope already, and a lift beside
-            // it freed it twice (`mint(5)!.size`).
-            && matches!(bl.operators.first().map(Value::unspan), Some(Value::Set(_, rhs))
-                if matches!(rhs.unspan(), Value::Call(f, _)
-                    if !data.def(*f).name().starts_with("Op")
-                        && data.loft_defined(*f)
-                        && data.def(*f).returns_borrowed_view()))
+            && discharges_a_view(bl, data)
             && !crate::env_once!(std::env::var_os("LOFT_NO_NCR_LIFT").is_some())
         {
             let base = match bl.result.peel_optional().0 {
@@ -1309,4 +1301,18 @@ fn ncc_lift_beside_owner() -> bool {
 /// `LOFT_NO_NCC_CHAIN_FLAT=1`: the lift reads a nested `??` block as one arm again (loft#2647).
 fn ncc_chain_flat_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_NCC_CHAIN_FLAT").is_some())
+}
+
+/// Does the `!` discharge block `bl` (`{#ncr _ncr_N = f(…); <check>; _ncr_N }`) call a function
+/// that may answer a VIEW of an argument?  Its temporary is then bound inside the block by the
+/// join or copy arm and nothing frees it, so an inline read lifts it.  A callee answering a fresh
+/// record has its temporary owned and freed by the scope already, and a lift beside it freed it
+/// twice (`mint(5)!.size`).
+pub(super) fn discharges_a_view(bl: &Block, data: &Data) -> bool {
+    bl.name == "ncr"
+        && matches!(bl.operators.first().map(Value::unspan), Some(Value::Set(_, rhs))
+            if matches!(rhs.unspan(), Value::Call(f, _)
+                if !data.def(*f).name().starts_with("Op")
+                    && data.loft_defined(*f)
+                    && data.def(*f).returns_borrowed_view()))
 }
