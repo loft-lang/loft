@@ -7253,20 +7253,19 @@ fn fused_pure_int(stack: &Stack, v: &Value) -> bool {
     }
 }
 
+/// Does control leave at `node`, so that it hands nothing to the join after it (`@FR-C-Never`)?
+/// An `if` leaves when both its arms do, which is also how a `match` whose arms all return
+/// arrives.  A block leaves when any operator in it does: the scope pass writes the releases of
+/// the block's own locals behind an `if` that never falls through.  `false` for every other
+/// node is the safe answer: [`Codegen::gen_if`] then joins the two arms at one stack level.
 fn is_divergent(node: IrNode) -> bool {
+    let node = node.unspan();
+    let any = |ops: IrNodeList| (0..ops.len()).rev().any(|i| is_divergent(ops.get(i)));
     match node.kind() {
         ValueType::Return | ValueType::Break | ValueType::Continue => true,
-        // scopes.rs wraps `return` in `Insert([free_ops..., Return(...)])` so the
-        // raw-Return check misses it. Walk the last op of Insert/Block to recover
-        // divergence for these wrappers.
-        ValueType::Insert => {
-            let ops = node.insert_items();
-            !ops.is_empty() && is_divergent(ops.get(ops.len() - 1))
-        }
-        ValueType::Block => {
-            let ops = node.as_block().operators();
-            !ops.is_empty() && is_divergent(ops.get(ops.len() - 1))
-        }
+        ValueType::Insert => any(node.insert_items()),
+        ValueType::Block => any(node.as_block().operators()),
+        ValueType::If => is_divergent(node.if_then()) && is_divergent(node.if_else()),
         _ => false,
     }
 }
