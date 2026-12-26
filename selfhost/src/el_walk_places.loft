@@ -338,6 +338,8 @@ pub fn replace_place_of(e: el::El, f: ir::Function, node: ir::Node) -> ReplacePl
           return replace_place_of(e, f, rhs_v);
         }
       }
+      // The unwrap of a whole local checks the local itself and binds no temp.
+      match scope_fn::discharged_variable(inner) { NdVar { n: local } => return ReplacePlace { valid: true, root: local, steps: [] }, _ => {} }
       // A field of an OPEN instance (`Parser::TV_FIELD`): the other spelling of `OpGetField`,
       // so a generic body's walk over `q.items` and its write to `q.items` are one place.
       if len(block) > 0 && block[0]!.name == "tvfield" && len(block[0]!.operators) == 3 {
