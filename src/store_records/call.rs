@@ -772,15 +772,40 @@ impl Run<'_> {
     /// a lease of its own.  `LOFT_RECORDS_NO_LEASE=1` turns it off with the other lease checks.
     fn copy_shares_a_lease(&self, dst: u16) -> bool {
         let tp = self.data.def(self.d_nr).variables.tp(dst).clone();
+        self.type_shares_a_lease(&tp)
+    }
+
+    /// Does an append of what vector `v` holds leave each element's lease with `v` too: they
+    /// are records [`Self::copy_shares_a_lease`] answers for?
+    fn elements_share_a_lease(&self, v: u16) -> bool {
+        match self.data.def(self.d_nr).variables.tp(v).base() {
+            crate::data::Type::Vector(element, _) => self.type_shares_a_lease(element),
+            _ => false,
+        }
+    }
+
+    fn type_shares_a_lease(&self, tp: &crate::data::Type) -> bool {
         let Some(def) = tp.heap_def_nr() else {
             return false;
         };
         super::lease_on()
             && self.data.any_drop_hook()
-            && self.data.type_owns_droppable_anywhere(&tp)
+            && self.data.type_owns_droppable_anywhere(tp)
             && self.data.drop_cascade_nr(def) != u32::MAX
             && crate::lease::copy_cascade_nr(self.data, def) == u32::MAX
             && crate::lease::copy_hook_nr(self.data, def) == u32::MAX
+    }
+
+    /// The values an append may take, each with whether a branch chooses it.
+    fn appended_arms<'v>(value: &'v Value, chosen: bool, out: &mut Vec<(&'v Value, bool)>) {
+        match value.unspan() {
+            Value::If(_, t, f) => {
+                Self::appended_arms(t, true, out);
+                Self::appended_arms(f, true, out);
+            }
+            Value::Null => {}
+            v => out.push((v, chosen)),
+        }
     }
 
     /// Is `x` a local vector literal's backing store (`main_vector<T>`)?
@@ -1872,6 +1897,31 @@ impl Run<'_> {
             for k in Self::stores_of(&answer.pts) {
                 s.dropped.insert(k);
                 s.owed.remove(&k);
+            }
+        }
+        // …and so does a literal's, whose bare free after the append releases no element.  A
+        // local that a branch inside the value chooses is no move: it still releases the
+        // elements it named, which the destination now holds too (`k += r ?? []`, loft#3097).
+        if def.name() == "OpAppendVector"
+            && let Some(value) = args.get(1)
+        {
+            let into = self.holder_root(args.first());
+            let mut arms = Vec::new();
+            Self::appended_arms(value, false, &mut arms);
+            for (arm, chosen) in arms {
+                let Some(v) = Self::tail_var(arm) else {
+                    continue;
+                };
+                let moves = !matches!(arm.unspan(), Value::Var(_));
+                let shared = into.filter(|_| !moves && chosen && self.elements_share_a_lease(v));
+                for k in Self::stores_of(&Self::pts(&s, v)) {
+                    if moves {
+                        s.dropped.insert(k);
+                        s.owed.remove(&k);
+                    } else if let Some(into) = shared {
+                        s.lease_copied.insert(k, into);
+                    }
+                }
             }
         }
         // …and a whole collection's: the copied elements point where the source's did
