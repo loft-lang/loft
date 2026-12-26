@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I87 — what a library derives for `@FR-Disp-Trigger` and what a program reaches for.
+// @ARGS: --lib lib/loft_syntax/src
 use el_triggers;
 use lex;
 

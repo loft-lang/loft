@@ -52,3 +52,22 @@ fn test_a_line_each_and_colours() {
   s = diagnostics_text::shown([e], diagnostics_text::Look { pretty: true, colored: true }, false);
   assert(s == "\x1b[31m\x1b[1merror[x-y]\x1b[0m\x1b[1m: a\x1b[0m\n  --> /no:1:2\n\n", s);
 }
+
+// What to write instead is told under each on `--explain`; without it one line says that there is some.
+fn test_what_to_write_instead() {
+  e = found(diagnostics::DG_ERROR, "a", "/no", 1, 2);
+  e.fixes += [diagnostics::Fix { title: "give it a fallback", condition: "", door: "null coalescing · @F2", edit: [diagnostics::Edit { line: 1, col: 5, len: 0, text: " ?? 0" }] }];
+  e.fixes += [diagnostics::Fix { title: "test it", condition: "null is an answer", door: "@F3" }];
+  all = [e, found(diagnostics::DG_WARNING, "b", "/no", 1, 9)];
+  head = "error: a\n  --> /no:1:2\n";
+  tail = "\nwarning: b\n  --> /no:1:9\n";
+  s = diagnostics_text::shown(all, PRETTY, true);
+  assert(s == "{head}{tail}\nnote: 1 diagnostic above suggests what to write instead — re-run with `--explain`\n\nerror: aborting due to 1 previous error\n", s);
+  s = diagnostics_text::shown([e, e], PRETTY, true);
+  assert(s.contains("note: 2 diagnostics above suggest what to write instead"), s);
+  f = source("a\n");
+  e.file = f;
+  s = diagnostics_text::shown([e], diagnostics_text::Look { pretty: true, colored: false, explain: true }, true);
+  assert(s == "error: a\n  --> {f}:1:2\n  |\n1 | a\n  |  ^\n  fix  give it a fallback   insert ` ?? 0`   [null coalescing · @F2]\n  fix  test it   needs: null is an answer   [@F3]\n\nerror: aborting due to 1 previous error\n", s);
+  _ = delete(f);
+}

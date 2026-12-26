@@ -3,6 +3,7 @@
 //
 // @I77 — `loft publish` (`lil_publish`): the entry of a release in the registry's index, what keeps a
 // package out of it, and what its author is told beside it.
+// @ARGS: --lib lib/loft_syntax/src
 
 use lil_install;
 use lil_manifest;

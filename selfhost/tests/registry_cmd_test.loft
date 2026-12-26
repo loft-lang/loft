@@ -7,6 +7,7 @@
 // is not signed: it names archives made during the test; `registry_cache_test` has the signatures.)
 //
 // CHANNEL: the assertions, and the files a command leaves.
+// @ARGS: --lib lib/loft_syntax/src
 use lil_registry_cmd;
 use lil_registry_cache;
 use lil_install;

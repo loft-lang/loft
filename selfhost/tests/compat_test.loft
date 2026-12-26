@@ -7,6 +7,7 @@
 // that no compiler runs.
 //
 // CHANNEL: the exit codes and texts, and what is left on disk.
+// @ARGS: --lib lib/loft_syntax/src
 use lil_compat;
 use lil_install;
 use lil_integrity;

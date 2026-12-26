@@ -2195,6 +2195,50 @@ pub fn returns_argument_view(def: ir::Definition) -> boolean {
   false
 }
 
+// Is `x` a call of a function without a loft body that answers a view of a record this frame owns: a
+// local's (`doc.field("p")` on a parsed `JsonValue`) or a temporary's (`json_parse(t).field("p")`)?
+// It takes no return buffer, so a result it is must be copied out before that record's store ends.
+pub fn native_view_of_local(e: el::El, vars: el_vars::Vars, x: ir::Node, t: ir::TypeT) -> boolean {
+  match x {
+    NdCall { def_nr, args } => {
+      if !native_view(el::def(e, def_nr)) {
+        return false;
+      }
+      for dv in el_types::deps(t) {
+        if dv >= 0 && dv < len(vars.vars) && !vars.vars[dv].argument {
+          return true;
+        }
+      }
+      views_a_temporary(e, def_nr, args)
+    },
+    _ => false
+  }
+}
+
+fn native_view(cd: ir::Definition) -> boolean {
+  (starts_with(cd.name, "n_") || starts_with(cd.name, "t_")) && (cd.code[0] ?? ir::NdNull) is NdNull && returns_argument_view(cd)
+}
+
+// Is what the native `def_nr` views in `args` made by a call here, with no name to outlive it?
+fn views_a_temporary(e: el::El, def_nr: integer, args: vector<ir::Node>) -> boolean {
+  for a in el_types::deps(el::def(e, def_nr).returned[0]) {
+    if a >= 0 && a < len(args) {
+      match el_ir::unspan(args[a]!) {
+        NdCall { def_nr: inner, args: iargs } => {
+          cd = el::def(e, inner);
+          if native_view(cd) {
+            if views_a_temporary(e, inner, iargs) { return true; }
+          } else if !starts_with(cd.name, "Op") && !returns_argument_view(cd) {
+            return true;
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  false
+}
+
 // A `for`'s head, as each walk form reads it: the bound names, the loop variable's source name
 // and binding (`src_id`, `id`), the body block and the filter.
 pub struct ForHead {

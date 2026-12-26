@@ -816,6 +816,9 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
       SIType { at: mat, name: aname, bounds: abounds } => {
         // An associated type, `<Interface>.<Name>`: a type variable the interface owns, given the
         // stubs its bounds declare as a bounded `<T: I>` is (@PLN125 arc A).
+        if !e.first_pass && !el_diag::is_camel_style(aname) {
+          el::diag_past(e, diagnostics::DG_ERROR, "", mat + 2, "Associated type '{aname}' must be CamelCase");
+        }
         if e.first_pass && d >= 0 {
           an = "{el::def(e, d).name}.{aname}";
           if el::def_nr(e, an) < 0 {

@@ -50,6 +50,34 @@ use el_ex_walk;
 use el_ex_loop;
 use el_ex_substitute;
 
+// The first field of record `d_nr` with no fixed width, as a path (`Self::first_unserialisable_field`),
+// or "": binary I/O writes and reads fixed-width records only.
+#recursive "a type already on the path is not entered again"
+pub fn first_variable_field(e: el::El, d_nr: integer, seen: vector<integer>) -> text {
+  if d_nr < 0 || seen.contains(d_nr) {
+    return "";
+  }
+  for a in el::def(e, d_nr).attributes {
+    match a.typedef[0] ?? ir::TyVoid {
+      TyText { dep: _ } => { return a.name; },
+      TyVector { inner: _ } => { return a.name; },
+      TyHash { n: _ } => { return a.name; },
+      TySorted { n: _ } => { return a.name; },
+      TyIndex { n: _ } => { return a.name; },
+      TyRadix { n: _ } => { return a.name; },
+      TyTrie { n: _ } => { return a.name; },
+      TyReference { n: inner } => {
+        f = first_variable_field(e, inner, seen + [d_nr]);
+        if f != "" {
+          return "{a.name}.{f}";
+        }
+      },
+      _ => {}
+    }
+  }
+  ""
+}
+
 // `@FR-L-OutOfLine`: the first field of `d_nr` (or of an inline struct it embeds) that is an
 // out-of-line child record, or "" when `d_nr` is fixed-width.
 pub fn first_child_field(e: el::El, d_nr: integer) -> text {
@@ -104,6 +132,11 @@ pub fn file_append(e: el::El, vars: el_vars::Vars, f: integer, rhs: integer, x: 
     if cf_io != "" {
       snm_io = el::def(e, sd_io).name;
       el::diag_error(e, e.at, "write_file: '{snm_io}' holds a field of its own type, '{cf_io}', and binary I/O writes only fixed-width records — a tree has no fixed width; write it as text instead (`f += \"{{v:j}}\"`, read back with `text as {snm_io}`)");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    vf_io = if vt is TyReference { first_variable_field(e, sd_io, []) } else { "" };
+    if vf_io != "" {
+      el::diag_error(e, e.at, "write_file: '{el::def(e, sd_io).name}' has variable-width field '{vf_io}' (text/vector/collection) that binary I/O cannot round-trip; serialise a plain fixed-width struct");
       return ex(ir::NdNull, ir::TyVoid);
     }
   }
@@ -2070,6 +2103,10 @@ pub fn constant(i: ir::Node) -> boolean {
 // is refused by name.
 pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: integer) -> Ex {
   a = el_ex_assign::expression(e, vars, l);
+  if a.tp is TyVoid {
+    el_ex_binary::no_left_value(e, l, if is_or { "||" } else { "&&" });
+    return ex(ir::NdNull, ir::TyBoolean);
+  }
   // `@FR-N-Guard`: the right operand runs where the left one decided it — `a && b` where `a`
   // holds, `a || b` where it fails — and reads with what that side proves.
   facts = el_ex_proof::assume_condition(e, vars, a.code, !is_or);

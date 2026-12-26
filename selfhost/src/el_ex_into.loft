@@ -4141,6 +4141,10 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
     TyInteger { spec } => { if el_types::narrow_width(spec) > 0 { rec = el_schema::content_type(e, inner); } },
     _ => {}
   }
+  // (`vector<integer?>`, `vector<text?>`: the row an append into the vector takes.)
+  if rec < 0 && inner is TyOptional {
+    rec = el_ex_vector::append_row(e, inner);
+  }
   vk = vector_store(e, inner, nm);
   fr = four_byte_field_rows(e, d, fname, inner);
   if len(fr) == 2 {

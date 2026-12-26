@@ -348,6 +348,26 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       built += [true];
       continue;
     }
+    // A comprehension item builds straight into its element, as one of a plain literal does.
+    if !(in2 is TyVoid) && e.p.nodes[it] is SComprehension && elm >= 0 {
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: in2, dep: el_types::deps(el_vars::tp(vars, elm)) });
+      ncb = el_ex_loop::comprehension_into(e, vars, elm, it, declared: in2, append: true);
+      if e.first_pass {
+        continue;
+      }
+      if ncb.code is NdNull {
+        return null;
+      }
+      nat3 = ir::NdVar { n: elm };
+      nb3: vector<ir::Node> = [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])), el::cl(e, "OpSetInt4", [nat3, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      match ncb.code {
+        NdInsert { items: ncbi } => { nb3 += ncbi; },
+        _ => { nb3 += [ncb.code]; }
+      }
+      xs += [ex(ir::NdInsert { items: nb3 + [el::cl(e, "OpFinishRecord", [r, nat3, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])] }, ir::TyVoid)];
+      built += [true];
+      continue;
+    }
     if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && struct_ref(e, el_types::adopted(e, in2)) >= 0 && elm >= 0 {
       el_vars::set_var_type(vars, elm, ir::TyVector { inner: el_types::adopted(e, in2), dep: el_types::deps(el_vars::tp(vars, elm)) });
       nat2 = ir::NdVar { n: elm };
@@ -528,6 +548,20 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         _ => { out += [fw!]; }
       }
       out += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
+    } else if el_types::base(inner) is TyVector && elm >= 0 && el_schema::content_type(e, el_types::base(inner)) >= 0 {
+      // A vector item that is no literal is copied into the element made for it, its header zeroed
+      // first, as an item of a plain vector literal is.
+      ivt = el_schema::content_type(e, el_types::base(inner));
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: match el_types::base(inner) { TyVector { inner: vin3 } => vin3, _ => ir::TyVoid }, dep: el_types::deps(el_vars::tp(vars, elm)) });
+      at = ir::NdVar { n: elm };
+      absent = el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]);
+      vcopy = el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: ivt + 16384 }]);
+      out += [
+        el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])),
+        el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+        if inner is TyOptional && x.tp is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [x.code]), absent, vcopy) } else { vcopy },
+        el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])
+      ];
     } else if el_types::base(inner) is TyTuple {
       tel = match el_types::base(inner) { TyTuple { elems: te0 } => te0, _ => [] };
       at = ir::NdVar { n: elm };

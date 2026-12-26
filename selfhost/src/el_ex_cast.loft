@@ -464,7 +464,26 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   if coalesced && !e.first_pass && el_convert::plain_scalar(xb) && checked_narrowing(xb, to) && !el_convert::value_fits(e, vars, x.code, to) {
     return dn4_cast(e, vars, ex(x.code, xb), to);
   }
+  if !e.first_pass && !coalesced && !(to is TyOptional) && el_types::base(to) is TyInteger {
+    constant_in_range(e, x, tps_name, type_end(e, tn!) + 1);
+  }
   cast_expr_to(e, vars, x, to, cast_at: cast_at)
+}
+
+// A bare cast asserts that the value fits: a constant that no integer holds is told at once, where
+// a value only known as the program runs answers null.
+fn constant_in_range(e: el::El, x: Ex, to: text, past: integer) {
+  if !(el_types::base(x.tp) is TyFloat || el_types::base(x.tp) is TySingle) {
+    return;
+  }
+  f = const_float(e, x.code) ?? return;
+  if f >= -9223372036854775808.0 && f < 9223372036854775808.0 {
+    return;
+  }
+  el::diag_past(e, diagnostics::DG_ERROR, "cast-constant-out-of-range", past, "the constant {f} is out of range for `{to}` — a bare cast asserts the value fits");
+  diagnostics::fix_last(e.diags, "give the cast a fallback: `?? <default>`", "`<default>` is the right value when {f} does not fit `{to}`", "null coalescing · @F2");
+  after = el::pos_at(e, past - 1);
+  diagnostics::fix_last_at(e.diags, "make the cast checked", "the result may be nullable here — if the target is declared non-null (`x: τ`), widen it or take the fix above instead", "checked cast · @F5", after.line, after.pos, 0, "?");
 }
 
 // `@C131`, `Parser::cast`'s struct-enum arm: a value of a struct enum cast to one of its own

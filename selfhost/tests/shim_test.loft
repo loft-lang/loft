@@ -7,6 +7,7 @@
 // Needs a C compiler; each test stops at its first line where there is none.
 use loft_ir;
 use lil_shim;
+use process;
 
 struct Place { dir: text }
 
@@ -88,4 +89,20 @@ fn test_a_library_is_spelled_as_the_host_does() {
 fn test_only_a_quoted_include_is_followed() {
   got = lil_shim::quoted_includes("#include <a.h>\n  #  include   \"b/c.h\" /* x */\n// #include \"d.h\"\n#includ \"e.h\"\n#include \"f.h\"");
   assert(got == ["b/c.h", "f.h"], "{got}");
+}
+
+// The runtime of the loft runner built where no loft writes the compiled bodies: nothing it names is
+// left undefined, so a program can be linked against it.
+fn test_the_runtime_without_compiled_bodies_is_whole() {
+  if lil_shim::compiler() == "" || lil_shim::host() != "Linux" { return; }
+  dir = "{temp_dir() ?? "/tmp"}/loft-shim-whole-{ticks()}";
+  _ = mkdir_all(dir);
+  _ = file("{dir}/loft_bodies.c").write(lil_shim::bodies_stand_in());
+  rt = lil_shim::runtime_dir();
+  src = "{rt}/../../selfhost/crt/shim/crt.c";
+  assert(exists(src), src);
+  c: process::Command = "{process::path(lil_shim::compiler())} -O0 -w -fPIC -shared -Wl,--no-undefined {process::flag("-I{dir}")} {process::flag("-I{rt}")} -o {process::path("{dir}/whole.so")} {process::path(src)} -lm -ldl -lpthread";
+  r = c.run(timeout: 120000);
+  assert(r.ok && exists("{dir}/whole.so"), r.stderr);
+  lil_shim::clear(dir);
 }

@@ -858,6 +858,23 @@ pub fn sentinel_value(t: ir::TypeT) -> boolean {
   plain_scalar(t) || t is TyText
 }
 
+// The first constant `code` may store that lies outside `lo..=hi` (`unfitting_stored_constant`): an
+// arm of a join is stored as the slot's own value is.
+fn unfitting_constant(e: el::El, code: ir::Node, lo: integer, hi: integer) -> integer? {
+  match code {
+    NdSpan { inner } => unfitting_constant(e, inner, lo, hi),
+    NdIf { cond: _, t, f } => {
+      n = unfitting_constant(e, t, lo, hi);
+      if n != null { n } else { unfitting_constant(e, f, lo, hi) }
+    },
+    NdBlock { block } => if len(block[0].operators) == 0 { null } else { unfitting_constant(e, block[0].operators[-1]!, lo, hi) },
+    _ => {
+      c = const_int(e, code) ?? return null;
+      if c < lo || c > hi { c } else { null }
+    }
+  }
+}
+
 // `@FR-I-Narrow`, completed by DN4 `(N-Cast?)`: a value narrowing into a NULLABLE narrow slot takes the checked cast (`dn4_cast`: the value if
 // it fits, else the null) in place of a refusal; a non-nullable narrow slot is still refused.
 // Null where it does not apply.  The test is the implicit-STORE one (`narrowing_store`), not
@@ -877,8 +894,8 @@ pub fn implicit_checked_narrow(e: el::El, vars: el_vars::Vars, code: ir::Node, s
   // `@FR-N-Reserve`: a constant outside the nullable narrow slot's usable range would store as null.
   if e.source == el::MAIN_SOURCE {
     ur = declared_range(should, true, aliases: true);
-    cv = const_int(e, code);
-    if ur.some && cv != null && (cv! < ur.lo || cv! > ur.hi) {
+    cv = if ur.some { unfitting_constant(e, code, ur.lo, ur.hi) } else { null };
+    if cv != null {
       inm = int_alias_name(e, inner);
       el::diag_error(
         e,
@@ -910,8 +927,8 @@ pub fn narrow_tuple_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: i
 // declared tuple is stored member by member, and each NULLABLE narrow member is a slot of its
 // own — the checked narrowing where the member narrows, else the slot's declared-range guard
 // (`guard_declared_range`), so the in-flight `255` of `m as u8?` lands null in a `u8?` member.
-// A join passes the slots to each arm; a block (not a `??` one) to its last operator.  (A dense
-// member's `narrow_store_checks` is not carried here.)
+// A join passes the slots to each arm; a block (not a `??` one) to its last operator.  A
+// dense member that may not fit is refused, as a store into a dense slot is.
 pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slots: vector<ir::TypeT>, values: vector<ir::TypeT>) -> ir::Node {
   if e.first_pass || len(slots) != len(values) {
     return code;
@@ -934,6 +951,10 @@ pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slot
           } else if !(el_types::base(value) is TyNull) && !null_source(e, m) {
             nm = guard_range(e, m, slot, value, true);
           }
+        } else if !(match el_ir::unspan(m) { NdBlock { block: mb } => mb[0].name == "ncc", _ => false }) && narrowing_store(el_types::base(value), slot) && !value_fits(e, vars, m, slot) {
+          _ = report_narrowing_if_applicable(e, vars, m, value, slot);
+        } else if !(el_types::base(value) is TyNull) && !null_source(e, m) {
+          nm = guard_discharge(e, vars, m, slot) ?? guard_range(e, m, slot, value, false);
         }
         out += [nm];
       }
@@ -949,6 +970,16 @@ pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slot
       return ir::NdBlock { block: [b0] };
     },
     _ => {}
+  }
+  // Any other tuple is asked by its member types: nothing here can choose what a member that does
+  // not fit becomes.
+  if e.source == el::MAIN_SOURCE {
+    for slot in slots {
+      if !(slot is TyOptional) && narrowing_store(el_types::base(values[slot#index]!), slot) {
+        dst = int_alias_name(e, slot);
+        el::diag_past(e, diagnostics::DG_ERROR, "", e.at, "cannot implicitly narrow member {slot#index} ({int_alias_name(e, values[slot#index]!)}) to {dst} (may lose data) — build the tuple with a value that fits, or make the member `{dst}?` so a value that does not fit reads null");
+      }
+    }
   }
   code
 }

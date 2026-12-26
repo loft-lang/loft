@@ -262,7 +262,16 @@ pub fn match_expr(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector
   kept_arm = ex(ir::NdNull, vars.arm_expect);
   vars.arm_expect = if node >= 0 && vars.expect_node == node && (el_types::base(vars.expect) is TyVector || keyed_kind(el_types::base(vars.expect))) { vars.expect } else { ir::TyVoid };
   for ua in arms {
-    match e.p.nodes[ua] { SArm { pats: ups } => { for up in ups { el_ex_place::unqualify_pattern(e, up); } }, _ => {} }
+    match e.p.nodes[ua] {
+      SArm { pats: ups, body: ub } => {
+        for up in ups { el_ex_place::unqualify_pattern(e, up); }
+        // `@FR-M-Sep`: an arm that is an expression ends at its comma; a block or the last arm needs none.
+        if !e.first_pass && ub != null && ua#index + 1 < len(arms) && !(e.p.nodes[ub!] is SBlock) && !(e.p.src[el::past_node(e, ua) - 1] is Comma) {
+          el::diag_past(e, diagnostics::DG_ERROR, "", el::after_node(e, ub!), "Expect token ,");
+        }
+      },
+      _ => {}
+    }
   }
   e.match_subject_roots += [-1];
   r = match_expr_inner(e, vars, subject, arms, node, arm_eh);

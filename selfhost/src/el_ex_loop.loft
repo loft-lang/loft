@@ -2741,7 +2741,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: bool
   }
   el_vars::push_loop(vars, lv);
   vars.active_values += [orig_kx_code];
-  vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: held_src, scratch_var: scratch, db_tp: if !e.first_pass { el_schema::keyed_type(e, ct) } else { -1 } }];
+  vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: held_src, scratch_var: scratch, index: ct is TyIndex, db_tp: if !e.first_pass { el_schema::keyed_type(e, ct) } else { -1 } }];
   if is_loop_source_place(e, orig_kx_code) {
     record_loop_source_places(e, vars, orig_kx_code);
   }

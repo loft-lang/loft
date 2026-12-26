@@ -1039,6 +1039,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           }
           names += [ir::NameRef { name: k }];
         }
+        // (The Morton code interleaves at most three axes.)
+        if name == "spatial" && len(keys) > 3 {
+          el::diag_error(e, at, "spatial<T[…]> supports at most 3 coordinate axes, got {len(keys)}");
+          return null;
+        }
         if name == "trie" && len(keys) != 1 {
           el::refuse(e, "a trie over more than one key");
           return null;

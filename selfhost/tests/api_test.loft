@@ -3,6 +3,7 @@
 //
 // @I77 — `loft api` (`lil_api`): what a package offers as a text and as the index lists it, the
 // catalogue of the registry, and where a library is looked for.
+// @ARGS: --lib lib/loft_syntax/src
 use lil_api;
 use lil_install;
 

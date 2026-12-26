@@ -2402,7 +2402,7 @@ fn is_upper_const_style(nm: text) -> boolean {
   true
 }
 
-fn is_camel_style(nm: text) -> boolean {
+pub fn is_camel_style(nm: text) -> boolean {
   if len(nm) == 0 || (nm[0] >= 'a' && nm[0] <= 'z') {
     return false;
   }

@@ -50,6 +50,21 @@ pub fn push_last_cursor(vars: el_vars::Vars, lv: integer, filtered: boolean, c: 
   }
 }
 
+// Is `lv` the variable of a loop over an `index<T[…]>`, whose cursor is an internal record number?
+pub fn walks_an_index(vars: el_vars::Vars, lv: integer) -> boolean {
+  for k in vars.key_loops {
+    if k.lv == lv && (k.on & 63) == 1 {
+      return true;
+    }
+  }
+  for c in vars.loop_colls {
+    if c.lv == lv && c.index {
+      return true;
+    }
+  }
+  false
+}
+
 // `Parser::break_cursor`: `name` names a cursor — a variable of an iterator type or `operator next`
 // struct that is no active loop's element — or -1.
 pub fn named_cursor(e: el::El, vars: el_vars::Vars, name: text) -> integer {

@@ -46,6 +46,7 @@ use el_ex_operator;
 use el_ex_if;
 use el_head_cells;
 use el_diag;
+use diagnostics;
 use el_ex_tuple;
 use el_ex_substitute;
 
@@ -72,6 +73,35 @@ pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
     _ => {}
   }
   x
+}
+
+// A default that is no value of the coalesced type.  A test as the default is nearly always
+// precedence: `x ?? -1 == 3` reads `-1 == 3` as the default.
+pub fn coalesce_mismatch(e: el::El, vars: el_vars::Vars, d: Ex, wanted_t: ir::TypeT) -> Ex {
+  if !e.first_pass && !el_types::is_unknown(el_types::base(d.tp)) {
+    given = el_convert::source_type_name(e, d.tp);
+    wanted = el_convert::source_type_name(e, wanted_t);
+    why = if el_types::base(d.tp) is TyBoolean && !(el_types::base(wanted_t) is TyBoolean) && is_a_test(e, d.code) {
+      " — `??` binds looser than a comparison, `&&` and `||`, so the default here is the whole test after it; parenthesise the coalesce: `(x ?? d) == y`"
+    } else {
+      " — a default must be usable where the value's type is expected"
+    };
+    el::diag_past(e, diagnostics::DG_ERROR, "coalesce-default-type-mismatch", vars.coalesce_past, "`??` default of type `{given}` is not assignable to `{wanted}`{why}");
+    diagnostics::fix_last(e.diags, "give the default a value of type `{wanted}`", "the `??` is meant to produce `{wanted}` — if it should produce `{given}`, the VALUE's type is what to change instead", "null coalescing · @F2");
+  }
+  ex(ir::NdNull, wanted_t)
+}
+
+// A comparison, `&&` or `||`.
+fn is_a_test(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { t, f } => el_ir::unspan(f) == ir::NdBoolean { b: false } || el_ir::unspan(t) == ir::NdBoolean { b: true },
+    NdCall { def_nr } => {
+      nm = el::def(e, def_nr).name;
+      nm.starts_with("OpEq") || nm.starts_with("OpNe") || nm.starts_with("OpLt") || nm.starts_with("OpLe") || nm.starts_with("OpGt") || nm.starts_with("OpGe")
+    },
+    _ => false
+  }
 }
 
 #long "inherited"
@@ -108,8 +138,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       NdVar { n: tv } => {
         // (A default that never finishes, a labelled `i#break`, fits too.)
         if !d_text && !(d.tp is TyNever) {
-          refuse_known(e, d.tp, "a `??` default of another type: {type_kind(d.tp)} for TyText");
-          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+          return coalesce_mismatch(e, vars, d, lhs);
         }
         tt = ir::TyText { dep: [tv] };
         // (Built on both passes, as the held subject's below: a text tail's accumulator,
@@ -122,8 +151,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
         // freed — the present arm's text outlives the block (value-block-borrow-cleanup cluster I) — minted on both
         // passes as the Rust mints it; the "ncc" block answers it or the default.
         if !d_text && !(d.tp is TyNever) {
-          refuse_known(e, d.tp, "a `??` default of another type: {type_kind(d.tp)} for TyText");
-          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+          return coalesce_mismatch(e, vars, d, lhs);
         }
         // Built on both passes: a text tail's accumulator (`do_if_acc`) is decided on the first.
         // (A text read off a temporary literal borrows nothing: the literal's own store is no
@@ -169,8 +197,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   // (`sink_vec_bind_into_arms`).  A call subject (held in `__ncc_N`) is not carried: refused.
   if lhs is TyVector {
     if !(el_types::base(d.tp) is TyVector) {
-      el::refuse(e, "a vector `??` default of another type");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      return coalesce_mismatch(e, vars, d, lhs);
     }
     // A call of a loft function answering through its hidden buffer is held in a `__ncc_N`
     // typed as it (never freed: what it holds is the buffer's), the "ncc" block answering it
@@ -306,8 +333,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     kthrough = calls(e, el_ir::unspan(x.code), "OpGetField") && place_root(e, el_ir::unspan(x.code)) >= 0;
     if !(el_ir::unspan(x.code) is NdVar) && (field_path(e, x.code) || keyed_field_read(e, x.code) || kcall || kthrough || el_ir::unspan(x.code) is NdTupleGet) {
       if !el_types::is_equal(e, el_types::without_deps(lhs), el_types::without_deps(el_types::base(d.tp))) {
-        el::refuse(e, "a keyed `??` default of another type");
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        return coalesce_mismatch(e, vars, d, lhs);
       }
       kheld = el_vars::create_unique(vars, "_ncc", lhs);
       // Handed off, never freed here: the consumer releases the store, and a holder freed at the
@@ -334,8 +360,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     if !el_types::is_equal(e, el_types::without_deps(lhs), el_types::without_deps(el_types::base(d.tp))) {
-      el::refuse(e, "a keyed `??` default of another type");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      return coalesce_mismatch(e, vars, d, lhs);
     }
     kt = el_types::with_deps(el_types::without_deps(lhs), el_types::deps(lhs));
     if e.first_pass {
@@ -366,8 +391,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     }
     dc_t = if d.tp is TyNever { ex_node(d.code) } else { el_convert::convert_admitting(e, vars, d.code, d.tp, lhs) };
     if dc_t == null {
-      el::refuse(e, "a `??` default of another type: {type_kind(d.tp)} for {type_kind(lhs)}");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      return coalesce_mismatch(e, vars, d, lhs);
     }
     rt_t = if fallback_nullable { ir::TyOptional { inner: xtp } } else { xtp };
     tv_t = match el_ir::unspan(xc) { NdVar { n } => n, _ => -1 };
@@ -429,8 +453,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   }
   dc = if d.tp is TyNever { ex_node(d.code) } else { el_convert::convert_admitting(e, vars, d.code, d.tp, result) };
   if dc == null {
-    el::refuse(e, "a `??` default of another type: {type_kind(d.tp)} for {type_kind(result)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    return coalesce_mismatch(e, vars, d, result);
   }
   nullable = d.tp is TyNull || d.tp is TyOptional;
   rt = if nullable { ir::TyOptional { inner: result } } else { result };
@@ -839,6 +862,10 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   }
   rd_read = struct_ref(e, rt);
   if rd_read >= 0 && el::def(e, rd_read).def_type == el::DT_STRUCT {
+    vf_read = if e.first_pass { "" } else { el_ex_vector::first_variable_field(e, rd_read, []) };
+    if vf_read != "" {
+      el::diag_error(e, at, "read_file: '{el::def(e, rd_read).name}' has variable-width field '{vf_read}' (text/vector/collection) that binary I/O cannot round-trip; serialise a plain fixed-width struct");
+    }
     n_arg_code = if arg != null { el_ex_assign::expression(e, vars, arg!).code } else { ir::NdNull };
     el_vars::in_use(vars, fv, true);
     el_ex_literal::io_rows(e, rt);
@@ -996,6 +1023,12 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
         return ex(el::cl(e, "OpCursorIndex", [ir::NdVar { n: lcur }]), count_type(e));
       }
       idx = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#index");
+      if el_ex_iter_attr::walks_an_index(vars, lv) {
+        if !e.first_pass {
+          el::diag_error(e, at, "#index is not supported on index<T> collections (it holds an internal record number, not a sequential counter); use #count instead");
+        }
+        return ex(ir::NdInt { n: 0 }, count_type(e));
+      }
       if idx >= 0 && vars.positionless_loops.contains(idx) {
         if !e.first_pass {
           el::diag_error(e, at, "'{var}#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use '{var}#count' to number them");

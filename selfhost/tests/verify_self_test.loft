@@ -6,6 +6,7 @@
 // that is not the bundle's is told, and "intact" is never reported as "authentic".
 //
 // CHANNEL: the assertions — the state of each check, its line and the exit code.
+// @ARGS: --lib lib/loft_syntax/src
 use lil_verify_self::*;
 use lil_install;
 use lil_integrity;

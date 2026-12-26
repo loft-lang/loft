@@ -34,10 +34,16 @@ fn hidden() -> Unseen {{ Unseen {{ z: 1 }} }}
 const POINT = "pub struct Point {{ pub x: integer, pub y: integer }}\npub fn make(a: integer) -> Point {{ Point {{ x: a, y: 0 }} }}\n";
 const TURNED = "pub struct Point {{ pub y: integer, pub x: integer }}\npub fn make(a: integer) -> Point {{ Point {{ x: a, y: 0 }} }}\n";
 
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  own = "{program_directory()}/loft";
+  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+}
+
 fn loft(words: vector<text>) -> Said {
   // (`--` alone asks for nothing.)
   flags = [for w in words if w.starts_with("--") { w }];
-  c: process::Command = "{process::path("{program_directory()}/loft")} api-surface {process::flag(flags[0] ?? "--")} {process::flag(flags[1] ?? "--")} {process::args([for w in words if !w.starts_with("--") { w }])}";
+  c: process::Command = "{process::path(beside())} api-surface {process::flag(flags[0] ?? "--")} {process::flag(flags[1] ?? "--")} {process::args([for w in words if !w.starts_with("--") { w }])}";
   r = c.run(timeout: 60000);
   Said { out: "{r.stdout}{r.stderr}", code: r.code }
 }

@@ -1830,7 +1830,9 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       ph = el_types::peel_link(have_p);
       wi = identity(e, pw);
       hi = identity(e, ph);
-      if wi != "" && hi != "" && wi != hi && !variant_of(e, ph, pw) && !variant_of(e, pw, ph) {
+      // (Beside another type: one side taking `&` where the other takes the value.)
+      amp = wi != "" && hi != "" && (el_types::base(w) is TyRefVar) != (el_types::base(have_p) is TyRefVar);
+      if amp || (wi != "" && hi != "" && wi != hi && !variant_of(e, ph, pw) && !variant_of(e, pw, ph)) {
         param_bad = true;
         if param_why == "" {
           param_why = "'{shown_method}' takes '{source_type_name(e, have_p)}' where the interface declares '{source_type_name(e, w)}'";
