@@ -141,8 +141,8 @@ impl Copies<'_> {
             return None;
         }
         let row = self.data.vector_element_type(&elem, self.database)?;
-        let wrapped = Type::Reference(wrapper, Deps::none());
-        let w = self.vars.vector_backing(&wrapped);
+        let record = Type::Reference(wrapper, Deps::none());
+        let w = self.vars.vector_backing(&record);
         self.minted.push(w);
         // What the bind viewed it no longer does; another bind's backing stays.
         let mut deps = self.vars.tp(v).depend();
@@ -171,7 +171,7 @@ impl Copies<'_> {
         let mut ops = Vec::new();
         let mut source = rhs.clone();
         if rhs.reads_var(v) {
-            let ahead = self.vars.vector_backing(&wrapped);
+            let ahead = self.vars.vector_backing(&record);
             self.minted.push(ahead);
             ops.push(built(ahead));
             ops.push(empty(ahead));
