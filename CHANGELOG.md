@@ -42,6 +42,10 @@ from its argument.  Three ways out: declare `s` before the loop, use `mat` insid
 only, or keep the shaders in a vector declared beside `mat` and name them there
 (`shaders += [s]; mat = shaders[-1]!.material();`).  A plain `s = shaders[i]!` is a copy that
 ends with the pass too: write `shaders[i]!.material()`, `s = &shaders[i]`, or `for s in shaders`.
+The same holds for an object read out of a value made on the spot (`mat = load(s).material`),
+and for a list in a value a function answers: `fn f() -> Lot { d = Doc { … }; Lot { hs: [Held {
+doc: d }] } }` handed back a reference to a `d` that had ended.  Let the caller make `d` and pass
+it in.
 
 **A method named `map`, `filter` or `reduce` on a generator or a keyed collection is refused.**
 The standard library answers those calls, as it does `filter` on a vector, which was refused

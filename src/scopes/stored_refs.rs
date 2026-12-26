@@ -769,6 +769,7 @@ fn run(
         last_set: HashMap::default(),
         last_order: HashMap::default(),
         staged: HashMap::default(),
+        made_in: HashMap::default(),
         binds: std::cell::OnceCell::new(),
         assignments: 0,
         holds: HashMap::default(),
@@ -885,6 +886,10 @@ struct Walk<'a> {
     /// A temp a stored reference was staged in, with the value it was bound to
     /// (`Parser::stage_reference`): the reference written from it is any that value answers.
     staged: HashMap<u16, Value>,
+    /// The variable a list literal's element was made in (`_elm_1 = OpNewRecord(k, …)`).  A
+    /// literal a function answers is built in its return buffer, while the element's type still
+    /// names the temporary the literal was written for.
+    made_in: HashMap<u16, u16>,
     /// Per variable, the variables its values are places of ([`Self::viewed`]), read once.
     binds: std::cell::OnceCell<HashMap<u16, Option<Vec<u16>>>>,
     /// The assignments walked so far.
@@ -949,22 +954,46 @@ impl Walk<'_> {
     fn view_bind(&mut self, v: u16, rhs: &Value, line: u32) {
         let fresh = matches!(rhs.unspan(), Value::Call(d, _)
             if !self.data.def(*d).name().starts_with("Op"));
-        if !fresh && self.function.tp(v).depend().is_empty() {
+        // A value with no reference in it (`q = b.point`) carries none.
+        if !crate::data::type_holds_stored_ref(self.data, self.function.tp(v)) {
             return;
         }
-        let Some(viewed) = self.home(rhs).filter(|&r| r != v) else {
+        // A field read out of a record that ends here is copied: `k` has no deps to say where
+        // its references came from.  The copy stands in the value (`k = f(h).h`), or in a
+        // temporary that is the tail of a block (`k = Bag { h: h }.h`).
+        let copied = matches!(
+            rhs.unspan(),
+            Value::Block(_) | Value::Insert(_) | Value::Call(..)
+        );
+        if !fresh && !copied && self.function.tp(v).depend().is_empty() {
+            return;
+        }
+        let Some(viewed) = self.source(rhs).filter(|&r| r != v) else {
             return;
         };
         let Ok(vars) = self.chain(viewed) else {
             return;
         };
+        // A field at a fixed place (`k = b.h`) brings the references of that field alone, each at
+        // its own offset, so a later `k.doc = o` replaces the one it brought.
+        let field = self.fixed_place(rhs).zip(
+            self.record_type(rhs)
+                .map(|t| self.database.size(t))
+                .filter(|&size| size > 0),
+        );
         let mut holds: Vec<Hold> = Vec::new();
         for w in vars.into_iter().filter(|&w| w != v) {
             for hold in self.holds.get(&w).into_iter().flatten() {
-                let hold = Hold {
-                    at: None,
-                    ..hold.clone()
+                let at = match (field, hold.at) {
+                    (Some(((r, off), size)), Some((hv, a))) if hv == r => {
+                        if a < off || a >= off.saturating_add(size) {
+                            continue;
+                        }
+                        Some((v, a - off))
+                    }
+                    _ => None,
                 };
+                let hold = Hold { at, ..hold.clone() };
                 if !holds.contains(&hold) {
                     holds.push(hold);
                 }
@@ -1027,6 +1056,12 @@ impl Walk<'_> {
                     && let [source] = args.as_slice()
                 {
                     self.staged.insert(*v, source.clone());
+                }
+                if let Value::Call(d, args) = rhs.unspan()
+                    && self.data.def(*d).name() == "OpNewRecord"
+                    && let Some(within) = args.first().and_then(|a| self.root(a))
+                {
+                    self.made_in.insert(*v, within);
                 }
                 self.set(*v, rhs, line);
             }
@@ -1511,6 +1546,27 @@ impl Walk<'_> {
         }
     }
 
+    /// The variable whose references a copy of `value` brings: its [`Self::home`], and for a
+    /// field or an element read out of a call's answer (`f(h).h`, `f(h).hs[0]!`) the buffer that
+    /// answer is delivered in.
+    fn source(&self, value: &Value) -> Option<u16> {
+        let mut at = value.unspan();
+        while let Value::Call(d, args) = at
+            && matches!(
+                self.data.def(*d).name(),
+                "OpGetField"
+                    | "OpVectorRef"
+                    | "OpGetVector"
+                    | "OpGetVectorNullable"
+                    | "OpGetRecord"
+            )
+            && let Some(base) = args.first()
+        {
+            at = base.unspan();
+        }
+        self.home(at)
+    }
+
     /// `v` and every variable its deps reach, or the parameter among them: then the place
     /// belongs to the caller.
     fn chain(&self, v: u16) -> Result<Vec<u16>, u16> {
@@ -1521,7 +1577,11 @@ impl Walk<'_> {
             if self.function.is_argument(cur) {
                 return Err(cur);
             }
-            for d in self.function.tp(cur).depend() {
+            let lies_in = match self.made_in.get(&cur) {
+                Some(&within) => vec![within],
+                None => self.function.tp(cur).depend(),
+            };
+            for d in lies_in {
                 if d < self.function.count() && !seen.contains(&d) {
                     seen.push(d);
                 }
@@ -2037,13 +2097,27 @@ impl Walk<'_> {
             return;
         }
         // A call's fresh result carries what the callee put into its return buffer.
-        let (Some(s), Some(d)) = (self.home(src), self.root(dst)) else {
+        let (Some(s), Some(d)) = (self.source(src), self.root(dst)) else {
             return;
         };
         let mut holds = self.holds_of(s);
+        // A record with no reference in it brings none, whatever else its source holds.
+        if self
+            .record_type(dst)
+            .is_some_and(|t| !crate::schema_sidecar::holds_stored_refs_in(self.database, t))
+        {
+            holds.clear();
+        }
         // A copy of the whole variable keeps each reference at the same offset of the copy.
         // A collection's elements land at no fixed place of the copy.
-        let whole = matches!(src.unspan(), Value::Var(_)) && self.record_type(src).is_some();
+        // A literal's temporary is the tail of the block that builds it.
+        let mut tail = src.unspan();
+        while let Value::Block(b) = tail
+            && let Some(last) = b.operators.last()
+        {
+            tail = last.unspan();
+        }
+        let whole = matches!(tail, Value::Var(_)) && self.record_type(tail).is_some();
         let dst_at = self.fixed_place(dst);
         if let Some((dv, doff)) = dst_at
             && !self.hidden(dv)
