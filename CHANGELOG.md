@@ -581,6 +581,13 @@ only through a link is no longer refused as never modified.
 l = B { z: 7 }` left an `A` holding `B`'s bytes.  It is now refused, as `h.a = B { z: 7 }` is; give
 the field the enum's type if it must hold either.
 
+**A `match` arm without braces does what the same arm in braces does.**  `0 => show(open(i))` left
+what `open` answered unreleased where that is a vector, `_ => r = Res { id: 5 }` dropped the old
+record without running its hook, and `0 => v = less(v)` in a loop emptied `v`.
+
+**`v = next(v) ?? v` in a loop keeps `v`.**  It answered an empty vector from the second pass on, with
+any default after the `??`, and so did `v = next(v ?? [])` for a `v` that may be null.
+
 **Logging from several threads.**  Workers of a `par` loop that log at once shared one unguarded
 table in a compiled program, and records could be lost or mixed.  Each thread now counts
 and writes on its own, and its counts are added to its starter's when it ends.
