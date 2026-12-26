@@ -270,6 +270,8 @@ pub struct Cx {
   pub per_file: boolean,
   pub placed: per_file::PlacedState,
   pub tp_ids: vector<integer>,
+  // The types a split build's bodies name as a parse's target (`Cx::parse_number`).
+  pub parse_ids: vector<integer>,
   pub fn_ids: vector<integer>,
   pub seed: cgen_link::LinkSeed,
 }
@@ -344,6 +346,7 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     per_file: placed.per_file,
     placed: placed,
     tp_ids: [],
+    parse_ids: [],
     fn_ids: [],
     seed: if split { cgen_link::read_seed() } else { cgen_link::empty_seed() },
   }
@@ -438,6 +441,18 @@ pub fn type_number(x: Cx, tp: integer) -> text {
     x.tp_ids += [tp];
   }
   "loft_tp_{type_ident(x, tp)}"
+}
+
+// `Cx::parse_number`: `type_number` of a type a body parses into; its constant says too that the
+// link's parse table needs the type's row (`LinkSeed.parses`).
+pub fn parse_number(x: Cx, tp: integer) -> text {
+  if !x.split_units {
+    return "{tp}";
+  }
+  if tp >= 0 && !x.parse_ids.contains(tp) {
+    x.parse_ids += [tp];
+  }
+  "loft_ptp_{type_ident(x, tp)}"
 }
 
 // `@PLN249` B10a (`Cx::table_suffix`): per-type helper/sidecar suffix (`__<ident>` for user types

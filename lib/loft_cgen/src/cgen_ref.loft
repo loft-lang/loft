@@ -302,7 +302,7 @@ fn ref_ops_1(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     tp = cgen_fn::literal(w, args[1], "type") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     f = if name == "OpDropEnter" { "loft_drop_enter" } else { "loft_drop_leave" };
-    return E { code: "{f}(cx, {as_ref(w, r)}, {tp})", kind: K_VOID };
+    return E { code: "{f}(cx, {as_ref(w, r)}, {cgen::type_number(x, tp)})", kind: K_VOID };
   }
   if name == "OpStoreLive" && count == 1 {
     r = cgen_fn::expr(x, w, args[0], ind);
@@ -1056,7 +1056,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       return none();
     }
     v = cgen_fn::expr(x, w, args[0], ind);
-    return E { code: "loft_record_from_text(cx, loft_ptypes, {as_view(w, v)}, {tp})", kind: K_REF };
+    return E { code: "loft_record_from_text(cx, loft_ptypes, {as_view(w, v)}, {cgen::parse_number(x, tp)})", kind: K_REF };
   }
   // The out-of-line child records and a buffer's own store.
   if name == "OpStoreBufOnly" && count == 1 {

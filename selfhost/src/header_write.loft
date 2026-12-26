@@ -53,38 +53,6 @@ fn calls_loader(b: ir::Bundle, n: ir::Node) -> boolean {
   hit[0]!
 }
 
-// Does `d`'s body travel in its header (`Data::body_travels`)?  Generics, type templates, constants,
-// hoisted defaults, and functions with a `&text` parameter the program wrote: a caller makes its own
-// instance of those.  A hidden parameter (a work buffer) is the compiler's, and sends no body: the
-// database type numbers in a body are this program's own.
-pub fn body_travels(b: ir::Bundle, d: integer) -> boolean {
-  def = b.data.definitions[d]!;
-  // DefType: Generic = 9, TypeTemplate = 11, Constant = 8, Function = 1.
-  if def.def_type == 9 || def.def_type == 11 || def.def_type == 8 {
-    return true;
-  }
-  if def.def_type != 1 {
-    return false;
-  }
-  if len(def.type_params) > 0 || def.name.starts_with("n___dflt_") || def.name.find("___dflt_") != null {
-    return true;
-  }
-  for a in def.attributes {
-    if a.hidden {
-      continue;
-    }
-    match a.typedef[0] ?? ir::TyVoid {
-      TyRefVar { inner } => {
-        if inner is TyText {
-          return true;
-        }
-      },
-      _ => {}
-    }
-  }
-  false
-}
-
 fn is_spelled_def(def: ir::Definition) -> boolean {
   def.name.starts_with("__tuple<") || def.name.starts_with("__nullable<") || def.name.starts_with("main_vector<") || def.instance_of >= 0
 }
@@ -96,8 +64,8 @@ pub fn own_of(b: ir::Bundle, source: integer) -> vector<integer> {
     if d.source != source {
       continue;
     }
-    // Skip spelled types, DT_VECTOR (6) and DT_UNKNOWN (0).
-    if is_spelled_def(d) || d.def_type == 6 || d.def_type == 0 {
+    // Skip spelled types and their cascades, DT_VECTOR (6) and DT_UNKNOWN (0).
+    if is_spelled_def(d) || per_file::is_cascade_of_spelled_type(b, d#index) || d.def_type == 6 || d.def_type == 0 {
       continue;
     }
     out += [d#index];
@@ -133,51 +101,60 @@ fn collect_refs_type(t: ir::TypeT, defs: &vector<integer>, tps: &vector<integer>
   }
 }
 
-fn collect_refs_node(n: ir::Node, defs: &vector<integer>, tps: &vector<integer>) {
+// Definition `n`, held in an expression as an integer; one that is negative names none.
+fn note_number(n: ir::Node, defs: &vector<integer>) {
+  d = per_file::number_of(n);
+  if d >= 0 && !defs.contains(d) { defs += [d]; }
+}
+
+fn collect_refs_node(n: ir::Node, nums: hash<per_file::NumberArg[op]>, defs: &vector<integer>, tps: &vector<integer>) {
   match n {
     NdCall { def_nr, args } => {
       if def_nr >= 0 && !defs.contains(def_nr) { defs += [def_nr]; }
-      for a in args { collect_refs_node(a, defs, tps); }
+      k = per_file::number_operand(nums, def_nr, args);
+      if k >= 0 { note_number(args[k]!, defs); }
+      for a in args { collect_refs_node(a, nums, defs, tps); }
     },
     NdFnRef { def_nr, var: _, t } => {
       if def_nr >= 0 && !defs.contains(def_nr) { defs += [def_nr]; }
       for ft in t { collect_refs_type(ft, defs, tps); }
     },
-    NdSpan { pos: _, inner } => collect_refs_node(inner, defs, tps),
-    NdSet { var: _, inner } => collect_refs_node(inner, defs, tps),
+    NdSpan { pos: _, inner } => collect_refs_node(inner, nums, defs, tps),
+    NdSet { var: _, inner } => collect_refs_node(inner, nums, defs, tps),
     NdIf { cond, t, f } => {
-      collect_refs_node(cond, defs, tps);
-      collect_refs_node(t, defs, tps);
-      collect_refs_node(f, defs, tps);
+      collect_refs_node(cond, nums, defs, tps);
+      collect_refs_node(t, nums, defs, tps);
+      collect_refs_node(f, nums, defs, tps);
     },
-    NdReturn { inner } => collect_refs_node(inner, defs, tps),
-    NdDrop { inner } => collect_refs_node(inner, defs, tps),
-    NdYield { inner } => collect_refs_node(inner, defs, tps),
-    NdTuplePut { var: _, idx: _, inner } => collect_refs_node(inner, defs, tps),
-    NdCallRef { var: _, args } => { for a in args { collect_refs_node(a, defs, tps); } },
-    NdInsert { items } => { for it in items { collect_refs_node(it, defs, tps); } },
-    NdTuple { items } => { for it in items { collect_refs_node(it, defs, tps); } },
-    NdParallel { arms } => { for ar in arms { collect_refs_node(ar, defs, tps); } },
+    NdReturn { inner } => collect_refs_node(inner, nums, defs, tps),
+    NdDrop { inner } => collect_refs_node(inner, nums, defs, tps),
+    NdYield { inner } => collect_refs_node(inner, nums, defs, tps),
+    NdTuplePut { var: _, idx: _, inner } => collect_refs_node(inner, nums, defs, tps),
+    NdCallRef { var: _, args } => { for a in args { collect_refs_node(a, nums, defs, tps); } },
+    NdInsert { items } => { for it in items { collect_refs_node(it, nums, defs, tps); } },
+    NdTuple { items } => { for it in items { collect_refs_node(it, nums, defs, tps); } },
+    NdParallel { arms } => { for ar in arms { collect_refs_node(ar, nums, defs, tps); } },
     NdBlock { block } => {
       bl = block[0]!;
+      for op in bl.operators[..min(per_file::number_operands_of_block(bl.name), len(bl.operators))] { note_number(op, defs); }
       for rt in bl.result { collect_refs_type(rt, defs, tps); }
-      for op in bl.operators { collect_refs_node(op, defs, tps); }
+      for op in bl.operators { collect_refs_node(op, nums, defs, tps); }
     },
     NdLoop { block } => {
       bl = block[0]!;
       for rt in bl.result { collect_refs_type(rt, defs, tps); }
-      for op in bl.operators { collect_refs_node(op, defs, tps); }
+      for op in bl.operators { collect_refs_node(op, nums, defs, tps); }
     },
     NdIter { var: _, create, next, init } => {
-      collect_refs_node(create, defs, tps);
-      collect_refs_node(next, defs, tps);
-      collect_refs_node(init, defs, tps);
+      collect_refs_node(create, nums, defs, tps);
+      collect_refs_node(next, nums, defs, tps);
+      collect_refs_node(init, nums, defs, tps);
     },
     _ => {},
   }
 }
 
-fn collect_refs_def(d: ir::Definition, keep_body: boolean, defs: &vector<integer>, tps: &vector<integer>) {
+fn collect_refs_def(d: ir::Definition, keep_body: boolean, nums: hash<per_file::NumberArg[op]>, defs: &vector<integer>, tps: &vector<integer>) {
   if d.known_type >= lib_ids::BASE_TYPES && d.known_type != 65535 && !tps.contains(d.known_type) {
     tps += [d.known_type];
   }
@@ -201,7 +178,7 @@ fn collect_refs_def(d: ir::Definition, keep_body: boolean, defs: &vector<integer
   }
   for a in d.attributes {
     for at in a.typedef { collect_refs_type(at, defs, tps); }
-    for av in a.value { collect_refs_node(av, defs, tps); }
+    for av in a.value { collect_refs_node(av, nums, defs, tps); }
   }
   for v in d.variables.variables {
     if !keep_body && !v.argument {
@@ -210,7 +187,7 @@ fn collect_refs_def(d: ir::Definition, keep_body: boolean, defs: &vector<integer
     for vt in v.type_def { collect_refs_type(vt, defs, tps); }
   }
   if keep_body {
-    for c in d.code { collect_refs_node(c, defs, tps); }
+    for c in d.code { collect_refs_node(c, nums, defs, tps); }
   }
 }
 
@@ -257,46 +234,55 @@ fn remap_type(t: ir::TypeT, dm: hash<DefMapEntry[old_d]>) -> ir::TypeT {
   }
 }
 
-fn remap_node(n: ir::Node, dm: hash<DefMapEntry[old_d]>, names: per_file::FileNames) -> ir::Node {
+fn remap_number(n: ir::Node, dm: hash<DefMapEntry[old_d]>) -> ir::Node {
+  match n { NdInt { n: d } => ir::NdInt { n: remap_def_nr(dm, d) }, _ => n }
+}
+
+fn remap_node(n: ir::Node, dm: hash<DefMapEntry[old_d]>, names: per_file::FileNames, nums: hash<per_file::NumberArg[op]>) -> ir::Node {
   match n {
-    NdCall { def_nr, args } => ir::NdCall { def_nr: remap_def_nr(dm, def_nr), args: [for a in args { remap_node(a, dm, names) }] },
+    NdCall { def_nr, args } => {
+      // (The operator is this program's before the renumbering.)
+      k = per_file::number_operand(nums, def_nr, args);
+      ir::NdCall { def_nr: remap_def_nr(dm, def_nr), args: [for a in args { if a#index == k { remap_number(a, dm) } else { remap_node(a, dm, names, nums) } }] }
+    },
     NdFnRef { def_nr, var, t } => ir::NdFnRef { def_nr: remap_def_nr(dm, def_nr), var: var, t: [for ft in t { remap_type(ft, dm) }] },
-    NdSpan { pos, inner } => ir::NdSpan { pos: per_file::position_as(names, pos), inner: remap_node(inner, dm, names) },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: remap_node(inner, dm, names) },
-    NdIf { cond, t, f } => ir::NdIf { cond: remap_node(cond, dm, names), t: remap_node(t, dm, names), f: remap_node(f, dm, names) },
-    NdReturn { inner } => ir::NdReturn { inner: remap_node(inner, dm, names) },
-    NdDrop { inner } => ir::NdDrop { inner: remap_node(inner, dm, names) },
-    NdYield { inner } => ir::NdYield { inner: remap_node(inner, dm, names) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: remap_node(inner, dm, names) },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { remap_node(a, dm, names) }] },
-    NdInsert { items } => ir::NdInsert { items: [for it in items { remap_node(it, dm, names) }] },
-    NdTuple { items } => ir::NdTuple { items: [for it in items { remap_node(it, dm, names) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for ar in arms { remap_node(ar, dm, names) }] },
+    NdSpan { pos, inner } => ir::NdSpan { pos: per_file::position_as(names, pos), inner: remap_node(inner, dm, names, nums) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: remap_node(inner, dm, names, nums) },
+    NdIf { cond, t, f } => ir::NdIf { cond: remap_node(cond, dm, names, nums), t: remap_node(t, dm, names, nums), f: remap_node(f, dm, names, nums) },
+    NdReturn { inner } => ir::NdReturn { inner: remap_node(inner, dm, names, nums) },
+    NdDrop { inner } => ir::NdDrop { inner: remap_node(inner, dm, names, nums) },
+    NdYield { inner } => ir::NdYield { inner: remap_node(inner, dm, names, nums) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: remap_node(inner, dm, names, nums) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { remap_node(a, dm, names, nums) }] },
+    NdInsert { items } => ir::NdInsert { items: [for it in items { remap_node(it, dm, names, nums) }] },
+    NdTuple { items } => ir::NdTuple { items: [for it in items { remap_node(it, dm, names, nums) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for ar in arms { remap_node(ar, dm, names, nums) }] },
     NdBlock { block } => {
       bl = block[0]!;
       bl.result = [for rt in bl.result { remap_type(rt, dm) }];
-      bl.operators = [for op in bl.operators { remap_node(op, dm, names) }];
+      held = per_file::number_operands_of_block(bl.name);
+      bl.operators = [for op in bl.operators { if op#index < held { remap_number(op, dm) } else { remap_node(op, dm, names, nums) } }];
       ir::NdBlock { block: [bl] }
     },
     NdLoop { block } => {
       bl = block[0]!;
       bl.result = [for rt in bl.result { remap_type(rt, dm) }];
-      bl.operators = [for op in bl.operators { remap_node(op, dm, names) }];
+      bl.operators = [for op in bl.operators { remap_node(op, dm, names, nums) }];
       ir::NdLoop { block: [bl] }
     },
     NdIter { var, create, next, init } => ir::NdIter {
       var: var,
-      create: remap_node(create, dm, names),
-      next: remap_node(next, dm, names),
-      init: remap_node(init, dm, names),
+      create: remap_node(create, dm, names, nums),
+      next: remap_node(next, dm, names, nums),
+      init: remap_node(init, dm, names, nums),
     },
     _ => n,
   }
 }
 
-fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>, names: per_file::FileNames, rows: hash<type_rows::RowArgs[op]>, row_to: hash<type_rows::RowTo[old]>) -> ir::Definition {
+fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>, names: per_file::FileNames, rows: hash<type_rows::RowArgs[op]>, row_to: hash<type_rows::RowTo[old]>, nums: hash<per_file::NumberArg[op]>) -> ir::Definition {
   orig = b.data.definitions[d_nr]!;
-  keep_body = body_travels(b, d_nr);
+  keep_body = per_file::body_carried(b, d_nr);
   out = orig;
   out.source = HEADER_SOURCE;
   out.position = per_file::position_as(names, orig.position);
@@ -320,12 +306,12 @@ fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, 
       na.name = "__ref_at_{a#index}";
     }
     na.typedef = [for at in a.typedef { remap_type(at, dm) }];
-    na.value = [for av in a.value { remap_node(type_rows::renumber(av, rows, row_to), dm, names) }];
+    na.value = [for av in a.value { remap_node(type_rows::renumber(av, rows, row_to), dm, names, nums) }];
     attrs += [na];
   }
   out.attributes = attrs;
   if keep_body {
-    out.code = [for c in orig.code { remap_node(type_rows::renumber(c, rows, row_to), dm, names) }];
+    out.code = [for c in orig.code { remap_node(type_rows::renumber(c, rows, row_to), dm, names, nums) }];
     fn_copy = orig.variables;
     fn_copy.variables = [for v in orig.variables.variables {
       nv = v;
@@ -452,16 +438,17 @@ pub fn write_header_for_source(
   src_len = src_content.size();
 
   tn = lib_ids::type_names_with_labels(b, st.source_labels, len(st.source_labels) > 0);
+  nums = per_file::def_number_args(b);
   ref_defs: vector<integer> = [];
   ref_tps: vector<integer> = [];
   for d_nr in own_defs {
-    collect_refs_def(b.data.definitions[d_nr]!, body_travels(b, d_nr), ref_defs, ref_tps);
+    collect_refs_def(b.data.definitions[d_nr]!, per_file::body_carried(b, d_nr), nums, ref_defs, ref_tps);
   }
   rows = type_rows::row_args(b);
   body_tps: vector<integer> = [];
   for d_nr in own_defs {
     def = b.data.definitions[d_nr]!;
-    if body_travels(b, d_nr) {
+    if per_file::body_carried(b, d_nr) {
       for c in def.code { type_rows::collect(c, rows, body_tps); }
     }
     for a in def.attributes {
@@ -494,7 +481,7 @@ pub fn write_header_for_source(
     rd = ref_defs[idx]!;
     idx += 1;
     if rd >= 0 && rd < len(b.data.definitions) && !own_defs.contains(rd) && is_spelled_def(b.data.definitions[rd]!) {
-      collect_refs_def(b.data.definitions[rd]!, false, ref_defs, ref_tps);
+      collect_refs_def(b.data.definitions[rd]!, false, nums, ref_defs, ref_tps);
     }
   }
 
@@ -528,7 +515,7 @@ pub fn write_header_for_source(
   names = per_file::storing_names(home, src_file);
   hdr_defs: vector<ir::Definition> = [];
   for d_nr in own_defs {
-    hdr_defs += [declaration_copy(b, d_nr, dm, tm, names, rows, row_to)];
+    hdr_defs += [declaration_copy(b, d_nr, dm, tm, names, rows, row_to, nums)];
   }
   for sd in stub_defs {
     stub = make_stub(tn, b, sd, dm, tm);
@@ -615,7 +602,10 @@ pub fn write_header_for_source(
     d_nr = own_defs[i]!;
     def = b.data.definitions[d_nr]!;
     if def.def_type == 1 && def.rust == "" && len(def.code) > 0 && !(def.code[0]! is NdNull) {
-      bodied_ix += ["{i}"];
+      // (A lambda's instance is compiled by each program that places the file, `body_carried`.)
+      if def.synthetic != "lambda_instance" {
+        bodied_ix += ["{i}"];
+      }
       ws = scope_placed_facts::writes_of_fn(b, d_nr);
       if len(ws) > 0 {
         fact_lines += ["@writes {i} {[for p in ws { "{p}" }].join(" ")}"];

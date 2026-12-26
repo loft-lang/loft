@@ -814,7 +814,6 @@ pub struct El {
   pub pass1_unresolved: integer = 0,
   pub pass1_unresolved_binds: vector<text> = [],
   pub par_deferred: vector<DeferredPar>,
-  pub pending_reflect_types: vector<ir::TypeT> = [],
   pub forward_bound_holders: vector<integer> = [],
   pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
   pub lambda_frames: vector<LambdaFrame> = [],
