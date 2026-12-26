@@ -98,4 +98,3 @@ registered	loft#935	The port's stack store is grown by the C runtime (`stack_new
 registered	loft#2271	The port mints an entry's work buffers as stores of their own, never beside the frames in the stack store.
 registered	tests/frame_headroom.rs	A source check of the Rust host's frame entry; the port keeps the rule in `fn_call`, and the guard reads only the Rust.
 registered	loft#1656	The port's call through a reference with stored texts is `fn_call_ref_store`.	lib/loft_vm/src/state_ops.loft
-registered	@FR-E-Report	the port owes it: a missing log position (a recoverable fault is recorded without where it stands); the program's answer is the same — loft-in-loft parity, @PLN91

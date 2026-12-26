@@ -34,7 +34,7 @@ fn add_expect_fail(expected: &vector<cgen::ExpectedFail>, spec: text) {
 }
 
 fn main(raw_args: vector<text>) {
-  ship = false;
+  ship = (env_variable("LOFT_SHIP") ?? "") != "" && (env_variable("LOFT_SHIP") ?? "") != "0";
   args: vector<text> = [];
   for a in raw_args {
     if a == "--ship" {

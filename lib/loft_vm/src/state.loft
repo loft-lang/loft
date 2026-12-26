@@ -174,6 +174,7 @@ pub struct State {
   // (`gen_facts::stopped_fn_locals`), the pair (index in `gens`, its slot).
   pub gen_fns: vector<integer>,
   pub poison: boolean,
+  pub log_faults: boolean,
 }
 
 // What `OpNewRecord` / `OpFinishRecord` file a record into, derived once per parent type and
@@ -380,7 +381,7 @@ pub fn plain_returns(self: State) -> integer {
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled() };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false };
   ptab = natives::par_natives(img);
   for i in 0..len(img.natives) {
     name = img.natives[i] ?? "";
@@ -1053,11 +1054,68 @@ pub fn init_ref_sentinel(self: State) {
   }
 }
 
+fn recoverable_log_msg(what: text) -> text {
+  if what == "division by zero" {
+    return "[divide_by_zero] divide by zero";
+  }
+  if what.starts_with("a negative index ") {
+    return "[negative_index] negative index {what[17..what.size()]}";
+  }
+  if what.starts_with("index ") {
+    at = what.find(" outside a vector of ");
+    if at != null {
+      return "[index_out_of_bounds] index {what[6..at!]} out of bounds for length {what[at! + 21..what.size()]}";
+    }
+  }
+  if what == "a cast outside the type" {
+    return "[cast_out_of_range] cast value cannot be represented in the target type";
+  }
+  if what == "a shift outside 0..64" {
+    return "[shift_out_of_range] shift amount out of range [0,64) or result is the reserved null value";
+  }
+  if what == "a write to an absent record was dropped" {
+    return "[write_dropped] a write to a place that names no record was dropped — add `else {{ … }}` to the assignment to handle it";
+  }
+  if what == "a value outside its range took the default" {
+    return "[range_defaulted] {what}";
+  }
+  what
+}
+
 // `State::raise_recoverable`: a fault the run survives (a division by zero, a value outside its
-// range): recorded, and the operator answers its null or default — the run goes on, as a
-// production run does (@C66, @P356).
-pub fn raise_recoverable(self: State, what: text) {
+// range): recorded, logged when a production/program logger is attached (`@FR-E-Report`), and
+// the operator answers its null or default — the run goes on, as a production run does (@C66, @P356).
+pub fn raise_recoverable_at(self: State, code_pos: integer, depth: integer, what: text) {
   self.reported += [what];
+  if !self.log_faults {
+    return;
+  }
+  file = "";
+  line = 0;
+  if depth > 0 {
+    d = self.frame_at(depth - 1).d_nr;
+    file = self.files[self.def_files[d] ?? 0] ?? "";
+    start = (self.starts[d] ?? 0) as integer;
+    lo = 0;
+    hi = len(self.lines) / 2;
+    #decreases hi - lo
+    while lo < hi {
+      mid = (lo + hi) / 2;
+      if ((self.lines[2 * mid] ?? 0) as integer) < code_pos {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if lo > 0 && ((self.lines[2 * lo - 2] ?? 0) as integer) >= start {
+      line = (self.lines[2 * lo - 1] ?? 0) as integer;
+    }
+  }
+  crt::log(1, recoverable_log_msg(what), file, line);
+}
+
+pub fn raise_recoverable(self: State, what: text) {
+  self.raise_recoverable_at(self.code_pos, self.depth, what);
 }
 
 // The reference in the frame slot at byte `at`.

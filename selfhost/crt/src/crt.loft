@@ -2971,3 +2971,38 @@ pub fn poison_enabled() -> boolean {
 pub fn nstores() -> integer {
   c_nstores()
 }
+
+fn c_log_reset();
+#c "loft_crt_log_reset" "void()"
+
+fn c_live_texts() -> integer;
+#c "loft_crt_live_texts" "int64_t()"
+
+fn c_release_halted_text_slot(store: integer, at: integer);
+#c "loft_crt_release_halted_text_slot" "void(int64_t, int64_t)"
+
+fn c_text_tl_reset();
+#c "loft_crt_text_tl_reset" "void()"
+
+fn c_text_tl_summary();
+#c "loft_crt_text_tl_summary" "void()"
+
+pub fn log_reset() {
+  c_log_reset();
+}
+
+pub fn live_texts() -> integer {
+  c_live_texts()
+}
+
+pub fn release_halted_text_slot(store: integer, at: integer) {
+  c_release_halted_text_slot(store, at);
+}
+
+pub fn text_tl_reset() {
+  c_text_tl_reset();
+}
+
+pub fn text_tl_summary() {
+  c_text_tl_summary();
+}

@@ -2923,7 +2923,7 @@ pub fn run(s: state::State, end: integer) {
         ri1 = crt::peek_i64(base, sp - 16);
         sp -= 16;
         ip += 1;
-        nvi: integer? = if ri0 == 0 { s.raise_recoverable("division by zero"); null } else { ri1 / ri0 };
+        nvi: integer? = if ri0 == 0 { s.raise_recoverable_at(ip, fd, "division by zero"); null } else { ri1 / ri0 };
         crt::poke_i64(base, sp, nvi);
         sp += 8;
         continue;
@@ -2935,7 +2935,7 @@ pub fn run(s: state::State, end: integer) {
         ri1 = crt::peek_i64(base, sp - 16);
         sp -= 16;
         ip += 1;
-        nvi: integer? = if ri0 == 0 { s.raise_recoverable("division by zero"); null } else { ri1 % ri0 };
+        nvi: integer? = if ri0 == 0 { s.raise_recoverable_at(ip, fd, "division by zero"); null } else { ri1 % ri0 };
         crt::poke_i64(base, sp, nvi);
         sp += 8;
         continue;
@@ -3072,7 +3072,7 @@ pub fn run(s: state::State, end: integer) {
         rf1 = crt::peek_f64(base, sp - 16);
         sp -= 16;
         ip += 1;
-        nvf: float? = if rf0 == 0.0 { s.raise_recoverable("division by zero"); rf1 / rf0 } else { rf1 / rf0 };
+        nvf: float? = if rf0 == 0.0 { s.raise_recoverable_at(ip, fd, "division by zero"); rf1 / rf0 } else { rf1 / rf0 };
         crt::poke_f64(base, sp, nvf);
         sp += 8;
         continue;
@@ -3401,7 +3401,7 @@ pub fn run(s: state::State, end: integer) {
         ri0 = crt::peek_i64(base, sp - 8);
         sp -= 8;
         ip += 1;
-        nvi: integer? = if ri0 == null { 0 } else if (ri0 >= 0 && ri0 < 55296) || (ri0 >= 57344 && ri0 <= 1114111) { ri0 } else { s.raise_recoverable("a cast outside the type"); 0 };
+        nvi: integer? = if ri0 == null { 0 } else if (ri0 >= 0 && ri0 < 55296) || (ri0 >= 57344 && ri0 <= 1114111) { ri0 } else { s.raise_recoverable_at(ip, fd, "a cast outside the type"); 0 };
         crt::poke_u32(base, sp, nvi ?? 0);
         sp += 8;
         continue;
@@ -3552,7 +3552,7 @@ pub fn run(s: state::State, end: integer) {
         ri1 = crt::peek_i64(base, sp - 16);
         sp -= 16;
         ip += 1;
-        nvi: integer? = if ri1 == null || ri0 == null { null } else if ri0 < 0 || ri0 >= 64 { s.raise_recoverable("a shift outside 0..64"); null } else { ri1 << ri0 };
+        nvi: integer? = if ri1 == null || ri0 == null { null } else if ri0 < 0 || ri0 >= 64 { s.raise_recoverable_at(ip, fd, "a shift outside 0..64"); null } else { ri1 << ri0 };
         crt::poke_i64(base, sp, nvi);
         sp += 8;
         continue;
@@ -3564,7 +3564,7 @@ pub fn run(s: state::State, end: integer) {
         ri1 = crt::peek_i64(base, sp - 16);
         sp -= 16;
         ip += 1;
-        nvi: integer? = if ri1 == null || ri0 == null { null } else if ri0 < 0 || ri0 >= 64 { s.raise_recoverable("a shift outside 0..64"); null } else { ri1 >> ri0 };
+        nvi: integer? = if ri1 == null || ri0 == null { null } else if ri0 < 0 || ri0 >= 64 { s.raise_recoverable_at(ip, fd, "a shift outside 0..64"); null } else { ri1 >> ri0 };
         crt::poke_i64(base, sp, nvi);
         sp += 8;
         continue;
@@ -3741,7 +3741,7 @@ pub fn run(s: state::State, end: integer) {
         rs1 = crt::peek_f32(base, sp - 16);
         sp -= 16;
         ip += 1;
-        nvs: single? = if rs0 == 0.0f { s.raise_recoverable("division by zero"); rs1 / rs0 } else { rs1 / rs0 };
+        nvs: single? = if rs0 == 0.0f { s.raise_recoverable_at(ip, fd, "division by zero"); rs1 / rs0 } else { rs1 / rs0 };
         crt::poke_f32(base, sp, nvs);
         sp += 8;
         continue;
@@ -3891,7 +3891,7 @@ pub fn run(s: state::State, end: integer) {
         rf1 = crt::peek_f64(base, sp - 16);
         sp -= 16;
         ip += 1;
-        nvf: float? = if rf0 == 0.0 { s.raise_recoverable("division by zero"); rf1 % rf0 } else { rf1 % rf0 };
+        nvf: float? = if rf0 == 0.0 { s.raise_recoverable_at(ip, fd, "division by zero"); rf1 % rf0 } else { rf1 % rf0 };
         crt::poke_f64(base, sp, nvf);
         sp += 8;
         continue;
@@ -4351,7 +4351,7 @@ pub fn run(s: state::State, end: integer) {
         ri4 = crt::peek_u32(base, sp - 24);
         sp -= 32;
         ip += 3;
-        if ri3 != 0 { crt::set_w(8, ri2, ri3, ri4, ri0, 0, ri1); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri3 != 0 { crt::set_w(8, ri2, ri3, ri4, ri0, 0, ri1); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4507,7 +4507,7 @@ pub fn run(s: state::State, end: integer) {
         ri4 = crt::peek_u32(base, sp - 16);
         sp -= 24;
         ip += 3;
-        if ri3 != 0 { crt::set_w(crt::W_ENUM, ri2, ri3, ri4, ri0, 0, ops::byte_or_null(ri1)); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri3 != 0 { crt::set_w(crt::W_ENUM, ri2, ri3, ri4, ri0, 0, ops::byte_or_null(ri1)); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4534,7 +4534,7 @@ pub fn run(s: state::State, end: integer) {
         ri4 = crt::peek_u32(base, sp - 16);
         sp -= 24;
         ip += 3;
-        if ri3 != 0 { crt::set_w(crt::W_BOOLEAN, ri2, ri3, ri4, ri0, 0, ops::byte_or_null(ri1)); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri3 != 0 { crt::set_w(crt::W_BOOLEAN, ri2, ri3, ri4, ri0, 0, ops::byte_or_null(ri1)); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4574,7 +4574,7 @@ pub fn run(s: state::State, end: integer) {
         ri4 = crt::peek_u32(base, sp - 16);
         sp -= 24;
         ip += 3;
-        if ri3 != 0 { crt::set_int(ri2, ri3, ri4, ri0, ri1); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri3 != 0 { crt::set_int(ri2, ri3, ri4, ri0, ri1); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4587,7 +4587,7 @@ pub fn run(s: state::State, end: integer) {
         ri4 = crt::peek_u32(base, sp - 16);
         sp -= 24;
         ip += 3;
-        if ri3 != 0 { crt::set_w(crt::W_CHARACTER, ri2, ri3, ri4, ri0, 0, ri1); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri3 != 0 { crt::set_w(crt::W_CHARACTER, ri2, ri3, ri4, ri0, 0, ri1); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4600,7 +4600,7 @@ pub fn run(s: state::State, end: integer) {
         ri3 = crt::peek_u32(base, sp - 16);
         sp -= 24;
         ip += 3;
-        if ri2 != 0 { crt::set_float(ri1, ri2, ri3, ri0, rs0 as float?, true); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri2 != 0 { crt::set_float(ri1, ri2, ri3, ri0, rs0 as float?, true); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4613,7 +4613,7 @@ pub fn run(s: state::State, end: integer) {
         ri3 = crt::peek_u32(base, sp - 16);
         sp -= 24;
         ip += 3;
-        if ri2 != 0 { crt::set_float(ri1, ri2, ri3, ri0, rf0, false); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri2 != 0 { crt::set_float(ri1, ri2, ri3, ri0, rf0, false); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4627,7 +4627,7 @@ pub fn run(s: state::State, end: integer) {
         ri5 = crt::peek_u32(base, sp - 16);
         sp -= 24;
         ip += 7;
-        if ri4 != 0 { crt::set_w(crt::W_BYTE, ri3, ri4, ri5, ri0, ri1, ri2); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri4 != 0 { crt::set_w(crt::W_BYTE, ri3, ri4, ri5, ri0, ri1, ri2); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4641,7 +4641,7 @@ pub fn run(s: state::State, end: integer) {
         ri5 = crt::peek_u32(base, sp - 16);
         sp -= 24;
         ip += 7;
-        if ri4 != 0 { crt::set_w(crt::W_BYTE_NULLABLE, ri3, ri4, ri5, ri0, ri1, ri2); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri4 != 0 { crt::set_w(crt::W_BYTE_NULLABLE, ri3, ri4, ri5, ri0, ri1, ri2); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4655,7 +4655,7 @@ pub fn run(s: state::State, end: integer) {
         ri5 = crt::peek_u32(base, sp - 16);
         sp -= 24;
         ip += 7;
-        if ri4 != 0 { crt::set_w(crt::W_SHORT, ri3, ri4, ri5, ri0, ri1, ri2); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri4 != 0 { crt::set_w(crt::W_SHORT, ri3, ri4, ri5, ri0, ri1, ri2); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4682,7 +4682,7 @@ pub fn run(s: state::State, end: integer) {
         ri4 = crt::peek_u32(base, sp - 16);
         sp -= 24;
         ip += 3;
-        if ri3 != 0 { crt::set_w(crt::W_INT4, ri2, ri3, ri4, ri0, 0, ri1); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri3 != 0 { crt::set_w(crt::W_INT4, ri2, ri3, ri4, ri0, 0, ri1); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4709,7 +4709,7 @@ pub fn run(s: state::State, end: integer) {
         ri4 = crt::peek_u32(base, sp - 16);
         sp -= 24;
         ip += 3;
-        if ri3 != 0 { crt::set_w(8, ri2, ri3, ri4, ri0, 0, ri1); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri3 != 0 { crt::set_w(8, ri2, ri3, ri4, ri0, 0, ri1); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4752,7 +4752,7 @@ pub fn run(s: state::State, end: integer) {
         ri5 = crt::peek_u32(base, sp - 16);
         sp -= 24;
         ip += 7;
-        if ri4 != 0 { crt::set_w(crt::W_SHORT_RAW, ri3, ri4, ri5, ri0, ri1, ri2); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri4 != 0 { crt::set_w(crt::W_SHORT_RAW, ri3, ri4, ri5, ri0, ri1, ri2); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -4795,7 +4795,7 @@ pub fn run(s: state::State, end: integer) {
         ri4 = crt::peek_u32(base, sp - 24);
         sp -= 32;
         ip += 3;
-        if ri3 != 0 { crt::set_text_view(ri2, ri3, ri4, ri0, stk, ri1, false); } else { s.raise_recoverable("a write to an absent record was dropped"); }
+        if ri3 != 0 { crt::set_text_view(ri2, ri3, ri4, ri0, stk, ri1, false); } else { s.raise_recoverable_at(ip, fd, "a write to an absent record was dropped"); }
         continue;
       }
     }
@@ -5734,7 +5734,7 @@ pub fn run(s: state::State, end: integer) {
         ri3 = crt::peek_i64(base, sp - 8);
         sp -= 8;
         ip += 26;
-        nvi: integer? = if ri3 == null { if ri2 == null { ri3 } else { ri2 } } else if ri3 >= ri0 && ri3 <= ri1 { ri3 } else { s.raise_recoverable("a value outside its range took the default"); ri2 };
+        nvi: integer? = if ri3 == null { if ri2 == null { ri3 } else { ri2 } } else if ri3 >= ri0 && ri3 <= ri1 { ri3 } else { s.raise_recoverable_at(ip, fd, "a value outside its range took the default"); ri2 };
         crt::poke_i64(base, sp, nvi);
         sp += 8;
         continue;
@@ -5817,7 +5817,7 @@ pub fn run(s: state::State, end: integer) {
         rs1 = crt::peek_f32(base, sp - 16);
         sp -= 16;
         ip += 2;
-        nvs: single? = if rs0 == 0.0f { s.raise_recoverable("division by zero"); rs1 % rs0 } else { rs1 % rs0 };
+        nvs: single? = if rs0 == 0.0f { s.raise_recoverable_at(ip, fd, "division by zero"); rs1 % rs0 } else { rs1 % rs0 };
         crt::poke_f32(base, sp, nvs);
         sp += 8;
         continue;
