@@ -1785,6 +1785,9 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
   if pcw >= 0 {
     lifted = pcw;
     subject = el_ex_assign::bind_root(e, x.code, pcw, el_vars::tp(vars, pcw));
+  } else if el_ex_null::ncr_owner(vars, x.code) >= 0 {
+    // (A discharged call, `f()![k]`, is held by the work-ref its `!` bound it to.)
+    lifted = el_ex_null::ncr_owner(vars, x.code);
   } else if el_ex_assign::minting_call(e, x.code) {
     lifted = el_vars::work_ref_p2(vars, x.tp);
     el_vars::mark_inline(vars, lifted, "bind_inline_container");

@@ -4156,6 +4156,14 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 .with_deps(&crate::data::Deps::frame(buffers));
             return Some(self.bind_inline_container(root, &root_tp));
         }
+        // A discharged call (`f()![k]`) is held by the work-ref its `!` bound it to.
+        if let Value::Block(bl) = code.unspan()
+            && bl.name == "ncr"
+            && let Some(Value::Var(w)) = bl.operators.last().map(Value::unspan)
+            && self.vars.is_inline_ref(*w)
+        {
+            return Some(*w);
+        }
         let Value::Call(d_nr, _) = code.unspan() else {
             return None;
         };

@@ -575,7 +575,9 @@ arm's closure record in its deps, as the `if` twin does (`arm_join_type`);
 with that record alone.  A collection
 coalesce read inline (`(g ?? nr_h(i))[i]`) lifts its fallback call into a `__lift_N` inside the
 arm (`Scopes::lift_owned_coalesce_arm`), handed off where the outer call consumes it;
-`LOFT_NO_COALESCE_ARM_LIFT=1` leaves the call inline, and a keyed fallback leaks.  Where
+`LOFT_NO_COALESCE_ARM_LIFT=1` leaves the call inline, and a keyed fallback leaks.  A discharged
+call answering a keyed collection (`f()!`) is held by a work-ref the frame releases
+(`null_coalesce_exit`); `LOFT_NO_KEYED_DISCHARGE_OWNER=1` leaves its store to no name.  Where
 the fn-ref lift makes a local a view (`v = h(k)`), an append backing the local's guarded mint
 marked never-free releases its own store again (`scan_set`); `LOFT_NO_LIFT_BACKING_FREE=1` keeps
 it never-free, and the C output leaks it.  A record of another type

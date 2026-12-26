@@ -290,3 +290,11 @@ buffer the call was handed release one store once.  **`LOFT_NO_NESTED_COALESCE_W
 the value alone, and both release it.  Guard
 `H-FreeTwice/a-call-that-ends-a-value-block-is-released-once.loft` in
 `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/`.
+
+A call that answers a keyed collection of its own is handed no buffer, so `f()!` and
+`f() ?? return` hold its store in a work-ref the frame releases, and the value is copied out of it
+or viewed (`@FR-H-FreeAll`, `@FR-H-FreeTwice`; `null_coalesce_exit`, `container_dep`).
+**`LOFT_NO_KEYED_DISCHARGE_OWNER=1`** holds it in a plain temp: the store leaks, and a `match`
+around two such arms reads it after its release.  Guard
+`H-FreeAll/a-discharged-call-that-answers-a-keyed-collection-is-released-once.loft` beside the
+last.

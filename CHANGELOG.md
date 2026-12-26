@@ -662,6 +662,10 @@ rest of that store loads as it was, and what you save from now on is right.
 `f()!` or `f() ?? return` that ended a block, an arm of an `if` or `match` or the body of a
 comprehension stopped with *a store was freed twice* on both backends.
 
+**`f()!` over a `hash`, `sorted` or `index` releases what `f` built.**  `x = f()!` and
+`f() ?? return` kept one collection in memory for every call, and a `match` with such an arm could
+stop the program.
+
 **`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
 hand each element to your function and never look at it.  A `map` over a keyed collection that
 answers such a value keeps its type as well.
