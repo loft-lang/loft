@@ -1,0 +1,82 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I77 — Rust-free unit tests for `lil_develop.loft` (`@C173`, @PLN254 Part 8 `develop`).
+// @ARGS: --lib selfhost/src
+use lil_develop;
+
+const DECLARED = "[package]\nname = \"app\"\n\n[dependencies]\nwidgets = \"0.3\"\ncrypto = \"0.5.0\"\n";
+
+#test
+fn test_a_declared_library_is_developed_and_restored_exactly() {
+  line = "crypto = {{ path = \"lib/crypto\", version = \"0.5.0\" }}  # loft develop: was \"0.5.0\"";
+  dev = lil_develop::set_line(DECLARED, "crypto", line);
+  assert(dev.contains(line) && dev.contains("widgets = \"0.3\""), "set_line: {dev}");
+  ds = lil_develop::developed(dev);
+  assert(
+    len(ds) == 1 && ds[0]!.name == "crypto" && ds[0]!.path == "lib/crypto" && ds[0]!.was == "\"0.5.0\"",
+    "developed: len={len(ds)}"
+  );
+  back = lil_develop::done_with(dev, "crypto");
+  assert(back.ok && back.manifest == DECLARED, "restored:\n{back.manifest}");
+  assert(back.said.contains("back to \"0.5.0\""), "said: {back.said}");
+}
+
+#test
+fn test_an_undeclared_library_is_added_and_removed() {
+  line = "random = {{ path = \"lib/random\", version = \"0.5.3\" }}  # loft develop: was absent";
+  dev = lil_develop::set_line(DECLARED, "random", line);
+  assert(dev.contains(line), "added: {dev}");
+  back = lil_develop::done_with(dev, "random");
+  assert(back.ok && back.manifest == DECLARED, "removed:\n{back.manifest}");
+  bare = lil_develop::set_line("[package]\nname = \"app\"\n", "random", line);
+  assert(bare.ends_with("[dependencies]\n{line}\n"), "bare:\n{bare}");
+}
+
+#test
+fn test_a_line_loft_develop_did_not_write_is_not_ended() {
+  res = lil_develop::done_with(DECLARED, "crypto");
+  assert(!res.ok, "non-developed line must fail");
+  assert(len(lil_develop::developed(DECLARED)) == 0, "none developed");
+}
+
+#test
+fn test_a_comment_starts_outside_quotes_only() {
+  (v1, c1) = lil_develop::split_comment("\"a#b\"  # c");
+  assert(v1 == "\"a#b\"" && c1 == "# c", "got ({v1}, {c1})");
+  (v2, c2) = lil_develop::split_comment("\"0.1\"");
+  assert(v2 == "\"0.1\"" && c2 == "", "got ({v2}, {c2})");
+}
+
+#test
+fn test_a_path_is_written_as_loft_toml_reads_it_back() {
+  assert(lil_develop::toml_path("/home/me/checkout") == "/home/me/checkout", "clean path");
+  assert(lil_develop::toml_path("/home/a\"b") == null, "quote refused");
+  if path_sep() != '\\' {
+    assert(lil_develop::toml_path("/home/a\\b") == null, "backslash refused");
+  }
+}
+
+#test
+fn test_start_in_copies_installed_library_and_roundtrips() {
+  base = "{temp_dir()}/loft_develop_test";
+  proj = "{base}/proj";
+  reg = "{base}/reg";
+  _ = mkdir_all("{reg}/crypto-0.5.0/src");
+  _ = mkdir_all(proj);
+  _ = file("{reg}/crypto-0.5.0/loft.toml").write("[package]\nname = \"crypto\"\nversion = \"0.5.0\"\n");
+  _ = file("{reg}/crypto-0.5.0/src/crypto.loft").write("pub fn hash_it() -> integer {{ 7 }}\n");
+  _ = file("{proj}/loft.lock").write("schema_version = 1\n\n[[package]]\nname = \"crypto\"\nversion = \"0.5.0\"\nsource = \"registry\"\n");
+  if exists("{proj}/lib/crypto") {
+    _ = delete("{proj}/lib/crypto/src/crypto.loft");
+    _ = rmdir("{proj}/lib/crypto/src");
+    _ = delete("{proj}/lib/crypto/loft.toml");
+    _ = rmdir("{proj}/lib/crypto");
+  }
+  act = lil_develop::start_in(proj, DECLARED, "crypto", "", registry_root: reg);
+  assert(act.ok, "start_in failed: {act.err}");
+  assert(is_file("{proj}/lib/crypto/src/crypto.loft"), "copied library source");
+  assert(act.said.contains("crypto: developed in lib/crypto"), "said: {act.said}");
+  back = lil_develop::done_with(act.manifest, "crypto");
+  assert(back.ok && back.manifest == DECLARED, "roundtrip restored");
+}
