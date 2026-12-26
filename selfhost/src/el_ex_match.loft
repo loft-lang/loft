@@ -631,6 +631,19 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         arm_cov: vector<text> = [];
         // A variant pattern's field sub-patterns' test, folded as a guard is.
         fcond: ir::Node? = null;
+        // `A | w: B =>`: an arm's name stands before its first alternative and holds whichever one
+        // matched; before a later one it is refused by name (`@FR-P-Position`).
+        if sd >= 0 || enum_subject {
+          for later in pats {
+            later_nm = match e.p.nodes[later] { PCap { name: ln, at_sign: la } => if later#index > 0 && !la { ln } else { "" }, _ => "" };
+            if later_nm != "" {
+              if !e.first_pass {
+                el::diag_error(e, e.p.nodes[later].at, "`{later_nm}:` stands before one of an arm's later alternatives — write it before the first, `{later_nm}: A | B`, where it names whichever one matched");
+              }
+              return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+            }
+          }
+        }
         if sd >= 0 {
           // `root_capture` (`@FR-P-Cap`): `w: V { … }` at the arm's root binds the matched subject
           // as `w#N`, a view of the subject's own place (`OpGetField(subject, 0, T)`, borrowing

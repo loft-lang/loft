@@ -526,6 +526,20 @@ r + k` — and a plain-struct subject lists patterns the same way: `P { x: 0, y:
 y: 0 } => v` (a field's bare name, `y: v`, binds it).  A field's pattern lists alternatives the
 same way as a tuple element's: `Box { s: Circle { r } | Square { r }, n } => r + n`.
 
+**A pattern reads the same wherever it stands** (`@FR-P-Position`): in an arm, a field, a tuple
+element, and a slice element before or after the `..`.
+
+| written below the arm | takes |
+|---|---|
+| `Order { lines: [first, ..] }`, `([], _)`, `[[1, ..], ..]` | a slice pattern over a vector |
+| `Rect { at: (0, y) }`, `((1, b), c)` | a tuple pattern over a tuple |
+| `Order { n: count: 1..=9 }`, `[.., last: 7 \| 8]` | a name, then the test of the value it names |
+| `[(A \| B), ..]`, `(A \| B) => …` | alternatives grouped by parentheses |
+| `Order { state: State::Paid }` | a variant named through its enum |
+
+`w: A | B` names the value whichever alternative takes it.  Reading a field through `w` then
+warns unless the body checks the variant first, for `w` may hold either.
+
 **Bind a variant's fields or leave.**  A `match` is a value, and an arm that leaves — `return`,
 `break`, `continue` — fits any type (`(C-Never)`), so one line takes a field out of the variant
 you expect and leaves on any other.  It is loft's `let … else`, and the shape tree-walking code

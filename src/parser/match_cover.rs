@@ -160,6 +160,21 @@ impl Parser {
             self.lexer.has_token(")");
             return cover;
         }
+        // A slice pattern of nothing but its rest takes every vector that is there; any other one
+        // asks for a length.
+        if self.lexer.has_token("[") {
+            let mut every = self.lexer.has_token("..");
+            if every {
+                self.lexer.has_identifier();
+                every = self.lexer.peek_token("]");
+            }
+            self.skip_rest_of_slice();
+            return if every && !matches!(tp, Type::Optional(_)) {
+                Cover::every()
+            } else {
+                Cover::default()
+            };
+        }
         for value in ["true", "false", "null"] {
             if self.lexer.has_token(value) {
                 return Cover::named(value);

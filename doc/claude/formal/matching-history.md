@@ -38,8 +38,20 @@
   element and a slice element had each their own literal reader, which handed the text to the
   expression parser.  Both now call the reader a field uses (`parse_field_sub_pattern`), which
   is `(P-Position)`; the matrix went from 98 to 121 of 176 cells right, 8 wrong to 3.  Guard:
-  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/3030-a-pattern-is-read-the-same-at-every-position.loft`.  `D-match-29` itself is open in
-  matching.md, for the forms still refused.
+  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/3030-a-pattern-is-read-the-same-at-every-position.loft`.
+* **D-match-29** *(opened 2026-12-25, CLOSED 2026-12-26, loft#3030)* — `(P-Position)`.  What the
+  two entries above and the `null` pattern left refused: a name before a tested value in a field
+  and after a slice's rest; a parenthesised group in a slice element and over an enum arm; a
+  qualified variant below the arm; an alternative of a struct enum that tests its own field; a
+  slice pattern in a field, a tuple element or a slice element, and a tuple pattern in a tuple
+  element.  `w: A | B` in a field and in a slice group bound null for every alternative but the
+  first, and in an arm it counted as proof of the first one's variant, so `w.x` on a `B` answered
+  null with no warning.  Rust gained the forms in the one reader it had; loft in loft had four
+  cascades and has one reader now (`el_ex_subpattern`).  The matrix went from 180 of 230 cells
+  right to 329 of 330, the last a refusal the rule names.  Guards, under
+  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/`:
+  `3030-a-name-a-group-and-a-path-stand-before-a-pattern-at-every-position.loft` and
+  `3030-a-slice-and-a-tuple-pattern-stand-below-the-arm.loft`.
 
 ## Deviations carried by matching.md until 2026-12-22
 

@@ -427,6 +427,14 @@ no longer told to drop its `&`.
 
 ### New
 
+**A `match` pattern reads the same wherever it stands.**  A slice pattern and a tuple pattern can
+be written in a field, a tuple and another slice (`Order { lines: [first, ..] }`, `([], _)`,
+`((1, b), c)`).  A name before a test (`n: 1..=9`), a group (`(A | B)`) and a qualified variant
+(`State::Paid`) work in a field, in a tuple and on both sides of a slice's `..`, and an
+alternative can test its own fields (`A | C { x: 2 }`).  `w: A | B` in a field names the value
+whichever of the two it is; it was null for `B`.  Reading a field through such a `w` in an arm
+now warns, as it does for any value whose variant is not checked.
+
 **An interpreted program starts at once, whatever libraries it uses.**  `loft --interpret` used
 to compile each library to C before the program ran: 48 seconds for a guide over seven map
 libraries that itself takes four.  It now runs a library's compiled form when there is one, and

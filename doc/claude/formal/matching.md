@@ -219,8 +219,11 @@ index `i` into a source `src`, with `elem(src,i)` / `len(src)` **null past the e
              the constant and the value is compared with it; a capitalised name that is none of
              these is refused, it never binds.  A slice pattern's rest is `..`
              after a comma or first in the brackets, so a range is never two elements around a
-             rest.  A form a position cannot take yet is REFUSED there by name; it is never
-             given another meaning.
+             rest.  A sequence pattern, `[ … ]` over a vector or `(p, q)` over a tuple, stands
+             below the arm as any other.  What a position cannot take is REFUSED there by name,
+             never given another meaning: a name before one of an arm's LATER alternatives (it
+             belongs before the first), and a name bound inside a pattern that is itself one of
+             several alternatives below the arm.
   (P-Range)  a RANGE pattern over a SCALAR value v (a non-enum subject — integer / character):
              `a..=b` (inclusive) matches iff a ≤ v ≤ b; `a..b` (half-open) matches iff a ≤ v < b —
              the upper bound is EXCLUSIVE.  A POINT pattern (one value, no extra cursor advance);
@@ -240,6 +243,9 @@ index `i` into a source `src`, with `elem(src,i)` / `len(src)` **null past the e
              `(a)+` = a then (a)*.  A separator `*(s)` is consumed between iterations, not captured.
              BOUNDED by len(src) for slices ⟹ terminates; for iterators, by `max_lookahead` (P-IterBound).
   (P-Cap)    ⟨name:p, κ⟩: run p; on Match(bs,κ') ⟹ Match(bs ∪ {name ↦ p's result}, κ').
+             `name: a | b` names the value whichever alternative took it, at every position; where
+             a later alternative has a name of its own, each names its own (`a: V | b: W`, both
+             `τ?` by P-Alt-Diff).  A name over several variants is proof of none of them.
              A POINT pattern's result is the element it matched.  A GROUP's result is the
              sub-slice it consumed, src[i .. i'] for κ = ⟨i,src⟩ and κ' = ⟨i',src⟩, a FRESH
              vector exactly as (P-Rest) gives one (@C161): `g:(a b | c)` binds the branch
@@ -425,21 +431,14 @@ is a view; `..rest` / repetition are fresh vectors); the pattern grammar + prece
 
 ## Deviations
 
-OPEN: **1** — the closed entries, `D-match-1` to `-28`, are in
-[matching-history.md](matching-history.md).
+OPEN: **0** — the closed entries, `D-match-1` to `-29`, are in
+[matching-history.md](matching-history.md).  `scripts/pattern_matrix.py` is the instrument for
+`(P-Position)`: every pattern form at every position, each cell held to what the form fixes.
 
-- **D-match-29 (OPEN, loft#3030)** — violates `(P-Position)`'s last clause only where a <!-- doc-lint: ok -->
-  refusal names the wrong thing; the forms below are refused, none is misread.  A capture of
-  a tested value is refused in a field and after a slice's rest; a parenthesised group is
-  refused in a slice element; a slice pattern is refused in a field, a tuple element and a
-  slice element, and a tuple pattern in a tuple element.  `scripts/pattern_matrix.py` is the
-  instrument: 180 of its 230 cells answer as the pattern fixes, 50 are refused, none is wrong.
 One question the rules above do not answer: whether one pattern may bind a name TWICE (it may
 today, the last binding winning: loft#3026).  It wants a rule here before its fix. <!-- doc-lint: ok -->
 
-P-Alt holds at every position, over literals and variants alike; P-Cap holds where D-match-29
-does not name it: the arm root's `name: pattern`, a tuple element and a slice element before
-the rest.  A capture of a whole tuple views its place
+P-Alt and P-Cap hold at every position, over literals and variants alike.  A capture of a whole tuple views its place
 (P-Cap-View) for every subject: a record's, a struct field's, a vector element's, the match's
 own copy of a call's answer, and a tuple variable held on the stack, which the capture is a
 second name for.

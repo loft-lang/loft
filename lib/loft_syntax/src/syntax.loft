@@ -3002,10 +3002,12 @@ fn bound_pat(p: Syntax) -> integer? {
   }
 }
 
-// Literal <- '-'? (Int / Float) / Str / Char / 'true' / 'false' / '-' Path   (a negated constant,)
+// Literal <- 'null' / '-'? (Int / Float) / Str / Char / 'true' / 'false' / '-' Path   (a negated
+// constant).  `null` is a pattern of its own at every position (`@FR-M-Absent`), never a literal.
 fn literal_pat(p: Syntax) -> integer? {
   at = p.pos;
   match p {
+    [KwNull] => add(p, PNull { at: at }),
     [Minus, l: literal] => add(p, PLit { at: at, e: add(p, SUnary { at: at, op: "-", e: l }) }),
     [Minus, n: path] => add(p, PLit { at: at, e: add(p, SUnary { at: at, op: "-", e: n }) }),
     [l: literal] => add(p, PLit { at: at, e: l }),

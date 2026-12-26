@@ -973,6 +973,7 @@ impl Parser {
                 if !self.lexer.has_token("|") {
                     break;
                 }
+                self.refuse_later_alternative_name(&subject_type);
                 let Some(first_or) = self.lexer.has_identifier() else {
                     if !self.first_pass {
                         diagnostic!(self.lexer, Level::Error, "expect variant name after '|'");
@@ -1091,6 +1092,7 @@ impl Parser {
                     if self.lexer.peek_token("=>") || self.lexer.peek_token("}") {
                         break; // dangling comma / trailing arm separator
                     }
+                    self.refuse_later_alternative_name(&subject_type);
                     let Some(vid) = self.lexer.has_identifier() else {
                         if !self.first_pass {
                             diagnostic!(

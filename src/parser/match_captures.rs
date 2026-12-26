@@ -247,6 +247,32 @@ impl Parser {
         (self.pattern_capture_name(field_type), false)
     }
 
+    /// `A | w: B =>` — an arm's name stands before its first alternative and holds whichever one
+    /// matched (`@FR-P-Cap`); before a later one it is refused by name and stepped over
+    /// (`@FR-P-Position`).
+    pub(super) fn refuse_later_alternative_name(&mut self, subject_type: &Type) {
+        let Some(name) = self.lexer.peek_named_arg() else {
+            return;
+        };
+        if !Self::is_binding_name(&name) {
+            return;
+        }
+        if !self.first_pass {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`{name}:` stands before one of an arm's later alternatives — write it before the \
+                 first, `{name}: A | B`, where it names whichever one matched"
+            );
+        }
+        // Bound all the same, so the body does not report the same mistake again.
+        let v = self.pattern_binding(&name, subject_type);
+        self.vars.defined(v);
+        self.vars.in_use(v, true);
+        self.lexer.has_identifier();
+        self.lexer.token(":");
+    }
+
     /// `@FR-P-Cap` — the `name:` in front of a pattern over a value of type `tp`, consumed.  A
     /// struct enum's alternatives keep it: their reader gives each branch its own names
     /// ([`Self::parse_slice_alternation_element`]).
@@ -625,7 +651,17 @@ impl Parser {
     }
 
     pub(super) fn skip_rest_of_slice(&mut self) {
-        while !self.lexer.peek_token("]") && !matches!(self.lexer.peek().has, LexItem::None) {
+        // A slice pattern may hold another one, whose `]` is not this one's.
+        let mut inner = 0;
+        while !matches!(self.lexer.peek().has, LexItem::None) {
+            if self.lexer.peek_token("[") {
+                inner += 1;
+            } else if self.lexer.peek_token("]") {
+                if inner == 0 {
+                    break;
+                }
+                inner -= 1;
+            }
             self.lexer.cont();
         }
         self.lexer.token("]");

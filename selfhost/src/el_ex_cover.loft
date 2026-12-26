@@ -137,6 +137,22 @@ pub fn cover_of(e: el::El, pn: integer, t: ir::TypeT) -> Cover {
       }
       res
     },
+    // A slice pattern of nothing but its rest takes every vector that is there; any other one asks
+    // for a length.
+    PSlice { elems } => if len(elems) == 1 && (e.p.nodes[elems[0]!] is PRest) && !(t is TyOptional) { every_value() } else { some_values() },
+    // A tuple pattern below the arm takes every tuple where each of its elements takes every value.
+    PTuple { elems } => {
+      types: vector<ir::TypeT> = match el_types::peel_link(t) { TyTuple { elems: tes } => tes, _ => [] };
+      if len(types) == 0 || len(types) != len(elems) {
+        return some_values();
+      }
+      all = true;
+      for m in elems {
+        c = cover_of(e, m, types[m#index]!);
+        all = all && c.every;
+      }
+      if all { every_value() } else { some_values() }
+    },
     PLit { e: le } => {
       if le == null {
         return some_values();
