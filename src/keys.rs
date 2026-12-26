@@ -4025,6 +4025,14 @@ pub fn captured_closure_copy() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_CLOSURE_COPY"))
 }
 
+/// `LOFT_NO_BUILT_RECORD_LEAVES=1` — an exit's sweep asks the frame's fn-refs who keeps the record
+/// of the closure the returned value builds (`free_vars::built_records`, `@FR-L-CapKeep`).
+#[must_use]
+pub fn built_record_leaves_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_BUILT_RECORD_LEAVES"))
+}
+
 /// `LOFT_NO_CAPTURED_LOCAL_COPY=1` — a captured local rebound from a whole local names that local's
 /// record instead of copying it (`bind_lowering::captured_whole_copy`, `@FR-B-Copy`, loft#3010).
 /// `LOFT_NO_OWNER_WITNESS=1` says so too: it shows the pointer form the witness releases.
