@@ -193,7 +193,8 @@ def main():
     p.add_argument("program", nargs="*")
     a = p.parse_args()
     start = time.monotonic()
-    index, of = map(int, a.shard.split("/"))
+    index, _, of = a.shard.partition("/")
+    index, of = int(index), int(of)
     chosen = [(len(homes()), f"{n}.loft", x) for n, x in enumerate(a.program)] or programs()[index::of]
     with tempfile.TemporaryDirectory() as into:
         release, old = (version_of(a.old), os.path.abspath(a.old)) if a.old else last_release(into)
