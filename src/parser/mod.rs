@@ -1886,9 +1886,6 @@ pub struct Parser {
     /// Set by `iter_op` when `#fields` is encountered. Holds the struct `def_nr`.
     /// Checked by `parse_for` to take the unrolling path. Reset after use.
     pub(crate) fields_of: u32,
-    /// Template operand types captured for deferred `type_of`, `field_value`, and `type_name`
-    /// inside generic bodies (`@FR-G-Mono`), indexed by the pending marker call's slot id.
-    pub(crate) pending_reflect_types: Vec<Type>,
     /// Outer-scope variable names and types, populated when parsing a lambda body.
     /// When a variable is not found in the lambda's scope but exists here, it is a capture.
     /// Empty when not inside a lambda.
@@ -3069,7 +3066,6 @@ impl Parser {
             declared_fn_names: HashMap::new(),
             positionless_loops: HashSet::new(),
             fields_of: u32::MAX,
-            pending_reflect_types: Vec::new(),
             capture_context: Vec::new(),
             capture_owner: std::collections::HashMap::new(),
             capture_const: std::collections::HashSet::new(),
@@ -3303,10 +3299,11 @@ impl Parser {
     /// ([`Parser::closure_capture_read`]).
     pub(crate) const TV_CAPTURE: &'static str = "tvcapture";
     /// @PLN165 B3b — a call to an overload set whose argument is typed by a TYPE VARIABLE:
-    /// `[Int(source), Int(home source), Text(name), TV_SELECT_ARG…, TV_SELECT_NAMED…]`, its
+    /// `[Int(member of the named file, or -1), Int(the template), Text(name), TV_SELECT_ARG…,
+    /// TV_SELECT_NAMED…]`, its
     /// `result` the type the generic body was typed with.  Each instance lowers it through
     /// [`Parser::call`] with its own argument types ([`Parser::defer_set_call`]).
-    pub(crate) const TV_SELECT: &'static str = "tvselect";
+    pub(crate) const TV_SELECT: &'static str = crate::data::TV_SELECT;
     /// One positional argument of a [`Parser::TV_SELECT`] site: the value, its `result` the
     /// argument's static type, which substitution rewrites to the instance's.
     pub(crate) const TV_SELECT_ARG: &'static str = "tvselectarg";
@@ -3342,11 +3339,31 @@ impl Parser {
     /// writes the named fields over it, as the update of a concrete type does.
     pub(crate) const TV_OBJECT_BASE: &'static str = "tvobjectbase";
 
+    /// The type a pending `type_of`, `type_name` or `field_value` asks of
+    /// ([`Parser::pending_type`]).
+    pub(crate) const TV_TYPE: &'static str = "tvtype";
+
     /// The `tp` a bound `==` is marked with until its schema row is known (`(G-Sat-Eq)`).
     const CONTENT_EQ_PENDING: i32 = i32::MIN;
     /// A `sizeof` whose operand is a bare type variable: `OpSizeofRef(SIZEOF_PENDING, holder)`,
     /// sized at each monomorph from the type the holder is bound to (`resolve_pending_sizeof`).
     const SIZEOF_PENDING: i32 = i32::MIN + 1;
+
+    /// The operand of a call of `op` that names the type variable its instance binds, where the
+    /// call carries a pending marker with one: a definition number, which a header renumbers.
+    pub(crate) fn pending_holder(op: &str, args: &[Value]) -> Option<usize> {
+        let marked = |k: usize, marker: i32| {
+            args.get(k)
+                .is_some_and(|a| matches!(a.unspan(), Value::Int(m) if *m == marker))
+        };
+        match (op, args.len()) {
+            ("OpNot", 3) => marked(1, Self::NULL_PENDING).then_some(2),
+            ("OpSizeofRef", 2) => marked(0, Self::SIZEOF_PENDING).then_some(1),
+            (_, 14) => marked(5, Self::FORMAT_PENDING).then_some(6),
+            (_, 5) => marked(0, Self::FIELDS_PENDING).then_some(1),
+            _ => None,
+        }
+    }
 
     /// The marker a format hole over a bound type variable carries until its instance lowers
     /// it (`append_data`, `@FR-G-Mono`).

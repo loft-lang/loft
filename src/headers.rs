@@ -134,6 +134,11 @@ pub(crate) struct Numbers<'a> {
 /// numbers to the program's (the key is the number after it), else before.
 pub(crate) struct Rows {
     of: std::collections::HashMap<u32, Vec<usize>>,
+    /// Each operator's operands that are a definition's number written as an integer
+    /// ([`crate::data::Data::def_number_args`]).
+    defs: std::collections::HashMap<u32, usize>,
+    /// The operators a pending marker is written on (`Parser::pending_holder`), by name.
+    pending: std::collections::HashMap<u32, &'static str>,
     copy_record: u32,
     program_after: bool,
 }
@@ -142,6 +147,11 @@ impl Rows {
     pub(crate) fn of(data: &Data, program_after: bool) -> Self {
         Rows {
             of: data.type_row_args(),
+            defs: data.def_number_args(),
+            pending: ["OpNot", "OpSizeofRef"]
+                .into_iter()
+                .map(|n| (data.def_nr(n), n))
+                .collect(),
             copy_record: data.def_nr("OpCopyRecord"),
             program_after,
         }
@@ -217,6 +227,14 @@ pub(crate) fn map_type(tp: &mut Type, m: &mut Numbers) {
     }
 }
 
+/// Definition number `d`, held in an expression as an integer; one that is negative names none.
+fn map_number(d: &mut i32, m: &mut Numbers) {
+    if let Ok(mut n) = u32::try_from(*d) {
+        m.def_nr(&mut n);
+        *d = i32::try_from(n).unwrap_or(-1);
+    }
+}
+
 /// Every definition and database type number inside expression `v`: a call's target, a
 /// function reference's, an enum value's type, and the types a block, a function reference
 /// and a nested node carry.  A variable number is the function's own and stays.
@@ -227,6 +245,13 @@ pub(crate) fn map_value(v: &mut Value, m: &mut Numbers) {
             m.def_nr(d);
             if let Some(rows) = m.rows {
                 let op = if rows.program_after { *d } else { program };
+                let named = rows.defs.get(&op).copied().or_else(|| {
+                    let name = rows.pending.get(&op).copied().unwrap_or_default();
+                    crate::parser::Parser::pending_holder(name, args)
+                });
+                if let Some(Value::Int(d)) = named.and_then(|k| args.get_mut(k)) {
+                    map_number(d, m);
+                }
                 for &k in rows.of.get(&op).map_or(&[][..], Vec::as_slice) {
                     if let Some(Value::Int(row)) = args.get_mut(k) {
                         // `OpCopyRecord`'s flag bits stay beside the row (`keys::COPY_TP_MASK`).
@@ -254,18 +279,19 @@ pub(crate) fn map_value(v: &mut Value, m: &mut Numbers) {
         Value::Block(bl) | Value::Loop(bl) => {
             map_type(&mut bl.result, m);
             // A deferred read, write or literal of an OPEN generic instance names the instance
-            // by its definition number, the block's first operand (`Parser::TV_FIELD`).
-            if [
-                crate::parser::Parser::TV_FIELD,
-                crate::parser::Parser::TV_FIELD_SET,
-                crate::parser::Parser::TV_OBJECT,
-            ]
-            .contains(&bl.name)
-                && let Some(Value::Int(d)) = bl.operators.first_mut()
-                && let Ok(mut n) = u32::try_from(*d)
-            {
-                m.def_nr(&mut n);
-                *d = i32::try_from(n).unwrap_or(-1);
+            // by its definition number, the block's first operand (`Parser::TV_FIELD`); a
+            // deferred overload call names its two files each by a definition of it.
+            let numbers = match bl.name {
+                crate::parser::Parser::TV_FIELD
+                | crate::parser::Parser::TV_FIELD_SET
+                | crate::parser::Parser::TV_OBJECT => 1,
+                crate::parser::Parser::TV_SELECT => 2,
+                _ => 0,
+            };
+            for op in bl.operators.iter_mut().take(numbers) {
+                if let Value::Int(d) = op {
+                    map_number(d, m);
+                }
             }
         }
         // The node a span wraps is its child, mapped with the others below.
@@ -835,10 +861,17 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
                         vectors.push(tp);
                     }
                 }
-                if def.source == source && def.def_type() == crate::data::DefType::Function {
+                // A template's body travels, and its rows are looked up where it is placed; one
+                // typed by a variable gets its row with the instance.
+                if def.source == source
+                    && matches!(
+                        def.def_type(),
+                        crate::data::DefType::Function | crate::data::DefType::Generic
+                    )
+                {
                     for v in 0..def.variables.count() {
                         let mut tp = def.variables.tp(v).base().clone();
-                        if !crate::typedef::is_keyed(&tp) {
+                        if !crate::typedef::is_keyed(&tp) || data.mentions_type_var(&tp) {
                             continue;
                         }
                         map_type(
@@ -2605,18 +2638,18 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
     data.closure_shared_vectors
         .extend(shared.into_iter().map(|(d, attr, tp)| ((d, attr), tp)));
     for (mut decl, &d) in decls.into_iter().zip(&p.defs) {
-        // A body the program may copy names tuples, wrappers, instances and type rows that
-        // were not made yet when the file was placed.
+        let def = &mut data.definitions[d as usize];
+        // A body names tuples, wrappers, instances and type rows that were not made yet when
+        // the file was placed.  A template's instances are made in the second pass, which
+        // starts here; a body the program may copy is copied after it.
         if let Some(body) = data.bodies_elsewhere.get_mut(&d) {
             decl.variables.done = false;
-            *body = (
-                std::mem::replace(&mut decl.code, Value::Null),
-                decl.variables,
-            );
-        }
-        let def = &mut data.definitions[d as usize];
-        if def.def_type == crate::data::DefType::Constant {
+            *body = (decl.code, decl.variables);
+        } else if def.def_type == crate::data::DefType::Constant {
             def.code = decl.code;
+        } else if def.def_type == crate::data::DefType::Generic && def.code != Value::Null {
+            def.code = decl.code;
+            def.variables = decl.variables;
         }
         for (a, b) in def.attributes.iter_mut().zip(decl.attributes) {
             a.value = b.value;
