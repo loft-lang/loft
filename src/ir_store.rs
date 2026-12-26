@@ -657,6 +657,12 @@ pub fn materialize_data_at(stores: &mut Stores, root: DbRef, data: &Data) {
         wrs.push(stores).set_field_int(stores, 0, i64::from(d));
         wrs.push(stores).set_field_int(stores, 0, i64::from(p));
     }
+    let answers = r.field_recvec(ds::DATA_ANSWERS_ELSEWHERE, ds::INT_STRIDE);
+    let end = data.returns_elsewhere.keys().max().map_or(0, |d| d + 1);
+    for d in 0..end {
+        let packed = crate::headers::pack_answer(data, d);
+        answers.push(stores).set_field_int(stores, 0, packed);
+    }
 }
 
 // ─── Database type schema materializer (D2a) ─────────────────────────────────

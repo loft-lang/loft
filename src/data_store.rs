@@ -426,8 +426,9 @@ pub(crate) const DATA_USE_NAMES: u32 = 16; // vector<UseName> (loft#1359)
 pub(crate) const DATA_TYPE_VAR_BOUNDS: u32 = 20; // vector<TypeVarBound>
 pub(crate) const DATA_SOURCE_LABELS: u32 = 24; // vector<UseName> (@PLN199 G0b-2)
 pub(crate) const DATA_WALK_REPLACED: u32 = 28; // vector<integer> (@PLN237 H4)
+pub(crate) const DATA_ANSWERS_ELSEWHERE: u32 = 32; // vector<integer>
 /// The root record's size in bytes.
-pub(crate) const DATA_STRIDE: u32 = 32;
+pub(crate) const DATA_STRIDE: u32 = 40;
 /// What a `Data` root CLAIMS: `Store::claim` counts 8-byte words and the block
 /// starts with an 8-byte header (the root's fields begin at byte 8), so a claim
 /// sized from the stride alone leaves the last field in the next block.
@@ -551,38 +552,38 @@ pub(crate) const DBTYPE_LINKED: u32 = 33;
 /// (D2a step 4): `Data` inlined at offset 0, the schema vector at `BUNDLE_TYPES`, and whether
 /// the program declared `#cwd` at `BUNDLE_CWD`.
 pub(crate) const BUNDLE_DATA: u32 = 0;
-pub(crate) const BUNDLE_TYPES: u32 = 32; // right after the inlined 32-byte `Data`
-pub(crate) const BUNDLE_CWD: u32 = 92;
+pub(crate) const BUNDLE_TYPES: u32 = DATA_STRIDE; // right after the inlined `Data`
+pub(crate) const BUNDLE_CWD: u32 = DATA_STRIDE + 60;
 /// `c_libraries: vector<ImageCLib>` (@PLN91 strand 12): the program's C libraries, for the
 /// loft-written C writer's `#c` bindings.
-pub(crate) const BUNDLE_C_LIBRARIES: u32 = 36;
+pub(crate) const BUNDLE_C_LIBRARIES: u32 = DATA_STRIDE + 4;
 /// The persisted roots' layout facts and converter descriptions, the `upgrade` routines'
 /// types and the release names (@PLN91 strand 12, `ir_store::BundleFacts`).
-pub(crate) const BUNDLE_SIDECARS: u32 = 40;
-pub(crate) const BUNDLE_UPGRADES: u32 = 44;
-pub(crate) const BUNDLE_UPGRADE_TYPES: u32 = 48;
-pub(crate) const BUNDLE_OLDEST: u32 = 52;
-pub(crate) const BUNDLE_BRIDGE: u32 = 56;
-pub(crate) const BUNDLE_VERSION: u32 = 60;
+pub(crate) const BUNDLE_SIDECARS: u32 = DATA_STRIDE + 8;
+pub(crate) const BUNDLE_UPGRADES: u32 = DATA_STRIDE + 12;
+pub(crate) const BUNDLE_UPGRADE_TYPES: u32 = DATA_STRIDE + 16;
+pub(crate) const BUNDLE_OLDEST: u32 = DATA_STRIDE + 20;
+pub(crate) const BUNDLE_BRIDGE: u32 = DATA_STRIDE + 24;
+pub(crate) const BUNDLE_VERSION: u32 = DATA_STRIDE + 28;
 /// What the host answers by running the interpreter or the toolchain (@PLN91 strand 12,
 /// `ir_store::BundleFacts`): the reflection table, the TLS lines, the lazy collections' SQL
 /// plans and the lazy drivers, or why they were refused.
-pub(crate) const BUNDLE_REFLECT: u32 = 64;
-pub(crate) const BUNDLE_TLS_LINES: u32 = 68;
-pub(crate) const BUNDLE_SQL_PLANS: u32 = 72;
-pub(crate) const BUNDLE_LAZY_DRIVERS: u32 = 76;
-pub(crate) const BUNDLE_LAZY_REFUSAL: u32 = 80;
+pub(crate) const BUNDLE_REFLECT: u32 = DATA_STRIDE + 32;
+pub(crate) const BUNDLE_TLS_LINES: u32 = DATA_STRIDE + 36;
+pub(crate) const BUNDLE_SQL_PLANS: u32 = DATA_STRIDE + 40;
+pub(crate) const BUNDLE_LAZY_DRIVERS: u32 = DATA_STRIDE + 44;
+pub(crate) const BUNDLE_LAZY_REFUSAL: u32 = DATA_STRIDE + 48;
 /// `Data::open_world` (@PLN91 strand 12): an open program takes no whole-program rewrite, so
 /// the loft-written C writer plans no value records for it, as `Cx::value_records` plans none.
-pub(crate) const BUNDLE_OPEN_WORLD: u32 = 93;
+pub(crate) const BUNDLE_OPEN_WORLD: u32 = DATA_STRIDE + 61;
 /// `consts: vector<ImageConst>` (@PLN91 strand 12): each built constant's store words as the
 /// unit spells them (`c::const_words`), for the loft-written C writer.
-pub(crate) const BUNDLE_CONSTS: u32 = 84;
+pub(crate) const BUNDLE_CONSTS: u32 = DATA_STRIDE + 52;
 /// `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
 /// the parser admitted, which the loft-written pass must find again in the lowered body.
-pub(crate) const BUNDLE_TAIL_SELF_ADMITTED: u32 = 88;
+pub(crate) const BUNDLE_TAIL_SELF_ADMITTED: u32 = DATA_STRIDE + 56;
 /// The bundle root's size in bytes, and its claim in words (see `DATA_ROOT_WORDS`).
-pub(crate) const BUNDLE_STRIDE: u32 = 96;
+pub(crate) const BUNDLE_STRIDE: u32 = DATA_STRIDE + 64;
 
 /// `ImageCLib { name, pkg_dir: text, optional: boolean, shim: text, … }` — one `c_libs::CLibrary`
 /// (the shim's sources, one path per line) and what the host resolved for the C writer.
@@ -1945,6 +1946,7 @@ mod tests {
         assert_eq!(pos(ids.data, "type_var_bounds"), DATA_TYPE_VAR_BOUNDS);
         assert_eq!(pos(ids.data, "source_labels"), DATA_SOURCE_LABELS);
         assert_eq!(pos(ids.data, "walk_replaced"), DATA_WALK_REPLACED);
+        assert_eq!(pos(ids.data, "answers_elsewhere"), DATA_ANSWERS_ELSEWHERE);
         assert_eq!(u32::from(stores.size(ids.data)), DATA_STRIDE);
         assert_eq!(pos(ids.applied_import, "lib_source"), IMPORT_LIB_SOURCE);
         assert_eq!(pos(ids.applied_import, "into_source"), IMPORT_INTO_SOURCE);

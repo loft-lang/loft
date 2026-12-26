@@ -1527,6 +1527,67 @@ pub fn place_ref_call_inner(n: ir::Node) -> ir::Node? {
   }
 }
 
+// What a function answers its caller, as its file's header says it: the class (`@returns`,
+// `use_analysis::own_code`) and how it delivers a heap answer (`delivery_code`), whether it mints
+// no store it answers (`@never_mints`), and what its hidden buffer holds at an exit (`@buffer`).
+pub struct Answer {
+  pub kind: integer,
+  pub base: integer,
+  pub delivery: integer,
+  pub never_mints: boolean,
+  pub buffers: integer,
+}
+
+// `Answer.buffers`: every exit answers the live store handed as the hidden buffer
+// (`headers::BUFFER_LIVE`), or that store or null (`headers::BUFFER_LIVE_OR_NULL`).
+pub const BUFFER_LIVE = 1;
+pub const BUFFER_LIVE_OR_NULL = 2;
+
+// The class and the delivery of function `d_nr`, read off its body.
+pub fn answer_of(b: ir::Bundle, st: St, d_nr: integer) -> Answer {
+  out = Answer { kind: 0, base: 0, delivery: delivery_code(b.data.definitions[d_nr]!), never_mints: false, buffers: 0 };
+  match return_ownership(b, st, d_nr) {
+    Owned => {},
+    Borrowed { base } => {
+      out.kind = 1;
+      out.base = base;
+    },
+    Join { base } => {
+      out.kind = 2;
+      out.base = base;
+    },
+    Unknown => {
+      out.kind = 3;
+    },
+  }
+  out
+}
+
+// `a` as `Data::answers_elsewhere` holds it (`headers::pack_answer`): never 0.
+pub fn pack_answer(a: Answer) -> integer {
+  1 + a.kind + 4 * a.delivery + (if a.never_mints { 16 } else { 0 }) + 32 * a.buffers + 128 * a.base
+}
+
+// What function `d` answers by its header; null for one that is not placed from one.
+pub fn placed_answer(b: ir::Bundle, d: integer) -> Answer? {
+  packed = b.data.answers_elsewhere[d] ?? 0;
+  if packed <= 0 {
+    return null;
+  }
+  v = packed - 1;
+  Answer { kind: v % 4, base: v / 128, delivery: v / 4 % 4, never_mints: v / 16 % 2 == 1, buffers: v / 32 % 4 }
+}
+
+// The class of answer `a` (`use_analysis::own_of_code`).
+fn class_of(a: Answer) -> Own {
+  match a.kind {
+    0 => Owned,
+    1 => Borrowed { base: a.base },
+    2 => Join { base: a.base },
+    _ => Unknown,
+  }
+}
+
 // The class of what function `d_nr` returns, memoised.
 fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
   m = memo_get(st, d_nr);
@@ -1558,6 +1619,14 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
       }
     }
     c = Borrowed { base: base };
+    memo_put(st, d_nr, c);
+    return c;
+  }
+  // A function placed from its header answers what its body answered where it was compiled: a
+  // caller's lowering is the whole build's.
+  placed = placed_answer(b, d_nr);
+  if placed != null {
+    c = class_of(placed!);
     memo_put(st, d_nr, c);
     return c;
   }
@@ -2342,6 +2411,25 @@ fn own_fn_matches_filter(def_name: text, fn_filter: vector<text>) -> boolean {
     }
   }
   false
+}
+
+// `delivery_code` of `heap_return_delivery`: 0 no heap answer, 1 a fresh store the caller frees,
+// 2 the hidden buffer the caller handed, 3 a view of something the callee did not create.
+fn delivery_code(d: ir::Definition) -> integer {
+  ret_t = d.returned[0] ?? ir::TyVoid;
+  if !has_heap_dep(ret_t) {
+    return 0;
+  }
+  deps = depend_of(peel_optional(ret_t));
+  if len(deps) == 0 {
+    return 1;
+  }
+  for dep in deps {
+    if dep != MAX && is_synth_buffer(var_label(d.variables, dep)) {
+      return 2;
+    }
+  }
+  3
 }
 
 // The delivery note (`heap_return_delivery`) — how

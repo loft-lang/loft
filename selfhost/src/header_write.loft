@@ -10,6 +10,8 @@ use load;
 use lib_ids;
 use per_file;
 use opt_names;
+use own;
+use binds;
 use call_groups;
 use scope_placed_facts;
 use opt_non_sentinel;
@@ -671,6 +673,8 @@ pub fn write_header_for_source(
 
   bodied_ix: vector<text> = [];
   fact_lines: vector<text> = [];
+  mint_nothing: vector<text> = [];
+  answers = own::new_state(own::ops_of(b));
   from_defs: vector<integer> = own_defs + stub_defs;
   to_defs: vector<integer> = [for idx2 in 0..len(from_defs) { idx2 }];
 
@@ -700,6 +704,18 @@ pub fn write_header_for_source(
           }
         }
       }
+      an = own::answer_of(b, answers, d_nr);
+      fact_lines += ["@returns {i} {an.kind} {an.base} {an.delivery}"];
+      if binds::never_mints(b, answers.ops, d_nr) {
+        mint_nothing += ["{i}"];
+      }
+      if binds::hidden_return_buffer_attr(def) != null {
+        live = if binds::answers_live_buffer(b, d_nr, []) { own::BUFFER_LIVE } else { 0 };
+        bits = live + if binds::answers_live_buffer_or_null(b, d_nr) { own::BUFFER_LIVE_OR_NULL } else { 0 };
+        if bits != 0 {
+          fact_lines += ["@buffer {i} {bits}"];
+        }
+      }
       tail_c = if len(callees) > 0 { " {callees.join(" ")}" } else { "" };
       fact_lines += ["@calls {i} {own_fk}{tail_c}"];
 
@@ -708,6 +724,10 @@ pub fn write_header_for_source(
         fact_lines += ["@fact {i} {fp.name} {ans}"];
       }
     }
+  }
+
+  if len(mint_nothing) > 0 {
+    fact_lines += ["@never_mints {mint_nothing.join(" ")}"];
   }
 
   stamp = compute_api_stamp(hdr_defs, own_count, fact_lines, type_keys);

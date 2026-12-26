@@ -510,6 +510,13 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
     for &[d, p] in wrs.as_chunks::<2>().0 {
         data.walk_replaced.entry(d).or_default().push(p as u16);
     }
+    let answers = read_u32_list(
+        stores,
+        r.field_recvec(ds::DATA_ANSWERS_ELSEWHERE, ds::INT_STRIDE),
+    );
+    for (d, &packed) in answers.iter().enumerate() {
+        crate::headers::unpack_answer(&mut data, d as u32, packed);
+    }
     data.rebuild_indices();
     data.fn_fields_settled = data.definitions();
     data

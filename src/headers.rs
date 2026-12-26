@@ -1226,6 +1226,39 @@ pub const BUFFER_LIVE: u8 = 1;
 /// [`Header::buffers`]: the function answers its live buffer or null on every exit.
 pub const BUFFER_LIVE_OR_NULL: u8 = 2;
 
+/// What function `d`, placed from its header, answers its caller, as the one number the IR image
+/// holds for it (`own::pack_answer` of `lib/loft_ir`): [`Header::returns`],
+/// [`Header::never_mints`] and [`Header::buffers`].  0 for a function that is not placed.
+#[must_use]
+pub fn pack_answer(data: &Data, d: u32) -> i64 {
+    let Some(&(kind, base, delivery)) = data.returns_elsewhere.get(&d) else {
+        return 0;
+    };
+    let mints = i64::from(data.never_mints_elsewhere.contains(&d));
+    let buffers = data.buffers_elsewhere.get(&d).copied().unwrap_or(0);
+    1 + i64::from(kind)
+        + 4 * i64::from(delivery)
+        + 16 * mints
+        + 32 * i64::from(buffers)
+        + 128 * i64::from(base)
+}
+
+/// Record in `data` what [`pack_answer`] packed for `d`; 0 records nothing.
+pub fn unpack_answer(data: &mut Data, d: u32, packed: u32) {
+    let Some(v) = packed.checked_sub(1) else {
+        return;
+    };
+    data.returns_elsewhere
+        .insert(d, ((v % 4) as u8, (v / 128) as u16, (v / 4 % 4) as u8));
+    if v / 16 % 2 == 1 {
+        data.never_mints_elsewhere.insert(d);
+    }
+    let buffers = (v / 32 % 4) as u8;
+    if buffers != 0 {
+        data.buffers_elsewhere.insert(d, buffers);
+    }
+}
+
 /// [`Header::buffers`]: by place among the file's declarations, what each loft function with a
 /// hidden return buffer answers.
 fn buffers_of(data: &Data, own: &[u32]) -> Vec<(u32, u8)> {
