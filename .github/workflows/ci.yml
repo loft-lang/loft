@@ -918,7 +918,8 @@ jobs:
       # backends, asserting value / halt / leak AND accept-vs-reject (driver)
       # agreement across `--dump` / `--interpret` / `--native`.  It is `#[ignore]`
       # in the default suite (rustc per program is too heavy for the per-PR path),
-      # so it runs HERE on the DAILY schedule + push-to-main ONLY — never on a PR —
+      # so it runs HERE on the DAILY schedule + push-to-main ONLY — never on a PR, whose commit
+      # had it on `integration-ready` (`ready-checks.yml`, job `oracle`) —
       # and Linux-only (the comparison is platform-independent, no value 3×).  A
       # caught divergence fails the nightly, visible within a day and off the PR
       # critical path.  This is the automatic gate for the oracle that the manual
