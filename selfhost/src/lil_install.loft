@@ -307,7 +307,8 @@ pub fn install_in_line(got: const Source, name: text, range: text, line: text, r
   if !lil_registry_cache::replace_file(o.lock_path, lil_registry_cache::bytes_of(lil_lock::written(lock))) {
     return failed("write lockfile: cannot write {o.lock_path}");
   }
-  out
+  // loft#3072: as the last line the Rust copies `out` and never frees it.
+  return out;
 }
 
 pub fn report_text(r: const Report) -> text {

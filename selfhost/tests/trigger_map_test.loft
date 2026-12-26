@@ -4,6 +4,7 @@
 // @FR-Disp-Trigger — the map from a method to its package (`lil_trigger_map`): the release an install
 // would take speaks for its package, a name two packages offer is chosen for neither, and the map is
 // made again when the index changes.
+// @ARGS: --lib lib/loft_syntax/src
 
 use el_triggers;
 use lil_release;

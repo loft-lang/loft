@@ -202,6 +202,13 @@ pub fn headers(sources: vector<text>, all: vector<text>, runtime_dir: text) -> v
 // loft, so they are the ones its programs run.
 BODIES = "loft_bodies.c";
 
+// That file with no body in it: every lookup and call answers -1.  With the case mapping `crt.c` takes
+// from the bodies, by ASCII case: without it the library names a function nothing defines, and no
+// program links against it.
+pub fn bodies_stand_in() -> text {
+  "static loft_text loft_text_lower(loft_cx *cx, loft_str s) {{ loft_text t = loft_text_own(cx, s); for (size_t i = 0; i < t.len; i++) if (t.p[i] >= 'A' && t.p[i] <= 'Z') ((char *) t.p)[i] += 32; return t; }}\nint64_t loft_body_find(const char *name, int64_t len) {{ (void) name; (void) len; return -1; }}\nint64_t loft_body_call(int64_t entry, int64_t stk, int64_t sp) {{ (void) entry; (void) stk; (void) sp; return -1; }}\nint64_t loft_body_call_dest(int64_t entry, int64_t stk, int64_t sp, int64_t s, int64_t r, int64_t p) {{ (void) entry; (void) stk; (void) sp; (void) s; (void) r; (void) p; return -1; }}\n"
+}
+
 fn wants_bodies(sources: vector<text>) -> boolean {
   for s in sources {
     if (file(s).content() ?? "").contains(BODIES) {
@@ -255,7 +262,7 @@ pub fn stage(dir: text, sources: vector<text>, all: vector<text>, runtime_dir: t
     r = command(own_program(), ["--emit-c-bodies", "{dir}/{BODIES}", stub]).run(timeout: 300000);
     if !r.ok || !exists("{dir}/{BODIES}") {
       eprintln("loft: the compiled standard-library bodies were not written ({r.stderr.trim()}); their loft bodies run");
-      _ = file("{dir}/{BODIES}").write("int64_t loft_body_find(const char *name, int64_t len) {{ (void) name; (void) len; return -1; }}\nint64_t loft_body_call(int64_t entry, int64_t stk, int64_t sp) {{ (void) entry; (void) stk; (void) sp; return -1; }}\nint64_t loft_body_call_dest(int64_t entry, int64_t stk, int64_t sp, int64_t s, int64_t r, int64_t p) {{ (void) entry; (void) stk; (void) sp; (void) s; (void) r; (void) p; return -1; }}\n");
+      _ = file("{dir}/{BODIES}").write(bodies_stand_in());
     }
   }
   any

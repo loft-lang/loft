@@ -4,6 +4,7 @@
 // @I77 — the version a `use` takes from the registry: the newest release its declarations accept,
 // one answer for a whole run, the needs of a published library chosen together, and the network
 // asked only for what is not here.
+// @ARGS: --lib lib/loft_syntax/src
 
 use el_ask_registry;
 use lil_auto_install;

@@ -502,32 +502,36 @@ def _exec_env_sig(cenv, check_df):
     return [bool(check_df), [[k, cenv.get(k, "")] for k in keys if cenv.get(k)]]
 
 
-def _pkg_shim_sos(f, libs):
-    """Built `[c] shim` shared objects (`native-auto/lib*_shim_*.so` / `.dylib`) for `f`'s package
-    and any `--lib` package directories."""
-    cand_dirs = []
-    cur = os.path.dirname(os.path.abspath(f))
+def _package_dir(d):
+    """The directory of the package `d` lies in, or None."""
+    cur = os.path.abspath(d)
     for _ in range(3):
         if os.path.isfile(os.path.join(cur, "loft.toml")):
-            cand_dirs.append(cur)
-            break
-        parent = os.path.dirname(cur)
-        if parent == cur:
-            break
-        cur = parent
-    for d in libs:
-        ad = os.path.abspath(d)
-        for p in (ad, os.path.dirname(ad)):
-            if os.path.isfile(os.path.join(p, "loft.toml")) and p not in cand_dirs:
-                cand_dirs.append(p)
-    out = []
-    for p in cand_dirs:
-        na = os.path.join(p, "native-auto")
-        if os.path.isdir(na):
-            for pat in ("lib*_shim_*.so", "lib*_shim_*.dylib", "*_shim_*.dll"):
-                for so in sorted(glob.glob(os.path.join(na, pat)), key=os.path.getmtime):
-                    if so not in out:
-                        out.append(so)
+            return cur
+        cur = os.path.dirname(cur)
+    return None
+
+
+def _pkg_shim_sos(f, libs):
+    """The built `[c] shim` of `f`'s package, of every package it depends on by path, and of any
+    `--lib` package.  Of a package's builds only the newest: each is made of other sources, and two
+    in one process are two runtimes, each with stores of its own."""
+    todo = [d for d in (_package_dir(os.path.dirname(os.path.abspath(f))), *(_package_dir(d) for d in libs)) if d]
+    seen, out = set(), []
+    while todo:
+        p = os.path.realpath(todo.pop(0))
+        if p in seen:
+            continue
+        seen.add(p)
+        with open(os.path.join(p, "loft.toml"), encoding="utf-8") as fh:
+            manifest = fh.read()
+        for rel in re.findall(r'^\s*[\w-]+\s*=\s*\{[^}\n]*\bpath\s*=\s*"([^"]+)"', manifest, re.M):
+            if os.path.isfile(os.path.join(p, rel, "loft.toml")):
+                todo.append(os.path.join(p, rel))
+        built = [so for pat in ("lib*_shim_*.so", "lib*_shim_*.dylib", "*_shim_*.dll")
+                 for so in glob.glob(os.path.join(p, "native-auto", pat))]
+        if built:
+            out.append(max(built, key=os.path.getmtime))
     return tuple(out)
 
 

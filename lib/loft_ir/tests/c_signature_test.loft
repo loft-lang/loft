@@ -1,0 +1,187 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I74 — what a `#c` signature is read as, what it refuses, and how a call is laid out by it.
+
+use ir;
+use c_signature;
+
+LP64 = c_signature::Target { long_bits: 64, char_signed: true, loft_bits: 64 };
+WIN = c_signature::Target { long_bits: 32, char_signed: true, loft_bits: 64 };
+ARM = c_signature::Target { long_bits: 64, char_signed: false, loft_bits: 64 };
+
+fn sig(s: text) -> c_signature::Signature {
+  why = "";
+  r = c_signature::parse("sym", s, LP64, why);
+  assert(r != null, "{s}: {why}");
+  r!
+}
+
+fn refusal(s: text) -> text {
+  why = "";
+  r = c_signature::parse("sym", s, LP64, why);
+  assert(r == null, "{s} is refused");
+  why
+}
+
+fn returned(s: text, on: c_signature::Target) -> text {
+  why = "";
+  r = c_signature::parse("sym", s, on, why);
+  if r == null { why } else { r.ret.spelling() }
+}
+
+fn int() -> ir::TypeT {
+  ir::TyInteger { spec: ir::IntegerSpec { min: -9223372036854775807, max: 9223372036854775807, not_null: false, forced_size: 8 } }
+}
+
+fn narrow(min: integer, max: integer, bytes: integer) -> ir::TypeT {
+  ir::TyInteger { spec: ir::IntegerSpec { min: min, max: max, not_null: true, forced_size: bytes } }
+}
+
+fn string() -> ir::TypeT {
+  ir::TyText { dep: [] }
+}
+
+fn many(t: ir::TypeT) -> ir::TypeT {
+  ir::TyVector { inner: t, dep: [] }
+}
+
+fn plan(params: vector<ir::TypeT>, s: text) -> text {
+  p = c_signature::plan([for t in params { c_signature::shape_of(t, false) }], sig(s));
+  if p == null { "none" } else { p.join(" ") }
+}
+
+// Each problem on a line of its own.
+fn wrong(params: vector<ir::TypeT>, ret: ir::TypeT, s: text) -> text {
+  c_signature::check(sig(s), params, [for t in params { "P{t#index + 1}" }], ret, "R", false).join("\n")
+}
+
+#test
+fn test_the_spellings_a_header_shows() {
+  s = sig("const char*(void*, int)");
+  assert(s.ret.kind == "ptr" && s.ret.konst && s.ret.pointee == "char" && len(s.params) == 2, s.ret.spelling());
+  assert(!s.params[0]!.konst && s.params[1]!.spelling() == "signed 32-bit integer", s.params[1]!.spelling());
+  assert(len(sig("void()").params) == 0 && len(sig("void(void)").params) == 0, "no parameters");
+  assert(sig("size_t(const char*)").ret.spelling() == "unsigned 64-bit integer", "size_t");
+  assert(sig("unsigned   long  int ( double )").ret.spelling() == "unsigned 64-bit integer", "spaces between words");
+}
+
+#test
+fn test_long_and_char_are_the_machines() {
+  assert(returned("long(int)", LP64) == "signed 64-bit integer", "LP64");
+  assert(returned("long(int)", WIN) == "signed 32-bit integer", "Windows");
+  assert(returned("unsigned long(int)", WIN) == "unsigned 32-bit integer", "Windows, unsigned");
+  assert(returned("long long(int)", WIN) == "signed 64-bit integer", "long long is 64 everywhere");
+  assert(returned("char()", LP64) == "signed 8-bit integer" && returned("char()", ARM) == "unsigned 8-bit integer", "char");
+  assert(returned("signed char()", ARM) == "signed 8-bit integer", "a written sign wins");
+}
+
+#test
+fn test_what_is_no_signature() {
+  e = refusal("struct timeval(int)");
+  assert(e.starts_with("in the return type of `struct timeval(int)`: `struct timeval` is not a C type") && e.contains("shim"), e);
+  e = refusal("int(int, ...)");
+  assert(e.starts_with("a variadic C function cannot be bound directly") && e.contains("ANSI-C shim"), e);
+  assert(refusal("int").starts_with("`int` is not a C signature"), refusal("int"));
+  assert(refusal("int(int").contains("missing its closing `)`"), refusal("int(int"));
+  assert(refusal("int(void, int)").starts_with("`void` is not a parameter type"), refusal("int(void, int)"));
+  assert(refusal("int(*)").contains("a pointer needs a pointee type"), refusal("int(*)"));
+}
+
+#test
+fn test_a_float_comes_back_and_does_not_go_in() {
+  e = wrong([ir::TyFloat], ir::TyFloat, "double(double)");
+  assert(e.contains("parameter 1 is a 64-bit float, which travels in an SSE register") && e.contains("by POINTER"), e);
+  assert(wrong([many(ir::TyFloat)], ir::TyFloat, "double(const double*, int64_t)") == "", "a double answered");
+  assert(wrong([], ir::TySingle, "float()") == "", "a float answered");
+  assert(wrong([], ir::TyFloat, "float()").contains("must return `single`, not `R`"), "a float is a single");
+  assert(wrong([], ir::TyFloat, "int()").contains("comes back only from a C `float` or `double`"), "no float from an int");
+}
+
+#test
+fn test_a_vector_is_a_pointer_with_a_count_where_c_has_one() {
+  ints = [many(int())];
+  assert(plan(ints, "long(const long*, long)") == "vc", plan(ints, "long(const long*, long)"));
+  assert(plan(ints, "long(const long*)") == "v", plan(ints, "long(const long*)"));
+  assert(wrong(ints, int(), "long(const long*, long, long)").contains("between 1 and 2"), "three");
+  // A count goes where the rest still fits.
+  assert(plan([many(ir::TyFloat), int(), many(ir::TyFloat)], "int64_t(const double*, int64_t, const double*, int64_t)") == "v s vc", "looked ahead");
+  // Fortran's `dgemm_`: thirteen arguments, thirteen pointers.
+  f = many(ir::TyFloat);
+  i = many(int());
+  g = plan([string(), string(), i, i, i, f, f, i, f, i, f, f, i], "void(const char*, const char*, const int64_t*, const int64_t*, const int64_t*, const double*, const double*, const int64_t*, const double*, const int64_t*, const double*, double*, const int64_t*)");
+  assert(g == "t t v v v v v v v v v v v", g);
+}
+
+#test
+fn test_an_element_is_read_at_its_own_width() {
+  e = wrong([many(ir::TyFloat)], int(), "int(const float*)");
+  assert(e.contains("8-byte float elements") && e.contains("striding 4 bytes"), e);
+  e = wrong([many(int())], int(), "int(const double*)");
+  assert(e.contains("the same width read as floats"), e);
+  assert(wrong([many(int())], int(), "int(const void*)") == "", "opaque");
+  assert(wrong([many(narrow(0, 255, 1))], int(), "int(const unsigned char*)") == "", "unsigned bytes");
+  assert(wrong([many(narrow(-127, 127, 1))], int(), "int(const signed char*)").contains("narrow SIGNED"), "signed bytes");
+  assert(wrong([many(string())], int(), "int(const char*)").contains("`vector<text>` cannot cross"), "texts");
+}
+
+#test
+fn test_what_does_not_cross() {
+  e = wrong([ir::TyReference { n: 0, dep: [] }], int(), "long(void*)");
+  assert(e.starts_with("parameter 1 cannot be bound: a reference to a loft record") && e.contains("may move them"), e);
+  e = wrong([ir::TyOptional { inner: int() }], int(), "long(long)");
+  assert(e.contains("no null model") && e.contains("??"), e);
+  assert(wrong([int()], int(), "long(long)") == "", "its non-null sibling does");
+  e = wrong([int(), string()], int(), "long(long, long)");
+  assert(e == "parameter 2 is `P2` in loft but `signed 64-bit integer` in C — a text crosses as a NUL-terminated `const char*`", e);
+}
+
+#test
+fn test_what_comes_back() {
+  assert(wrong([string()], int(), "void*(const char*)") == "" && wrong([int()], int(), "long(void*)") == "", "a handle, both ways");
+  assert(wrong([], string(), "const char*()") == "" && wrong([], ir::TyOptional { inner: string() }, "char*()") == "", "a string, or none");
+  assert(wrong([], string(), "void*()").contains("cannot come back as a loft `text`"), "no string");
+  assert(wrong([], ir::TyOptional { inner: int() }, "int()").starts_with("the return type cannot be bound"), "a nullable number");
+  assert(wrong([int()], int(), "void(int)").contains("but the C signature returns `void`"), "nothing");
+  assert(wrong([int()], ir::TyVoid, "int(int)").starts_with("the loft declaration returns nothing"), "unwanted");
+}
+
+// How many ways `params` from `i` on can take the C ones from `c` on, counted one by one.
+fn readings(params: vector<c_signature::Shape>, s: c_signature::Signature, i: integer, c: integer) -> integer {
+  if i == len(params) {
+    return if c == len(s.params) { 1 } else { 0 };
+  }
+  n = 0;
+  for o in c_signature::options(params[i]!, s, c) {
+    n += readings(params, s, i + 1, c + c_signature::slots(o));
+  }
+  n
+}
+
+// Every loft list up to three long against every C list up to four: at most one reading, and `plan`
+// finds it exactly then.
+#test
+fn test_no_declaration_has_two_readings() {
+  kinds = [c_signature::shape_of(string(), false), c_signature::shape_of(int(), false), c_signature::shape_of(many(ir::TyFloat), false)];
+  tried = 0;
+  for lmask in 0..39 {
+    // 3, 9 and 27 lists of one, two and three.
+    lp = if lmask < 3 { 1 } else if lmask < 12 { 2 } else { 3 };
+    m = if lmask < 3 { lmask } else if lmask < 12 { lmask - 3 } else { lmask - 12 };
+    shapes: vector<c_signature::Shape> = [];
+    for _ in 0..lp {
+      shapes += [kinds[m % 3]!];
+      m = m / 3;
+    }
+    for cp in 1..5 {
+      for cmask in 0..1 << cp {
+        s = sig("void({[for b in 0..cp { if (cmask >> b) & 1 == 1 { "int64_t" } else { "void*" } }].join(", ")})");
+        n = readings(shapes, s, 0, 0);
+        assert(n <= 1, "{n} readings of {lmask} against {cp}/{cmask}");
+        assert((n == 1) == (c_signature::plan(shapes, s) != null), "planned where one exists: {lmask} against {cp}/{cmask}");
+        tried += 1;
+      }
+    }
+  }
+  assert(tried == 1170, "{tried} tried");
+}
