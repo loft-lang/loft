@@ -3,7 +3,7 @@
 //
 // Expression elaboration, part: `@FR-E-Asgn-Compound` — `place op= e` whose right side changes
 // that same place is refused, and so is the written-out `place = place op e` (@C215; the Rust front
-// end's `compound_writes`, which says why).  Part of assignment (`@F15`).
+// end's `compound_writes`, which says why).  Part of assignment (`@F21`).
 use ir;
 use syntax::*;
 use el;

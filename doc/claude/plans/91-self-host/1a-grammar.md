@@ -152,8 +152,10 @@ Precedence climbing over `mod.rs OPERATORS`, loosest first:
 OpExpr     <- Unary (BinOp Unary / 'is' IsRhs / 'as' Type '?'?)*     operators.rs parse_operators
 IsRhs      <- Ident ('{' Ident (',' Ident)* ','? '}' &'{')?           control.rs parse_is_variant
 Unary      <- ('&' / '!' / '~' / '-') Postfix / Postfix               vectors.rs parse_single
-Postfix    <- Primary ( '.' (Int / Ident Args?) / '[' Index ']' / Args / '?' / Bang )*
+Postfix    <- Literal ( '.' (Int / Ident Args?) / '[' Index ']' / '?' / Bang )*
+            / Primary ( '.' (Int / Ident Args?) / '[' Index ']' / Args / '?' / Bang )*
                                                                       operators.rs parse_part_inner
+Literal    <- Int / Float / StringLit / Char / 'true' / 'false' / 'null'      no function: a `(` after one opens the next expression
 Bang       <- '!' glued to the operand (no space before it)
 Args       <- '(' ( Arg (',' Arg)* ','? )? ')'      Arg <- (Ident ':' !':')? Expr
 Index      <- '(' Expr (',' Expr)* ')' '..' ( '(' Expr (',' Expr)* ')' / ':' Expr )?
