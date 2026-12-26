@@ -2243,9 +2243,24 @@ fn is_strict_holder_prefix(b: ir::Bundle, gp: el_walk_rec::ReplacePlace, src_pla
 // `@FR-L-CapHeap`: a record a lambda captured is the caller's as an argument is, so each capture
 // counts as one more parameter (`shares_a_captured_store`).
 fn shares_a_param_store(e: el::El, d_nr: integer, p: el_walk_rec::ReplacePlace, src_places: vector<el_walk_rec::ReplacePlace>) -> boolean {
-  others = el_walk_places::store_sharing_params(e, d_nr, p.root);
+  if shares_an_argument_store(e, d_nr, p, src_places) {
+    return true;
+  }
   for sp in src_places {
-    if others.contains(sp.root) || shares_a_captured_store(e, d_nr, p, sp) {
+    if shares_a_captured_store(e, d_nr, p, sp) {
+      return true;
+    }
+  }
+  false
+}
+
+fn shares_an_argument_store(e: el::El, d_nr: integer, p: el_walk_rec::ReplacePlace, src_places: vector<el_walk_rec::ReplacePlace>) -> boolean {
+  others = el_walk_places::store_sharing_params(e, d_nr, p.root);
+  if len(others) == 0 {
+    return false;
+  }
+  for sp in src_places {
+    if others.contains(sp.root) {
       return true;
     }
   }
@@ -2444,7 +2459,7 @@ fn scan_node_reorders(
     if places_match_same_vec(e.b, rp, src_places) || shares_a_param_store(e, env.d_nr, rp, src_places) {
       if exits_after {
         has_terminal_reorder = true;
-      } else {
+      } else if places_match_same_vec(e.b, rp, src_places) || shares_an_argument_store(e, env.d_nr, rp, src_places) {
         refused = true;
         vname = display_vec_name(f, rp.root);
         env.diags += [WalkDiag {
@@ -3023,6 +3038,17 @@ fn walk_decline_reason(
   for gp in call_grows {
     if is_strict_holder_prefix(e.b, gp, src_places) {
       el_walk_places::push_unique_place(grown, gp);
+    }
+  }
+  // `@FR-I-Position` — a reorder of what MAY be the walked vector under a capture's name: the walk
+  // is registered, so the reorder halts where it is that vector and only there.
+  for s in body_stmts {
+    for rp in stmt_reordered_places(e, f, s, env, reorder_map, move_map, grow_map) {
+      for sp in src_places {
+        if shares_a_captured_store(e, env.d_nr, rp, sp) {
+          return "reorder_capture";
+        }
+      }
     }
   }
   why = move_reason(e, f, env, src_places, direct_moves, call_moves, shared_at_calls);

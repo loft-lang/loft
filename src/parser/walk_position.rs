@@ -2147,7 +2147,9 @@ impl Parser {
                     {
                         if exits_after {
                             *has_terminal_reorder = true;
-                        } else {
+                        } else if places_match_same_vec(&rp, src_places, &self.database)
+                            || self.shares_an_argument_store(env.d_nr, &rp, src_places)
+                        {
                             *refused = true;
                             let vname = display_vec_name(&self.vars, rp.root);
                             env.diagnostics.push((
@@ -2212,11 +2214,20 @@ impl Parser {
         p: &ReplacePlace,
         src_places: &[ReplacePlace],
     ) -> bool {
-        let others = crate::data::store_sharing_params(&self.data, d_nr, p.root);
-        !others.is_empty() && src_places.iter().any(|sp| others.contains(&sp.root))
+        self.shares_an_argument_store(d_nr, p, src_places)
             || src_places
                 .iter()
                 .any(|sp| self.shares_a_captured_store(d_nr, p, sp))
+    }
+
+    fn shares_an_argument_store(
+        &self,
+        d_nr: u32,
+        p: &ReplacePlace,
+        src_places: &[ReplacePlace],
+    ) -> bool {
+        let others = crate::data::store_sharing_params(&self.data, d_nr, p.root);
+        !others.is_empty() && src_places.iter().any(|sp| others.contains(&sp.root))
     }
 
     /// May `a` and `b`, one of them at least in a lambda's capture, name one store: two
@@ -2866,6 +2877,17 @@ impl Parser {
             if is_strict_holder_prefix(gp, src_places, &self.database) {
                 push_unique(grown, gp.clone());
             }
+        }
+        // `@FR-I-Position` — a reorder of what MAY be the walked vector under a capture's name:
+        // the walk is registered, so the reorder halts where it is that vector and only there.
+        if body_stmts.iter().any(|s| {
+            self.stmt_reordered_places(s, env).iter().any(|rp| {
+                src_places
+                    .iter()
+                    .any(|sp| self.shares_a_captured_store(env.d_nr, rp, sp))
+            })
+        }) {
+            return Some("reorder_capture");
         }
         if let Some(why) = self.move_reason(env, src_places, &direct_moves, &call_moves) {
             return Some(why);

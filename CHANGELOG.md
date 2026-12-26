@@ -558,6 +558,17 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A lambda that walks a captured list keeps its place when another name changes it.**  In
+`f = fn(q: O) { for x in o.items { q.items.remove(0); … } }`, called with `o` itself, the walk
+skipped every other element, and an insert gave the new element again and again.  A lambda holding
+one record under two captured names read missing values from a `sorted`, `index` or `hash`.  The
+walk now gives each element once, as it does in a function handed the record twice, and a `sort`
+or `reverse` of the walked list through the other name stops the program instead of mixing up
+the walk.
+
+**A link to a nullable field's record works in a lambda.**  `q = &o.o!` with `o` captured stopped
+the compiler with an internal error, or lost the write where `q` was bound a second time.
+
 **Logging from several threads.**  Workers of a `par` loop that log at once shared one unguarded
 table in a compiled program, and records could be lost or mixed.  Each thread now counts
 and writes on its own, and its counts are added to its starter's when it ends.
