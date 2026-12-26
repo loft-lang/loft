@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I77 — Registry / manifest / lockfile resolution
 
 //! The names a package's own `loft.toml` may hold.  The list is `index/manifest_names.tsv`,
 //! the one place a name is added; `scripts/manifest_names.py check` holds every reader against
