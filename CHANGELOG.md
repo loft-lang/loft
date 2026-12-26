@@ -643,6 +643,10 @@ value you wrote.  **If you saved such values:** a store written by an earlier re
 for each of them, and which variant it was is not in the file, so it cannot be recovered.  The
 rest of that store loads as it was, and what you save from now on is right.
 
+**A constant works wherever its type is declared.**  With `ONE = Pk { a: 3 }` written above
+`struct Pk`, a function above both that printed `{ONE}` or a list of `Pk` printed nothing, and
+`ROWS[1]!.a` there was refused.  Such a constant now reads the same from anywhere in the file.
+
 **`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
 hand each element to your function and never look at it.  A `map` over a keyed collection that
 answers such a value keeps its type as well.
@@ -1132,6 +1136,10 @@ program ("a store was freed twice") or leaked one value.  Any other name was rig
 `fn rd(f: &H) { cur = first(f); f.a = []; … }`, where `first` answers an element of `f` or a new
 record, an interpreted program read the element after it was gone: it answered the new value, or
 stopped on freed memory.  `cur` is now a copy, as it was in a compiled program.
+
+**A returned closure keeps what the closure inside it captured.**  With `f` bound to one closure over
+`v`, and to another in a branch, `return fn() { f() + 1 }` could read `v` after it was released: a wrong
+answer, or a stop (#3073).
 
 **A closure over `k = part(x)` changes `k` only, also where a `??` read `k` first.**  With
 `y = k.o ?? k.f` before the closure, the program stopped ("a store was freed twice").

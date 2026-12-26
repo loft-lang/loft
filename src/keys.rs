@@ -4124,6 +4124,16 @@ pub fn captured_bind_copy_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_BIND_COPY"))
 }
 
+/// `LOFT_NO_CAPTOR_LEAVER=1` — a capture two closures of one fn-ref share keeps the last one built
+/// as its only owner where the fn-ref leaves inside a closure that captured it
+/// (`capture_adoption::group_leaver_is_per_run`): on the run that kept the other closure the frame
+/// frees the capture the returned one goes on reading (`@FR-L-CapOne`).
+#[must_use]
+pub fn captor_leaver_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CAPTOR_LEAVER"))
+}
+
 /// `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS=1` — a record that stays in its frame keeps owning a
 /// join-bound capture reassigned after the build (`capture_adoption`): its cascade and the
 /// frame's arm release free the same store.

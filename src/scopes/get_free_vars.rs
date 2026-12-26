@@ -7,7 +7,7 @@
 
 use super::backings::member_backing;
 use super::capture_adoption::{
-    closure_record_leaves_frame, closure_records_of_source, left_behind_records,
+    closure_record_leaves_frame, closure_records_of_source, leaver_slots, left_behind_records,
     link_written_closure_records, owning_record_locals, per_run_capture_owners,
 };
 use super::capture_builds::{
@@ -806,7 +806,13 @@ impl Scopes<'_> {
                     let hook = owner
                         .filter(|o| guarded_hooks.insert(*o))
                         .and_then(|o| self.scope_end_drop(function, o, data));
-                    guarded.push(free_unless_leaver_holds(v, &owners, &rets, hook, data));
+                    let captors: Vec<_> = owners
+                        .iter()
+                        .map(|&(r, _)| leaver_slots(data, function, self.d_nr, r, &rets))
+                        .collect();
+                    guarded.push(free_unless_leaver_holds(
+                        v, &owners, &rets, &captors, hook, data,
+                    ));
                 } else if !emit
                     && captured_ref
                     && stands_in

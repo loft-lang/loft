@@ -2060,7 +2060,9 @@ pub(super) fn record_lets_go(record: u16, off: i32, data: &Data) -> Value {
 /// Every record in `owners` adopted the capture, at field offset `off`.  First, each record
 /// that is there and is not one the return hands out (by store identity) lets go of the field,
 /// so its cascade, run at its own release later in this sweep, frees nothing of it: a record
-/// left behind never frees (`(L-CapOwn)`).  `rets` are the fn-refs this return may hand out.
+/// left behind never frees (`(L-CapOwn)`).  `rets` are the fn-refs this return may hand out, and
+/// `captors` the closures it may hand out that hold the record in a slot of theirs, one list per
+/// owner ([`super::capture_adoption::leaver_slots`]).
 /// Then the frame frees the store unless a record still holds the field — the one that
 /// leaves, which takes the release over.  With none returned every record lets go and the
 /// frame's release is the one.
@@ -2068,6 +2070,7 @@ pub(super) fn free_unless_leaver_holds(
     v: u16,
     owners: &[(u16, i32)],
     rets: &[u16],
+    captors: &[Vec<super::capture_adoption::LeaverSlot>],
     hook: Option<Value>,
     data: &Data,
 ) -> Value {
@@ -2085,7 +2088,7 @@ pub(super) fn free_unless_leaver_holds(
         )
     };
     let mut out = Vec::new();
-    for &(r, off) in owners {
+    for (i, &(r, off)) in owners.iter().enumerate() {
         let detach = Value::Call(
             data.def_nr("OpSetDbRef"),
             vec![
@@ -2105,6 +2108,38 @@ pub(super) fn free_unless_leaver_holds(
                 Value::Null,
             )
         });
+        // Nor held by a closure the return hands out, down to the slot that names the record.
+        let distinct = |r: u16, held: Value| {
+            Value::Call(data.def_nr("OpDistinctStore"), vec![Value::Var(r), held])
+        };
+        let detach = captors
+            .get(i)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .rev()
+            .fold(detach, |inner, slot| {
+                let mut holds = Value::Boolean(true);
+                if let (Some(h), Some(&(outer, _))) = (slot.ret, slot.path.last()) {
+                    holds = v_if(
+                        distinct(outer, call("OpFnRefClosure", h, data)),
+                        Value::Boolean(false),
+                        holds,
+                    );
+                }
+                for (n, &(captor, at)) in slot.path.iter().enumerate() {
+                    let inner_record = if n == 0 { r } else { slot.path[n - 1].0 };
+                    holds = v_if(
+                        present(captor),
+                        v_if(
+                            distinct(inner_record, field(captor, at)),
+                            Value::Boolean(false),
+                            holds,
+                        ),
+                        Value::Boolean(false),
+                    );
+                }
+                v_if(holds, Value::Null, inner)
+            });
         out.push(v_if(present(r), detach, Value::Null));
     }
     let kept = owners

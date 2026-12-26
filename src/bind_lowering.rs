@@ -1830,6 +1830,11 @@ fn re_arm(
             // `LOFT_NO_FRESH_COPY_OF_VIEW=1`.
             && !(!rb.rhs_may_alias_v && !crate::keys::fresh_copy_of_view_off()))
         && !function.is_view_elided(v)
+        // `@FR-B-RefType-Return` — a call that answers a PLACE (`-> &S`), bound into a local that
+        // keeps its deps, is a view of the argument, as at a first bind.  A witnessed local's
+        // witness takes no store from it (`scopes::witness_set_kind`), so nothing released the
+        // copy the interpreter made here.
+        && !(data.def(fn_nr).returned_ref && !rb.owned_ref && !tp.depend().is_empty())
         // `@FR-O-Move` — an answer the callee minted in the buffer it was handed transfers to
         // the binding at every bind, as the first-bind arm and the C writer take it: the
         // displaced free is witnessed by that buffer (`buffer_witness`), and the scope pass
