@@ -10,7 +10,10 @@
 //! of the files it compiled and keeps every other row, so a file served from the cache keeps
 //! what its last build measured.  Times are milliseconds of wall clock, memory the peak
 //! resident size in KiB the kernel reported when the process was reaped
-//! (`platform::process::Ran::peak_kib`): measuring costs no sampling.  Nothing is printed.
+//! (`platform::process::Ran::peak_kib`).  Under `LOFT_BUILD_TIMES` a program's own front end
+//! is counted per file as well, by sampling (`timeout::file_samples`), and on Linux the C
+//! compiler is started so that its peak is its own (`platform::process::measured`).  Nothing
+//! is printed.
 //!
 //! The table lies beside the headers (`LOFT_WRITE_HEADERS`, else `LOFT_HEADERS`), or in the
 //! unit cache of a split build that has no header directory.  Written under a temporary name

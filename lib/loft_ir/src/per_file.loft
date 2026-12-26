@@ -171,6 +171,10 @@ pub struct PlacedState {
   pub parsed_facts_elsewhere: vector<PlacedFact>,
   pub bare_uses: vector<PlacedUse>,
   pub applied_imports: vector<PlacedImport>,
+  // The types whose records must not move, and the structs a stored reference names: what the
+  // layout found over the whole program (`program_layouts`).
+  pub link_homes: vector<integer>,
+  pub ref_targets: vector<integer>,
 }
 
 pub fn empty_placed_state() -> PlacedState {
@@ -191,6 +195,8 @@ pub fn empty_placed_state() -> PlacedState {
     parsed_facts_elsewhere: [],
     bare_uses: [],
     applied_imports: [],
+    link_homes: [],
+    ref_targets: [],
   }
 }
 
@@ -214,6 +220,14 @@ pub fn write_dir() -> text {
 
 pub fn check_dir() -> text {
   (env_variable("LOFT_CHECK_HEADERS") ?? "").trim()
+}
+
+// The program's directory as the build that started this one names files from it
+// (`source_name::adopt_roots_env`: `LOFT_SOURCE_ROOTS`, the main directory, a newline, the standard
+// library's), or empty: a library job's own root lies elsewhere, and a C name holds the name of
+// its function's file.
+pub fn given_main_dir() -> text {
+  (env_variable("LOFT_SOURCE_ROOTS") ?? "").split('\n')[0] ?? ""
 }
 
 pub fn link_seed_path() -> text {
@@ -473,6 +487,12 @@ pub fn format_placed(st: PlacedState) -> text {
   if len(st.written_elsewhere) > 0 {
     lines += ["written_elsewhere\t{st.written_elsewhere.join(" ")}"];
   }
+  if len(st.link_homes) > 0 {
+    lines += ["link_homes\t{join_ints(st.link_homes)}"];
+  }
+  if len(st.ref_targets) > 0 {
+    lines += ["ref_targets\t{join_ints(st.ref_targets)}"];
+  }
   for sl in st.source_labels {
     lines += ["label\t{sl.source}\t{esc_field(sl.label)}"];
   }
@@ -526,6 +546,10 @@ pub fn parse_placed_text(raw: text) -> PlacedState {
       st.lone_sources = parse_ints(cols[1] ?? "");
     } else if tag == "bodied_elsewhere" {
       st.bodied_elsewhere = parse_ints(cols[1] ?? "");
+    } else if tag == "link_homes" {
+      st.link_homes = parse_ints(cols[1] ?? "");
+    } else if tag == "ref_targets" {
+      st.ref_targets = parse_ints(cols[1] ?? "");
     } else if tag == "written_elsewhere" {
       t = (cols[1] ?? "").trim();
       if t != "" {

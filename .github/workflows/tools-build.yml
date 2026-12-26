@@ -34,12 +34,16 @@ jobs:
   loft:
     # @windows-exempt: the pre-release holds Linux builds only; `daily-build.yml` covers the platforms
     name: loft (linux x86_64)
-    runs-on: ubuntu-latest
+    # THE OLDEST SYSTEM an offered build runs on, stated here alone: the Ubuntu of the cloud
+    # containers.  The job `tools` runs on it, links against its C library and tests there, and
+    # `lil_tools_publish.py` offers from no other.  When the containers move, change this line.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
     outputs:
       tools: ${{ steps.list.outputs.tools }}
+      oldest: ${{ steps.list.outputs.oldest }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -49,6 +53,7 @@ jobs:
         run: |
           tools=$(python3 selfhost/bench/scratch.py tools)
           echo "tools=$tools" >> "$GITHUB_OUTPUT"
+          echo "oldest=ubuntu-$(. /etc/os-release && echo "$VERSION_ID")" >> "$GITHUB_OUTPUT"
       - name: Is this loft offered already
         id: have
         run: |
@@ -91,12 +96,7 @@ jobs:
     # @windows-exempt: the pre-release holds Linux builds only; `loft-in-loft.yml` runs these tools
     name: ${{ matrix.tool }} (linux x86_64)
     needs: loft
-    runs-on: ubuntu-latest
-    # The Ubuntu of the machines that use these builds: an object is found again only under the
-    # version line of the C compiler that made it (`c_driver::cc_identity`), so with another gcc
-    # every C file would be compiled once more there.  loft itself, above, needs no such match and
-    # is built on the runner's older Ubuntu, so it starts on more machines.
-    container: ubuntu:26.10
+    runs-on: ${{ needs.loft.outputs.oldest }}
     timeout-minutes: 45
     permissions:
       contents: write
@@ -105,24 +105,22 @@ jobs:
       matrix:
         tool: ${{ fromJSON(needs.loft.outputs.tools) }}
     steps:
-      - name: Install what the build needs
-        run: |
-          apt-get update -q
-          DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
-            ca-certificates gcc gh git libc6-dev python3 zstd
-          cc --version | head -1
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Get loft
         run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
       - name: Build ${{ matrix.tool }}
+        # Compiled on the Ubuntu of the machines that edit the tools: an object is found again only
+        # under the version line of the C compiler that made it (`c_driver::cc_identity`), so with
+        # another gcc every C file would be compiled once more there.  Linked against the C library
+        # of this runner, so the program starts on both.
         run: |
-          # The C compiler peaks near 9 GB on the generator; the cap leaves the 15 GB runner room.
-          ulimit -v 13000000
-          python3 scripts/lil_tools_publish.py --build ${{ matrix.tool }}
-      - name: Offer it
+          docker run --rm -e CI -e PYTHONUTF8 -v "$PWD:/loft" -w /loft \
+            -v /usr/lib/x86_64-linux-gnu:/older:ro ubuntu:26.10 \
+            bash scripts/tools_build_in_container.sh ${{ matrix.tool }}
+          sudo chown -R "$(id -u)" .
+      - name: Test it here, and offer it
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/lil_tools_publish.py --only ${{ matrix.tool }}
@@ -208,7 +206,7 @@ jobs:
     name: loft-in-loft programs with the offered tools
     needs: [loft, tools]
     runs-on: ubuntu-latest
-    # The offered tools need the C library of the Ubuntu they were built on.
+    # The Ubuntu of the machines that use the offered tools most.
     container: ubuntu:26.10
     timeout-minutes: 40
     env:

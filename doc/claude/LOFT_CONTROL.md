@@ -116,12 +116,12 @@ loop `c#index` is a **byte offset** into the underlying UTF-8 (so it advances by
 `if c#index == 5 { … }` — works on ASCII, then quietly stops working when an
 emoji or accented letter is added.  When you want a 0-based character count
 that matches vector semantics, use `c#count`; when you want byte offsets for
-slicing (e.g. `txt[c#index..c#next]`), use `c#index`.
+slicing (e.g. `txt[c#index..c#after]`), use `c#index`.
 
-Text iteration example — `#index` and `#next` are consistent: `c#next == c#index + len(c)`,
+Text iteration example — `#index` and `#after` are consistent: `c#after == c#index + len(c)`,
 with one exception.  A NUL character reports `len(c) == 0` (`character`'s null IS code
 point 0, so the two are one value), while the walk still steps over its one byte — there
-`c#next == c#index + 1`.  Slicing `txt[c#index..c#next]` stays correct either way; only
+`c#after == c#index + 1`.  Slicing `txt[c#index..c#after]` stays correct either way; only
 `len(c)` under-reports.  Guaranteeing forward progress is what stops a NUL from ending
 the loop, or spinning it forever (loft#755).
 ```
@@ -886,23 +886,21 @@ under its own name; to bind one under another name (`radius: r`), use `match` �
 
 Variables are declared implicitly on first assignment. Their type is inferred:
 
-**Struct assignment copies the record — but vector-element READS are
-views.**  `a = b` for struct-typed VARIABLES deep-copies `b`'s record into
-a fresh store owned by `a` — the two variables do NOT alias afterwards
-(`b.v = 42` leaves `a.v` unchanged).  Reading a struct ELEMENT into a
-local (`e = v[i]`) is different: it yields a dep-tracked VIEW of the
-slot's record (`e.f = x` mutates `v[i]`, and a later write to `v[i]`
-changes what `e` reads) — see the swap warning under § Vectors.  Other
-explicit aliasing: `reference<T>` struct fields share by pointer (#328),
-and closure captures of struct references share the live record (capture
-rules above).
+**A plain bind copies, whatever it reads.**  After `a = b` for struct-typed
+variables the two do not alias (`b.v = 42` leaves `a.v` unchanged), and a
+field or an element is no different: `e = v[i]` holds the record as it was
+at the bind, so `e.f = x` leaves `v[i]` alone and a later write to `v[i]`
+does not reach `e`.  To share, say so: `e = &v[i]` links the element
+([LOFT_DECLARATIONS.md § References](LOFT_DECLARATIONS.md)).  Two things share
+without a `&`: a `reference<T>` struct field, which is a pointer, and a
+closure's capture of a struct or a collection
+([LOFT_LITERALS.md § Closures](LOFT_LITERALS.md)).
 
 **A `reference<T>` field may be nullable, and the `?` costs it nothing.**
 `next: reference<Node>?` is the linked-list terminator: the field keeps the
 pointer's own bytes and spells absence inside them, so it is the same size
-and still shares.  This works on a type that points back at ITSELF — a list,
-a tree, a mutual pair — where a plain `Node?` field cannot, because that one
-stores the record INLINE and a record cannot contain itself.  The two are
+and still shares.  A plain `Node?` field may point back at its own type too — a
+list, a tree ([LOFT.md](LOFT.md)) — and holds a child of its own.  The two are
 different types, not two spellings of one: `reference<Leaf>?` links, `Leaf?`
 copies.
 ```
@@ -916,4 +914,4 @@ Variables may be explicitly initialized from expressions:
 data = configuration as Program
 ```
 
-Rules: [formal/binding.md](formal/binding.md) `(B-Copy)` (a plain bind copies), `(B-View)` (a struct-typed projection is a view).
+Rules: [formal/binding.md](formal/binding.md) `(B-Copy)` (a plain bind copies), `(B-Ref-Alias)` (`&` links).

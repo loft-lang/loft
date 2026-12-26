@@ -50,6 +50,19 @@ struct Targets {
     /// `(store, table)` of each inline hash table written with its entries at their buckets
     /// (`hash::DENSE` absent): sound as written, and converted by the loader that adopts it.
     older_inline: Vec<(u16, u32)>,
+    /// The `File` records of an image that is not adopted yet ([`Own::Image`]).
+    files: Vec<DbRef>,
+}
+
+/// What a loader changes in an image the walk found sound, before a program reads it.
+#[derive(Default)]
+pub struct Adopt {
+    /// The inline hash tables written with their entries at their buckets, as `(store, table)`:
+    /// made dense (`hash::inline_densify`).
+    pub older_inline: Vec<(u16, u32)>,
+    /// The `File` records: the handle each names was the writing process's, so it is cleared
+    /// and the record opens its own on first use (`@FR-H-Handle`).
+    pub files: Vec<DbRef>,
 }
 
 impl std::fmt::Display for Path<'_> {
@@ -132,8 +145,7 @@ impl Stores {
     }
 
     /// [`Self::validate_claims`], told what a stored reference's store number means ([`Own`]).
-    /// Answers the inline hash tables the walk found written with their entries at their
-    /// buckets, as `(store, table)`: the loader converts them (`hash::inline_densify`).
+    /// Answers what the loader changes before the image is read ([`Adopt`]).
     pub fn validate_image_claims(
         &self,
         rec: &DbRef,
@@ -141,7 +153,7 @@ impl Stores {
         path: &str,
         problems: &mut u32,
         own: Own,
-    ) -> Vec<(u16, u32)> {
+    ) -> Adopt {
         let root = Path {
             up: None,
             at: Seg::Root(path),
@@ -163,7 +175,11 @@ impl Stores {
             self.claims_walk(&to, t, &target, problems, Nest::default(), own, &targets);
             self.claims_walk_deeper(&target, problems, own, &targets);
         }
-        targets.into_inner().older_inline
+        let t = targets.into_inner();
+        Adopt {
+            older_inline: t.older_inline,
+            files: t.files,
+        }
     }
 
     /// Walk what [`Self::claims_walk`] left for later, with a stack of its own each.
@@ -359,6 +375,9 @@ impl Stores {
                 }
             }
             Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
+                if matches!(own, Own::Image(_)) && self.types[tp as usize].name == "File" {
+                    targets.borrow_mut().files.push(*rec);
+                }
                 for f in fields {
                     if self.holds_numbers(f.content) {
                         let to = at(rec.rec, rec.pos + u32::from(f.position));
@@ -575,8 +594,10 @@ impl Stores {
                 let to = store.read::<u32>(rec.rec, rec.pos + 4);
                 let at_byte = store.read::<u32>(rec.rec, rec.pos + 8);
                 let here = own.here(sn, rec.store_nr);
-                if to == 0 {
-                    // A null reference, whatever its store number says.
+                if to == 0 || here && self.reference_removed(rec.store_nr, to) {
+                    // A null reference, whatever its store number says, or one that reads null:
+                    // the record it named was removed (`@FR-H-Removed`).  An image has no
+                    // removed records (`@FR-S-Side`).
                 } else if here {
                     match block(store, to) {
                         None => bad(

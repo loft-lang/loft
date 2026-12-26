@@ -542,7 +542,7 @@ rest of this section is the optimisation roadmap for those fast paths.
 
 **Goal.** `par(...)` should accept anything a `for` statement accepts —
 integer ranges, keyed collections, text, `map`/`filter` chains, custom
-`.next()` iterators — not only `vector<T>`.  **Principle:** accept
+`operator next` types — not only `vector<T>`.  **Principle:** accept
 everything; **materialise a temporary vector only when it is absolutely
 needed** (the iterator cannot be partitioned natively).  Normally a
 `par(...)` should run without allocating an intermediate collection.
@@ -567,7 +567,7 @@ no row identity to check the fetch against (loft#1033).  The parser enforces thi
 `src/parser/collections.rs:1855` (`"par(...) requires a vector<T> input"`).
 A `for`-iterable is otherwise one of: an index-addressable vector; a
 counted range; or a **sequential cursor** (keyed B-tree/hash `OpStep`,
-text byte-cursor, coroutine `OpCoroutineNext`, custom `.next()`) that has
+text byte-cursor, coroutine `OpCoroutineNext`, custom `operator next`) that has
 no random access.
 
 **Approach — classify the input, pick the cheapest partition.**  Replace
@@ -580,7 +580,7 @@ these paths (the cheaper the better; materialise is the last resort):
 | **Range** | integer ranges `lo..hi`, `..=`, reverse | split `[lo,hi)` into N sub-ranges | **no** (fast path) |
 | **Fusable map** | `map(src, g)` where `src` is Index/Range and `g` is pure | partition `src`; worker computes `f(g(a))` | **no** (fusion) |
 | **Materialise** | keyed (`sorted`/`hash`/`index`/`spatial`), `filter(...)`, comprehensions, finite custom iterators | drive the for-cursor ONCE into a temp `vector<T>`, then Index path | **yes** — the "absolutely needed" case |
-| **Reject / opt-in** | coroutine generators, infinite / side-effecting `.next()`; `#fields` (compile-time unroll) | not partitionable / no runtime iteration | diagnostic (or opt-in materialise) |
+| **Reject / opt-in** | coroutine generators, infinite / side-effecting `operator next`; `#fields` (compile-time unroll) | not partitionable / no runtime iteration | diagnostic (or opt-in materialise) |
 
 1. **Range — no vector (the headline win).**  `for i in lo..hi par(b =
    f(i), N)` lowers to a new runtime entry **`parallel_for_range(lo, hi,
@@ -616,7 +616,7 @@ these paths (the cheaper the better; materialise is the last resort):
    map-over-vector/range case.
 
 5. **Non-partitionable.**  Coroutine / `iterator<T>` generators and
-   side-effecting custom `.next()` are inherently sequential (poll-based,
+   side-effecting custom `operator next` are inherently sequential (poll-based,
    stateful) and may be unsafe to replay.  `par` over them either
    (a) opt-in materialises if the generator is finite and yields values
    (drive to exhaustion into a temp vector — documented memory caveat),

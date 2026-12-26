@@ -26,8 +26,18 @@ pub fn graft(image: ir::Bundle, elaborated: ir::Bundle) -> ir::Bundle {
   elaborated.open_world = image.open_world;
   elaborated.consts = image.consts;
   // The standard library's admitted tail self-calls (`@FR-R-TailSelf`), beside the program's own.
-  elaborated.tail_self_admitted = [for x in image.tail_self_admitted if !has(elaborated.tail_self_admitted, x) { x }] + elaborated.tail_self_admitted;
+  // Only those: past the library the two bundles number their definitions apart, and a body the
+  // other compiler split off (`host_result`) would name another function here.
+  elaborated.tail_self_admitted = [for x in image.tail_self_admitted if library_function(image, elaborated, x) && !has(elaborated.tail_self_admitted, x) { x }] + elaborated.tail_self_admitted;
   elaborated
+}
+
+// Is definition `d` the same function of the standard library in both bundles?
+fn library_function(image: ir::Bundle, elaborated: ir::Bundle, d: integer) -> boolean {
+  if d < 0 || d >= len(image.data.definitions) || d >= len(elaborated.data.definitions) {
+    return false;
+  }
+  image.data.definitions[d]!.source == 0 && image.data.definitions[d]!.name == elaborated.data.definitions[d]!.name
 }
 
 fn has(v: vector<integer>, x: integer) -> boolean {

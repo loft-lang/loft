@@ -5170,7 +5170,11 @@ ns; keeping the move and parking at the release 5.64 → 3.54 M.  Census `R-Work
                  result is answered as it is — where the parser renamed the answered local
                  onto the buffer, the local is split off and the copy into the buffer
                  (`materialized_view_return`) becomes the answer of the local.  Each result's
-                 one bind adopts the callee's record (`deferred_first_bind`).  Decided on the
+                 one bind adopts the callee's record (`deferred_first_bind`).  A tail self-call
+                 `(R-TailSelf)` goes with the others to the store body, which is the one that
+                 loops: its buffer is the same on every pass, and a result the jump drops is
+                 released as a record; the one-body form hands a call the store of an earlier
+                 result, which a jump would lose, so it declines such a function.  Decided on the
                  function's own settled IR, its frame laid out again
                  (`host_result::rewrite_program`).  22_expr `expr_simplify` 11.7× → 1.04× Rust;
                  `LOFT_NO_HOST_RESULT=1`; guards `…/R-HostStore/a-result-built-in-its-hosts-store-is-adopted-and-released-once.loft`,

@@ -259,7 +259,9 @@ local then names a record it does not own, and its release frees it
 (`LOFT_RECORDS_NO_AMP_PARAM_STORE=1` leaves it unreported).  A capture a lambda reads out of its own closure record
 (`OpGetDbRef(__closure, off)`) is the caller's store, and a closure record this frame builds
 that holds one in a slot its cascade frees releases the caller's store: a wrong end, the
-record having adopted a capture it only relays (`@FR-L-CapOwn`;
+record having adopted a capture it only relays (`@FR-L-CapOwn`; one built in a struct's fn field
+or in what the frame answers has no release of its own here, so it is judged where the capture is
+written, `Run::report_relay_into_leaving`;
 `LOFT_RECORDS_NO_CLOSURE_SLOT_PARAM=1` reads the slot as unknown).  A stored reference read
 off any other parameter (`h.link`) names the record that slot holds, a store of its own, not
 the holder's: a callee answering it beside a fresh store answers `JoinSlot`, and the caller
@@ -344,11 +346,13 @@ ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live 
 already ran on every path since the current loop pass began, through any name of the store
 (`hooked_this_pass`, cleared where a pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off,
 `LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks the hook's own name only) — the same question across a
-loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuilt` (`store_records/unbuilt.rs`): a hook on the function's own return buffer on a path where no value was built in it (`LOFT_RECORDS_NO_UNBUILT_HOOK=1`); as `hook-lost`: a value emptied with no hook run on it — a call's vector, by the next call or at its scope's end; the return buffer, for another answer; a record, by its next value (`LOFT_RECORDS_NO_OWED_HOOK=1`); as `null-buffer`: a call handed a null buffer for its vector (`LOFT_RECORDS_NO_NULL_BUFFER=1`); as `read-emptied`: a vector emptied for an answer whose build reads it (`LOFT_RECORDS_NO_READ_EMPTIED=1`, `@FR-F-Ret`).  And as `copied-lease`: an `OpFreeRef` of
+loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuilt` (`store_records/unbuilt.rs`): a hook on the function's own return buffer on a path where no value was built in it (`LOFT_RECORDS_NO_UNBUILT_HOOK=1`); as `hook-lost`: a value emptied with no hook run on it — a call's vector, by the next call or at its scope's end; the return buffer, for another answer; a record, by its next value (`LOFT_RECORDS_NO_OWED_HOOK=1`); a record behind a `&`, by a value written over it that nothing set aside (`LOFT_RECORDS_NO_WRITTEN_OVER=1`), and a value a closure's record takes over by a place in it (`Run::place_taken`, which also reports the `double-end` of a store taken in two slots, and the `use-after-end` of one two closure fields hold and one releases; `LOFT_RECORDS_NO_PLACE_TAKEN=1`); as `null-buffer`: a call handed a null buffer for its vector (`LOFT_RECORDS_NO_NULL_BUFFER=1`); as `read-emptied`: a vector emptied for an answer whose build reads it (`LOFT_RECORDS_NO_READ_EMPTIED=1`, `@FR-F-Ret`).  And as `copied-lease`: an `OpFreeRef` of
 such a store, a record's or a collection's (`Data::release_cascade_nr`;
 `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records only), no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
 caller's call buffer, and answered by no call on any path here (the callee answered a store of
 its own), it holds a record nobody built, as does a vector literal's backing no element was put in (`LOFT_RECORDS_NO_PLACEHOLDER=1` reads both as built).  An element copied out of such a backing shares its lease (`LOFT_RECORDS_NO_ELEMENT_LEASE=1` lets it be).
+The answer of a call that is copied or appended whole hands its lease to the copy, and its buffer is
+freed bare (`[mk(2), mk(3)]` of vectors; `LOFT_RECORDS_NO_COPIED_ANSWER_LEASE=1` leaves the lease there).
 A stored reference's holder is rooted through field AND element reads (`b.hs[i].r = …`): an
 element of a parameter's collection is the caller's record, so a reference written there naming
 a record this frame releases is read by the caller after its end
@@ -826,10 +830,10 @@ incomplete: the next defect of the same shape is again found only by a run.  Thi
 a defect found by any route: a failing run, the sweep, an issue, a consumer's report.
 
 CI holds all three on every PR, in the required `store lifetime scan` job: every program over
-`tests/scripts`, `selfhost/front/cells` and the suite reads clean (`records_lifetime_ratchet`),
+`tests/scripts`, `selfhost/front/cells` and the suite reads clean (`scripts/lifetime_scan.py`),
 and every suite cell declaring `@catches: LOFT_NO_<CURE>` reads CAUGHT with that cure off
 (`scripts/catches_records.py`; the cures whose defect the records cannot see yet are listed in
-`tests/catches_records.baseline`, which only shrinks).  Locally, `find_problems.sh --changed` runs
+`tests/catches_records.baseline`, which only shrinks).  `ready-checks.yml` runs both on `integration-ready`.  Locally, `find_problems.sh --changed` runs
 the first whenever the change touches the scope pass, the records or the value-record passes.
 
 A pair that reads CLEAN (no fault at all with the cure off, the `faults` column of

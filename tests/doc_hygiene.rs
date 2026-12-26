@@ -3309,6 +3309,8 @@ fn every_subject_claims_the_paths_it_names() {
         ("src/file_access/emulated.rs", "winrules"),
         ("doc/claude/TESTING.md", "docs"),
         ("src/c/body.rs", "c"),
+        ("src/headers.rs", "headers"),
+        ("src/test_runner.rs", "testrun"),
     ];
     for (path, want) in cells {
         assert!(

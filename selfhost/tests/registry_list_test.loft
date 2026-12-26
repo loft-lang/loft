@@ -1,0 +1,65 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I77 — `registry_list.loft` answers what the registry module of the Rust compiler answers:
+// that module's own unit tests, cell for cell, with their expected texts.
+
+// The module alone, found by the harness's `--lib selfhost/src`.
+use registry_list;
+
+RUNNING = "2026.12.0";
+
+INDEX = `{{"schema_version": 1, "updated": "2026-01-01T00:00:00Z", "packages": {{
+  "maths": {{"yanked": ["0.2.0"], "versions": {{
+    "0.1.0": {{"loft": "", "deprecated": "needs an old loft"}},
+    "0.2.0": {{"loft": ""}},
+    "0.9.0": {{"loft": ">=2026.9"}},
+    "0.10.0": {{"loft": ""}},
+    "0.11.0": {{"loft": ">=2999.1"}},
+    "0.12.0": {{"loft": "", "prerelease": true}}}}}},
+  "gone": {{"yanked": ["1.0.0"], "versions": {{"1.0.0": {{"loft": ""}}}}}}}}}}`;
+
+fn packages() -> JsonValue {
+  registry_list::index_packages(INDEX)!
+}
+
+#test
+fn test_each_standing() {
+  p = packages();
+  shown = "";
+  for (name, version) in [("maths", "0.10.0"), ("maths", "0.9.0"), ("maths", "0.2.0"), ("maths", "0.1.0"), ("maths", "0.3.0"), ("gone", "1.0.0"), ("mine", "0.1.0")] {
+    s = registry_list::standing(p, name, version, RUNNING);
+    shown += "{name} {version} {s.stands} {s.about};";
+  }
+  assert(shown == "maths 0.10.0 Current ;maths 0.9.0 Outdated 0.10.0;maths 0.2.0 Yanked ;maths 0.1.0 Deprecated needs an old loft;maths 0.3.0 NoSuchVersion ;gone 1.0.0 Yanked ;mine 0.1.0 Unknown ;", "{shown}");
+}
+
+#test
+fn test_a_yanked_copy_fails_the_check_and_an_older_one_beside_the_newest_does_not() {
+  p = packages();
+  old = registry_list::Copy { name: "maths", version: "0.9.0" };
+  newest = registry_list::Copy { name: "maths", version: "0.10.0" };
+  yanked = registry_list::Copy { name: "maths", version: "0.2.0" };
+  c = registry_list::check(p, [old, newest], RUNNING);
+  assert(!c.yanked && c.said == "maths                0.9.0        older copy  0.10.0 is installed too\nmaths                0.10.0       current\n\nall installed packages are up to date.\n", "{c.said}");
+  c = registry_list::check(p, [yanked, newest], RUNNING);
+  assert(c.yanked && c.said == "maths                0.2.0        YANKED      withdrawn by the registry — run: loft install maths\nmaths                0.10.0       current\n\n1 yanked copy is installed: replace it.\n", "{c.said}");
+  c = registry_list::check(p, [], RUNNING);
+  assert(!c.yanked && c.said == "no packages installed.\n", "{c.said}");
+}
+
+#test
+fn test_the_list_names_what_was_withdrawn() {
+  p = packages();
+  mine = [registry_list::Copy { name: "maths", version: "0.9.0" }, registry_list::Copy { name: "mine", version: "0.1.0" }];
+  all = registry_list::list(p, mine, false, RUNNING);
+  assert(all == "name                 newest       installed\ngone                 —\n  yanked: 1.0.0\nmaths                0.10.0       0.9.0 (outdated)\n  yanked: 0.2.0\n  deprecated: 0.1.0\n", "{all}");
+  own = registry_list::list(p, mine, true, RUNNING);
+  assert(own == "name                 newest       installed\nmaths                0.10.0       0.9.0 (outdated)\n  yanked: 0.2.0\n  deprecated: 0.1.0\nmine                 —            0.1.0 (not in the registry)\n", "{own}");
+}
+
+#test
+fn test_a_text_that_is_no_index_has_no_packages() {
+  assert(registry_list::index_packages("maths 0.1.0 https://example.org/m.zip\n") == null, "a flat list");
+  assert(registry_list::index_packages("") == null, "nothing");
+}

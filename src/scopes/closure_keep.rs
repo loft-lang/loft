@@ -711,6 +711,7 @@ impl Scopes<'_> {
                 (self.closure_keep.loop_built.contains(rec)
                     || crate::env_once!(std::env::var_os("LOFT_NO_LOOP_ONLY_HANDOVER").is_some()))
                     && self.closure_keep.kept_elsewhere(*rec)
+                    && self.closure_keep.may_hold(v, *rec)
                     && self.owned_capture(function, data, *rec, view, *x).is_some()
             })
             .map(|(rec, _, _)| *rec)
@@ -737,7 +738,7 @@ impl Scopes<'_> {
             // views it with an empty owner slot, so it stays with a LIVE name.
             let mut takers: Vec<u16> = vec![r];
             for &t in &holders {
-                if t != v {
+                if t != v && self.closure_keep.may_hold(t, r) {
                     let ht = self.kept_handle(t, r, function);
                     takers.push(ht);
                 }
@@ -1150,6 +1151,9 @@ pub(crate) struct ClosureKeep {
     /// The `___clos_N` locals whose build lies inside a loop: only such a site builds twice in
     /// one frame, so only its records can coexist and need a hand-over (`closure_keep_handover`).
     loop_built: HashSet<u16>,
+    /// The records each holder can name, read off its binds ([`records_held`]); a holder left
+    /// out may name any.
+    held: HashMap<u16, HashSet<u16>>,
     /// `@PLN239` P1c — each build's class ([`closure_classes`]), read off the body before the
     /// scope pass: a release that only one holder can reach takes the plain path.
     pub(super) classes: Vec<(u16, ClosureClass)>,
@@ -1170,6 +1174,11 @@ impl ClosureKeep {
         self.holders
             .iter()
             .any(|h| own.is_none_or(|ts| !ts.contains(h)))
+    }
+
+    /// Can the fn-ref `h` name a record of `r`'s build site?
+    fn may_hold(&self, h: u16, r: u16) -> bool {
+        self.held.get(&h).is_none_or(|rs| rs.contains(&r))
     }
 
     /// The locals captured by a record a fn-ref can keep from one run of its build to the next
@@ -1195,6 +1204,82 @@ impl ClosureKeep {
     pub(crate) fn decides_link(&self, r: u16) -> bool {
         self.gated && !self.links.is_empty() && self.records.contains(&r)
     }
+}
+
+/// The closure records each holder of `keep` can name: those its binds build, and those of the
+/// holders it is bound from.  A holder given anything else (a call's answer, a value read from a
+/// container), handed out by reference, or captured, where a closure's body may bind it, is left
+/// out: it may name any.  A holder that cannot name a build's record needs no hand-over of it
+/// ([`Scopes::closure_keep_handover`]).
+fn records_held(
+    keep: &ClosureKeep,
+    data: &Data,
+    function: &Function,
+    code: &Value,
+) -> HashMap<u16, HashSet<u16>> {
+    let mut held: HashMap<u16, HashSet<u16>> = HashMap::default();
+    if crate::env_once!(std::env::var_os("LOFT_NO_HELD_RECORDS").is_some()) {
+        return held;
+    }
+    let (database, create_stack) = (data.def_nr("OpDatabase"), data.def_nr("OpCreateStack"));
+    let mut any: HashSet<u16> = keep
+        .holders
+        .iter()
+        .copied()
+        .filter(|&h| function.is_captured(h))
+        .collect();
+    let mut from: Vec<(u16, u16)> = Vec::new();
+    code.walk(&mut |n| match n.unspan() {
+        Value::Call(d, args) if *d == create_stack => {
+            if let Some(Value::Var(x)) = args.first().map(Value::unspan) {
+                any.insert(*x);
+            }
+        }
+        Value::Set(h, rhs) if keep.holders.contains(h) => {
+            let mut tails = Vec::new();
+            branch_results(rhs, &mut tails);
+            for t in tails {
+                match t.unspan() {
+                    Value::Null | Value::Int(_) => {}
+                    Value::Var(x) if keep.holders.contains(x) => from.push((*h, *x)),
+                    Value::Block(b) if b.name == "fn_ref_with_closure" => {
+                        let built: Vec<u16> = b
+                            .operators
+                            .iter()
+                            .filter_map(|op| built_by(op, database))
+                            .collect();
+                        if built.is_empty() {
+                            any.insert(*h);
+                        }
+                        held.entry(*h).or_default().extend(built);
+                    }
+                    _ => {
+                        any.insert(*h);
+                    }
+                }
+            }
+        }
+        _ => {}
+    });
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &(h, x) in &from {
+            if any.contains(&x) {
+                changed |= any.insert(h);
+            }
+            let given = held.get(&x).cloned().unwrap_or_default();
+            let mine = held.entry(h).or_default();
+            let before = mine.len();
+            mine.extend(given);
+            changed |= mine.len() != before;
+        }
+    }
+    for &h in &keep.holders {
+        held.entry(h).or_default();
+    }
+    held.retain(|h, _| !any.contains(h));
+    held
 }
 
 /// `LOFT_NO_BRANCH_JOIN_SHARE=1` reads a fn-ref local set from a value branch as holding a
@@ -1516,6 +1601,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         .copied()
         .filter(|h| !foreign.contains(h))
         .collect();
+    out.held = records_held(&out, data, function, code);
     if !mirrored
         && binds_all_move(&out, data, function, code)
         && let Some(backings) = builds_all_move(&out, data, function, code)

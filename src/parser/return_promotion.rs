@@ -2503,7 +2503,7 @@ impl Parser {
 /// Give the buffer a `return` renamed onto local `r.local` its own name back, and the variable
 /// table its flags: pass 2 starts from this pass's table, so the local is a local again and the
 /// placeholder the buffer's argument.  Answers the local's name, or `None` where the attribute
-/// no longer carries it.
+/// carries another.
 fn take_back_rename(
     attributes: &mut [Attribute],
     attr_names: &mut HashMap<String, usize>,

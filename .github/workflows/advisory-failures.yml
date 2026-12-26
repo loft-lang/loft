@@ -41,8 +41,8 @@ on:
     # directive), and it was red for 25 nights with nothing on the tracker — a meter failing
     # silently.  Its reds now go into the same combined issue, grouped under its own workflow.
     # switch-ab, the falsifier of every rewrite's switch, is the same kind of meter: its reds go
-    # there too.
-    workflows: ["CI", "Nightly checks (UB sanitizers + toolchain matrix)", "consumer-main-health", "switch-ab"]
+    # there too.  And "Weekly work", which watches the rest: nothing else would say it broke.
+    workflows: ["CI", "Nightly checks (UB sanitizers + toolchain matrix)", "consumer-main-health", "switch-ab", "Weekly work"]
     types: [completed]
 
 permissions:

@@ -14,6 +14,13 @@ invariants, internal phase numbers)?  See
 
 ## 2027-01
 
+### May need a change in your setup
+
+**The text list of packages is gone.**  `~/.loft/registry.txt` and the setting `LOFT_REGISTRY`,
+which named another such file, are no longer read, and a `LOFT_REGISTRY_URL` that names a `.txt`
+file is refused.  The list had no hashes and no signatures, and the registry stopped serving it.
+For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delete the old file.
+
 ### May need a change in your code
 
 **A function declared without a body is refused unless it says where its code is.**
@@ -23,6 +30,12 @@ its body, or bind it to C code with `#c`.  A method declared in an `interface` i
 **One pattern binds a name once.**  `(x, x) => …` and `Rect { w: k, h: k } => …` were accepted
 with the last value winning, and read as a test for equality.  They are refused now: give each
 value a name of its own, and compare them in a guard, `(a, b) if a == b`.
+
+**A closure may not write through a link to a number or a text.**  After `q = &s`, the write in
+`f = fn() { q = 7; }` changed only the closure's own copy: `s` kept its value and nothing said so.
+It is now refused.  Write the source by its own name in the closure (`s = 7`, `o.a = 7`), or, for a
+count the closure keeps to itself, copy it first (`c = q`) and count in `c`.  Links to records and
+collections write through as before.
 
 **A method named `map`, `filter` or `reduce` on a generator or a keyed collection is refused.**
 The standard library answers those calls, as it does `filter` on a vector, which was refused
@@ -171,6 +184,12 @@ whether the struct literal fills both or they are assigned one after the other. 
 closure that takes a selector argument, or a struct that holds `v` with plain methods.
 Closures over different values, or over scalars, and two separate structs over `v`, are
 unchanged.
+
+**Closures over links into one value are refused where closures over the value are.**  With
+`q = &o.i; r = &o.j`, two closure fields of one struct can no longer capture `q` and `r`: both
+closures hold `o`, and replacing one ended `o` for the other.  Nor can `o` be copied while a
+closure captures `q`, where `o` has a drop hook.  Write `q = o.i` to give the closure a copy, or
+use one closure that takes a selector argument.
 
 **A closure in a variable no longer goes into a collection or a struct field.**  `g = mkf();
 fs += [g]` and `H { f: g }`, where `g` holds a closure a call made or one read out of a tuple,
@@ -561,6 +580,33 @@ release refuses it and says so, rather than reading it wrong.
 `g: R? = null; for i in 1..4 { g = pick(g, mk(i).r); } g!`, where `pick` may hand back the value
 it is given, stopped with *a store was freed twice* on both backends.
 
+**`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
+hand each element to your function and never look at it.  A `map` over a keyed collection that
+answers such a value keeps its type as well.
+
+**A `match` that keeps a vector runs its elements' drop hooks at the end, not before.**  After
+`hs = match k { 0 => other, _ => hs }`, the hooks of the elements `hs` keeps ran at that line, while
+`hs` was still to be read.  They now run where `hs` ends, as they did with an `if`.
+
+**A vector built by a loop and used on the spot runs each drop hook once.**  In
+`len([for i in 0..2 { Res { id: i } }])`, where `Res` has a drop hook, each hook ran in the loop
+already and a second time when the vector ended.  The same held for a `for` over such a vector, an
+arm of an `if` and an operand of `+`.  Now each hook runs once, when the vector ends.
+
+**`loft registry list` and `loft registry check` find the registry again.**  Both answered "no
+registry file found", also right after `loft registry sync` (loft#3038).  They now read the signed
+index that `loft install` uses, also offline.  `list` names the yanked and deprecated versions of
+each package, and `check` fails when a yanked version is installed.
+
+**A `return` that is a whole match arm no longer stops the interpreter.**  With
+`Stop => return if found { E { a: 1 } } else { null },` beside an arm that goes on, the
+interpreter could stop a correct program with "a store was freed twice" (loft#3020).  A compiled
+program was right already.
+
+**`loft test --native` judges every function of a file that has a `main`.**  It ran the program
+once and gave that outcome to each of them, so a failing one was reported as passed.  A compiled
+`main` that takes the file's `@ARGS` now receives them too.
+
 **A closure may capture a link to a text field.**  `q = &o.name; f = fn() -> text { q }` crashed
 the interpreter.  The closure now holds the text the link read when the closure was made, as it
 does for a link to a text variable.
@@ -587,9 +633,32 @@ never ran and the new value's ran twice, once inside `swap`.  Now the old value 
 end of the write, and the new one once, by the variable that holds it.  The same holds for an
 enum, a value that may be null and a vector.
 
+**A choice written through a link to a variable.**  After `q = &v`, `q = if c { Res { id: 2 } }
+else { mk() }` stopped the program with "a store was freed twice", as `match` and `??` did, and a
+drop hook of the new value ran twice.  The value is now copied into what the link names, once.
+Where that may be null, an arm of `null` empties it.  A native build that refused such a program
+with a C error compiles it.
+
+**A choice whose condition reads the record it replaces.**  With an `operator drop` on `Res`,
+`b.r = if b.r.id == 1 { mk() } else { Res { id: 3 } }` ran the hook of the literal twice, and left
+the record `mk` made behind.  Each is now released once.
+
+**An element replaced by a record from inside itself.**  `a[0] = a[0]!.left[0]!` stored a stale
+value without its children; `a[0] = a[0].left[0]!` was right.  Both now store the record read.
+
 **Two records made in one function, each captured by a closure, compile.**  Where their elements
 had a drop hook and each record was handed to a function with its closure, the compiler never
 finished.
+
+**A closure that captures a part of a value runs every drop hook of the value.**  `q = &o.i;
+fn() { q.n }` captures `o` too, so the hooks in the rest of `o` run, and `o` is freed once.  Two
+programs that compiled before are now refused, as they were where the closure names `o` itself: a
+copy of `o` where it has a drop hook, and two closure fields of one struct that each capture a link
+to a part of `o`.
+
+**A closure keeps its own copy of what a plain bind holds.**  `c = o.i; d = o.j` captured by two
+closure fields of one struct read freed memory once one of them was replaced, and a closure in a
+field that changed `c` changed `o.i` as well.
 
 **A closure called straight from a call that may hand back its argument is released.**  In
 `f = made(4); either(c, f)()`, where `either` answers `f` or a closure of its own, the one it made
@@ -893,6 +962,10 @@ now works either way, on both backends.
 now names `x: G<integer> = …`.  `b as P` read `Unknown cast from G<integer> to P` and, as an update
 base, set off four more errors; it now says once that a generic enum's variant has no type of its
 own and names the `match`.
+
+**A closure can keep a struct whose field is a closure over an outer value.**  With
+`g = fn() -> integer { w = W { f: fn() -> integer { o.n } }; w.f() }`, a second write of the field
+inside `g`, or another function that writes it, stopped the program with "a store was freed twice".
 
 **A recursion that rebuilds every node frees what it builds.**  `fn dbl(x: Expr) -> Expr {
 match x { Num { v } => Num { v: v * 2 }, Add { l, r } => Add { l: dbl(l), r: dbl(r) }, … } }`,

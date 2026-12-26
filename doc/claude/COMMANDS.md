@@ -87,6 +87,7 @@ make release-gate                        # every nightly against THIS commit in 
                                          #   reads it by HEAD's sha).  The 03:00 daily starts
                                          #   03:34–14:45 UTC on whatever main was; this does not
                                          #   excuse a red nightly — fix those the day they appear
+scripts/weekly.py                        # the work that is due every week: what is overdue, and its command
 scripts/integration.py update            # merge integration-ready and the suite commit it pins,
                                          #   then fetch its loft and check tools; `check` checks
                                          #   what the branch changed since, `offer` hands the
@@ -100,6 +101,7 @@ scripts/lil_tools_fetch.py [--list]       # take the loft-in-loft check tools fr
                                          #   LOFT_LIL_TOOLS=local builds here instead
                                          #   (DEBUG_LOFT_IN_LOFT.md § Where the check's tools come from)
 scripts/pr_checks.py                     # the quick checks a pull request and integration-ready run, by the same commands (--list)
+scripts/source_rules.py                  # the rules about the source's text that Rust tests hold, in seconds (--list); one of the above
 scripts/ready_overview.py [COMMIT]       # can integration-ready carry `daily-pr`: what is fixed on it,
                                          #   what was found by way of that, the round on it, how the loft-written
                                          #   compiler stands beside the Rust one, and whether a PR can be cut

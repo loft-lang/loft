@@ -1,0 +1,285 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Expression elaboration, part: whether a place may be written: `const` values and parameters, and the
+// fields whose declaration says what they accept.
+// Part of `const` parameters and values (`@F18`).
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_ex_call;
+use el_ex_substitute;
+
+fn is_keyed_field_in_defs(_e: el::El, _d_nr: integer, _fname: text) -> boolean {
+  false
+}
+
+pub fn report_const_write(e: el::El, vars: el_vars::Vars, at: integer, nr: integer) {
+  if e.first_pass || nr < 0 || nr >= len(vars.vars) {
+    return;
+  }
+  nm = el_vars::written_name_of(vars, nr);
+  raw_nm = el_vars::label(vars, nr);
+  is_arg = vars.vars[nr].argument;
+  if raw_nm.starts_with("__tp_") {
+    orig = raw_nm[5..];
+    ov = el_vars::var(vars, orig);
+    if ov >= 0 {
+      nm = orig;
+      is_arg = vars.vars[ov].argument;
+    }
+    if !is_arg {
+      for pv in vars.vars {
+        if pv.name == orig && pv.argument {
+          nm = orig;
+          is_arg = true;
+        }
+      }
+    }
+  }
+  // `@FR-Const-Foreign`: a write to foreign data, or a view of it, is refused with a copy-first cure.
+  if vars.foreign_bound.contains(nr) {
+    el::diag_error(e, at, "Cannot modify '{nm}': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = {nm}`, a bind copies) and write the copy");
+    return;
+  }
+  if vars.const_bindings.contains(nr) {
+    el::diag_error(e, at, "Cannot modify const variable '{nm}'; remove 'const' or use a local copy");
+    return;
+  }
+  for cv in vars.const_view_vars {
+    if cv == nr {
+      place = vars.const_view_places[cv#index] ?? "const variable '{nm}'";
+      el::diag_error(e, at, "Cannot modify '{nm}': it is a view of {place}, whose value is read-only; remove 'const' there, or copy what you change into a local");
+      return;
+    }
+  }
+  // `@FR-Op-Const` (@C205) — the author wrote no `const`: the operator's operand is read-only.
+  if vars.const_operands.contains(nr) {
+    el::diag_error(e, at, "Cannot modify '{nm}': an operator's operands are read-only — bind a copy (`r = {nm}`), write the copy and answer it");
+    return;
+  }
+  if vars.vars[nr].value_const {
+    what = if is_arg { "const parameter" } else { "const variable" };
+    el::diag_error(e, at, "Cannot modify {what} '{nm}'; remove 'const' or use a local copy");
+  }
+}
+
+// `@FR-Const-Compose`: binding-const refuses the rebind, value-const the contents write; both hold at once.
+pub fn guard_const_write(e: el::El, vars: el_vars::Vars, at: integer, target: integer, op: text, rhs: integer?) {
+  if e.first_pass {
+    return;
+  }
+  match e.p.nodes[target] {
+    SName { name: tnm, member: tmm } => {
+      if tmm != "" {
+        return;
+      }
+      v = el_vars::var(vars, tnm);
+      if v < 0 || (!el_vars::was_defined(vars, v) && !vars.vars[v].argument) {
+        return;
+      }
+      vbase = el_types::base(el_vars::tp(vars, v));
+      collapses = el_ex_base::is_scalar(vbase) || (vbase is TyRefVar);
+      if vars.const_bindings.contains(v) && (op == "=" || collapses) {
+        report_const_write(e, vars, at, v);
+        return;
+      }
+      if vars.vars[v].value_const {
+        is_amp_rhs = rhs != null && (match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false });
+        writes_through_link = (el_vars::tp(vars, v) is TyRefVar || vars.amp_places.contains(v) || vars.vec_links.contains(v) || vars.text_links.contains(v)) && !is_amp_rhs;
+        if op != "=" || writes_through_link {
+          report_const_write(e, vars, at, v);
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
+fn place_root_var_any(e: el::El, n: ir::Node) -> integer {
+  u = el_ir::unspan(n);
+  match u {
+    NdVar { n: v } => v,
+    NdTupleGet { var: tv } => tv,
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if len(ops) == 0 {
+        return -1;
+      }
+      if (block[0].name == "ncr" || block[0].name == "ncc") && len(ops) >= 1 {
+        match el_ir::unspan(ops[0]!) {
+          NdSet { inner: si } => {
+            sr = place_root_var_any(e, si);
+            if sr >= 0 {
+              return sr;
+            }
+          },
+          _ => {}
+        }
+      }
+      place_root_var_any(e, ops[-1]!)
+    },
+    NdInsert { items } => if len(items) > 0 { place_root_var_any(e, items[-1]!) } else { -1 },
+    NdIf { t, f } => {
+      rt = place_root_var_any(e, t);
+      if rt >= 0 { rt } else { place_root_var_any(e, f) }
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if len(args) > 0 && (nm.starts_with("OpGet") || nm == "OpVectorRef" || nm == "OpRefFromChildRec" || nm == "OpVarRef" || nm == "OpCreateStack" || nm == "OpSlotTag") {
+        return place_root_var_any(e, args[0]!);
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+fn syntax_place_root_var(e: el::El, vars: el_vars::Vars, target: integer) -> integer {
+  cur = target;
+  #ends "each step peels one postfix, member, index, tuple-get, or paren to its child syntax node"
+  while cur >= 0 && cur < len(e.p.nodes) {
+    match e.p.nodes[cur] {
+      SName { name: nm, member: mm } => return if mm == "" { el_vars::var(vars, nm) } else { -1 },
+      SMember { e: re } => if re != null { cur = re!; } else { return -1; },
+      SIndex { e: ie } => if ie != null { cur = ie!; } else { return -1; },
+      SPostfix { e: pe } => if pe != null { cur = pe!; } else { return -1; },
+      STupleGet { e: te } => if te != null { cur = te!; } else { return -1; },
+      SParen { e: ue } => if ue != null { cur = ue!; } else { return -1; },
+      _ => return -1
+    }
+  }
+  -1
+}
+
+fn leaf_field_owner_def(e: el::El, vars: el_vars::Vars, place_host: integer, p_code: ir::Node, target: integer) -> integer {
+  if place_host >= 0 {
+    return place_host;
+  }
+  u = el_ir::unspan(p_code);
+  match u {
+    NdBlock { block } => if len(block[0].operators) > 0 {
+      return leaf_field_owner_def(e, vars, -1, block[0].operators[-1]!, target);
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm.starts_with("OpGet") && len(args) >= 2 {
+        base_n = el_ir::unspan(args[0]!);
+        match base_n {
+          NdVar { n: bv } => if bv >= 0 && bv < len(vars.vars) {
+            return el_ex_substitute::type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, bv))));
+          },
+          NdCall { def_nr: bd, args: ba } => if el::def(e, bd).name == "OpGetField" && len(ba) == 3 {
+            kt = match el_ir::unspan(ba[2]!) { NdInt { n: k } => k, _ => -1 };
+            for dd in e.b.data.definitions {
+              if (dd.def_type == el::DT_STRUCT || dd.def_type == el::DT_ENUM_VALUE) && dd.known_type == kt {
+                return dd#index;
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  tcur = target;
+  if (e.p.nodes[tcur] is SPostfix) {
+    match e.p.nodes[tcur] { SPostfix { e: pe } => if pe != null { tcur = pe!; }, _ => {} }
+  }
+  match e.p.nodes[tcur] {
+    SMember { e: re } => if re != null {
+      match e.p.nodes[re!] {
+        SName { name: rnm, member: rmm } => if rmm == "" {
+          rv = el_vars::var(vars, rnm);
+          if rv >= 0 {
+            return el_ex_substitute::type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, rv))));
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+pub fn validate_place_write(e: el::El, vars: el_vars::Vars, at: integer, target: integer, place_host: integer, p_code: ir::Node, op: text) {
+  if e.first_pass {
+    return;
+  }
+  frz = el_ex_base::frozen_field_origin(e, vars, p_code, false);
+  if frz != "" {
+    if frz.starts_with("closure:") {
+      cap_nm = frz[8..];
+      el::diag_error(e, at, "Cannot modify '{cap_nm}' from a closure: the value it captures is read-only where '{cap_nm}' is bound — change a local copy instead, or drop the `const` that makes it read-only");
+    } else {
+      el::diag_error(e, at, "Cannot modify {frz}; its value is read-only");
+    }
+    return;
+  }
+  srv = syntax_place_root_var(e, vars, target);
+  if srv >= 0 && srv < len(vars.vars) && vars.const_view_vars.contains(srv) {
+    report_const_write(e, vars, at, srv);
+    return;
+  }
+  rv = place_root_var_any(e, p_code);
+  if rv < 0 || el_vars::is_compiler_generated(vars, rv) {
+    if srv >= 0 {
+      rv = srv;
+    }
+  }
+  if rv >= 0 && rv < len(vars.vars) && (vars.vars[rv].value_const || vars.foreign_bound.contains(rv) || vars.const_view_vars.contains(rv)) {
+    report_const_write(e, vars, at, rv);
+    return;
+  }
+  tcur = target;
+  if e.p.nodes[tcur] is SPostfix {
+    match e.p.nodes[tcur] { SPostfix { op: pop, e: pe } => if (pop == "?" || pop == "!") && pe != null { tcur = pe!; }, _ => {} }
+  }
+  match e.p.nodes[tcur] {
+    SMember { name: fname, call: mcall } => if !mcall {
+      d_nr = leaf_field_owner_def(e, vars, place_host, p_code, tcur);
+      if d_nr >= 0 {
+        a = attr_nr(el::def(e, d_nr), fname);
+        if a >= 0 {
+          at_def = el::def(e, d_nr).attributes[a]!;
+          ft = at_def.typedef[0] ?? ir::TyVoid;
+          owner_kind = if el::def(e, d_nr).def_type == el::DT_ENUM_VALUE { "variant" } else { "struct" };
+          if !at_def.mutable {
+            el::diag_error(e, at, "Cannot write to key field {el::def(e, d_nr).name}.{fname} create a record instead");
+          } else if rv >= 0 && rv < len(vars.vars) && (vars.vars[rv]!.amp_link || vars.amp_places.contains(rv)) {
+            for kdep in el_types::deps(el_types::peel_link(el_vars::tp(vars, rv))) {
+              if kdep >= 0 && kdep < len(vars.vars) && kdep != rv {
+                kdtp = el_types::base(el_types::peel_link(el_vars::tp(vars, kdep)));
+                if el_types::keyed_elem(kdtp) == d_nr && el_types::key_names(kdtp).contains(fname) {
+                  vnm = el_vars::name_of(vars, rv);
+                  cnm = el_vars::name_of(vars, kdep);
+                  el::diag_error(e, at, "cannot write the key field `{fname}` through `{vnm}` — `{fname}` is one of `{cnm}`'s keys, and changing it would leave the element reachable by no key, so the write cannot reach `{cnm}`. Re-insert with `{cnm}[key] = value`, or bind without `&` to work on a copy");
+                }
+              }
+            }
+          }
+          // @PLN40: a `const` field is write-once at construction; only a text or collection append is let by.
+          if at_def.const_field {
+            mut_in_place = op != "=" && (el_types::is_collection(el_types::base(ft)) || (el_types::base(ft) is TyText));
+            if !mut_in_place {
+              el::diag_error(e, at, "cannot reassign const field '{fname}' of {owner_kind} '{el::def(e, d_nr).name}' — const fields are write-once-at-construction");
+            }
+          }
+          if at_def.value_const {
+            collapses = el_ex_call::scalar(el_types::base(ft));
+            if op != "=" || collapses {
+              el::diag_error(e, at, "cannot mutate value-const field '{fname}' of {owner_kind} '{el::def(e, d_nr).name}' — its value is read-only (rebind with '=' to re-point, or drop 'const')");
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+}

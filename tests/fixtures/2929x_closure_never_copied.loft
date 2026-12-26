@@ -1,0 +1,70 @@
+// @FR-L-CapOwn, @FR-L-CapHeap — a closure and every name of it share what it captured, so one handed to a call
+// that may answer it (`either(c, f)()`) is copied only where no program can tell: never one that
+// writes what it captured, reads a value its maker does not own, or holds one with a drop hook.
+//
+// Run by `tests/closure_bind_move.rs` and no suite cell: `either(true, c)()` would leak the closure
+// `made` built (loft#3031), and the store records report that path although no call here takes it.
+// With loft#3031 cured this is the cell
+// `rules/closures/L-CapOwn/2929x-a-closure-a-copy-would-be-told-from-is-never-copied.loft`.
+//
+// Axes it VARIES: what makes a copy visible (a counter, a struct's field, a vector that grows, a
+//   write through a callee's `&`; a view of the maker's parameter, written by the caller; a drop
+//   hook, counted).
+// Axes it HOLDS FIXED: the callee only ever hands the closure back.  Were it to answer its own,
+//   nobody would release that one (D-clo-54), and the store records say so on the path never taken.
+// Values are worked out by hand.
+//
+// @falsified-by: tests/falsified/2929x-a-closure-a-copy-would-be-told-from-is-never-copied.patch — interpret exit 1 -> 0, interpret 3 assertion failures -> 0, native exit 1 -> 0, native 6 assertion failures -> 0
+//   CHANNEL: assertions, on both backends.
+//   WITNESS: with every closure copied the counter answers 5 each time, the view keeps the old value, the hook runs twice.
+//   HOLDS: every assertion passes on both backends; no release ever copied one of these.
+struct P { a: integer }
+fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
+fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { f } }
+
+fn counter(k: integer) -> fn() -> integer { n = k; fn() -> integer { n += 1; n } }
+fn field(k: integer) -> fn() -> integer { p = P { a: k }; fn() -> integer { p.a += 1; p.a } }
+fn grows(k: integer) -> fn() -> integer { v = [k]; fn() -> integer { v += [k]; len(v) } }
+fn bump(p: &P) -> integer { p.a += 1; p.a }
+fn bumps(k: integer) -> fn() -> integer { p = P { a: k }; fn() -> integer { bump(p) } }
+
+fn test_one_that_writes_stays_one() {
+  c = counter(4);
+  assert_eq(either(false, c)() * 100 + either(false, c)() * 10 + c(), 567, "a counter");
+  f = field(4);
+  assert_eq(either(false, f)() * 100 + either(false, f)() * 10 + f(), 567, "a field");
+  g = grows(4);
+  assert_eq(either(false, g)() * 100 + either(false, g)() * 10 + g(), 234, "a vector");
+  b = bumps(4);
+  assert_eq(either(false, b)() * 100 + either(false, b)() * 10 + b(), 567, "through a link");
+}
+
+struct Holds { i: P }
+fn view(o: Holds) -> fn() -> integer { q = o.i; fn() -> integer { q.a } }
+
+fn test_a_view_of_the_makers_parameter() {
+  o = Holds { i: P { a: 4 } };
+  f = view(o);
+  s = either(false, f)();
+  o.i.a = 8;
+  assert_eq(s * 100 + either(false, f)() * 10 + f(), 488, "reads what the caller wrote");
+}
+
+fn trace_path() -> text { return "loft_2929x_trace.tmp"; }
+struct Hooked { a: integer }
+operator drop(self: Hooked) {
+  bytes: vector<u8> = [for _ in 0..len(file(trace_path()).content() ?? "") { 68 }];
+  bytes += [68];
+  if !write_bytes(trace_path(), bytes) { println("trace write failed"); }
+}
+fn hooked(k: integer) -> fn() -> integer { h = Hooked { a: k }; fn() -> integer { h.a } }
+fn lends() -> integer { f = hooked(4); either(false, f)() * 10 + f() }
+
+fn test_a_drop_hook_runs_once() {
+  none: vector<u8> = [];
+  assert(write_bytes(trace_path(), none), "trace cleared");
+  assert_eq(lends(), 44, "handed back");
+  drops = file(trace_path()).content() ?? "";
+  _ = delete(trace_path());
+  assert_eq(drops, "D", "one value, one drop");
+}

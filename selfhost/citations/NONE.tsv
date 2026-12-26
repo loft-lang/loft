@@ -17,7 +17,6 @@ selfhost/src/el_ex_proof.loft	an elaborator part: narrowing proofs; its sources 
 selfhost/src/front_bundle.loft	port only: the bundle a program runs from when its definitions are the loft front end's
 selfhost/src/frontend.loft	port only: the loft front end as one call, source text to bundle
 selfhost/src/lil_c_driver.loft	port only: the unified self-hosted CLI native C driver
-selfhost/src/lil_cli.loft	port only: the unified self-hosted CLI command-line parser and dispatcher
 selfhost/src/lil_fix.loft	port only: the unified self-hosted CLI diagnostic quick-fix verifier and mechanical fixer
 selfhost/src/lil_fmt.loft	port only: the unified self-hosted CLI formatter subcommand
 selfhost/src/lil_intel.loft	port only: the unified self-hosted CLI code-intelligence and target-surface subcommands
@@ -27,7 +26,9 @@ selfhost/src/lil_project.loft	port only: the unified self-hosted CLI project, ca
 selfhost/src/lil_registry.loft	port only: the unified self-hosted CLI package, lockfile, self-verification, and registry subcommands
 selfhost/src/lil_targets.loft	port only: the unified self-hosted CLI WebAssembly, HTML, ESP-IDF, and Android cross-target builders
 selfhost/src/lil_test.loft	port only: the loft-in-loft test runner
+selfhost/src/registry_list.loft	port only: `src/registry.rs` in loft, the texts of `loft registry list` and `check`
 selfhost/src/run_image.loft	port only: run-image setup for the loft runner
+selfhost/src/semver.loft	port only: version order and ranges, the `compare_semver` and `satisfies` of `src/registry_index.rs`
 src/android.rs	host
 src/api_diff.rs	host
 src/api_surface.rs	host
@@ -192,7 +193,6 @@ src/parser/plan86_admission_tests.rs	host
 src/parser/plan86_nesting_guard_tests.rs	host
 src/parser/plan86_reachable_set_tests.rs	host
 src/parser/plan86_sandbox_designation_tests.rs	host
-src/parser/ship_assertions.rs	host
 src/parser/suggest.rs	not ported
 src/parser/type_intrinsics.rs	not ported
 src/parser/visibility.rs	not ported

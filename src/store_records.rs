@@ -164,6 +164,12 @@ struct State {
     /// The hand-off flags (`__hoff_<v>`) whose `v` was emptied since the flag was last written,
     /// on every path here: a hook run on `v` again walks nothing (loft#2983).
     emptied: BTreeSet<u16>,
+    /// The `&` variables whose record was copied out, or released by its hook, on some path here
+    /// since a whole value was last written over it (loft#3004).
+    set_aside: BTreeSet<u16>,
+    /// The `&` variables a record was just installed behind, on every path here (`param_install`,
+    /// the place held null): it holds no value yet, so the write into it replaces none.
+    installed: BTreeSet<u16>,
     /// Per holder: the stores a reference written into its fields names but does not own
     /// (`@FR-H-RefHome`).  The holder handed to a call reads them.
     points: BTreeMap<u16, Pts>,
@@ -891,6 +897,8 @@ fn join_state(a: &State, b: &State) -> State {
         stale_records: a.stale_records.union(&b.stale_records).copied().collect(),
         flags,
         emptied: a.emptied.intersection(&b.emptied).copied().collect(),
+        set_aside: a.set_aside.union(&b.set_aside).copied().collect(),
+        installed: a.installed.intersection(&b.installed).copied().collect(),
         points,
         nonnull: a.nonnull.intersection(&b.nonnull).copied().collect(),
         copies: join_copies(a, b),
@@ -1391,6 +1399,13 @@ struct Run<'a> {
     /// The statement just read is a guarded drop hook (`unbuilt.rs`): a clear right after it is
     /// the scope end's own.
     after_hook: bool,
+    /// The slots the closure build being read has handed a store to (`Run::place_taken`).
+    taken: (u16, Vec<(i32, SKey)>),
+    /// The struct and field each closure record built in a field stands in.
+    hosted_in: BTreeMap<u16, (u16, i32)>,
+    /// The stores the closures in a struct's fields hold: the struct, the field, the store, and
+    /// whether that closure's record releases it.
+    fields_took: Vec<(u16, i32, SKey, bool)>,
     /// The function's answer, joined over every return.
     answer: Answer,
     /// The analysis lost track somewhere (a construct it does not follow, or its budget):
@@ -2015,6 +2030,9 @@ fn run_fn<'a>(
         buffer: None,
         vector_buffer: None,
         after_hook: false,
+        taken: (u16::MAX, Vec::new()),
+        hosted_in: BTreeMap::new(),
+        fields_took: Vec::new(),
         answer: Answer {
             summary: Summary::Bottom,
             holds: false,

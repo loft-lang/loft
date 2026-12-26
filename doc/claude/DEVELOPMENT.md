@@ -16,7 +16,7 @@ documentation and tooling above code.  Everything needed to work on loft is in t
 ---
 
 ## Contents
-- [Branches](#branches) — [Stay close to `main`](#stay-close-to-main--rebase-rigorously) ·
+- [Branches](#branches) — [Stay close to `main`](#stay-close-to-main--merge-integration-ready) ·
   [The `integration` branch](#the-integration-branch) ·
   [Opening a PR is the owner's call](#opening-a-pr-is-the-owners-call)
   · [The PR cycle](#the-pr-cycle) · [Probing a red step](#probing-a-red-step-during-pr-validation)
@@ -65,23 +65,31 @@ cycle: the feature, and every bug found along the way.
 **Renaming a branch** whose name has drifted from its work: `git branch -m <from> <to>` before
 the PR is opened.  Replacing an already-pushed name on the remote needs the user's instruction.
 
-### Stay close to `main` — rebase rigorously
+### Stay close to `main` — merge `integration-ready`
 
-Build everything on the ONE working branch — mixed topics are fine — and rebase it on
-`origin/main` after every merge into `main`, not once at the end:
+Build everything on the ONE working branch — mixed topics are fine — and bring it up to date by
+merging `integration-ready`, often, and also after a PR has landed:
+
+```bash
+scripts/integration.py update
+```
+
+**Never merge `main` into an agent's branch, and never rebase one.**  Only `integration-ready` has
+its `loft`, its check tools and its zips ready to download; on any other base each machine builds
+them itself.  A rebase gives commits other names, and the receipts of the tests name commits
+(`@falsified-at`).  `main` reaches a branch through `integration-ready`: the agent that does the
+joins merges `main` into the pass before the next push to `integration`.
+
+What staying close gives:
 
 1. **You keep track of the work.**  One branch is one whole; many branches scatter it.
 2. **Overlapping work merges cleanly.**  Small, continuous reconciliation instead of one large
    collision on a diverged base.
-3. **`git diff main` is a compass.**  Close to `main`, it shows exactly what you changed, and
-   `git diff main -- f` / `git show origin/main:f` give a clean baseline for any file.  A
-   diverged branch buries both under merge noise.
-4. **The compass survives others' work.**  After a rebase, the diff is still your delta on the
-   current base, with their fixes absorbed.
+3. **`git diff origin/main` is a compass.**  On an up-to-date branch it shows what the line holds
+   that `main` does not, and `git show origin/main:f` gives a clean baseline for any file.  Your
+   own part of it is `git diff origin/integration-ready`.  A diverged branch buries both.
 
-A long-lived branch that skips this ends with squash-merged duplicates of its own commits that
-git cannot drop, and the only way out is to cherry-pick the genuine delta onto a fresh `main`.
-The mechanics of rebasing onto a squash and of joining sibling checkouts are
+A squash that carried commits you also hold, and the join of sibling checkouts, are in
 [JOINING.md](JOINING.md).
 
 ### The `integration` branch
@@ -108,10 +116,9 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
   red on; it makes way for a PR's own run and then does not run.
 - **`scripts/ready_overview.py` says of a commit** what it fixes, what that brought up, how its round
   went, and in its last line whether a PR can be cut from it.
-- **Read its checks before you merge it** (owner): `gh api
-  repos/loft-lang/loft/commits/integration-ready/check-runs` lists them, the full loft-in-loft
-  run among them; where one that concerns your work is red, stay on your own tip until it is
-  green again.
+- **Read those checks before you merge it** (owner):
+  `gh api repos/loft-lang/loft/commits/integration-ready/check-runs` lists them; where one that
+  concerns your work is red, stay on your own tip until it is green again.
 - **The workflow moves `integration-ready`**, in its last job.  Where it is behind `integration`,
   a pass is running or it is red, and a red one is fixed first.  One case needs a hand: when that
   job alone is red because GitHub refused its push, the agent that does the joins moves the branch
@@ -128,14 +135,15 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
   the checks and the round on `integration-ready` first, so the pass has their machines.  A commit
   whose checks were stopped is not checked, neither green nor red.
 - **It only moves forward**, never by a forced push, so a branch based on it stays based on it.
-  Where the stacked branch was rebased after a PR landed, it moves by a merge commit that holds
-  the rebased branch's tree.
+  After a PR has landed, the agent that does the joins merges `main` into the pass before the next
+  push, so every later `integration-ready` holds it.
 - **It is not a release and not a PR's head.**  `main` changes through a PR alone, and the daily
   one has a branch of its own with a fixed name, **`daily-pr`**, cut from an `integration-ready`
   commit.  Passes on `integration` go on while that PR finishes.  A small fix the PR needs is
   pushed to `daily-pr` by the agent that does the joins, without a pass, once the PR's run in
-  flight has finished, and is merged into the next pass as well.  GitHub deletes the branch when
-  the PR merges; the next pass merges `main`, and `daily-pr` is cut again.  Another PR is opened
+  flight has finished, and is merged into the next pass as well: `scripts/integration.py push`
+  refuses a commit that lacks one of `daily-pr` or of `main`.  GitHub deletes the branch when the
+  PR merges; the next pass merges `main`, and `daily-pr` is cut again.  Another PR is opened
   only for a solid reason, an important fix.
 - **It is the one source of the tool builds.**  A push to it that changes loft or a check tool
   starts `.github/workflows/tools-build.yml`, which offers `loft`, `lil_elab`, `lil_middle`,
@@ -144,6 +152,36 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
   ([plan 255](plans/255-tools-as-packages.md)).
 - **How to read what it says**, and what to type at each step of work on the loft-written compiler:
   [LOFT_IN_LOFT_WORKFLOW.md](LOFT_IN_LOFT_WORKFLOW.md).
+
+#### Ready executables, also in a cloud container
+
+A checkout of `integration-ready` compiles neither loft nor the check tools: GitHub has built them.
+The download is public, takes about half a minute and needs no login and no `gh`, also in a clone
+that holds one branch.  They run on Ubuntu 24.04 (glibc 2.39), the system of the cloud containers,
+and on every newer Linux of x86_64.
+
+```bash
+scripts/integration.py update                    # on your branch: merge it and fetch loft and the tools
+scripts/lil_tools_fetch.py loft                  # or only loft, at target/release/loft
+scripts/lil_tools_fetch.py                       # or only cgen, lil_elab, lil_middle and lil_vm
+target/release/loft --interpret prog.loft
+```
+
+- **On `main` the same command takes the daily build** where no integration commit had these sources.
+  That is the build for users, from the public pre-release `daily`: it has no `LOFT_STRICT_STORES`
+  and no `LOFT_VERIFY_STACK`.  Without a checkout: `scripts/install.sh --daily`
+  ([README](../../README.md)).
+- **They fit the sources they were built from.**  On a branch that changes `src/` or `default/` loft is
+  built here (`cargo build --release --bin loft`), and a tool after an edit in what it uses; the
+  script says which one fits and why another does not (`--list`).
+- **A tool you edit in such a container compiles all its C once**, a few minutes: the offered objects
+  are those of the C compiler of Ubuntu 26.10, and an object serves only the compiler that made it.
+  The C itself is taken from the offered state.
+- **Nothing older than that system is supported.**  An executable the system cannot load is refused,
+  with "does not start on this system"; loft is then built with `cargo`.  When the containers move to
+  a newer Ubuntu, change one line, `runs-on` of the job `loft` in `.github/workflows/tools-build.yml`.
+- **Before you merge, read the branch's checks**, as above; afterwards hand your work on with
+  `scripts/integration.py check` and `offer`.
 
 ### Opening a PR is the owner's call
 
@@ -301,17 +339,17 @@ waits on them, and none touches their trees):
 9. **Once it has merged, stop the PR watch, install `main`, and notify local agents**: run
    `make install-main` (into `~/.local`, from main's daily build for this host, else rebuilt
    where only what changed is compiled; [GUARDS.md](GUARDS.md) § The control is
-   installed main), and message active local sibling sessions so they can rebase onto the new
-   `main` sha.  Every agent on the box scores its guards against that binary
-   (`make falsify` without `REF`); a stale one makes each score against an older main, and a
+   installed main), and tell active local sibling sessions the new `main` sha.
+   They keep their branch, and merge `integration-ready` once it holds that sha.  Every agent on
+   the box scores its guards against that binary (`make falsify` without `REF`); a stale one makes each score against an older main, and a
    fix main now holds reads INERT only once the install has it.  `cat
    ~/.local/share/loft/SOURCE` names the commit it was built from.
 10. **Monitor the after-PR CI runs on `main`, fix any red steps, and stop when finished.**  The
    squash commit starts `CI`, `revalidate-libs`, `Loft in loft`, `Daily build`, `CodeQL`,
    `Browser threading`, and `Advisory failures` on `main` (alongside any active `loft-suite` or
    `loft-libs-*` run): poll them on a 15-minute schedule (`gh run list -R loft-lang/loft
-   --branch main`), diagnose and fix any newly surfaced red steps immediately on the next branch
-   rebased onto the new `main`, and **cancel the monitoring timer automatically as soon as all
+   --branch main`), diagnose and fix any newly surfaced red steps immediately on the next
+   branch, and **cancel the monitoring timer automatically as soon as all
    post-merge runs have completed** with no active or queued runs left (do not keep polling an
    idle queue waiting for overnight cron schedules).  These runs happen anyway; a workflow
    dispatched by hand without a question only these cannot answer takes runner time the PRs
@@ -887,7 +925,7 @@ checkout would push loft's `main` — so it asks until it is spelled with the su
 ## See also
 
 - [CODE.md](CODE.md) — naming, function length, clippy policy, null sentinels
-- [JOINING.md](JOINING.md) — rebasing onto a squash, joining sibling checkouts
+- [JOINING.md](JOINING.md) — a squash that carried your commits, joining sibling checkouts
 - [REVALIDATE_LIBS.md](REVALIDATE_LIBS.md) — checking the shipped libraries against this loft
 - [TESTING.md](TESTING.md) — the test framework; [GUARDS.md](GUARDS.md) — guards and `@falsified-at:`
 - [ISSUE_TRACKING.md](ISSUE_TRACKING.md) — where open work lives

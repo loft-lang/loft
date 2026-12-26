@@ -24,6 +24,7 @@ use el_buffers;
 use el_store_text;
 use el_tret;
 use el_drop;
+use el_ship_assertions;
 use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
@@ -160,6 +161,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
     el_upgrade::synth_upgrade_drain(e);
     el_drop::synth_drop_cascades(e);
     el_definitions::mark_width32(e, upto);
+    el_ship_assertions::strip(e);
   }
   print(report::defs_report(e.b, upto, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
   if env_variable("LOFT_REPORT_STATE") == "1" {

@@ -169,7 +169,7 @@ fn totals() -> iterator<Stat> {
 }
 ```
 
-A type with a drop hook (`OpDrop`) cannot be copied, so yielding an existing one
+A type with a drop hook (`operator drop`) cannot be copied, so yielding an existing one
 is a compile-time error; yield a value built at the `yield` instead.
 
 ### Generator function with parameters
@@ -289,7 +289,7 @@ pub enum CoroutineStatus {
     Created,      // allocated; body not yet entered
     Suspended,    // yielded; waiting to be resumed
     Running,      // currently executing; re-entrant advance is a runtime error
-    Exhausted,    // returned or fell off the end; next() always returns null
+    Exhausted,    // returned or fell off the end; `#next` always returns null
 }
 ```
 
@@ -342,7 +342,7 @@ every `OpCoroutineNext` (see [SC-CO-7](COROUTINE_SAFETY.md#sc-co-7--absolute-sta
 
 When the generator yields, the region `[new_base .. value_start)` is serialised
 into `frame.stack_bytes` and the stack pointer is rewound to `new_base`. The
-yielded value is slid down to `new_base` as the return value of `next()`.
+yielded value is slid down to `new_base` as the value of `g#next`.
 
 ### Return address handling
 
@@ -354,22 +354,22 @@ frame.caller_return_pos = self.code_pos   // instruction after OpCoroutineNext
 ```
 
 `OpYield` and `OpCoroutineReturn` both jump to `frame.caller_return_pos` to
-return control to the `next()` call site. This avoids placing any return
+return control to the `g#next` site. This avoids placing any return
 address on the loft stack and decouples the coroutine's execution from the
 caller's stack depth.
 
 ### Lifecycle state machine
 
 ```
-                 next() or for-loop
+                 #next or for-loop
     Created ──────────────────────────► Running
                                             │
                ┌────────────────────────────┤
                │ yield                      │ end of body
                ▼                            ▼
-           Suspended ──── next() ────► Running    Exhausted
+           Suspended ──── #next ─────► Running    Exhausted
            (frame saved)                (frame          │
-                                         active)        │ next()
+                                         active)        │ #next
                                                         ▼
                                                    (null pushed)
 ```
@@ -434,7 +434,7 @@ at the time of the advance.
 7. Slide the (pointer-updated) yielded value bytes to `frame.stack_base`.
 8. Set `stack_pos = frame.stack_base + value_size`.
 9. Set `code_pos = frame.caller_return_pos`; execution returns to the
-   `next()` call site.
+   `g#next` site.
 
 ### Exhaustion (end of body → `Exhausted`)
 
@@ -447,7 +447,7 @@ at the time of the advance.
 5. Set `stack_pos = frame.stack_base`.
 6. Push typed null (value_size null bytes) at `frame.stack_base`.
 7. Set `code_pos = frame.caller_return_pos`; execution returns to the
-   `next()` call site.
+   `g#next` site.
 
 ### `yield from` (`OpYieldFrom`)
 

@@ -53,6 +53,7 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
                 .filter(|&&(record, a)| vector_param_with_owner_slot(data, function, record, a)),
         );
         borrowed.append(&mut never_adopted);
+        relayed_union_slots(data, database, function, &builds, &mut borrowed);
         // `@FR-L-CapOwn`, `@FR-H-FreeTwice` — a JOIN-bound capture reassigned after its build
         // (`c = mk(n) ?? []; h = |…| c…; c = [9]`) whose record STAYS in the frame: the frame
         // releases both arm owners (`__ref_N`, the literal's `__vdb_N`) itself, and no identity
@@ -166,6 +167,40 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
     }
     prune_empty_cascades(data);
     cascade_before_record_frees(data, database);
+}
+
+/// `@FR-L-CapOwn` — the slots of a fn field's union record that a build in a lambda fills from
+/// the lambda's own closure record, added to `borrowed`: the store belongs further out, and the
+/// record that relays it releases nothing.  [`capture_store_adopters`] asks about a union
+/// record's slot only where the build captured a LOCAL into it, so it gives these no verdict.
+/// A record of one lambda needs no help: [`record_adopts_capture`] answers borrow for a relay.
+/// `LOFT_NO_RELAY_CAPTURE_BORROW=1` leaves them to the record.
+fn relayed_union_slots(
+    data: &Data,
+    database: &crate::database::Stores,
+    function: &Function,
+    builds: &CaptureBuilds,
+    borrowed: &mut Vec<(u32, usize)>,
+) {
+    if crate::env_once!(std::env::var_os("LOFT_NO_RELAY_CAPTURE_BORROW").is_some()) {
+        return;
+    }
+    for &(w, pos) in &builds.relayed {
+        if let Type::Reference(record, _) = function.tp(w).base()
+            && data.def(*record).label().starts_with("__closure_u_")
+        {
+            let known = data.def(*record).known_type();
+            borrowed.extend(
+                (0..data.attributes(*record))
+                    .filter(|&a| {
+                        capture_attr_is_cascade_relevant(data, *record, a)
+                            && i32::from(database.position(known, &data.attr_name(*record, a)))
+                                == pos
+                    })
+                    .map(|a| (*record, a)),
+            );
+        }
+    }
 }
 
 /// A closure record whose release runs a cascade (`@FR-L-CapOwn`): what it adopted is released
@@ -1599,7 +1634,8 @@ pub(super) fn capture_store_adopters(
 /// The keeper's release runs the hooks of its own type, so it is the slot that holds the whole
 /// value: `root`'s own capture, or the collection over its hidden backing (`v` over `__vdb_1`).
 /// Where only views were captured, any of them keeps a store with no hooks; one WITH hooks has
-/// no slot that runs them all, and the group is left as it is (D-clo-55).
+/// no slot that runs them all, and the group is left as it is:
+/// such a value is captured beside the views (`Function::viewed_values`).
 fn keep_one_slot(
     data: &Data,
     function: &Function,
@@ -3101,6 +3137,19 @@ pub(super) fn record_adopts_capture(
     // "never return function arguments"), so it has no free to hand over.
     if v == u16::MAX || function.is_argument(v) {
         return false;
+    }
+    // loft#3007, `@FR-L-CapOne` — a place in values this record captures by name as well: their
+    // slots own the stores, whichever of them the place is in.
+    if crate::keys::viewed_value_capture() {
+        let mut values = Vec::new();
+        function.viewed_values(v, &|t| data.type_owns_droppable_anywhere(t), &mut values);
+        if !values.is_empty()
+            && values
+                .iter()
+                .all(|&o| data.attr(record, function.name(o)) != usize::MAX)
+        {
+            return false;
+        }
     }
     // loft#2929 — a closure a branch may have chosen for another record as well: this one never
     // leaves, so the frame, or the one record that leaves, releases it (`borrow_branch_shared`).

@@ -1588,9 +1588,13 @@ impl Parser {
     /// field's.  A construction needs no stage.  Answers the source and the copy's type
     /// argument: a call's give-away flag moves to the stage's own copy, the one that reads the call's answer.
     ///
+    /// A choice (`if`, `match`, `??`) is asked arm by arm, and only the arm whose value lies inside
+    /// is staged (loft#3014): a condition reads the place before the write, and an arm that makes
+    /// its record has nothing in the place.  `LOFT_NO_ARM_STAGE=1` asks the choice as one source.
+    ///
     /// Pass 2 only, from the `__ref_p2_N` sequence: the decision reads deps, which pass 1 has not
     /// finished, and a pass-1 mint would shift every later `__ref_N`.
-    fn stage_source_inside_place(
+    pub(super) fn stage_source_inside_place(
         &mut self,
         to: &Value,
         code: &Value,
@@ -1601,6 +1605,32 @@ impl Parser {
         if self.first_pass || td == u32::MAX || kt == u16::MAX {
             return (code.clone(), tp_val);
         }
+        if crate::use_analysis::place_root(to, &self.data).is_none() {
+            return (code.clone(), tp_val);
+        }
+        if !crate::keys::arm_stage() || !Self::ends_in_value(code) {
+            let bound = crate::keys::arm_stage() && self.choice_binds_inside;
+            return self.staged_leaf(to, code, td, kt, tp_val, bound);
+        }
+        let bound = self.choice_binds_inside || self.binds_inside(code, to);
+        let mut staged = code.clone();
+        Self::each_end(&mut staged, &mut |end| {
+            *end = self.staged_leaf(to, end, td, kt, tp_val, bound).0;
+        });
+        (staged, tp_val)
+    }
+
+    /// One value of the source, staged where it may lie inside the place.  `bound`: a local of
+    /// the choice around it is bound to a value inside.
+    fn staged_leaf(
+        &mut self,
+        to: &Value,
+        code: &Value,
+        td: u32,
+        kt: u16,
+        tp_val: i32,
+        bound: bool,
+    ) -> (Value, i32) {
         let Some(root) = crate::use_analysis::place_root(to, &self.data) else {
             return (code.clone(), tp_val);
         };
@@ -1610,20 +1640,20 @@ impl Parser {
         // Any other source lies inside the place only by reading THROUGH it: a projection whose
         // base is the place itself.  A sibling (`v[1] = v[0]`) is disjoint, and the place itself
         // (`c.tp = c.tp`) is the copy's identity no-op (`@FR-H-CopySelf`).
-        let through = |n: &Value| {
-            matches!(n.unspan(), Value::Call(_, args)
-                if args.first().is_some_and(|a| same_expression(a, to)))
-        };
         let views_root = match code.unspan() {
             // A local viewing the place may view the place itself (`e = v[0]; …; v[0] = e`, the
             // identity) or a record inside it; which, the type's deps cannot say.  That half is
             // the scope pass's (`(H-Materialise)` for a place write) and is still open.
-            Value::Var(_) => false,
+            Value::Var(_) => bound,
             Value::Block(b) if b.name == "Object" => false,
             Value::Call(d, _) if !self.data.def(*d).name().starts_with("Op") => {
-                self.data.def(*d).returns_borrowed_view() && code.reads_var(root)
+                self.data.def(*d).returns_borrowed_view() && (bound || code.reads_var(root))
             }
-            _ => code.any_node(&mut |n| through(n)),
+            Value::Call(..) => {
+                self.reads_through(code, to)
+                    || (bound && code.any_node(&mut |n| matches!(n, Value::Var(_))))
+            }
+            _ => self.reads_through(code, to),
         };
         if !views_root {
             return (code.clone(), tp_val);
@@ -1643,14 +1673,22 @@ impl Parser {
             );
             return (staged, tp_val);
         }
-        // Any other source is read ONCE, into a view that borrows the root; an absent source
-        // stays absent, so the write remains the no-op a `null` delivery is (`(N-Store)`).
-        let view = self.vars.work_refs_p2(
-            &Type::Reference(td, crate::data::Deps::frame1(root)),
-            &mut self.lexer,
-        );
-        self.vars.set_skip_free(view);
-        self.vars.mark_inline_ref(view);
+        // Any other source is read ONCE, into a view that borrows the root — a local is one
+        // already; an absent source stays absent, so the write remains the no-op a `null`
+        // delivery is (`(N-Store)`).
+        let mut ops = Vec::new();
+        let view = if let Value::Var(v) = code.unspan() {
+            *v
+        } else {
+            let view = self.vars.work_refs_p2(
+                &Type::Reference(td, crate::data::Deps::frame1(root)),
+                &mut self.lexer,
+            );
+            self.vars.set_skip_free(view);
+            self.vars.mark_inline_ref(view);
+            ops.push(v_set(view, code.clone()));
+            view
+        };
         let w = self.vars.work_refs_p2(
             &Type::Reference(td, crate::data::Deps::none()),
             &mut self.lexer,
@@ -1672,11 +1710,9 @@ impl Parser {
         );
         let absent = self.cl("OpRefIsNull", &[Value::Var(view)]);
         let sentinel = self.cl("OpNullRefSentinel", &[]);
+        ops.push(crate::data::v_if(absent, sentinel, copy));
         let staged = crate::data::v_block(
-            vec![
-                v_set(view, code.clone()),
-                crate::data::v_if(absent, sentinel, copy),
-            ],
+            ops,
             Type::Reference(td, crate::data::Deps::frame1(w)),
             "staged_place_source",
         );
@@ -9044,20 +9080,6 @@ fn fault_warnings_retired() -> bool {
     ]
     .into_iter()
     .all(fault_warning_retired)
-}
-
-/// Are two expressions the same, read through their source positions?  A place and the base of a
-/// projection over it are spelled at different columns, and each carries its own `Span`s down to
-/// an index literal, so plain equality never matched them.
-fn same_expression(a: &Value, b: &Value) -> bool {
-    match (a.unspan(), b.unspan()) {
-        (Value::Call(dx, ax), Value::Call(dy, ay)) => {
-            dx == dy
-                && ax.len() == ay.len()
-                && ax.iter().zip(ay).all(|(p, q)| same_expression(p, q))
-        }
-        (x, y) => x == y,
-    }
 }
 
 #[cfg(test)]

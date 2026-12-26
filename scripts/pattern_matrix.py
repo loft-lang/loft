@@ -208,7 +208,7 @@ def main():
     work = []
     for n, (fam, kind, pos, src, expected) in enumerate(cells()):
         path = os.path.join(out, f"cell_{n:03d}.loft")
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write(src)
         work.append((fam, kind, pos, path, expected))
     with ThreadPoolExecutor(args.jobs) as ex:

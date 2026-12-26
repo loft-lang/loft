@@ -955,7 +955,9 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              the runtime releases the record's claims there too.  The handle closes when
              the last lease returns, so a `File` placed where it MOVES (H-Move) keeps the
              handle open for the structure that holds it, and a handle still open at exit
-             is a residue (H-FreeAll).
+             is a residue (H-FreeAll).  A handle belongs to the process that opened it, so a
+             `File` read from an image — whole, by key, or converted from another layout —
+             names none, and opens the file its path names on first use.
   (H-Handle-Copy) a COPY of a structure that holds a `File` is LEGAL and takes a lease of its
              own (H-Handle): the copies share the one OS handle, and each keeps its OWN
              position — an access starts at the record's `#after`, wherever another copy

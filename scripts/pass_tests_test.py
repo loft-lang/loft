@@ -50,14 +50,17 @@ class Plan(unittest.TestCase):
         self.assertEqual(legs[0]["args"], "--test btree --lib --test ownership_drop_gate")
         self.assertEqual(pins, "yes")
 
-    def test_without_a_green_commit_every_curated_binary_runs_once(self):
+    def test_without_a_green_commit_every_binary_runs_once(self):
         legs, pins = self.plan([], base=("b" * 40, "no commit before it was green"))
         self.assertEqual((len(legs), pins), (pass_tests.MOST, "yes"))
         flags = " ".join(l["args"] for l in legs)
-        for b in set(ci_shards.all_binaries()) - ci_shards.heavy_of_a_push() - ci_shards.excluded_binaries() - pass_tests.OWN_JOB:
+        for b in set(ci_shards.all_binaries()) - ci_shards.excluded_binaries() - pass_tests.OWN_JOB:
             self.assertEqual(f" {flags} ".count(f" {ci_shards.target_flag(b)} "), 1, b)
-        for b in ci_shards.heavy_of_a_push():
-            self.assertNotIn(f" --test {b} ", f" {flags} ")
+
+    def test_a_change_of_code_runs_the_heavy_binaries_and_the_corpus(self):
+        flags = " ".join(l["args"] for l in self.plan([step("tests"), step("cargo check")])[0])
+        for b in {"btree", "native"} | ci_shards.heavy_of_a_push():
+            self.assertEqual(f" {flags} ".count(f" --test {b} "), 1, b)
 
     def test_a_step_no_job_answers_is_red(self):
         with self.assertRaisesRegex(SystemExit, "a new check"):

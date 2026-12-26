@@ -2420,9 +2420,14 @@ impl Parser {
         let Ok(v) = u16::try_from(v) else {
             return Value::Null;
         };
-        if !self.param_writes_into(v, &val.result) {
+        let chosen = val
+            .operators
+            .first()
+            .is_some_and(|x| self.link_writes_into(v, x, &val.result));
+        if !self.param_writes_into(v, &val.result) && !chosen {
             return self.rewrite_generic_type_defaults(lowered);
         }
+        let src = val.result.clone();
         let Type::RefVar(inner) = self.vars.tp(v).base().clone() else {
             return self.rewrite_generic_type_defaults(lowered);
         };
@@ -2434,7 +2439,7 @@ impl Parser {
         }
         let value = self
             .rewrite_generic_type_defaults(val.operators.into_iter().next().unwrap_or(Value::Null));
-        self.write_into_param(&Value::Var(v), v, &value, &inner)
+        self.write_into_link(&Value::Var(v), v, &value, &inner, &src)
     }
 
     /// Lower a [`Parser::TV_OBJECT`] literal: a fresh record of the instance the open one

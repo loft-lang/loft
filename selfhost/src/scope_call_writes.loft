@@ -10,6 +10,7 @@
 // views.
 
 use ir;
+use opt_vr_leaves;
 use own;
 use scope_args;
 use scope_fn;
@@ -44,7 +45,7 @@ pub fn links_reach_their_places(f: ir::Function, written: vector<integer>) {
     for v in written {
       if v >= 0 && v < n && !scope_fn::is_argument(f, v) {
         vr = f.variables[v]!;
-        is_lk = scope_fn::is_compiler_generated(f, v) || vr.amp_link || scope_fn::was_loop_var(f, v) || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar);
+        is_lk = scope_fn::is_compiler_generated(f, v) || vr.amp_link || vr.amp_container_link || scope_fn::was_loop_var(f, v) || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar);
         if is_lk {
           for d in own::tp_depend(f, v) {
             if d >= 0 && d < n && !scope_fn::has(written, d) && !scope_fn::has(added, d) {
@@ -687,6 +688,134 @@ fn closure_written_captures_in(b: ir::Bundle, n: ir::Node, cw_done: vector<boole
     NdIf { cond, t, f } => { closure_written_captures_in(b, cond, cw_done, cw_mask, written); closure_written_captures_in(b, t, cw_done, cw_mask, written); closure_written_captures_in(b, f, cw_done, cw_mask, written); },
     NdIter { create, next, init } => { closure_written_captures_in(b, create, cw_done, cw_mask, written); closure_written_captures_in(b, next, cw_done, cw_mask, written); closure_written_captures_in(b, init, cw_done, cw_mask, written); },
     _ => {}
+  }
+}
+
+// `@FR-L-CapOwn` (loft#3007) — the locals a closure that may outlive its binds captured, and the
+// ones a captured link is a place in.  `c = o.i` holds a copy; kept as a view of `o`, the closure
+// would release `o`'s store for `c`, and so would the next closure over a place in `o`.  Not a value
+// that owns a droppable: it cannot be copied, and there the closure captures `o` itself
+// (`own::viewed_values`).  Nor a place in a parameter's value, which no closure of this frame
+// releases.
+pub fn kept_plain_captures(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+  if env_variable("LOFT_NO_VIEWED_VALUE_CAPTURE") != null {
+    return [];
+  }
+  kept = kept_captures(b, code, f);
+  links_reach_their_places(f, kept);
+  [for v in kept if v >= 0 && v < scope_fn::count(f) && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v)) && !views_a_parameter(f, v) { v }]
+}
+
+// Does what `v` borrows from lead to a parameter?
+fn views_a_parameter(f: ir::Function, v: integer) -> boolean {
+  seen = [v];
+  i = 0;
+  #ends "each variable enters seen once"
+  while i < len(seen) {
+    for d in own::tp_depend(f, seen[i]!) {
+      if d >= 0 && d < scope_fn::count(f) && !scope_fn::has(seen, d) {
+        if scope_fn::is_argument(f, d) {
+          return true;
+        }
+        seen += [d];
+      }
+    }
+    i += 1;
+  }
+  false
+}
+
+struct KeptBuilds {
+  // Each variable the body reads as a value; a call through a function value is no such read.
+  named: vector<boolean>,
+  // A closure bound to a name, and the record it was built in.
+  bound: vector<integer>,
+  bound_record: vector<integer>,
+  // The records of closures handed to a call that cannot hand them back.
+  stays: vector<integer>,
+  // Each capture a build fills, with the record it is written into.
+  fill_record: vector<integer>,
+  fill_root: vector<integer>,
+}
+
+// `@FR-L-CapOwn` with `@FR-B-Copy` — the locals a closure of `code` captured that may be read after
+// the frame's other names let go (loft#3007): the captures of every build but one bound to a name
+// that is only called, or handed to a call that answers no closure and no record.
+pub fn kept_captures(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+  kept: vector<integer> = [];
+  if len([for x in f.variables if own::label_of(x).starts_with("___clos_") { 1 }]) == 0 {
+    return kept;
+  }
+  k = KeptBuilds { named: [for _ in f.variables { false }], bound: [], bound_record: [], stays: [], fill_record: [], fill_root: [] };
+  note_builds(b, code, f, k);
+  for i in 0..len(k.bound) {
+    if !(k.named[k.bound[i]!] ?? true) {
+      k.stays += [k.bound_record[i]!];
+    }
+  }
+  for i in 0..len(k.fill_root) {
+    if !scope_fn::has(k.stays, k.fill_record[i]!) && !scope_fn::has(kept, k.fill_root[i]!) {
+      kept += [k.fill_root[i]!];
+    }
+  }
+  kept
+}
+
+// The record a closure build (`fn_ref_with_closure`) fills; -1 for any other node.
+fn built_record(n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if block[0]!.name != "fn_ref_with_closure" || len(ops) == 0 {
+        return -1;
+      }
+      match scope_fn::unspan(ops[len(ops) - 1]!) {
+        NdFnRef { var: w } => w,
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
+fn note_builds(b: ir::Bundle, n: ir::Node, f: ir::Function, k: KeptBuilds) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdVar { n: v } => if v >= 0 && v < len(k.named) { k.named[v] = true; },
+    NdSet { var: v, inner } => {
+      w = built_record(inner);
+      if w >= 0 {
+        k.bound += [v];
+        k.bound_record += [w];
+      }
+    },
+    NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(b.data.definitions) {
+      nm = scope_args::def_name(b, def_nr);
+      if !nm.starts_with("Op") {
+        answer = scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid);
+        if !(answer is TyFunction) && !scope_fn::holds_dbref(answer) {
+          for a in args {
+            w = built_record(a);
+            if w >= 0 { k.stays += [w]; }
+          }
+        }
+      } else if nm == "OpSetDbRef" && len(args) == 3 {
+        // A closure in a fn field is built by a block of another kind: the fill is what they share.
+        match scope_fn::unspan(args[0]!) {
+          NdVar { n: w } => if w >= 0 && w < len(f.variables) && own::label_of(f.variables[w]!).starts_with("___clos_") {
+            for r in arg_roots(b, args[2]!) {
+              k.fill_record += [w];
+              k.fill_root += [r];
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    note_builds(b, ch, f, k);
   }
 }
 

@@ -1440,13 +1440,13 @@ pub fn heap_def(t: ir::TypeT) -> integer {
   }
 }
 
-// Does `n` read THROUGH `place` — a call whose first argument is the place itself (positions
-// ignored, `same_expression`)?
+// Does `n` read THROUGH `place` — a call whose first argument is the place itself (positions and
+// the two spellings of an element read ignored, `same_place_node`)?
 pub fn reads_through(e: el::El, n: ir::Node, place: ir::Node) -> boolean {
   match n {
     NdSpan { inner } => reads_through(e, inner, place),
     NdCall { args } => {
-      if len(args) > 0 && same_expression(args[0], place) {
+      if len(args) > 0 && el_ex_place::same_place_node(e, args[0], place) {
         return true;
       }
       for a in args {

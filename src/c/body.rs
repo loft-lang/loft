@@ -8095,6 +8095,13 @@ impl FnWriter<'_> {
         if !repoint {
             return Ok(false);
         }
+        // A transient value is a plain struct pointer: no store link can name its variable.
+        if let Value::Call(d, args) = x.unspan()
+            && self.cx.data.def(*d).name() == "OpCreateStack"
+            && matches!(args.first().map(Value::unspan), Some(Value::Var(t)) if self.tr_is(*t))
+        {
+            return Err("a link to a transient value".into());
+        }
         let to = match self.stack_target(x) {
             Some(to) => Some(to),
             None if crate::c::LinkTarget::of(self.shapes[var as usize]).is_some()

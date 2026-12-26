@@ -20,6 +20,7 @@ use cgen_names;
 use el;
 use lil_test_run;
 use lil_c_driver;
+use program_layouts;
 
 struct UsePair {
   label: text,
@@ -151,6 +152,7 @@ fn remove_header(hdr_dir: text, label: text) {
   h = header_file(hdr_dir, label);
   _ = delete("{h}.keys");
   _ = delete("{h}.dschema");
+  _ = delete(program_layouts::layouts_file(h));
   _ = delete(h);
 }
 
@@ -274,6 +276,7 @@ fn forget_unknown_headers(hdr_dir: text, libs: vector<Lib>) {
     if name.ends_with(".hdr") && !known.contains(full) {
       _ = delete("{full}.keys");
       _ = delete("{full}.dschema");
+      _ = delete(program_layouts::layouts_file(full));
       _ = delete(full);
     }
   }
@@ -493,17 +496,19 @@ fn stored_unit_text(main_dir: text, std_dir: text, path: text, body: text) -> te
   "{split_unit_mark()}file {nm}*/\n{body}"
 }
 
-fn store_unit(units_dir: text, path: text, content_txt: text) -> boolean {
-  f = unit_file(units_dir, path);
+// Remove every stored unit of library file `path` but `keep`, whatever inputs it was stored under.
+fn remove_units(units_dir: text, path: text, keep: text) {
   pref = unit_prefix(units_dir, path);
-  entries = list_dir(units_dir);
-  if entries != null {
-    for nm in entries! {
-      if nm.ends_with(".c") && nm.starts_with(pref) && "{units_dir}/{nm}" != f {
-        _ = delete("{units_dir}/{nm}");
-      }
+  for nm in list_dir(units_dir) ?? [] {
+    if nm.ends_with(".c") && nm.starts_with(pref) && "{units_dir}/{nm}" != keep {
+      _ = delete("{units_dir}/{nm}");
     }
   }
+}
+
+fn store_unit(units_dir: text, path: text, content_txt: text) -> boolean {
+  f = unit_file(units_dir, path);
+  remove_units(units_dir, path, f);
   tmp = "{f}.{ticks()}.tmp";
   if !file(tmp).write(content_txt).ok() {
     return false;
@@ -1073,6 +1078,73 @@ fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: te
 // Returns `status == 0` when `out_c` holds the complete spliced split-unit C text,
 // `status == 1` when a library unit was refused by C codegen (caller falls back to whole-program),
 // or `status == 2` on a hard compile/diagnostic failure (`err_code` holds the CLI exit code).
+// Do the uses of library file `from` lead to one of the files `of`?
+fn reaches(libs: vector<Lib>, from: text, of: vector<text>) -> boolean {
+  todo: vector<text> = [from];
+  idx = 0;
+  #ends "each step advances idx toward len(todo); a path is appended only if not already in `todo`, bounded by the known libraries"
+  while idx < len(todo) {
+    f = todo[idx]!;
+    if of.contains(f) {
+      return true;
+    }
+    for l in libs {
+      if l.path == f {
+        for u in l.keys.uses {
+          if !todo.contains(u.path) {
+            todo += [u.path];
+          }
+        }
+      }
+    }
+    idx += 1;
+  }
+  false
+}
+
+const LAYOUTS_AGREE = 0;
+const LAYOUTS_MOVED = 1;
+const LAYOUTS_STUCK = 2;
+
+// Was a placed file's unit generated with another layout of a type than this program gives it
+// (`@FR-L-Total`, loft#3041)?  Then the units of the files that can reach the type go, so the
+// next build runs those files again, with the program's linked types as this one stored them,
+// and the caller builds the program again (`LAYOUTS_MOVED`).  Where that settles nothing (a hook
+// the program's own file puts on a library's type is seen by no library job), the whole state
+// goes, and the next build parses every file; `LAYOUTS_STUCK` where it cannot be removed.
+fn layouts_moved(state: text, b: ir::Bundle, placed: per_file::PlacedState) -> integer {
+  hdr_dir = "{state}/hdr";
+  units_dir = "{state}/units";
+  again = "{state}/layouts.moved";
+  moved = program_layouts::disagreements(hdr_dir, b, placed);
+  libs: vector<Lib> = if len(moved) > 0 { known_libs(state, hdr_dir) } else { [] };
+  everything = exists(again);
+  stale: vector<text> = [];
+  for m in moved {
+    path = lil_test_run::canonical_path(per_file::get_source_path(placed, m.source));
+    of: vector<text> = [for s in m.types_of { lil_test_run::canonical_path(per_file::get_source_path(placed, s)) }];
+    if !m.types_of.contains(0) && !reaches(libs, path, of) {
+      continue;
+    }
+    stale += [path];
+    if trace_on() {
+      eprintln("per-file: {if everything { "every" } else { "one" }} file is built again: {path} {m.why}");
+    }
+  }
+  if len(stale) == 0 {
+    _ = delete(again);
+    return LAYOUTS_AGREE;
+  }
+  if everything || !file(again).write("").ok() {
+    remove_tree(state);
+    return if exists(hdr_dir) { LAYOUTS_STUCK } else { LAYOUTS_MOVED };
+  }
+  for path in stale {
+    remove_units(units_dir, path, "");
+  }
+  LAYOUTS_MOVED
+}
+
 pub fn build_program_per_file_c(
   std: ir::Bundle,
   file_name: text,
@@ -1109,11 +1181,8 @@ pub fn build_program_per_file_c(
   _ = file(seed_file).write(build_link_seed(units_dir));
 
   // Save and set per-file environment around the main file's front-end + link-unit emit.
-  old_hdr = env_variable("LOFT_HEADERS") ?? "";
-  old_wr = env_variable("LOFT_WRITE_HEADERS") ?? "";
-  old_cu = env_variable("LOFT_C_UNITS") ?? "";
-  old_ls = env_variable("LOFT_C_LINK_SEED") ?? "";
-  old_sr = env_variable("LOFT_SOURCE_ROOTS") ?? "";
+  names = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_C_UNITS", "LOFT_C_LINK_SEED", "LOFT_SOURCE_ROOTS"];
+  saved: vector<text> = [for n in names { env_variable(n) ?? "" }];
 
   crt::set_env("LOFT_HEADERS", hdr_dir);
   crt::set_env("LOFT_WRITE_HEADERS", hdr_dir);
@@ -1125,24 +1194,32 @@ pub fn build_program_per_file_c(
   rc_cmp = 0;
   b_main = lil_test_run::compile_for_cli(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed, true, rc_cmp);
   raw_main_c = "{state}/main.raw.c";
-  rc_em = if b_main != null {
+  // A unit generated with another layout of a type than this program gives it is not linked.
+  layouts = if b_main != null { layouts_moved(state, b_main!, placed) } else { LAYOUTS_AGREE };
+  rc_em = if b_main != null && layouts == LAYOUTS_AGREE {
     lil_c_driver::emit_program_c_file(b_main!, placed, rt_dir, raw_main_c)
   } else {
     rc_cmp
   };
 
   // Restore environment cleanly.
-  if old_hdr == "" { crt::unset_env("LOFT_HEADERS"); } else { crt::set_env("LOFT_HEADERS", old_hdr); }
-  if old_wr == "" { crt::unset_env("LOFT_WRITE_HEADERS"); } else { crt::set_env("LOFT_WRITE_HEADERS", old_wr); }
-  if old_cu == "" { crt::unset_env("LOFT_C_UNITS"); } else { crt::set_env("LOFT_C_UNITS", old_cu); }
-  if old_ls == "" { crt::unset_env("LOFT_C_LINK_SEED"); } else { crt::set_env("LOFT_C_LINK_SEED", old_ls); }
-  if old_sr == "" { crt::unset_env("LOFT_SOURCE_ROOTS"); } else { crt::set_env("LOFT_SOURCE_ROOTS", old_sr); }
+  for n in names {
+    old = saved[n#index]!;
+    if old == "" { crt::unset_env(n); } else { crt::set_env(n, old); }
+  }
   _ = delete(seed_file);
 
   if b_main == null {
     return PerFileResult { status: 2, err_code: rc_cmp, cwd: false, msg: "" };
   }
   main_cwd = b_main!.cwd;
+  if layouts == LAYOUTS_STUCK {
+    return PerFileResult { status: 1, err_code: 0, cwd: main_cwd, msg: "the state of a moved layout cannot be removed" };
+  }
+  if layouts == LAYOUTS_MOVED {
+    // This build said the program's warnings already.
+    return build_program_per_file_c(std, file_name, lib_dirs, project_dir, true, false, rt_dir, loft_root, out_c);
+  }
   if rc_em != 0 {
     _ = delete("{raw_main_c}.refused");
     _ = delete(raw_main_c);

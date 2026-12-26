@@ -10,6 +10,19 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A view keeps its owner when its name is bound again (loft#3040)
+
+`loop_names::one_local_per_scope` makes one local per block of a name whose type runs a hook.  Each
+took its views from the name's type, which holds the last bind's only, so an earlier view counted as
+an owner and released what it looked at.  Each bind now says what it views itself
+(`views_of_value`; `@FR-O-Complete`).  Never in a release.
+
+### A comprehension's element is typed from its body (loft#3039)
+
+Where no context types it, the element of `[for … { … }]` kept its placeholder type, and the drop
+pass did not see the value move into the vector.  `build_comprehension_code` now settles it as a
+literal's is (`type_placeholder_element`; `@FR-H-Move`).
+
 ### Each literal buffer's release is placed once (loft#3005)
 
 - `Scopes::pair_literal_buffers` moves a buffer's release to its adopter's first mention, guarded

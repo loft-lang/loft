@@ -592,6 +592,7 @@ fn load_registry_index() -> std::io::Result<loft::registry_index::RegistryIndex>
         allow_stale: false,
         skip_lockfile: true,
         lock_path: None,
+        ..Default::default()
     };
     loft::install::load_index(&opts).map_err(|e| {
         eprintln!(

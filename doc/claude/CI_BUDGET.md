@@ -657,7 +657,7 @@ The required checks are `Test` on the three platform names, `Clippy`, `Format`,
 ones answer without a machine: the real ones run on each push to `main` and at night.
 
 Outside the groups: the round on `integration-ready` and the comparison of the emitted C
-report and hold nothing back, and a few checks run once a week.
+report and hold nothing back, and some work is done once a week (§ The weekly work).
 
 Group 2 tests what THIS DIFF can break, group 3 what THE WORLD can break.  Toolchain drift,
 published-library rot, registry decay and time-passing checks are "the world": running them per
@@ -665,6 +665,26 @@ PR says nothing about the diff, costs the author minutes, and trains everyone to
 Memory safety, codegen correctness and internal invariants are "the diff": they must fail on the
 PR that introduced them, when the author still has the context to fix it.  So **a gate that cannot
 fail because of a diff does not belong on a PR, however cheap it is.**
+
+## The weekly work
+
+`scripts/weekly.py` holds the list and shows every row.  **When a row is overdue, one issue
+(label `weekly-work`) opens by itself**; it names the row, since when, the command and what counts
+as done.  `weekly-work.yml` rewrites it every day and closes it when nothing is overdue.
+
+| row | up to date while |
+|---|---|
+| registry signature | it is less than 6 days old: from 7 days no PR can merge |
+| scan of the changed code | one was recorded this week (`weekly.py done code-scan`); the row holds a date and nothing else |
+| write-up of the fixes people could install for over a week | the pass of this week was recorded, on the day of the scan (`weekly.py done fix-write-ups`); the row holds a date and nothing else |
+| release gate, contract scope of `registry-validation`, CodeQL, `repro-build` | the newest weekly run on `main` is green |
+| stability read, performance row | the last week has its row ([STABILITY_METHOD.md § The weekly read](STABILITY_METHOD.md#the-weekly-read--make-stability-read)) |
+| file split | the read counts fewer Rust files over 5000 lines than before, or none ([RELEASE.md § File split](RELEASE.md)) |
+| overlapping tests | the last week took three grown rules through a pass, or none has grown ([TESTING.md § Curating the suite](TESTING.md)) |
+
+The dates come from the data on `main` and on the branches where work is gathered, so a record
+counts once it is pushed there.  A source that cannot be read counts as overdue.  A red run, or a
+file too large for one week, can be accepted for a time: `weekly.py accept ROW --note '…'`.
 
 ## The slot matrix's runs
 
@@ -700,11 +720,11 @@ them, down to the weekly ones.
 | cadence | jobs | trigger |
 |---|---|---|
 | **1a — each pass: a push to `integration`** (`tools-build.yml`) | `loft` for Linux, then `lil_elab`, `lil_middle`, `lil_vm` and `cgen` side by side, offered in the `tools` pre-release under the key of what each was built from, for machines that would build them themselves.  One that is offered already is not built.  Beside them the language suite, after them a build from a fresh checkout and loft-in-loft programs.  When all are green `integration-ready` moves | `push: integration` |
-| **1b — each time `integration-ready` moves** (`ready-checks.yml`) | the quick checks of a push (`scripts/pr_checks.py`), clippy, the documents, registers, censuses and hygiene, and the Rust tests of what changed on zero to five machines (`scripts/pass_tests.py`); the comparison of the emitted C beside them only reports | started by `tools-build.yml` |
-| **reports only — each time `integration-ready` moves** (`ready-round.yml`) | moros, crawler and routing, the libraries they use, and the loft-in-loft corpus whole, at most 4 machines at once, none while a PR's run is waiting or going.  Reports, holds nothing back | started by `tools-build.yml` |
+| **1b — each time `integration-ready` moves** (`ready-checks.yml`) | the quick checks of a push (`scripts/pr_checks.py`), clippy, the documents, registers, censuses, the store lifetime scan and hygiene, reports on the output being the same anywhere, the contract goldens and what other repositories hold, and the Rust tests of what changed on zero to six machines (`scripts/pass_tests.py`), with the script corpus and the heavy binaries after any change of code, since a pull request's required `Test` runs them; programs that draw, through the published drawing libraries (`scripts/draw_check.py`); the comparison of the emitted C beside them only reports | started by `tools-build.yml` |
+| **reports only — each time `integration-ready` moves** (`ready-round.yml`) | moros, crawler and routing, the libraries they use, the loft-in-loft corpus whole, the C backend sweep, and the interpreter's tests with debug assertions, `LOFT_VERIFY_STACK` and `LOFT_POISON_CLAIM` (`scripts/invariant_sweep.sh`), at most 4 machines at once, none while a PR's run is waiting or going.  Reports, holds nothing back | started by `tools-build.yml` |
 | **2 — per PR** (`ci.yml`) | full suite on ubuntu (macOS and Windows answer with a placeholder), ASan UAF/OOB (ubuntu), `stack_align_guard`, browser build+probe, Clippy, Format, Doc hygiene, CodeQL (`codeql.yml`, scoped by `.github/codeql/codeql-config.yml`), feature catalogue, contract-goldens drift, API compat, the store lifetime scan (`leak-scan`, required), several advisory doc jobs, the advisory `loft fmt --check` over `selfhost/` and `lib/` (`loft-format`, pull requests only, red until the formatter is final: FORMATTER.md § The CI check), **the language suite** (`language-suite`: loft-lang/loft-suite at the commit `tests/loft-suite.pin` names, every rule cell on the interpreter and the C backend through `loft --tests` against the release binary the diff builds — required, on every diff, @PLN193), **the C backend sweep** (`c-sweep`: every corpus program through the C backend in its three macro modes against the interpreter, six shards of about fifteen minutes; advisory, @PLN203 C8); where the diff touches their paths also Miri, ASan, the poison, stack-shadow and ThreadSanitizer gates and the debug assertions (`miri.yml`, macOS legs among them), `browser-threads`, `repro-build` and `revalidate-libs`, all advisory | `pull_request` |
 | **per PR touching `src/`, `default/`, `selfhost/`, `tests/scripts/` + push to main** (`loft-in-loft.yml`) | `loft in loft` — two parallel tool-build legs (`runner`, `cgen`) feeding four shards over `selfhost/bench/loft_in_loft.list`, each program checked through both halves of the loft-written toolchain: the whole loft interpreter path runs it as `loft --interpret` does, and the C generator in loft writes the Rust writer's unit for it, which runs alike (`selfhost/bench/lil_check.py`, @PLN91).  The list only grows; `lil_check.py --discover --write` re-pins it in the commit that moves it.  **Advisory, never a required check** | `pull_request` (paths), `push: main`, `workflow_dispatch` |
-| **per PR + push to main** (`daily-build.yml`) | the four RELEASE bundles — `x86_64-pc-windows-msvc`, both Apple targets, `x86_64-unknown-linux-gnu` (in the release's manylinux image) — each through `scripts/make-release.sh`, smoke-tested by running a program out of the unzipped bundle, uploaded as a 30-day artifact.  Called the **daily build** because that is the term users know; the cadence is per PR, which at one or two PRs a day comes to the same thing.  **Advisory, never a required check** — a bundle leg must never block a merge the gate itself passed.  `concurrency: cancel-in-progress`, so a re-push replaces its predecessor rather than queueing.  Exists because release bundles are attached to `v*` tags ONLY, so between monthly releases the only way to run current loft was to compile it — which needs a machine that survives `codegen-units=1` on this crate, and a contributor whose laptop does not is what prompted it | `pull_request`, `push: main`, `workflow_dispatch` (one triple or all) |
+| **per PR + push to main** (`daily-build.yml`) | the three RELEASE bundles — `x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu` (in the release's manylinux image) — each through `scripts/make-release.sh`, smoke-tested by running a program out of the unzipped bundle, uploaded as a 30-day artifact.  A push to `main` also puts each system's files on the public pre-release `daily` under fixed names (`scripts/daily_release.py`); a system whose leg is red keeps the files it had.  Called the **daily build** because that is the term users know; the cadence is per PR, which at one or two PRs a day comes to the same thing.  **Advisory, never a required check** — a bundle leg must never block a merge the gate itself passed.  On a pull request a re-push stops its predecessor; on `main` the next run waits, so no upload is cut in half.  Exists because release bundles are attached to `v*` tags ONLY, so between monthly releases the only way to run current loft was to compile it — which needs a machine that survives `codegen-units=1` on this crate, and a contributor whose laptop does not is what prompted it | `pull_request`, `push: main`, `workflow_dispatch` (one triple or all) |
 | **once per PR, on dispatch** (`miri.yml`, `pr_head: true`) | the nightly jobs a pull_request run skips, on the PR's head commit; reports as `nightly / PR head` and in the PR's `Nightly health` comment, never a required check; its jobs start once the PR's own runs on that commit have theirs on runners (`pr-ci-started`) ([DEVELOPMENT.md § The PR-head nightly](DEVELOPMENT.md#the-pr-head-nightly)) | `workflow_dispatch` |
 | **push to main** | everything above **plus the real macOS and Windows test legs**, five shards each | `push: main` |
 | **daily 03:00** | the full suite on ubuntu, macOS and Windows, and the native suites under a STATIC link (`static-link`: `LOFT_NATIVE_CABI=0`, every suite that links a package, ubuntu and macOS, @PLN197).  The compiled backend is the C (`@C170`) | `schedule` |

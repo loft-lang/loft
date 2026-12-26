@@ -399,9 +399,10 @@ process and the rest of the suite continues.
 **The limit is a hang guard, and a healthy test stays under HALF of it.**
 `scripts/test_duration_gate.py` runs right after CI's Test step and fails the leg when any
 test's slowest attempt (a retried test is judged on its first try) passed half the `ci`
-profile's `slow-timeout`.  A test over that line is made cheaper — chunked (`native_scripts_NN`,
+profile's `slow-timeout`, 300 s.  A test over that line needs one of three cures, tried in this
+order: loft compiles faster, the test itself gets faster — chunked (`native_scripts_NN`,
 `loft_suite_NN`, the drop gate's native chunks), parallelised, or given a deadline on every
-wait — and the limit is never raised: a raised limit only postpones the same kill while every
+wait — or it moves to the nightly (`miri.yml`, `release-gate-sweeps`).  The limit is never raised: a raised limit only postpones the same kill while every
 run gets slower.
 
 ---

@@ -733,6 +733,9 @@ pub struct Parser {
     /// `parse_assign_op` to lower a SCALAR reference to `OpCreateStack`. Cleared per
     /// binding so it never leaks into the next statement.
     pub(crate) amp_pending: bool,
+    /// A choice being written arm by arm binds a local to something inside the place it is
+    /// written to (`write_into_link`): an arm ending in one is copied out first.
+    pub(crate) choice_binds_inside: bool,
     /// `@C192` — set while `slot#remove` on a link to a list node parses as the unlink
     /// `slot = slot.next` it is: the refusal of that spelling and the `walk-or-write` warning
     /// stand aside, since the word says the removal is meant.
@@ -2586,6 +2589,7 @@ mod hints;
 mod if_expr;
 mod imports;
 pub(crate) mod length_locals;
+mod link_write;
 mod list_unlink;
 mod match_arms;
 mod match_captures;
@@ -2823,6 +2827,7 @@ impl Parser {
             postfix_member: String::new(),
             pending_param_positions: Vec::new(),
             amp_pending: false,
+            choice_binds_inside: false,
             unlink_word: false,
             amp_present: None,
             first_bind_targets: Vec::new(),
@@ -4412,6 +4417,7 @@ impl Parser {
     /// Lay out every type registered from `start_def` on: resolve the fields, refuse a
     /// type that contains itself, finish the record shapes and validate them.
     pub(super) fn lay_out_types(&mut self, start_def: u32) {
+        self.take_program_ref_targets();
         let cyclic_type = typedef::fill_all(
             &mut self.data,
             &mut self.database,
@@ -4430,6 +4436,7 @@ impl Parser {
                     self.database.link_record(kt);
                 }
             }
+            self.take_program_links();
             self.database.finish();
         }
         // Validate layouts of all registered types — catches late-
