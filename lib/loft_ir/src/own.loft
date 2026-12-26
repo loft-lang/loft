@@ -1620,6 +1620,16 @@ pub fn placed_names(b: ir::Bundle, d: integer, name: text, p: integer) -> boolea
   a!.split(' ').contains("{p}")
 }
 
+// The numbers of a placed function's `name` line (`@writes`: the parameters it writes through),
+// none where the header is silent; null where `d` is not placed from a header.
+pub fn placed_numbers(b: ir::Bundle, d: integer, name: text) -> vector<integer>? {
+  a = placed_fact(b, d, name);
+  if a == null {
+    return null;
+  }
+  [for t in a!.split(' ') { t as integer ?? continue }]
+}
+
 // The class of answer `a` (`use_analysis::own_of_code`).
 fn class_of(a: Answer) -> Own {
   match a.kind {

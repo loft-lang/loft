@@ -823,6 +823,7 @@ pub fn try_place_library(
       for p in wl.params {
         per_file::note_written_elsewhere(e.placed, pd, p);
       }
+      add_fact_line(e, pd, "writes {[for p in wl.params { "{p}" }].join(" ")}");
     }
   }
   for rl in hdr.returns {
@@ -873,10 +874,7 @@ pub fn try_place_library(
   for fl in hdr.facts {
     if fl.idx >= 0 && fl.idx < len(placed_own) {
       pd = placed_own[fl.idx]!;
-      while len(e.b.data.facts_elsewhere) <= pd {
-        e.b.data.facts_elsewhere += [ir::NameRef { name: "" }];
-      }
-      e.b.data.facts_elsewhere[pd].name += "{fl.name} {scope_placed_facts::renumber_defs(fl.answer, from_defs, to_defs)}\n";
+      add_fact_line(e, pd, "{fl.name} {scope_placed_facts::renumber_defs(fl.answer, from_defs, to_defs)}");
       if fl.name.ends_with(scope_placed_facts::PARSED_SUFFIX) {
         base_nm = fl.name[0..fl.name.size() - 2];
         if fl.answer == "-" {
@@ -1207,9 +1205,18 @@ pub fn refuse_lone_cycles(e: el::El) {
   }
 }
 
+// Add `line` to what the bundle holds of placed function `pd` (`own::placed_fact`).
+fn add_fact_line(e: el::El, pd: integer, line: text) {
+  while len(e.b.data.facts_elsewhere) <= pd {
+    e.b.data.facts_elsewhere += [ir::NameRef { name: "" }];
+  }
+  e.b.data.facts_elsewhere[pd].name += "{line}\n";
+}
+
 // `Data::note_copied_callees`: the functions a body that travels names, in a per-file build.  Every
 // such body is read, copied by this program or not: what a file's unit offers is a fact of the
 // file alone.  A closure written in one is made again with the copy, so its body counts too.
+// Beside them, what only the parse knows of each function for its header (`PlacedState::compound`).
 pub fn note_copied_callees(e: el::El) {
   if !e.placed.per_file {
     return;
@@ -1226,6 +1233,17 @@ pub fn note_copied_callees(e: el::El) {
     }
   }
   e.placed.copied_callees = named;
+  // Each function's `compound` line, `<parameter>:<operator>` entries.
+  lines: vector<text> = [for _ in e.b.data.definitions { "" }];
+  for p in 0..64 {
+    for c in e.compound_params {
+      if c.site == p {
+        sep = if lines[c.d]! == "" { "" } else { " " };
+        lines[c.d] = "{lines[c.d]!}{sep}{p}:{c.name}";
+      }
+    }
+  }
+  e.placed.compound = lines;
 }
 
 // Function `f` is named: `value` where it is a function value, whose own body is walked too.

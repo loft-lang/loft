@@ -65,7 +65,7 @@ struct MemoApart {
   val: boolean
 }
 
-struct WrittenParamsMemo {
+pub struct WrittenParamsMemo {
   def_nr: integer,
   vars: vector<integer>
 }
@@ -777,6 +777,11 @@ pub fn callee_written_params(b: ir::Bundle, callee: integer, memo: &vector<Writt
   }
   if callee < 0 || callee >= len(b.data.definitions) || visiting.contains(callee) {
     return [];
+  }
+  // A function placed from its header has no body here: the header says what it writes.
+  placed = own::placed_numbers(b, callee, "writes");
+  if placed != null {
+    return placed!;
   }
   def = b.data.definitions[callee]!;
   body = def.code[0] ?? ir::NdNull;

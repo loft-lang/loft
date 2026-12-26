@@ -16,6 +16,7 @@ use binds;
 use call_groups;
 use scope_placed_facts;
 use opt_non_sentinel;
+use post_scope_dead_stores;
 use program_layouts;
 use type_rows;
 
@@ -675,6 +676,7 @@ pub fn write_header_for_source(
   bodied_ix: vector<text> = [];
   fact_lines: vector<text> = [];
   param_walks = [for kind in 0..3 { param_walk::new(kind) }];
+  written_memo: vector<post_scope_dead_stores::WrittenParamsMemo> = [];
   mint_nothing: vector<text> = [];
   answers = own::new_state(own::ops_of(b));
   from_defs: vector<integer> = own_defs + stub_defs;
@@ -688,7 +690,7 @@ pub fn write_header_for_source(
       if def.synthetic != "lambda_instance" {
         bodied_ix += ["{i}"];
       }
-      ws = scope_placed_facts::writes_of_fn(b, d_nr);
+      ws = scope_placed_facts::writes_of_fn(b, d_nr, written_memo);
       if len(ws) > 0 {
         fact_lines += ["@writes {i} {[for p in ws { "{p}" }].join(" ")}"];
       }

@@ -350,7 +350,13 @@ fn refuse_variant_for_compound_param(e: el::El, d: integer, p: integer, arg: ir:
   if en < 0 || vn < 0 || el::def(e, vn).def_type != el::DT_ENUM_VALUE || el::def(e, vn).parent != en {
     return;
   }
-  ops = [for c in e.compound_params if c.d == d && c.site == p { c.name }];
+  // A callee placed from its header (@PLN249 B10) answers `<parameter>:<operator>` entries.
+  fact = own::placed_fact(e.b, d, "compound");
+  ops = if fact == null {
+    [for c in e.compound_params if c.d == d && c.site == p { c.name }]
+  } else {
+    [for c in fact!.split(' ') if c.starts_with("{p}:") { c["{p}:".size()..c.size()] }]
+  };
   if len(ops) == 0 {
     return;
   }

@@ -1247,9 +1247,13 @@ pub fn pack_params(data: &Data) -> Vec<i64> {
     out
 }
 
+/// The name [`pack_facts`] gives the parameters a function writes (`Data::written_elsewhere`).
+const WRITES: &str = "writes";
+
 /// Every [`Header::facts`] answer of the functions placed from a header as the IR image holds
 /// them (`own::placed_fact` of the port): by definition number, one `<name> <answer>` line per
-/// fact in the order of the names, an answer of the body as parsed under its `@p` name.
+/// fact in the order of the names, an answer of the body as parsed under its `@p` name, and the
+/// parameters it writes ([`Header::writes`]) under [`WRITES`].
 #[must_use]
 pub fn pack_facts(data: &Data) -> Vec<String> {
     let mut lines: Vec<(u32, String)> = data
@@ -1267,6 +1271,12 @@ pub fn pack_facts(data: &Data) -> Vec<String> {
                 }),
         )
         .collect();
+    lines.extend(data.written_elsewhere.iter().map(|(d, ps)| {
+        let mut ps: Vec<u16> = ps.iter().copied().collect();
+        ps.sort_unstable();
+        let ps: Vec<String> = ps.iter().map(u16::to_string).collect();
+        (*d, format!("{WRITES} {}\n", ps.join(" ")))
+    }));
     lines.sort_unstable();
     let mut out: Vec<String> = Vec::new();
     for (d, line) in lines {
@@ -1280,6 +1290,11 @@ pub fn pack_facts(data: &Data) -> Vec<String> {
 pub fn unpack_facts(data: &mut Data, d: u32, lines: &str) {
     for line in lines.lines() {
         let (name, answer) = line.split_once(' ').unwrap_or((line, ""));
+        if name == WRITES {
+            data.written_elsewhere
+                .insert(d, answer.split(' ').filter_map(|p| p.parse().ok()).collect());
+            continue;
+        }
         put_fact(data, d, name, answer.to_string());
     }
 }

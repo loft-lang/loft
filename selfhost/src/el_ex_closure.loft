@@ -1811,7 +1811,7 @@ fn walk_handoffs(e: el::El, n: ir::Node, cand: vector<text>, cp: integer, f: ir:
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
         callee = el::def(e, def_nr);
-        rows: vector<boolean> = if binds::has_code(callee) { opt_length::param_writes(e.b, def_nr, c) } else { [] };
+        rows = opt_length::param_writes(e.b, def_nr, c);
         second = callee.name == "OpCopyRecord" || callee.name == "OpRemove" || callee.name == "OpReplaceKeyed" || callee.name == "OpIndexGroup";
         for a in args {
           i = a#index;
