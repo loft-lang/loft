@@ -1769,11 +1769,11 @@ pub fn capture_slot(e: el::El, lambda: integer, rd: integer, name: text) -> text
   name
 }
 
-// `note_shared_vector`: closure record `rec`'s attribute `name` shares the captured vector of
-// type `t` (a `&vector<τ>` capture shares its pointee).
+// `note_shared_vector`: closure record `rec`'s attribute `name` shares the captured vector
+// or keyed collection of type `t` (a `&vector<τ>` capture shares its pointee).
 pub fn note_shared_vector(e: el::El, rec: integer, name: text, t: ir::TypeT) {
   vt = el_types::base(match t { TyRefVar { inner } => inner, _ => t });
-  if !(vt is TyVector) {
+  if !(vt is TyVector) && !scope_fn::is_keyed(vt) {
     return;
   }
   for sv in e.shared_vecs {
