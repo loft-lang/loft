@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_TEXT_TIMELINE=fail
 //
 // A text value block whose tail is a local of its OWN scope releases that local.
 // @FR-F-Block says the block yields its tail to whatever reads it, and @FR-F-Call says the

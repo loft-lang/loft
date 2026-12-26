@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_TEXT_TIMELINE=fail
 //
 // A tuple local whose absence ARRIVED in flight owes the frees its bare twin owes.
 // `@FR-T-Absent` refuses `(τ₁, …, τₙ)?` at a declaration but has the compiler carry an

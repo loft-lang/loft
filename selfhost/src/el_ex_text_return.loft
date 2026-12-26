@@ -239,6 +239,22 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
   e.b.data.definitions[d].returned = [if opt { ir::TyOptional { inner: nt } } else { nt }];
 }
 
+// The variable of the one hidden `&text` buffer a lambda already holds (`__work_ret` or an
+// earlier promoted buffer), or -1 for a named function or a lambda that holds none yet.
+pub fn lambda_text_buffer_var(e: el::El, vars: el_vars::Vars) -> integer {
+  def = el::def(e, e.context);
+  if !starts_with(ir::def_label(def), "n___lambda_") {
+    return -1;
+  }
+  for a in def.attributes {
+    if a.hidden && (match a.typedef[0] ?? ir::TyVoid { TyRefVar { inner: hti } => el_types::base(hti) is TyText, _ => false }) {
+      v = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
+      return if v >= 0 { v } else { -1 };
+    }
+  }
+  -1
+}
+
 // Has this definition an attribute whose name starts with `prefix` (`def_has_acc_attr`)?
 pub fn def_has_attr_prefix(def: ir::Definition, prefix: text) -> boolean {
   for a in def.attributes {

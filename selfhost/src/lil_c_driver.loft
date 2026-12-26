@@ -116,6 +116,9 @@ pub fn cc_flags(tier: integer) -> vector<text> {
   if (env_variable("LOFT_DOUBLE_FREE") ?? "") == "1" {
     flags += ["-DLOFT_DOUBLE_FREE=1"];
   }
+  if (env_variable("LOFT_KEYED_VERIFY") ?? "") == "1" {
+    flags += ["-DLOFT_KEYED_VERIFY=1"];
+  }
   flags
 }
 
