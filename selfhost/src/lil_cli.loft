@@ -1225,7 +1225,16 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       return rc_nat;
     }
     prog_cwd = b_nat!.cwd;
-    rc_emit = lil_c_driver::emit_program_c_file(b_nat!, placed_nat, rt_dir, c_tmp);
+    refused = "";
+    rc_emit = lil_c_driver::emit_program_c(b_nat!, placed_nat, rt_dir, c_tmp, refused);
+    if refused != "" && !native_requested && !ship_build && !has_dist_dir && env_variable("LOFT_REQUIRE_NATIVE") == null {
+      eprintln("loft: {refused}; running interpreted instead.");
+      return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, true, false);
+    }
+    if refused != "" {
+      eprintln("loft: {refused}");
+      return 2;
+    }
     if rc_emit != 0 {
       return rc_emit;
     }

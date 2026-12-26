@@ -517,6 +517,11 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
     p.bodies += if sfile != null { wrap_split_fn(sfile, cbody) } else { "\n{cbody}" };
     return "";
   }
+  // `LOFT_C_REFUSE=<fn>`: the writer refuses the function of that name, so a guard of the fallback
+  // holds a refusal that a growing backend cannot take away.
+  if (env_variable("LOFT_C_REFUSE") ?? "") == binds::original_name(x.b.data.definitions[t.d]!) {
+    return "{x.b.data.definitions[t.d]!.name}: refused on request (LOFT_C_REFUSE)";
+  }
   helpers_from = x.gen_bodies.size();
   wr = cgen_fn::write_function(x, t);
   if wr.refused != "" {

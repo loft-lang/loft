@@ -1200,8 +1200,10 @@ pub fn build_program_per_file_c(
   raw_main_c = "{state}/main.raw.c";
   // A unit generated with another layout of a type than this program gives it is not linked.
   layouts = if b_main != null { layouts_moved(state, b_main!, placed) } else { LAYOUTS_AGREE };
+  main_refused = "";
   rc_em = if b_main != null && layouts == LAYOUTS_AGREE {
-    lil_c_driver::emit_program_c_file(b_main!, placed, rt_dir, raw_main_c)
+    // A refusal is said once, by the whole build that follows it.
+    lil_c_driver::emit_program_c(b_main!, placed, rt_dir, raw_main_c, main_refused)
   } else {
     rc_cmp
   };
