@@ -45,6 +45,7 @@ elaborator asks with `parsed` set, for the body as it was before the scope pass.
 | `hands_on` | `scopes/call_writes.rs` | written and read |  |
 | `rebind_safe` | `rebind_place.rs` | written and read | |
 | `tuple_reads` | `c/mod.rs` | written and read | |
+| none: which parameters a function hands to a `par` worker | `parser/closure_flow.rs` (`worker_params_here`) | open in both: a placed function's body is not here to read, so a record holding a closure that writes its capture passes. No program reaches it while the file holding such a closure is built together with the file that runs it; a member built alone (step 4) is where it would | |
 
 ## Other lines
 
