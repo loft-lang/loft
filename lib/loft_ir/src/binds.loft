@@ -1020,7 +1020,51 @@ pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
 // arms that take the copy ask here, so the two roots cannot drift apart.  A part of a constant
 // handed to a writing parameter is a copy, as the whole is (`@FR-H-WriteLocked-Static`).
 pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
-  projection_container_var(b, value) != null || projection_of_constant(b, value)
+  projection_container_var(b, value) != null || projection_of_constant(b, value) || projects_from_call(b, value)
+}
+
+// `@FR-B-Copy`, `@FR-O-Complete` — a projection out of a CALL's answer, held in a temporary of the
+// frame's (`def(e, 0).list[0]`).  A local with this bind alone views the temporary; one that owns,
+// because another bind of it is a copy, takes a copy here too, or it and the temporary release one
+// store.  `LOFT_NO_CALL_PART_COPY=1` answers false.
+pub fn projects_from_call(b: ir::Bundle, value: ir::Node) -> boolean {
+  cur = unspan_node(value);
+  projected = false;
+  discharged = false;
+  #ends "each round steps cur into a part of itself; the IR is a finite tree, and anything else returns"
+  while true {
+    next: ir::Node? = null;
+    match cur {
+      NdCall { def_nr, args } => {
+        if len(args) > 0 && (own::is_projection_op(b, def_nr) || (discharged && (call_args(b, cur, "OpGetVectorNullable") != null || call_args(b, cur, "OpVectorRefNullable") != null))) {
+          projected = true;
+          discharged = false;
+          next = args[0];
+        }
+      },
+      NdBlock { block } => {
+        bl = block[0]!;
+        if bl.name == "inline_container" {
+          return projected && env_variable("LOFT_NO_CALL_PART_COPY") == null;
+        }
+        if bl.name == "ncr" && len(bl.operators) > 0 && len(own::depend_of(bl.result[0] ?? ir::TyVoid)) > 0 {
+          match unspan_node(bl.operators[0]!) {
+            NdSet { var: _, inner: read } => {
+              discharged = true;
+              next = read;
+            },
+            _ => {}
+          }
+        }
+      },
+      _ => {}
+    }
+    if next == null {
+      return false;
+    }
+    cur = unspan_node(next!);
+  }
+  false
 }
 
 // `F4` — does the FIRST bind of `v` take a copy of the element or field `value` reads?  It does

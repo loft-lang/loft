@@ -4133,6 +4133,33 @@ pub fn captured_bind_copy_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_BIND_COPY"))
 }
 
+/// `LOFT_NO_UNWRAPPED_MEMBER_COPY=1` — a record read through `!`, `?` or `??` and put into a tuple
+/// (`t.0 = v[0]!`) is taken for a value the expression built and not copied: the tuple and the
+/// source both release it (`Parser::an_arm_answers`, `@FR-T-Cons`).
+#[must_use]
+pub fn unwrapped_member_aliased() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_UNWRAPPED_MEMBER_COPY"))
+}
+
+/// `LOFT_NO_TUPLE_NAME_PLACE=1` — a name destructured from a tuple, or bound by a tuple pattern,
+/// does not count as a view of the tuple it came from: a write of the tuple's member releases the
+/// record under it (`scopes::view_walk`, `@FR-B-Copy`).
+#[must_use]
+pub fn tuple_name_unread() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_TUPLE_NAME_PLACE"))
+}
+
+/// `LOFT_NO_INNER_STORE_COPY=1` — a plain bind of a variable declared outside a block stays a
+/// view of a store that ends with the block, and reads whatever lies there next
+/// (`scopes::view_walk::end_inner_stores`, `@FR-B-Copy`).
+#[must_use]
+pub fn inner_store_view_kept() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_INNER_STORE_COPY"))
+}
+
 /// `LOFT_NO_CAPTOR_LEAVER=1` — a capture two closures of one fn-ref share keeps the last one built
 /// as its only owner where the fn-ref leaves inside a closure that captured it
 /// (`capture_adoption::group_leaver_is_per_run`): on the run that kept the other closure the frame

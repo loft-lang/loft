@@ -31,12 +31,21 @@ A cell named by its rule is in the language suite (`rules/` or `attic/`).
    `2576-a-tuple-member-built-from-a-literal-is-freed-once`.  Belongs with the type numbers of
    @PLN253.
 
+12. The same types under other numbers: the variants of a struct enum and the vectors over it
+    (`a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector`), the instance
+    of a generic record (`a-generic-walk-copies-at-the-replace-as-its-concrete-twin-does`).
+    Belongs with the type numbers of @PLN253.
+
 ## Differences that cost speed
 
 9. **A constant vector answered by a function**: Rust keeps it as a constant store, loft in loft
-   builds it on every call.  I-For cell `1695`, `tests/scripts/148`.
+   builds it on every call.  I-For cell `1695`, `tests/scripts/148`.  The compact layout of its
+   records follows from it, which only loft in loft writes then.
 10. **`inline` on different functions**: `1248b` has it only in loft in loft,
     `a-view-of-a-parameter-is-answered-as-its-borrow` only in Rust.
+11. **A copy of the item of a walk that a callee's `&` reset replaces**, over a hash, a spatial or a
+    trie: only in Rust, and nothing needs it — the walk holds the collection it started with, and
+    the values are right without it.  `a-walk-keeps-the-collection-it-started-with`.
 
 ## The same answer by another text
 

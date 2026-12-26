@@ -10483,19 +10483,55 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// hand back what it was given, or a branch or block ending in one?  Any other value is a
     /// construction, a copy already made or a call's own record: nothing else names it.
     fn may_answer_a_borrow(&self, v: &Value) -> bool {
-        match v.unspan() {
+        self.an_arm_answers(v, &[], &|e| match e {
             Value::Var(x) => *x < self.vars.count() && self.vars.is_argument(*x),
             Value::Call(d, _) => {
-                crate::use_analysis::is_projection_op(&self.data, *d)
+                crate::use_analysis::names_a_place(&self.data, *d)
                     || (matches!(self.data.def(*d).def_type, DefType::Function)
                         && crate::use_analysis::may_return_a_borrow(&self.data, *d))
             }
-            Value::If(_, t, e) => self.may_answer_a_borrow(t) || self.may_answer_a_borrow(e),
-            Value::Block(bl) => bl
-                .operators
-                .last()
-                .is_some_and(|t| self.may_answer_a_borrow(t)),
             _ => false,
+        })
+    }
+
+    /// Does `test` hold for what an arm of `v` ends in?  A parser temporary a block binds and
+    /// answers (`y.sub[0]!` is `{ _ncr_1 = y.sub[0]; …; _ncr_1 }`, `a ?? b` binds `__ncc_1`)
+    /// stands for the value it was bound to.
+    fn an_arm_answers(
+        &self,
+        v: &Value,
+        temps: &[(u16, &Value)],
+        test: &dyn Fn(&Value) -> bool,
+    ) -> bool {
+        match v.unspan() {
+            Value::If(_, t, e) => {
+                self.an_arm_answers(t, temps, test) || self.an_arm_answers(e, temps, test)
+            }
+            Value::Block(bl) => {
+                let mut inner = temps.to_vec();
+                for op in &bl.operators {
+                    if let Value::Set(x, bound) = op.unspan()
+                        && *x < self.vars.count()
+                        && self.vars.label(*x).starts_with('_')
+                        && !crate::keys::unwrapped_member_aliased()
+                    {
+                        inner.push((*x, bound));
+                    }
+                }
+                bl.operators
+                    .last()
+                    .is_some_and(|tail| self.an_arm_answers(tail, &inner, test))
+            }
+            Value::Var(x) if temps.iter().any(|(t, _)| t == x) => {
+                // What the temporary was bound to was read before it existed.
+                let outer: Vec<(u16, &Value)> =
+                    temps.iter().filter(|(t, _)| t != x).copied().collect();
+                temps
+                    .iter()
+                    .filter(|(t, _)| t == x)
+                    .any(|(_, bound)| self.an_arm_answers(bound, &outer, test))
+            }
+            e => test(e),
         }
     }
 
@@ -10504,17 +10540,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// parser temporary, named with a leading `_`, holds a value the expression built), a
     /// member of a tuple local, or a record projection.  `@FR-T-Cons`.
     fn compound_answers_place(&self, v: &Value) -> bool {
-        match v.unspan() {
+        self.an_arm_answers(v, &[], &|e| match e {
             Value::Var(x) => *x < self.vars.count() && !self.vars.label(*x).starts_with('_'),
             Value::TupleGet(b, _) => *b < self.vars.count(),
-            Value::Call(d, _) => crate::use_analysis::is_projection_op(&self.data, *d),
-            Value::If(_, t, e) => self.compound_answers_place(t) || self.compound_answers_place(e),
-            Value::Block(bl) => bl
-                .operators
-                .last()
-                .is_some_and(|t| self.compound_answers_place(t)),
+            Value::Call(d, _) => crate::use_analysis::names_a_place(&self.data, *d),
             _ => false,
-        }
+        })
     }
 
     /// The COPY half of [`Self::tuple_member_owned_copy`]: rewrite `val` into a block that

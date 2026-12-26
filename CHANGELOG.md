@@ -591,6 +591,18 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A name keeps the value it was bound to in more places.**  A plain bind is a copy, and these forms
+were not: they wrote into the record they came from, or read one that was already released.
+
+- a name taken out of a tuple, after the member or the tuple got a new value
+  (`(a, c) = t; t.0 = mk(50); a.n`), also in a `match` on the tuple;
+- a place inside a record that ends first, read after the block or in its next round
+  (`for i in 0..2 { r = mk(i); x = r.sub[0]; }  x.n`);
+- a place read through `!`, `?` or `??` put into a tuple (`t = (y.b!, 2); t.0.n = 9` wrote into `y`);
+- `x = k.o; x.n = 3; x = k.q ?? o`, which wrote 3 into `k.o`;
+- a part of a call's answer (`x = at(v, 0).o`), where the name takes another place in a second bind:
+  the program stopped, as a store was freed twice.
+
 **A lambda that walks a captured list keeps its place when another name changes it.**  In
 `f = fn(q: O) { for x in o.items { q.items.remove(0); … } }`, called with `o` itself, the walk
 skipped every other element, and an insert gave the new element again and again.  A lambda holding

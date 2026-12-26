@@ -2444,12 +2444,65 @@ pub fn member_write_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir::
 // May `v` answer a store something else owns — a parameter, a projection, a call that may hand
 // back what it was given, or a branch or block ending in one?
 fn may_answer_a_borrow(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
-  match el_ir::unspan(v) {
-    NdVar { n: x } => x >= 0 && x < len(vars.vars) && vars.vars[x].argument,
-    NdCall { def_nr: d } => projection_op(el::def(e, d).name) || (starts_with(el::def(e, d).name, "n_") && !el_ex_link::gives_away_its_store(e, v)),
-    NdIf { t, f } => may_answer_a_borrow(e, vars, t) || may_answer_a_borrow(e, vars, f),
-    NdBlock { block } => len(block[0].operators) > 0 && may_answer_a_borrow(e, vars, el_ir::last(block[0].operators)),
-    _ => false
+  for a in arm_answers(vars, v) {
+    if match a {
+      NdVar { n: x } => x >= 0 && x < len(vars.vars) && vars.vars[x].argument,
+      NdCall { def_nr: d } => projection_op(el::def(e, d).name) || (starts_with(el::def(e, d).name, "n_") && !el_ex_link::gives_away_its_store(e, a)),
+      _ => false
+    } {
+      return true;
+    }
+  }
+  false
+}
+
+// What the arms of `v` end in.  A temporary of the lowering that a block binds and answers
+// (`y.sub[0]!` is `{ _ncr_1 = y.sub[0]; …; _ncr_1 }`, `a ?? b` binds `__ncc_1`) stands for the
+// value it was bound to.
+fn arm_answers(vars: el_vars::Vars, v: ir::Node) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  arm_answers_in(vars, v, [], [], out);
+  out
+}
+
+fn arm_answers_in(vars: el_vars::Vars, v: ir::Node, temps: vector<integer>, bound: vector<ir::Node>, out: vector<ir::Node>) {
+  u = el_ir::unspan(v);
+  match u {
+    NdIf { t, f } => {
+      arm_answers_in(vars, t, temps, bound, out);
+      arm_answers_in(vars, f, temps, bound, out);
+    },
+    NdBlock { block } => {
+      if len(block[0].operators) > 0 {
+        ts: vector<integer> = [for x in temps { x }];
+        bs: vector<ir::Node> = [for x in bound { x }];
+        for op in block[0].operators {
+          match el_ir::unspan(op) {
+            NdSet { var, inner } => if var >= 0 && var < len(vars.vars) && starts_with(el_vars::label(vars, var), "_") {
+              ts += [var];
+              bs += [inner];
+            },
+            _ => {}
+          }
+        }
+        arm_answers_in(vars, el_ir::last(block[0].operators), ts, bs, out);
+      }
+    },
+    NdVar { n: x } => {
+      if !temps.contains(x) {
+        out += [u];
+        return;
+      }
+      // What the temporary was bound to was read before it existed.
+      ts: vector<integer> = [for y in temps if y != x { y }];
+      bs: vector<ir::Node> = [for y in bound if temps[y#index]! != x { y }];
+      for y in bound {
+        if temps[y#index]! == x {
+          arm_answers_in(vars, y, ts, bs, out);
+        }
+      }
+    },
+    _ => out += [u]
   }
 }
 
@@ -2457,14 +2510,17 @@ fn may_answer_a_borrow(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
 // a declared local, a member of a tuple local, a projection?  Such a member is copied whole, as
 // a plain bind of the same spelling is (loft#2253).
 fn compound_answers_place(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
-  match el_ir::unspan(v) {
-    NdVar { n: x } => x >= 0 && x < len(vars.vars) && !starts_with(el_vars::label(vars, x), "_"),
-    NdTupleGet { var: b } => b >= 0 && b < len(vars.vars),
-    NdCall { def_nr: d } => projection_op(el::def(e, d).name),
-    NdIf { t, f } => compound_answers_place(e, vars, t) || compound_answers_place(e, vars, f),
-    NdBlock { block } => len(block[0].operators) > 0 && compound_answers_place(e, vars, el_ir::last(block[0].operators)),
-    _ => false
+  for a in arm_answers(vars, v) {
+    if match a {
+      NdVar { n: x } => x >= 0 && x < len(vars.vars) && !starts_with(el_vars::label(vars, x), "_"),
+      NdTupleGet { var: b } => b >= 0 && b < len(vars.vars),
+      NdCall { def_nr: d } => projection_op(el::def(e, d).name),
+      _ => false
+    } {
+      return true;
+    }
   }
+  false
 }
 
 // `convert`'s stored-tuple arm ahead of a member conversion (loft#822's unbox, then

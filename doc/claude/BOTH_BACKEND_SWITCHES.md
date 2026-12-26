@@ -390,6 +390,21 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   `h[k]!.f`, `w.o!.f`) naming no place (`use_analysis::projection_walk_depth`), so a view bound
   through it, or a write made through it, never meets the other: `c = d[i]!.code[0] ?? x;
   d[i].code[0] = y; c` reads `y`.
+- **`LOFT_NO_CALL_PART_COPY=1`** (`@FR-B-Copy`, scope pass and the copy's lowering, BOTH backends)
+  leaves a bind of a part of a call's answer (`x = at(v, 0).o`) a view where another bind made `x`
+  an owner: `x` and the temporary of the answer release one store.
+- **`LOFT_NO_INNER_STORE_COPY=1`** (`@FR-B-Copy`, scope pass, BOTH backends) keeps a plain bind of a
+  place in a store that ends before the name does (a call's answer, a local of an inner block, the
+  item of a loop over a call) a view: `for i in 0..2 { r = mk(i); x = r.sub[0]; } x` reads a
+  released record (`ViewWalk::end_inner_stores`).
+- **`LOFT_NO_TUPLE_NAME_PLACE=1`** (`@FR-B-Copy`, `@FR-P-Cap-View`, scope pass, BOTH backends)
+  leaves the names a destructure or a tuple pattern takes out of a tuple naming no place of it:
+  `(a, c) = t; t.0 = mk(50); a.n` reads the record the write released.
+- **`LOFT_NO_UNWRAPPED_MEMBER_COPY=1`** (`@FR-T-Cons`, parse time, BOTH backends) puts a place read
+  through `!`, `?` or `??` into a tuple as it is: `t = (y.b!, 2); t.0.n = 9` writes into `y`.
+- **`LOFT_NO_WITNESSED_COPY=1`** (`@FR-B-Copy`, scope pass, BOTH backends) leaves a plain bind a
+  view when the name takes a branch in another bind: `x = k.o; x.n = 3; x = k.q ?? o` writes
+  3 into `k.o`.
 
 ## Lowering: branches, locals and counted loops
 

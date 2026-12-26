@@ -4028,12 +4028,54 @@ pub fn projection_container_var(data: &Data, value: &Value) -> Option<u16> {
 /// Is `value` a projection a record COPY can be read from: a chain rooted at a variable
 /// ([`projection_container_var`]), or one rooted at a top-level constant
 /// ([`projection_of_constant`])?  Both are places a plain bind views (`@FR-B-View-Base`), so
-/// where the scope pass stripped the bind's deps both copy.  The arms that take that copy
+/// where the scope pass stripped the bind's deps both copy.  A part of a call's answer is a
+/// place in the frame's own temporary ([`projects_from_call`]).  The arms that take that copy
 /// (`bind_lowering`, the C writer's `element_copy`) ask here, so the two roots cannot drift
 /// apart.
 #[must_use]
 pub fn is_copyable_projection(data: &Data, value: &Value) -> bool {
-    projection_container_var(data, value).is_some() || projection_of_constant(data, value)
+    projection_container_var(data, value).is_some()
+        || projection_of_constant(data, value)
+        || projects_from_call(data, value)
+}
+
+/// `@FR-B-Copy`, `@FR-O-Complete` — is `value` a projection out of a CALL's answer, held in a
+/// temporary of the frame's (`def(e, 0).list[0]`, the block `Parser::bind_inline_container`
+/// makes)?  A local with this bind alone views the temporary; one that owns, because another
+/// bind of it is a copy, takes a copy here too, or it and the temporary release one store.
+///
+/// Fallback (`false`): the call itself, and every other root.  `LOFT_NO_CALL_PART_COPY=1`
+/// answers `false`.
+#[must_use]
+pub fn projects_from_call(data: &Data, value: &Value) -> bool {
+    let mut cur = value.unspan();
+    let mut projected = false;
+    // A `!` unwrap peeled below: the element read it bound is checked non-null.
+    let mut discharged = false;
+    loop {
+        match cur {
+            Value::Call(d, args)
+                if !args.is_empty()
+                    && (is_projection_op(data, *d) || discharged && names_a_place(data, *d)) =>
+            {
+                projected = true;
+                discharged = false;
+                cur = args[0].unspan();
+            }
+            Value::Block(bl) if bl.name == "ncr" && !bl.result.depend().is_empty() => {
+                let Some(Value::Set(_, read)) = bl.operators.first().map(Value::unspan) else {
+                    return false;
+                };
+                discharged = true;
+                cur = read.unspan();
+            }
+            _ => {
+                return projected
+                    && matches!(cur, Value::Block(bl) if bl.name == "inline_container")
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_CALL_PART_COPY").is_some());
+            }
+        }
+    }
 }
 
 /// Is `value` a projection read out of a top-level constant (`PTS[0]`, `PTS[1].x`)?  Its root
