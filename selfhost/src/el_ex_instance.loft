@@ -396,7 +396,8 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   }
   if why != "" {
     if nm != "" && el::def_nr(e, nm) < 0 {
-      e.refused_instances += [signature_instance(e, g, fb, nm)];
+      refused = signature_instance(e, g, fb, nm);
+      e.refused_instances += [refused];
       mint_wrappers_of_refused(e, g, fb.vars, fb.types);
     }
     el::refuse(e, why);

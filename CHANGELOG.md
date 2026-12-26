@@ -57,6 +57,20 @@ match p {
 }
 ```
 
+**A right side may not change the place it is added to.**  `lines += [flush(word, lines)]`, where
+`flush` itself appends to `lines`, kept both additions for a list and lost the inner one for a
+number or a text, and nothing said so.  The same holds for the longer spelling `n = n + next(n)`.
+Such a line is now refused, for every type and operator.  Take the value first:
+
+```
+x = flush(word, lines);
+lines += [x];
+```
+
+For a list that is the answer the line gave before.  A function of the same file that writes
+another field of the record it is handed (`o.n += log(o)`) is accepted as before; one from another
+file is refused when it changes anything of what it is handed.
+
 **The key of a record is not written through a lookup.**  With `h: hash<K[n]>`, `h[1]!.n = 9`
 left the record filed under 1, where `h[9]` does not find it, and it put a `sorted` out of order.
 It is now refused, as it was through a `&` link, and so is the write through a function that
@@ -648,6 +662,10 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**An append reads its list before a function value in it runs.**  With `f = count`,
+`c.items += [f(c), f(c)]` gave the second call a list that already held the first item; both
+calls now see the list as it was, as they do when `count` is called by its name (#3123).
 
 **A `match` that takes a hash, a sorted or an index out of a struct leaves the struct whole.**
 `match a { Box { h } => h[1]!.w }` in a function released the store of `a` when the function

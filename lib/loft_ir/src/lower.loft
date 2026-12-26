@@ -2853,13 +2853,14 @@ fn walk_step(l: Lowering, b: ir::Bundle, c: integer) -> boolean {
   }
   mark(b, l.def_nr, c, true);
   emit(l, TextWalkStep, KInt, slot_of(l, c), len(l.walk_slots));
-  l.walk_slots += [WalkSlots {
+  walked = WalkSlots {
     index: slot_of(l, w!.index),
     next: slot_of(l, w!.next),
     src: slot_of(l, w!.src),
     src_arg: (l.var_access[w!.src] ?? 0) == 1,
     c_access: access_of(l, c),
-  }];
+  };
+  l.walk_slots += [walked];
   true
 }
 
@@ -4671,7 +4672,8 @@ fn lower_walk(b: ir::Bundle, def_nr: integer, d: ir::Definition) -> Lowering {
     l.var_slot += [-1];
     l.var_access += [linked ?? access_for(v.type_def[0] ?? ir::TypeT.TyVoid)];
     l.var_inner += [named_kind(v.type_def[0] ?? ir::TypeT.TyVoid)];
-    l.var_shape += [if l.var_kind[v#index] == KTuple { shape_of(l, v.type_def[0] ?? ir::TypeT.TyVoid, !v.argument) } else { -1 }];
+    shape = if l.var_kind[v#index] == KTuple { shape_of(l, v.type_def[0] ?? ir::TypeT.TyVoid, !v.argument) } else { -1 };
+    l.var_shape += [shape];
     l.owned_reassigned += [false];
     shown = "{v.type_def[0] ?? ir::TypeT.TyVoid}";
     l.var_type += [shown.split(' ')[0] ?? shown];

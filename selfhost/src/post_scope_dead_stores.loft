@@ -67,7 +67,7 @@ struct MemoApart {
   val: boolean
 }
 
-struct WrittenParamsMemo {
+pub struct WrittenParamsMemo {
   def_nr: integer,
   vars: vector<integer>
 }

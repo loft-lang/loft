@@ -4850,8 +4850,10 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     x.gen_bodies += armed[1]!;
   }
   if len(closed) == 2 {
-    x.gen_decls += resolve_tuples(x, closed[0]!);
-    x.gen_bodies += resolve_tuples(x, closed[1]!);
+    decls = resolve_tuples(x, closed[0]!);
+    x.gen_decls += decls;
+    bodies = resolve_tuples(x, closed[1]!);
+    x.gen_bodies += bodies;
   }
   if len(w.cold) > 0 {
     if cgen_cold::cold_escaped(w, out) {

@@ -1470,15 +1470,16 @@ impl Scopes<'_> {
 
     /// `@FR-E-Asgn-Compound` for a text append: `place += e` reads the place's value, then
     /// reduces `e`, then writes the place.  The append reads its place when it runs, after `e`,
-    /// so a right side that WRITES the variable — rebinds it, appends to it, hands it to a `&` —
-    /// would have its write kept and the old value lost: `s += { s = "X"; "y" }` would answer
-    /// `Xy` (@PLN236 P15-D3).  The variable's value is taken into a temp first, then the right
+    /// so a right side that WRITES the variable would have its write kept and the old value lost.
+    /// A write a body shows is refused before this runs (`@C215`, `check_compound_writes`); what
+    /// reaches here is a `&text` handed to a function VALUE (`s += f(s)`), which may be any
+    /// function.  The variable's value is taken into a temp first, then the right
     /// side into another, and the variable is set back before the append.  A right side that only
     /// reads the place (`s += len(s)`) pays nothing.  A text field or element is a temp already
     /// (`assign_var_nr`).  `LOFT_NO_COMPOUND_OLD_VALUE=1` leaves every append as it is.
     ///
-    /// A LIST append keeps what its right side appended to the same list, and the right side's
-    /// value follows it (`(D-op-27)`): `lines += [flush(word, lines)]` holds both.
+    /// A LIST append through a function value keeps what its right side appended to the same
+    /// list, and the right side's value follows it.
     fn read_compound_place_first(
         &mut self,
         callee: u32,

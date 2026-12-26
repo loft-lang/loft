@@ -15,6 +15,21 @@ All notable changes to the loft language and interpreter.
 `match_arm_separator` is the one reader of what follows an arm: the struct, tuple and `_ if` paths
 called a reader that let the comma, and over a tuple the `;`, go unreported.
 
+### A right side that changes the place it is added to is refused (@C215)
+
+`Parser::check_compound_writes` (`src/parser/compound_writes.rs`, `el_ex_compound.loft`) keeps, for
+`place op= e` and `place = place op e`, the place's root and steps and every write the right side
+shows: its own assignments and list operations, and each call given the place's root.  A callee of
+the same file is read field by field one level deep; below it, and for a callee of another file, its
+summary decides (`params_written_through`), so a file built alone refuses what the whole build does.
+The check runs after the second pass, when every body is known.  `read_compound_place_first` stays
+for a `&text` handed to a function value.
+
+### An append's items may call a function value given the list's record (loft#3123)
+
+`gives_holder_to_a_call` and the write test of a build's parts ask a `CallRef`'s arguments as they
+ask a call's, so the destination is kept (`snapshot_read_destination`) in both.
+
 ### Each context counts what it logged
 
 Workers that log at once shared one unguarded table, file handle and settings in the C runtime, and

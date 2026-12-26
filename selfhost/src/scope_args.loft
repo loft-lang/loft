@@ -1950,8 +1950,8 @@ pub fn wrapper_of(b: ir::Bundle, elem: ir::TypeT) -> Wrapper? {
 // `@FR-E-Asgn-Compound` for a text append whose
 // right side writes the variable: its value is read first.  The variable's value and the right
 // side are taken into temps, and the variable is set back before the append (@PLN236 P15-D3).
-// `LOFT_NO_COMPOUND_OLD_VALUE=1` leaves it.  A LIST append keeps what its right side appended
-// to the same list (`(D-op-27)`).
+// `LOFT_NO_COMPOUND_OLD_VALUE=1` leaves it.  Only a `&text` handed to a function value reaches
+// here: a write a body shows is refused (`el_ex_compound`, @C215).
 fn read_compound_place_first(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
   if len(ls) < 2 || env_variable("LOFT_NO_COMPOUND_OLD_VALUE") != null {
     return;

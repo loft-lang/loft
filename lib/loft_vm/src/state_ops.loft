@@ -860,7 +860,8 @@ pub fn parallel_begin(self: state::State) {
 }
 
 pub fn parallel_arm(self: state::State) {
-  self.arm_offsets += [self.code_u16()];
+  offset = self.code_u16();
+  self.arm_offsets += [offset];
 }
 
 pub fn parallel_join(self: state::State) {

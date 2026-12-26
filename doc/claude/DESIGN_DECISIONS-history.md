@@ -5549,6 +5549,27 @@ Alternatives weighed (owner chose A, 2026-12-16): A the immediate end, as built;
 every live hook first (Python); C A plus end-of-program hooks (`atexit`, shutdown hooks).  A
 refusal of a constant status outside 0–255 was offered beside them and not taken.
 
+## C215 — A construction whose result a reader would guess wrong is refused, with a plain way out
+
+The question (2026-12-25): `lines += [flush(word, lines)]`, where `flush` appends to `lines`.
+loft 2026.12.0 kept both additions on some shapes and lost the inner one on others; a number and
+a text always lost it.  The owner: *"when we allow these constructions (and similar ones) we will
+only create situations where a glance at the code will result in the wrong mental model for the
+programmer (and agents alike)"*, and, of the closures that share one value, *"we do not have to
+allow these complex shapes that are hard to reason about"*.
+
+Alternatives weighed:
+
+- **A — refuse where a body shows the write** (taken).  14 lines in this repository, eight
+  library repositories and four games; each has the way out with the same answer.
+- **B — the old value always counts, with a warning.**  The rule as written; published programs
+  that append this way lose items, and the warning is the only word about it.
+- **C — keep both additions for a list, the old value for the rest.**  What ran; two answers for
+  one spelling, by the type of the place.
+- Which write is shown: the first callee's body is read field by field, a deeper call counts as
+  soon as it changes anything it is handed.  Reading fields at every depth was weighed and not
+  taken: it needs a fact per field path in every header, for lines that are better rewritten.
+
 ## C213 — A loop has no `else` arm; a search that can miss is a function answering `T?`
 
 The question (owner, 2026-12-23, from [bars/PYTHON_BAR.md](bars/PYTHON_BAR.md) E1): would

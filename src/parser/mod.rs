@@ -685,6 +685,11 @@ pub struct Parser {
     /// or `!` after the subject), not a branch's (`Parser::null_cure`).
     pub(crate) absent_subject_matches: Vec<crate::lexer::Position>,
     pub(crate) guard_checks: Vec<match_arms::GuardCheck>,
+    /// `@FR-E-Asgn-Compound` — the assignments whose right side is being parsed, innermost last.
+    pub(crate) open_assigns: Vec<compound_writes::OpenAssign>,
+    /// `@FR-E-Asgn-Compound` — the compound assignments whose right side hands their place to a
+    /// call, to be judged once every body is final (`check_compound_writes`).
+    pub(crate) compound_checks: Vec<compound_writes::CompoundCheck>,
     /// `@FR-B-Disturb` — every write into what a call answers by `&`: the record written, the
     /// byte in it, where, and the function the write is in.  Whether the record was looked up by its
     /// key is asked of the callee's body once every body is final (`check_key_writes`).
@@ -2579,6 +2584,7 @@ mod block_result;
 mod call_forms;
 mod compare;
 mod compound_place;
+mod compound_writes;
 mod condition_facts;
 mod contract;
 mod convert;
@@ -2819,6 +2825,8 @@ impl Parser {
             match_subject_root: u16::MAX,
             absent_subject_matches: Vec::new(),
             guard_checks: Vec::new(),
+            open_assigns: Vec::new(),
+            compound_checks: Vec::new(),
             key_write_checks: Vec::new(),
             closure_arguments: Vec::new(),
             carrier_arguments: Vec::new(),

@@ -25,6 +25,7 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
+use el_ex_compound;
 use el_ex_member;
 use el_keyed_assign;
 use el_ex_proof;
@@ -369,6 +370,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
+  el_ex_compound::assigned_place(e, p.code);
   el_ex_loop::check_loop_source_write(e, vars, vars.past, p.code, op, p.tp);
   el_diag::check_iter_safety(e, vars, e.at, p.code, p.tp, op);
   el_ex_place_write::validate_place_write(e, vars, e.at, target, place_host, p.code, op);
