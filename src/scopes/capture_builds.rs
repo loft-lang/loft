@@ -312,6 +312,30 @@ pub(super) fn escaping_record_holds_buffer(
     })
 }
 
+/// Add the arms a build saw `c` bound from: two closures over a local bound again in between hold
+/// the arms of two choices, and the frame owes the release of all of them (loft#3120).
+fn note_join_arms(builds: &mut CaptureBuilds, c: u16, arms: &[u16]) {
+    let all = builds.join_arms_at_build.entry(c).or_default();
+    for &a in arms {
+        if !all.contains(&a) {
+            all.push(a);
+        }
+    }
+}
+
+/// The buffer closure record `record` took capture `c` in: its own build's, else the last build's.
+/// A build over a choice took no single buffer, whatever a later build of `c` took.
+pub(super) fn backing_taken_by(builds: &CaptureBuilds, record: u16, c: u16) -> Option<u16> {
+    if builds.join_bound_builds.contains(&(record, c)) {
+        return None;
+    }
+    builds
+        .built_backing
+        .get(&(record, c))
+        .or_else(|| builds.backing.get(&c))
+        .copied()
+}
+
 /// The backing local a capture named AT THE CLOSURE BUILD — the store the record actually
 /// holds — or `None` when the code does not settle it.
 ///
@@ -445,6 +469,7 @@ pub(crate) fn capture_build_backings(
                 built.insert(c);
                 if let Some(b) = backing {
                     out.backing.insert(c, b);
+                    out.built_backing.insert((record, c), b);
                     let all = out.backings_at_builds.entry(c).or_default();
                     if !all.contains(&b) {
                         all.push(b);
@@ -462,7 +487,7 @@ pub(crate) fn capture_build_backings(
                     out.buffer_adopted.entry(b).or_default().push((record, c));
                 }
                 if let Some(arms) = join_arms.get(&c) {
-                    out.join_arms_at_build.insert(c, arms.clone());
+                    note_join_arms(&mut out, c, arms);
                     out.join_bound_builds.insert((record, c));
                 }
                 resolved_in_rhs.insert(c);
@@ -615,6 +640,9 @@ pub(crate) fn capture_build_backings(
                 built.insert(*c);
                 if !fn_half && let Some(&backing) = latest.get(c) {
                     out.backing.insert(*c, backing);
+                    if let Some(Value::Var(record)) = args.first().map(Value::unspan) {
+                        out.built_backing.insert((*record, *c), backing);
+                    }
                     let all = out.backings_at_builds.entry(*c).or_default();
                     if !all.contains(&backing) {
                         all.push(backing);
@@ -633,7 +661,7 @@ pub(crate) fn capture_build_backings(
                         out.buffer_adopted.entry(b).or_default().push((*record, *c));
                     }
                     if let Some(arms) = join_arms.get(c) {
-                        out.join_arms_at_build.insert(*c, arms.clone());
+                        note_join_arms(&mut out, *c, arms);
                         out.join_bound_builds.insert((*record, *c));
                     }
                 }
@@ -2108,13 +2136,19 @@ pub(super) fn captures_rebound_in_a_loop(
 ///
 /// Both spellings of "the record took this local's store", the pair [`CaptureBuilds`] carries:
 /// a STRUCT capture names the local outright, a COLLECTION capture names a view whose backing
-/// local is this one and which no closure captured by name.
+/// local is this one and which no closure captured by name.  A backing of ANY of the capture's
+/// builds: a record let go of in an arm asks by the capture's name (`ArmLetsGo`), so the frame
+/// must answer for the store of each of them (loft#3120).
 pub(super) fn adoption_build_is_conditional(builds: &CaptureBuilds, v: u16) -> bool {
     builds.built_conditionally.contains(&v)
         || builds
             .backing
             .iter()
             .any(|(c, b)| *b == v && builds.built_conditionally.contains(c))
+        || builds
+            .backings_at_builds
+            .iter()
+            .any(|(c, all)| all.contains(&v) && builds.built_conditionally.contains(c))
 }
 
 /// Release `v`'s store unless the closure record in `record` was built.

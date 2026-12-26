@@ -1936,13 +1936,14 @@ pub(super) fn per_run_capture_owners(
     let name = function.name(v).to_string();
     let (adopters, _) = capture_store_adopters(data, function, builds);
     for group in adopters.values() {
-        let holds = |&(_, record, a): &(u16, u32, usize)| {
+        let holds = |&(local, record, a): &(u16, u32, usize)| {
             let attr = super::capture_builds::capture_name(data, function, record, a);
             attr == name
-                || builds
-                    .backing
-                    .get(&function.var(crate::variables::VarName::written(&attr)))
-                    == Some(&v)
+                || super::capture_builds::backing_taken_by(
+                    builds,
+                    local,
+                    function.var(crate::variables::VarName::written(&attr)),
+                ) == Some(v)
         };
         if group.iter().any(holds) && group_leaver_is_per_run(data, function, d_nr, group) {
             return group.iter().copied().filter(holds).collect();
@@ -1954,13 +1955,14 @@ pub(super) fn per_run_capture_owners(
     let union: Vec<(u16, u32, usize)> = adopters
         .values()
         .flat_map(|g| g.iter().copied())
-        .filter(|&(_, record, a)| {
+        .filter(|&(local, record, a)| {
             let attr = super::capture_builds::capture_name(data, function, record, a);
             attr == name
-                || builds
-                    .backing
-                    .get(&function.var(crate::variables::VarName::written(&attr)))
-                    == Some(&v)
+                || super::capture_builds::backing_taken_by(
+                    builds,
+                    local,
+                    function.var(crate::variables::VarName::written(&attr)),
+                ) == Some(v)
         })
         .collect();
     if union.len() > 1 && assigned_once(data.def(d_nr).code(), v) && {
@@ -2097,7 +2099,10 @@ fn slot_takes_store_of(
     });
     match taken {
         Some(copy) => copy == v,
-        None => function.name(v) == attr || builds.backing.get(&named) == Some(&v),
+        None => {
+            function.name(v) == attr
+                || super::capture_builds::backing_taken_by(builds, local, named) == Some(v)
+        }
     }
 }
 

@@ -119,6 +119,9 @@ pub struct CaptureBuilds {
   pub backing: vector<integer>,
   // Every backing a capture named at any of its builds (`@FR-O-Latest`).
   pub backings_at_builds: vector<scope_scan::VarList>,
+  // The backing each record's own build took, flattened `[record * 65536 + capture, backing, …]`:
+  // a second closure over a local bound again in between holds another buffer (loft#3120).
+  pub built_backing: vector<integer>,
   // `record * 65536 + capture` for each build at which the capture was join-bound.
   pub join_bound_builds: vector<integer>,
   pub reassigned_after_build: vector<integer>,
@@ -179,7 +182,7 @@ pub struct ExitHand {
 
 pub fn no_capture_builds() -> CaptureBuilds {
   CaptureBuilds {
-    backing: [], backings_at_builds: [], join_bound_builds: [], reassigned_after_build: [],
+    backing: [], backings_at_builds: [], built_backing: [], join_bound_builds: [], reassigned_after_build: [],
     rebuilt_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], branch_shared: [], assigned: [],
     built_conditionally: [], adopted: [], relayed: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], branch_bound: [], exit_hands: [], pass_hosts: []
   }
@@ -1003,6 +1006,13 @@ pub fn adoption_build_is_conditional(builds: CaptureBuilds, v: integer) -> boole
       return true;
     }
   }
+  // A backing of any of the capture's builds: a record let go of in an arm asks by the capture's
+  // name, so the frame answers for the store of each of them (loft#3120).
+  for e in builds.backings_at_builds {
+    if scope_fn::has(e.items, v) && scope_fn::has(builds.built_conditionally, e.v) {
+      return true;
+    }
+  }
   false
 }
 
@@ -1481,7 +1491,10 @@ fn record_build(out: CaptureBuilds, w: BuildWalk, record: integer, c: integer) {
     list_push(out.buffer_adopted, bu, record * 65536 + c);
   }
   if scope_scan::list_has_key(w.join_arms, c) {
-    list_set(out.join_arms_at_build, c, scope_scan::list_of(w.join_arms, c));
+    // Two closures over a local bound again in between hold the arms of two choices (loft#3120).
+    for arm in scope_scan::list_of(w.join_arms, c) {
+      scope_scan::list_add(out.join_arms_at_build, c, arm);
+    }
     scope_scan::set_add(out.join_bound_builds, record * 65536 + c);
   }
 }
@@ -1491,6 +1504,22 @@ fn record_backing(out: CaptureBuilds, w: BuildWalk, c: integer, bk: integer) {
   scope_scan::put(out.backing, c, bk);
   scope_scan::list_add(out.backings_at_builds, c, bk);
   scope_scan::set_add(w.built, bk);
+}
+
+// The buffer closure record `record` took capture `c` in: its own (last) build's, else the last
+// build's of any record; -1 for none.  A build over a choice took no single buffer, whatever a
+// later build of `c` took.
+pub fn backing_taken_by(builds: CaptureBuilds, record: integer, c: integer) -> integer {
+  if scope_fn::has(builds.join_bound_builds, record * 65536 + c) {
+    return -1;
+  }
+  taken = -1;
+  for k in 0..len(builds.built_backing) / 2 {
+    if builds.built_backing[k * 2]! == record * 65536 + c {
+      taken = builds.built_backing[k * 2 + 1]!;
+    }
+  }
+  if taken >= 0 { taken } else { scope_scan::get(builds.backing, c) }
 }
 
 // Record the `__lift_N` buffer allocated for a materialised collection view `c` that a closure
@@ -1515,6 +1544,7 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
     scope_scan::set_add(w.built, t.c);
     if t.backing >= 0 {
       record_backing(out, w, t.c, t.backing);
+      out.built_backing += [t.record * 65536 + t.c, t.backing];
     }
     record_build(out, w, t.record, t.c);
     scope_scan::set_add(w.resolved, t.c);
@@ -1643,6 +1673,9 @@ fn build_call(b: ir::Bundle, f: ir::Function, args: vector<ir::Node>, out: Captu
   }
   record = var_of(args[0]);
   if record >= 0 {
+    if fc % 2 == 0 && bk >= 0 {
+      out.built_backing += [record * 65536 + c, bk];
+    }
     record_build(out, w, record, c);
   }
 }
