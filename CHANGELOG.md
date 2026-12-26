@@ -680,6 +680,9 @@ absent record became one with every field at its zero, and nothing said so.  The
 **`f(1)!` through a function value gives its memory back** where the function answers a `hash`,
 `sorted` or `index`; it kept one collection for each call.
 
+**`"{len(o.g(2))}"` compiles where `o.g` answers a `hash`, `index`, `trie` or `spatial`.**
+It ran with the interpreter, and `--native` refused it.
+
 **A closure may use a vector you took from a field that is written later.**  With `vs = b.ds[0]!.vs`,
 a closure that reads `vs`, and then a write to `b`, the program stopped at the end with a memory error.
 
