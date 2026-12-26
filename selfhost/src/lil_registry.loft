@@ -3,18 +3,22 @@
 //
 // @I77, @PLN91 — Package, lockfile, self-verification, and registry subcommands for the unified
 // self-hosted `loft` CLI executable (`doc/claude/plans/91-self-host/cli-driver.md` Step 13):
-// `package`, `publish`, `build-native`, `verify-self`, `compat` and `self-update` here; those that ask
+// `package`, `publish`, `build-native`, `verify-self` and `self-update` here; those that ask
 // the registry are in `lil_registry_cmd`.
 
 use process;
 use lil_test_run;
 use lil_c_driver;
+use lil_shim;
 use lil_manifest;
 use lil_package;
-use lil_integrity;
 use lil_registry_cmd;
+use lil_api;
+use lil_yank;
+use lil_publish;
 use lil_verify_self;
 use lil_install;
+use loft_version;
 
 
 pub fn host_triple() -> text {
@@ -41,67 +45,7 @@ pub fn loft_exe_identity() -> text {
   exe = if pdir != "" && exists("{pdir}/loft") { "{pdir}/loft" } else { "" };
   sz = if exe != "" { "{len(read_bytes(exe) ?? [])}" } else { "0" };
   mt = if exe != "" { "{mtime(exe)}" } else { "0" };
-  lil_c_driver::fnv_hex(["2026.12.0", host_triple(), sz, mt])
-}
-
-// `loft package [path] [--tarball-only]`
-pub fn run_package(args: vector<text>) -> integer {
-  tarball_only = false;
-  pkg_dir = ".";
-  for a in args {
-    if a == "--tarball-only" {
-      tarball_only = true;
-    } else if a == "--help" || a == "-h" {
-      println("usage: loft package [path] [--tarball-only]");
-      return 0;
-    } else if !a.starts_with("-") {
-      pkg_dir = a;
-    } else {
-      eprintln("loft package: unknown option `{a}`");
-      return 1;
-    }
-  }
-  if !exists("{pkg_dir}/loft.toml") {
-    eprintln("loft package: no `loft.toml` in `{pkg_dir}`");
-    return 1;
-  }
-  m = lil_manifest::read(file("{pkg_dir}/loft.toml").content() ?? "");
-  if !lil_manifest::is_package_name(m.name) || m.version == "" {
-    eprintln("loft package: `{pkg_dir}/loft.toml` needs a `[package] name` (lowercase ascii, digits and `_`) and a `version`");
-    return 1;
-  }
-  ver = m.version;
-  dist_dir = "{pkg_dir}/target/package";
-  // (An install takes only an archive that is packed as `<name>-<version>/`.)
-  top = "{m.name}-{ver}";
-  staging = "{dist_dir}/.staging-{now()}-{ticks()}";
-  tarball = "{dist_dir}/{top}.tar.gz";
-  copied = lil_package::copy_to(pkg_dir, "{staging}/{top}");
-  tcmd: process::Command = "tar -czf {process::path(tarball)} -C {process::path(staging)} {top}";
-  rcmd: process::Command = "rm -rf {process::path(staging)}";
-  tr = tcmd.run(timeout: 30000);
-  _ = rcmd.run(timeout: 30000);
-  if copied < 0 || !tr.ok {
-    eprintln("loft package: cannot pack `{pkg_dir}`: {tr.stderr.trim()}");
-    return 1;
-  }
-  if tarball_only {
-    println(tarball);
-    return 0;
-  }
-  raw_toml = file("{pkg_dir}/loft.toml").content() ?? "";
-  if raw_toml.find("loft =") == null && raw_toml.find("[compat]") == null {
-    eprintln("warning: `{m.name}` declares no compatibility floor, so a registry PR for it will be REJECTED.\n  Run `loft compat levels` for the exact fields, or `loft compat floor` to measure what they should say.\n  The tarball and the entry below are still correct for every other use.");
-  }
-  packed = read_bytes(tarball) ?? [];
-  sha = lil_integrity::sha256_hex(packed);
-  sz = len(packed);
-  println("Packaged {m.name} {ver}");
-  println("  tarball: {tarball}");
-  println("  size:    {sz} bytes");
-  println("  sha256:  {sha}");
-  println("  index entry: {{\"version\":\"{ver}\",\"sha256\":\"{sha}\",\"size\":{sz}}}");
-  0
+  lil_c_driver::fnv_hex([loft_version::LOFT_VERSION, host_triple(), sz, mt])
 }
 
 // `loft build-native [--identity | path]`
@@ -126,29 +70,26 @@ pub fn run_build_native(args: vector<text>, rt_dir: text) -> integer {
     eprintln("loft build-native: no `[package] name` in `{abs_pkg}/loft.toml`");
     return 1;
   }
-  shims = lil_c_driver::find_package_c_shims("{abs_pkg}/loft.toml", [abs_pkg]);
-  cc = lil_c_driver::cc_program();
-  if cc == "" {
-    eprintln("loft build-native: no C compiler found (set LOFT_CC or CC)");
-    return 1;
+  shims = [for sh in lil_shim::manifest_list(abs_pkg, "[c]", "shim") { abs_pkg.resolve(sh) }];
+  if len(shims) == 0 {
+    println("loft build-native: `{m.name}` has no C of its own (`[c] shim`), so there is nothing to build");
+    return 0;
   }
-  out_dir = "{abs_pkg}/native-auto";
-  _ = mkdir_all(out_dir);
-  stem = "loft_auto_{m.name}";
-  ext = if path_sep() == '\\' { ".dll" } else { ".so" };
-  pre = if path_sep() == '\\' { "" } else { "lib" };
-  cdylib = "{out_dir}/{pre}{stem}{ext}";
-  if len(shims) > 0 {
-    sh = shims[0]!;
-    scmd: process::Command = "{cc} -shared -fPIC -O2 -I{rt_dir} {process::path(sh)} -o {process::path(cdylib)}";
-    sr = scmd.run(timeout: 60000);
-    if !sr.ok {
-      eprintln("loft build-native: {sr.stderr}");
-      return 1;
+  // (A header of a dependency is found beside the package: `<dir>/<dependency>`.)
+  all = shims;
+  for dep in list_dir(abs_pkg.dir()) ?? [] {
+    at = "{abs_pkg.dir()}/{dep}";
+    if at != abs_pkg && exists("{at}/loft.toml") {
+      all += [for sh in lil_shim::manifest_list(at, "[c]", "shim") { at.resolve(sh) }];
     }
   }
+  why = "";
+  cdylib = lil_shim::library(abs_pkg, shims, all, rt_dir, why);
+  if cdylib == "" {
+    eprintln("loft build-native: {why}");
+    return 1;
+  }
   println("cdylib: {cdylib}");
-  println("stem: {stem}");
   println("triple: {host_triple()}");
   println("loft_exe_id: {loft_exe_identity()}");
   0
@@ -166,36 +107,26 @@ fn run_verify_self(stdlib: text, o: const lil_install::Options) -> integer {
 }
 
 // Every other command of the package tool, by its name.
-pub fn run_command(verb: text, args: vector<text>, running: text, stdlib: text) -> integer {
-  // A version of the month alone does not say which of its days this loft has: no package is kept from
-  // it for a floor inside the month.
-  o = lil_install::default_options(if running.ends_with(".0") { "{running[0..size(running) - 2]}.99999999" } else { running });
+pub fn run_command(verb: text, args: vector<text>, running: text, stdlib: text, texts: text) -> integer {
+  o = lil_install::default_options(lil_install::running_version(running));
   match verb {
     "install" => lil_registry_cmd::run_install(args, o),
     "pin" => lil_registry_cmd::run_pin(args, o),
     "update" => lil_registry_cmd::run_update(args, o),
     "audit" => lil_registry_cmd::run_audit(o),
-    "search" => lil_registry_cmd::run_search(args, o),
+    "api" => lil_api::run(args, o),
+    "search" => lil_registry_cmd::run_search(args, o, texts),
     "info" => lil_registry_cmd::run_info(args, o),
     "list-installed" => lil_registry_cmd::run_list_installed(o),
     "registry" => lil_registry_cmd::run_registry(args, o),
     "bundle" => lil_registry_cmd::run_bundle(args, o),
     "verify-self" => run_verify_self(stdlib, o),
-    "publish" => run_package([for a in args if a != "--dry-run" { a }]),
-    "compat" => run_compat(args),
+    "publish" => lil_publish::run(args, o),
+    "yank" => lil_yank::run(args),
     _ => {
       // (Never the exit code of a thing done: a script that updates itself must see that it did not.)
       eprintln("loft {verb}: this loft cannot do that yet");
       1
     }
   }
-}
-
-fn run_compat(args: vector<text>) -> integer {
-  if (args[0] ?? "levels") == "levels" {
-    println("Declare compatibility in `loft.toml` under `[package]`:\n  loft = \">=2026.12\"");
-    return 0;
-  }
-  eprintln("loft compat {args[0] ?? ""}: this loft cannot measure that yet");
-  1
 }

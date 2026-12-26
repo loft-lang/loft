@@ -1,0 +1,165 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — the version this loft answers to, and whether a package accepts it: the `loft` floor and
+// the `contract` of a `loft.toml`, which a package too new for this loft is refused by.
+
+pub const LOFT_VERSION = "2026.12.0";
+
+// The compatibility contract: a count of the breaks that change what a program answers without a
+// word.  0 until the 1.0 baseline is declared.
+pub const CONTRACT = 0;
+
+// A patch number this large is the day of a build, `2026.12.20261212`.
+const FIRST_DAY = 19000101;
+
+fn number(t: text) -> integer? {
+  if t == "" {
+    return null;
+  }
+  for c in t {
+    if c < '0' || c > '9' {
+      return null;
+    }
+  }
+  t as integer?
+}
+
+// `X`, `X.Y` or `X.Y.Z` as its three numbers; empty for anything else.
+fn parts(v: text) -> vector<integer> {
+  out: vector<integer> = [];
+  for p in v.trim().split('.') {
+    n = number(p);
+    if n == null {
+      return [];
+    }
+    out += [n!];
+  }
+  if len(out) > 3 {
+    return [];
+  }
+  for _ in len(out)..3 {
+    out += [0];
+  }
+  out
+}
+
+fn compare(a: vector<integer>, b: vector<integer>) -> integer {
+  for i in 0..3 {
+    if a[i] != b[i] {
+      return if a[i] < b[i] { -1 } else { 1 };
+    }
+  }
+  0
+}
+
+struct Predicate {
+  op: text,
+  operand: text
+}
+
+// The operator a predicate starts with; a number alone is a lower bound, and "" is no operator.
+fn predicate(p: text) -> Predicate {
+  for op in [">=", "<=", ">", "<", "="] {
+    if p.starts_with(op) {
+      return Predicate { op: op, operand: p[size(op)..].trim() };
+    }
+  }
+  Predicate { op: if p != "" && p[0] >= '0' && p[0] <= '9' { ">=" } else { "" }, operand: p }
+}
+
+fn holds(op: text, order: integer) -> boolean {
+  match op {
+    ">=" => order >= 0,
+    "<=" => order <= 0,
+    ">" => order > 0,
+    "<" => order < 0,
+    _ => order == 0
+  }
+}
+
+// Why the package `id` cannot be used by loft `running`, by its `loft = "…"` requirement; "" when
+// it can.  This loft carries no day of its own, so a floor naming a day in its month is met.
+pub fn floor_problem(id: text, required: text, running: text) -> text {
+  if required.trim() == "" {
+    return "";
+  }
+  bad = "Package '{id}' has an invalid loft version requirement '{required}': ";
+  here = parts(running);
+  for raw in required.split(',') {
+    one = raw.trim();
+    if one == "" {
+      return bad + "empty version predicate (a stray comma?)";
+    }
+    p = predicate(one);
+    if p.op == "" {
+      return bad + "unsupported version constraint '{one}' — use >=, <=, >, <, =, or a comma-separated range";
+    }
+    wanted = parts(p.operand);
+    if len(wanted) == 0 {
+      return bad + "'{p.operand}' is not a valid version in constraint predicate '{one}'";
+    }
+    same_month = wanted[0] == here[0] && wanted[1] == here[1];
+    order = if same_month && wanted[2] >= FIRST_DAY && here[2] < FIRST_DAY { if p.op == "<" || p.op == "<=" { -1 } else { 0 } } else { compare(here, wanted) };
+    if !holds(p.op, order) {
+      return "Package '{id}' requires loft {required.trim()} but interpreter is {running}";
+    }
+  }
+  ""
+}
+
+// What a `contract` requirement says about a loft whose contract is `current`: `refusal` when it
+// cannot be used, `drifted` when it was tested against older contracts only.
+pub struct ContractAnswer {
+  pub refusal: text = "",
+  pub drifted: text = ""
+}
+
+const NO_BOUND = 4294967295;
+
+pub fn contract_answer(id: text, required: text, current: integer) -> ContractAnswer {
+  if required.trim() == "" {
+    return ContractAnswer {};
+  }
+  bad = "Package '{id}' has an invalid loft contract requirement '{required}': ";
+  lo = 0;
+  hi = NO_BOUND;
+  for raw in required.split(',') {
+    one = raw.trim();
+    if one == "" {
+      return ContractAnswer { refusal: bad + "empty contract predicate in '{required.trim()}' (a stray comma?)" };
+    }
+    p = predicate(one);
+    if p.op == "" {
+      return ContractAnswer { refusal: bad + "unsupported contract constraint '{one}' — use an integer, or >=, <=, >, <, =, or a comma range" };
+    }
+    k = number(p.operand);
+    if k == null {
+      return ContractAnswer { refusal: bad + "'{p.operand}' is not an integer contract version in '{one}'" };
+    }
+    n = k!;
+    if (p.op == ">=" || p.op == "=") && n > lo {
+      lo = n;
+    }
+    if (p.op == "<=" || p.op == "=") && n < hi {
+      hi = n;
+    }
+    if p.op == ">" && n + 1 > lo {
+      lo = n + 1;
+    }
+    if p.op == "<" {
+      top = if n > 0 { n - 1 } else { 0 };
+      hi = if top < hi { top } else { hi };
+    }
+  }
+  if lo > hi {
+    return ContractAnswer { refusal: bad + "contradictory contract range in '{required.trim()}' (lower bound {lo} exceeds upper bound {hi})" };
+  }
+  if current < lo {
+    return ContractAnswer { refusal: "Package '{id}' requires loft contract >= {lo} but this loft is contract {current}" };
+  }
+  if current > hi {
+    return ContractAnswer { drifted: "Package '{id}' was tested against loft contract <= {hi} but this loft is contract {current} — a breaking change since then may make it misbehave" };
+  }
+  ContractAnswer {}
+}

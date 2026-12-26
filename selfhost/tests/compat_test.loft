@@ -1,0 +1,199 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `loft compat` (`lil_compat`, @I77): the releases a package is compared with are the ones the registry
+// lists, fetched when they are not here (loft#2599), and a break of each kind is held against its own
+// floor (loft#2598).  The entry file of each package here IS its surface, as a baseline writes it, so
+// that no compiler runs.
+//
+// CHANNEL: the exit codes and texts, and what is left on disk.
+use lil_compat;
+use lil_install;
+use lil_integrity;
+use lil_manifest;
+use process;
+
+const ONE = "one · fn · public · (x: integer) -> integer";
+const TWO = "two · fn · public · (x: integer) -> integer";
+const ROW = "Row\tsize=8\tstruct{{n@0:integer}}";
+const WIDE = "Row\tsize=16\tstruct{{n@0:integer, m@8:integer}}";
+
+fn reads(path: text) -> lil_compat::Side {
+  lil_compat::read_baseline(file(path).content() ?? "") ?? lil_compat::Side { problem: "cannot read {path}", members: [], dump: "", schema: "", sidecar: "" }
+}
+
+// (The tests of a package pass when its source has what they ask for.)
+fn passes(dir: text) -> boolean {
+  (file("{dir}/src/p.loft").content() ?? "").contains(file("{dir}/tests/t.loft").content() ?? "?")
+}
+
+fn tools() -> lil_compat::Tools { lil_compat::Tools { read: reads, passes: passes } }
+
+fn source(members: text, row: text, schema: text) -> text {
+  "# a baseline\n{members}\n--layout--\nLOFT-DSCHEMA v3\nhash=1\nschema={schema}\n--\n@endian\tlittle\n{row}\n--facts--\n"
+}
+
+fn package(dir: text, version: text, api: text, data: text, body: text) {
+  _ = mkdir_all("{dir}/src");
+  floors = "{if api == "" { "" } else { "api_compatible_with = \"{api}\"\n" }}{if data == "" { "" } else { "data_compatible_with = \"{data}\"\n" }}";
+  _ = file("{dir}/loft.toml").write("[package]\nname = \"p\"\nversion = \"{version}\"\nloft = \">=0.8\"\n{floors}");
+  _ = file("{dir}/src/p.loft").write(body);
+}
+
+fn room(name: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-compat-test-{name}-{now()}-{ticks()}";
+  for part in ["served", "home", "tree", "made"] { _ = mkdir_all("{d}/{part}"); }
+  d
+}
+
+fn clear(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+// A release in the registry; its entry in the index.
+fn release(d: text, version: text, body: text) -> text {
+  package("{d}/made/p-{version}", version, version, version, body);
+  _ = mkdir_all("{d}/made/p-{version}/tests");
+  _ = file("{d}/made/p-{version}/tests/t.loft").write("Row");
+  at = "{d}/served/p-{version}.tar.gz";
+  c: process::Command = "tar -czf {process::path(at)} -C {process::path("{d}/made")} p-{version}";
+  assert(c.run().ok, "packed");
+  b = read_bytes(at) ?? [];
+  "\"{version}\": {{\"url\": \"file://{at}\", \"sha256\": \"{lil_integrity::sha256_hex(b)}\", \"size\": {len(b)}, \"loft\": \">=0.8\", \"published\": \"2026-01-01\"}}"
+}
+
+fn serve(d: text, releases: vector<text>) {
+  _ = file("{d}/served/index.json").write("{{\"schema_version\": 1, \"packages\": {{\"p\": {{\"versions\": {{{releases.join(", ")}}}}}}}}}");
+}
+
+fn options(d: text) -> lil_install::Options {
+  o = lil_install::default_options("2026.12.0");
+  o.home = "{d}/home";
+  o.url = "file://{d}/served/index.json";
+  o.project = "{d}/tree";
+  o.allow_unsigned = true;
+  o.offline = false;
+  o
+}
+
+fn run(d: text, words: text) -> integer { lil_compat::run(words.split(' '), options(d), tools()) }
+
+fn cached(d: text, version: text) -> boolean { exists("{d}/home/.loft/registry/p-{version}/loft.toml") }
+
+fn test_a_published_release_that_is_not_here_is_fetched_and_compared() {
+  d = room("fetch");
+  serve(d, [release(d, "0.1.0", source(ONE, ROW, "nn/1"))]);
+  package("{d}/tree", "0.2.0", "0.1.0", "0.1.0", source(TWO, ROW, "nn/1"));
+  assert(run(d, "check") == 1, "a function it had is gone");
+  assert(cached(d, "0.1.0"), "fetched");
+  assert(run(d, "check --full") == 1, "and the whole claim fails with it");
+  package("{d}/tree", "0.2.0", "0.1.0", "0.1.0", source("{ONE}\n{TWO}", ROW, "nn/1"));
+  assert(run(d, "check") == 0 && run(d, "check --full") == 0, "one more function is a drop-in");
+  // The package is no user of its own older releases: nothing is locked, and nothing is left behind.
+  assert(!exists("{d}/tree/loft.lock"), "no lock");
+  assert(len([for n in list_dir("{d}/home/.loft/registry") ?? [] if n.starts_with(".compat") { n }]) == 0, "nothing left");
+  clear(d);
+}
+
+fn test_a_registry_that_cannot_be_read_verifies_nothing() {
+  d = room("unread");
+  package("{d}/tree", "0.2.0", "0.1.0", "0.1.0", source(ONE, ROW, "nn/1"));
+  assert(run(d, "check") == 1, "with nothing here either");
+  serve(d, [release(d, "0.1.0", source(ONE, ROW, "nn/1"))]);
+  assert(run(d, "check") == 0, "a registry again");
+  serve(d, []);
+  package("{d}/tree", "0.1.0", "0.1.0", "0.1.0", source(TWO, ROW, "nn/1"));
+  assert(run(d, "check") == 0, "its own version is not another release");
+  clear(d);
+}
+
+fn test_a_reshaped_record_is_held_against_the_floor_of_the_data() {
+  d = room("layout");
+  serve(d, [release(d, "0.1.0", source(ONE, ROW, "nn/1"))]);
+  package("{d}/tree", "0.2.0", "0.1.0", "0.1.0", source(ONE, WIDE, "nn/1"));
+  assert(run(d, "check") == 1 && run(d, "check --full") == 1, "a silent break of what is stored");
+  package("{d}/tree", "0.2.0", "0.1.0", "0.1.0", source(ONE, ROW, "nn/1;Row:n"));
+  assert(run(d, "check") == 1, "and so is a field that may now be absent");
+  for floors in [["0.1.0", "0.2.0"], ["0.2.0", "0.1.0"]] {
+    package("{d}/tree", "0.2.0", floors[0]!, floors[1]!, source(ONE, WIDE, "nn/1"));
+    assert(run(d, "check") == 0 && run(d, "check --full") == 0, "either floor declares it: {floors.join(" ")}");
+  }
+  package("{d}/tree", "0.2.0", "0.1.0", "0.2.0", source(TWO, ROW, "nn/1"));
+  assert(run(d, "check") == 1, "the data's floor does not declare a changed surface");
+  package("{d}/tree", "0.2.0", "", "", source(TWO, WIDE, "nn/1"));
+  assert(run(d, "check") == 0, "no floor, no promise");
+  clear(d);
+}
+
+fn test_what_is_below_the_floors_is_not_fetched_and_what_cannot_be_is_a_failure() {
+  d = room("floors");
+  gone = "\"0.2.0\": {{\"url\": \"file://{d}/served/none\", \"sha256\": \"00\", \"size\": 1, \"loft\": \">=0.8\", \"published\": \"2026-01-01\"}}";
+  serve(d, [release(d, "0.1.0", source(TWO, ROW, "nn/1")), release(d, "0.3.0", source(ONE, ROW, "nn/1"))]);
+  package("{d}/tree", "0.4.0", "0.3.0", "0.3.0", source(ONE, ROW, "nn/1"));
+  assert(run(d, "check --full") == 0 && !cached(d, "0.1.0") && cached(d, "0.3.0"), "the claim, and no more");
+  serve(d, [gone]);
+  package("{d}/tree", "0.4.0", "0.2.0", "0.2.0", source(ONE, ROW, "nn/1"));
+  file("{d}/home/.loft/registry/index.json").write("");
+  o = options(d);
+  o.refresh = true;
+  assert(lil_compat::run(["check", "--full"], o, tools()) == 1, "0.2.0 cannot be fetched");
+  clear(d);
+}
+
+fn test_a_release_an_advisory_forbids_is_not_compared() {
+  d = room("withdrawn");
+  serve(d, [release(d, "0.1.0", source(TWO, ROW, "nn/1")), release(d, "0.1.1", source(ONE, ROW, "nn/1"))]);
+  _ = file("{d}/served/advisories.json").write("{{\"schema_version\": 1, \"advisories\": [{{\"id\": \"A-1\", \"severity\": \"security_critical\", \"summary\": \"it leaks\", \"published\": \"2026-01-01\", \"packages\": [{{\"name\": \"p\", \"affected\": \"<0.1.1\", \"fixed_in\": \"0.1.1\"}}]}}]}}");
+  package("{d}/tree", "0.2.0", "0.1.0", "0.1.0", source(ONE, ROW, "nn/1"));
+  assert(run(d, "check") == 0 && run(d, "check --full") == 0, "0.1.1 stands for it");
+  assert(!cached(d, "0.1.0") && cached(d, "0.1.1"), "and it is not fetched");
+  clear(d);
+}
+
+fn test_one_run_looks_at_the_newest_the_floor_and_one_between() {
+  all = ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"];
+  assert(lil_compat::sample_of(all, "0.2.0", "", 1).join(" ") == "0.5.0 0.2.0 0.3.0", "drawn");
+  assert(lil_compat::sample_of(all, "0.2.0", "0.4.0", 0).join(" ") == "0.5.0 0.2.0 0.4.0", "asked for");
+  assert(lil_compat::sample_of(["0.1.0"], "0.1.0", "", 7).join(" ") == "0.1.0", "there is one");
+}
+
+fn test_the_levels_a_registry_asks_for() {
+  first = "[package]\nname = \"p\"\nversion = \"0.2.0\"\n";
+  m = lil_manifest::read(first);
+  none = lil_compat::level_problems(m, "2026.12.0");
+  assert(len(none) == 3 && none[0]!.contains("api_compatible_with = \"0.2.0\"") && none[2]!.contains("loft = \">=2026.12.0\""), "each names what to write: {none.join("|")}");
+  m = lil_manifest::read("{first}loft = \">=0.8\"\napi_compatible_with = \">=0.1\"\ndata_compatible_with = \"0.3.0\"\n");
+  two = lil_compat::level_problems(m, "2026.12.0");
+  assert(len(two) == 2 && two[0]!.contains("is not a bare version") && two[1]!.contains("newer than this release"), two.join("|"));
+  m = lil_manifest::read("{first}loft = \">=0.8\"\napi_compatible_with = \"0.1.0\"\ndata_compatible_with = \"0.2.0\"\nwidth32 = true\n");
+  assert(len(lil_compat::level_problems(m, "2026.12.0")) == 0 && m.width32, "complete");
+}
+
+fn test_the_tests_of_a_release_judge_what_it_does() {
+  d = room("tests");
+  serve(d, [release(d, "0.1.0", source(ONE, ROW, "nn/1"))]);
+  package("{d}/tree", "0.2.0", "0.1.0", "0.1.0", source(ONE, ROW, "nn/1"));
+  assert(run(d, "check") == 0, "fetched");
+  assert(run(d, "test") == 0 && run(d, "floor --with-tests") == 0 && run(d, "api") == 0, "a drop-in");
+  assert(run(d, "test 0.0.9") == 2, "a release that is not here");
+  assert(run(d, "api --json") == 0, "as JSON");
+  clear(d);
+}
+
+fn test_a_baseline_comes_back_as_it_was_written() {
+  old = reads_text(source("{ONE}\n{TWO}", ROW, "nn/1"));
+  assert(len(old.members) == 2 && old.schema == "nn/1" && old.dump.ends_with("{ROW}\n"), "read: {old.dump}");
+  again = reads_text(lil_compat::baseline(old));
+  assert(lil_compat::verdict(lil_compat::compared(old, again), false) == "API: drop-in — the new surface is a superset (additions only).\nLayout: stable.", "the same");
+  new = reads_text(source(ONE, WIDE, "nn/1"));
+  c = lil_compat::compared(old, new);
+  assert(lil_compat::verdict(c, true) == "{{\"api\":{{\"verdict\":\"break\",\"broken\":[\"{c.breaks[0]!}\"]}},\"layout\":{{\"verdict\":\"changed\",\"types\":[\"Row\"]}}}}", lil_compat::verdict(c, true));
+  assert(lil_compat::read_baseline("{ONE}\n") == null, "no layout, no baseline");
+  // A hash of an older placement that this loft reads as it is.
+  hash = "hash<Row[n]>\tsize=4\thash<Row>(keys=[0],elem_size=8,placement=";
+  assert(len(lil_compat::compared(reads_text(source(ONE, "{hash}4)", "")), reads_text(source(ONE, "{hash}5)", ""))).reshaped) == 0, "read as it is");
+  assert(len(lil_compat::compared(reads_text(source(ONE, "{hash}1)", "")), reads_text(source(ONE, "{hash}5)", ""))).reshaped) == 1, "and one it does not read");
+}
+
+fn reads_text(t: text) -> lil_compat::Side { lil_compat::read_baseline(t)! }

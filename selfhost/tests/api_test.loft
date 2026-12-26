@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft api` (`lil_api`): what a package offers as a text and as the index lists it, the
+// catalogue of the registry, and where a library is looked for.
+use lil_api;
+use lil_install;
+
+fn room(name: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-api-{name}-{now()}-{ticks()}";
+  for part in ["home", "project"] { _ = mkdir_all("{d}/{part}"); }
+  d
+}
+
+fn package(at: text, name: text, version: text, src: text) {
+  _ = mkdir_all("{at}/src");
+  _ = file("{at}/loft.toml").write("[package]\nname = \"{name}\"\nversion = \"{version}\"\n");
+  _ = file("{at}/src/{name}.loft").write(src);
+}
+
+fn options(d: text) -> lil_install::Options {
+  o = lil_install::default_options("2026.12.0");
+  o.home = "{d}/home";
+  o.project = "{d}/project";
+  o
+}
+
+#test
+fn test_a_package_is_shown_by_its_sources() {
+  d = room("surface");
+  package("{d}/pen", "pen", "0.2.0", "// The dots in an inch.\npub DPI = 96;\n\n// --- Drawing ---\n// Draws.\npub fn draw(p: Pen) -> boolean {{ true }}\npub struct Pen {{\n  w: float, // its width\n  ink: text\n}}\n");
+  _ = file("{d}/pen/src/a_part.loft").write("fn own() {{}}\n");
+  got = lil_api::surface("{d}/pen");
+  want = "# pen 0.2.0 — public API surface\n# generated from {d}/pen\n# use it with: use pen::*;\n\n## src/pen.loft\n\n// The dots in an inch.\npub DPI = 96\n\n// --- Drawing ---\n\n// Draws.\npub fn draw(p: Pen) -> boolean\n\npub struct Pen {{\n  w: float,  // its width\n  ink: text,\n}}\n";
+  assert(got == want, got);
+  j = lil_api::listed("{d}/pen").to_json();
+  assert(j == "[{{\"sig\":\"pub fn draw(p: Pen) -> boolean\",\"doc\":\"Draws.\"}},{{\"sig\":\"pub struct Pen {{ w: float, ink: text }}\",\"doc\":\"\"}}]", j);
+}
+
+#test
+fn test_the_catalogue_names_the_newest_release() {
+  row = "\"url\": \"u\", \"sha256\": \"s\", \"size\": 1, \"loft\": \"\", \"published\": \"p\"";
+  i = json_parse("{{\"schema_version\": 1, \"packages\": {{\"crypto\": {{\"description\": \"SHA-256 etc.\", \"yanked\": [\"0.1.2\"], \"versions\": {{\"0.1.0\": {{{row}}}, \"0.1.2\": {{{row}}}, \"0.1.1\": {{{row}}}, \"0.2.0-beta\": {{{row}, \"prerelease\": true}}}}}}, \"bare\": {{\"versions\": {{\"0.1.0-rc\": {{{row}, \"prerelease\": true}}}}}}}}}}");
+  got = lil_api::catalog(i, "2026.12.0");
+  assert(got == "# loft registry — 2 available packages\n# install: `loft install <name>`   ·   surface: `loft api <name>`\n\nbare ?\ncrypto 0.1.1 — SHA-256 etc.\n", got);
+}
+
+#test
+fn test_a_library_is_the_projects_own_then_the_users_then_the_newest() {
+  d = room("where");
+  o = options(d);
+  registry = "{d}/home/.loft/registry";
+  package("{registry}/pen-0.9.0", "pen", "0.9.0", "");
+  package("{registry}/pen-0.10.0", "pen", "0.10.0", "");
+  assert(lil_api::directory_of("pen", o) == "{registry}/pen-0.10.0", lil_api::directory_of("pen", o));
+  package("{d}/home/.loft/lib/pen", "pen", "0.1.0", "");
+  assert(lil_api::directory_of("pen", o) == "{d}/home/.loft/lib/pen", lil_api::directory_of("pen", o));
+  package("{d}/project/lib/pen", "pen", "0.1.0", "");
+  assert(lil_api::directory_of("pen", o) == "{d}/project/lib/pen", lil_api::directory_of("pen", o));
+  assert(lil_api::directory_of("{d}/project/lib/pen", o) == "{d}/project/lib/pen", "a directory itself");
+  assert(lil_api::directory_of("ink", o) == "" && lil_api::directory_of("./pen", o) == "", "none");
+}

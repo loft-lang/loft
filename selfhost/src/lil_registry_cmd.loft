@@ -14,6 +14,8 @@ use lil_advisory;
 use lil_registry_cache;
 use lil_install;
 use lil_package;
+use lil_search;
+use lil_api;
 
 fn installed_here(o: const lil_install::Options) -> vector<lil_registry_cache::Installed> {
   lil_registry_cache::installed_in(lil_registry_cache::cache_in(o.home))
@@ -139,7 +141,11 @@ fn install_declared(o: const lil_install::Options) -> integer {
     eprintln("loft install: could not resolve:");
     for l in failures { eprintln(l); }
   }
-  if len(astray) + len(failures) > 0 { 1 } else { 0 }
+  if len(astray) + len(failures) > 0 {
+    return 1;
+  }
+  lil_api::write_stubs(o.lock_path, o.project, o);
+  0
 }
 
 // The name a directory gives a package that is made in it.
@@ -224,6 +230,7 @@ pub fn run_install(args: vector<text>, o: lil_install::Options) -> integer {
     v = version_in(r, name);
     declare(name, if range != "" { range } else if v == "" { "*" } else { "^{v}" }, range != "", o);
   }
+  lil_api::write_stubs(o.lock_path, o.project, o);
   0
 }
 
@@ -305,6 +312,7 @@ pub fn run_pin(args: vector<text>, o: lil_install::Options) -> integer {
     for n in others { println("  {n}"); }
   }
   println("{len(pinned)} library(ies) pinned");
+  lil_api::write_stubs(o.lock_path, if script.contains("/") { "{script.dir()}" } else { "." }, o);
   0
 }
 
@@ -487,7 +495,9 @@ pub fn run_update(args: vector<text>, o: lil_install::Options) -> integer {
     eprintln("  Add it to [dependencies] first, or run `loft install {target}`.");
     return 1;
   }
-  update(work, m, target, doing, o)
+  left = update(work, m, target, doing, o);
+  if left == 0 && doing == Updating { lil_api::write_stubs(o.lock_path, root, o); }
+  left
 }
 
 // `loft audit`: the installed packages against the advisories; 1 for a note, 2 for a high and 3 for a
@@ -533,24 +543,6 @@ fn categories(entry: const JsonValue) -> text {
   [for i in 0..c.len() { c.item(i).as_text() ?? "" }].join(", ")
 }
 
-// How well the package answers `words`: 0 its name, 1 the start of it, 2 every word in what it says of
-// itself; 3 not.
-fn answers(name: text, entry: const JsonValue, query: text) -> integer {
-  if name == query {
-    return 0;
-  }
-  if name.starts_with(query) {
-    return 1;
-  }
-  said = "{name} {entry.field("description").as_text() ?? ""} {categories(entry)}".to_lowercase();
-  for w in query.split(' ') {
-    if w != "" && !said.contains(w) {
-      return 3;
-    }
-  }
-  2
-}
-
 fn index_to_look_in(verb: text, o: lil_install::Options) -> lil_install::Index {
   o.allow_unsigned = true;
   got = lil_install::load_index(o, true);
@@ -562,38 +554,23 @@ fn index_to_look_in(verb: text, o: lil_install::Options) -> lil_install::Index {
   got
 }
 
-// `loft search [<words>]`
-pub fn run_search(args: vector<text>, o: lil_install::Options) -> integer {
-  query = [for a in args if !a.starts_with("-") { a }].join(" ").to_lowercase();
+// `loft search [<words>] [--json]`; `texts` is the directory of the standard library's sources.
+pub fn run_search(args: vector<text>, o: lil_install::Options, texts: text) -> integer {
+  query = [for a in args if !a.starts_with("-") { a }].join(" ");
   got = index_to_look_in("search", o);
   if got.problem != "" {
     return 1;
   }
-  packages = got.index.field("packages");
-  names = packages.keys();
-  names.sort();
-  rules = lil_release::Rules { running: o.running, prereleases: false };
-  found = 0;
-  for tier in 0..3 {
-    for n in names {
-      entry = packages.field(n);
-      if answers(n, entry, query) != tier {
-        continue;
-      }
-      pkg = lil_release::package_of(got.index, n)!;
-      if pkg.problem != "" {
-        continue;
-      }
-      found += 1;
-      best = lil_release::newest(pkg, "*", rules);
-      v = if best < 0 { "" } else { " {pkg.releases[best]!.version}" };
-      d = if pkg.description == "" { "" } else { " — {pkg.description}" };
-      c = categories(entry);
-      println(if c == "" { "{n}{v}{d}" } else { "{n}{v}{d}  ({c})" });
-      if query != "" { println("    → loft install {n}"); }
-    }
+  standard = lil_search::standard_offers(texts);
+  if len(standard) == 0 && query != "" {
+    eprintln("loft search: the standard library's sources are not at {texts}; its functions are not looked through");
   }
-  if found == 0 { println("No packages match `{query}`."); }
+  found = lil_search::search(got.index, standard, query, lil_release::Rules { running: o.running, prereleases: false });
+  if args.contains("--json") {
+    println(lil_search::as_json(found.hits).to_json());
+    return 0;
+  }
+  for l in lil_search::lines(found, query != "", query) { println(l); }
   0
 }
 
@@ -657,7 +634,7 @@ pub fn run_registry(args: vector<text>, o: lil_install::Options) -> integer {
     return 0;
   }
   if sub == "list" {
-    return if args.contains("--installed") { run_list_installed(o) } else { run_search([], o) };
+    return if args.contains("--installed") { run_list_installed(o) } else { run_search([], o, "") };
   }
   if sub == "check" {
     return run_check(o);

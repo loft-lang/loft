@@ -51,6 +51,7 @@ use binds;
 use el_ex_closure;
 use el_ex_null;
 use el_def_package;
+use el_auto_use;
 use el_ex_proof;
 use ir_pass_tree;
 use scope_displaced_closure;
@@ -1339,7 +1340,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         qual_lib = n;
         name = member;
         source = el::get_source(e, n);
-      } else if !e.first_pass && el::def_nr(e, n) < 0 && el_def_package::unknown_library(e, n, at) {
+      } else if !e.first_pass && el::def_nr(e, n) < 0 {
+        el_def_package::unknown_library(e, n, at);
         // (`@FR-F-Reach`: the qualifier is a `use` this file forgot, or names no library — the
         // call is reported, `Never`, as Rust's `parse_var` reports it.)
         return ex(ir::NdNull, ir::TyNever);
@@ -2381,7 +2383,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   mhas_dflt = !(mrecv_tv >= 0 && len(el::def(e, mrecv_tv).bounds) > 0) && len(el_ex_substitute::visible_iface_defaults(e, -1, name)) > 0;
   diag_before = len(e.diags.entries);
   d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), arg_vals: list) } else { find_fn(e, name, mrecv) };
-  if d >= 0 && !(mset >= 0 || mhas_dflt) && !mslot_ok && starts_with(el::def(e, d).name, "n_") {
+  // (A free function of this program is no method: the type's own, which a used library declares, is
+  // reached through its member below.)
+  if d >= 0 && !(mset >= 0 || mhas_dflt) && starts_with(el::def(e, d).name, "n_") && (!mslot_ok || slot_routine(e, routed_receiver(x.tp, types), name) >= 0) {
     d = -1;
   }
   // `Parser::field`'s routine arm: a method of a type another source declares (a used library's
@@ -2454,7 +2458,8 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         el::diag_error(e, at, "generic type {tv_short}: field access requires a concrete type");
       } else if !(el_types::base(x.tp) is TyNever) {
         tname = el_convert::source_type_name(e, el_types::base(el_types::peel_link(x.tp)));
-        el::diag_error(e, at, "Unknown field {tname}.{name}");
+        lcure = el_auto_use::unloaded_method(e, tname, name);
+        el::diag_error(e, at, if lcure != "" { lcure } else { "Unknown field {tname}.{name}" });
       }
       return ex(ir::NdNull, ir::TyNever);
     }

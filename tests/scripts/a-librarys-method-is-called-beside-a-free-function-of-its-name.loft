@@ -1,0 +1,39 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARGS: --lib tests/lib
+//
+// @FR-F-Recv — `x.f()` is the method the type of `x` declares, in whichever library, and `f(x)` the
+// function this program sees: a free function of a method's name takes neither the method's calls nor
+// its arguments.  The library is used by its name alone, so none of its own names are here.
+//
+// PROPERTY: which of two functions of one name a call reaches.
+// CHANNEL: the value each answers (a wrong choice is silent where both take the arguments).
+use free_beside_method;
+
+fn read(m: free_beside_method::Meter) -> integer { 100 + m.n }
+
+fn grown(m: free_beside_method::Meter) -> integer { m.grown(by: 5) * 1000 }
+
+#test
+fn test_each_spelling_reaches_its_own() {
+  m = free_beside_method::Meter { n: 2 };
+  assert(m.read() == 2, "the method: {m.read()}");
+  assert(read(m) == 102, "the function: {read(m)}");
+  assert(m.grown() == 3 && m.grown(4) == 6 && m.grown(by: 5) == 7, "with its default and by name");
+  assert(grown(m) == 7000, "from inside the function of its name: {grown(m)}");
+}
+
+#test
+fn test_an_absent_receiver_and_a_variant() {
+  m: free_beside_method::Meter? = free_beside_method::Meter { n: 4 };
+  assert((m!.read()) == 4, "unwrapped");
+  l: free_beside_method::Lamp = free_beside_method::On { level: 9 };
+  assert(l.read() == 9, "a variant: {l.read()}");
+  ms = [m!, free_beside_method::Meter { n: 5 }];
+  assert([for x in ms { x.read() }].len() == 2 && ms[1]!.read() == 5, "an element");
+}
+
+fn main() {
+  test_each_spelling_reaches_its_own();
+  test_an_absent_receiver_and_a_variant();
+}

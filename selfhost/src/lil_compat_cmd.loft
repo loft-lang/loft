@@ -1,0 +1,95 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft api-surface` and `loft compat`: the two that compile a library to see what it offers.
+use ir;
+use lil_api_diff;
+use lil_api_layout;
+use lil_compat;
+use lil_install;
+use lil_shim;
+use lil_test_run;
+use per_file;
+use process;
+
+const USAGE = "loft api-surface: usage: loft api-surface <file> [--emit-baseline]  |  --diff <base> <new> [--json]  |  --check <baseline> <file> [--json]";
+// How long the tests of one release may take, in seconds.
+const TESTS = 120;
+
+fn read_side(std: ir::Bundle, path: text) -> lil_compat::Side {
+  out = lil_compat::Side { problem: "", members: [], dump: "", schema: "", sidecar: "" };
+  if !exists(path) || is_dir(path) {
+    out.problem = "file {path} not found";
+    return out;
+  }
+  entry = lil_test_run::canonical_path(path);
+  placed = per_file::empty_placed_state();
+  rc = 0;
+  b = lil_test_run::compile_for_cli(std, entry, [entry.dir()], "", true, false, placed, false, rc);
+  if b == null {
+    out.problem = "{path} did not parse cleanly";
+    return out;
+  }
+  lil_api_layout::side(b!, entry)
+}
+
+// The tests run in a program of their own: a release's may never end.
+fn tests_pass(dir: text) -> boolean {
+  seconds = (env_variable("LOFT_TIMEOUT") ?? "") as integer ?? TESTS;
+  c: process::Command = "{process::path(lil_shim::own_program())} --interpret --tests {process::path("{dir}/tests")}";
+  r = c.run(timeout: seconds * 1000);
+  r.ok
+}
+
+pub fn run_compat(std: ir::Bundle, args: vector<text>, running: text) -> integer {
+  tools = lil_compat::Tools { read: fn(path: text) -> lil_compat::Side { read_side(std, path) }, passes: tests_pass };
+  o = lil_install::default_options(running);
+  lil_compat::run(args, o, tools)
+}
+
+// Exit 1 for a break of either kind, 2 for a side that cannot be read.
+pub fn run_api_surface(std: ir::Bundle, args: vector<text>) -> integer {
+  files = [for a in args if !a.starts_with("--") { a }];
+  check = args.contains("--check");
+  if len(files) < (if check || args.contains("--diff") { 2 } else { 1 }) {
+    eprintln(USAGE);
+    return 2;
+  }
+  first = files[0]!;
+  old: lil_compat::Side? = null;
+  if check {
+    kept = file(first).content();
+    if kept == null {
+      eprintln("loft api-surface: cannot read baseline {first}");
+      return 2;
+    }
+    old = lil_compat::read_baseline(kept!);
+    if old == null {
+      eprintln("loft api-surface: {first} is not a valid api-surface baseline");
+      return 2;
+    }
+  } else {
+    old = read_side(std, first);
+  }
+  if old!.problem != "" {
+    eprintln("loft api-surface: {old!.problem}");
+    return 2;
+  }
+  if check || args.contains("--diff") {
+    new = read_side(std, files[1]!);
+    if new.problem != "" {
+      eprintln("loft api-surface: {new.problem}");
+      return 2;
+    }
+    c = lil_compat::compared(old!, new);
+    println(lil_compat::verdict(c, args.contains("--json")));
+    return if len(c.breaks) + len(c.reshaped) > 0 { 1 } else { 0 };
+  }
+  if args.contains("--emit-baseline") {
+    print(lil_compat::baseline(old!));
+  } else {
+    for m in old!.members { println(lil_api_diff::line(m)); }
+  }
+  0
+}

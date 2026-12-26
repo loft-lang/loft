@@ -1,0 +1,154 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `loft api-surface` of the loft this test runs on: what a user of a library can see of it (`@F48`),
+// how two versions differ, and how the bytes of its records do (`@I70`).
+//
+// CHANNEL: the output and the exit code of the command.
+use process;
+
+struct Said {
+  out: text,
+  code: integer,
+}
+
+const WIDE = `
+struct Widget {{ pub x: integer, pub tag: text }}
+enum Shape {{ Circle {{ pub r: integer }}, Square {{ pub side: integer }}, Point }}
+pub struct Public {{ pub v: integer, keep: hash<Row[k]>, f: fn(integer, text) -> boolean, next: Public? }}
+struct Row {{ k: text, n: u8 }}
+pub fn make(n: integer, label: text = "a") -> Widget {{ Widget {{ x: n, tag: label }} }}
+pub fn maybe(a: integer) -> Widget? {{ if a > 0 {{ Widget {{ x: a, tag: "" }} }} else {{ null }} }}
+pub fn area(s: Shape) -> integer {{ 0 }}
+type Score = integer;
+pub fn score(v: vector<Score>) -> Score {{ 1 }}
+pub struct Box<T> {{ pub v: T }}
+pub fn boxed(b: Box<integer>) -> integer {{ b.v }}
+pub const LIMIT = 4;
+pub fn both_ways(both: text, p: text) -> boolean {{ len(both) > len(p) }}
+pub fn grow(self: Widget, by: &integer) {{ by += self.x; }}
+struct Unseen {{ z: integer }}
+fn hidden() -> Unseen {{ Unseen {{ z: 1 }} }}
+`;
+
+const POINT = "pub struct Point {{ pub x: integer, pub y: integer }}\npub fn make(a: integer) -> Point {{ Point {{ x: a, y: 0 }} }}\n";
+const TURNED = "pub struct Point {{ pub y: integer, pub x: integer }}\npub fn make(a: integer) -> Point {{ Point {{ x: a, y: 0 }} }}\n";
+
+fn loft(words: vector<text>) -> Said {
+  // (`--` alone asks for nothing.)
+  flags = [for w in words if w.starts_with("--") { w }];
+  c: process::Command = "{process::path("{program_directory()}/loft")} api-surface {process::flag(flags[0] ?? "--")} {process::flag(flags[1] ?? "--")} {process::args([for w in words if !w.starts_with("--") { w }])}";
+  r = c.run(timeout: 60000);
+  Said { out: "{r.stdout}{r.stderr}", code: r.code }
+}
+
+// The command over sources, each in a directory of its own: `flags` and then the files.
+fn over(sources: vector<text>, flags: vector<text>) -> Said {
+  d = "{temp_dir() ?? "."}/loft-surface-{now()}-{ticks()}";
+  words: vector<text> = [];
+  for s in sources {
+    _ = mkdir_all("{d}/{s#index}");
+    at = "{d}/{s#index}/l.loft";
+    _ = file(at).write(s);
+    words += [at];
+  }
+  said = loft(flags + words);
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+  said
+}
+
+fn surface(source: text) -> text {
+  s = over([source], []);
+  assert(s.code == 0, s.out);
+  s.out
+}
+
+fn diff(old: text, new: text) -> Said { over([old, new], ["--diff"]) }
+
+fn test_what_a_user_can_see_and_how_it_is_written() {
+  want = [
+    "Box<T> · struct · public · {{ pub v: T }}",
+    "LIMIT · constant · public · : integer",
+    "Public · struct · public · {{ f: fn(integer, text) -> boolean, keep: hash<Row>, next: Public?, pub v: integer }}",
+    "Row · struct · sealed · {{ k: text, n: integer }}",
+    "Score · typedef · sealed · = integer",
+    "Shape · enum · sealed · {{ Circle {{ pub r: integer }}, Point, Square {{ pub side: integer }} }}",
+    "Widget · struct · sealed · {{ pub tag: text, pub x: integer }}",
+    "Widget.grow · method · public · (self: Widget, by: &integer) -> void",
+    "area · fn · public · (s: Shape) -> integer",
+    "boxed · fn · public · (b: Box<integer>) -> integer",
+    "make · fn · public · (n: integer, label: text = default) -> Widget",
+    "maybe · fn · public · (a: integer) -> Widget?",
+    "score · fn · public · (v: vector<integer>) -> integer",
+    "text.both_ways · method · public · (both: text, p: text) -> boolean",
+  ];
+  got = surface(WIDE);
+  assert(got == "{want.join("\n")}\n", got);
+}
+
+fn test_what_is_no_difference_and_what_is() {
+  for same in [
+    ["pub fn f() -> integer {{ 1 }}\nstruct S {{ pub a: integer }}\npub fn g() -> S {{ S {{ a: 1 }} }}\n", "struct S {{ pub a: integer }}\npub fn g() -> S {{ S {{ a: 1 }} }}\npub fn f() -> integer {{ 1 }}\n"],
+    ["pub struct W {{ pub x: integer, pub tag: text }}\n", "pub struct W {{ pub tag: text, pub x: integer }}\n"],
+    ["pub enum E {{ A {{ pub p: integer, pub q: text }}, B }}\n", "pub enum E {{ B, A {{ pub q: text, pub p: integer }} }}\n"],
+    ["pub struct W{{pub x:integer}}\n", "pub struct W {{  pub x : integer  }}\n"],
+  ] {
+    assert(surface(same[0]!) == surface(same[1]!), same.join(" | "));
+  }
+  for other in [
+    ["type Score = integer;\npub fn f() -> Score {{ 1 }}\n", "pub fn f() -> integer {{ 1 }}\n"],
+    ["pub fn f() -> integer {{ 1 }}\n", "pub fn f() -> text {{ \"\" }}\n"],
+    ["pub fn f(a: integer, b: text) -> integer {{ a }}\n", "pub fn f(b: text, a: integer) -> integer {{ a }}\n"],
+    ["pub struct W {{ pub x: integer }}\n", "pub struct W {{ pub x: text }}\n"],
+    ["pub struct W {{ pub x: integer }}\n", "pub struct W {{ pub x: integer, pub y: text }}\n"],
+  ] {
+    assert(surface(other[0]!) != surface(other[1]!), other.join(" | "));
+  }
+}
+
+fn test_a_reshaped_record_is_a_drop_in_for_a_caller_and_not_for_what_is_stored() {
+  s = diff(POINT, TURNED);
+  assert(s.code == 1 && s.out.contains("API: drop-in") && s.out.contains("Layout: CHANGED — 1 type(s) reshaped: Point"), s.out);
+  s = over([POINT, TURNED], ["--diff", "--json"]);
+  assert(s.out.trim() == "{{\"api\":{{\"verdict\":\"superset\",\"broken\":[]}},\"layout\":{{\"verdict\":\"changed\",\"types\":[\"Point\"]}}}}", s.out);
+  s = diff(POINT, POINT.replace("y: integer", "y: integer?"));
+  assert(s.code == 1 && s.out.contains("Layout: CHANGED — 1 type(s) reshaped: @schema"), "the same bytes, read differently: {s.out}");
+  s = diff(POINT, "{POINT}pub fn more() -> integer {{ 0 }}\n");
+  assert(s.code == 0 && s.out.contains("Layout: stable."), s.out);
+}
+
+fn test_a_parameter_with_a_default_at_the_end_breaks_nobody() {
+  base = "pub fn f(a: integer, b: float) -> integer {{ a }}\n";
+  assert(diff(base, base.replace("b: float", "b: float, c: boolean = false, d: integer = 3")).code == 0, "at the end");
+  for new in ["b: float, c: boolean", "c: boolean = false, b: float"] {
+    s = diff(base, base.replace("b: float", new));
+    assert(s.code == 1 && s.out.contains("API: BREAK"), "{new}: {s.out}");
+  }
+  assert(diff(base.replace("b: float", "b: float = 1.0"), "pub fn f(a: integer) -> integer {{ a }}\n").code == 1, "one that goes");
+}
+
+fn test_a_baseline_is_what_the_next_version_is_held_against() {
+  kept = "{temp_dir() ?? "."}/loft-baseline-{now()}-{ticks()}";
+  s = over([POINT], ["--emit-baseline"]);
+  assert(s.code == 0 && s.out.contains("\n--layout--\nLOFT-DSCHEMA v"), s.out);
+  _ = file(kept).write(s.out);
+  assert(over(["{POINT}pub fn more() -> integer {{ 0 }}\n"], ["--check", kept]).code == 0, "more");
+  assert(over([TURNED], ["--check", kept]).code == 1, "reshaped");
+  assert(over([POINT.replace("make(", "made(")], ["--check", kept]).code == 1, "renamed");
+  _ = file(kept).write("no baseline");
+  assert(over([POINT], ["--check", kept]).code == 2, "nothing to hold it against");
+  _ = delete(kept);
+}
+
+fn test_the_baseline_in_the_repository_still_holds() {
+  at = "../../tests/fixtures/api_compat/lib";
+  s = loft(["--check", "{at}.api-baseline", "{at}.loft"]);
+  assert(s.code == 0, s.out);
+}
+
+fn test_a_source_that_does_not_compile_has_no_surface() {
+  s = over(["pub fn f() -> nothing {{ 1 }}\n"], []);
+  assert(s.code == 2 && s.out.contains("did not parse cleanly"), s.out);
+  assert(loft(["none.loft"]).code == 2 && loft([]).code == 2, "nor has one that is not there");
+}

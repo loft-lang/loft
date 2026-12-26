@@ -1,0 +1,367 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I87 — the names that load a library nobody wrote a `use` for (`@FR-Disp-Trigger`): what a
+// library's `pub` surface derives, and what a program's tokens reach for.  Nothing here opens a
+// file or knows the elaborator; `el_auto_use` applies it.
+use lex::*;
+
+// One method a library provides and the type it is called on.
+pub struct Method {
+  pub name: text,
+  pub receiver: text
+}
+
+// What a package with `[triggers] enabled = true` answers for: its methods and types, read from
+// its source, and the builders its manifest lists that the source confirms.
+pub struct Surface {
+  pub methods: vector<Method> = [],
+  pub types: vector<text> = [],
+  pub builders: vector<text> = []
+}
+
+fn leading_name(rest: text) -> text {
+  t = rest.trim();
+  for i in 0..size(t) {
+    if t[i] == ' ' || t[i] == '{' || t[i] == '<' || t[i] == '(' {
+      return t[..i];
+    }
+  }
+  t
+}
+
+// The name of the function whose head follows `pub fn `: before its type variables or its `(`.
+fn head_name(rest: text) -> text {
+  open = rest.find("(");
+  if open == null {
+    return "";
+  }
+  head = rest[..open!];
+  lt = head.find("<");
+  (if lt == null { head } else { head[..lt!] }).trim()
+}
+
+// The first parameter as written, `self: vector<(integer, T)>`: a comma inside a bracket of its
+// type does not end it.  "" for none.
+fn first_parameter(rest: text) -> text {
+  open = rest.find("(") ?? -1;
+  if open < 0 {
+    return "";
+  }
+  depth = 0;
+  for i in open + 1..size(rest) {
+    c = rest[i];
+    if c == '<' || c == '(' || c == '[' {
+      depth += 1;
+    } else if depth == 0 && (c == ',' || c == ')') {
+      return rest[open + 1..i].trim();
+    } else if depth > 0 && (c == '>' || c == ']' || c == ')') {
+      depth -= 1;
+    }
+  }
+  ""
+}
+
+// `triggers::derive_triggers`: read line by line, `pub` declarations only.  A head broken after
+// its `(` has its first parameter on the next line.  A builder the source has only as a method,
+// or not at all, is dropped: no bare call is mapped to a function the library cannot answer.
+pub fn derive(source: text, builders: vector<text>) -> Surface {
+  out = Surface {};
+  free: vector<text> = [];
+  lines = source.split('\n');
+  for raw in lines {
+    line = raw.trim();
+    if line.starts_with("pub fn ") {
+      rest = line[7..];
+      if rest.ends_with("(") {
+        rest += (lines[raw#index + 1] ?? "").trim();
+      }
+      name = head_name(rest);
+      if name == "" {
+        continue;
+      }
+      first = first_parameter(rest);
+      colon = first.find(":") ?? -1;
+      held = if colon < 0 { "" } else { first[..colon].trim() };
+      if held == "self" || held == "both" {
+        out.methods += [Method { name: name, receiver: first[colon + 1..].trim() }];
+      } else {
+        free += [name];
+      }
+    } else if line.starts_with("pub struct ") {
+      out.types += [leading_name(line[11..])];
+    } else if line.starts_with("pub enum ") {
+      out.types += [leading_name(line[9..])];
+    }
+  }
+  for b in builders {
+    if free.contains(b) && !out.builders.contains(b) {
+      out.builders += [b];
+    }
+  }
+  out
+}
+
+// The entries a release carries in the registry's index: `matches:text`, and `set:fn` for a
+// builder (a receiver no method can have).
+pub fn index_entries(s: Surface) -> vector<text> {
+  [for m in s.methods { "{m.name}:{m.receiver}" }] + [for b in s.builders { "{b}:fn" }]
+}
+
+// The names a file reaches for that a library could answer, none of them its own: a name the
+// file declares is in reach already, so it never loads a library over the program's.
+pub struct Wanted {
+  pub libraries: vector<text> = [],
+  pub methods: vector<text> = [],
+  pub types: vector<text> = [],
+  pub builders: vector<text> = []
+}
+
+fn is_type_name(n: text) -> boolean {
+  n != "" && n[0] >= 'A' && n[0] <= 'Z'
+}
+
+fn note(list: &vector<text>, name: text) {
+  if !list.contains(name) {
+    list += [name];
+  }
+}
+
+// What the file declares at its top level: types with the variants of its enums, functions, and
+// the functions that take a receiver.
+struct Declared {
+  types: vector<text> = [],
+  functions: vector<text> = [],
+  methods: vector<text> = []
+}
+
+// A string's hole opens at its `StrHole` and closes with the same `}}` a block does.
+fn declared(src: const vector<Tok>) -> Declared {
+  out = Declared {};
+  depth = 0;
+  // the depth of the enum body being read, 0 outside one; and whether one is about to open
+  body = 0;
+  named_enum = false;
+  for i in 0..len(src) {
+    word = match src[i]! { Ident { name } => name, _ => "" };
+    if word == "" {
+      match src[i]! {
+        LBrace => {
+          depth += 1;
+          if named_enum && depth == 1 {
+            body = 1;
+            named_enum = false;
+          }
+        },
+        StrHole { s: _s } => { depth += 1; },
+        RBrace => {
+          if body == depth {
+            body = 0;
+          }
+          depth = if depth > 0 { depth - 1 } else { 0 };
+        },
+        Semi => { if depth == 0 { named_enum = false; } },
+        _ => {}
+      }
+      continue;
+    }
+    if i == 0 {
+      continue;
+    }
+    before = src[i - 1]!;
+    if before is KwFn || before is KwOperator {
+      at = i + 1;
+      if at < len(src) && src[at]! is Lt {
+        #decreases len(src) - at
+        while at < len(src) && !(src[at]! is LParen) && !(src[at]! is LBrace) {
+          at += 1;
+        }
+      }
+      if at < len(src) && src[at]! is LParen {
+        note(out.functions, word);
+        first = if at + 1 < len(src) { match src[at + 1]! { Ident { name } => name, _ => "" } } else { "" };
+        if first == "self" || first == "both" {
+          note(out.methods, word);
+        }
+      }
+    } else if is_type_name(word) {
+      heads = before is KwStruct || before is KwEnum || before is KwType;
+      if depth == 0 && heads {
+        note(out.types, word);
+        named_enum = before is KwEnum;
+      } else if body > 0 && body == depth && (before is LBrace || before is Comma) {
+        note(out.types, word);
+      }
+    }
+  }
+  out
+}
+
+// `libscan`'s scans over the file's tokens, a string's holes included.
+pub fn wanted(src: const vector<Tok>) -> Wanted {
+  own = declared(src);
+  out = Wanted {};
+  n = len(src);
+  for i in 0..n {
+    word = match src[i]! { Ident { name } => name, _ => "" };
+    if word == "" || i + 1 >= n {
+      continue;
+    }
+    before = if i > 0 { src[i - 1]! } else { Bad };
+    called = src[i + 1]! is LParen;
+    if src[i + 1]! is Scope {
+      if word[0] >= 'a' && word[0] <= 'z' {
+        note(out.libraries, word);
+      }
+    } else if before is Dot {
+      if called && !own.methods.contains(word) {
+        note(out.methods, word);
+      }
+    } else if before is Scope || before is KwFn || before is KwOperator {
+      continue;
+    } else if called {
+      if !own.functions.contains(word) {
+        note(out.builders, word);
+      }
+    } else if is_type_name(word) && !own.types.contains(word) {
+      variant = src[i + 1]! is Dot && i + 2 < n && (match src[i + 2]! { Ident { name } => is_type_name(name), _ => false });
+      typed = before is Colon || before is Arrow || before is KwAs || before is Lt;
+      if typed || variant || src[i + 1]! is LBrace {
+        note(out.types, word);
+      }
+    }
+  }
+  out
+}
+
+// What a name is reached for as; a method two packages provide, with none chosen, is `Contested`.
+pub const METHOD = "method";
+pub const TYPE_NAME = "type";
+pub const BUILDER = "builder";
+pub const CONTESTED = "contested";
+
+// Which package answers a name of one kind, or for `CONTESTED` the packages, `a,b`.
+pub struct Provider {
+  pub reached: text,
+  pub package: text
+}
+
+pub struct Providers {
+  pub names: hash<Provider[reached]> = []
+}
+
+// The package that answers `name` as a `kind`, "" for none.
+pub fn provider(p: const Providers, kind: text, name: text) -> text {
+  hit = p.names["{kind} {name}"];
+  if hit == null { "" } else { hit.package }
+}
+
+pub fn keep_first(into: Providers, kind: text, name: text, package: text) {
+  if into.names["{kind} {name}"] == null {
+    into.names += [Provider { reached: "{kind} {name}", package: package }];
+  }
+}
+
+// The first copy read keeps a name.
+pub fn add(into: Providers, s: Surface, package: text) {
+  for m in s.methods {
+    keep_first(into, METHOD, m.name, package);
+  }
+  for t in s.types {
+    keep_first(into, TYPE_NAME, t, package);
+  }
+  for b in s.builders {
+    keep_first(into, BUILDER, b, package);
+  }
+}
+
+struct StepName {
+  kind: text,
+  name: text,
+  packages: vector<text>
+}
+
+fn step_note(step: &vector<StepName>, kind: text, name: text, package: text) {
+  for s in step {
+    if s.kind == kind && s.name == name {
+      if !s.packages.contains(package) {
+        s.packages += [package];
+      }
+      return;
+    }
+  }
+  step += [StepName { kind: kind, name: name, packages: [package] }];
+}
+
+// The packages the library directories hold, all at one step: a name two of them derive is
+// chosen by no directory order.  Each kind keeps its own ambiguity: a builder two packages
+// share says nothing about a method of that name.
+pub fn add_step(into: Providers, packages: vector<text>, surfaces: vector<Surface>) {
+  step: vector<StepName> = [];
+  for s in surfaces {
+    package = packages[s#index]!;
+    for m in s.methods {
+      step_note(step, METHOD, m.name, package);
+    }
+    for t in s.types {
+      step_note(step, TYPE_NAME, t, package);
+    }
+    for b in s.builders {
+      step_note(step, BUILDER, b, package);
+    }
+  }
+  for s in step {
+    if len(s.packages) == 1 {
+      keep_first(into, s.kind, s.name, s.packages[0]!);
+    } else if s.kind == METHOD && provider(into, METHOD, s.name) == "" {
+      named: sorted<Provider[reached]> = [];
+      for p in s.packages {
+        named += [Provider { reached: p, package: p }];
+      }
+      keep_first(into, CONTESTED, s.name, join([for p in named { p.package }], ","));
+    }
+  }
+}
+
+// The registry's derived `triggers.json`: three flat maps from a name to its package, stamped
+// with the index they came from.  Every name is an identifier, so no string holds an escape.
+fn add_map(into: Providers, json: text, map: text, kind: text) {
+  open = json.find("\"{map}\":{{");
+  if open == null {
+    return;
+  }
+  body = json[open! + size(map) + 4..];
+  strings = body[..body.find("}}") ?? 0].split('"');
+  for i in 0..len(strings) / 4 {
+    keep_first(into, kind, strings[4 * i + 1]!, strings[4 * i + 3]!);
+  }
+}
+
+pub fn from_sidecar(json: text) -> Providers {
+  out = Providers {};
+  add_map(out, json, "triggers", METHOD);
+  add_map(out, json, "builders", BUILDER);
+  add_map(out, json, "ambiguous", CONTESTED);
+  out
+}
+
+// Whether the sidecar was derived from the index of this length and time, by the derivation read
+// here: any doubt says no.
+pub fn is_derived_from(json: text, length: integer, time: integer) -> boolean {
+  json.starts_with("{{\"index_len\":{length},\"index_mtime\":{time},\"derivation\":3,")
+}
+
+// What one run has asked so far, kept beside the elaborator's state: a file is asked what it
+// reaches for once, before its libraries define anything, and the packages are read once.
+pub struct FileWants {
+  pub path: text,
+  pub wants: Wanted
+}
+
+pub struct AutoUse {
+  pub files: vector<FileWants> = [],
+  pub ready: boolean = false,
+  pub near: Providers = Providers {},
+  pub catalogue_ready: boolean = false,
+  pub catalogue: Providers = Providers {}
+}

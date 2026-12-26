@@ -1,0 +1,426 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F48 — what a user of a library can see of it, read from the compiled program: each `pub` item,
+// and each type of the library a `pub` signature reaches.  A type that is not `pub` and is reached
+// is SEALED: a caller reads its fields and cannot name it.  One that nothing reaches is not here.
+//
+// The order something is declared in is not part of it — items, fields and variants stand by name —
+// but a function's parameters keep theirs, since a call binds them by place.
+use ir;
+use lil_api_diff;
+
+const STD_SOURCE = 0;
+const DEF_FUNCTION = 1;
+const DEF_DYNAMIC = 2;
+const DEF_ENUM = 3;
+const DEF_ENUM_VALUE = 4;
+const DEF_STRUCT = 5;
+const DEF_TYPE = 7;
+const DEF_CONSTANT = 8;
+const DEF_GENERIC = 9;
+const DEF_INTERFACE = 10;
+const DEF_TEMPLATE = 11;
+
+struct Kind {
+  kind: text,
+  name: text
+}
+
+struct Bind {
+  d: integer,
+  from: text,
+  to: text
+}
+
+// What a `pub use` of the library hands on: whole sources, and single names.
+pub struct Passed {
+  pub every: vector<integer>,
+  names: vector<Bind>,
+  named_sources: vector<integer>
+}
+
+fn def(b: const ir::Bundle, d: integer) -> const ir::Definition { b.data.definitions[d]! }
+
+// The struct behind the compiler's `__nullable<S>`, or -1.
+fn nullable_payload(b: const ir::Bundle, syn: integer) -> integer {
+  if !def(b, syn).name.starts_with("__nullable<") {
+    return -1;
+  }
+  for v in b.data.definitions {
+    if v.parent == syn && v.def_type == DEF_ENUM_VALUE && v.name == "Some" {
+      for a in v.attributes {
+        if a.name == "payload" {
+          return match a.typedef[0] ?? ir::TyVoid { TyReference { n } => n, _ => -1 };
+        }
+      }
+    }
+  }
+  -1
+}
+
+fn placeholder(b: const ir::Bundle, d: integer) -> boolean {
+  x = def(b, d);
+  x.def_type == DEF_STRUCT && len(x.attributes) == 0 && match x.returned[0] ?? ir::TyVoid { TyReference { n } => n == d, _ => false }
+}
+
+fn before_mark(name: text) -> text {
+  at = name.find("#") ?? size(name);
+  name[0..at]
+}
+
+fn defined(b: const ir::Bundle, d: integer) -> text {
+  x = def(b, d);
+  if placeholder(b, d) {
+    return before_mark(x.name);
+  }
+  if x.instance_of < 0 { x.name } else { "{def(b, x.instance_of).name}<{[for a in x.instance_args { spelled(b, a) }].join(", ")}>" }
+}
+
+// A type as a signature here writes it: every integer is `integer`, whatever its range.
+pub fn spelled(b: const ir::Bundle, t: const ir::TypeT) -> text {
+  match t {
+    TyUnknown => "unknown",
+    TyNull => "null",
+    TyVoid => "void",
+    TyNever => "never",
+    TyInteger => "integer",
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyText => "text",
+    TyKeys => "keys",
+    TyEnum { n } => {
+      payload = nullable_payload(b, n);
+      if payload < 0 { defined(b, n) } else { "{defined(b, payload)}?" }
+    },
+    TyReference { n } => defined(b, n),
+    TyRefVar { inner } => "&{spelled(b, inner)}",
+    TyVector { inner } => "vector<{spelled(b, inner)}>",
+    TyRoutine => "fn",
+    TyIterator { step } => "iterator<{spelled(b, step)}>",
+    TySorted { n } => "sorted<{def(b, n).name}>",
+    TyIndex { n } => "index<{def(b, n).name}>",
+    TyRadix { n } => "spatial<{def(b, n).name}>",
+    TyHash { n } => "hash<{def(b, n).name}>",
+    TyTrie { n, key } => "trie<{def(b, n).name}[{key}]>",
+    TyFunction { args, result } => "fn({[for a in args { spelled(b, a) }].join(", ")}) -> {spelled(b, result)}",
+    TyRewritten { inner } => spelled(b, inner),
+    TyTuple { elems } => "({[for e in elems { spelled(b, e) }].join(", ")})",
+    TyOptional { inner } => "{spelled(b, inner)}?"
+  }
+}
+
+// What `d` is and the name a user writes for it; null for what the compiler made.
+fn classify(b: const ir::Bundle, d: integer) -> Kind? {
+  x = def(b, d);
+  bound = x.name.starts_with("t_") && x.name.contains("#g");
+  if placeholder(b, d) || x.instance_of >= 0 || x.name.starts_with("i_") || bound {
+    return null;
+  }
+  if x.def_type == DEF_TEMPLATE {
+    kind = match x.returned[0] ?? ir::TyVoid { TyEnum => "enum", _ => "struct" };
+    return Kind { kind: kind, name: "{x.name}<{[for v in x.type_params { before_mark(def(b, v).name) }].join(", ")}>" };
+  }
+  if [DEF_FUNCTION, DEF_DYNAMIC, DEF_GENERIC].contains(x.def_type) {
+    if x.name.starts_with("n_") {
+      return Kind { kind: "fn", name: x.name[2..size(x.name)] };
+    }
+    reader = ir::reader_name_of_key(x.name);
+    if x.name.starts_with("t_") && reader.contains(".") {
+      form = x.name.contains("_#");
+      return Kind { kind: if form { "operator" } else { "method" }, name: reader };
+    }
+    return Kind { kind: if x.name.starts_with("Op") { "operator" } else { "fn" }, name: x.name };
+  }
+  kind = if x.def_type == DEF_STRUCT {
+    "struct"
+  } else if x.def_type == DEF_ENUM {
+    "enum"
+  } else if x.def_type == DEF_TYPE {
+    "typedef"
+  } else if x.def_type == DEF_CONSTANT {
+    "constant"
+  } else if x.def_type == DEF_INTERFACE {
+    "interface"
+  } else {
+    return null;
+  };
+  Kind { kind: kind, name: x.name }
+}
+
+// The bare name a `both` receiver also files its method under: another spelling, not another item.
+fn receiver_alias(b: const ir::Bundle, d: integer) -> boolean {
+  x = def(b, d);
+  if x.def_type != DEF_DYNAMIC {
+    return false;
+  }
+  any = false;
+  for a in x.attributes {
+    r = match a.typedef[0] ?? ir::TyVoid { TyRoutine { n } => n, _ => -1 };
+    if r >= 0 {
+      any = true;
+      if !def(b, r).name.starts_with("t_") {
+        return false;
+      }
+    }
+  }
+  any
+}
+
+fn add(all: &vector<integer>, d: integer) {
+  if !all.contains(d) {
+    all += [d];
+  }
+}
+
+pub fn reached(t: const ir::TypeT, out: &vector<integer>) {
+  match t {
+    TyReference { n } => { add(out, n); },
+    TyEnum { n } => { add(out, n); },
+    TySorted { n } => { add(out, n); },
+    TyIndex { n } => { add(out, n); },
+    TyRadix { n } => { add(out, n); },
+    TyHash { n } => { add(out, n); },
+    TyTrie { n } => { add(out, n); },
+    TyVector { inner } => { reached(inner, out); },
+    TyOptional { inner } => { reached(inner, out); },
+    TyRefVar { inner } => { reached(inner, out); },
+    TyRewritten { inner } => { reached(inner, out); },
+    TyIterator { step, inner } => {
+      reached(step, out);
+      reached(inner, out);
+    },
+    TyFunction { args, result } => {
+      for a in args {
+        reached(a, out);
+      }
+      reached(result, out);
+    },
+    TyTuple { elems } => {
+      for e in elems {
+        reached(e, out);
+      }
+    },
+    _ => {}
+  }
+}
+
+// The `type` aliases a declaration names: each `a<number>` of its fact (`v(…)`, `t(…, _)`).
+fn aliases(b: const ir::Bundle, fact: text, out: &vector<integer>) {
+  i = 0;
+  #decreases size(fact) - i
+  while i < size(fact) {
+    at = i;
+    i += 1;
+    if fact.byte_at(at) == 97 {
+      #decreases size(fact) - i
+      while i < size(fact) && fact.byte_at(i) >= 48 && fact.byte_at(i) <= 57 {
+        i += 1;
+      }
+      a = fact[at + 1..i] as integer ?? -1;
+      if a >= 0 && a < len(b.data.definitions) && def(b, a).def_type == DEF_TYPE {
+        add(out, a);
+      }
+    }
+  }
+}
+
+// What the signature of `d` mentions.
+pub fn mentioned(b: const ir::Bundle, d: integer, only_pub: boolean) -> vector<integer> {
+  out: vector<integer> = [];
+  x = def(b, d);
+  reached(x.returned[0] ?? ir::TyVoid, out);
+  aliases(b, x.returned_fact, out);
+  record = x.def_type == DEF_STRUCT || x.def_type == DEF_ENUM_VALUE;
+  for a in x.attributes {
+    if !a.hidden && (!record || !only_pub || a.pub_field) {
+      reached(a.typedef[0] ?? ir::TyVoid, out);
+      aliases(b, a.fact, out);
+    }
+  }
+  if x.def_type == DEF_ENUM {
+    for v in b.data.definitions {
+      if v.parent == d && v.def_type == DEF_ENUM_VALUE {
+        for a in v.attributes {
+          if !a.hidden && (!only_pub || a.pub_field) {
+            reached(a.typedef[0] ?? ir::TyVoid, out);
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+struct Named {
+  name: text,
+  shown: text
+}
+
+fn by_name(all: &vector<Named>, item: Named) {
+  at = len(all);
+  for o in all {
+    if item.name < o.name {
+      at = o#index;
+      break;
+    }
+  }
+  all.insert(at, item);
+}
+
+fn fields(b: const ir::Bundle, atts: const vector<ir::Attribute>) -> text {
+  out: vector<Named> = [];
+  for a in atts {
+    tp = a.typedef[0] ?? ir::TyVoid;
+    if a.hidden || a.name == "enum" || match tp { TyRoutine => true, _ => false } {
+      continue;
+    }
+    by_name(out, Named { name: a.name, shown: "{if a.pub_field { "pub " } else { "" }}{a.name}: {spelled(b, tp)}" });
+  }
+  [for f in out { f.shown }].join(", ")
+}
+
+fn signature(b: const ir::Bundle, d: integer, kind: text) -> text {
+  x = def(b, d);
+  answer = spelled(b, x.returned[0] ?? ir::TyVoid);
+  if ["fn", "method", "operator"].contains(kind) {
+    // (A dispatcher's parameters are the functions it chooses from, not a caller's.)
+    params = [for a in x.attributes if !a.hidden && a.name != "enum" && match a.typedef[0] ?? ir::TyVoid { TyRoutine => false, _ => true } {
+      optional = len(a.value) > 0 && match a.value[0]! { NdNull => false, _ => true };
+      "{a.name}: {spelled(b, a.typedef[0] ?? ir::TyVoid)}{if optional { " = default" } else { "" }}"
+    }];
+    return "({params.join(", ")}) -> {answer}";
+  }
+  if kind == "struct" {
+    return "{{ {fields(b, x.attributes)} }}";
+  }
+  if kind == "enum" {
+    out: vector<Named> = [];
+    for v in b.data.definitions {
+      if v.parent == d && v.def_type == DEF_ENUM_VALUE {
+        inside = fields(b, v.attributes);
+        by_name(out, Named { name: v.name, shown: if inside == "" { v.name } else { "{v.name} {{ {inside} }}" } });
+      }
+    }
+    return "{{ {[for v in out { v.shown }].join(", ")} }}";
+  }
+  if kind == "typedef" {
+    return "= {answer}";
+  }
+  if kind == "constant" { ": {answer}" } else { "" }
+}
+
+// `from` and every source they hand on whole; the single names met on the way go to `singles`.
+fn whole(b: const ir::Bundle, from: const vector<integer>, singles: &vector<ir::AppliedImport>) -> vector<integer> {
+  out = [for f in from { f }];
+  i = 0;
+  #ends "each source is added once, and there are as many as were imported"
+  while i < len(out) {
+    src = out[i]!;
+    i += 1;
+    for a in b.data.imports {
+      if a.public && a.into_source == src {
+        if a.name == "" {
+          add(out, a.lib_source);
+        } else {
+          singles += [ir::AppliedImport { lib_source: a.lib_source, into_source: a.into_source, name: a.name, bind: a.bind, public: true }];
+        }
+      }
+    }
+  }
+  out
+}
+
+pub fn passed_on(b: const ir::Bundle, entry: text) -> Passed {
+  own: vector<integer> = [];
+  for x in b.data.definitions {
+    if x.source != STD_SOURCE && x.position.file == entry {
+      add(own, x.source);
+    }
+  }
+  singles: vector<ir::AppliedImport> = [];
+  every = whole(b, own, singles);
+  out = Passed { every: [for s in every if !own.contains(s) { s }], names: [], named_sources: [] };
+  for s in singles {
+    unused: vector<ir::AppliedImport> = [];
+    within = whole(b, [s.lib_source], unused);
+    for x in b.data.definitions {
+      if within.contains(x.source) {
+        k = classify(b, x#index);
+        if k != null && (k!.name == s.name || k!.name.starts_with("{s.name}.")) {
+          out.names += [Bind { d: x#index, from: s.name, to: s.bind }];
+          add(out.named_sources, x.source);
+        }
+      }
+    }
+  }
+  out
+}
+
+pub fn handed_on(p: const Passed, b: const ir::Bundle, d: integer) -> boolean {
+  if p.every.contains(def(b, d).source) {
+    return true;
+  }
+  for n in p.names {
+    if n.d == d {
+      return true;
+    }
+  }
+  false
+}
+
+// The surface of the library whose entry file is `entry`, by name and kind.
+pub fn surface(b: const ir::Bundle, entry: text) -> vector<lil_api_diff::Member> {
+  passed = passed_on(b, entry);
+  n = len(b.data.definitions);
+  seen = [for _ in 0..n { false }];
+  work: vector<integer> = [];
+  for x in b.data.definitions {
+    d = x#index;
+    // (A type the compiler made while it read the library lies at the library's position and in the
+    // standard library's source.)
+    ours = x.source != STD_SOURCE && x.position.file == entry || handed_on(passed, b, d);
+    if ours && x.pub_visible && classify(b, d) != null && !receiver_alias(b, d) {
+      seen[d] = true;
+      work += [d];
+    }
+  }
+  out: vector<lil_api_diff::Member> = [];
+  i = 0;
+  #ends "each definition is taken once"
+  while i < len(work) {
+    d = work[i]!;
+    i += 1;
+    k = classify(b, d)!;
+    name = k.name;
+    for p in passed.names {
+      if p.d == d && p.from != p.to {
+        name = "{p.to}{name[size(p.from)..size(name)]}";
+      }
+    }
+    place(out, lil_api_diff::Member { name: name, kind: k.kind, sealed: !def(b, d).pub_visible, signature: signature(b, d, k.kind) });
+    for r in mentioned(b, d, false) {
+      x = def(b, r);
+      near = x.source != STD_SOURCE && (x.position.file == entry || passed.every.contains(x.source)) || passed.named_sources.contains(x.source);
+      if !seen[r]! && near && classify(b, r) != null && !receiver_alias(b, r) {
+        seen[r] = true;
+        work += [r];
+      }
+    }
+  }
+  out
+}
+
+fn place(all: &vector<lil_api_diff::Member>, m: lil_api_diff::Member) {
+  at = len(all);
+  for o in all {
+    if m.name < o.name || m.name == o.name && m.kind < o.kind {
+      at = o#index;
+      break;
+    }
+  }
+  all.insert(at, m);
+}

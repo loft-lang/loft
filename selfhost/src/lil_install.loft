@@ -12,6 +12,7 @@ use lil_lock;
 use lil_manifest;
 use lil_advisory;
 use lil_registry_cache;
+use lil_trigger_map;
 
 pub struct Options {
   // Where `.loft` is, and the registry's address.
@@ -36,6 +37,12 @@ pub struct Report {
   pub installed: vector<text>,
   pub there: vector<text>,
   pub problem: text,
+}
+
+// A version of the month alone does not say which of its days this loft has: no package is kept from it
+// for a floor inside the month.
+pub fn running_version(own: text) -> text {
+  if own.ends_with(".0") { "{own[0..size(own) - 2]}.99999999" } else { own }
 }
 
 // `LOFT_OFFLINE` keeps every command from the network.
@@ -68,7 +75,11 @@ pub fn load_index(o: const Options, fall_back: boolean) -> Index {
   }
   age = lil_registry_cache::age_of(dir, doc, got, asked);
   index = json_parse(text_from_bytes(got.content));
-  Index { index: index, problem: lil_release::index_problem(index), fell_back: got.fell_back, too_old: age.refusal, warning: age.warning }
+  wrong = lil_release::index_problem(index);
+  if wrong == "" {
+    lil_trigger_map::refresh(dir, index, len(got.content), lil_release::Rules { running: o.running, prereleases: false });
+  }
+  Index { index: index, problem: wrong, fell_back: got.fell_back, too_old: age.refusal, warning: age.warning }
 }
 
 pub struct Feed {
@@ -121,8 +132,17 @@ pub fn read_lock(path: text) -> lil_lock::Lock {
   lil_lock::read(content!)
 }
 
-fn project_of(o: const Options, lock: const lil_lock::Lock) -> lil_release::Project {
+// What the project at `o.lock_path` holds and declares; nothing without a lock path, where no
+// project is in force.
+pub fn project_of(o: const Options) -> lil_release::Project {
+  held_and_declared(o, read_lock(o.lock_path))
+}
+
+fn held_and_declared(o: const Options, lock: const lil_lock::Lock) -> lil_release::Project {
   out = lil_release::Project { held: [], declared: [], keep_locked: false, rules: lil_release::Rules { running: o.running, prereleases: o.prereleases } };
+  if o.lock_path == "" {
+    return out;
+  }
   for p in lock.packages { out.held += [lil_release::Pin { name: p.name, version: p.version }]; }
   m = lil_manifest::read(file("{directory_of(o.lock_path)}/loft.toml").content() ?? "");
   for d in m.dependencies {
@@ -170,6 +190,24 @@ pub fn source(o: const Options) -> Source {
   Source { index: got.index, feed: feed, problem: "" }
 }
 
+// The advisories the caller lets pass.
+pub fn waived() -> vector<text> {
+  [for w in (env_variable("LOFT_SECURITY_OVERRIDE") ?? "").split(',') { w.trim() }]
+}
+
+// Does the lock record every release of `plan` already?
+pub fn is_locked(plan: const lil_release::Plan, o: const Options) -> boolean {
+  lock = read_lock(o.lock_path);
+  for t in plan.taken {
+    held = false;
+    for p in lock.packages { if p.name == t.name && p.version == t.release.version { held = true; } }
+    if !held {
+      return false;
+    }
+  }
+  true
+}
+
 fn advisory_problem(plan: const lil_release::Plan, got: const Feed) -> text {
   if got.problem != "" {
     return "{got.problem}; nothing is installed without the advisories";
@@ -181,10 +219,9 @@ fn advisory_problem(plan: const lil_release::Plan, got: const Feed) -> text {
     return "";
   }
   strict = (env_variable("LOFT_STRICT_SECURITY") ?? "-") != "-";
-  waived = [for w in (env_variable("LOFT_SECURITY_OVERRIDE") ?? "").split(',') { w.trim() }];
   refused: vector<text> = [];
   for t in plan.taken {
-    a = lil_advisory::assess(got.feed, t.name, t.release.version, strict, waived);
+    a = lil_advisory::assess(got.feed, t.name, t.release.version, strict, waived());
     for l in a.lines { eprintln(l); }
     if a.refusal != "" { refused += [a.refusal]; }
   }
@@ -197,6 +234,12 @@ fn failed(problem: text) -> Report {
 
 // Install `name` (`range` "" for what the project declares, else any) with everything it needs.
 pub fn install_one(got: const Source, name: text, range: text, o: const Options) -> Report {
+  install_in_line(got, name, range, "", true, o)
+}
+
+// `line` keeps `name` in the line of an earlier release (`lil_release::plan`); without `records` the
+// lock is held to and left as it is.
+pub fn install_in_line(got: const Source, name: text, range: text, line: text, records: boolean, o: const Options) -> Report {
   // (First, so that nothing is fetched for a lock that cannot be written afterwards.)
   lock = read_lock(o.lock_path);
   if lock.problem != "" {
@@ -205,7 +248,7 @@ pub fn install_one(got: const Source, name: text, range: text, o: const Options)
   if got.problem != "" {
     return failed(got.problem);
   }
-  plan = lil_release::plan(got.index, name, range, "", project_of(o, lock));
+  plan = lil_release::plan(got.index, name, range, line, held_and_declared(o, lock));
   for n in plan.notes { eprintln(n); }
   why = if plan.problem != "" { plan.problem } else { lock_problem(plan, lock) };
   if why == "" { why = advisory_problem(plan, got.feed); }
@@ -240,6 +283,9 @@ pub fn install_one(got: const Source, name: text, range: text, o: const Options)
       return failed(p.problem);
     }
     if p.was_there { out.there += ["{t.name} {v}"]; } else { out.installed += ["{t.name} {v}"]; }
+  }
+  if !records {
+    return out;
   }
   for t in plan.taken {
     lil_lock::put(lock, lil_lock::Locked { name: t.name, version: t.release.version, url: t.release.url, sha256: t.release.sha256, source: "registry", deps: t.release.dep_names });

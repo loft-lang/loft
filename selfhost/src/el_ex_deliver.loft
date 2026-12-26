@@ -25,6 +25,7 @@ use own;
 use el_ex_assign;
 use el_ex_null;
 use el_ex_if;
+use el_ex_call;
 use el_ex_return;
 use el_ex_match;
 use el_ex_link;
@@ -723,6 +724,17 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     if rb >= 0 && ba >= 0 && el_ex_base::calls_through_a_value(vars, ctail) {
       return el_ex_deliver_exit::forward_copy_tail(e, vars, cbl, ctail, rb, ba, result);
     }
+    // A call that builds its answer into a buffer of its own is handed this function's, as a
+    // `return` of that call is.
+    handed = if rb >= 0 && ba >= 0 { call_tail_handed(e, vars, ctail, rb, ba) } else { null };
+    if handed != null {
+      if e.first_pass {
+        return code;
+      }
+      cbl.operators[-1] = el_ir::respan(cbl.operators[-1], ir::NdReturn { inner: handed! });
+      cbl.result = [el::def(e, d).returned[0] ?? result];
+      return ir::NdBlock { block: [cbl] };
+    }
     if match ctail { NdReturn { inner: cri } => chain_answers(el_ir::unspan(cri), rb), _ => false } {
       if !e.first_pass {
         cbl.result = [el::def(e, d).returned[0] ?? result];
@@ -754,7 +766,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     // `return null`; the body is the bare `vector<T>?`.
     olit = tail_syntax(e, vars.body);
     // (A trailing `return [items]` is that literal tail: its `return` was taken off above.)
-    lit_syntax = (olit >= 0 && match e.p.nodes[olit] { SVecLit { items } => len(items) > 0, _ => false }) || el_ex_deliver_exit::trailing_literal_return(e, vars.body) || was_concat_return;
+    lit_syntax = (olit >= 0 && match e.p.nodes[olit] { SVecLit { items } => len(items) > 0, SComprehension { at: _ } => true, _ => false }) || el_ex_deliver_exit::trailing_literal_return(e, vars.body) || was_concat_return;
     if e.first_pass {
       oret = el::def(e, d).returned[0];
       // (A literal tail names no buffer on the first pass: Rust's literal is built into it on
@@ -2867,6 +2879,31 @@ fn syntax_all_null_arms(e: el::El, n: integer) -> boolean {
     SBlock { at: _ } => syntax_all_null_arms(e, tail_syntax(e, n)),
     _ => false
   }
+}
+
+// The call that ends a body answering a nullable vector, building into the return buffer `rb`
+// (attribute `ba`) in place of its own; null where the tail is no such call, or its answer views
+// an argument. The first pass only names the buffer for the second.
+fn call_tail_handed(e: el::El, vars: el_vars::Vars, tail: ir::Node, rb: integer, ba: integer) -> ir::Node? {
+  if !el_ex_call::buffered_loft_call(e, tail) {
+    return null;
+  }
+  if e.first_pass {
+    if !e.owed_buffer.contains(e.context) { e.owed_buffer += [e.context]; }
+    return tail;
+  }
+  own_ref = match tail { NdCall { args } => el_ex_base::hidden_ref_arg(vars, args), _ => -1 };
+  views = match tail { NdCall { def_nr } => own::returns_borrowed_view(el::def(e, def_nr)), _ => true };
+  if own_ref < 0 || vars.vars[own_ref]!.argument || views || el_ir::reads_var(tail, rb) {
+    return null;
+  }
+  ret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+  if !el_types::deps(ret).contains(ba) {
+    ret = el_types::with_deps(ret, el_types::deps(ret) + [ba]);
+    e.b.data.definitions[e.context].returned = [ret];
+  }
+  el_vars::unregister_work_ref(vars, own_ref);
+  el_ex_return::buffer_chain(e, el_ex_base::rename_var(tail, own_ref, rb), rb, ret)
 }
 
 // A `one_buffer_chain` block answering buffer `w`.

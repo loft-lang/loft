@@ -895,16 +895,8 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // each arm's own `__vdb_N` included.  A union, not a pick: an arm's fresh vector reads as
   // owned, and taking its answer for the join freed the view the other arm delivered (loft#978).
   if el_types::base(t.tp) is TyVector && !(t.tp is TyOptional) && !(f.tp is TyOptional) {
-    // An arm answering a vector variable is copied into the bound local per arm at a bind
-    // (`sink_vec_bind_into_arms`); anywhere else — not carried yet.
-    // At a function's tail an arm answering a visible vector parameter is delivered into the
-    // return buffer (`vector_return`'s `arm_delivery`).
-    fres = el::def(e, e.context).returned[0] ?? ir::TyVoid;
-    delivered = fres is TyVector && el_ex_deliver::tail_if(e, vars, then) && (param_or_no_var(e, vars, t.code) && param_or_no_var(e, vars, f.code) || el_ex_deliver::tail_arm_local(e, vars, el_ex_deliver::tail_syntax(e, vars.body)) >= 0);
-    if (arm_answers_var(t.code) || arm_answers_var(f.code)) && expected is TyVoid && !delivered && !vars.in_tuple_member {
-      el::refuse(e, "a vector `if` an arm of which answers a variable");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-    }
+    // (An arm answering a vector variable is a view of it wherever the join is read; a bind copies
+    // it into the local arm by arm, `sink_vec_bind_into_arms`.)
     ds = el_types::deps(t.tp);
     for x in el_types::deps(f.tp) {
       if !ds.contains(x) {
@@ -997,29 +989,6 @@ pub fn own_join_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, tp: ir::TypeT
       el_ir::v_block([el_ir::v_set(buf, arm), ir::NdVar { n: buf }], tp, "join-arm-owner")
     },
     _ => arm
-  }
-}
-
-// Does an `if` arm's value (a block's tail, through nested arms) end in a bare variable?
-// An arm that answers no variable, or a visible vector parameter (not through a nested `if`).
-pub fn param_or_no_var(e: el::El, vars: el_vars::Vars, arm: ir::Node) -> boolean {
-  match arm {
-    NdSpan { inner } => param_or_no_var(e, vars, inner),
-    NdVar { n: v } => vars.vars[v]!.argument && !hidden_param(e, vars, v) && el_vars::tp(vars, v) is TyVector,
-    NdBlock { block } => len(block[0].operators) == 0 || !(el_ir::unspan(block[0].operators[-1] ?? ir::NdNull) is NdVar) || block[0].name == "Vector" || param_or_no_var(e, vars, block[0].operators[-1]!),
-    NdIf { cond: _, t: _, f: _ } => !arm_answers_var(arm),
-    _ => true
-  }
-}
-
-pub fn arm_answers_var(arm: ir::Node) -> boolean {
-  match arm {
-    NdSpan { inner } => arm_answers_var(inner),
-    NdVar { n: _ } => true,
-    // The arm's own block only: a literal's `Vector` block inside it ends in its `_vec_N`.
-    NdBlock { block } => len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1] ?? ir::NdNull) is NdVar,
-    NdIf { cond: _, t, f } => arm_answers_var(t) || arm_answers_var(f),
-    _ => false
   }
 }
 

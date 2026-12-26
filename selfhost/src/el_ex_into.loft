@@ -3976,17 +3976,21 @@ pub fn contains_struct(e: el::El, d: integer, host: integer, depth: integer) -> 
 // emptied (`OpAppendVector`), a copy as a whole-value bind is (`@FR-B-Copy`).  A call (delivered
 // into the field through its buffer), a slice, a nullable source and any other value are refused
 // by name.
-// Does every arm of the branch `code` ends in answer a vector built in a `__vdb_N` store?
-fn fresh_vector_arms(vars: el_vars::Vars, code: ir::Node) -> boolean {
+// Does every arm of the branch `code` ends in answer a vector to append from: one built in a
+// `__vdb_N` store, or a variable, of which it is a view?
+fn appendable_arms(vars: el_vars::Vars, code: ir::Node) -> boolean {
   match el_ir::unspan(code) {
+    NdVar { n } => el_types::base(el_vars::tp(vars, n)) is TyVector,
     NdBlock { block } => {
       if block[0].name == "Vector" {
         ds = el_types::deps(block[0].result[0] ?? ir::TyVoid);
         return len(ds) == 1 && starts_with(el_vars::label(vars, ds[0]!), "__vdb_");
       }
-      len(block[0].operators) == 1 && fresh_vector_arms(vars, block[0].operators[0]!)
+      // (An arm that starts on a line of its own has the line's mark ahead of its value.)
+      ops = [for o in block[0].operators if !el_ir::is_line(o) { o }];
+      len(ops) > 0 && (len(ops) == 1 || el_ir::unspan(ops[-1]!) is NdVar) && appendable_arms(vars, ops[-1]!)
     },
-    NdIf { cond: _, t, f } => fresh_vector_arms(vars, t) && fresh_vector_arms(vars, f),
+    NdIf { cond: _, t, f } => appendable_arms(vars, t) && appendable_arms(vars, f),
     _ => false
   }
 }
@@ -4111,8 +4115,13 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
     whole = true;
   }
   // A branch whose arms each build a vector in a store of their own (`{ if c { [] } else
-  // { [2] } }`): appended from whichever it answers.
-  if !whole && (el_ir::unspan(x.code) is NdIf || el_ex_copy::tail_kind(e, vars, x.code) == "if") && len(el_types::deps(x.tp)) > 0 && fresh_vector_arms(vars, x.code) {
+  // { [2] } }`) or answer a variable: appended from whichever it answers.
+  if !whole && (el_ir::unspan(x.code) is NdIf || el_ex_copy::tail_kind(e, vars, x.code) == "if") && appendable_arms(vars, x.code) {
+    whole = true;
+  }
+  // A nullable local the program has proven (`ops!` under `if ops != null`: the `ncr` block's
+  // answer, or the variable itself) is a view as any vector local is, whatever it views.
+  if !whole && x.tp is TyVector && match el_ir::unspan(x.code) { NdVar => true, NdBlock { block } => block[0].name == "ncr", _ => false } && appendable_arms(vars, x.code) {
     whole = true;
   }
   if (el_types::base(x.tp) is TyVector) && !el_types::is_equal(e, el_types::without_deps(el_types::base(x.tp)), ir::TyVector { inner: inner, dep: [] }) {

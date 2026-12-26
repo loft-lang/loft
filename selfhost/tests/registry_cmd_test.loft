@@ -89,6 +89,9 @@ fn test_an_install_brings_what_a_package_needs_and_says_so() {
   assert(lock.contains("name = \"tree\"") && lock.contains("name = \"leaf\"") && lock.contains("version = \"0.1.1\"") && lock.contains("sha256 = "), "the lock holds both: {lock}");
   toml = lil_manifest::read(read("{d}/project/loft.toml"));
   assert(toml.name == "project" && len(toml.dependencies) == 1 && toml.dependencies[0]!.value == "^0.1.0", "declared");
+  // What each offers lies beside the project, and all there is to install.
+  assert(read("{d}/project/.loft/api/leaf.api").contains("pub fn here() -> text") && read("{d}/project/.loft/api/tree.api").starts_with("# tree 0.1.0"), "the texts of what is installed");
+  assert(read("{d}/project/.loft/api/_available.api").contains("tree 0.1.0 — a tall one"), "the catalogue");
   clear(d);
 }
 

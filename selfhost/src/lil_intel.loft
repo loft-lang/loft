@@ -502,7 +502,7 @@ pub fn run_tag(args: vector<text>) -> integer {
   } else {
     json_null()
   };
-  if entry.kind() == "null" {
+  if entry.kind() == "JNull" {
     if as_json {
       println("null");
       return 0;
@@ -521,93 +521,6 @@ pub fn run_tag(args: vector<text>) -> integer {
     println("  {summary}");
   }
   0
-}
-
-pub fn run_api_surface(args: vector<text>) -> integer {
-  as_json = false;
-  pos: vector<text> = [];
-  for a in args {
-    if a == "--json" {
-      as_json = true;
-    } else if !a.starts_with("-") {
-      pos += [a];
-    }
-  }
-  if len(pos) == 0 {
-    eprintln("loft api-surface: usage: loft api-surface <file.loft> [--json]");
-    return 2;
-  }
-  fpath = pos[0]!;
-  raw = file(fpath).content();
-  if raw == null {
-    eprintln("loft api-surface: cannot read {fpath}");
-    return 1;
-  }
-  pubs: vector<SymRow> = [for s in outline_of(raw ?? "") if s.sig.starts_with("pub ") { s }];
-  if as_json {
-    arr: vector<JsonValue> = [for s in pubs {
-      json_object([
-        JsonField { name: "name", value: json_string(s.name) },
-        JsonField { name: "kind", value: json_string(s.kind) },
-        JsonField { name: "signature", value: json_string(s.sig) },
-      ])
-    }];
-    println(json_array(arr).to_json());
-    return 0;
-  }
-  for s in pubs {
-    for d in s.doc {
-      println("/// {d}");
-    }
-    println("{s.sig};");
-  }
-  0
-}
-
-pub fn run_api(args: vector<text>, root_dir: text) -> integer {
-  target = "";
-  for a in args {
-    if !a.starts_with("-") && target == "" {
-      target = a;
-    }
-  }
-  lib_base = if exists("lib") && is_dir("lib") { "lib" } else if root_dir != "" && exists("{root_dir}/lib") { "{root_dir}/lib" } else { "lib" };
-  if target == "" {
-    if !exists(lib_base) {
-      eprintln("loft api: no reachable lib/ directory found");
-      return 1;
-    }
-    names: vector<text> = [];
-    for ent in file(lib_base).files() {
-      nm = lil_test_run::base_name(ent.path);
-      if nm.starts_with(".") {
-        continue;
-      }
-      if nm.ends_with(".loft") {
-        names += [nm[0..nm.size() - 5]];
-      } else if is_dir(ent.path) && exists("{ent.path}/loft.toml") {
-        names += [nm];
-      }
-    }
-    names.sort();
-    for nm in names {
-      println(nm);
-    }
-    return 0;
-  }
-  cands = [
-    "{lib_base}/{target}.loft",
-    "{lib_base}/{target}/src/{target}.loft",
-    "src/{target}.loft",
-    target,
-  ];
-  for c in cands {
-    if exists(c) && is_file(c) {
-      return run_api_surface([c]);
-    }
-  }
-  eprintln("loft api: library '{target}' not found");
-  1
 }
 
 pub fn run_layout(std: ir::Bundle, args: vector<text>) -> integer {

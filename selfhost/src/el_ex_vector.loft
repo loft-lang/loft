@@ -757,11 +757,58 @@ pub fn slice_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, rhs: intege
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  copy = slice_copy(e, vars, v, x);
+  copy = if reads_target(e, vars, v, x) { slice_through_temp(e, vars, v, x) } else { slice_copy(e, vars, v, x) };
   if copy == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
   ex(copy!, ir::TyVoid)
+}
+
+fn whole_scalar(elem: ir::TypeT) -> boolean {
+  bare = match elem { TyOptional { inner } => inner, _ => elem };
+  is_scalar(elem) || el_ex_base::has_nullable_vec_elem(elem) || (elem is TyOptional && (is_scalar(bare) || el_convert::plain_enum(bare)))
+}
+
+// Does the slice cut `v` down to a part of itself, in the store it has (`OpKeepRange`)?
+fn keeps_range(e: el::El, vars: el_vars::Vars, v: integer, subj: ir::Node, elem: ir::TypeT) -> boolean {
+  !el_vars::rebind_must_mint(vars, v) && el_ir::unspan(subj) == ir::NdVar { n: v } && whole_scalar(elem) && (!vars.vars[v].argument || hidden_param(e, vars, v))
+}
+
+// Does the slice bound to `v` read `v`, as what it cuts or in a bound, while `v` would already be
+// emptied for it?
+fn reads_target(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> boolean {
+  elem = match x.tp { TyIterator { step } => step, _ => ir::TyVoid };
+  match x.code {
+    NdIter { create, init } => (el_ir::reads_var(create, v) || el_ir::reads_var(init, v)) && !keeps_range(e, vars, v, create, elem),
+    _ => false
+  }
+}
+
+// `@FR-Slice-Value`, `@FR-B-Copy`: a slice that reads the vector it replaces (`v = v[1..]`,
+// `v = w[..len(v)]`) is made apart first; then `v` is emptied and filled from it, in a fresh store
+// where a closure holds the one it has.  (Bound to the slice's own store instead, `v` would be cut
+// from a store that the next round of a loop empties before it reads it.)
+fn slice_through_temp(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? {
+  elem = match x.tp { TyIterator { step } => step, _ => ir::TyVoid };
+  tmp = el_vars::create_unique(vars, "__p390_tmp", ir::TyVector { inner: elem, dep: [] });
+  el_vars::set_defined(vars, tmp);
+  made = slice_copy(e, vars, tmp, x);
+  if made == null {
+    return null;
+  }
+  items: vector<ir::Node> = [made!];
+  if el_vars::rebind_must_mint(vars, v) {
+    rows = vector_rows(e, elem, 0, true);
+    if rows == null {
+      el::refuse(e, "a vector slice of this element type: {type_kind(elem)}");
+      return null;
+    }
+    items += el_ex_literal::literal_store(e, vars, v, rows!);
+  } else {
+    items += [el::cl(e, "OpClearVector", [ir::NdVar { n: v }])];
+  }
+  items += [el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, ir::NdVar { n: tmp }, ir::NdInt { n: append_row(e, elem) }])];
+  ir::NdInsert { items: items }
 }
 
 // `slice_null_flag`: the `_slice_null_N` a slice's prelude sets where a nullable bound is null,
@@ -790,13 +837,13 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   elem = match x.tp { TyIterator { step } => step, _ => ir::TyVoid };
   // (A nullable element is copied as the element it is stored as: `get_val`'s `Optional(τ)`.)
   bare = match elem { TyOptional { inner: oi } => oi, _ => elem };
-  scalar_elem = is_scalar(elem) || el_ex_base::has_nullable_vec_elem(elem) || (elem is TyOptional && (is_scalar(bare) || el_convert::plain_enum(bare)));
+  scalar_elem = whole_scalar(elem);
   init = ir::NdNull;
   subj = ir::NdNull;
   match x.code { NdIter { create, init: ii } => { subj = create; init = ii; }, _ => {} }
   vdeps = el_types::deps(el_vars::tp(vars, v));
   must_mint = el_vars::rebind_must_mint(vars, v);
-  keep = !must_mint && el_ir::unspan(subj) == ir::NdVar { n: v } && scalar_elem && !vars.vars[v].argument;
+  keep = keeps_range(e, vars, v, subj, elem);
   // (`vector_needs_db_at_bind`: a bind that STARTS the local's binding finds it holding nothing,
   // whatever the first pass's dependency list — which names a later `s = other` — says, so the
   // slice is not written into a store that does not exist, loft#2038; a closure-shared or
@@ -872,15 +919,6 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   } else {
     el_vars::depend(vars, v, db);
   }
-  self_lead: vector<ir::Node> = [];
-  if el_ir::reads_var(subj, v) || el_ir::reads_var(init, v) {
-    old_v = el_vars::create_unique(vars, "_slice_self", el_types::without_deps(el_vars::tp(vars, v)));
-    el_vars::set_skip_free(vars, old_v, "slice_self");
-    el_vars::mark_inline(vars, old_v, "slice_self");
-    self_lead = [el_ir::v_set(old_v, ir::NdVar { n: v })];
-    subj = el_ex_base::rename_reads(subj, v, old_v);
-    init = el_ex_base::rename_reads(init, v, old_v);
-  }
   // `slice_copy_form`'s loop for a text or a record element: each element read whole
   // (`Vector Index`), made through the local and written in — the local's elements, and the
   // element temp, borrowing the vector the slice reads.
@@ -943,7 +981,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     el_vars::set_defined(vars, se);
     // (`materialize_iterator` adds `db` to `v`'s own type: pass 2 stripped a bound local's
     // pass-1 element borrows, while a pass-2 `__iter_vec` temp keeps its element's borrow.)
-    vin = if starts_with(el_vars::label(vars, v), "___iter_vec_") || starts_with(el_vars::label(vars, v), "___p287_tmp_") || starts_with(el_vars::label(vars, v), "___slice_tmp_") { viewed } else { el_types::without_deps(elem) };
+    vin = if starts_with(el_vars::label(vars, v), "___iter_vec_") || starts_with(el_vars::label(vars, v), "___p287_tmp_") || starts_with(el_vars::label(vars, v), "___slice_tmp_") || starts_with(el_vars::label(vars, v), "___p390_tmp_") { viewed } else { el_types::without_deps(elem) };
     vbt: ir::TypeT = ir::TyVector { inner: vin, dep: [db] };
     el_vars::set_var_type(vars, v, if nflag >= 0 { ir::TyOptional { inner: vbt } } else { vbt });
     // (A text element's temp keeps the type it was minted with — the placeholder, or a pass-1
@@ -967,7 +1005,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
       write,
       el::cl(e, "OpFinishRecord", [ir::NdVar { n: v }, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])
     ];
-    head: vector<ir::Node> = self_lead + [
+    head: vector<ir::Node> = [
       el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
       el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
       el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
@@ -984,7 +1022,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     return ir::NdInsert { items: head + [el_ir::v_if(ir::NdVar { n: nflag }, absent_backing(e, vars, v, db, r), ir::NdInsert { items: copied })] };
   }
   sview = el::cl(e, "OpSliceView", [ir::NdVar { n: v }, subj, ir::NdVar { n: lov }, ir::NdVar { n: hiv }, ir::NdInt { n: rec }]);
-  head = self_lead + [
+  head = [
     el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
     el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
     el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),

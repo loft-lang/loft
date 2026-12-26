@@ -1,0 +1,95 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft publish` (`lil_publish`): the entry of a release in the registry's index, what keeps a
+// package out of it, and what its author is told beside it.
+
+use lil_install;
+use lil_manifest;
+use lil_package;
+use lil_publish;
+use lil_registry_cache;
+use process;
+
+const TOML = "[package]\nname = \"pen\"\nversion = \"0.2.0\"\nloft = \">=2026.12\"\napi_compatible_with = \"0.1.0\"\ndata_compatible_with = \"0.2.0\"\n";
+
+fn made(name: text, toml: text, source: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-publish-{name}-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/src");
+  _ = file("{d}/loft.toml").write(toml);
+  _ = file("{d}/src/pen.loft").write(source);
+  d
+}
+
+fn manifest(toml: text) -> lil_manifest::Manifest { lil_manifest::read(toml) }
+
+#test
+fn test_every_level_that_is_missing_is_named_at_once() {
+  assert(lil_publish::level_problems(manifest(TOML)) == "", "all declared");
+  none = lil_publish::level_problems(manifest("[package]\nname = \"pen\"\nversion = \"0.2.0\"\n"));
+  for f in ["`api_compatible_with` is not", "`data_compatible_with` is not", "`loft` is not"] { assert(none.contains(f), "{f}: {none}"); }
+  assert(lil_publish::level_problems(manifest(TOML.replace("\"0.1.0\"", "\">=0.1\""))).contains("not a bare version"), "a range names no release");
+  assert(lil_publish::level_problems(manifest(TOML.replace("\"0.1.0\"", "\"0.3.0\""))).contains("does not exist yet"), "a later one");
+}
+
+#test
+fn test_the_entry_says_what_the_release_is() {
+  d = made("entry", "{TOML}[dependencies]\nink = \">=0.2\"\nnear = {{ path = \"../near\" }}\n", "pub fn draw() {{}}\n");
+  p = lil_package::packed(d);
+  assert(p.problem == "" && exists(p.tarball), p.problem);
+  got = lil_publish::entry(p, "loft-lang/pens", "", "[]", "2026-12-26T00:00:00Z").split('\n');
+  head = "\"0.2.0\": ";
+  body = "{{\n";
+  on = false;
+  for l in got {
+    if on { body += "{l}\n"; }
+    if l.starts_with(head) { on = true; }
+    if l == "}}" { on = false; }
+  }
+  j = json_parse(body);
+  assert(j.field("url").as_text() == "https://github.com/loft-lang/pens/releases/download/pen-v0.2.0/pen-0.2.0.tar.gz", body);
+  assert(j.field("sha256").as_text() == p.sha && j.field("deps").to_json() == "{{\"ink\":\">=0.2\"}}", body);
+  assert(j.field("api_compatible_with").as_text() == "0.1.0" && !j.has_field("triggers"), body);
+}
+
+#test
+fn test_a_library_used_and_not_declared_is_named() {
+  d = made("deps", TOML, "use ink::*;\nuse part;\nuse pen;\n  use glue;\nuse ink;\npub fn draw() {{}}\n");
+  _ = file("{d}/src/part.loft").write("use nib::tip;\n");
+  got = lil_publish::undeclared(d, manifest(TOML)).join(",");
+  assert(got == "glue,ink,nib", got);
+}
+
+#test
+fn test_what_loads_it_without_a_use_is_listed_and_held_to_one_owner() {
+  toml = "{TOML}[triggers]\nenabled = true\nbuilders = [\"nib\", \"gone\"]\n";
+  m = manifest(toml);
+  assert(m.triggers && m.builders.join(",") == "nib,gone", "{m.builders}");
+  d = made("triggers", toml, "pub fn inked(self: text) -> text {{ self }}\npub fn nib(n: integer) -> integer {{ n }}\n");
+  index = json_parse("{{\"packages\":{{\"brush\":{{\"versions\":{{\"0.1.0\":{{\"triggers\":[\"inked:text\"]}}}}}}}}}}");
+  s = lil_publish::surface(d, m, index);
+  assert(s.triggers.join(",") == "inked:text,nib:fn", "{s.triggers}");
+  assert(len(s.notes) == 2 && s.notes[0]!.contains("`gone`") && s.notes[1]!.contains("already claimed by `brush`"), "{s.notes}");
+}
+
+#test
+fn test_a_moment_reads_back_as_itself() {
+  for s in [0, 951782399, 951782400, 1709164800, 1798243200, 4102444799] {
+    assert(lil_registry_cache::seconds_of(lil_publish::moment(s)) == s, lil_publish::moment(s));
+  }
+  assert(lil_publish::moment(951782400) == "2000-02-29T00:00:00Z", lil_publish::moment(951782400));
+}
+
+#test
+fn test_nothing_is_published_without_a_repository_or_a_release() {
+  o = lil_install::default_options("2026.12.0");
+  d = made("whole", TOML, "pub fn draw() {{}}\n");
+  assert(lil_publish::run(["--else"], o) == 1, "an argument it does not know");
+  assert(lil_publish::run([d], o) == 1, "no `origin`");
+  for step in ["init", "remote add origin https://github.com/loft-lang/pens.git"] {
+    c: process::Command = "git -C {process::path(d)} {process::args(step.split(' '))}";
+    r = c.run(timeout: 20000);
+    assert(r.ok, r.stderr);
+  }
+  assert(lil_publish::run([d, "--dry-run"], o) == 0, "the entry is printed");
+}

@@ -16,7 +16,18 @@ pub struct Manifest {
   pub name: text,
   pub version: text,
   pub entry: text,
+  pub repository: text,
+  // What the package promises (COMPATIBILITY.md): the lofts it works with, a range, and the oldest of
+  // its own releases this one still answers for, to a program that uses it and to what it stored.
+  pub loft: text,
+  pub api_floor: text,
+  pub data_floor: text,
+  // Its tests run as a 32-bit program.
+  pub width32: boolean,
   pub dependencies: vector<Dependency>,
+  // `[triggers]`: whether its methods load it without a `use`, and the functions that do too.
+  pub triggers: boolean,
+  pub builders: vector<text>,
 }
 
 // `line` up to a `#` that is not inside a string.
@@ -53,8 +64,13 @@ fn scalar(v: text) -> text {
   if v.starts_with("\"") { quoted_text(v) } else { v }
 }
 
+// The strings of a list written on one line, `["a", "b"]`.
+fn listed(v: text) -> vector<text> {
+  [for part in v.split(',') if quoted_text(part) != "" { quoted_text(part) }]
+}
+
 pub fn read(content: text) -> Manifest {
-  out = Manifest { name: "", version: "", entry: "", dependencies: [] };
+  out = Manifest { name: "", version: "", entry: "", repository: "", loft: "", api_floor: "", data_floor: "", width32: false, dependencies: [], triggers: false, builders: [] };
   table = "";
   for raw in content.split('\n') {
     line = raw[0..before_comment(raw)].trim();
@@ -72,8 +88,22 @@ pub fn read(content: text) -> Manifest {
       out.name = v;
     } else if table == "[package]" && key == "version" {
       out.version = v;
+    } else if table == "[package]" && key == "repository" {
+      out.repository = v;
+    } else if table == "[package]" && key == "loft" {
+      out.loft = v;
+    } else if table == "[package]" && key == "api_compatible_with" {
+      out.api_floor = v;
+    } else if table == "[package]" && key == "data_compatible_with" {
+      out.data_floor = v;
+    } else if table == "[package]" && key == "width32" {
+      out.width32 = v == "true";
     } else if (table == "[library]" || table == "[package]") && key == "entry" {
       out.entry = v;
+    } else if table == "[triggers]" && key == "enabled" {
+      out.triggers = v == "true";
+    } else if table == "[triggers]" && key == "builders" {
+      out.builders = listed(line[eq + 1..size(line)]);
     } else if table == "[dependencies]" {
       out.dependencies += [Dependency { name: key, value: v }];
     }

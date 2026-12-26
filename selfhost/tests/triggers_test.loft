@@ -1,0 +1,98 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I87 — what a library derives for `@FR-Disp-Trigger` and what a program reaches for.
+use el_triggers;
+use lex;
+
+fn same(got: text, want: text) { assert(got == want, "got `{got}`, not `{want}`"); }
+
+fn entries(source: text, builders: vector<text>) -> text {
+  el_triggers::index_entries(el_triggers::derive(source, builders)).join(" ")
+}
+
+fn reached(source: text) -> text {
+  t = lex::lex(source);
+  w = el_triggers::wanted(t.src);
+  "{w.libraries.join(",")}|{w.methods.join(",")}|{w.types.join(",")}|{w.builders.join(",")}"
+}
+
+#test
+fn test_a_method_is_derived_with_its_receiver() {
+  same(entries("pub fn matches(both: text, pattern: text) -> boolean {{\n  true\n}}\n", []), "matches:text");
+  // a head broken after its `(`, a generic one, and a receiver holding a comma
+  same(entries("pub fn far(\n  self: text,\n  n: integer) -> text;\n", []), "far:text");
+  same(entries("pub fn take<T>(self: iterator<(integer, T)>, n: integer) -> T;\n", []), "take:iterator<(integer, T)>");
+  same(entries("pub fn sum < T: Addable > (self: vector<T>) -> T;\n", []), "sum:vector<T>");
+  // a private function, and one that takes no receiver, answer no method call
+  same(entries("fn hidden(self: text) {{}}\npub fn free(t: text) {{}}\npub fn none() {{}}\n", []), "");
+}
+
+#test
+fn test_a_builder_is_a_free_function_the_manifest_lists() {
+  src = "pub fn bag(w: text) {{}}\npub fn empty() {{}}\npub fn has(self: text) {{}}\nfn shy(w: text) {{}}\n";
+  same(entries(src, ["bag", "empty", "bag", "has", "shy", "missing"]), "has:text bag:fn empty:fn");
+}
+
+#test
+fn test_types_are_derived_without_their_variables() {
+  s = el_triggers::derive("pub struct Shape<T> {{ a: T }}\npub enum Way {{ Left }}\nstruct Own {{ a: integer }}\npub struct Bare{{ a: text }}\n", []);
+  same(s.types.join(","), "Shape,Way,Bare");
+}
+
+#test
+fn test_a_program_reaches_for_methods_types_and_bare_calls() {
+  same(reached("fn main() {{\n  println(\"x\".hum());\n}}\n"), "|hum||println");
+  // inside a string's hole, and never inside its text or a comment
+  same(reached("fn main() {{\n  println(\"a.b() {{x.hum()}} Bag {{ }}\"); // y.no()\n}}\n"), "|hum||println");
+  same(reached("fn main() {{\n  a = 1..top(2);\n  v = r.size;\n  re::find(v);\n}}\n"), "re|||top");
+  same(reached("struct K {{ names: sorted<Bag[key]>, w: Way }}\nfn f(a: Shape) -> Out {{\n  b = Lit {{ }};\n  c = Way2.Left;\n  d = Lone;\n}}\n"), "||Bag,Way,Shape,Out,Lit,Way2|");
+}
+
+#test
+fn test_what_the_file_declares_is_never_reached_for() {
+  // its functions and its methods
+  same(reached("fn bag(w: text) {{}}\nfn main() {{\n  bag(\"x\");\n}}\n"), "|||");
+  same(reached("fn poke(self: Cv) {{}}\nfn main() {{\n  c.poke();\n}}\n"), "||Cv|");
+  same(reached("fn poke < T > (self: vector<T>) {{}}\nfn main() {{\n  c.poke();\n}}\n"), "||T|");
+  same(reached("fn hum(both: Cv) {{}}\nfn main() {{\n  c.hum();\n}}\n"), "||Cv|");
+  // a free function of the name is no method: the call still reaches
+  same(reached("fn poke(a: integer) {{}}\nfn main() {{\n  c.poke();\n}}\n"), "|poke||");
+  // its types, wherever they stand, and the variants of its enums
+  same(reached("fn main() {{\n  m = Run {{ speed: 9 }};\n}}\nenum Mode {{ Idle, Run {{ to: Path }} }}\n"), "||Path|");
+  same(reached("fn main() {{\n  m: G<integer> = Run {{ speed: 9 }};\n}}\nenum G<T> {{ Stop, Run {{ speed: T }} }}\n"), "||T|");
+  // a hole's braces do not move the depth the declarations are read at
+  same(reached("fn main() {{\n  println(\"{{a}} {{b}}\");\n}}\nstruct Run {{ a: integer }}\nfn f(r: Run) {{}}\n"), "|||println");
+}
+
+#test
+fn test_the_first_copy_read_keeps_a_name_and_one_step_chooses_none() {
+  p = el_triggers::Providers {};
+  el_triggers::add(p, el_triggers::derive("pub fn hum(self: text) {{}}\n", []), "own");
+  el_triggers::add(p, el_triggers::derive("pub fn hum(self: text) {{}}\npub struct Bag {{ a: text }}\n", []), "dep");
+  two = "pub fn hum(self: text) {{}}\npub fn buzz(self: text) {{}}\npub fn set(w: text) {{}}\npub struct Twin {{ a: text }}\n";
+  el_triggers::add_step(p, ["zb", "za"], [
+    el_triggers::derive(two, ["set"]),
+    el_triggers::derive(two + "pub fn alone(self: text) {{}}\n", ["set"])
+  ]);
+  same(el_triggers::provider(p, el_triggers::METHOD, "hum"), "own");
+  same(el_triggers::provider(p, el_triggers::TYPE_NAME, "Bag"), "dep");
+  same(el_triggers::provider(p, el_triggers::METHOD, "buzz"), "");
+  same(el_triggers::provider(p, el_triggers::CONTESTED, "buzz"), "za,zb");
+  // a name a declared copy answers is not contested, and only a METHOD is refused by name
+  same(el_triggers::provider(p, el_triggers::CONTESTED, "hum"), "");
+  same(el_triggers::provider(p, el_triggers::TYPE_NAME, "Twin"), "");
+  same(el_triggers::provider(p, el_triggers::BUILDER, "set"), "");
+  same(el_triggers::provider(p, el_triggers::CONTESTED, "Twin"), "");
+  same(el_triggers::provider(p, el_triggers::METHOD, "alone"), "za");
+}
+
+#test
+fn test_the_registrys_sidecar_is_read_map_by_map() {
+  p = el_triggers::from_sidecar("{{\"index_len\":9,\"index_mtime\":7,\"derivation\":3,\"triggers\":{{\"hum\":\"a\",\"buzz\":\"b\"}},\"builders\":{{}},\"ambiguous\":{{\"far\":\"a,b\"}}}}");
+  same(el_triggers::provider(p, el_triggers::METHOD, "hum"), "a");
+  same(el_triggers::provider(p, el_triggers::METHOD, "buzz"), "b");
+  same(el_triggers::provider(p, el_triggers::METHOD, "far"), "");
+  same(el_triggers::provider(p, el_triggers::BUILDER, "hum"), "");
+  same(el_triggers::provider(p, el_triggers::CONTESTED, "far"), "a,b");
+}

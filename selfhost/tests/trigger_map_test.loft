@@ -1,0 +1,49 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-Disp-Trigger — the map from a method to its package (`lil_trigger_map`): the release an install
+// would take speaks for its package, a name two packages offer is chosen for neither, and the map is
+// made again when the index changes.
+
+use el_triggers;
+use lil_release;
+use lil_trigger_map;
+
+fn release(v: text, triggers: text, more: text) -> text {
+  "\"{v}\":{{\"url\":\"u\",\"sha256\":\"s\",\"size\":1,\"loft\":\"\",\"published\":\"p\"{more},\"triggers\":[{triggers}]}}"
+}
+
+fn catalogue() -> JsonValue {
+  regex = "\"regex\":{{\"versions\":{{{release("0.4.0", "\"regex_find:text\",\"matches:text\"", "")},{release("0.5.0", "\"matches:text\",\"set:fn\"", "")},{release("0.6.0", "\"later:text\"", ",\"prerelease\":true")}}}}}";
+  slug = "\"slug\":{{\"versions\":{{{release("0.1.0", "\"slugify:text\",\"trimmed:text\"", "")}}}}}";
+  other = "\"other\":{{\"versions\":{{{release("1.0.0", "\"trimmed:Line\",\"gone:text\"", "")}}}}}";
+  old = "\"old\":{{\"yanked\":[\"1.0.0\"],\"versions\":{{{release("1.0.0", "\"never:text\"", "")}}}}}";
+  json_parse("{{\"schema_version\":1,\"packages\":{{{slug},{regex},{other},{old}}}}}")
+}
+
+fn rules() -> lil_release::Rules { lil_release::Rules { running: "2026.12.99999999", prereleases: false } }
+
+#test
+fn test_the_release_an_install_takes_speaks_for_its_package() {
+  got = lil_trigger_map::derived(catalogue(), rules(), 10, 20);
+  want = "{{\"index_len\":10,\"index_mtime\":20,\"derivation\":3,\"triggers\":{{\"gone\":\"other\",\"matches\":\"regex\",\"slugify\":\"slug\"}},\"builders\":{{\"set\":\"regex\"}},\"ambiguous\":{{\"trimmed\":\"other,slug\"}}}}";
+  assert(got == want, got);
+  p = el_triggers::from_sidecar(got);
+  assert(el_triggers::provider(p, el_triggers::METHOD, "matches") == "regex" && el_triggers::provider(p, el_triggers::CONTESTED, "trimmed") == "other,slug", "read back");
+}
+
+#test
+fn test_the_map_follows_its_index() {
+  d = "{temp_dir() ?? "."}/loft-trigger-map-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  content = catalogue().to_json();
+  _ = file("{d}/index.json").write(content);
+  lil_trigger_map::refresh(d, catalogue(), size(content) + 1, rules());
+  assert(!exists("{d}/triggers.json"), "another index lies there by now");
+  lil_trigger_map::refresh(d, catalogue(), size(content), rules());
+  made = file("{d}/triggers.json").content() ?? "";
+  assert(el_triggers::is_derived_from(made, size(content), mtime("{d}/index.json")), made);
+  _ = file("{d}/triggers.json").write(made.replace("\"derivation\":3", "\"derivation\":2"));
+  lil_trigger_map::refresh(d, catalogue(), size(content), rules());
+  assert((file("{d}/triggers.json").content() ?? "") == made, "one of another derivation is made again");
+}

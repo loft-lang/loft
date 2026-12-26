@@ -1,0 +1,177 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft api`: which libraries a program can reach from here, and what one of them offers, read
+// from its sources (`lil_api_items`).  An install leaves the same text beside the project, one
+// `.loft/api/<name>.api` for each package its lock holds, and `_available.api` for all there is.
+
+use lil_api_items;
+use lil_install;
+use lil_manifest;
+use lil_registry_cache;
+use lil_release;
+
+// One item: a type's members each on a line, with what is said of them.
+fn item_block(i: const lil_api_items::Item) -> text {
+  if len(i.members) == 0 { return i.sig; }
+  out = "{i.head} {{\n";
+  for m in i.members { out += if m.said == "" { "  {m.text},\n" } else { "  {m.text},  // {m.said}\n" }; }
+  out + "}}"
+}
+
+fn sources_of(dir: text) -> vector<text> {
+  names = [for n in list_dir("{dir}/src") ?? [] if n.ends_with(".loft") { n }];
+  names.sort();
+  names
+}
+
+// What the package in `dir` offers, as a text to read.
+pub fn surface(dir: text) -> text {
+  m = lil_manifest::read(file("{dir}/loft.toml").content() ?? "");
+  name = if m.name != "" { m.name } else { "{dir.basename()}" };
+  out = "# {name} {if m.version == "" { "0.0.0" } else { m.version }} — public API surface\n# generated from {dir}\n# use it with: use {name}::*;\n";
+  for f in sources_of(dir) {
+    parts = lil_api_items::sections(file("{dir}/src/{f}").content() ?? "");
+    if len(parts) == 0 { continue; }
+    out += "\n## src/{f}\n";
+    for s in parts {
+      if s.name != "General" { out += "\n// --- {s.name} ---\n"; }
+      for i in s.items {
+        out += "\n";
+        for l in i.doc { out += "// {l}\n"; }
+        out += "{item_block(i)}\n";
+      }
+    }
+  }
+  out
+}
+
+// The functions and types of the package in `dir`, as the registry's index lists them.
+pub fn listed(dir: text) -> JsonValue {
+  out: vector<JsonValue> = [];
+  for f in sources_of(dir) {
+    for i in lil_api_items::callable(file("{dir}/src/{f}").content() ?? "") {
+      out += [json_object([
+        JsonField { name: "sig", value: json_string(i.sig) },
+        JsonField { name: "doc", value: json_string("{i.doc.join("\n").trim()}") },
+      ])];
+    }
+  }
+  json_array(out)
+}
+
+// Every package of the registry, with its newest release.
+pub fn catalog(index: const JsonValue, running: text) -> text {
+  packages = index.field("packages");
+  names = packages.keys();
+  names.sort();
+  out = "# loft registry — {len(names)} available packages\n# install: `loft install <name>`   ·   surface: `loft api <name>`\n\n";
+  for n in names {
+    p = lil_release::package_of(index, n)!;
+    best = lil_release::newest(p, "*", lil_release::Rules { running: running, prereleases: false });
+    out += "{n} {if best < 0 { "?" } else { p.releases[best]!.version }}{if p.description == "" { "" } else { " — {p.description}" }}\n";
+  }
+  out
+}
+
+// `.loft/api/` in `project`, for what the lock at `lock_path` holds.  A package that is not here is
+// passed over: this never makes an install fail.
+pub fn write_stubs(lock_path: text, project: text, o: const lil_install::Options) {
+  lock = lil_install::read_lock(lock_path);
+  if lock.problem != "" || len(lock.packages) == 0 { return; }
+  to = "{project}/.loft/api";
+  if !mkdir_all(to).ok() { return; }
+  written = 0;
+  for p in lock.packages {
+    dir = "{lil_registry_cache::cache_in(o.home)}/{p.name}-{p.version}";
+    if exists("{dir}/loft.toml") && file("{to}/{p.name}.api").write(surface(dir)).ok() { written += 1; }
+  }
+  if written > 0 { println("wrote {written} API stub(s) to {to} (agent-readable; commit them)"); }
+  look = lil_install::default_options(o.running);
+  look.home = o.home;
+  look.url = o.url;
+  look.keys = o.keys;
+  look.offline = o.offline;
+  look.allow_unsigned = true;
+  got = lil_install::load_index(look, true);
+  if got.problem == "" { _ = file("{to}/_available.api").write(catalog(got.index, o.running)); }
+}
+
+// Where the library `name` lies: a directory itself, this project's own, this user's, or the newest
+// release installed; "" for none.
+pub fn directory_of(name: text, o: const lil_install::Options) -> text {
+  if name == "." || name.contains("/") {
+    return if exists("{name}/loft.toml") { name } else { "" };
+  }
+  for at in ["{if o.project == "." { "" } else { "{o.project}/" }}lib/{name}", "{o.home}/.loft/lib/{name}"] {
+    if exists("{at}/loft.toml") { return at; }
+  }
+  best = "";
+  held = "";
+  for i in lil_registry_cache::installed_in(lil_registry_cache::cache_in(o.home)) {
+    if i.name == name && (best == "" || lil_release::compare(i.version, held) > 0) {
+      best = i.path;
+      held = i.version;
+    }
+  }
+  best
+}
+
+fn reachable(o: const lil_install::Options) {
+  toml = "{o.project}/loft.toml";
+  if exists(toml) {
+    println("== project dependencies (loft.toml) ==");
+    m = lil_manifest::read(file(toml).content() ?? "");
+    if len(m.dependencies) == 0 { println("  (none)"); }
+    for d in m.dependencies {
+      dir = directory_of(d.name, o);
+      path = lil_manifest::path_of(d.value);
+      println(if dir != "" { "  {d.name}  {dir}" } else if path != "" { "  {d.name}  NOT FOUND at `{path}` — check the path" } else { "  {d.name}  NOT INSTALLED — run `loft install {d.name}`" });
+    }
+  }
+  println("== installed registry packages ==");
+  here = lil_registry_cache::installed_in(lil_registry_cache::cache_in(o.home));
+  if len(here) == 0 { println("  (none)"); }
+  for i in here { println("  {i.name} {i.version}  {i.path}"); }
+  own = "{o.home}/.loft/lib";
+  if exists(own) {
+    println("== user libraries ({own}) ==");
+    names = list_dir(own) ?? [];
+    names.sort();
+    for n in names { if exists("{own}/{n}/loft.toml") { println("  {n}  {own}/{n}"); } }
+  }
+  println("\n`loft api <name>` prints a library's public API (signatures + doc comments).");
+}
+
+// `loft api [<name> | <dir>] [--json] | --registry [--refresh]`
+pub fn run(args: vector<text>, o: lil_install::Options) -> integer {
+  name = [for a in args if !a.starts_with("-") { a }][0] ?? "";
+  if args.contains("--json") {
+    println(listed(if name == "" { "." } else { name }).to_json());
+    return 0;
+  }
+  if args.contains("--registry") {
+    o.allow_unsigned = true;
+    o.refresh = args.contains("--refresh");
+    got = lil_install::load_index(o, true);
+    if got.problem != "" {
+      eprintln("loft api --registry: {got.problem}");
+      return 1;
+    }
+    print(catalog(got.index, o.running));
+    return 0;
+  }
+  if name == "" {
+    reachable(o);
+    return 0;
+  }
+  dir = directory_of(name, o);
+  if dir == "" {
+    eprintln("loft api: no library `{name}` found (project lib/, ~/.loft/lib, installed registry packages).");
+    eprintln("  `loft api` lists what is discoverable; `loft search {name}` queries the registry.");
+    return 1;
+  }
+  print(surface(dir));
+  0
+}

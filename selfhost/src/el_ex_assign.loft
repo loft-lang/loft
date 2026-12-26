@@ -446,7 +446,8 @@ fn wants_semi(e: el::El, se: integer, x: Ex, result: ir::TypeT) -> boolean {
     TyVoid => false,
     TyNever => false,
     TyRewritten { inner: _ } => false,
-    TyUnknown { n: _ } => !e.first_pass,
+    // (Of no known type: on the first pass not known yet, on the second its error is told.)
+    TyUnknown { n: _ } => false,
     _ => true
   }
 }

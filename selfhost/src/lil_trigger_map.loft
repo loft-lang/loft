@@ -1,0 +1,81 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-Disp-Trigger — `triggers.json` beside the registry's index: which package a method or a builder
+// is loaded from when no `use` names one (`el_auto_use` reads it).  A few hundred bytes of a document
+// of millions, so a compile never reads the index for it; it is derived again when the index changes.
+
+use el_triggers;
+use lil_registry_cache;
+use lil_release;
+
+// (One table for both kinds: two of one element type in a struct are one set of records.)
+struct Named {
+  kind: text,
+  name: text,
+  packages: vector<text>
+}
+
+struct Names {
+  all: sorted<Named[kind, name]>
+}
+
+fn quoted(t: text) -> text { json_string(t).to_json() }
+
+fn rows(n: const Names, kind: text, alone: boolean) -> vector<text> {
+  [for m in n.all if m.kind == kind && (len(m.packages) == 1) == alone { "{quoted(m.name)}:{quoted(m.packages.join(","))}" }]
+}
+
+fn map_of(rows: vector<text>) -> text { "{{{rows.join(",")}}}" }
+
+// The three maps, stamped with the length and time of the index they come from.  The release an
+// install would take speaks for its package; a name two packages offer is `ambiguous`, never chosen.
+pub fn derived(index: const JsonValue, rules: const lil_release::Rules, length: integer, time: integer) -> text {
+  packages = index.field("packages");
+  names = Names { all: [] };
+  owners = packages.keys();
+  owners.sort();
+  for p in owners {
+    pkg = lil_release::package_of(index, p);
+    if pkg == null || pkg.problem != "" {
+      continue;
+    }
+    best = lil_release::newest(pkg!, "*", rules);
+    if best < 0 {
+      continue;
+    }
+    listed = packages.field(p).field("versions").field(pkg.releases[best]!.version).field("triggers");
+    for i in 0..listed.len() {
+      entry = listed.item(i).as_text() ?? "";
+      at = entry.find(":") ?? size(entry);
+      name = entry[..at];
+      if name == "" {
+        continue;
+      }
+      kind = if entry[at..] == ":fn" { "builder" } else { "method" };
+      there = names.all[kind, name];
+      if there == null {
+        names.all += [Named { kind: kind, name: name, packages: [p] }];
+      } else if !there.packages.contains(p) {
+        names.all[kind, name].packages += [p];
+      }
+    }
+  }
+  methods = rows(names, "method", true);
+  builders = rows(names, "builder", true);
+  both = rows(names, "method", false);
+  "{{\"index_len\":{length},\"index_mtime\":{time},\"derivation\":3,\"triggers\":{map_of(methods)},\"builders\":{map_of(builders)},\"ambiguous\":{map_of(both)}}}"
+}
+
+// Bring the map in `dir` in line with its index, just read from `length` bytes.  Nothing is said when
+// it cannot be written: the next command does it.
+pub fn refresh(dir: text, index: const JsonValue, length: integer, rules: const lil_release::Rules) {
+  path = "{dir}/index.json";
+  at = mtime(path);
+  // (Another length is another index: somebody fetched one since.)
+  if file(path).size != length || el_triggers::is_derived_from(file("{dir}/triggers.json").content() ?? "", length, at) {
+    return;
+  }
+  _ = lil_registry_cache::replace_file("{dir}/triggers.json", lil_registry_cache::bytes_of(derived(index, rules, length, at)));
+}

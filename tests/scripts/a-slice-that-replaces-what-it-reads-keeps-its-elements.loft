@@ -1,0 +1,88 @@
+// @FR-Slice-Value, @FR-B-Copy: a slice bound to a vector it reads — as the vector it cuts
+// (`v = v[1..]`) or in a bound (`v = w[..len(v)]`) — is made apart before that vector is emptied,
+// in every round of a loop, for every element type and for the vector a function returns.
+//
+// loft in loft bound the vector to the slice's own store: the next round emptied that store before
+// it read it, and the vector came out empty with nothing said.
+
+struct Holder { items: vector<A> }
+struct A { n: integer }
+fn said(v: vector<A>) -> text { [for a in v { "{a.n}" }].join(",") }
+fn made() -> vector<A> { [A { n: 1 }, A { n: 2 }, A { n: 3 }, A { n: 4 }] }
+
+#test
+fn test_records_front() { v = made(); for i in 0..2 { v = v[1..len(v)]; assert(said(v) == ["2,3,4", "3,4"][i]!, "{i} {said(v)}"); } }
+
+#test
+fn test_texts() { v = ["a", "b", "c"]; for i in 0..2 { v = v[1..len(v)]; assert(v.join(",") == ["b,c", "c"][i]!, "{i} {v.join(",")}"); } }
+
+#test
+fn test_vectors() { v = [[1], [2, 2], [3]]; for i in 0..2 { v = v[1..len(v)]; assert(len(v) == 2 - i && len(v[0]!) == 2 - i, "{i} {v}"); } }
+
+#test
+fn test_other_by_own_length() { v = [1, 2]; w = [7, 8, 9]; for i in 0..2 { v = w[0..len(v)]; assert(v == [7, 8], "{i} {v}"); } }
+
+#test
+fn test_other_records_by_own_length() { v = made(); w = made(); for i in 0..2 { v = w[1..len(v)]; assert(said(v) == ["2,3,4", "2,3"][i]!, "{i} {said(v)}"); } }
+
+#test
+fn test_captured() { v = made(); f = fn() -> integer { len(v) }; for i in 0..2 { v = v[1..len(v)]; assert(said(v) == ["2,3,4", "3,4"][i]!, "{i} {said(v)}"); } assert(f() >= 2, "{f()}"); }
+
+#test
+fn test_annotated() { v: vector<A> = []; for i in 0..3 { v += [A { n: i }]; v = v[0..len(v)]; } assert(said(v) == "0,1,2", said(v)); }
+
+#test
+fn test_comprehension() { v = made(); for i in 0..2 { v = [for a in v if a.n != i + 1 { a }]; } assert(said(v) == "3,4", said(v)); }
+
+#test
+fn test_twice_no_loop() { v = made(); v = v[1..len(v)]; v = v[1..len(v)]; assert(said(v) == "3,4", said(v)); }
+
+#test
+fn test_own_field() { h = Holder { items: made() }; for i in 0..2 { h.items = h.items[1..len(h.items)]; } assert(said(h.items) == "3,4", said(h.items)); }
+
+#test
+fn test_through_another() { v = made(); for i in 0..2 { w = v; v = w[1..len(w)]; } assert(said(v) == "3,4", said(v)); }
+
+#test
+fn test_nested_loops() { v = made(); for i in 0..2 { for j in 0..1 { v = v[1..len(v)]; } } assert(said(v) == "3,4", said(v)); }
+
+#test
+fn test_concat() { v = [A { n: 1 }]; for i in 0..2 { v = v + v; } assert(said(v) == "1,1,1,1", said(v)); }
+
+#test
+fn test_two_places() { v = made(); for i in 0..2 { v = v[1..len(v)]; v = v[0..len(v)]; } assert(said(v) == "3,4", said(v)); }
+
+fn ints() -> vector<integer> { v = [1, 2, 3]; v = v[1..len(v)]; v }
+fn ints_loop() -> vector<integer> { v = [1, 2, 3, 4]; for i in 0..2 { v = v[1..len(v)]; } v }
+fn recs() -> vector<A> { v = [A { n: 1 }, A { n: 2 }, A { n: 3 }]; v = v[1..len(v)]; v }
+fn recs_loop() -> vector<A> { v = [A { n: 1 }, A { n: 2 }, A { n: 3 }]; for i in 0..2 { v = v[1..len(v)]; } v }
+fn texts() -> vector<text> { v = ["a", "b", "c"]; for i in 0..2 { v = v[1..len(v)]; } v }
+fn bound() -> vector<integer> { v = [1, 2]; w = [7, 8, 9]; v = w[len(v) - 1..len(v)]; v }
+
+#test
+fn test_returned() { assert(ints() == [2, 3], "{ints()}"); }
+
+#test
+fn test_returned_from_a_loop() { assert(ints_loop() == [3, 4], "{ints_loop()}"); }
+
+#test
+fn test_returned_records() { assert(said(recs()) == "2,3", said(recs())); }
+
+#test
+fn test_returned_records_from_a_loop() { assert(said(recs_loop()) == "3", said(recs_loop())); }
+
+#test
+fn test_returned_texts() { assert(texts().join(",") == "c", texts().join(",")); }
+
+#test
+fn test_returned_by_own_length() { assert(bound() == [8], "{bound()}"); }
+
+fn clipped(v: vector<A>?) -> text { if v == null { "none" } else { said(v!) } }
+
+#test
+fn test_nullable_bound() {
+  w: vector<A>? = [A { n: 1 }, A { n: 2 }, A { n: 3 }];
+  k: integer? = 2;
+  for _ in 0..2 { w = w![0..k]; }
+  assert(clipped(w) == "1,2", clipped(w));
+}

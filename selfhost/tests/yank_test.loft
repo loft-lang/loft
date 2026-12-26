@@ -1,0 +1,40 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft yank` (`lil_yank`): the edits it prints are JSON the registry's files take, whatever is
+// in the texts it is given, and a call that leaves out what they need is refused.
+use lil_yank;
+
+const FULL = ["pen@0.2.0", "--severity", "security_high", "--advisory", "GHSA-1", "--summary", "it \"leaks\"\n\\ all", "--fixed-in", "0.2.1", "--affected", ">=0.1, <0.2.1"];
+
+#test
+fn test_the_edits_are_json() {
+  a = lil_yank::asked(FULL);
+  assert(a.problem == "", a.problem);
+  t = lil_yank::edits(a, "2026-12-26T00:00:00Z");
+  from = t.find("{{\n  \"id\"") ?? -1;
+  to = t.find("\n\n# Then") ?? -1;
+  assert(from > 0 && to > from, t);
+  j = json_parse(t[from..to]);
+  assert(json_errors() == "" && j.field("summary").as_text() == "it \"leaks\"\n\\ all" && j.field("published").as_text() == "2026-12-26T00:00:00Z", t);
+  p = j.field("packages").item(0);
+  assert(p.field("name").as_text() == "pen" && p.field("affected").as_text() == ">=0.1, <0.2.1" && p.field("fixed_in").as_text() == "0.2.1", t);
+  short = lil_yank::edits(lil_yank::asked(FULL[0..7]), "x");
+  assert(short.contains("\"affected\": \"0.2.0\"}}]"), short);
+}
+
+#test
+fn test_what_is_missing_is_named() {
+  for c in [["", "<pkg>@<version> required"], ["pen", "(got `pen`)"], ["pen@", "(got `pen@`)"], ["@1", "(got `@1`)"], ["pen@1", "--severity required"], ["pen@1 --severity bad", "(got `bad`)"], ["pen@1 --severity bug", "--advisory"], ["pen@1 --severity bug --advisory A", "--summary"], ["pen@1 --other", "unknown argument `--other`"], ["pen@1 more", "unknown argument `more`"]] {
+    got = lil_yank::asked([for w in c[0]!.split(' ') if w != "" { w }]).problem;
+    assert(got.contains(c[1]!), "{c[0]}: {got}");
+  }
+}
+
+#test
+fn test_a_moment_is_written_in_the_calendar() {
+  assert(lil_yank::stamp(0) == "1970-01-01T00:00:00Z", lil_yank::stamp(0));
+  assert(lil_yank::stamp(951782399) == "2000-02-28T23:59:59Z", lil_yank::stamp(951782399));
+  assert(lil_yank::stamp(951782400) == "2000-02-29T00:00:00Z", lil_yank::stamp(951782400));
+  assert(lil_yank::stamp(4107542400) == "2100-03-01T00:00:00Z", lil_yank::stamp(4107542400));
+}

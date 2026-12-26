@@ -1,0 +1,135 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft yank`: the two edits that take a release back, in the registry's index and in its
+// advisories, ready to be made in a request there.  Nothing is changed here.
+
+const USAGE = "loft yank: <pkg>@<version> required\n  Usage: loft yank <pkg>@<ver> --severity <tier> --advisory <id> \\\n           --summary \"...\" --affected \">=X, <Y\" --fixed-in \"<ver>\"";
+const SEVERITIES = ["security_critical", "security_high", "security_low", "bug", "deprecated"];
+
+pub struct Asked {
+  pub target: text,
+  pub severity: text,
+  pub advisory: text,
+  pub summary: text,
+  pub affected: text,
+  pub fixed_in: text,
+  pub problem: text
+}
+
+pub fn asked(args: const vector<text>) -> Asked {
+  out = Asked { target: "", severity: "", advisory: "", summary: "", affected: "", fixed_in: "", problem: "" };
+  taken = false;
+  for a in args {
+    if taken {
+      taken = false;
+      continue;
+    }
+    value = args[a#index + 1] ?? "";
+    taken = true;
+    if a == "--severity" {
+      out.severity = value;
+    } else if a == "--advisory" {
+      out.advisory = value;
+    } else if a == "--summary" {
+      out.summary = value;
+    } else if a == "--affected" {
+      out.affected = value;
+    } else if a == "--fixed-in" {
+      out.fixed_in = value;
+    } else if !a.starts_with("-") && out.target == "" {
+      taken = false;
+      out.target = a;
+    } else {
+      out.problem = "loft yank: unknown argument `{a}`";
+      return out;
+    }
+  }
+  at = out.target.find("@") ?? -1;
+  out.problem = if out.target == "" {
+    USAGE
+  } else if at < 1 || at + 1 == size(out.target) {
+    "loft yank: target must be `<pkg>@<version>` (got `{out.target}`)"
+  } else if out.severity == "" {
+    "loft yank: --severity required"
+  } else if !SEVERITIES.contains(out.severity) {
+    "loft yank: --severity must be one of {SEVERITIES.join(" / ")} (got `{out.severity}`)"
+  } else if out.advisory == "" {
+    "loft yank: --advisory <id> required (e.g. GHSA-xxxx-yyyy-zzzz)"
+  } else if out.summary == "" {
+    "loft yank: --summary <text> required"
+  } else {
+    ""
+  };
+  out
+}
+
+// `seconds` since 1970 as `2026-12-26T00:45:00Z`.
+pub fn stamp(seconds: integer) -> text {
+  // (Counted in years that start in March, so that a leap day is a year's last.)
+  z = seconds / 86400 + 719468;
+  rest = seconds % 86400;
+  era = z / 146097;
+  day_of_era = z % 146097;
+  year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+  day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+  month = (5 * day_of_year + 2) / 153;
+  d = day_of_year - (153 * month + 2) / 5 + 1;
+  m = if month < 10 { month + 3 } else { month - 9 };
+  y = year_of_era + era * 400 + if m <= 2 { 1 } else { 0 };
+  "{y:04}-{m:02}-{d:02}T{rest / 3600:02}:{rest % 3600 / 60:02}:{rest % 60:02}Z"
+}
+
+fn quoted(t: text) -> text { json_string(t).to_json() }
+
+pub fn edits(a: const Asked, published: text) -> text {
+  at = a.target.find("@") ?? 0;
+  name = a.target[0..at];
+  version = a.target[at + 1..size(a.target)];
+  fix = if a.fixed_in == "" { "" } else { ", \"fixed_in\": {quoted(a.fixed_in)}" };
+  [
+    "# 1) Edit `index.json` — set the typed `status` on the affected version.",
+    "# Replace the existing `\"{version}\": {{ ... }}` entry for `{name}` with:",
+    "",
+    "\"{version}\": {{",
+    "  // ...existing fields (url, sha256, size, loft, subpath, deps, published)...",
+    "  \"status\": {{",
+    "    \"kind\": \"yanked\",",
+    "    \"severity\": \"{a.severity}\",",
+    "    \"advisory\": {quoted(a.advisory)},",
+    "    \"summary\": {quoted(a.summary)}",
+    "  }}",
+    "}}",
+    "",
+    "# 2) Edit `advisories.json` — append the cross-referenced row.",
+    "# Insert at the top of the `\"advisories\": [ ... ]` array:",
+    "",
+    "{{",
+    "  \"id\": {quoted(a.advisory)},",
+    "  \"packages\": [{{\"name\": \"{name}\", \"affected\": {quoted(if a.affected == "" { version } else { a.affected })}{fix}}}],",
+    "  \"severity\": \"{a.severity}\",",
+    "  \"summary\": {quoted(a.summary)},",
+    "  \"published\": \"{published}\",",
+    "  \"references\": []",
+    "}}",
+    "",
+    "# Then:",
+    "#   git checkout -b yank-{name}-{version}",
+    "#   $EDITOR index.json   # apply edit 1",
+    "#   $EDITOR advisories.json   # apply edit 2",
+    "#   git commit -am 'yank: {name} {version} ({a.advisory})'",
+    "#   gh pr create --title 'yank: {name} {version}' --body \"<rationale>\"",
+  ].join("\n") + "\n"
+}
+
+// `loft yank <pkg>@<version> --severity … --advisory … --summary … [--affected …] [--fixed-in …]`
+pub fn run(args: const vector<text>) -> integer {
+  a = asked(args);
+  if a.problem != "" {
+    eprintln(a.problem);
+    return 1;
+  }
+  print(edits(a, stamp(now() / 1000)));
+  0
+}

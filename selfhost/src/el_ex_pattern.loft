@@ -1193,8 +1193,8 @@ pub fn forward_field_type(e: el::El, ft: ir::TypeT) -> ir::TypeT {
 // import cure, else the mismatch naming the pattern as written.
 fn struct_pattern_names(e: el::El, pd: integer, name: text, member: text) -> boolean {
   if member != "" && !el::use_exists(e, name) {
-    if !e.first_pass && !el_def_package::unknown_library(e, name, e.at) {
-      el::diag_error(e, e.at, "Unknown library '{name}'");
+    if !e.first_pass {
+      el_def_package::unknown_library(e, name, e.at);
     }
     return true;
   }

@@ -1,0 +1,93 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — what elaboration asks the registry about a `use`: the question and its answer, and who
+// answers.  Nobody does unless a command line sets one (`lil_auto_install`), so a compile that is a
+// step of another program never reaches the network.
+
+pub struct Ask {
+  name: text,
+  // Every range in force, joined by commas; "" for any.
+  range: text,
+  // The release whose line of compatible versions the answer stays in, "" for the newest.
+  line: text,
+  // The published library whose file says `use`, `name@version`: its needs are chosen together.
+  library: text,
+  // The lock that governs, "" for none, and whether the answer is recorded in it.
+  lock: text,
+  records: boolean
+}
+
+pub struct Answer {
+  // The version to load, "" for none.
+  version: text = "",
+  // The registry itself was asked and has nothing in range.
+  refused: boolean = false
+}
+
+// What the advisories say about a release this program loads.
+pub struct Said {
+  lines: vector<text> = [],
+  refusal: text = ""
+}
+
+struct Known {
+  name: text,
+  answer: Answer
+}
+
+// What was read and answered so far in this run: both passes and every file ask once.
+pub struct Kept {
+  index: JsonValue,
+  // The index came from the registry in this run.
+  asked: boolean,
+  have_index: boolean,
+  feed: JsonValue,
+  have_feed: boolean,
+  feed_there: boolean,
+  known: vector<Known>,
+  said: vector<text>
+}
+
+pub fn nothing_kept() -> Kept {
+  Kept { index: json_null(), asked: false, have_index: false, feed: json_null(), have_feed: false, feed_there: false, known: [], said: [] }
+}
+
+pub struct Registry {
+  // (Plain functions: what they keep is the field beside them.)
+  install: fn(Ask, Kept) -> Answer,
+  advise: fn(text, text, Kept) -> Said,
+  kept: Kept
+}
+
+fn no_answer(_ask: Ask, _kept: Kept) -> Answer { Answer {} }
+
+fn nothing_said(_name: text, _version: text, _kept: Kept) -> Said { Said {} }
+
+pub fn nobody() -> Registry {
+  Registry { install: no_answer, advise: nothing_said, kept: nothing_kept() }
+}
+
+// The answer for `ask`, the same one for every file of the run.
+pub fn answer(r: Registry, ask: Ask) -> Answer {
+  for k in r.kept.known {
+    if k.name == ask.name {
+      return Answer { version: k.answer.version, refused: k.answer.refused };
+    }
+  }
+  given = r.install;
+  a = given(ask, r.kept);
+  r.kept.known += [Known { name: ask.name, answer: a }];
+  a
+}
+
+// What is said about `name` at `version`, once.
+pub fn said(r: Registry, name: text, version: text) -> Said {
+  if r.kept.said.contains("{name}-{version}") {
+    return Said {};
+  }
+  r.kept.said += ["{name}-{version}"];
+  given = r.advise;
+  given(name, version, r.kept)
+}

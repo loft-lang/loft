@@ -50,6 +50,7 @@ use bgen_image;
 use state;
 use fill_run;
 use crt;
+use lil_shim;
 use script;
 use diagnostics;
 use lex_syntax_diag;
@@ -59,6 +60,7 @@ use sandbox;
 use lil_test_ann;
 use lil_test_diag;
 use debug_log;
+use lil_auto_install;
 
 pub struct TestOutcome {
   pub fn_name: text,
@@ -288,6 +290,7 @@ fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base
     return null;
   }
   e = el::new_el(p, base_file, false);
+  e.registry = lil_auto_install::registry();
   e.lib_dirs = libs.lib_dirs;
   e.flag_lib_dirs = libs.flag_lib_dirs;
   for ln in region.split('\n') {
@@ -562,6 +565,7 @@ pub fn compile_bundle_with_placed(
       el::load_base(ne, base, upto, types_upto);
       ne
     };
+    e.registry = lil_auto_install::registry();
     for ln in active_src.split('\n') {
       e.lines += [ln];
     }
@@ -819,6 +823,13 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   src_dir = parent_dir(f);
   anchor_dir = if src_dir == "" { "." } else { src_dir };
   img.source = anchor_dir;
+  why_c = lil_shim::load(b);
+  if why_c != "" {
+    rep.stop_code = 1;
+    rep.stop_reason = "loft: {why_c}";
+    rep.failed = 1;
+    return rep;
+  }
   crt::clear_args();
   for ua in ann.user_args {
     crt::add_arg(ua);
@@ -1103,6 +1114,11 @@ pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vec
   src_dir = parent_dir(prog_path);
   anchor_dir = if src_dir == "" { "." } else { src_dir };
   img.source = anchor_dir;
+  why_c = lil_shim::load(b);
+  if why_c != "" {
+    eprintln("loft: {why_c}");
+    return 1;
+  }
   crt::clear_args();
   eff_args = if len(user_args) > 0 { user_args } else { ann.user_args };
   for ua in eff_args {
@@ -1610,6 +1626,7 @@ pub fn diagnose_source_in_memory(
   ann = lil_test_ann::parse_annotations(raw_src);
   libs = resolve_libs(f, cli_libs, cli_project, ann);
   e = el::new_el(p, f, false);
+  e.registry = lil_auto_install::registry();
   e.lib_dirs = libs.lib_dirs;
   e.flag_lib_dirs = libs.flag_lib_dirs;
   el::load_base(e, std, upto, types_upto);

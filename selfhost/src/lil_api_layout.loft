@@ -1,0 +1,83 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I70 — how the records of a library lie in a store, for a user that keeps them there: its own types,
+// the types of others its `pub` items name, and those it hands on with `pub use`.  A record of another
+// library that nothing `pub` names is that library's own business.
+use ir;
+use lil_api_surface;
+use lil_compat;
+use sidecars;
+
+const DEF_ENUM = 3;
+const DEF_STRUCT = 5;
+const NO_TYPE = 65535;
+const MARK = "nn/1";
+
+// Which fields may be absent: `integer` and `integer?` lie the same and read differently.  The mark
+// in front says that it was looked at.
+fn absent_fields(b: const ir::Bundle, roots: const vector<integer>) -> text {
+  lines: vector<text> = [];
+  for d in b.data.definitions {
+    if d.known_type == NO_TYPE || !roots.contains(d.known_type) {
+      continue;
+    }
+    names: vector<text> = [];
+    for a in d.attributes {
+      match a.typedef[0] {
+        TyOptional => { names += [a.name]; },
+        _ => {}
+      }
+    }
+    if len(names) > 0 {
+      names.sort();
+      lines += ["{d.name}:{names.join(",")}"];
+    }
+  }
+  lines.sort();
+  if len(lines) == 0 { MARK } else { "{MARK};{lines.join(";")}" }
+}
+
+fn roots_of(b: const ir::Bundle, entry: text) -> vector<integer> {
+  dir = "{entry.dir()}/";
+  named: vector<integer> = [];
+  for x in b.data.definitions {
+    if x.pub_visible && x.position.file.starts_with(dir) {
+      for r in lil_api_surface::mentioned(b, x#index, true) {
+        // (`Box<T>` names both.)
+        d = b.data.definitions[r]!;
+        inner = [if d.instance_of < 0 { r } else { d.instance_of }];
+        for a in d.instance_args {
+          lil_api_surface::reached(a, inner);
+        }
+        named += [for n in inner if !named.contains(n) { n }];
+      }
+    }
+  }
+  passed = lil_api_surface::passed_on(b, entry);
+  out: vector<integer> = [];
+  for x in b.data.definitions {
+    if (x.def_type != DEF_STRUCT && x.def_type != DEF_ENUM) || x.name.starts_with("__") || x.name.contains("<") || x.known_type == NO_TYPE || ir::is_stdlib_source(x.position.file) {
+      continue;
+    }
+    d = x#index;
+    if x.position.file.starts_with(dir) || named.contains(d) || (x.pub_visible && lil_api_surface::handed_on(passed, b, d)) {
+      out += [x.known_type];
+    }
+  }
+  out
+}
+
+pub fn side(b: ir::Bundle, entry: text) -> lil_compat::Side {
+  roots = roots_of(b, entry);
+  l = sidecars::described(b.types, roots);
+  schema = absent_fields(b, roots);
+  // (The fuller form is for what the first one has no place for.)
+  sidecar = if l.root == "" && l.facts == "" {
+    "LOFT-DSCHEMA v1\nhash={l.hash}\nschema={schema}\n--\n{l.dump}"
+  } else {
+    "LOFT-DSCHEMA v3\nhash={l.hash}\nschema={schema}\n{if l.root == "" { "" } else { "root={l.root}\n" }}--\n{l.dump}--facts--\n{l.facts}"
+  };
+  lil_compat::Side { problem: "", members: lil_api_surface::surface(b, entry), dump: l.dump, schema: schema, sidecar: sidecar }
+}

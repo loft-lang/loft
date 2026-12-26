@@ -1350,8 +1350,8 @@ fn overload_as_value(e: el::El, vars: el_vars::Vars, set: integer, name: text) -
 // when it does not.
 pub fn via_enum(e: el::El, lib: text, via: text, member: text) -> integer {
   if !el::use_exists(e, lib) {
-    if !e.first_pass && !el_def_package::unknown_library(e, lib, e.at) {
-      el::diag_error(e, e.at, "Unknown library '{lib}'");
+    if !e.first_pass {
+      el_def_package::unknown_library(e, lib, e.at);
     }
     return -1;
   }
@@ -1414,7 +1414,8 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     if !el::use_exists(e, name) {
       // (`@FR-F-Reach`: a library file of that name is there, so the qualifier is a `use` this
       // file forgot — reported as a call to an unknown function is, `Never`.)
-      if !e.first_pass && el::def_nr(e, name) < 0 && el_def_package::unknown_library(e, name, e.at) {
+      if !e.first_pass && el::def_nr(e, name) < 0 {
+        el_def_package::unknown_library(e, name, e.at);
         return ex(ir::NdNull, ir::TyNever);
       }
       el::refuse(e, "a qualified name");

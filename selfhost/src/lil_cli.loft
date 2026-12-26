@@ -28,16 +28,17 @@ use lil_c_driver;
 use lil_fmt;
 use lil_fix;
 use lil_intel;
+use lil_compat_cmd;
 use lil_project;
 use lil_new;
 use lil_migrate_long;
 use lil_library_image;
 use lil_per_file;
 use lil_registry;
+use lil_package;
 use lil_targets;
 use lil_interactive;
-
-pub const LOFT_VERSION = "2026.12.0";
+use loft_version::LOFT_VERSION;
 
 fn is_output_path(s: text) -> boolean {
   s != "" && !s.starts_with("-") && !s.ends_with(".loft")
@@ -880,10 +881,16 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       return lil_intel::run_tag(rest);
     } else if a == "api-surface" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_intel::run_api_surface(rest);
-    } else if a == "api" {
+      std_rc = 0;
+      std = resolve_std_bundle(path_dir, path_given, std_rc);
+      if std == null { return std_rc; }
+      return lil_compat_cmd::run_api_surface(std!, rest);
+    } else if a == "compat" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_intel::run_api(rest, discover_loft_root(path_dir, path_given));
+      std_rc = 0;
+      std = resolve_std_bundle(path_dir, path_given, std_rc);
+      if std == null { return std_rc; }
+      return lil_compat_cmd::run_compat(std!, rest, lil_install::running_version(LOFT_VERSION));
     } else if a == "layout" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       std_rc = 0;
@@ -903,14 +910,14 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       return lil_interactive::run_debugger(std!, rest, lib_dirs, project_dir);
     } else if a == "package" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_registry::run_package(rest);
+      return lil_package::run_package(rest);
     } else if a == "build-native" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       rt_dir = resolve_runtime_dir(discover_loft_root(path_dir, path_given));
       return lil_registry::run_build_native(rest, rt_dir);
-    } else if ["verify-self", "install", "pin", "update", "audit", "search", "info", "list-installed", "registry", "bundle", "publish", "compat", "yank", "maintain-registry", "self-update"].contains(a) {
+    } else if ["verify-self", "install", "pin", "update", "audit", "api", "search", "info", "list-installed", "registry", "bundle", "publish", "yank", "maintain-registry", "self-update"].contains(a) {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_registry::run_command(a, rest, LOFT_VERSION, stdlib_source(path_dir, path_given));
+      return lil_registry::run_command(a, rest, LOFT_VERSION, stdlib_source(path_dir, path_given), "{discover_loft_root(path_dir, path_given)}/default");
     } else if a == "generate" {
       eprintln("loft generate: a package's native part is written in C, not Rust, so there are no Rust stubs to generate.  List the C sources under `[c] shim = \"c/<file>.c\"` in loft.toml and bind each function with a `#c` declaration in the package's loft source (`loft new --native <name>` scaffolds one).");
       return 1;

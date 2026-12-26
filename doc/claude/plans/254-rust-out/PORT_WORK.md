@@ -110,11 +110,21 @@ The reading found more of the same, cured with them:
   `tests/scripts/a-slice-that-replaces-what-it-reads-keeps-its-elements.loft`.
 - A vector `if` that answers a variable was refused everywhere but at a direct bind:
   `tests/scripts/a-vector-if-that-answers-a-variable-is-read-in-every-position.loft`.
+- A `vector<T>?` answered by a comprehension or by a bare call, and a nullable vector proven present
+  and written into a field, were refused:
+  `tests/scripts/a-nullable-vector-answer-is-delivered-from-every-tail.loft`.
+- A library was used without a `use` (`@FR-Disp-Trigger`) nowhere: `el_triggers.loft`,
+  `el_auto_use.loft`, `selfhost/tests/triggers_test.loft`.
+- A `use` was looked for in fewer places than the Rust looks in (`LOFT_LIB`, `~/.loft/lib` and the
+  newest copy in the registry's cache were missing), and a package that asks for another loft was
+  loaded all the same: `library_road` in `el_def_package.loft`, `loft_version.loft`.
 - A chain of 700 `else if` is legal and ended the elaborator on its call stack; the stages now get
   256 MB of it.
 
 Left: `lil_middle` copies a node's children at each level of such a chain
-([README § Where the port's time goes](README.md#where-the-ports-time-goes)).
+([README § Where the port's time goes](README.md#where-the-ports-time-goes)); a write through
+`place!` (`r.n! += 1`) is refused, its meaning not ruled; and a closure answered by a call and
+stored in a struct field, which the Rust refuses, is accepted and ends in a crash.
 
 ## Part 5 — The port's package tool does what it says
 
@@ -123,19 +133,20 @@ installing](README.md#the-registry-and-installing)).  Done: a signature decides 
 an advisory feed is used, and the lock and the index decide the bytes; a release is chosen by range,
 yank, deprecation, prerelease, floor and declared break; an advisory refuses or warns, and `audit`
 reads the feed; `pin` writes the lock the compiler reads, under the home the compiler reads; the
-cache and the lock are replaced whole; a manifest is read in the shapes the Rust reads.  The code is
-`selfhost/src/lil_{integrity,release,lock,manifest,advisory,registry_cache,install,package,registry_cmd}.loft`,
-the tests are `selfhost/tests/{integrity,release,registry_cache,registry_cmd}_test.loft`: they need
+cache and the lock are replaced whole; a manifest is read in the shapes the Rust reads; `search`
+finds a function by its name, in the index and in the standard library; an install writes the stubs of
+a library's API; the same tree packs to the same bytes; `api`, `api-surface`, `compat`, `yank` and
+`publish` do what the Rust's do; and a `use` nothing nearer answers installs the release it needs.
+The code is `selfhost/src/lil_*.loft`, the tests are in `selfhost/tests/`, one file for each: they need
 no Rust, no network and no real key.
 
 | Order | What is left | State |
 |---|---|---|
-| 1 | `loft self-update` is not ported: it says so and answers 1 | run |
-| 2 | `loft search` looks at a package's name, description and categories; not at the functions in the index's `api` lists, nor at the standard library's | read |
-| 3 | The prebuilt library artifacts of a release, and the stubs of an installed library's API (`write_api_stubs`), are not made by `install`, `pin` and `update` | read |
-| 4 | `loft package` packs `<name>-<version>/` as an install needs it, but through `tar`: the same tree does not give the same bytes twice, which the reproducible-build check needs | read |
-| 5 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day | run |
-| 6 | The maps of method names to packages (`triggers.json`), the publishing commands and `compat floor` | read |
+| 1 | `loft self-update` is not ported: it says so and answers 1; it needs the build's day first (row 2) | run |
+| 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day | run |
+| 3 | `maintain-registry` | read |
+| 4 | `loft layout` compares a `.dschema`; accepting, checking and releasing a `layout.lock` is missing, and with it the step of `loft package` that keeps the released layout | read |
+| 5 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
 
 **Done when** each row is ported with a test that needs no Rust, and the package tool's rows in
 `src-ledger-judged.tsv` read `covered`.
@@ -184,14 +195,33 @@ line was read here; the rest is the ledger pass's reading; none was run.
 
 | Order | Fault | Where | Checked |
 |---|---|---|---|
-| 1 | A cached native binary is run on `exists && is_file`: no refusal of one that is group-writable, a link or setuid | `lil_c_driver.loft` | in the source |
-| 3 | The `#c` check carries arity only: no refusal of a record, nullable or float parameter or a return mismatch; `long` is 64 bits and `char` signed on every target | `el_definitions.loft`, `cgen_clibs.loft` | read |
-| 7 | A C shim is taken by its date, with no key over its source and headers | `lil_c_driver.loft` | read |
-| 8 | The operator table is not compared with the standard library at load; an operator added mid-list shifts every later one | `lib/loft_vm` | read |
-| 10 | A path with more `..` than it has directories resolves to a file at the root | `per_file::found_file` | read |
-| 11 | The store-records checker has no keyed re-mint rule | `store_records*.loft` | read |
-| 12 | The image gate cuts the facts off before comparing, and the sidecar's byte order is a constant | `loft_image_gate_text` in `src/c/loft_image.h`; `sidecars.loft` | read |
-| 13 | One GET and no retry on 502, 503, 504; a child never waited for stays in a table of 256 | `src/c/loft_net.h`, `loft_process.h` | read |
+| 11 | The store-records checker has no keyed re-mint rule (Part 9, item 2) | `store_records*.loft` | read |
+
+Done, each with a test that is red on its fault:
+
+| Row | What holds now | Test |
+|---|---|---|
+| 1 | A kept binary or shared library is run only when it is a file of this user's that nobody else can write, no link, not setuid (`lil_kept_file`) | `selfhost/tests/kept_file_test.loft` |
+| 3 | A `#c` signature is read in one place, `loft_ir::c_signature`, for the front end's check, the C writer and the interpreter.  What Rust refuses is refused in its words; `long` and `char` are the machine's own.  The interpreter takes back a text and a pointer and passes 32 arguments | `lib/loft_ir/tests/c_signature_test.loft`; `tests/scripts/a-c-signature-that-does-not-fit-its-declaration-is-refused.loft`, `what-a-c-function-answers-is-held-as-its-declaration-says.loft` |
+| 7 | A package's C shim is built from all its sources, under a key over them and every header they include (`lil_shim`) | `selfhost/tests/shim_test.loft` |
+| 8 | A standard library whose operators are not the interpreter's own, number for number, is refused before anything runs (`op_names`; the names are generated beside the bodies) | `lib/loft_vm/tests/op_names_test.loft` |
+| 10 | A stored name with more `..` than there are directories names no file | `lib/loft_ir/tests/loft_ir_test.loft` |
+| 12 | A sidecar cut off before its facts is refused, as Rust's interpreter refuses it; a compiled program read the image | `tests/scripts/a-sidecar-that-is-not-one-refuses-its-image.loft` |
+| 13 | A GET is asked again on 502, 503 and 504, three times in all.  A program started and forgotten is let go of once it ends, its exit code kept: 300 of them left 301 dead entries in the process table, in Rust's interpreter too | `lib/process/tests-unix/many.loft` |
+
+**C packages.**  Row 7 was larger than read: no package with a C shim worked on the port, neither
+interpreted ("not found in the process") nor compiled (undefined references), and `optional-libs` was
+read under another spelling.  Four things are left:
+
+- a program written with `--out` does not carry the libraries its packages ship;
+- the interpreter looks a symbol up in the first library that has it, not in its own package's;
+- a symbol a package's own shim defines still counts as one its optional library must have;
+- on an Apple ARM machine the interpreter passes a ninth and later argument in 8 bytes each, where that
+  machine packs them (Rust: `c_call::stack_image`).
+
+**Not a gap** (row 12): the sidecar's facts say whether a field may be null, and neither compiler
+compares them, so an image is read as it is after `integer` became `integer?`.  Rust has the comparison,
+but no running program gives it its input.  The byte order is written as little: no target is big-endian.
 
 Done with Part 5: a package name is checked before it is joined into a path
 (`lil_manifest::is_package_name`; `loft new ../x` wrote outside the directory), `loft new` makes the

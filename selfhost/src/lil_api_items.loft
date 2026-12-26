@@ -1,0 +1,295 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — what a source offers to others: its `pub` items, each the whole declaration on one line, with
+// the comment above it and, for a type, every member a program has to name.  `loft search` looks
+// through them; they are read from the text alone, so a source that does not compile has them too.
+
+// A field or a variant, and the comment that goes with it.
+pub struct Member {
+  text: text,
+  said: text
+}
+
+pub struct Item {
+  // The declaration; a type's holds its members too (`pub struct Rect { rx: float, … }`).
+  sig: text,
+  // The `//` lines right above it, or the comment behind it where there are none.
+  doc: vector<text>,
+  // The declaration without the members.
+  head: text,
+  members: vector<Member>
+}
+
+// The items under one `// --- Name ---` line.
+pub struct Section {
+  name: text,
+  items: vector<Item>
+}
+
+struct Walk {
+  src: text,
+  at: integer,
+  line: integer
+}
+
+pub fn squash(s: text) -> text {
+  out = "";
+  gap = false;
+  for c in s {
+    if c.is_whitespace() {
+      gap = out != "";
+    } else {
+      if gap { out += " "; }
+      gap = false;
+      out += "{c}";
+    }
+  }
+  out
+}
+
+fn line_end(src: text, at: integer) -> integer {
+  i = at;
+  #decreases size(src) - i
+  while i < size(src) && src.byte_at(i) != 10 { i += 1; }
+  i
+}
+
+// Just past the literal that opens at `at`; one never closed ends with its line.
+fn past_literal(src: text, at: integer) -> integer {
+  quote = src.byte_at(at);
+  i = at + 1;
+  #decreases size(src) - i
+  while i < size(src) && src.byte_at(i) != 10 {
+    b = src.byte_at(i);
+    i += if b == 92 && i + 1 < size(src) && src.byte_at(i + 1) != 10 { 2 } else { 1 };
+    if b == quote { break; }
+  }
+  i
+}
+
+fn comment_at(src: text, at: integer) -> boolean {
+  src.byte_at(at) == 47 && at + 1 < size(src) && src.byte_at(at + 1) == 47
+}
+
+// What a comment says, without its slashes.
+fn said(comment: text) -> text {
+  i = 0;
+  #decreases size(comment) - i
+  while i < size(comment) && comment.byte_at(i) == 47 { i += 1; }
+  "{comment[i..size(comment)].trim()}"
+}
+
+fn keep_member(read: text, above: vector<text>, out: &vector<Member>) {
+  m = read.trim();
+  #decreases size(m)
+  while m.starts_with("pub ") { m = m[4..size(m)].trim(); }
+  if m != "" { out += [Member { text: squash(m), said: above.join(" ") }]; }
+}
+
+// The members of the body `w` stands in: each ends at a comma or a `;` — a method of an interface at
+// the end of its line too — outside any inner bracket.  A comment behind a member is that member's, the
+// lines before one are its own.  `w` is left just past the closing brace.
+fn members_of(w: Walk, by_line: boolean) -> vector<Member> {
+  out: vector<Member> = [];
+  src = w.src;
+  depth = 0;
+  read = "";
+  above: vector<text> = [];
+  ended_on = -1;
+  from = w.at;
+  #ends "each round moves on in the source"
+  while w.at < size(src) {
+    b = src.byte_at(w.at);
+    if b == 34 || b == 39 {
+      w.at = past_literal(src, w.at);
+    } else if comment_at(src, w.at) {
+      read += src[from..w.at];
+      stop = line_end(src, w.at);
+      what = said(src[w.at..stop]);
+      if read.trim() == "" && w.line == ended_on {
+        last = len(out) - 1;
+        if last >= 0 && out[last]!.said == "" { out[last].said = what; }
+      } else {
+        above += [what];
+      }
+      w.at = stop;
+      from = stop;
+    } else if b == 10 {
+      read += src[from..w.at];
+      if by_line && depth == 0 && read.trim() != "" {
+        keep_member(read, above, out);
+        read = "";
+        above = [];
+        ended_on = w.line;
+      } else {
+        read += " ";
+      }
+      w.at += 1;
+      w.line += 1;
+      from = w.at;
+    } else if depth == 0 && (b == 44 || b == 59 || b == 125) {
+      read += src[from..w.at];
+      keep_member(read, above, out);
+      read = "";
+      above = [];
+      ended_on = w.line;
+      w.at += 1;
+      from = w.at;
+      if b == 125 { break; }
+    } else {
+      if b == 40 || b == 91 || b == 123 { depth += 1; }
+      if b == 41 || b == 93 || b == 125 { depth -= 1; }
+      w.at += 1;
+    }
+  }
+  out
+}
+
+fn kind_of(line: text) -> text {
+  words = squash(line).split(' ');
+  k = words[1] ?? "";
+  if k == "value" { words[2] ?? "" } else { k }
+}
+
+// The item whose first line starts at `w`, which is left at the start of a line after it.  (A
+// function's body stays to be walked: it holds no item, and ends a comment above it.)
+fn item_at(w: Walk) -> Item {
+  src = w.src;
+  first = w.line;
+  kind = kind_of(src[w.at..line_end(src, w.at)]);
+  typed = ["struct", "enum", "interface"].contains(kind);
+  depth = 0;
+  head = "";
+  behind = "";
+  from = w.at;
+  body = false;
+  #ends "each round moves on in the source"
+  while w.at < size(src) {
+    b = src.byte_at(w.at);
+    if b == 34 || b == 39 {
+      w.at = past_literal(src, w.at);
+    } else if comment_at(src, w.at) {
+      head += src[from..w.at];
+      stop = line_end(src, w.at);
+      if w.line == first && behind == "" { behind = said(src[w.at..stop]); }
+      w.at = stop;
+      from = stop;
+    } else if b == 10 {
+      head += src[from..w.at];
+      w.at += 1;
+      w.line += 1;
+      from = w.at;
+      // It goes on inside brackets, behind a `,`, `->` or `=`, and before a line that opens with
+      // `->`, `)` or — a type's — the brace.
+      h = head.trim_end();
+      next = src[w.at..line_end(src, w.at)].trim();
+      if !(depth > 0 || h.ends_with(",") || h.ends_with("->") || h.ends_with("=") || next.starts_with("->") || next.starts_with(")") || typed && next.starts_with("{{")) {
+        break;
+      }
+      head += " ";
+    } else if depth <= 0 && b == 123 {
+      head += src[from..w.at];
+      w.at += 1;
+      from = w.at;
+      body = true;
+      break;
+    } else if depth <= 0 && b == 59 {
+      head += src[from..w.at];
+      stop = line_end(src, w.at);
+      #ends "each round moves on to the end of the line"
+      while w.at < stop && !comment_at(src, w.at) { w.at += 1; }
+      if w.at < stop && w.line == first && behind == "" { behind = said(src[w.at..stop]); }
+      w.at = stop + 1;
+      w.line += 1;
+      from = w.at;
+      break;
+    } else {
+      if b == 40 || b == 91 { depth += 1; }
+      if b == 41 || b == 93 { depth -= 1; }
+      w.at += 1;
+    }
+  }
+  if from < w.at { head += src[from..min(w.at, size(src))]; }
+  members: vector<Member> = [];
+  if body {
+    if typed { members = members_of(w, kind == "interface"); }
+    w.at = line_end(src, w.at) + 1;
+    w.line += 1;
+  }
+  h = squash(head);
+  inner = [for m in members { m.text }].join(", ");
+  Item {
+    sig: if len(members) == 0 { h } else { "{h} {{ {inner} }}" },
+    doc: if behind == "" { [] } else { [behind] },
+    head: h,
+    members: members
+  }
+}
+
+// The name in a `// --- Name ---` line, "" for any other.
+fn heading(line: text) -> text {
+  if !line.starts_with("// ---") || !line.ends_with("---") {
+    return "";
+  }
+  a = 0;
+  #decreases size(line) - a
+  while a < size(line) && [47, 45, 32].contains(line.byte_at(a)) { a += 1; }
+  z = size(line);
+  #decreases z
+  while z > a && [45, 32].contains(line.byte_at(z - 1)) { z -= 1; }
+  "{line[a..z]}"
+}
+
+pub fn sections(src: text) -> vector<Section> {
+  out: vector<Section> = [];
+  name = "General";
+  items: vector<Item> = [];
+  doc: vector<text> = [];
+  w = Walk { src: src, at: 0, line: 0 };
+  #ends "each round moves on in the source"
+  while w.at < size(src) {
+    stop = line_end(src, w.at);
+    line = src[w.at..stop].trim();
+    if line.starts_with("pub ") {
+      item = item_at(w);
+      if len(doc) > 0 { item.doc = doc; }
+      items += [item];
+      doc = [];
+      continue;
+    }
+    under = heading(line);
+    if under != "" {
+      if len(items) > 0 { out += [Section { name: name, items: items }]; }
+      items = [];
+      name = under;
+      doc = [];
+    } else if line.starts_with("//") {
+      doc += [said(line)];
+    } else if !line.starts_with("#") {
+      doc = [];
+    }
+    w.at = stop + 1;
+    w.line += 1;
+  }
+  if len(items) > 0 { out += [Section { name: name, items: items }]; }
+  out
+}
+
+// The functions and types of a source: what a program can call or use.  (A constant is not among
+// them.)
+pub fn callable(src: text) -> vector<Item> {
+  out: vector<Item> = [];
+  for s in sections(src) {
+    for i in s.items {
+      for k in ["fn", "operator", "struct", "value struct", "enum", "type", "typedef", "interface"] {
+        if i.sig.starts_with("pub {k} ") {
+          out += [i];
+          break;
+        }
+      }
+    }
+  }
+  out
+}

@@ -1,0 +1,160 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — a `use` of a published library that nothing nearer answers installs it: the newest release
+// the declarations in force accept (PACKAGES.md § Resolution order).  Off under `LOFT_OFFLINE` and
+// `LOFT_NO_AUTO_INSTALL`.
+
+use el_ask_registry;
+use lil_advisory;
+use lil_install;
+use lil_registry_cache;
+use lil_release;
+use loft_version::LOFT_VERSION;
+
+fn is_set(name: text) -> boolean {
+  (env_variable(name) ?? "-") != "-"
+}
+
+// Who answers for a command line.
+pub fn registry() -> el_ask_registry::Registry {
+  el_ask_registry::Registry { install: install, advise: advise, kept: el_ask_registry::nothing_kept() }
+}
+
+fn install(ask: el_ask_registry::Ask, kept: el_ask_registry::Kept) -> el_ask_registry::Answer {
+  if is_set("LOFT_OFFLINE") || is_set("LOFT_NO_AUTO_INSTALL") {
+    return el_ask_registry::Answer {};
+  }
+  installed(ask, kept, lil_install::default_options(lil_install::running_version(LOFT_VERSION)))
+}
+
+// `kept.index`, read again from the registry with `refresh`; why it cannot be.
+fn read_index(kept: el_ask_registry::Kept, refresh: boolean, o: const lil_install::Options) -> text {
+  dir = lil_registry_cache::cache_in(o.home);
+  path = "{dir}/{lil_registry_cache::index_document(o.url).file}";
+  if !refresh && kept.have_index {
+    return "";
+  }
+  if !refresh && !lil_registry_cache::older_than(path, 3600) {
+    // (Read as it lies: it only chooses among what is installed, and whatever is still to be
+    // fetched is chosen again from the verified index.)
+    kept.index = json_parse(text_from_bytes(lil_registry_cache::read_or_empty(path)));
+    kept.have_index = lil_release::index_problem(kept.index) == "";
+    if kept.have_index {
+      return "";
+    }
+  }
+  got = lil_install::load_index(asking(o, refresh), false);
+  why = if got.problem != "" { got.problem } else { got.too_old };
+  if why != "" {
+    return why;
+  }
+  kept.index = got.index;
+  kept.have_index = true;
+  kept.asked = true;
+  ""
+}
+
+// These options with no project in force.
+fn asking(o: const lil_install::Options, refresh: boolean) -> lil_install::Options {
+  lil_install::Options { home: o.home, url: o.url, project: o.project, allow_unsigned: o.allow_unsigned, refresh: refresh, offline: o.offline, prereleases: false, allow_stale: false, lock_path: "", running: o.running, keys: o.keys }
+}
+
+// What the ask comes to: the range narrowed to the version the library's own needs settle on
+// together, and the line it then no longer needs.
+struct Choice {
+  range: text,
+  line: text
+}
+
+fn choice(ask: const el_ask_registry::Ask, index: const JsonValue, o: const lil_install::Options) -> Choice {
+  at = ask.library.find("@") ?? -1;
+  if ask.line != "" && at > 0 {
+    set = lil_release::plan(index, ask.library[..at], "={ask.library[at + 1..]}", "", lil_install::project_of(asking(o, false)));
+    if set.problem == "" {
+      for t in set.taken {
+        if t.name == ask.name {
+          return Choice { range: "={t.release.version}", line: "" };
+        }
+      }
+    }
+  }
+  Choice { range: ask.range, line: ask.line }
+}
+
+pub fn installed(ask: el_ask_registry::Ask, kept: el_ask_registry::Kept, o: lil_install::Options) -> el_ask_registry::Answer {
+  none = el_ask_registry::Answer {};
+  // (The toolchain is in the index and is no library.)
+  if ask.name == "loft" {
+    return none;
+  }
+  o.lock_path = ask.lock;
+  why = read_index(kept, false, o);
+  if why == "" {
+    c = choice(ask, kept.index, o);
+    p = lil_release::plan(kept.index, ask.name, c.range, c.line, lil_install::project_of(o));
+    // A release published since the index was fetched is not in it: a miss asks once more.
+    if p.problem != "" && !kept.asked {
+      _ = read_index(kept, true, o);
+      c = choice(ask, kept.index, o);
+      p = lil_release::plan(kept.index, ask.name, c.range, c.line, lil_install::project_of(o));
+    }
+    if lil_release::package_of(kept.index, ask.name) == null {
+      return none;
+    }
+    if p.problem == "" && all_there(p, o) && (!ask.records || lil_install::is_locked(p, o)) {
+      return el_ask_registry::Answer { version: version_in(p, ask.name) };
+    }
+    if p.problem == "" {
+      r = lil_install::install_in_line(lil_install::source(asking(o, false)), ask.name, c.range, c.line, ask.records, o);
+      for n in r.installed { eprintln("[registry] installed {n}"); }
+      why = r.problem;
+      if why == "" {
+        return el_ask_registry::Answer { version: version_in(p, ask.name) };
+      }
+    } else {
+      why = p.problem;
+    }
+  }
+  // (What follows may still find a copy, so this is a notice and no error.)
+  eprintln("[registry] auto-install failed for {ask.name}: {why}");
+  el_ask_registry::Answer { refused: kept.asked }
+}
+
+fn all_there(p: const lil_release::Plan, o: const lil_install::Options) -> boolean {
+  dir = lil_registry_cache::cache_in(o.home);
+  for t in p.taken {
+    if !exists("{dir}/{t.name}-{t.release.version}/loft.toml") {
+      return false;
+    }
+  }
+  true
+}
+
+fn version_in(p: const lil_release::Plan, name: text) -> text {
+  for t in p.taken {
+    if t.name == name {
+      return t.release.version;
+    }
+  }
+  ""
+}
+
+// @C167 — what the advisories on this machine say about a release the program loads.  Only a
+// verified copy counts, and none is fetched here: an install brings it up to date.
+fn advise(name: text, version: text, kept: el_ask_registry::Kept) -> el_ask_registry::Said {
+  if !kept.have_feed {
+    kept.have_feed = true;
+    o = lil_install::default_options(LOFT_VERSION);
+    o.offline = true;
+    got = lil_install::load_feed(o);
+    kept.feed_there = got.there;
+    kept.feed = got.feed;
+  }
+  if !kept.feed_there {
+    return el_ask_registry::Said {};
+  }
+  a = lil_advisory::assess(kept.feed, name, version, is_set("LOFT_STRICT_SECURITY"), lil_install::waived());
+  el_ask_registry::Said { lines: a.lines, refusal: a.refusal }
+}

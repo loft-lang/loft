@@ -36,6 +36,10 @@ use el_definitions;
 use el_diag;
 use per_file;
 use el_headers;
+use el_auto_use;
+use loft_version;
+use el_ask_registry;
+use diagnostics;
 
 fn note_placed_use(e: el::El, into_src: integer, qual: text, lib_src: integer) {
   if !e.placed.per_file || qual == "" || lib_src < 0 || into_src == lib_src {
@@ -75,6 +79,7 @@ pub fn use_region(e: el::El, items: vector<integer>) {
   }
   if !had_use && e.source != el::STD_SOURCE {
     auto_use_qualified_refs(e);
+    el_auto_use::reach(e);
   }
   apply_pending_imports(e);
 }
@@ -96,27 +101,40 @@ fn auto_use_qualified_refs(e: el::El) {
   if len(refs) == 0 {
     return;
   }
-  root = package_root(e.file);
   for name in refs {
-    if el::use_exists(e, name) {
-      lsrc = el::get_source(e, name);
-      if len([for pi in e.applied_imports if pi.for_source == e.source && pi.lib_source == lsrc { 1 }]) == 0 {
-        e.applied_imports += [el::PendingImport { for_source: e.source, lib_source: lsrc, star: false, names: [], public: false }];
-      }
-    } else if el::def_nr(e, name) < 0 {
-      f = if root != "" { package_lib_path(e, name, root) } else { "" };
-      if f == "" {
-        f = lib_path(e, name);
-      }
-      if f != "" {
-        load_library(e, name, "", f);
-        if el::use_exists(e, name) {
-          lsrc = el::get_source(e, name);
-          e.applied_imports += [el::PendingImport { for_source: e.source, lib_source: lsrc, star: false, names: [], public: false }];
-        }
-      }
+    if el::use_exists(e, name) || el::def_nr(e, name) < 0 {
+      reach_by_name(e, name);
     }
   }
+}
+
+// The library `name` loaded for this file without a `use`, where it is not yet: only its
+// qualifier and its methods are reached, never its names.  False where there is none.
+pub fn reach_by_name(e: el::El, name: text) -> boolean {
+  if !el::use_exists(e, name) {
+    road = library_road(e, name);
+    if road.entry == "" || refused_by_its_floor(e, name, road.entry) {
+      return false;
+    }
+    // A package that names itself (`graphics::color_r` in `graphics.loft`) is this file.
+    if el::absolute(road.entry) == el::absolute(e.file) {
+      el::use_alias(e, name, e.source);
+    } else {
+      heed_advisories(e, name, road.version, -1);
+      if road.registry {
+        undeclared_registry_dep(e, name, -1);
+      }
+      load_library(e, name, "", road.entry);
+    }
+    if !el::use_exists(e, name) {
+      return false;
+    }
+  }
+  lsrc = el::get_source(e, name);
+  if len([for pi in e.applied_imports if pi.for_source == e.source && pi.lib_source == lsrc { 1 }]) == 0 {
+    e.applied_imports += [el::PendingImport { for_source: e.source, lib_source: lsrc, star: false, names: [], public: false }];
+  }
+  true
 }
 
 // One `use`: the library found and loaded, then its import queued.  A bare `use lib;` binds only
@@ -239,24 +257,20 @@ fn use_decl(e: el::El, it: integer) {
   if el::use_exists(e, lib) {
     module_name_clash(e, lib, root, use_at);
   }
-  if root != "" && !el::use_exists(e, lib) {
-    own_entry = package_lib_path(e, lib, root);
-    if own_entry == "" {
-      el::refuse(e, "a `use` inside a package (its manifest resolves it)");
-      return;
-    }
-    load_library(e, lib, alias, own_entry);
-    if !el::use_exists(e, lib) {
-      return;
-    }
-  }
   if !el::use_exists(e, lib) {
-    f = lib_path(e, lib);
-    if f == "" {
-      el::refuse(e, "a library found only by a manifest or the registry");
+    road = library_road(e, lib);
+    if road.entry == "" {
+      el::diag_error(e, use_at, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages" }}");
       return;
     }
-    load_library(e, lib, alias, f);
+    if refused_by_its_floor(e, lib, road.entry) {
+      return;
+    }
+    heed_advisories(e, lib, road.version, use_at);
+    if road.registry {
+      undeclared_registry_dep(e, lib, use_at);
+    }
+    load_library(e, lib, alias, road.entry);
     if !el::use_exists(e, lib) {
       return;
     }
@@ -538,8 +552,8 @@ pub fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
   ""
 }
 
-// A TOML string or single-line string array (`"a"` or `["a", "b"]`).
-fn toml_string_list(v: text) -> vector<text> {
+// A TOML list: one string with commas (`"a, b"`), or a single-line string array (`["a", "b"]`).
+pub fn toml_string_list(v: text) -> vector<text> {
   out: vector<text> = [];
   s = v.trim();
   if s == "" {
@@ -558,14 +572,16 @@ fn toml_string_list(v: text) -> vector<text> {
     }
     return out;
   }
-  u = toml_unquote(s);
-  if u != "" {
-    out += [u];
+  for part in toml_unquote(s).split(',') {
+    u = part.trim();
+    if u != "" {
+      out += [u];
+    }
   }
   out
 }
 
-// `Parser::register_c_libraries`: record `[c] libs`, `shim`, and `optional_libs` of `f`'s package
+// `Parser::register_c_libraries`: record `[c] libs`, `shim`, and `optional-libs` of `f`'s package
 // once per bundle so emitted C carries the same `loft_clibs` / `loft_cboundlibs` metadata as Rust.
 pub fn register_package_c_libraries(e: el::El, f: text) {
   if e.default || f == "" {
@@ -578,7 +594,7 @@ pub fn register_package_c_libraries(e: el::El, f: text) {
   toml = "{pkg_dir}/loft.toml";
   c_libs = toml_string_list(toml_raw(toml, "[c]", 0, "libs"));
   c_shims = toml_string_list(toml_raw(toml, "[c]", 0, "shim"));
-  c_opt = toml_string_list(toml_raw(toml, "[c]", 0, "optional_libs"));
+  c_opt = toml_string_list(toml_raw(toml, "[c]", 0, "optional-libs"));
   if len(c_libs) == 0 && len(c_shims) == 0 && len(c_opt) == 0 {
     return;
   }
@@ -759,7 +775,7 @@ fn package_entry(dir: text, id: text) -> text {
 // `Parser::probe_flag_lib_dirs`: the first `--lib` directory (`e.flag_lib_dirs`, then
 // `LOFT_ELAB_LIB`, in order) that answers `id` — its flat `<dir>/<id>.loft`, else the package
 // there (`lib_path_manifest`); "".
-fn flag_lib_entry(e: el::El, id: text) -> text {
+pub fn flag_lib_entry(e: el::El, id: text) -> text {
   for dir in e.flag_lib_dirs {
     if dir != "" {
       if exists("{dir}/{id}.loft") {
@@ -788,7 +804,7 @@ fn flag_lib_entry(e: el::El, id: text) -> text {
 // `Parser::lib_path_manifest_resolve`: the entry of package `id` found in `dir` — `dir` itself
 // when it is that package (its last name is `id` and it holds a manifest, loft#408), else
 // `<dir>/<id>` — where that directory and its entry exist; "".
-fn manifest_entry_in(dir: text, id: text) -> text {
+pub fn manifest_entry_in(dir: text, id: text) -> text {
   last = if script_dir(dir) == "" { dir } else { dir[size(script_dir(dir)) + 1..] };
   pkg = if last == id && exists("{dir}/loft.toml") { dir } else { "{dir}/{id}" };
   if !exists(pkg) {
@@ -797,112 +813,301 @@ fn manifest_entry_in(dir: text, id: text) -> text {
   package_entry(pkg, id)
 }
 
-// `Parser::lib_path` for a `use` in a file inside the package at `root`, in its order (`@C173`):
-// the package's own name; a `--lib` directory (unless a module sits beside the file); a
-// `{ path = … }` dependency of the nearest manifest, then of the program's root manifest
-// (`probe_manifest_path_dep`, `probe_root_path_dep`); then, for a name the governing lock pins,
-// a module beside the file or that version's registry install (`resolve_pinned`); for any other
-// name the directory probes and the flat module beside the file.  Every candidate inside the
-// package passes the dependency-shadow guard (`blocked`).  "" where nothing answers, and where
-// a road this port does not carry could (`LOFT_LIB`, an installed package, an auto-install or
-// the registry cache's newest version) — the `use` is then refused.
-fn package_lib_path(e: el::El, id: text, root: text) -> text {
+// Where a `use` is answered from: the library's file, "" for none; whether only the registry's
+// cache had it; and, for none, what the declarations asked that no cached copy meets.
+pub struct Road {
+  pub entry: text = "",
+  pub registry: boolean = false,
+  // …at which version.
+  pub version: text = "",
+  pub unmet: text = ""
+}
+
+// `Parser::lib_path`, in its order (`@C173`): what this run says, then what the project declares,
+// then what merely lies in a directory.  The package's own name; a `--lib` directory, unless a
+// module lies beside the file; a `{ path = … }` dependency of the file's package, then of the
+// program's.  Next, for a name the governing lock pins, only a module beside the file or that
+// version's install.  For any other name the working directory's and the file's `lib/`, a sibling
+// package, the directory named after the file, the run's library directories, `LOFT_LIB`,
+// `~/.loft/lib`, a module beside the file, the newest copy in the registry's cache its
+// declarations accept, and the directory above `tests/`.  A candidate inside the package is no
+// answer for a name its manifest declares (`shadowed`); a `--lib` copy always is one.
+pub fn library_road(e: el::El, id: text) -> Road {
   cur_dir = script_dir(e.file);
   base_dir = tests_base_dir(cur_dir);
+  root = package_root(e.file);
   prog = if e.entry != "" { e.entry } else { e.file };
-  f = own_package_entry(root, id);
-  if f == "" && !exists("{beside_dir(e.file)}/{id}.loft") {
+  prog_root = package_root(prog);
+  beside = "{beside_dir(e.file)}/{id}.loft";
+  f = if root != "" { own_package_entry(root, id) } else { "" };
+  if f == "" && !exists(beside) {
     f = flag_lib_entry(e, id);
+    if f != "" {
+      return Road { entry: f };
+    }
   }
-  if f == "" {
+  if f == "" && root != "" {
     f = path_dep_entry(root, id);
   }
-  if f == "" && package_root(prog) != "" {
-    f = path_dep_entry(package_root(prog), id);
+  if f == "" && prog_root != "" {
+    f = path_dep_entry(prog_root, id);
   }
   if shadowed(f, id, root) {
     f = "";
   }
   if lock_pin_in_force(e, id) != "" {
-    beside = "{beside_dir(e.file)}/{id}.loft";
     if f == "" && exists(beside) && !shadowed(beside, id, root) {
       f = beside;
     }
-    if f == "" {
-      f = pinned_entry(e, id);
+    if f != "" {
+      return Road { entry: f };
     }
-    return f;
+    f = pinned_entry(e, id);
+    if f != "" {
+      return Road { entry: f, registry: !exists("{prog}.lock"), version: lock_pin_in_force(e, id) };
+    }
+    return cached_road(e, id);
   }
   if f != "" {
-    return f;
+    return Road { entry: f };
   }
-  c = if exists("lib/{id}.loft") { "lib/{id}.loft" } else { "{id}.loft" };
-  if !exists(c) && cur_dir != "" {
-    c = "{cur_dir}/lib/{id}.loft";
+  near = ["lib/{id}.loft", "{id}.loft"];
+  if cur_dir != "" {
+    near += ["{cur_dir}/lib/{id}.loft"];
   }
-  if !exists(c) && base_dir != "" {
-    c = "{base_dir}/lib/{id}.loft";
+  if base_dir != "" {
+    near += ["{base_dir}/lib/{id}.loft"];
   }
-  if shadowed(c, id, root) {
-    c = "";
+  if root != "" {
+    near += [sibling_file(script_dir(root), id)];
   }
-  if !exists(c) {
-    sib = sibling_file(script_dir(root), id);
-    if sib != "" {
-      c = sib;
-    }
-  }
-  if !exists(c) && len(e.file) >= 5 {
-    c = "{e.file[..size(e.file) - 5]}/{id}.loft";
-  }
-  if shadowed(c, id, root) {
-    c = "";
+  if len(e.file) >= 5 {
+    near += ["{e.file[..size(e.file) - 5]}/{id}.loft"];
   }
   dirs = program_lib_dirs(e, prog);
-  if !exists(c) {
-    for l in dirs {
-      if !exists(c) && exists("{l}/{id}.loft") {
-        c = "{l}/{id}.loft";
+  for l in dirs {
+    near += ["{l}/{id}.loft"];
+  }
+  f = first_open(near, id, root);
+  if f != "" {
+    return Road { entry: f };
+  }
+  far: vector<text> = [];
+  for l in dirs {
+    far += [manifest_entry_in(l, id)];
+  }
+  shared = search_dirs("LOFT_LIB");
+  for l in shared {
+    far += ["{l}/{id}.loft"];
+  }
+  for l in shared {
+    far += [manifest_entry_in(l, id)];
+  }
+  if (env_variable("HOME") ?? "") != "" {
+    far += [manifest_entry_in("{env_variable("HOME") ?? ""}/.loft/lib", id)];
+  }
+  if cur_dir != "" {
+    far += ["{cur_dir}/{id}.loft"];
+  }
+  f = first_open(far, id, root);
+  if f != "" {
+    return Road { entry: f };
+  }
+  r = cached_road(e, id);
+  if r.entry == "" && base_dir != "" && exists("{base_dir}/{id}.loft") && !shadowed("{base_dir}/{id}.loft", id, root) {
+    r.entry = "{base_dir}/{id}.loft";
+  }
+  r
+}
+
+fn first_open(candidates: vector<text>, id: text, root: text) -> text {
+  for c in candidates {
+    if c != "" && exists(c) && !shadowed(c, id, root) {
+      return c;
+    }
+  }
+  ""
+}
+
+// The directories an environment variable lists, separated as `PATH` is.
+pub fn search_dirs(name: text) -> vector<text> {
+  [for d in (env_variable(name) ?? "").split(':') if d != "" { d }]
+}
+
+// `Parser::probe_cache_newest`: the newest copy the registry's cache holds that this loft can
+// load and every declaration in force accepts — the root project's (none for a bare script) and
+// that of the package whose file says `use`, which holds in every scope.
+fn cached_road(e: el::El, id: text) -> Road {
+  prog = if e.entry != "" { e.entry } else { e.file };
+  ranges: vector<text> = [];
+  if governing_lock(e) != "" {
+    pinned = lock_pin_in_force(e, id);
+    base = if pinned != "" { pinned } else { declared_range(prog, id) };
+    if base != "" {
+      ranges += [base];
+    }
+  }
+  own = declared_range(e.file, id);
+  if own != "" && !ranges.contains(own) {
+    ranges += [own];
+  }
+  line = library_line(e, id, own);
+  got = el_ask_registry::answer(e.registry, registry_ask(e, id, ranges.join(", "), line));
+  held = cached_versions(id);
+  version = if got.version != "" { got.version } else { newest_cached(id, held, ranges, line) };
+  if version != "" {
+    return Road { entry: package_entry("{registry_dir()}/{id}-{version}", "{id}-{version}"), registry: true, version: version };
+  }
+  if len(ranges) == 0 || len(held) == 0 {
+    return Road {};
+  }
+  why = if got.refused { "the registry has no version in range" } else { "the registry could not be asked" };
+  Road { unmet: "{why}, and no cached copy satisfies `{join(ranges, "`, `")}` (cached: {join(held, ", ")})" }
+}
+
+// What the registry is asked for `id`: the ranges in force, and where the answer is recorded — in the
+// lock of the program's package, never beside a published library or for a script.
+fn registry_ask(e: el::El, id: text, range: text, line: text) -> el_ask_registry::Ask {
+  root = package_root(e.file);
+  published = root != "" && starts_with("{el::absolute(root)}/", "{el::absolute(registry_dir())}/");
+  lock = if published { "" } else { governing_lock(e) };
+  prog = if e.entry != "" { e.entry } else { e.file };
+  library = if line == "" {
+    ""
+  } else {
+    "{toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name"))}@{toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "version"))}"
+  };
+  el_ask_registry::Ask { name: id, range: range, line: line, library: library, lock: lock, records: lock != "" && lock != "{prog}.lock" }
+}
+
+pub fn registry_dir() -> text {
+  "{home_dir()}/.loft/registry"
+}
+
+// The versions of `id` the cache holds, oldest first (`registry_index::cached_versions`).
+pub fn cached_versions(id: text) -> vector<text> {
+  out: vector<text> = [];
+  for ent in file(registry_dir()).files() {
+    name = file_name_of(ent.path);
+    if starts_with(name, "{id}-") {
+      v = name[size(id) + 1..];
+      if v != "" && v[0] >= '0' && v[0] <= '9' && is_dir(ent.path) {
+        before = [for o in out if semver_cmp(o, v) <= 0 { o }];
+        after = [for o in out if semver_cmp(o, v) > 0 { o }];
+        out = before + [v] + after;
       }
     }
   }
-  if shadowed(c, id, root) {
-    c = "";
-  }
-  if !exists(c) {
-    for l in dirs {
-      if !exists(c) {
-        pe = manifest_entry_in(l, id);
-        if pe != "" {
-          c = pe;
-        }
-      }
+  out
+}
+
+// The newest of `held` that satisfies `ranges`, is no prerelease and that this loft can load;
+// with `line` given, one whose `api_compatible_with` is not past it when there is one
+// (`registry_index::newest_cached_loadable_in_line`); "" for none.
+pub fn newest_cached(id: text, held: vector<text>, ranges: vector<text>, line: text) -> text {
+  any = "";
+  in_line = "";
+  for v in held {
+    toml = "{registry_dir()}/{id}-{v}/loft.toml";
+    if v.find("-") != null || !exists(toml) || len([for r in ranges if !satisfies(v, r) { r }]) > 0 {
+      continue;
+    }
+    if loft_version::floor_problem(id, toml_unquote(toml_raw(toml, "[package]", 0, "loft")), loft_version::LOFT_VERSION) != "" || loft_version::contract_answer(id, toml_unquote(toml_raw(toml, "[package]", 0, "contract")), loft_version::CONTRACT).refusal != "" {
+      continue;
+    }
+    any = v;
+    floor = toml_unquote(toml_raw(toml, "[package]", 0, "api_compatible_with"));
+    if line != "" && (floor == "" || semver_cmp(floor, line) <= 0) {
+      in_line = v;
     }
   }
-  if !exists(c) && ((env_variable("LOFT_LIB") ?? "") != "" || exists("{home_dir()}/.loft/lib/{id}") || exists("{home_dir()}/.loft/lib/{id}.loft")) {
+  if in_line != "" { in_line } else { any }
+}
+
+// @C166 — the API line a `use` in a PUBLISHED library stays in: the floor of the range that
+// library declares, unless the project chose a version itself, by its lock or by a declaration
+// (a published library tested as its own project declares floors, not choices).
+fn library_line(e: el::El, id: text, own_range: text) -> text {
+  cache = "{el::absolute(registry_dir())}/";
+  root = package_root(e.file);
+  if own_range == "" || root == "" || !starts_with("{el::absolute(root)}/", cache) {
     return "";
   }
-  if !exists(c) && cur_dir != "" {
-    c = "{cur_dir}/{id}.loft";
-  }
-  if shadowed(c, id, root) {
-    c = "";
-  }
-  if !exists(c) && registry_has(id) {
+  prog = if e.entry != "" { e.entry } else { e.file };
+  prog_root = package_root(prog);
+  released = prog_root != "" && starts_with("{el::absolute(prog_root)}/", cache);
+  if governing_lock(e) != "" && (lock_pin_in_force(e, id) != "" || (!released && declared_range(prog, id) != "")) {
     return "";
   }
-  if !exists(c) && base_dir != "" {
-    c = "{base_dir}/{id}.loft";
+  range_floor(own_range)
+}
+
+// `registry_index::api_line_floor`: the lower bound of a range, "" where it names one version.
+pub fn range_floor(range: text) -> text {
+  for part in range.split(',') {
+    p = part.trim();
+    at = if starts_with(p, ">=") { 2 } else if starts_with(p, "^") || starts_with(p, "~") { 1 } else { 0 };
+    if at > 0 {
+      n = semver_parts(p[at..].trim());
+      return "{n[0]}.{n[1]}.{n[2]}";
+    }
   }
-  if shadowed(c, id, root) {
-    c = "";
+  ""
+}
+
+// A library's file whose package asks for another loft: refused here, the one thing said about
+// it.  Said once, for a package read from more than one place.
+fn refused_by_its_floor(e: el::El, id: text, f: text) -> boolean {
+  root = package_root(f);
+  if root == "" || root == package_root(e.file) {
+    return false;
   }
-  if exists(c) { c } else { "" }
+  toml = "{root}/loft.toml";
+  c = loft_version::contract_answer(id, toml_unquote(toml_raw(toml, "[package]", 0, "contract")), loft_version::CONTRACT);
+  floor = loft_version::floor_problem(id, toml_unquote(toml_raw(toml, "[package]", 0, "loft")), loft_version::LOFT_VERSION);
+  why = if floor != "" { floor } else { c.refusal };
+  said = if why != "" { why } else { c.drifted };
+  if said != "" && !e.ambiguity_reported.contains(said) {
+    e.ambiguity_reported += [said];
+    if why != "" {
+      el::diag_at_coded(e, diagnostics::DG_FATAL, "", -1, why);
+    } else {
+      el::diag_warn(e, "package-contract-drifted", -1, said);
+    }
+  }
+  why != ""
+}
+
+// @C167 — what the advisories say about a published release this program loads: a critical one is an
+// error, any other a line.
+fn heed_advisories(e: el::El, id: text, version: text, at: integer) {
+  if version == "" {
+    return;
+  }
+  said = el_ask_registry::said(e.registry, id, version);
+  for l in said.lines { eprintln(l); }
+  if said.refusal != "" { el::diag_error(e, at, said.refusal); }
+}
+
+// loft#968 — a package only the registry's cache answered for, which the project's manifest does
+// not declare: the program runs here and nothing says the project depends on it.  Silent for a
+// file with no manifest above it, and for one of a published package.
+fn undeclared_registry_dep(e: el::El, id: text, at: integer) {
+  root = package_root(e.file);
+  if root == "" || (env_variable("LOFT_NO_UNDECLARED_DEP") ?? "") != "" || starts_with("{el::absolute(root)}/", "{el::absolute(registry_dir())}/") {
+    return;
+  }
+  key = "undeclared-dependency\t{id}";
+  if toml_raw("{root}/loft.toml", "[dependencies]", 0, id) != "" || e.ambiguity_reported.contains(key) {
+    return;
+  }
+  e.ambiguity_reported += [key];
+  el::diag_advice(e, "undeclared-dependency", at, "`{id}` resolved from the registry, but `{root}/loft.toml` does not declare it — so nothing here says whether the project depends on `{id}` or merely runs on a box that has it installed");
 }
 
 // `Parser::probe_manifest_path_dep` at the manifest in `dir`: where it declares `id` as a
 // `{ path = … }` dependency, that package's `[library] entry`, else `src/<id>.loft`; "".
-fn path_dep_entry(dir: text, id: text) -> text {
+pub fn path_dep_entry(dir: text, id: text) -> text {
   rel = inline_field(toml_raw("{dir}/loft.toml", "[dependencies]", 0, id), "path");
   if rel == "" {
     return "";
@@ -973,37 +1178,31 @@ fn program_lib_dirs(e: el::El, prog: text) -> vector<text> {
 
 // Whether the TOML file at `path` has a `key = value` line in section `section`.
 fn toml_has_keys(path: text, section: text) -> boolean {
+  len(toml_keys(path, section)) > 0
+}
+
+pub fn toml_keys(path: text, section: text) -> vector<text> {
+  out: vector<text> = [];
   cur = "";
   for raw in (file(path).content() ?? "").split('\n') {
     ln = raw.trim();
     if starts_with(ln, "[") {
       cur = ln;
     } else if cur == section && ln.find("=") != null && !starts_with(ln, "#") {
-      return true;
+      out += [ln[..ln.find("=")!].trim()];
     }
   }
-  false
+  out
 }
 
 // `LOFT_HOME`, else `HOME` (`registry_index::cache_dir`'s home).
-fn home_dir() -> text {
+pub fn home_dir() -> text {
   h = env_variable("LOFT_HOME") ?? "";
   if h == "" { env_variable("HOME") ?? "." } else { h }
 }
 
-// Whether the registry cache holds any version of `id` (`<home>/.loft/registry/<id>-<v>`), which
-// Rust's `probe_cache_newest` / `probe_auto_install` would answer and this port does not.
-fn registry_has(id: text) -> boolean {
-  for ent in file("{home_dir()}/.loft/registry").files() {
-    if starts_with(file_name_of(ent.path), "{id}-") {
-      return true;
-    }
-  }
-  false
-}
-
 // The last name of a path.
-fn file_name_of(p: text) -> text {
+pub fn file_name_of(p: text) -> text {
   d = script_dir(p);
   if d == "" { p } else { p[size(d) + 1..] }
 }
@@ -1029,7 +1228,10 @@ fn governing_lock(e: el::El) -> text {
 
 // `ResolutionScope::pinned_version`: the version the governing lock records for `id`, "".
 fn pinned_version(e: el::El, id: text) -> text {
-  lock = governing_lock(e);
+  locked_version(governing_lock(e), id)
+}
+
+pub fn locked_version(lock: text, id: text) -> text {
   if lock == "" || !exists(lock) {
     return "";
   }
@@ -1050,7 +1252,7 @@ fn pinned_version(e: el::El, id: text) -> text {
 
 // `manifest::extract_version_req` of `id`'s `[dependencies]` value in the manifest of the
 // package holding `f` ("" for none: no package, no declaration, or a declaration with no range).
-fn declared_range(f: text, id: text) -> text {
+pub fn declared_range(f: text, id: text) -> text {
   root = package_root(f);
   if root == "" {
     return "";
@@ -1074,8 +1276,8 @@ fn lock_pin_in_force(e: el::El, id: text) -> text {
 
 // `Parser::probe_governing_lock` + `resolve_registry_installed`: the entry of the registry install
 // of the version the lock pins (`registry_index::extract_dir`: `<home>/.loft/registry/<id>-<v>`,
-// `<home>` = `LOFT_HOME`, else `HOME`), where it is installed; else "".  Rust's later legs
-// (`probe_auto_install`, `probe_cache_newest`) are not carried: they install or pick the newest.
+// `<home>` = `LOFT_HOME`, else `HOME`), where it is installed; else "".  Where it is not installed
+// the newest cached copy the declarations accept answers (`cached_road`).
 fn pinned_entry(e: el::El, id: text) -> text {
   version = lock_pin_in_force(e, id);
   if version == "" {
@@ -1121,7 +1323,7 @@ fn semver_cmp(a: text, b: text) -> integer {
 // `registry_index::satisfies`: whether `version` meets `constraint` — empty or `*`, a comma list
 // (every part), `^x.y[.z]` and `~x.y[.z]` (both `[x.y.z, x.(y+1).0)`), `>=`, `>`, `<=`, `<`,
 // `=`, and a bare version (exact).
-fn satisfies(version: text, constraint: text) -> boolean {
+pub fn satisfies(version: text, constraint: text) -> boolean {
   c = constraint.trim();
   if c == "" || c == "*" {
     return true;
@@ -1218,7 +1420,7 @@ pub fn package_key(f: text) -> text {
 }
 
 // `packages::script_dir`: everything before the last `/`.
-fn script_dir(f: text) -> text {
+pub fn script_dir(f: text) -> text {
   i = size(f) - 1;
   while i >= 0 && f[i] != '/' {
     i -= 1;
@@ -1234,75 +1436,12 @@ fn tests_base_dir(dir: text) -> text {
 
 // `Parser::unknown_library`: "Unknown library" for a qualifier `name` that names no loaded
 // library — or, when a library file of that name is there to load, the `@FR-F-Reach` (@C209) refusal
-// with its cure, in whatever order the program loads it.  False when this port cannot tell (a
-// library only `LOFT_LIB`, an installed package or the registry could answer): the caller refuses.
-pub fn unknown_library(e: el::El, name: text, at: integer) -> boolean {
-  f = lib_path(e, name);
-  if f == "" {
-    return false;
-  }
-  el::diag_error(e, at, if exists(f) { el_diag::reach_refusal(name) } else { "Unknown library '{name}'" });
-  true
+// with its cure, in whatever order the program loads it.
+pub fn unknown_library(e: el::El, name: text, at: integer) {
+  el::diag_error(e, at, if lib_path(e, name) != "" { el_diag::reach_refusal(name) } else { "Unknown library '{name}'" });
 }
 
-// `Parser::lib_path`'s probes a program outside a package reaches: the project's `lib/`, the
-// `lib/` beside the file and above its `tests/`, the directory named after the file, the file's
-// own directory, and the one above `tests/`.  "" where only a probe this port does not carry —
-// `LOFT_LIB`, an installed package, the registry — could answer.
-fn lib_path(e: el::El, id: text) -> text {
-  cur_dir = script_dir(e.file);
-  base_dir = tests_base_dir(cur_dir);
-  // `@C173` — `--lib` flag directories outrank `lib/` unless a module sits beside `e.file`.
-  f = "";
-  if !exists("{beside_dir(e.file)}/{id}.loft") {
-    f = flag_lib_entry(e, id);
-  }
-  if f == "" {
-    f = if exists("lib/{id}.loft") { "lib/{id}.loft" } else { "{id}.loft" };
-  }
-  if cur_dir != "" && !exists(f) {
-    f = "{cur_dir}/lib/{id}.loft";
-  }
-  if base_dir != "" && !exists(f) {
-    f = "{base_dir}/lib/{id}.loft";
-  }
-  if !exists(f) && len(e.file) >= 5 {
-    f = "{e.file[..size(e.file) - 5]}/{id}.loft";
-  }
-  if !exists(f) {
-    for l in e.lib_dirs {
-      if !exists(f) && exists("{l}/{id}.loft") {
-        f = "{l}/{id}.loft";
-      }
-    }
-  }
-  if !exists(f) {
-    for l in e.lib_dirs {
-      if !exists(f) {
-        pe = manifest_entry_in(l, id);
-        if pe != "" {
-          f = pe;
-        }
-      }
-    }
-  }
-  if !exists(f) {
-    fl = flag_lib_entry(e, id);
-    if fl != "" {
-      f = fl;
-    }
-  }
-  if !exists(f) && ((env_variable("LOFT_LIB") ?? "") != "" || exists("{home_dir()}/.loft/lib/{id}") || exists("{home_dir()}/.loft/lib/{id}.loft")) {
-    return "";
-  }
-  if cur_dir != "" && !exists(f) {
-    f = "{cur_dir}/{id}.loft";
-  }
-  if !exists(f) && registry_has(id) {
-    return "";
-  }
-  if base_dir != "" && !exists(f) {
-    f = "{base_dir}/{id}.loft";
-  }
-  if exists(f) { f } else { "" }
+// The file a `use` of `id` loads here, "" for none.
+pub fn lib_path(e: el::El, id: text) -> text {
+  library_road(e, id).entry
 }

@@ -6,6 +6,10 @@
 // copy `loft install <dir>` leaves in `~/.loft/lib/<name>` (PACKAGES.md).
 
 use process;
+use lil_archive;
+use lil_integrity;
+use lil_manifest;
+use lil_release;
 
 const LEFT_OUT = [".git", "target", ".loft", "node_modules", ".vscode", ".idea"];
 
@@ -52,4 +56,141 @@ pub fn copy_to(root: text, dst: text) -> integer {
     }
   }
   len(files)
+}
+
+// The archive of the package at `root`, all of it in the directory `top` (an install takes no other);
+// null when a file of it cannot be read.
+pub fn archive_of(root: text, top: text) -> vector<u8>? {
+  entries: vector<lil_archive::Entry> = [];
+  for f in files_of(root) {
+    b = read_bytes("{root}/{f}");
+    if b == null { return null; }
+    entries += [lil_archive::Entry { path: "{top}/{f}", bytes: b! }];
+  }
+  lil_archive::gzip_of(lil_archive::tar_of(entries))
+}
+
+pub fn is_one_version(v: text) -> boolean {
+  parts = (v.split('-')[0] ?? "").split('.');
+  if len(parts) != 3 { return false; }
+  for p in parts { if !p.is_numeric() || p == "" { return false; } }
+  true
+}
+
+// Whether the package says what it promises on all three sides, each floor a release there can be: what
+// the registry asks of one it takes.
+pub fn promises(m: const lil_manifest::Manifest) -> boolean {
+  if m.loft == "" { return false; }
+  for v in [m.api_floor, m.data_floor] {
+    if !is_one_version(v) || lil_release::compare(v, m.version) > 0 { return false; }
+  }
+  true
+}
+
+// The `owner/name` on GitHub this checkout came from, "" for none.
+pub fn origin(root: text) -> text {
+  c: process::Command = "git -C {process::path(root)} remote get-url origin";
+  r = c.run(timeout: 20000);
+  if !r.ok { return ""; }
+  url = r.stdout.trim();
+  for before in ["https://github.com/", "git@github.com:"] {
+    if url.starts_with(before) {
+      rest = url[size(before)..size(url)];
+      if rest.ends_with(".git") { rest = rest[0..size(rest) - 4]; }
+      at = rest.find("/") ?? -1;
+      return if at > 0 && at + 1 < size(rest) { "{rest}" } else { "" };
+    }
+  }
+  ""
+}
+
+// Where the release will lie, by what the manifest says or else the checkout; "" when neither names a
+// repository — a guess would name one there is not.
+pub fn release_url(m: const lil_manifest::Manifest, came_from: text) -> text {
+  at = if m.repository == "" { came_from } else if m.repository.contains("/") { m.repository } else { "loft-lang/{m.repository}" };
+  if at == "" { "" } else { "https://github.com/{at}/releases/download/{m.name}-v{m.version}/{m.name}-{m.version}.tar.gz" }
+}
+
+// What the publisher adds to the registry's index.
+pub fn index_entry(root: text, m: const lil_manifest::Manifest, sha: text, bytes: integer) -> text {
+  out = "Index entry to paste into loft-lang/registry/index.json (PKG_REGISTRY.md schema):\n";
+  url = release_url(m, origin(root));
+  if url == "" {
+    return "{out}Cannot name the release url: `[package] repository` is undeclared and this\ndirectory has no GitHub `origin` remote.  Add `repository = \"<repo>\"` to\n[package].\n";
+  }
+  out += "  \"{m.version}\": {{\n    \"url\": \"{url}\",\n    \"sha256\": \"{sha}\",\n    \"size\": {bytes},\n";
+  if promises(m) {
+    out += "    \"loft\": \"{m.loft}\",\n    \"api_compatible_with\": \"{m.api_floor}\",\n    \"data_compatible_with\": \"{m.data_floor}\",\n";
+  } else {
+    out += "    \"loft\": \">=0.8\",\n";
+  }
+  "{out}    \"published\": \"<ISO-8601 UTC timestamp>\"\n  }}\n"
+}
+
+// A package packed: its archive beside its manifest, and what the registry records of it.
+pub struct Packed {
+  pub manifest: lil_manifest::Manifest,
+  pub tarball: text,
+  pub sha: text,
+  pub bytes: integer,
+  // Why there is none.
+  pub problem: text,
+}
+
+pub fn packed(pkg_dir: text) -> Packed {
+  m = lil_manifest::read(file("{pkg_dir}/loft.toml").content() ?? "");
+  out = Packed { manifest: m, tarball: "", sha: "", bytes: 0, problem: "" };
+  if !exists("{pkg_dir}/loft.toml") {
+    out.problem = "no `loft.toml` in `{pkg_dir}`";
+    return out;
+  }
+  if !lil_manifest::is_package_name(m.name) || m.version == "" {
+    out.problem = "`{pkg_dir}/loft.toml` needs a `[package] name` (lowercase ascii, digits and `_`) and a `version`";
+    return out;
+  }
+  top = "{m.name}-{m.version}";
+  archive = archive_of(pkg_dir, top);
+  if archive == null || !write_bytes("{pkg_dir}/{top}.tar.gz", archive!) {
+    out.problem = "cannot pack `{pkg_dir}`";
+    return out;
+  }
+  out.tarball = "{pkg_dir}/{top}.tar.gz";
+  out.sha = lil_integrity::sha256_hex(archive!);
+  out.bytes = len(archive!);
+  out
+}
+
+// `loft package [path] [--tarball-only]`
+pub fn run_package(args: vector<text>) -> integer {
+  tarball_only = false;
+  pkg_dir = ".";
+  for a in args {
+    if a == "--tarball-only" {
+      tarball_only = true;
+    } else if a == "--help" || a == "-h" {
+      println("usage: loft package [path] [--tarball-only]");
+      return 0;
+    } else if !a.starts_with("-") {
+      pkg_dir = a;
+    } else {
+      eprintln("loft package: unknown option `{a}`");
+      return 1;
+    }
+  }
+  p = packed(pkg_dir);
+  if p.problem != "" {
+    eprintln("loft package: {p.problem}");
+    return 1;
+  }
+  m = p.manifest;
+  if tarball_only {
+    println(p.tarball);
+    return 0;
+  }
+  if !promises(m) {
+    eprintln("warning: `{m.name}` declares no compatibility floor, so a registry PR for it will be REJECTED.\n  Run `loft compat levels` for the exact fields, or `loft compat floor` to measure what they should say.\n  The tarball and the entry below are still correct for every other use.");
+  }
+  println("{p.tarball}\n  package:  {m.name} v{m.version}\n  size:     {p.bytes} bytes ({p.bytes as float / 1024.0:.1} kB)\n  sha256:   {p.sha}\n");
+  print(index_entry(pkg_dir, m, p.sha, p.bytes));
+  0
 }

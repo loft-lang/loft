@@ -13,6 +13,8 @@ use per_file;
 use lex::*;
 use syntax::*;
 use diagnostics;
+use el_triggers;
+use el_ask_registry;
 use lex_syntax_diag;
 use el_walk_rec;
 use own;
@@ -836,6 +838,10 @@ pub struct El {
   pub stored_ref_targets: vector<integer> = [],
   pub lib_dirs: vector<text> = [],
   pub flag_lib_dirs: vector<text> = [],
+  // who answers a `use` nothing nearer does: nobody, unless a command line sets it
+  pub registry: el_ask_registry::Registry,
+  // the libraries this run loads without a `use` (`el_auto_use`)
+  pub auto_use: el_triggers::AutoUse = el_triggers::AutoUse {},
   pub preloaded_uses: vector<PreloadedUse> = [],
   pub nstore_what: text = "",
   // The first token of the argument being converted; -1 outside one.
@@ -943,6 +949,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     refused_in: [],
     unbacked: [],
     owed_buffer: [],
+    registry: el_ask_registry::nobody(),
     p1_untyped_tail: [],
     view_renamed: [],
     param_copy_binds: [],

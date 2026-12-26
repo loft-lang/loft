@@ -1,0 +1,230 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft publish`: the entry of a release in the registry's index, made from the package as it
+// is packed here, once the release is on GitHub (PKG_REGISTRY.md).  The entry alone goes to the
+// standard output, for a script reads it; what is said about it goes to the other.
+
+use process;
+use el_triggers;
+use lil_api;
+use lil_install;
+use lil_manifest;
+use lil_package;
+use lil_registry_cache;
+use lil_release;
+use loft_version::LOFT_VERSION;
+
+fn floor_wrong(field: text, value: text, version: text, means: text) -> text {
+  if value == "" {
+    "`{field}` is not declared.  It is {means}.\n    For a first release the value is this release itself:\n      {field} = \"{version}\"\n    Otherwise name the oldest own release the claim still holds for."
+  } else if !lil_package::is_one_version(value) {
+    "`{field} = \"{value}\"` is not a bare version.  A floor names ONE release (`\"0.3.0\"`), never a range — the claim is verified by fetching that release and running its own tests, and a range names nothing to fetch."
+  } else if lil_release::compare(value, version) > 0 {
+    "`{field} = \"{value}\"` is newer than this release ({version}), so it claims compatibility with a version that does not exist yet."
+  } else {
+    ""
+  }
+}
+
+// Everything that keeps the package out of the registry, "" for nothing: said together, for each
+// round costs its author a release.
+pub fn level_problems(m: const lil_manifest::Manifest) -> text {
+  wrong = [
+    floor_wrong("api_compatible_with", m.api_floor, m.version, "the oldest release of this package whose public API this one is still a drop-in for"),
+    floor_wrong("data_compatible_with", m.data_floor, m.version, "the oldest release of this package whose stored or wire data this one still reads"),
+    if m.loft == "" { "`loft` is not declared.  It is which loft this package needs, and unlike the other two it is a RANGE — the loft you build and test it with:\n      loft = \">={LOFT_VERSION}\"" } else { "" }
+  ];
+  said = [for w in wrong if w != "" { "  • {w}\n\n" }];
+  if len(said) == 0 {
+    return "";
+  }
+  "`{m.name}` {m.version} cannot be registered: a package must declare all three compatibility levels first.\n\n{said.join("")}  These are the three axes an upgrade can hurt a consumer on — the platform, its\n  call sites, its stored data — and a consumer cannot ask your package a question.\n  Declaring a floor is what enters the contract; raising one later is how you\n  declare a break, and it should read like the promise withdrawal it is.\n  See doc/claude/COMPATIBILITY.md and `loft compat --help`."
+}
+
+fn registry_deps(m: const lil_manifest::Manifest) -> vector<lil_manifest::Dependency> {
+  [for d in m.dependencies if lil_manifest::path_of(d.value) == "" { d }]
+}
+
+// The libraries the package's sources use and its manifest does not declare: an empty `deps` is
+// then no statement that there are none (loft#1136).
+pub fn undeclared(root: text, m: const lil_manifest::Manifest) -> vector<text> {
+  files = [for f in list_dir("{root}/src") ?? [] if f.ends_with(".loft") { f }];
+  known = [m.name] + [for f in files { f[..size(f) - 5] }] + [for d in registry_deps(m) { d.name }];
+  out: vector<text> = [];
+  for f in files {
+    for l in (file("{root}/src/{f}").content() ?? "").split('\n') {
+      line = l.trim();
+      if !line.starts_with("use ") {
+        continue;
+      }
+      rest = line[4..].trim();
+      end = rest.find("::") ?? rest.find(";") ?? size(rest);
+      id = rest[..end].trim();
+      if id != "" && !known.contains(id) && !out.contains(id) { out += [id]; }
+    }
+  }
+  out.sort();
+  out
+}
+
+// What of the package loads it without a `use`, as the index lists it, and what to say of it.
+pub struct Surface {
+  pub triggers: vector<text>,
+  pub notes: vector<text>
+}
+
+// `index`: the registry's index as it is here (null for none), which says who has a name already.
+pub fn surface(root: text, m: const lil_manifest::Manifest, index: const JsonValue) -> Surface {
+  entry = if m.entry != "" { m.entry } else { "src/{m.name}.loft" };
+  s = el_triggers::derive(file("{root}/{entry}").content() ?? "", [for b in m.builders { b }]);
+  out = Surface { triggers: el_triggers::index_entries(s), notes: [] };
+  for b in m.builders {
+    if !s.builders.contains(b) {
+      out.notes += ["warning: `[triggers] builders` names `{b}`, which `{entry}` does not declare as a free `pub fn`; it is left out of the trigger surface."];
+    }
+  }
+  for t in out.triggers {
+    owner = owner_of(index, t);
+    if owner != "" && owner != m.name {
+      out.notes += ["warning: trigger `{t}` is already claimed by `{owner}` in the registry; the submission PR will be REJECTED — a trigger (a method on a type, a builder) must be unique. Rename it in `{m.name}` or drop it from `[triggers]`."];
+    }
+  }
+  out
+}
+
+fn owner_of(index: const JsonValue, trigger: text) -> text {
+  packages = index.field("packages");
+  names = packages.keys();
+  names.sort();
+  for n in names {
+    versions = packages.field(n).field("versions");
+    for v in versions.keys() {
+      claimed = versions.field(v).field("triggers");
+      for i in 0..claimed.len() {
+        if (claimed.item(i).as_text() ?? "") == trigger {
+          return n;
+        }
+      }
+    }
+  }
+  ""
+}
+
+fn quoted(t: text) -> text { json_string(t).to_json() }
+
+// The entry of the release, and under it what a package's first release needs beside it.
+pub fn entry(p: const lil_package::Packed, came_from: text, triggers: text, api: text, published: text) -> text {
+  m = p.manifest;
+  tag = "{m.name}-v{m.version}";
+  deps = [for d in registry_deps(m) { "    {quoted(d.name)}: {quoted(d.value)}" }];
+  lines = [
+    "# Paste this entry into `loft-lang/registry/index.json` under",
+    "# `\"packages\": {{ \"{m.name}\": {{ \"versions\": {{ ... }} }} }}`:",
+    "",
+    "\"{m.version}\": {{",
+    "  \"url\": \"https://github.com/{came_from}/releases/download/{tag}/{m.name}-{m.version}.tar.gz\",",
+    "  \"sha256\": \"{p.sha}\",",
+    "  \"size\": {p.bytes},",
+    "  \"loft\": \"{m.loft}\",",
+    "  \"api_compatible_with\": \"{m.api_floor}\",",
+    "  \"data_compatible_with\": \"{m.data_floor}\",",
+    "  \"subpath\": \"{m.name}\",",
+    if len(deps) == 0 { "  \"deps\": {{}}," } else { "  \"deps\": {{\n{deps.join(",\n")}\n  }}," }
+  ];
+  if m.triggers { lines += ["  \"triggers\": [{triggers}],"]; }
+  lines += [
+    "  \"api\": {api},",
+    "  \"published\": \"{published}\"",
+    "}}",
+    "",
+    "# If this is the first version, also add the package block:",
+    "# \"{m.name}\": {{",
+    "#   \"description\": \"<one-liner>\",",
+    "#   \"homepage\": \"https://github.com/{came_from}/tree/main/{m.name}\",",
+    "#   \"categories\": [\"<category>\"],",
+    "#   \"yanked\": [],",
+    "#   \"versions\": {{ ... the version block above ... }}",
+    "# }}"
+  ];
+  "{lines.join("\n")}\n"
+}
+
+fn two(n: integer) -> text { if n < 10 { "0{n}" } else { "{n}" } }
+
+// `1970-01-01T00:00:00Z` and so many seconds on.
+pub fn moment(seconds: integer) -> text {
+  // (The days counted from 1 March of year 0, so that a leap day is the last of its year.)
+  days = seconds / 86400 + 719468;
+  era = days / 146097;
+  day = days % 146097;
+  year = (day - day / 1460 + day / 36524 - day / 146096) / 365;
+  rest = day - (365 * year + year / 4 - year / 100);
+  mp = (5 * rest + 2) / 153;
+  month = if mp < 10 { mp + 3 } else { mp - 9 };
+  y = era * 400 + year + if month <= 2 { 1 } else { 0 };
+  s = seconds % 86400;
+  "{y}-{two(month)}-{two(rest - (153 * mp + 2) / 5 + 1)}T{two(s / 3600)}:{two(s / 60 % 60)}:{two(s % 60)}Z"
+}
+
+// Is the archive on GitHub under its tag?  (`gh` answers; without it, no.)
+fn is_released(repo: text, tag: text, asset: text) -> boolean {
+  c: process::Command = "gh release view {tag} --repo {repo} --json assets";
+  r = c.run(timeout: 60000);
+  r.ok && r.stdout.contains("\"name\":\"{asset}\"")
+}
+
+// `loft publish [path] [--dry-run]`
+pub fn run(args: vector<text>, o: const lil_install::Options) -> integer {
+  dry_run = false;
+  root = "";
+  for a in args {
+    if a == "--dry-run" {
+      dry_run = true;
+    } else if !a.starts_with("-") && root == "" {
+      root = a;
+    } else {
+      eprintln("loft publish: unknown argument `{a}`");
+      return 1;
+    }
+  }
+  if root == "" { root = "."; }
+  p = lil_package::packed(root);
+  if p.problem != "" {
+    eprintln("loft publish: package: {p.problem}");
+    return 1;
+  }
+  m = p.manifest;
+  // (Before the release is looked for: two lines are still cheap to add.)
+  wrong = level_problems(m);
+  if wrong != "" {
+    eprintln("loft publish: {wrong}");
+    return 1;
+  }
+  repo = lil_package::origin(root);
+  if repo == "" {
+    eprintln("loft publish: cannot detect GitHub org/repo from `git remote get-url origin`\n  Run from inside a chunk-repo working tree with an `origin` remote.");
+    return 1;
+  }
+  tag = "{m.name}-v{m.version}";
+  asset = "{m.name}-{m.version}.tar.gz";
+  if !dry_run && !is_released(repo, tag, asset) {
+    eprintln("loft publish: release `{tag}` not found, OR doesn't carry the asset `{asset}`.\n  Tag + release first:\n    git tag {tag}\n    git push origin {tag}\n    gh release create {tag} {p.tarball} --title \"{m.name} v{m.version}\"\n  Or pass --dry-run to skip this check.");
+    return 1;
+  }
+  if len(registry_deps(m)) == 0 {
+    left = undeclared(root, m).join(", ");
+    // (The first line is for `registry_maintain.sh`, which reads it.)
+    if left != "" { eprintln("[publish] deps-incomplete: {left}\n  `deps` above is `{{}}`, but this package's source uses {left}, and `loft.toml`\n  declares none of them, so there was nothing here to read the versions\n  from.  Copy `deps` from this package's existing index entries before\n  pasting; an entry with empty deps installs a version that resolves none\n  of them."); }
+  }
+  listed = "";
+  if m.triggers {
+    s = surface(root, m, json_parse(text_from_bytes(lil_registry_cache::read_or_empty("{lil_registry_cache::cache_in(o.home)}/index.json"))));
+    for n in s.notes { eprintln(n); }
+    listed = [for t in s.triggers { quoted(t) }].join(", ");
+  }
+  print(entry(p, repo, listed, lil_api::listed(root).to_json(), moment(lil_registry_cache::now_seconds())));
+  eprintln(if dry_run { "\n[publish] dry-run: GitHub release verification skipped." } else { "\n[publish] verified release {tag} exists with asset {asset}\n[publish] next step: open registry PR with the entry above" });
+  0
+}

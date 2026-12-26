@@ -1,0 +1,112 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft package`: the archive holds what a package is and nothing a tool left there, is the same
+// bytes for the same files wherever and whenever it is made (`lil_archive`), and is one any tar and
+// gzip read; what is printed is the release's entry in the registry's index (`lil_package`).
+use lil_archive;
+use lil_integrity;
+use lil_package;
+use lil_manifest;
+use process;
+
+fn room(name: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-package-{name}-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+fn put(d: text, path: text, what: text) {
+  at = "{d}/{path}";
+  _ = mkdir_all(at.dir());
+  _ = file(at).write(what);
+}
+
+fn pen(d: text) {
+  put(d, "loft.toml", "[package]\nname = \"pen\"\nversion = \"0.1.0\"\n");
+  put(d, "src/pen.loft", "pub fn draw() {{}}\n");
+}
+
+fn run(c: process::Command) -> text {
+  r = c.run(timeout: 20000);
+  assert(r.ok, r.stderr);
+  r.stdout
+}
+
+fn bytes(t: text) -> vector<u8> { [for i in 0..size(t) { (t.byte_at(i) & 255) as u8 }] }
+
+#test
+fn test_an_archive_is_what_any_tar_reads() {
+  d = room("archive");
+  long = "p/{[for _ in 0..12 { "a_long_name" }].join("/")}/end";
+  noise = [for i in 0..70000 { ((i * i * 7919 + i / 3) & 255) as u8 }];
+  es = [
+    lil_archive::Entry { path: "p/one", bytes: bytes("abcabcabcabc\n") },
+    lil_archive::Entry { path: "p/none", bytes: [] },
+    lil_archive::Entry { path: long, bytes: bytes("deep\n") },
+    lil_archive::Entry { path: "p/noise", bytes: noise },
+    lil_archive::Entry { path: "p/same", bytes: [for _ in 0..100000 { 65 as u8 }] },
+  ];
+  z = lil_archive::gzip_of(lil_archive::tar_of(es));
+  assert(write_bytes("{d}/a.tar.gz", z), "written");
+  assert(len(z) < 80000, "it is made smaller: {len(z)}");
+  got = run("tar -xzvf {process::path("{d}/a.tar.gz")} -C {process::path(d)}");
+  assert(got == "p/one\np/none\n{long}\np/noise\np/same\n", got);
+  for e in es { assert((read_bytes("{d}/{e.path}") ?? []) == e.bytes, "{e.path} as it was"); }
+  // The bytes themselves are the promise: the registry holds a release to them.
+  small = lil_integrity::sha256_hex(lil_archive::gzip_of(lil_archive::tar_of([lil_archive::Entry { path: "p/one", bytes: bytes("abcabcabcabc\n") }])));
+  assert(small == "8b08338968073fc4039a7c8a7576bd72c71074764349a9b1411ce553c4e126f9", small);
+}
+
+#test
+fn test_a_package_is_packed_alike_wherever_it_lies() {
+  a = room("here");
+  b = room("there");
+  for d in [a, b] { pen(d); }
+  for made in [".git/x", "target/x", ".loft/x", "src/node_modules/x", "old.tar.gz", "OLD.TAR"] { put(b, made, "left behind"); }
+  _ = run("touch -d 2001-02-03 {process::path("{b}/src/pen.loft")}");
+  assert([for f in lil_package::files_of(b) { f }].join(" ") == "loft.toml src/pen.loft", lil_package::files_of(b).join(" "));
+  for d in [a, b, b] { assert(lil_package::run_package([d, "--tarball-only"]) == 0, "packed"); }
+  one = read_bytes("{a}/pen-0.1.0.tar.gz") ?? [];
+  assert(len(one) > 100 && one == (read_bytes("{b}/pen-0.1.0.tar.gz") ?? []), "the same bytes");
+  assert(run("tar -tzf {process::path("{a}/pen-0.1.0.tar.gz")}") == "pen-0.1.0/loft.toml\npen-0.1.0/src/pen.loft\n", "all in one directory");
+}
+
+#test
+fn test_what_git_ignores_stays_out() {
+  d = room("ignored");
+  pen(d);
+  put(d, ".gitignore", "scratch_*\n");
+  put(d, "tests/scratch_1", "x");
+  put(d, "tests/kept", "x");
+  _ = run("git init -q {process::path(d)}");
+  assert(lil_package::files_of(d).join(" ") == ".gitignore loft.toml src/pen.loft tests/kept", lil_package::files_of(d).join(" "));
+}
+
+fn manifest(more: text) -> lil_manifest::Manifest { lil_manifest::read("[package]\nname = \"pen\"\nversion = \"0.4.0\"\n{more}") }
+
+#test
+fn test_a_release_promises_on_three_sides() {
+  for good in ["0.2.0", "0.4.0", "0.4.0-rc1"] {
+    assert(lil_package::promises(manifest("loft = \">=0.8\"\napi_compatible_with = \"{good}\"\ndata_compatible_with = \"0.1.0\"\n")), good);
+  }
+  for bad in ["", "0.9.0", ">=0.2", "0.2", "0.2.0.1", "0.x.0"] {
+    assert(!lil_package::promises(manifest("loft = \">=0.8\"\napi_compatible_with = \"{bad}\"\ndata_compatible_with = \"0.1.0\"\n")), "api {bad}");
+    assert(!lil_package::promises(manifest("loft = \">=0.8\"\napi_compatible_with = \"0.1.0\"\ndata_compatible_with = \"{bad}\"\n")), "data {bad}");
+  }
+  assert(!lil_package::promises(manifest("api_compatible_with = \"0.2.0\"\ndata_compatible_with = \"0.1.0\"\n")), "no loft");
+}
+
+#test
+fn test_the_entry_names_where_the_release_lies() {
+  tail = "/releases/download/pen-v0.4.0/pen-0.4.0.tar.gz";
+  assert(lil_package::release_url(manifest("repository = \"loft-libs-core\"\n"), "") == "https://github.com/loft-lang/loft-libs-core{tail}", "a name alone is ours");
+  assert(lil_package::release_url(manifest("repository = \"acme/widgets\"\n"), "loft-lang/other") == "https://github.com/acme/widgets{tail}", "the manifest first");
+  assert(lil_package::release_url(manifest(""), "loft-lang/other") == "https://github.com/loft-lang/other{tail}", "then the checkout");
+  assert(lil_package::release_url(manifest(""), "") == "", "no guess");
+  d = room("entry");
+  e = lil_package::index_entry(d, manifest("repository = \"a/b\"\nloft = \">=2026.7\"\napi_compatible_with = \"0.2.0\"\ndata_compatible_with = \"0.1.0\"\n"), "00", 7);
+  j = json_parse("{{{e[(e.find("\n") ?? 0)..size(e)]}}}").field("0.4.0");
+  assert(j.field("loft").as_text() == ">=2026.7" && j.field("api_compatible_with").as_text() == "0.2.0" && j.field("data_compatible_with").as_text() == "0.1.0" && e.contains("\"size\": 7,"), e);
+  assert(!lil_package::index_entry(d, manifest(""), "00", 7).contains("\"url\""), "nothing to paste without a place");
+}
