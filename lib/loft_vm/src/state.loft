@@ -3577,8 +3577,9 @@ pub fn slot_tag(field: DbRef) -> DbRef {
 }
 
 // `Stores::index_group_records`: a whole vector member indexed into the view member of type
-// `tp` of its group — the primary's position, the view's row, the keyed siblings.
-pub fn index_group(self: State, primary: DbRef, tp: integer, parent_tp: integer, fld: integer) {
+// `tp` of its group — the primary's position, the view's row, the keyed siblings.  The view is
+// told by its place `at`: two vectors of one group have one type.
+pub fn index_group(self: State, primary: DbRef, at: DbRef, tp: integer, parent_tp: integer, fld: integer) {
   self.load_table();
   gm = types::group_members(self.types, parent_tp, fld);
   if gm == null || len(gm!) < 6 {
@@ -3597,7 +3598,7 @@ pub fn index_group(self: State, primary: DbRef, tp: integer, parent_tp: integer,
     mtp = gm![k + 2] ?? 0;
     nullable = nullable || self.has(F_NULLABLE_ELEMENT, mtp);
     if k > 0 {
-      if mtp == tp && vpos < 0 {
+      if mtp == tp && mpos - (gm![0] ?? 0) == at.pos - primary.pos {
         vpos = mpos;
         vkind = mkind;
       }

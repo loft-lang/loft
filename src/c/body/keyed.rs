@@ -219,7 +219,7 @@ impl FnWriter<'_> {
                     K::Void,
                 )))
             }
-            ("OpIndexGroup", [primary, _view, tp, ptp, fld]) => {
+            ("OpIndexGroup", [primary, view, tp, ptp, fld]) => {
                 let tp = u16::try_from(Self::literal(tp, "type")?)
                     .map_err(|_| "a type number out of range".to_string())?;
                 let ptp = u16::try_from(Self::literal(ptp, "type")?)
@@ -230,7 +230,15 @@ impl FnWriter<'_> {
                 let stores = self.cx.stores;
                 let prim = stores.field_position(ptp, fld);
                 let members = self.cx.group_siblings(ptp, fld);
-                let Some(&(vpos, _)) = members.iter().find(|(_, t)| *t == tp) else {
+                // The view is told by its place: two vectors of one group have one type.
+                let at = match view.unspan() {
+                    Value::Call(_, place) if place.len() > 1 => Self::literal(&place[1], "field")?,
+                    _ => -1,
+                };
+                let Some(&(vpos, _)) = members
+                    .iter()
+                    .find(|(pos, t)| i64::from(*pos) == at && *t == tp)
+                else {
                     return Err("a group view that is no member of the group".into());
                 };
                 let keyed: Vec<(u16, u16)> = members
