@@ -431,7 +431,35 @@ pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, re
       _ => el_ir::v_block([round!, r.code], ir::TyVoid, "round_body")
     };
   }
+  if e.first_pass && (context == "for" || context == "while") {
+    vars.closure_loop = if builds_closure(r.code) { [r.code] } else { [] };
+  }
   r
+}
+
+// Does `n` build a closure?
+fn builds_closure(n: ir::Node) -> boolean {
+  if n is NdFnRef {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if builds_closure(c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-L-CapOne` — a loop is no code on pass 1, except one that builds a closure: whether two
+// closures over one written scalar are ever built on the same run is asked there
+// (`reject_shared_mutable_scalar_captures`), of the arms the loop holds.
+fn first_pass_loop(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+  if !e.first_pass || len(vars.closure_loop) == 0 {
+    return x;
+  }
+  body = vars.closure_loop;
+  vars.closure_loop = [];
+  if x.code is NdNull { ex(el_ir::v_loop(body, "for"), x.tp) } else { x }
 }
 
 #long "inherited"
@@ -1337,8 +1365,8 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     } else {
       el_ex_object::object_expr(e, vars, name, member, fields, base, lit_at: sla, lit_node: n)
     },
-    SFor { at: _ } => el_ex_loop::for_expr(e, vars, n),
-    SWhile { at, cond, body, mark } => el_ex_pattern::while_expr(e, vars, cond, body, at, mark != null),
+    SFor { at: _ } => first_pass_loop(e, vars, el_ex_loop::for_expr(e, vars, n)),
+    SWhile { at, cond, body, mark } => first_pass_loop(e, vars, el_ex_pattern::while_expr(e, vars, cond, body, at, mark != null)),
     SMatch { subject, arms } => el_ex_match::match_expr(e, vars, subject, arms, node: n),
     SBlock { at: _ } => parse_block(e, vars, n, "block", ir::TyUnknown { n: 0 }),
     SPostfix { at, op, e: pe } => el_ex_null::postfix(e, vars, at, op, pe),

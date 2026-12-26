@@ -4422,9 +4422,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // an arm that returns and the code after it) leave the cell one owner on each run,
             // which is all @C74 asks for (P17-G4).  Refused where two of them can coexist.
             let body = self.data.def(parent_d).code().clone();
+            let cell = (self.vars).var(crate::variables::VarName::written(name));
             let coexist = |a: u32, b: u32| {
                 crate::env_once!(std::env::var_os("LOFT_NO_EXCLUSIVE_CAPTURERS").is_some())
-                    || !crate::scopes::lambdas_are_mutually_exclusive(&body, a, b)
+                    || !crate::scopes::lambdas_are_mutually_exclusive(&self.data, &body, a, b, cell)
             };
             let pair = capturing.iter().enumerate().find_map(|(i, &a)| {
                 capturing[i + 1..]

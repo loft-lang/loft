@@ -213,7 +213,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  run and a borrow there would leave that run's store with no release.  Being
                  CONDITIONAL is not being exclusive — two sequential `if`s over one store can
                  both run — so the condition is mutual exclusion, not "the build might not
-                 happen".  A record leaves by two routes, the RETURN and a `&fn(…)` LINK, and
+                 happen".  In a loop two passes run two arms, so records built in opposite arms
+                 of one coexist, unless the loop makes the captured value itself.
+                 A record leaves by two routes, the RETURN and a `&fn(…)` LINK, and
                  they are symmetric for KEEPING it and asymmetric for RELEASING it: an arm is a
                  path, so an arm can witness that the return did not deliver, while nothing in
                  the arms speaks for the link.  A per-arm release therefore SUBTRACTS the link

@@ -1225,7 +1225,7 @@ fn pick_exit_hands(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: 
     of_type = [for ob in builds if match scope_fn::base(scope_fn::tp(f, ob.record_local)) { TyReference { n } => n == record, _ => false } { ob }];
     again = env_variable("LOFT_NO_PASS_HANDOVER") == null && hb.repeated && len([for ob in of_type if ob.rebuilt { 1 }]) > 0;
     by_pass = again && len([for ob in of_type if !ob.repeated { 1 }]) == 0;
-    if !hb.handed && !again && !shares_a_store(f, code, out, builds, hb, record) {
+    if !hb.handed && !again && !shares_a_store(b, f, code, out, builds, hb, record) {
       continue;
     }
     heap: vector<integer> = [];
@@ -1274,7 +1274,7 @@ fn pick_exit_hands(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: 
 // Does another build into a field of record type
 // `record` capture a store `hb`'s record captures (the same local at the same assignment) on a
 // run where `hb` is built too?
-fn shares_a_store(f: ir::Function, code: ir::Node, out: CaptureBuilds, builds: vector<scope_capture_adoption::HandedBuild>, hb: scope_capture_adoption::HandedBuild, record: integer) -> boolean {
+fn shares_a_store(b: ir::Bundle, f: ir::Function, code: ir::Node, out: CaptureBuilds, builds: vector<scope_capture_adoption::HandedBuild>, hb: scope_capture_adoption::HandedBuild, record: integer) -> boolean {
   mine = scope_scan::list_of(out.adopted, hb.record_local);
   for o in builds {
     if o.record_local == hb.record_local {
@@ -1293,7 +1293,7 @@ fn shares_a_store(f: ir::Function, code: ir::Node, out: CaptureBuilds, builds: v
         shared = true;
       }
     }
-    if shared && !scope_capture_adoption::builds_are_mutually_exclusive(code, hb.record_local, o.record_local) {
+    if shared && !scope_capture_adoption::builds_are_mutually_exclusive(b, code, hb.record_local, o.record_local, [for p in mine { p / 65536 }]) {
       return true;
     }
   }

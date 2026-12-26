@@ -1259,6 +1259,12 @@ permanent refusal as distance from the spec overstates the register by one.
 Opened and closed in the same change, by the `(T-Chk-Lam)` walk; the chapter's `OPEN:` line
 never carried it.
 
+* **D-clo-59** *(opened and CLOSED 2026-12-26; loft#3067)* — `(L-CapOne)` in a loop: two closures over one
+  value, built in opposite arms of an `if` or `match` inside a loop, were taken as exclusive, so each
+  record owned the value and freed it (in 2026.12.0 too).  Two passes run two arms: a loop that builds
+  both says nothing unless it makes the captured value itself (`capture_adoption::loop_makes`).  Two
+  that both write one scalar are refused, as `@C74` refuses them outside a branch.  Guards
+  `L-CapOne/3067-…`, `L-CapWrite/3067-…`.
 * **D-clo-56, narrowed** *(2026-12-26; loft#3010)* — `(L-CapOwn)` in a loop: a closure kept past its pass that
   captured `v` from outside the loop beside a value of the pass left `v` to the frame and to its record,
   freed twice.  Every pass now gives its closure a copy of `v` (`src/scopes/loop_captures.rs`), and a

@@ -865,10 +865,18 @@ fn borrow_branch_shared(data: &Data, function: &Function, code: &Value, out: &mu
             at += 1;
         }
         let joined = group.iter().any(|&i| caps[i].held.branch);
+        let roots = |i: usize| caps[i].held.roots.iter().map(|r| r.0).collect::<Vec<u16>>();
         let coexist = group.iter().enumerate().any(|(n, &i)| {
             group[n + 1..].iter().any(|&j| {
                 let (a, b) = (caps[i].record_local, caps[j].record_local);
-                a == b || !super::capture_adoption::builds_are_mutually_exclusive(code, a, b)
+                a == b
+                    || !super::capture_adoption::builds_are_mutually_exclusive(
+                        data,
+                        code,
+                        a,
+                        b,
+                        &roots(i),
+                    )
             })
         });
         if !joined || !coexist {
@@ -945,7 +953,7 @@ fn pick_exit_hands(data: &Data, function: &Function, code: &Value, out: &mut Cap
                     && matches!(function.tp(o.record_local).base(),
                         Type::Reference(r, _) if *r == record)
             });
-        if !b.handed && !again && !shares_a_store(function, code, out, &builds, b, record) {
+        if !b.handed && !again && !shares_a_store(data, function, code, out, &builds, b, record) {
             continue;
         }
         // Where every build of the type is in such a loop, a pass hands over what it captured
@@ -990,6 +998,7 @@ fn pick_exit_hands(data: &Data, function: &Function, code: &Value, out: &mut Cap
 /// Does another build into a field of record type `record` capture a store `b`'s record
 /// captures — the same local at the same assignment — on a run where `b` is built too?
 fn shares_a_store(
+    data: &Data,
     function: &Function,
     code: &Value,
     out: &CaptureBuilds,
@@ -1008,9 +1017,11 @@ fn shares_a_store(
                 .get(&o.record_local)
                 .is_some_and(|theirs| theirs.iter().any(|p| mine.contains(p)))
             && !super::capture_adoption::builds_are_mutually_exclusive(
+                data,
                 code,
                 b.record_local,
                 o.record_local,
+                &mine.iter().map(|p| p.0).collect::<Vec<_>>(),
             )
     })
 }
