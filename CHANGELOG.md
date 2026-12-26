@@ -1110,6 +1110,10 @@ made, so a deep recursion grew in memory.
 **A generic function over `text` releases what a `[.., last]` pattern binds.**  Matching the rest of
 a slice inside another match kept one small buffer per call on the interpreter.
 
+**Two closures over one local that was bound twice may each be returned.**  In `k = lf(7); k = lf(i);
+g = fn() { k.n }; if c { return g; } return fn() { k.n }`, the closure that stayed released the record
+the returned one reads, which then answered another record's value.  It passes the record on now.
+
 **A returned closure keeps a value that was bound a second time through `!` or `??`.**  In
 `k = lf(7); k = b.o!; return fn() { k.n }`, and with `b[0]!`, `h[3]!.l!`, `t.0.o ?? d` or `mk().o!`,
 the function released the record the closure still reads, so the closure answered another

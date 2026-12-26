@@ -449,9 +449,6 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
   // last of its names to let go, decided by store identity at each let-go point.
   scope_rebound_captures::release_rebound_captures(b, from, settled, ops);
-  // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes that ownership
-  // to another record holding the same store when it is released first.
-  scope_closure_keep::hand_over_owned_captures(b, from, settled, ops);
   // loft#682 — which closure captures a record ADOPTS, decided on the settled bodies
   // (`mark_borrowed_captures`): the attributes marked borrowed, the cascades' walks over them and
   // the displaced-record releases stripped.  A body whose strip reads a record type a refused
@@ -491,6 +488,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       refused += ["{d.name}: capture_adoption::cascade_before_record_frees: a closure record released, its cascade one this pass refused"];
     }
   }
+  // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes that ownership
+  // to another record holding the same store when it is released first.  Asked here, where the
+  // release of a record that leaves on another path runs its cascade too.
+  scope_closure_keep::hand_over_owned_captures(b, from, settled, ops);
   // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
   scope_rebound_captures::detach_staying_record_backings(b, from, settled, ops);
   scope_leaving_exit::keep_captures_at_loop_returns(b, from, settled, ops);

@@ -1359,9 +1359,6 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
     // last of its names to let go, decided by store identity at each let-go point.
     rebound_captures::release_rebound_captures(data, &fresh);
-    // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes
-    // that ownership to another record holding the same store when it is released first.
-    owner_handover::hand_over_owned_captures(data, &fresh);
     // The licence census (`LOFT_OWN_ORACLE=census`), an observer, now that every free is in.
     crate::ownership_cfg::oracle_free_checks(data);
     // #682 — record which closure captures the record ADOPTS, now that every dep
@@ -1369,6 +1366,10 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // verdict is the same `owns` fact `get_free_vars` uses, and that fact is only
     // final once the call-result rewrites (`make_independent`) have run.
     mark_borrowed_captures(data, database);
+    // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes
+    // that ownership to another record holding the same store when it is released first.  Asked
+    // here, where the release of a record that leaves on another path runs its cascade too.
+    owner_handover::hand_over_owned_captures(data, &fresh);
     // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
     rebound_captures::detach_staying_record_backings(data, &fresh);
     leaving_exit::keep_captures_at_loop_returns(data, &fresh);
