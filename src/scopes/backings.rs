@@ -207,6 +207,27 @@ pub(super) fn call_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
     })
 }
 
+/// The vector return buffer behind the value `rhs` DELIVERS: [`call_buffer_of`] read through the
+/// value block that answers it — `{#ncr _ncr_N = f(…, __ref_M); <check>; _ncr_N }`, what
+/// `f(…) ?? return` and `f(…)!` bind — from its last operator, or from the bind of the local that
+/// operator names.  `None` for a join, whose arms deliver a buffer each.
+pub(super) fn delivered_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
+    let operators = match rhs.unspan() {
+        Value::Block(bl) => &bl.operators,
+        Value::Insert(ops) => ops,
+        _ => return call_buffer_of(rhs, function),
+    };
+    let (last, before) = operators.split_last()?;
+    if let Value::Var(t) = last.unspan() {
+        let value = before.iter().rev().find_map(|op| match op.unspan() {
+            Value::Set(w, value) if w == t => Some(value),
+            _ => None,
+        })?;
+        return delivered_buffer_of(value, function);
+    }
+    delivered_buffer_of(last, function)
+}
+
 /// The `__lift_N` buffer a materialised collection view refills (`Insert([OpReplace*(..), Var(tmp)])`).
 pub(super) fn materialised_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
     if let Value::Insert(ops) = rhs.unspan()
