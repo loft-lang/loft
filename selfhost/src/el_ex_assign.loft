@@ -1875,7 +1875,11 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
       _ => {}
     }
   }
+  // (The value of an append: a branch arm answering a vector takes the append itself.)
+  was_appended = vars.appended_value;
+  vars.appended_value = op == "+=";
   r = assignment_inner(e, vars, at, fixed, op, target, rhs);
+  vars.appended_value = was_appended;
   if self_pushed {
     e.lambda_self_targets = e.lambda_self_targets[0..len(e.lambda_self_targets) - 1];
   }

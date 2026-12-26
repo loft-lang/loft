@@ -2,6 +2,7 @@ uncarried	0
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/ir.loft
 port	selfhost/src/el_yield_fn.loft
+port	selfhost/src/scope_arm_binds.loft
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@C127	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-H-RefSet	Cited on a `LOFT_*` switch's function, which the port does not have: the port reads the switch where the rule is ported (`el_ex_into::stage_reference`), and cites the rule there.
@@ -178,7 +179,6 @@ registered	tests/scripts	Cited on a `LOFT_*` switch's function, which the port d
 registered	tests/scripts/06-function.loft	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	tests/scripts/06-structs.loft	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	tests/use_analysis.rs	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	@FR-H-DropOnce	the port reads LOFT_NO_LITERAL_HOST_BINDS and LOFT_NO_MOVE_ONE_BUILD where the rule is enforced, not in a switch table	selfhost/src/scope_literal_host.loft
 registered	@FR-E-Asgn	the port reads LOFT_NO_REBOUND_PLACE_LIFT where the rule is enforced, not in a switch table	selfhost/src/scope_args.loft
 registered	@FR-E-Left	the port reads LOFT_NO_OPERAND_LINK_WRITE and LOFT_NO_OPERAND_HEAP_COPY where the rule is enforced, not in a switch table	selfhost/src/scope_args.loft
 registered	@FR-Op-EnumNum	the port reads LOFT_NO_ENUM_DECLARED_ORDER where the rule is enforced, not in a switch table	selfhost/src/el_ex_base.loft
@@ -191,9 +191,7 @@ registered	@FR-O-Borrow	the switch of the rebind join; the port reads `LOFT_NO_R
 registered	loft#2977	the port reads each switch where the bind is split or released, not in a switch table	selfhost/src/scope_backings.loft
 registered	loft#2978	the port reads LOFT_NO_BUILT_RETURN_FIRST where the return is delivered, not in a switch table	selfhost/src/el_ex_return.loft
 registered	loft#2979	the port reads each switch where the arm is judged or the rename taken back, not in a switch table	selfhost/src/scope_branches.loft
-registered	loft#2982	the port reads the switch where a branch is bound or read, not in a switch table	selfhost/src/scope_arm_binds.loft
 registered	loft#2983	the port reads the switch where the bind is taken apart, not in a switch table	selfhost/src/scope_capture_binds.loft
-registered	loft#2984	the port reads the switch where a branch is bound or read, not in a switch table	selfhost/src/scope_arm_binds.loft
 registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
 registered	loft#2992	the port reads the switch where the members are bound, not in a switch table	selfhost/src/scope_tuple_binds.loft
 registered	loft#2993	the port reads the switch where the snapshot is named, not in a switch table	selfhost/src/scope_backings.loft
