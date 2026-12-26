@@ -253,21 +253,13 @@ pub fn run_project_build(std: ir::Bundle, runtime_dir: text, args: vector<text>,
       libs += [dp];
     }
   }
-  rep = lil_test_run::FileReport {
-    path: entry, outcomes: [], passed: 0, failed: 0, ignored: 0, stop_code: 0, stop_reason: "", exit: 1,
-    is_script: false, diag_lines: [], diag_done: false, sandbox_policy_seen: false, sandbox_checked: false, cov_entries: [],
-  };
+  rep = lil_test_run::program_report(entry);
   raw_src = file(entry).content() ?? "";
   bases: vector<lil_test_run::TestBaseSlot> = [];
   compiled = lil_test_run::compile_bundle_with_diags(std, std, entry, raw_src, lil_test_run::empty_ann_for(raw_src), lil_test_run::sel_for(entry), libs, ".", false, false, bases, rep);
-  for dl in rep.diag_lines {
-    eprintln(dl);
-  }
-  if compiled == null {
-    if rep.stop_reason != "" && len(rep.diag_lines) == 0 {
-      eprintln(rep.stop_reason);
-    }
-    return if rep.exit > 1 { rep.exit } else { 1 };
+  rc = lil_test_run::told(rep, false);
+  if rc != 0 || compiled == null {
+    return if rc != 0 { rc } else { 1 };
   }
   if !run_tests_too {
     c_out = lil_c_driver::default_native_emit_path(entry);

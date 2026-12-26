@@ -51,6 +51,7 @@ selfhost_files! {
     the_selfhost_frame_tests_pass => "frame_test.loft",
     the_selfhost_integrity_tests_pass => "integrity_test.loft",
     the_selfhost_kept_file_tests_pass => "kept_file_test.loft",
+    the_selfhost_diagnostics_text_tests_pass => "diagnostics_text_test.loft",
     the_selfhost_layout_change_tests_pass => "layout_change_test.loft",
     the_selfhost_layout_tests_pass => "layout_test.loft",
     the_selfhost_library_image_tests_pass => "library_image_test.loft",

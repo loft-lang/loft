@@ -127,7 +127,7 @@ pub fn level_name(lvl: integer) -> text {
 
 // One line, `Level[code]: message at file:line:col`: the `[code]` after the level names the
 // frozen-identity diagnostic, in rustc's `error[E0308]` shape, and is absent when it has none.
-pub fn to_compact(e: DiagEntry) -> text {
+pub fn to_compact(e: const DiagEntry) -> text {
   lvl = level_name(e.level);
   tag = if e.code == "" { "" } else { "[{e.code}]" };
   if e.file == "" {
@@ -244,7 +244,7 @@ pub fn error_count(d: Diagnostics) -> integer {
 // `Diagnostics::order_by_walk` (@PLN251 O4): the entries in walk-key order, stably — what a
 // walk in source order finds, in the order it finds it.  Every key is 0 unless the walk order is
 // switched, so the order is then the order found.
-fn by_walk(d: Diagnostics) -> vector<DiagEntry> {
+pub fn by_walk(d: Diagnostics) -> vector<DiagEntry> {
   out: vector<DiagEntry> = [];
   for e in d.entries {
     at = len(out);

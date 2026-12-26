@@ -44,6 +44,11 @@ struct loft_cx;
 static int loft_crt_strict_on = 0, loft_crt_poison_on = 0;
 static uint32_t loft_crt_cur_pc = 0;
 #define LOFT_STRICT_AT (loft_crt_cur_pc)
+/* The calls the interpreted program is in, told just before a call that ends it. */
+static char *loft_crt_chain = 0;
+static uint64_t loft_crt_chain_len = 0;
+static void loft_crt_show_chain(void);
+#define LOFT_HOST_CHAIN loft_crt_show_chain
 #ifndef LOFT_STRICT_STORES
 #define LOFT_STRICT_STORES 1
 #endif
@@ -3579,6 +3584,17 @@ void loft_crt_assert(int64_t test, const char *msg, int64_t mlen, const char *fi
     LOFT_CRT_END(cx);
 }
 
+static void loft_crt_show_chain(void) {
+    if (loft_crt_chain) fwrite(loft_crt_chain, 1, (size_t) loft_crt_chain_len, stderr);
+}
+
+void loft_crt_fault_chain(const char *lines, int64_t len) {
+    free(loft_crt_chain);
+    loft_crt_chain = len > 0 ? (char *) malloc((size_t) len) : 0;
+    loft_crt_chain_len = loft_crt_chain ? (uint64_t) len : 0;
+    if (loft_crt_chain) memcpy(loft_crt_chain, lines, (size_t) len);
+}
+
 void loft_crt_exit(int64_t code) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_VOID(cx);
@@ -4539,6 +4555,15 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
     if (!WIFSIGNALED(status)) return WEXITSTATUS(status);
     /* (The one signal here whose number is not the same everywhere is told as Linux's.) */
     return 256 + (WTERMSIG(status) == SIGBUS ? 7 : WTERMSIG(status));
+#endif
+}
+
+/* Is what this program writes to its error stream shown by a terminal? */
+int64_t loft_crt_error_is_terminal(void) {
+#if defined(_WIN32)
+    return _isatty(2) != 0;
+#else
+    return isatty(2) != 0;
 #endif
 }
 

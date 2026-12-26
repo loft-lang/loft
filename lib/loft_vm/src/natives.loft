@@ -1918,6 +1918,11 @@ fn native_exit(_nh: integer, stk: integer, sp0: integer, _io: vector<integer>, _
   sp0 - 8
 }
 
+// Does the call of native `nh`, its arguments on the stack below `sp`, end a program?
+pub fn ends_program(nh: integer, stk: integer, sp: integer) -> boolean {
+  nh == N_PANIC || (nh == N_ASSERT && !get_bool(stk, sp - 48))
+}
+
 // `panic(message, file, line)`: the line, the file and the message popped, the runner's own
 // `panic` given the program's place.
 fn native_panic(_nh: integer, stk: integer, sp0: integer, _io: vector<integer>, tb: vector<u8>) -> integer {

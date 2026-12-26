@@ -17,6 +17,7 @@ use process;
 use lil_test_ann;
 use lil_test_run;
 use lil_shim;
+use lil_fault;
 
 pub const TIER_CHECK = 0;
 pub const TIER_RELEASE = 1;
@@ -549,6 +550,7 @@ pub fn execute_binary(exe_path: text, prog_path: text, has_cwd: boolean, user_ar
   src_dir = lil_test_run::parent_dir(abs_prog);
   anchor = if src_dir == "" { "." } else { src_dir };
   crt::set_env("LOFT_SOURCE_DIR", anchor);
+  crt::set_env(lil_fault::SOURCE_ROOT, lil_fault::program_root(abs_prog));
   crt::enter_source_dir(anchor, !has_cwd);
   rc = crt::foreground([exe_path] + user_args, if timeout_secs > 0 { timeout_secs * 1000 } else { 0 });
   crt::leave_source_dir();

@@ -54,6 +54,8 @@ use crt;
 use lil_shim;
 use script;
 use diagnostics;
+use diagnostics_text;
+use lil_fault;
 use lex_syntax_diag;
 use el_diag;
 use post_scope_lints;
@@ -96,6 +98,12 @@ pub struct FileReport {
   pub sandbox_policy_seen: boolean,
   pub sandbox_checked: boolean,
   pub cov_entries: vector<CovEntry>,
+  // The file is a program and no test: what is found in it is told as it is, whatever its comments expect.
+  pub as_program: boolean = false,
+  pub found: vector<diagnostics::DiagEntry> = [],
+  // Why its sandboxed code is not admitted, and what that code may cost.
+  pub refusals: vector<text> = [],
+  pub complexity: text = "",
 }
 
 pub struct TestBaseSlot {
@@ -103,6 +111,12 @@ pub struct TestBaseSlot {
   pub seen: integer,
   pub ok: boolean,
   pub el: el::El,
+}
+
+pub fn program_report(path: text) -> FileReport {
+  r = empty_report(path);
+  r.as_program = true;
+  r
 }
 
 fn empty_report(path: text) -> FileReport {
@@ -480,6 +494,33 @@ pub fn compile_bundle_with_diags(
   compile_bundle_with_placed(base, std, raw_f, raw_src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, discard_placed, false)
 }
 
+fn sandbox_told(rep: FileReport, r: const sandbox::SandboxCheckResult) {
+  if r.checked_file {
+    rep.sandbox_checked = true;
+  }
+  rep.complexity = r.complexity;
+  rep.refusals = [for e in r.errors { e[size(sandbox::ADMISSION)..size(e)] }];
+}
+
+// Tell what the compile of a program found, and answer the exit code it ends the tool with; 0 when the
+// program may go on.
+pub fn told(rep: FileReport, no_warnings: boolean) -> integer {
+  eprint(diagnostics_text::shown(rep.found, diagnostics_text::look(crt::error_is_terminal()), !no_warnings));
+  for e in rep.found {
+    if e.level >= diagnostics::DG_ERROR { return 3; }
+  }
+  if rep.stop_reason != "" {
+    eprintln(rep.stop_reason);
+    return if rep.stop_code != 0 { rep.stop_code } else { 3 };
+  }
+  if len(rep.refusals) > 0 {
+    eprintln("error: sandboxed code rejected — {len(rep.refusals)} admission violation(s):");
+    for r in rep.refusals { eprintln(r); }
+    return 1;
+  }
+  0
+}
+
 #long "inherited"
 pub fn compile_bundle_with_placed(
   base: ir::Bundle,
@@ -529,7 +570,7 @@ pub fn compile_bundle_with_placed(
   #decreases lil_test_diag::MAX_PEEL - depth
   while depth <= lil_test_diag::MAX_PEEL {
     per_hdr = per_file::active();
-    seeded = if sb_cfg.active || per_hdr { null } else { maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases) };
+    seeded = if sb_cfg.active || per_hdr || rep.as_program { null } else { maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases) };
     p = syntax::prepare(lex::lex(active_src));
     tree = syntax::parse_file(p);
     if tree == null {
@@ -537,6 +578,10 @@ pub fn compile_bundle_with_placed(
       lex_syntax_diag::emit_parse_failure(p, f, pdg);
       if des.ok {
         diagnostics::remap_lines(pdg, f, des.line_map);
+      }
+      if rep.as_program {
+        rep.found = diagnostics::by_walk(pdg);
+        return null;
       }
       round_errors = lil_test_diag::push_round_lines(buckets, diagnostics::compact_lines(pdg));
       if depth < lil_test_diag::MAX_PEEL {
@@ -616,30 +661,28 @@ pub fn compile_bundle_with_placed(
         }
         store_records::observe(b, upto);
         sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
-        if sb_res.checked_file {
-          rep.sandbox_checked = true;
-        }
+        sandbox_told(rep, sb_res);
         sb_errs = sb_res.errors;
         copy_placed_state(placed_out, e.placed);
         cur_bundle = b;
       } else if sb_cfg.active {
         sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
-        if sb_res.checked_file {
-          rep.sandbox_checked = true;
-        }
+        sandbox_told(rep, sb_res);
         sb_errs = sb_res.errors;
       }
     } else if sb_cfg.active {
       b_sb = front_bundle::graft(base, e.b);
       sb_res = sandbox::run_admission(e, b_sb, tree ?? 0, sb_cfg, cap_info);
-      if sb_res.checked_file {
-        rep.sandbox_checked = true;
-      }
+      sandbox_told(rep, sb_res);
       sb_errs = sb_res.errors;
     }
 
     if des.ok {
       diagnostics::remap_lines(e.diags, f, des.line_map);
+    }
+    if rep.as_program {
+      rep.found = diagnostics::by_walk(e.diags);
+      return if diagnostics::has_errors(e.diags) || len(rep.refusals) > 0 { null } else { cur_bundle };
     }
     round_lines: vector<text> = [];
     if depth == 0 && seeded != null {
@@ -1027,21 +1070,19 @@ pub fn compile_for_cli(
   }
   src = raw_src ?? "";
   ann = lil_test_ann::parse_annotations(src);
-  rep = empty_report(prog_path);
+  rep = program_report(prog_path);
   bases: vector<TestBaseSlot> = [];
   compiled = compile_bundle_with_placed(std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, placed_out, open_world);
-  for dl in rep.diag_lines {
-    eprintln(dl);
-  }
-  if compiled == null {
-    if rep.stop_reason != "" && len(rep.diag_lines) == 0 {
-      eprintln(rep.stop_reason);
+  exit_out = told(rep, no_warnings);
+  if exit_out == 0 && deny_warnings {
+    n = len([for e in rep.found if e.level == diagnostics::DG_WARNING { 1 }]);
+    if n > 0 {
+      eprintln("loft: --check failed: {n} warning(s) with warnings denied");
+      exit_out = 4;
     }
-    exit_out = if rep.exit > 1 { rep.exit } else { 3 };
-    return null;
   }
-  exit_out = 0;
-  compiled
+  if compiled == null && exit_out == 0 { exit_out = 3; }
+  if exit_out == 0 { compiled } else { null }
 }
 
 pub fn emit_closed_image_from_std(std: ir::Bundle, spec: text, out_store: text, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, open_world: boolean) -> integer {
@@ -1102,24 +1143,13 @@ pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vec
   }
   src = raw_src ?? "";
   ann = lil_test_ann::parse_annotations(src);
-  rep = empty_report(prog_path);
+  rep = program_report(prog_path);
   img = ir::empty_run_image();
   bases: vector<TestBaseSlot> = [];
   compiled = compile_into(img, std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warn, deny_warn, bases, rep);
-  if compiled == null {
-    for dl in rep.diag_lines {
-      eprintln(dl);
-    }
-    if rep.diag_done {
-      return if rep.failed > 0 { (if rep.exit > 1 { rep.exit } else { 3 }) } else { 0 };
-    }
-    if rep.stop_reason != "" {
-      eprintln(rep.stop_reason);
-    }
-    return if rep.exit > 1 { rep.exit } else if rep.stop_code != 0 { rep.stop_code } else { 3 };
-  }
-  for dl in rep.diag_lines {
-    eprintln(dl);
+  rc = told(rep, no_warn);
+  if rc != 0 || compiled == null {
+    return if rc != 0 { rc } else { 3 };
   }
   b = compiled!;
   src_dir = parent_dir(prog_path);
@@ -1137,6 +1167,7 @@ pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vec
   }
   slim = if ann.store_limit > 0 { ann.store_limit } else { env_store_limit() };
   crt::set_store_limit(slim);
+  crt::set_env(lil_fault::SOURCE_ROOT, lil_fault::program_root(canonical_path(prog_path)));
   crt::enter_source_dir(anchor_dir, !b.cwd);
   s = state::new_state(img, 1 << 16);
   fill_run::install_overrides(b, s);
@@ -1147,15 +1178,16 @@ pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vec
   } else {
     fill_run::run_main(img, s)
   };
-  fault = s.fault;
+  if !ok && !s.fault.starts_with("not carried") {
+    eprint(lil_fault::shown(s, b.data.definitions, lil_fault::program_root(canonical_path(prog_path))));
+  } else if !ok {
+    eprintln("stopped: {s.fault}");
+  }
+  rc = if ok { 0 } else if s.fault.starts_with("not carried") { 3 } else { 1 };
   s.free_state();
   crt::set_store_limit(0);
   crt::leave_source_dir();
-  if !ok {
-    eprintln("stopped: {fault}");
-    return if fault.starts_with("not carried") { 3 } else { 1 };
-  }
-  0
+  rc
 }
 
 // Run a standalone program or `@SCRIPT` file (`n_main`) purely from `std_path` + `prog_path`,
@@ -1193,22 +1225,14 @@ pub fn run_pure_introspect_from_std(
   }
   src = raw_src ?? "";
   ann = lil_test_ann::parse_annotations(src);
-  rep = empty_report(prog_path);
+  rep = program_report(prog_path);
   bases: vector<TestBaseSlot> = [];
   compiled = compile_bundle_with_diags(std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warn, deny_warn, bases, rep);
-  if compiled == null {
-    for dl in rep.diag_lines {
-      eprintln(dl);
-    }
-    if rep.stop_reason != "" && len(rep.diag_lines) == 0 {
-      eprintln(rep.stop_reason);
-    }
-    return if rep.exit > 1 { rep.exit } else { 3 };
+  rc = told(rep, no_warn);
+  if rc != 0 || compiled == null {
+    return if rc != 0 { rc } else { 3 };
   }
   b = compiled!;
-  for dl in rep.diag_lines {
-    eprintln(dl);
-  }
   img = ir::empty_run_image();
   nats = native_table::of(b);
   st = bgen_image::stream_debug(b, nats, true);
@@ -1249,22 +1273,14 @@ pub fn run_pure_dump_from_std(std: ir::Bundle, prog_path: text, cli_libs: vector
   }
   src = raw_src ?? "";
   ann = lil_test_ann::parse_annotations(src);
-  rep = empty_report(prog_path);
+  rep = program_report(prog_path);
   bases: vector<TestBaseSlot> = [];
   compiled = compile_bundle_with_diags(std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warn, deny_warn, bases, rep);
-  if compiled == null {
-    for dl in rep.diag_lines {
-      eprintln(dl);
-    }
-    if rep.stop_reason != "" && len(rep.diag_lines) == 0 {
-      eprintln(rep.stop_reason);
-    }
-    return if rep.exit > 1 { rep.exit } else { 3 };
+  rc = told(rep, no_warn);
+  if rc != 0 || compiled == null {
+    return if rc != 0 { rc } else { 3 };
   }
   b = compiled!;
-  for dl in rep.diag_lines {
-    eprintln(dl);
-  }
   img = ir::empty_run_image();
   nats = native_table::of(b);
   st = bgen_image::stream_debug(b, nats, true);
@@ -1328,8 +1344,7 @@ pub fn emit_closed_image_opts(std_path: text, spec: text, out_store: text, cli_l
   rep
 }
 
-// `@PLN86` F12 — `loft sandbox-check <file>`: run compile + `[sandbox]` admission only and print
-// `Admitted` or `Rejected` + diagnostics without executing.
+// `@PLN86` F12 — `loft sandbox-check <file>`: is the program's sandboxed code admitted?  It is not run.
 pub fn run_sandbox_check(std: ir::Bundle, prog_path: text, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean) -> integer {
   raw_src = file(prog_path).content();
   if raw_src == null {
@@ -1337,22 +1352,22 @@ pub fn run_sandbox_check(std: ir::Bundle, prog_path: text, cli_libs: vector<text
     return 2;
   }
   src = raw_src ?? "";
-  ann = lil_test_ann::parse_annotations(src);
-  rep = empty_report(prog_path);
+  rep = program_report(prog_path);
   bases: vector<TestBaseSlot> = [];
   placed = per_file::empty_placed_state();
-  compiled = compile_bundle_with_placed(std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, placed, false);
-  for dl in rep.diag_lines {
-    eprintln(dl);
+  _ = compile_bundle_with_placed(std, std, prog_path, src, lil_test_ann::parse_annotations(src), lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, placed, false);
+  refused = rep.refusals;
+  rep.refusals = [];
+  rc = told(rep, no_warnings);
+  if rc != 0 {
+    return rc;
   }
-  if compiled == null {
-    if rep.stop_reason != "" && len(rep.diag_lines) == 0 {
-      eprintln(rep.stop_reason);
-    }
-    println("Rejected");
-    return if rep.exit > 1 { rep.exit } else { 3 };
+  if len(refused) > 0 {
+    eprintln("Rejected: {len(refused)} admission violation(s):");
+    for r in refused { eprintln(r); }
+    return 1;
   }
-  println("Admitted");
+  println(if rep.sandbox_checked { "Admitted: no admission violations.\n{rep.complexity}" } else { "Admitted: no sandboxed code is designated (check the [sandbox] policy in loft.toml)." });
   0
 }
 

@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// How a diagnostic is shown to a person (`diagnostics_text`, @I75): the source line, the caret under the
+// place, one word for each level, and nothing said twice.
+//
+// CHANNEL: the whole text.
+use diagnostics;
+use diagnostics_text;
+
+const PRETTY = diagnostics_text::Look { pretty: true, colored: false };
+
+fn found(level: integer, what: text, path: text, line: integer, col: integer) -> diagnostics::DiagEntry {
+  diagnostics::DiagEntry { level: level, code: "", message: what, file: path, line: line, col: col }
+}
+
+fn source(content: text) -> text {
+  f = "{temp_dir() ?? "."}/loft-shown-{now()}-{ticks()}.loft";
+  _ = file(f).write(content);
+  f
+}
+
+fn test_the_caret_is_under_the_place() {
+  f = source("one\n\té = 3 +;\n  two\r\n");
+  // A tab is four wide, a letter one however many bytes it is, and column 0 is the statement.
+  s = diagnostics_text::shown([found(diagnostics::DG_ERROR, "a", f, 2, 9), found(diagnostics::DG_ERROR, "b", f, 3, 0)], PRETTY, true);
+  want = "error: a\n  --> {f}:2:9\n  |\n2 |     é = 3 +;\n  |           ^\n\nerror: b\n  --> {f}:3\n  |\n3 |   two\n  |   ^\n\nerror: aborting due to 2 previous errors\n";
+  assert(s == want, s);
+  _ = delete(f);
+}
+
+fn test_a_place_that_cannot_be_read_is_named() {
+  f = source("one\n");
+  s = diagnostics_text::shown([found(diagnostics::DG_WARNING, "a", f, 2, 1), found(diagnostics::DG_ADVICE, "b", "/no/such.loft", 1, 1), found(diagnostics::DG_WARNING, "c", "", 0, 0)], PRETTY, true);
+  assert(s == "warning: a\n  --> {f}:2:1\n\nadvice: b\n  --> /no/such.loft:1:1\n\nwarning: c\n", s);
+  _ = delete(f);
+}
+
+fn test_a_warning_where_an_error_stands_is_not_said() {
+  all = [found(diagnostics::DG_ERROR, "a", "/no", 1, 1), found(diagnostics::DG_WARNING, "b", "/no", 1, 1), found(diagnostics::DG_WARNING, "c", "/no", 1, 2), found(diagnostics::DG_DEBUG, "d", "/no", 1, 3)];
+  s = diagnostics_text::shown(all, PRETTY, true);
+  assert(s == "error: a\n  --> /no:1:1\n\nwarning: c\n  --> /no:1:2\n\nerror: aborting due to 1 previous error\n", s);
+  s = diagnostics_text::shown(all, PRETTY, false);
+  assert(s == "error: a\n  --> /no:1:1\n\n", s);
+}
+
+fn test_a_line_each_and_colours() {
+  e = found(diagnostics::DG_ERROR, "a", "/no", 1, 2);
+  e.code = "x-y";
+  s = diagnostics_text::shown([e, found(diagnostics::DG_WARNING, "b", "/no", 1, 1)], diagnostics_text::Look { pretty: false, colored: false }, false);
+  assert(s == "Error[x-y]: a at /no:1:2\n", s);
+  s = diagnostics_text::shown([e], diagnostics_text::Look { pretty: true, colored: true }, false);
+  assert(s == "\x1b[31m\x1b[1merror[x-y]\x1b[0m\x1b[1m: a\x1b[0m\n  --> /no:1:2\n\n", s);
+}

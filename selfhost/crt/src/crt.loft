@@ -2983,6 +2983,17 @@ pub fn foreground(words: vector<text>, ms: integer = 0) -> integer {
   c_foreground(all, all.size(), ms)
 }
 
+fn c_error_is_terminal() -> integer;
+#c "loft_crt_error_is_terminal" "int64_t(void)"
+
+pub fn error_is_terminal() -> boolean { c_error_is_terminal() != 0 }
+
+fn c_fault_chain(lines: text, len: integer);
+#c "loft_crt_fault_chain" "void(const char*, int64_t)"
+
+// What a fault the runtime tells ends with: the calls the program is in.
+pub fn fault_chain(lines: text) { c_fault_chain(lines, lines.size()); }
+
 pub fn set_env(name: text, val: text) {
   c_set_env(name, name.size(), val, val.size());
 }

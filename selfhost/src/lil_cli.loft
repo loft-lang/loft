@@ -1110,11 +1110,13 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if has_emit_c_bodies {
     return lil_c_driver::emit_stdlib_bodies_file(std!, rt_dir, emit_c_bodies);
   }
+  // Warnings are denied where a program is checked (and tested); one that is run says them and runs.
+  denied = check_only && deny_warnings;
   if sandbox_check_mode {
-    return lil_test_run::run_sandbox_check(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings);
+    return lil_test_run::run_sandbox_check(std!, file_name, lib_dirs, project_dir, no_warnings, denied);
   }
   if dump_only {
-    return lil_test_run::run_pure_dump_from_std(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings);
+    return lil_test_run::run_pure_dump_from_std(std!, file_name, lib_dirs, project_dir, no_warnings, denied);
   }
   if introspect_mode {
     return lil_test_run::run_pure_introspect_from_std(
@@ -1130,7 +1132,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       introspect_slots_out,
       introspect_types_out,
       no_warnings,
-      deny_warnings
+      denied
     );
   }
   open_world = if has_html {
@@ -1144,16 +1146,16 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     crt::set_env("LOFT_INLINE_OPEN_LAMBDAS", "1");
   }
   if has_emit_image {
-    return lil_test_run::emit_closed_image_from_std(std!, file_name, emit_image, lib_dirs, project_dir, no_warnings, deny_warnings, open_world);
+    return lil_test_run::emit_closed_image_from_std(std!, file_name, emit_image, lib_dirs, project_dir, no_warnings, denied, open_world);
   }
   if has_emit_run_image {
-    return lil_test_run::emit_run_image_from_std(std!, file_name, emit_run_image, lib_dirs, project_dir, no_warnings, deny_warnings);
+    return lil_test_run::emit_run_image_from_std(std!, file_name, emit_run_image, lib_dirs, project_dir, no_warnings, denied);
   }
 
   if check_only && !native_requested {
     placed_chk = per_file::empty_placed_state();
     rc_chk = 0;
-    b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed_chk, false, rc_chk);
+    b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_chk, false, rc_chk);
     if b_chk == null {
       return rc_chk;
     }
@@ -1167,7 +1169,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if has_emit_c || has_native_emit {
     placed_em = per_file::empty_placed_state();
     rc_em = 0;
-    b_em = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed_em, open_world, rc_em);
+    b_em = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_em, open_world, rc_em);
     if b_em == null {
       return rc_em;
     }
@@ -1182,16 +1184,16 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   if has_native_wasm {
-    return lil_targets::build_native_wasm(std!, file_name, native_wasm_out, ship_build, html_names, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+    return lil_targets::build_native_wasm(std!, file_name, native_wasm_out, ship_build, html_names, lib_dirs, project_dir, no_warnings, denied, rt_dir);
   }
   if has_html {
-    return lil_targets::build_html_page(std!, file_name, html_out, ship_build, html_names, has_debug_flag, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+    return lil_targets::build_html_page(std!, file_name, html_out, ship_build, html_names, has_debug_flag, lib_dirs, project_dir, no_warnings, denied, rt_dir);
   }
   if has_native_esp {
-    return lil_targets::build_native_esp(std!, file_name, native_esp_dir, target_assets, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+    return lil_targets::build_native_esp(std!, file_name, native_esp_dir, target_assets, lib_dirs, project_dir, no_warnings, denied, rt_dir);
   }
   if has_native_android {
-    return lil_targets::build_native_android(std!, file_name, native_android_out, ship_build, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+    return lil_targets::build_native_android(std!, file_name, native_android_out, ship_build, lib_dirs, project_dir, no_warnings, denied, rt_dir);
   }
 
   // Native execution mode (with automatic interpreter fallback when no C compiler is present and
@@ -1206,7 +1208,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   if !use_native {
-    return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, no_warnings, deny_warnings);
+    return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, no_warnings, denied);
   }
 
   c_tmp = lil_c_driver::default_native_emit_path(file_name);
@@ -1222,7 +1224,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   used_per_file = false;
   prog_cwd = false;
   if auto_per_file {
-    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, root, c_tmp);
+    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, denied, rt_dir, root, c_tmp);
     if pf.status == 0 {
       used_per_file = true;
       prog_cwd = pf.cwd;
@@ -1233,7 +1235,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if !used_per_file {
     placed_nat = per_file::empty_placed_state();
     rc_nat = 0;
-    b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed_nat, open_world, rc_nat);
+    b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_nat, open_world, rc_nat);
     if b_nat == null {
       return rc_nat;
     }

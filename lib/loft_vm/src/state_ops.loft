@@ -144,6 +144,9 @@ pub fn light_call(self: state::State, h: integer, idx: integer) {
     self.keyed_entry(h == natives::N_KEYED_ENTRY_TEXT);
     return;
   }
+  if natives::ends_program(h, self.stk, self.stack_pos) {
+    crt::fault_chain(self.call_chain());
+  }
   sp = natives::light(h, self.stk, self.stack_pos, self.lio, self.tbuf);
   if crt::test_faulted() {
     self.stop(crt::test_fault_msg());
@@ -319,6 +322,35 @@ pub fn call_line(self: state::State, call_pos: integer) -> integer {
     }
   }
   if lo == 0 { 0 } else { self.lines[2 * lo - 1] ?? 0 }
+}
+
+// `RuntimeError::render_call_chain`: the functions the program is in, the innermost first and five at
+// most; "" for one alone, whose place says it already.
+pub fn call_chain(self: state::State) -> text {
+  n = self.depth;
+  if n <= 1 {
+    return "";
+  }
+  out = "";
+  for k in 0..min(n, 5) {
+    name = self.names[self.frame_at(n - 1 - k).d_nr] ?? "";
+    out += if k == 0 { "  in fn {name}() ← called from\n" } else { "        fn {name}()\n" };
+  }
+  if n > 5 { "{out}        … ({n - 5} more frames)\n" } else { out }
+}
+
+// The file and the line the program is at.
+pub struct Place {
+  pub path: text,
+  pub line: integer,
+}
+
+pub fn place(self: state::State) -> Place {
+  if self.depth == 0 {
+    return Place { path: "", line: 0 };
+  }
+  d = self.frame_at(self.depth - 1).d_nr;
+  Place { path: self.files[self.def_files[d] ?? 0] ?? "", line: self.call_line(self.code_pos) }
 }
 
 // `store_trace::site`: the function, file and line of the bytecode position `pc`.

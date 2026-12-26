@@ -17,6 +17,9 @@ use el_dispatch;
 use diagnostics;
 use sandbox_total;
 
+// Before each refusal, where refusals stand among other errors.
+pub const ADMISSION = "Sandbox admission: ";
+
 pub struct SandboxProfile {
   pub name: text,
   pub allow_libs: vector<text>,
@@ -71,6 +74,8 @@ pub struct SandboxCheckResult {
   pub policy_seen: boolean,
   pub checked_file: boolean,
   pub errors: vector<text>,
+  // What the admitted code may cost, for whoever sets its limits.
+  pub complexity: text = "",
 }
 
 struct DesigFn {
@@ -1424,6 +1429,6 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
 
   raw_errs += sandbox_total::envelope(b, judged, [for p in cfg.profiles { sandbox_total::Envelope { name: p.name, budget: p.data_budget, max_n: p.max_input_n, max_string: p.max_string_len } }]);
 
-  formatted: vector<text> = [for err in raw_errs { "Sandbox admission: {err}" }];
-  SandboxCheckResult { policy_seen: true, checked_file: true, errors: formatted }
+  formatted: vector<text> = [for err in raw_errs { "{ADMISSION}{err}" }];
+  SandboxCheckResult { policy_seen: true, checked_file: true, errors: formatted, complexity: sandbox_total::complexity(b, judged) }
 }
