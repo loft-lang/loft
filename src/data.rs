@@ -6279,6 +6279,14 @@ impl Definition {
         self.name.starts_with("n_") && self.name.contains("@st")
     }
 
+    /// Is this made for the calls that need it — a generic's instance, or a store instance
+    /// of a function?  No one file owns it: in a per-file build each unit that calls it holds
+    /// its own copy (@PLN249 B10c).
+    #[must_use]
+    pub fn is_made_for_calls(&self) -> bool {
+        self.is_instance() || self.is_store_text_instance()
+    }
+
     /// The name a trace, a profile or a runtime report shows for this definition: a free
     /// function's key decoded (`n_grow` and its store instance `n_grow@st1` are both `grow`), a
     /// method's as `Type.name` ([`Self::reader_name_of_key`]: `t_5Money_#plus` is
@@ -6733,6 +6741,9 @@ pub struct Data {
     /// in their own unit (not a generic template, whose body is its `code`): a caller copies
     /// one from here.
     pub bodies_elsewhere: HashMap<u32, (Value, crate::variables::Function)>,
+    /// The functions a body that travels names ([`Data::body_travels`], [`Data::note_copied_callees`]):
+    /// another file's unit holds a copy of that body, so it calls them, private or not.
+    pub copied_callees: HashSet<u32>,
     /// @PLN249 — a file placed from a header calls a store loader in one of its bodies
     /// (`headers::Header::loads`): the program makes the upgrade drain and its fill functions,
     /// which that file's own build calls, as it would for a caller parsed here.
@@ -7911,6 +7922,7 @@ impl Data {
             walk_effects: HashMap::new(),
             parse_bodies: HashMap::new(),
             bodies_elsewhere: HashMap::new(),
+            copied_callees: HashSet::new(),
             loads_elsewhere: false,
             buffers_elsewhere: HashMap::new(),
             closure_params_elsewhere: HashMap::new(),
@@ -16524,6 +16536,8 @@ impl Data {
     /// can every definition of a file that says `#package` (`@FR-F-Package`), and an
     /// `operator`, which any file holding a value of its type reaches through the form, never
     /// by name (`@FR-Op-Name`; the `drop` hook ends a value wherever it ends, `@FR-Op-Hook`).
+    /// So can a private one that a body copied into other files' units names
+    /// ([`Data::copied_callees`]).
     /// A per-file build decides what such a definition is from its own file alone
     /// (`Data::per_file`).  The file is the one the definition stands in: the parser records
     /// a source's file only for some imports (`source_files`), so a `#package` file that uses
@@ -16531,7 +16545,42 @@ impl Data {
     #[must_use]
     pub fn callable_elsewhere(&self, d: u32) -> bool {
         let def = self.def(d);
-        def.pub_visible || def.operator_form || self.file_shares_package(def.position.file.as_str())
+        def.pub_visible
+            || def.operator_form
+            || self.copied_callees.contains(&d)
+            || self.file_shares_package(def.position.file.as_str())
+    }
+
+    /// Fill [`Data::copied_callees`] from the parsed bodies, in a per-file build.  Every body
+    /// that travels is read, copied by this program or not: what a file's unit offers is a
+    /// fact of the file alone.
+    pub fn note_copied_callees(&mut self) {
+        if !self.per_file {
+            return;
+        }
+        let mut named = HashSet::new();
+        // A closure written in such a body is made again with the copy: its body counts too.
+        let mut work: Vec<u32> = (0..self.definitions())
+            .filter(|&d| self.body_travels(d))
+            .collect();
+        while let Some(d) = work.pop() {
+            self.def(d).code.walk(&mut |v| {
+                let f = match v {
+                    Value::Call(f, _) => *f,
+                    Value::FnRef(f, ..) => u32::try_from(*f).unwrap_or(u32::MAX),
+                    _ => return,
+                };
+                if f < self.definitions()
+                    && self.def(f).def_type == DefType::Function
+                    && !self.def(f).is_stdlib()
+                    && named.insert(f)
+                    && matches!(v, Value::FnRef(..))
+                {
+                    work.push(f);
+                }
+            });
+        }
+        self.copied_callees = named;
     }
 
     /// `@FR-F-Package` — does `file` say `#package`?

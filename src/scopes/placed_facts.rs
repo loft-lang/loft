@@ -102,6 +102,10 @@ pub(crate) const FACT_WALK_EFFECTS: &str = "walk_effects";
 /// (`parser::buffer_exits`): `fills` when every exit answers the buffer, `exits` when some exit
 /// answers a store the caller never owns; absent when it may not be placed.
 pub(crate) const FACT_BUFFER_EXITS: &str = "buffer_exits";
+/// A function with a hidden return buffer mints into none of its arguments, so a caller may
+/// hand it the field its answer goes to (`opt::hoist::fills_its_buffer`, `@FR-R-ElemFirst`):
+/// present when it does not.
+pub(crate) const FACT_FILLS_BUFFER: &str = "fills_buffer";
 /// The refusal a C build meets in a function's reach, closed over calls: `<native>: <why>`, a
 /// body-less native's own refusal (`c::native_refusal`) as the one-unit build words it.  A
 /// per-file build does not write a function no program reaches that has one, and a program
@@ -340,6 +344,15 @@ pub(crate) const FACTS: &[Fact] = &[
                 Some(true) => Some("exits".to_string()),
                 None => None,
             }
+        }),
+    },
+    Fact {
+        name: FACT_FILLS_BUFFER,
+        compute: Compute::One(|cx, d| {
+            flag(
+                cx.data.def(d).hidden_return_buffer_attr().is_some()
+                    && crate::opt::hoist::fills_its_buffer(cx.data, d),
+            )
         }),
     },
     Fact {

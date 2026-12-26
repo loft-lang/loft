@@ -13,6 +13,7 @@ use el_types;
 use el_schema;
 use call_groups;
 use scope_placed_facts;
+use type_rows;
 
 pub const TUPLE_MARK = 268435456;
 pub const LATE_MARK = 536870912;
@@ -581,6 +582,16 @@ pub fn try_place_library(
     el::register_placed_def(e, placed_src, decl.name, new_d);
   }
 
+  if len(hdr.bundle.types) > 0 {
+    e.placed_rows += [el::PlacedRows {
+      from: base_nr,
+      to: base_nr + hdr.own,
+      label: eff_label,
+      keys: hdr.type_keys,
+      types: [for t in hdr.bundle.types { t }]
+    }];
+  }
+
   // Record `@bodied`, `@writes`, `@calls`, `@fact`.
   for bi in hdr.bodied {
     if bi >= 0 && bi < len(placed_own) {
@@ -663,6 +674,73 @@ pub fn try_place_library(
     eprintln("headers: placed {eff_label} ({hdr.own} defs) from {hp}");
   }
   true
+}
+
+// Give the type numbers in the placed bodies this program's numbers, once the types of every file
+// are laid out (`@FR-Art-Key`): the type of the same key, or a new row where no type has it.  The
+// first pass reads no placed body before this.
+pub fn settle_rows(e: el::El) {
+  if len(e.placed_rows) == 0 {
+    return;
+  }
+  rows = type_rows::row_args(e.b);
+  for pr in e.placed_rows {
+    lu = build_type_lookup(e, lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0));
+    to: hash<type_rows::RowTo[old]> = [];
+    for k in pr.keys {
+      hit = lu[k];
+      if hit != null {
+        to += [type_rows::RowTo { old: lib_ids::BASE_TYPES + k#index, to: hit.def_nr }];
+      }
+    }
+    // A row is added after those it holds; one that holds an unknown type is never ready.
+    added = true;
+    while added {
+      added = false;
+      for t in pr.types {
+        old = lib_ids::BASE_TYPES + t#index;
+        if to[old] != null || len(t.parts) == 0 {
+          continue;
+        }
+        if len([for c in type_rows::contents(t) if type_rows::is_own(c) && to[c] == null { 1 }]) > 0 {
+          continue;
+        }
+        made = type_rows::renumber_row(t, to);
+        nr = match made.parts[0]! {
+          PtVector { content } => el_schema::vector_type(e, content),
+          _ => {
+            e.b.types += [made];
+            len(e.b.types) - 1
+          }
+        };
+        to += [type_rows::RowTo { old: old, to: nr }];
+        added = true;
+      }
+    }
+    for d in pr.from..pr.to {
+      for c in el::def(e, d).code {
+        report_unknown_rows(e, pr, c, rows, to);
+      }
+      e.b.data.definitions[d].code = [for c in el::def(e, d).code { type_rows::renumber(c, rows, to) }];
+      e.b.data.definitions[d].attributes = [for a in el::def(e, d).attributes {
+        na = a;
+        na.value = [for av in a.value { type_rows::renumber(av, rows, to) }];
+        na
+      }];
+    }
+  }
+  e.placed_rows = [];
+}
+
+// A body that names a type this program cannot find or make is refused, never read as another.
+fn report_unknown_rows(e: el::El, pr: el::PlacedRows, n: ir::Node, rows: hash<type_rows::RowArgs[op]>, to: hash<type_rows::RowTo[old]>) {
+  named: vector<integer> = [];
+  type_rows::collect(n, rows, named);
+  for r in named {
+    if to[r] == null {
+      el::refuse(e, "a body of `{pr.label}` read from its header names a type this program does not have: {pr.keys[r - lib_ids::BASE_TYPES] ?? "?"}");
+    }
+  }
 }
 
 // Resolve `LATE_MARK` definition references and deferred `@calls` edges once the lone member's

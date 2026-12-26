@@ -479,9 +479,12 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text
 // second-pass body was read — a template declared below its caller — is filled from that body
 // (loft#1023).
 // Template `g`'s second-pass body is read: this run read it, or it came with the standard
-// library's image (the warm start's templates carry their bodies).
+// library's image (the warm start's templates carry their bodies), or it was placed from its
+// file's header (`Data::final_templates`).
 pub fn has_body(e: el::El, g: integer) -> boolean {
-  e.bodies2.contains(g) || (!e.default && el::def(e, g).source == el::STD_SOURCE)
+  e.bodies2.contains(g)
+    || (!e.default && el::def(e, g).source == el::STD_SOURCE)
+    || (len(el::def(e, g).code) > 0 && e.placed.placed_sources.contains(el::def(e, g).source))
 }
 
 pub fn rebuild_stale(e: el::El) {

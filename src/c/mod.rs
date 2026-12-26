@@ -2299,7 +2299,7 @@ impl Cx<'_> {
         if self.data.per_file {
             for d in 0..self.data.definitions() {
                 let def = self.data.def(d);
-                if self.data.callable_elsewhere(d) || def.is_stdlib() || def.is_instance() {
+                if self.data.callable_elsewhere(d) || def.is_stdlib() || def.is_made_for_calls() {
                     if cands.contains(&d) {
                         hot.insert(d);
                     }
@@ -3193,9 +3193,9 @@ pub(crate) const SPLIT_FN_END: &str = "/*@LOFT_SPLIT_FN_END*/";
 pub(crate) const SPLIT_COPY: &str = "@copy";
 
 /// The file whose unit a split build writes `d`'s body in.  In a per-file build a function no
-/// one file owns — a standard-library function, a generic's instance, the cascade of a type
-/// spelled from other types (`Data::is_cascade_of_spelled_type`) — is copied into each unit
-/// that calls it ([`SPLIT_COPY`]): a unit is built apart from the program's other files, so the
+/// one file owns — a standard-library function, a generic's instance, a function's store
+/// instance (`@st`), the cascade of a type spelled from other types
+/// (`Data::is_cascade_of_spelled_type`) — is copied into each unit that calls it ([`SPLIT_COPY`]): a unit is built apart from the program's other files, so the
 /// function cannot be one other unit's.
 ///
 /// A function the program makes from every file — the upgrade drain, which calls each file's
@@ -3257,7 +3257,7 @@ fn split_file(data: &Data, d: u32) -> Option<&str> {
         None
     } else if data.per_file
         && (def.is_stdlib()
-            || def.is_instance()
+            || def.is_made_for_calls()
             || data.is_cascade_of_spelled_type(d)
             || from_declaration(data, d))
     {
@@ -4400,7 +4400,7 @@ fn per_file_roots(data: &Data, main: u32, own: u16) -> Vec<u32> {
                 // unit's own copy (`from_declaration`, `split_file`).
                 && def.code != Value::Null
                 && def.type_params.is_empty()
-                && !def.is_instance()
+                && !def.is_made_for_calls()
                 && !def.is_stdlib()
                 // A declared type's cascade ends a value of it wherever one ends, as its
                 // `drop` hook does (`Data::callable_elsewhere`): another file's unit calls it.

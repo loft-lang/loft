@@ -1097,7 +1097,9 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
         .collect();
     data.final_templates.extend(finals);
     // Any other travelling body is compiled in its own unit: it leaves the declaration, so this
-    // program sees a declaration only, and waits for the caller that copies it.
+    // program sees a declaration only, and waits for the caller that copies it.  It is the
+    // parse's body (`declaration_of`): the copy still needs the scope pass, which a decoded
+    // table says has run.  `read_values_again` reads it with every number bound.
     for &d in placed {
         if data.body_travels(d)
             && !data.is_generic_template(d)
@@ -1105,10 +1107,11 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
         {
             let def = &mut data.definitions[d as usize];
             let code = std::mem::replace(&mut def.code, Value::Null);
-            let vars = std::mem::replace(
+            let mut vars = std::mem::replace(
                 &mut def.variables,
                 crate::variables::Function::new(&def.name, ""),
             );
+            vars.done = false;
             data.bodies_elsewhere.insert(d, (code, vars));
         }
     }
@@ -2577,7 +2580,8 @@ pub fn bind_late(
 
 /// @PLN249 — the values in placed file `p`'s declarations (a field default, a check, a
 /// constant) read again from its header once the program has laid out its types, and its
-/// closure records' shared vector captures noted (`Data::closure_shared_vectors`).  A file is
+/// closure records' shared vector captures noted (`Data::closure_shared_vectors`); so too each
+/// body a caller copies (`Data::bodies_elsewhere`).  A file is
 /// placed in the first pass, before the program has a type for any file's declarations, so
 /// a default that builds a record or an enum value (`node: Node = Nil`) was placed with its
 /// type row unset; every other number in a declaration is a definition's, or one the layout
@@ -2600,7 +2604,16 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
     )?;
     data.closure_shared_vectors
         .extend(shared.into_iter().map(|(d, attr, tp)| ((d, attr), tp)));
-    for (decl, &d) in decls.into_iter().zip(&p.defs) {
+    for (mut decl, &d) in decls.into_iter().zip(&p.defs) {
+        // A body the program may copy names tuples, wrappers, instances and type rows that
+        // were not made yet when the file was placed.
+        if let Some(body) = data.bodies_elsewhere.get_mut(&d) {
+            decl.variables.done = false;
+            *body = (
+                std::mem::replace(&mut decl.code, Value::Null),
+                decl.variables,
+            );
+        }
         let def = &mut data.definitions[d as usize];
         if def.def_type == crate::data::DefType::Constant {
             def.code = decl.code;

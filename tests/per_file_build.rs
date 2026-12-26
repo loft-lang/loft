@@ -1268,6 +1268,62 @@ fn main() {
     );
 }
 
+/// `@FR-R-ElemFirst` (@PLN253) — a vector a placed function fills is built in the field of the
+/// element it is appended with, as the whole build builds it: whether the function mints into the
+/// buffer it is handed is read from its header (`fills_buffer`), its body being elsewhere.
+/// Answers by hand: `run(n)` holds `0..n`, so the two records hold 1 and 2 values, the last 1.
+/// @falsified-at 5230b4315e: `p` alone calls `q::run` into a buffer of its own and copies it.
+#[test]
+fn a_lone_member_builds_a_placed_functions_vector_in_the_element_it_goes_to() {
+    each_member_alone_is_its_cut(
+        "fills_buffer",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub struct Run { pub at: integer, pub vals: vector<integer> }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn runs(n: integer) -> vector<r::Run> {
+  out: vector<r::Run> = [];
+  for i in 1..n {
+    vals = q::run(i);
+    out += [r::Run { at: i, vals: vals }];
+  }
+  out
+}
+pub fn first() -> integer { 0 }
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use p;
+pub fn run(n: integer) -> vector<integer> {
+  b: vector<integer> = [];
+  for i in p::first()..n { b += [i]; }
+  b
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+fn main() {
+  got = p::runs(3);
+  println("{len(got)} {len(got[0]!.vals)} {len(got[1]!.vals)} {got[1]!.vals[1]!}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "2 1 2 1",
+    );
+}
+
 /// `@FR-H-LongRef`, `@FR-F-Order` (loft#2964) — a closure record's capture fields link nothing,
 /// whatever name the type table gives the record, and a file's lambdas are numbered by the file
 /// alone.  `a` and `c` each declare `count` with a lambda; `c`'s captures `d`, a `b::Def`.  The

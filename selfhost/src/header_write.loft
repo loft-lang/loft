@@ -14,6 +14,7 @@ use call_groups;
 use scope_placed_facts;
 use opt_non_sentinel;
 use program_layouts;
+use type_rows;
 
 pub const HEADER_SOURCE = 2;
 pub const STUB_SOURCE = 65535;
@@ -293,7 +294,7 @@ fn remap_node(n: ir::Node, dm: hash<DefMapEntry[old_d]>, names: per_file::FileNa
   }
 }
 
-fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>, names: per_file::FileNames) -> ir::Definition {
+fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>, names: per_file::FileNames, rows: hash<type_rows::RowArgs[op]>, row_to: hash<type_rows::RowTo[old]>) -> ir::Definition {
   orig = b.data.definitions[d_nr]!;
   keep_body = body_travels(b, d_nr);
   out = orig;
@@ -319,12 +320,12 @@ fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, 
       na.name = "__ref_at_{a#index}";
     }
     na.typedef = [for at in a.typedef { remap_type(at, dm) }];
-    na.value = [for av in a.value { remap_node(av, dm, names) }];
+    na.value = [for av in a.value { remap_node(type_rows::renumber(av, rows, row_to), dm, names) }];
     attrs += [na];
   }
   out.attributes = attrs;
   if keep_body {
-    out.code = [for c in orig.code { remap_node(c, dm, names) }];
+    out.code = [for c in orig.code { remap_node(type_rows::renumber(c, rows, row_to), dm, names) }];
     fn_copy = orig.variables;
     fn_copy.variables = [for v in orig.variables.variables {
       nv = v;
@@ -456,6 +457,36 @@ pub fn write_header_for_source(
   for d_nr in own_defs {
     collect_refs_def(b.data.definitions[d_nr]!, body_travels(b, d_nr), ref_defs, ref_tps);
   }
+  rows = type_rows::row_args(b);
+  body_tps: vector<integer> = [];
+  for d_nr in own_defs {
+    def = b.data.definitions[d_nr]!;
+    if body_travels(b, d_nr) {
+      for c in def.code { type_rows::collect(c, rows, body_tps); }
+    }
+    for a in def.attributes {
+      for av in a.value { type_rows::collect(av, rows, body_tps); }
+    }
+  }
+  // A type no declaration makes is stored as its row, and so are those it holds.
+  bi = 0;
+  #ends "bi advances by 1 per element; body_tps only adds distinct type numbers in 0..len(b.types)"
+  while bi < len(body_tps) {
+    bt = body_tps[bi]!;
+    bi += 1;
+    if tn.declared[bt] == null && bt < len(b.types) {
+      for ct in type_rows::contents(b.types[bt]!) {
+        if type_rows::is_own(ct) && !body_tps.contains(ct) {
+          body_tps += [ct];
+        }
+      }
+    }
+  }
+  for bt in body_tps {
+    if !ref_tps.contains(bt) {
+      ref_tps += [bt];
+    }
+  }
   // Expand spelled stub definitions transitively so nested tuples/vectors have stubs too.
   idx = 0;
   #ends "idx advances by 1 per element; ref_defs only adds distinct definition numbers in 0..len(b.data.definitions)"
@@ -483,11 +514,21 @@ pub fn write_header_for_source(
     type_keys += [lib_ids::key(tn, b, otp)];
   }
 
+  row_to: hash<type_rows::RowTo[old]> = [];
+  for otp in ref_tps {
+    row_to += [type_rows::RowTo { old: otp, to: lib_ids::BASE_TYPES + otp#index }];
+  }
+  type_table: vector<ir::DbType> = if len(body_tps) == 0 { [] } else {
+    [for otp in ref_tps {
+      if tn.declared[otp] == null && otp < len(b.types) { type_rows::renumber_row(b.types[otp]!, row_to) } else { ir::DbType { name: "", parts: [], keys: [] } }
+    }]
+  };
+
   home = per_file::dir_of(hdr_path);
   names = per_file::storing_names(home, src_file);
   hdr_defs: vector<ir::Definition> = [];
   for d_nr in own_defs {
-    hdr_defs += [declaration_copy(b, d_nr, dm, tm, names)];
+    hdr_defs += [declaration_copy(b, d_nr, dm, tm, names, rows, row_to)];
   }
   for sd in stub_defs {
     stub = make_stub(tn, b, sd, dm, tm);
@@ -499,6 +540,7 @@ pub fn write_header_for_source(
   hb = ir::empty_bundle();
   hb.data.definitions = hdr_defs;
   hb.data.source = HEADER_SOURCE;
+  hb.types = type_table;
   if !load::save(hb, hdr_path) {
     return false;
   }
