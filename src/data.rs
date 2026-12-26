@@ -10824,12 +10824,14 @@ impl Data {
     }
 
     /// The store instance of function `d` for `mask`, or `u32::MAX` when none was minted.  An
-    /// instance is keyed `<key>@st<mask>` under `d`'s own source (`parser/store_text.rs`).
+    /// instance is keyed `<key>@st<mask>` under `d`'s own source (`parser/store_text.rs`), and a
+    /// lambda's as the made name it is, which is what [`Self::rebuild_indices`] files it under.
     #[must_use]
     pub fn store_text_instance(&self, d: u32, mask: u64) -> u32 {
         let def = self.def(d);
+        let name = format!("{}@st{mask}", def.name);
         self.def_names
-            .get(&format!("{}@st{mask}", def.name), def.source)
+            .get(&made_key(&name, def.made), def.source)
             .unwrap_or(u32::MAX)
     }
 

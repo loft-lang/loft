@@ -191,9 +191,12 @@ impl Parser {
         // looks it up from any later context.
         let saved_source = self.data.source;
         self.data.source = def.source;
-        let nd = self
-            .data
-            .add_def(&name, &def.position, crate::data::DefType::Function);
+        let kind = crate::data::DefType::Function;
+        let nd = if def.made {
+            self.data.add_made_def(&name, &def.position, kind)
+        } else {
+            self.data.add_def(&name, &def.position, kind)
+        };
         self.data.source = saved_source;
         def.name = name;
         self.data.definitions[nd as usize] = def;
