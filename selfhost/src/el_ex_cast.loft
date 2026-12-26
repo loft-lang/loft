@@ -635,6 +635,12 @@ fn first_pass_narrowing(x: Ex, to: ir::TypeT) -> Ex {
   ex(if x.code is NdVar { x.code } else { ir::NdNull }, to)
 }
 
+fn is_variant_of(e: el::El, src: ir::TypeT, to: ir::TypeT) -> boolean {
+  v = match el_types::peel_link(src) { TyReference { n } => n, _ => -1 };
+  en = match el_types::base(to) { TyEnum { n } => n, _ => -2 };
+  v >= 0 && el::def(e, v).def_type == el::DT_ENUM_VALUE && el::def(e, v).parent == en
+}
+
 pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_at: integer = -1) -> Ex {
   at_pos = if cast_at >= 0 { cast_at } else { e.at };
   if el_types::base(to) is TyText {
@@ -662,6 +668,10 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_a
   // `sqrt(x)` under `assert(x > 0.0)` — is the second pass's to decide, as Rust's cast is.)
   if e.first_pass && x.tp is TyOptional && el_convert::plain_scalar(el_types::base(x.tp)) && el_convert::plain_scalar(to) {
     return ex(ir::NdNull, to);
+  }
+  // A variant's record is already a value of its enum: `B { x: 3 } as E` renames the type.
+  if !(x.tp is TyOptional) && is_variant_of(e, x.tp, to) {
+    return ex(x.code, to);
   }
   if !el_convert::plain_scalar(x.tp) || !el_convert::plain_scalar(to) {
     if !e.first_pass && !(x.tp is TyNever) && !(to is TyNever) {
