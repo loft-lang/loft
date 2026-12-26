@@ -25,5 +25,6 @@ use ret_adopt;
 use lower;
 use char_walk;
 use lib_ids;
+use c_signature;
 use per_file;
 use held;
