@@ -422,6 +422,7 @@ impl Scopes<'_> {
             let drop = data.def_nr(&format!("n_parallel_buf_drop{kind}"));
             self.par_rows.insert(v, drop);
         }
+        self.par_row_bound(v, value, function, data);
         // Read before any rewrite below rescans the value as statements of its own: after that
         // the value is the buffer alone, and the copy that moved `v` is a statement before it.
         if *value != Value::Null

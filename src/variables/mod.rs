@@ -1125,6 +1125,9 @@ pub struct Function {
     /// Call buffers that release the collection they hold through THEMSELVES — see
     /// [`Self::mark_self_dropping_buffer`].  Set and read by the scope pass only.
     self_dropping_buffers: BTreeSet<u16>,
+    /// The variables that hold a row of a `par` loop whose end runs a hook — see
+    /// [`Self::mark_par_row`].  Set and read by the scope pass only.
+    par_rows: BTreeSet<u16>,
     // The names store only the last known instance of this variable in the function.
     /// C23-R7 — the names the program wrote, each bound to its variable.
     names: HashMap<String, u16>,
@@ -1326,6 +1329,7 @@ impl Function {
             caller_record_vars: BTreeSet::new(),
             buffer_witnessed_vars: BTreeSet::new(),
             self_dropping_buffers: BTreeSet::new(),
+            par_rows: BTreeSet::new(),
             names: HashMap::new(),
             made_names: HashMap::new(),
             loop_scopes: HashSet::new(),
@@ -1798,6 +1802,7 @@ impl Function {
             caller_record_vars: other.caller_record_vars.clone(),
             buffer_witnessed_vars: other.buffer_witnessed_vars.clone(),
             self_dropping_buffers: other.self_dropping_buffers.clone(),
+            par_rows: other.par_rows.clone(),
             names: other.names.clone(),
             made_names: other.made_names.clone(),
             loop_scopes: other.loop_scopes.clone(),
@@ -6935,6 +6940,19 @@ impl Function {
     /// then (a literal backing, after a loop that ran no pass).
     pub fn mark_self_dropping_buffer(&mut self, b: u16) {
         self.self_dropping_buffers.insert(b);
+    }
+
+    /// `@FR-H-Drop` — `v` is the programmer's result variable of a `par` loop under the
+    /// name the lowering gave it, and its loop owns the rows: `v`'s round runs the row's hook, and
+    /// a move out of `v` takes that hook with it, as for any local the programmer wrote.
+    pub fn mark_par_row(&mut self, v: u16) {
+        self.par_rows.insert(v);
+    }
+
+    /// Is `v` a `par` loop's row whose round runs its hook — see [`Self::mark_par_row`]?
+    #[must_use]
+    pub fn is_par_row(&self, v: u16) -> bool {
+        self.par_rows.contains(&v)
     }
 
     /// Does buffer `b` release through itself — see [`Self::mark_self_dropping_buffer`]?

@@ -324,14 +324,9 @@ impl Scopes<'_> {
         // rather than per variable: the reading walks the body.
         let link_delivered = link_written_closure_records(data, function, self.d_nr);
         let exited: std::collections::HashSet<u16> = vars.iter().copied().collect();
-        // `@FR-O-Complete`, loft#3054 — see the end of the sweep.
+        // `@FR-O-Complete`, loft#3054.
         // `LOFT_NO_PAR_EXIT_DROP=1` drops them past the loop's last row alone.
         let every_exit = !crate::env_once!(std::env::var_os("LOFT_NO_PAR_EXIT_DROP").is_some());
-        let par_rows: Vec<u32> = vars
-            .iter()
-            .filter(|v| every_exit || self.var_scope.get(v) == Some(&to_scope))
-            .filter_map(|v| self.par_rows.get(v).copied())
-            .collect();
         for v in vars {
             // A closure record the frame decides by store identity (`closure_keep`) is released
             // even where the return value may hold it: the stand-down below lets go of it
@@ -346,6 +341,23 @@ impl Scopes<'_> {
                 // `@FR-L-CapKeep` — its record moved to the fn-ref it was built for.
                 || self.closure_keep.record_moved(v)
             {
+                continue;
+            }
+            // `@FR-O-Complete` — a `par` loop's results end where its row count does: in the
+            // turn of the sweep, so after everything the body made and before what stood around
+            // the loop, and the innermost loop's first, for the buffers stand on a stack and the
+            // loop around it reads the topmost.
+            if let Some(&drop) = self.par_rows.get(&v)
+                && (every_exit || self.var_scope.get(&v) == Some(&to_scope))
+            {
+                ls.extend(self.par_unreached_hooks(v, data));
+                ls.push(Value::Call(drop, Vec::new()));
+                continue;
+            }
+            // `@FR-H-Drop`, loft#3053 — a `par` loop's row ends with its round.  Its store is the
+            // queue's, so the hook is all there is to run here.
+            if function.is_par_row(v) {
+                ls.extend(self.scope_end_hook(function, v, data, arm_dropped));
                 continue;
             }
             // `@FR-L-CapKeep` — a closure record another live fn-ref still names is that
@@ -1649,14 +1661,6 @@ impl Scopes<'_> {
         self.pair_literal_buffers(&mut ls, data, function, return_sources);
         readers_before_their_witnesses(&mut ls, data);
         ls.extend(pass_records.into_iter().map(|r| v_set(r, Value::Null)));
-        // A `par` loop's results, after every release that may still read a row, the innermost
-        // loop's first: the buffers stand on a stack, and the body of a loop around this one
-        // reads the topmost.
-        ls.extend(
-            par_rows
-                .into_iter()
-                .map(|drop| Value::Call(drop, Vec::new())),
-        );
         ls
     }
 
