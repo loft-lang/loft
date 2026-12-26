@@ -5,6 +5,7 @@
 
 use ir;
 use lib_ids;
+use binds;
 
 // Prefix of the diagnostic a lone-member build emits when a cross-file call cycle requires
 // building its `use` cycle group together (@PLN249 B18).
@@ -394,10 +395,22 @@ pub fn body_carried(b: ir::Bundle, d: integer) -> boolean {
   body_travels(b, d) || b.data.definitions[d]!.synthetic == "lambda_instance"
 }
 
+// `Definition::is_instance`: a generic function's instance, asked of the key's shape (`D-Key`).
+// `instance_of` is the template of a generic TYPE's instance, and no function has one.
+pub fn is_instance(def: ir::Definition) -> boolean {
+  binds::split_key_kind(def.name) == binds::KEY_INSTANCE
+}
+
 // `Definition::is_made_for_calls`: made for the calls that need it — a generic's instance, a
 // lambda of one, a function's store instance (`@st`) — so each unit that calls it holds a copy.
 pub fn is_made_for_calls(def: ir::Definition) -> boolean {
-  def.instance_of >= 0 || def.synthetic == "lambda_instance" || (def.name.starts_with("n_") && def.name.find("@st") != null)
+  is_instance(def) || def.synthetic == "lambda_instance" || (def.name.starts_with("n_") && def.name.find("@st") != null)
+}
+
+// A function's copy for one call shape (`n_two@st1`, `rewrite@cp4`): its origin's header does not
+// hold it, and a program that calls that shape makes its own.
+pub fn is_call_twin(def: ir::Definition) -> boolean {
+  def.def_type == 1 && (def.name.find("@st") != null || def.name.find("@cp") != null)
 }
 
 // `Data::is_synthesized_cascade`: a drop or copy cascade the compiler wrote.

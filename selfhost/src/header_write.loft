@@ -57,15 +57,50 @@ fn is_spelled_def(def: ir::Definition) -> boolean {
   def.name.starts_with("__tuple<") || def.name.starts_with("__nullable<") || def.name.starts_with("main_vector<") || def.instance_of >= 0
 }
 
+// `Data::parse_bodies`: a body that a header carries, as the parse left it.  The program that
+// places the file runs the scope pass over its copy, so a scoped body would be scoped twice.
+pub struct ParseBody {
+  pub d: integer,
+  pub code: vector<ir::Node>,
+  pub variables: ir::Function,
+}
+
+// The bodies of `b` a header carries, taken before the scope pass changes them.
+pub fn parse_bodies(b: ir::Bundle) -> hash<ParseBody[d]> {
+  out: hash<ParseBody[d]> = [];
+  for d in b.data.definitions {
+    if len(d.code) > 0 && per_file::body_carried(b, d#index) {
+      out += [ParseBody { d: d#index, code: d.code, variables: d.variables }];
+    }
+  }
+  out
+}
+
+// `headers::declaration_of`: definition `d` with the body its header holds.
+fn declared_with(b: ir::Bundle, bodies: hash<ParseBody[d]>, d: integer) -> ir::Definition {
+  out = b.data.definitions[d]!;
+  pb = bodies[d];
+  if pb != null {
+    out.code = pb.code;
+    out.variables = pb.variables;
+  }
+  out
+}
+
 // `own_of`: the definitions belonging to `source`'s own declarations (`0..own` in the header).
+fn is_spelled_variant(b: ir::Bundle, def: ir::Definition) -> boolean {
+  def.def_type == 4 && def.parent >= 0 && def.parent < len(b.data.definitions) && is_spelled_def(b.data.definitions[def.parent]!)
+}
+
 pub fn own_of(b: ir::Bundle, source: integer) -> vector<integer> {
   out: vector<integer> = [];
   for d in b.data.definitions {
     if d.source != source {
       continue;
     }
-    // Skip spelled types and their cascades, DT_VECTOR (6) and DT_UNKNOWN (0).
-    if is_spelled_def(d) || per_file::is_cascade_of_spelled_type(b, d#index) || d.def_type == 6 || d.def_type == 0 {
+    // Skip what the program makes for its own calls — spelled types, their variants and cascades,
+    // a generic's instance, a copy for one call shape — and DT_VECTOR (6) and DT_UNKNOWN (0).
+    if is_spelled_def(d) || is_spelled_variant(b, d) || per_file::is_instance(d) || per_file::is_call_twin(d) || per_file::is_cascade_of_spelled_type(b, d#index) || d.def_type == 6 || d.def_type == 0 {
       continue;
     }
     out += [d#index];
@@ -73,7 +108,7 @@ pub fn own_of(b: ir::Bundle, source: integer) -> vector<integer> {
   out
 }
 
-fn collect_refs_type(t: ir::TypeT, defs: &vector<integer>, tps: &vector<integer>) {
+pub fn collect_refs_type(t: ir::TypeT, defs: &vector<integer>, tps: &vector<integer>) {
   match t {
     TyReference { n, dep: _ } => { if n >= 0 && !defs.contains(n) { defs += [n]; } },
     TyEnum { n, is_ref: _, dep: _ } => { if n >= 0 && !defs.contains(n) { defs += [n]; } },
@@ -280,8 +315,8 @@ fn remap_node(n: ir::Node, dm: hash<DefMapEntry[old_d]>, names: per_file::FileNa
   }
 }
 
-fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>, names: per_file::FileNames, rows: hash<type_rows::RowArgs[op]>, row_to: hash<type_rows::RowTo[old]>, nums: hash<per_file::NumberArg[op]>) -> ir::Definition {
-  orig = b.data.definitions[d_nr]!;
+fn declaration_copy(b: ir::Bundle, bodies: hash<ParseBody[d]>, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>, names: per_file::FileNames, rows: hash<type_rows::RowArgs[op]>, row_to: hash<type_rows::RowTo[old]>, nums: hash<per_file::NumberArg[op]>) -> ir::Definition {
+  orig = declared_with(b, bodies, d_nr);
   keep_body = per_file::body_carried(b, d_nr);
   out = orig;
   out.source = HEADER_SOURCE;
@@ -347,7 +382,30 @@ fn stub_key_of(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer) -> text {
   if def.known_type >= lib_ids::BASE_TYPES && def.known_type != 65535 && is_spelled_def(def) {
     return lib_ids::key(tn, b, def.known_type);
   }
-  "{lib_ids::label_of_source(tn, b, def.source)}::{def.name}"
+  variant_key(b, lib_ids::label_of_source(tn, b, def.source), def)
+}
+
+// The key of a definition no type spells: its file's label, a variant's enum (two enums of one
+// file may each have a `Dot`), and its name.
+pub fn variant_key(b: ir::Bundle, label: text, def: ir::Definition) -> text {
+  if def.def_type == 4 && def.parent >= 0 && def.parent < len(b.data.definitions) {
+    return "{label}::{b.data.definitions[def.parent]!.name}::{def.name}";
+  }
+  "{label}::{def.name}"
+}
+
+// The struct `S` of definition `def`, a `__nullable<S>`: -1 for any other definition.
+fn nullable_of(b: ir::Bundle, def: ir::Definition) -> integer {
+  if !def.name.starts_with("__nullable<") {
+    return -1;
+  }
+  inner = def.name[11..def.name.size() - 1];
+  for d in b.data.definitions {
+    if d.source == def.source && d.name == inner {
+      return d#index;
+    }
+  }
+  -1
 }
 
 fn make_stub(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>) -> ir::Definition {
@@ -357,13 +415,20 @@ fn make_stub(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer, dm: hash<DefM
   st.source = STUB_SOURCE;
   st.code = [];
   st.known_type = remap_tp_nr(tm, orig.known_type);
-  st.parent = -1;
+  // A variant of a made enum is found under the enum its reader makes.
+  st.parent = if is_spelled_variant(b, orig) { remap_def_nr(dm, orig.parent) } else { -1 };
   st.closure_record = -1;
   st.instance_of = if orig.instance_of >= 0 { remap_def_nr(dm, orig.instance_of) } else { -1 };
   st.type_params = [];
   st.bounds = [];
   if is_spelled_def(orig) {
-    st.returned = [for rt in orig.returned { remap_type(rt, dm) }];
+    // A reader makes a `__nullable<S>` from its `S` (`headers::header_stub`).
+    of = nullable_of(b, orig);
+    st.returned = if of >= 0 {
+      [ir::TyReference { n: remap_def_nr(dm, of), dep: [] }]
+    } else {
+      [for rt in orig.returned { remap_type(rt, dm) }]
+    };
     st.attributes = [for a in orig.attributes {
       na = a;
       na.typedef = [for at in a.typedef { remap_type(at, dm) }];
@@ -416,6 +481,7 @@ pub fn compute_api_stamp(hdr_defs: vector<ir::Definition>, own_count: integer, f
 #long "inherited"
 pub fn write_header_for_source(
   b: ir::Bundle,
+  bodies: hash<ParseBody[d]>,
   st: per_file::PlacedState,
   c_refuses: vector<text>,
   proof: opt_non_sentinel::Proof,
@@ -442,12 +508,12 @@ pub fn write_header_for_source(
   ref_defs: vector<integer> = [];
   ref_tps: vector<integer> = [];
   for d_nr in own_defs {
-    collect_refs_def(b.data.definitions[d_nr]!, per_file::body_carried(b, d_nr), nums, ref_defs, ref_tps);
+    collect_refs_def(declared_with(b, bodies, d_nr), per_file::body_carried(b, d_nr), nums, ref_defs, ref_tps);
   }
   rows = type_rows::row_args(b);
   body_tps: vector<integer> = [];
   for d_nr in own_defs {
-    def = b.data.definitions[d_nr]!;
+    def = declared_with(b, bodies, d_nr);
     if per_file::body_carried(b, d_nr) {
       for c in def.code { type_rows::collect(c, rows, body_tps); }
     }
@@ -482,6 +548,16 @@ pub fn write_header_for_source(
     idx += 1;
     if rd >= 0 && rd < len(b.data.definitions) && !own_defs.contains(rd) && is_spelled_def(b.data.definitions[rd]!) {
       collect_refs_def(b.data.definitions[rd]!, false, nums, ref_defs, ref_tps);
+      of = nullable_of(b, b.data.definitions[rd]!);
+      if of >= 0 && !ref_defs.contains(of) {
+        ref_defs += [of];
+      }
+    }
+    if rd >= 0 && rd < len(b.data.definitions) && is_spelled_variant(b, b.data.definitions[rd]!) {
+      en = b.data.definitions[rd]!.parent;
+      if !ref_defs.contains(en) {
+        ref_defs += [en];
+      }
     }
   }
 
@@ -515,7 +591,7 @@ pub fn write_header_for_source(
   names = per_file::storing_names(home, src_file);
   hdr_defs: vector<ir::Definition> = [];
   for d_nr in own_defs {
-    hdr_defs += [declaration_copy(b, d_nr, dm, tm, names, rows, row_to, nums)];
+    hdr_defs += [declaration_copy(b, bodies, d_nr, dm, tm, names, rows, row_to, nums)];
   }
   for sd in stub_defs {
     stub = make_stub(tn, b, sd, dm, tm);
@@ -647,7 +723,7 @@ pub fn write_header_for_source(
 }
 
 // Entry called from `lil_middle` when `LOFT_WRITE_HEADERS` or `LOFT_CHECK_HEADERS` is set.
-pub fn write_or_check_headers(b: ir::Bundle, st: per_file::PlacedState) -> text {
+pub fn write_or_check_headers(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per_file::PlacedState) -> text {
   wdir = per_file::write_dir();
   cdir = per_file::check_dir();
   if wdir == "" && cdir == "" {
@@ -673,7 +749,7 @@ pub fn write_or_check_headers(b: ir::Bundle, st: per_file::PlacedState) -> text 
     lbl = per_file::get_source_label(st, b, s);
     if wdir != "" {
       hp = header_file_path(wdir, lbl);
-      if !write_header_for_source(b, st, c_refuses, proof, s, hp) {
+      if !write_header_for_source(b, bodies, st, c_refuses, proof, s, hp) {
         return "cannot write header {hp}";
       }
       if !file(program_layouts::layouts_file(hp)).write(layouts).ok() {

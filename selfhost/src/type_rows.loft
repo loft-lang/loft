@@ -13,14 +13,22 @@ use scope_fn;
 use ir_pass_tree;
 
 pub const NO_ROW = 65535;
-// `keys::COPY_TP_MASK`: `OpCopyRecord` keeps its flag bits beside the row.
+// `keys::COPY_TP_MASK`: `OpCopyRecord` keeps two flag bits beside the row.
 COPY_MASK = 16383;
+// Any other operator's: the top bit is a flag (a source given away, a linked group's view, a
+// buffer reset at its root).
+ROW_MASK = 32767;
 
 // The arguments of operator `op` that hold a type row.
 pub struct RowArgs {
   pub op: integer,
   pub at: vector<integer>,
-  pub flags: boolean,
+  pub mask: integer,
+}
+
+// The row inside operand `r`, whose flag bits stay beside it.
+fn bare_row(ra: RowArgs, r: integer) -> integer {
+  if r == NO_ROW { r } else { r & ra.mask }
 }
 
 pub struct RowTo {
@@ -37,7 +45,7 @@ pub fn row_args(b: ir::Bundle) -> hash<RowArgs[op]> {
     }
     at = [for a in d.attributes if a.name == "tp" || a.name.ends_with("_tp") { a#index }];
     if len(at) > 0 {
-      out += [RowArgs { op: d#index, at: at, flags: d.name == "OpCopyRecord" }];
+      out += [RowArgs { op: d#index, at: at, mask: if d.name == "OpCopyRecord" { COPY_MASK } else { ROW_MASK } }];
     }
   }
   out
@@ -63,7 +71,7 @@ pub fn collect(n: ir::Node, rows: hash<RowArgs[op]>, out: &vector<integer>) {
         for k in ra.at {
           if k < len(args) {
             match args[k]! {
-              NdInt { n: r } => if r >= 0 { note(if ra.flags { r & COPY_MASK } else { r }, out); },
+              NdInt { n: r } => if r >= 0 { note(bare_row(ra, r), out); },
               _ => {}
             }
           }
@@ -97,7 +105,7 @@ pub fn renumber(n: ir::Node, rows: hash<RowArgs[op]>, to: hash<RowTo[old]>) -> i
           if k < len(kids) {
             match kids[k]! {
               NdInt { n: r } => if r >= 0 {
-                bare = if ra.flags { r & COPY_MASK } else { r };
+                bare = bare_row(ra, r);
                 kids[k] = ir::NdInt { n: moved(bare, to) + r - bare };
               },
               _ => {}
