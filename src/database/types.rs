@@ -735,7 +735,16 @@ impl Stores {
             linked.insert(t);
             self.types[t as usize].linked = true;
         }
+        // `@FR-L-Total` — a library file built apart sees none of the other files' collections:
+        // the types they link are handed to it (`program_layouts::given_links`, loft#3041).
+        for &(t, by_id) in &self.links.given {
+            linked.insert(t);
+            if by_id {
+                self.types[t as usize].linked = true;
+            }
+        }
         self.link_inline_holders(&mut linked);
+        self.links.homes.clone_from(&linked);
         self.link_recursive_records(&mut linked);
         let mut in_progress = HashSet::new();
         for t_nr in 0..self.types.len() {
@@ -3774,6 +3783,10 @@ impl Type {
         self.complex
     }
     #[must_use]
+    pub(crate) fn align(&self) -> u8 {
+        self.align
+    }
+
     pub(crate) fn is_linked_flag(&self) -> bool {
         self.linked
     }

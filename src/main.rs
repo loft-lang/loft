@@ -4118,6 +4118,9 @@ fn native_source_key_fingerprint(
         c_driver::cc_program().hash(&mut h);
         c_driver::cc_identity(&c_driver::cc_program()).hash(&mut h);
     }
+    // A program built file by file and one built whole are two builds: `LOFT_PER_FILE=0` never
+    // answers with the per-file binary (loft#3041).
+    loft::per_file::asked().hash(&mut h);
     ship_build.hash(&mut h);
     // @C167 — a shipped binary was held against one advisory feed; another feed is another
     // build, so the parse (where the advisories are read) runs again.
@@ -6867,18 +6870,22 @@ fn run_whole(why: &str) -> i32 {
     if per_file_build::trace() {
         eprintln!("per-file: refused ({why}); the whole build answers");
     }
+    run_again(true)
+}
+
+/// The same command in a process of its own: as a whole build, or per file once more.
+fn run_again(whole: bool) -> i32 {
     let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
     let mut cmd = Spawn::new(Program::os(&exe))
         .tree(Tree::Foreground)
-        .env("LOFT_PER_FILE", "0")
         .args(std::env::args_os().skip(1));
+    if whole {
+        cmd = cmd.env("LOFT_PER_FILE", "0");
+    }
     match cmd.status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(e) => {
-            eprintln!(
-                "loft: cannot run {} again as a whole build: {e}",
-                exe.display()
-            );
+            eprintln!("loft: cannot run {} again: {e}", exe.display());
             1
         }
     }
@@ -9894,6 +9901,22 @@ fn main() {
                 "LOFT_TIMING headers={:.2}ms",
                 begin.elapsed().as_secs_f64() * 1000.0
             );
+        }
+    }
+    // A unit generated with another layout of a type than this program gives it is not linked:
+    // its file is built again, and the program with it (loft#3041).  The second time removes the
+    // whole state; one that cannot be removed would answer the same again, so the whole build
+    // answers then.
+    if let Some(prepared) = &per_file {
+        let layouts = per_file_build::layouts_moved(prepared, &p.data, &p.database);
+        if layouts != per_file_build::Layouts::Agree {
+            // The next build takes the state's lock.
+            drop(per_file);
+            std::process::exit(if layouts == per_file_build::Layouts::Moved {
+                run_again(false)
+            } else {
+                run_whole("the state of a moved layout cannot be removed")
+            });
         }
     }
     report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());

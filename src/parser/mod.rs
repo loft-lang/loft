@@ -4412,6 +4412,7 @@ impl Parser {
     /// Lay out every type registered from `start_def` on: resolve the fields, refuse a
     /// type that contains itself, finish the record shapes and validate them.
     pub(super) fn lay_out_types(&mut self, start_def: u32) {
+        self.take_program_ref_targets();
         let cyclic_type = typedef::fill_all(
             &mut self.data,
             &mut self.database,
@@ -4430,6 +4431,7 @@ impl Parser {
                     self.database.link_record(kt);
                 }
             }
+            self.take_program_links();
             self.database.finish();
         }
         // Validate layouts of all registered types — catches late-
