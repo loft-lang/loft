@@ -24,7 +24,7 @@
 <h1>Libraries</h1>
 <article>
 <p>Every library in the loft registry. Each one is written in loft itself, so its source reads like your own code. Install one with <code>loft install &lt;name&gt;</code>, then <code>use &lt;name&gt;;</code> in your program.</p>
-<p class="lib-count">61 packages in 18 categories</p>
+<p class="lib-count">62 packages in 19 categories</p>
 <p>The same catalogue on the command line: <code>loft api --registry</code>. One library's public surface: <code>loft api &lt;name&gt;</code>.</p>
 <h2 id="animation">Animation</h2>
 <table class="lib-table">
@@ -49,6 +49,11 @@
 <tr><th>Library</th><th>Version</th><th>What it gives you</th></tr>
 <tr><td><a href="lib-arguments.html"><code>arguments</code></a></td><td>0.2.9</td><td>CLI argument parsing — positional args + flags + auto-generated --help.</td></tr>
 <tr><td><a href="lib-script.html"><code>script</code></a></td><td>0.4.1</td><td>On-demand script helpers: `walk`/`walk_sorted`, `copy_to`, `glob` and `glob_match`, plus `set(words)` (`has`, `put`, `minus`, `words`) — methods and `set` auto-load on use.</td></tr>
+</table>
+<h2 id="collections">collections</h2>
+<table class="lib-table">
+<tr><th>Library</th><th>Version</th><th>What it gives you</th></tr>
+<tr><td><a href="lib-iter.html"><code>iter</code></a></td><td>0.1.0</td><td>Lazy iterator pipelines: `lazy_map`, `lazy_filter`, `take`, `zip`, `chunks`, `windows`, `group_runs` and more as methods on any cursor, answers like `any`, `first_where` and `largest`, and `combinations` / `permutations` of a vector — all auto-load on use.</td></tr>
 </table>
 <h2 id="crypto">Cryptography</h2>
 <table class="lib-table">
@@ -130,7 +135,7 @@
 <tr><td><a href="lib-scene3d.html"><code>scene3d</code></a></td><td>0.9.2</td><td>A 3D scene a game's view gives once — tiles of faces, the cells' light, actors — drawn through gpu</td></tr>
 <tr><td><a href="lib-screen.html"><code>screen</code></a></td><td>0.2.2</td><td>A small frame on the machine's screen, scaled up, with the keys of its window — one API on a desktop and a device</td></tr>
 <tr><td><a href="lib-stage.html"><code>stage</code></a></td><td>0.23.1</td><td>A retained 2-D scene for loft: a node tree you mutate, with transforms, clipping, batching, pointer routing and widget states</td></tr>
-<tr><td><a href="lib-text2d.html"><code>text2d</code></a></td><td>0.5.1</td><td>Text that always draws — a built-in face, a glyph atlas, measured metrics, wrapping and alignment, with no font file and no GL context</td></tr>
+<tr><td><a href="lib-text2d.html"><code>text2d</code></a></td><td>0.5.2</td><td>Text that always draws — a built-in face, a glyph atlas, measured metrics, wrapping and alignment, with no font file and no GL context</td></tr>
 <tr><td><a href="lib-tiles.html"><code>tiles</code></a></td><td>0.8.0</td><td>Tile sheets, map layers and sprites drawn at a surface's own resolution through a camera</td></tr>
 </table>
 <h2 id="math">Mathematics</h2>
@@ -162,7 +167,7 @@
 <tr><td><a href="lib-html.html"><code>html</code></a></td><td>0.1.4</td><td>HTML escaping helpers for loft.</td></tr>
 <tr><td><a href="lib-markdown.html"><code>markdown</code></a></td><td>0.2.8</td><td>Markdown-to-HTML rendering for loft — headings, inline spans, slugify, link rewriting.</td></tr>
 <tr><td><a href="lib-regex.html"><code>regex</code></a></td><td>0.6.5</td><td>Small-script regex: `search`, `matches`, `capture` / `capture_all` with groups, `replace_on` and a lazy `split_on`, with a cache of compiled patterns.</td></tr>
-<tr><td><a href="lib-text2d.html"><code>text2d</code></a></td><td>0.5.1</td><td>Text that always draws — a built-in face, a glyph atlas, measured metrics, wrapping and alignment, with no font file and no GL context</td></tr>
+<tr><td><a href="lib-text2d.html"><code>text2d</code></a></td><td>0.5.2</td><td>Text that always draws — a built-in face, a glyph atlas, measured metrics, wrapping and alignment, with no font file and no GL context</td></tr>
 <tr><td><a href="lib-zttext.html"><code>zttext</code></a></td><td>0.1.7</td><td>A text engine for loft: piece-table content core, transactional undo, and portable layout with measurement injected</td></tr>
 </table>
 <h2 id="time">Time</h2>
