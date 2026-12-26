@@ -4028,12 +4028,87 @@ pub fn projection_container_var(data: &Data, value: &Value) -> Option<u16> {
 /// Is `value` a projection a record COPY can be read from: a chain rooted at a variable
 /// ([`projection_container_var`]), or one rooted at a top-level constant
 /// ([`projection_of_constant`])?  Both are places a plain bind views (`@FR-B-View-Base`), so
-/// where the scope pass stripped the bind's deps both copy.  The arms that take that copy
+/// where the scope pass stripped the bind's deps both copy.  A part of what a choice answers
+/// (`(v[0] ?? d).inner`) is a place on whichever arm ran ([`projects_from_choice`]).  The arms that take that copy
 /// (`bind_lowering`, the C writer's `element_copy`) ask here, so the two roots cannot drift
 /// apart.
 #[must_use]
 pub fn is_copyable_projection(data: &Data, value: &Value) -> bool {
-    projection_container_var(data, value).is_some() || projection_of_constant(data, value)
+    projection_container_var(data, value).is_some()
+        || projection_of_constant(data, value)
+        || projects_from_choice(data, value)
+}
+
+/// `@FR-B-View`, `@FR-B-Copy` — is `value` a projection out of a value CHOICE:
+/// `(v[0] ?? d).inner`, `(if c { a } else { b }).inner`?  Its root is no variable
+/// ([`projection_container_var`] answers `None`), and it is a place inside another record
+/// whichever arm ran, so a local that owns takes a copy of it.
+///
+/// Fallback (`false`): the choice itself (no projection), whose arms each take a binding
+/// (`Scopes::arm_bind`), and every other root.  `LOFT_NO_CHOICE_PLACE=1` answers `false`.
+#[must_use]
+pub fn projects_from_choice(data: &Data, value: &Value) -> bool {
+    choice_projection(data, value, false)
+}
+
+/// [`projects_from_choice`], counting the two NULLABLE element reads as the projections they
+/// are when `nullable_reads` — for the walk that only NAMES a place, as
+/// [`view_source_place`] is to [`projection_container_place`].
+#[must_use]
+pub fn choice_projection(data: &Data, value: &Value, nullable_reads: bool) -> bool {
+    let mut cur = value.unspan();
+    let mut projected = false;
+    // A `!` unwrap peeled below: the element read it bound is checked non-null.
+    let mut discharged = false;
+    loop {
+        if let Some(read) = borrowing_unwrap(cur) {
+            discharged = true;
+            cur = read.unspan();
+            continue;
+        }
+        match cur {
+            Value::Call(d, args)
+                if !args.is_empty()
+                    && (is_projection_op(data, *d)
+                        || (nullable_reads || discharged) && names_a_place(data, *d)) =>
+            {
+                projected = true;
+                discharged = false;
+                cur = args[0].unspan();
+            }
+            _ => break,
+        }
+    }
+    projected
+        && is_value_choice(cur)
+        && !crate::env_once!(std::env::var_os("LOFT_NO_CHOICE_PLACE").is_some())
+}
+
+/// The read a `!` unwrap that BORROWS bound (`{ _ncr = v[i]; if …; _ncr }`): on the path that
+/// survives the check the block's value is that read.  `None` for one whose type carries no
+/// deps, a value of its own, and for every other node (`projection_walk_depth` says why).
+#[must_use]
+pub fn borrowing_unwrap(node: &Value) -> Option<&Value> {
+    if let Value::Block(bl) = node.unspan()
+        && bl.name == "ncr"
+        && let Some(Value::Set(tmp, rhs)) = bl.operators.first().map(Value::unspan)
+        && matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(v)) if v == tmp)
+        && !bl.result.depend().is_empty()
+        && !crate::env_once!(std::env::var_os("LOFT_NO_DISCHARGED_PLACE").is_some())
+    {
+        Some(rhs)
+    } else {
+        None
+    }
+}
+
+/// An `if`, or a value block that ends in one (a `??`, a `match`).
+fn is_value_choice(node: &Value) -> bool {
+    match node.unspan() {
+        Value::If(..) => true,
+        Value::Block(bl) => bl.operators.last().is_some_and(is_value_choice),
+        _ => false,
+    }
 }
 
 /// Is `value` a projection read out of a top-level constant (`PTS[0]`, `PTS[1].x`)?  Its root
@@ -4986,7 +5061,7 @@ pub(crate) use crate::data::tag_read_payload;
 /// one leaked record per call (caught by `tests/scripts/1026-generic-discharged-null-return`
 /// under the wrap harness's leak gate).  Recognise a lowering by what
 /// it BUILDS, never by node shape alone.
-fn variant_check_subject(data: &Data, then_arm: &Value, else_arm: &Value) -> Option<u16> {
+pub(crate) fn variant_check_subject(data: &Data, then_arm: &Value, else_arm: &Value) -> Option<u16> {
     let named = |v: &Value| match v.unspan() {
         Value::Var(c) => Some(*c),
         _ => None,
