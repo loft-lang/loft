@@ -48,7 +48,14 @@ was made next.  This is now refused, for any `reference<T>` field a function or 
 from its argument.  Three ways out: declare `s` before the loop, use `mat` inside the pass
 only, or keep the shaders in a vector declared beside `mat` and name them there
 (`shaders += [s]; mat = shaders[-1]!.material();`).  A plain `s = shaders[i]!` is a copy that
-ends with the pass too: write `shaders[i]!.material()`, `s = &shaders[i]`, or `for s in shaders`.
+ends with the pass too, so this program, which ran before, is refused:
+
+```
+for i in 0..3 { s = shaders[i]!; ms += [s.material()]; }
+```
+
+Write `s = &shaders[i]`, `for s in shaders`, or `ms += [shaders[i]!.material()]`.  A `mat` used
+only inside the pass is accepted with a plain `s`.
 The same holds for an object read out of a value made on the spot (`mat = load(s).material`),
 and for a list in a value a function answers: `fn f() -> Lot { d = Doc { … }; Lot { hs: [Held {
 doc: d }] } }` handed back a reference to a `d` that had ended.  Let the caller make `d` and pass

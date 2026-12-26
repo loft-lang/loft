@@ -2260,7 +2260,7 @@ fn stored_reference_type(e: el::El, d: integer, pos: ir::Node) -> ir::TypeT {
 // only names a place reads no content, and one written into the function's own return buffer that
 // reads the parameters alone is staged by no one: both stay as they are.  Every other value is
 // bound as itself, ahead of the literal's first write, to a temp that views what the value names:
-// never a copy, whose record ends with the frame.
+// never a copy, whose record ends with the frame (loft#3063).
 fn stage_reference(e: el::El, vars: el_vars::Vars, value: ir::Node, tp: ir::TypeT, dest: integer, before: vector<ir::Node>) -> ir::Node {
   if names_a_place(e, value) {
     return value;
