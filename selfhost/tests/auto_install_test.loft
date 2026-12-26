@@ -11,7 +11,7 @@ use lil_install;
 use lil_registry_cache;
 
 fn version(name: text, v: text, deps: text) -> text {
-  "\"{v}\":{{\"url\":\"https://example.invalid/{name}-{v}.tar.gz\",\"sha256\":\"00\",\"size\":1,\"loft\":\"\",\"published\":\"p\",\"api_compatible_with\":\"{v[0..1]}.0.0\",\"dependencies\":{{{deps}}}}}"
+  "\"{v}\":{{\"url\":\"https://example.invalid/{name}-{v}.tar.gz\",\"sha256\":\"00\",\"size\":1,\"loft\":\"\",\"published\":\"p\",\"api_compatible_with\":\"{v[0..1]}.0.0\",\"deps\":{{{deps}}}}}"
 }
 
 fn package(name: text, versions: vector<text>) -> text {
@@ -68,6 +68,23 @@ fn test_a_library_keeps_to_the_line_it_was_built_against() {
   assert(lil_auto_install::installed(ask, el_ask_registry::nothing_kept(), o).version == "1.2.0", "the newest of line 1");
   ask.library = "top@1.0.0";
   assert(lil_auto_install::installed(ask, el_ask_registry::nothing_kept(), o).version == "1.2.0", "as the library's needs settle");
+}
+
+// The tests of a published library are a project without a lock: what they add fits what the library's
+// own needs settle on (loft#3022).
+// @falsified-at: 8723de1b — `add` 1.1.0 was taken, which needs `base` 2.0.0.
+#test
+fn test_what_a_librarys_own_tests_add_joins_its_needs() {
+  o = home_with("auto_beside", ["base-1.0.0", "base-1.2.0", "base-2.0.0", "top-1.0.0", "add-1.0.0", "add-1.1.0"]);
+  cached = "{lil_registry_cache::cache_in(o.home)}/index.json";
+  add = package("add", [version("add", "1.0.0", "\"base\":\">=1.0.0\""), version("add", "1.1.0", "\"base\":\">=2.0.0\"")]);
+  old = file(cached).content() ?? "";
+  assert(file(cached).write(old.replace("\"packages\":{{", "\"packages\":{{{add},")).ok(), "the index is written");
+  lil_registry_cache::stamp(cached, lil_registry_cache::now_seconds());
+  ask = asked("add", "");
+  assert(lil_auto_install::installed(ask, el_ask_registry::nothing_kept(), o).version == "1.1.0", "the newest for no library");
+  ask.library = "top@1.0.0";
+  assert(lil_auto_install::installed(ask, el_ask_registry::nothing_kept(), o).version == "1.0.0", "the one that fits");
 }
 
 #test

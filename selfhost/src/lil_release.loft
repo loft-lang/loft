@@ -361,6 +361,39 @@ pub fn drop_in(pkg: const Package, range: text, rules: const Rules, held: text, 
   out
 }
 
+// `registry_index::find_beside_kept`: the release a program's `use` takes of a package the project does not
+// hold.  The newest that accepts what the project does hold, or a second copy of that would stand beside
+// the one the program loads; the newest of all where none does.  A pin the project's own declaration
+// leaves behind binds nothing.
+fn joining(pkg: const Package, range: text, project: const Project) -> Choice {
+  out = Choice { best: newest(pkg, range, project.rules), withheld: [], dragging: [], needs: [] };
+  if out.best < 0 || is_exact(range) {
+    return out;
+  }
+  need = moved(pkg.releases[out.best]!, project);
+  if need == "" {
+    return out;
+  }
+  out.dragging = [out.best];
+  out.needs = [need];
+  fits = Package { name: pkg.name, description: "", releases: [for r in pkg.releases if moved(r, project) == "" { r }], problem: "" };
+  at = newest(fits, range, project.rules);
+  if at >= 0 { for r in pkg.releases { if r.version == fits.releases[at]!.version { out.best = r#index; } } }
+  out
+}
+
+// The need of `r` that what the project holds does not meet.
+fn moved(r: const Release, project: const Project) -> text {
+  for d in r.dep_names {
+    pin = pin_of(project.held, d);
+    own = declared_range(project, d);
+    if pin != "" && (own == "" || satisfies(pin, own)) && !satisfies(pin, r.dep_ranges[d#index]!) {
+      return "{d} {r.dep_ranges[d#index]!}";
+    }
+  }
+  ""
+}
+
 // Why `range` admits no release of `pkg`, in words that say what to do about it.
 pub fn no_release(pkg: const Package, range: text, rules: const Rules) -> text {
   top = newest(pkg, "*", Rules { running: rules.running, prereleases: false });
@@ -419,7 +452,7 @@ pub struct Project {
   pub held: vector<Pin>,
   // What its `loft.toml` declares, which binds a package wherever it is pulled in.
   pub declared: vector<Wanted>,
-  // Whether the packages the asked one pulls in stay where the lock has them.
+  // For a `use`: the packages the asked one pulls in stay where the lock has them, and it fits them.
   pub keep_locked: boolean,
   pub rules: Rules,
 }
@@ -537,7 +570,11 @@ fn take_one(index: const JsonValue, ask: const Ask, line: text, project: const P
     line_of(range)
   };
   kept = kept_for(index, project, out, pkg);
-  c = drop_in(pkg, range, project.rules, if stay != "" { stay } else { held }, kept);
+  c = if stay == "" && held == "" && project.keep_locked && ask.by == "" {
+    joining(pkg, range, project)
+  } else {
+    drop_in(pkg, range, project.rules, if stay != "" { stay } else { held }, kept)
+  };
   if stay != "" {
     // (What a line leaves out is no news; and where nothing is left in it, the newest will do.)
     c.withheld = [];
@@ -548,6 +585,12 @@ fn take_one(index: const JsonValue, ask: const Ask, line: text, project: const P
     out.notes += ["note: `{ask.name}` {r.version} is available but declares a break past the {held} you hold (api_compatible_with = {r.compatible_with}); staying compatible.  Ask for it by version to take it."];
   }
   for w in c.dragging {
+    if w == c.best {
+      // (Nothing fits what is held.)
+      moves = c.needs[w#index]!.split(' ')[0]!;
+      out.notes += ["note: every release of `{ask.name}` in range needs a `{moves}` other than the {pin_of(project.held, moves)} this project's lock holds; taking {pkg.releases[w]!.version}, which needs `{c.needs[w#index]!}`.  If the program does not build with both, `loft install {ask.name}` moves `{moves}` in the lock."];
+      continue;
+    }
     need = c.needs[w#index]!;
     out.notes += ["note: `{ask.name}` {pkg.releases[w]!.version} is available but needs `{need}`, past the `{need.split(' ')[0]!}` this project keeps; staying compatible.  Ask for both by version to take them."];
   }

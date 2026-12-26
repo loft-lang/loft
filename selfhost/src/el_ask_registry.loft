@@ -12,7 +12,8 @@ pub struct Ask {
   range: text,
   // The release whose line of compatible versions the answer stays in, "" for the newest.
   line: text,
-  // The published library whose file says `use`, `name@version`: its needs are chosen together.
+  // The published library whose file says `use`, `name@version`: its needs are chosen together.  Without a
+  // line it is the project itself, whose own tests run, and the answer joins those needs.
   library: text,
   // The lock that governs, "" for none, and whether the answer is recorded in it.
   lock: text,

@@ -973,7 +973,8 @@ fn registry_ask(e: el::El, id: text, range: text, line: text) -> el_ask_registry
   published = root != "" && starts_with("{el::absolute(root)}/", "{el::absolute(registry_dir())}/");
   lock = if published { "" } else { governing_lock(e) };
   prog = if e.entry != "" { e.entry } else { e.file };
-  library = if line == "" {
+  // (The tests of a published library are a project of its own, which has no lock.)
+  library = if line == "" && !(published && package_root(prog) == root) {
     ""
   } else {
     "{toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name"))}@{toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "version"))}"
