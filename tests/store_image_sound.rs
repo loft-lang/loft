@@ -1507,3 +1507,122 @@ fn a_record_two_values_hold_refuses_the_load() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-S-Sound`, `@FR-S-Pair`, `@FR-H-Removed` — a save answers true exactly when it wrote an
+/// image a load takes.
+///
+/// Expected, fixed in advance, on both backends.  A reference to a removed record reads null, so
+/// the value holding it verifies, is saved, and reads null in the loaded copy, which holds the
+/// five records left.
+/// A reference to a struct kept inside another one cannot be carried: the save answers false and
+/// leaves the earlier file, which the load reads back.
+///
+/// @falsified-at: 055e1772ac — removed: `store_verify` answered false on both backends and the
+/// interpreter's save false; inline: the C build's save answered true and the load refused the
+/// file (`loaded false`).
+#[test]
+fn a_save_answers_true_for_what_a_load_takes() {
+    let removed = r#"
+struct R { k: integer, w: text }
+struct G { all: vector<R>, by: hash<R[k]>, pick: reference<R>? }
+fn main() {
+  g = G { };
+  for i in 0..6 { g.all += [R { k: i, w: "w{i}" }]; }
+  g.pick = g.by[2];
+  println("saved {store_persist_copy(g, "a.store")}");
+  g.by[2] = null;
+  println("saved {store_verify(g)} {store_persist_copy(g, "a.store")}");
+  h = G { };
+  println("loaded {store_load(h, "a.store")} {len(h.all)} {h.pick == null} {store_verify(h)}");
+}
+"#;
+    let inline = r#"
+struct P { x: integer, y: integer }
+struct R { p: P, n: integer }
+struct G { all: vector<R>, whole: reference<R>?, at: reference<P>? }
+fn main() {
+  g = G { };
+  for i in 0..3 { g.all += [R { p: P { x: i, y: 2 * i }, n: i }]; }
+  g.whole = g.all[1];
+  println("saved {store_persist_copy(g, "a.store")}");
+  g.at = g.all[2].p;
+  println("saved {store_persist_copy(g, "a.store")}");
+  h = G { };
+  println("loaded {store_load(h, "a.store")} {len(h.all)} {h.whole?.p.y ?? -1}");
+}
+"#;
+    let dir = std::env::temp_dir().join(format!("loft_image_save_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    for (program, read_back) in [
+        (removed, "saved true true\nloaded true 5 true true"),
+        (inline, "saved false\nloaded true 3 2"),
+    ] {
+        fa::write(dir.join("save.loft"), program).unwrap();
+        for backend in ["--interpret", "--native"] {
+            let (out, err) = loft(&dir, backend, "save.loft", "", "");
+            assert_eq!(out, format!("saved true\n{read_back}"), "{backend}\n{err}");
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-S-Side`, `@FR-H-Removed` — an image is read without the removed records of the value it
+/// is loaded into: a reference in it that names no record is refused, not read as null because
+/// that value once had a removed record there.
+///
+/// Expected, fixed in advance, on both backends: of the copies whose reference names record 0 to
+/// 199, a load takes the null (0) and the six that name one of the image's six records, so 7, into
+/// a value that removed six records of its own before.
+///
+/// Falsified with the C load leaving the target's removed set in place for the walk: 25 taken.
+#[test]
+fn a_load_does_not_read_the_removed_records_of_its_target() {
+    let program = r#"
+struct R { k: integer, w: text }
+struct G { all: vector<R>, by: hash<R[k]>, pick: reference<R>? }
+fn full() -> G { g = G { }; for i in 0..6 { g.all += [R { k: i, w: "w{i}" }]; } g }
+fn main() {
+  if (env_variable("MODE") ?? "") == "write" {
+    g = full();
+    g.pick = g.by[2];
+    println("saved {store_persist_copy(g, "a.store")}");
+    return;
+  }
+  took = 0;
+  gone = 0;
+  for i in 0..200 {
+    h = full();
+    for k in 0..6 { h.pick = h.by[k]; h.by[k] = null; }
+    if h.pick == null { gone += 1; }
+    if store_load(h, "c{i}.store") { took += 1; }
+  }
+  println("gone {gone} took {took}");
+}
+"#;
+    let dir = std::env::temp_dir().join(format!("loft_image_target_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("p.loft"), program).unwrap();
+    let (out, err) = loft(&dir, "--interpret", "p.loft", "", "write");
+    assert_eq!(out, "saved true", "{err}");
+    let image = fa::read(dir.join("a.store")).unwrap();
+    let sidecar = fa::read(dir.join("a.store.dschema")).unwrap();
+    // The root's one reference: slot, record, and byte 8 of it.
+    let at = (16..48)
+        .step_by(4)
+        .find(|&b| u32_at(&image, b + 4) != 0 && u32_at(&image, b + 8) == 8)
+        .expect("the reference in the root record");
+    for n in 0..200u32 {
+        let mut copy = image.clone();
+        copy[at + 4..at + 8].copy_from_slice(&n.to_le_bytes());
+        fa::write(dir.join(format!("c{n}.store")), copy).unwrap();
+        fa::write(dir.join(format!("c{n}.store.dschema")), &sidecar).unwrap();
+    }
+    for backend in ["--interpret", "--native"] {
+        let (out, err) = loft(&dir, backend, "p.loft", "", "read");
+        let tail: String = err.lines().rev().take(4).collect::<Vec<_>>().join("\n");
+        assert_eq!(out, "gone 200 took 7", "{backend}\n{tail}");
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

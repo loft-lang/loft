@@ -955,7 +955,7 @@ fn a_stored_reference_survives_a_load_into_another_slot() {
 }
 
 /// A reference into a store that is not part of the image cannot be carried by it: the write
-/// answers `false`, leaves no file, and says why under `LOFT_LOADER_STATS`.
+/// answers `false`, leaves no file, and says which reference it is, on both backends.
 #[test]
 fn a_reference_into_another_store_refuses_the_write() {
     let writer = format!(
@@ -963,22 +963,14 @@ fn a_reference_into_another_store_refuses_the_write() {
     );
     let dir = cell_dir("ref_foreign");
     loft::file_access::write(dir.join("a.loft"), &writer).unwrap();
-    let out = loft::platform::process::harness_command(loft_bin())
-        .arg("a.loft")
-        .current_dir(&dir)
-        .env("LOFT_TIMEOUT", "120")
-        .env("LOFT_LOADER_STATS", "1")
-        .output()
-        .expect("loft runs");
-    let (stdout, stderr) = (
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    );
-    assert_eq!(stdout, "saved false 0\n", "{stderr}");
-    assert!(
-        stderr.contains("a reference into another store"),
-        "{stderr}"
-    );
+    for mode in ["--interpret", "--native"] {
+        let (_, out, err) = run_loft(&dir, &[mode, "a.loft"]);
+        assert_eq!(out, "saved false 0\n", "{mode}: {err}");
+        assert!(
+            err.contains("which is not part of the file"),
+            "{mode}: {err}"
+        );
+    }
     let _ = loft::file_access::remove_dir_all(&dir);
 }
 
