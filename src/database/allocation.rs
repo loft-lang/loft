@@ -5226,6 +5226,14 @@ impl Stores {
         self.resolve_path(raw)
     }
 
+    /// [`Stores::image_path`] for an image that is read (`@FR-Path-Case`).
+    fn image_path_read(&self, raw: &str) -> Option<String> {
+        if raw.starts_with("http://") || raw.starts_with("https://") {
+            return Some(raw.to_string());
+        }
+        self.resolve_path_read(raw)
+    }
+
     /// Load a persisted store image at `path` into `slot`, HEAP-backed.  There is
     /// no mmap, so it works on **every** backend (#522).  The slot's empty store is
     /// replaced by a heap store copied from the file, keeping the slot bookkeeping.
@@ -5234,7 +5242,7 @@ impl Stores {
     /// chain that does not tile it) — never a misread.
     pub fn load_path(&mut self, slot: u16, path: &std::path::Path) -> bool {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = path.to_str().and_then(|p| self.image_path(p)) else {
+        let Some(resolved) = path.to_str().and_then(|p| self.image_path_read(p)) else {
             return false;
         };
         let path = std::path::Path::new(&resolved);
@@ -7146,7 +7154,7 @@ impl Stores {
     #[cfg(paged_store)]
     pub fn load_range(&mut self, local: &DbRef, path: &str, lo: i64, hi: i64) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = self.image_path(path) else {
+        let Some(resolved) = self.image_path_read(path) else {
             return 0;
         };
         let path = resolved.as_str();
@@ -7839,7 +7847,7 @@ impl Stores {
     #[cfg(paged_store)]
     pub fn load_key_text(&mut self, local: &DbRef, path: &str, key: &str) -> bool {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = self.image_path(path) else {
+        let Some(resolved) = self.image_path_read(path) else {
             return false;
         };
         let path = resolved.as_str();
@@ -7906,7 +7914,7 @@ impl Stores {
     #[cfg(paged_store)]
     pub fn load_prefix(&mut self, local: &DbRef, path: &str, pre: &str, limit: i64) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = self.image_path(path) else {
+        let Some(resolved) = self.image_path_read(path) else {
             return 0;
         };
         let path = resolved.as_str();
@@ -7994,7 +8002,7 @@ impl Stores {
         limit: i64,
     ) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = self.image_path(path) else {
+        let Some(resolved) = self.image_path_read(path) else {
             return 0;
         };
         let path = resolved.as_str();
@@ -8085,7 +8093,7 @@ impl Stores {
     #[cfg(paged_store)]
     pub fn load_keys(&mut self, local: &DbRef, path: &str, keys_vals: &[i64]) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = self.image_path(path) else {
+        let Some(resolved) = self.image_path_read(path) else {
             return 0;
         };
         let path = resolved.as_str();
@@ -8112,7 +8120,7 @@ impl Stores {
     #[cfg(paged_store)]
     pub fn load_keys_text(&mut self, local: &DbRef, path: &str, keys_vals: &[&str]) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = self.image_path(path) else {
+        let Some(resolved) = self.image_path_read(path) else {
             return 0;
         };
         let path = resolved.as_str();

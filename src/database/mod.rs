@@ -1969,6 +1969,23 @@ impl Stores {
     /// own failure, and the one log line is written here (`@FR-Path-Refuse`).
     #[must_use]
     pub fn resolve_path(&self, raw: &str) -> Option<String> {
+        let full = self.resolve_path_read(raw)?;
+        // Where the file system folds case, the read has looked already.
+        if !raw.is_empty()
+            && !crate::file_access::folds_case()
+            && let Err(why) = crate::file_access::case_clash(&full)
+        {
+            crate::file_access::log_refusal_once(raw, &why);
+            return None;
+        }
+        Some(full)
+    }
+
+    /// [`Stores::resolve_path`] for a question or a read, which creates no name
+    /// (`@FR-Path-Case`): where the file system keeps case apart a second spelling names
+    /// nothing, so there is nothing to look for.
+    #[must_use]
+    pub fn resolve_path_read(&self, raw: &str) -> Option<String> {
         let anchored = self.program_relative && !self.source_dir.is_empty();
         if raw.is_empty() {
             // No name to judge: the anchor itself, or nothing.
@@ -1997,7 +2014,9 @@ impl Stores {
                 .join(&norm.native())
                 .native()
         };
-        if let Err(why) = crate::file_access::case_clash(&full) {
+        if crate::file_access::folds_case()
+            && let Err(why) = crate::file_access::case_clash(&full)
+        {
             crate::file_access::log_refusal_once(raw, &why);
             return None;
         }

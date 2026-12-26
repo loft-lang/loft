@@ -11,6 +11,15 @@
 #define LOFT_UPGRADE 1
 #define LOFT_PARSE 1
 #define LOFT_JSON 1
+/* Each directory the runtime opens is counted. */
+#include "loft_os.h"
+#include <dirent.h>
+static int dirs_opened;
+static DIR *counted_opendir(const char *path) {
+    dirs_opened++;
+    return opendir(path);
+}
+#define opendir counted_opendir
 #include "check.h"
 
 static loft_cx *const cx = &loft_main_cx;
@@ -547,6 +556,37 @@ static void a_file_that_cannot_be_mapped_is_passed_over(void) {
     loft_ncol = 0;
 }
 
+/* ---- a second spelling (`@FR-Path-Case`) ---- */
+
+static loft_str beside(const char *name) {
+    static char paths[2][300];
+    static int turn;
+    char *path = paths[turn = !turn];
+    snprintf(path, sizeof paths[0], "%s/%s", dir, name);
+    return loft_lit(cx, path, strlen(path));
+}
+static void a_missing_file_is_answered_without_reading_its_directory(void) {
+    file("spelt.txt", "x", 1);
+    dirs_opened = 0;
+    CHECK(loft_is_file_at(cx, beside("spelt.txt")) && !loft_is_file_at(cx, beside("SPELT.txt")));
+    CHECK(!loft_is_dir_at(cx, beside("none")) && !loft_is_symlink_at(cx, beside("none")) && !loft_mtime(cx, beside("none")));
+    CHECK(loft_read_bytes(cx, beside("SPELT.txt")).rec == 0);
+    SAME(loft_fs_delete(cx, beside("spelt.txt")), 0);
+#if defined(__APPLE__)
+    CHECK(dirs_opened > 0, "a file system that folds case is asked for the spelling it holds");
+#else
+    SAME(dirs_opened, 0);
+#endif
+}
+static void a_name_is_created_beside_no_second_spelling_of_it(void) {
+    file("one.txt", "x", 1);
+    SAME(loft_fs_mkdir(cx, beside("ONE.txt"), 0), LOFT_FS_OTHER);
+    SAME(loft_fs_move(cx, beside("one.txt"), beside("One.txt")), LOFT_FS_OTHER);
+    SAME(loft_fs_delete(cx, beside("ONE.TXT")), LOFT_FS_OTHER);
+    SAME(loft_fs_mkdir(cx, beside("two"), 0), 0);
+    CHECK(loft_is_file_at(cx, beside("one.txt")) && loft_is_dir_at(cx, beside("two")));
+}
+
 int main(void) {
     snprintf(dir, sizeof dir, "%s/loft-bytes-XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
     CHECK(mkdtemp(dir) != 0, "%s", dir);
@@ -577,5 +617,7 @@ int main(void) {
     RUN(only_touched_pages_are_fetched_and_each_once);
     RUN(a_process_symbol_is_found_and_a_missing_one_is_absent);
     RUN(a_file_that_cannot_be_mapped_is_passed_over);
+    RUN(a_missing_file_is_answered_without_reading_its_directory);
+    RUN(a_name_is_created_beside_no_second_spelling_of_it);
     DONE();
 }

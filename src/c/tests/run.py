@@ -58,7 +58,7 @@ def one(test, flags, out, checked):
         layout = run([str(out), "layout"], timeout=600).stdout if flags in SAME_LAYOUT.get(test, []) else ""
     except subprocess.TimeoutExpired:
         return name, False, "does not end within ten minutes", ""
-    return name, ran.returncode == 0, (ran.stdout + ran.stderr).strip(), layout
+    return name, ran.returncode == 0, (ran.stdout if ran.returncode == 0 else ran.stdout + ran.stderr).strip(), layout
 
 
 def main():
