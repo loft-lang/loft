@@ -714,7 +714,7 @@ impl Parser {
             self.note_unsettled_call(named, &list, &types, &ret);
         }
         self.recall_vector_builtin(name, arg_aliases.first());
-        self.check_call_arguments(val, &arg_aliases, &named_facts);
+        self.check_call_arguments(name, val, &arg_aliases, &named_facts);
         // Plan-07 phase 1, step 1.13 — wrap user-typed Call / CallRef
         // at the `(` token position so runtime errors inside the call
         // (panic, divide-by-zero in callee, etc.) can be reported with

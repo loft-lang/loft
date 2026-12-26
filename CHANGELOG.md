@@ -23,6 +23,11 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A key that reads a library's private type is refused in every generic.**  For a `type Handle =
+integer` that a library keeps to itself, `sort(v)` was refused and `v.sort_by(|x| { x })` was not,
+though both compare the numbers behind it.  A type variable with a bound now refuses such a value
+wherever it stands in the call.  Give the key through the library (`|x| { units::id_of(x) }`).
+
 **A closure may not write through a link to a number or a text.**  After `q = &s`, the write in
 `f = fn() { q = 7; }` changed only the closure's own copy: `s` kept its value and nothing said so.
 It is now refused.  Write the source by its own name in the closure (`s = 7`, `o.a = 7`), or, for a
@@ -550,6 +555,10 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
+hand each element to your function and never look at it.  A `map` over a keyed collection that
+answers such a value, and a generic that answers a tuple of one, keep its type as well.
 
 **A `match` that keeps a vector runs its elements' drop hooks at the end, not before.**  After
 `hs = match k { 0 => other, _ => hs }`, the hooks of the elements `hs` keeps ran at that line, while

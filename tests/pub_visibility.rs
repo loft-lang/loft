@@ -394,6 +394,177 @@ fn main() {
     }
 }
 
+/// The generics of the cells below: each hands its `T` on and never looks at it, but `most`,
+/// and `K` of `mixed`, which carry a bound.
+const HANDED_ON: &str = "\
+fn pass<T>(v: vector<T>) -> vector<T> { [for x in v { x }] }
+fn over<T, U>(v: vector<T>, f: fn(T) -> U) -> vector<U> { [for x in v { f(x) }] }
+fn pairs<T, U>(a: T, b: U) -> (T, U) { (a, b) }
+fn mixed<T, K: Ordered>(v: vector<T>, k: K) -> vector<T> { if k < k { [] } else { [for x in v { x }] } }
+fn most<T: Ordered>(v: vector<T>) -> T { m = v[0]!; for x in v { if m < x { m = x; } } m }
+";
+
+#[test]
+fn an_abstract_alias_passes_a_generic_that_never_looks_at_it() {
+    // What decides is the type variable the alias meets, wherever it stands in the parameter: a
+    // vector's or a cursor's element, a tuple's member, a lambda's answer.  Without a bound it
+    // is handed on and the answer keeps the type; with one its representation is read.  The
+    // names do not decide: a program's own generic and the library's are judged alike.
+    // `v` holds the handles 1 and 2; each answer is computed by hand.
+    let id = |of: &str| format!("println(\"{{units::id_of({of})}}\");");
+    let big = "|x| { units::id_of(x) > 1 }";
+    let handed_on = [
+        (
+            "map",
+            format!("m = map(v, |x| {{ x }}); {}", id("m[1]")),
+            "2",
+        ),
+        (
+            "map-method",
+            format!("m = v.map(|x| {{ x }}); {}", id("m[1]")),
+            "2",
+        ),
+        (
+            "filter",
+            format!("m = filter(v, {big}); {}", id("m[0]")),
+            "2",
+        ),
+        (
+            "filter-method",
+            format!("m = v.filter({big}); {}", id("m[0]")),
+            "2",
+        ),
+        (
+            "chain",
+            format!("m = v.map(|x| {{ x }}).filter({big}); {}", id("m[0]")),
+            "2",
+        ),
+        (
+            "chain-back",
+            format!("m = v.filter({big}).map(|x| {{ x }}); {}", id("m[0]")),
+            "2",
+        ),
+        (
+            "walked",
+            format!("for h in v.map(|x| {{ x }}) {{ {} }}", id("h")),
+            "1\n2",
+        ),
+        (
+            "keyed-map",
+            format!("m = units::items().map(|i| {{ i.id }}); {}", id("m[0]")),
+            "7",
+        ),
+        (
+            "keyed-filter",
+            format!(
+                "m = units::items().filter(|i| {{ units::id_of(i.id) > 1 }}); {}",
+                id("m[0].id")
+            ),
+            "7",
+        ),
+        (
+            "count-if",
+            format!("println(\"{{count_if(v, {big})}}\");"),
+            "1",
+        ),
+        ("any", format!("println(\"{{any(v, {big})}}\");"), "true"),
+        ("all", format!("println(\"{{all(v, {big})}}\");"), "false"),
+        ("own-pass", format!("m = pass(v); {}", id("m[1]")), "2"),
+        (
+            "own-over",
+            format!("m = over(v, |x| {{ x }}); {}", id("m[1]")),
+            "2",
+        ),
+        (
+            "own-tuple",
+            format!("(p, n) = pairs(v[1]!, 3); {}", id("p")),
+            "2",
+        ),
+        (
+            "own-second-bound",
+            format!("m = mixed(v, 3); {}", id("m[1]")),
+            "2",
+        ),
+        (
+            "sort-by",
+            format!("v.sort_by(|x| {{ -units::id_of(x) }}); {}", id("v[0]!")),
+            "2",
+        ),
+    ];
+    for (tag, body, want) in &handed_on {
+        let program =
+            format!("use units;\n{HANDED_ON}fn main() {{\n  v = units::many();\n  {body}\n}}\n");
+        let (out, err, ok) = run(&format!("handed-{tag}"), &program);
+        assert!(ok && out.trim() == *want, "{tag}: {out}{err}");
+    }
+    let read = [
+        ("map-reads", "m = v.map(|x| { x + 1 });", "`+` reads"),
+        (
+            "map-after",
+            "m = v.map(|x| { x }); println(\"{m[0]! + 1}\");",
+            "`+` reads",
+        ),
+        (
+            "chain-reads",
+            "m = v.map(|x| { x }).map(|x| { x + 1 });",
+            "`+` reads",
+        ),
+        ("filter-reads", "m = v.filter(|x| { x > 1 });", "`>` reads"),
+        (
+            "any-reads",
+            "println(\"{any(v, |x| { x > 1 })}\");",
+            "`>` reads",
+        ),
+        (
+            "walk-reads",
+            "for h in v.map(|x| { x }) { println(\"{h + 1}\"); }",
+            "`+` reads",
+        ),
+        (
+            "keyed-after",
+            "m = units::items().map(|i| { i.id }); println(\"{m[0]! + 1}\");",
+            "`+` reads",
+        ),
+        (
+            "own-after",
+            "m = pass(v); println(\"{m[0]! + 1}\");",
+            "`+` reads",
+        ),
+        (
+            "own-tuple-after",
+            "(p, n) = pairs(v[0]!, 3); println(\"{p + n}\");",
+            "`+` reads",
+        ),
+        ("own-bound", "h = most(v);", "parameter `v` of `most`"),
+        (
+            "own-second-bound-reads",
+            "m = mixed([1], v[0]!);",
+            "parameter `k` of `mixed`",
+        ),
+        ("sum", "println(\"{sum(v)}\");", "parameter `v` of `sum`"),
+        ("sort", "v.sort();", "parameter `self` of `sort`"),
+        (
+            "sort-by-itself",
+            "v.sort_by(|x| { x });",
+            "parameter `key` of `sort_by`",
+        ),
+        (
+            "sum-by-itself",
+            "println(\"{v.sum_by(|x| { x })}\");",
+            "parameter `key` of `sum_by`",
+        ),
+    ];
+    for (tag, body, why) in read {
+        let program =
+            format!("use units;\n{HANDED_ON}fn main() {{\n  v = units::many();\n  {body}\n}}\n");
+        let (_, err, ok) = run(&format!("read-{tag}"), &program);
+        assert!(
+            !ok && err.contains("is abstract outside `units`") && err.contains(why),
+            "{tag}: {err}"
+        );
+    }
+}
+
 #[test]
 fn an_abstract_alias_is_followed_through_tuples_branches_patterns_and_lambdas() {
     // A `Handle` keeps its abstraction wherever a value carries it: a tuple member (a
