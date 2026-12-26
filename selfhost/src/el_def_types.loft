@@ -352,6 +352,7 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
     if t != null && (e.first_pass || !el_types::is_unknown(t!)) {
       el::set_returned(e, d, t!);
     }
+    e.b.data.definitions[d].returned_fact = el_definitions::alias_fact(e, tp!);
   }
   eff_sz = if size != null { size } else if tp != null { match e.p.nodes[tp!] { STy { inline_size } => inline_size, _ => null } } else { null };
   if eff_sz != null && e.first_pass {

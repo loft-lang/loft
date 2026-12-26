@@ -164,7 +164,6 @@ src/paged_reader.rs	runtime
 src/par_pool.rs	runtime
 src/parallel.rs	runtime
 src/parallel_natives.rs	runtime
-src/parser/abstract_alias.rs	not ported
 src/parser/advice.rs	not ported
 src/parser/arm_join.rs	not ported
 src/parser/call_args.rs	not ported
