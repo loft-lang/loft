@@ -118,7 +118,6 @@ registered	loft#1085	Cited on a `LOFT_*` switch's function, which the port does 
 registered	loft#1200	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#1232	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#1374	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
-registered	loft#1397	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#1523	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#1591	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#1657	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.

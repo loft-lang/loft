@@ -95,6 +95,10 @@ mod capture_home;
 mod capture_views;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
+mod capture_keep;
+pub(crate) use capture_keep::{
+    after_keep, enabled as keeps_captures, kept_capture, rewrite_program as keep_captures,
+};
 mod closure_keep;
 mod confinement;
 mod construct_elide;
@@ -138,7 +142,7 @@ pub(crate) use placed_facts::*;
 pub use placed_facts::{FactHooks, snapshot_parse_facts};
 mod par_writes;
 mod phase;
-mod places;
+pub(crate) mod places;
 mod rebound_captures;
 mod record_presence;
 mod reshape_refusals;

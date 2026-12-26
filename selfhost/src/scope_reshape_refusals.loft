@@ -38,6 +38,7 @@ use opt_vr_leaves;
 use scope_view_walk;
 use scope_view_places;
 use binds;
+use scope_capture_keep;
 
 // One program shape the compiler refuses, ready to
 // be reported: the analysis runs over the image, the diagnostics collector on the parser's side.
@@ -386,6 +387,31 @@ fn arg_references_element_in_at(b: ir::Bundle, arg: ir::Node, pv: integer, pf: i
   tr.names || !tr.resolved
 }
 
+// `@FR-P-Cap-View` — does `arg` reach the value of `root` through pattern captures that have a
+// copy (`kept`), and no other way?  A new value for the capture's place, given by this call or
+// before it, comes after that copy, so the argument names nothing the call releases.  A growth or
+// a removal is no new value: the capture still views its place there.
+fn names_kept_captures(arg: ir::Node, root: integer, kept: vector<boolean>, f: ir::Function) -> boolean {
+  if len(kept) == 0 {
+    return false;
+  }
+  bound = sets_of(arg).vars;
+  read: vector<integer> = [];
+  scope_view_walk::vars_in(arg, read);
+  through = false;
+  for v in read {
+    if scope_fn::has(bound, v) {
+      continue;
+    }
+    if v < len(kept) && kept[v]! {
+      through = true;
+    } else if v == root || depends_on(f, v, root) {
+      return false;
+    }
+  }
+  through
+}
+
 // Every place the argument views is the
 // overwritten place itself, at the depth its record sits.
 fn names_only_the_record(b: ir::Bundle, arg: ir::Node, pv: integer, pf: integer, depth: integer, f: ir::Function) -> boolean {
@@ -542,6 +568,8 @@ struct Ctx {
   d_nr: integer,
   file: text,
   copies: vector<integer>,
+  // `scope_capture_keep::kept` of the body.
+  kept: vector<boolean>,
   // `collect_fnref_targets` and `collect_fnref_captures` of the body (`own::function_defs`).
   defs: own::Defs,
   // The calls the walk passed so far: the number of the call `check_call` asks about.
@@ -678,6 +706,9 @@ fn check_call(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, callee: 
         continue;
       }
       if tv >= 0 && scope_fn::has(cx.copies, tv) {
+        continue;
+      }
+      if (pl.cause == opt_vr_disturb::OVERWRITTEN || pl.cause == opt_vr_disturb::RELEASED) && names_kept_captures(arg, pv, cx.kept, f) {
         continue;
       }
       if !arg_references_element_in(b, arg, pv, pf, caller_def.code[0]!, f) {
@@ -1068,7 +1099,7 @@ pub fn def_reshape_hazards_on(walker: scope_view_walk::VWCache, b: ir::Bundle, d
   }
   code = def.code[0]!;
   defs = if has_fn_var(def.variables) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
-  cx = Ctx { d_nr: d_nr, file: def.position.file, copies: own_copies_on(walker, b, code, def.variables), defs: defs, calls: 0, keep: keep, hazards: [], drop_defs: drop_defs };
+  cx = Ctx { d_nr: d_nr, file: def.position.file, copies: own_copies_on(walker, b, code, def.variables), kept: scope_capture_keep::kept(code, def.variables), defs: defs, calls: 0, keep: keep, hazards: [], drop_defs: drop_defs };
   all: vector<ReshapeRefusal> = [];
   temps: vector<integer> = [];
   called: vector<integer> = [];

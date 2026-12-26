@@ -1282,7 +1282,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
                   read = rtag!.code;
                   ft = rtag!.tp;
                 }
-              } else if el_types::base(ft) is TyVector {
+              } else if el_types::base(ft) is TyVector || keyed_kind(el_types::base(ft)) {
                 vsrc = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(el_types::without_deps(ft), if vsrc >= 0 { [vsrc] } else { [] });
               } else if rec_view {
@@ -1311,8 +1311,8 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               if bv >= 0 && !vars.pattern_captures.contains(bv) {
                 vars.pattern_captures += [bv];
               }
-              // (A vector, record, struct-enum or nullable-record field's binding is a view: it frees nothing, `mark_field_capture_view`.)
-              if el_types::base(ft) is TyVector || nwrap >= 0 || nfirst || rec_view {
+              // (A collection, record, struct-enum or nullable-record field's binding is a view: it frees nothing, `mark_field_capture_view`.)
+              if el_types::base(ft) is TyVector || keyed_kind(el_types::base(ft)) || nwrap >= 0 || nfirst || rec_view {
                 el_vars::set_skip_free(vars, bv, "mark_field_capture_view");
               }
               r.binds += [el_ir::v_set(bv, read!)];

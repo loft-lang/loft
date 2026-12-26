@@ -739,6 +739,13 @@ touches the vector it came from, which is what makes it safe to return.  A captu
 target of `=` (`(P-CapNoAssign)`): give a new value a name of its own; `+=` and a write to a
 part are allowed.
 
+A capture answers the value the pattern **matched**.  After the arm gives the place a new value,
+it still reads the old one, and a write through it from there on does not reach the subject:
+
+```
+match b { Box { k } => { k.n = 9; b.k = Part { n: 50 }; k.n = 3; } }   // b.k.n is 50, not 3
+```
+
 **Element patterns.** Beyond a name, a `_` and a literal, an element of a struct-enum vector
 can be matched by its variant, and a run of elements can be collected into one binding. This is
 what lets a single arm describe the shape of a token sequence:

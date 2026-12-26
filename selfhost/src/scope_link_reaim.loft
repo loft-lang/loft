@@ -1774,7 +1774,7 @@ fn insert_rebinds(code: ir::Node, idt: IdTree, plan: Plan) -> ir::Node {
   }
 }
 
-fn prepend_entry_nulls(code: ir::Node, keeps: vector<integer>) -> ir::Node {
+pub fn prepend_entry_nulls(code: ir::Node, keeps: vector<integer>) -> ir::Node {
   if len(keeps) == 0 {
     return code;
   }

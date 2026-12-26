@@ -2656,10 +2656,8 @@ impl Parser {
     /// duplicates.  `Type::with_deps` writes through the wrapper, which is why the one home is a
     /// call to it rather than a sixth spelling.
     pub(super) fn element_view_of(elm_tp: &Type, src: u16) -> Type {
-        if !matches!(
-            elm_tp.base(),
-            Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, _, _)
-        ) {
+        let base = elm_tp.base();
+        if !crate::data::is_dbref(base) && !matches!(base, Type::Enum(..)) {
             return elm_tp.clone();
         }
         elm_tp.with_deps(&crate::data::Deps::frame1(src))
@@ -2678,15 +2676,10 @@ impl Parser {
     /// return and the subject is reused afterwards).
     ///
     /// Scalars carry no DbRef and a `text` element is an owned copy (`OpGetText`), so
-    /// neither needs this — only `Reference` / `Vector` / struct-enum element types do.
+    /// neither needs this — a record, a struct enum and a collection of every kind do.
     /// `src` is the subject's source var (`Value::Var(v)` in `parse_vector_match`).
     pub(super) fn mark_slice_element_view(&mut self, bind_nr: u16, elm_tp: &Type, src: u16) {
-        if bind_nr == u16::MAX
-            || !matches!(
-                elm_tp.base(),
-                Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-            )
-        {
+        if bind_nr == u16::MAX || !crate::data::is_dbref(elm_tp.base()) {
             return;
         }
         self.vars.set_skip_free(bind_nr);
@@ -2712,12 +2705,7 @@ impl Parser {
     /// own treatment; a subject with no source variable still skips the free, as the enum
     /// arm's does — what it names belongs to the subject.
     fn mark_field_capture_view(&mut self, v: u16, field_type: &Type, subject_val: &Value) {
-        if v == u16::MAX
-            || !matches!(
-                field_type.base(),
-                Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-            )
-        {
+        if v == u16::MAX || !crate::data::is_dbref(field_type.base()) {
             return;
         }
         self.vars.set_skip_free(v);

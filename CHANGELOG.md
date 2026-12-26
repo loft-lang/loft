@@ -500,6 +500,20 @@ own (`c = p; set(c)`).  A link to a part (`l = &p.inner`), handing on a `&` para
 `&` parameter that is only linked whole (`cur = &l`) or handed on to another `&` parameter is
 no longer told to drop its `&`.
 
+**A pattern capture keeps the value it matched.**  A name bound by a `match` arm or an
+`if x is V { f }` is a view, and it followed the subject when the arm replaced that part:
+
+```
+match b { Box { k } => { b.k = Part { n: 50 }; println("{k.n}"); } }   // was 50, now what b.k had
+```
+
+It now answers what the pattern matched, for records, enums and lists as it already did for
+numbers and most texts.  Writes through the name still reach the subject until the arm replaces
+that part.  To read the new value, use its own path (`b.k.n`).  A write to the kept value that
+nothing reads afterwards is reported (`lost-write`).  The warning `variant-overwritten-binding`,
+which reported a payload read after its subject got another variant, is gone: that read is right
+now.
+
 ### New
 
 **`char_slice` warns about a byte offset.**  `s.char_slice(0, s.find("w")!)` took one character
@@ -623,6 +637,10 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A `match` that takes a hash, a sorted or an index out of a struct leaves the struct whole.**
+`match a { Box { h } => h[1]!.w }` in a function released the store of `a` when the function
+ended, and the caller read freed memory or stopped with "a store was freed twice" (#3109).
 
 **A name keeps the value it was bound to in more places.**  A plain bind is a copy, and these forms
 were not: they wrote into the record they came from, or read one that was already released.

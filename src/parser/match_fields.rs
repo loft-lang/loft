@@ -1934,6 +1934,10 @@ impl Parser {
         let forms = crate::scopes::by_index_forms(&mut self.data, &self.database);
         crate::timeout::checkpoint_phase("parse/reshape-refusals/element-links");
         crate::scopes::reaim_element_links(&mut self.data, &self.database);
+        // `@FR-P-Cap-View` — a capture read after its place got a new value moves to a copy in
+        // front of that value (`scopes::capture_keep`).
+        crate::timeout::checkpoint_phase("parse/reshape-refusals/capture-keeps");
+        crate::scopes::keep_captures(&mut self.data, &mut self.database);
         crate::timeout::checkpoint_phase("parse/reshape-refusals/withdraw-by-index");
         crate::scopes::withdraw_by_index(&mut self.data, &self.database, &forms);
         // `@FR-H-View-Drop` — the parse unit is finished, so what every fn field's closure

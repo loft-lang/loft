@@ -443,6 +443,17 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
         for d in f.join_owners(i as u16) {
             owners.push(stores).set_field_int(stores, 0, i64::from(*d));
         }
+        let literals = r.field_recvec(ds::VAR_PLACE_LITERALS, ds::INT_STRIDE);
+        for p in f.place_literals.get(&(i as u16)).into_iter().flatten() {
+            let field = if p.field == crate::use_analysis::ANY_FIELD {
+                -1
+            } else {
+                i64::from(p.field)
+            };
+            for n in [field, i64::from(p.depth), i64::from(p.row)] {
+                literals.push(stores).set_field_int(stores, 0, n);
+            }
+        }
     }
     // names: name -> var_nr.  Store order is irrelevant — the reader collects
     // into a HashMap and the JSON oracle re-sorts on emit.

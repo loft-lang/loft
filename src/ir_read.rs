@@ -36,7 +36,7 @@ use crate::data_store::{
 use crate::database::{Field as SchemaField, Parts, Stores, Type as SchemaType};
 use crate::keys::{Content, DbRef, Key, Str};
 use crate::lexer::Position;
-use crate::variables::{Function, RestoredVar};
+use crate::variables::{Function, PlaceLiteral, RestoredVar};
 use std::num::NonZeroU8;
 
 /// Rebuild a native [`Value`] from one store `Node` record.
@@ -320,6 +320,19 @@ fn read_dep_list(stores: &Stores, slot: Record, off: u32) -> Vec<u16> {
     let v = slot.field_recvec(off, ds::INT_STRIDE);
     (0..v.len(stores))
         .map(|i| v.get(i, stores).field_int(stores, 0) as u16)
+        .collect()
+}
+
+/// Read `Variable.place_literals`: a whole parameter's offset is -1.
+fn read_place_literals(stores: &Stores, slot: Record) -> Vec<PlaceLiteral> {
+    let v = slot.field_recvec(ds::VAR_PLACE_LITERALS, ds::INT_STRIDE);
+    let at = |i: u32| v.get(i, stores).field_int(stores, 0);
+    (0..v.len(stores) / 3)
+        .map(|k| PlaceLiteral {
+            field: u32::try_from(at(k * 3)).unwrap_or(crate::use_analysis::ANY_FIELD),
+            depth: at(k * 3 + 1) as u8,
+            row: at(k * 3 + 2) as u16,
+        })
         .collect()
 }
 
@@ -978,6 +991,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     let mut flagged: Vec<(usize, u16)> = Vec::new();
     let mut viewed: Vec<Vec<u16>> = Vec::new();
     let mut join_owners: Vec<Vec<u16>> = Vec::new();
+    let mut literals: Vec<Vec<PlaceLiteral>> = Vec::new();
     for i in 0..vars_vec.len(stores) {
         let vr = vars_vec.get(i, stores);
         for (k, (field, _)) in SIDE_FLAGS.iter().enumerate() {
@@ -987,6 +1001,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
         }
         viewed.push(read_dep_list(stores, vr, ds::VAR_VIEWED));
         join_owners.push(read_dep_list(stores, vr, ds::VAR_JOIN_OWNERS));
+        literals.push(read_place_literals(stores, vr));
         vars.push(read_restored_var(stores, vr));
     }
     let names_vec = parent.field_recvec(base + ds::FN_NAMES, ds::NAMENR_STRIDE);
@@ -1011,6 +1026,11 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     for (v, list) in join_owners.into_iter().enumerate() {
         if !list.is_empty() {
             f.add_join_owners(v as u16, &list);
+        }
+    }
+    for (v, list) in literals.into_iter().enumerate() {
+        if !list.is_empty() {
+            f.place_literals.insert(v as u16, list);
         }
     }
     f

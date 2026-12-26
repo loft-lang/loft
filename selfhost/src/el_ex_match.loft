@@ -2788,13 +2788,13 @@ pub fn cursor_match(e: el::El, vars: el_vars::Vars, x: Ex, cs: vector<integer>, 
   ex(el_ir::v_block(setup + [m.code], m.tp, "cursor match"), m.tp)
 }
 
-// `Parser::mark_slice_element_view`: a slice binding of a record, a vector or a struct enum (a
+// `Parser::mark_slice_element_view`: a slice binding of a record, a collection or a struct enum (a
 // `?` one alike, `@FR-L-Null`) reads a DbRef INTO the subject's store — never freed itself.
 pub fn slice_element_view(vars: el_vars::Vars, bv: integer, t: ir::TypeT) {
   if bv < 0 || bv >= len(vars.vars) {
     return;
   }
-  if match el_types::base(t) { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { n: _, is_ref } => is_ref, _ => false } {
+  if match el_types::base(t) { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { n: _, is_ref } => is_ref, _ => keyed_kind(el_types::base(t)) } {
     el_vars::set_skip_free(vars, bv, "mark_slice_element_view");
   }
 }
