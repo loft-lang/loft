@@ -1,4 +1,5 @@
 uncarried	0
+port	selfhost/src/el.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_def_fields.loft
@@ -76,7 +77,6 @@ registered	@PLN217	The standard library's own definitions keep their machine wid
 registered	loft#1170	The port elaborates a parameter default on both passes (`param_default`), so no default keeps pass 1's reading of a callee declared below it.
 registered	loft#1072	A fn-ref field's write is recorded at the port's field-place write, beside the issue.	selfhost/src/el_ex_object.loft
 registered	@FR-Disp-Hint	The port gives a short lambda no hint where the call names several definitions, and `lambda_expr` refuses it ("a short lambda (`|…|`) with no `fn(…)` its position expects").	selfhost/src/el_dispatch.loft
-registered	@FR-L-CapScalar	A value-struct capture held inline or shared is the port's `capture_storage`.	selfhost/src/el_ex_closure.loft
 registered	@FR-L-CapTuple	Two members of a tuple literal sharing one capture are refused in the port's tuple module.	selfhost/src/el_ex_tuple.loft
 registered	@FR-L-CapFields	A second closure field over a shared capture is refused at the port's struct-literal fields.	selfhost/src/el_ex_object.loft
 registered	loft#1862	A keyed rebind asking the closure records built over a local is the port's `rebound_capture_slots`, beside the issue.	selfhost/src/scope_capture_builds.loft
@@ -93,7 +93,6 @@ registered	@FR-E-Asgn-Discharge	The assignment dispatcher peels a postfix `x?` p
 registered	@FR-G-Lex-Coal	The port lexes through the shared C runtime's lexer (`crt::lex`), which coalesces `??`.
 registered	@FR-F-Spec	A spec's radix and width are read in the port's format module.	selfhost/src/el_ex_format.loft
 registered	@C167	The advisory feed a registry parse is held against is host tooling the port does not replace.
-registered	@PLN229	A call site's file named from the program's root is the port's `site_file`, which cites the plan; the parameter-write facts kept final across a pass (A3) are a memo the port does not keep.	selfhost/src/el.loft
 registered	loft#1538	The port has no refused templates: a template refused at its declaration refuses the program.	selfhost/src/el_dispatch.loft
 registered	@FR-Col-Len	An index's `len` is the B+tree's own count in the port's `by_receiver_type`.	selfhost/src/el_ex_member.loft
 registered	loft#1028	The port refuses a `null` into a type variable's slot: `convert_store` answers null for it, which its caller refuses by name.
@@ -109,15 +108,8 @@ registered	loft#665	An internal panic reported at the user's line is the Rust ho
 registered	loft#2832	the port owes it: the skip of the variant place reset on an enum field the literal just primed; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#2117	the port declines the in-place road for a field value that reads the primed place in `primed_place_check`, which keeps it	selfhost/src/el_ex_into.loft
 registered	loft#2630	the port answers as Rust on a `for` whose variable's spelling names an ended binding of an earlier block (measured); no single function carries the rule
-registered	loft#788	The names already refused as ambiguous, so the refusal is said once per name in whichever pass meets it first, are the port's `ambiguity_reported`.	selfhost/src/el.loft
 registered	loft#1232	The collection-literal store seam that warns at every width and never escalates (`never_error`) is the port's `convert_store_lenient`.	selfhost/src/el_convert.loft
 registered	loft#1281	A captured heap parameter a lambda rebinds whole is refused at the lambda's exit by the port's closure elaboration (`reject_rebound_heap_parameter_captures`; the plan 246 cell w08 passes both halves).	selfhost/src/el_ex_closure.loft
 registered	@FR-Disp-Trigger	the port owes it: no trigger map — a method, type or builder the program names with no `use` of the library that provides it loads no package, so p3/settle/w58 (a `bag(…)` builder from a `path =` dependency) answers `Unknown function bag` on both halves where Rust prints 2 — loft-in-loft parity, @PLN91
-registered	loft#2912	The port keeps the pass-1 binds it could not lower on the elaborator (`El`), and never renames one onto the return buffer.	selfhost/src/el.loft
-registered	@FR-R-Rebind	The pairs pass 1 proved bound once by a whole parameter copy are the port's `El::param_copy_binds`, read where the copy into the return buffer is lowered.	selfhost/src/el_ex_assign.loft
 registered	loft#2922	the switch reader `vector_value_body_off` is ported beside the other cures' readers	lib/loft_ir/src/own.loft
 registered	loft#2008	The port counts the staged reads of a keyed destination, which takes no snapshot, in its variable table (`keyed_stage_len`), set by the keyed append and read where the `=` puts its clear.	selfhost/src/el_vars.loft
-registered	@FR-L-CapSelf	the port keeps the rule beside `El`: `el::lambda_self_use` (the refusal) and `el_ex_assign::assignment` (the targets)	selfhost/src/el.loft
-registered	@C212	The collected chain and the callbacks a `map` or `filter` was handed are fields of the port's elaborator state (`chain_made`, `chain_cursor`, `chain_callbacks`).	selfhost/src/el.loft
-registered	@FR-I-Filter	The collected chain and the callbacks a `map` or `filter` was handed are fields of the port's elaborator state (`chain_made`, `chain_cursor`, `chain_callbacks`).	selfhost/src/el.loft
-registered	@FR-I-Map	The collected chain and the callbacks a `map` or `filter` was handed are fields of the port's elaborator state (`chain_made`, `chain_cursor`, `chain_callbacks`).	selfhost/src/el.loft

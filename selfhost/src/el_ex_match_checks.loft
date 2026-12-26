@@ -11,6 +11,7 @@ use el;
 use el_ir;
 use el_types;
 use scope_par_writes;
+use el_ex_place_write;
 
 fn guard_op_writes_first(nm: text) -> boolean {
   nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm.starts_with("OpAppend") || nm.starts_with("OpClear")
@@ -408,5 +409,6 @@ fn check_subrule_wellformedness(e: el::El) {
 
 pub fn check_match_post_pass2(e: el::El) {
   check_match_guards(e);
+  el_ex_place_write::check_key_writes(e);
   check_subrule_wellformedness(e);
 }

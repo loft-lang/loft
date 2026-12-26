@@ -12358,6 +12358,9 @@ use a separate collection or add after the loop"
                 && !vars.iter().all(|v| matches!(v, Value::Var(_)))
                 && let Some((host_ref, first_pos)) = leaf_tuple_lhs(&vars[0])
             {
+                if !self.first_pass {
+                    self.refuse_looked_up_key_write(&vars[0]);
+                }
                 let elems_vec = elems.clone();
                 let tuple_d_nr = self.data.tuple_def(&mut self.lexer, &elems_vec);
                 let offsets: Vec<u16> = crate::data::stored_tuple_offsets_for_def(
@@ -13206,6 +13209,9 @@ use a separate collection or add after the loop"
                             stmt_start_pos.line,
                             stmt_start_pos.pos,
                         )));
+                if !self.first_pass {
+                    self.refuse_looked_up_key_write(&to);
+                }
                 let f2_place = if (op != "=" || collection_write) && !self.first_pass {
                     match to.unspan() {
                         Value::Call(get_d, gargs)

@@ -685,6 +685,10 @@ pub struct Parser {
     /// or `!` after the subject), not a branch's (`Parser::null_cure`).
     pub(crate) absent_subject_matches: Vec<crate::lexer::Position>,
     pub(crate) guard_checks: Vec<match_arms::GuardCheck>,
+    /// `@FR-B-Disturb` — every write into what a call answers by `&`: the record written, the
+    /// byte in it, where, and the function the write is in.  Whether the record was looked up by its
+    /// key is asked of the callee's body once every body is final (`check_key_writes`).
+    pub(crate) key_write_checks: Vec<(Value, i64, crate::lexer::Position, u32)>,
     /// loft#2492 — every call argument pass 2 parsed that may carry a closure record, to be
     /// judged once every body is final (`check_closure_keeps`).
     pub(crate) closure_arguments: Vec<closure_flow::ClosureArgument>,
@@ -2815,6 +2819,7 @@ impl Parser {
             match_subject_root: u16::MAX,
             absent_subject_matches: Vec::new(),
             guard_checks: Vec::new(),
+            key_write_checks: Vec::new(),
             closure_arguments: Vec::new(),
             carrier_arguments: Vec::new(),
             pending_key_facts: Vec::new(),
