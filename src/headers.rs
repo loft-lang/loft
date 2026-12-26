@@ -1250,10 +1250,15 @@ pub fn pack_params(data: &Data) -> Vec<i64> {
 /// The name [`pack_facts`] gives the parameters a function writes (`Data::written_elsewhere`).
 const WRITES: &str = "writes";
 
+/// The name [`pack_facts`] gives what a function's body does with its closure parameters
+/// (`Data::closure_params_elsewhere`), `<parameter>:<bits>` for each that has any.
+const CLOSURE_PARAMS: &str = "closure_params";
+
 /// Every [`Header::facts`] answer of the functions placed from a header as the IR image holds
 /// them (`own::placed_fact` of the port): by definition number, one `<name> <answer>` line per
-/// fact in the order of the names, an answer of the body as parsed under its `@p` name, and the
-/// parameters it writes ([`Header::writes`]) under [`WRITES`].
+/// fact in the order of the names, an answer of the body as parsed under its `@p` name, the
+/// parameters it writes ([`Header::writes`]) under [`WRITES`] and those that can carry a closure
+/// ([`Header::closure_params`]) under [`CLOSURE_PARAMS`].
 #[must_use]
 pub fn pack_facts(data: &Data) -> Vec<String> {
     let mut lines: Vec<(u32, String)> = data
@@ -1277,6 +1282,16 @@ pub fn pack_facts(data: &Data) -> Vec<String> {
         let ps: Vec<String> = ps.iter().map(u16::to_string).collect();
         (*d, format!("{WRITES} {}\n", ps.join(" ")))
     }));
+    let mut closures: std::collections::BTreeMap<u32, Vec<(u16, u8)>> =
+        std::collections::BTreeMap::new();
+    for (&(d, p), &bits) in &data.closure_params_elsewhere {
+        closures.entry(d).or_default().push((p, bits));
+    }
+    lines.extend(closures.into_iter().map(|(d, mut ps)| {
+        ps.sort_unstable();
+        let ps: Vec<String> = ps.iter().map(|(p, bits)| format!("{p}:{bits}")).collect();
+        (d, format!("{CLOSURE_PARAMS} {}\n", ps.join(" ")))
+    }));
     lines.sort_unstable();
     let mut out: Vec<String> = Vec::new();
     for (d, line) in lines {
@@ -1295,6 +1310,14 @@ pub fn unpack_facts(data: &mut Data, d: u32, lines: &str) {
                 d,
                 answer.split(' ').filter_map(|p| p.parse().ok()).collect(),
             );
+            continue;
+        }
+        if name == CLOSURE_PARAMS {
+            for (p, bits) in answer.split(' ').filter_map(|w| w.split_once(':')) {
+                if let (Ok(p), Ok(bits)) = (p.parse(), bits.parse()) {
+                    data.closure_params_elsewhere.insert((d, p), bits);
+                }
+            }
             continue;
         }
         put_fact(data, d, name, answer.to_string());

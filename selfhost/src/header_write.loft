@@ -15,7 +15,10 @@ use param_walk;
 use binds;
 use call_groups;
 use scope_placed_facts;
+use scope_closure_keep;
+use type_json;
 use scope_call_writes;
+use scope_fn;
 use opt_non_sentinel;
 use post_scope_dead_stores;
 use program_layouts;
@@ -23,6 +26,10 @@ use type_rows;
 
 pub const HEADER_SOURCE = 2;
 pub const STUB_SOURCE = 65535;
+
+const DT_FUNCTION = 1;
+const DT_VECTOR = 6;
+const DT_GENERIC = 9;
 
 struct DefMapEntry {
   old_d: integer,
@@ -484,6 +491,65 @@ pub fn compute_api_stamp(hdr_defs: vector<ir::Definition>, own_count: integer, f
 
 // Write `.hdr` and `.hdr.keys` for `source` to `hdr_path` (@PLN249).
 #long "inherited"
+// The types the bodies of file `source` hold that no declaration of it names: the element type of
+// each vector, and each keyed collection a local has.
+struct HeldTypes {
+  vectors: vector<ir::TypeT>,
+  keyed: vector<ir::TypeT>
+}
+
+fn held_types(b: ir::Bundle, source: integer) -> HeldTypes {
+  out = HeldTypes { vectors: [], keyed: [] };
+  vector_keys: vector<text> = [];
+  keyed_keys: vector<text> = [];
+  for d in b.data.definitions {
+    if d.source != source {
+      continue;
+    }
+    if d.def_type == DT_VECTOR {
+      match scope_fn::base(d.returned[0] ?? ir::TyVoid) {
+        TyVector { inner } => note_type(inner, out.vectors, vector_keys),
+        _ => {}
+      }
+    }
+    // A template's body travels, and its rows are looked up where it is placed; one typed by a
+    // variable gets its row with the instance.
+    if d.def_type == DT_FUNCTION || d.def_type == DT_GENERIC {
+      for v in d.variables.variables {
+        t = scope_fn::base(v.type_def[0] ?? ir::TyVoid);
+        if is_keyed(t) && !names_type_var(b, t) {
+          note_type(t, out.keyed, keyed_keys);
+        }
+      }
+    }
+  }
+  out
+}
+
+fn note_type(t: ir::TypeT, list: &vector<ir::TypeT>, keys: &vector<text>) {
+  k = type_json::to_text(t);
+  if !keys.contains(k) {
+    keys += [k];
+    list += [t];
+  }
+}
+
+fn is_keyed(t: ir::TypeT) -> boolean {
+  (t is TyHash) || (t is TyIndex) || (t is TySorted) || (t is TyRadix) || (t is TyTrie)
+}
+
+fn names_type_var(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  defs: vector<integer> = [];
+  tps: vector<integer> = [];
+  collect_refs_type(t, defs, tps);
+  len([for d in defs if d >= 0 && d < len(b.data.definitions) && binds::is_type_var_placeholder(b, d) { 1 }]) > 0
+}
+
+fn sorted_names(names: vector<text>) -> vector<text> {
+  names.sort();
+  names
+}
+
 pub fn write_header_for_source(
   b: ir::Bundle,
   bodies: hash<ParseBody[d]>,
@@ -514,8 +580,24 @@ pub fn write_header_for_source(
   nums = per_file::def_number_args(b);
   ref_defs: vector<integer> = [];
   ref_tps: vector<integer> = [];
+  held = held_types(b, source);
+  shared: vector<per_file::SharedAttr> = [];
   for d_nr in own_defs {
     collect_refs_def(declared_with(b, bodies, d_nr), per_file::body_carried(b, d_nr), nums, ref_defs, ref_tps);
+    // With the first declaration: a file that declares nothing has no body to hold one.
+    if d_nr#index == 0 {
+      for t in held.vectors + held.keyed {
+        collect_refs_type(t, ref_defs, ref_tps);
+      }
+    }
+    for nm in sorted_names([for sa in st.shared if sa.rec == d_nr { sa.name }]) {
+      for sa in st.shared {
+        if sa.rec == d_nr && sa.name == nm {
+          shared += [sa];
+          collect_refs_type(sa.tp, ref_defs, ref_tps);
+        }
+      }
+    }
   }
   rows = type_rows::row_args(b);
   body_tps: vector<integer> = [];
@@ -678,6 +760,16 @@ pub fn write_header_for_source(
 
   bodied_ix: vector<text> = [];
   fact_lines: vector<text> = [];
+  closure_bits: vector<text> = [];
+  values = [for d in own_defs if b.data.definitions[d]!.value_struct { "{d#index}" }];
+  if len(values) > 0 {
+    fact_lines += ["@value {values.join(" ")}"];
+  }
+  // The generics' type variables.  A reader needs no line to know one: its declaration says it.
+  holders = [for d in own_defs if binds::is_type_var_placeholder(b, d) { "{d#index}" }];
+  if len(holders) > 0 {
+    fact_lines += ["@holders {holders.join(" ")}"];
+  }
   param_walks = [for kind in 0..3 { param_walk::new(kind) }];
   written_memo: vector<post_scope_dead_stores::WrittenParamsMemo> = [];
   mint_nothing: vector<text> = [];
@@ -729,8 +821,13 @@ pub fn write_header_for_source(
           fact_lines += ["@buffer {i} {bits}"];
         }
       }
-      tail_c = if len(callees) > 0 { " {callees.join(" ")}" } else { "" };
-      fact_lines += ["@calls {i} {own_fk}{tail_c}"];
+      // A key holding a space could not be read back; a function without the line has no edges.
+      if len(callees) > 0 && !own_fk.contains(" ") && len([for k in callees if k.contains(" ") { 1 }]) == 0 {
+        fact_lines += ["@calls {i} {own_fk} {callees.join(" ")}"];
+      }
+      for cp in scope_closure_keep::closure_param_facts(b, d_nr) {
+        closure_bits += ["{i}:{cp.p}:{cp.bits}"];
+      }
 
       for fp in scope_placed_facts::facts_of_fn(b, program, proof, scope_call_writes::hand_ons(b, d_nr, cw_done, cw_mask), d_nr) {
         ans = scope_placed_facts::renumber_defs(fp.answer, from_defs, to_defs);
@@ -741,6 +838,27 @@ pub fn write_header_for_source(
 
   if len(mint_nothing) > 0 {
     fact_lines += ["@never_mints {mint_nothing.join(" ")}"];
+  }
+  if len(closure_bits) > 0 {
+    fact_lines += ["@closure_params {closure_bits.join(" ")}"];
+  }
+
+  for d in own_defs {
+    mark = st.marks[d] ?? "";
+    if mark != "" {
+      fact_lines += ["@mentions {d#index} {mark}"];
+    }
+    n = per_file::declared_count(st, d);
+    if n != null && n! < len(b.data.definitions[d]!.attributes) {
+      fact_lines += ["@declared {d#index} {n!}"];
+    }
+  }
+  for sa in shared {
+    fact_lines += ["@shared {remap_def_nr(dm, sa.rec)}\t{sa.name}\t{type_json::to_text(remap_type(sa.tp, dm))}"];
+  }
+  if own_count > 0 {
+    fact_lines += [for t in held.vectors { "@vector {type_json::to_text(remap_type(t, dm))}" }];
+    fact_lines += [for t in held.keyed { "@keyed {type_json::to_text(remap_type(t, dm))}" }];
   }
 
   stamp = compute_api_stamp(hdr_defs, own_count, fact_lines, type_keys);

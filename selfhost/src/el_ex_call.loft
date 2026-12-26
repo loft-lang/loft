@@ -45,6 +45,8 @@ use el_ex_link;
 use el_head_cells;
 use el_ex_format;
 use el_diag;
+use el_walk;
+use per_file;
 use el_ex_literal;
 use el_ex_for;
 use el_ex_vector;
@@ -504,7 +506,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   for wa in def.attributes {
     nwb = if wa.work_buffer { nwb + 1 } else { 0 };
   }
-  n = if len(def.attributes) - nwb < len(given) { len(given) } else { len(def.attributes) - nwb };
+  // What a caller read before the callee's body sees: its declared parameters.
+  declared = if el_walk::walks_later(e, d) { per_file::declared_count(e.placed, d) } else { null };
+  arity = (len(def.attributes) - nwb).min(declared ?? len(def.attributes));
+  n = if arity < len(given) { len(given) } else { arity };
   if el_ex_generic::overfilled_call(e, vars, def, given) {
     return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "Too many parameters for {el_dispatch::original_name(def.name)}");
   }

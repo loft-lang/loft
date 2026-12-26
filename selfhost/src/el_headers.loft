@@ -15,6 +15,8 @@ use el_types;
 use el_schema;
 use call_groups;
 use scope_placed_facts;
+use scope_closure_keep;
+use type_json;
 use type_rows;
 use el_dispatch;
 use header_write;
@@ -72,6 +74,22 @@ pub struct FactLine {
 }
 
 // Parsed representation of a `.hdr` + `.hdr.keys` pair.
+pub struct DeclaredLine {
+  pub idx: integer,
+  pub count: integer,
+}
+
+pub struct SharedLine {
+  pub idx: integer,
+  pub name: text,
+  pub tp: ir::TypeT,
+}
+
+pub struct ClosureParamsLine {
+  pub idx: integer,
+  pub bits: text,
+}
+
 pub struct LoadedHeader {
   pub bundle: ir::Bundle,
   pub own: integer,
@@ -87,6 +105,16 @@ pub struct LoadedHeader {
   pub loads: boolean,
   pub api: text,
   pub bodied: vector<integer>,
+  pub value_structs: vector<integer>,
+  pub closure_params: vector<ClosureParamsLine>,
+  // The closure records' attributes that share a captured vector, and the vector and keyed types
+  // the file's bodies hold: no declaration of the file names these.
+  pub shared: vector<SharedLine>,
+  // `@mentions` and `@declared` (`PlacedState::marks`, `PlacedState::declared`); `d` a place here.
+  pub mentions: vector<el::PlacedMark>,
+  pub declared: vector<DeclaredLine>,
+  pub vectors: vector<ir::TypeT>,
+  pub keyed: vector<ir::TypeT>,
   pub writes: vector<WritesLine>,
   pub returns: vector<ReturnsLine>,
   pub params: vector<ParamsLine>,
@@ -155,6 +183,13 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
     loads: false,
     api: "",
     bodied: [],
+    value_structs: [],
+    closure_params: [],
+    shared: [],
+    mentions: [],
+    declared: [],
+    vectors: [],
+    keyed: [],
     writes: [],
     returns: [],
     params: [],
@@ -208,6 +243,31 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
       h.api = line[5..line.size()].trim();
     } else if line.starts_with("@bodied ") {
       h.bodied = parse_space_ints(line[8..line.size()]);
+    } else if line.starts_with("@value ") {
+      h.value_structs = parse_space_ints(line[7..line.size()]);
+    } else if line.starts_with("@closure_params ") {
+      note_closure_params(h, line[16..line.size()]);
+    } else if line.starts_with("@mentions ") {
+      words = line[10..line.size()].split(' ');
+      at = [for k in 0..3 { ((words[k] ?? "") as integer?) ?? -1 }];
+      if at[0]! >= 0 && at[1]! >= 0 && at[2]! >= 0 {
+        h.mentions += [el::PlacedMark { d: at[0]!, line: at[1]!, col: at[2]!, names: [for w in words if w#index > 2 { w }].join(" ") }];
+      }
+    } else if line.starts_with("@declared ") {
+      ns = parse_space_ints(line[10..line.size()]);
+      if len(ns) == 2 {
+        h.declared += [DeclaredLine { idx: ns[0]!, count: ns[1]! }];
+      }
+    } else if line.starts_with("@shared ") {
+      cols = line[8..line.size()].split('\t');
+      place = ((cols[0] ?? "") as integer?) ?? -1;
+      if place >= 0 && len(cols) >= 3 {
+        h.shared += [SharedLine { idx: place, name: cols[1]!, tp: type_json::from_text(cols[2]!) }];
+      }
+    } else if line.starts_with("@vector ") {
+      h.vectors += [type_json::from_text(line[8..line.size()])];
+    } else if line.starts_with("@keyed ") {
+      h.keyed += [type_json::from_text(line[7..line.size()])];
     } else if line.starts_with("@writes ") {
       ns = parse_space_ints(line[8..line.size()]);
       if len(ns) >= 2 {
@@ -267,12 +327,31 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
     } else if line.starts_with("@guard_free ") {
       h.guard_free = parse_space_ints(line[12..line.size()]);
     } else if line.starts_with("@") {
-      // Other optional `@` directives (`@value`, `@holders`, `@params`, `@shared`, `@vector`, `@keyed`).
+      // Other optional `@` directives (`@holders`).
     } else {
       h.type_keys += [line];
     }
   }
   h
+}
+
+// `@closure_params <place>:<parameter>:<bits> …`, gathered per function as the bundle holds them
+// (`scope_closure_keep::CLOSURE_PARAMS`).
+fn note_closure_params(h: LoadedHeader, list: text) {
+  for w in list.split(' ') {
+    colon = w.find(":") ?? -1;
+    place = if colon > 0 { (w[0..colon] as integer?) ?? -1 } else { -1 };
+    if place < 0 {
+      continue;
+    }
+    bits = w[colon + 1..w.size()];
+    last = len(h.closure_params) - 1;
+    if last >= 0 && h.closure_params[last]!.idx == place {
+      h.closure_params[last].bits += " {bits}";
+    } else {
+      h.closure_params += [ClosureParamsLine { idx: place, bits: bits }];
+    }
+  }
 }
 
 struct KeyLookupEntry {
@@ -432,6 +511,66 @@ fn variant_stub(stub: ir::Definition) -> boolean {
 
 fn nullable_stub(stub: ir::Definition) -> boolean {
   stub.def_type == el::DT_ENUM && len(stub.returned) > 0 && stub.returned[0]! is TyReference
+}
+
+// The store wrapper (`main_vector<T>`) of every vector a placed function's signature names, and of
+// each its bodies hold: a caller mints a store of that type for a vector it hands over, and the
+// parse of the callee's body, which made the wrapper in a whole build, does not run where the
+// function is placed.  An element type that names a member of a lone job waits (`bind_late`).
+fn make_vector_wrappers(e: el::El, placed: vector<integer>, held: vector<ir::TypeT>) {
+  elms: vector<ir::TypeT> = [];
+  for d in placed {
+    def = e.b.data.definitions[d]!;
+    if def.def_type != el::DT_FUNCTION {
+      continue;
+    }
+    for a in def.attributes {
+      elements_in(a.typedef[0] ?? ir::TyVoid, elms);
+    }
+    elements_in(def.returned[0] ?? ir::TyVoid, elms);
+  }
+  for t in elms + held {
+    named: vector<integer> = [];
+    rows: vector<integer> = [];
+    header_write::collect_refs_type(t, named, rows);
+    if len([for n in named if n >= LATE_MARK { 1 }]) > 0 {
+      e.late_vectors += [t];
+    } else {
+      make_wrapper(e, t);
+    }
+  }
+}
+
+// The element type of every vector in `t`.
+fn elements_in(t: ir::TypeT, out: &vector<ir::TypeT>) {
+  match t {
+    TyVector { inner } => { out += [inner]; elements_in(inner, out); },
+    TyOptional { inner } => elements_in(inner, out),
+    TyRefVar { inner } => elements_in(inner, out),
+    TyRewritten { inner } => elements_in(inner, out),
+    TyTuple { elems } => { for m in elems { elements_in(m, out); } },
+    TyIterator { step, inner } => { elements_in(step, out); elements_in(inner, out); },
+    TyFunction { args, result } => { for m in args { elements_in(m, out); } elements_in(result, out); },
+    _ => {}
+  }
+}
+
+// `Data::vector_def` over element type `t`, where the program has no wrapper for it yet.
+fn make_wrapper(e: el::El, t: ir::TypeT) {
+  bare = el_types::without_deps(t);
+  nm0 = el_types::elem_name(e, bare);
+  nm = if nm0 != "" { nm0 } else { el_types::key_name(e, bare) };
+  if nm == "" || !el_schema::wants_vector_def(e, nm, t: bare) {
+    return;
+  }
+  if bare is TyTuple {
+    el_schema::tuple_wrapper(e, bare, no_position());
+  }
+  el_schema::make_vector_def(e, bare, nm, no_position(), true, narrow_early: false);
+}
+
+fn no_position() -> ir::Position {
+  ir::Position { file: "", line: 0, pos: 0 }
 }
 
 // `headers::make_tuples`: the definition of each stub in `made`, its number in `stub_map` in place
@@ -817,6 +956,39 @@ pub fn try_place_library(
       }
     }
   }
+  for vi in hdr.value_structs {
+    if vi >= 0 && vi < len(placed_own) {
+      vd = placed_own[vi]!;
+      e.b.data.definitions[vd].value_struct = true;
+      if !e.value_structs.contains(vd) {
+        e.value_structs += [vd];
+      }
+    }
+  }
+  for mk in hdr.mentions {
+    if mk.d >= 0 && mk.d < len(placed_own) {
+      e.placed_marks += [el::PlacedMark { d: placed_own[mk.d]!, line: mk.line, col: mk.col, names: mk.names }];
+    }
+  }
+  for dl in hdr.declared {
+    if dl.idx >= 0 && dl.idx < len(placed_own) {
+      per_file::set_declared(e.placed, placed_own[dl.idx]!, dl.count);
+    }
+  }
+  for sl in hdr.shared {
+    if sl.idx >= 0 && sl.idx < len(placed_own) {
+      e.shared_vecs += [el::SharedVec { rec: placed_own[sl.idx]!, name: sl.name, tp: map_placed_type_t(sl.tp, hdr.own, placed_own, stub_map) }];
+    }
+  }
+  for kt in hdr.keyed {
+    e.placed_keyed += [map_placed_type_t(kt, hdr.own, placed_own, stub_map)];
+  }
+  make_vector_wrappers(e, placed_own, [for vt in hdr.vectors { map_placed_type_t(vt, hdr.own, placed_own, stub_map) }]);
+  for kl in hdr.closure_params {
+    if kl.idx >= 0 && kl.idx < len(placed_own) {
+      add_fact_line(e, placed_own[kl.idx]!, "{scope_closure_keep::CLOSURE_PARAMS} {kl.bits}");
+    }
+  }
   for wl in hdr.writes {
     if wl.idx >= 0 && wl.idx < len(placed_own) {
       pd = placed_own[wl.idx]!;
@@ -1048,6 +1220,15 @@ pub fn bind_late(e: el::El) {
       d.code = [for c in d.code { resolve_late_node(c, resolved, nums) }];
       e.b.data.definitions[di] = d;
     }
+    for sv in e.shared_vecs {
+      e.shared_vecs[sv#index].tp = resolve_late_type(sv.tp, resolved);
+    }
+    e.placed_keyed = [for kt in e.placed_keyed { resolve_late_type(kt, resolved) }];
+    waiting = [for vt in e.late_vectors { resolve_late_type(vt, resolved) }];
+    e.late_vectors = [];
+    for vt in waiting {
+      make_wrapper(e, vt);
+    }
   }
 
   for edge in e.late_call_edges {
@@ -1244,6 +1425,7 @@ pub fn note_copied_callees(e: el::El) {
     }
   }
   e.placed.compound = lines;
+  e.placed.shared = [for sv in e.shared_vecs { per_file::SharedAttr { rec: sv.rec, name: sv.name, tp: sv.tp } }];
 }
 
 // Function `f` is named: `value` where it is a function value, whose own body is walked too.

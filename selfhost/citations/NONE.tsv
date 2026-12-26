@@ -5,6 +5,7 @@ lib/loft_bgen/src/loft_bgen.loft	port only: the package entry
 lib/loft_cgen/src/loft_cgen.loft	port only: the package entry
 lib/loft_ir/src/load.loft	port only: a program image opened as the compiler's IR records
 lib/loft_ir/src/loft_ir.loft	port only: the package entry
+lib/loft_ir/src/type_json.loft	a type as the JSON line a header holds; the rest of `src/ir_schema.rs`, whose text it writes, is not ported
 lib/loft_opt/src/loft_opt.loft	port only: the package entry
 lib/loft_syntax/src/loft_syntax.loft	port only: the package entry
 lib/loft_vm/src/fill.loft	generated from the #loft operator templates in default/*.loft
@@ -113,7 +114,7 @@ src/install.rs	host
 src/integrity.rs	host
 src/interp.rs	not ported
 src/ir_node.rs	not ported
-src/ir_schema.rs	not ported
+src/ir_schema.rs	not ported but for the JSON of a type (`lib/loft_ir/src/type_json.loft`)
 src/json.rs	runtime
 src/layout_schema.rs	not ported
 src/leaf_shape.rs	not ported

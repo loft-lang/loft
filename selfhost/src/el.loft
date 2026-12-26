@@ -162,7 +162,18 @@ pub struct WalkFn {
   pub group: integer,
   // where the item starts, which orders a group's members and the groups one reaches
   pub line: integer,
-  pub col: integer
+  pub col: integer,
+  // A partner of a lone job's member, in the walk from its header: it orders the walk, and is
+  // never walked.
+  pub placed: boolean = false
+}
+
+// What a placed file's header says of one of its functions (`Header::mentions`).
+pub struct PlacedMark {
+  pub d: integer,
+  pub line: integer,
+  pub col: integer,
+  pub names: text
 }
 
 // A `use` name the header sweep bound (`Walk::uses`): its own element type, so the walk's copy
@@ -923,6 +934,12 @@ pub struct El {
   // library name (`reset_uses`).
   pub placed_binds: vector<PlacedBinds> = [],
   pub late_call_edges: vector<text> = [],
+  // The keyed collection types the placed files' functions hold: no body parsed here registers them
+  // (`Data::placed_keyed`).
+  pub placed_keyed: vector<ir::TypeT> = [],
+  // The element types whose vector wrapper waits for a definition of a lone member.
+  pub late_vectors: vector<ir::TypeT> = [],
+  pub placed_marks: vector<PlacedMark> = [],
   pub placed_rows: vector<PlacedRows> = [],
   pub placing_files: vector<text> = [],
   pub source_keys: vector<SourceKeys> = [],
@@ -1597,6 +1614,16 @@ pub fn declares(el: El) -> boolean {
   el.first_pass && el.header_sweep != 2
 }
 
+// `Parser::walk_restart`: a walk begins with no body read but those of the placed partners.
+pub fn restart_walk(e: El) {
+  e.walk_read = [];
+  for d in e.walk_list {
+    if e.walk_fns[d]!.placed {
+      e.walk_read += [WalkRead { def: d }];
+    }
+  }
+}
+
 pub fn reset_uses(el: El) {
   el.use_names = [UseSource { name: "std", source: STD_SOURCE }];
   for u in el.preloaded_uses {
@@ -1608,7 +1635,7 @@ pub fn reset_uses(el: El) {
   el.match_subject_roots = [];
   // `Parser::walk_restart` (@PLN251 O3): every walk starts here, with no body of it read; and
   // `walk_boundary` (O4): what it finds comes after what was found before.
-  el.walk_read = [];
+  restart_walk(el);
   if el.walk_mention {
     el.walk_no += 1;
     el.diags.walk_key = el.walk_no * 4294967296;

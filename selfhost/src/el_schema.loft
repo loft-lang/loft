@@ -185,6 +185,13 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       }
     }
   }
+  // A placed file's functions hold keyed collections no body parsed here registered: the file's
+  // unit names their types.
+  for kt in e.placed_keyed {
+    if keyed_content_known(e, kt) {
+      _ = keyed_type(e, kt);
+    }
+  }
   record_reference_targets(e);
   for ld in start_def..len(e.b.data.definitions) {
     lkt = el::def(e, ld).known_type;

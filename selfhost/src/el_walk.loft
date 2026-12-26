@@ -17,6 +17,7 @@
 
 use el;
 use el_diag;
+use per_file;
 use syntax::*;
 
 // An item the walk reads: its file's source times `AT`, plus its node in that file.
@@ -247,12 +248,66 @@ pub fn note_item(e: el::El, item: integer, seq: integer) {
   }
 }
 
+// A job that builds one member of a `use` cycle alone places the files that reach back to it.  The
+// whole program walks their functions, whose mentions may join two of the member's bodies in one
+// group: each enters the graph from its header, read already, so it orders the walk and is never
+// walked (`Parser::walk_nodes`).
+fn placed_partners(e: el::El) -> vector<el::PlacedMark> {
+  out: vector<el::PlacedMark> = [];
+  if len(e.placed.lone_sources) == 0 {
+    return out;
+  }
+  asked: vector<integer> = [];
+  back: vector<integer> = [];
+  for m in e.placed_marks {
+    s = el::def(e, m.d).source;
+    if !asked.contains(s) {
+      asked += [s];
+      reached = el_diag::reached_from(e, s);
+      if len([for l in e.placed.lone_sources if reached.contains(l) { 1 }]) > 0 {
+        back += [s];
+      }
+    }
+    if back.contains(s) && e.walk_fns[m.d] == null {
+      e.walk_fns += [el::WalkFn { def: m.d, source: s, item: -1, seq: 0, group: -1, line: m.line, col: m.col, placed: true }];
+      e.walk_list += [m.d];
+      out += [m];
+    }
+  }
+  el::restart_walk(e);
+  out
+}
+
+// `Parser::walks_later`: is `d` a placed function the whole program's body sweep reads after the
+// body being read?  A member of that body's own group starting below it is; every other function it
+// reaches is read before it.  Its caller then sees its signature as the header sweep declared it
+// (`PlacedState::declared`).
+pub fn walks_later(e: el::El, d: integer) -> boolean {
+  if e.header_sweep != 2 || e.context < 0 {
+    return false;
+  }
+  later = e.walk_fns[d];
+  here = e.walk_fns[e.context];
+  later != null && here != null && later!.placed && later!.group >= 0 && later!.group == here!.group && start_before(e, e.context, d)
+}
+
 // `Parser::walk_rank`: between the sweeps, each indexed function's group, each group's members and
 // the groups it reaches.
 pub fn rank(e: el::El) {
   if !e.walk_mention {
     return;
   }
+  marks: vector<text> = [for _ in e.b.data.definitions { "" }];
+  for d in e.walk_list {
+    marks[d] = "{e.walk_fns[d]!.line} {e.walk_fns[d]!.col} ";
+  }
+  for m in e.mention_defs {
+    if marks[m]! != "" && len(e.mentions[m#index]!) > 1 {
+      marks[m] += e.mentions[m#index]![1..];
+    }
+  }
+  e.placed.marks = marks;
+  partners = placed_partners(e);
   top = 0;
   for d in e.walk_list {
     top = top.max(e.walk_fns[d]!.source);
@@ -300,6 +355,12 @@ pub fn rank(e: el::El) {
     p = places.by_name["{e.mention_defs[m]}"];
     if p != null {
       mention[p!.nodes[0]] = e.mentions[m];
+    }
+  }
+  for m in partners {
+    p = places.by_name["{m.d}"];
+    if p != null {
+      mention[p!.nodes[0]] = "\t{m.names}";
     }
   }
   // A body calls a function of its own file or of a library its file reaches (`@FR-F-Reach`):
@@ -392,8 +453,10 @@ pub fn rank(e: el::El) {
 // The path of the file function `d` is in: where an item starts is told by its file's path,
 // not its source number, which follows the order the program reached the files.
 fn path_of(e: el::El, d: integer) -> text {
-  w = file_at(e, e.walk_fns[d]!.source);
-  if w < 0 { "" } else { e.walk_files[w]!.file }
+  s = e.walk_fns[d]!.source;
+  w = file_at(e, s);
+  path = if w < 0 { per_file::get_source_path(e.placed, s) } else { e.walk_files[w]!.file };
+  if len(e.placed.lone_sources) > 0 { el::absolute(path) } else { path }
 }
 
 // Does function `a`'s item start before function `b`'s: by file path, then line and column?

@@ -184,6 +184,35 @@ pub struct PlacedState {
   pub walk_effects: vector<text>,
   // The `compound` line of each function here, likewise (`el_headers::note_copied_callees`).
   pub compound: vector<text>,
+  // Each closure record's attribute that shares a captured vector (`El::shared_vecs`), written with
+  // the header of the record's file.
+  pub shared: vector<SharedAttr>,
+  // By definition number, for the header's `@mentions` and `@declared`: where the item of a
+  // function the walk ranked starts and the names its body mentions (`<line> <column> <names>`, ""
+  // for none), and how many parameters it had before its body was read, -1 where that is not known.
+  // A placed function has the second from its own header.
+  pub marks: vector<text>,
+  pub declared: vector<integer>,
+}
+
+// How many parameters function `d` had before its body was read, null where that is not known.
+pub fn declared_count(st: PlacedState, d: integer) -> integer? {
+  n = st.declared[d] ?? -1;
+  if n < 0 { null } else { n }
+}
+
+pub fn set_declared(st: PlacedState, d: integer, n: integer) {
+  #decreases d + 1 - len(st.declared)
+  while len(st.declared) <= d {
+    st.declared += [-1];
+  }
+  st.declared[d] = n;
+}
+
+pub struct SharedAttr {
+  pub rec: integer,
+  pub name: text,
+  pub tp: ir::TypeT
 }
 
 pub fn empty_placed_state() -> PlacedState {
@@ -209,6 +238,9 @@ pub fn empty_placed_state() -> PlacedState {
     copied_callees: [],
     walk_effects: [],
     compound: [],
+    shared: [],
+    marks: [],
+    declared: [],
   }
 }
 

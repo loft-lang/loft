@@ -142,6 +142,9 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
     rewrite_adopted_stubs(e);
     settle_swept_returns(e, stubbed);
     el_headers::bind_late(e);
+    for sf in e.swept_fns {
+      per_file::set_declared(e.placed, sf.def, len(el::def(e, sf.def).attributes));
+    }
     // The same walk again: each `use` binds the source number the header sweep gave its file,
     // and the imports are applied again as they are reached.
     e.header_sweep = 2;
