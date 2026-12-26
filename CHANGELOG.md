@@ -22,8 +22,7 @@ its body, or bind it to C code with `#c`.  A method declared in an `interface` i
 
 **One pattern binds a name once.**  `(x, x) => …` and `Rect { w: k, h: k } => …` were accepted
 with the last value winning, and read as a test for equality.  They are refused now: give each
-value a name of its own, and compare them in a guard, `(a, b) if a == b`.  No library or game
-we checked writes one.
+value a name of its own, and compare them in a guard, `(a, b) if a == b`.
 
 **A method named `map`, `filter` or `reduce` on a generator or a keyed collection is refused.**
 The standard library answers those calls, as it does `filter` on a vector, which was refused

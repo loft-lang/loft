@@ -314,9 +314,8 @@ impl Parser {
     }
 
     /// `@FR-P-Guard` — read an arm's guard, which stands between the pattern and the `=>` that
-    /// seals the pattern's names.  A `match` inside the guard seals arms of its own: left in
-    /// reach, the outer arm's names were sealed as the inner arm's, ended with it, and the outer
-    /// body found them unknown.  The pattern is over, so its names are no longer a pattern's.
+    /// seals the pattern's names.  A `match` inside the guard seals arms of its own, so the outer
+    /// arm's names are kept out of its reach.  The pattern is over, so its names are no longer a pattern's.
     pub(super) fn in_guard<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
         self.pattern_names.clear();
         let held = std::mem::take(&mut self.pattern_binds_pending);
