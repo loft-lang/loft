@@ -285,6 +285,9 @@ pub struct Vars {
   pub ref_sites: vector<RefSite>,
   // The syntax node being elaborated: where a work ref is minted (`lexer.at()` in Rust).
   pub site: integer = -1,
+  // Pass 1 alone: the body of the loop just read where it builds a closure, else empty.  The loop
+  // keeps it as its code, for the question whether two closures are built on one run (`@FR-L-CapOne`).
+  pub closure_loop: vector<ir::Node> = [],
   // An `if` test is being read, whose `is` may capture fields (`Parser::is_capture_*`): the
   // captures' bindings for the then-block, and each captured name with what it named before.
   pub capture_ok: boolean = false,

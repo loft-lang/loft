@@ -517,18 +517,18 @@ fn slots_written_by(op: &Value, facts: &Rebound, data: &Data) -> Vec<(Slot, u16)
 /// another name still holds it — the captured local itself, one of its backings, or another
 /// record's slot for it.  Placed before the build statement, where the record local still
 /// names the previous run's record.
-fn release_on_rebuild(code: &mut Value, facts: &Rebound, data: &Data) {
+fn release_on_rebuild(code: &mut Value, facts: &Rebound, vars: &Function, data: &Data) {
     insert_in_loops(code, false, &mut |op| {
         slots_written_by(op, facts, data)
             .into_iter()
-            .map(|(s, c)| release_unless_named(s, c, facts, data))
+            .map(|(s, c)| release_unless_named(s, c, facts, vars, data))
             .collect()
     });
 }
 
 /// Free the store slot `s` of a live record holds unless another name still holds it — the
 /// captured local `c`, one of its backings, or another record's slot for it.
-fn release_unless_named(s: Slot, c: u16, facts: &Rebound, data: &Data) -> Value {
+fn release_unless_named(s: Slot, c: u16, facts: &Rebound, vars: &Function, data: &Data) -> Value {
     let distinct = data.def_nr("OpDistinctStore");
     let held = data.def_nr("OpConvBoolFromRef");
     let live = data.def_nr("OpStoreLive");
@@ -546,6 +546,22 @@ fn release_unless_named(s: Slot, c: u16, facts: &Rebound, data: &Data) -> Value 
     );
     // Distinct from every frame name, folded as `&&` lowers.
     let mut test = Value::Call(free, vec![old.clone()]);
+    // `@FR-H-Drop` — a value with hooks runs them first, and the slot lets go of it: the build
+    // then copies the record it displaces to run ITS hooks (`Scopes::displaced_drop`), and that
+    // copy must find the slot empty.
+    let hooks = data.release_cascade_nr(vars.tp(c));
+    if hooks != u32::MAX {
+        let clear = vec![
+            Value::Var(s.record),
+            Value::Int(s.off),
+            Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new()),
+        ];
+        test = Value::Insert(vec![
+            Value::Call(hooks, vec![old.clone()]),
+            test,
+            Value::Call(data.def_nr("OpSetDbRef"), clear),
+        ]);
+    }
     for other in others.into_iter().rev() {
         test = v_if(
             Value::Call(distinct, vec![old.clone(), other]),
@@ -591,7 +607,7 @@ fn release_unless_named(s: Slot, c: u16, facts: &Rebound, data: &Data) -> Value 
 /// the cascade a second time, over an owner slot the first run already released
 /// (`@FR-L-CapOwn`'s one release, `@FR-H-FreeTwice`).  A free with no cascade before it gets the
 /// releases in front of it.
-fn release_confined_at_end(code: &mut Value, facts: &Rebound, data: &Data) {
+fn release_confined_at_end(code: &mut Value, facts: &Rebound, vars: &Function, data: &Data) {
     if facts.confined.is_empty() {
         return;
     }
@@ -610,7 +626,7 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, data: &Data) {
         for (c, ss) in &facts.slots {
             for s in ss {
                 if s.record == *w && facts.confined.contains(s) {
-                    out.push(release_unless_named(*s, *c, facts, data));
+                    out.push(release_unless_named(*s, *c, facts, vars, data));
                 }
             }
         }
@@ -831,8 +847,8 @@ pub(super) fn release_rebound_captures(data: &mut Data, fresh: &[u32]) {
         };
         let mut code = data.def(d_nr).code.clone();
         detach_held_backing(&mut code, &facts, data);
-        release_on_rebuild(&mut code, &facts, data);
-        release_confined_at_end(&mut code, &facts, data);
+        release_on_rebuild(&mut code, &facts, data.def(d_nr).variables(), data);
+        release_confined_at_end(&mut code, &facts, data.def(d_nr).variables(), data);
         let leaving = leaving_records(&code, data.def(d_nr).variables(), data);
         if !leaving.is_empty() {
             keep_leaving_captures(&mut code, &facts, &leaving, data);

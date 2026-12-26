@@ -112,7 +112,7 @@ fn known_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: scope_ca
     keeps = true;
   } else if scope_capture_adoption::group_leaver_is_per_run(s, b, f, g) {
     keeps = false;
-  } else if scope_capture_adoption::group_is_pairwise_exclusive(s.def_code, g) {
+  } else if scope_capture_adoption::group_is_pairwise_exclusive(b, f, s.def_code, g) {
     keeps = true;
   } else if scope_capture_adoption::group_every_record_leaves(s, b, f, g) {
     keeps = g.locals[0]! == v;
@@ -355,7 +355,7 @@ pub fn arm_released_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   // A store with an owner per arm is released in the arms by every one of them, so an owner
   // that leaves inside another closure is stood down where that closure stays.
   for g in adopters {
-    if len(g.locals) < 2 || scope_capture_adoption::group_is_pairwise_exclusive(s.def_code, g) || scope_capture_adoption::group_every_record_leaves(s, b, f, g) || scope_capture_adoption::group_leaver_is_per_run(s, b, f, g) {
+    if len(g.locals) < 2 || scope_capture_adoption::group_is_pairwise_exclusive(b, f, s.def_code, g) || scope_capture_adoption::group_every_record_leaves(s, b, f, g) || scope_capture_adoption::group_leaver_is_per_run(s, b, f, g) {
       continue;
     }
     owners = adoption_owners(s, b, f, g, held);

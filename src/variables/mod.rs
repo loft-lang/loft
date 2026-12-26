@@ -7891,22 +7891,33 @@ impl Function {
     /// place in: `o` for `q = &o.i`, and `o` and `p` for `q = if c { o.i } else { p.i }` where the
     /// place owns a droppable.  None for a value of its own, which a plain bind of anything that can
     /// be copied is (`@FR-B-Copy`); `droppable` says what cannot.  A parameter's value is the
-    /// caller's, and a hidden local is no name a lambda can capture.  So a loop variable names no
-    /// value here: it reads the walked vector through the loop's own name for it, and a record
-    /// rebuilt each pass cannot own that vector.
+    /// caller's, and a hidden local is no name a lambda can capture, so it is walked through: a
+    /// loop variable reads the walked vector through the loop's own name for it, and the value is
+    /// the one that name holds (loft#3055, `Parser::name_loop_source`).
     pub fn viewed_values(&self, v: u16, droppable: &dyn Fn(&Type) -> bool, out: &mut Vec<u16>) {
         let named = |v: u16| -> Vec<u16> {
             if !self.is_amp_link(v) && !self.is_amp_container_link(v) && !droppable(self.tp(v)) {
                 return Vec::new();
             }
-            let mut deps = self.tp(v).depend();
-            deps.retain(|&r| {
-                r != v
-                    && r < self.count()
-                    && !self.is_argument(r)
-                    && !self.label(r).starts_with('_')
-                    && !matches!(self.tp(r).base(), Type::Function(..))
-            });
+            let mut deps = Vec::new();
+            let mut hidden = self.tp(v).depend();
+            let mut at = 0;
+            while let Some(&r) = hidden.get(at) {
+                at += 1;
+                if r == v || r >= self.count() || self.is_argument(r) {
+                    continue;
+                }
+                if self.label(r).starts_with('_') {
+                    // The loop's own name for what it walks: the value is what that one names.
+                    for d in self.tp(r).depend() {
+                        if !hidden.contains(&d) {
+                            hidden.push(d);
+                        }
+                    }
+                } else if !matches!(self.tp(r).base(), Type::Function(..)) {
+                    deps.push(r);
+                }
+            }
             deps
         };
         let mut seen = vec![v];
