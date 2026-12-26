@@ -228,8 +228,8 @@ fn opens_file(e: el::El, items: vector<integer>, k: integer) -> boolean {
     return true;
   }
   match e.p.nodes[items[k - 1]!] {
-    SUse => true,
-    SDirective => true,
+    SUse { at: _ } => true,
+    SDirective { at: _ } => true,
     _ => false
   }
 }

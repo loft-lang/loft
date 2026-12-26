@@ -231,16 +231,28 @@ fn groups(edges: vector<vector<integer>>) -> vector<integer> {
 }
 
 // `Parser::note_walk_item`: the header sweep read item `item`, the `seq`-th of its file; if it is
-// a function the sweep declared, index it.
-pub fn note_item(e: el::El, item: integer, seq: integer) {
+// a function the sweep declared, index it, by where it starts: at its marks or its `pub`, or after
+// the `pub` of the file's first definition (`opens`), which the `use` region reads.
+pub fn note_item(e: el::El, item: integer, seq: integer, opens: boolean) {
   if !e.walk_mention || e.header_sweep != 1 {
     return;
   }
   match e.p.nodes[item] {
-    SFn { at } => {
+    SFn { at, public, marks } => {
+      start = if opens && public && len(marks) == 0 { at + 1 } else { at };
+      for m in marks {
+        match e.p.nodes[m] {
+          SMark { at: ma } => {
+            if ma < start {
+              start = ma;
+            }
+          },
+          _ => {}
+        }
+      }
       f = e.swept_fns["{e.source}\t{at}"];
       if f != null && e.walk_fns[f!.def] == null {
-        e.walk_fns += [el::WalkFn { def: f!.def, source: e.source, item: item, seq: seq, group: -1, line: e.p.line[item] ?? 0, col: e.p.col[item] ?? 0 }];
+        e.walk_fns += [el::WalkFn { def: f!.def, source: e.source, item: item, seq: seq, group: -1, line: e.p.line[start] ?? 0, col: e.p.col[start] ?? 0 }];
         e.walk_list += [f!.def];
       }
     },
