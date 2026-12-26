@@ -442,7 +442,7 @@ fn member_mint(b: ir::Bundle, m: ir::Node, f: ir::Function) -> integer {
     _ => return -3
   }
   def = b.data.definitions[fn_nr]!;
-  if !binds::is_loft_defined(def) {
+  if !binds::loft_defined(b, fn_nr) {
     return -3;
   }
   hb = binds::hidden_return_buffer_attr(def);

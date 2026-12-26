@@ -770,7 +770,7 @@ fn valid(cx: Check, v: ir::Node) -> boolean {
       }
       if def_nr != cx.d_nr {
         g = cx.b.data.definitions[def_nr]!;
-        if g.def_type == 1 && binds::is_loft_defined(g) && plain_return(g.returned[0] ?? ir::TyVoid) {
+        if g.def_type == 1 && binds::loft_defined(cx.b, def_nr) && plain_return(g.returned[0] ?? ir::TyVoid) {
           for a in args {
             if !is_tracked(cx, a) && !valid(cx, a) {
               return false;

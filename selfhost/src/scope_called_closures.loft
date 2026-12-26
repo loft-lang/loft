@@ -215,8 +215,7 @@ pub fn answer_type(b: ir::Bundle, f: ir::Function, call: ir::Node) -> ir::TypeT 
 pub fn generator_call(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
   match scope_fn::unspan(n) {
     NdCall { def_nr } => {
-      def = b.data.definitions[def_nr]!;
-      binds::is_loft_defined(def) && len(def.code) > 0 && !(def.code[0]! is NdNull) && scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyIterator
+      binds::answers_generator(b, def_nr)
     },
     NdCallRef => scope_fn::base(answer_type(b, f, n)) is TyIterator,
     _ => false

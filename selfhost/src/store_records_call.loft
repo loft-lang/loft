@@ -1180,7 +1180,7 @@ fn check_unlifted_inline_generator_arg(r: Run, arg: ir::Node, arg_nid: integer) 
             ids = child_nids(r.sub_size, uid, len(cargs));
             check_unlifted_inline_generator_arg(r, cargs[0]!, ids[0]!);
           }
-        } else if binds::is_loft_defined(gdef) && (binds::base(gdef.returned[0] ?? ir::TyVoid) is TyIterator) {
+        } else if binds::loft_defined(r.b, g_nr) && (binds::base(gdef.returned[0] ?? ir::TyVoid) is TyIterator) {
           site = add_site(r, arg_nid, OR_CALL, g_nr);
           add_finding(r, "leak", site, "an inline generator handle argument has no holder to release its frame");
         }

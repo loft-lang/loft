@@ -569,7 +569,7 @@ fn call(b: ir::Bundle, cx: Cx, d: integer, args: vector<ir::Node>, is_mint: bool
     }
   }
   def = b.data.definitions[d];
-  loft_defined = def != null && binds::is_loft_defined(def!);
+  loft_defined = def != null && binds::loft_defined(b, d);
   for i in 0..len(args) {
     a = args[i]!;
     if is_var(a, cx.cur) {

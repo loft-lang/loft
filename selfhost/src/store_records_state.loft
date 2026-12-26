@@ -1559,7 +1559,7 @@ pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
   if opaque != null {
     return fa_dec("F8", opaque!, -1, -1);
   }
-  if shape_rec >= 0 && callee != null && binds::is_loft_defined(r.b.data.definitions[callee!]!) {
+  if shape_rec >= 0 && callee != null && binds::loft_defined(r.b, callee!) {
     jrec = binds::join_record(shape);
     jb = own::named_join_base(own::ownership_of(r.b, r.ops.own_ops, r.d_nr, value));
     if jrec != null && !vrec.view_elided && jb != null {

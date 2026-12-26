@@ -744,6 +744,21 @@ pub fn is_loft_defined(d: ir::Definition) -> boolean {
     && has_code(d)
 }
 
+// `is_loft_defined` asked by a CALLER (`Data::loft_defined`): a function placed from its file's
+// header answers as it does parsed.  Its code is not here, so a pass that walks the callee's
+// body asks `is_loft_defined`.
+pub fn loft_defined(b: ir::Bundle, d: integer) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  (b.data.answers_elsewhere[d] ?? 0) > 0 || is_loft_defined(b.data.definitions[d]!)
+}
+
+// Does a call of `d` answer a generator's handle: a loft function answering an iterator?
+pub fn answers_generator(b: ir::Bundle, d: integer) -> boolean {
+  loft_defined(b, d) && base(b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyIterator
+}
+
 // `.is_some()`: `Optional(Reference(S))`, or the
 // synthetic `__nullable<S>` enum whose `S` the definition index binds in the enum's own source.
 //
@@ -1547,7 +1562,7 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
   if opaque_callref_bind(b, defs, t, value) != null {
     return true;
   }
-  if shape_rec && callee != null && is_loft_defined(b.data.definitions[callee!]!) {
+  if shape_rec && callee != null && loft_defined(b, callee!) {
     return true;
   }
   // `first_bind_choice_join` answered: `FirstArm::CallJoin` with the choice's variable as base.
@@ -2530,7 +2545,7 @@ fn binds_the_minted_store_of_call(b: ir::Bundle, ops: own::Ops, f: ir::Function,
   if (is_optional(ret) && !ret_promo_peels(ret)) || !shape_ok {
     return false;
   }
-  if !is_loft_defined(dd) || return_adopts_fresh_store(dd) || own::returns_borrowed_view(dd) {
+  if !loft_defined(b, def_nr) || return_adopts_fresh_store(dd) || own::returns_borrowed_view(dd) {
     return false;
   }
   buf = hidden_return_buffer_attr(dd);
@@ -3842,7 +3857,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     _ => -1,
   };
   if record >= 0 && (!var.argument || (promoted && (!reads_v || fresh))) && is_call_node(value, true)
-      && callee != null && is_loft_defined(b.data.definitions[callee!]!) {
+      && callee != null && loft_defined(b, callee!) {
     // The call's record copied (`R2b`) — except a borrowed view of an argument the call reads
     // `v` through, kept as the plain pointer, unless `v` is witnessed (`@FR-O-Witness`: its
     // witness would adopt a view) or the view may be one of several arguments (loft#1550);

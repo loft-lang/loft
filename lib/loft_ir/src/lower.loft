@@ -2940,7 +2940,7 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
       arm = "R2a";
     } else if hd != null
         && (!v.argument || (binds::is_promoted_return_buffer(b, l.def_nr, f, var) && (!reads_v || fresh)))
-        && is_call && callee != null && binds::is_loft_defined(cd)
+        && is_call && callee != null && binds::loft_defined(b, callee!)
         && !binds::return_adopts_fresh_store(cd)
         && !(reads_v && !witnessed && own::returns_borrowed_view(cd)
              && !(rhs_base == 65535 && stash) && rhs_may_alias_v)
@@ -3174,7 +3174,7 @@ fn trace_var(f: ir::Function, v: integer?) -> text {
 // after a space; empty for a value that is no such call.
 fn trace_call_facts(l: Lowering, b: ir::Bundle, f: ir::Function, var: integer, x: ir::Node) -> text {
   c = binds::callee_of(b, l.defs, x);
-  if c == null || !binds::is_loft_defined(binds::def(b, c!)) {
+  if c == null || !binds::loft_defined(b, c!) {
     return "";
   }
   " callee={binds::def(b, c!).name} adopt={flag(binds::adopts_minted_at_bind(b, l.own_ops, f, var, x))}"
@@ -3291,7 +3291,7 @@ fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   shape = binds::first_bind_shape(t);
   sd2 = own::heap_def_nr_bare(shape);
   callee = binds::callee_of(b, l.defs, x);
-  if sd2 != null && callee != null && binds::is_loft_defined(binds::def(b, callee!)) {
+  if sd2 != null && callee != null && binds::loft_defined(b, callee!) {
     jb = own::named_join_base(own::ownership_of(b, l.own_ops, l.def_nr, x));
     if binds::join_record(shape) != null && !v.view_elided && jb != null {
       note_first(l, b, f, var, x, "base={trace_var(f, jb)}", "F9a");

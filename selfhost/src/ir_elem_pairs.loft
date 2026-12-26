@@ -652,7 +652,7 @@ fn serve_walk(b: ir::Bundle, n: ir::Node, buf: integer, st: vector<integer>) {
           if (ir_pass_tree::var_of(a) ?? -1) == buf && (scope_fn::unspan(a) is NdVar) {
             if is_release {
               st[1] = st[1]! + 1;
-            } else if binds::is_loft_defined(callee) {
+            } else if binds::loft_defined(b, def_nr) {
               st[2] = st[2]! + 1;
             }
           }

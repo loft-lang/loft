@@ -1083,7 +1083,7 @@ pub fn lift_set(s: Scopes, b: ir::Bundle, tmp: integer, value: ir::Node, f: ir::
   fn_nr = match unspanned { NdCall { def_nr } => def_nr, _ => -1 };
   if fn_nr >= 0 && fn_nr < len(b.data.definitions) {
     d = b.data.definitions[fn_nr]!;
-    if binds::is_loft_defined(d) && !binds::return_adopts_fresh_store(d) {
+    if binds::loft_defined(b, fn_nr) && !binds::return_adopts_fresh_store(d) {
       oracle_guard(s, unspanned);
       if binds::adopts_minted_at_bind(b, s.own_ops, f, tmp, unspanned) {
         f.variables[tmp].deferred_first_bind = true;
@@ -1737,7 +1737,7 @@ fn asks_minted_summary(b: ir::Bundle, value: ir::Node) -> boolean {
       }
       dd = b.data.definitions[def_nr]!;
       ret = dd.returned[0] ?? ir::TyVoid;
-      if !scope_fn::is_record(ret) || !binds::is_loft_defined(dd) || binds::return_adopts_fresh_store(dd) || own::returns_borrowed_view(dd) {
+      if !scope_fn::is_record(ret) || !binds::loft_defined(b, def_nr) || binds::return_adopts_fresh_store(dd) || own::returns_borrowed_view(dd) {
         return false;
       }
       buf = binds::hidden_return_buffer_attr(dd);
