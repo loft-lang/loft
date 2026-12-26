@@ -1,0 +1,108 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-H-FreeTwice — `(a, b) = (mk(1), mk(2))` reads each member off a tuple that releases it, so a
+// `hash`, `sorted` or `index` member is copied into the local's own store (@FR-B-Copy), as
+// `a = t.0` copies it.  Bound as the raw handle, the local and the tuple both released it.
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_STRICT_STORES=1.
+
+struct K { id: integer, t: text }
+
+struct O { h: hash<K[id]>, n: integer }
+
+fn mk(n: integer) -> hash<K[id]> { [K { id: n, t: "k{n}" }] }
+
+fn may(n: integer) -> hash<K[id]>? { if n == 9 { return null; } [K { id: n, t: "k{n}" }] }
+
+fn row(n: integer) -> sorted<K[id]> {
+  s: sorted<K[id]> = [];
+  for i in 0..n { s += [K { id: i, t: "s{i}" }]; }
+  s
+}
+
+fn tree(n: integer) -> index<K[-id]> { [K { id: n, t: "i{n}" }, K { id: n + 1, t: "i{n + 1}" }] }
+
+fn two(n: integer) -> (hash<K[id]>, hash<K[id]>) { (mk(n), mk(n + 1)) }
+
+#test
+fn test_a_tuple_of_calls() {
+  (a, b) = (mk(1), mk(2));
+  a += [K { id: 7, t: "z" }];
+  assert("{a} {b[2]?.t}" == "[{{id:1,t:\"k1\"}},{{id:7,t:\"z\"}}] k2", "{a} {b}");
+  (s, i) = (row(3), tree(4));
+  assert("{len(s)} {s[2]?.t} {i}" == "3 s2 [{{id:5,t:\"i5\"}},{{id:4,t:\"i4\"}}]", "{s} {i}");
+}
+
+#test
+fn test_a_call_that_answers_a_tuple() {
+  (a, b) = two(1);
+  assert("{a[1]?.t} {b[2]?.t} {len(b)}" == "k1 k2 1", "{a} {b}");
+}
+
+#test
+fn test_in_a_loop() {
+  got = "";
+  for i in 0..3 {
+    (n, h) = (i, row(i + 1));
+    got += "{n}{len(h)} ";
+  }
+  a: hash<K[id]> = [];
+  b: hash<K[id]> = [];
+  for i in 0..3 { (a, b) = (mk(i), mk(i + 1)); }
+  assert("{got}{a[2]?.t} {b[3]?.t} {len(a)}" == "01 12 23 k2 k3 1", "{got}{a} {b}");
+}
+
+#test
+fn test_a_member_that_may_be_absent() {
+  (a, n) = (may(1), 3);
+  (c, d) = (may(9), 4);
+  assert("{a == null} {len(a)} {n} {c == null} {d}" == "false 1 3 true 4", "{a} {n} {c} {d}");
+}
+
+#test
+fn test_a_named_tuple_and_a_swap() {
+  t = (mk(1), mk(2));
+  (a, b) = t;
+  a += [K { id: 7, t: "z" }];
+  assert("{len(a)} {len(t.0)} {b[2]?.t}" == "2 1 k2", "{a} {t.0} {b}");
+  (a, b) = (b, a);
+  assert("{len(a)} {len(b)} {a[2]?.t} {b[7]?.t}" == "1 2 k2 z", "{a} {b}");
+}
+
+fn part(p: (hash<K[id]>, integer)) -> integer {
+  (a, n) = p;
+  a += [K { id: 8, t: "q" }];
+  len(a) * 10 + len(p.0) + n * 100
+}
+
+#test
+fn test_a_parameter_and_a_field() {
+  p = (mk(1), 3);
+  assert(part(p) == 321, "a parameter: {part(p)}");
+  o = O { h: mk(1), n: 2 };
+  (a, n) = (o.h, o.n);
+  a += [K { id: 8, t: "q" }];
+  assert("{len(a)} {len(o.h)} {n}" == "2 1 2", "a field: {a} {o}");
+}
+
+fn out(k: integer) -> hash<K[id]> {
+  (a, b) = (mk(1), mk(2));
+  if k == 1 { return a; }
+  b
+}
+
+#test
+fn test_a_member_the_function_returns() {
+  assert("{out(1)} {out(2)}" == "[{{id:1,t:\"k1\"}}] [{{id:2,t:\"k2\"}}]", "{out(1)} {out(2)}");
+}
+
+#test
+fn test_a_captured_name_bound_again() {
+  a = mk(1);
+  f = fn() -> integer { len(a) };
+  (a, n) = (row_of(2), 5);
+  assert("{f()} {len(a)} {n}" == "{f()} 2 5", "{a} {n}");
+}
+
+fn row_of(n: integer) -> hash<K[id]> { [K { id: n, t: "a" }, K { id: n + 1, t: "b" }] }

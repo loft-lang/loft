@@ -677,6 +677,10 @@ absent record became one with every field at its zero, and nothing said so.  The
 `vector<R?>` now, and `v[i]` answers null where `pick` did.  Storing it in a `vector<R>` warns; use
 `pick(i)!` or `pick(i) ?? …` for a vector without absent records.
 
+**`(a, b) = (mk(1), mk(2))` works where `mk` answers a `hash`, `sorted` or `index`.**  Each member
+was released twice, which stopped the program, and a swap `(a, b) = (b, a)` kept both collections
+in memory.  Each name now has a collection of its own, as `a = t.0` gives.
+
 **`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
 hand each element to your function and never look at it.  A `map` over a keyed collection that
 answers such a value keeps its type as well.
