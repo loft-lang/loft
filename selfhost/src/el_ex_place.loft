@@ -25,6 +25,7 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
+use el_ex_compound;
 use el_ex_member;
 use el_keyed_assign;
 use el_ex_proof;
@@ -59,6 +60,8 @@ use el_ex_tail_view;
 use el_ex_text_return;
 use el_ex_substitute;
 use el_ex_place_write;
+use opt_vr_disturb;
+use scope_capture_keep;
 
 // `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
 // written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record
@@ -367,6 +370,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
+  el_ex_compound::assigned_place(e, p.code);
   el_ex_loop::check_loop_source_write(e, vars, vars.past, p.code, op, p.tp);
   el_diag::check_iter_safety(e, vars, e.at, p.code, p.tp, op);
   el_ex_place_write::validate_place_write(e, vars, e.at, target, place_host, p.code, op);
@@ -1110,6 +1114,13 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         el_ex_literal::first_pass_fields(e, vars, lvd, lfs);
         return ex(ir::NdNull, ir::TyVoid);
       }
+      if calls(e, el_ir::unspan(p.code), "OpGetField") && covers_a_capture(e, vars, lvd) {
+        cx = el_ex_assign::expression(e, vars, rhs);
+        if el_types::is_unknown(cx.tp) {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        return ex(el::cl(e, "OpCopyRecord", [cx.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, lit_sed).known_type }]), ir::TyVoid);
+      }
       rmark = vars.work_ref;
       rmark_p2 = vars.work_ref_p2;
       vouter_place = vars.lit_place;
@@ -1159,6 +1170,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         return ex(ir::NdNull, ir::TyVoid);
       }
       vreset = own::enum_place_reset(e.b, el_ir::unspan(p.code), el::def(e, lit_sed).known_type);
+      note_place_literal(e, vars, el_ir::unspan(p.code), lvd);
       return ex(ir::NdInsert { items: lvstage + vreset + lbody! }, ir::TyVoid);
     }
     place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "");
@@ -2412,6 +2424,26 @@ pub fn place_literal_route(e: el::El, vars: el_vars::Vars, place: ir::Node, rhs:
   el_trace::route_after_literal(e, lat, if why == "" { "literal_into_place=in_place(place{notes})" } else { "literal_into_place=apart({why})" });
 }
 
+// `Parser::covers_a_capture` (`@FR-P-Cap-View`): may a value of `rd` cover a place a capture in
+// scope views?  A capture keeps the value it matched, and written field by field the literal has
+// no one statement that gives the place its new value (`scope_capture_keep`): it is built apart
+// and copied in.
+fn covers_a_capture(e: el::El, vars: el_vars::Vars, rd: integer) -> boolean {
+  if !scope_capture_keep::enabled() {
+    return false;
+  }
+  for n in vars.names {
+    v = n.nr;
+    if v >= 0 && v < len(vars.vars) && (vars.pattern_captures.contains(v) || el_vars::label(vars, v).starts_with("_mv_")) {
+      t = el_types::base(el_vars::tp(vars, v));
+      if (keyed_kind(t) || match t { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { is_ref } => is_ref, _ => false }) && type_may_hold(e, ir::TyReference { n: rd, dep: [] }, [t], []) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
 // An element is built in place only where no linked group indexes it: a grouped element's
 // write is the replace that indexes it again under the key it now carries (loft#900).
 fn builds_into_element(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: integer) -> boolean {
@@ -2447,6 +2479,26 @@ fn projection_place_chain(e: el::El, place: ir::Node) -> boolean {
     },
     _ => false
   }
+}
+
+// The literal of `td` is written field by field into `place`: a caller of this function learns that
+// the place gets a new value from the note (`Function::place_literals`, `@FR-P-Cap-View`).
+fn note_place_literal(e: el::El, vars: el_vars::Vars, place: ir::Node, td: integer) {
+  p = opt_vr_disturb::named_place(e.b, place);
+  if p.v < 0 || !vars.vars[p.v]!.argument {
+    return;
+  }
+  parent = el::def(e, td).parent;
+  held = if el::def(e, td).def_type == el::DT_ENUM_VALUE && parent >= 0 && parent != el::NONE { parent } else { td };
+  field = if p.f == opt_vr_disturb::ANY { -1 } else { p.f };
+  row = el::def(e, held).known_type;
+  noted = vars.vars[p.v]!.place_literals;
+  for i in 0..len(noted) / 3 {
+    if noted[i * 3]! == field && noted[i * 3 + 1]! == p.depth && noted[i * 3 + 2]! == row {
+      return;
+    }
+  }
+  vars.vars[p.v].place_literals += [field, p.depth, row];
 }
 
 // (`in_place`: a shared capture's record, `OpGetDbRef(__closure, pos)`, built where it is rather
@@ -2528,9 +2580,10 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     el_ex_literal::first_pass_fields(e, vars, rd, fields);
     return ex(ir::NdNull, ir::TyVoid);
   }
-  has_proj = aroot >= 0 && aroot < len(vars.vars) && !el_vars::is_compiler_generated(vars, aroot) && (in_place || projection_place_chain(e, place));
-  in_place_dest = in_place || calls(e, place, "OpGetField") || builds_into_element(e, vars, place, rd);
-  if !in_place_dest && !(calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef")) {
+  covers = !in_place && calls(e, place, "OpGetField") && covers_a_capture(e, vars, rd);
+  has_proj = !covers && aroot >= 0 && aroot < len(vars.vars) && !el_vars::is_compiler_generated(vars, aroot) && (in_place || projection_place_chain(e, place));
+  in_place_dest = in_place || (calls(e, place, "OpGetField") && !covers) || builds_into_element(e, vars, place, rd);
+  if !in_place_dest && !covers && !(calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef")) {
     el::refuse(e, "a record literal written into a field or an element: a place it is built apart for");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2587,6 +2640,7 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     if built == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
+    note_place_literal(e, vars, place, rd);
     preset: vector<ir::Node> = [];
     if !in_place && el::def(e, rd).def_type == el::DT_ENUM_VALUE {
       rparent = el::def(e, rd).parent;

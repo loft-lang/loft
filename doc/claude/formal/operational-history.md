@@ -21,6 +21,15 @@ exception to contagion and never mentioned truthiness, so a `&&` that answered `
 like the rule being OBEYED rather than a shipped decision (@C73) being broken. An `OPEN: n` is
 only as strong as the rules above it, not only as strong as its oracle.
 
+### D-op-27 — CLOSED (2026-12-26, loft#3043): (E-Asgn-Compound) for a list its own right side appends to
+- Was: `lines += [flush(word, lines)]` held what `flush` appended and then its answer, where step
+  2 reads the old list first; a number and a text followed the rule and lost the inner write with
+  nothing said.
+- Closed by: refusing the line (@C215), `src/parser/compound_writes.rs`.  Measured over this
+  repository, eight library repositories and four games: 14 lines, each rewritten with the same
+  answer (`x = flush(word, lines); lines += [x];`).
+  Guard: `loft-suite/rules/operational/E-Asgn-Compound/a-right-side-that-changes-the-place-it-is-added-to-is-refused.loft`.
+
 ### D-op-23 — CLOSED (2026-11-19, loft#2578): (E-Asgn) for a write through an element whose index may write the vector
 - Was: `v[f(0)] = x` with `f` a function value, `v[push(v)] = x` and their compound forms wrote
   into the copy `(E-Left)` takes of an indexed vector for a READ, so the vector was unchanged.
@@ -335,7 +344,7 @@ only as strong as the rules above it, not only as strong as its oracle.
   order, against the destination itself, before any append; a record part that is a call binds
   an owning temp, and a vector part a view of the call's return buffer (`call_retbuf`).  Switch
   `LOFT_NO_APPEND_STAGING` (loft#1548's, the same rule); guard
-  `tests/scripts/1657-an-appended-part-that-writes-its-destination.loft`.
+  `loft-suite/rules/operational/E-Asgn-Compound/3043-an-append-keeps-what-its-right-side-appended.loft`.
 
 ### D-op-12 — OPENED AND CLOSED (2026-09-22, loft#1611): on `--native`, the work inside a conditional ARM ran before the test and on every path
 

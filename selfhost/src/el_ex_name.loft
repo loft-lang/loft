@@ -1273,7 +1273,8 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
     // `T.N` / `U.Ua` — leaves a stub of the name the declaration adopts in place, loft#801,
     // loft#1047; a foreign `<T>` placeholder occupies no name in this source, `@FR-G-Gen-Scope`.)
     if d < 0 && type_spelled && visible_def_nr(e, name) < 0 && e.at >= 0 && !el::pending_import_names(e, name) && !visible_any_source(e, name) {
-      e.speculative += [el::add_def(e, name, el::pos_at(e, e.at), el::DT_UNKNOWN)];
+      stub = el::add_def(e, name, el::pos_at(e, e.at), el::DT_UNKNOWN);
+      e.speculative += [stub];
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1439,7 +1440,8 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     // keeping its number — as a type's spelling read above its declaration does.)
     if e.first_pass && (qen < 0 || el::def(e, qen).def_type == el::DT_UNKNOWN) && !el::use_exists(e, name) {
       if qen < 0 && (looks_like_a_type(name) || starts_uppercase(name)) && e.at >= 0 && !el::pending_import_names(e, name) && !visible_any_source(e, name) {
-        e.speculative += [el::add_def(e, name, el::pos_at(e, e.at), el::DT_UNKNOWN)];
+        stub = el::add_def(e, name, el::pos_at(e, e.at), el::DT_UNKNOWN);
+        e.speculative += [stub];
       }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }

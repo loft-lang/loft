@@ -71,7 +71,11 @@ pub(super) fn materialise_buffer_type(function: &Function, v: u16) -> Option<Typ
     None
 }
 
-fn keyed_type_id(database: &mut crate::database::Stores, data: &Data, tp: &Type) -> Option<u16> {
+pub(super) fn keyed_type_id(
+    database: &mut crate::database::Stores,
+    data: &Data,
+    tp: &Type,
+) -> Option<u16> {
     let tp = tp.peel_link();
     let content = match tp {
         Type::Sorted(td, _, _)

@@ -2844,7 +2844,11 @@ impl Parser {
         // built straight into it, which a `+` chain then continues (`parse_append_vector`).
         let orig_dest = self.is_field(code).then(|| code.clone());
         let operand_pos = *self.lexer.peek_pos();
+        let assigned = self.first_operand();
         let mut current_type = self.parse_primary(var_tp, code, parent_tp);
+        if assigned && let Some((_, next)) = self.peek_binary_operator() {
+            self.opens_with_place(code, next);
+        }
         let mut ceiling = OPERATORS.len();
         loop {
             // `is` stands at the comparison level: `level_run` reads it there when no

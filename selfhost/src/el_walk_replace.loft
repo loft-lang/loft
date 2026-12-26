@@ -253,10 +253,11 @@ pub fn record_cursor(e: el::El, vars: el_vars::Vars, sub_expr: ir::Node, from_tp
       occ += 1;
     }
   }
+  open = el_vars::open_loops(vars);
   vars.walk_rep[0].cursors += [CursorSite {
     seq: seq,
     loop_nr: loop_nr,
-    loops: el_vars::open_loops(vars),
+    loops: open,
     line: ln,
     cursor_dnr: cursor_dnr,
     occurrence: occ,
@@ -306,7 +307,8 @@ pub fn record_write(e: el::El, vars: el_vars::Vars, to: ir::Node, op: text, to_t
   if marks {
     vars.walk_rep[0].marks += [MarkedWrite { place: place, keyed: false, key_def: -1, keys: [] }];
   }
-  vars.walk_rep[0].writes += [WriteEvent { seq: seq, loop_nr: loop_nr, loops: el_vars::open_loops(vars), place: place }];
+  open = el_vars::open_loops(vars);
+  vars.walk_rep[0].writes += [WriteEvent { seq: seq, loop_nr: loop_nr, loops: open, place: place }];
   if marks {
     vars.walk_write_mark = true;
   }

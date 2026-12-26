@@ -19,6 +19,8 @@ use scope_pure_reuse;
 use scope_view_walk;
 use opt_vr_disturb;
 use ir_param_value_copy;
+use scope_capture_keep;
+use vp_census;
 
 fn pure_write_target(nm: text) -> integer {
   if nm == "OpCopyRecord" {
@@ -65,7 +67,7 @@ struct MemoApart {
   val: boolean
 }
 
-struct WrittenParamsMemo {
+pub struct WrittenParamsMemo {
   def_nr: integer,
   vars: vector<integer>
 }
@@ -108,7 +110,11 @@ struct PathLiveState {
   line: integer,
   lost: vector<LostSite>,
   has_reach: boolean,
-  reach: vector<integer>
+  reach: vector<integer>,
+  // Report only a write that comes after this variable got its value on every path (-1: every
+  // write), and whether it has it at the statement at hand (`PathLive::within`).
+  keep: integer,
+  held: boolean
 }
 
 fn def_name(b: ir::Bundle, op: integer) -> text {
@@ -1640,7 +1646,7 @@ fn path_stmt(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out
     }
   }
   writes += path_call_writes(b, node, st.v, wm);
-  if report && writes > 0 && !out {
+  if report && writes > 0 && !out && (st.keep < 0 || st.held) {
     path_record_lost(st);
   }
   if writes > 0 && writes_only_the_copy(b, body, node, st, confined, apart, wm) {
@@ -1663,14 +1669,27 @@ fn path_seq(b: ir::Bundle, f: ir::Function, body: ir::Node, ops: vector<ir::Node
     }
     lines += [ln];
   }
+  was_held = st.held;
+  held: vector<boolean> = [];
+  if st.keep >= 0 {
+    now = was_held;
+    for op in ops {
+      held += [now];
+      now = scope_capture_keep::held_after(op, st.keep, now);
+    }
+  }
   after = out;
   k = len(ops) - 1;
   #decreases k + 1
   while k >= 0 {
     st.line = lines[k]!;
+    if st.keep >= 0 {
+      st.held = held[k]!;
+    }
     after = path_live_in(b, f, body, ops[k]!, after, report, st, confined, apart, wm);
     k -= 1;
   }
+  st.held = was_held;
   after
 }
 
@@ -1701,8 +1720,13 @@ fn path_live_in(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, 
       if is_mach {
         return out;
       }
+      was_held = st.held;
+      if st.keep >= 0 {
+        st.held = scope_capture_keep::held_after(cond, st.keep, was_held);
+      }
       lt = path_live_in(b, f, body, t, out, report, st, confined, apart, wm);
       le = path_live_in(b, f, body, fe, out, report, st, confined, apart, wm);
+      st.held = was_held;
       path_stmt(b, f, body, cond, lt || le, false, st, confined, apart, wm)
     },
     NdLoop { block } => {
@@ -1856,6 +1880,21 @@ fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
   if !copies || other || gen {
     return false;
   }
+  lost = writes_dead_after(b, def, mat, vs_copies, v, -1, confined, apart, wm);
+  if len(lost) == 0 {
+    return false;
+  }
+  name = scope_fn::written_name(f, v);
+  msg = "'{name}' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`{name} = …`) copies the place it reads, so the write lands in the copy, which is freed unread.";
+  report_lost_sites(e, lost, msg, def_file, lookup_var_pos(vpos, name, def.position));
+  true
+}
+
+// `writes_dead_after`: where a write to what `v` holds, or to a view of it, is read by no path
+// before it dies.  With `keep`, only a write that comes after that variable got its value.
+fn writes_dead_after(b: ir::Bundle, def: ir::Definition, mat: vector<integer>, vs_copies: vector<integer>, v: integer, keep: integer, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> vector<LostSite> {
+  f = def.variables;
+  body = def.code[0] ?? ir::NdNull;
   group: vector<integer> = [v];
   for _ in 0..32 {
     before = len(group);
@@ -1876,16 +1915,18 @@ fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
     line: 0,
     lost: [],
     has_reach: false,
-    reach: []
+    reach: [],
+    keep: keep,
+    held: false
   };
   _ = path_live_in(b, f, body, body, false, true, st, confined, apart, wm);
-  if len(st.lost) == 0 {
-    return false;
-  }
-  name = scope_fn::written_name(f, v);
-  fb = lookup_var_pos(vpos, name, def.position);
+  [for x in st.lost { x }]
+}
+
+// One `lost-write` per place in `lost`; `fb` is the place of one the tree gives none.
+fn report_lost_sites(e: el::El, lost: vector<LostSite>, msg: text, def_file: text, fb: PairU16) {
   seen: vector<PairU16> = [];
-  for ls in st.lost {
+  for ls in lost {
     ln = if ls.has_pos && ls.line > 0 { ls.line } else { fb.a };
     // (A place known by its line alone has no column.)
     cl = if ls.has_pos && ls.line > 0 { ls.col } else { fb.b };
@@ -1900,10 +1941,31 @@ fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
     }
     seen += [PairU16 { a: ln, b: cl }];
     fl = if ls.has_pos && ls.file != "" { ls.file } else { def_file };
-    msg = "'{name}' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`{name} = …`) copies the place it reads, so the write lands in the copy, which is freed unread.";
     diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", msg, fl, ln, cl);
   }
-  true
+}
+
+// `report_lost_capture_writes`: `lost-write` for each pattern capture that KEPT its value
+// (`@FR-P-Cap-View`): its place got a new value, so a write through the capture after that lands
+// in the value it kept.  (After the function's other variables: a kept value's variable is among
+// its last.)
+fn report_lost_capture_writes(e: el::El, b: ir::Bundle, d: integer, mat: vector<integer>, vs_copies: vector<integer>, def_file: text, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
+  for kept in 0..len(b.data.definitions[d]!.variables.variables) {
+    if !scope_capture_keep::is_keep(b.data.definitions[d]!.variables, kept) {
+      continue;
+    }
+    capture = scope_capture_keep::kept_capture(b, b.data.definitions[d]!.code[0]!, b.data.definitions[d]!.variables, kept);
+    if capture < 0 {
+      continue;
+    }
+    lost = writes_dead_after(b, b.data.definitions[d]!, mat, vs_copies, kept, kept, confined, apart, wm);
+    if len(lost) == 0 {
+      continue;
+    }
+    name = vp_census::author_spelling(scope_fn::name(b.data.definitions[d]!.variables, capture));
+    msg = "'{name}' keeps the value it matched, and nothing reads it after this write — the write is LOST. The place it was matched in has got a new value, so the write lands in the old one.";
+    report_lost_sites(e, lost, msg, def_file, PairU16 { a: b.data.definitions[d]!.position.line, b: b.data.definitions[d]!.position.pos });
+  }
 }
 
 // report_lost_field_writes (`@FR-B-Copy`, `@FR-F-Ret`)
@@ -2012,5 +2074,6 @@ pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: in
       msg = "'{name}' is mutated but its value is never read — the write is LOST. A whole-value bind (`{name} = …`) COPIES the heap value, so the mutation lands in the copy, not the source.";
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", msg, def_file, pos.a, pos.b);
     }
+    report_lost_capture_writes(e, b, d_nr, mat, vs_copies, def_file, confined, apart, wm);
   }
 }

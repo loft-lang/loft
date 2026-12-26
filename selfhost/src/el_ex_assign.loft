@@ -26,6 +26,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use binds;
+use el_ex_compound;
 use el_ex_place;
 use el_ex_place_write;
 use el_ex_object;
@@ -1938,7 +1939,9 @@ fn refuse_taken_fn_name(e: el::El, vars: el_vars::Vars, target: integer, rhs: in
 pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
   outer_past = vars.past;
   vars.past = el::past_node(e, rhs ?? target);
+  el_ex_compound::open_assign(e, op, target, rhs);
   r = assignment_at(e, vars, at, fixed, op, target, rhs);
+  el_ex_compound::close_assign(e, vars, op, rhs, r.code);
   vars.past = outer_past;
   el_ex_bind::note_place_read(e, vars, op, target);
   el_ex_copy::note_temp_view(e, vars, r.code);
@@ -1959,6 +1962,9 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // name — `@C112`.)
   fb_known = match e.p.nodes[target] { SName { name: fbn, member: fbm, made: fbmade } => if fbm == "" { el_vars::var(vars, fbn, el_vars::node_kind(fbmade)) } else { -2 }, _ => -2 };
   first_bind = fb_known == -1 || (fb_known >= 0 && !el_vars::was_defined(vars, fb_known) && !vars.vars[fb_known].argument);
+  if !e.first_pass && fb_known >= 0 {
+    el_ex_compound::assigned_place(e, ir::NdVar { n: fb_known });
+  }
   if !e.first_pass && !first_bind && fb_known >= 0 {
     lsw_tp = if !vars.vars[fb_known].argument && vars.store_links.contains(fb_known) { ir::TyText { dep: [] } } else { el_vars::tp(vars, fb_known) };
     el_ex_loop::check_loop_source_write(e, vars, vars.past, ir::NdVar { n: fb_known }, op, lsw_tp);

@@ -35,6 +35,7 @@ use scope_handoff;
 use scope_capture_builds;
 use scope_closure_keep;
 use scope_capture_adoption;
+use scope_capture_keep;
 use scope_handles;
 use scope_store_flow;
 
@@ -1601,7 +1602,9 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
 // The `Value::Block` arm of `scan_inner`.
 #long "inherited"
 fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::Node {
-  if bl.name == "text_mirror" && len(bl.operators) == 1 {
+  // (Where the captures keep what they matched, `scope_capture_keep` dropped the write backs past
+  // the new value, and these stay.)
+  if bl.name == "text_mirror" && len(bl.operators) == 1 && !scope_capture_keep::enabled() {
     mv = match scope_fn::unspan(bl.operators[0]!) {
       NdCall { args: margs } => if len(margs) > 2 {
         match scope_fn::unspan(margs[2]!) { NdVar { n: mvn } => mvn, _ => -1 }

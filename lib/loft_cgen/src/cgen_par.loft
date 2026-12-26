@@ -471,7 +471,8 @@ fn threaded_site(x: Cx, w: W, name: text, input: text, esz: integer, threads: ir
   if kt >= 0 {
     decl += "static void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn);\n";
   }
-  x.gen_decls += resolve_tuples(x, decl);
+  worker_decl = resolve_tuples(x, decl);
+  x.gen_decls += worker_decl;
   body = "\nstatic void loft_parbody{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi) {{\n    loft_parctx{id} *loft_c = (loft_parctx{id} *) loft_vc;\n    {row_c} *loft_b = loft_c->b;\n    (void) loft_b;\n{if packed == "" { "" } else { "    {PAR_PACK_DECL}\n" }}    for (int64_t loft_i = loft_lo; loft_i < loft_hi; loft_i++) {{\n        loft_ref loft_e = loft_vec_get(cx, loft_c->in, {esz}, loft_i);\n        (void) loft_e;\n";
   for t in texts {
     body += "        loft_text {t} = {{ 0, 0, 0 }};\n";
@@ -490,7 +491,8 @@ fn threaded_site(x: Cx, w: W, name: text, input: text, esz: integer, threads: ir
     // (`loft_par_move_rows`, `loft_par_move.h`).
     body += "\nstatic void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn) {{\n    loft_par_move_rows(cx, loft_types, loft_ntypes, {if packed == "" { cgen::type_number(x, kt) } else { "0xFFFF" }}, ((loft_parctx{id} *) loft_vc)->b, loft_lo, loft_hi, loft_pn);\n}}\n";
   }
-  x.gen_bodies += resolve_tuples(x, body);
+  worker_body = resolve_tuples(x, body);
+  x.gen_bodies += worker_body;
   t = as_int(w, cgen_fn::expr(x, w, threads, ind));
   n = temp(w, "int");
   line(w, ind, "{n} = loft_vec_len(cx, {input});");

@@ -5873,7 +5873,10 @@ use a separate collection or add after the loop"
         self.last_forward_value = None;
         self.assign_rhs_link = false;
         let unresolved_mark = self.pass1_unresolved;
+        self.open_assign(to, op);
+        let rhs_at = *self.lexer.peek_pos();
         let tp = self.parse_assign_op_inner(code, op, f_type, to, parent_tp, var_nr, skip_validate);
+        self.close_assign(code, op, &rhs_at);
         if op == "="
             && let Value::Var(dst) = to.unspan()
         {

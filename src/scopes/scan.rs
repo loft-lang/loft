@@ -391,9 +391,12 @@ impl Scopes<'_> {
             // @FR-B-View — a `text` payload view MATERIALISES where its subject is disturbed
             // while it is still used: its value is the copy taken at the bind already, so what
             // ends is the write-through, which is the #673 mirror.  Dropped for that binding, at
-            // every write, and reported as a record view's materialise is (loft#1665).
+            // every write, and reported as a record view's materialise is (loft#1665).  Where the
+            // captures keep what they matched, `capture_keep` dropped the ones past the new value
+            // and these stay.
             Value::Block(b)
                 if b.name == "text_mirror"
+                    && !super::capture_keep::enabled()
                     && let Some(v) = mirrored_binding(b)
                     && function.text_payload_views.contains(&v)
                     && let Some(cause) = self.views_to_materialise.get(&v).copied() =>

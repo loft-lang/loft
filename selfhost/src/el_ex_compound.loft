@@ -1,0 +1,327 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Expression elaboration, part: `@FR-E-Asgn-Compound` — `place op= e` whose right side changes
+// that same place is refused, and so is the written-out `place = place op e` (@C215; the Rust front
+// end's `compound_writes`, which says why).  Part of assignment (`@F15`).
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_types;
+use el_vars;
+use el_dispatch;
+use el_ex_base;
+use el_walk_places;
+use scope_par_writes;
+use post_scope_dead_stores;
+
+// A step into a collection: which element is no fact of the code.
+const ELEMENT = -1;
+
+// A place as its root variable and its steps: a field's offset, or `ELEMENT`; `root` -1 for a
+// computed value.
+struct Path { root: integer, steps: vector<integer> }
+
+fn path_of(e: el::El, v: ir::Node) -> Path {
+  match el_ir::unspan(v) {
+    NdVar { n } => { return Path { root: n, steps: [] }; },
+    NdInsert { items } => if len(items) == 1 { return path_of(e, items[0]!); },
+    NdBlock { block } => if len(block[0]!.operators) == 1 { return path_of(e, block[0]!.operators[0]!); },
+    NdCall { def_nr: d, args } => {
+      name = el::def(e, d).name;
+      if name.starts_with("Op") && len(args) > 0 {
+        p = path_of(e, args[0]!);
+        if p.root < 0 || name == "OpCreateStack" || name == "OpVarRef" || name == "OpRefAlias" {
+          return p;
+        }
+        if name == "OpGetVector" || name == "OpVectorRef" || name == "OpGetRecord" {
+          p.steps += [ELEMENT];
+          return p;
+        }
+        if name.starts_with("OpGet") {
+          offset = if len(args) > 1 { match el_ir::unspan(args[1]!) { NdInt { n: o } => o, _ => ELEMENT } } else { ELEMENT };
+          p.steps += [offset];
+          return p;
+        }
+      }
+    },
+    _ => {}
+  }
+  Path { root: -1, steps: [] }
+}
+
+// Can the two be one place, or one hold the other?
+fn meet(a: vector<integer>, b: vector<integer>) -> boolean {
+  for x in a {
+    if x#index >= len(b) {
+      break;
+    }
+    y = b[x#index]!;
+    if x != y && x != ELEMENT && y != ELEMENT {
+      return false;
+    }
+  }
+  true
+}
+
+fn link_param(e: el::El, callee: integer, param: integer) -> boolean {
+  at = el::def(e, callee).attributes;
+  param < len(at) && el_types::base(at[param]!.typedef[0] ?? ir::TyVoid) is TyRefVar
+}
+
+// Does `callee` change anything of what its parameter `param` is handed?  A `&` parameter is
+// declared to: one that is not is `const`, or reported as a `&` without a use.
+fn changes_any(e: el::El, callee: integer, param: integer, memo: &vector<post_scope_dead_stores::WrittenParamsMemo>) -> boolean {
+  if link_param(e, callee, param) && !el::def(e, callee).attributes[param]!.constant {
+    return true;
+  }
+  post_scope_dead_stores::callee_written_params(e.b, callee, memo, []).contains(param)
+}
+
+fn int_of(n: ir::Node) -> integer? {
+  match el_ir::unspan(n) { NdInt { n: v } => v, _ => null }
+}
+
+// The field an append through its OWNER names, by its number in the owner's type
+// (`OpNewRecord(o, type, field)`); null for one that names the list itself.
+fn owned_field(e: el::El, name: text, args: vector<ir::Node>) -> integer? {
+  at = if name == "OpNewRecord" { 1 } else if name == "OpFillKeyed" { 3 } else { return null };
+  if len(args) < at + 2 {
+    return null;
+  }
+  tp = int_of(args[at]!) ?? -1;
+  field = int_of(args[at + 1]!) ?? 65535;
+  if tp < 0 || field == 65535 {
+    return null;
+  }
+  off = el_walk_places::db_field_position(e.b, tp, field);
+  if off == 65535 { ELEMENT } else { off }
+}
+
+// The places `n` writes of parameter `param`, or hands to a call that changes them.
+fn written_places(e: el::El, n: ir::Node, param: integer, link: boolean, memo: &vector<post_scope_dead_stores::WrittenParamsMemo>, out: &vector<Path>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: x } => if x == param && link { out += [Path { root: param, steps: [] }]; },
+    NdCall { def_nr: op, args } => {
+      name = el::def(e, op).name;
+      if !name.starts_with("Op") {
+        for a in args {
+          p = path_of(e, a);
+          if p.root == param && changes_any(e, op, a#index, memo) {
+            out += [p];
+          }
+        }
+      } else {
+        // (A record's end closes the append its begin opened: the begin says which list it is.)
+        t = if name == "OpFinishRecord" { -1 } else if scope_par_writes::op_writes_first_arg(name) { 0 } else if scope_par_writes::op_writes_second_arg(name) { 1 } else { -1 };
+        if t >= 0 && t < len(args) {
+          p = path_of(e, args[t]!);
+          if p.root == param {
+            if name.starts_with("OpSet") && name != "OpSetKeyed" && len(args) > 1 {
+              match el_ir::unspan(args[1]!) { NdInt { n: o } => { p.steps += [o]; }, _ => {} }
+            }
+            own = owned_field(e, name, args);
+            if own != null {
+              p.steps += [own!];
+            }
+            out += [p];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    written_places(e, c, param, link, memo, out);
+  }
+}
+
+// Does `callee`, called from function `from`, change the place `rest` below its parameter
+// `param`?  Its own body is read, field by field; what it hands to a further call counts when
+// that call changes anything of it.  Of a function in another file only its header is known
+// wherever a file is built alone, so there any change of the parameter counts: the answer may
+// not depend on how the program is built.
+fn changes(e: el::El, from: integer, callee: integer, param: integer, rest: vector<integer>, memo: &vector<post_scope_dead_stores::WrittenParamsMemo>) -> boolean {
+  if !changes_any(e, callee, param, memo) {
+    return false;
+  }
+  if el::def(e, callee).position.file != el::def(e, from).position.file {
+    return true;
+  }
+  body = el::def(e, callee).code[0] ?? ir::NdNull;
+  written: vector<Path> = [];
+  written_places(e, body, param, link_param(e, callee, param), memo, written);
+  if len(written) == 0 {
+    // Written, but by a name the body gave a part of it: which part is not read.
+    return true;
+  }
+  for w in written {
+    if meet(w.steps, rest) {
+      return true;
+    }
+  }
+  false
+}
+
+// Do `a` and `b` spell one place: a name, a field of one, an element at a plain index?
+fn same_spelling(e: el::El, a: integer, b: integer) -> boolean {
+  x = el_ex_base::unparen(e, a);
+  y = el_ex_base::unparen(e, b);
+  match e.p.nodes[x] {
+    SName { name: xn, member: xm } => match e.p.nodes[y] { SName { name: yn, member: ym } => xn == yn && xm == ym, _ => false },
+    SInt { v: xv } => match e.p.nodes[y] { SInt { v: yv } => xv == yv, _ => false },
+    SMember { e: xe, name: xf, call: xc } => match e.p.nodes[y] {
+      SMember { e: ye, name: yf, call: yc } => !xc && !yc && xf == yf && xe != null && ye != null && same_spelling(e, xe!, ye!),
+      _ => false
+    },
+    SIndex { e: xe, keys: xk, range: xr } => match e.p.nodes[y] {
+      SIndex { e: ye, keys: yk, range: yr } => {
+        if xr || yr || xe == null || ye == null || len(xk) != len(yk) {
+          return false;
+        }
+        for k in xk {
+          if !same_spelling(e, k, yk[k#index]!) {
+            return false;
+          }
+        }
+        same_spelling(e, xe!, ye!)
+      },
+      _ => false
+    },
+    _ => false
+  }
+}
+
+// Is `target op rhs` a compound assignment: spelled `op=`, or `place = place op e`?
+fn is_compound(e: el::El, op: text, target: integer, rhs: integer) -> boolean {
+  if op != "=" {
+    return true;
+  }
+  n = rhs;
+  #ends "each step takes the left operand of a finite tree"
+  while true {
+    match e.p.nodes[n] {
+      SBin { op: o, l } => {
+        if !(e.p.nodes[l] is SBin) {
+          return ["+", "-", "*", "/", "%"].contains(o) && same_spelling(e, l, target);
+        }
+        n = l;
+      },
+      _ => return false
+    }
+  }
+  false
+}
+
+// The right side of `target op …` is elaborated next.
+pub fn open_assign(e: el::El, op: text, target: integer, rhs: integer?) {
+  e.open_assigns += [el::OpenAssign {
+    context: e.context, root: -1, steps: [], written: false,
+    compound: !e.first_pass && rhs != null && is_compound(e, op, target, rhs!)
+  }];
+}
+
+// The assignment opened last writes the place `to`.
+pub fn assigned_place(e: el::El, to: ir::Node) {
+  if e.first_pass || len(e.open_assigns) == 0 {
+    return;
+  }
+  p = path_of(e, to);
+  if p.root < 0 {
+    return;
+  }
+  last = len(e.open_assigns) - 1;
+  if e.open_assigns[last]!.root >= 0 || e.open_assigns[last]!.context != e.context {
+    return;
+  }
+  for o in e.open_assigns {
+    if o#index < last && o.compound && o.context == e.context && o.root == p.root && meet(o.steps, p.steps) {
+      e.open_assigns[o#index].written = true;
+    }
+  }
+  e.open_assigns[last].root = p.root;
+  e.open_assigns[last].steps = p.steps;
+}
+
+// What `n` does with the place of `o`: whether it changes it by a list operation, and the calls
+// it is handed to.
+fn collect_handed(e: el::El, n: ir::Node, o: el::OpenAssign, written: &boolean, handed: &vector<el::HandedPlace>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdCall { def_nr: callee, args } => {
+      name = el::def(e, callee).name;
+      // The list operations a method of the right side spells; the append and the clear are
+      // also what this statement itself becomes.
+      if name == "OpInsertVector" || name == "OpRemoveVector" || name == "OpSortVector" || name == "OpReverseVector" {
+        p = path_of(e, args[0]!);
+        if p.root == o.root && meet(p.steps, o.steps) {
+          written = true;
+        }
+      }
+      if !name.starts_with("Op") {
+        for a in args {
+          p = path_of(e, a);
+          if p.root == o.root && meet(p.steps, o.steps) {
+            handed += [el::HandedPlace { callee: callee, param: a#index, rest: if len(p.steps) < len(o.steps) { o.steps[len(p.steps)..] } else { [] } }];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_handed(e, c, o, written, handed);
+  }
+}
+
+// The assignment opened last is elaborated as `code`: refuse a write its right side spells out,
+// and record the calls that are handed its place.
+pub fn close_assign(e: el::El, vars: el_vars::Vars, op: text, rhs: integer?, code: ir::Node) {
+  last = len(e.open_assigns) - 1;
+  o = el::OpenAssign { ..e.open_assigns[last]! };
+  e.open_assigns = e.open_assigns[0..last];
+  if e.first_pass || !o.compound || o.root < 0 || rhs == null {
+    return;
+  }
+  written = o.written;
+  handed: vector<el::HandedPlace> = [];
+  collect_handed(e, code, o, written, handed);
+  at = el_ex_base::leftmost(e, rhs!);
+  if written {
+    nm = el_vars::written_name_of(vars, o.root);
+    el::diag_error(e, e.p.nodes[at].at, "the right side changes '{nm}' where this `{op}` writes it, so the line does not say which value counts: make that change first, in a statement of its own");
+  } else if len(handed) > 0 {
+    e.compound_checks += [el::CompoundCheck { def_nr: e.context, root: o.root, op: op, at: e.p.nodes[at].at, handed: handed }];
+  }
+}
+
+// `check_compound_writes`: refuse every recorded assignment one of whose calls changes the place
+// it writes, once every body is final.
+pub fn check_compound_writes(e: el::El) {
+  checks = e.compound_checks;
+  e.compound_checks = [];
+  memo: vector<post_scope_dead_stores::WrittenParamsMemo> = [];
+  for c in checks {
+    if c.def_nr < 0 || c.def_nr >= len(e.b.data.definitions) {
+      continue;
+    }
+    for h in c.handed {
+      if changes(e, c.def_nr, h.callee, h.param, h.rest, memo) {
+        by = el_dispatch::original_name(el::def(e, h.callee).name);
+        nm = root_name(el::def(e, c.def_nr).variables, c.root);
+        op = c.op;
+        way_out = if (el::def(e, h.callee).returned[0] ?? ir::TyVoid) is TyVoid { "make that change first, in a statement of its own" } else { "take the value first (`x = {by}(…);`), then use `x` here" };
+        el::diag_error(e, c.at, "`{by}` changes '{nm}' where this `{op}` writes it, so the line does not say which value counts: {way_out}");
+        break;
+      }
+    }
+  }
+}
+
+fn root_name(f: ir::Function, v: integer) -> text {
+  raw = if v >= 0 && v < len(f.variables) { f.variables[v]!.name } else { "" };
+  h = raw.find("#");
+  if h != null { raw[0..h!] } else { raw }
+}

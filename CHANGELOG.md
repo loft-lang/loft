@@ -46,6 +46,31 @@ stands in the call.  Give the key through the library: `v.sort_by(|x| { units::i
 generic that answers a tuple or a cursor of such values keeps their type too, so `h + 1` on one is
 refused as it is on the value itself.
 
+**Every arm of a `match` ends in a comma, or in a `{ … }` block.**  A `match` over a struct or a
+tuple, and an arm after `_ if …`, did not ask for the comma, and over a tuple a `;` passed too.
+They are now refused as in every other `match`.  Write the comma; the last arm needs none (#3126):
+
+```
+match p {
+  Pt { x: 0, y } => y,
+  Pt { x, y } => x + y
+}
+```
+
+**A right side may not change the place it is added to.**  `lines += [flush(word, lines)]`, where
+`flush` itself appends to `lines`, kept both additions for a list and lost the inner one for a
+number or a text, and nothing said so.  The same holds for the longer spelling `n = n + next(n)`.
+Such a line is now refused, for every type and operator.  Take the value first:
+
+```
+x = flush(word, lines);
+lines += [x];
+```
+
+For a list that is the answer the line gave before.  A function of the same file that writes
+another field of the record it is handed (`o.n += log(o)`) is accepted as before; one from another
+file is refused when it changes anything of what it is handed.
+
 **The key of a record is not written through a lookup.**  With `h: hash<K[n]>`, `h[1]!.n = 9`
 left the record filed under 1, where `h[9]` does not find it, and it put a `sorted` out of order.
 It is now refused, as it was through a `&` link, and so is the write through a function that
@@ -514,6 +539,20 @@ own (`c = p; set(c)`).  A link to a part (`l = &p.inner`), handing on a `&` para
 `&` parameter that is only linked whole (`cur = &l`) or handed on to another `&` parameter is
 no longer told to drop its `&`.
 
+**A pattern capture keeps the value it matched.**  A name bound by a `match` arm or an
+`if x is V { f }` is a view, and it followed the subject when the arm replaced that part:
+
+```
+match b { Box { k } => { b.k = Part { n: 50 }; println("{k.n}"); } }   // was 50, now what b.k had
+```
+
+It now answers what the pattern matched, for records, enums and lists as it already did for
+numbers and most texts.  Writes through the name still reach the subject until the arm replaces
+that part.  To read the new value, use its own path (`b.k.n`).  A write to the kept value that
+nothing reads afterwards is reported (`lost-write`).  The warning `variant-overwritten-binding`,
+which reported a payload read after its subject got another variant, is gone: that read is right
+now.
+
 ### New
 
 **`char_slice` warns about a byte offset.**  `s.char_slice(0, s.find("w")!)` took one character
@@ -645,6 +684,14 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**An append reads its list before a function value in it runs.**  With `f = count`,
+`c.items += [f(c), f(c)]` gave the second call a list that already held the first item; both
+calls now see the list as it was, as they do when `count` is called by its name (#3123).
+
+**A `match` that takes a hash, a sorted or an index out of a struct leaves the struct whole.**
+`match a { Box { h } => h[1]!.w }` in a function released the store of `a` when the function
+ended, and the caller read freed memory or stopped with "a store was freed twice" (#3109).
 
 **A name keeps the value it was bound to in more places.**  A plain bind is a copy, and these forms
 were not: they wrote into the record they came from, or read one that was already released.

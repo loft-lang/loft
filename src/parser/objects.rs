@@ -7093,6 +7093,51 @@ impl Parser {
         base_ok && index_ok
     }
 
+    /// `@FR-P-Cap-View` — may a value of `td_nr` cover a place a capture in scope views?  A
+    /// capture keeps the value it matched, and written field by field the literal has no one
+    /// statement that gives the place its new value (`scopes::capture_keep`): it is built apart
+    /// and copied in.  No capture views a record still under construction, whose fields are
+    /// written in place.
+    fn covers_a_capture(&self, td_nr: u32, place: &Value) -> bool {
+        if !crate::scopes::keeps_captures()
+            || crate::scopes::places::named_place_depth(place, &self.data)
+                .is_some_and(|((root, _), _)| self.vars.is_compiler_generated(root))
+        {
+            return false;
+        }
+        let whole = Type::Reference(td_nr, crate::data::Deps::none());
+        self.vars.captures_in_scope().any(|v| {
+            let tp = self.vars.tp(v).base();
+            crate::data::holds_dbref(tp)
+                && crate::data::type_may_hold(&self.data, &whole, std::slice::from_ref(tp))
+        })
+    }
+
+    /// The literal of `td_nr` is written field by field into `place`: a caller of this function
+    /// learns that the place gets a new value from the note (`Function::place_literals`).
+    fn note_place_literal(&mut self, td_nr: u32, place: &Value) {
+        let Some(((root, field), depth)) =
+            crate::scopes::places::named_place_depth(place, &self.data)
+        else {
+            return;
+        };
+        if !self.vars.is_argument(root) {
+            return;
+        }
+        let parent = self.data.def(td_nr).parent;
+        let held = if self.data.def_type(td_nr) == DefType::EnumValue && parent != u32::MAX {
+            parent
+        } else {
+            td_nr
+        };
+        let row = self.data.def(held).known_type();
+        let noted = self.vars.place_literals.entry(root).or_default();
+        let place = crate::variables::PlaceLiteral { field, depth, row };
+        if !noted.contains(&place) {
+            noted.push(place);
+        }
+    }
+
     /// The reset of the embedded enum place a variant literal is written into
     /// (`crate::enum_place`): `h.e = Add { … }` over a `Num`.  None for an enum field of a
     /// literal under construction, primed fresh (`Parser::fresh_enum_field`).
@@ -8504,7 +8549,9 @@ impl Parser {
         // (DIAGNOSTICS.md § Adding a code, step 4).
         let literal_pos = *self.lexer.pos();
         let lambdas_named = self.lambdas_named;
-        let declined_place = std::mem::take(&mut self.inplace_place_declined);
+        // Asked before the staging of an in-place literal is set up: one built apart has none.
+        let declined_place = std::mem::take(&mut self.inplace_place_declined)
+            || (!self.first_pass && self.is_field(code) && self.covers_a_capture(td_nr, code));
         let fresh_enum_field = std::mem::take(&mut self.fresh_enum_field);
         let mut place_hint: Option<Value> = None;
         let mut list = Vec::new();
@@ -8816,6 +8863,7 @@ impl Parser {
             // A field, a captured collection or an admitted element: the literal is written
             // into the place it is assigned to (`@FR-R-InPlaceLiteral`).
             crate::rewrite_census::fired("R-InPlaceLiteral", 1);
+            self.note_place_literal(td_nr, code);
             if self.data.def_type(td_nr) == DefType::EnumValue && !fresh_enum_field {
                 variant_reset = self.variant_place_reset(td_nr, code);
             }

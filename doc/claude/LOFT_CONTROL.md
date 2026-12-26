@@ -471,6 +471,9 @@ result = match direction {
 }
 ```
 
+In every `match` a comma follows each arm; it may be left out after the last arm and after an arm
+whose body is a `{ … }` block (`@FR-M-Sep`).
+
 **Enum match:** each arm names a variant. All variants must be covered or a `_` wildcard
 must be present. The `_` comes last: an arm written after it, or after any unguarded arm
 that takes every value (a bare name, `x: _`, a tuple pattern of only names and `_`), is refused,
@@ -760,6 +763,13 @@ Note the one place this differs from an enum arm: a `text` **payload** of a vari
 touches the vector it came from, which is what makes it safe to return.  A capture is never the
 target of `=` (`(P-CapNoAssign)`): give a new value a name of its own; `+=` and a write to a
 part are allowed.
+
+A capture answers the value the pattern **matched**.  After the arm gives the place a new value,
+it still reads the old one, and a write through it from there on does not reach the subject:
+
+```
+match b { Box { k } => { k.n = 9; b.k = Part { n: 50 }; k.n = 3; } }   // b.k.n is 50, not 3
+```
 
 **Element patterns.** Beyond a name, a `_` and a literal, an element of a struct-enum vector
 can be matched by its variant, and a run of elements can be collected into one binding. This is

@@ -11,6 +11,7 @@ use el;
 use el_ir;
 use el_types;
 use scope_par_safety;
+use el_ex_compound;
 use scope_par_writes;
 use el_ex_place_write;
 
@@ -397,6 +398,7 @@ fn check_subrule_wellformedness(e: el::El) {
 
 pub fn check_match_post_pass2(e: el::El) {
   check_match_guards(e);
+  el_ex_compound::check_compound_writes(e);
   el_ex_place_write::check_key_writes(e);
   check_subrule_wellformedness(e);
 }

@@ -259,6 +259,34 @@ pub struct GuardCheck {
   pub at: integer
 }
 
+// An assignment whose right side is being elaborated (`@FR-E-Asgn-Compound`): the place it
+// writes as its root variable and steps (`root` -1 while that is not known), whether it is
+// `op=` or that written out, and whether its right side was seen to change the place.
+pub struct OpenAssign {
+  pub context: integer,
+  pub root: integer,
+  pub steps: vector<integer>,
+  pub compound: boolean,
+  pub written: boolean
+}
+
+// A call handed what holds an assignment's place: the parameter, and the steps from it.
+pub struct HandedPlace {
+  pub callee: integer,
+  pub param: integer,
+  pub rest: vector<integer>
+}
+
+// `@FR-E-Asgn-Compound`: a compound assignment to be judged once every body is final
+// (`check_compound_writes`).
+pub struct CompoundCheck {
+  pub def_nr: integer,
+  pub root: integer,
+  pub op: text,
+  pub at: integer,
+  pub handed: vector<HandedPlace>
+}
+
 // `@FR-B-Disturb` — a write into what a call answers by `&`: the record written, the byte in it,
 // where, and the function the write is in.  Whether the record was looked up by its key is asked once every body is final.
 pub struct KeyWriteCheck {
@@ -681,6 +709,8 @@ pub struct El {
   pub match_subject_roots: vector<integer> = [],
   pub absent_subject_matches: vector<ir::Position> = [],
   pub guard_checks: vector<GuardCheck> = [],
+  pub open_assigns: vector<OpenAssign> = [],
+  pub compound_checks: vector<CompoundCheck> = [],
   pub key_write_checks: vector<KeyWriteCheck> = [],
   pub fn_link_edges: vector<FnLinkEdge> = [],
   pub subrule_edges: vector<SubruleEdge> = [],
