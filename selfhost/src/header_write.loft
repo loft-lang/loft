@@ -727,7 +727,7 @@ pub fn write_header_for_source(
       tail_c = if len(callees) > 0 { " {callees.join(" ")}" } else { "" };
       fact_lines += ["@calls {i} {own_fk}{tail_c}"];
 
-      for fp in scope_placed_facts::facts_of_fn(b, st, c_refuses, proof, d_nr) {
+      for fp in scope_placed_facts::facts_of_fn(b, c_refuses, proof, d_nr) {
         ans = scope_placed_facts::renumber_defs(fp.answer, from_defs, to_defs);
         fact_lines += ["@fact {i} {fp.name} {ans}"];
       }

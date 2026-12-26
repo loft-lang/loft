@@ -424,6 +424,9 @@ pub struct Data {
   pub answers_elsewhere: vector<integer>,
   // What placed functions do to their parameters (`param_walk::pack_param`), sorted.
   pub params_elsewhere: vector<integer>,
+  // By definition number: every `@fact` a function placed from its header carries, one
+  // `<name> <answer>` line each (`own::placed_fact`); "" for any other.
+  pub facts_elsewhere: vector<NameRef>,
 }
 
 // ---- Database type schema (src/database) ------------------------------------

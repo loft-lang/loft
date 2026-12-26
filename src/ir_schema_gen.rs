@@ -838,6 +838,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t84, "answers_elsewhere", vec_answers_elsewhere);
     let vec_params_elsewhere = db.vector(t0);
     db.field(t84, "params_elsewhere", vec_params_elsewhere);
+    let vec_facts_elsewhere = db.vector(t14);
+    db.field(t84, "facts_elsewhere", vec_facts_elsewhere);
     let t136 = db.vector(t80);
     let _ = t136; // may be unused
     let t137 = db.vector(t81);

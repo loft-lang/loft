@@ -10,12 +10,18 @@ use call_groups;
 use binds;
 use opt_non_sentinel;
 use ir_elem_pairs;
+use ir_loop_records;
+use scope_args;
+use scope_link_reaim;
+use scope_par_safety;
+use scope_place_result;
 
 pub const FACT_SUB_RULE_PURE = "sub_rule_pure";
 pub const FACT_APPENDS_ONLY = "appends_only";
 pub const FACT_FORWARDS_FOREIGN = "forwards_foreign";
 pub const FACT_SWAPS = "swaps";
 pub const FACT_WHOLE_REF = "whole_ref";
+pub const FACT_BUFFER_COMPLETE = "buffer_complete";
 pub const FACT_DISTURBS = "disturbs";
 pub const FACT_RETURN_PLACES = "return_places";
 pub const FACT_COMPOUND = "compound";
@@ -54,6 +60,7 @@ pub const ALL_FACT_NAMES = [
   "removes",
   "reassigns_ref",
   "frame_records",
+  "buffer_complete",
   "writes_buffer",
   "keeps_closure",
   "returns_non_sentinel",
@@ -246,7 +253,7 @@ pub fn writes_of_fn(b: ir::Bundle, d: integer) -> vector<integer> {
 }
 
 // Compute the carried `@fact` pairs of loft function `d` for header emission.
-pub fn facts_of_fn(b: ir::Bundle, st: per_file::PlacedState, c_refuses: vector<text>, proof: opt_non_sentinel::Proof, d: integer) -> vector<FactPair> {
+pub fn facts_of_fn(b: ir::Bundle, c_refuses: vector<text>, proof: opt_non_sentinel::Proof, d: integer) -> vector<FactPair> {
   out: vector<FactPair> = [];
   if d < 0 || d >= len(b.data.definitions) {
     return out;
@@ -255,11 +262,34 @@ pub fn facts_of_fn(b: ir::Bundle, st: per_file::PlacedState, c_refuses: vector<t
   if def.def_type != 1 || len(def.code) == 0 || (def.code[0]! is NdNull) {
     return out;
   }
-  if opt_non_sentinel::callee_returns_non_sentinel(b, proof, d) {
-    out += [FactPair { name: FACT_RETURNS_NON_SENTINEL, answer: "1" }];
+  if scope_par_safety::sub_rule_is_pure(b, d) {
+    out += [FactPair { name: FACT_SUB_RULE_PURE, answer: "" }];
   }
-  if binds::hidden_return_buffer_attr(def) != null && ir_elem_pairs::fills_its_buffer(b, d, []) {
-    out += [FactPair { name: FACT_FILLS_BUFFER, answer: "1" }];
+  seen: vector<scope_link_reaim::SeenCallee> = [];
+  if scope_link_reaim::callee_appends_only(b, d, seen) {
+    out += [FactPair { name: FACT_APPENDS_ONLY, answer: "" }];
+  }
+  buf = binds::hidden_return_buffer_attr(def);
+  if buf != null {
+    if ir_loop_records::buffer_complete(b, d, 0) {
+      out += [FactPair { name: FACT_BUFFER_COMPLETE, answer: "1" }];
+    }
+    if scope_place_result::writes_buffer_at_every_exit(b, d, buf!) {
+      out += [FactPair { name: FACT_WRITES_BUFFER, answer: "{buf!}" }];
+    }
+    if scope_place_result::callee_keeps_an_offered_record(b, d, buf!) {
+      out += [FactPair { name: FACT_KEEPS_OFFERED, answer: "{buf!}" }];
+    }
+  }
+  vw = scope_args::vector_writes_fact(b, d);
+  if vw != "" {
+    out += [FactPair { name: FACT_VECTOR_WRITES, answer: vw }];
+  }
+  if buf != null && ir_elem_pairs::fills_its_buffer(b, d, []) {
+    out += [FactPair { name: FACT_FILLS_BUFFER, answer: "" }];
+  }
+  if opt_non_sentinel::callee_returns_non_sentinel(b, proof, d) {
+    out += [FactPair { name: FACT_RETURNS_NON_SENTINEL, answer: "" }];
   }
   cr = c_refuses[d] ?? "";
   if cr != "" {

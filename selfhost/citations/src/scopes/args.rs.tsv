@@ -3,4 +3,3 @@ port	selfhost/src/scope.loft
 port	selfhost/src/scope_args.loft
 port	selfhost/src/scope_scan.loft
 registered	BOTH_BACKEND_SWITCHES.md	names the home doc of the `LOFT_NO_CHILD_REC_TAKES` switch, which is never carried
-registered	@PLN249	the port neither writes nor reads the `vector_writes` header fact: `writes_vector_at` reads a callee without a body as one that may write the vector, so the append rewrite declines for a callee placed from a header (read)

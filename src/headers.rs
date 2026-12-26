@@ -1195,20 +1195,8 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     data.never_mints_elsewhere
         .extend(header.never_mints.iter().map(|&i| placed[i as usize]));
     for (i, name, answer) in &header.facts {
-        let (base, parsed) = match name.strip_suffix(crate::scopes::PARSED) {
-            Some(base) => (base, true),
-            None => (name.as_str(), false),
-        };
-        if let Some(fact) = crate::scopes::fact_name(base)
-            && let Some(answer) = renumber_defs(answer, |d| placed.get(d as usize).copied())
-        {
-            let at = (placed[*i as usize], fact);
-            if parsed {
-                let answer = answer.strip_prefix('=').map(str::to_string);
-                data.parsed_facts_elsewhere.insert(at, answer);
-            } else {
-                data.facts_elsewhere.insert(at, answer);
-            }
+        if let Some(answer) = renumber_defs(answer, |d| placed.get(d as usize).copied()) {
+            put_fact(data, placed[*i as usize], name, answer);
         }
     }
     for &(i, p, bits) in &header.closure_params {
@@ -1257,6 +1245,60 @@ pub fn pack_params(data: &Data) -> Vec<i64> {
         .collect();
     out.sort_unstable();
     out
+}
+
+/// Every [`Header::facts`] answer of the functions placed from a header as the IR image holds
+/// them (`own::placed_fact` of the port): by definition number, one `<name> <answer>` line per
+/// fact in the order of the names, an answer of the body as parsed under its `@p` name.
+#[must_use]
+pub fn pack_facts(data: &Data) -> Vec<String> {
+    let mut lines: Vec<(u32, String)> = data
+        .facts_elsewhere
+        .iter()
+        .map(|((d, name), answer)| (*d, format!("{name} {answer}\n")))
+        .chain(
+            data.parsed_facts_elsewhere
+                .iter()
+                .map(|((d, name), answer)| {
+                    let answer = answer
+                        .as_ref()
+                        .map_or_else(|| "-".to_string(), |a| format!("={a}"));
+                    (*d, format!("{name}{} {answer}\n", crate::scopes::PARSED))
+                }),
+        )
+        .collect();
+    lines.sort_unstable();
+    let mut out: Vec<String> = Vec::new();
+    for (d, line) in lines {
+        out.resize(out.len().max(d as usize + 1), String::new());
+        out[d as usize].push_str(&line);
+    }
+    out
+}
+
+/// Record in `data` the facts of function `d` as [`pack_facts`] wrote them.
+pub fn unpack_facts(data: &mut Data, d: u32, lines: &str) {
+    for line in lines.lines() {
+        let (name, answer) = line.split_once(' ').unwrap_or((line, ""));
+        put_fact(data, d, name, answer.to_string());
+    }
+}
+
+/// Record that placed function `d` answers `answer` for the fact `name` writes.
+fn put_fact(data: &mut Data, d: u32, name: &str, answer: String) {
+    let (base, parsed) = match name.strip_suffix(crate::scopes::PARSED) {
+        Some(base) => (base, true),
+        None => (name, false),
+    };
+    let Some(fact) = crate::scopes::fact_name(base) else {
+        return;
+    };
+    if parsed {
+        let answer = answer.strip_prefix('=').map(str::to_string);
+        data.parsed_facts_elsewhere.insert((d, fact), answer);
+    } else {
+        data.facts_elsewhere.insert((d, fact), answer);
+    }
 }
 
 /// Record in `data` one fact [`pack_params`] packed.

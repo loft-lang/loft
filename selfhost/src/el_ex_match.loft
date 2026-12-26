@@ -45,6 +45,7 @@ use el_diag;
 use el_ex_object;
 use el_ex_place;
 use scope_par_writes;
+use scope_par_safety;
 use el_ex_substitute;
 
 fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
@@ -4813,96 +4814,6 @@ fn check_match_guards(e: el::El) {
   }
 }
 
-fn nodes_sub_rule_pure(e: el::El, n: ir::Node, visited: &vector<integer>, pure_memo: &vector<integer>) -> boolean {
-  match n {
-    NdSpan { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
-    NdCallRef => false,
-    NdCall { def_nr: c, args } => {
-      if !walk_sub_rule_pure(e, c, visited, pure_memo) {
-        return false;
-      }
-      for a in args {
-        if !nodes_sub_rule_pure(e, a, visited, pure_memo) {
-          return false;
-        }
-      }
-      true
-    },
-    NdBlock { block } => {
-      for op in block[0].operators {
-        if !nodes_sub_rule_pure(e, op, visited, pure_memo) {
-          return false;
-        }
-      }
-      true
-    },
-    NdLoop { block } => {
-      for op in block[0].operators {
-        if !nodes_sub_rule_pure(e, op, visited, pure_memo) {
-          return false;
-        }
-      }
-      true
-    },
-    NdInsert { items } => {
-      for it in items {
-        if !nodes_sub_rule_pure(e, it, visited, pure_memo) {
-          return false;
-        }
-      }
-      true
-    },
-    NdTuple { items } => {
-      for it in items {
-        if !nodes_sub_rule_pure(e, it, visited, pure_memo) {
-          return false;
-        }
-      }
-      true
-    },
-    NdParallel { arms } => {
-      for a in arms {
-        if !nodes_sub_rule_pure(e, a, visited, pure_memo) {
-          return false;
-        }
-      }
-      true
-    },
-    NdIf { cond, t, f } => nodes_sub_rule_pure(e, cond, visited, pure_memo) && nodes_sub_rule_pure(e, t, visited, pure_memo) && nodes_sub_rule_pure(e, f, visited, pure_memo),
-    NdIter { create, next, init } => nodes_sub_rule_pure(e, create, visited, pure_memo) && nodes_sub_rule_pure(e, next, visited, pure_memo) && nodes_sub_rule_pure(e, init, visited, pure_memo),
-    NdSet { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
-    NdTuplePut { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
-    NdReturn { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
-    NdDrop { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
-    NdYield { inner } => nodes_sub_rule_pure(e, inner, visited, pure_memo),
-    _ => true
-  }
-}
-
-fn walk_sub_rule_pure(e: el::El, d_nr: integer, visited: &vector<integer>, pure_memo: &vector<integer>) -> boolean {
-  if pure_memo.contains(d_nr) || visited.contains(d_nr) {
-    return true;
-  }
-  visited += [d_nr];
-  if d_nr < 0 || d_nr >= len(e.b.data.definitions) {
-    return false;
-  }
-  df = el::def(e, d_nr);
-  if df.def_type != el::DT_FUNCTION {
-    return false;
-  }
-  if df.purity == 1 || df.purity == 5 {
-    return true;
-  }
-  if df.purity == 2 || df.purity == 3 || df.purity == 4 || df.purity == 6 {
-    return false;
-  }
-  if len(df.code) == 0 {
-    return true;
-  }
-  nodes_sub_rule_pure(e, df.code[0]!, visited, pure_memo)
-}
-
 fn rule_display_name(e: el::El, d_nr: integer) -> text {
   nm = el::def(e, d_nr).name;
   if nm.starts_with("n_") {
@@ -4929,7 +4840,7 @@ fn check_subrule_wellformedness(e: el::El) {
       continue;
     }
     visited: vector<integer> = [];
-    if !walk_sub_rule_pure(e, edge.callee, visited, pure_memo) {
+    if !scope_par_safety::walk_sub_rule_pure(e.b, edge.callee, visited, pure_memo, true) {
       rname = rule_display_name(e, edge.callee);
       el::diag_error(e, edge.at, "sub-rule `{rname}` is not pure — a cursor `match` may invoke it speculatively (even when its arm is not taken) and backtrack over it, so its side effects would be observable; a sub-rule must only advance the cursor and return (no I/O, host mutation, or randomness)");
     } else {

@@ -1,5 +1,3 @@
 uncarried	0
 port	selfhost/src/scope_place_result.loft
-registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
 registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
-registered	@PLN249	the port neither writes nor reads the `writes_buffer` and `keeps_offered` header facts: `chain_writes_buffer_inner` answers no for a callee whose body is no block, so a callee placed from a header gets no placed result and no offered record (read)

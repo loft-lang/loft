@@ -1,6 +1,5 @@
 uncarried	0
 port	selfhost/src/scope_placed_facts.loft
-registered	@FR-R-CompleteWrite	the port owes it: the fact a file built alone reads of a placed callee is part of the per-file build, which has no port yet (@PLN249 B11)
 registered	@FR-R-Rebind	the port owes it: the fact a file built alone reads of a placed callee is part of the per-file build, which has no port yet (@PLN249 B11)
 registered	@FR-R-CompleteWrite	The port asks the rule where it lowers a record return; the header fact that carries it to another file is not ported.	selfhost/src/ir_complete_write.loft
 registered	@FR-R-Rebind	The port asks the rule where it lowers the call; the header fact that carries it to another file is not ported.	selfhost/src/el_ex_copy.loft

@@ -347,3 +347,4 @@ doc/claude/plans/253-cycle-member-alone/probes/cycle_member/cycle_pairs.py	--hel
 doc/claude/plans/253-cycle-member-alone/probes/lil/header_lines.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/lil/library_bodies.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/lil/placed_answers.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/lil/placed_callees.py	--help

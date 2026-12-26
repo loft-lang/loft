@@ -505,6 +505,12 @@ fn callee_writes_buffer_at_every_exit(b: ir::Bundle, bs: Bodies, fn_nr: integer,
   chain_writes_buffer(b, bs, fn_nr, buf_idx, active)
 }
 
+// The same clause of a function's own body, as a header carries it (`writes_buffer`).
+pub fn writes_buffer_at_every_exit(b: ir::Bundle, fn_nr: integer, buf_idx: integer) -> boolean {
+  f = b.data.definitions[fn_nr]!.variables;
+  callee_writes_buffer_at_every_exit(b, Bodies { d_nr: -1, code: ir::NdNull, f: f, refused_nrs: [] }, fn_nr, buf_idx)
+}
+
 // `@FR-H-RefHome` (`callee_keeps_an_offered_record`): may a caller hand callee `fn_nr` a record
 // claimed in another store as its buffer (argument `buf_idx`)?  Every exit writes that buffer as
 // a literal (the callee clause above), and every mint of it stands in the else arm of the
@@ -515,6 +521,11 @@ fn callee_writes_buffer_at_every_exit(b: ir::Bundle, bs: Bodies, fn_nr: integer,
 pub fn callee_keeps_an_offered_record(b: ir::Bundle, fn_nr: integer, buf_idx: integer) -> boolean {
   if fn_nr < 0 || fn_nr >= defs_len(b) {
     return false;
+  }
+  // @PLN249 B10 — a callee placed from its header answers as its body did.
+  placed = own::placed_names(b, fn_nr, "keeps_offered", buf_idx);
+  if placed != null {
+    return placed!;
   }
   def = b.data.definitions[fn_nr]!;
   bs = Bodies { d_nr: -1, code: ir::NdNull, f: def.variables, refused_nrs: [] };
@@ -596,6 +607,11 @@ fn chain_writes_buffer(b: ir::Bundle, bs: Bodies, fn_nr: integer, buf_idx: integ
 struct Exits { buf_var: integer, active: vector<integer>, count: integer = 0, ok: boolean = true }
 
 fn chain_writes_buffer_inner(b: ir::Bundle, bs: Bodies, fn_nr: integer, buf_idx: integer, active: vector<integer>) -> boolean {
+  // @PLN249 B10 — a callee placed from its header answers as its body did.
+  placed = own::placed_names(b, fn_nr, "writes_buffer", buf_idx);
+  if placed != null {
+    return placed!;
+  }
   def = b.data.definitions[fn_nr]!;
   attr = def.attributes[buf_idx];
   if attr == null {

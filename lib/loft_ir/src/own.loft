@@ -1578,6 +1578,48 @@ pub fn placed_answer(b: ir::Bundle, d: integer) -> Answer? {
   Answer { kind: v % 4, base: v / 128, delivery: v / 4 % 4, never_mints: v / 16 % 2 == 1, buffers: v / 32 % 4 }
 }
 
+// The `@fact` `name` of function `d` as its header says it: null where `d` is not placed from one
+// (ask its body), `ABSENT` where the header holds no such line, else the answer.  `parsed` asks
+// what the body answered as parsed, which is what a reader before the scope pass reads there.
+pub const ABSENT = "\x01absent";
+
+pub fn placed_fact(b: ir::Bundle, d: integer, name: text, parsed: boolean = false) -> text? {
+  if (b.data.answers_elsewhere[d] ?? 0) <= 0 {
+    return null;
+  }
+  lines = b.data.facts_elsewhere[d];
+  if lines == null {
+    return ABSENT;
+  }
+  if parsed {
+    was = fact_line(lines!.name, "{name}@p");
+    if was != ABSENT {
+      return if was.starts_with("=") { was[1..was.size()] } else { ABSENT };
+    }
+  }
+  fact_line(lines!.name, name)
+}
+
+// The answer on the line of `lines` that starts with `name`.
+fn fact_line(lines: text, name: text) -> text {
+  for l in lines.split('\n') {
+    if l.starts_with("{name} ") {
+      return l[name.size() + 1..l.size()];
+    }
+  }
+  ABSENT
+}
+
+// Does placed function `d` answer `name` with parameter `p` among its numbers?  Null where `d` is
+// not placed from a header.
+pub fn placed_names(b: ir::Bundle, d: integer, name: text, p: integer) -> boolean? {
+  a = placed_fact(b, d, name);
+  if a == null {
+    return null;
+  }
+  a!.split(' ').contains("{p}")
+}
+
 // The class of answer `a` (`use_analysis::own_of_code`).
 fn class_of(a: Answer) -> Own {
   match a.kind {

@@ -667,6 +667,8 @@ pub fn materialize_data_at(stores: &mut Stores, root: DbRef, data: &Data) {
     for packed in crate::headers::pack_params(data) {
         params.push(stores).set_field_int(stores, 0, packed);
     }
+    let facts = crate::headers::pack_facts(data);
+    name_list(stores, &r, ds::DATA_FACTS_ELSEWHERE, &facts);
 }
 
 // ─── Database type schema materializer (D2a) ─────────────────────────────────

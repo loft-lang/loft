@@ -1,0 +1,56 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker: may a cursor `match` run a sub-rule it can undo?
+
+use ir;
+use own;
+use el;
+use scope_fn;
+
+// `@FR-WF-Pure`: is sub-rule `d` free of effects a program can see beyond its cursor?  Observable
+// I/O, random numbers and `par` are not; a write of the parent's records and a native no one
+// marked are.  A recursion is taken as pure, a call of a function value is not.
+pub fn sub_rule_is_pure(b: ir::Bundle, d: integer) -> boolean {
+  visited: vector<integer> = [];
+  walk_sub_rule_pure(b, d, visited, [], false)
+}
+
+// The same, over the callees not in `known` (pure ones); `visited` collects what it read.  `parsed`
+// asks a function placed from its header what its body answered before the scope pass.
+pub fn walk_sub_rule_pure(b: ir::Bundle, d: integer, visited: &vector<integer>, known: vector<integer>, parsed: boolean) -> boolean {
+  if known.contains(d) || visited.contains(d) {
+    return true;
+  }
+  visited += [d];
+  def = b.data.definitions[d] ?? return false;
+  if def.def_type != el::DT_FUNCTION {
+    return false;
+  }
+  if def.purity == 1 || def.purity == 5 {
+    return true;
+  }
+  if def.purity == 2 || def.purity == 3 || def.purity == 4 || def.purity == 6 {
+    return false;
+  }
+  // @PLN249 B10 — a callee placed from its header answers as its body did.
+  fact = own::placed_fact(b, d, "sub_rule_pure", parsed);
+  if fact != null {
+    return fact! != own::ABSENT;
+  }
+  nodes_pure(b, def.code[0] ?? ir::NdNull, visited, known, parsed)
+}
+
+fn nodes_pure(b: ir::Bundle, n: ir::Node, visited: &vector<integer>, known: vector<integer>, parsed: boolean) -> boolean {
+  match n {
+    NdCallRef => { return false; },
+    NdCall { def_nr } => if !walk_sub_rule_pure(b, def_nr, visited, known, parsed) { return false; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if !nodes_pure(b, c, visited, known, parsed) {
+      return false;
+    }
+  }
+  true
+}

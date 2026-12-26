@@ -59,7 +59,7 @@ pub fn new(kind: integer) -> ParamWalk {
 
 // Is `f` answered — finally, or (inside a cycle still being walked) so far?  Asked about an
 // open function it notes the cycle: the asking frame's low-link reaches `f`'s index.
-fn known(w: &ParamWalk, f: integer) -> boolean {
+fn known(w: ParamWalk, f: integer) -> boolean {
   if w.done[f] != null {
     return true;
   }
@@ -91,14 +91,14 @@ fn answer(w: ParamWalk, f: integer) -> vector<boolean> {
 }
 
 // A function without a body, or without parameters: it writes none of them.
-fn leaf(w: &ParamWalk, f: integer, n: integer) -> vector<boolean> {
+fn leaf(w: ParamWalk, f: integer, n: integer) -> vector<boolean> {
   none: vector<boolean> = [for _ in 0..n { false }];
   w.done += [PwDone { f: f, w: none }];
   [for _ in 0..n { false }]
 }
 
 // Open `f` before its body is walked.
-fn enter(w: &ParamWalk, f: integer, n: integer) {
+fn enter(w: ParamWalk, f: integer, n: integer) {
   idx = w.next;
   w.next += 1;
   none: vector<boolean> = [for _ in 0..n { false }];
@@ -108,7 +108,7 @@ fn enter(w: &ParamWalk, f: integer, n: integer) {
 }
 
 // Join `out` into open `f`'s answer; did it grow?
-fn grow(w: &ParamWalk, f: integer, out: vector<boolean>) -> boolean {
+fn grow(w: ParamWalk, f: integer, out: vector<boolean>) -> boolean {
   o = w.open[f];
   if o == null {
     return false;
@@ -134,8 +134,8 @@ fn grow(w: &ParamWalk, f: integer, out: vector<boolean>) -> boolean {
 // Close `f` after its body's own answer `out`: the members of the cycle `f` is the first of,
 // when they must be walked again to their fixpoint (then `settled` closes them), else none —
 // `f` is then final, or one of a cycle a function still open settles.
-fn leave(w: &ParamWalk, f: integer, out: vector<boolean>) -> vector<integer> {
-  grow(w, f, out);
+fn leave(w: ParamWalk, f: integer, out: vector<boolean>) -> vector<integer> {
+  _ = grow(w, f, out);
   o = w.open[f];
   idx = o!.idx;
   last = len(w.lows) - 1;
@@ -159,7 +159,7 @@ fn leave(w: &ParamWalk, f: integer, out: vector<boolean>) -> vector<integer> {
       members += [s];
     }
   }
-  while len(w.stack) > at {
+  for _ in members {
     w.stack.remove(len(w.stack) - 1);
   }
   if len(members) > 1 || w.looped.contains(f) {
@@ -171,12 +171,12 @@ fn leave(w: &ParamWalk, f: integer, out: vector<boolean>) -> vector<integer> {
 }
 
 // The cycle `members` reached its fixpoint: their answers are final.
-fn settled(w: &ParamWalk, members: vector<integer>) {
+fn settled(w: ParamWalk, members: vector<integer>) {
   w.settling -= 1;
   close(w, members);
 }
 
-fn close(w: &ParamWalk, members: vector<integer>) {
+fn close(w: ParamWalk, members: vector<integer>) {
   for m in members {
     o = w.open[m];
     if o != null {
@@ -184,14 +184,7 @@ fn close(w: &ParamWalk, members: vector<integer>) {
       w.open[m] = null;
       w.done += [PwDone { f: m, w: a }];
     }
-    i = 0;
-    while i < len(w.looped) {
-      if w.looped[i]! == m {
-        w.looped.remove(i);
-      } else {
-        i += 1;
-      }
-    }
+    w.looped = [for x in w.looped if x != m { x }];
   }
 }
 
@@ -202,7 +195,7 @@ pub fn idle(w: ParamWalk) -> boolean {
 
 // For each parameter of `f`, does `f` do to it what `w` asks — here or by a callee it is handed
 // on to?
-pub fn query(b: ir::Bundle, f: integer, w: &ParamWalk) -> vector<boolean> {
+pub fn query(b: ir::Bundle, f: integer, w: ParamWalk) -> vector<boolean> {
   if known(w, f) {
     return answer(w, f);
   }
@@ -254,7 +247,7 @@ fn placed_param(b: ir::Bundle, f: integer, kind: integer, p: integer) -> boolean
 }
 
 // What `f`'s own body does, its callees asked through `w`: one step of the walk's fixpoint.
-fn here(b: ir::Bundle, f: integer, w: &ParamWalk) -> vector<boolean> {
+fn here(b: ir::Bundle, f: integer, w: ParamWalk) -> vector<boolean> {
   def = b.data.definitions[f]!;
   code = def.code[0]!;
   out = [for _ in 0..len(def.attributes) { false }];
@@ -283,7 +276,7 @@ fn slot(b: ir::Bundle, f: integer, v: integer, n: integer, kind: integer) -> int
   }
 }
 
-fn collect(b: ir::Bundle, f: integer, code: ir::Node, out: &vector<boolean>, w: &ParamWalk) {
+fn collect(b: ir::Bundle, f: integer, code: ir::Node, out: &vector<boolean>, w: ParamWalk) {
   u = el_ir::unspan(code);
   n = len(out);
   match u {

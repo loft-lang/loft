@@ -2,4 +2,3 @@ uncarried	0
 port	selfhost/src/scope_link_reaim.loft
 port	selfhost/src/scope_view_walk.loft
 registered	@C105	in-table hash entry layout runs on the shared C runtime; keyed_follow re-aims past OpFinishRecord	selfhost/src/scope_link_reaim.loft
-registered	@PLN249	the port owes it: under the per-file build (probed, a wrong answer: probes/per-file/scopes_link_reaim) `callee_appends_only` (selfhost/src/scope_link_reaim.loft) answers true for any callee without a body, a placed one included, and the header the port writes carries no `appends_only` fact — loft-in-loft parity, @PLN91

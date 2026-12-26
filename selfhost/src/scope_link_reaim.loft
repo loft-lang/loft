@@ -13,6 +13,7 @@ use ir;
 use scope_fn;
 use scope_args;
 use binds;
+use own;
 use opt_vr_leaves;
 
 pub const BLOCK_STRIDE = 100000;
@@ -1093,6 +1094,11 @@ pub fn callee_appends_only(b: ir::Bundle, d: integer, seen: &vector<SeenCallee>)
   def = b.data.definitions[d]!;
   if is_reshape_op(def.name) {
     return false;
+  }
+  // @PLN249 B10 — a callee placed from its header answers as its body did.
+  fact = own::placed_fact(b, d, "appends_only");
+  if fact != null {
+    return fact! != own::ABSENT;
   }
   code = def.code[0] ?? ir::NdNull;
   if code is NdNull {

@@ -828,6 +828,10 @@ pub fn try_place_library(
   for fl in hdr.facts {
     if fl.idx >= 0 && fl.idx < len(placed_own) {
       pd = placed_own[fl.idx]!;
+      while len(e.b.data.facts_elsewhere) <= pd {
+        e.b.data.facts_elsewhere += [ir::NameRef { name: "" }];
+      }
+      e.b.data.facts_elsewhere[pd].name += "{fl.name} {scope_placed_facts::renumber_defs(fl.answer, from_defs, to_defs)}\n";
       if fl.name.ends_with(scope_placed_facts::PARSED_SUFFIX) {
         base_nm = fl.name[0..fl.name.size() - 2];
         if fl.answer == "-" {

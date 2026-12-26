@@ -23,6 +23,7 @@ use scope_scan_set;
 use scope_handoff;
 use scope_move_elide;
 use opt_names;
+use opt_writes;
 use lower;
 use scope_handoff;
 use scope_backings;
@@ -1869,8 +1870,7 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, depth: integer) -> b
           if p.constant {
             continue;
           }
-          native = len(d.code) == 0 || scope_fn::unspan(d.code[0]!) is NdNull;
-          if scope_fn::base(p.typedef[0] ?? ir::TyVoid) is TyRefVar || native || depth >= 6 || writes_vector_at(b, d.code[0]!, k, depth + 1) {
+          if scope_fn::base(p.typedef[0] ?? ir::TyVoid) is TyRefVar || callee_writes_vector(b, def_nr, k, depth + 1) {
             return true;
           }
         }
@@ -1884,6 +1884,58 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, depth: integer) -> b
     }
   }
   false
+}
+
+const WRITES_DEPTH = 6;
+
+// Does callee `d` write the vector its parameter `k` holds, asked `depth` calls down from the
+// append?  Past `WRITES_DEPTH`, and for a callee with no body, it may; one placed from its header
+// answers as its body did, at the same depth (@PLN249 B10).
+fn callee_writes_vector(b: ir::Bundle, d: integer, k: integer, depth: integer) -> boolean {
+  if scalar_param(b, d, k) {
+    return false;
+  }
+  if depth > WRITES_DEPTH {
+    return true;
+  }
+  fact = own::placed_fact(b, d, "vector_writes");
+  if fact != null {
+    for t in fact!.split(' ') {
+      if t.starts_with("{k}:") && t[t.find(":")! + 1..t.size()].contains("{depth}") {
+        return true;
+      }
+    }
+    return false;
+  }
+  code = b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  scope_fn::unspan(code) is NdNull || writes_vector_at(b, code, k, depth)
+}
+
+fn scalar_param(b: ir::Bundle, d: integer, k: integer) -> boolean {
+  p = b.data.definitions[d]!.attributes[k];
+  p != null && opt_writes::is_scalar(p!.typedef[0] ?? ir::TyVoid)
+}
+
+// The answer a header carries for `d` (`vector_writes`): each parameter `k` whose vector the body
+// writes at some depth, as `k:<depths>`.
+pub fn vector_writes_fact(b: ir::Bundle, d: integer) -> text {
+  def = b.data.definitions[d]!;
+  out: vector<text> = [];
+  for k in 0..len(def.attributes) {
+    if scalar_param(b, d, k) {
+      continue;
+    }
+    depths = "";
+    for t in 1..=WRITES_DEPTH {
+      if writes_vector_at(b, def.code[0]!, k, t) {
+        depths += "{t}";
+      }
+    }
+    if depths != "" {
+      out += ["{k}:{depths}"];
+    }
+  }
+  out.join(" ")
 }
 
 // A vector's contents taken into a `__lift_N` store of
