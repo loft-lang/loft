@@ -496,7 +496,7 @@ pub struct ReBind {
     /// `v` has an owner witness that releases its stores (`@FR-O-Witness`).
     pub witnessed: bool,
     /// `v` is a captured local with no owner witness, and this bind gives it a store of its own
-    /// (`captured_arm`): the slot names nothing the copy may refill, and nothing is released.
+    /// (`captured_call_arm`): the slot names nothing the copy may refill, and nothing is released.
     pub captured_bind: bool,
     /// `v` adopted a construction buffer's store, which that buffer releases (loft#1522).
     pub buffer_kept: bool,
@@ -1201,7 +1201,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
         stash_distinct: false,
         stash_for_null_only,
     };
-    if let Some(arm) = captured_arm(data, d_nr, function, v, value, &rb) {
+    if let Some(arm) = captured_call_arm(data, d_nr, function, v, value, &rb) {
         rb.arm = arm;
         rb.captured_bind = true;
     } else {
@@ -1886,15 +1886,16 @@ fn re_arm(
     ReArm::Plain
 }
 
-/// `@FR-B-Copy`, `@FR-L-CapHeap` — the arm of a bind into a CAPTURED local that has no owner
-/// witness.  By the proxy such a local owns nothing (`Function::owns_its_binding`), because the
-/// closure record owns the store it named at the build; that settles who frees, and not what the
-/// bind leaves in the local.  Bound plainly, `k = j` with `j` a view of `x` handed `x`'s store to
-/// the record, and both released it.  So the bind is lowered as the local's first bind is
-/// ([`first_arm`]): the two differ only in that a null went into the slot earlier, for a local
-/// read by a `??` before the closure is built.  `None` for every other local, and for a value
-/// that reads the local.  `LOFT_NO_CAPTURED_BIND_COPY=1` answers `None` everywhere.
-fn captured_arm(
+/// `@FR-B-Copy`, `@FR-L-CapHeap` — the arm of a bind of a loft function's answer into a CAPTURED
+/// local that has no owner witness.  By the proxy such a local owns nothing
+/// (`Function::owns_its_binding`), because the closure record owns the store it named at the
+/// build; that settles who frees, and not what the bind leaves in the local.  Bound plainly,
+/// `k = part(x)` left `k` in `x`'s store, which the record then released too.  So the call joins or
+/// copies as it does at the local's first bind ([`first_arm`]): the two differ only in that a null
+/// went into the slot earlier, for a local a `??` reads before the closure is built.  A whole
+/// local has [`captured_whole_copy`] and a projection its own arm.
+/// `LOFT_NO_CAPTURED_BIND_COPY=1` answers `None`.
+fn captured_call_arm(
     data: &Data,
     d_nr: u32,
     function: &Function,
@@ -1916,17 +1917,14 @@ fn captured_arm(
     {
         return None;
     }
+    let fn_nr = crate::use_analysis::callee_of(data, d_nr, value)?;
     match first_arm(data, d_nr, function, v, value) {
-        FirstArm::RecordVarCopy { src, d_nr } => Some(ReArm::VarCopy { src, d_nr }),
-        FirstArm::ElementCopy { d_nr } => Some(ReArm::ElementCopy { d_nr }),
-        FirstArm::CallCopy { d_nr: rec } | FirstArm::NullableCallCopy { d_nr: rec } => {
-            crate::use_analysis::callee_of(data, d_nr, value)
-                .map(|fn_nr| ReArm::CallCopy { d_nr: rec, fn_nr })
+        FirstArm::CallCopy { d_nr } | FirstArm::NullableCallCopy { d_nr } => {
+            Some(ReArm::CallCopy { d_nr, fn_nr })
         }
-        FirstArm::CallRefJoin { d_nr, base }
-        | FirstArm::NullableCallJoin { d_nr, base }
-        | FirstArm::CallJoin { d_nr, base } => Some(ReArm::Join { d_nr, base }),
-        FirstArm::OpaqueCallRef { rec } => Some(ReArm::OpaqueCallRef { rec }),
+        FirstArm::CallJoin { d_nr, base } | FirstArm::NullableCallJoin { d_nr, base } => {
+            Some(ReArm::Join { d_nr, base })
+        }
         _ => None,
     }
 }

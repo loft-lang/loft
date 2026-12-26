@@ -162,6 +162,19 @@ pub fn captured_whole_copy(b: ir::Bundle, f: ir::Function, v: integer, value: ir
   if hd != null && sd != null && own::copies_as(b, hd!, sd!) { src } else { -1 }
 }
 
+// `@FR-B-Copy`, `@FR-L-CapHeap` — is this a CAPTURED local, whose slot was made null earlier, bound
+// to the answer of a loft function?  It owns nothing by the proxy, because the closure record owns
+// the store it named at the build; bound plainly, `k = part(x)` left `k` in `x`'s store, which the
+// record then released too.  So the call joins or copies as it does at a first bind.
+pub fn captured_call_bind(b: ir::Bundle, defs: own::Defs, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  if !is_captured(f, v) || f.variables[v]!.argument || own::is_skip_free(f, v) || !has_no_deps(tp(f, v))
+      || f.variables[v]!.view_elided || !is_call_node(value, true) || env_variable("LOFT_NO_CAPTURED_BIND_COPY") != null {
+    return false;
+  }
+  callee = callee_of(b, defs, value);
+  callee != null && is_loft_defined(b.data.definitions[callee!]!) && own::heap_def_nr_bare(first_bind_shape(tp(f, v))) != null
+}
+
 pub fn copies_captured_projection(f: ir::Function, v: integer) -> boolean {
   in_range(f, v) && f.variables[v]!.captured && f.variables[v]!.materialised && env_variable("LOFT_NO_CAPTURED_ELEMENT_COPY") == null
 }
@@ -3852,6 +3865,21 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
       rb.arm = "R2c";
       rb.rec = own::heap_def_nr(tp)!;
       rb.src = whole;
+      return rb;
+    }
+  }
+  if !owned_r && !buffer_kept && !witnessed && !s1 && !reads_v && !new_record && captured_call_bind(b, defs, f, v, value) {
+    call_base = join_base(b, own_ops, defs, d, f, value, v);
+    call_rec = join_record(shape);
+    if call_base != null && call_base! != own::MAX && call_base! != v && call_rec != null {
+      rb.arm = "R1";
+      rb.rec = call_rec!;
+      rb.base = call_base!;
+      return rb;
+    }
+    if !return_adopts_fresh_store(b.data.definitions[callee!]!) && !adopts_minted_at_bind(b, own_ops, f, v, value) {
+      rb.arm = "R2b";
+      rb.rec = own::heap_def_nr_bare(shape)!;
       return rb;
     }
   }

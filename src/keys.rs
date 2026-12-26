@@ -4106,9 +4106,9 @@ pub fn kept_capture_witness() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_KEPT_CAPTURE_WITNESS"))
 }
 
-/// `LOFT_NO_CAPTURED_BIND_COPY=1` — a captured local bound after an early null keeps the plain
-/// bind (`bind_lowering::captured_arm`): `k = j` leaves `k` in the store `j` views, and the
-/// closure record and that store's owner both free it (`@FR-B-Copy`, `@FR-L-CapHeap`).
+/// `LOFT_NO_CAPTURED_BIND_COPY=1` — a captured local bound to a call's answer after an early null
+/// keeps the plain bind (`bind_lowering::captured_call_arm`): `k = part(x)` leaves `k` in `x`'s
+/// store, and the closure record and `x`'s owner both free it (`@FR-B-Copy`, `@FR-L-CapHeap`).
 #[must_use]
 pub fn captured_bind_copy_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
