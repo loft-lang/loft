@@ -29,6 +29,20 @@ It is now refused.  Write the source by its own name in the closure (`s = 7`, `o
 count the closure keeps to itself, copy it first (`c = q`) and count in `c`.  Links to records and
 collections write through as before.
 
+**An object that refers to a record of a loop may not be kept past the loop.**  A graphics
+material refers to the shader it was made from.  In
+
+```
+for i in 0..3 { s = win.shader(vert, frag[i])!; mat = s.material(); }
+```
+
+each `s` ends with its pass, and a `mat` used after the loop silently drew with whatever shader
+was made next.  This is now refused, for any `reference<T>` field a function or method fills
+from its argument.  Three ways out: declare `s` before the loop, use `mat` inside the pass
+only, or keep the shaders in a vector declared beside `mat` and name them there
+(`shaders += [s]; mat = shaders[-1]!.material();`).  A plain `s = shaders[i]!` is a copy that
+ends with the pass too: write `shaders[i]!.material()`, `s = &shaders[i]`, or `for s in shaders`.
+
 **A method named `map`, `filter` or `reduce` on a generator or a keyed collection is refused.**
 The standard library answers those calls, as it does `filter` on a vector, which was refused
 already.  A library with such a method on the path changed what `g.filter(p)` did in a program

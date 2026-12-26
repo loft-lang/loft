@@ -528,6 +528,10 @@ through calls: what it cannot see, no `deps` can.
   choice, a staged temp, a hidden view), through the reference another holder carries (`h.r`, in
   the caller too: `ParamPair::carried`), and from a call's answer or a view of a holder into the
   local or place that takes it (`Walk::view_bind`, `Walk::copy`).
+- A name of a place holds no record of its own (a loop variable, a `&` link, the temporary of
+  `xs[i]!`: `Walk::viewed`): what it names lasts as long as the variable that owns the place, of
+  several the one that ends first (`Walk::home_life`).  A plain `s = xs[i]!` is a copy (`(B-Copy)`),
+  whose record ends with `s`.
 - `LOFT_NO_REF_HOME=1` withholds all of it: the bisect step ([BOTH_BACKEND_SWITCHES.md](../BOTH_BACKEND_SWITCHES.md)).
 
 **Where `(H-RefSet)` holds in the code.** `Parser::towards_set` lowers an assignment to a

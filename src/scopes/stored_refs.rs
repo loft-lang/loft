@@ -769,6 +769,7 @@ fn run(
         last_set: HashMap::default(),
         last_order: HashMap::default(),
         staged: HashMap::default(),
+        binds: std::cell::OnceCell::new(),
         assignments: 0,
         holds: HashMap::default(),
         found: Vec::new(),
@@ -884,6 +885,8 @@ struct Walk<'a> {
     /// A temp a stored reference was staged in, with the value it was bound to
     /// (`Parser::stage_reference`): the reference written from it is any that value answers.
     staged: HashMap<u16, Value>,
+    /// Per variable, the variables its values are places of ([`Self::viewed`]), read once.
+    binds: std::cell::OnceCell<HashMap<u16, Option<Vec<u16>>>>,
     /// The assignments walked so far.
     assignments: usize,
     /// The references each local holder carries, for the copies made of it.
@@ -1559,9 +1562,102 @@ impl Walk<'_> {
     /// assignment with nothing emptied, so its value lasts one pass of the innermost loop
     /// between its declaring block and the assignment.  An expression's own block (a
     /// literal's) ends nothing: the temporary it fills is declared outside it.
+    ///
+    /// A place's own name (`for s in xs`, `s = &xs[i]`, the temporary of `xs[i]!`) holds no
+    /// record: what it names lasts as long as the variable that owns it ([`Self::viewed`]).
     fn home_life(&self, home: u16) -> Option<Vec<u32>> {
+        let mut owners = Vec::new();
+        self.owners_of(home, &mut vec![], &mut owners);
+        owners
+            .into_iter()
+            .map(|o| self.own_life(o))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .max_by_key(Vec::len)
+    }
+
+    /// The variables that own what `v` names: `v` itself, or those its places are read from.
+    fn owners_of(&self, v: u16, seen: &mut Vec<u16>, out: &mut Vec<u16>) {
+        if seen.contains(&v) {
+            return;
+        }
+        seen.push(v);
+        match self.viewed(v) {
+            Some(roots) => {
+                for r in roots {
+                    self.owners_of(r, seen, out);
+                }
+            }
+            None => out.push(v),
+        }
+    }
+
+    /// The variables `v` views, when it names places and every value it is given is one of
+    /// another variable; `None` when one may be a record of its own (a call's answer, a
+    /// literal).  A plain `s = xs[i]!` is a copy (`@FR-B-Copy`): the scope pass reads the place
+    /// through it only where nothing writes either, so its record ends with `s`.  A shape this
+    /// does not know is `None` too, which can only refuse.
+    fn viewed(&self, v: u16) -> Option<Vec<u16>> {
+        let names_places = self.is_unwrap(v)
+            || self.function.is_amp_link(v)
+            || (self.function.was_loop_var(v) && !self.function.copy_bound(v));
+        if !names_places || self.function.is_argument(v) || self.function.tp(v).depend().is_empty()
+        {
+            return None;
+        }
+        let binds = self.binds.get_or_init(|| {
+            let mut all: HashMap<u16, Option<Vec<u16>>> = HashMap::default();
+            self.data.def(self.d_nr).code().walk(&mut |n| {
+                if let Value::Set(w, rhs) = n
+                    && !matches!(rhs.unspan(), Value::Null)
+                {
+                    let mut roots = Vec::new();
+                    let known = self.place_roots(rhs, &mut roots) && !roots.contains(w);
+                    let entry = all.entry(*w).or_insert_with(|| Some(Vec::new()));
+                    match entry {
+                        Some(list) if known => list.extend(roots),
+                        _ => *entry = None,
+                    }
+                }
+            });
+            all
+        });
+        binds.get(&v)?.clone().filter(|roots| !roots.is_empty())
+    }
+
+    /// The temporary an `xs[i]!` or `xs[i] ?? d` tests for null.
+    fn is_unwrap(&self, v: u16) -> bool {
+        self.function.label(v).starts_with("_ncr_")
+    }
+
+    /// Adds the variables the place `value` lies in; `false` when it may be no place.
+    fn place_roots(&self, value: &Value, out: &mut Vec<u16>) -> bool {
+        match value.unspan() {
+            Value::Var(v) | Value::TupleGet(v, _) => {
+                out.push(*v);
+                true
+            }
+            Value::Call(d, args) => {
+                let name = self.data.def(*d).name();
+                // An iteration step answers the element of the collection it walks.
+                let at = usize::from(matches!(name, "OpStep" | "OpStepKey"));
+                (at == 1 || crate::use_analysis::names_a_place(self.data, *d))
+                    && args.get(at).is_some_and(|a| self.place_roots(a, out))
+            }
+            // A nullable field reads as its payload or the null reference, which names nothing.
+            Value::If(_, t, f) => [t, f]
+                .into_iter()
+                .all(|arm| self.is_null(arm) || self.place_roots(arm, out)),
+            Value::Block(b) => b.operators.last().is_some_and(|t| self.place_roots(t, out)),
+            Value::Insert(ops) => ops.last().is_some_and(|t| self.place_roots(t, out)),
+            _ => false,
+        }
+    }
+
+    /// How long the value now in `home`, which owns it, lasts.
+    fn own_life(&self, home: u16) -> Option<Vec<u32>> {
         let declared = self.first_set.get(&home)?;
-        if !self.hidden(home) {
+        if !self.hidden(home) && !self.is_unwrap(home) {
             return Some(declared.clone());
         }
         let assigned = self.last_set.get(&home)?;
@@ -1710,7 +1806,8 @@ impl Walk<'_> {
         let Some(mut hold) = self.hold_for(home, field) else {
             return;
         };
-        hold.root = matches!(value.unspan(), Value::Var(_));
+        // A field at a fixed place of the home's record is refilled with it, as the record is.
+        hold.root = self.fixed_place(value).is_some();
         if let (Some((v, off)), Value::Int(pos)) = (self.fixed_place(holder), pos.unspan()) {
             hold.at = u16::try_from(i64::from(off) + i64::from(*pos))
                 .ok()
@@ -2056,27 +2153,32 @@ impl Walk<'_> {
             else {
                 continue;
             };
-            let (Some(h), Some(home)) = (self.root(ha), self.home(ma)) else {
+            let Some(h) = self.root(ha) else {
                 continue;
             };
             let Some(lasts) = self.holder_life(h) else {
                 continue;
             };
-            let holds = if link.carried {
-                // The callee copies what the argument carries: its holds, as a copy here would.
-                let mut holds = self.holds_of(home);
-                for hold in &mut holds {
-                    hold.at = None;
-                    hold.carried |= hold.param.is_some();
+            // An argument that is a choice (`(a ?? b).f()`) hands on any record it may answer.
+            let homes: Vec<u16> = self
+                .answers(ma)
+                .iter()
+                .filter_map(|m| self.home(m))
+                .collect();
+            let mut holds: Vec<Hold> = Vec::new();
+            for home in homes {
+                if link.carried {
+                    // The callee copies what the argument carries: its holds, as a copy here would.
+                    for mut hold in self.holds_of(home) {
+                        hold.at = None;
+                        hold.carried |= hold.param.is_some();
+                        holds.push(hold);
+                    }
+                } else if let Some(mut hold) = self.hold_for(home, link.field.clone()) {
+                    hold.root = link.root;
+                    holds.push(hold);
                 }
-                holds
-            } else {
-                let Some(mut hold) = self.hold_for(home, link.field.clone()) else {
-                    continue;
-                };
-                hold.root = link.root;
-                vec![hold]
-            };
+            }
             if holds.is_empty() {
                 continue;
             }
@@ -2394,7 +2496,7 @@ impl Walk<'_> {
         } else {
             format!("the `{field}` field inside `{}`", self.function.name(named))
         };
-        let home_name = if self.hidden(home) {
+        let home_name = if self.hidden(home) || self.is_unwrap(home) {
             "a temporary".to_string()
         } else {
             format!("`{}`", self.function.name(home))
