@@ -1,0 +1,131 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The types a per-file build's units name that the program's own parse did not make (@PLN249).
+//
+// A library function may hold a type no declaration names, such as a local `hash`.  A program that
+// reads the library from its header never parses that body, so the unit carries a recipe for each
+// type (`cgen_link::recipe_comment`), and the program makes the type from it.  The link unit then
+// defines its number and its row.  (`c::link::adopt_seed_types`)
+
+use ir;
+use el;
+use el_schema;
+use cgen_link;
+use cgen_names;
+
+struct KnownType {
+  ident: text,
+  tp: integer,
+}
+
+// `adopt_seed_types`: run once the program's own types are all made, so theirs come last.
+pub fn adopt(e: el::El) {
+  seed = cgen_link::read_seed();
+  if !seed.active || len(seed.types) == 0 {
+    return;
+  }
+  have: hash<KnownType[ident]> = [];
+  for id in cgen_names::type_idents_for(e.b, e.placed) {
+    if have[id] == null {
+      have += [KnownType { ident: id, tp: id#index }];
+    }
+  }
+  before = len(e.b.types);
+  for id in seed.types {
+    _ = make_type(e, seed, id, have, 0);
+  }
+  if len(e.b.types) > before {
+    el_schema::finish(e);
+  }
+}
+
+// The program's type of `id`: its own, else made by its recipe, else -1; the link names one that
+// is not made.
+fn make_type(e: el::El, seed: cgen_link::LinkSeed, id: text, have: &hash<KnownType[ident]>, depth: integer) -> integer {
+  known = have[id];
+  if known != null {
+    return known.tp;
+  }
+  how = seed.recipes[id];
+  if depth > 16 || how == null {
+    return -1;
+  }
+  words = how.recipe.split(' ');
+  kind = words[0] ?? "";
+  tp = match kind {
+    "vector" | "hash" | "spatial" | "trie" | "sorted" | "index" => made_collection(e, seed, kind, words, have, depth),
+    "struct" | "tuple" => made_record(e, seed, kind, words, have, depth),
+    _ => el_schema::narrow_row(e, kind, (words[1] ?? "0") as integer? ?? 0, (words[2] ?? "") == "1")
+  };
+  if tp >= 0 {
+    have += [KnownType { ident: id, tp: tp }];
+  }
+  tp
+}
+
+fn made_collection(e: el::El, seed: cgen_link::LinkSeed, kind: text, words: vector<text>, have: &hash<KnownType[ident]>, depth: integer) -> integer {
+  c = make_type(e, seed, words[1] ?? "", have, depth + 1);
+  if c < 0 {
+    return -1;
+  }
+  if kind == "vector" {
+    return el_schema::vector_type(e, c);
+  }
+  directed = kind == "sorted" || kind == "index";
+  names: vector<text> = [];
+  keys: vector<ir::SortKey> = [];
+  for w in words[2..len(words)] {
+    parts = w.split(':');
+    name = cgen_link::from_c_ident(parts[0] ?? "") ?? "";
+    if name == "" {
+      return -1;
+    }
+    names += [name];
+    keys += [ir::SortKey { name: name, asc: (parts[1] ?? "") == "1" }];
+  }
+  if directed { el_schema::sorted_row(e, kind, c, keys) } else { el_schema::keyed_row(e, kind, c, names) }
+}
+
+fn made_record(e: el::El, seed: cgen_link::LinkSeed, kind: text, words: vector<text>, have: &hash<KnownType[ident]>, depth: integer) -> integer {
+  name = cgen_link::from_c_ident(words[1] ?? "") ?? "";
+  if name == "" {
+    return -1;
+  }
+  first = if kind == "tuple" { 4 } else { 2 };
+  names: vector<text> = [];
+  types: vector<integer> = [];
+  nullable: vector<boolean> = [];
+  for w in words[first..len(words)] {
+    parts = w.split(':');
+    c = make_type(e, seed, parts[1] ?? "", have, depth + 1);
+    if c < 0 {
+      return -1;
+    }
+    names += [cgen_link::from_c_ident(parts[0] ?? "") ?? ""];
+    types += [c];
+    nullable += [(parts[2] ?? "") == "1"];
+  }
+  // A row of this name the program has is another type: two can share a name only under different
+  // keys, and this one is not the program's to rename.
+  if el_schema::schema_type(e, name) >= 0 {
+    return -1;
+  }
+  s = el_schema::structure(e, name, 0);
+  for f in names {
+    _ = el_schema::field(e, s, f, types[f#index]!);
+    if nullable[f#index]! {
+      el_schema::set_field_nullable(e, s, f#index);
+    }
+  }
+  if kind == "tuple" {
+    e.b.types[s].field_groups = [ir::LinkedFieldGroup {
+      kind: 0,
+      instance: 0,
+      field_indices: [for f in names { f#index }],
+      alignment: (words[2] ?? "0") as integer? ?? 0,
+      size: (words[3] ?? "0") as integer? ?? 0
+    }];
+  }
+  s
+}

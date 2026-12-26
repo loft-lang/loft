@@ -742,6 +742,7 @@ fn lay_out_deferred(e: el::El) {
   }
   el_head_cells::mint_head_cells(e);
   el_schema::fill_all(e, lay_from);
+  el_headers::settle_rows(e);
   el_head_cells::close_cursor_breaks(e);
   for ed in 0..len(e.b.data.definitions) {
     edef = el::def(e, ed);

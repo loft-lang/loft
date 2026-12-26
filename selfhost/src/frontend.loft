@@ -20,6 +20,7 @@ use el_ex_match;
 use el_ex_match_checks;
 use el_tret;
 use el_buffers;
+use el_headers;
 use el_store_text;
 use el_walk_position;
 use el_walk_replace;
@@ -80,6 +81,8 @@ fn elab_source(e: el::El, f: text) -> boolean {
 // text-return promotion and the work buffers, then the stored-reference checks and the
 // copy, upgrade and drop cascades.
 fn settle(e: el::El) {
+  // Before the first question of who may call a function (`per_file::callable_elsewhere`).
+  el_headers::note_copied_callees(e);
   el_loop_walk::decide(e);
   el_ex_instance::rebuild_stale(e);
   el_ex_match_checks::check_match_post_pass2(e);
