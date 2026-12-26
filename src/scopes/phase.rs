@@ -810,6 +810,12 @@ pub(super) fn run_scan_phase(
     data.definitions[d_nr as usize].code = code;
     data.set_body(d_nr, function);
     crate::data::checkpoint_def("scopes/scan/checks", data, d_nr);
+    // The locals the exit sweep passes over because their store moved on: to a bind, or (a closure
+    // record, `@FR-L-CapKeep`) to the fn-ref it was built for.
+    #[cfg(debug_assertions)]
+    let moved: HashSet<u16> = (scopes.var_scope.keys().copied())
+        .filter(|&v| scopes.moved_join_vars.contains(&v) || scopes.closure_keep.record_moved(v))
+        .collect();
     #[cfg(debug_assertions)]
     check_ref_leaks(
         &data.definitions[d_nr as usize].code,
@@ -818,7 +824,7 @@ pub(super) fn run_scan_phase(
         &data.definitions[d_nr as usize].name.clone(),
         &data.definitions[d_nr as usize].returned.clone(),
         &scopes.var_scope,
-        &scopes.moved_join_vars,
+        &moved,
     );
     #[cfg(debug_assertions)]
     check_arg_ref_allocs(
