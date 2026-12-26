@@ -12,6 +12,7 @@ use lex;
 use el;
 use el_ir;
 use scope_fn;
+use scope_tuple_members;
 use fold;
 use el_vars;
 use el_types;
@@ -1627,7 +1628,11 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     if tv < 0 && (el_ir::unspan(val) is NdCall || el_ir::unspan(val) is NdCallRef || el_ir::unspan(val) is NdBlock || el_ir::unspan(val) is NdIf || el_ir::unspan(val) is NdTupleGet) {
       tv = el_vars::work_ref(vars, el_types::with_deps(vt, []));
       if !e.first_pass {
-        el_vars::set_var_type(vars, tv, vt);
+        // `@FR-O-Borrow` — a member read out of a tuple is a view of that tuple, whose records
+        // stay its own: held as their owner, the temporary freed them a second time where `t`
+        // of `t = ((K { … }, 2), 1)` is returned (loft#3086).
+        proj = scope_tuple_members::tuple_projection_of(val);
+        el_vars::set_var_type(vars, tv, if proj >= 0 { el_types::with_deps(vt, [proj / 65536]) } else { vt });
       }
       ops += [el_ir::v_set(tv, val)];
     }

@@ -1186,6 +1186,9 @@ impl Parser {
                         if let Some(owned) = self.tuple_member_owned_copy(v, &types[i]) {
                             types[i] = owned;
                         }
+                        if let Some(held) = self.hold_unowned_members(v, &types[i], false) {
+                            types[i] = held;
+                        }
                     }
                 }
                 *val = Value::Tuple(values);
@@ -10445,6 +10448,115 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             "tuple_member_copy",
         );
         Some(member)
+    }
+
+    /// `@FR-H-Free`, `@FR-T-Cons` — what a call answers inside a tuple in a tuple
+    /// (`((mk(5), 2), 1)`) is bound to a local of its own first, as `k = mk(5); ((k, 2), 1)`
+    /// writes it: the local releases the value, once, and runs its hooks.  A tuple releases its
+    /// own members only, so such a value had no owner (loft#3086).  So is what a branch or a
+    /// block hands a member at any depth: with a literal in one arm (`(if c { K { … } } else {
+    /// mk(5) }, 2)`) the tuple and the literal's own work ref both freed the record, and a hook
+    /// of a call's never ran.
+    ///
+    /// `val` is a member of a tuple; `nested` says it stands in one that is itself a member.
+    /// Answers the member's type where a call in it is held now.
+    /// `LOFT_NO_TUPLE_MEMBER_HOLD=1` leaves the call as it is.
+    pub(crate) fn hold_unowned_members(
+        &mut self,
+        val: &mut Value,
+        tp: &Type,
+        nested: bool,
+    ) -> Option<Type> {
+        if self.first_pass || crate::env_once!(crate::keys::env_set("LOFT_NO_TUPLE_MEMBER_HOLD")) {
+            return None;
+        }
+        if let Type::Tuple(tps) = tp.base() {
+            let Value::Tuple(members) = val.unspan_mut() else {
+                return None;
+            };
+            if members.len() != tps.len() {
+                return None;
+            }
+            let mut taken = std::mem::take(members);
+            let mut types = tps.clone();
+            let mut held = false;
+            for (m, t) in taken.iter_mut().zip(&mut types) {
+                if let Some(owned) = self.hold_unowned_members(m, t, true) {
+                    *t = owned;
+                    held = true;
+                }
+            }
+            if let Value::Tuple(members) = val.unspan_mut() {
+                *members = taken;
+            }
+            return held.then_some(Type::Tuple(types));
+        }
+        // A call answering a VECTOR fills the buffer this frame handed it, which this frame
+        // frees: held here too, it was freed twice.
+        // Nor is a `T` held: a template cannot say whether its instance is a record, nor whether
+        // the callee hands its argument back.
+        let in_a_store = match tp.base() {
+            Type::Reference(d, _) => !self.data.is_type_var_placeholder(*d),
+            Type::Enum(_, true, _) => true,
+            other => Self::is_keyed_collection_of(other),
+        };
+        // A tuple releases the record a call hands its own member, but not one that a branch or a
+        // block chose: with a literal in another arm, two owners named what one of them freed.
+        // Nor what a call may only hand back (`id(k)`): that is the argument's record.
+        let direct = matches!(val.unspan(), Value::Call(..) | Value::CallRef(..));
+        let borrows = matches!(val.unspan(), Value::Call(d, _)
+            if crate::use_analysis::may_return_a_borrow(&self.data, *d));
+        if (direct && !borrows && !nested) || !in_a_store || !self.brings_an_unowned_value(val) {
+            return None;
+        }
+        // @FR-O-Proxy asks free — a VALUE that names an owner is released by it: a `??`'s temporary, a branch
+        // that joins one, a member held already by the literal inside this one.  A call names
+        // what it was handed, which is no owner of what it answers.
+        if !direct && !tp.depend().is_empty() {
+            return None;
+        }
+        let call = val.unspan().clone();
+        let own = tp.without_deps();
+        // The bind below copies a record a call only hands back; a keyed collection is copied
+        // here, as a write of it into a member is.
+        if borrows && Self::is_keyed_collection_of(tp.base()) {
+            return self.owned_heap_copy(val, call, &own);
+        }
+        let w = self.vars.work_refs_p2(&own, &mut self.lexer);
+        self.change_var_type(w, &own);
+        let member = own.depending(w);
+        *val.unspan_mut() = crate::data::v_block(
+            vec![v_set(w, call), Value::Var(w)],
+            member.clone(),
+            "tuple_member_copy",
+        );
+        Some(member)
+    }
+
+    /// Does `v` hand on what a call answered or a branch chose: the call itself, by name or
+    /// through a function value, an `if`, or a block ending in one or in the local that took it
+    /// (`mb(4)!`)?  Any other value is a local, a copy already made or a literal, each
+    /// with an owner of its own.
+    fn brings_an_unowned_value(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Call(d, _) => self.data.loft_defined(*d),
+            Value::CallRef(..) => true,
+            Value::If(..) => true,
+            // A block's own local, copied out where the block ends (`{ k = mk(3); k }`).
+            Value::Block(bl) if bl.name == "materialized_view_return" => true,
+            Value::Block(bl) => match bl.operators.split_last() {
+                Some((last, rest)) => match last.unspan() {
+                    Value::Var(x) => rest.iter().any(|op| {
+                        matches!(op.unspan(), Value::Set(y, from)
+                            if y == x && self.brings_an_unowned_value(from))
+                    }),
+                    _ => self.brings_an_unowned_value(last),
+                },
+                None => false,
+            },
+            Value::Insert(ops) => ops.last().is_some_and(|l| self.brings_an_unowned_value(l)),
+            _ => false,
+        }
     }
 
     /// `@FR-T-Record`, `@FR-B-Copy` — a heap value WRITTEN into a tuple member (`t.0 = x`) is

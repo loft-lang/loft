@@ -259,7 +259,7 @@ it, not a standing fact.
 
 ## Deviations
 
-**OPEN: 0.**  D-tup-19 opened and closed 2026-09-27 (below); D-tup-18 opened and closed 2026-09-26 (below); D-tup-17 opened and closed 2026-09-26 (below); D-tup-16 opened and closed
+**OPEN: 0.**  D-tup-20 opened and closed 2026-12-26 ([history](tuples-history.md)); D-tup-19 opened and closed 2026-09-27 (below); D-tup-18 opened and closed 2026-09-26 (below); D-tup-17 opened and closed 2026-09-26 (below); D-tup-16 opened and closed
 2026-09-25 (below); D-tup-15 opened and closed 2026-09-22 ([history](tuples-history.md)).
 
 D-tup-14 OPENED AND CLOSED 2026-09-15 (loft#1532): `(T-Cons)` copies a heap member in and

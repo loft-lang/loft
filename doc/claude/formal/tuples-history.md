@@ -606,6 +606,19 @@ Opened and closed in the same change; the chapter's `OPEN:` line never carried i
 
 Closed entries moved here from the rules chapter's register (RELEASE.md § 5b), as written.
 
+- **D-tup-20** *(CLOSED 2026-12-26, loft#3086)* — `(T-Cons)` with `(H-Free)`: what a call answers
+  in a tuple inside a tuple (`t = ((mk(5), 2), 1)`, `t.0 = (mk(7), 3)`) had no owner: a tuple
+  releases its own members, and nothing looked one level down, so the store leaked and its hook
+  never ran, on both backends and in 2026.12.0.  Such a value is now bound to a work ref of the
+  frame first, as the named spelling binds it (`Parser::hold_unowned_members`,
+  `LOFT_NO_TUPLE_MEMBER_HOLD`).  Beside it, the temporary a returned tuple's member is read through
+  was typed as its owner, and freed a nested literal's record the caller had been handed
+  (`emit_tuple_set_ops`), and a record chosen by a branch in a flat tuple
+  (`(if c { K { … } } else { mk(5) }, 2)`) was freed by the tuple and by the literal's own work ref;
+  it is held the same way.  A call that hands its argument back (`t = (id(k), 2)`) put `k` itself in
+  the tuple, against `(T-Cons)`: `k.n = 9` was read through `t.0`, and `id(mk(4))` freed the record
+  twice.  Such a record is copied by the holder's bind, a keyed collection by the member copy.
+  Guards: `loft-suite/rules/heap/H-Free/3086-*`, `H-Drop/3086-*`, `tuples/T-Cons/3086-*`.
 - **D-tup-19** *(CLOSED 2026-09-27, loft#1698)* — `(T-Proj)` / `(B-Copy)`: D-tup-18's faces
   at a tuple held DIRECTLY as a vector element.  `v[i]` unboxes the element's `__tuple<…>`
   record into a stack tuple, and `v[i].k` read the member off that copy, so it was no place:
