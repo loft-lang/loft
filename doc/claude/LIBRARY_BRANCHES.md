@@ -9,8 +9,4 @@ the branch-level view of what is still IN FLIGHT. A branch with an **open PR** i
 that is **unmerged with no open PR** is an *orphan* — stranded work to land or delete.
 Source: `scripts/lib-branch-audit.sh` (@PLN112 / @PLN20 lib-health).
 
-**1 unmerged branch(es) across 1 repo(s); 0 orphan(s) (unmerged, no open PR).**
-
-## loft-libs-game
-
-- `audio-cve-2026-150624` — PR #55 open · (1 files) — audio 0.2.9: CVE-2026-150624 reviewed, fixed i
+**All loft-libs-* repos are clean — no unmerged branches.**
