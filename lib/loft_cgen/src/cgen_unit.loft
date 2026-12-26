@@ -556,6 +556,10 @@ fn seed_link_cx(x: Cx) {
     tid = cgen::type_ident(x, tp);
     if x.seed.types.contains(tid) {
       _ = cgen::type_number(x, tp);
+      // A unit names a type by number to read its row of the type table: a copy, a free, a format
+      // of a value this build may never make.
+      cgen_tables::name_types(x);
+      cgen_tables::describe_type(x, tp);
     }
     // The unit that parses the type was written, so its row can be: a refusal here would leave
     // the constant out, and the link names it.
@@ -565,6 +569,8 @@ fn seed_link_cx(x: Cx) {
     sc_name = "loft_sidecar{cgen::table_suffix(x, tp)}";
     if x.seed.sidecars.contains(sc_name) {
       x.sidecars[tp] = true;
+      cgen_tables::name_types(x);
+      cgen_tables::describe_type(x, tp);
     }
   }
   for d in cgen_link::seeded_functions(x.b, x.dups, x.per_file, x.seed) {
