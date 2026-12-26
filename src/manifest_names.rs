@@ -5,6 +5,8 @@
 //! The names a package's own `loft.toml` may hold.  The list is `index/manifest_names.tsv`,
 //! the one place a name is added; `scripts/manifest_names.py check` holds every reader against
 //! it.  `selfhost/src/manifest_judge.loft` is the twin of this file.
+//!
+//! `@C214`: a package's own author gets these as errors, everyone else nothing.
 
 use crate::diagnostics::suggest_similar_capped;
 use crate::manifest::floor_reaches;
