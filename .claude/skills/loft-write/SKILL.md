@@ -29,7 +29,7 @@ compile in a way that sends you looking in the wrong place.
    the end).
 5. **Uncomputable arithmetic answers null and keeps running** — `÷0` and overflow yield null.
    Defend with `?? fallback`, or `x?` for the type's zero.
-6. **`a / b?` is `a / (b?)` and answers null** — postfix `?` binds tightest, `??` loosest.
+6. **`a / b?` is `a / (b?)` and is refused** — postfix `?` binds tightest, `??` loosest.
    Write `(a / b)?`.
 7. **A local ends at its block's `}`** — reading it after is `local-out-of-scope`.  Bind it
    before the block, or make the block's value the binding (§ Variable scoping).

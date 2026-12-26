@@ -206,6 +206,10 @@ const CODES: &[(&str, &str)] = &[
         "fn get() -> integer? { null } fn main() { x = get(); print(\"{x < 3}\"); }",
     ),
     (
+        "default-as-divisor",
+        "fn get() -> integer? { null } fn main() { b = get(); x = 6 / b?; print(\"{x}\"); }",
+    ),
+    (
         "coalesce-default-type-mismatch",
         "fn main() { n: integer? = null; print(\"{n ?? \\\"x\\\"}\"); }",
     ),

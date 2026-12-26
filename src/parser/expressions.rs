@@ -5736,7 +5736,14 @@ use a separate collection or add after the loop"
         var_nr: u16,
         skip_validate: bool,
     ) -> Type {
+        let divided = (matches!(op, "/=" | "%=") && Self::is_number(f_type)).then(|| {
+            let place = std::mem::take(&mut self.divided_place);
+            ((!place.is_empty()).then_some(place), *self.lexer.peek_pos())
+        });
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
+        if let Some((place, right_start)) = divided {
+            self.refuse_defaulted_divisor(op, place, &right_start, true);
+        }
         // `@FR-L-CapWrite` — a literal built in place leaves the body early; a record's cell
         // still comes into existence with its first bind.
         if !self.first_pass && self.stack_kind_cell_base(to).is_some() {
@@ -12892,6 +12899,13 @@ use a separate collection or add after the loop"
         }
         let mut to = code.clone();
         for op in ["=", "+=", "-=", "*=", "%=", "/="] {
+            if matches!(op, "/=" | "%=") && self.lexer.peek_token(op) {
+                let sign = *self.lexer.peek_pos();
+                self.divided_place = self
+                    .lexer
+                    .text_between(&stmt_start_pos, &sign)
+                    .unwrap_or_default();
+            }
             if self.lexer.has_token(op) {
                 // The `@FR-F-ParamTuple` promotion for the routes past the member-assignment branch above:
                 // a compound write to a parameter tuple's member (`t.0 += "!"`) writes it too.

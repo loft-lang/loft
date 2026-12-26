@@ -1216,6 +1216,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
     c = call_op(e, vars, op[..-1], [el_ir::unspan(p.code), x.code], [pt, x.tp], spelled: op);
     c = el_ex_binary::width32_op(e, op[..-1], pt, x.tp, c);
+    el_ex_binary::refuse_defaulted_divisor(e, op, target, rhs, el::past_node(e, target), pt, x.tp);
     if !e.first_pass && !check_compound_result(e, op[..-1], pt, x.tp, c.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3683,6 +3684,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // resolved on the slot's type and the right side's OWN type, as the plain `v op x` is.
   r = call_op(e, vars, bin, [ir::NdVar { n: v }, x.code], [sv, x.tp], spelled: op);
   r = el_ex_binary::width32_op(e, bin, sv, x.tp, r);
+  el_ex_binary::refuse_defaulted_divisor(e, op, target, rhs, el::past_node(e, target), sv, x.tp);
   // The target's mention is taken back once (loft#1816).
   el_vars::drop_use(vars, v);
   // `@FR-N-Join`: an inferred local stepped by a value that may be null (`s += a / b`,

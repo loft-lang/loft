@@ -23,6 +23,11 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A `?` on a divisor is refused.**  `a / b?` reads as `a / (b?)`: the `?` gave a missing `b` the
+value 0, and dividing by 0 has no answer either, so for whole numbers it never changed anything,
+and for a `float` it turned "missing" into infinity.  The same goes for `a % b?`, `a /= b?` and
+`a %= b?` between numbers.  To give the answer a default, write `(a / b)?` or `a / b ?? 1`.
+
 **The size of a number read from a file is the number's own.**  `f#read(4) as integer` always
 answered null, since an `integer` takes 8 bytes, and `f#read(8) as i32` read 4 bytes and dropped
 4.  A written size that is not the type's is now refused.  Leave it out (`f#read as integer`), name

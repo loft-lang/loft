@@ -128,8 +128,8 @@ grabs only the primary it is stuck to, exactly like `.` and `[]`.
 
 The consequence is the one trap in the pair: **on a binary result they need opposite
 parenthesisation.** `a / b ?? 0` discharges the division and needs no parens; `a / b?` does
-*not* discharge the division — it is `a / (b?)`, so the division is still undischarged and
-the whole expression is null. The discharging form is `(a / b)?`. So `?` is a strict
+*not* — it is `a / (b?)`, a default of 0 for the divisor — so over two numbers it is refused
+([types.md](types.md) `(N-Default-Div)`). The discharging form is `(a / b)?`. So `?` is a strict
 improvement over `?? <default>` on a **primary** (`row.label?`, `points[i]?`, `x?` — no
 parens, strictly shorter) and a *wash* on a binary result, where it costs the parens `??`
 does not need. Anything steering a maker from `??` to `?` must respect that split.
@@ -140,7 +140,7 @@ does not need. Anything steering a maker from `??` to `?` must respect that spli
 a = 10;  b = 0;
 a / b ?? 0      // 0
 (a / b)?        // 0
-a / b?          // null   ← reading `?` as "loose like ??" predicts 0
+a / b?          // refused: the `?` belongs to `b`   ← reading `?` as "loose like ??" predicts 0
 ```
 
 ### A number before a dot is a number, then the dot

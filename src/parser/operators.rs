@@ -3558,6 +3558,20 @@ impl Parser {
                     *code = Value::Null;
                     return Type::Unknown(0);
                 }
+                let divided = (!self.first_pass
+                    && matches!(operator, "/" | "%")
+                    && Self::is_number(&current_type))
+                .then(|| {
+                    let sign = Position {
+                        line: op_start.0,
+                        pos: op_start.1,
+                        ..operand_pos
+                    };
+                    (
+                        self.lexer.text_between(&operand_pos, &sign),
+                        *self.lexer.peek_pos(),
+                    )
+                });
                 let handled = self.handle_operator(
                     var_tp,
                     code,
@@ -3569,11 +3583,71 @@ impl Parser {
                 );
                 let right_fact = std::mem::take(&mut self.operand_fact);
                 self.operand_fact = self.check_binary(operator, &left_fact, &right_fact);
+                if let Some((left, right_start)) = divided {
+                    self.refuse_defaulted_divisor(operator, left, &right_start, false);
+                }
                 if let Some(value) = handled {
                     return value;
                 }
             }
         }
+    }
+
+    pub(crate) fn is_number(tp: &Type) -> bool {
+        matches!(tp.base(), Type::Integer(_) | Type::Float | Type::Single)
+    }
+
+    /// `@FR-N-Default-Div` — a number's default is 0, which no division takes, so a `?` that
+    /// ends the divisor (`a / b?`, `a /= b?`) can only have been meant for the quotient.
+    /// `(b?)` in brackets says it on purpose.
+    pub(crate) fn refuse_defaulted_divisor(
+        &mut self,
+        operator: &str,
+        left: Option<String>,
+        right_start: &Position,
+        assigns: bool,
+    ) {
+        let Some((start, mark, after, tp)) = self.defaulted.clone() else {
+            return;
+        };
+        // The operand is the whole divisor, or all of it behind a minus sign.
+        let whole = start == *right_start
+            || self.lexer.text_between(right_start, &start).as_deref() == Some("-");
+        if self.first_pass || !whole || after != *self.lexer.peek_pos() || !Self::is_number(&tp) {
+            return;
+        }
+        let owner = self.lexer.text_between(&start, &mark);
+        let right = self.lexer.text_between(right_start, &mark);
+        let sign = operator.trim_end_matches('=');
+        let (owner, cure) = match (left, owner, right) {
+            (Some(l), Some(o), Some(r)) if !l.is_empty() && !r.is_empty() => {
+                let cure = format!("({l} {sign} {r})?");
+                let cure = if assigns {
+                    format!("{l} = {cure}")
+                } else {
+                    cure
+                };
+                (format!("`{o}`"), cure)
+            }
+            _ if assigns => ("the divisor".to_string(), format!("a = (a {sign} b)?")),
+            _ => ("the divisor".to_string(), format!("(a {sign} b)?")),
+        };
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            code = "default-as-divisor",
+            "the `?` belongs to {owner}, and its default of 0 cannot be a divisor; write `{cure}`"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: format!("give the answer the default — `{cure}`"),
+            condition: Some(format!(
+                "0 is the right answer when {owner} is missing or 0"
+            )),
+            edit: None,
+            concept: "null coalescing",
+            concept_ref: "@F2",
+        });
     }
 
     pub(crate) fn parse_part(
@@ -3666,8 +3740,11 @@ impl Parser {
             // then re-enter the loop so a following `.`/`[]` chains onto the
             // discharged, now non-null value (`x?.field`).  The lexer's greedy
             // two-char match means `??` never reaches here as two `?` tokens.
+            let mark = *self.lexer.peek_pos();
             if self.lexer.has_token("?") {
                 self.handle_default_fallback(var_tp, code, &mut t);
+                let after = *self.lexer.peek_pos();
+                self.defaulted = Some((operand_start, mark, after, t.without_deps()));
                 self.check_postfix(&recv, step, false, &Value::Null);
                 self.record_type_trace(&t);
                 continue;

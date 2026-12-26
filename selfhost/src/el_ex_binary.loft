@@ -133,6 +133,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
     }
   }
   b = el_ex_assign::expression(e, vars, r);
+  refuse_defaulted_divisor(e, op, l, r, at, a.tp, b.tp);
   vars.enum_hint = keep_hint;
   vars.wide_lit_ok = keep_bin_wlo;
   vars.lit_hint_node = -1;
@@ -158,6 +159,36 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);
   el_ex_operator::arithmetic_span(e, at, op, x)
+}
+
+// `@FR-N-Default-Div` (`Parser::refuse_defaulted_divisor`): a number's default is 0, which no
+// division takes, so a `?` that ends the divisor (`a / b?`, `a /= b?`) can only have been meant for
+// the quotient.  `(b?)` in brackets says it on purpose.  `sign` is the operator's token.
+pub fn refuse_defaulted_divisor(e: el::El, op: text, l: integer, r: integer, sign: integer, a: ir::TypeT, b: ir::TypeT) {
+  if e.first_pass || !(op == "/" || op == "%" || op == "/=" || op == "%=") || !is_number(a) || !is_number(b) {
+    return;
+  }
+  // The operand is the whole divisor, or all of it behind a minus sign.
+  under = match e.p.nodes[r] { SUnary { op: uop, e: ue } => if uop == "-" && ue != null { ue! } else { r }, _ => r };
+  mark = match e.p.nodes[under] { SPostfix { at: qat, op: qop } => if qop == "?" { qat } else { -1 }, _ => -1 };
+  if mark < 0 {
+    return;
+  }
+  right_at = el_ex_null::node_start(e, r);
+  owner = el_ex_null::source_between(e, el_ex_null::node_start(e, under), mark);
+  left = el_ex_null::source_between(e, el_ex_null::node_start(e, l), sign);
+  right = el_ex_null::source_between(e, right_at, mark);
+  div = op[0..1];
+  known = owner != "a value" && left != "a value" && right != "a value";
+  quotient = if known { "({left} {div} {right})?" } else { "(a {div} b)?" };
+  cure = if len(op) == 1 { quotient } else if known { "{left} = {quotient}" } else { "a = {quotient}" };
+  who = if known { "`{owner}`" } else { "the divisor" };
+  el::diag_error_coded(e, "default-as-divisor", el::past_node(e, r), "the `?` belongs to {who}, and its default of 0 cannot be a divisor; write `{cure}`");
+}
+
+fn is_number(t: ir::TypeT) -> boolean {
+  b = el_types::base(t);
+  b is TyInteger || b is TyFloat || b is TySingle
 }
 
 // `@FR-W-Op` (`handle_operator`'s and `compound_op`'s regime step): in a file under the 32-bit

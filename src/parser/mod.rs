@@ -2247,6 +2247,11 @@ pub struct Parser {
     /// names two values and no place at all.  Read at the assignment dispatcher, which
     /// peels the first and leaves the second refused (`@FR-E-Asgn-Discharge`).
     pub(crate) last_place_discharge: bool,
+    /// The operand that last ended in a postfix `?`: where it starts, where its `?` stands,
+    /// where the next token stands, and the type it took ([`Parser::refuse_defaulted_divisor`]).
+    pub(crate) defaulted: Option<(Position, Position, Position, Type)>,
+    /// The place `/=` or `%=` writes, as written, for the same refusal.
+    pub(crate) divided_place: String,
     /// loft#1023 — definitions whose BODY has been parsed in the current second pass.
     ///
     /// A generic instantiated before its own template appears in this set was built from
@@ -3170,6 +3175,8 @@ impl Parser {
             tuple_self_snapshot: None,
             ncc_default_end: None,
             last_place_discharge: false,
+            defaulted: None,
+            divided_place: String::new(),
             pass2_bodies: std::collections::HashSet::new(),
             param_writes_final: crate::fxhash::FxHashMap::default(),
             param_writes_final_keys: crate::fxhash::FxHashSet::default(),
