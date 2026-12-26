@@ -702,6 +702,9 @@ fn walk_body_prescan(r: Run, n: ir::Node, nid: integer, ps: PrescanState) {
           && first_var(args, 1) != null
           && !env_on("LOFT_NO_GUARDED_FREE_RESET") {
         r.cond_resets[nid] = true;
+        if binds::is_compiler_generated(f, xv!) {
+          r.freed_temps = iset_add(r.freed_temps, xv!);
+        }
       }
     }
     _ => {}

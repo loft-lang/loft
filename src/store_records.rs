@@ -1503,8 +1503,9 @@ struct Run<'a> {
     /// record is built inside another store (a fn field).  Such a record adopts what it
     /// captures (`@FR-L-CapOwn`); every other record only holds it.
     leaving: BTreeSet<u16>,
-    /// The compiler temporaries the function frees with a plain `OpFreeRef` (a lift, a literal's
-    /// work-ref): each still owns the record it holds, wherever a reference to it is written.
+    /// The compiler temporaries the function frees (`OpFreeRef`, or `OpFreeRefIfDistinct` against
+    /// the variable that may have taken the store: a lift, a literal's work-ref, a staged copy):
+    /// each still owns the record it holds, wherever a reference to it is written.
     freed_temps: BTreeSet<u16>,
     /// `@FR-H-RefHome` — the element temporaries (`_elm_1 = OpNewRecord(v, …)`) and the
     /// variable each is an element of: a reference written into an element is held by its
@@ -2176,6 +2177,11 @@ fn run_fn<'a>(
                     && !crate::keys::guarded_free_reset_off() =>
             {
                 run.cond_resets.insert(at);
+                if let Some(Value::Var(x)) = args.first().map(Value::unspan)
+                    && vars.is_compiler_generated(*x)
+                {
+                    run.freed_temps.insert(*x);
+                }
             }
             _ => {}
         }

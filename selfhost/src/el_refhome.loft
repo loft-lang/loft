@@ -141,6 +141,8 @@ struct RefWalk {
   last_set: vector<vector<integer>>,
   has_first: vector<boolean>,
   last_order: vector<integer>,
+  staged_var: vector<integer>,
+  staged_of: vector<ir::Node>,
   assignments: integer,
   holds_var: vector<integer>,
   holds_list: vector<RefHold>,
@@ -177,6 +179,8 @@ fn scan_ref_ops_node(e: el::El, n: ir::Node, caller: integer, set_ref_op: intege
           pos = match el_ir::unspan(args[1]!) { NdInt { n: p } => p, _ => -1 };
           if pos >= 0 && ref_field_name(e, place_record_kt(e, e.b.data.definitions[caller]!.variables, args[0]!), pos) != "" {
             reach_set[caller] = true;
+            // (It may store the reference another holder carries: `k.r = h.r`.)
+            reach_cpy[caller] = true;
           }
         }
       } else if def_nr == copy_rec_op || def_nr == rep_key_op || def_nr == app_vec_op || def_nr == rep_vec_op {
@@ -300,6 +304,8 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node, opt_cache: o
     last_set: [for _ in 0..vc { [] }],
     has_first: [for _ in 0..vc { false }],
     last_order: [for _ in 0..vc { 0 }],
+    staged_var: [],
+    staged_of: [],
     assignments: 0,
     holds_var: [],
     holds_list: [],
@@ -850,6 +856,14 @@ fn is_null_node(e: el::El, value: ir::Node) -> boolean {
 }
 
 fn wrote_values(e: el::El, w: RefWalk, f: ir::Function, value: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  for a in ref_answers(f, w.staged_var, w.staged_of, value) {
+    out += wrote_by(e, w, f, a);
+  }
+  out
+}
+
+fn wrote_by(e: el::El, w: RefWalk, f: ir::Function, value: ir::Node) -> vector<integer> {
   if is_null_node(e, value) {
     return [WROTE_NULL];
   }
@@ -979,9 +993,14 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
       return;
     },
     NdSet { var: sv, inner } => {
+      f = el::def(e, w.d_nr).variables;
+      source = staged_source(e, f, code);
+      if source != null {
+        w.staged_var += [sv];
+        w.staged_of += [source!];
+      }
       walk_ref_node(e, w, inner);
       walk_assigned(w, sv);
-      f = el::def(e, w.d_nr).variables;
       vt = f.variables[sv]!.type_def[0] ?? ir::TyVoid;
       if el_types::base(vt) is TyReference {
         log_write(w, sv, 0, 65535, [if is_null_node(e, inner) { WROTE_NULL } else { WROTE_OTHER }], true);
@@ -995,11 +1014,12 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
             walk_copy(e, w, inner, ir::NdVar { n: sv });
           }
         },
-        _ => {
-          if len(answered_args(e, inner)) > 0 {
-            walk_copy(e, w, inner, ir::NdVar { n: sv });
-          }
-        }
+        _ => {}
+      }
+      if len(answered_args(e, inner)) > 0 {
+        walk_copy(e, w, inner, ir::NdVar { n: sv });
+      } else {
+        view_bind(e, w, sv, inner);
       }
       return;
     },
@@ -1053,6 +1073,101 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
   }
 }
 
+// The value a statement stages a stored reference from (`el_ex_into::stage_reference`), when `n`
+// is one: `__ref_N = OpRefAlias(value)`.
+fn staged_source(e: el::El, f: ir::Function, n: ir::Node) -> ir::Node? {
+  match el_ir::unspan(n) {
+    NdSet { var: v, inner } => match el_ir::unspan(inner) {
+      NdCall { def_nr, args } => if ref_hidden(f, v) && len(args) == 1 && el::def(e, def_nr).name == "OpRefAlias" { args[0] } else { null },
+      _ => null
+    },
+    _ => null
+  }
+}
+
+// Every value a stored reference may take from `value` (`Walk::answers`): itself, what each arm
+// of a choice answers, what the temp it was staged in was bound to, or what a hidden view names.
+fn ref_answers(f: ir::Function, staged_var: vector<integer>, staged_of: vector<ir::Node>, value: ir::Node) -> vector<ir::Node> {
+  u = el_ir::unspan(value);
+  match u {
+    NdIf { t, f: no } => { return ref_answers(f, staged_var, staged_of, t) + ref_answers(f, staged_var, staged_of, no); },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        tail = el_ir::unspan(ops[-1]!);
+        if tail is NdIf {
+          return ref_answers(f, staged_var, staged_of, tail);
+        }
+      }
+    },
+    NdVar { n: v } => {
+      for sv in rev(staged_var) {
+        if sv == v {
+          return ref_answers(f, staged_var, staged_of, staged_of[sv#index]!);
+        }
+      }
+      if v >= 0 && v < len(f.variables) && ref_hidden(f, v) && !starts_with(own::var_label(f, v), "__ref") {
+        named: vector<ir::Node> = [for d in el_types::deps(f.variables[v]!.type_def[0] ?? ir::TyVoid) if d >= 0 && d != v && d < len(f.variables) { ir::NdVar { n: d } }];
+        if len(named) > 0 {
+          return named;
+        }
+      }
+    },
+    _ => {}
+  }
+  [u]
+}
+
+// `@FR-H-RefHome` (`Walk::view_bind`): `k = xs[0]!` views a holder and `k = cp(h)` takes the
+// record a call built in its return buffer: `k` carries what that holder does, for as long as `k`
+// lasts.  A buffer's value ends with the loop pass, while a `k` declared outside is read after it.
+fn view_bind(e: el::El, w: RefWalk, v: integer, rhs: ir::Node) {
+  f = el::def(e, w.d_nr).variables;
+  fresh = match el_ir::unspan(rhs) { NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op"), _ => false };
+  if !fresh && len(el_types::deps(f.variables[v]!.type_def[0] ?? ir::TyVoid)) == 0 {
+    return;
+  }
+  viewed = value_home(e, f, rhs);
+  if viewed < 0 || viewed == v {
+    return;
+  }
+  reach: vector<integer> = [];
+  if ref_chain(f, viewed, reach) < 0 {
+    return;
+  }
+  holds: vector<RefHold> = [];
+  for r in reach {
+    if r == v {
+      continue;
+    }
+    for hv in w.holds_var {
+      if hv != r {
+        continue;
+      }
+      hm = w.holds_list[hv#index]!;
+      hm.at_var = -1;
+      hm.at_off = 0;
+      if len([for h in holds if hold_same(h, hm) { 1 }]) == 0 {
+        holds += [hm];
+      }
+    }
+  }
+  if len(holds) == 0 {
+    return;
+  }
+  ch: vector<integer> = [];
+  caller = ref_chain(f, v, ch) < 0;
+  lp = holder_block_life(w, f, v);
+  if !caller && lp == null {
+    return;
+  }
+  w.cur_site = -1;
+  w.cur_lit = false;
+  w.cur_call_idx = -1;
+  w.cur_call_kt = -1;
+  walk_carry(e, w, CarryCtx { h: v, caller: caller, p: lp ?? [], via: "", direct: false }, holds);
+}
+
 fn ref_hidden(f: ir::Function, v: integer) -> boolean {
   nm = own::var_label(f, v);
   starts_with(nm, "__") || starts_with(nm, "_elm")
@@ -1086,7 +1201,8 @@ fn holder_block_life(w: RefWalk, f: ir::Function, h: integer) -> vector<integer>
   best: vector<integer>? = null;
   for v in vars {
     fp0: vector<integer>? = null;
-    if starts_with(own::var_label(f, v), "__ref") {
+    // (The store a local collection is built in is made anew where the collection is.)
+    if starts_with(own::var_label(f, v), "__ref") || starts_with(own::var_label(f, v), "__vdb") {
       fp0 = home_life(w, f, v);
     } else if w.has_first[v]! {
       fp0 = w.first_set[v]!;
@@ -1600,8 +1716,6 @@ fn walk_write(e: el::El, w: RefWalk, holder: ir::Node, pos_node: ir::Node, val: 
   if fname == "" {
     return;
   }
-  vkt = place_record_kt(e, f, val);
-  tkt = ref_field_target_kt(e, hkt, pos, vkt);
   h = walk_root(e, holder);
   if h < 0 {
     return;
@@ -1615,6 +1729,18 @@ fn walk_write(e: el::El, w: RefWalk, holder: ir::Node, pos_node: ir::Node, val: 
   p = lp ?? [];
   direct = el_ir::unspan(holder) is NdVar;
   cx = CarryCtx { h: h, caller: caller, p: p, via: "", direct: direct };
+  answers = ref_answers(f, w.staged_var, w.staged_of, val);
+  // Only the written value itself can be built where the holder lies; an arm of a choice cannot.
+  whole = len(answers) == 1 && answers[0]! == el_ir::unspan(val);
+  for a in answers {
+    write_answer(e, w, cx, fp, pos, hkt, fname, if whole { val } else { a }, if whole { site } else { -1 });
+  }
+}
+
+// One value a stored reference may take, written to the holder of `cx` at the place `fp` + `pos`.
+fn write_answer(e: el::El, w: RefWalk, cx: CarryCtx, fp: vector<integer>, pos: integer, hkt: integer, fname: text, val: ir::Node, site: integer) {
+  f = el::def(e, w.d_nr).variables;
+  tkt = ref_field_target_kt(e, hkt, pos, place_record_kt(e, f, val));
   // `h.r = g.r` (`reference_read`)
   match el_ir::unspan(val) {
     NdCall { def_nr: gd, args: ga } => {
@@ -1648,8 +1774,8 @@ fn walk_write(e: el::El, w: RefWalk, holder: ir::Node, pos_node: ir::Node, val: 
   }
   hd.target = tkt;
   w.cur_site = site;
-  w.cur_lit = literal_mint_in(e, val, home);
-  ob = if w.cur_lit { [] } else { offered_buffer_call(e, val, home) };
+  w.cur_lit = site >= 0 && literal_mint_in(e, val, home);
+  ob = if w.cur_lit || site < 0 { [] } else { offered_buffer_call(e, val, home) };
   w.cur_call_idx = if len(ob) == 2 { ob[0]! } else { -1 };
   w.cur_call_kt = if len(ob) == 2 { ob[1]! } else { -1 };
   walk_carry(e, w, cx, [hd]);
@@ -1699,6 +1825,58 @@ fn copy_aliases(e: el::El, n: ir::Node, from: vector<integer>) {
   }
 }
 
+// `ref_answers` for a value met outside the walk, in the body of `fn_nr`: a staged temp is looked
+// up there.
+fn code_answers(e: el::El, fn_nr: integer, value: ir::Node) -> vector<ir::Node> {
+  f = e.b.data.definitions[fn_nr]!.variables;
+  staged_var: vector<integer> = [];
+  staged_of: vector<ir::Node> = [];
+  match el_ir::unspan(value) {
+    NdVar { n: v } => if v >= 0 && v < len(f.variables) && ref_hidden(f, v) {
+      staged_in(e, f, e.b.data.definitions[fn_nr]!.code[0]!, v, staged_var, staged_of);
+    },
+    _ => {}
+  }
+  ref_answers(f, staged_var, staged_of, value)
+}
+
+fn staged_in(e: el::El, f: ir::Function, n: ir::Node, v: integer, staged_var: vector<integer>, staged_of: vector<ir::Node>) {
+  match el_ir::unspan(n) {
+    NdSet { var: sv } => if sv == v {
+      source = staged_source(e, f, n);
+      if source != null {
+        staged_var += [v];
+        staged_of += [source!];
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    staged_in(e, f, c, v, staged_var, staged_of);
+  }
+}
+
+// Is one of `answers` a reference read out of a holder in `from` (`h.r`)?
+fn reads_ref_of(e: el::El, answers: vector<ir::Node>, from: vector<integer>) -> boolean {
+  for a in answers {
+    match a {
+      NdCall { def_nr, args } => if len(args) > 0 && el::def(e, def_nr).name == "OpGetDbRef" && from.contains(walk_root(e, args[0]!)) { return true; },
+      _ => {}
+    }
+  }
+  false
+}
+
+// The first of the values a stored reference takes from `value` that is a record of `v`.
+fn answer_rooted(e: el::El, fn_nr: integer, value: ir::Node, v: integer) -> ir::Node? {
+  for a in code_answers(e, fn_nr, value) {
+    if walk_root(e, a) == v {
+      return a;
+    }
+  }
+  null
+}
+
 fn copy_src_in(e: el::El, n: ir::Node, from: vector<integer>) -> boolean {
   ans = answered_args(e, n);
   if len(ans) > 0 {
@@ -1712,8 +1890,8 @@ fn copy_src_in(e: el::El, n: ir::Node, from: vector<integer>) -> boolean {
   from.contains(walk_root(e, n))
 }
 
-fn copies_into(e: el::El, memo: RefMemo, n: ir::Node, from: vector<integer>, dv: integer, depth: integer, seen: vector<integer>) -> boolean {
-  match n { NdSpan { inner } => return copies_into(e, memo, inner, from, dv, depth, seen), _ => {} }
+fn copies_into(e: el::El, memo: RefMemo, fn_nr: integer, n: ir::Node, from: vector<integer>, dv: integer, depth: integer, seen: vector<integer>) -> boolean {
+  match n { NdSpan { inner } => return copies_into(e, memo, fn_nr, inner, from, dv, depth, seen), _ => {} }
   match n {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
@@ -1722,6 +1900,10 @@ fn copies_into(e: el::El, memo: RefMemo, n: ir::Node, from: vector<integer>, dv:
           return true;
         }
         if (nm == "OpAppendVector" || nm == "OpReplaceVector") && copy_src_in(e, args[1]!, from) && walk_root(e, args[0]!) == dv {
+          return true;
+        }
+        // `k.r = h.r`: the reference `h` carries, stored in `k`.
+        if nm == "OpSetDbRef" && walk_root(e, args[0]!) == dv && reads_ref_of(e, code_answers(e, fn_nr, args[2]!), from) {
           return true;
         }
       }
@@ -1734,19 +1916,19 @@ fn copies_into(e: el::El, memo: RefMemo, n: ir::Node, from: vector<integer>, dv:
           }
         }
       }
-      for c in args { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } }
+      for c in args { if copies_into(e, memo, fn_nr, c, from, dv, depth, seen) { return true; } }
       false
     },
-    NdSet { inner } => copies_into(e, memo, inner, from, dv, depth, seen), NdReturn { inner } => copies_into(e, memo, inner, from, dv, depth, seen),
-    NdDrop { inner } => copies_into(e, memo, inner, from, dv, depth, seen), NdYield { inner } => copies_into(e, memo, inner, from, dv, depth, seen), NdTuplePut { inner } => copies_into(e, memo, inner, from, dv, depth, seen),
-    NdIf { cond, t, f } => copies_into(e, memo, cond, from, dv, depth, seen) || copies_into(e, memo, t, from, dv, depth, seen) || copies_into(e, memo, f, from, dv, depth, seen),
-    NdIter { create, next, init } => copies_into(e, memo, create, from, dv, depth, seen) || copies_into(e, memo, next, from, dv, depth, seen) || copies_into(e, memo, init, from, dv, depth, seen),
-    NdCallRef { args } => { for c in args { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } } false },
-    NdInsert { items } => { for c in items { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } } false },
-    NdTuple { items } => { for c in items { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } } false },
-    NdParallel { arms } => { for c in arms { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } } false },
-    NdBlock { block } => { for c in block[0]!.operators { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } } false },
-    NdLoop { block } => { for c in block[0]!.operators { if copies_into(e, memo, c, from, dv, depth, seen) { return true; } } false },
+    NdSet { inner } => copies_into(e, memo, fn_nr, inner, from, dv, depth, seen), NdReturn { inner } => copies_into(e, memo, fn_nr, inner, from, dv, depth, seen),
+    NdDrop { inner } => copies_into(e, memo, fn_nr, inner, from, dv, depth, seen), NdYield { inner } => copies_into(e, memo, fn_nr, inner, from, dv, depth, seen), NdTuplePut { inner } => copies_into(e, memo, fn_nr, inner, from, dv, depth, seen),
+    NdIf { cond, t, f } => copies_into(e, memo, fn_nr, cond, from, dv, depth, seen) || copies_into(e, memo, fn_nr, t, from, dv, depth, seen) || copies_into(e, memo, fn_nr, f, from, dv, depth, seen),
+    NdIter { create, next, init } => copies_into(e, memo, fn_nr, create, from, dv, depth, seen) || copies_into(e, memo, fn_nr, next, from, dv, depth, seen) || copies_into(e, memo, fn_nr, init, from, dv, depth, seen),
+    NdCallRef { args } => { for c in args { if copies_into(e, memo, fn_nr, c, from, dv, depth, seen) { return true; } } false },
+    NdInsert { items } => { for c in items { if copies_into(e, memo, fn_nr, c, from, dv, depth, seen) { return true; } } false },
+    NdTuple { items } => { for c in items { if copies_into(e, memo, fn_nr, c, from, dv, depth, seen) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if copies_into(e, memo, fn_nr, c, from, dv, depth, seen) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if copies_into(e, memo, fn_nr, c, from, dv, depth, seen) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if copies_into(e, memo, fn_nr, c, from, dv, depth, seen) { return true; } } false },
     _ => false
   }
 }
@@ -1807,7 +1989,7 @@ fn carries_into_seen(e: el::El, memo: RefMemo, f: integer, src_idx: integer, dst
   }
   from: vector<integer> = [sv];
   copy_aliases(e, e.b.data.definitions[f]!.code[0]!, from);
-  copies_into(e, memo, e.b.data.definitions[f]!.code[0]!, from, dv, depth, seen)
+  copies_into(e, memo, f, e.b.data.definitions[f]!.code[0]!, from, dv, depth, seen)
 }
 
 fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
@@ -1819,7 +2001,8 @@ fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
     return;
   }
   f = el::def(e, w.d_nr).variables;
-  s = walk_root(e, src);
+  // (A call's fresh result carries what the callee put into its return buffer.)
+  s = value_home(e, f, src);
   d = walk_root(e, dst);
   if s < 0 || d < 0 {
     return;
@@ -2409,12 +2592,13 @@ fn stores_into_info(e: el::El, memo: RefMemo, fn_nr: integer, n: ir::Node, hv: i
     NdCall { def_nr, args } => {
       cdef = &e.b.data.definitions[def_nr]!;
       nm = cdef.name;
-      if nm == "OpSetDbRef" && len(args) == 3 && walk_root(e, args[0]!) == rv && walk_root(e, args[2]!) == hv {
+      stored = if nm == "OpSetDbRef" && len(args) == 3 && walk_root(e, args[0]!) == rv { answer_rooted(e, fn_nr, args[2]!, hv) } else { null };
+      if stored != null {
         f = e.b.data.definitions[fn_nr]!.variables;
         pos = match el_ir::unspan(args[1]!) { NdInt { n: p } => p, _ => -1 };
         fnm = if pos >= 0 { ref_field_name(e, place_record_kt(e, f, args[0]!), pos) } else { "" };
         if fnm != "" {
-          return LinkPair { field: fnm, root: el_ir::unspan(args[2]!) is NdVar };
+          return LinkPair { field: fnm, root: stored! is NdVar };
         }
       }
       if cdef.def_type == el::DT_FUNCTION && def_nr >= 0 && def_nr < len(memo.reach_set_ref) && memo.reach_set_ref[def_nr]! {
@@ -2513,7 +2697,7 @@ fn stores_param_field(e: el::El, memo: RefMemo, fn_nr: integer, n: ir::Node, p: 
     NdCall { def_nr, args } => {
       cdef = &e.b.data.definitions[def_nr]!;
       nm = cdef.name;
-      if nm == "OpSetDbRef" && len(args) == 3 && walk_root(e, args[2]!) == p {
+      if nm == "OpSetDbRef" && len(args) == 3 && answer_rooted(e, fn_nr, args[2]!, p) != null {
         f = e.b.data.definitions[fn_nr]!.variables;
         pos = match el_ir::unspan(args[1]!) { NdInt { n: pn } => pn, _ => -1 };
         fnm = if pos >= 0 { ref_field_name(e, place_record_kt(e, f, args[0]!), pos) } else { "" };

@@ -698,7 +698,9 @@ callee's copy between two arguments does so at the call (`Run::carries`, from th
 `carried`), and `OpEvacuate` drops the home's store from it.  The heap graphs follow no stored
 reference, so they veto no such finding (`points_found`).  A holder that leaves the frame — a parameter, the return buffer, the variable handed
 back — still pointing at a store the frame released is a use after end (`leaving_points`);
-`LOFT_NO_REF_HOME=1` re-creates it.
+`LOFT_NO_REF_HOME=1` re-creates it.  A compiler temporary the frame frees, plainly or against the
+variable that may have taken its store, stays the owner of a record a reference is written from:
+`LOFT_NO_STAGED_REFERENCE=1` writes a reference to such a copy, and it reads as leaving.
 
 A closure record HOLDS what it captures: each capture slot, keyed by the record's store and
 offset, keeps the captured value, and the captured stores are handed on only when a value

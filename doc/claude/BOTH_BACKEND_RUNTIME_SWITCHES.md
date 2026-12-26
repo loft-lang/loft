@@ -337,6 +337,9 @@ reassignment of a local vector such a reference names into empties it in place.
 in-place reassignment stays).  It is the bisect step when a program that compiled before is
 refused, or reads a stored reference differently, and the A/B that shows what such a shape
 reads without it.
+**`LOFT_NO_STAGED_REFERENCE=1`** stages a literal's `reference<T>` field as any record field is, a
+copy of the record its value names (`Parser::stage_reference`, `@FR-H-RefSet`): `k = Held { doc: d };
+k` then answers a reference to a record that ended with the callee's frame.
 **`LOFT_NO_HELPER_LINKS=1`** reads a callee's links without the helper
 links: a parameter's variable number read as its argument position (wrong for a helper whose
 return buffer was renamed onto a hidden parameter), and no `&` parameter's link followed.  A
