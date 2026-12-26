@@ -111,9 +111,7 @@ fn fresh(tp: integer) -> vector<integer> {
 
 // P3: with the right row, `loft_copy_record` copies the text into a claim of the copy's own
 // store, and the copy reads it after the source's store is freed.
-#test
-fn test_a_copy_owns_its_text_by_the_loaded_row() {
-  assert(crt::load_types(rows(1), 101) == 2, "two types loaded");
+fn copied_text() -> text? {
   p = fresh(100);
   q = fresh(100);
   crt::set_int(p[0] ?? 0, p[1] ?? 0, p[2] ?? 0, 0, 3);
@@ -122,9 +120,17 @@ fn test_a_copy_owns_its_text_by_the_loaded_row() {
   crt::free_ref(p[0] ?? 0, p[1] ?? 0, p[2] ?? 0);
   assert(crt::get_int(q[0] ?? 0, q[1] ?? 0, q[2] ?? 0, 0) == 3, "the integer came with the bytes");
   got = crt::get_text(q[0] ?? 0, q[1] ?? 0, q[2] ?? 0, 16);
-  assert(got == "héllo", "the copy's own text: {got}");
   crt::free_ref(q[0] ?? 0, q[1] ?? 0, q[2] ?? 0);
-  assert(crt::live_stores() == 0, "both stores freed");
+  got
+}
+
+#test
+fn test_a_copy_owns_its_text_by_the_loaded_row() {
+  assert(crt::load_types(rows(1), 101) == 2, "two types loaded");
+  before = crt::live_stores();
+  got = copied_text();
+  assert(got == "héllo", "the copy's own text: {got}");
+  assert(crt::live_stores() == before, "both stores freed");
 }
 
 // P3's control: with `owns_heap` 0 the copy takes the bytes only, so its text slot names a claim
@@ -187,9 +193,10 @@ fn copied_variant(text_in: text, free_first: boolean) -> text? {
 #test
 fn test_a_struct_enum_copy_owns_its_variants_text() {
   assert(crt::load_types(enum_rows([101]), 102) == 3, "three types loaded");
+  before = crt::live_stores();
   got = copied_variant("vårïant", true);
   assert(got == "vårïant", "the copy's own text: {got}");
-  assert(crt::live_stores() == 0, "both stores freed");
+  assert(crt::live_stores() == before, "both stores freed");
 }
 
 // The control: without the variant list the runtime sees an enum of no variants and copies the
@@ -224,12 +231,12 @@ fn test_a_database_on_a_live_variable_clears_its_own_store() {
 // `OpFreeRefIfDistinct(v, w)`: kept when `w` names v's store, freed and reset when not.
 #test
 fn test_a_distinct_free_keeps_the_witness_store() {
-  before = crt::live_stores();
   v = crt::null_ref();
+  w = crt::null_ref();
+  before = crt::live_stores();
   crt::database(v, 24, 100);
   crt::free_var_distinct(v, v[0] ?? 0, v[1] ?? 0, v[2] ?? 0);
   assert(v[0] != 65535 && crt::live_stores() == before + 1, "kept: the witness is its store");
-  w = crt::null_ref();
   crt::database(w, 24, 100);
   crt::free_var_distinct(v, w[0] ?? 0, w[1] ?? 0, w[2] ?? 0);
   assert(v[0] == 65535, "freed and reset: {v}");
@@ -244,11 +251,12 @@ fn test_a_distinct_free_keeps_the_witness_store() {
 #test
 fn test_a_bind_copy_is_a_record_of_its_own() {
   assert(crt::load_types(rows(1), 101) == 2, "two types loaded");
+  p = crt::null_ref();
+  q = crt::null_ref();
   before = crt::live_stores();
-  p = fresh(100);
+  crt::database(p, 24, 100);
   crt::set_int(p[0] ?? 0, p[1] ?? 0, p[2] ?? 0, 0, 12);
   crt::set_text(p[0] ?? 0, p[1] ?? 0, p[2] ?? 0, 16, "source");
-  q = crt::null_ref();
   crt::bind_copy(q, 100, p[0] ?? 0, p[1] ?? 0, p[2] ?? 0);
   assert(q[0] != p[0] && q[0] != 65535, "a store of its own: {q} beside {p}");
   assert(crt::live_stores() == before + 2, "two stores");
@@ -339,6 +347,7 @@ fn find(h: vector<integer>, name: text) -> integer? {
 fn test_a_hash_is_built_and_searched_by_its_loaded_keys() {
   assert(crt::load_types(hash_rows(), 102) == 3, "three types loaded");
   h = crt::null_ref();
+  r = crt::null_ref();
   before = crt::live_stores();
   crt::database(h, 4, 100);
   add(h, "a", 1);
@@ -350,7 +359,6 @@ fn test_a_hash_is_built_and_searched_by_its_loaded_keys() {
   assert(find(h, "zz") == null, "a miss reads null");
   crt::key_text("b");
   assert(find(h, "a") == 3, "an inner find under a pending part");
-  r = crt::null_ref();
   crt::hash_find(r, h[0] ?? 0, h[1] ?? 0, h[2] ?? 0, 100, 1);
   assert(crt::get_int(r[0] ?? 0, r[1] ?? 0, r[2] ?? 0, 0) == 2, "the pending part is the outer find's");
   crt::free_ref(h[0] ?? 0, h[1] ?? 0, h[2] ?? 0);
@@ -377,21 +385,18 @@ fn walk(x: vector<integer>, reverse: boolean) -> integer {
 // inserted, so the key-order snapshot visits 1 2 3 (123), in reverse 321; the slot-order
 // snapshot visits all three, whatever its order (their sum, 6).  Both snapshots freed, the store
 // is freed whole.
-#test
-fn test_a_hash_is_walked_through_its_snapshot() {
-  assert(crt::load_types(hash_rows(), 102) == 3, "three types loaded");
+fn walked_through() {
   h = crt::null_ref();
-  before = crt::live_stores();
+  x = crt::null_ref();
+  u = crt::null_ref();
   crt::database(h, 4, 100);
   add(h, "c", 3);
   add(h, "a", 1);
   add(h, "b", 2);
-  x = crt::null_ref();
   crt::hash_sorted(x, h[0] ?? 0, h[1] ?? 0, h[2] ?? 0, 100, false);
   assert((x[0] ?? 0) == (h[0] ?? 0), "the snapshot is in the hash's own store");
   assert(walk(x, false) == 123, "key order: {walk(x, false)}");
   assert(walk(x, true) == 321, "reverse: {walk(x, true)}");
-  u = crt::null_ref();
   crt::hash_sorted(u, h[0] ?? 0, h[1] ?? 0, h[2] ?? 0, 100, true);
   v = walk(u, false);
   assert(v / 100 + v / 10 % 10 + v % 10 == 6 && v >= 123 && v <= 321, "slot order visits all three: {v}");
@@ -399,6 +404,14 @@ fn test_a_hash_is_walked_through_its_snapshot() {
   crt::free_scratch(u[0] ?? 0, u[1] ?? 0, u[2] ?? 0);
   assert(crt::hash_len(h[0] ?? 0, h[1] ?? 0, h[2] ?? 0) == 3, "the hash is whole after its walks");
   crt::free_ref(h[0] ?? 0, h[1] ?? 0, h[2] ?? 0);
+}
+
+// (Counted around the call: a list a called function makes may be kept in its caller's frame.)
+#test
+fn test_a_hash_is_walked_through_its_snapshot() {
+  assert(crt::load_types(hash_rows(), 102) == 3, "three types loaded");
+  before = crt::live_stores();
+  walked_through();
   assert(crt::live_stores() == before, "the store freed");
 }
 
