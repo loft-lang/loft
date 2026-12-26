@@ -359,6 +359,20 @@ fn is_parsed_source(e: el::El, path: text) -> boolean {
   false
 }
 
+// Note, in a per-file build, that a `use` in file `into_src` binds qualifier `qual` onto library
+// `lib_src`: what the file's header says of it (`@use`, `@alias`).
+pub fn note_placed_use(e: el::El, into_src: integer, qual: text, lib_src: integer) {
+  if !e.placed.per_file || qual == "" || lib_src < 0 || into_src == lib_src {
+    return;
+  }
+  for bu in e.placed.bare_uses {
+    if bu.into_source == into_src && bu.qual == qual && bu.lib_source == lib_src {
+      return;
+    }
+  }
+  e.placed.bare_uses += [per_file::PlacedUse { into_source: into_src, qual: qual, lib_source: lib_src }];
+}
+
 // Attempt to place library `id` (at canonical file `f`, label `pkg_label`) from `LOFT_HEADERS`.
 // Returns `true` if placed (or already placed); `false` if no fresh header exists or a stub cannot
 // be resolved, in which case the caller falls back to parsing `f` from source.
@@ -652,6 +666,18 @@ pub fn try_place_library(
         } else {
           _ = el::import_name(e, lib_s, placed_src, imp.name, imp.bind, true);
         }
+      }
+    }
+  }
+
+  // The other names its `use`s gave a library: the program reaches the library by them, and a
+  // header written from what is placed here says them again.
+  for al in hdr.aliases {
+    lib_s = el::source_by_label(e, al.label);
+    if lib_s >= 0 {
+      note_placed_use(e, placed_src, al.qual, lib_s);
+      if !el::use_exists(e, al.qual) {
+        el::use_alias(e, al.qual, lib_s);
       }
     }
   }
