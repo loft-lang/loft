@@ -554,11 +554,17 @@ impl Parser {
         }
         let copy_bind = copied.is_some();
         let reassigned = Self::child_allocs(body, v, ctx.newrecord_nr) >= 2 && !copy_bind;
+        // `@FR-F-Ret` — once an earlier exit answered through the buffer (`dep` names it), the
+        // signature tells every caller that the answer is in it, so a named RECORD at the tail
+        // is copied in as a vector is; skipped, it left in a store nobody frees (loft#3072).
+        // `LOFT_NO_RECORD_TAIL_DELIVERY=1` skips it.
+        let published = self.return_buffer().is_some_and(|(a, _)| dep.contains(&a))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_RECORD_TAIL_DELIVERY").is_some());
         if reassigned
             && !(!is_work_ref
                 && ctx.is_plain_fn
                 && ctx.site == RetSite::BlockTail
-                && matches!(ctx.ret.ret_promo_base(), Type::Vector(_, _)))
+                && (published || matches!(ctx.ret.ret_promo_base(), Type::Vector(_, _))))
         {
             return RetPromotion::SkipReassigned;
         }
