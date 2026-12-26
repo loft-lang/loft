@@ -15,6 +15,7 @@ elaborator asks with `parsed` set, for the body as it was before the scope pass.
 |---|---|
 | [`placed_callees.py`](probes/lil/placed_callees.py) | nine programs whose answer hangs on one of these lines, the library placed: the answer, or the refusal, the rules give |
 | [`placed_answers.py`](probes/lil/placed_answers.py) | a program frees every record a placed function answers it |
+| [`per_file_tests.py`](probes/lil/per_file_tests.py) | Rust's own per-file tests (`tests/per_file_build.rs`), run over the self-hosted executable |
 | [`header_lines.py`](probes/lil/header_lines.py) | no header line differs from Rust's but `@build`, `@api` and `@components`, each compiler's own |
 
 ## `@fact` lines
