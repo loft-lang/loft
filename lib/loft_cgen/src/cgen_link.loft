@@ -176,6 +176,22 @@ fn key_field_name(types: vector<ir::DbType>, c: integer, f: integer) -> text? {
   }
 }
 
+// The name a recipe gives a struct: its own, but a vector's wrapper (`main_vector<T>`) by its
+// element's identity, the same in every build a file is in (`@FR-F-Order`).
+fn recipe_name(b: ir::Bundle, tn: lib_ids::TypeNames, name: text, fields: vector<ir::DbField>) -> text {
+  if name.starts_with("main_vector<") && len(fields) == 1 {
+    f = fields[0]!;
+    if f.content >= 0 && f.content < len(b.types) {
+      match b.types[f.content]!.parts[0]! {
+        PtVector { content } => { return "main_vector<{lib_ids::ident(tn, b, content)}>"; },
+        PtArray { content } => { return "main_vector<{lib_ids::ident(tn, b, content)}>"; },
+        _ => {}
+      }
+    }
+  }
+  name
+}
+
 fn build_recipe(b: ir::Bundle, tids: vector<text>, tn: lib_ids::TypeNames, tp: integer, out: &vector<text>, depth: integer) -> boolean {
   if tp < lib_ids::BASE_TYPES || lib_ids::is_declared(tn, tp) {
     return true;
@@ -250,7 +266,7 @@ fn build_recipe(b: ir::Bundle, tids: vector<text>, tn: lib_ids::TypeNames, tp: i
         g = row.field_groups[0]!;
         how = "tuple {cgen_names::c_ident(row.name)} {g.alignment} {g.size}";
       } else if len(row.field_groups) == 0 {
-        how = "struct {cgen_names::c_ident(row.name)}";
+        how = "struct {cgen_names::c_ident(recipe_name(b, tn, row.name, fields))}";
       } else {
         return false;
       }

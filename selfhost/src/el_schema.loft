@@ -14,6 +14,7 @@ use ir;
 use el;
 use el_types;
 use el_diag;
+use el_dispatch;
 use diagnostics;
 use program_layouts;
 
@@ -419,7 +420,9 @@ fn collect_wrapper_disambig(e: el::El, t0: ir::TypeT, seen: &vector<integer>, ou
       }
       if earlier {
         seen += [d];
-        out += "#{d}";
+        de = el::def(e, d);
+        owner = if de.def_type == el::DT_ENUM_VALUE && de.parent >= 0 { "{el::def(e, de.parent).name}::" } else { "" };
+        out += "#{owner}{el_dispatch::declared(e, d)}";
       }
       return;
     }

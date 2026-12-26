@@ -2052,8 +2052,9 @@ impl Cx<'_> {
             return r.get(v as usize).copied().unwrap_or(Some(v));
         }
         let def = self.data.def(d);
-        let skip = body::fnref_only_texts(def, self.data);
+        let mut skip = body::fnref_only_texts(def, self.data);
         let count = def.variables().count();
+        skip.extend((0..count).filter(|&u| def.variables().is_moved_from(u)));
         let mut next = 0u16;
         let ranks: Vec<Option<u16>> = if crate::keys::renumber_vars_enabled() {
             // @PLN253 B7 — ranked by the code: the arguments, then each local where the body
